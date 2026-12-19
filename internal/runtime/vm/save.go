@@ -272,7 +272,7 @@ func (e *engine) syncGuest(ctx context.Context, key string, frameBytes int) (gue
 // awaitReported waits while the host gets back the page cache Sync freed
 // in the guest, so the save writes only what the session uses.
 func (e *engine) awaitReported(ctx context.Context, key string) {
-	dir := filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key))
+	dir := e.cgroup(key)
 	held, err := sysstats.CgroupWorkingSet(dir)
 	for deadline := time.Now().Add(reportTimeout); err == nil && time.Now().Before(deadline); {
 		select {

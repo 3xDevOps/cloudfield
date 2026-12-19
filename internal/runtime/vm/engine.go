@@ -293,6 +293,9 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	if err = checkKey(key); err != nil {
 		return "", err
 	}
+	if err = e.fits(key); err != nil {
+		return "", err
+	}
 	if _, ok := vmkind.Of(opts.Kind); !ok {
 		return "", fmt.Errorf("vm runtime: create %s: %q is not a kind of VM", key, opts.Kind)
 	}
@@ -725,7 +728,7 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	if err != nil {
 		return fmt.Errorf("vm runtime: encode launch: %w", err)
 	}
-	if err = writeFileAtomic(e.root, e.path(rec.Key, launchFile), data); err != nil {
+	if err = writeFileAtomic(e.place(rec.Key).root, e.path(rec.Key, launchFile), data); err != nil {
 		return err
 	}
 	logPath := e.path(rec.Key, monitorLog)
@@ -804,6 +807,9 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	case lifetime > 0:
 		properties = append(properties, fmt.Sprintf("RuntimeMaxSec=%d", int(lifetime.Seconds())))
 	}
+	if team := e.place(rec.Key).team; team != "" {
+		properties = append(properties, "Slice="+e.cfg.Teams.Slice(team))
+	}
 	return e.units.Start(ctx, unitName(rec.Key), argv, properties)
 }
 
@@ -815,7 +821,7 @@ func (e *engine) stopUnit(ctx context.Context, key string) error {
 	if err := e.units.Stop(stopCtx, unitName(key)); err != nil {
 		return fmt.Errorf("vm runtime: stop the last unit of VM %s: %w", key, err)
 	}
-	_, err := os.Stat(filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key)))
+	_, err := os.Stat(e.cgroup(key))
 	switch {
 	case err == nil:
 		return fmt.Errorf("vm runtime: the last unit of VM %s still has processes after it stopped", key)
