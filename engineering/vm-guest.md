@@ -2393,8 +2393,10 @@ thaw and the write of the row go on when their caller has gone, so a
 fetch whose client went away still thaws the helper; the write has a
 limit of its own. The quiesce and the receive end with their caller.
 A server that stops waits for a report's publish, so the park ends with
-the server too and the stop waits for the thaw alone: 90 seconds when the
-guest answers none of the three tries. The server that starts thaws a
+the server too. A stop that cut the park waits for the thaw alone: 90
+seconds when the guest answers none of the three tries. A stop that comes
+once the park has answered waits for the thaw and then for the write of
+the row, which has 30 seconds of its own. The server that starts thaws a
 helper it finds held still and makes the publish again.
 
 A helper that does not thaw after a publish's park answers no prompt, so
@@ -2549,8 +2551,10 @@ still where the guest answers, and the row and the tree stay for the
 session's end, which commits and parks the tree. Where the server took up
 neither that run nor its session and the session has ended, no end is
 left to close the place: `closeLostPlace` closes that life of it once
-every session is taken up, and a note on the subsession says its work
-went with the sandbox. A row it cannot read the session of stays.
+every session is taken up, where the runtime knows no VM of the session
+any more, and a note on the subsession says its work went with the
+sandbox. A row it cannot read the session of stays, and so does one whose
+session's VM the runtime still knows: the helper may be in it.
 
 A server that starts over a VM that stopped gives its session, where it
 has a row that is not `removed`, the end that boots the VM, with the
