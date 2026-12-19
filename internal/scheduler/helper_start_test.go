@@ -45,6 +45,8 @@ type fakeHelperVMs struct {
 	down func(domain.RunID) bool
 	// unbounded counts the lookups of a guest made with no deadline.
 	unbounded atomic.Int32
+	// lookups counts every lookup of a guest.
+	lookups atomic.Int32
 	// silent is a guest that answers no lookup: one ends at its deadline,
 	// and one without a deadline when its caller goes.
 	silent atomic.Bool
@@ -64,6 +66,7 @@ func (f *fakeHelperVMs) HelperValues(_ domain.RunID, env, secret []string) error
 }
 
 func (f *fakeHelperVMs) HelperGuest(ctx context.Context, host domain.RunID) (HelperGuest, error) {
+	f.lookups.Add(1)
 	if _, ok := ctx.Deadline(); !ok {
 		f.unbounded.Add(1)
 	}
