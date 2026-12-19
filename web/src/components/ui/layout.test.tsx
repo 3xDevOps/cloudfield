@@ -189,4 +189,12 @@ describe('PaneHeader', () => {
     measure()
     expect(crumb.closest('[inert]')).not.toBeNull()
   })
+
+  it('keeps the view switch beside the title and the state line after it', () => {
+    render(<PaneHeader title="Home" viewSwitch={<span>views</span>} stateLine={<span>Reconnecting</span>} actions={<span>filter</span>} />)
+    const order = ['Home', 'views', 'Reconnecting', 'filter'].map((text) => screen.getByText(text))
+    for (const [before, after] of order.slice(0, -1).map((node, i) => [node, order[i + 1]!])) {
+      expect(before!.compareDocumentPosition(after!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+  })
 })

@@ -23,7 +23,8 @@ Every session in the chosen workspace by state, so a person sees what needs them
   Working mark with "3 working / 1 paused" in `text-ui-sm` `text-muted`, the `U` keycap with "next that needs you"
   while single-key shortcuts are on, then the view's own options at the trailing end: on Map the session count, Show
   older, Show archived and the workspace scope; on Lanes the session count, Show archived, Show, Show finished, Legend,
-  the grouping, the workspace scope and the time window. It is Home's own row, not a frame status bar.
+  the grouping, the workspace scope and the time window. Its controls are 28px tall, so the row keeps its height
+  from view to view. It is Home's own row, not a frame status bar.
 - **Board:** columns Needs you, Working, Finished, 12px under the summary row and 8px apart; every column folds. A
   [card](surfaces.md#cards): agent logo and title (two lines at most); what it asks or does, the live step shimmering;
   the [state badge](status-identity.md#state-badge) only where it adds to the column, age, `+a -d`, the owner's avatar
