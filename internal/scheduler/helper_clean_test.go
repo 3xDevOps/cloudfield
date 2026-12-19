@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -28,6 +29,12 @@ import (
 func (e *testEnv) helperReports(t *testing.T, parent, child *domain.Run, key string, handed bool) time.Time {
 	t.Helper()
 	ctx := t.Context()
+	// A turn that ended with no report is asked for one: the report is
+	// made once the scheduler has taken the turn of that reminder as ended.
+	e.sched.mu.Lock()
+	entry := e.sched.runs[child.ID]
+	e.sched.mu.Unlock()
+	waitFor(t, "the subsession's agent to be idle", func() bool { return !e.sched.agentAtWork(entry) })
 	at := time.Now().UTC()
 	before := len(e.helperPublished())
 	r := &store.CoordReport{WorkspaceID: e.ws.ID, RunID: child.ID, Outcome: store.CoordOutcomeSuccess, Summary: "done", IdempotencyKey: key, CreatedAt: at}
@@ -119,6 +126,9 @@ func (e *testEnv) cleaned(t *testing.T, child domain.RunID, now time.Time) bool 
 	if entry == nil || host == nil {
 		t.Fatalf("subsession %s is no longer open beside its session", child)
 	}
+	// The look leaves a subsession whose agent is at work, as it reads
+	// until the scheduler has taken its turn as ended.
+	waitFor(t, "the subsession's agent to be idle", func() bool { return !e.sched.agentAtWork(entry) })
 	host.lifecycleMu.Lock()
 	host.lifecycleMu.Unlock() //nolint:staticcheck // SA2001: waits for the operation
 	entry.lifecycleMu.Lock()
@@ -134,7 +144,7 @@ func (e *testEnv) cleaned(t *testing.T, child domain.RunID, now time.Time) bool 
 	slot := e.slot(t, child)
 	if slot.State != store.HelperRemoved {
 		kept.mu.Lock()
-		t.Logf("the look at %s left the tree of %s in state %s: %s", now.Format(time.RFC3339), child, slot.State, kept.why[string(child)])
+		t.Logf("the look at %s left the tree of %s in state %s: %s", now.Format(time.RFC3339), child, slot.State, cmp.Or(kept.why[string(child)], "no debug line"))
 		kept.mu.Unlock()
 	}
 	return slot.State == store.HelperRemoved
