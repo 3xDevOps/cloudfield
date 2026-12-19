@@ -156,7 +156,7 @@ func (s *Scheduler) RunSize(ctx context.Context, run domain.RunID) (protocol.Run
 	if err != nil {
 		return protocol.RunSizeResult{}, fmt.Errorf("scheduler: size of %s: %w", run, err)
 	}
-	limits, err := s.runLimits(ctx, row.Limits)
+	limits, err := s.runLimits(ctx, row)
 	if err != nil {
 		return protocol.RunSizeResult{}, err
 	}

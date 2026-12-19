@@ -573,7 +573,7 @@ removes it at the edge. `edge status` then shows `owner  none; the server took
 its first owner from owner statement <id>, and a statement is good once`, and
 the server tells the edge it has no owner.
 
-The operator holds three keys, all Ed25519. The anchor is the root key's
+The keys for assigning the first owner use Ed25519. The anchor is the root key's
 public half; the root key signs only key certificates. A key certificate names
 the identity key. The identity key signs owner statements. The edge and the
 server hold public keys only.
@@ -665,7 +665,8 @@ The provisioning file is JSON. A reader ignores members it does not know.
 ```
 
 A signed document is `base64url(JSON) "." base64url(signature)`, unpadded, at
-most 8192 bytes. The signature is Ed25519 over the bytes `cloudfield-<kind>-v1`,
+most 8192 bytes for a certificate or owner statement. The signature is
+Ed25519 over the bytes `cloudfield-<kind>-v1`,
 one zero byte, then the JSON exactly as sent. The JSON has its members in the
 order below and no others, no white space, and times in UTC to the second
 (`2026-12-18T06:00:00Z`). A document in any other form is refused: one with a
@@ -685,6 +686,34 @@ The first-owner check passes over a certificate of purpose `limits`, the key
 that signs limits documents. Such a certificate may leave `cell_id` empty and
 then holds in every cell of its operator. The file may carry a
 `limits_document` member; the first-owner check does not read it.
+
+#### Signed team limits
+
+To set [team limits](install.md#operator-managed-servers) in the same
+file, add a `limits_document` string and a root-signed certificate with
+purpose `limits` and an empty `cell_id`. This key applies across cells.
+Keep the identity certificate for the owner statement.
+
+Sign the document as kind `limits` with the limits key. Its encoded size
+can be up to 64 KiB. The document replaces the operator file's `limits`
+for the same team. Local session settings and boot ceilings still apply.
+Use this field order and omit quantities you do not limit.
+
+```json
+{"version":1,"min_reader":1,"operator":"example-operator","team_id":"tabcdefghijkl","seq":1,"issued_at":"2026-12-18T06:00:00Z","not_after":"2026-12-19T06:00:00Z","limits":{"awake_sessions":2,"vcpus":4,"memory_bytes":8589934592,"disk_bytes":68719476736}}
+```
+
+Use current UTC times at most 24 hours apart. To pause compute, append
+`"hold":{"reason_code":"maintenance"}` after `limits`. To resume, issue
+a higher `seq` without the hold. A local compute pause still applies.
+
+Include the first document before starting the server. To replace it,
+increase `seq` and replace the file. The server checks every 10 seconds.
+Check `signed_seq` on the [operator socket](install.md#operator-managed-servers).
+The server keeps the last accepted limits across restarts and reports
+`stale` after expiry. If `unsupported` is true, upgrade the server to read
+the new document. Existing sessions continue. New starts report
+`operator limits require a newer server`.
 
 ### Checking the connection
 

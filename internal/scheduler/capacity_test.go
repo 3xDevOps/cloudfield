@@ -17,6 +17,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/serverunit"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -522,7 +523,7 @@ func TestRunLimitsPrecedence(t *testing.T) {
 	if _, err := e.sched.cfg.Store.UpdateServerRunLimits(ctx, "", ptr(4.0), ptr(int64(2<<30)), nil); err != nil {
 		t.Fatal(err)
 	}
-	got, err := e.sched.runLimits(ctx, domain.RunLimits{MemoryBytes: 1 << 30})
+	got, err := e.sched.runLimits(ctx, &domain.Run{Limits: domain.RunLimits{MemoryBytes: 1 << 30}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -620,4 +621,53 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
+}
+
+func TestOperatorSessionBootLimits(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte(`{"seq":1,"team_id":"tabcdefghijkl","operator-owns":true,"compute":"active","limits":{"vcpus":2,"memory_bytes":8000000000},"settings":{"boot_vcpus":4,"boot_memory_bytes":17179869184}}`)
+	if err := os.WriteFile(filepath.Join(dir, "operator.last.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := operator.Open(filepath.Join(dir, "missing"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newTestEnv(t, func(c *Config) {
+		c.Operator = policy
+		c.LimitNotices = true
+		c.RunCPULimit, c.RunMemoryBytes = 8, 8<<30
+		c.Runtime = vmFakeRuntime{c.Runtime.(*fakeRuntime)}
+	})
+	for _, tt := range []struct {
+		name   string
+		run    *domain.Run
+		cpu    float64
+		memory int64
+	}{
+		{"defaults", &domain.Run{}, 2, 8000000000},
+		{"requested", &domain.Run{Limits: domain.RunLimits{CPUs: 12, MemoryBytes: 4 << 30}}, 2, 4 << 30},
+		{"member environment", nil, 8, 8 << 30},
+	} {
+		got, limitsErr := e.sched.runLimits(t.Context(), tt.run)
+		if limitsErr != nil || got.CPUs != tt.cpu || got.MemoryBytes != tt.memory {
+			t.Errorf("%s: %+v, %v", tt.name, got, limitsErr)
+		}
+	}
+	run, vm := e.launchFake(t, "check the session size")
+	size, err := e.sched.RunSize(t.Context(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(size.Sizes) != 1 || size.Sizes[0].VCPUs != vm.spec.CPULimit || size.Sizes[0].MemoryBytes != vm.spec.MemoryLimitBytes {
+		t.Fatalf("reported sizes %+v, launched with %g CPUs and %d bytes", size.Sizes, vm.spec.CPULimit, vm.spec.MemoryLimitBytes)
+	}
+	e.setAwake(t, domain.AwakeSettings{CPUFloor: 3})
+	for requested, want := range map[float64]float64{1: 1, 12: 2} {
+		var refusal *CPUFloorRefusal
+		err = e.sched.checkCPUFloor(t.Context(), domain.RunLimits{CPUs: requested})
+		if !errors.As(err, &refusal) || refusal.Limit != want {
+			t.Errorf("requested %g CPUs: got %v, want refusal at %g CPUs", requested, err, want)
+		}
+	}
 }
