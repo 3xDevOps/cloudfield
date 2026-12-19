@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/children"
@@ -145,6 +146,10 @@ func (noChildGit) PublishRunBranch(context.Context, domain.RunID) (string, error
 func (noChildGit) PublishKeptBranch(context.Context, domain.RunID) error          { return nil }
 func (noChildGit) FetchRunBranch(context.Context, domain.WorkspaceID, string, domain.RunID, string) (string, error) {
 	return "", nil
+}
+
+func (noChildGit) FetchCaptured(context.Context, domain.WorkspaceID, artifact.Receipt, domain.RunID, string) (string, error) {
+	return "", errors.New("unexpected fetch of a captured checkout")
 }
 
 func TestUnconfinedStartShowsOnTheRowAndTheParent(t *testing.T) {

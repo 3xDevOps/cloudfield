@@ -781,50 +781,7 @@ func (e *Engine) importVMHead(ctx context.Context, run domain.RunID, meta runMet
 	if _, err = e.git(ctx, store, "update-ref", staged, head); err != nil {
 		return "", fmt.Errorf("gitengine: stage checkout HEAD %s: %w", head, err)
 	}
-	// The import copies the commit's objects a second time, into the workspace
-	// repo, so it reserves its share of the free disk as the store receive
-	// does: a stopped VM's import follows no receive. The store may hold
-	// objects no receive bounded, such as a commit built on a snapshot tree,
-	// so the import is bounded too.
-	// The reservation is what this import writes, not its limit: a lifted
-	// bound must not hold the rest of the disk from every other receive.
-	need, err := e.importSize(ctx, repo, store, head)
-	if err != nil {
-		return "", fmt.Errorf("gitengine: publish session branch %s: size its import: %w", run, err)
-	}
-	// The import writes no more than its limit: past it the bound refuses
-	// it, so a refusal is not mistaken for a disk the import could not use.
-	limit := min(bound, maxVMHistoryBytes)
-	want := min(need, limit)
-	grant, err := e.reserveVMReceive(repo, want)
-	if err != nil {
-		return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
-	}
-	defer func() { e.releaseVMReceive(grant) }()
-	if grant < want {
-		return "", fmt.Errorf("gitengine: publish session branch %s: %w: its import needs about %d bytes, more than the server's free disk leaves", run, ErrSnapshotStorageLimit, want)
-	}
-	// The branch moves only from the tip the caller checked: a push that
-	// landed since, other than one past this head, fails the move. The pack
-	// writes no more than the import holds.
-	forward := !e.publishedBySession(ctx, run, meta, store, have)
-	after, err := e.publishPack(ctx, run, meta.Workspace, repo, store, ref, head, have, grant, forward, true)
-	if grant < limit && errors.Is(err, errPackTooLarge) {
-		// The pack writes whole an object the store keeps as a delta on a
-		// base the repository gained since, past what the import was sized
-		// for: it holds the rest of its limit and packs again.
-		var more int64
-		if more, err = e.reserveVMReceive(repo, limit-grant); err != nil {
-			return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
-		}
-		if grant += more; grant < limit {
-			return "", fmt.Errorf("gitengine: publish session branch %s: %w: its import needs up to %d bytes, more than the server's free disk leaves", run, ErrSnapshotStorageLimit, limit)
-		}
-		after, err = e.publishPack(ctx, run, meta.Workspace, repo, store, ref, head, have, limit, forward, true)
-	}
-	if limit < bound && errors.Is(err, errPackTooLarge) {
-		return "", fmt.Errorf("gitengine: publish session branch %s: %w: its new commits are over the %d bytes one copy from a VM may write: %v", run, ErrSnapshotStorageLimit, limit, err)
-	}
+	after, err := e.publishReservedPack(ctx, run, meta, repo, store, ref, head, have, bound, packFromVM)
 	if err != nil {
 		return "", e.refusePublish(ctx, run, meta, repo, head, have, bound, err)
 	}
@@ -840,6 +797,60 @@ func (e *Engine) importVMHead(ctx context.Context, run domain.RunID, meta runMet
 		e.publishBranch(ctx, run, have, after)
 	}
 	return after, nil
+}
+
+func (e *Engine) publishReservedPack(ctx context.Context, run domain.RunID, meta runMeta, repo, store, ref, head, have string, bound int64, kind packSource) (string, error) {
+	// The import copies the commit's objects a second time, into the workspace
+	// repo, so it reserves its share of the free disk as the store receive
+	// does: a stopped VM's import follows no receive. The store may hold
+	// objects no receive bounded, such as a commit built on a snapshot tree,
+	// so the import is bounded too.
+	// The reservation is what this import writes, not its limit: a lifted
+	// bound must not hold the rest of the disk from every other receive.
+	need, err := e.importSize(ctx, repo, store, head)
+	if err != nil {
+		return "", fmt.Errorf("gitengine: publish session branch %s: size its import: %w", run, err)
+	}
+	// The import writes no more than its limit: past it the bound refuses
+	// it, so a refusal is not mistaken for a disk the import could not use.
+	limit := bound
+	if kind == packFromVM || meta.VM {
+		limit = min(limit, maxVMHistoryBytes)
+	}
+	want := min(need, limit)
+	grant, err := e.reserveVMReceive(repo, want)
+	if err != nil {
+		return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
+	}
+	defer func() { e.releaseVMReceive(grant) }()
+	if grant < want {
+		return "", fmt.Errorf("gitengine: publish session branch %s: %w: its import needs about %d bytes, more than the server's free disk leaves", run, ErrSnapshotStorageLimit, want)
+	}
+	// The branch moves only from the tip the caller checked: a push that
+	// landed since, other than one past this head, fails the move. The pack
+	// writes no more than the import holds.
+	forward := kind == packFromCapture || !e.publishedBySession(ctx, run, meta, store, have)
+	after, err := e.publishPack(ctx, run, meta.Workspace, repo, store, ref, head, have, grant, forward, kind)
+	if grant < limit && errors.Is(err, errPackTooLarge) {
+		// The pack writes whole an object the store keeps as a delta on a
+		// base the repository gained since, past what the import was sized
+		// for: it holds the rest of its limit and packs again.
+		var more int64
+		if more, err = e.reserveVMReceive(repo, limit-grant); err != nil {
+			return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
+		}
+		if grant += more; grant < limit {
+			return "", fmt.Errorf("gitengine: publish session branch %s: %w: its import needs up to %d bytes, more than the server's free disk leaves", run, ErrSnapshotStorageLimit, limit)
+		}
+		after, err = e.publishPack(ctx, run, meta.Workspace, repo, store, ref, head, have, limit, forward, kind)
+	}
+	if kind == packFromCapture && errors.Is(err, errPackTooLarge) {
+		return "", fmt.Errorf("%w of %d bytes: %w", ErrCapturePublishBound, limit, err)
+	}
+	if limit < bound && errors.Is(err, errPackTooLarge) {
+		return "", fmt.Errorf("gitengine: publish session branch %s: %w: its new commits are over the %d bytes one copy from a VM may write: %v", run, ErrSnapshotStorageLimit, limit, err)
+	}
+	return after, err
 }
 
 // importSize is about what importing head from store writes into repo: the

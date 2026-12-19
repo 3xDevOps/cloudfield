@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -421,6 +422,19 @@ func (s *Service) fetch(ctx context.Context, c *domain.ChildReservation) (protoc
 	if err != nil {
 		return protocol.ChildFetchResult{}, rpcErr(method, err)
 	}
+	var tree artifact.Receipt
+	var captured bool
+	if r.SandboxReleasedAt != nil {
+		// A released checkout can have a private commit even when the
+		// workspace branch now names another commit or is gone.
+		tree, captured, err = s.cfg.Store.ReleasedTree(ctx, r.ID)
+		if err != nil {
+			return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("read the subsession's release receipt: %w", err))
+		}
+		if captured && (tree.Run != r.ID || tree.Checkout != r.ID || tree.Generation != r.VMGeneration || tree.Kind != "tree") {
+			return protocol.ChildFetchResult{}, rpcErr(method, errors.New("the release receipt does not match the subsession"))
+		}
+	}
 	// Release and close publish before removing the checkout. A kept
 	// checkout may still hold commits the workspace refused.
 	if _, err = s.attached(ctx, c.RunID); err != nil {
@@ -434,7 +448,7 @@ func (s *Service) fetch(ctx context.Context, c *domain.ChildReservation) (protoc
 	case err != nil:
 	case !r.Status.Terminal() && r.SandboxReleasedAt == nil:
 		_, err = s.cfg.Git.PublishRunBranch(ctx, c.RunID)
-	default:
+	case !captured:
 		if err = s.cfg.Git.PublishKeptBranch(ctx, c.RunID); err != nil {
 			return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the subsession's kept commits: %w", err))
 		}
@@ -446,7 +460,12 @@ func (s *Service) fetch(ctx context.Context, c *domain.ChildReservation) (protoc
 		return protocol.ChildFetchResult{}, rpcErr(method, err)
 	}
 	ref := "refs/remotes/children/" + string(c.RunID)
-	commit, err := s.cfg.Git.FetchRunBranch(ctx, r.WorkspaceID, r.Branch, c.ParentRunID, ref)
+	var commit string
+	if captured {
+		commit, err = s.cfg.Git.FetchCaptured(ctx, r.WorkspaceID, tree, c.ParentRunID, ref)
+	} else {
+		commit, err = s.cfg.Git.FetchRunBranch(ctx, r.WorkspaceID, r.Branch, c.ParentRunID, ref)
+	}
 	if err != nil {
 		return protocol.ChildFetchResult{}, rpcErr(method, err)
 	}
