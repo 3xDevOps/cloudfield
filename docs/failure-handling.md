@@ -3633,9 +3633,14 @@ directory, network or setup script. Only one runs at a time, for up to
 ten minutes. If the image is missing, the guest cannot set up Git or
 the rescue cannot read the work in time, Cloudfield tries to
 [park the checkouts](#a-parked-checkout) and skips the evidence packet.
-A changed sandbox invalidates the rescue. If the
-server cannot confirm that the rescue VM stopped, an automatic timed
-release is withdrawn. A requested release waits and retries with
+If the server created a checkout disk before it recorded disk bases,
+it cannot park that disk. A requested release then keeps the checkouts
+[on the server](#a-kept-checkout) for **Resume**. An automatic release
+is withdrawn.
+
+A changed sandbox invalidates the rescue. If the server cannot confirm
+that the rescue VM stopped, an automatic release is withdrawn. A
+requested release waits and retries with
 `scheduler: waiting to recover the stopped sandbox's checkouts`.
 
 The server keeps the checkout if the stash log has more than 256 entries,

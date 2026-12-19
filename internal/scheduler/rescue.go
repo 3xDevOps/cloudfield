@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -57,7 +58,8 @@ func (e *rescueReadError) Unwrap() error { return e.error }
 // captured work, and the release goes on from it as from any capture: it
 // reports captured. Checkouts the rescue VM could not read are parked
 // whole: it returns the park. A failed attempt requires a retry. A
-// release without rescue support follows the ordinary failed boot path.
+// release without rescue support or with a legacy checkout disk follows
+// the ordinary failed boot path.
 func (s *Scheduler) rescueRelease(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID) (captured bool, park *needsPark, failure error) {
 	rescuer := s.checkoutRescuer()
 	if rescuer == nil || intent.Kind != endKindReleasing || cid == "" {
@@ -113,24 +115,22 @@ func (s *Scheduler) rescueRelease(ctx context.Context, entry *supervised, intent
 		defer admitted()
 		return rescuer.WithCheckoutRescue(rescueCtx, cid, s.cfg.DefaultStandardImage, visit)
 	}()
+	var parkWake uint64
+	var unmounted []string
 	unread, unreadable := err.(unreadableCheckouts)
 	missing, noImage := err.(missingRescueBase)
 	switch {
 	case noImage && read == 0 && rescueCtx.Err() == nil:
 		image, wake := missing.RescueImageMissing()
 		if image == s.cfg.DefaultStandardImage {
-			if park = s.rescuePark(r, err, wake, nil); park != nil {
-				return false, park, nil
-			}
+			parkWake = wake
 		}
 	case unreadable && rescueCtx.Err() == nil:
 		wake, failed := unread.UnreadableCheckoutWake(), unread.UnreadableCheckoutKeys()
 		// Only the rescue's own deadline can turn an interrupted visit
 		// into a park, and only for the wake that visit saw.
 		if read == 0 || read == wake && len(failed) == 0 && errors.Is(err, context.DeadlineExceeded) {
-			if park = s.rescuePark(r, err, wake, failed); park != nil {
-				return false, park, nil
-			}
+			parkWake, unmounted = wake, failed
 		}
 	case err == nil && staged != nil && rescueCtx.Err() == nil:
 		if err = s.adoptRescued(rescueCtx, entry, intent, cid, r, staged, at); err == nil {
@@ -139,12 +139,21 @@ func (s *Scheduler) rescueRelease(ctx context.Context, entry *supervised, intent
 		}
 	case readErr != nil && wrapsOnly(err, readErr) && rescueCtx.Err() == nil &&
 		!errors.Is(readErr, context.Canceled) && !errors.Is(readErr, context.DeadlineExceeded):
-		if park = s.rescuePark(r, readErr.error, read, nil); park != nil {
-			slog.Info("scheduler: a rescue VM could not read the sandbox's checkouts; parking them", "run", r.ID, "error", readErr.error)
-			return false, park, nil
-		}
+		parkWake, err = read, readErr.error
 	case err == nil:
 		err = errors.New("scheduler: the rescue did not finish")
+	}
+	if parkWake != 0 {
+		need, legacy := s.rescuePark(r, err, parkWake, unmounted)
+		if need != nil {
+			return false, need, nil
+		}
+		// A disk made before base recording cannot be parked on retry.
+		// Only a requested release can take the no-boot exit and keep
+		// the checkouts in place. A timed release still needs a receipt.
+		if legacy && intent.Timed == nil && rescueCtx.Err() == nil {
+			return false, nil, s.stoppedAtWake(rescueCtx, cid, parkWake)
+		}
 	}
 	slog.Warn("scheduler: the rescue of the sandbox's checkouts did not finish; keeping the sandbox", "run", r.ID, "error", err)
 	return false, nil, err
@@ -204,28 +213,36 @@ func (s *Scheduler) adoptRescued(ctx context.Context, entry *supervised, intent 
 
 // rescuePark is the park of every checkout of r's VM stopped at wake,
 // whose work no guest could read for cause, when each checkout can be
-// kept as an image.
-func (s *Scheduler) rescuePark(r *domain.Run, cause error, wake uint64, unmounted []string) *needsPark {
+// kept as an image. The second result reports that only missing
+// creation-time base records prevented the park.
+func (s *Scheduler) rescuePark(r *domain.Run, cause error, wake uint64, unmounted []string) (*needsPark, bool) {
 	check, ok := s.images.(parkPreflight)
-	if !ok || s.parks == nil || wake == 0 {
-		return nil
+	if !ok || s.parks == nil {
+		return nil, false
 	}
 	keys := checkoutKeys(r)
 	need := &needsPark{error: cause, generation: r.VMGeneration, wake: wake}
 	for _, name := range unmounted {
 		key := domain.RunID(name)
 		if !slices.Contains(keys, key) || slices.Contains(need.unreadable, key) {
-			return nil
+			return nil, false
 		}
 		need.unreadable = append(need.unreadable, key)
 	}
+	legacy := false
 	for _, key := range keys {
-		if err := check.CanFlattenVMCheckout(key); err != nil {
+		err := check.CanFlattenVMCheckout(key)
+		if errors.Is(err, gitengine.ErrDiskBaseUnrecorded) {
+			legacy = true
+		} else if err != nil {
 			slog.Info("scheduler: the rescued checkouts cannot be kept as images", "run", r.ID, "checkout", key, "error", err)
-			return nil
+			return nil, false
 		}
 	}
-	return need
+	if legacy {
+		return nil, true
+	}
+	return need, false
 }
 
 // wrapsOnly reports whether err is target, wrapped by nothing but single

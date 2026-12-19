@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -54,6 +55,8 @@ func (v *rescueVM) WithCheckoutRescue(ctx context.Context, _ runtime.ID, image s
 type rescueGit struct {
 	*captureGit
 	unreadable error
+	legacy     domain.RunID
+	kept       bool
 	reads      int
 }
 
@@ -77,7 +80,20 @@ func (g *rescueGit) CaptureWork(ctx context.Context, r *domain.Run, c artifact.C
 	return out, nil
 }
 
-func (g *rescueGit) CanFlattenVMCheckout(domain.RunID) error { return nil }
+func (g *rescueGit) CanFlattenVMCheckout(key domain.RunID) error {
+	if key == g.legacy {
+		return fmt.Errorf("checkout disk base %w", gitengine.ErrDiskBaseUnrecorded)
+	}
+	return nil
+}
+
+func (g *rescueGit) RemoveRunCheckout(ctx context.Context, run domain.RunID) error {
+	if g.legacy != "" {
+		g.kept = true
+		return gitengine.ErrCheckoutKept
+	}
+	return g.captureGit.RemoveRunCheckout(ctx, run)
+}
 
 // failingCaptures refuses to record a capture.
 type failingCaptures struct{ captureStore }
@@ -181,6 +197,10 @@ func TestARescueThatDoesNotFinishKeepsTheSandbox(t *testing.T) {
 		},
 		"ran":       func(_ *Scheduler, v *rescueVM, _ *rescueGit) { v.ran = true },
 		"timed out": func(_ *Scheduler, _ *rescueVM, g *rescueGit) { g.unreadable = context.DeadlineExceeded },
+		"older disk on a timed release": func(s *Scheduler, v *rescueVM, g *rescueGit) {
+			g.legacy = s.cfg.Store.(pointRunStore).run.ID
+			v.lane = missingRescueImage{v.wake}
+		},
 		"timeout at another wake": func(_ *Scheduler, v *rescueVM, _ *rescueGit) {
 			v.answer = func(error) error { return expiredRescue{rescueMountFailure{wake: v.wake + 1}} }
 		},
@@ -201,8 +221,8 @@ func TestARescueThatDoesNotFinishKeepsTheSandbox(t *testing.T) {
 			}
 			change(s, vm, git)
 			intent := *entry.end
-			if captured, park, _ := s.rescueRelease(ctx, entry, &intent, "vm"); captured || park != nil {
-				t.Fatalf("rescue: captured %t, park %v", captured, park)
+			if captured, park, err := s.rescueRelease(ctx, entry, &intent, "vm"); captured || park != nil || err == nil {
+				t.Fatalf("rescue: captured %t, park %v, error %v", captured, park, err)
 			}
 			if intent.Captured != nil || entry.end.Captured != nil {
 				t.Fatalf("release intent %+v from an unfinished rescue", intent.Captured)
@@ -350,13 +370,21 @@ func (v *rescueVM) Inspect(context.Context, runtime.ID) (runtime.ContainerInfo, 
 }
 
 func TestARescueForAnExplicitRelease(t *testing.T) {
-	for _, failure := range []string{"read", "teardown", "silent guest", "setup refused", "visit expired", "missing stock image"} {
+	for _, failure := range []string{"read", "teardown", "silent guest", "setup refused", "visit expired", "missing stock image", "older extra", "older extra after setup refusal", "older extra at another wake"} {
 		t.Run(failure, func(t *testing.T) {
 			f := newCapturedFixture(t)
 			f.vm.saved = true
 			vm := &rescueVM{captureVM: f.vm}
 			git := &rescueGit{captureGit: f.git, unreadable: errors.New("cannot read checkout")}
 			switch failure {
+			case "older extra", "older extra after setup refusal", "older extra at another wake":
+				git.legacy = f.run.Extras[0].Key
+				vm.lane = missingRescueImage{vm.wake}
+				if failure == "older extra after setup refusal" {
+					vm.lane = rescueMountFailure{wake: vm.wake}
+				} else if failure == "older extra at another wake" {
+					vm.lane = missingRescueImage{vm.wake - 1}
+				}
 			case "missing stock image":
 				vm.lane = missingRescueImage{vm.wake}
 			case "setup refused":
@@ -391,13 +419,19 @@ func TestARescueForAnExplicitRelease(t *testing.T) {
 			if vm.calls != 1 || vm.boots != wantBoots {
 				t.Fatalf("boots %d, rescues %d", vm.boots, vm.calls)
 			}
-			if failure == "teardown" {
+			if failure == "teardown" || failure == "older extra at another wake" {
 				if vm.removed || len(git.removed) > 0 || entry.end == nil || entry.end.RetryAt.IsZero() {
 					t.Fatalf("unconfirmed teardown: VM removed %t, checkouts removed %v, end %+v", vm.removed, git.removed, entry.end)
 				}
 				return
 			}
 			parks, err := f.db.SelectedParks(t.Context(), f.run.ID)
+			if git.legacy != "" {
+				if err != nil || len(parks) != 0 || !vm.removed || !git.kept || len(git.removed) != 0 || entry.end != nil {
+					t.Fatalf("older checkout: parks %d, VM removed %t, kept %t, removed %v, end %+v, %v", len(parks), vm.removed, git.kept, git.removed, entry.end, err)
+				}
+				return
+			}
 			for _, p := range parks {
 				if !p.Readable {
 					t.Fatalf("no mount failed, yet %s is export only", p.Checkout)
