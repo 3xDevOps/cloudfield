@@ -276,6 +276,9 @@ type RunController interface {
 	// Review records actor's complete or later on the run's outcome
 	// (protocol.RunReview*).
 	Review(ctx context.Context, run domain.RunID, actor domain.MemberID, action string, reportedOnly bool) (*domain.Run, error)
+	// ReviewFinished completes a run still in Finished: review, its
+	// success reported or put off for later, and refuses any other.
+	ReviewFinished(ctx context.Context, run domain.RunID, actor domain.MemberID) (*domain.Run, error)
 	// RecordHandoffOperation credits the outgoing owner of a run as a
 	// steerer and refreshes the co-author list its container reads, once
 	// per handoff operation however often it is retried. Called after the

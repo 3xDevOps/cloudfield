@@ -867,6 +867,13 @@ func (f *fakeRuns) Review(ctx context.Context, run domain.RunID, actor domain.Me
 	}, nil
 }
 
+func (f *fakeRuns) ReviewFinished(_ context.Context, run domain.RunID, actor domain.MemberID) (*domain.Run, error) {
+	if err := f.record(fmt.Sprintf("review-finished:%s:%s", run, actor)); err != nil {
+		return nil, err
+	}
+	return &domain.Run{ID: run, MemberID: actor, Status: domain.RunCompleted, Review: domain.ReviewAccepted}, nil
+}
+
 func (f *fakeRuns) Pause(_ context.Context, run domain.RunID, actor domain.MemberID) error {
 	f.mu.Lock()
 	started, release := f.pauseStarted, f.pauseRelease

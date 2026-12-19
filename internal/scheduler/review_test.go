@@ -240,7 +240,7 @@ func TestReviewOfABackgroundSuccess(t *testing.T) {
 	// A reportedOnly complete that reaches the close after a concurrent one
 	// completed the run is not refused: its acceptance is setReview's.
 	spec := humanClose(domain.RunCompleted, e.member.ID)
-	spec.reportedOnly = true
+	spec.awaiting = []domain.RunReview{domain.ReviewReady}
 	if err = e.sched.closeRun(ctx, run.ID, spec); err != nil {
 		t.Fatalf("reportedOnly close of a completed session = %v, want nil", err)
 	}
@@ -266,6 +266,33 @@ func TestReviewOfABackgroundSuccess(t *testing.T) {
 	}
 }
 
+// TestReviewFinishedCompletesASuccessPutOffForLater: Mark all complete
+// takes a live success put off for later, which a reportedOnly complete
+// refuses.
+func TestReviewFinishedCompletesASuccessPutOffForLater(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	run, _ := e.launchFake(t, "put off for later")
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	if _, err := e.db.UpdateRunStatus(ctx, run.ID, domain.RunNeedsAttention, "agent reported success", domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.db.SetRunReview(ctx, run.ID, domain.ReviewLater, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.sched.Review(ctx, run.ID, e.member.ID, protocol.RunReviewComplete, true); !errors.Is(err, ErrReviewNotReported) {
+		t.Fatalf("reportedOnly complete of a put-off session = %v, want ErrReviewNotReported", err)
+	}
+	done, err := e.sched.ReviewFinished(ctx, run.ID, e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.Status != domain.RunCompleted || done.Review != domain.ReviewAccepted {
+		t.Fatalf("Mark all complete of a put-off session = %s review %q, want completed and accepted", done.Status, done.Review)
+	}
+}
+
 // TestAcceptRefusesAReopenedRun: a run reopened between complete's close and
 // its acceptance stays unaccepted, so complete can close it again.
 func TestAcceptRefusesAReopenedRun(t *testing.T) {
@@ -285,11 +312,14 @@ func TestAcceptRefusesAReopenedRun(t *testing.T) {
 	if _, err := e.sched.Review(ctx, run.ID, e.member.ID, protocol.RunReviewComplete, true); !errors.Is(err, ErrReviewNotReported) {
 		t.Fatalf("reportedOnly complete of a reopened session = %v, want ErrReviewNotReported", err)
 	}
+	if _, err := e.sched.ReviewFinished(ctx, run.ID, e.member.ID); !errors.Is(err, ErrReviewNotReported) {
+		t.Fatalf("Mark all complete of a reopened session = %v, want ErrReviewNotReported", err)
+	}
 	// So is one that passed Review's read and reached the close after the
 	// run was completed and reopened: the close judges it again under the
 	// run's lifecycle lock.
 	spec := humanClose(domain.RunCompleted, e.member.ID)
-	spec.reportedOnly = true
+	spec.awaiting = []domain.RunReview{domain.ReviewReady}
 	if err := e.sched.closeRun(ctx, run.ID, spec); !errors.Is(err, ErrReviewNotReported) {
 		t.Fatalf("reportedOnly close of a reopened session = %v, want ErrReviewNotReported", err)
 	}

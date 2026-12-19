@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -24,7 +25,18 @@ import (
 // not closed; a completed run's acceptance requires it still completed
 // under s.mu.
 func (s *Scheduler) Review(ctx context.Context, run domain.RunID, actor domain.MemberID, action string, reportedOnly bool) (*domain.Run, error) {
-	return s.review(ctx, run, actor, action, reportedOnly, nil)
+	var awaiting []domain.RunReview
+	if reportedOnly {
+		awaiting = []domain.RunReview{domain.ReviewReady}
+	}
+	return s.review(ctx, run, actor, action, awaiting, nil)
+}
+
+// ReviewFinished is Review's complete of a run in Finished: review, for
+// Mark all complete: as reportedOnly, but a success put off for later
+// counts as awaiting review too.
+func (s *Scheduler) ReviewFinished(ctx context.Context, run domain.RunID, actor domain.MemberID) (*domain.Run, error) {
+	return s.review(ctx, run, actor, protocol.RunReviewComplete, []domain.RunReview{domain.ReviewReady, domain.ReviewLater}, nil)
 }
 
 // CloseForParent closes a child run as actor when its parent closed with
@@ -33,7 +45,7 @@ func (s *Scheduler) Review(ctx context.Context, run domain.RunID, actor domain.M
 // under, and its error refuses it.
 func (s *Scheduler) CloseForParent(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, attached func() error) error {
 	if outcome == domain.RunCompleted {
-		_, err := s.review(ctx, run, actor, protocol.RunReviewComplete, false, attached)
+		_, err := s.review(ctx, run, actor, protocol.RunReviewComplete, nil, attached)
 		return err
 	}
 	spec := humanClose(outcome, actor)
@@ -52,7 +64,7 @@ func refusedAs(err error, allowed func() error) error {
 	return err
 }
 
-func (s *Scheduler) review(ctx context.Context, run domain.RunID, actor domain.MemberID, action string, reportedOnly bool, allowed func() error) (*domain.Run, error) {
+func (s *Scheduler) review(ctx context.Context, run domain.RunID, actor domain.MemberID, action string, awaiting []domain.RunReview, allowed func() error) (*domain.Run, error) {
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
 		return nil, err
@@ -76,11 +88,11 @@ func (s *Scheduler) review(ctx context.Context, run domain.RunID, actor domain.M
 	switch {
 	case r.Review == domain.ReviewAccepted:
 		return r, nil
-	case r.Status.Live() && reportedOnly && r.Review != domain.ReviewReady:
+	case r.Status.Live() && awaiting != nil && !slices.Contains(awaiting, r.Review):
 		return nil, fmt.Errorf("%w: session %s", ErrReviewNotReported, run)
 	case r.Status.Live():
 		spec := humanClose(domain.RunCompleted, actor)
-		spec.reportedOnly = reportedOnly
+		spec.awaiting = awaiting
 		spec.allowed = allowed
 		spec.accept = true
 		var closed, ending bool
