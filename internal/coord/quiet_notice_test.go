@@ -217,6 +217,9 @@ func TestAWakeReadsQuietMailForItsOwnListing(t *testing.T) {
 	if _, err := h.svc.NotifyQuiet(ctx, idle, "a limit notice", "limit:1"); err != nil {
 		t.Fatal(err)
 	}
+	// This harness never calls Start, so only the automatic wake is in
+	// the wait group. Finish it before changing the next listing's behavior.
+	h.svc.wg.Wait()
 	mail.failing = true
 	h.svc.wakeEnhanced(idle)
 	if n := waker.count(); n != 0 {
@@ -239,6 +242,7 @@ func TestAWakeReadsQuietMailForItsOwnListing(t *testing.T) {
 	if _, err := h.svc.Send(ctx, a, sendParams(typed, "peer mail")); err != nil {
 		t.Fatal(err)
 	}
+	h.svc.wg.Wait()
 	mail.failing = true
 	if _, err := h.svc.TypeHeldWake(ctx, typed); err == nil {
 		t.Fatal("a typed wake that could not read which mail is quiet returned no error")
@@ -249,6 +253,7 @@ func TestAWakeReadsQuietMailForItsOwnListing(t *testing.T) {
 		if _, err := h.svc.NotifyQuiet(ctx, typed, "a second notice", "limit:2"); err != nil {
 			t.Error(err)
 		}
+		h.svc.wg.Wait()
 		// Idle only now, so no other wake listed its mail first.
 		waker.endTurn(typed)
 	}
