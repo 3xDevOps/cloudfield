@@ -334,6 +334,31 @@ func TestBootForCaptureRestoresASavedVM(t *testing.T) {
 	}
 }
 
+// A capture of a VM still running its session reattaches to it: the VM
+// holds that session, not a capture's stand-in.
+func TestBootForCaptureOfARunningVMLeavesItTheSession(t *testing.T) {
+	h := newHarness(t)
+	id := h.createStarted("run-a", sessionSpec("run-a"))
+	g := h.guest("run-a")
+	main := g.procs[guest.MainID]
+	rt := &Runtime{vms: h.engine}
+	if err := rt.BootForCapture(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if g.procs[guest.MainID] != main {
+		t.Fatal("the capture replaced the main process of the running VM")
+	}
+	if rt.CaptureCold(id) {
+		t.Fatal("during the capture the running session VM reads as a capture's stand-in")
+	}
+	rt.EndCapture(id)
+	restarted := &Runtime{vms: h.newEngine(filepath.Dir(h.engine.root))}
+	if rt.CaptureCold(id) || restarted.CaptureCold(id) {
+		t.Errorf("CaptureCold = %v, after a restart %v; want the running session VM never marked a capture's stand-in",
+			rt.CaptureCold(id), restarted.CaptureCold(id))
+	}
+}
+
 // A VM booted for capture serves git only to the capture's own calls until
 // EndCapture: a write that reached it after the capture staged the tree
 // would be in no commit. Nor is it frozen meanwhile.
