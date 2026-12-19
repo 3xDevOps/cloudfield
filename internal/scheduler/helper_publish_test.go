@@ -698,6 +698,50 @@ func TestAPauseOfASessionWaitsForAPublishBesideIt(t *testing.T) {
 	}
 }
 
+// A session paused once its subsession was thawed answers no read of the
+// branch. The read ends at its limit in the git engine; the report's
+// publish then says so on the subsession and holds nothing.
+func TestAReportsPublishThatFailsBesideASessionPausedAfterTheThawHoldsNothing(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.mu.Unlock()
+	paused := make(chan error, 1)
+	e.git.mu.Lock()
+	e.git.onHelperPublish = func(domain.RunID, domain.RunID) {
+		paused <- e.sched.Pause(context.WithoutCancel(t.Context()), parent.ID, e.member.ID)
+		e.git.mu.Lock()
+		e.git.helperPublishErr = errors.Join(errors.New("gitengine: read the branch in the session's checkout"), context.DeadlineExceeded)
+		e.git.mu.Unlock()
+	}
+	e.git.mu.Unlock()
+	sub := e.subscribe(t)
+	if err := e.sched.FinishReported(t.Context(), child.ID, "report-1", domain.RunCompleted, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-paused; err != nil {
+		t.Fatalf("a pause of the session once its subsession was thawed: %v", err)
+	}
+	note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
+	if !strings.Contains(note, "not published") || !strings.Contains(note, "deadline exceeded") {
+		t.Fatalf("note on the subsession = %q, want one that says its work was not published and why", note)
+	}
+	for _, run := range []domain.RunID{parent.ID, child.ID} {
+		entry := e.entry(run)
+		waitFor(t, "the publish to let go of "+string(run), func() bool {
+			if !entry.lifecycleMu.TryLock() {
+				return false
+			}
+			entry.lifecycleMu.Unlock()
+			return true
+		})
+	}
+	if !e.runsOn(child.ID) || e.slot(t, child.ID).State != store.HelperPlaced {
+		t.Fatal("the subsession lost its place after a publish that failed beside its paused session")
+	}
+}
+
 // A publish beside a paused session says so and holds nothing still.
 func TestAPublishBesideAPausedSessionHoldsNothingStill(t *testing.T) {
 	t.Parallel()
