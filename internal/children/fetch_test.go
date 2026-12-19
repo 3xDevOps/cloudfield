@@ -68,14 +68,14 @@ func testFetchReleased(t *testing.T, captured bool) {
 		if err = os.WriteFile(filepath.Join(src, "result"), []byte("recorded"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		run, err := h.db.GetRun(h.ctx, id)
-		if err != nil {
-			t.Fatal(err)
+		run, readErr := h.db.GetRun(h.ctx, id)
+		if readErr != nil {
+			t.Fatal(readErr)
 		}
 		c := artifact.Capture{Run: id, Generation: run.VMGeneration, Wake: 1, At: h.now, Clean: true}
-		receipts, err := engine.CaptureWork(h.ctx, run, c)
-		if err != nil {
-			t.Fatal(err)
+		receipts, captureErr := engine.CaptureWork(h.ctx, run, c)
+		if captureErr != nil {
+			t.Fatal(captureErr)
 		}
 		keys := []domain.RunID{id}
 		if err = h.db.RecordCapture(h.ctx, id, c.Generation, c.Wake, keys, artifact.Digest{}, receipts); err != nil {

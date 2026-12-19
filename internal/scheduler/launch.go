@@ -1161,12 +1161,6 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if killed {
 		return nil, s.failContainer(ctx, entry, cid, "create container", errKillRequested)
 	}
-	if s.captures != nil {
-		// What the last release kept is older than this sandbox's work.
-		if err = s.captures.ForgetCapture(ctx, run.ID, true); err != nil {
-			return nil, s.failContainer(ctx, entry, cid, "forget the work the last release kept", err)
-		}
-	}
 	if confiner := s.confiner(); confiner != nil {
 		// Before the agent starts: the proxy and the endpoint read this row.
 		s.mu.Lock()
@@ -1194,6 +1188,13 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		return nil, s.failContainer(ctx, entry, cid, "start container", serr)
 	}
 	runtime.Step(ctx, "sandbox")
+	if s.captures != nil {
+		// A failed start or setup rolls back the new checkout. Until
+		// startup succeeds, a parent still fetches the last release.
+		if err = s.captures.ForgetCapture(ctx, run.ID, true); err != nil {
+			return nil, s.failContainer(ctx, entry, cid, "forget the work the last release kept", err)
+		}
+	}
 	s.noteCheckoutReset(ctx, run)
 	if !run.ACP {
 		s.dropLaunchHold(run.ID)
