@@ -997,3 +997,29 @@ func TestAVMWithACheckoutDiskLingersAfterMainExits(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestOnlyAStoppedVMTakesANewMemoryLimit(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if err := h.engine.setMemoryLimit(t.Context(), "run-a", 4<<30); err == nil || !strings.Contains(err.Error(), "only a stopped VM") {
+		t.Fatalf("a new memory limit for a running VM = %v, want it refused", err)
+	}
+	if err := h.engine.stop(t.Context(), "run-a", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	for _, limit := range []int64{4 << 30, 8 << 30} {
+		if err := h.engine.setMemoryLimit(t.Context(), "run-a", limit); err != nil {
+			t.Fatal(err)
+		}
+		rec, err := h.engine.load("run-a")
+		if err != nil || rec.MemoryMiB != limit>>20 || rec.SwapMiB != 2<<10 {
+			t.Fatalf("record after a limit of %d: memory %d MiB, swap sized for %d MiB, %v; want the new limit and the swap of the first, 2048 MiB", limit, rec.MemoryMiB, rec.SwapMiB, err)
+		}
+	}
+	if err := h.engine.start(t.Context(), "run-a"); err != nil {
+		t.Fatalf("start at the new limit: %v", err)
+	}
+	if err := h.engine.setMemoryLimit(t.Context(), "run-a", 0); err == nil {
+		t.Fatal("a memory limit of 0 was taken")
+	}
+}

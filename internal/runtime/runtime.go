@@ -195,6 +195,15 @@ type CacheRuntime interface {
 	SetCacheMount(context.Context, ID, Mount) error
 }
 
+// MemoryLimitRuntime optionally gives a stopped container another memory
+// limit for its next Start, on the disks it has. SetMemoryLimit refuses a
+// container that runs or holds saved state, which belongs to the memory it
+// was saved with. MemoryLimit is the limit a container has, or starts with.
+type MemoryLimitRuntime interface {
+	MemoryLimit(context.Context, ID) (int64, error)
+	SetMemoryLimit(ctx context.Context, id ID, bytes int64) error
+}
+
 var (
 	ErrNotSaved  = errors.New("it has no saved state")
 	ErrNotLoaded = errors.New("its saved state was not loaded")
