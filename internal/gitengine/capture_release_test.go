@@ -148,3 +148,19 @@ func TestACapturedPublishDistinguishesALoweredBoundFromADiskShortage(t *testing.
 		})
 	}
 }
+
+func TestACapturedReleaseHonorsTheWorkspaceObjectChecks(t *testing.T) {
+	s := newProofSession(t)
+	run := capturedRun(s)
+	writeCarryFile(t, filepath.Join(s.checkout, ".gitmodules"), "[unfinished\n")
+	receipts := mustCapture(t, s.e, run, 2)
+	runCheckoutGit(t, s.repo, "config", "fetch.fsckObjects", "true")
+	runCheckoutGit(t, s.repo, "config", "fetch.fsck.gitmodulesParse", "error")
+	_, err := s.e.PublishCaptured(t.Context(), run, receipts, "wip: a task", captureAuthor, nil)
+	if !errors.Is(err, ErrObjectsRefused) || !strings.Contains(err.Error(), "gitmodulesParse") {
+		t.Fatalf("publish with stricter workspace checks = %v, want an object refusal the release can park", err)
+	}
+	if tip := runCheckoutGit(t, s.repo, "rev-parse", "refs/heads/"+s.branch); tip != s.base {
+		t.Fatalf("refusal moved the branch from %s to %s", s.base, tip)
+	}
+}

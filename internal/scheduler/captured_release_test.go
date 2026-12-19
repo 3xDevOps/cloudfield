@@ -104,7 +104,7 @@ type captureGit struct {
 	vm                      *captureVM
 	skip                    domain.RunID
 	failPublic, failCapture bool
-	bound                   bool
+	refusal                 error
 	published               [][]artifact.Receipt
 	removed                 []domain.RunID
 }
@@ -132,8 +132,8 @@ func (g *captureGit) CaptureWork(_ context.Context, r *domain.Run, c artifact.Ca
 
 func (g *captureGit) PublishCaptured(_ context.Context, _ *domain.Run, receipts []artifact.Receipt, _ string, _ domain.GitIdentity, _ []byte) (string, error) {
 	g.published = append(g.published, receipts)
-	if g.bound {
-		return "", fmt.Errorf("checkout %s: %w", receipts[len(receipts)-1].Checkout, gitengine.ErrCapturePublishBound)
+	if g.refusal != nil {
+		return "", fmt.Errorf("checkout %s: %w", receipts[len(receipts)-1].Checkout, g.refusal)
 	}
 	if g.failPublic {
 		return "0123456789abcdef0123456789abcdef01234567", errors.New("publish of an extra checkout failed")
@@ -780,14 +780,21 @@ func TestACapturedReleaseRetiresAStaleParkBeforeRemoval(t *testing.T) {
 	})
 }
 
-// TestACapturedPublishPastItsBoundParksTheCheckouts parks every checkout
-// of a sandbox whose captured work no publish can take, even after some
-// checkouts were published: it never boots the VM nor retries forever,
-// and removes it only once all its checkouts are parked at its wake.
 func TestACapturedPublishPastItsBoundParksTheCheckouts(t *testing.T) {
+	checkCapturedPark(t, gitengine.ErrCapturePublishBound)
+}
+
+func TestACapturedPublishRefusedByObjectChecksParksTheCheckouts(t *testing.T) {
+	checkCapturedPark(t, gitengine.ErrObjectsRefused)
+}
+
+// A refusal can follow a successful publish of another checkout. Do not
+// boot the VM or remove it before all checkouts are parked at this wake.
+func checkCapturedPark(t *testing.T, refusal error) {
+	t.Helper()
 	ctx := t.Context()
 	f := newCapturedFixture(t)
-	f.git.bound = true
+	f.git.refusal = refusal
 	f.parkStale(t)
 	s, entry := f.scheduler(t)
 	f.writeState(t, s)
@@ -801,7 +808,7 @@ func TestACapturedPublishPastItsBoundParksTheCheckouts(t *testing.T) {
 	}
 	intent = *entry.end
 	if !s.publishCaptured(ctx, entry, &intent, "vm") || intent.Park == nil || intent.Published != "" || f.vm.boots != 0 {
-		t.Fatalf("a publish past its bound: %+v, booted %d", intent, f.vm.boots)
+		t.Fatalf("publish refused (%v): %+v, booted %d", refusal, intent, f.vm.boots)
 	}
 	sc, err := s.readSidecar(f.run.ID)
 	if err != nil || sc.Ending == nil || sc.Ending.Park == nil || sc.Ending.Captured == nil || sc.Ending.Step != protocol.SandboxStepRemove ||
