@@ -20,7 +20,9 @@ import (
 // captureManifest is one checkout's files as a stopped sandbox held them:
 // Tree is git add -A over a copy of its index, on Head. Checkouts is every
 // checkout of the session, so one manifest shows whether a set is whole,
-// and Carry the manifest of the git work listed beside it.
+// and Carry the manifest of the git work listed beside it. Ref is the
+// workspace branch the session published to and Tip what it held, the only
+// state of it a release may move.
 type captureManifest struct {
 	artifact.Capture
 	Checkout  domain.RunID       `json:"checkout"`
@@ -30,6 +32,8 @@ type captureManifest struct {
 	Head      carriedRef         `json:"head"`
 	Tree      string             `json:"tree"`
 	Carry     string             `json:"carry"`
+	Ref       string             `json:"ref"`
+	Tip       string             `json:"tip,omitempty"`
 }
 
 const (
@@ -223,7 +227,15 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 			return nil, err
 		}
 	}
-	m := captureManifest{Capture: c, Checkout: key, Checkouts: keys, Workspace: ws, Base: meta.Base, Head: work.Head, Tree: stage.Tree, Carry: carry.Digest}
+	_, ref, err := publishRefs(key, meta)
+	if err != nil {
+		return nil, err
+	}
+	tip, err := e.refTip(ctx, repo, ref)
+	if err != nil {
+		return nil, err
+	}
+	m := captureManifest{Capture: c, Checkout: key, Checkouts: keys, Workspace: ws, Base: meta.Base, Head: work.Head, Tree: stage.Tree, Carry: carry.Digest, Ref: ref, Tip: tip}
 	data, err := json.Marshal(m)
 	if err != nil {
 		return nil, err
@@ -496,20 +508,22 @@ func (e *Engine) capturedCommit(ctx context.Context, c captured, message string,
 	return commit, e.syncUnder(c.archive, settled...)
 }
 
-// publishCapturedCommit moves c's branch from the tip it reads to commit
-// when that is a fast-forward, with the objects the workspace repository
-// lacks. It leaves a branch that is gone or holds other work as it is.
+// publishCapturedCommit moves c's branch from the tip its capture read to
+// commit when that is a fast-forward, with the objects the workspace
+// repository lacks. It leaves a branch in any other state as it is.
 func (e *Engine) publishCapturedCommit(ctx context.Context, c captured, commit string) error {
 	_, ref, err := publishRefs(c.key, c.meta)
 	if err != nil {
 		return err
 	}
-	tip, err := e.refTip(ctx, c.repo, ref)
+	tip, err := e.refTip(ctx, c.repo, c.m.Ref)
 	if err != nil {
 		return err
 	}
-	// The archive borrows the workspace repository, so it holds both.
-	if tip == "" || tip == commit || !e.isAncestor(ctx, c.archive, tip, commit) {
+	// Only the branch and tip the capture read are moved: a branch since
+	// renamed, deleted, rewound or advanced is someone's later choice. The
+	// archive borrows the workspace repository, so it holds both commits.
+	if ref != c.m.Ref || tip == "" || tip != c.m.Tip || tip == commit || !e.isAncestor(ctx, c.archive, tip, commit) {
 		return nil
 	}
 	bound, err := e.workspaceBound(ctx, c.repo, defaultPublishBound)
