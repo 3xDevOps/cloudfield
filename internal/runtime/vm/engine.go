@@ -591,10 +591,11 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	for i, d := range rec.ProgramDisks {
 		programs[i] = guest.Mount{Volume: guest.VolumeProgram, Source: strconv.Itoa(i), Target: d.Target, ReadOnly: true}
 	}
+	rec.Helpers = (e.cfg.Helpers || rec.Helpers) && rec.session()
 	cfg := guest.Config{
 		Hostname: rec.Key, Mounts: slices.Concat(p.mounts, programs), Checkouts: checkouts, Sockets: p.sockets, Serves: rec.Serves, Loopbacks: p.loopbacks,
 		MemoryLimit: uint64(rec.MemoryMiB) << 20, Swap: uint64(swapBytes(rec.MemoryMiB, rec.NoSwap)), Bare: rec.Kind == vmkind.Bare,
-		Helpers: e.cfg.Helpers && rec.session(),
+		Helpers: rec.Helpers,
 	}
 	if rec.Browser.Path != "" {
 		cfg.Serves = append(cfg.Serves, guest.Socket{Port: guest.BrowserPort, Path: guest.BrowserSocket})

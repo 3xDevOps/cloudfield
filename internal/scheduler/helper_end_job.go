@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -12,7 +13,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
+
+// heldEndRetry is how long the end of a held session waits before it
+// looks at the hold again.
+const heldEndRetry = 30 * time.Second
 
 // endHelpersBeside ends the helpers in the VM of entry's session, which
 // runs. A pause of the session holds its helpers still with it, and a
@@ -29,6 +35,19 @@ func (s *Scheduler) endHelpersBeside(ctx context.Context, entry *supervised, int
 		if len(slots) == 0 {
 			return true
 		}
+		s.mu.Lock()
+		person := entry.personPaused && !entry.diskHeld && s.heldLocked(entry.runID) == nil
+		s.mu.Unlock()
+		if !person {
+			// Only a person's pause is lifted for the ends. A session that
+			// an operator, its provider or the disk guard holds stays as
+			// it is, and its end waits for the hold to lift.
+			s.updateEnd(entry, func(i *endIntent) {
+				i.RemoveError = "The session is on hold, and the subsessions beside it are ended in its sandbox, which would run for that: its end waits for the hold to lift."
+				i.RetryAt = s.cfg.Now().Add(heldEndRetry)
+			})
+			return false
+		}
 		// As a person's resume: the agent runs again only on files that
 		// hold its owner's pack.
 		if err = s.clearForeignPack(ctx, entry); err != nil {
@@ -39,13 +58,27 @@ func (s *Scheduler) endHelpersBeside(ctx context.Context, entry *supervised, int
 			s.retryEnd(entry, fmt.Errorf("resume the paused sandbox to end the subsessions beside the session: %w", err))
 			return false
 		}
-		defer func() {
-			if err := s.cfg.Runtime.Pause(ctx, cid); err != nil {
-				slog.Warn("scheduler: pause the sandbox again after the ends of the subsessions beside its session", "run", entry.runID, "error", err)
+		ended := s.endHelpersOf(ctx, entry, intent, false)
+		if err = s.cfg.Runtime.Pause(ctx, cid); err != nil {
+			// The sandbox runs, so it is not recorded as paused.
+			s.setPaused(entry, false)
+			if ended {
+				s.retryEnd(entry, fmt.Errorf("pause the sandbox again after the ends of the subsessions beside the session: %w", err))
 			}
-		}()
+			return false
+		}
+		return ended
 	}
 	return s.endHelpersOf(ctx, entry, intent, false)
+}
+
+// countUnsaved counts, on entry's end, a try that could not save a
+// helper's work. Only these spend the tries after which an end leaves
+// uncommitted files behind: a try that waited on anything else does not.
+func (s *Scheduler) countUnsaved(entry *supervised, err error) {
+	if errors.Is(err, errUnsaved) {
+		s.updateEnd(entry, func(i *endIntent) { i.Unsaved++ })
+	}
 }
 
 // helperEndsDue makes the ends of the helpers beside host that wait to try
@@ -76,8 +109,9 @@ func (s *Scheduler) endHelperSandbox(ctx context.Context, entry *supervised, int
 	if intent.Step == protocol.SandboxStepSave {
 		commit = intent.Prefix + taskLine(entry.task)
 	}
-	ended, up, err := s.endHelper(ctx, entry.runID, commit)
+	ended, up, err := s.endHelperWhere(ctx, entry.runID, commit, false, cleanupRetry{attempts: intent.Unsaved}.spent())
 	if err != nil {
+		s.countUnsaved(entry, err)
 		s.retryEnd(entry, fmt.Errorf("end the subsession beside session %s: %w", entry.helper.host, err))
 		return false
 	}
@@ -85,6 +119,42 @@ func (s *Scheduler) endHelperSandbox(ctx context.Context, entry *supervised, int
 		s.publishAgentNote(ctx, entry.workspaceID, entry.runID, "", note)
 	}
 	return true
+}
+
+// endHelperOfEnded ends the helper of a run that has ended and is not
+// supervised, whose place beside its session a restart left, before the
+// run is deleted: no row goes while the guest holds the helper. Nothing is
+// saved, as nothing of a deleted run is kept.
+func (s *Scheduler) endHelperOfEnded(ctx context.Context, run domain.RunID) error {
+	if s.cfg.HelperSlots == nil {
+		return nil
+	}
+	slot, err := s.cfg.HelperSlots.GetHelperSlot(ctx, run)
+	if errors.Is(err, store.ErrNotFound) || err == nil && slot.State == store.HelperRemoved {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("scheduler: read the place of subsession %s beside its session: %w", run, err)
+	}
+	s.mu.Lock()
+	host := s.runs[slot.Host]
+	s.mu.Unlock()
+	if host != nil {
+		// The session's own end, which ends the helper too, does not run
+		// beside this.
+		if err = host.lockLifecycle(ctx); err != nil {
+			return err
+		}
+		defer host.lifecycleMu.Unlock()
+		s.mu.Lock()
+		cid := host.containerID
+		s.mu.Unlock()
+		defer s.needGuest(cid)()
+	}
+	if err = s.endHelper(ctx, run); err != nil {
+		return fmt.Errorf("%w: subsession %s still has a place in the VM of session %s, which could not be ended: %v. Try again while that session runs, or end that session", ErrInvalidTransition, run, slot.Host, err)
+	}
+	return nil
 }
 
 // helperKeptNote is the note on a subsession whose session ended with a VM
@@ -99,16 +169,19 @@ func helperEndNote(host domain.RunID, ended helperEnded, up bool) string {
 	switch {
 	case !up:
 		lines = append(lines, fmt.Sprintf("Session %s, which this subsession ran beside, had no sandbox any more when it ended: what it had not committed and parked went with that sandbox.", host))
+	case ended.NoVM:
+		lines = append(lines, fmt.Sprintf("This server reaches no VM, so this subsession's work was not committed or parked. Files its tree held stay on the checkout disk of session %s, which it ran beside.", host))
 	case ended.NoRecord:
 		lines = append(lines, fmt.Sprintf("The VM of session %s held no record of this subsession's helper, so nothing of it was committed or parked. Files its tree held stay on that session's checkout disk.", host))
-	case ended.Uncommitted:
-		lines = append(lines, "The files this subsession had not committed when the server restarted were not kept: no commit can be started in a subsession an earlier server left.")
 	case len(ended.Dropped) > 0:
 		lines = append(lines, fmt.Sprintf("The checkout of session %s could not take this subsession's work, which was left behind.", host))
 	case ended.KeptRef != "":
 		lines = append(lines, fmt.Sprintf("Session %s had moved or removed this subsession's branch, so its work, commit %s, is in that session's checkout under %s.", host, ended.Head, ended.KeptRef))
 	case ended.Head != "":
 		lines = append(lines, fmt.Sprintf("This subsession's work, commit %s, is on its branch in the checkout of session %s.", ended.Head, host))
+	}
+	if ended.Uncommitted {
+		lines = append(lines, "The files this subsession had not committed were not kept: no commit could be made in its tree, and the tree could not be parked with them.")
 	}
 	switch {
 	case !up || ended.Head == "":

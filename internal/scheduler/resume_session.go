@@ -197,6 +197,9 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 	if !latest.Status.Terminal() {
 		return refuse(fmt.Errorf("%w: session %s is already open", ErrInvalidTransition, run))
 	}
+	if beside := s.placeBesideLocked(ctx, run); beside != nil {
+		return refuse(beside)
+	}
 	if latest.Status == domain.RunInterrupted && latest.Reason == store.RestoreBeforeCheckout {
 		return refuse(fmt.Errorf("%w: %w", ErrInvalidTransition, &protocol.Error{
 			Code: protocol.CodeInvalidState, Message: "The backup was taken before checkout finished. Start a new session.",

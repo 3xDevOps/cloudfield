@@ -17,6 +17,10 @@ import (
 // commitInHelper commits what the tree of helper id holds, as a process of
 // that helper.
 func (s *Scheduler) commitInHelper(ctx context.Context, id runtime.ID, message string) error {
+	// The runtime stops in the guest a commit this limit cuts short, so the
+	// next try's does not run beside it.
+	ctx, cancel := context.WithTimeout(ctx, defaultHelperLimits.Commit)
+	defer cancel()
 	code, _, errOut, err := s.cfg.Runtime.Exec(ctx, id, []string{"/bin/sh", "-c", helperCommitScript, "commit", message}, s.cfg.WorktreeMount)
 	if err == nil && code != 0 {
 		err = fmt.Errorf("git exited %d: %s", code, strings.TrimSpace(errOut))
@@ -109,7 +113,7 @@ func (s *Scheduler) publishHelper(ctx context.Context, entry *supervised, commit
 	var parked guest.Parked
 	err = ender.call(ctx, ender.limits.Quiesce, func(ctx context.Context) error { return g.QuiesceHelper(ctx, ref) })
 	if err == nil {
-		parked, err = ender.park(ctx, ref, string(slot.Run), false)
+		parked, _, err = ender.park(ctx, ref, string(slot.Run), false)
 	}
 	if thawErr := ender.call(ctx, ender.limits.Thaw, func(ctx context.Context) error { return g.FreezeHelper(ctx, ref, false) }); thawErr != nil {
 		// A helper left held still answers no prompt. Its end thaws it, or

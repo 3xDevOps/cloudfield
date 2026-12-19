@@ -139,7 +139,7 @@ func (e *supervised) releaseHoldLocked() string {
 		return "a spare session"
 	case e.helper != nil:
 		return "a subsession that runs beside its session, with no sandbox of its own"
-	case len(e.helpers) > 0:
+	case e.sharesVMLocked():
 		return "a subsession runs beside it, in its sandbox"
 	case !e.status.Live():
 		return "a session that is not open"

@@ -394,9 +394,28 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		// The session's record shows it awake once the launch returns.
 		defer awake.release()
 	}
-	if sp != nil || reserved != "" || s.cfg.Helpers == nil {
+	if sp != nil || reserved != "" || s.cfg.Helpers == nil || !s.cfg.PlaceHelpers {
 		// A spare, and a subsession reserved under one, has a VM of its own.
+		if opts.HelperHost != "" && (sp != nil || reserved != "") {
+			slog.Info("scheduler: subsession takes a VM of its own", "session", opts.HelperHost, "reason", "a spare VM was reserved for it when it was accepted")
+		}
 		opts.HelperHost = ""
+	}
+	// provisioning is set once the launch's entry holds the place.
+	provisioning := false
+	if host := opts.HelperHost; host != "" {
+		if s.holdHelperPlace(host) {
+			defer func() {
+				if !provisioning {
+					s.mu.Lock()
+					s.dropHelperHoldLocked(host)
+					s.mu.Unlock()
+				}
+			}()
+		} else {
+			slog.Info("scheduler: subsession takes a VM of its own", "session", host, "reason", "the session takes no subsession beside it now, or its places are taken")
+			opts.HelperHost = ""
+		}
 	}
 	// A launch that may claim the member's spare captures its base first:
 	// the claim needs it, and takes no admission of its own.
@@ -523,6 +542,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		return nil, fmt.Errorf("session %s failed: %w", run.ID, choiceErr)
 	}
 	s.noteLaunchChoice(ctx, run, member, opts)
+	provisioning = true
 	if err := s.provision(ctx, run, ws, actor, argv, profile, sp, opts.Branch, opts.HelperHost); err != nil {
 		return nil, err
 	}
@@ -536,7 +556,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.Workspace, actor *domain.Member, argv []string, profile harness.Profile, sp *spare, branch string, beside domain.RunID) error {
 	var helper *helperSandbox
 	if beside != "" {
-		helper = &helperSandbox{host: beside}
+		helper = &helperSandbox{host: beside, held: true}
 	}
 	entry := &supervised{
 		helper:      helper,
@@ -563,6 +583,9 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 	err := s.transitionLocked(ctx, run.ID, run.WorkspaceID, domain.RunQueued, domain.RunProvisioning, "", actor.ID)
 	if err == nil {
 		s.runs[run.ID] = entry
+	}
+	if err != nil {
+		s.dropHeldPlaceLocked(entry)
 	}
 	s.mu.Unlock()
 	if err != nil {
@@ -1274,7 +1297,7 @@ func (s *Scheduler) failContainer(ctx context.Context, entry *supervised, cid ru
 	s.dropLaunchHold(entry.runID)
 	var derr error
 	if entry.helper != nil {
-		_, _, derr = s.endHelper(context.WithoutCancel(ctx), entry.runID, "")
+		derr = s.endHelper(context.WithoutCancel(ctx), entry.runID)
 	} else {
 		derr = s.cfg.Runtime.Destroy(context.WithoutCancel(ctx), cid)
 	}
@@ -1347,6 +1370,7 @@ func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cau
 	slog.Error("scheduler: provisioning failed", "run", run.ID, "error", cause)
 	s.mu.Lock()
 	entry := s.runs[run.ID]
+	s.dropHeldPlaceLocked(entry)
 	// A stop that already ended the launch is not asked again.
 	killed := entry != nil && (errors.Is(cause, errKillRequested) && entry.killRequested || entry.killStandsLocked())
 	var killActor domain.MemberID

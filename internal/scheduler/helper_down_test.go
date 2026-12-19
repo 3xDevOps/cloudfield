@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -20,7 +21,7 @@ func newHelperVMEnv(t *testing.T) (*testEnv, *checkoutVMs, *fakeHelperVMs) {
 	t.Helper()
 	vms := &fakeHelperVMs{guest: &fakeHelperGuest{}, mains: map[runtime.ID]runtime.ExecSpec{}}
 	e, vr, _, _ := newVMEnv(t, func(cfg *Config) {
-		cfg.Helpers, cfg.HelperRoom = vms, 4
+		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = vms, true, 4
 		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
 	})
 	vms.rt, vms.down = vr.fakeRuntime, func(host domain.RunID) bool { return !vr.serves(host) }
@@ -142,6 +143,7 @@ func TestAServerRestartBootsAStoppedVMToEndItsSubsession(t *testing.T) {
 	stopVM(t, e, vr, parent.ID)
 
 	next := e.startNextACP(t)
+	next.drainOne(t.Context())
 	waitFor(t, "the session and its subsession to end as interrupted", func() bool {
 		next.drainOne(t.Context())
 		p, pErr := e.db.GetRun(t.Context(), parent.ID)
@@ -159,5 +161,55 @@ func TestAServerRestartBootsAStoppedVMToEndItsSubsession(t *testing.T) {
 	}
 	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
 		t.Fatalf("slot after the restart = %+v, want removed", slot)
+	}
+}
+
+// A session's end that waits to try again, and whose VM stops meanwhile,
+// finds on its next try that the VM stopped and boots it to end the
+// subsession beside it.
+func TestAWaitingEndWhoseVMStoppedBootsItOnItsNextTry(t *testing.T) {
+	t.Parallel()
+	e, vr, vms := newHelperVMEnv(t)
+	parent := e.launchACP(t, "lead the work")
+	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, child.ID)
+	tree := string(child.ID)
+	vms.guest.mu.Lock()
+	vms.guest.fail = func(call string, made int) error {
+		if call == "park "+tree && made == 0 {
+			return errors.New("guest: the checkout cannot take the branch")
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+	_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[parent.ID]
+	e.sched.mu.Unlock()
+	if entry == nil || entry.end == nil || entry.end.Unsaved != 1 {
+		t.Fatalf("the session's end = %+v, want one that waits for its next try", entry)
+	}
+	boots := vr.boots.Load()
+
+	stopVM(t, e, vr, parent.ID)
+	e.sched.updateEnd(entry, func(i *endIntent) { i.RetryAt = time.Time{} })
+	e.sched.mu.Lock()
+	done := e.sched.goEndLocked(entry)
+	e.sched.mu.Unlock()
+	<-done
+	if got := vr.boots.Load() - boots; got == 0 {
+		t.Fatal("the session's VM was not booted for its end")
+	}
+	if got, want := vms.guest.made(), []string{"park " + tree, "copy", "remove"}; !slices.Equal(got[len(got)-len(want):], want) {
+		t.Fatalf("guest calls = %v, want the end in the booted VM to finish with %v", got, want)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
+		t.Fatalf("slot after the session's end = %+v, want removed", slot)
+	}
+	if p, pErr := e.db.GetRun(t.Context(), parent.ID); pErr != nil || !p.Status.Terminal() {
+		t.Fatalf("session = %+v, %v; want ended", p, pErr)
 	}
 }

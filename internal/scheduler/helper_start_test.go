@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,9 +43,14 @@ type fakeHelperVMs struct {
 	// down reports a session whose VM does not run: its guest answers
 	// nothing.
 	down func(domain.RunID) bool
+	// unbounded counts the lookups of a guest made with no deadline.
+	unbounded atomic.Int32
 }
 
-func (f *fakeHelperVMs) HelperGuest(_ context.Context, host domain.RunID) (HelperGuest, error) {
+func (f *fakeHelperVMs) HelperGuest(ctx context.Context, host domain.RunID) (HelperGuest, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		f.unbounded.Add(1)
+	}
 	if f.down != nil && f.down(host) {
 		return nil, errors.New("fake vm runtime: the VM is not running")
 	}
@@ -101,7 +107,7 @@ func newHelperEnv(t *testing.T) (*testEnv, *acpRuntime, *fakeHelperVMs) {
 	t.Helper()
 	vms := &fakeHelperVMs{guest: &fakeHelperGuest{}, mains: map[runtime.ID]runtime.ExecSpec{}}
 	e, rt := newACPEnv(t, func(cfg *Config) {
-		cfg.Helpers, cfg.HelperRoom = vms, 4
+		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = vms, true, 4
 		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
 	})
 	vms.rt = rt.fakeRuntime
@@ -623,7 +629,8 @@ func TestAnEndLeavesBehindWhatAHelperWithNoEnvironmentDidNotCommit(t *testing.T)
 	rt.mu.Unlock()
 	tree := string(child.ID)
 	vms.guest.mu.Lock()
-	vms.guest.parked = guest.Parked{Dropped: true}
+	// The guest's reply to a discard that left the branch as it was.
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
 	vms.guest.fail = func(call string, _ int) error {
 		if call == "park "+tree {
 			return errors.New("guest: the tree has uncommitted files")
@@ -647,8 +654,8 @@ func TestAnEndLeavesBehindWhatAHelperWithNoEnvironmentDidNotCommit(t *testing.T)
 	if ran {
 		t.Fatal("a commit was started in a helper whose environment the VM's record does not hold")
 	}
-	if note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "had not committed when the server restarted were not kept") {
-		t.Fatalf("note on the subsession = %q, want it to say its uncommitted files were not kept", note)
+	if note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "commit 0a1b2c3") || !strings.Contains(note, "had not committed were not kept") {
+		t.Fatalf("note on the subsession = %q, want it to name the commit and say its uncommitted files were not kept", note)
 	}
 	if got, getErr := e.db.GetRun(t.Context(), parent.ID); getErr != nil || got.Status.Terminal() {
 		t.Fatalf("session = %+v, %v; want it open", got, getErr)

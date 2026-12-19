@@ -13,45 +13,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// runsHelpersLocked reports a session whose VM answers and is not on its
-// way out, so a helper can start or go on beside it. The caller holds
-// Scheduler.mu.
-func (e *supervised) runsHelpersLocked() bool {
-	return e.containerID != "" && !e.gone && !e.paused && !e.asleep() && !e.endingLocked() &&
-		(e.status == domain.RunRunning || e.status == domain.RunNeedsAttention)
-}
-
-// holdHelperLocked records run as a helper beside e. The caller holds
-// Scheduler.mu.
-func (e *supervised) holdHelperLocked(run domain.RunID) {
-	if e.helpers == nil {
-		e.helpers = map[domain.RunID]struct{}{}
-	}
-	e.helpers[run] = struct{}{}
-}
-
-// countHelpers gives each session a server took up the helpers the stored
-// places say run beside it.
-func (s *Scheduler) countHelpers(ctx context.Context) {
-	if s.cfg.HelperSlots == nil {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	// Read under the lock, which the end of a helper takes after it wrote
-	// the place as removed.
-	slots, err := s.cfg.HelperSlots.LiveHelperSlots(ctx)
-	if err != nil {
-		slog.Warn("scheduler: recovery: list the subsessions beside sessions", "error", err)
-		return
-	}
-	for _, slot := range slots {
-		if host := s.runs[slot.Host]; host != nil {
-			host.holdHelperLocked(slot.Run)
-		}
-	}
-}
-
 // nameHelperHost completes sc, the record of run, with the session run is
 // a helper beside where the record does not say: a server from before the
 // record held it placed that helper.
@@ -126,6 +87,9 @@ func (s *Scheduler) attachHelper(ctx context.Context, entry *supervised, sc side
 	if slot.State != store.HelperPlaced || hr.HelperID(slot.Host, ref) != entry.containerID {
 		return fmt.Errorf("its place is %s, for life %s", slot.State, slot.Incarnation)
 	}
+	s.mu.Lock()
+	entry.helper.ref = ref
+	s.mu.Unlock()
 	kept, err := hr.HelperEnvKept(entry.containerID)
 	if err != nil {
 		return fmt.Errorf("read whether its environment is kept: %w", err)
@@ -181,7 +145,7 @@ func (s *Scheduler) endLeftHelper(ctx context.Context, run domain.RunID) {
 		return
 	}
 	if err == nil {
-		_, _, err = s.endHelper(ctx, run, "")
+		err = s.endHelper(ctx, run)
 	}
 	if err != nil {
 		slog.Warn("scheduler: recovery: end a subsession that did not start beside its session", "run", run, "error", err)

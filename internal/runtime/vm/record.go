@@ -136,6 +136,10 @@ type record struct {
 	// restore resumed the saved state, which matches the disks only while
 	// none of those times has moved; unset until a restore resumes it.
 	Resumed map[string]int64 `json:"resumed,omitempty"`
+	// Helpers means a boot of the VM ran helpers beside its session. Every
+	// later boot does too, whatever Config.Helpers says by then: the VM's
+	// disks may hold helpers, which only such a guest places again and ends.
+	Helpers bool `json:"helpers,omitempty"`
 	// Frozen means Pause froze the session's processes, which stay frozen
 	// through a save and restore until Resume or the next boot.
 	Frozen bool `json:"frozen,omitempty"`

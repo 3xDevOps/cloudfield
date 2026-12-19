@@ -264,7 +264,7 @@ func (s *Scheduler) retryDestroyPendingLocked(ctx context.Context, entry *superv
 		s.mu.Unlock()
 		return nil
 	}
-	cid := entry.containerID
+	cid, helper := entry.containerID, entry.helper != nil
 	s.mu.Unlock()
 	cause := cleanupLookupError
 	defer func() {
@@ -272,13 +272,15 @@ func (s *Scheduler) retryDestroyPendingLocked(ctx context.Context, entry *superv
 			s.recordCleanupError(entry, cause)
 		}
 	}()
-	if entry.helper != nil {
-		// What a helper's failed start left is its place in its session's
-		// VM, which no removal of a sandbox frees.
+	if helper {
+		// A helper has no sandbox to destroy: its place in its session's
+		// VM is ended, and nothing of a start that failed is saved.
 		cause = cleanupRuntimeError
-		if _, _, err := s.endHelper(ctx, entry.runID, ""); err != nil {
-			return fmt.Errorf("end the helper a failed start left: %w", err)
+		if err = s.endHelper(ctx, entry.runID); err != nil {
+			return fmt.Errorf("end the subsession's place beside session %s: %w", entry.helper.host, err)
 		}
+		cause = cleanupStateError
+		return s.finishDestroyPending(ctx, entry)
 	}
 	if cid == "" {
 		found, err := s.cfg.Runtime.FindByCreationKey(ctx, string(entry.runID))

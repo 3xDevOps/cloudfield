@@ -32,7 +32,9 @@ const endKindEnding = "ending"
 // made. Prefix starts its commit message. Accept is Mark complete's
 // acceptance, written with the status. BootTries counts the boots for its
 // commit that host memory refused, BootError is the last refusal's or
-// failed boot's error. Failures counts other failed attempts, RemoveError
+// failed boot's error. Unsaved counts the tries that could not save the
+// work of a subsession beside the session. Failures counts other failed
+// attempts, RemoveError
 // holds the latest error and RetryAt sets the next try. Left marks the end
 // of a sandbox an earlier server kept for a session that had ended. Disk
 // marks a release at the session's disk limit, which freezes the sandbox
@@ -50,6 +52,7 @@ type endIntent struct {
 	Published   string           `json:"published,omitempty"`
 	BootTries   int              `json:"boot_tries,omitempty"`
 	BootError   string           `json:"boot_error,omitempty"`
+	Unsaved     int              `json:"unsaved,omitempty"`
 	Failures    int              `json:"failures,omitempty"`
 	RemoveError string           `json:"remove_error,omitempty"`
 	RetryAt     time.Time        `json:"retry_at,omitzero"`
@@ -270,7 +273,21 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	// beside its session are ended once the save has booted it.
 	down := asleep || entry.exitObserved
 	paused := entry.paused
+	shares := entry.sharesVMLocked()
 	s.mu.Unlock()
+	if shares && !down && !paused && cid != "" && intent.Failures+intent.Unsaved > 0 {
+		// A VM that stopped while this end waited for its next try left
+		// no exit on record: the run was the end's by then. A stop the
+		// runtime confirms sends the end through the boot, as the end of
+		// any session whose VM stopped.
+		probe, cancel := context.WithTimeout(ctx, s.cfg.ExitProbeTimeout)
+		st, err := s.cfg.Runtime.Wait(probe, cid)
+		cancel()
+		if err == nil {
+			s.recordExitObserved(entry, st.Code)
+			down, frozen = true, true
+		}
+	}
 	if !helper && !spare && !down && !s.endHelpersBeside(ctx, entry, &intent, cid, paused) {
 		return
 	}

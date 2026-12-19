@@ -2232,10 +2232,14 @@ its next quiesce need a copy again.
 
 ### Placing a subsession as a helper
 
-The server runs a subsession as a helper only when it is started with
+The server places a subsession as a helper only when it is started with
 `-shared-helpers`, which is off by default and sets `vm.Config.Helpers`.
 `-helpers-per-vm` (default 4, from 1 to 64) is how many helpers one VM
 holds. Both are read once, at start.
+
+The switch gates new places only. A VM that booted with helpers boots with
+them from then on (`helpers` in its record), and a server started without
+the switch still reaches the guest to end a helper placed before.
 
 `placeHelper` (`internal/scheduler/helper_place.go`) decides. It returns the
 reason a subsession takes a VM of its own, or nothing when it runs beside
@@ -2258,12 +2262,26 @@ its parent. A subsession takes a VM of its own when:
   permission but Isolated. The mounts and namespaces between a helper and
   its session do not hold against root;
 - the VM holds as many helpers as `-helpers-per-vm`, or as the parent may
-  have live.
+  have live;
+- the parent is changing account or mode, or is ending, or its last place
+  is held by another launch (`holdHelperPlace`). The launch logs the
+  reason;
+- a spare VM was reserved for it when it was accepted, because the VM was
+  full or its guest did not answer then. The launch takes the spare and
+  logs the reason.
 
 `internal/children` asks twice: when the subsession is accepted, so one
 that needs no VM takes no spare, and again once its launch knows the
 account and login it ends on, under the lock a handoff takes. The second
 answer holds: the launch carries `LaunchOptions.HelperHost`.
+
+From that answer until the helper's row is written the launch holds a
+place on the parent (`holdHelperPlace`). A held place counts toward the
+VM's room, and the parent refuses what would move or rebuild its VM as it
+does for a helper. `startHelper` runs under the run's lifecycle lock, which
+the parent's end takes for each helper, and reads the parent again before
+it writes the row: a parent that changed owner, account, login, agent,
+mode or permission since fails the start.
 
 A launch with a host reserves no room and creates no sandbox. It makes the
 run's checkout record, which reserves the branch and gets no disk, and then
@@ -2291,13 +2309,19 @@ session's user. No terminal is opened in a helper.
 The end of the run commits what its tree holds, as a process of the
 helper, and then makes the guest's calls in their order, each under a
 deadline and repeated when the deadline cut it short: `QuiesceHelper`,
-`Park`, `CopyHelperHome`, `RemoveHelper`. A quiesce that fails is followed
-by a thaw and never by a park. A park the checkout refuses keeps the end
-waiting, unless the end does not save the run's work. A file of the
-conversations the home refuses is left behind and named in a note on the
-run, with where the work is: on the run's branch in the parent's checkout,
-or under the ref `Park` kept it at. A start that fails after step 1 ends
-the same way. The row ends `removed` and frees its place.
+`Park`, `CopyHelperHome`, `RemoveHelper`. Finding the guest has 30 seconds
+and the commit one minute; the runtime kills in the guest a helper's
+command whose caller stopped waiting. A quiesce that fails is followed by a
+thaw and never by a park. A file of the conversations the home refuses is
+left behind and named in a note on the run, with where the work is: on the
+run's branch in the parent's checkout, or under the ref `Park` kept it at.
+The row ends `removed` and frees its place.
+
+A start that fails after step 1 ends the same way, without a commit. Where
+the guest does not answer then, the row is moved to `ending` and the run
+is kept as one whose sandbox could not be removed (`destroyPending`): the
+retry of that, and a server that starts, end the place as a helper's and
+never destroy a sandbox by the helper's ID.
 
 The run's branch in the workspace's repository moves only by a publish
 from the parent's checkout: the run has no checkout of its own
@@ -2324,10 +2348,9 @@ commit, or removes it.
 
 The end of a session ends each helper in its VM first, the same way and
 before the VM is frozen or saved. An end that saves the session's work
-commits and parks each helper's, and a park that is refused keeps the
-session's end waiting for its next try. An end that does not save leaves
-behind what the checkout cannot take. A subsession takes no place beside a
-session whose end has begun.
+commits and parks each helper's. An end that does not save parks with
+discard, which leaves behind what the checkout cannot take. A subsession
+takes no place beside a session whose end has begun.
 
 The guest keeps its record of each helper on the VM's data disk and the
 helper's tree on the session's checkout disk, so a VM that boots again
@@ -2337,44 +2360,70 @@ not `removed` (`saveForEnd`), ends each helper in it as above, and then
 saves the session's own work. Where the boot is refused, the end keeps
 the session's checkout, closes each row without a call to the guest, and
 notes on the subsession that its files stay with that checkout: nothing
-committed or parked them.
+committed or parked them. An end that tries again asks the runtime first
+whether the VM of a session with helpers still runs: a stop the runtime
+confirms is recorded, and the end takes this path.
 
-An end does not wait on a state it can leave (`endHelperWhere`):
+A saving end leaves nothing of a helper behind while it has tries left
+(`endHelperWhere`):
 
-- A row still `starting` is ended without a commit and leaves behind what
-  the checkout cannot take: no subsession worked in its tree.
 - A saving end that finds the row `ending`, left by an end that did not
   finish, thaws the helper, moves the row back to `placed` and commits
-  what the tree holds now, then runs the order again.
+  what the tree holds now, then runs the order again. After a thaw that
+  fails it starts no commit.
 - A commit the guest refuses with `FAILED_PRECONDITION` is tried once
-  more after a thaw. Refused again, the helper's tree was never cut and
-  nothing ran in it: the end goes on without a commit and leaves behind
-  what the checkout cannot take.
+  more after a thaw. Refused again, the helper takes no process, and the
+  end parks the tree as it is: the guest parks a tree that was never cut
+  as empty, and refuses one that holds uncommitted files.
+- A commit that fails, and a park the guest refuses, end the try with
+  nothing left behind. The end tries again with the backoff of every end
+  and counts these tries on their own (`unsaved` in the end's record).
+  After six of them the end goes on: it parks with discard, and the note
+  on the subsession names the commit its branch is at and says the files
+  it had not committed were not kept.
+- A row still `starting` is ended without a commit and with discard: no
+  subsession worked in its tree.
+
+An end does not wait on a state it can leave:
+
 - A helper the guest answers `NOT_FOUND` for at the quiesce has no record
-  in the VM: the row is closed, and a note on the subsession says nothing
-  of it was committed or parked.
+  in the VM: the row is closed. The note on the subsession names the
+  commit an earlier park recorded in the row, or says nothing of it was
+  committed or parked.
 - A helper the guest answers `FAILED_PRECONDITION` for at the quiesce is
   one it is removing: a `RemoveHelper` did not finish. The end makes the
-  removal again and closes the row. The guest refuses that removal for
-  any other helper it gives the code for.
-- A pause of the session holds its helpers still with it, and a commit is
-  a process in the helper. The end of a paused session that has a helper
-  resumes the VM for the helpers' ends and pauses it again for its own
-  (`endHelpersBeside`). The end of a subsession beside a paused session
-  waits, and is due as soon as the session is resumed or its own end has
-  removed the helper.
+  removal again and closes the row, and the note names the commit the
+  earlier park recorded. The guest refuses that removal for any other
+  helper it gives the code for.
+- A server that reaches no VM closes the row without a call, and the note
+  says the files stay on the session's checkout disk.
+
+A pause of the session holds its helpers still with it, and a commit is a
+process in the helper (`endHelpersBeside`):
+
+- The end of a session a person paused resumes the VM for the helpers'
+  ends and pauses it again for its own. A VM that cannot be paused again
+  is recorded as running, and the end tries again.
+- A session that the disk guard, an operator or its provider holds is not
+  resumed. Its end waits for the hold to lift, looks again every 30
+  seconds and spends no try.
+- The end of a subsession beside a paused session waits, and is due as
+  soon as the session is resumed or its own end has removed the helper.
 
 A commit is started only in a helper whose environment the VM's record
-holds (`helper_env`): the VM runtime starts no process in any other.
+holds (`helper_env`): the VM runtime starts no process in any other. The
+end of a helper without it parks with discard at once, with the same note.
 
 While a row is not `removed`, its host cannot change owner (`run.handoff`
 refuses), and neither the host nor the helper is put to sleep or released
 while idle. The host and the helper also refuse what would move or rebuild
 the VM (`sharedVMRefusalLocked`): a mode switch, a change of account and
-the start of a new sandbox. A person's pause of the host freezes its
-helpers with it. What a helper sends leaves by the VM's network device
-under the VM's address, so the host's egress rules and proxy check and
-note it as the session's.
+the start of a new sandbox. A server that starts reads the live rows
+before it takes up any session (`readLeftHelpers`), so these hold after a
+restart too. A person's pause of the host freezes its helpers with it.
+What a helper sends leaves by the VM's network device under the VM's
+address, so the host's egress rules and proxy check and note it as the
+session's.
 
 Two things outlive the server for a helper besides its row. The VM's
 record (`vm.json`) holds, under `helper_env`, the environment of each
@@ -2416,6 +2465,13 @@ outcome and reason of a lost sandbox, and does not remove the VM
 unbooted (`finishRecoveredExit`). An end of the helper's own that waited
 on the stopped VM is due as soon as the session's end has removed the
 helper.
+
+A run whose row is not `removed` is not opened again in a sandbox of its
+own: `run.resume` refuses and names the two ways to end the place, the end
+of the session it ran beside or the deletion of the subsession. Deleting
+such a run ends its helper in the guest first, without a commit, and is
+refused with the guest's error while that cannot be done: no row goes
+while the guest holds the helper.
 
 ## Versions
 
