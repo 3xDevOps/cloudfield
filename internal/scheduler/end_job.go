@@ -432,7 +432,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			s.updateEnd(entry, func(i *endIntent) { i.Step, i.Captured = protocol.SandboxStepRemove, nil })
 		}
 	}
-	if intent.Captured != nil && intent.Published == "" && !s.publishCaptured(ctx, entry, &intent, cid) {
+	if intent.Captured != nil && !s.publishCaptured(ctx, entry, &intent, cid) {
 		return
 	}
 	if !s.writeEnd(ctx, entry) {

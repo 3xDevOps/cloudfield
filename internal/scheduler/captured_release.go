@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -230,65 +231,104 @@ func (s *Scheduler) releaseCaptured(ctx context.Context, entry *supervised, inte
 
 // publishCaptured makes the final commit of the release of entry's
 // sandbox cid from the work intent.Captured names, once its removal is
-// recorded, and then drops the checkout images that work replaces. A
-// failure keeps the VM as it sleeps and the release recorded, to try
-// again: a publish may have moved some branches already, so this release
-// never boots the VM, and nothing is removed. PublishCaptured makes the
-// same commit however often it runs.
+// recorded, and then, on every try, retires each earlier parked image of
+// its checkouts, which a start would restore over that commit. It
+// reports whether the release goes on to removal. A failure keeps the VM
+// asleep and the release recorded, to try again: a publish may have
+// moved some branches already, so this release never boots the VM.
+// PublishCaptured makes the same commit however often it runs. Work the
+// workspace refuses for good is parked whole instead (parkCaptured).
 func (s *Scheduler) publishCaptured(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID) bool {
-	run, c := entry.runID, *intent.Captured
+	if intent.Park != nil {
+		return true
+	}
 	err := errors.New("scheduler: captured work is unavailable")
 	var r *domain.Run
-	var receipts []artifact.Receipt
 	if s.capturing() {
-		r, err = s.cfg.Store.GetRun(ctx, run)
+		r, err = s.cfg.Store.GetRun(ctx, entry.runID)
 	}
-	if err == nil {
-		receipts, _, err = s.checkCaptured(ctx, r, c)
+	if err == nil && intent.Published == "" {
+		if err = s.commitCaptured(ctx, entry, intent, r, cid); errors.Is(err, gitengine.ErrCapturePublishBound) {
+			return s.parkCaptured(ctx, entry, intent, r, err)
+		}
+	}
+	if err == nil && s.parks != nil {
+		err = s.parks.SupersedeParks(ctx, entry.runID, checkoutKeys(r))
+	}
+	if err != nil {
+		s.retryEnd(entry, fmt.Errorf("release the captured work: %w", err))
+		return false
+	}
+	return true
+}
+
+// commitCaptured publishes the work intent.Captured names, still the
+// stored capture of r and of its VM cid stopped at that wake, and
+// records the commit.
+func (s *Scheduler) commitCaptured(ctx context.Context, entry *supervised, intent *endIntent, r *domain.Run, cid runtime.ID) error {
+	c := *intent.Captured
+	receipts, _, err := s.checkCaptured(ctx, r, c)
+	if err != nil {
+		return err
 	}
 	// A VM gone since the removal was recorded can no longer run.
-	if err == nil && cid != "" {
-		if err = s.stoppedAtWake(ctx, cid, c.Wake); errors.Is(err, runtime.ErrNotFound) {
-			err = nil
+	if cid != "" {
+		if err = s.stoppedAtWake(ctx, cid, c.Wake); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+			return err
+		}
+	}
+	var git []artifact.Receipt
+	for _, receipt := range receipts {
+		if receipt.Kind != "state" {
+			git = append(git, receipt)
 		}
 	}
 	var res finalResult
-	if err == nil {
-		var git []artifact.Receipt
-		for _, receipt := range receipts {
-			if receipt.Kind != "state" {
-				git = append(git, receipt)
-			}
-		}
-		message, author, key := s.commitIdentity(ctx, r, intent.Prefix+taskLine(entry.task))
-		publishCtx, cancel := context.WithTimeout(ctx, finalCommitTimeout+finalPublishTimeout)
-		res.committed, err = s.capture.PublishCaptured(publishCtx, r, git, message, author, key)
-		cancel()
-		if err == nil && res.committed == "" {
-			err = errors.New("scheduler: no commit was made of the captured work")
-		}
+	message, author, key := s.commitIdentity(ctx, r, intent.Prefix+taskLine(entry.task))
+	publishCtx, cancel := context.WithTimeout(ctx, finalCommitTimeout+finalPublishTimeout)
+	res.committed, err = s.capture.PublishCaptured(publishCtx, r, git, message, author, key)
+	cancel()
+	if err == nil && res.committed == "" {
+		err = errors.New("scheduler: no commit was made of the captured work")
 	}
 	if err != nil {
-		s.retryEnd(entry, fmt.Errorf("publish the captured work: %w", err))
-		return false
+		return err
 	}
 	res.published = res.committed
 	recordCtx, cancel := context.WithTimeout(ctx, finalizeTimeout)
-	s.recordFinal(recordCtx, run, res)
+	s.recordFinal(recordCtx, r.ID, res)
 	cancel()
 	s.mu.Lock()
-	if s.runs[run] == entry {
+	if s.runs[r.ID] == entry {
 		entry.evidenceIdentity = finishCaptureIdentity(entry.evidenceIdentity, res.published, res.committed, entry.exitCode)
 	}
 	s.mu.Unlock()
 	intent.Published = res.published
 	s.updateEnd(entry, func(i *endIntent) { i.Published = res.published })
-	// As saveForEnd lets a verified carry drop the images it replaced.
-	if s.parks != nil {
-		if err = s.parks.SupersedeParks(ctx, run, checkoutKeys(r)); err != nil {
-			slog.Info("scheduler: keep the parked checkout images", "run", run, "error", err)
-		}
+	return nil
+}
+
+// parkCaptured parks every checkout of r whole, as a release whose work
+// proof fails does, when the workspace refuses for good the publish of
+// its captured work, cause, even after some checkouts were published.
+// The decision is on disk before the removal, which parks the checkouts
+// under the capture's wake and state checks; the new park replaces any
+// earlier one, and nothing retires it.
+func (s *Scheduler) parkCaptured(ctx context.Context, entry *supervised, intent *endIntent, r *domain.Run, cause error) bool {
+	if s.images == nil || s.parks == nil || s.cfg.StateObjects == nil {
+		s.retryEnd(entry, fmt.Errorf("release the captured work: %w", cause))
+		return false
 	}
+	req := &parkRequest{
+		Generation: r.VMGeneration, At: s.cfg.Now().UTC(),
+		Reason: publicRunStatusReason(gitengine.ReasonText(cause)),
+	}
+	if err := s.persistEnd(entry, func(i *endIntent) { i.Park = req }); err != nil {
+		s.retryEnd(entry, fmt.Errorf("record the park of the captured work: %w", errors.Join(cause, err)))
+		return false
+	}
+	slog.Info("scheduler: the captured work cannot be published; parking the checkouts", "run", r.ID, "error", cause)
+	intent.Park = req
 	return true
 }
 
