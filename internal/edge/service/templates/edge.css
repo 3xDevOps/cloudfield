@@ -1,4 +1,4 @@
-/* The dashboard's dark theme and geometry (web/src/index.css, docs/styles.md),
+/* The dashboard's dark theme and geometry (web/src/index.css, engineering/design-system/tokens.md),
    named as the app names them: colours, radii, shadows, the type scale and
    the control heights of Button, Input, InsetList, Callout and Badge.
    internal/connector/authorize.go mirrors the colours. */

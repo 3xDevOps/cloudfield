@@ -46,7 +46,7 @@ In practice, across docs, CLI output, and dashboard copy:
 - Put the actions people use most on the surface, as visible buttons and
   controls beside what they act on. Overflow menus are for rare actions,
   never the only way to a common one
-  ([engineering/styles.md](engineering/styles.md#surface-the-common-actions)).
+  ([engineering/design-system/controls.md](engineering/design-system/controls.md#surface-the-common-actions)).
 
 ## Before changing code
 

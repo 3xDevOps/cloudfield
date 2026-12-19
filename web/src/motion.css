@@ -329,7 +329,7 @@
 
   /* The live row: a light band crosses muted text, then rests for the
      remainder of the period. Only transforms move it, so it stays on the
-     compositor (docs/styles.md, "Session state and motion"). */
+     compositor (engineering/design-system/motion.md, "What may animate"). */
   .live-shimmer {
     position: relative;
     overflow: clip;

@@ -95,7 +95,7 @@ const rules: Rule[] = [
   },
   {
     name: 'token names',
-    why: 'These colour names are not tokens and render nothing; use the names in index.css (docs/styles.md).',
+    why: 'These colour names are not tokens and render nothing; use the names in index.css (engineering/design-system/tokens.md).',
     pattern:
       /(?<![\w-])(?:bg|text|border(?:-[trblxy])?|ring|outline|divide|fill|stroke|placeholder)-(?:background|foreground|card|popover|sidebar|primary|secondary|muted-foreground|destructive|input|ring|border|toolbar-hover|field|state-(?:attention|success|warn|waiting|needs-attention|idle))\b/,
     legacy: [],

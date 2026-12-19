@@ -76,8 +76,6 @@ stays_line() {
 stays 'web/src/store/session-rows\.ts' '/\^\(\?:Aether\|Cloudfield\) has' # the dashboard: wake prompts in older sessions' history
 stays 'web/src/index\.css' "'Aether Symbols'" # browsers: the bundled symbol font's family
 stays 'web/src/index\.css' "'Aether Nerd Symbols'" # browsers: the bundled Nerd symbol font's family
-stays 'engineering/styles\.md' '`Aether Symbols`' # people matching index.css: the font family
-stays 'engineering/styles\.md' '`Aether Nerd Symbols`' # people matching index.css: the font family
 stays 'docs/edge\.md' "[\`']Aether-Edge-Version" # edges and servers: an edge header, rename plan "What stays"
 stays 'docs/edge\.md' "[\`']Aether-Edge-Browser" # edges and servers: an edge header, rename plan "What stays"
 stays 'docs/edge\.md' "[\`']Aether-Edge-Relay-Origin" # edges and servers: an edge header, rename plan "What stays"
