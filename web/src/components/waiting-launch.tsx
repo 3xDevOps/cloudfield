@@ -131,7 +131,7 @@ export function WaitingLaunch({ runId, fallback }: { runId: string; fallback: Re
   const Icon = over ? CircleX : Hourglass
   return (
     <section aria-label={heading[launch.state]} className="flex h-full min-w-0 w-full items-start px-3 py-3 sm:px-4 sm:py-4">
-      <div className={`min-w-0 w-full max-w-3xl border-l-2 px-3 py-2.5 sm:px-4 ${over ? 'border-state-failed bg-state-failed/10' : 'border-state-paused bg-state-paused/10'}`}>
+      <div className={`min-w-0 w-full max-w-3xl rounded-card px-3.5 py-3 sm:px-4 ${over ? 'bg-state-failed-soft' : 'bg-state-paused-soft'}`}>
         <div className="flex min-w-0 items-start gap-2.5">
           <Icon className={`mt-0.5 size-4 shrink-0 ${over ? 'text-state-failed' : 'text-state-paused'}`} aria-hidden />
           <div className="min-w-0 flex-1">
@@ -228,7 +228,7 @@ function AwakeHolders() {
   return (
     <>
       <p className="mt-1.5 text-ui-sm leading-5">
-        <span className="text-muted">Awake now on this server · </span>
+        <span className="text-muted">Awake now on this server: </span>
         {awake.awake} of {awake.limit}
       </p>
       <p className="text-ui-sm leading-5 text-muted">
@@ -246,7 +246,8 @@ function AwakeHolders() {
               <span className="flex items-center gap-1.5 text-ui-sm leading-5 text-muted">
                 <StatusMark tone={h.working ? 'working' : 'neutral'} />
                 <span className={h.working ? 'text-state-working' : undefined}>{h.working ? 'Working' : 'Idle'}</span>
-                <span>· {h.owner}</span>
+                <span aria-hidden className="text-icon-faint">/</span>
+                <span>{h.owner}</span>
               </span>
             </Button>
             {h.may_pause && (
@@ -326,8 +327,8 @@ export function WaitingLaunches({ narrow }: { narrow?: boolean }) {
               <span className="block truncate text-ui leading-5">{w.task || `${w.harness} session`}</span>
               <span className={`block text-ui-sm leading-5 text-muted ${narrow ? 'truncate' : ''}`}>
                 <span className={over ? 'text-state-failed' : undefined}>{heading[w.state]}</span>
-                {!narrow && <> <span className="whitespace-nowrap">· asked {timeAgo(w.created_at)}</span></>}
-                {!narrow && !over && <> <span className="whitespace-nowrap">· gives up in {left(w)}</span></>}
+                {!narrow && <> <span aria-hidden className="text-icon-faint">/</span> <span className="whitespace-nowrap">asked {timeAgo(w.created_at)}</span></>}
+                {!narrow && !over && <> <span aria-hidden className="text-icon-faint">/</span> <span className="whitespace-nowrap">gives up in {left(w)}</span></>}
               </span>
               {/* The launch's page has the refusal in full. */}
               {!narrow && <span className="line-clamp-2 break-words font-mono text-ui-sm leading-5 text-muted">{w.refusal}</span>}

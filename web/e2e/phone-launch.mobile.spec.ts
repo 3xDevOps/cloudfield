@@ -31,9 +31,9 @@ test('+ New launches on the last session\'s repository with the saved agent', as
   const tabs = page.getByRole('navigation', { name: 'Main navigation' })
   await tabs.getByRole('button', { name: 'New session' }).tap()
   const sheet = page.getByRole('dialog', { name: 'New session' })
-  await expect(sheet.getByRole('combobox', { name: 'Repository' })).toHaveText('docs')
-  await expect(sheet.getByRole('combobox', { name: 'Agent' })).toHaveText('Claude Code')
-  await expect(sheet.getByText('Repository from your last session.')).toBeVisible()
+  await expect(sheet.getByRole('combobox', { name: 'Workspace' })).toContainText('docs')
+  await expect(sheet.getByRole('combobox', { name: 'Agent' })).toContainText('Claude Code')
+  await expect(sheet.getByText('Workspace from your last session.')).toBeVisible()
   await sheet.getByLabel('Task').fill('write the changelog')
   await sheet.getByRole('button', { name: 'Launch', exact: true }).tap()
   await expect(sheet).toBeHidden()
@@ -71,7 +71,7 @@ test('a shared prompt fills + New without launching and leaves the address', asy
 
   const sheet = page.getByRole('dialog', { name: 'New session' })
   await expect(sheet.getByLabel('Task')).toHaveValue('hi')
-  await expect(sheet.getByRole('status').filter({ hasText: 'Shared from another app' })).toContainText('2 characters, 1 line')
+  await expect(sheet.getByRole('status').filter({ hasText: 'Shared from another app: review it before launching' })).toBeVisible()
   // Launch could start a session now; none starts until it is tapped.
   await expect(sheet.getByRole('button', { name: 'Launch', exact: true })).toBeEnabled()
   await page.waitForTimeout(2000)

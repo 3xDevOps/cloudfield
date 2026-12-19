@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Plus } from '@/components/icons'
+import { FilePen, Plus } from '@/components/icons'
 import { type LastLaunch, quickLaunch, savedRefused, useLastLaunch } from '@/components/launch/quick-launch'
 import { modeLabel } from '@/components/launch/modes'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
@@ -21,8 +21,18 @@ export function NewSessionButton({ compact = false }: { compact?: boolean }) {
   const blocked = useStore((s) => launchBlocked(s.linkStatus))
   const openDialog = useStore((s) => s.openPaletteDialog)
   const singleKeys = useStore((s) => s.singleKeyShortcuts)
+  const collapsedDraft = useStore((s) => s.launchDraft !== null && s.paletteDialog !== 'launch')
   if (!canLaunch({ cap, role })) return null
-  return <SplitNewRun blocked={blocked ?? null} shortcut={singleKeys ? shortcutLabel('launch') : undefined} onOpen={() => openDialog('launch')} compact={compact} />
+  return (
+    <>
+      <SplitNewRun blocked={blocked ?? null} shortcut={singleKeys ? shortcutLabel('launch') : undefined} onOpen={() => openDialog('launch')} compact={compact} />
+      {collapsedDraft && (
+        <Button variant="secondary" size="icon" label="Resume new session draft" className={compact ? 'size-7' : 'size-(--row-height)'} onClick={() => openDialog('launch')}>
+          <FilePen />
+        </Button>
+      )}
+    </>
+  )
 }
 
 export function SplitNewRun({ blocked, shortcut, onOpen, compact = false }: {

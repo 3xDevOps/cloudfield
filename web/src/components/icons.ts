@@ -11,6 +11,7 @@ import {
   Clock as LucideClock,
   Copy as LucideCopy,
   Ellipsis as LucideEllipsis,
+  FilePen as LucideFilePen,
   FileText as LucideFileText,
   Folder as LucideFolder,
   FolderGit2 as LucideFolderGit2,
@@ -203,6 +204,7 @@ export const ChevronUp = icon(LucideChevronUp)
 export const Clock = icon(LucideClock)
 export const Copy = icon(LucideCopy)
 export const Ellipsis = icon(LucideEllipsis)
+export const FilePen = icon(LucideFilePen)
 export const FileText = icon(LucideFileText)
 export const FolderGit2 = icon(LucideFolderGit2)
 export const GitBranch = icon(LucideGitBranch)

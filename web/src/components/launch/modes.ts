@@ -1,9 +1,9 @@
 import type { AgentInfo, LaunchMode } from '@/lib/types'
 
 export const modes: { value: LaunchMode; label: string; description: string }[] = [
-  { value: 'acp', label: 'Enhanced', description: 'Native messages, approvals and progress.' },
+  { value: 'acp', label: 'Enhanced', description: 'Messages, approvals and progress as Cloudfield controls.' },
   { value: 'tui', label: 'Standard', description: "Your agent's own terminal." },
-  { value: 'headless', label: 'Background', description: 'Runs the task once without a chat composer.' },
+  { value: 'headless', label: 'Background', description: 'Runs the task once, without a chat.' },
 ]
 
 export function modeLabel(mode: string): string {

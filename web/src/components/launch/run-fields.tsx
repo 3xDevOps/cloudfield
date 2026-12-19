@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { DictationButton } from '@/components/dictation/dictation-button'
 import { DictationNotice } from '@/components/dictation/dictation-notice'
 import { AgentPicker, customAgent, launchable, type PickedLogin } from '@/components/launch/agent-picker'
 import { EffortPicker } from '@/components/launch/effort-picker'
 import { LaunchImageButton, LaunchImageThumbs, type LaunchImages } from '@/components/launch/launch-images'
-import { ModeControl } from '@/components/launch/mode-control'
+import { ModeControl, ModeSelect } from '@/components/launch/mode-control'
 import { ModelPicker } from '@/components/launch/model-picker'
 import { initialMode, modeRefusal, refusals } from '@/components/launch/modes'
 import { Callout } from '@/components/ui/callout'
@@ -180,20 +180,21 @@ export function AgentField({ choice, onSetUp, onChoice, owner, picked, disabled 
   )
 }
 
-/** `shared` titles a notice over text handed over from elsewhere, which shows whole until edited. */
-export function TaskField({ mode, task, onTask, autoFocus = false, shared, linked, disabled = false, images }: {
+/** The task box. `shared` titles a notice over text handed over from elsewhere, which shows whole until edited; `chips` sit
+ * above the text with the attached images, and `tools` in the row under it, between Attach and Dictate. */
+export function TaskField({ mode, task, onTask, autoFocus = false, shared, chips, tools, disabled = false, images }: {
   mode: LaunchMode
   task: string
   onTask: (task: string) => void
   autoFocus?: boolean
   shared?: string
-  linked?: React.ReactNode
+  chips?: React.ReactNode
+  tools?: React.ReactNode
   disabled?: boolean
   images?: LaunchImages
 }) {
+  const id = useId()
   const headless = mode === 'headless'
-  const characters = [...task].length
-  const lines = task.split('\n').length
   const offersImages = Boolean(images) && mode === 'acp'
   const imageNote = headless
     ? `A Background session cannot take images: its task is text only and it takes no input after it starts.${images ? ' Enhanced attaches images to the task.' : ''}`
@@ -202,17 +203,68 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared, linke
       : "The task takes text only. Paste images into the session's message box once it starts."
   return (
     <>
-      {shared && (
-        <Callout tone="needs-you" role="status" title={shared}>
-          {characters} {characters === 1 ? 'character' : 'characters'}, {lines} {lines === 1 ? 'line' : 'lines'}. Nothing runs until you choose Launch.
-        </Callout>
-      )}
-      <div className="flex min-w-0 flex-col gap-4">
-        {linked}
-        <FormField label="Task" help={headless && 'Required in Background mode.'}>
-          <TaskBox className={shared ? 'max-h-none' : 'max-h-48'} autoFocus={autoFocus} readOnly={disabled} required={headless} value={task} onTask={onTask} images={offersImages ? images : undefined} imageNote={imageNote} />
-        </FormField>
+      {shared && <Callout tone="neutral" role="status" title={shared} />}
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <label htmlFor={id} className="sr-only">Task</label>
+        <TaskBox
+          id={id}
+          aria-describedby={headless ? `${id}-help` : undefined}
+          className={shared ? 'max-h-none' : 'max-h-80'}
+          autoFocus={autoFocus}
+          readOnly={disabled}
+          required={headless}
+          value={task}
+          onTask={onTask}
+          images={offersImages ? images : undefined}
+          imageNote={imageNote}
+          chips={chips}
+          tools={tools}
+        />
+        {headless && <p id={`${id}-help`} className="text-ui-sm text-muted">Required in Background mode.</p>}
       </div>
+    </>
+  )
+}
+
+/** New session's pickers as pills in the task box's tools row: agent, model, effort and mode. */
+export function LaunchTools({ choice, onSetUp, onChoice, owner, picked, disabled = false }: {
+  choice: ReturnType<typeof useAgentChoice>
+  onSetUp: () => void
+  onChoice: () => void
+  owner?: string
+  picked?: PickedLogin
+  disabled?: boolean
+}) {
+  const { agents, lastAgents, agent, harness, mode, noAgents } = choice
+  const shown = agents ?? lastAgents
+  return (
+    <>
+      {shown === null ? (
+        <p role="status" className="flex h-7.5 items-center px-2 text-ui text-muted coarse:h-11">Loading agents…</p>
+      ) : (
+        <span aria-busy={agents === null} className={cn('flex min-w-0', agents === null && 'opacity-muted')}>
+          <AgentPicker
+            look="pill"
+            label="Agent"
+            agents={shown}
+            value={harness}
+            onChange={(name) => { onChoice(); choice.choose(name) }}
+            onSetUp={noAgents ? undefined : onSetUp}
+            owner={owner}
+            picked={picked}
+            disabled={disabled || agents === null}
+          />
+        </span>
+      )}
+      {harness && (
+        <>
+          <ModelPicker look="pill" aria-label="Model" harness={harness} accountMemberID={choice.accountMemberID} value={choice.model} onChange={(next) => { onChoice(); choice.setModel(next) }} disabled={disabled} />
+          {choice.effortLevels.length > 0 && (
+            <EffortPicker look="pill" aria-label="Effort" levels={choice.effortLevels} value={choice.effort} onChange={(next) => { onChoice(); choice.setEffort(next) }} disabled={disabled} />
+          )}
+          <ModeSelect value={mode} onChange={(next) => { onChoice(); choice.setMode(next) }} refused={refusals(agent, harness)} onSetUp={onSetUp} disabled={disabled} />
+        </>
+      )}
     </>
   )
 }
@@ -237,8 +289,15 @@ export function AgentOptions({ choice, onSetUp, onChoice, disabled = false }: {
   )
 }
 
-/** Takes the id and descriptions FormField gives its child, so the label still names the textarea above the mic. */
-function TaskBox({ onTask, images, imageNote, ...props }: React.ComponentProps<'textarea'> & { value: string; onTask: (task: string) => void; images?: LaunchImages; imageNote: string }) {
+/** The composer's text box: chips and images over the text, the tools row under it. */
+function TaskBox({ onTask, images, imageNote, chips, tools, className, ...props }: React.ComponentProps<'textarea'> & {
+  value: string
+  onTask: (task: string) => void
+  images?: LaunchImages
+  imageNote: string
+  chips?: React.ReactNode
+  tools?: React.ReactNode
+}) {
   const textarea = useRef<HTMLTextAreaElement>(null)
   const textSize = useStore((s) => s.textSize)
   useLayoutEffect(() => {
@@ -268,9 +327,10 @@ function TaskBox({ onTask, images, imageNote, ...props }: React.ComponentProps<'
       observer.disconnect()
     }
   }, [props.value, textSize])
+  const thumbs = images && images.images.length > 0
   return (
     <div
-      className="relative flex flex-col gap-1"
+      className="relative flex min-w-0 flex-col rounded-composer bg-canvas shadow-field transition-shadow hover:shadow-field-hover focus-within:shadow-field-focus motion-reduce:transition-none forced-colors:outline-1 forced-colors:outline-solid"
       onDragOver={images && !props.readOnly ? (event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault() } : undefined}
       onDrop={images && !props.readOnly ? (event) => {
         const files = clipboardFiles(event.dataTransfer)
@@ -279,9 +339,17 @@ function TaskBox({ onTask, images, imageNote, ...props }: React.ComponentProps<'
         images.add(files)
       } : undefined}
     >
+      {(chips || thumbs) && (
+        <div className="flex min-w-0 flex-wrap gap-1.5 px-2.5 pt-2.5">
+          {chips}
+          {images && <LaunchImageThumbs images={images} disabled={Boolean(props.readOnly)} />}
+        </div>
+      )}
       <Textarea
+        variant="embedded"
         rows={3}
         placeholder="What should the agent do?"
+        className={cn('resize-none px-3 pt-2.5 text-prose', className)}
         onChange={(event) => onTask(event.target.value)}
         onPaste={images ? (event) => {
           const files = clipboardFiles(event.clipboardData)
@@ -292,17 +360,13 @@ function TaskBox({ onTask, images, imageNote, ...props }: React.ComponentProps<'
         {...props}
         ref={textarea}
       />
-      <DictationNotice textarea={textarea} />
-      <div className="flex items-start justify-end empty:hidden">
-        {images && (
-          <div className={cn('mr-auto flex flex-wrap items-center gap-2', images.images.length > 0 && 'pt-1.5')}>
-            <span className="-ml-1.5 flex coarse:-ml-3.5"><LaunchImageButton images={images} disabled={Boolean(props.readOnly)} /></span>
-            <LaunchImageThumbs images={images} disabled={Boolean(props.readOnly)} />
-          </div>
-        )}
+      <div className="px-3 empty:hidden"><DictationNotice textarea={textarea} /></div>
+      <div className="flex min-w-0 items-center gap-0.5 px-1.5 pt-1 pb-1.5">
+        {images && <LaunchImageButton images={images} disabled={Boolean(props.readOnly)} />}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">{tools}</div>
         <DictationButton textarea={textarea} onInsert={onTask} />
       </div>
-      {images?.error && <p role="alert" className="text-ui-xs text-state-failed">{images.error}</p>}
+      {images?.error && <p role="alert" className="px-3 pb-2 text-ui-sm text-state-failed">{images.error}</p>}
     </div>
   )
 }

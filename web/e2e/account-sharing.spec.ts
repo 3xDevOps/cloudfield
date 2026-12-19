@@ -58,6 +58,7 @@ test('a member shares their agent account and a teammate launches on it', async 
       await bobPage.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
       const dialog = bobPage.getByRole('dialog', { name: 'New session' })
       await expect(dialog).toBeVisible()
+      await dialog.getByRole('button', { name: /^More options/ }).click()
       return dialog
     }
     const chooseAliceAccount = async (dialog: Locator) => {

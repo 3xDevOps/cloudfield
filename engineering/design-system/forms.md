@@ -96,6 +96,10 @@ keys differ by browser.
   why it is off (Not installed on this server). A disabled option stays, with its reason. The chosen one has a check at
   the right.
 - Option icons are icons from the set or real logos, never a colour dot.
+- In a composer's tools row a picker is a pill (`look="pill"` on `SelectTrigger` and `PopoverFieldTrigger`): 30px,
+  `rounded-control`, no fill until hover or open, which take `bg-hover`; its icon or logo, the value in `text-ui`, and a
+  12px chevron in `--icon-faint`. It is as wide as its value and truncates it; its list is as wide as its options need,
+  not as wide as the pill, and the pill carries an `aria-label` naming what it picks (Agent, Model, Mode).
 
 A combobox is a select with search, for long lists and for picking several. Typing in the trigger filters the list.
 Chosen values show as input chips in the trigger; a single choice is one removable chip. The list's footer counts the
@@ -133,8 +137,8 @@ Use checkboxes for several of a list, or for a yes-or-no choice in a form confir
 - A group whose options each need a sentence is a stack of choice cards, 8px apart. A card is `rounded-card`,
   `bg-canvas`, `shadow-card`, 12px by 14px padding: the mark, 12px gap, the name in 500 and one `text-ui-sm`
   `text-muted` line. Hover takes the hover fill; the chosen card adds a 1.5px ring of `--text` at 55% and a check at its
-  trailing end. It is the one selected item that takes a ring. A card whose whole surface is the radio item draws its
-  mark with `RadioMark`, the same circle and dot.
+  trailing end. It is the one selected item that takes a ring. `RadioCard` draws one, with `label` and `description`;
+  a card that needs other content is the radio item itself and draws its mark with `RadioMark`.
 - A risky choice keeps its consequence on its card: "Each sudo waits for you. The agent can still change your home."
 - The group is one tab stop (`role="radiogroup"`); arrow keys move the choice and the focus together. Options with no
   sentence of their own are a [segmented control](controls.md#segmented-controls).

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { ImagePlus, X } from '@/components/icons'
+import { Plus, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { isTerminalImageType, MAX_TERMINAL_IMAGE_BYTES, TERMINAL_IMAGE_TYPES } from '@/lib/api'
 import { maxAttachments, usePreviewURL } from '@/routes/run/composer-images'
@@ -77,15 +77,15 @@ export function LaunchImageButton({ images, disabled }: { images: LaunchImages; 
       />
       <Button
         type="button"
-        size="icon-sm"
+        size="icon"
         variant="ghost"
         label="Attach images"
-        hint="Attach images: the session page sends them right after the agent takes the task. You can also paste or drop them."
-        className="text-text"
+        hint="Attach, paste or drop images"
+        className="size-7.5"
         disabled={disabled || images.images.length >= maxAttachments}
         onClick={() => input.current?.click()}
       >
-        <ImagePlus />
+        <Plus />
       </Button>
     </>
   )
@@ -95,13 +95,14 @@ function Thumb({ image, index, disabled, onRemove }: { image: ComposerImage; ind
   const preview = usePreviewURL(image)
   const name = image.file.name || 'Pasted image'
   return (
-    <li className="relative size-10 shrink-0 rounded-control border border-seam bg-canvas" title={name}>
-      {preview && <img src={preview} alt={name} className="size-full rounded-control object-cover" />}
+    <li className="flex h-7.5 max-w-full min-w-0 items-center gap-1.75 rounded-control bg-soft pr-1 pl-1.5 ring-1 ring-seam ring-inset" title={name}>
+      {preview && <img src={preview} alt={name} className="h-5 w-7 shrink-0 rounded-chip object-cover" />}
+      <span className="min-w-0 truncate text-ui-sm font-medium text-text">{name}</span>
       <Button
         type="button"
         variant="ghost"
         size="icon-sm"
-        className="absolute -top-1.5 -right-1.5 size-5 rounded-full border border-seam bg-raised coarse:size-5 after:absolute after:-inset-2 coarse:after:-inset-3"
+        className="size-5.5"
         label={`Remove image ${index + 1}: ${name}`}
         disabled={disabled}
         onClick={onRemove}

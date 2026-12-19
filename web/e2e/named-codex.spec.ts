@@ -43,6 +43,7 @@ for (const width of [390, 1440]) {
     } else await page.getByRole('button', { name: 'Run Codex' }).click()
     const launch = page.getByRole('dialog', { name: 'New session' })
     await launch.getByLabel('Task', { exact: true }).fill('Check the example project')
+    await launch.getByRole('button', { name: /^More options/ }).click()
     const login = launch.getByRole('combobox', { name: 'Login' })
     await expect(login).toHaveText('Default login')
     await login.click()

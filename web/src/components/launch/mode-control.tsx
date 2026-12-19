@@ -1,10 +1,47 @@
 import { useId } from 'react'
-import { modes, type Refusal } from '@/components/launch/modes'
+import { MessageSquare, Moon, SquareTerminal } from '@/components/icons'
+import { modeLabel, modes, type Refusal } from '@/components/launch/modes'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip } from '@/components/ui/tooltip'
 import type { LaunchMode } from '@/lib/types'
+
+const icons = { acp: MessageSquare, tui: SquareTerminal, headless: Moon }
+const setUpItem = '@setup'
+
+/** The mode as a pill in New session's tools row: each option says what it does, or why the agent cannot run it. */
+export function ModeSelect({ value, onChange, refused = {}, onSetUp, disabled = false }: {
+  value: LaunchMode
+  onChange: (mode: LaunchMode) => void
+  refused?: Partial<Record<LaunchMode, Refusal>>
+  onSetUp: () => void
+  disabled?: boolean
+}) {
+  const setUp = modes.find((mode) => refused[mode.value]?.setUp)
+  const Icon = icons[value]
+  return (
+    <Select value={value} onValueChange={(next) => (next === setUpItem ? onSetUp() : onChange(next as LaunchMode))} disabled={disabled}>
+      <SelectTrigger look="pill" aria-label="Mode">
+        <Icon aria-hidden className="size-3.5 text-icon-faint" />
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent className="w-72 max-w-[calc(100vw-16px)]">
+        {modes.map((mode) => (
+          <SelectItem key={mode.value} value={mode.value} disabled={Boolean(refused[mode.value])} description={refused[mode.value]?.reason ?? mode.description}>{mode.label}</SelectItem>
+        ))}
+        {setUp && (
+          <>
+            <SelectSeparator />
+            {/* An action, not a value: no typed key reaches it. */}
+            <SelectItem value={setUpItem} textValue={'\n'}>Set up {modeLabel(setUp.value)}…</SelectItem>
+          </>
+        )}
+      </SelectContent>
+    </Select>
+  )
+}
 
 export function ModeControl({
   label,
