@@ -291,34 +291,6 @@ func TestARestartEndsAnUnfinishedStartOnceItsSessionIsTakenUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := len(vms.guest.made())
-	quiesced := countOf(vms.guest.made(), "quiesce")
-	// The subsession's own end waits until the other end has taken the
-	// place out of starting, and the first quiesce waits for a second, so
-	// two ends that nothing keeps apart both reach the guest.
-	e.git.mu.Lock()
-	e.git.stopWatchHook = func(run domain.RunID) {
-		for limit := time.Now().Add(time.Second); run == child.ID && time.Now().Before(limit); time.Sleep(5 * time.Millisecond) {
-			if slot, err := e.cfg.HelperSlots.GetHelperSlot(t.Context(), child.ID); err != nil || slot.State != store.HelperStarting {
-				return
-			}
-		}
-	}
-	e.git.mu.Unlock()
-	second := make(chan struct{})
-	vms.guest.mu.Lock()
-	vms.guest.fail = func(call string, made int) error {
-		switch {
-		case call == "quiesce" && made == quiesced:
-			select {
-			case <-second:
-			case <-time.After(time.Second):
-			}
-		case call == "quiesce" && made == quiesced+1:
-			close(second)
-		}
-		return nil
-	}
-	vms.guest.mu.Unlock()
 	next := e.startNextACP(t)
 	waitFor(t, "the place of the unfinished start to be ended and the subsession's end", func() bool {
 		next.mu.Lock()
@@ -334,6 +306,46 @@ func TestARestartEndsAnUnfinishedStartOnceItsSessionIsTakenUp(t *testing.T) {
 	next.mu.Unlock()
 	if refusal != "" {
 		t.Fatalf("the session is still held for the subsession that never started: %s", refusal)
+	}
+}
+
+// The end of a place whose start did not finish holds the lifecycle lock
+// of its subsession where the server supervises it, the lock the
+// subsession's own end holds, so the two do not end the place at once.
+func TestALeftStartIsEndedUnderItsSubsessionsLock(t *testing.T) {
+	t.Parallel()
+	e, _, vms := newHelperEnv(t)
+	parent := e.launchACP(t, "lead the work")
+	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, child.ID)
+	waitItems(t, e.sched, child.ID, "the subsession's turn", turnEnded("end_turn", 1))
+	if err = e.cfg.HelperSlots.MoveHelperSlot(t.Context(), child.ID, e.slot(t, child.ID).Incarnation, store.HelperStarting, time.Now().UTC(), store.HelperPlaced); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.mu.Lock()
+	entry := e.sched.runs[child.ID]
+	e.sched.mu.Unlock()
+	var probed, held bool
+	vms.guest.mu.Lock()
+	vms.guest.fail = func(call string, _ int) error {
+		if call == "quiesce" && !probed {
+			probed = true
+			if held = !entry.lifecycleMu.TryLock(); !held {
+				entry.lifecycleMu.Unlock()
+			}
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+	e.sched.endLeftStarts(t.Context(), []*store.HelperSlot{e.slot(t, child.ID)})
+	if !probed || !held {
+		t.Fatalf("quiesce asked = %v, subsession's lifecycle lock held then = %v; want the place ended under that lock", probed, held)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
+		t.Fatalf("slot = %+v, want removed", slot)
 	}
 }
 
