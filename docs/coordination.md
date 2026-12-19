@@ -2383,7 +2383,13 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   more than 24 hours after the subsession was asked for is final: it is
   `refused` with that refusal.
 - `subsession cancel` stops a subsession or drops it from the queue; a subsession still
-  starting answers `-32002`, so cancel again a few seconds later. A handoff of
+  starting answers `-32002`, so cancel again a few seconds later. It answers
+  once the subsession's end is recorded, with `ended_at` set. An end that is
+  still saving the subsession's work after about 20 seconds answers `-32002`
+  `session <id> is still ending: Cloudfield is saving its work and removing
+  its sandbox; list it again for its end time`; one whose step failed answers
+  `-32002` `session <id> did not finish ending: <error>; Cloudfield tries again
+  from <time>`. Either way the end goes on. A handoff of
   either session to another member detaches the subsession from its parent: the parent
   can no longer cancel or fetch it. `subsession fetch` copies the subsession's
   commit into the parent's checkout at `refs/remotes/children/<run-id>`.
@@ -2444,16 +2450,27 @@ server closes its subsessions the same way: finished ones are relabeled, working
 ones are stopped first, and queued ones are cancelled. When a parent ends
 otherwise (failed, killed, interrupted or deleted), working subsessions are
 stopped and queued ones cancelled, and so is a subsession that already reported
-its result. Under a parent that completed but is not yet accepted, such a
-subsession stays under the parent and closes with it. A subsession that
-reported its result stays open until its parent or a person ends it. After
+its result. When the parent's own `success` report is accepted, the server
+ends each of its subsessions still open, whether it reported, answered or
+waits parked, as `subsession cancel` does: its work is saved, its sandbox
+released, its end time recorded, and `subsession fetch` still copies its
+commit. The parent gets no message for these ends. It stays under the parent
+and closes with it. While that success stands, `subsession start` answers
+`-32002` `session <id> reported success, which ends its subsessions; it can
+start one again once a message or a person wakes it`. A parent that reported
+success before 19 December 2026 keeps its subsessions open. Under a parent
+that completed without a success report and is not yet accepted, a subsession
+that reported stays under the parent and closes with it. Otherwise a
+subsession that reported its result stays open until its parent or a person
+ends it. After
 48 hours without use its sandbox is released like any session's
 ([Idle release](failure-handling.md#idle-release)), and its parent's mail
 starts a new one as any mail does
 ([Delivery, acknowledgement, and retries](#delivery-acknowledgement-and-retries)).
 A subsession a person resumes while its parent is open reports to it again,
-and its parent hears of its next end too; one whose parent has ended is resumed only with its parent
-or on its own, which detaches it for good
+and its parent hears of its next end too; one whose parent has ended, or
+whose parent's success report stands, is resumed only on its own, which
+detaches it for good, or after its parent is resumed or prompted again
 ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)). A subsession's result is for its parent
 alone, never shown to a person as needing review
 ([failure-handling.md](failure-handling.md#needs-you)). Their own subsessions follow. Pausing a

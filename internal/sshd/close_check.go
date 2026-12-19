@@ -124,10 +124,10 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 	}
 	tree := func(w domain.RunID) bool { return w == id || slices.Contains(deps.Children, w) }
 	out = append(out, s.awaitedWarnings(ctx, actor, known, slices.DeleteFunc(deps.Awaiting, tree))...)
-	if len(deps.Children) > 0 {
-		children, labels := s.visibleRuns(ctx, actor, known, deps.Children, true)
-		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningSubsessions, Count: len(deps.Children), RunIDs: children,
-			Detail: fmt.Sprintf("%d %s close with it: %s", len(deps.Children), plural(len(deps.Children), "subsession", "subsessions"), labels)})
+	if len(deps.Live) > 0 {
+		children, labels := s.visibleRuns(ctx, actor, known, deps.Live, true)
+		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningSubsessions, Count: len(deps.Live), RunIDs: children,
+			Detail: fmt.Sprintf("%d %s close with it: %s", len(deps.Live), plural(len(deps.Live), "subsession", "subsessions"), labels)})
 	}
 	// A subsession closes as its parent does, so what closing it would
 	// affect is part of this close.

@@ -39,9 +39,10 @@ type ChildStore interface {
 	ChildrenInState(ctx context.Context, state domain.ChildState) ([]*domain.ChildReservation, error)
 	// ChildrenToSettle returns started children whose run ended and whose
 	// parent was not told, and attached children still queued or live
-	// whose parent ended or was deleted, and completed children their
-	// closed parent left unreviewed.
-	ChildrenToSettle(ctx context.Context) ([]*domain.ChildReservation, error)
+	// whose parent ended or was deleted, or whose parent's success report
+	// made at or after since stands, and completed children their closed
+	// parent left unreviewed.
+	ChildrenToSettle(ctx context.Context, since time.Time) ([]*domain.ChildReservation, error)
 	// ChildrenInSpell returns the attached started children of a live
 	// parent whose live run's states have all satisfied in since before
 	// cutoff, with when that spell began.
@@ -62,6 +63,9 @@ type ChildStore interface {
 	// ChildReported reports whether a child's latest word is a success or
 	// failure report it was not woken from since.
 	ChildReported(ctx context.Context, run domain.RunID) (bool, error)
+	// SuccessStands reports whether run's latest word is a success report
+	// made at or after since that it was not woken from.
+	SuccessStands(ctx context.Context, run domain.RunID, since time.Time) (bool, error)
 	// LatestReportOfAnyOutcome is run's newest report, terminal or not, or
 	// ErrNotFound.
 	LatestReportOfAnyOutcome(ctx context.Context, run domain.RunID) (LatestReport, error)
@@ -82,18 +86,24 @@ const childCols = `rc.run_id, rc.parent_run_id, rc.root_run_id, rc.tree_key, rc.
 	rc.base_commit, rc.base_branch, rc.fallback_disabled, rc.fallback_order, rc.idempotency_key, rc.request_hash, rc.state,
 	rc.detached, rc.error, rc.end_notified, rc.created_at, rc.account_login`
 
-// childReported holds for a reservation whose run's latest word is a
-// finalized success or failure report, before its run parks on it, and that
-// was not woken from parked since.
-const childReported = `EXISTS (SELECT 1 FROM coord_reports cr WHERE cr.run_id = rc.run_id AND cr.state = 'finalized'
-	AND cr.superseded_at IS NULL AND cr.outcome IN ('success', 'failure')
-	AND NOT EXISTS (SELECT 1 FROM run_state_transitions t WHERE t.run_id = rc.run_id
+// reportStands holds for the run in column run whose latest word is a
+// finalized report of one of outcomes made at or after since, before the
+// run parks on it, and that was not woken from parked since.
+func reportStands(run, outcomes, since string) string {
+	return `EXISTS (SELECT 1 FROM coord_reports cr WHERE cr.run_id = ` + run + ` AND cr.state = 'finalized'
+	AND cr.superseded_at IS NULL AND cr.outcome IN (` + outcomes + `) AND cr.created_at >= ` + since + `
+	AND NOT EXISTS (SELECT 1 FROM run_state_transitions t WHERE t.run_id = ` + run + `
 		AND t.from_status = 'needs-attention' AND t.to_status = 'running' AND t.at > cr.created_at))`
+}
+
+// childReported holds for a reservation whose run's latest word is a
+// success or failure report.
+var childReported = reportStands("rc.run_id", "'success', 'failure'", "0")
 
 // childBusy holds for a reservation that occupies a slot: launching, or
 // started and provisioning or working. A child that reported, waits on its
 // own children or waits for a human holds none.
-const childBusy = `(rc.state = 'launching' OR (rc.state = 'started' AND NOT ` + childReported + ` AND EXISTS (
+var childBusy = `(rc.state = 'launching' OR (rc.state = 'started' AND NOT ` + childReported + ` AND EXISTS (
 	SELECT 1 FROM visible_runs r WHERE r.id = rc.run_id AND (r.status IN ('queued', 'provisioning')
 		OR (r.status IN ('running', 'needs-attention') AND r.activity IN ('', 'working', 'waiting-ci', 'waiting-tools', 'disconnected'))))))`
 
@@ -207,7 +217,11 @@ func (d *DB) ChildrenInState(ctx context.Context, state domain.ChildState) ([]*d
 		`SELECT `+childCols+` FROM run_children rc WHERE rc.state = ? ORDER BY rc.created_at, rc.run_id`, state)
 }
 
-func (d *DB) ChildrenToSettle(ctx context.Context) ([]*domain.ChildReservation, error) {
+func (d *DB) ChildrenToSettle(ctx context.Context, since time.Time) ([]*domain.ChildReservation, error) {
+	after, err := encodeTime(since)
+	if err != nil {
+		return nil, fmt.Errorf("store: subsessions to settle: %w", err)
+	}
 	return d.listChildren(ctx, "subsessions to settle",
 		`SELECT `+childCols+` FROM run_children rc
 		 LEFT JOIN visible_runs child ON child.id = rc.run_id
@@ -215,10 +229,12 @@ func (d *DB) ChildrenToSettle(ctx context.Context) ([]*domain.ChildReservation, 
 		 WHERE (rc.state = 'started' AND rc.end_notified = 0 AND child.status IN (`+terminalStatuses+`))
 		    OR (rc.detached = 0 AND (parent.id IS NULL OR parent.status IN (`+terminalStatuses+`))
 		        AND (rc.state = 'queued' OR (rc.state = 'started' AND child.status NOT IN (`+terminalStatuses+`))))
+		    OR (rc.detached = 0 AND rc.state = 'started' AND child.status NOT IN (`+terminalStatuses+`)
+		        AND `+reportStands("rc.parent_run_id", "'success'", "?1")+`)
 		    OR (rc.detached = 0 AND rc.state = 'started' AND child.status = 'completed' AND child.review <> 'accepted'
 		        AND (parent.status = 'merged' OR (parent.status = 'abandoned' AND parent.reason <> 'killed')
 		         OR (parent.status = 'completed' AND parent.review = 'accepted')))
-		 ORDER BY rc.created_at`)
+		 ORDER BY rc.created_at`, after)
 }
 
 // ChildSpell is a child run in an unbroken spell of states.
@@ -484,6 +500,18 @@ func (d *DB) ChildReported(ctx context.Context, run domain.RunID) (bool, error) 
 		return false, fmt.Errorf("store: subsession reported: %w", err)
 	}
 	return reported, nil
+}
+
+func (d *DB) SuccessStands(ctx context.Context, run domain.RunID, since time.Time) (bool, error) {
+	after, err := encodeTime(since)
+	if err != nil {
+		return false, fmt.Errorf("store: success report stands: %w", err)
+	}
+	var stands bool
+	if err := d.db.QueryRowContext(ctx, `SELECT `+reportStands("?1", "'success'", "?2"), run, after).Scan(&stands); err != nil {
+		return false, fmt.Errorf("store: success report stands: %w", err)
+	}
+	return stands, nil
 }
 
 // LatestReport is what a run last reported and when.

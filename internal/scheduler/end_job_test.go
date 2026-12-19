@@ -138,7 +138,8 @@ func TestAnEndFinishesAfterItsCallerLeft(t *testing.T) {
 
 // While an end runs, a wake, a pause, a resume and a close as another
 // outcome are each answered at once that the session is ending. A second
-// kill, a parent's stop and a close as the end's outcome succeed at once.
+// kill and a close as the end's outcome succeed at once; a parent's stop
+// waits for the end and says it is still under way.
 func TestAWakeDuringAnEndIsAnsweredAtOnce(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(cfg *Config) { cfg.captureAnswer = 50 * time.Millisecond })
@@ -168,8 +169,7 @@ func TestAWakeDuringAnEndIsAnsweredAtOnce(t *testing.T) {
 		}
 	}
 	for what, call := range map[string]func(context.Context) error{
-		"kill":            func(ctx context.Context) error { return e.sched.Kill(ctx, run.ID, e.member.ID) },
-		"a parent's stop": func(ctx context.Context) error { return e.sched.StopForParent(ctx, run.ID, "run-parent", nil) },
+		"kill": func(ctx context.Context) error { return e.sched.Kill(ctx, run.ID, e.member.ID) },
 		"close as abandoned": func(ctx context.Context) error {
 			return e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunAbandoned)
 		},
@@ -180,6 +180,12 @@ func TestAWakeDuringAnEndIsAnsweredAtOnce(t *testing.T) {
 		if err != nil {
 			t.Errorf("%s during the end = %v, want success at once", what, err)
 		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	err := e.sched.StopForParent(ctx, run.ID, "run-parent", nil)
+	cancel()
+	if err == nil || !strings.Contains(err.Error(), "is still ending") {
+		t.Errorf("a parent's stop during the end = %v, want it told the end is still under way", err)
 	}
 	release()
 	e.waitEnded(t, run.ID)
@@ -303,6 +309,28 @@ func TestAnEndThatWaitsSaysWhyAndWhenItTriesAgain(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A parent's stop of a session whose end waits after a failed step is
+// answered with that step's error, never as a stop that ended it.
+func TestAParentsStopOfAnEndThatWaitsSaysWhy(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	run, _ := e.launchFake(t, "removal fails")
+	busy := "driver overlay2 failed to remove root filesystem: device or resource busy"
+	e.rt.mu.Lock()
+	e.rt.destroyErr = errors.New(busy)
+	e.rt.mu.Unlock()
+	_ = e.end(t, run.ID, "close")
+	waitFor(t, "the end to wait after the failed removal", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		entry := e.sched.runs[run.ID]
+		return entry != nil && entry.end != nil && entry.end.RemoveError != "" && entry.endDone == nil
+	})
+	if err := e.sched.StopForParent(t.Context(), run.ID, "run-parent", nil); err == nil || !strings.Contains(err.Error(), busy) || !strings.Contains(err.Error(), "tries again from") {
+		t.Fatalf("a parent's stop while the end waits = %v; want the runtime's error and when it tries again", err)
+	}
 }
 
 // An end whose sandbox removal found Docker unreachable says so in plain

@@ -200,7 +200,8 @@ Steps:
    aether-internal inbox --wait 30 inside your turn. A success report is refused
    while one is unfinished.
 5. aether-internal subsession fetch --run-id <id>, then merge or cherry-pick
-   refs/remotes/children/<id> and verify before you report success.
+   refs/remotes/children/<id> and verify before you report success. Your
+   success ends every subsession still open, as subsession cancel does.
 Accounts: a subsession of this session's agent starts on this session's
 account; any other agent starts on your session owner's own sign-in.
 --account picks the owner's account or one a teammate shared with the owner,

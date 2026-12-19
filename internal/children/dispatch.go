@@ -406,14 +406,21 @@ func (s *Service) setInFlight(run domain.RunID, on bool) {
 // message cuts at 4 KiB, so the child's branch after it survives.
 const maxNoticeSummary = 3000
 
-// settle ends the attached children of ended parents and tells a parent
-// once when a child ended without a final report. A parent a person closed
-// takes its children with it: finished ones are closed as it was, live ones
-// are stopped and closed. A completed parent not yet accepted keeps
-// children that already reported, to close with it; any other ended
-// parent's children are stopped.
+// successEndsChildrenSince is when a parent's success report began to end
+// its live subsessions. A parent that reported success before it keeps
+// them as it did then; the zero Unix time would end those too.
+var successEndsChildrenSince = time.Date(2026, time.December, 19, 0, 0, 0, 0, time.UTC)
+
+// settle ends the attached children of ended parents and of parents whose
+// success report stands, and tells a parent once when a child ended without
+// a final report. A parent a person closed takes its children with it:
+// finished ones are closed as it was, live ones are stopped and closed. A
+// parent that reported success has its live children stopped, as a cancel
+// stops them, to close with it. A completed parent not yet accepted that
+// reported no success keeps children that already reported, to close with
+// it; any other ended parent's children are stopped.
 func (s *Service) settle(ctx context.Context) error {
-	list, err := s.cfg.Store.ChildrenToSettle(ctx)
+	list, err := s.cfg.Store.ChildrenToSettle(ctx, successEndsChildrenSince)
 	if err != nil {
 		return err
 	}
@@ -425,7 +432,13 @@ func (s *Service) settle(ctx context.Context) error {
 		}
 		child, childErr := s.cfg.Store.GetRun(ctx, c.RunID)
 		childLive := childErr == nil && !child.Status.Terminal()
-		parentEnded := gone || parent.Status.Terminal()
+		succeeded := false
+		if !gone && !c.Detached && childLive {
+			if succeeded, err = s.successStands(ctx, c.ParentRunID); err != nil {
+				return err
+			}
+		}
+		parentEnded := gone || parent.Status.Terminal() || succeeded
 		// A person closed the parent when they chose its final disposition
 		// or accepted its completion; a kill also ends a run abandoned, and
 		// its children are stopped below.
@@ -462,13 +475,20 @@ func (s *Service) settle(ctx context.Context) error {
 		if !c.Detached && parentEnded && (c.State == domain.ChildQueued || childLive) {
 			// A child that already delivered its result stays with a parent
 			// someone can still close, whose state is what a person sees, and
-			// closes with it. One whose parent is final or deleted is stopped.
+			// closes with it. One whose parent is final or deleted, or
+			// reported success, is stopped.
 			reported, err := s.cfg.Store.ChildReported(ctx, c.RunID)
 			if err != nil {
 				return err
 			}
-			if childLive && !gone && !parent.Status.Final() && (reported || finished(child)) {
+			if childLive && !gone && !parent.Status.Final() && !succeeded && (reported || finished(child)) {
 				continue
+			}
+			// A notice of this end would wake the parent out of its success.
+			if succeeded {
+				if _, err := s.cfg.Store.MarkChildEndNotified(ctx, c.RunID); err != nil {
+					return err
+				}
 			}
 			if stopErr := s.stop(ctx, c); stopErr != nil {
 				slog.Warn("subsessions: stop the subsession of an ended session", "child", c.RunID, "parent", c.ParentRunID, "error", stopErr)
@@ -514,6 +534,12 @@ func (s *Service) settle(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// successStands reports whether parent's success report stands, so its
+// live subsessions are ended and none starts again under it.
+func (s *Service) successStands(ctx context.Context, parent domain.RunID) (bool, error) {
+	return s.cfg.Store.SuccessStands(ctx, parent, successEndsChildrenSince)
 }
 
 func finished(r *domain.Run) bool {

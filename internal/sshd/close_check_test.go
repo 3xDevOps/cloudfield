@@ -190,6 +190,10 @@ func TestRunCloseCheckKinds(t *testing.T) {
 	if _, _, err := db.SetRunReview(ctx, accepted.ID, domain.ReviewAccepted, ""); err != nil {
 		t.Fatal(err)
 	}
+	// A stopped subsession closes with its parent but is no longer
+	// unfinished: only its work is named.
+	stopped := child(parent, "stopped-kid", domain.RunCompleted)
+	pr(stopped, 13, "open", nil)
 	extra := newRun("extra-merge", pushed)
 	if err := db.RecordRunPullRequest(ctx, &store.RunPullRequest{RunID: extra.ID, RepoWorkspace: "ws-other", Repository: "acme/web", Number: 3,
 		URL: "https://github.com/acme/web/pull/3", State: "merged", MergedAt: &mergedAfter, ObservedAt: observed}); err != nil {
@@ -253,7 +257,9 @@ func TestRunCloseCheckKinds(t *testing.T) {
 		{awaited, "", []protocol.CloseWarning{{Kind: "awaited", RunIDs: []string{string(coordinator.ID)},
 			Detail: "Waiting for it to finish: " + string(coordinator.ID) + " (coordinator)"}}},
 		{parent, "", []protocol.CloseWarning{{Kind: "subsessions", Count: 1, RunIDs: []string{string(kid.ID)},
-			Detail: "1 subsession close with it: " + string(kid.ID) + " (kid)"}}},
+			Detail: "1 subsession close with it: " + string(kid.ID) + " (kid)"},
+			{Kind: "pull_request", Subsession: string(stopped.ID), URL: "https://github.com/acme/api/pull/13", Number: 13, ObservedAt: "2026-11-03T18:20:00Z",
+				Detail: "Pull request acme/api#13 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z"}}},
 		{lead, "", []protocol.CloseWarning{
 			{Kind: "subsessions", Count: 3, RunIDs: []string{string(worker.ID), string(queued.RunID), string(helper.ID)},
 				Detail: "3 subsessions close with it: " + string(worker.ID) + " (worker), " + string(queued.RunID) + " (queued), " + string(helper.ID) + " (helper)"},

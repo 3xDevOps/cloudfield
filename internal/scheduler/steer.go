@@ -76,8 +76,15 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		defer entry.lifecycleMu.Unlock()
 		return s.retryDestroyPendingLocked(ctx, entry)
 	case entry.end != nil && !releasing:
+		done := entry.endDone
 		s.mu.Unlock()
-		return s.dismissFinished(ctx, run, actor)
+		if by == "" {
+			return s.dismissFinished(ctx, run, actor)
+		}
+		if done != nil {
+			s.waitEnd(ctx, done)
+		}
+		return s.endAnswer(entry)
 	case !releasing && (entry.finalizing || entry.status == domain.RunProvisioning):
 		s.mu.Unlock()
 		again, err := s.stopOwned(ctx, entry, actor, by, allowed)
@@ -102,6 +109,9 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	}
 	if terminal {
 		s.waitEnd(ctx, done)
+		if by != "" {
+			return s.endAnswer(entry)
+		}
 		return s.dismissFinished(ctx, run, actor)
 	}
 	s.mu.Lock()
@@ -109,7 +119,29 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	s.mu.Unlock()
 	s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
 	s.waitEnd(ctx, done)
+	if by != "" {
+		return s.endAnswer(entry)
+	}
 	return nil
+}
+
+// endAnswer is a parent's answer once it waited for the end of entry's
+// session: nil once the end is done, and otherwise that it is still under
+// way or why it waits to try again, so a parent is never told a subsession
+// ended that has no end time.
+func (s *Scheduler) endAnswer(entry *supervised) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.runs[entry.runID] != entry || entry.end == nil {
+		return nil
+	}
+	end := entry.end
+	if entry.endDone != nil || end.RetryAt.IsZero() {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+			"session %s is still ending: Cloudfield is saving its work and removing its sandbox; list it again for its end time", entry.runID)}
+	}
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+		"session %s did not finish ending: %s; Cloudfield tries again from %s", entry.runID, end.waitReason(), end.RetryAt.UTC().Format(time.RFC3339))}
 }
 
 // stopOwned records a stop on entry's session, which its launch, its exit

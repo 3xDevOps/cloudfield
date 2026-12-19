@@ -1466,13 +1466,18 @@ owner by display name, or by member id when the server has no name for
 them. If a stopped subsession then stops in one of these three ways before
 it works again, its parent is told once more for each kind, with what starts
 it now. Each of these stops is recognised by the subsession's state, never by
-words in its reason, so a summary its agent reports never reads as one. A subsession that reported success stays open until its
-parent or a person ends it; after 48 hours without use its sandbox is
-released like any session's, and its parent's mail starts a new one
-([Idle release](failure-handling.md#idle-release)). A
+words in its reason, so a summary its agent reports never reads as one.
+When a parent's own success report is accepted, its subsessions still open
+are ended as `subsession cancel` ends them: their work is saved, their
+sandboxes released and their branches still fetchable, so no subsession runs
+under a session in Finished: review. A parent that reported success before
+19 December 2026 keeps them. Before that, a subsession that reported success
+stays open until its parent or a person ends it; after 48 hours without use
+its sandbox is released like any session's, and its parent's mail starts a
+new one ([Idle release](failure-handling.md#idle-release)). A
 resumed subsession reports to its parent again while the parent is open; one
-whose parent has ended is resumed with its parent or on its own, and on its
-own it reports to no parent from then on.
+whose parent has ended, or reported success, is resumed with its parent or
+on its own, and on its own it reports to no parent from then on.
 Its success or failure is for the parent
 alone: it never shows as Needs you or Finished: review and never notifies
 you, though its requests of a person still do

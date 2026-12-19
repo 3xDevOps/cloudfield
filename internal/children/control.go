@@ -248,7 +248,8 @@ func (s *Service) SetLimits(ctx context.Context, p protocol.WorkspaceChildLimits
 // login chosen in place of the one it records, may not be on an account its
 // owner turned off for subsessions. One whose parent has ended would be
 // stopped with it again: it is refused, unless detach resumes it on its
-// own, after which it reports to no parent.
+// own, after which it reports to no parent. So is one whose parent's
+// success report stands, which ends its subsessions.
 func (s *Service) Resume(ctx context.Context, ended *domain.Run, detach bool, account *domain.Account) error {
 	c, err := s.cfg.Store.GetChild(ctx, ended.ID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -262,9 +263,19 @@ func (s *Service) Resume(ctx context.Context, ended *domain.Run, detach bool, ac
 	}
 	parent, err := s.cfg.Store.GetRun(ctx, c.ParentRunID)
 	gone := errors.Is(err, store.ErrNotFound)
-	switch {
-	case err != nil && !gone:
+	if err != nil && !gone {
 		return err
+	}
+	succeeded := false
+	if !gone && !detach && !parent.Status.Terminal() {
+		if succeeded, err = s.successStands(ctx, c.ParentRunID); err != nil {
+			return err
+		}
+	}
+	switch {
+	case succeeded:
+		return fmt.Errorf("%w: session %s is a subsession of %s, which reported success, so it would be stopped again at once. Resume it on its own (cloudfield resume %s --on-its-own), after which it reports to no parent, or first send %s a prompt that sets it working again",
+			store.ErrConflict, ended.ID, c.ParentRunID, ended.ID, c.ParentRunID)
 	case !gone && !parent.Status.Terminal():
 		if account == nil || *account == ended.Account() {
 			return nil
