@@ -201,6 +201,8 @@ type fakeHolds struct {
 	held       map[string][]string
 	ops        []string
 	open       int
+	// operating, when set, runs as an operation is let through.
+	operating func()
 }
 
 func newFakeHolds() *fakeHolds {
@@ -208,6 +210,9 @@ func newFakeHolds() *fakeHolds {
 }
 
 func (f *fakeHolds) Operation(kind string, bound time.Duration) (func(), error) {
+	if f.operating != nil {
+		f.operating()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ops = append(f.ops, kind+" "+bound.String())
