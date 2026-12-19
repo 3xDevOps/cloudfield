@@ -248,7 +248,8 @@ func (s *Scheduler) publishCaptured(ctx context.Context, entry *supervised, inte
 		r, err = s.cfg.Store.GetRun(ctx, entry.runID)
 	}
 	if err == nil && intent.Published == "" {
-		if err = s.commitCaptured(ctx, entry, intent, r, cid); errors.Is(err, gitengine.ErrCapturePublishBound) {
+		err = s.commitCaptured(ctx, entry, intent, r, cid)
+		if errors.Is(err, gitengine.ErrCapturePublishBound) || gitengine.Refused(err) {
 			return s.parkCaptured(entry, intent, r, err)
 		}
 	}

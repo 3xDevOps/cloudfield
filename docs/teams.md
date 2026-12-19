@@ -554,10 +554,12 @@ apply over the server's own when it checks a container checkout's objects
 a refusal for one repository does not stop the others.
 
 When releasing a sleeping VM from a saved Git tree, the server stops at
-the first pack over the limit and [parks every checkout](failure-handling.md#a-parked-checkout).
+the first pack that exceeds the limit or fails the workspace's object
+checks and [parks every checkout](failure-handling.md#a-parked-checkout).
 Branches already published stay at their new commits. The refused
 branch stays at its previous commit. Use **Resume** to recover the files
-and reduce the changes, or ask an operator to raise the limit.
+and correct the rejected changes. For a size refusal, reduce the changes
+or ask an operator to raise the limit.
 
 After a session ends, its refused commits stay with its checkout, in a VM
 or on the server's disk. When the publish a session makes as it ends is

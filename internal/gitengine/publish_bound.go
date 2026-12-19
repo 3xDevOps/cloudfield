@@ -464,9 +464,9 @@ func (e *Engine) forgetRefusal(key domain.RunID) {
 // out everything reachable from the repository's refs that source holds, so
 // a merge of what the repository already holds costs only the merge. source
 // is read only in its view. The pack moves in only once a checkout's head
-// passes refuseCheckoutUnheld, or a VM's connects to repo's refs. guest
-// marks objects from a VM, indexed under the guest-receive limits.
-func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo, source, head, before string, bound int64, guest bool) error {
+// passes refuseCheckoutUnheld, or a VM's connects to repo's refs. Only
+// a local checkout is exempt from the guest-receive limits.
+func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo, source, head, before string, bound int64, kind packSource) error {
 	if e.hasObject(ctx, repo, head) {
 		return nil
 	}
@@ -493,6 +493,7 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 	}
 	config := []string{"-c", "safe.directory=*"}
 	env := e.gitEnv()
+	guest := kind != packFromCheckout
 	if guest {
 		config, env = append(config, guestReceiveConfig...), guestReceiveEnv(env)
 	}
@@ -576,6 +577,10 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 		return &packOverBound{size: counted.n.Load(), whole: packErr == nil, detail: strings.TrimSpace(indexStderr.String())}
 	case indexErr == nil && packErr != nil:
 		return fmt.Errorf("gitengine: pack objects of session %s: %w: %s", run, packErr, strings.TrimSpace(packStderr.String()))
+	case indexErr != nil && kind == packFromCapture && len(fsck) != 0 && strings.Contains(indexStderr.String(), "fatal: fsck error in pack"):
+		// Retrying the same captured tree cannot change a workspace's
+		// object checks. Other index failures may be temporary.
+		return fmt.Errorf("gitengine: %w: index-pack of the saved tree: %w. git said: %s", ErrObjectsRefused, indexErr, sessionText(indexStderr.String()))
 	case indexErr != nil:
 		return fmt.Errorf("gitengine: receive objects of session %s: %w: %s %s", run, indexErr,
 			strings.TrimSpace(indexStderr.String()), strings.TrimSpace(packStderr.String()))
@@ -629,6 +634,7 @@ const (
 	packFromCheckout packSource = iota
 	packFromVM
 	packFromCapture
+	packFromSavedBranch
 )
 
 // publishPack copies head's objects from source into ws's repository and
@@ -655,7 +661,7 @@ func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.Wo
 	lock := e.repoLock(ws)
 	lock.RLock()
 	defer lock.RUnlock()
-	if err := e.receiveSessionPack(ctx, run, repo, source, head, before, bound, kind != packFromCheckout); err != nil {
+	if err := e.receiveSessionPack(ctx, run, repo, source, head, before, bound, kind); err != nil {
 		return "", err
 	}
 	// The workspace repository, which now holds head's objects, is what

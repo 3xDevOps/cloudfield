@@ -3753,7 +3753,8 @@ When a local VM server cannot verify the checkout's Git work before
 [releasing a sandbox](#release-after-an-agent-finishes), it can save the
 entire checkout disk as a raw image. This is a **parked checkout**.
 The server also parks the session's checkouts if publishing a saved
-tree exceeds the [publish bound](teams.md#push-and-publish-bounds).
+tree exceeds the [publish bound](teams.md#push-and-publish-bounds)
+or fails the workspace's Git object checks.
 With `carry-git-work` and `durable-commits` enabled, the server lists
 `parked-checkouts` in `server.info`.
 

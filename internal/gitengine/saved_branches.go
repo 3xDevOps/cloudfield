@@ -365,7 +365,7 @@ func (e *Engine) RestoreBranch(ctx context.Context, ws domain.WorkspaceID, run d
 	if err != nil {
 		return err
 	}
-	if err = e.receiveSessionPack(ctx, run, repo, savedRepo(repo, run), saved.Commit, "", bound, true); err != nil {
+	if err = e.receiveSessionPack(ctx, run, repo, savedRepo(repo, run), saved.Commit, "", bound, packFromSavedBranch); err != nil {
 		return err
 	}
 	if _, err = e.git(ctx, repo, "--no-replace-objects", "rev-list", "--objects", "--quiet", saved.Commit, "--not", "--branches", "--tags"); err != nil {
