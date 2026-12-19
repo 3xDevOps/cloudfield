@@ -2358,6 +2358,43 @@ nothing (`endIntent.KeepPlace`): the row stays `placed` and the tree as it
 is, with a note on the run, until the session's end commits and parks it
 or a person deletes the subsession.
 
+A subsession that has reported and stays open does not keep its place
+for good. The supervisor's poll (`cleanHelpers`) removes its tree 15
+minutes after its parent's inbox returned the message that carries its
+latest report, or an hour after a report no inbox returned
+(`store.ReportDelivery`); both count again from a person's use of the
+subsession. A subsession that was sent a message since that report, or
+whose agent works, has a new instruction and is left alone, and so is
+one beside a session that is paused, asleep, ending or held. The cleanup
+has two steps:
+
+1. It publishes as a report does, with the helper thawed after the park.
+   A commit, park or publish that fails leaves the subsession running as
+   it was, and the next cleanup of it waits an hour.
+2. It records a release of the subsession's sandbox (`endKindReleasing`),
+   which a restart goes on with. The release stops the agent and ends
+   the helper without discard, and asks for the publish of the parked
+   commit before `CopyHelperHome` and `RemoveHelper`
+   (`helperEnder.parked`): a publish that fails holds it with the helper
+   held still, to be tried again as an end is. It counts no tries and
+   never parks with discard.
+
+The row is then `removed`, the place free, and the run open with no
+sandbox (`sandbox_released_at`), still its parent's subsession: no
+outcome is written and the parent waits on. A message sent meanwhile is
+held and starts the next sandbox.
+
+The next start of such a subsession asks `HelperPlacement` again
+(`helperReturns`). Beside its session it takes a new life of its place,
+and `startHelper` cuts its tree from the commit the last life parked: the
+guest accepts a branch the checkout already holds only at exactly that
+commit. The agent takes up its conversation, which the end of the last
+life copied into that VM's home. Where the session has ended, takes no
+subsession now, or moved or removed the branch in its checkout (the row's
+`kept_ref`), the subsession becomes a session with a VM of its own on its
+published branch, and starts a new conversation as any Isolated session's
+new sandbox does.
+
 The end of a session ends each helper in its VM first, the same way and
 before the VM is frozen or saved. An end that saves the session's work
 commits and parks each helper's. An end that does not save parks with

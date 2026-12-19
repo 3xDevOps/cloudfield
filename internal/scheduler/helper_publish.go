@@ -40,8 +40,7 @@ func (s *Scheduler) PublishHelper(ctx context.Context, run domain.RunID) (bool, 
 	if entry == nil || entry.helper == nil {
 		return false, nil
 	}
-	_, err := s.publishHelper(ctx, entry, "")
-	return true, err
+	return true, s.publishHelper(ctx, entry, "")
 }
 
 // publishReportedHelper publishes what entry's helper holds when its
@@ -50,7 +49,7 @@ func (s *Scheduler) PublishHelper(ctx context.Context, run domain.RunID) (bool, 
 func (s *Scheduler) publishReportedHelper(entry *supervised, outcome domain.RunStatus) {
 	defer s.wg.Done()
 	ctx := s.superCtx
-	_, err := s.publishHelper(ctx, entry, commitPrefix(outcome)+taskLine(entry.task))
+	err := s.publishHelper(ctx, entry, commitPrefix(outcome)+taskLine(entry.task))
 	if err == nil || ctx.Err() != nil {
 		return
 	}
@@ -66,12 +65,13 @@ func (s *Scheduler) publishReportedHelper(entry *supervised, outcome domain.RunS
 // stay in it. The helper runs on: it is held still for the park alone and
 // thawed whatever the park answered. One that an end has taken, or that
 // has no place, is left to that end.
-func (s *Scheduler) publishHelper(ctx context.Context, entry *supervised, commit string) (string, error) {
+func (s *Scheduler) publishHelper(ctx context.Context, entry *supervised, commit string) error {
 	if err := entry.lockLifecycle(ctx); err != nil {
-		return "", err
+		return err
 	}
 	defer entry.lifecycleMu.Unlock()
-	return s.publishHelperLocked(ctx, entry, commit)
+	_, err := s.publishHelperLocked(ctx, entry, commit)
+	return err
 }
 
 // publishHelperLocked is publishHelper for a caller that holds entry's
