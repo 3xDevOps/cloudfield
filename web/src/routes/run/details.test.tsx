@@ -43,7 +43,7 @@ describe('the Sandbox row', () => {
     expect(open({ state: 'starting', step: 'Checking out the branch' })).toBe('Starting')
     expect(open({ state: 'none', error: 'setup script exited with code 1' })).toBe('Did not start')
     expect(open({ state: 'none' })).toBe('None')
-    expect(open({ state: 'none', error: 'the sandbox reached 33.0 GiB, past its disk limit of 32.0 GiB', released_for: 'disk' })).toBe('Removed at its disk limit')
+    expect(open({ state: 'none', released_at: '2026-08-14T10:30:00Z' })).toBe('None')
     expect(open({ state: 'awake' })).toBe('Running')
     expect(container(toRecord(run({ status: 'abandoned', sandbox: { state: 'none' } })))).toBe('Removed')
   })
@@ -68,7 +68,7 @@ describe('the Sandbox size row', () => {
 
   it('gives the size against its limit to a tenth, then each part on its own line largest first, then when it was measured', () => {
     expect(lines({ ...measured, bytes: 16 * gib, limit_bytes: 32 * gib }))
-      .toEqual(['16.0 GB of its 32.0 GB limit', 'data disk with /tmp 9.0 GB', 'build cache 4.0 GB', 'root disk 2.0 GB', 'saved memory 1.0 GB', 'checkouts 0.5 GB', 'measured 1 minute ago'])
+      .toEqual(['16.0 GB of its 32.0 GB limit', 'data disk with /tmp 9.0 GB', 'build cache 4.0 GB', 'root disk 2.0 GB', 'saved memory (not counted) 1.0 GB', 'checkouts 0.5 GB', 'measured 1 minute ago'])
     expect([...row({ ...measured, bytes: 16 * gib }).querySelectorAll('.whitespace-nowrap')].map((size) => size.textContent)).toEqual(['9.0 GB', '4.0 GB', '2.0 GB', '1.0 GB', '0.5 GB'])
     expect(size({ ...measured, bytes: 16 * gib })).not.toContain('limit')
   })
@@ -81,12 +81,17 @@ describe('the Sandbox size row', () => {
     expect(headline(25.5 * gib).querySelector('svg')).toBeNull()
   })
 
-  it('says a sandbox over its limit goes at its next sleep, or with an allowance only if it grows', () => {
-    expect(size({ ...measured, bytes: 33 * gib, limit_bytes: 32 * gib }))
-      .toContain('Over its limit: Cloudfield saves its work and removes the sandbox when the session next sleeps, or once it grows.')
-    expect(lines({ ...measured, bytes: 34.6 * gib, limit_bytes: 32 * gib, allowance_bytes: 34.6 * gib }))
-      .toContain('Started 2.6 GB over its limit. Cloudfield removes it only if it grows.')
-    expect(size({ ...measured, bytes: 30 * gib, limit_bytes: 32 * gib })).not.toContain('Over')
+  it('says at its bound that writes fail and nothing is removed, and with an allowance that it may keep its size', () => {
+    const full = 'At its limit: writes in the session fail with "No space left on device" until files are deleted. Nothing is removed.'
+    const allowed = 'Started over its limit and may keep that size: writes fail once it grows.'
+    const limits = { limit_bytes: 32 * gib, bound_bytes: 32 * gib }
+    expect(lines({ ...measured, ...limits, bytes: 32 * gib })).toContain(full)
+    expect(size({ ...measured, ...limits, bytes: 31.9 * gib })).not.toContain('At its limit')
+    const allowance = { limit_bytes: 32 * gib, allowance_bytes: 34.6 * gib, bound_bytes: 34.6 * gib + 64 * 1024 ** 2 }
+    expect(lines({ ...measured, ...allowance, bytes: 34.6 * gib })).toContain(allowed)
+    expect(lines({ ...measured, ...allowance, bytes: allowance.bound_bytes })).toContain(full)
+    expect(size({ ...measured, ...allowance, bytes: allowance.bound_bytes })).not.toContain(allowed)
+    expect(size({ ...measured, bytes: 40 * gib })).not.toContain('At its limit')
   })
 })
 

@@ -1,65 +1,54 @@
 // A session's sandbox disk against a real server and gateway; e2e/ended-session.ts
-// plants the session. Filling a sandbox past its limit takes minutes of
-// writes and the server's slower Docker measure, so the measure and the
-// removal the server reports are answered here; what is under test is what
-// a person sees and does: the size against the limit in Details and in
-// Insights › Storage, and a session removed at its limit that waits in Needs
-// you until Resume.
+// plants the session. Filling a sandbox to its limit takes minutes of writes
+// and a VM, so the measure the server reports is answered here; what is under
+// test is what a person sees: the size against the limit in Details and in
+// Insights › Storage, and a sandbox at its limit that stays, with Details
+// saying its writes fail until files are deleted.
 
 import type { Page } from '@playwright/test'
 import { plantEnded } from './ended-session'
 import { expect, test } from './fixtures'
-import { GatewayClient } from './harness/client'
 
 const GiB = 1024 ** 3
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
-const reached = '33.1 GB of 32.0 GB'
 const overflowX = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
 
 test.use({ colorScheme: 'dark' })
 
-test('a session removed at its disk limit says so, waits in Needs you, and starts again only on Resume, at desktop and phone width', async ({ page, aether }, testInfo) => {
+test('a sandbox at its disk limit stays, and Details says its writes fail until files are deleted, at desktop and phone width', async ({ page, aether }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const { url, planted } = await plantEnded(page, aether, true, {
-    status: 'needs-attention', state: 'needs-you', reason: `disk limit: ${reached}`, finished_at: null, finish_unopened: false,
-    status_changed_at: ago(10), sandbox: { state: 'none', released_for: 'disk', error: reached, released_at: ago(10) },
+    status: 'running', state: 'finished', reason: undefined, finished_at: null, finish_unopened: false, asleep_since: ago(5), asleep_saved: true,
+    sandbox: {
+      state: 'asleep',
+      disk: {
+        bytes: 32 * GiB, limit_bytes: 32 * GiB, bound_bytes: 32 * GiB, measured_at: ago(6),
+        parts: { root: 2 * GiB, data: 19 * GiB, cache: 9 * GiB, checkouts: 2 * GiB, memory: 3 * GiB },
+      },
+    },
   })
-  const gateway = new URL(url)
-  const { workspaces } = await new GatewayClient(gateway.host, gateway.searchParams.get('token')!).rpc<{ workspaces: { id: string }[] }>('workspace.list')
-  // The server's Needs you item for a session parked at its disk limit.
-  await page.route('**/api/v1/attention.list', (route) => route.fulfill({ json: { items: [{
-    kind: 'needs-input', run_id: 'run-ended-1', workspace_id: workspaces[0].id, title: 'Add retry to the nightly export job', harness: 'claude',
-    since: ago(10), reason: `Sandbox removed at its disk limit: ${reached}`,
-  }] } }))
-  await page.goto(`${url}&page=needs-you`)
-  const card = page.getByRole('list', { name: 'Needs you' }).getByRole('listitem').filter({ hasText: 'Add retry to the nightly export job' })
-  await expect(card).toContainText(`Sandbox removed at its disk limit: ${reached}`)
-  await expect(card.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
-  await expect(card.getByRole('button', { name: 'Open', exact: true })).toBeVisible()
-  await card.getByRole('button', { name: 'Add retry to the nightly export job' }).click()
+  const full = 'At its limit: writes in the session fail with "No space left on device" until files are deleted. Nothing is removed.'
 
-  const row = page.locator('[data-slot="callout"]').filter({ hasText: 'Sandbox removed at its disk limit', visible: true })
-  await expect(row).toContainText(reached)
-  await expect(page.getByRole('button', { name: 'Session tree: Sandbox removed at its disk limit' })).toBeVisible()
+  await page.goto(`${url}&run=run-ended-1`)
   const facts = page.getByRole('complementary', { name: 'Session details' }).getByRole('region', { name: 'Details' })
-  await expect(facts).toContainText('SandboxRemoved at its disk limit')
-  await expect(page.getByRole('main')).not.toContainText('Sandbox did not start')
-  await expect(row.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0)
-  await row.getByRole('button', { name: /^Sandbox removed at its disk limit/ }).click()
-  await expect(row).toContainText('Cloudfield saved the work to cloudfield/run-ended-1 and removed the sandbox')
-  await expect(row).toContainText('a message waits until a person resumes it')
-  await page.screenshot({ path: testInfo.outputPath('disk-limit-removed-desktop.png'), animations: 'disabled' })
+  await expect(facts).toContainText('SandboxSaved to disk while asleep')
+  await expect(facts).toContainText('Sandbox size32.0 GB of its 32.0 GB limit')
+  await expect(facts).toContainText('saved memory (not counted) 3.0 GB')
+  await expect(facts).toContainText(full)
+  await expect(page.getByRole('main')).not.toContainText('removed at its disk limit')
+  await page.screenshot({ path: testInfo.outputPath('disk-limit-full-desktop.png'), animations: 'disabled' })
 
-  for (const [name, width] of [['430', 430], ['360', 360]] as const) {
-    await page.setViewportSize({ width, height: 844 })
-    await expect(page.locator('[data-slot="pane-header"]').getByRole('status')).toHaveText('Sandbox removed at its disk limit')
-    await expect(row.getByRole('button', { name: 'Resume', exact: true })).toBeInViewport()
-    expect(await overflowX(page)).toBe(0)
-    await page.screenshot({ path: testInfo.outputPath(`disk-limit-removed-${name}.png`), animations: 'disabled' })
-  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`${url}&run=run-ended-1`)
+  await page.getByRole('button', { name: 'More' }).click()
+  await page.getByRole('menuitem', { name: 'Session details' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Session details' }).getByRole('region', { name: 'Details' })
+  const line = sheet.getByText(full)
+  await line.scrollIntoViewIfNeeded()
+  await expect(line).toBeInViewport()
+  expect(await overflowX(page)).toBe(0)
+  await page.screenshot({ path: testInfo.outputPath('disk-limit-full-390.png'), animations: 'disabled' })
   expect(planted.resumes).toBe(0)
-  await row.getByRole('button', { name: 'Resume', exact: true }).click()
-  await expect.poll(() => planted.resumes).toBe(1)
 })
 
 test('Details shows a sandbox\'s size against its limit, and Insights › Storage lists sessions by size at desktop and phone width', async ({ page, aether }, testInfo) => {

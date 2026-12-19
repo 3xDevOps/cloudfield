@@ -240,7 +240,7 @@ export function container(run: RunRecord, parks?: RunParks): string {
   if (run.sandbox?.state === 'releasing') return parks?.incomplete ? 'Checkout not parked yet' : 'Freeing'
   if (!isTerminal(run.status)) {
     if (run.sandbox?.state === 'starting') return 'Starting'
-    if (run.sandbox?.state === 'none') return run.sandbox.released_for === 'disk' ? 'Removed at its disk limit' : run.sandbox.error ? 'Did not start' : 'None'
+    if (run.sandbox?.state === 'none') return run.sandbox.error ? 'Did not start' : 'None'
   }
   if (run.asleep_since && !isTerminal(run.status)) {
     if (run.asleep_in_memory) return run.waking ? 'Waking from memory' : 'Kept in memory while asleep'
@@ -257,15 +257,18 @@ const diskParts: [keyof RunDiskParts, string][] = [
   ['cache', 'build cache'],
   ['state', 'agent state'],
   ['checkouts', 'checkouts'],
-  ['memory', 'saved memory'],
-  ['base', 'checkout base'],
+  ['memory', 'saved memory (not counted)'],
+  ['base', 'checkout base (not counted)'],
 ]
 
-/** The sandbox's size at the server's last measure against its limit, its parts largest first, and what happens over the limit. */
+/** The sandbox's size at the server's last measure against its limit, its parts largest first, and what happens at the limit. */
 export function SandboxSize({ disk }: { disk: RunDisk }) {
   const limit = disk.limit_bytes
   const parts = diskParts.filter(([key]) => disk.parts[key]).sort(([a], [b]) => disk.parts[b]! - disk.parts[a]!)
   const near = nearDiskLimit(disk.bytes, limit)
+  const note = disk.bound_bytes && disk.bytes >= disk.bound_bytes
+    ? 'At its limit: writes in the session fail with "No space left on device" until files are deleted. Nothing is removed.'
+    : disk.allowance_bytes && limit !== undefined && disk.bytes >= limit ? 'Started over its limit and may keep that size: writes fail once it grows.' : undefined
   return (
     <Row label="Sandbox size">
       <span className={cn('flex gap-1.5', near && 'text-state-needs-you')}>
@@ -274,13 +277,7 @@ export function SandboxSize({ disk }: { disk: RunDisk }) {
       </span>
       {parts.map(([key, name]) => <span key={key} className="block">{name} <span className="whitespace-nowrap">{formatBytes(disk.parts[key]!, true)}</span></span>)}
       <span className="block text-muted">measured <RelativeTime at={disk.measured_at} /></span>
-      {limit !== undefined && disk.bytes >= limit && (
-        <span className="block text-muted">
-          {disk.allowance_bytes
-            ? `Started ${formatBytes(disk.allowance_bytes - limit, true)} over its limit. Cloudfield removes it only if it grows.`
-            : 'Over its limit: Cloudfield saves its work and removes the sandbox when the session next sleeps, or once it grows.'}
-        </span>
-      )}
+      {note && <span className="block text-muted">{note}</span>}
     </Row>
   )
 }

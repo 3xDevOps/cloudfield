@@ -139,6 +139,12 @@ describe('useWakeOnTyping', () => {
     expect(api.runWake).toHaveBeenCalledTimes(2)
   })
 
+  it('starts the sandbox of a session an older server parked at its disk limit as of any session with none', () => {
+    render(<Field record={asleep({ asleep_since: undefined, state: 'needs-you', reason: 'disk limit: 33.1 GB of 32.0 GB', sandbox: { state: 'none', released_at: '2026-11-11T09:00:00Z' } })} />)
+    type('h')
+    expect(api.runWake).toHaveBeenCalledWith(runID)
+  })
+
   it('asks for a new sandbox once while the session\'s sandbox is being released, and none for a paused session', () => {
     const releasing = (paused: boolean) => asleep({ asleep_since: undefined, paused, sandbox: { state: 'releasing', step: 'Saving work' } })
     const view = render(<Field record={releasing(true)} />)
@@ -161,8 +167,6 @@ describe('useWakeOnTyping', () => {
     ['a sleeping session whose end is saving its work', asleep({ sandbox: { state: 'ending', step: 'Saving work' } }), true],
     ['a session whose last start failed', asleep({ asleep_since: undefined, sandbox: { state: 'none', released_at: '2026-11-11T09:00:00Z', error: 'setup script exited with status 1' } }), true],
     ['an ended session with no sandbox', asleep({ asleep_since: undefined, status: 'merged', sandbox: { state: 'none', released_at: '2026-11-11T09:00:00Z' } }), true],
-    ['a session removed at its disk limit', asleep({ asleep_since: undefined, sandbox: { state: 'none', released_at: '2026-11-11T09:00:00Z', error: '33.1 GB of 32.0 GB', released_for: 'disk' } }), true],
-    ['a session whose sandbox is being removed at its disk limit', asleep({ asleep_since: undefined, sandbox: { state: 'releasing', step: 'Saving work', released_for: 'disk' } }), true],
   ])('leaves %s alone', (_, record, maySteer) => {
     render(<Field record={record} maySteer={maySteer} />)
     type('h')
