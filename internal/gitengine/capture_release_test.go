@@ -5,8 +5,11 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 func TestDeletingAReleasedSessionDropsItsCapturesFromItsArchive(t *testing.T) {
@@ -65,7 +68,7 @@ func TestAReleaseTakesNoDiskPromisedToOtherCopies(t *testing.T) {
 	}
 
 	promise(math.MaxInt64 / 2)
-	if commit, err := s.e.PublishCaptured(ctx, run, receipts, "wip: a task", captureAuthor, nil); !errors.Is(err, ErrSnapshotStorageLimit) {
+	if commit, err := s.e.PublishCaptured(ctx, run, receipts, "wip: a task", captureAuthor, nil); !errors.Is(err, ErrSnapshotStorageLimit) || errors.Is(err, ErrCapturePublishBound) {
 		t.Fatalf("a release with the free disk promised away = %q, %v, want ErrSnapshotStorageLimit", commit, err)
 	}
 	if tip := runCheckoutGit(t, s.repo, "rev-parse", "refs/heads/"+s.branch); tip != s.base {
@@ -93,4 +96,55 @@ func lsDir(t *testing.T, dir string) []string {
 		names[i] = entry.Name()
 	}
 	return names
+}
+
+func TestACapturedPublishDistinguishesALoweredBoundFromADiskShortage(t *testing.T) {
+	for _, extra := range []bool{false, true} {
+		name := "only checkout"
+		if extra {
+			name = "after the first branch moved"
+		}
+		t.Run(name, func(t *testing.T) {
+			s := newProofSession(t)
+			ctx, run := t.Context(), capturedRun(s)
+			leaveUncommitted(t, s.checkout)
+			repo, branch, checkout := s.repo, s.branch, s.checkout
+			if extra {
+				if _, err := s.e.InitWorkspaceRepo(ctx, "ws2"); err != nil {
+					t.Fatal(err)
+				}
+				seedBareMain(t, s.e, "ws2")
+				var err error
+				if repo, err = s.e.repoPath("ws2"); err != nil {
+					t.Fatal(err)
+				}
+				key := run.ID + "-r1"
+				checkout, branch, err = s.e.CreateRunCheckout(ctx, "ws2", key, "main", "a task", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				run.Extras = []domain.RunRepo{{Key: key, WorkspaceID: "ws2", Branch: branch}}
+			}
+			writeCarryFile(t, filepath.Join(checkout, "edit.txt"), "keep this edit\n")
+			ref := "refs/heads/" + branch
+			before := runCheckoutGit(t, repo, "rev-parse", ref)
+			receipts := mustCapture(t, s.e, run, 2)
+			runCheckoutGit(t, repo, "config", boundKey, "64")
+			for range 2 {
+				_, err := s.e.PublishCaptured(ctx, run, receipts, "wip: a task", captureAuthor, nil)
+				if !errors.Is(err, ErrCapturePublishBound) || !errors.Is(err, errPackTooLarge) {
+					t.Fatalf("publish with a lower limit = %v, want a pack refusal the release can park", err)
+				}
+				if tip := runCheckoutGit(t, repo, "rev-parse", ref); tip != before {
+					t.Fatalf("refusal moved %s from %s to %s", ref, before, tip)
+				}
+				if extra && runCheckoutGit(t, s.repo, "rev-parse", "refs/heads/"+s.branch) == s.base {
+					t.Fatal("the first checkout did not publish")
+				}
+			}
+			if data, err := os.ReadFile(filepath.Join(checkout, "edit.txt")); err != nil || string(data) != "keep this edit\n" {
+				t.Fatalf("edit left for parking = %q, %v", data, err)
+			}
+		})
+	}
 }

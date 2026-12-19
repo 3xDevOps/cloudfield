@@ -52,6 +52,9 @@ var (
 	// ErrCaptureStale refuses a proof that a later capture or carry of the
 	// same checkout replaced.
 	ErrCaptureStale = errors.New("gitengine: a later capture replaced this proof")
+	// ErrCapturePublishBound means the pack was refused at its final
+	// limit. A release can park the disks instead of retrying the pack.
+	ErrCapturePublishBound = errors.New("gitengine: the saved changes exceed the publish limit")
 	// ErrNoCapturedCommit refuses a fetch from a released session that left
 	// no commit for the receipt shown.
 	ErrNoCapturedCommit = errors.New("gitengine: the released session left no commit for this receipt")
