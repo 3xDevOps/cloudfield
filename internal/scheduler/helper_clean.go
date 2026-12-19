@@ -187,18 +187,18 @@ func (s *Scheduler) cleanHelper(ctx context.Context, entry, host *supervised, re
 	delivery, err := s.cfg.Store.ReportDelivery(ctx, entry.runID, host.runID)
 	atWork := s.agentAtWork(entry)
 	s.mu.Lock()
-	hold := s.cleanHoldLocked(entry, now)
-	var reason string
+	var hold, reason string
 	switch {
-	case hold != "":
 	case err != nil:
 		hold = "when its report was handed over was not read: " + err.Error()
+	case entry.lastUsed.After(used):
+		hold = "it was used while its work was published"
+	case s.cleanHoldLocked(entry, now) != "":
+		hold = s.cleanHoldLocked(entry, now)
 	case s.runs[entry.runID] != entry || entry.idleReportID != report || s.superCtx.Err() != nil:
 		hold = "it reported again, is another's by now, or the server stops"
 	case atWork:
 		hold = "its agent is at work"
-	case entry.lastUsed.After(used):
-		hold = "it was used while its work was published"
 	default:
 		var due bool
 		if reason, due = helperCleanDue(delivery, entry.idleReportAt, entry.lastUsed, now); !due {

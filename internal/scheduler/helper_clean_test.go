@@ -280,7 +280,11 @@ func TestASubsessionWithANewInstructionKeepsItsTree(t *testing.T) {
 // tree: no release is recorded and its agent is not stopped.
 func TestACleanupLeavesASubsessionUsedWhileItsWorkWasPublished(t *testing.T) {
 	t.Parallel()
-	for _, how := range []string{"read", "mail", "prompt"} {
+	for how, want := range map[string]string{
+		"read":   "its report is not old enough or a message followed it",
+		"mail":   "its report is not old enough or a message followed it",
+		"prompt": "it was used while its work was published",
+	} {
 		t.Run(how, func(t *testing.T) {
 			t.Parallel()
 			e, _, vms, parent, child := withHelper(t)
@@ -338,6 +342,13 @@ func TestACleanupLeavesASubsessionUsedWhileItsWorkWasPublished(t *testing.T) {
 			}
 			if got, want := vms.guest.made()[before:], []string{"quiesce", "park " + tree, "thaw"}; !slices.Equal(got, want) {
 				t.Fatalf("guest calls of the cleanup = %v, want %v and no removal", got, want)
+			}
+			kept := keptLog()
+			kept.mu.Lock()
+			why := kept.why[string(child.ID)]
+			kept.mu.Unlock()
+			if !strings.Contains(why, want) {
+				t.Fatalf("the cleanup said %q, want %q", why, want)
 			}
 			if how == "prompt" {
 				waitItems(t, e.sched, child.ID, "the turn of the prompt", turnEnded("end_turn", 2))
