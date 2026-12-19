@@ -43,7 +43,7 @@ export function toneClasses(tone: Tone): { text: string; soft: string } {
   return classes[tone]
 }
 
-/** A tone's mark when the caller names none. A neutral tone names no state, so it shows nothing. */
+/** A tone's mark when the caller names none. A neutral tone names no state: its box stays, empty. */
 const toneMarks: Record<Tone, Mark | undefined> = {
   working: 'turn',
   waiting: 'wait',
@@ -121,7 +121,6 @@ export function StatusMark({
   label?: string
   className?: string
 }) {
-  if (!mark) return null
   const live = !still && (tone === 'working' || tone === 'needs-you')
   return (
     <span
@@ -131,7 +130,7 @@ export function StatusMark({
       {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
       className={cn('relative inline-block shrink-0', size === 12 ? 'size-3' : 'size-3.5', tone === 'neutral' ? 'text-icon-faint' : classes[tone].text, className)}
     >
-      {drawings[mark].map((layer, index) => (
+      {mark && drawings[mark].map((layer, index) => (
         <svg
           key={index}
           viewBox="0 0 14 14"
@@ -190,6 +189,7 @@ export function UnreadMark({ label, className }: { label?: string; className?: s
 export function StateLine({
   tone,
   mark,
+  still,
   label,
   children,
   trailing,
@@ -199,6 +199,7 @@ export function StateLine({
 }: {
   tone: Tone
   mark?: Mark
+  still?: boolean
   label?: string
   children: React.ReactNode
   trailing?: React.ReactNode
@@ -209,7 +210,7 @@ export function StateLine({
 }) {
   return (
     <span data-slot="state-line" title={title} className={cn('flex min-w-0 items-center gap-1.5 text-ui-sm', className)}>
-      <StatusMark tone={tone} mark={mark} label={label} />
+      <StatusMark tone={tone} mark={mark} still={still} label={label} />
       <span className={cn('min-w-0 truncate', strong ? 'text-text' : 'text-muted')}>{children}</span>
       {trailing !== undefined && <span className="ml-auto shrink-0 text-muted tabular-nums">{trailing}</span>}
     </span>

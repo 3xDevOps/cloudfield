@@ -127,7 +127,7 @@ function OpenRow({ pr, branch, base, openChecks }: { pr: SessionPullRequest; bra
         <StatusMark tone={pr.checks?.tone ?? 'neutral'} />
         <Title pr={pr} className="text-text" />
       </span>
-      <span className="flex min-w-0 items-center pl-4 text-ui-sm text-muted">
+      <span className="flex min-w-0 items-center pl-5 text-ui-sm text-muted">
         {showBranch && <span className="min-w-0 truncate font-code">{pr.head_branch}</span>}
         <span className="shrink-0 whitespace-pre">
           {into && <> into <span className="font-code">{into}</span></>}

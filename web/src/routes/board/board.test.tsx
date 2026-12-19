@@ -313,6 +313,15 @@ describe('board columns', () => {
     expect(cardOf('still going').queryByText('Paused')).toBeNull()
   })
 
+  it('leaves the badge off a Working card under Working, which would only repeat the column', () => {
+    seed([working])
+    renderBoard()
+    expect(column('Working').getByText('still going')).toBeDefined()
+    expect(cardOf('still going').queryByRole('img', { name: 'Working' })).toBeNull()
+    act(() => timeline('pause', 1))
+    expect(cardOf('still going').getByRole('img', { name: 'Paused' })).toBeDefined()
+  })
+
   it('renders an overlap count on a card', () => {
     seed([working, run({ id: 'run_peer', member_id: bob.id })])
     useStore.setState({ overlaps: { [working.id]: [{ run_id: 'run_peer', member_id: bob.id, files: ['src/a.ts'] }] } })

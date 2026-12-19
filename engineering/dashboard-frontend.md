@@ -499,8 +499,10 @@ top to bottom:
    example "Server 0.5.3 is available · Update"; see
    [Update prompts](#update-prompts).
 7. **Footer**: the member's avatar (a neutral glyph before the computer is
-   linked) and name and a connection dot, whose word
-   ("Live", "Reconnecting", "Offline") is in the button's name and tooltip.
+   linked) and name; the avatar's ring shows the connection (whole when Live,
+   cut into strokes while it reconnects, a hairline with muted initials when
+   offline), and its word ("Live", "Reconnecting", "Offline") is in the
+   button's name and tooltip.
    Its menu holds **Profile** (a dialog: display name, colour, git identity
    and agent account sharing; see [Members, devices and
    Profile](#members-devices-and-profile)), **Keyboard shortcuts**, **Theme**,
@@ -725,7 +727,7 @@ one's name, muted, after the title.
 | **Needs you** | the `needs-you` route; its badge counts what asks you |
 | **Sessions** | the `sessions` route: **List**, the sidebar's session list at full width, or **Lanes** ([phone lanes](#lanes)), chosen by a **Sessions view** switch in the top bar beside Search; the choice persists as `sessionsLanes`. Current on a session, the board and All workspaces too |
 | **New** | the [launch sheet](#the-forms); named **New session**, hidden if you cannot launch |
-| **Assistant** | the assistant, full screen, with the desktop button's dot and name |
+| **Assistant** | the assistant, full screen, with the desktop button's stroke and name |
 | **More** | a bottom sheet, a `dialog` named "More"; the tab is **More pages** |
 
 On a phone the Sessions list is regrouped by `attention.list` (`byAttention`
@@ -885,7 +887,7 @@ Yesterday, then the date, with the year only outside the current one). Each entr
 title, which opens the session, and when the question closed, relative
 under Today and the clock time under any other day; the question's text,
 clamped to three lines with **Show more**; and one line, led by a status
-dot, on what was decided: "You answered: <label>" (another member's name
+mark, on what was decided: "You answered: <label>" (another member's name
 for theirs, the words for an answer in words, "through <name>" with the
 server's `answered_through`, a connector or the Assistant's grant); an
 answer after the default, with the default it took; "Went ahead on its
@@ -1204,7 +1206,7 @@ only while the state is `running`, `installing` or `starting`, or a confirmation
 harness prompt is pending. After that, `status` frames carry the state and the
 whole confirmation set, so the UI makes no further status calls. A truncated
 item in the transcript is read with `assistant.item`. Each pending
-confirmation or prompt puts a dot on the Assistant button, named "Assistant, N
+confirmation or prompt puts a short peach stroke on the Assistant button, named "Assistant, N
 requests waiting". A confirmation card lists its params as labelled rows
 (`workspace_id` reads "Workspace"; task and message text stay whole), and its
 buttons stay disabled once answered until a status frame removes the card. Only
@@ -2452,7 +2454,7 @@ dragging the track pans; the history page loads as the window reaches it.
 
 **On a phone** (below 768px, and in the Sessions tab's **Lanes**) the label
 column is 36% of the width, between 112px and 160px, and holds each session's
-title, state dot, agent glyph and age. Titles stay in that column while the
+title, status mark, agent glyph and age. Titles stay in that column while the
 track pans; bars carry the state words, cut with an ellipsis. With a touch
 screen (`coarse` pointer) the time window's buttons are 44px wide. Everything else folds into one **Filters**
 popover: **Workspace** and **Group** selects, an **Archived (n)** switch, under **Show** a **Finished sessions** switch and the relationship checkboxes, **Legend** and **Reset**. The
@@ -2638,7 +2640,7 @@ it, and keyboard focus on a lane that leaves moves to the lane that now draws
 its session, else to its neighbour.
 
 `aether.ui` stores the window choice, the grouping and hidden link kinds.
-Below 768px the label column shrinks to the state dot and agent glyph, and
+Below 768px the label column shrinks to the status mark and agent glyph, and
 each lane's title moves into its bar; family members keep their tree elbow and
 section headers keep the ended-before count.
 
@@ -2649,8 +2651,8 @@ A session shows one state and one plain-words reason line, derived in
 `state` field: the scheduler derives it, so the dashboard never infers a wait
 from a reason string. A live session or stored `run.status` event from before the
 server derived one has no `state`, and a newer server may send a `state`
-this dashboard does not know: a `running` one reads **Running** with a
-neutral dot, never Working, and a `needs-attention` one reads **Turn
+this dashboard does not know: a `running` one reads **Running** with the
+Turning arrows still in `icon-faint`, never Working, and a `needs-attention` one reads **Turn
 ended**. The `idle` older servers wrote reads exactly as `waiting`; no
 surface says Idle. The reason line is the server's `status_reason` (`reason` on the
 wire) in plain words, such as an agent's waiting summary, "Turn ended
@@ -2662,17 +2664,18 @@ never part of the reason line: `ReasonWarning` shows it, with `TriangleAlert`, i
 `text-state-needs-you`, on a line under the session header, under the state
 in the sidebar row's hover box (clamped with it) and under **Last reason**.
 
-`stateLabel` and `stateTone` in `src/lib/status.ts` are the one mapping from
-state to label, dot colour and dot shape; the sidebar, board, session header,
+`stateLabel`, `stateTone` and `stateMark` in `src/lib/status.ts` are the one
+mapping from state to label, colour and status mark (`markOf` adds Starting's
+and Stale wait's own marks); the sidebar, board, session header,
 session lists, activity feed and palette all use it. The session header
 alone reads Conversation not restored in place of Disconnected while an
 Enhanced run has a `conversation_error` (`headerStateName`). Each state has
-its own dot shape and a text or `aria-label` label, so no state is told by
-colour alone. Only Working pulses, breathing in opacity and size, except in
-the sidebar, board, palette and All workspaces, and not under
-`prefers-reduced-motion`.
-Waiting states are a neutral, static glyph; no other state takes the
-needs-you colour.
+a status mark, a few short strokes that states sharing a meaning share, and a
+text or `aria-label` label, so no state is told by colour alone. Nothing
+glows or pulses: Working's arrows turn, Starting's arrow nudges and Needs
+you's question mark nods, by transform only, and every mark rests under
+`prefers-reduced-motion`. Waiting states are a muted, still Hourglass; no
+other state takes the needs-you colour.
 
 `stateWords` gives a state's words: the reason in place of the label when
 the reason names what the session waits on ("Waiting for 2 subsessions", "Waiting
@@ -2702,15 +2705,15 @@ and `stateWords` puts that in place of the agent's summary, even one that
 reads "Waiting for ...", which moves to the tooltip as "The agent reported:
 *summary*":
 
-| `wait.kind` | Detail | Dot |
+| `wait.kind` | Detail | Mark |
 | --- | --- | --- |
 | `condition` | "Waiting on *detail* · checked 2m ago", aging with the half-minute clock | the state's |
-| `source_unknown` | "Waiting on *detail* since 01:10 — *error*": the local time of the last successful read and the source's error verbatim, never the last status as current | dashed clock, neutral |
-| `system_fault`, still waiting | "Wait fault: *detail* — *error*" | clock, failed colour |
-| `system_fault`, Needs you | the Needs you reason, then " — *error*" | needs-you ring |
+| `source_unknown` | "Waiting on *detail* since 01:10 — *error*": the local time of the last successful read and the source's error verbatim, never the last status as current | Hourglass, muted |
+| `system_fault`, still waiting | "Wait fault: *detail* — *error*" | Hourglass, failed colour |
+| `system_fault`, Needs you | the Needs you reason, then " — *error*" | Question mark |
 | `unverified` | the agent's summary; the tooltip adds "Not verified: the wait names no condition Cloudfield can check." | the state's |
 
-`toneOf` picks the dot, and the tooltip gives the exact time of the last
+`toneOf` picks the mark's colour, and the tooltip gives the exact time of the last
 read. Only the server's `needs-you` state lists a broken wait in Needs you;
 a wait's kind never does. A phone's session header adds the wait's line, wrapped,
 under the header, since its state line truncates; for a broken wait that
@@ -2727,30 +2730,30 @@ a stale one's reason already says "No update for 30m"), since the header
 prints no age of its own; `stateTitle` is the tooltip of
 the space it fills, there even when the line is empty. Beside the chip the label stays in a
 visually hidden `role=status` element, so a screen reader hears only a
-change of state; a tile without the session's controls shows the dot and label itself. While a session waits for agents,
+change of state; a tile without the session's controls shows the state badge itself. While a session waits for agents,
 that tile's state line counts the Enhanced session's running subagents, "2 subagents
 running"; beside the chip, the chip's own count stands.
 
-| State | Dot | Comes from | Group |
+| State | Mark | Comes from | Group |
 | --- | --- | --- | --- |
-| Working | filled circle, pulses | `state` `working` (a turn is in progress), or `queued` / `provisioning` ("Queued", "Starting") | Working |
-| Starting | filled circle, pulses | A `running` session whose `aether-acp` stream is live in this tab and last acked `starting`: the launch returned before the agent started | Working |
-| Waiting for agents | clock | `waiting-agents`: held background subagents or workflows, ACP Task agents, a session with live subsessions, or a `waiting --for agents` report | Working |
-| Waiting for CI | clock | `waiting-ci`: a `waiting --for ci` report | Working |
-| Waiting for process | clock | `waiting-tools`: a background task the agent holds, such as Claude's Monitor, or a `waiting --for process` report | Working |
-| Turn ended | dashed ring | `waiting`, legacy `idle`, or a parked session with no `state`: the turn ended without a verified reason. Asks nothing | Working |
-| Stale wait | dashed ring | `waiting` with `cause` `wait-expired`: a waiting report went stale. Asks nothing | Working |
-| Waiting | dashed ring | a session whose request waits on another member, read "Waiting for *name*" | Working |
-| Answered | dashed ring | `answered`: an `answered` report, the agent replied with nothing pending. Its reason is the summary, with no call to action. Also a live `finished` session a member answered **Not yet** (no `review`, with a `review_changed_at`), read "Not finished yet" | Working |
-| Needs you | needs-you ring | `needs-you`: a reported question or blocker, a pending permission, an unanswered question | Needs you, for the member a condition below names |
-| Finished: review | filled accent circle with a check | `finished` (a reported success on a live session) unless answered **Not yet**, or a `completed` run whose `review` is `ready` or `later` | Finished: review, never Needs you |
-| Completed / Merged | check | `completed`, `merged` | Finished |
-| Finished: reported to its parent | check in `icon-faint` | an attached subsession's reported success, which is for its parent agent only ([failure-handling.md](../docs/failure-handling.md#needs-you)) | Finished, beneath its parent |
-| Closed | ring with a bar | `abandoned` ("Closed without merging") | Finished |
-| Failed | cross | `failed` (an interactive failure parked for review, or a turn that failed), or `failed` | Needs you for its owner while live and `outcome_unseen`, else Finished, sorted first |
-| Interrupted | ring with an exclamation mark | `interrupted` | Finished |
-| Disconnected | broken ring, neutral | `disconnected`: the agent session or process ended while the session is open | Needs you for its owner |
-| Paused | bars | a live session paused by a member | Working |
+| Working | Turning arrows, turning | `state` `working` (a turn is in progress), or `queued` / `provisioning` ("Queued", "Starting") | Working |
+| Starting | Start line, nudging | A `running` session whose `aether-acp` stream is live in this tab and last acked `starting`: the launch returned before the agent started | Working |
+| Waiting for agents | Hourglass | `waiting-agents`: held background subagents or workflows, ACP Task agents, a session with live subsessions, or a `waiting --for agents` report | Working |
+| Waiting for CI | Hourglass | `waiting-ci`: a `waiting --for ci` report | Working |
+| Waiting for process | Hourglass | `waiting-tools`: a background task the agent holds, such as Claude's Monitor, or a `waiting --for process` report | Working |
+| Turn ended | Reply arrow | `waiting`, legacy `idle`, or a parked session with no `state`: the turn ended without a verified reason. Asks nothing | Working |
+| Stale wait | Fading pulse | `waiting` with `cause` `wait-expired`: a waiting report went stale. Asks nothing | Working |
+| Waiting | Hourglass | a session whose request waits on another member, read "Waiting for *name*" | Working |
+| Answered | Reply arrow | `answered`: an `answered` report, the agent replied with nothing pending. Its reason is the summary, with no call to action. Also a live `finished` session a member answered **Not yet** (no `review`, with a `review_changed_at`), read "Not finished yet" | Working |
+| Needs you | Question mark, nodding | `needs-you`: a reported question or blocker, a pending permission, an unanswered question | Needs you, for the member a condition below names |
+| Finished: review | Finish line | `finished` (a reported success on a live session) unless answered **Not yet**, or a `completed` run whose `review` is `ready` or `later` | Finished: review, never Needs you |
+| Completed / Merged | Check in a ring / Joining streams | `completed`, `merged` | Finished |
+| Finished: reported to its parent | Check in a ring in `icon-faint` | an attached subsession's reported success, which is for its parent agent only ([failure-handling.md](../docs/failure-handling.md#needs-you)) | Finished, beneath its parent |
+| Closed | Finish line | `abandoned` ("Closed without merging") | Finished |
+| Failed | Cross | `failed` (an interactive failure parked for review, or a turn that failed), or `failed` | Needs you for its owner while live and `outcome_unseen`, else Finished, sorted first |
+| Interrupted | Cross | `interrupted` | Finished |
+| Disconnected | Zz, muted | `disconnected`: the agent session or process ended while the session is open | Needs you for its owner |
+| Paused | Pause bars | a live session paused by a member | Working |
 
 The sidebar and session list show Finished: review as its own
 quiet group, with its own count, directly below Needs you; the sidebar shows
@@ -4085,21 +4088,21 @@ the strip (`tab-strip.tsx`) and the session's [header row](#header). Its
 [Main view tab](#header) hangs from the header row over the top-left corner
 of the view. None moves when the focus does. The strip is a `tablist` named "Sessions in this tile":
 
-- Each tab shows the state dot, the agent's glyph, the title and a lock for a
+- Each tab shows the status mark, the agent's glyph, the title and a lock for a
   protected session; its tooltip is the full title, then the state and
   reason, and its close
   button ("Close `<title>`") sits beside it. A session with two or more tabs anywhere in the
   layout adds " · " and the view's icon and name to each of them, and its
   background tabs drop the glyph. A
-  background tab of a session that needs you swaps its dot for a **Needs you**
+  background tab of a session that needs you swaps its mark for a **Needs you**
   badge, which stands in for the view's name. A background tab's title
   truncates at 240px. A tab keeps four letters of its title: its floor is 112px, or 192px
   while it names its view or carries the badge. A strip with under 192px a
   tab is tight: its background tabs show the view's icon without the name, on
-  a 128px floor that keeps it clear of the close button, and a peach dot for
-  the badge, all cut to one width. The strip never scrolls. Tabs that do not fit at
+  a 128px floor that keeps it clear of the close button, and the Needs you
+  mark for the badge, all cut to one width. The strip never scrolls. Tabs that do not fit at
   their floor fold into an "N more" menu before "+", the last background tab
-  first and those that need you last; the menu carries a peach dot while a
+  first and those that need you last; the menu carries the Needs you mark while a
   folded tab needs you, and picking a tab there activates it.
 - **Add a tab** ("+") opens the picker in a popover.
 - **Split right** and **Split down**, on the focused tile, open an empty
@@ -4255,7 +4258,7 @@ protected session. The row holds, from the left:
 - On an Enhanced session that someone else watches or controls, on the tile
   that carries the session's controls, the
   [multiplayer controls](#multiplayer-controls), then a 1px seam.
-- The state's dot and label. On the tile that carries the session's
+- The state badge: the status mark and the state's label in a pill. On the tile that carries the session's
   controls, from 560px of row width, they are the
   [Session tree panel](#session-tree-panel)'s chip.
 - From 560px of row width, the reason, then `repo +N` on a
@@ -4303,7 +4306,8 @@ order:
    which leaves whole, as it does under 560px.
 2. The multiplayer controls' watcher pile.
 3. The row's words: the state's label, alone or in the Session tree chip,
-   shows only its dot, still read out.
+   shows only its mark, still read out; the state badge closes up around
+   the mark.
 4. The multiplayer controls' words, in three steps: short words, then none,
    then no countdown ([Multiplayer controls](#multiplayer-controls)).
 5. The **Side questions** toggle, which moves into **More**.
@@ -4510,8 +4514,9 @@ otherwise a muted **Open** or **Draft**. A merged or closed one adds only a mute
 or **Closed**. Failing wins over running, and running over passed. An answer
 that failed part-way, or stopped at its limit of 100 checks, may be missing
 some: it still reports a failure it saw, and otherwise reads **Checks
-incomplete**, never passed. A row under 480px wide keeps the dot and the
-failing count. A session with more than one pull request adds **+N PRs**
+incomplete**, never passed. A row under 480px wide keeps the mark and the
+failing count; **No checks** and **Checks incomplete**, which have no mark,
+keep their words. A session with more than one pull request adds **+N PRs**
 ("+1 PR" for one), the number of the others, led by a failed mark when another repo's tracked one
 has failing checks; it and the **More** item "All pull requests (10)" open
 [Details](#details) at **Branch and pull requests**. **More** names the
@@ -4812,7 +4817,7 @@ session." when the session has no agent terminal; a teammate question offers
 **Reply**, the owner's own question is a plain message), `event`,
 `finished`, and while the session works with no pending input a `live` row (the
 session's `toolActivity`, "Reading src/billing.js", else its state label such as
-"Working" or "Waiting for agents", with that state's dot, which pulses only
+"Working" or "Waiting for agents", with that state's mark, which turns only
 while Working) and a
 `terminal-note` row, **Live detail is in the Terminal.** with **Open
 terminal**. An "Agent report" event is dropped while the report's agent
@@ -4890,7 +4895,7 @@ the main agent launched, and any whose launch is not loaded; a workflow is
 one row. Its header is the launch step's summary ("3 subagents and 1
 workflow · 2 running, 1 failed"). It starts collapsed
 (`expandedRows[runID]['agents-bar']`, not persisted). Expanded, at most
-192px tall (30% of the viewport on a phone), each row shows the dot, the
+192px tall (30% of the viewport on a phone), each row shows the mark, the
 label, and the state with its elapsed time, or `3 of 8 agents done` for a
 workflow that reports rows. Running rows come first, oldest launch first,
 then failed, stopped and the rest, each newest first (`topAgents` in
@@ -4902,8 +4907,8 @@ still list them.
 
 The to-dos bar (`plan-bar.tsx`, a `region "To-dos"`) sits under the
 subagents bar in an Enhanced session's Chat and shows the main agent's
-to-do list, `state.plan`. Folded, it is one line: a dot (`working` and
-pulsing while an entry is `in_progress` and a turn runs, else `neutral`), "To-dos 2/5"
+to-do list, `state.plan`. Folded, it is one line: the Turning arrows (`working` and
+turning while an entry is `in_progress` and a turn runs, else still in `icon-faint`), "To-dos 2/5"
 (completed of all), and the current entry: the `in_progress` one, else the
 first not completed. Open, the line drops the entry and the whole list,
 never folded, opens upward, at most 192px tall (30% of the viewport on a
@@ -4925,7 +4930,7 @@ the composer when there is none: one line, "14 files changed +612 −140" and
 none shows. Opening one bar's list closes the other two
 (`toggleSessionBar`, `session-bars.ts`), since three open lists are taller
 than a phone, and the open list leads the box, above all three rows, so
-no row moves; a blank the width of the other bars' dot leads "14 files
+no row moves; a blank the width of the other bars' mark leads "14 files
 changed" so the three labels line up. It counts the session's whole worktree against
 its base, the Changes view's **All changes**, so edits made by shell
 commands count too. Its source is the newest `run.diff`
@@ -5046,7 +5051,7 @@ such as `ping` and `pong`, has no block. The
 block's header names the work ("Read 12 files, ran 5 commands and edited 3
 files") with up to three tool icons, failures, to-do progress ("To-dos
 2/5") and tools still running. While the turn is open and the stream live, the header carries the
-live state instead: the state dot, "Running npm test", "Waiting on 2
+live state instead: the state's mark, "Running npm test", "Waiting on 2
 subagents", "Waiting for your approval: <command>" (or "Waiting for your
 answer") in the needs-you colour, else "Working", with the seconds since the
 block's work began: the segment's start for its first block.
@@ -5079,10 +5084,10 @@ header, so they virtualize. The answer's footer keeps the turn's outcome,
 to a check, show on hover. A turn that ends **Cancelled** (stop reason
 `cancelled`), **Interrupted** (`interrupted`, a turn a restart or lost
 connection cut off) or **Stopped**, or ends without an answer, gets a
-`finished` row with its dot instead, matching the session reasons `turn
+`finished` row with its mark instead, matching the session reasons `turn
 cancelled` and `turn interrupted`. Rows that arrive while the view is open
 rise in, at most eight at a time, and a streaming answer's new blocks fade
-in from a blur above a pulsing dot; a first load, a replay and a history
+in from a blur above the turning Working mark; a first load, a replay and a history
 page do not animate. A person's
 message is matched to the room message that carried it for its author. While
 older items remain and the same text was sent more than once, a delivered
@@ -5173,7 +5178,7 @@ place of the transcript:
   `omitted` past the server's 100 rows.
 - The rows, under one numbered heading per phase (`2. Fix · 1 of 3 done`);
   rows whose `phase` matches no phase come first without one.
-- Each row: dot, label, type, duration or running time, `attempt N` from
+- Each row: status mark, label, type, duration or running time, `attempt N` from
   the second attempt, and a second line by state: the last tool and its
   summary, the first line of the result, `Reused a cached result`, the
   error, `Queued` or `Skipped`. Once the workflow's task is not running, a
@@ -6485,7 +6490,7 @@ both what it renders and the overlap set the conflict chips read.
   (`GitFlow`, model in `store/git-flow.ts`) is the session branch, its pull
   request, checks and merge readiness in one card that updates in place.
   The header is the pull request's title and `#128` linking to GitHub with
-  **Draft**, **Open**, **Merged** or **Closed** and its dot, or the branch
+  **Draft**, **Open**, **Merged** or **Closed** and its mark, or the branch
   name before there is a pull request. Its commit list shows at most six
   rows (168px) and scrolls inside the card past that; the rest of the card
   takes the height it needs.
@@ -6521,7 +6526,8 @@ both what it renders and the overlap set the conflict chips read.
   latest approval or change request of each reviewer by name, and the review
   comments behind a disclosure (send them to the agent from the header's
   dialog). **Merge readiness** lists **Draft** for a draft, then **Checks**,
-  **Conflicts**, **Review** and **Base**, each with its own dot. With a pull
+  **Conflicts**, **Review** and **Base**, each with its own mark; one not
+  known yet keeps an empty mark's width and reads its state out. With a pull
   request, **Conflicts** and **Base** are GitHub's `mergeable` and
   `merge_state_status`: `CONFLICTING` is "GitHub reports conflicts with
   main", naming the file count when the session's log measured the same merge;
@@ -6982,7 +6988,7 @@ dev.browser.status: scheduler: the session has no live environment: the session 
   while it is on its toggle takes the place of **Keyboard**.
 - **Console and network**, a toggle that counts the rows not yet seen; see
   Console and network below. In a pane narrower than 480px it is in **Browser
-  actions**, and that button carries a dot instead of the count.
+  actions**, and that button carries a short red stroke instead of the count.
 - **Viewport**, a menu: **Fit the pane**, **Desktop** 1280 × 800, **Tablet**
   820 × 1180, **Phone** 390 × 844. In a pane narrower than 480px the same
   choices head the **Browser actions** menu instead.
@@ -6991,7 +6997,7 @@ dev.browser.status: scheduler: the session has no live environment: the session 
 - Who is driving, when it is not nobody; see Control below.
 
 A second page or a popup adds a `tablist` named "Pages" under the toolbar;
-with one page there is no strip. A page that opened by itself carries a dot
+with one page there is no strip. A page that opened by itself carries a short stroke
 and "(new)" in its name until it is selected. Selecting a tab selects that
 page for the agent and every other viewer. **New page** opens a blank page
 and puts the caret in the address field.
@@ -7372,7 +7378,7 @@ and applies again once there is room. Sections (`details.tsx`):
   [header](#header) tracks for the checkout's branch, whose fields win; a
   tracked one the server has not recorded is listed too. The tracked one
   comes first, then the other open ones, then the merged and closed ones,
-  each newest first. An open or draft one has two lines: a dot, its title as
+  each newest first. An open or draft one has two lines: its checks' mark, its title as
   a link to GitHub (`#n` alone from a server that records no title) and
   `#n`; then its head branch, " into `<base>`" when that is not the repo's
   base branch, and for the tracked one its checks ("1 failing", "Checks
@@ -7380,8 +7386,8 @@ and applies again once there is room. Sections (`details.tsx`):
   on a touch screen, where the title's tap area covers that line; the
   header and Changes open them there), or for another "Open · checked 3
   hours ago" or "Draft · …", from when the
-  server last read it. A merged or closed one is one muted line behind a
-  done or closed dot, with "Merged 3 hours ago · fix/x into main" or
+  server last read it. A merged or closed one is one muted line behind the
+  Joining streams or the Finish line, with "Merged 3 hours ago · fix/x into main" or
   "Closed without merging · …" as its tooltip. Every open one shows;
   finished ones all show up to four, else the newest three and **Show N
   earlier**. On a [multi-repo session](#multi-repo-sessions)
@@ -7404,7 +7410,7 @@ and applies again once there is room. Sections (`details.tsx`):
   its cost or "Cost not reported", its latest report and error, and
   a **Detached** badge. A `queued` or `starting` subsession that carries an
   error is waiting for room on the server: it reads **Waiting to start**
-  with the waiting dot, the server's refusal text verbatim in a neutral
+  with the Hourglass, the server's refusal text verbatim in a neutral
   box, **Open Machines**, which opens Settings › Machines when the
   server answers `server.capacity`, and `The server tries it again until it
   has room, for up to 24 hours from the request.`; any other error is in the
@@ -7603,7 +7609,7 @@ loaded" with **Show older (n)**
 (`src/routes/run/subsessions-notice.tsx`). "Workflow" in the dashboard's copy means a Claude Code workflow
 only; the panel's identifiers (`workflowOpen`, `WorkflowTree`) keep the old
 name. Its chip sits after any multiplayer controls, on the tile that carries
-the session's controls and in place of the state's dot and label, ends in a tree icon, and
+the session's controls and in place of the state badge, ends in a tree icon, and
 mirrors the session's state: `● Working · 2 agents running` (subagents and
 workflows running at any depth, a background one included) or
 `● Waiting for CI · 3 of 9 checks` (passing checks of the pull request's
@@ -7659,7 +7665,7 @@ virtualized tree the focused row stays mounted while scrolled away. Each
 parent, `aria-expanded`. One polite status region announces rows that come
 to need you, fail, finish awaiting review or complete: transitions are
 gathered for 1.5 seconds from the first, then up to three are read, Needs
-you and Failed first. Only Working dots pulse, and rows added after the first
+you and Failed first. Only live marks move (Working turns, Needs you nods), and rows added after the first
 render enter with `animate-entrance` (a fade and a 4px rise over 360ms); with
 reduced motion requested, neither animates.
 
@@ -7699,9 +7705,9 @@ reads it again. Any read failure shows word for word in a failed `Callout`.
 
 A `run.side_question` event whose state is `answered` or `failed` for a session
 whose panel is not open in this tab marks it in `sideQuestionsUnseen`, which
-opening the panel clears. The toggle then carries a 6px `bg-accent` dot and
-reads "Side questions, new answer"; folded into **More**, or on a phone, the
-item carries the dot (`ExtraItem.dot`) and **More** reads "More, new answer".
+opening the panel clears. The toggle then carries a short `bg-accent` stroke
+(`UnreadMark`) and reads "Side questions, new answer"; folded into **More**,
+or on a phone, the item carries the stroke (`ExtraItem.dot`) and **More** reads "More, new answer".
 Nothing opens the panel by itself.
 
 Questions run oldest first, scrolled to the newest, and again when its answer
@@ -7937,8 +7943,8 @@ in **Needs you**.
   skeletons stand in after ~200ms ("Loading activity"; "Loading agent
   messages" in the Agent messages view). An empty feed is an `EmptyState` with
   a history icon.
-- **Rows share one time column.** Each row is a grid: relative time, a state
-  dot only on `run.status` (the session's new state), the actor's avatar or the
+- **Rows share one time column.** Each row is a grid: relative time, a still
+  status mark only on `run.status` (the session's new state), the actor's avatar or the
   message kind glyph, the sentence, and the session as a quiet link. A held
   [typed wake](../docs/harnesses.md#typed-wake)'s row has the session's agent glyph
   instead of the avatar of the owner the server wrote it as. On a phone
@@ -7956,7 +7962,7 @@ in **Needs you**.
   patches the session and is left out of the feed, and with **Show** set to
   Sleep it reads "Sandbox measured" with the size. `run.retention`, which servers before this release sent, also sets
   `container_retained_until` and `cleanup_pending` on the session, which
-  Resume reads. Its older rows still read, with no business-state dot: the
+  Resume reads. Its older rows still read, with no business-state mark: the
   grace deadline, pending cleanup and its diagnostic. **Show** no longer
   lists them.
 - **The feed is virtualized.** `virtua` mounts only the rows near the
@@ -8039,8 +8045,8 @@ a neutral callout says the draft was kept and offers a secondary **Use `<ID>`
 instead**, which replaces the task and link; phone and desktop share one component.
 
 The page picks the table or the stacked list from its own width (920px), shows
-the subtitle in the page on a phone, and shows **Open session**, with a working
-dot, in place of **Start session** for an issue with a live linked session (the run's canonical `linear_issue_url` equals the issue's URL without its slug, so the same ID in another workspace does not match).
+the subtitle in the page on a phone, and shows **Open session**, with the
+Turning arrows still, in place of **Start session** for an issue with a live linked session (the run's canonical `linear_issue_url` equals the issue's URL without its slug, so the same ID in another workspace does not match).
 `src/routes/run/linear-issue.tsx` is the link to `run.linear_issue_url`: the
 identifier alone in the session header and the phone header, and in the Details
 panel's **Linear** row with the status from `linear.issue` as muted text beside
@@ -9742,8 +9748,8 @@ GitHub. Invite them by their GitHub username.", with the same button.
 
 Each **Waiting for a GitHub account** row reads "Tailscale login
 gus@example.test · not a member yet · joins as Collaborator": the member's
-tailnet login, then the role they join as. A super admin sees a needs-you dot
-before the name, **Decline** and **Attach GitHub account**, the same dialog
+tailnet login, then the role they join as. A super admin sees the Needs you
+mark before the name, **Decline** and **Attach GitHub account**, the same dialog
 as the can't-sign-in notice below. Here it ends "When <name> opens it, they
 join as <role>.": opening the link its command prints admits the member.
 Anyone else reads "Waiting for a super admin". **Decline** asks first, then
@@ -10982,8 +10988,8 @@ disconnects the servers this computer reaches through <edge host> until
 you sign in again.` when other saved servers do, and `Signing out
 disconnects <server> and the other servers this computer reaches through
 <edge host> until you sign in again.` when both do. `src/routes/onboarding/servers.tsx` lists
-the servers `edge.servers` reports in one `InsetList`, each row with the
-shell's connection dot (filled in `state-done` online, hollow offline), its
+the servers `edge.servers` reports in one `InsetList`, each row with a status
+mark (the Check in a ring in `state-done` online, a muted Zz offline), its
 name (muted offline), its role and Online or Offline, and its action. A
 server the edge marks `invited`, one the account joins by signing in, says
 `Invited as <role>` instead and sorts first, after a link's row; the rest
@@ -11007,7 +11013,7 @@ keep the edge's order.
   skips this check.`
 - **Join** on the row of a join link, named by the listed server it
   invites to when the edge lists it, else by its server id, with the role
-  and `Invite link`, and no dot until the server is the account's. It sends the link to `edge.join`, which admits the device at once and pins the host
+  and `Invite link`, and no mark until the server is the account's. It sends the link to `edge.join`, which admits the device at once and pins the host
   key the link's server id derives from.
 - **Claim** on a claim link's `Your new server` row (`Claim link · makes
   @<login> its admin`). It sends the code to `edge.claim` through the edge
@@ -11480,7 +11486,7 @@ that runs a newer release than a client refuses that client
      from before the setting (no `auto_update`), or one that answers the
      method as unknown, gets the line whenever it is behind, and its
      members get *Server X is available, ask an admin*. On a phone the line
-     is in **More**, whose tab carries a dot while there is one and adds
+     is in **More**, whose tab carries a short peach stroke while there is one and adds
      the line's whole sentence to its name, as in *More pages, Server 1.3.0
      is available*;
   4. for super admins, *Auto-updates are now off*, linked by **Choose**, on

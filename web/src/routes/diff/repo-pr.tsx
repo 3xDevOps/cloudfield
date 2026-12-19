@@ -35,7 +35,7 @@ export function RepoPR({ run, agent, agentName }: { run: ScopedRecord; agent: Ag
       <span>{stateLabel(pr)}</span>
       {watch && (
         <Button variant="ghost" size="sm" hint="Checks and review comments" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-          <StatusMark tone={tone} />
+          {tone !== 'neutral' && <StatusMark tone={tone} />}
           {text}
         </Button>
       )}

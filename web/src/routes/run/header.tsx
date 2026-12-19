@@ -625,7 +625,7 @@ export function RunHeader({
       <header
         ref={headerRef}
         data-slot="pane-header"
-        className={cn('@container/views relative flex h-8 shrink-0 items-center gap-1.5 border-b border-seam pl-2 coarse:h-11', fold.text && '[&_[data-fold=text]]:sr-only')}
+        className={cn('@container/views relative flex h-8 shrink-0 items-center gap-1.5 border-b border-seam pl-2 coarse:h-11', fold.text && '[&_[data-fold=text]]:sr-only [&_[data-slot=state-badge]]:gap-0 [&_[data-slot=state-badge]]:px-0.75')}
       >
         <Heading tabIndex={-1} className="sr-only">{runLabel(run)}</Heading>
         {presence && <PresenceControls run={run} agent={agent} level={level} onPeople={() => nav.reveal('details-people')} />}

@@ -291,7 +291,7 @@ export function WatchDetail({ watchID, client, onClose }: { watchID: string; cli
         {!watch && !failed && !missing && <Skeleton className="h-24" />}
         {watch && state && (
           <>
-            <StateLine tone={state.tone} strong>{state.label}</StateLine>
+            <StateLine tone={state.tone} still strong>{state.label}</StateLine>
             {watch.state === 'error' && (
               <Callout tone="failed" title="The server cannot check this target">
                 {watch.error || 'No reason given.'} It keeps retrying{watch.next_check_at ? <>; next check <RelativeTime at={watch.next_check_at} /></> : null}.

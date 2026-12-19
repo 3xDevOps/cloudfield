@@ -211,7 +211,7 @@ function Rows({ stats, metric, rows, result, capacity }: { stats: SystemStats; m
                     {(present || c.status) && (
                       <>
                         <span aria-hidden>·</span>
-                        <StatusMark tone={present ? stateTone[present.state] : 'neutral'} mark={present && stateMark[present.state]} />
+                        {present && <StatusMark tone={stateTone[present.state]} mark={stateMark[present.state]} />}
                         <span className="truncate">{present ? stateLabel[present.state] : c.status}</span>
                       </>
                     )}

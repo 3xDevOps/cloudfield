@@ -115,15 +115,15 @@ function ChildRow({ child }: { child: Child }) {
         <span className="min-w-0 flex-1 truncate text-ui font-medium">{child.purpose}</span>
         {child.detached && <Badge>Detached</Badge>}
       </div>
-      <p className="pl-4 text-ui-sm text-muted">
+      <p className="pl-5.5 text-ui-sm text-muted">
         {[label, [child.harness, child.model].filter(Boolean).join(' · ')].join(' · ')} · <Account child={child} /> · {child.cost_usd === undefined ? 'Cost not reported' : money.format(child.cost_usd)}
       </p>
-      {child.report && <p className="pl-4 text-ui-sm break-words">{child.report.summary}</p>}
+      {child.report && <p className="pl-5.5 text-ui-sm break-words">{child.report.summary}</p>}
       {child.error && (waiting
-        ? <p className="ml-4 max-h-28 overflow-auto rounded-control border border-seam bg-chrome px-2 py-1.5 font-code text-ui-sm whitespace-pre-wrap [overflow-wrap:anywhere] text-text">{child.error}</p>
-        : <p className="pl-4 text-ui-sm break-words text-state-failed">{child.error}</p>)}
-      {waiting && <p className="pl-4 text-ui-sm text-muted">The server tries it again until it has room, for up to 24 hours from the request.</p>}
-      <div className="flex gap-1 pl-3">
+        ? <p className="ml-5.5 max-h-28 overflow-auto rounded-control border border-seam bg-chrome px-2 py-1.5 font-code text-ui-sm whitespace-pre-wrap [overflow-wrap:anywhere] text-text">{child.error}</p>
+        : <p className="pl-5.5 text-ui-sm break-words text-state-failed">{child.error}</p>)}
+      {waiting && <p className="pl-5.5 text-ui-sm text-muted">The server tries it again until it has room, for up to 24 hours from the request.</p>}
+      <div className="flex gap-1 pl-3.5">
         <HeldResume runID={child.run_id} />
         {started && !waiting && <Button size="sm" variant="ghost" onClick={() => navigate('run', { runId: child.run_id })}>Open</Button>}
         {waiting && machines && <Button size="sm" variant="ghost" onClick={() => navigate('settings', { section: 'machines' })}>Open Machines</Button>}

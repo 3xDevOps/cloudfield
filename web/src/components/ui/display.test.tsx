@@ -18,17 +18,17 @@ import { type Mark, StateBadge, StateLine, StatusMark, toneClasses } from '@/com
 
 const marks: Mark[] = ['turn', 'start', 'ask', 'stall', 'wait', 'pause', 'sleep', 'reply', 'finish', 'check', 'merge', 'cross']
 
-test('every mark draws a shape of its own, and a neutral tone draws none', () => {
-  const { container } = render(
-    <>
-      {marks.map((mark) => (
-        <StatusMark key={mark} tone="paused" mark={mark} />
-      ))}
-      <StatusMark tone="neutral" />
-    </>,
-  )
+test('every mark draws a shape of its own', () => {
+  const { container } = render(marks.map((mark) => <StatusMark key={mark} tone="paused" mark={mark} />))
   const shapes = [...container.querySelectorAll('[data-slot="status-mark"]')].map((mark) => mark.innerHTML)
   expect(new Set(shapes).size).toBe(marks.length)
+})
+
+test('a neutral tone draws nothing but keeps its box and its name, so a row\'s columns hold', () => {
+  render(<StatusMark tone="neutral" label="Unknown" />)
+  const empty = screen.getByRole('img', { name: 'Unknown' })
+  expect(empty.className).toContain('size-3.5')
+  expect(empty.querySelector('svg')).toBeNull()
 })
 
 test('a mark is an image only when it is the one copy of the state', () => {
@@ -168,6 +168,17 @@ test('an avatar is its member, in initials ringed by their colour', () => {
   expect(row.textContent).toBe('A')
   expect(row.style.borderColor).toBe('rgb(255, 0, 0)')
   expect(screen.getByRole('img', { name: 'Grace Hopper' }).textContent).toBe('GH')
+})
+
+test('only an away avatar is positioned, so a stacked avatar\'s ring still cuts the one behind', () => {
+  render(
+    <>
+      <Avatar name="Ada Lovelace" />
+      <Avatar name="Grace Hopper" presence="away" />
+    </>,
+  )
+  expect(screen.getByRole('img', { name: 'Ada Lovelace' }).classList).not.toContain('relative')
+  expect(screen.getByRole('img', { name: 'Grace Hopper' }).classList).toContain('relative')
 })
 
 test('an agent glyph is monochrome unless asked for its colour', () => {

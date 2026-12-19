@@ -136,6 +136,14 @@ it.each<[Partial<RunPRFeedbackResult>, string]>([
   expect(await screen.findByRole('button', { name: label })).toBeTruthy()
 })
 
+it('keeps the words of a summary with no mark in sight at every width, so the checks button is never blank', async () => {
+  vi.mocked(api.runPRFeedback).mockResolvedValue(feedback({ checks: [] }))
+  renderFor()
+  const button = await screen.findByRole('button', { name: 'No checks' })
+  expect(button.querySelector('[data-slot="status-mark"]')).toBeNull()
+  expect(within(button).getByText('No checks').className).not.toContain('sr-only')
+})
+
 it('keeps the server’s error on the row whose send it refused', async () => {
   vi.mocked(api.runPRFeedback).mockResolvedValue(feedback({ checks: [lint] }))
   vi.mocked(api.runRoomPost).mockRejectedValueOnce(new Error('run.room.post: session is not accepting messages'))

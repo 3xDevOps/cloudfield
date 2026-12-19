@@ -210,7 +210,7 @@ function LoadingRuns() {
     <div role="status" aria-label="Loading sessions" className="flex flex-col pt-2">
       {loadingWidths.map((width, row) => (
         <div key={row} className="flex h-7 items-center gap-2 px-2">
-          <Skeleton className={cn(bar, 'size-2.5 shrink-0 rounded-full')} />
+          <Skeleton className={cn(bar, 'size-3.5 shrink-0 rounded-full')} />
           <Skeleton className={cn(bar, 'h-3', width)} />
           <Skeleton className={cn(bar, 'ml-auto h-3 w-6 shrink-0')} />
         </div>
@@ -219,12 +219,12 @@ function LoadingRuns() {
   )
 }
 
-// --trunk is the x of the root's status dot centre and --wire the y of the child's. The defaults,
-// --spacing(3.25), are ListRow's dot centre: px-2 plus half of size-2.5, and half the row's height.
+// --trunk is the x of the root's status mark centre and --wire the y of the child's. The defaults are a
+// sidebar row's: px-2 plus half of the 14px mark, and half the row's height.
 export const connectors = cn(
-  'relative pl-[calc(var(--trunk,--spacing(3.25))+--spacing(3.25))]',
-  'before:absolute before:top-0 before:left-[calc(var(--trunk,--spacing(3.25))-0.5px)] before:h-[calc(var(--wire,50%)+0.5px)] before:w-[calc(--spacing(3.25)+0.5px)] before:border-b before:border-l before:border-icon-faint',
-  'after:absolute after:top-[calc(var(--wire,50%)+0.5px)] after:bottom-0 after:left-[calc(var(--trunk,--spacing(3.25))-0.5px)] after:border-l after:border-icon-faint last:after:hidden',
+  'relative pl-[calc(var(--trunk,--spacing(3.75))+--spacing(2.75))]',
+  'before:absolute before:top-0 before:left-[calc(var(--trunk,--spacing(3.75))-0.5px)] before:h-[calc(var(--wire,50%)+0.5px)] before:w-[calc(--spacing(2.75)+0.5px)] before:border-b before:border-l before:border-icon-faint',
+  'after:absolute after:top-[calc(var(--wire,50%)+0.5px)] after:bottom-0 after:left-[calc(var(--trunk,--spacing(3.75))-0.5px)] after:border-l after:border-icon-faint last:after:hidden',
 )
 
 // Finished: review sits above Working, so it shows a few rows and offers the rest.

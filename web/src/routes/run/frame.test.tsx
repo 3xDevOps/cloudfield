@@ -218,6 +218,7 @@ describe('run frame', () => {
     const banner = await screen.findByRole('banner')
     const label = within(banner).getByText('Working')
     await waitFor(() => expect(banner.className).toContain('[&_[data-fold=text]]:sr-only'))
+    expect(banner.className).toContain('[&_[data-slot=state-badge]]:gap-0 [&_[data-slot=state-badge]]:px-0.75')
     expect(label.dataset.fold).toBe('text')
     expect(label.getAttribute('role')).toBe('status')
     expect(within(banner).getByText("Bob's login work").className).toContain('shrink-0')

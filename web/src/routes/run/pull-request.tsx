@@ -145,12 +145,12 @@ export function useRunPullRequest(run: RunRecord, agent: AgentTerminal, agentNam
         {live
           ? (
             <Button variant="ghost" size="sm" hint="Checks and review comments" aria-haspopup="dialog" onClick={openChecks}>
-              <StatusMark tone={live.tone} />
+              {live.tone !== 'neutral' && <StatusMark tone={live.tone} />}
               {live.short && <span aria-hidden className="tabular-nums @min-[480px]/views:hidden">{live.short}</span>}
-              <span className="sr-only @min-[480px]/views:not-sr-only">{live.text}</span>
+              <span className={live.tone === 'neutral' ? undefined : 'sr-only @min-[480px]/views:not-sr-only'}>{live.text}</span>
             </Button>
           )
-          : <span className="flex items-center gap-1.5 px-1 text-muted"><StatusMark tone={open ? 'working' : state === 'Merged' ? 'done' : 'neutral'} mark={state === 'Merged' ? 'merge' : undefined} still />{state}</span>}
+          : <span className="flex items-center gap-1.5 px-1 text-muted">{(open || state === 'Merged') && <StatusMark tone={open ? 'working' : 'done'} mark={open ? undefined : 'merge'} still />}{state}</span>}
         {count > 1 && (
           <Button variant="ghost" size="sm" hint={all} aria-label={all} onClick={reveal}>
             {rows.some((pr) => pr !== lead && pr.checks?.tone === 'failed') && <StatusMark tone="failed" />}

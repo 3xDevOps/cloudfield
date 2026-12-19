@@ -39,7 +39,7 @@ const WatchRow = memo(function WatchRow({ watch, onOpen }: { watch: Watch; onOpe
           <span className="min-w-0 truncate text-ui font-medium text-text">{watch.label || watch.target_title}</span>
           <span className="shrink-0 text-ui-sm text-muted">{[targetKindLabel(watch.target), sourceLabel(watch)].filter(Boolean).join(' · ')}</span>
         </span>
-        <StateLine tone={state.tone} label={state.label} strong={watch.state === 'error'}>
+        <StateLine tone={state.tone} still label={state.label} strong={watch.state === 'error'}>
           {state.label} · {conditionsText(watch)}
         </StateLine>
         {watch.state === 'error' && watch.error && <span className="break-words text-ui-sm text-state-failed">{watch.error}</span>}

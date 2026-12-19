@@ -99,6 +99,7 @@ describe('watches in settings', () => {
     expect(rows[0]!.textContent).toContain('GitHub refused the token: 401 Bad credentials')
     expect(rows[0]!.textContent).toContain('PR #12 · acme/app')
     expect(rows[1]!.textContent).toContain('Watching · Needs you, Finished')
+    expect(rows[1]!.querySelector('[data-slot="status-mark"] svg')!.getAttribute('class')).not.toContain('animate')
     expect(rows[1]!.textContent).toContain('Last notice: fix the login redirect needs you')
     expect(rows[1]!.textContent).toContain('Session · Kept by the assistant')
     expect(rows[0]!.textContent).not.toContain('Kept by')

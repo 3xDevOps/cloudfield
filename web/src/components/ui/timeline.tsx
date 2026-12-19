@@ -258,7 +258,7 @@ export function AgentCard({
         {type && <span className="hidden shrink-0 text-muted sm:inline">{type}</span>}
         {meta && <span className="ml-auto flex shrink-0 items-center gap-2 text-muted tabular-nums">{meta}</span>}
       </span>
-      <span id={progressID} className="min-w-0 truncate pl-[1.125rem] text-muted">{progress}</span>
+      <span id={progressID} className="min-w-0 truncate pl-5.5 text-muted">{progress}</span>
     </button>
   )
 }
@@ -292,12 +292,14 @@ export function LiveActivityRow({ tone, children }: { tone: Tone; children: stri
 
 export function EventRow({
   tone = 'neutral',
+  still,
   trailing,
   detail,
   full,
   children,
 }: {
   tone?: Tone
+  still?: boolean
   trailing?: React.ReactNode
   detail?: React.ReactNode
   /** Shows the whole detail, which a failure's reason needs. */
@@ -307,7 +309,7 @@ export function EventRow({
   return (
     <div data-slot="event-row" className="flex min-w-0 flex-col text-ui-sm text-muted">
       <div className="flex min-h-7 min-w-0 items-center">
-        <span className="flex w-6 shrink-0 justify-center"><StatusMark tone={tone} /></span>
+        <span className="flex w-6 shrink-0 justify-center"><StatusMark tone={tone} still={still} /></span>
         <span className={cn('min-w-0 flex-1 break-words', tone !== 'neutral' && 'text-text')}>{children}</span>
         {trailing !== undefined && <span className="shrink-0 pl-2 tabular-nums">{trailing}</span>}
       </div>
