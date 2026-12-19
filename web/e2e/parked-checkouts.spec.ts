@@ -179,12 +179,18 @@ test('an image the server could not read stays beside a later one it could', asy
   const older = { ...parked, at: ago(50), readable: false }
   const newer = { ...parked, manifest: 'c5'.repeat(32), sha256: '6f'.repeat(32) }
   const planted = await plant(aether, { parked: [older, newer] }, { state: 'none', released_at: ago(20) })
-  const resume = 'Resume starts a new sandbox from the parked checkout, without an image the server could not read.'
-  const keptUnread = `${ownerOnly} The server keeps an image it could not read until you discard it or delete the session. Saving the resumed sandbox's work removes the other image.`
+  const resume = 'Resume starts a new sandbox from the image labelled for it.'
+  const keptUnread = `${ownerOnly} The server keeps an image it could not read until you discard it or delete the session. Saving the resumed sandbox's work removes the image Resume uses.`
+  const labels = ['Unreadable, export only', 'Resume uses this image']
   await show(page, planted)
   await box(page).getByRole('button', { name: /Checkout parked.*2 images, 6\.0 GB kept on the server/ }).click()
   await expect(page.getByRole('main').getByText(/from the session's branch/)).toHaveCount(0)
-  await expect(box(page)).toContainText('The server could not read this image.')
+  // Each row says what Resume does with its image, in the order the server lists them: the older, unreadable one first.
+  await expect(box(page).locator('[data-slot="badge"]')).toHaveText(labels)
+  await expect(box(page).getByText('To check an export:')).toHaveCount(2)
+  // One checkout needs no name on its rows, and the reason both images share is said once.
+  await expect(box(page)).not.toContainText('session repository')
+  await expect(box(page).getByText(parked.reason)).toHaveCount(1)
   await expect(box(page)).toContainText(resume)
   await expect(box(page)).toContainText(keptUnread)
   await expect(box(page).getByRole('button', { name: 'Export', exact: true })).toHaveCount(2)
@@ -196,6 +202,18 @@ test('an image the server could not read stays beside a later one it could', asy
     await box(small).getByRole('button', { name: /Checkout parked/ }).tap()
     await expect(box(small)).toContainText(resume)
     await expect(box(small).getByText(keptUnread)).toBeInViewport({ ratio: 1 })
+    // Two images of one checkout fit the phone whole: both labels and both Export buttons, with nothing left to scroll to.
+    const exports = box(small).getByRole('button', { name: 'Export', exact: true })
+    await expect(exports).toHaveCount(2)
+    for (const each of await exports.all()) {
+      await expect(each).toBeInViewport({ ratio: 1 })
+      expect(await inView(each)).toBe(true)
+    }
+    for (const label of labels) await expect(box(small).getByText(label, { exact: true })).toBeInViewport({ ratio: 1 })
+    for (const name of ['Resume', 'Discard…']) await expect(box(small).getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 })
+    await expect(box(small).getByText('Scroll for more')).toHaveCount(0)
+    await expect(box(small).locator('[data-more]')).toHaveCount(0)
+    await expect(box(small)).toBeInViewport({ ratio: 1 })
     await small.screenshot({ path: testInfo.outputPath('parked-checkouts-unread-390.png'), animations: 'disabled' })
   } finally {
     await phone.close()
@@ -237,6 +255,9 @@ test('five parked checkouts stay inside the phone screen, and a touch scroll rea
     await summary.tap()
     const exports = box(small).getByRole('button', { name: 'Export', exact: true })
     await expect(exports).toHaveCount(5)
+    // Every image here is one Resume restores, so no row needs a label, and a name's colon sits against it.
+    await expect(box(small).locator('[data-slot="badge"]')).toHaveCount(0)
+    expect(await box(small).getByText('service-1', { exact: true }).evaluate((name) => getComputedStyle(name).paddingRight)).toBe('0px')
     await expect(box(small)).toBeInViewport({ ratio: 1 })
     await expect(box(small).getByText(`${ownerOnly} The server keeps them until you discard them, a resumed sandbox's work is saved, or the session is deleted.`)).toBeInViewport({ ratio: 1 })
     await expect(box(small).getByText('Scroll for more')).toBeVisible()

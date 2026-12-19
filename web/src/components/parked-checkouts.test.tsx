@@ -54,6 +54,9 @@ function Box({ id = 'run_1' }: { id?: string }) {
 
 const said = () => screen.getByRole('status').textContent?.replace(/\s+/g, ' ') ?? ''
 
+/** The one image's row that carries `label`. */
+const row = (label: string) => screen.getByText(label).closest('div')!
+
 describe('ParkedCheckouts', () => {
   afterEach(() => {
     cleanup()
@@ -89,6 +92,7 @@ describe('ParkedCheckouts', () => {
     expect(said()).toContain('Resume starts a new sandbox from the parked checkout. Export downloads the raw disk image as it is. Discard deletes it and any work saved only there.')
     expect(said()).toContain('Only you, the session owner, can see or use this. The server keeps it until you discard it, a resumed sandbox\'s work is saved, or the session is deleted.')
     expect(said()).not.toContain(';')
+    expect(screen.queryByText('Resume uses this image')).toBeNull()
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(expect.arrayContaining(['Export', 'Discard…']))
     expect(screen.getByTestId('state').textContent).toBe('No sandbox')
     expect(screen.getByTestId('hint').textContent).toBe('The session has no sandbox. Resume starts a new one from the parked checkout.')
@@ -101,6 +105,7 @@ describe('ParkedCheckouts', () => {
     show({ parked: [{ ...parked, readable: false }] })
     fireEvent.click(await screen.findByRole('button', { name: /Checkout parked/ }))
     expect(said()).toContain('The server could not read this image.')
+    expect(screen.queryByText('Unreadable, export only')).toBeNull()
     expect(said()).toContain('Resume starts a new sandbox from the session\'s branch, without an image the server could not read. Export downloads')
     expect(said()).toContain('Only you, the session owner, can see or use this. The server keeps an image it could not read until you discard it or delete the session.')
     expect(said()).not.toContain('work is saved')
@@ -125,10 +130,34 @@ describe('ParkedCheckouts', () => {
     expect(screen.getByRole('alertdialog').textContent).toContain('Discard the parked checkout?')
     expect(screen.getByRole('alertdialog').textContent).toContain('This deletes the 2 disk images, 6.0 GB in all,')
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(said()).toContain('Resume starts a new sandbox from the parked checkout, without an image the server could not read. Export downloads')
-    expect(said()).toContain('The server keeps an image it could not read until you discard it or delete the session. Saving the resumed sandbox\'s work removes the other image.')
+    // Each row says what Resume does with its own image, so nobody has to work out which of the two it restores.
+    expect(within(row('Resume uses this image')).getByTitle(newer.sha256)).toBeDefined()
+    expect(within(row('Unreadable, export only')).getByTitle(older.sha256)).toBeDefined()
+    for (const label of ['Resume uses this image', 'Unreadable, export only']) {
+      expect(row(label).textContent).toContain('The server parked the whole checkout as a 3.0 GB disk image 20 minutes ago.')
+      expect(row(label).textContent).toContain('To check an export: 3,221,225,472 bytes, SHA-256')
+      expect(within(row(label)).getByRole('button', { name: 'Export' })).toBeDefined()
+      expect(within(row(label)).getByRole('button', { name: 'Copy SHA-256' })).toBeDefined()
+    }
+    // One checkout needs no name on its rows, and the reason both images share is said once.
+    expect(said()).not.toContain('session repository')
+    expect(said()).not.toContain('The server could not read this image.')
+    expect(said().split(parked.reason)).toHaveLength(2)
+    expect(said()).toContain('Resume starts a new sandbox from the image labelled for it. Export downloads')
+    expect(said()).toContain('The server keeps an image it could not read until you discard it or delete the session. Saving the resumed sandbox\'s work removes the image Resume uses.')
     expect(said()).not.toContain('work is saved, or')
     expect(said()).not.toContain(';')
+  })
+
+  it('keeps each image\'s own reason on its row when the reasons differ', async () => {
+    const older = { ...parked, readable: false, reason: 'The server could not read this sandbox\'s Git work: the checkout disk did not mount.' }
+    const newer = { ...parked, manifest: 'c5'.repeat(32), sha256: '6f'.repeat(32) }
+    show({ parked: [older, newer] })
+    fireEvent.click(await screen.findByRole('button', { name: /Checkout parked/ }))
+    expect(row('Unreadable, export only').textContent).toContain(older.reason)
+    expect(row('Unreadable, export only').textContent).not.toContain(newer.reason)
+    expect(row('Resume uses this image').textContent).toContain(newer.reason)
+    expect(row('Resume uses this image').textContent).not.toContain(older.reason)
   })
 
   it('says which checkouts Resume takes from the branch when the server could read only some', async () => {
@@ -139,7 +168,11 @@ describe('ParkedCheckouts', () => {
     expect(screen.getByTestId('hint').textContent).toBe('The session has no sandbox. Resume starts a new one from the images the server could read.')
     expect(screen.getByTestId('ended').textContent).toBe('This session has finished. Resume starts a new sandbox from the images the server could read; running processes and installed packages do not come back.')
     expect(said()).toContain('Resume starts a new sandbox from the images the server could read, and from the session\'s branch for a checkout it could not read. Export downloads')
-    expect(said()).toContain('The server keeps an image it could not read until you discard it or delete the session. Saving the resumed sandbox\'s work removes the other images.')
+    expect(said()).toContain('The server keeps an image it could not read until you discard it or delete the session. Saving the resumed sandbox\'s work removes the images Resume uses.')
+    expect(screen.getAllByText('Resume uses this image')).toHaveLength(2)
+    expect(row('Unreadable, export only').textContent).toContain('docs: Unreadable, export only')
+    // Three rows with one reason say it once, above them.
+    expect(said().split(parked.reason)).toHaveLength(2)
   })
 
   it('discards exactly the images it showed, after asking, and reads the server again', async () => {
