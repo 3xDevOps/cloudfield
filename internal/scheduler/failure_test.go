@@ -94,6 +94,54 @@ func TestViewerWaitingForReconnectSeesTheSandboxExit(t *testing.T) {
 	}
 }
 
+func TestRecoveryNoticeDoesNotRefuseAPendingPrompt(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t)
+	d := e.sched.acp
+	run := e.launchACP(t, "say pong").ID
+	waitItems(t, e.sched, run, "first reply", turnEnded("end_turn", 1))
+	if err := d.stopAdapter(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	e.sched.mu.Unlock()
+	e.sched.recovering.Store(true)
+	defer e.sched.recovering.Store(false)
+	result := make(chan error, 1)
+	go func() {
+		_, err := d.live(t.Context(), run)
+		result <- err
+	}()
+	var first *waiter
+	waitFor(t, "the sender waiting for recovery", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		first = d.waiters[run]
+		return first != nil
+	})
+	d.switchNotice(run, "warning", "Agent restarted", "Restoring the conversation.")
+	waitFor(t, "the sender still waiting after the notice", func() bool {
+		select {
+		case err := <-result:
+			t.Fatalf("a notice settled a prompt before the agent was ready: %v", err)
+		default:
+		}
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.waiters[run] != nil && d.waiters[run] != first
+	})
+	d.connect(t.Context(), entry, openRestore)
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("sender refused after the session opened: %v", err)
+		}
+	case <-time.After(waitTimeout):
+		t.Fatal("sender kept waiting after the session opened")
+	}
+}
+
 func TestAdapterExitDuringInitializeKeepsTheExitCode(t *testing.T) {
 	t.Parallel()
 	e, rt := newACPEnv(t)

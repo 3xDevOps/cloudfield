@@ -747,16 +747,29 @@ func (d *acpDriver) live(ctx context.Context, run domain.RunID) (*acphost.Sessio
 	}
 	sess, err, opened := d.liveNow(run)
 	if !opened && d.s.recovering.Load() {
-		_, started, release := d.started(run)
-		defer release()
-		select {
-		case <-started:
-		case <-d.s.RecoveryReady():
-		case <-time.After(acpRecoveryWait):
-		case <-ctx.Done():
-			return nil, fmt.Errorf("wait for the enhanced session: %w", ctx.Err())
+		// A notice wakes chat readers even before a replacement agent
+		// starts. It must neither refuse a pending send nor extend its wait.
+		deadline := time.After(acpRecoveryWait)
+		for !opened {
+			_, started, release := d.started(run)
+			changed := false
+			if started != nil {
+				select {
+				case <-started:
+					changed = true
+				case <-d.s.RecoveryReady():
+				case <-deadline:
+				case <-ctx.Done():
+					release()
+					return nil, fmt.Errorf("wait for the enhanced session: %w", ctx.Err())
+				}
+			}
+			release()
+			sess, err, opened = d.liveNow(run)
+			if !changed {
+				break
+			}
 		}
-		sess, err, _ = d.liveNow(run)
 	}
 	if err != nil {
 		return nil, err
