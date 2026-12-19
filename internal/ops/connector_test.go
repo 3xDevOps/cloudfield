@@ -1406,8 +1406,8 @@ func TestConnectorMarkAllReviewed(t *testing.T) {
 		t.Fatalf("acknowledged = %q, %+v; want a check, then a close of run-3 as shown", text, got)
 	}
 	f.calls = nil
-	if text, _, failed := try(t, cs, "aether_mark_reviewed", map[string]any{"all": true, "action": "complete", "run_ids": []string{"run-3"}}); !failed {
-		t.Fatalf("all with run_ids and no acknowledge = %q, want refused", text)
+	if said, _, failed := try(t, cs, "aether_mark_reviewed", map[string]any{"all": true, "action": "complete", "run_ids": []string{"run-3"}}); !failed {
+		t.Fatalf("all with run_ids and no acknowledge = %q, want refused", said)
 	}
 	if got := called(f, protocol.MethodRunReviewFinished); len(got) != 0 {
 		t.Fatalf("all with run_ids and no acknowledge called %+v, want nothing", got)

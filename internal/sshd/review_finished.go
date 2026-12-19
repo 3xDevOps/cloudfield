@@ -50,9 +50,9 @@ func (s *Server) runReviewFinished(ctx context.Context, member domain.MemberID, 
 		if !actor.Reaches(domain.WorkspaceID(p.WorkspaceID)) {
 			return nil, rpcError(permissions.ErrNoAccess)
 		}
-		ws, err := s.cfg.Store.GetWorkspace(ctx, domain.WorkspaceID(p.WorkspaceID))
-		if err != nil {
-			return nil, rpcError(err)
+		ws, wserr := s.cfg.Store.GetWorkspace(ctx, domain.WorkspaceID(p.WorkspaceID))
+		if wserr != nil {
+			return nil, rpcError(wserr)
 		}
 		workspaces = []*domain.Workspace{ws}
 	} else if workspaces, err = s.reachableWorkspaces(ctx, actor); err != nil {
@@ -60,9 +60,9 @@ func (s *Server) runReviewFinished(ctx context.Context, member domain.MemberID, 
 	}
 	out := protocol.RunReviewFinishedResult{Runs: []protocol.RunReviewFinished{}}
 	for _, ws := range workspaces {
-		runs, err := s.cfg.Store.ListCurrentRuns(ctx, store.RunFilter{Workspace: ws.ID}, false, nil)
-		if err != nil {
-			return nil, rpcError(err)
+		runs, lerr := s.cfg.Store.ListCurrentRuns(ctx, store.RunFilter{Workspace: ws.ID}, false, nil)
+		if lerr != nil {
+			return nil, rpcError(lerr)
 		}
 		for _, run := range runs {
 			if !s.awaitsFinishedReview(run) || !reachesRun(actor, run) || p.ReadyOnly && run.Review != domain.ReviewReady {
