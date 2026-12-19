@@ -16,7 +16,7 @@ import (
 // every start and in every new process, from its data disk: neither record
 // file holds it. A VM of no team is kept as before.
 func TestATeamsVMKeepsNamedValuesOnItsDataDisk(t *testing.T) {
-	h := newTeamHarness(t, "teams")
+	h := newTeamHarness(t)
 	const key = teamA + "-run-a"
 	for _, k := range []string{key, "run-a"} {
 		spec := sessionSpec(k)
