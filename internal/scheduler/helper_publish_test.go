@@ -964,10 +964,17 @@ func TestASubsessionsEndForgetsItsEnvironmentBeforeItPublishes(t *testing.T) {
 // helper thaws at that end, its files are committed and nothing is lost.
 func TestASessionsEndSaysWhatAFetchsParkLeftBehind(t *testing.T) {
 	t.Parallel()
-	for name, thawsAtTheEnd := range map[string]bool{"the helper does not thaw": false, "the helper thaws at the end": true} {
+	for name, tc := range map[string]struct{ thawsAtTheEnd, clearFails bool }{
+		"the helper does not thaw":                            {},
+		"the helper thaws at the end":                         {thawsAtTheEnd: true},
+		"the helper thaws and the row's write fails at a try": {thawsAtTheEnd: true, clearFails: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			thawsAtTheEnd := tc.thawsAtTheEnd
 			e, rt, vms, parent, child := withHelper(t)
+			slots := &clearFails{HelperSlotStore: e.sched.cfg.HelperSlots}
+			e.sched.cfg.HelperSlots = slots
 			tree := string(child.ID)
 			var held, thaws, takes atomic.Bool
 			vms.guest.mu.Lock()
@@ -1008,7 +1015,15 @@ func TestASessionsEndSaysWhatAFetchsParkLeftBehind(t *testing.T) {
 			}
 			thaws.Store(thawsAtTheEnd)
 			sub := e.subscribe(t)
+			slots.armed.Store(tc.clearFails)
+			before := len(vms.guest.made())
 			_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
+			if tc.clearFails {
+				waitFor(t, "the try whose write failed", func() bool { return !slots.armed.Load() && e.endAgain(t, parent.ID) == nil })
+				if got, want := vms.guest.made()[before:], []string{"thaw", "thaw", "quiesce", "park " + tree, "copy", "remove"}; !slices.Equal(got, want) {
+					t.Fatalf("guest calls of the session's end = %v, want %v", got, want)
+				}
+			}
 			waitFor(t, "the session's end to end the place", func() bool { return e.slot(t, child.ID).State == store.HelperRemoved })
 			var note string
 			for !strings.Contains(note, "commit 0a1b2c3") {

@@ -313,17 +313,17 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 			return helperEnded{}, up, err
 		}
 		commits := save && kept
-		if commits && slot.State == store.HelperEnding {
-			// An earlier end held the helper still and did not finish: what
-			// its tree holds since is committed in it, thawed, as in one
-			// that runs.
-			// The row still says ending and what the park left behind, so
-			// the next try thaws and clears again.
+		if commits && (slot.State == store.HelperEnding || slot.LeftBehind) {
+			// An earlier end, or a publish whose thaw failed, held the
+			// helper still: what its tree holds since is committed in it,
+			// thawed, as in one that runs.
+			// The row still says what the park left behind, so the next
+			// try thaws and clears again.
 			thawErr, rowErr := ender.thaw(ctx, slot, ref)
 			if rowErr != nil {
 				return helperEnded{}, up, rowErr
 			}
-			if commits = thawErr == nil; commits {
+			if commits = thawErr == nil; commits && slot.State == store.HelperEnding {
 				if err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperPlaced, ender.now(), store.HelperEnding); err != nil {
 					return helperEnded{}, up, err
 				}
@@ -337,7 +337,7 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 			// takes no process: one frozen, as under a pause, which a thaw
 			// ends, or one whose tree was never cut.
 			if status.Code(err) == codes.FailedPrecondition {
-				// No park left anything behind on a row that is placed.
+				// A row that says what a park left behind was thawed above.
 				if thawErr, _ := ender.thaw(ctx, slot, ref); thawErr == nil {
 					err = commitIn()
 				}
