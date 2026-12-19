@@ -612,7 +612,7 @@ var limitsOrderCases = []ruleCase{
 	}},
 	{name: "limits-on-the-teams-slice", run: func(t *testing.T) {
 		b := newBench(t)
-		u := &units{root: t.TempDir()}
+		u := newUnits(t)
 		data := t.TempDir()
 		var lifecycle []workercheck.Settings
 		var lifecycleFails error
@@ -655,6 +655,9 @@ var limitsOrderCases = []ruleCase{
 			t.Fatal(err)
 		}
 		has("team A's lower limits", unitA, "CPUQuota=200%", "MemoryMax=4294967296")
+		if limit, asked := u.sliceFile(t, unitA, "memory.max"), u.sliceFile(t, unitA, "cgroup.freeze"); limit != "4294967296" || asked != "0" {
+			t.Errorf("team A's slice after its lower cap: memory.max %s, cgroup.freeze %s; want the cap in force and the freeze lifted", limit, asked)
+		}
 		if u.sets(unitB) != setsB {
 			t.Error("team A's limits set team B's slice")
 		}
@@ -695,6 +698,9 @@ var limitsOrderCases = []ruleCase{
 		tighter := b.limitsOf(b.a.team, 3, func(d *limitsv1.Document) { d.Limits.VCPUs, d.Limits.MemoryBytes = 2, 2*gib })
 		refused(t, "a memory cap under what the slice holds", b.policy(signed.Limits, tighter), teamslice.ErrOverCap)
 		has("after the cap that was not set", unitA, "MemoryMax=4294967296")
+		if limit, asked := u.sliceFile(t, unitA, "memory.max"), u.sliceFile(t, unitA, "cgroup.freeze"); limit != "4294967296" || asked != "0" {
+			t.Errorf("team A's slice after the cap that was not set: memory.max %s, cgroup.freeze %s; want the cap from before and the freeze lifted", limit, asked)
+		}
 		refused(t, "a create while the cap is not set", b.checked(b.a, "a1", 0, 1000, start), workercheck.ErrLimitsPending)
 		if err = b.checked(b.b, "b1", 0, 1000, start); err != nil {
 			t.Errorf("control: team B's create meanwhile: %v", err)
@@ -704,6 +710,9 @@ var limitsOrderCases = []ruleCase{
 			t.Fatalf("the same limits once the slice holds less: %v", err)
 		}
 		has("the cap once the slice holds less", unitA, "MemoryMax=2147483648")
+		if limit, asked := u.sliceFile(t, unitA, "memory.max"), u.sliceFile(t, unitA, "cgroup.freeze"); limit != "2147483648" || asked != "0" {
+			t.Errorf("team A's slice once it holds less: memory.max %s, cgroup.freeze %s; want the cap in force and the freeze lifted", limit, asked)
+		}
 		if err = b.checked(b.a, "a1", 0, 1000, start); err != nil {
 			t.Errorf("control: team A's create once the cap is set: %v", err)
 		}
@@ -740,9 +749,11 @@ var limitsOrderCases = []ruleCase{
 		if _, err = os.Stat(filepath.Join(folderA, "kept-elsewhere")); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("what the team's server holds elsewhere was not deleted: %v", err)
 		}
-		if kept, kErr := teamslice.Quarantined(data, b.a.team); kErr != nil || !slices.Equal(kept, []string{"only-here"}) {
-			t.Errorf("what is held only here: quarantined %v, %v", kept, kErr)
+		kept, err := teamslice.Quarantined(data, b.a.team)
+		if err != nil {
+			t.Errorf("what is held only here: %v", err)
 		}
+		retained(t, data, b.a.team, kept, map[string]string{"only-here": "bytes"})
 		if _, err = os.Stat(filepath.Join(folderB, "only-here")); err != nil || slices.Contains(u.calls, "stop "+unitB) {
 			t.Errorf("team A's removal reached team B's folder or slice: %v", err)
 		}
@@ -750,12 +761,73 @@ var limitsOrderCases = []ruleCase{
 	}},
 }
 
-// units stands in for systemd on a control group tree of the test's own:
-// a started slice is a directory, and each call is recorded.
+// units stands in for systemd and the kernel on a control group tree of
+// the test's own. A started slice is a directory with the files a slice
+// has, a slice's memory cap is in its memory.max once set, a slice reads
+// frozen while its freeze is asked for, and each call is recorded.
 type units struct {
 	root  string
 	mu    sync.Mutex
 	calls []string
+}
+
+func newUnits(t *testing.T) *units {
+	t.Helper()
+	u := &units{root: t.TempDir()}
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		tick := time.NewTicker(time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+				u.freeze()
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(stop)
+		<-stopped
+	})
+	return u
+}
+
+// freeze does the kernel's part of a freeze: each slice whose
+// cgroup.freeze changed reads frozen, or not, in its cgroup.events. A
+// reader sees the old events or the new, never half of them.
+func (u *units) freeze() {
+	asked, _ := filepath.Glob(filepath.Join(u.root, "aether.slice", teamslice.Parent, "*", "cgroup.freeze"))
+	for _, file := range asked {
+		dir := filepath.Dir(file)
+		value, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		events := "populated 0\nfrozen 0\n"
+		if strings.TrimSpace(string(value)) == "1" {
+			events = "populated 0\nfrozen 1\n"
+		}
+		if now, _ := os.ReadFile(filepath.Join(dir, "cgroup.events")); string(now) == events {
+			continue
+		}
+		next := filepath.Join(u.root, "cgroup.events.next")
+		if os.WriteFile(next, []byte(events), 0o644) == nil {
+			_ = os.Rename(next, filepath.Join(dir, "cgroup.events"))
+		}
+	}
+}
+
+// sliceFile is what one file of unit's slice says, without its newline.
+func (u *units) sliceFile(t *testing.T, unit, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(u.root, "aether.slice", teamslice.Parent, unit, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(b))
 }
 
 // slicesOn puts b's worker on team slices in a control group tree of the
@@ -763,7 +835,7 @@ type units struct {
 // cap is recorded among the unit calls, and fails with *fails when set.
 func slicesOn(t *testing.T, b *bench, fails *error) (*units, *workercheck.SliceEnforcer) {
 	t.Helper()
-	u := &units{root: t.TempDir()}
+	u := newUnits(t)
 	on := &workercheck.SliceEnforcer{
 		Manager:   teamslice.NewAt(u, u.root),
 		DataDir:   t.TempDir(),
@@ -796,7 +868,21 @@ func (u *units) record(call string) {
 
 func (u *units) Start(_ context.Context, unit string) error {
 	u.record("start " + unit)
-	return os.MkdirAll(filepath.Join(u.root, "aether.slice", teamslice.Parent, unit), 0o755)
+	dir := filepath.Join(u.root, "aether.slice", teamslice.Parent, unit)
+	if _, err := os.Stat(dir); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	for name, content := range map[string]string{
+		"cgroup.freeze": "0\n", "cgroup.events": "populated 0\nfrozen 0\n", "memory.max": "max\n", "memory.current": "0\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (u *units) Stop(_ context.Context, unit string) error {
@@ -806,6 +892,14 @@ func (u *units) Stop(_ context.Context, unit string) error {
 
 func (u *units) SetProperties(_ context.Context, unit string, properties ...string) error {
 	u.record("set " + unit + " " + strings.Join(properties, " "))
+	for _, p := range properties {
+		if limit, ok := strings.CutPrefix(p, "MemoryMax="); ok {
+			if limit == "infinity" {
+				limit = "max"
+			}
+			return os.WriteFile(filepath.Join(u.root, "aether.slice", teamslice.Parent, unit, "memory.max"), []byte(limit+"\n"), 0o644)
+		}
+	}
 	return nil
 }
 
