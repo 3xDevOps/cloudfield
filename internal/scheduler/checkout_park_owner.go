@@ -22,7 +22,7 @@ import (
 // image no reader could open, which can share a checkout with it.
 type ownerParks interface {
 	ShownParks(context.Context, domain.RunID) ([]artifact.Park, error)
-	ForgetShownParks(context.Context, domain.RunID, map[store.ParkImage]bool) error
+	ForgetShownParks(context.Context, domain.RunID, map[artifact.ParkImage]bool) error
 }
 
 // errParkChanged answers an action on a parked checkout that is no longer
@@ -114,9 +114,9 @@ func (s *Scheduler) DiscardParks(ctx context.Context, run domain.RunID, shown []
 	if !ok {
 		return errParksOff
 	}
-	set := make(map[store.ParkImage]bool, len(shown))
+	set := make(map[artifact.ParkImage]bool, len(shown))
 	for _, ref := range shown {
-		image := store.ParkImage{Checkout: domain.RunID(ref.Checkout)}
+		image := artifact.ParkImage{Checkout: domain.RunID(ref.Checkout)}
 		if ref.Checkout == "" || image.Manifest.UnmarshalText([]byte(ref.Manifest)) != nil || set[image] {
 			return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "parked names each image once, with its checkout and manifest"}
 		}

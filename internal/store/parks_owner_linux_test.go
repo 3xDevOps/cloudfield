@@ -47,10 +47,10 @@ func TestForgetShownParksTakesOnlyTheExactSet(t *testing.T) {
 		}
 		return receipts
 	}
-	shown := func(receipts []artifact.Receipt) map[ParkImage]bool {
-		set := make(map[ParkImage]bool)
+	shown := func(receipts []artifact.Receipt) map[artifact.ParkImage]bool {
+		set := make(map[artifact.ParkImage]bool)
 		for _, r := range receipts {
-			set[ParkImage{r.Checkout, r.Manifest}] = true
+			set[artifact.ParkImage{Checkout: r.Checkout, Manifest: r.Manifest}] = true
 		}
 		return set
 	}
@@ -62,8 +62,8 @@ func TestForgetShownParksTakesOnlyTheExactSet(t *testing.T) {
 
 	part := shown(currentReceipts[:1])
 	more := shown(currentReceipts)
-	more[ParkImage{"another", currentReceipts[0].Manifest}] = true
-	for name, set := range map[string]map[ParkImage]bool{"an earlier park": old, "part of the set": part, "an added checkout": more, "nothing": {}} {
+	more[artifact.ParkImage{Checkout: "another", Manifest: currentReceipts[0].Manifest}] = true
+	for name, set := range map[string]map[artifact.ParkImage]bool{"an earlier park": old, "part of the set": part, "an added checkout": more, "nothing": {}} {
 		if err = db.ForgetShownParks(ctx, run.ID, set); !errors.Is(err, ErrConflict) {
 			t.Fatalf("discard of %s: %v, want a conflict", name, err)
 		}

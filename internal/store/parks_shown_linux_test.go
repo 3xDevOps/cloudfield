@@ -43,20 +43,20 @@ func TestShownParksKeepUnreadableImagesBesideLaterSelections(t *testing.T) {
 		}
 		return receipt
 	}
-	shownSet := func() map[ParkImage]bool {
+	shownSet := func() map[artifact.ParkImage]bool {
 		t.Helper()
 		parks, shownErr := db.ShownParks(ctx, run.ID)
 		if shownErr != nil {
 			t.Fatal(shownErr)
 		}
-		set := make(map[ParkImage]bool)
+		set := make(map[artifact.ParkImage]bool)
 		for _, p := range parks {
-			set[ParkImage{p.Checkout, p.Manifest}] = true
+			set[artifact.ParkImage{Checkout: p.Checkout, Manifest: p.Manifest}] = true
 		}
 		return set
 	}
 	at := time.Now().UTC()
-	unreadable := ParkImage{key, park(at, false).Manifest}
+	unreadable := artifact.ParkImage{Checkout: key, Manifest: park(at, false).Manifest}
 	if err = db.UnselectParks(ctx, run.ID, []domain.RunID{key}); err != nil {
 		t.Fatal(err)
 	}
@@ -67,14 +67,14 @@ func TestShownParksKeepUnreadableImagesBesideLaterSelections(t *testing.T) {
 		t.Fatalf("after the release shown = %v; want the unreadable image", set)
 	}
 
-	readable := ParkImage{key, park(at.Add(time.Hour), true).Manifest}
+	readable := artifact.ParkImage{Checkout: key, Manifest: park(at.Add(time.Hour), true).Manifest}
 	if set := shownSet(); len(set) != 2 || !set[unreadable] || !set[readable] {
 		t.Fatalf("after a later park shown = %v; want both images", set)
 	}
-	if err = db.ForgetShownParks(ctx, run.ID, map[ParkImage]bool{readable: true}); !errors.Is(err, ErrConflict) {
+	if err = db.ForgetShownParks(ctx, run.ID, map[artifact.ParkImage]bool{readable: true}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("discard of the later image alone: %v, want a conflict", err)
 	}
-	if err = db.ForgetShownParks(ctx, run.ID, map[ParkImage]bool{readable: true, unreadable: true}); err != nil {
+	if err = db.ForgetShownParks(ctx, run.ID, map[artifact.ParkImage]bool{readable: true, unreadable: true}); err != nil {
 		t.Fatal(err)
 	}
 	if kept, keptErr := db.HasParkedCheckouts(ctx, run.ID); keptErr != nil || kept {
