@@ -15,7 +15,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/sysstats"
 )
@@ -92,18 +91,17 @@ func resolveRunBudgets(cfg *Config) {
 	cfg.RunDiskBytes = cmp.Or(cfg.RunDiskBytes, 32<<30)
 }
 
-// A nil run is a member environment, outside session VM boot ceilings.
+// Member environments (nil run) keep the caps but not the VM defaults.
 func (s *Scheduler) runLimits(ctx context.Context, run *domain.Run) (domain.RunLimits, error) {
 	saved, err := s.cfg.Store.ServerRunLimits(ctx)
 	if err != nil {
 		return domain.RunLimits{}, fmt.Errorf("scheduler: read server session limits: %w", err)
 	}
 	var launch domain.RunLimits
-	var boot operator.BootCeilings
 	if run != nil {
 		launch = run.Limits
-		boot = s.cfg.Operator.SessionBoot(s.sessionVMs())
 	}
+	boot := s.cfg.Operator.SessionBoot(run != nil && s.sessionVMs())
 	defaults := domain.RunLimits{CPUs: s.cfg.RunCPULimit, MemoryBytes: s.cfg.RunMemoryBytes, Pids: s.cfg.RunPidsLimit}
 	return boot.Resolve(defaults, saved, launch), nil
 }
