@@ -292,7 +292,7 @@ function phrases(warnings: CloseWarning[], run: RunRecord, pr?: { number: number
       case 'awaited':
         return 'other sessions wait on it'
       case 'subsessions':
-        return count(w.count ?? w.run_ids?.length ?? 0, 'open subsession', 'open subsessions')
+        return w.count ? count(w.count, 'open subsession', 'open subsessions') : 'ended subsessions with open work'
       case 'protected':
         return 'protected'
     }

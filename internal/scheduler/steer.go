@@ -32,6 +32,14 @@ func (s *Scheduler) StopForParent(ctx context.Context, run, parent domain.RunID,
 	return s.kill(ctx, run, "", parent, attached)
 }
 
+type settleKey struct{}
+
+// SettleForParent is StopForParent for the subsessions of an ended parent,
+// which no one waits on: it does not wait for an end already under way.
+func (s *Scheduler) SettleForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error {
+	return s.kill(context.WithValue(ctx, settleKey{}, true), run, "", parent, attached)
+}
+
 // lockLifecycle takes the lifecycle lock for a request or a wake, which
 // stops waiting when ctx ends.
 func (e *supervised) lockLifecycle(ctx context.Context) error {
@@ -47,11 +55,8 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	entry := s.runs[run]
 	if entry == nil {
 		if pending := s.pending[run]; pending != nil {
-			err := requestPendingKillLocked(pending, actor, by, allowed)
+			err := requestPendingKillLocked(run, pending, actor, by, allowed)
 			s.mu.Unlock()
-			if err == nil && by != "" {
-				return stillStarting(run)
-			}
 			return err
 		}
 		s.mu.Unlock()
@@ -82,7 +87,7 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		done := entry.endDone
 		resuming := entry.starting != nil && entry.starting.Step == protocol.SandboxStepSaveEarlier
 		s.mu.Unlock()
-		if by == "" {
+		if by == "" || ctx.Value(settleKey{}) != nil {
 			return s.dismissFinished(ctx, run, actor)
 		}
 		if done != nil {
@@ -238,8 +243,9 @@ func (s *Scheduler) stopOwned(ctx context.Context, entry *supervised, actor doma
 }
 
 // requestPendingKillLocked records a stop for a launch still being admitted,
-// unless allowed refuses it. The caller holds s.mu.
-func requestPendingKillLocked(pending *pendingRun, actor domain.MemberID, by domain.RunID, allowed func() error) error {
+// unless allowed refuses it; a parent is told the session has not ended yet.
+// The caller holds s.mu.
+func requestPendingKillLocked(run domain.RunID, pending *pendingRun, actor domain.MemberID, by domain.RunID, allowed func() error) error {
 	if allowed != nil {
 		if err := allowed(); err != nil {
 			return err
@@ -249,6 +255,9 @@ func requestPendingKillLocked(pending *pendingRun, actor domain.MemberID, by dom
 		pending.killAllowed, pending.killActor, pending.killBy = allowed, actor, by
 	}
 	pending.killRequested = true
+	if by != "" {
+		return stillStarting(run)
+	}
 	return nil
 }
 
@@ -354,7 +363,7 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 		return s.kill(ctx, id, actor, by, allowed)
 	}
 	if pending := s.pending[id]; pending != nil {
-		err = requestPendingKillLocked(pending, actor, by, allowed)
+		err = requestPendingKillLocked(id, pending, actor, by, allowed)
 		s.mu.Unlock()
 		return err
 	}
@@ -430,7 +439,7 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 		return s.kill(ctx, id, actor, by, allowed)
 	}
 	if pending := s.pending[id]; pending != nil {
-		err = requestPendingKillLocked(pending, actor, by, allowed)
+		err = requestPendingKillLocked(id, pending, actor, by, allowed)
 		s.mu.Unlock()
 		return err
 	}

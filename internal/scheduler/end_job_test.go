@@ -349,6 +349,51 @@ func TestAParentsStopOfAStartingSessionSaysItIsNotEndedYet(t *testing.T) {
 	}
 }
 
+// A parent's stop that finds the launch still being admitted only after it
+// read the session's row is told the session has not ended yet.
+func TestAParentsStopOfAnAdmittedLaunchSaysItIsNotEndedYet(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	var stopErr error
+	admitted := func() {
+		active, err := e.db.ListActiveRuns(t.Context())
+		if err != nil || len(active) != 1 {
+			t.Errorf("active sessions = %v, %v; want the launching run", active, err)
+			return
+		}
+		stopErr = e.sched.killUnsupervised(t.Context(), active[0].ID, "", "run-parent", nil)
+	}
+	_, _ = e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "child", "fake", domain.LaunchTUI, domain.LaunchOptions{Admitted: admitted})
+	var pe *protocol.Error
+	if !errors.As(stopErr, &pe) || pe.Code != protocol.CodeInvalidState || !strings.Contains(pe.Message, "list it again for its end time") {
+		t.Fatalf("a parent's stop of an admitted launch = %v; want it told the session has not ended yet", stopErr)
+	}
+}
+
+// The subsessions of an ended parent are stopped without waiting for an
+// end already under way, which no one waits on.
+func TestSettlingASubsessionDoesNotWaitForItsEnd(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(cfg *Config) { cfg.captureAnswer = time.Minute })
+	run, _ := e.launchFake(t, "ending")
+	reached, release := e.holdCommits()
+	defer release()
+	if err := e.end(t, run.ID, "kill"); err != nil {
+		t.Fatalf("kill: %v", err)
+	}
+	<-reached
+	settled := make(chan error, 1)
+	go func() { settled <- e.sched.SettleForParent(t.Context(), run.ID, "run-parent", nil) }()
+	select {
+	case err := <-settled:
+		if err != nil {
+			t.Fatalf("settle during the end = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("settle waited for an end already under way")
+	}
+}
+
 // An end whose sandbox removal found Docker unreachable says so in plain
 // words, without the daemon's socket path.
 func TestAnEndDockerDidNotAnswerSaysSoWithoutTheSocketPath(t *testing.T) {

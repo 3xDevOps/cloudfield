@@ -197,6 +197,18 @@ describe('FinishBox', () => {
     await waitFor(() => expect(api.runReview).toHaveBeenCalledWith('run_1', 'complete'))
   })
 
+  it('names an ended subsession’s open pull request and asks before closing over it', async () => {
+    checks({ warnings: [
+      { kind: 'subsessions', detail: '1 subsession close with it: run_2', run_ids: ['run_2'] },
+      { kind: 'pull_request', subsession: 'run_2', url: 'https://github.com/acme/shop/pull/9', number: 9, detail: 'Pull request acme/shop#9 was open' },
+    ] })
+    seed({}, [run({ id: 'run_2', title: 'Write the backoff test', parent_run_id: 'run_1', status: 'completed' })])
+    render(<><Box /><CloseConfirmation /></>)
+    await screen.findByRole('button', { name: 'Close anyway…' })
+    expect(button(/^Finished · /).textContent).toBe('Finished · ended subsessions with open work')
+    expect(box()?.textContent).toContain('Write the backoff testPull request acme/shop#9 was open, not merged')
+  })
+
   it('closes over unmerged work alone in one click', async () => {
     checks({ warnings: [unmerged] })
     seed()

@@ -603,3 +603,43 @@ func TestAnOpenSessionsEndGoesAheadOfTheDrain(t *testing.T) {
 		}
 	}
 }
+
+// A parent's stop during a resume's save whose removal of the kept sandbox
+// fails is told why and when the end is tried again.
+func TestAParentsStopDuringAResumesFailedRemovalSaysWhy(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	run, _ := e.launchFake(t, "removal fails during the resume's save")
+	saving, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	e.git.commitHook = func(r domain.RunID, _ string) {
+		if r == run.ID {
+			once.Do(func() { close(saving) })
+			<-release
+		}
+	}
+	leftByAnOlderServer(t, e, run)
+	s2 := e.newScheduler(t, e.rt, newFakePTY())
+	if err := s2.recoverRuns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s2.ResumeSession(ctx, run.ID, e.member.ID, ResumeOptions{}); err != nil {
+		t.Fatalf("ResumeSession: %v", err)
+	}
+	<-saving
+	e.rt.mu.Lock()
+	e.rt.destroyErr = errors.New("test: device or resource busy")
+	e.rt.mu.Unlock()
+	stopped := make(chan error, 1)
+	go func() { stopped <- s2.StopForParent(ctx, run.ID, "run-parent", nil) }()
+	time.Sleep(200 * time.Millisecond)
+	close(release)
+	err := <-stopped
+	e.rt.mu.Lock()
+	e.rt.destroyErr = nil
+	e.rt.mu.Unlock()
+	if err == nil || !strings.Contains(err.Error(), "device or resource busy") || !strings.Contains(err.Error(), "tries again from") {
+		t.Fatalf("a parent's stop after the resume's removal failed = %v; want the removal's error and the retry time", err)
+	}
+}

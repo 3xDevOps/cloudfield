@@ -153,6 +153,10 @@ func (f *fakeRuns) LaunchWithOptions(ctx context.Context, ws domain.WorkspaceID,
 	return r, nil
 }
 
+func (f *fakeRuns) SettleForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error {
+	return f.StopForParent(ctx, run, parent, attached)
+}
+
 func (f *fakeRuns) StopForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error {
 	if err := attached(); err != nil {
 		return err

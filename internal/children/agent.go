@@ -336,7 +336,7 @@ func (s *Service) cancelChild(ctx context.Context, c *domain.ChildReservation) (
 	if err != nil {
 		return protocol.Child{}, rpcErr(protocol.MethodChildCancel, err)
 	}
-	if err := s.stop(ctx, fresh); err != nil {
+	if err := s.stop(ctx, fresh, false); err != nil {
 		return protocol.Child{}, rpcErr(protocol.MethodChildCancel, err)
 	}
 	return s.wireOrErr(ctx, c.RunID, protocol.MethodChildCancel)
@@ -376,8 +376,9 @@ func (s *Service) stillAttached(ctx context.Context, id domain.RunID) func() err
 	}
 }
 
-// stop cancels a queued child or stops a started one on its parent's say-so.
-func (s *Service) stop(ctx context.Context, c *domain.ChildReservation) error {
+// stop cancels a queued child or stops a started one on its parent's say-so;
+// settle is set for the children of an ended parent.
+func (s *Service) stop(ctx context.Context, c *domain.ChildReservation, settle bool) error {
 	switch c.State {
 	case domain.ChildQueued:
 		if _, err := s.attached(ctx, c.RunID); err != nil {
@@ -396,7 +397,7 @@ func (s *Service) stop(ctx context.Context, c *domain.ChildReservation) error {
 		if getErr != nil {
 			return getErr
 		}
-		return s.stop(ctx, fresh)
+		return s.stop(ctx, fresh, settle)
 	case domain.ChildLaunching, domain.ChildStarted:
 		_, err := s.cfg.Store.GetRun(ctx, c.RunID)
 		if errors.Is(err, store.ErrNotFound) {
@@ -406,6 +407,9 @@ func (s *Service) stop(ctx context.Context, c *domain.ChildReservation) error {
 			return err
 		}
 		// An ended run may still be ending: the scheduler answers for that.
+		if settle {
+			return s.cfg.Runs.SettleForParent(ctx, c.RunID, c.ParentRunID, s.stillAttached(ctx, c.RunID))
+		}
 		return s.cfg.Runs.StopForParent(ctx, c.RunID, c.ParentRunID, s.stillAttached(ctx, c.RunID))
 	}
 	return nil
