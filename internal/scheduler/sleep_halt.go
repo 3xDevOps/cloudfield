@@ -133,6 +133,11 @@ func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error)
 		_ = s.whileLettingGo(letGoCtx, entry, func() error { return nil })
 	}()
 	if err = s.cfg.Runtime.(runtime.HaltRuntime).Unhalt(ctx, cid); err != nil {
+		// Syncing the clock can fail after the CPUs have resumed.
+		halted := s.runHalted(ctx, entry.runID)
+		s.mu.Lock()
+		entry.asleepHalted = halted
+		s.mu.Unlock()
 		return err
 	}
 	runtime.Step(ctx, "resume")

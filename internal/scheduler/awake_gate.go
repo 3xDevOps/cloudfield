@@ -562,13 +562,20 @@ func (s *Scheduler) wakeWaiting() {
 		free = limit - len(awake)
 	}
 	members := map[domain.MemberID]int{}
+	holders := make(map[domain.RunID]bool, len(awake))
 	for _, h := range awake {
 		members[h.Member]++
+		holders[h.Run] = true
 	}
 	var turn []domain.StartAsk
-	for i, ask := range orderStarts(g.eligibleLocked(now, settings.Wait(), brakes), members, g.people) {
-		if i >= free {
-			break
+	for _, ask := range orderStarts(g.eligibleLocked(now, settings.Wait(), brakes), members, g.people) {
+		// Reattaching to a still-running VM needs no additional place,
+		// even when an earlier cold start must wait for one.
+		if !holders[ask.Run] {
+			if free <= 0 {
+				continue
+			}
+			free--
 		}
 		if w := g.waiting[ask.Run]; w.wake && !w.trying && now.Sub(w.tried) >= returnRetryGap {
 			w.trying, w.tried = true, now

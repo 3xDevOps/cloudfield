@@ -610,9 +610,10 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 		}
 	}
 	if errors.Is(err, errLeftMemory) {
-		if awake, err = s.admitWake(ctx, domain.StartAsk{
+		ask := domain.StartAsk{
 			Run: entry.runID, Member: run.HomeMember(), Unattended: ctx.Value(unattendedWake{}) != nil || ctx.Value(autoWake{}) != nil,
-		}); err != nil {
+		}
+		if awake, err = s.admitWake(ctx, ask); err != nil {
 			return woke{}, err
 		}
 		s.mu.Lock()
@@ -626,6 +627,7 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 		}
 		s.mu.Lock()
 		entry.admitting = false
+		counted := entry.asleepRunning && !entry.asleepHalted
 		s.mu.Unlock()
 		if err != nil {
 			if IsCapacityRefusal(err) {
@@ -634,7 +636,19 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 			return woke{}, err
 		}
 		runtime.Step(ctx, "admission")
-		how, err = s.startAsleep(ctx, entry, false)
+		how, err = s.startAsleep(ctx, entry, counted)
+		if errors.Is(err, errLeftMemory) {
+			// The retry reused the running VM's place. Its exit means
+			// a cold start must compete for a place of its own.
+			s.mu.Lock()
+			entry.asleepRunning, entry.asleepHeld = false, false
+			s.mu.Unlock()
+			awake.release()
+			if awake, err = s.admitWake(ctx, ask); err != nil {
+				return woke{}, err
+			}
+			how, err = s.startAsleep(ctx, entry, false)
+		}
 	}
 	if err != nil {
 		if errors.Is(err, runtime.ErrNotFound) {
@@ -1389,6 +1403,9 @@ func (s *Scheduler) settleUnstopped(ctx context.Context) {
 				e.asleepHalted = true
 			}
 			s.mu.Unlock()
+			if exited && vm {
+				s.publishSleep(e)
+			}
 		}
 		e.lifecycleMu.Unlock()
 	}
