@@ -82,7 +82,8 @@ function Row({ title, summary, actions, controls, failure, unfinished = false, l
           <>
             {failure && <p role="alert" className="break-words text-state-failed">{failure}</p>}
             {list && (
-              <div ref={scroller} data-more={more || undefined} className="max-h-[min(28dvh,16rem)] space-y-2 overflow-y-auto overscroll-contain pr-1 data-more:[mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]">
+              // The bottom padding holds the copy button's hit area, which reaches past its row and would count as more to scroll.
+              <div ref={scroller} data-more={more || undefined} className="max-h-[min(28dvh,16rem)] space-y-2 overflow-y-auto overscroll-contain pr-1 pb-1 data-more:[mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]">
                 {list}
               </div>
             )}

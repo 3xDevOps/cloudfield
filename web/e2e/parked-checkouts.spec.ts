@@ -110,6 +110,8 @@ async function phoneShots(browser: Browser, planted: Planted, title: RegExp, but
     await expect(box(small).getByText(last)).toBeInViewport({ ratio: 1 })
     for (const name of buttons) await expect(box(small).getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 })
     expect(await box(small).evaluate((banner) => banner.scrollHeight <= banner.clientHeight)).toBe(true)
+    await expect(box(small).getByText('Scroll for more')).toHaveCount(0)
+    await expect(box(small).locator('[data-more]')).toHaveCount(0)
     await small.screenshot({ path: shots[1], animations: 'disabled' })
     if (asking) {
       await box(small).getByRole('button', { name: 'Discard…' }).tap()
@@ -144,6 +146,9 @@ test('a parked checkout shows its member the reason, with Resume, Export and Dis
   expect((await digest.boundingBox())!.width).toBeLessThan(160)
   await expect(box(page)).toContainText('Resume starts a new sandbox from the parked checkout. Export downloads the raw disk image as it is. Discard deletes it and any work saved only there.')
   await expect(box(page)).toContainText(kept)
+  // All of one short image fits, so nothing says it scrolls and nothing fades.
+  await expect(box(page).getByText('Scroll for more')).toHaveCount(0)
+  await expect(box(page).locator('[data-more]')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('parked-checkout-desktop.png'), animations: 'disabled' })
 
   await page.route('**/api/runs/run-parked-1/parks/**', (route) => {
@@ -166,6 +171,23 @@ test('a parked checkout shows its member the reason, with Resume, Export and Dis
   await dialog.getByRole('button', { name: 'Discard', exact: true }).click()
   await expect(box(page)).toHaveCount(0)
   expect(planted.sent.at(-1)).toBe(`run.parks.discard ${JSON.stringify({ run_id: 'run-parked-1', parked: [{ checkout: parked.checkout, manifest: parked.manifest }] })}`)
+})
+
+test('one image with a long reason scrolls inside the banner on a phone', async ({ aether, browser }) => {
+  const long = { ...parked, reason: `${parked.reason} `.repeat(12).trim() }
+  const planted = await plant(aether, { parked: [long] }, { state: 'none', released_at: ago(20) })
+  const phone = await browser.newContext({ colorScheme: 'dark', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  try {
+    const small = await phone.newPage()
+    await show(small, planted)
+    await box(small).getByRole('button', { name: /Checkout parked/ }).tap()
+    await expect(box(small).getByText('Scroll for more')).toBeVisible()
+    await expect(box(small).locator('[data-more]')).toHaveCount(1)
+    await expect(box(small)).toBeInViewport({ ratio: 1 })
+    await expect(box(small).getByText(kept)).toBeInViewport({ ratio: 1 })
+  } finally {
+    await phone.close()
+  }
 })
 
 test('five parked checkouts stay inside the phone screen, and a touch scroll reaches the last Export', async ({ aether, browser }, testInfo) => {
