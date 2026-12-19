@@ -25,6 +25,19 @@ import (
 // has it after a stop and a cold start. The value is made up here and is
 // never printed: the guest answers with its digest.
 func TestKVMTeamSessionKeepsNamedValuesOnItsDisks(t *testing.T) {
+	// The engine gets a data directory of its own, image store and all, in
+	// the one the tests share: the searches below read every file of it,
+	// and nothing another engine left. Its name is short, for the sockets'
+	// paths.
+	shared := os.Getenv("AETHER_VM_TEST_DIR")
+	if shared != "" && os.Geteuid() == 0 {
+		private, ownErr := os.MkdirTemp(shared, "e")
+		if ownErr != nil {
+			t.Fatal(ownErr)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(private) })
+		t.Setenv("AETHER_VM_TEST_DIR", private)
+	}
 	e := kvmEngine(t)
 	dataDir := filepath.Dir(e.root)
 	slice := func(team teamkey.Key) string { return "aether-t-" + team.String() + ".slice" }
@@ -55,10 +68,9 @@ func TestKVMTeamSessionKeepsNamedValuesOnItsDisks(t *testing.T) {
 	sum := sha256.Sum256([]byte(value))
 	digest := hex.EncodeToString(sum[:])
 
-	// The searches below read every file of this VM's data directory. A
-	// file another engine left in the directory the tests share is none
-	// of them.
-	earlier, leftErr := os.MkdirTemp(os.Getenv("AETHER_VM_TEST_DIR"), "earlier-")
+	// A file another engine left in the directory the tests share is none
+	// of those the searches read.
+	earlier, leftErr := os.MkdirTemp(shared, "earlier-")
 	if leftErr != nil {
 		t.Fatal(leftErr)
 	}
