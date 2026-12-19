@@ -3724,7 +3724,7 @@ export interface ParkedCheckout {
   sha256: string
   at: string
   reason: string
-  /** False for an image no reader could open: Resume then starts from the last recorded commit. */
+  /** False for an image no reader could open: Resume then starts from the session's branch. */
   readable: boolean
 }
 
