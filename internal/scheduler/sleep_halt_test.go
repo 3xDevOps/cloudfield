@@ -206,9 +206,15 @@ func TestARestartTakesUpAHaltedVMSoItsWakeOnlyRunsItAgain(t *testing.T) {
 	e, hr := newHaltEnv(t, time.Hour)
 	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
 	run := e.runOf(t, cid)
+	sub := e.subscribe(t)
 	e.sleepRun(t, run)
 	since := e.sched.Sleep(run).AsleepSince
-	sub := e.subscribe(t)
+	// endSleep clears sleeping before it publishes the initial halt.
+	waitForEvent(t, sub, func(ev events.Event) bool {
+		p, ok := ev.Payload.(events.RunSleepPayload)
+		return ev.RunID == run && ok && p.AsleepSince != nil && p.AsleepSince.Equal(*since) &&
+			p.AsleepSaved && p.AsleepInMemory && !p.Waking
+	})
 	before, err := e.sched.ACPHistory(run, 0, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -238,16 +244,20 @@ func TestARestartTakesUpAHaltedVMSoItsWakeOnlyRunsItAgain(t *testing.T) {
 	if agent == nil || !adopted(hr.acpRuntime) || hr.restores != 0 {
 		t.Fatalf("the take-up holds agent session %v of %d agents after %d restore calls; want the one agent adopted", agent, len(hr.all()), hr.restores)
 	}
-	for {
-		select {
-		case ev := <-sub.Events():
-			if ev.RunID == run {
-				t.Fatalf("the take-up published %T %+v about the session", ev.Payload, ev.Payload)
-			}
-			continue
-		default:
+	// Delivery is asynchronous. A workspace event follows everything
+	// published during the take-up on this subscription.
+	marker, err := e.bus.Publish(t.Context(), events.Event{WorkspaceID: e.ws.ID, Payload: events.TypingPayload{Stopped: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForEvent(t, sub, func(ev events.Event) bool {
+		if ev.RunID == run {
+			t.Fatalf("the take-up published %T %+v about the session", ev.Payload, ev.Payload)
 		}
-		break
+		return ev.ID == marker.ID
+	})
+	if n := sub.Dropped(); n != 0 {
+		t.Fatalf("the subscription dropped %d events during the halt and take-up", n)
 	}
 
 	unhalts := hr.unhalts.Load()
