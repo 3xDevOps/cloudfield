@@ -623,12 +623,20 @@ func (e *Engine) refuseCheckoutUnheld(ctx context.Context, run domain.RunID, rep
 	return e.refuseUnheld(ctx, s, repo, env, []string{head}, sent)
 }
 
+type packSource uint8
+
+const (
+	packFromCheckout packSource = iota
+	packFromVM
+	packFromCapture
+)
+
 // publishPack copies head's objects from source into ws's repository and
 // moves ref there from before to head, returning the branch's tip. It holds
 // the workspace's lock shared throughout: the evidence gc, which holds it
 // alone, prunes the quarantine and every object no ref reaches yet. A
 // second publish of the same session waits for the one in flight.
-func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repo, source, ref, head, before string, bound int64, fastForward, guest bool) (string, error) {
+func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repo, source, ref, head, before string, bound int64, fastForward bool, kind packSource) (string, error) {
 	session := e.publishLock(run)
 	session.Lock()
 	defer session.Unlock()
@@ -647,7 +655,7 @@ func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.Wo
 	lock := e.repoLock(ws)
 	lock.RLock()
 	defer lock.RUnlock()
-	if err := e.receiveSessionPack(ctx, run, repo, source, head, before, bound, guest); err != nil {
+	if err := e.receiveSessionPack(ctx, run, repo, source, head, before, bound, kind != packFromCheckout); err != nil {
 		return "", err
 	}
 	// The workspace repository, which now holds head's objects, is what
@@ -655,10 +663,13 @@ func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.Wo
 	if fastForward && before != "" && !e.isAncestor(ctx, repo, before, head) {
 		return "", fmt.Errorf("gitengine: publish session branch %s: %w: its HEAD %s is not a fast-forward of %s in the workspace repository", run, errNotForward, head, before)
 	}
-	// Recorded before the move, so a crash between the two cannot leave the
-	// branch at a tip the session's store does not name as its own.
-	if _, err := e.git(ctx, source, "update-ref", publishingTipRef, head); err != nil {
-		return "", fmt.Errorf("gitengine: record the tip session %s publishes: %w", run, err)
+	// A capture already pins the intended commit under its own digest.
+	// A store needs the record before the move to survive a crash between
+	// moving the branch and recording the published tip.
+	if kind != packFromCapture {
+		if _, err := e.git(ctx, source, "update-ref", publishingTipRef, head); err != nil {
+			return "", fmt.Errorf("gitengine: record the tip session %s publishes: %w", run, err)
+		}
 	}
 	return e.moveRunRef(ctx, run, repo, ref, head, before)
 }

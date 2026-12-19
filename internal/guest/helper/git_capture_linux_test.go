@@ -158,8 +158,23 @@ func TestAVMSessionStartsAgainAtTheCommitItsCaptureReleased(t *testing.T) {
 	}
 	runGit(t, p.repo, "update-ref", "-d", ref)
 
-	p.reopenCarried(t, ctx)
+	disk, _ := p.reopenCarried(t, ctx)
 	if tip := runGit(t, p.repo, "rev-parse", ref); tip != commit {
 		t.Fatalf("the deleted branch was made again at %s, want the released commit %s (the earlier publish was %s)", tip, commit, published)
+	}
+	if head := runGit(t, disk, "rev-parse", "HEAD"); head != commit {
+		t.Fatalf("the new disk starts at %s, want %s", head, commit)
+	}
+
+	runGit(t, disk, "commit", "--quiet", "--amend", "-m", "amended")
+	amended := runGit(t, disk, "rev-parse", "HEAD")
+	other := runGit(t, p.repo, "commit-tree", commit+"^{tree}", "-p", published, "-m", "another push")
+	runGit(t, p.repo, "update-ref", ref, other, commit)
+	if _, err = p.host.PublishRunBranch(ctx, testRun); err == nil || runGit(t, p.repo, "rev-parse", ref) != other {
+		t.Fatalf("publishing the amend over another push should have left %s alone: %v", other, err)
+	}
+	runGit(t, p.repo, "update-ref", ref, commit, other)
+	if tip, publishErr := p.host.PublishRunBranch(ctx, testRun); publishErr != nil || tip != amended {
+		t.Fatalf("publishing the amend of the session's release = %s, %v, want %s", tip, publishErr, amended)
 	}
 }

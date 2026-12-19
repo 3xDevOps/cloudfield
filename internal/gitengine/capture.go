@@ -520,7 +520,7 @@ func (e *Engine) publishCapturedCommit(ctx context.Context, c captured, commit s
 	if err != nil {
 		return err
 	}
-	if ref != c.m.Ref {
+	if ref != c.m.Ref || c.m.Tip == commit {
 		return nil
 	}
 	if tip == commit {
@@ -537,47 +537,13 @@ func (e *Engine) publishCapturedCommit(ctx context.Context, c captured, commit s
 	if err != nil {
 		return err
 	}
-	// The import is a second copy of the capture, so it holds its share of
-	// the free disk as a publish from a VM's store does.
-	need, err := e.importSize(ctx, c.repo, c.archive, commit)
-	if err != nil {
-		return fmt.Errorf("gitengine: release session %s: size its import: %w", c.key, err)
-	}
-	limit := bound
-	if c.meta.VM {
-		limit = min(bound, maxVMHistoryBytes)
-	}
-	want := min(need, limit)
-	grant, err := e.reserveVMReceive(c.repo, want)
-	if err != nil {
-		return fmt.Errorf("gitengine: release session %s: %w", c.key, err)
-	}
-	defer func() { e.releaseVMReceive(grant) }()
-	if grant < want {
-		return fmt.Errorf("gitengine: release session %s: %w: its import needs about %d bytes, more than the server's free disk leaves", c.key, ErrSnapshotStorageLimit, want)
-	}
-	after, err := e.publishPack(ctx, c.key, c.meta.Workspace, c.repo, c.archive, ref, commit, tip, grant, true, true)
-	if grant < limit && errors.Is(err, errPackTooLarge) {
-		// The pack writes whole an object the archive keeps as a delta.
-		var more int64
-		if more, err = e.reserveVMReceive(c.repo, limit-grant); err != nil {
-			return fmt.Errorf("gitengine: release session %s: %w", c.key, err)
-		}
-		if grant += more; grant < limit {
-			return fmt.Errorf("gitengine: release session %s: %w: its import needs up to %d bytes, more than the server's free disk leaves", c.key, ErrSnapshotStorageLimit, limit)
-		}
-		after, err = e.publishPack(ctx, c.key, c.meta.Workspace, c.repo, c.archive, ref, commit, tip, limit, true, true)
-	}
-	// publishPack names the tip in the repository it packs from. This one is
-	// the archive, which no publish reads and a deleted session would keep.
-	if named, _ := e.refTip(ctx, c.archive, publishingTipRef); named != "" {
-		if _, dropErr := e.git(ctx, c.archive, "update-ref", "-d", publishingTipRef); dropErr != nil {
-			return errors.Join(err, dropErr)
-		}
-	}
+	after, err := e.publishReservedPack(ctx, c.key, c.meta, c.repo, c.archive, ref, commit, tip, bound, packFromCapture)
 	if err != nil {
 		// A branch that moved under the publish keeps its new tip.
 		if now, tipErr := e.refTip(ctx, c.repo, ref); tipErr == nil && now != tip {
+			if now == commit {
+				return e.recordPublished(ctx, c, commit)
+			}
 			return nil
 		}
 		return err
@@ -608,7 +574,7 @@ func (e *Engine) recordPublished(ctx context.Context, c captured, commit string)
 	lock := e.snapshotLock(c.key)
 	lock.Lock()
 	defer lock.Unlock()
-	if _, err = e.git(ctx, store, "update-ref", publishedTipRef, commit); err != nil {
+	if err = e.updateRefs(ctx, store, "", "update "+publishedTipRef+" "+commit, "delete "+publishingTipRef); err != nil {
 		return fmt.Errorf("gitengine: record the tip session %s published: %w", c.key, err)
 	}
 	return nil
