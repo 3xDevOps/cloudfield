@@ -32,7 +32,7 @@ func (s *Server) runReviewFinished(ctx context.Context, member domain.MemberID, 
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodRunReviewFinished + ": the Assistant marks sessions complete one at a time, with run.review"}
 	}
 	if len(p.Close) > protocol.MaxReviewFinishedRuns {
-		return nil, invalidParams(fmt.Sprintf("close must name at most %d sessions", protocol.MaxReviewFinishedRuns))
+		return nil, invalidParams(fmt.Sprintf("close names %d sessions; one call closes at most %d", len(p.Close), protocol.MaxReviewFinishedRuns))
 	}
 	actor, err := resolveActor(ctx, s.cfg.Store, member)
 	if err != nil {
@@ -43,7 +43,7 @@ func (s *Server) runReviewFinished(ctx context.Context, member domain.MemberID, 
 	ctx = context.WithValue(ctx, fetchlessKey{}, true)
 	ctx = context.WithValue(ctx, landedByKey{}, time.Now().Add(landedRequestBudget))
 	if len(p.Close) > 0 {
-		return s.closeFinished(ctx, actor, p.Close, p.Acknowledge), nil
+		return s.closeFinished(ctx, member, p.Close), nil
 	}
 	var workspaces []*domain.Workspace
 	if p.WorkspaceID != "" {
@@ -65,14 +65,14 @@ func (s *Server) runReviewFinished(ctx context.Context, member domain.MemberID, 
 			return nil, rpcError(err)
 		}
 		for _, run := range runs {
-			if !s.awaitsFinishedReview(run) || !reachesRun(actor, run) {
+			if !s.awaitsFinishedReview(run) || !reachesRun(actor, run) || p.ReadyOnly && run.Review != domain.ReviewReady {
 				continue
 			}
 			if run.MemberID != member {
 				out.Others++
 				continue
 			}
-			row := s.finishedRow(ctx, run)
+			row := s.finishedRow(ctx, actor, run)
 			row.Warnings, row.Error = s.finishedWarnings(ctx, actor, run)
 			out.Runs = append(out.Runs, row)
 		}
@@ -80,74 +80,148 @@ func (s *Server) runReviewFinished(ctx context.Context, member domain.MemberID, 
 	return out, nil
 }
 
-// closeFinished closes each of ids that is still the caller's, still in
-// Finished: review and still without a warning it did not acknowledge;
-// every other one is reported with why it was not closed.
-func (s *Server) closeFinished(ctx context.Context, actor permissions.Actor, ids, acknowledged []string) protocol.RunReviewFinishedResult {
+// closeFinished closes each session of closes that is still the caller's,
+// still in Finished: review as they were shown it, and without a warning
+// they did not acknowledge; every other one is reported with why it was
+// not closed.
+func (s *Server) closeFinished(ctx context.Context, member domain.MemberID, closes []protocol.ReviewFinishedClose) protocol.RunReviewFinishedResult {
 	out := protocol.RunReviewFinishedResult{Runs: []protocol.RunReviewFinished{}}
 	seen := map[string]bool{}
-	for _, id := range ids {
-		if seen[id] {
+	for _, c := range closes {
+		if seen[c.RunID] {
 			continue
 		}
-		seen[id] = true
-		row := protocol.RunReviewFinished{RunID: id, Warnings: []protocol.CloseWarning{}}
-		run, err := s.cfg.Store.GetRun(ctx, domain.RunID(id))
-		if err == nil && !reachesRun(actor, run) {
-			err = permissions.ErrNoAccess
-		}
-		if err != nil {
-			row.Error = rpcError(err)
-			out.Runs = append(out.Runs, row)
-			continue
-		}
-		row = s.finishedRow(ctx, run)
-		row.Error = s.closeOneFinished(ctx, actor, run, slices.Contains(acknowledged, id), &row)
-		row.Closed = row.Error == nil
-		out.Runs = append(out.Runs, row)
+		seen[c.RunID] = true
+		out.Runs = append(out.Runs, s.closeOneFinished(ctx, member, c))
 	}
 	return out
 }
 
-func (s *Server) closeOneFinished(ctx context.Context, actor permissions.Actor, run *domain.Run, acknowledged bool, row *protocol.RunReviewFinished) *protocol.Error {
-	id := run.ID
-	if run.MemberID != actor.ID {
-		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("session %s is not yours: Mark all complete closes only your own sessions", id)}
+// closeOneFinished checks the session first, then decides ownership, reach
+// and its state under authorizationMu, which a handoff and a revocation
+// hold, and the scheduler's lock the close is decided under. Nothing about
+// a session that is not the caller's is returned.
+func (s *Server) closeOneFinished(ctx context.Context, member domain.MemberID, c protocol.ReviewFinishedClose) protocol.RunReviewFinished {
+	row := protocol.RunReviewFinished{RunID: c.RunID, Warnings: []protocol.CloseWarning{}}
+	id := domain.RunID(c.RunID)
+	run, actor, perr := s.ownFinished(ctx, member, id)
+	if perr != nil {
+		row.Error = perr
+		return row
 	}
-	target, err := resolveRunTarget(ctx, s.cfg.Store, id)
-	if err != nil {
-		return rpcError(err)
-	}
-	if cerr := permissions.Check(permissions.Kill, actor, target); cerr != nil {
-		return checkError(protocol.MethodRunReviewFinished, cerr)
-	}
+	row = s.finishedRow(ctx, actor, run)
 	if !s.awaitsFinishedReview(run) {
-		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s is no longer in Finished: review; it is %s", id, run.Status)}
+		row.Error = notFinished(run, s.cfg.Runs.Paused(run.ID))
+		return row
 	}
 	warnings, perr := s.finishedWarnings(ctx, actor, run)
 	row.Warnings = warnings
 	if perr != nil {
-		return perr
+		row.Error = perr
+		return row
 	}
-	if len(warnings) > 0 && !acknowledged {
-		details := make([]string, len(warnings))
-		for i, w := range warnings {
-			details[i] = w.Detail
+	var unseen []string
+	for _, w := range warnings {
+		if !slices.Contains(c.Acknowledge, w.Kind) {
+			unseen = append(unseen, w.Detail)
 		}
-		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s has a close warning: %s", id, strings.Join(details, "; "))}
 	}
-	if target.Workspace != "" {
-		lock := s.workspaceLock(target.Workspace)
+	if len(unseen) > 0 {
+		row.Error = &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s has a close warning: %s", id, strings.Join(unseen, "; "))}
+		return row
+	}
+	done, perr := s.closeFinishedLocked(ctx, member, run.WorkspaceID, id, c.StatusSeq)
+	if perr != nil {
+		row.Error = perr
+		return row
+	}
+	row.Closed, row.Ending = true, done.Status.Live()
+	return row
+}
+
+func (s *Server) closeFinishedLocked(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID, id domain.RunID, statusSeq int64) (*domain.Run, *protocol.Error) {
+	// Lock order: the workspace lock, then authorizationMu.
+	if workspace != "" {
+		lock := s.workspaceLock(workspace)
 		lock.RLock()
 		defer lock.RUnlock()
 	}
-	if _, err := s.cfg.Runs.ReviewFinished(ctx, id, actor.ID); err != nil {
-		if errors.Is(err, scheduler.ErrReviewNotReported) {
-			return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s is no longer in Finished: review: %v", id, err)}
-		}
-		return rpcError(err)
+	s.authorizationMu.Lock()
+	defer s.authorizationMu.Unlock()
+	_, actor, perr := s.ownFinished(ctx, member, id)
+	if perr != nil {
+		return nil, perr
 	}
-	return nil
+	target, err := resolveRunTarget(ctx, s.cfg.Store, id)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if cerr := permissions.Check(permissions.Kill, actor, target); cerr != nil {
+		return nil, checkError(protocol.MethodRunReviewFinished, cerr)
+	}
+	awaiting := []domain.RunReview{domain.ReviewReady, domain.ReviewLater}
+	if connectorReviewReportedOnly(ctx) {
+		awaiting = awaiting[:1]
+	}
+	done, err := s.cfg.Runs.ReviewFinished(ctx, id, actor.ID, awaiting, func(paused bool) error {
+		current, rerr := s.cfg.Store.GetRun(ctx, id)
+		switch {
+		case rerr != nil:
+			return rerr
+		case current.MemberID != actor.ID:
+			return notYours(id)
+		case current.ArchivedAt != nil || !current.AwaitsReview(paused):
+			return notFinished(current, paused)
+		case current.StatusSeq != statusSeq:
+			return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s changed after it was checked, so it was not closed; check again", id)}
+		}
+		return nil
+	})
+	switch {
+	case errors.Is(err, scheduler.ErrReviewNotReported) && connectorReviewReportedOnly(ctx):
+		cid, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+		return nil, scopeRefusal(cid, protocol.MethodRunReviewFinished+" of a session with no reported success awaiting review", scopeControl)
+	case errors.Is(err, scheduler.ErrReviewNotReported):
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s is no longer in Finished: review: %v", id, err)}
+	case err != nil:
+		return nil, rpcError(err)
+	}
+	return done, nil
+}
+
+// ownFinished is the run and the caller as they are now, refused when the
+// caller does not reach the run or it is not theirs.
+func (s *Server) ownFinished(ctx context.Context, member domain.MemberID, id domain.RunID) (*domain.Run, permissions.Actor, *protocol.Error) {
+	actor, err := resolveActor(ctx, s.cfg.Store, member)
+	if err != nil {
+		return nil, actor, rpcError(err)
+	}
+	run, err := s.cfg.Store.GetRun(ctx, id)
+	if err == nil && !reachesRun(actor, run) {
+		err = permissions.ErrNoAccess
+	}
+	if err != nil {
+		return nil, actor, rpcError(err)
+	}
+	if run.MemberID != actor.ID {
+		return nil, actor, notYours(id)
+	}
+	return run, actor, nil
+}
+
+func notYours(id domain.RunID) *protocol.Error {
+	return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("session %s is not yours: Mark all complete closes only your own sessions", id)}
+}
+
+func notFinished(run *domain.Run, paused bool) *protocol.Error {
+	now := string(run.Status)
+	switch {
+	case run.ArchivedAt != nil:
+		now = "archived"
+	case paused:
+		now = "paused"
+	}
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s is no longer in Finished: review; it is %s", run.ID, now)}
 }
 
 // awaitsFinishedReview is the dashboard's Finished: review group: a
@@ -156,10 +230,10 @@ func (s *Server) awaitsFinishedReview(run *domain.Run) bool {
 	return run.ArchivedAt == nil && run.AwaitsReview(s.cfg.Runs.Paused(run.ID))
 }
 
-func (s *Server) finishedRow(ctx context.Context, run *domain.Run) protocol.RunReviewFinished {
-	row := protocol.RunReviewFinished{RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID), Warnings: []protocol.CloseWarning{}}
+func (s *Server) finishedRow(ctx context.Context, actor permissions.Actor, run *domain.Run) protocol.RunReviewFinished {
+	row := protocol.RunReviewFinished{RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID), StatusSeq: run.StatusSeq, Warnings: []protocol.CloseWarning{}}
 	if run.Title != "" {
-		row.Title, _ = s.cfg.Carry.Reads(carryViewer(ctx, run.MemberID)).Title(ctx, run.ID, run.Title)
+		row.Title, _ = s.cfg.Carry.Reads(carryViewer(ctx, actor.ID)).Title(ctx, run.ID, run.Title)
 	}
 	return row
 }
@@ -176,13 +250,28 @@ func (s *Server) finishedWarnings(ctx context.Context, actor permissions.Actor, 
 	warnings = slices.DeleteFunc(warnings, func(w protocol.CloseWarning) bool {
 		return w.Subsession == "" && (w.Kind == protocol.CloseWarningPullRequest || w.Kind == protocol.CloseWarningUnmergedWork)
 	})
-	for _, refusal := range s.cfg.Runs.PublishRefusals(ctx, run) {
-		detail := "Branch " + refusal.Branch + " is not published"
-		if refusal.Kept {
-			detail = "Checkout kept for branch " + refusal.Branch
+	refusals, err := s.cfg.Runs.ReadPublishRefusals(ctx, run)
+	if err != nil {
+		return []protocol.CloseWarning{}, rpcError(err)
+	}
+	// A carried session's git errors read as the line, without branches.
+	line := s.cfg.Carry.Reads(carryViewer(ctx, actor.ID)).Line(ctx, run.ID)
+	for _, refusal := range refusals {
+		branch, reason := refusal.Branch, refusal.Error
+		if line != "" {
+			branch, reason = "", line
 		}
-		if refusal.Error != "" {
-			detail += ": " + refusal.Error
+		detail := "Branch " + branch + " is not published"
+		switch {
+		case refusal.Kept && branch == "":
+			detail = "Checkout kept for a branch"
+		case refusal.Kept:
+			detail = "Checkout kept for branch " + branch
+		case branch == "":
+			detail = "A branch is not published"
+		}
+		if reason != "" {
+			detail += ": " + reason
 		}
 		warnings = append(warnings, protocol.CloseWarning{Kind: protocol.CloseWarningUnpublished, Detail: detail})
 	}

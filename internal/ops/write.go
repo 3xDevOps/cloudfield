@@ -1014,49 +1014,71 @@ func markReviewed(ctx context.Context, c calls, in reviewInput) (string, any, er
 
 // markAllReviewed completes the caller's own sessions in Finished: review
 // without close warnings and returns the warned ones; acknowledged, it
-// closes run_ids, warned or not. The server checks each again as it closes.
+// closes run_ids despite the warnings they had when checked. The server
+// checks each again as it closes.
 func markAllReviewed(ctx context.Context, c calls, in reviewInput) (string, any, error) {
-	if in.Action != protocol.RunReviewComplete || in.RunID != "" {
+	switch {
+	case in.Action != protocol.RunReviewComplete || in.RunID != "":
 		return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "all takes action complete and no run_id"}
+	case in.Acknowledge && len(in.RunIDs) == 0:
+		return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "all with acknowledge closes run_ids, the warned sessions the user chose; none were given"}
+	case !in.Acknowledge && len(in.RunIDs) > 0:
+		return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "all with run_ids closes the warned sessions the user chose, and needs acknowledge true; without run_ids it closes every session without warnings"}
 	}
-	p := protocol.RunReviewFinishedParams{Close: in.RunIDs}
+	var check protocol.RunReviewFinishedResult
+	if err := c.act(ctx, protocol.MethodRunReviewFinished, protocol.RunReviewFinishedParams{}, &check); err != nil {
+		return "", nil, err
+	}
+	var closes []protocol.ReviewFinishedClose
 	var warned []protocol.RunReviewFinished
 	others := 0
 	if in.Acknowledge {
-		if len(in.RunIDs) == 0 {
-			return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "all with acknowledge closes run_ids, the warned sessions the user chose; none were given"}
+		rows := map[string]protocol.RunReviewFinished{}
+		for _, row := range check.Runs {
+			rows[row.RunID] = row
 		}
-		p.Acknowledge = in.RunIDs
+		for _, id := range in.RunIDs {
+			row, ok := rows[id]
+			if !ok {
+				row.RunID = id
+			}
+			closes = append(closes, row.Shown(true))
+		}
 	} else {
-		var check protocol.RunReviewFinishedResult
-		if err := c.act(ctx, protocol.MethodRunReviewFinished, protocol.RunReviewFinishedParams{}, &check); err != nil {
-			return "", nil, err
-		}
 		others = check.Others
-		p.Close = nil
 		for _, row := range check.Runs {
 			if row.Error != nil || len(row.Warnings) > 0 {
 				warned = append(warned, row)
 			} else {
-				p.Close = append(p.Close, row.RunID)
+				closes = append(closes, row.Shown(false))
 			}
 		}
 	}
-	res := protocol.RunReviewFinishedResult{Runs: []protocol.RunReviewFinished{}}
-	if len(p.Close) > 0 {
-		if err := c.act(ctx, protocol.MethodRunReviewFinished, p, &res); err != nil {
+	closed, ending, failed := []string{}, []string{}, []protocol.RunReviewFinished{}
+	for batch := range slices.Chunk(closes, protocol.MaxReviewFinishedRuns) {
+		var res protocol.RunReviewFinishedResult
+		if err := c.act(ctx, protocol.MethodRunReviewFinished, protocol.RunReviewFinishedParams{Close: batch}, &res); err != nil {
 			return "", nil, err
 		}
-	}
-	closed, failed := []string{}, []protocol.RunReviewFinished{}
-	for _, row := range res.Runs {
-		if row.Closed {
-			closed = append(closed, row.RunID)
-		} else {
-			failed = append(failed, row)
+		for _, row := range res.Runs {
+			switch {
+			case !row.Closed:
+				failed = append(failed, row)
+			case row.Ending:
+				ending = append(ending, row.RunID)
+				fallthrough
+			default:
+				closed = append(closed, row.RunID)
+			}
 		}
 	}
 	said := fmt.Sprintf("Marked %d complete.", len(closed))
+	switch n := len(ending); {
+	case n == 1:
+		said += " 1 is still closing."
+	case n > 1:
+		said += fmt.Sprintf(" %d are still closing.", n)
+	}
 	if len(failed) > 0 {
 		said += fmt.Sprintf(" %d were not closed; their errors are under untrusted.not_closed.", len(failed))
 	}
@@ -1066,7 +1088,7 @@ func markAllReviewed(ctx context.Context, c calls, in reviewInput) (string, any,
 	if others > 0 {
 		said += fmt.Sprintf(" %d sessions of other members are not included.", others)
 	}
-	return said, map[string]any{"closed": closed, "others": others,
+	return said, map[string]any{"closed": closed, "ending": ending, "others": others,
 		"untrusted": map[string]any{"not_closed": failed, "warned": warned}}, nil
 }
 

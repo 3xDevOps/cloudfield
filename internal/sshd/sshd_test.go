@@ -477,6 +477,11 @@ type fakeRuns struct {
 	// owned are the runs Owned reports.
 	owned    []domain.RunID
 	refusals map[domain.RunID][]protocol.PublishRefusal
+	// refusalsErr fails ReadPublishRefusals.
+	refusalsErr error
+	// reviewFinished, when set, answers ReviewFinished in place of a
+	// completed run.
+	reviewFinished func(run domain.RunID, awaiting []domain.RunReview, confirmed func(paused bool) error) (*domain.Run, error)
 	// republished lists each run RetryPublish tried; republishedTo is
 	// what the try leaves of its refusals.
 	republished   []domain.RunID
@@ -518,6 +523,12 @@ func (f *fakeRuns) PublishRefusals(_ context.Context, run *domain.Run) []protoco
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.refusals[run.ID]
+}
+
+func (f *fakeRuns) ReadPublishRefusals(_ context.Context, run *domain.Run) ([]protocol.PublishRefusal, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.refusals[run.ID], f.refusalsErr
 }
 
 func (f *fakeRuns) RetryPublish(_ context.Context, run *domain.Run) ([]protocol.PublishRefusal, error) {
@@ -867,7 +878,16 @@ func (f *fakeRuns) Review(ctx context.Context, run domain.RunID, actor domain.Me
 	}, nil
 }
 
-func (f *fakeRuns) ReviewFinished(_ context.Context, run domain.RunID, actor domain.MemberID) (*domain.Run, error) {
+func (f *fakeRuns) ReviewFinished(_ context.Context, run domain.RunID, actor domain.MemberID, awaiting []domain.RunReview, confirmed func(paused bool) error) (*domain.Run, error) {
+	f.mu.Lock()
+	answer, paused := f.reviewFinished, f.paused[run]
+	f.mu.Unlock()
+	if answer != nil {
+		return answer(run, awaiting, confirmed)
+	}
+	if err := confirmed(paused); err != nil {
+		return nil, err
+	}
 	if err := f.record(fmt.Sprintf("review-finished:%s:%s", run, actor)); err != nil {
 		return nil, err
 	}

@@ -20,21 +20,31 @@ const perCall = 200
 
 const sessions = (n: number) => `${n} ${n === 1 ? 'session' : 'sessions'}`
 
-/** Mark all complete on a Finished: review header; `workspaceID` narrows it to one workspace, none to every one the member reaches. */
-export function MarkAllComplete({ workspaceID }: { workspaceID?: string }) {
+/** Which sessions the check covers: `workspaceID` narrows it to one workspace, none takes every one the member reaches; `readyOnly` leaves out those put off for later, as Needs you does. */
+export type MarkAllScope = { workspaceID?: string; readyOnly?: boolean }
+
+/**
+ * Mark all complete's button for a Finished: review header, and its dialog to render outside the group:
+ * closing the group's last sessions removes the group, and the dialog must stay to show the result.
+ */
+export function useMarkAllComplete(scope: MarkAllScope) {
   const [open, setOpen] = useState(false)
-  return (
-    <>
-      <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>Mark all complete…</Button>
-      {open && <MarkAllCompleteDialog workspaceID={workspaceID} onClose={() => setOpen(false)} />}
-    </>
-  )
+  return {
+    button: <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>Mark all complete…</Button>,
+    dialog: open && <MarkAllCompleteDialog {...scope} onClose={() => setOpen(false)} />,
+  }
 }
 
-/** Not closed: the sessions the server refused at the close, with how many it closed. */
-export type MarkAllResult = { closed: number; failed: RunReviewFinished[] }
+/** What the close did: how many it closed, how many of those are still ending, and the sessions the server refused. */
+export type MarkAllResult = { closed: number; ending: number; failed: RunReviewFinished[] }
 
-export function MarkAllCompleteDialog({ workspaceID, onClose }: { workspaceID?: string; onClose: () => void }) {
+/** The sentence a close ends with, the same on the CLI and the connector. */
+function markedSentence({ closed, ending }: Pick<MarkAllResult, 'closed' | 'ending'>): string {
+  if (ending === 0) return `Marked ${closed} complete.`
+  return `Marked ${closed} complete. ${ending} ${ending === 1 ? 'is' : 'are'} still closing.`
+}
+
+export function MarkAllCompleteDialog({ workspaceID, readyOnly, onClose }: MarkAllScope & { onClose: () => void }) {
   const [check, setCheck] = useState<RunReviewFinishedResult>()
   const [error, setError] = useState<string>()
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -42,29 +52,37 @@ export function MarkAllCompleteDialog({ workspaceID, onClose }: { workspaceID?: 
   const [result, setResult] = useState<MarkAllResult>()
   useEffect(() => {
     let live = true
-    api.runReviewFinished(workspaceID ? { workspace_id: workspaceID } : {}).then(
+    api.runReviewFinished({ ...(workspaceID ? { workspace_id: workspaceID } : {}), ...(readyOnly ? { ready_only: true } : {}) }).then(
       (read) => live && setCheck(read),
       (err: unknown) => live && setError(errorSentence(err)),
     )
     return () => {
       live = false
     }
-  }, [workspaceID])
+  }, [workspaceID, readyOnly])
 
   const confirm = async () => {
     if (!check) return
-    const ids = check.runs.filter((row) => !warned(row) || selected.has(row.run_id)).map((row) => row.run_id)
+    // Each session goes as it was shown: the server refuses one that changed since, or has a warning not shown.
+    const closes = check.runs.filter((row) => !warned(row) || selected.has(row.run_id)).map((row) => ({
+      run_id: row.run_id,
+      status_seq: row.status_seq,
+      ...(selected.has(row.run_id) && row.warnings.length > 0 ? { acknowledge: row.warnings.map((w) => w.kind) } : {}),
+    }))
     setRunning(true)
     setError(undefined)
     let closed = 0
+    let ending = 0
     const failed: RunReviewFinished[] = []
     try {
-      for (let start = 0; start < ids.length; start += perCall) {
-        const close = ids.slice(start, start + perCall)
-        const res = await api.runReviewFinished({ close, acknowledge: close.filter((id) => selected.has(id)) })
+      for (let start = 0; start < closes.length; start += perCall) {
+        const res = await api.runReviewFinished({ close: closes.slice(start, start + perCall) })
         for (const row of res.runs) {
-          if (row.closed) closed++
-          else failed.push(row)
+          if (!row.closed) failed.push(row)
+          else {
+            closed++
+            if (row.ending) ending++
+          }
         }
       }
     } catch (err) {
@@ -75,12 +93,12 @@ export function MarkAllCompleteDialog({ workspaceID, onClose }: { workspaceID?: 
       }
     }
     setRunning(false)
-    if (failed.length === 0 && closed === ids.length) {
-      toast.success(`Marked ${closed} complete`)
+    if (failed.length === 0 && closed === closes.length) {
+      toast.success(markedSentence({ closed, ending }))
       onClose()
       return
     }
-    setResult({ closed, failed })
+    setResult({ closed, ending, failed })
   }
 
   return (
@@ -117,7 +135,8 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
   const label = (row: RunReviewFinished) => (runs[row.run_id] ? runLabel(runs[row.run_id]) : row.title || row.run_id)
   const clean = check?.runs.filter((row) => !warned(row)) ?? []
   const left = check?.runs.filter(warned) ?? []
-  const n = clean.length + left.filter((row) => selected.has(row.run_id)).length
+  const leftOut = left.filter((row) => !selected.has(row.run_id)).length
+  const n = clean.length + left.length - leftOut
   const toggle = (id: string) => {
     const next = new Set(selected)
     if (!next.delete(id)) next.add(id)
@@ -152,7 +171,7 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
           {result && (
             <div role="alert" className="flex flex-col gap-1.5 text-ui-sm">
               <p className="text-text">
-                Marked {result.closed} complete.{' '}
+                {markedSentence(result)}{' '}
                 {result.failed.length > 0 && `${result.failed.length} ${result.failed.length === 1 ? 'was' : 'were'} not closed:`}
               </p>
               {result.failed.length > 0 && (
@@ -172,9 +191,11 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
             <div className="flex min-w-0 flex-col divide-y divide-seam [&>section]:py-4 [&>section:first-child]:pt-0 [&>section:last-child]:pb-0">
               {left.length > 0 && (
                 <section className="flex flex-col gap-1.5">
-                  <SectionLabel as="h3">
-                    {left.length === 1 ? '1 has a close warning and is left out' : `${left.length} have a close warning and are left out`}
-                  </SectionLabel>
+                  {leftOut > 0 && (
+                    <SectionLabel as="h3">
+                      {leftOut === 1 ? '1 has a close warning and is left out' : `${leftOut} have a close warning and are left out`}
+                    </SectionLabel>
+                  )}
                   <InsetList aria-label="Sessions with a close warning" className="max-h-64 overflow-y-auto">
                     {left.map((row) => {
                       const id = `mark-all-${row.run_id}`

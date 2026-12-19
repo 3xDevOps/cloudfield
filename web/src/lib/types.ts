@@ -302,9 +302,19 @@ export interface RunReviewFinished {
   run_id: string
   workspace_id?: string
   title?: string
+  status_seq: number
   warnings: CloseWarning[]
   error?: { code: number; message: string }
   closed?: boolean
+  /** Closed, with its end still running. */
+  ending?: boolean
+}
+
+/** One session for `run.review_finished` to close, as its check showed it: `acknowledge` holds the kinds of the warnings closed anyway. */
+export interface ReviewFinishedClose {
+  run_id: string
+  status_seq: number
+  acknowledge?: CloseWarningKind[]
 }
 
 /** `others` counts the sessions of other members in the group, never included. */

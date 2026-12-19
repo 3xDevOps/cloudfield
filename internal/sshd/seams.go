@@ -276,9 +276,12 @@ type RunController interface {
 	// Review records actor's complete or later on the run's outcome
 	// (protocol.RunReview*).
 	Review(ctx context.Context, run domain.RunID, actor domain.MemberID, action string, reportedOnly bool) (*domain.Run, error)
-	// ReviewFinished completes a run still in Finished: review, its
-	// success reported or put off for later, and refuses any other.
-	ReviewFinished(ctx context.Context, run domain.RunID, actor domain.MemberID) (*domain.Run, error)
+	// ReviewFinished completes a run still in Finished: review, a live
+	// one only while its review is one of awaiting, and refuses any other
+	// or one confirmed refuses, asked with whether the run is paused under
+	// the lock the close is decided under. A run it returns still live is
+	// still ending.
+	ReviewFinished(ctx context.Context, run domain.RunID, actor domain.MemberID, awaiting []domain.RunReview, confirmed func(paused bool) error) (*domain.Run, error)
 	// RecordHandoffOperation credits the outgoing owner of a run as a
 	// steerer and refreshes the co-author list its container reads, once
 	// per handoff operation however often it is retried. Called after the
@@ -287,6 +290,9 @@ type RunController interface {
 	// PublishRefusals says which branches of a session with no sandbox, or
 	// one ending, Cloudfield has not published.
 	PublishRefusals(ctx context.Context, run *domain.Run) []protocol.PublishRefusal
+	// ReadPublishRefusals is PublishRefusals with the error of a failed
+	// read.
+	ReadPublishRefusals(ctx context.Context, run *domain.Run) ([]protocol.PublishRefusal, error)
 	// RetryPublish publishes the unpublished branches of run, which has no
 	// sandbox on this server, again now and answers those still
 	// unpublished.

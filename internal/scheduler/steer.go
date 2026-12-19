@@ -1066,6 +1066,11 @@ func (s *Scheduler) setPaused(entry *supervised, paused bool) {
 func (s *Scheduler) Paused(run domain.RunID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.pausedLocked(run)
+}
+
+// pausedLocked is Paused for a caller that holds s.mu.
+func (s *Scheduler) pausedLocked(run domain.RunID) bool {
 	entry := s.runs[run]
 	if entry == nil {
 		return false

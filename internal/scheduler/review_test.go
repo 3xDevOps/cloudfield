@@ -284,12 +284,59 @@ func TestReviewFinishedCompletesASuccessPutOffForLater(t *testing.T) {
 	if _, err := e.sched.Review(ctx, run.ID, e.member.ID, protocol.RunReviewComplete, true); !errors.Is(err, ErrReviewNotReported) {
 		t.Fatalf("reportedOnly complete of a put-off session = %v, want ErrReviewNotReported", err)
 	}
-	if _, err := e.sched.ReviewFinished(ctx, run.ID, e.member.ID); err != nil {
+	asked := 0
+	if _, err := e.sched.ReviewFinished(ctx, run.ID, e.member.ID, finishedReviews, func(paused bool) error {
+		asked++
+		if paused {
+			return errors.New("asked as paused")
+		}
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	// It answers before the end, which writes the acceptance with the status.
-	if done := e.waitStoreStatus(t, run.ID, domain.RunCompleted); done.Review != domain.ReviewAccepted {
-		t.Fatalf("Mark all complete of a put-off session = review %q, want accepted", done.Review)
+	if asked != 1 {
+		t.Fatalf("confirmed asked %d times, want once", asked)
+	}
+	// It answers before the end, which writes the status, then the
+	// acceptance.
+	waitFor(t, "the put-off session completed and accepted", func() bool {
+		r, err := e.db.GetRun(ctx, run.ID)
+		return err == nil && r.Status == domain.RunCompleted && r.Review == domain.ReviewAccepted
+	})
+}
+
+var finishedReviews = []domain.RunReview{domain.ReviewReady, domain.ReviewLater}
+
+// TestReviewFinishedAsksWhetherPaused: Mark all complete's check under the
+// lock sees a session paused after it was read, and its refusal keeps the
+// session open.
+func TestReviewFinishedAsksWhetherPaused(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	run, _ := e.launchFake(t, "paused while finished")
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	if _, err := e.db.UpdateRunStatus(ctx, run.ID, domain.RunNeedsAttention, "agent reported success", domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.db.SetRunReview(ctx, run.ID, domain.ReviewReady, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.Pause(ctx, run.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	refused := errors.New("paused")
+	_, err := e.sched.ReviewFinished(ctx, run.ID, e.member.ID, finishedReviews, func(paused bool) error {
+		if paused {
+			return refused
+		}
+		return nil
+	})
+	if !errors.Is(err, refused) {
+		t.Fatalf("Mark all complete of a paused session = %v, want its refusal", err)
+	}
+	if r, gerr := e.db.GetRun(ctx, run.ID); gerr != nil || !r.Status.Live() || r.Review != domain.ReviewReady {
+		t.Fatalf("refused session = %+v, %v; want still open and ready", r, gerr)
 	}
 }
 
@@ -312,7 +359,7 @@ func TestAcceptRefusesAReopenedRun(t *testing.T) {
 	if _, err := e.sched.Review(ctx, run.ID, e.member.ID, protocol.RunReviewComplete, true); !errors.Is(err, ErrReviewNotReported) {
 		t.Fatalf("reportedOnly complete of a reopened session = %v, want ErrReviewNotReported", err)
 	}
-	if _, err := e.sched.ReviewFinished(ctx, run.ID, e.member.ID); !errors.Is(err, ErrReviewNotReported) {
+	if _, err := e.sched.ReviewFinished(ctx, run.ID, e.member.ID, finishedReviews, func(bool) error { return nil }); !errors.Is(err, ErrReviewNotReported) {
 		t.Fatalf("Mark all complete of a reopened session = %v, want ErrReviewNotReported", err)
 	}
 	// So is one that passed Review's read and reached the close after the

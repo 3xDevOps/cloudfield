@@ -29,20 +29,21 @@ test('Mark all complete closes 42 finished sessions and one confirmed warned ses
   const runs = [...own, warned, ...theirs]
   await page.route('**/api/v1/run.list', (route) => route.fulfill({ json: { runs } }))
   await page.route('**/api/v1/workspace.timeline', (route) => route.fulfill({ json: { events: [], next_seq: 1, more: false } }))
-  const closes: { close: string[]; acknowledge?: string[] }[] = []
+  type Close = { run_id: string; status_seq: number; acknowledge?: string[] }
+  const closes: Close[][] = []
   await page.route('**/api/v1/run.review_finished', (route) => {
-    const params = route.request().postDataJSON() as { workspace_id?: string; close?: string[]; acknowledge?: string[] }
+    const params = route.request().postDataJSON() as { workspace_id?: string; close?: Close[] }
     if (!params.close) {
       expect(params.workspace_id).toBe(workspace)
       return route.fulfill({ json: { others: theirs.length, runs: [
-        ...own.map((run) => ({ run_id: run.id, workspace_id: workspace, title: run.title, warnings: [] })),
-        { run_id: warned.id, workspace_id: workspace, title: warned.title, warnings: [
+        ...own.map((run) => ({ run_id: run.id, workspace_id: workspace, title: run.title, status_seq: run.status_seq, warnings: [] })),
+        { run_id: warned.id, workspace_id: workspace, title: warned.title, status_seq: warned.status_seq, warnings: [
           { kind: 'messages', count: 1, detail: '1 message from run-bob-1 (Profile the checkout page) is unread or arrived in the last 30 minutes' },
         ] },
       ] } })
     }
-    closes.push({ close: params.close, acknowledge: params.acknowledge })
-    return route.fulfill({ json: { others: 0, runs: params.close.map((id) => ({ run_id: id, warnings: [], closed: true })) } })
+    closes.push(params.close)
+    return route.fulfill({ json: { others: 0, runs: params.close.map(({ run_id }) => ({ run_id, status_seq: 3, warnings: [], closed: true })) } })
   })
 
   await page.setViewportSize({ width: 1568, height: 1000 })
@@ -62,7 +63,7 @@ test('Mark all complete closes 42 finished sessions and one confirmed warned ses
   await expect(dialog).toContainText('Closing anyway.')
   await dialog.getByRole('button', { name: 'Mark 43 complete' }).click()
 
-  await expect(page.getByText('Marked 43 complete')).toBeVisible()
+  await expect(page.getByText('Marked 43 complete.')).toBeVisible()
   await expect(dialog).toBeHidden()
-  expect(closes).toEqual([{ close: [...own.map((run) => run.id), warned.id], acknowledge: [warned.id] }])
+  expect(closes).toEqual([[...own.map((run) => ({ run_id: run.id, status_seq: 3 })), { run_id: warned.id, status_seq: 3, acknowledge: ['messages'] }]])
 })

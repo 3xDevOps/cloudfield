@@ -1384,19 +1384,25 @@ is ending: Cloudfield is saving its work and removing its sandbox`.
 
 `run.review_finished` is [Mark all complete](failure-handling.md#mark-all-complete).
 `{"workspace_id":"..."}`, or `{}` for every workspace you reach, checks:
-it returns `{"runs":[{"run_id":"...","workspace_id":"...","title":"...","warnings":[...]}],"others":N}`,
+it returns `{"runs":[{"run_id":"...","workspace_id":"...","title":"...","status_seq":N,"warnings":[...]}],"others":N}`,
 one row for each of your own sessions in Finished: review and, in `others`,
-the count of other members' sessions in the group. `warnings` are
+the count of other members' sessions in the group; `"ready_only":true`
+leaves out sessions put off for later. `warnings` are
 `run.close_check`'s for `completed`, without the session's own
 `pull_request` and `unmerged_work`, plus kind `unpublished` for each branch
 Cloudfield has not published or kept a checkout for; a check that fails is
-the row's `error`. `{"close":["...", ...],"acknowledge":["..."]}`, up to 200
-ids, closes them as `run.review` `complete` does: each is checked again
-first, and one that is not yours, no longer in Finished: review or has a
-warning not in `acknowledge` is not closed and its row carries the `error`;
-a closed one has `"closed":true`. A close does not wait for the session's
-end, which goes on and records the acceptance. The Cloudfield Assistant is
-refused (`-32001`); it marks sessions complete one at a time.
+the row's `error`. `{"close":[{"run_id":"...","status_seq":N,"acknowledge":["messages"]}, ...]}`,
+up to 200 sessions, each with the `status_seq` its check returned and the
+warning kinds you close it despite, closes them as `run.review` `complete`
+does. Each is checked again first; one that is not yours, no longer in
+Finished: review, paused, changed since `status_seq`, or has a warning of a
+kind not in `acknowledge` is not closed and its row carries the `error`; a
+closed one has `"closed":true`. A close does not wait for the session's
+end, which goes on and records the acceptance; `"ending":true` marks one
+still ending. A connector without the control scope closes only sessions
+whose reported success awaits review, not those put off for later, as for
+`run.review`. The Cloudfield Assistant is refused (`-32001`); it marks
+sessions complete one at a time.
 
 The `push.*` methods manage Web Push for the caller's own browsers
 ([networking.md](networking.md#notifications)). `push.status` accepts an

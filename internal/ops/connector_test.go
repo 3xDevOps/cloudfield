@@ -1376,33 +1376,70 @@ func TestConnectorMarkAllReviewed(t *testing.T) {
 		}
 		if len(p.Close) == 0 {
 			return protocol.RunReviewFinishedResult{Others: 2, Runs: []protocol.RunReviewFinished{
-				{RunID: "run-1", Warnings: []protocol.CloseWarning{}},
-				{RunID: "run-2", Warnings: []protocol.CloseWarning{}},
-				{RunID: "run-3", Warnings: []protocol.CloseWarning{{Kind: protocol.CloseWarningSubsessions, Detail: "1 subsession closes with it: run-4"}}},
+				{RunID: "run-1", StatusSeq: 4, Warnings: []protocol.CloseWarning{}},
+				{RunID: "run-2", StatusSeq: 5, Warnings: []protocol.CloseWarning{}},
+				{RunID: "run-3", StatusSeq: 6, Warnings: []protocol.CloseWarning{{Kind: protocol.CloseWarningSubsessions, Detail: "1 subsession closes with it: run-4"}}},
 			}}, nil
 		}
 		res := protocol.RunReviewFinishedResult{}
-		for _, id := range p.Close {
-			res.Runs = append(res.Runs, protocol.RunReviewFinished{RunID: id, Closed: true})
+		for _, c := range p.Close {
+			res.Runs = append(res.Runs, protocol.RunReviewFinished{RunID: c.RunID, Closed: true, Ending: c.RunID == "run-2"})
 		}
 		return res, nil
 	}
 	cs := connectorSession(t, f, ScopeWrite)
 	text, out := run(t, cs, "aether_mark_reviewed", map[string]any{"all": true, "action": "complete"})
-	if want := "Marked 2 complete. 1 have close warnings and were left out, listed under untrusted.warned; show them to the user, then retry with acknowledge true and the run_ids they choose. 2 sessions of other members are not included."; text != want {
+	if want := "Marked 2 complete. 1 is still closing. 1 have close warnings and were left out, listed under untrusted.warned; show them to the user, then retry with acknowledge true and the run_ids they choose. 2 sessions of other members are not included."; text != want {
 		t.Fatalf("all = %q, want %q", text, want)
 	}
 	if warned := out["untrusted"].(map[string]any)["warned"].([]any); len(warned) != 1 || warned[0].(map[string]any)["run_id"] != "run-3" {
 		t.Fatalf("warned = %+v, want run-3", warned)
 	}
 	got := called(f, protocol.MethodRunReviewFinished)
-	if len(got) != 2 || got[0].params != `{}` || got[1].params != `{"close":["run-1","run-2"]}` || got[1].scope != ScopeWrite {
-		t.Fatalf("calls = %+v, want a check, then a close of the clean ones", got)
+	if len(got) != 2 || got[0].params != `{}` || got[1].params != `{"close":[{"run_id":"run-1","status_seq":4},{"run_id":"run-2","status_seq":5}]}` || got[1].scope != ScopeWrite {
+		t.Fatalf("calls = %+v, want a check, then a close of the clean ones as shown", got)
 	}
 	f.calls = nil
 	text, _ = run(t, cs, "aether_mark_reviewed", map[string]any{"all": true, "action": "complete", "acknowledge": true, "run_ids": []string{"run-3"}})
-	if got := f.acted(); text != "Marked 1 complete." || got.params != `{"close":["run-3"],"acknowledge":["run-3"]}` {
-		t.Fatalf("acknowledged = %q, %+v", text, got)
+	if got := called(f, protocol.MethodRunReviewFinished); text != "Marked 1 complete." || len(got) != 2 ||
+		got[1].params != `{"close":[{"run_id":"run-3","status_seq":6,"acknowledge":["subsessions"]}]}` {
+		t.Fatalf("acknowledged = %q, %+v; want a check, then a close of run-3 as shown", text, got)
+	}
+	f.calls = nil
+	if text, _, failed := try(t, cs, "aether_mark_reviewed", map[string]any{"all": true, "action": "complete", "run_ids": []string{"run-3"}}); !failed {
+		t.Fatalf("all with run_ids and no acknowledge = %q, want refused", text)
+	}
+	if got := called(f, protocol.MethodRunReviewFinished); len(got) != 0 {
+		t.Fatalf("all with run_ids and no acknowledge called %+v, want nothing", got)
+	}
+}
+
+// More sessions than one call closes go in calls of 200.
+func TestConnectorMarkAllReviewedInBatches(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodRunReviewFinished] = func(raw json.RawMessage) (any, error) {
+		var p protocol.RunReviewFinishedParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		res := protocol.RunReviewFinishedResult{}
+		if len(p.Close) == 0 {
+			for i := range 201 {
+				res.Runs = append(res.Runs, protocol.RunReviewFinished{RunID: fmt.Sprintf("run-%d", i), Warnings: []protocol.CloseWarning{}})
+			}
+			return res, nil
+		}
+		if len(p.Close) > protocol.MaxReviewFinishedRuns {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "too many"}
+		}
+		for _, c := range p.Close {
+			res.Runs = append(res.Runs, protocol.RunReviewFinished{RunID: c.RunID, Closed: true})
+		}
+		return res, nil
+	}
+	text, _ := run(t, connectorSession(t, f, ScopeWrite), "aether_mark_reviewed", map[string]any{"all": true, "action": "complete"})
+	if text != "Marked 201 complete." {
+		t.Fatalf("201 sessions = %q", text)
 	}
 }
 

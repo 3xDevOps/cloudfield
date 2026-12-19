@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -34,13 +35,21 @@ func (s *Scheduler) Review(ctx context.Context, run domain.RunID, actor domain.M
 }
 
 // ReviewFinished is Review's complete of a run in Finished: review, for
-// Mark all complete: as reportedOnly, but a success put off for later
-// counts as awaiting review too. It does not wait for a live run's end,
+// Mark all complete: a live run's review must be one of awaiting.
+// confirmed is asked once, at the first check under s.mu (and the run's
+// lifecycle lock for a live run's close), with whether the run is paused;
+// its error refuses the close. It does not wait for a live run's end,
 // which goes on and writes the acceptance, so one call can close many runs
-// inside a caller's time limit.
-func (s *Scheduler) ReviewFinished(ctx context.Context, run domain.RunID, actor domain.MemberID) (*domain.Run, error) {
+// inside a caller's time limit; the run it returns is still live then.
+func (s *Scheduler) ReviewFinished(ctx context.Context, run domain.RunID, actor domain.MemberID, awaiting []domain.RunReview, confirmed func(paused bool) error) (*domain.Run, error) {
 	ctx = context.WithValue(ctx, answerKey{}, time.Now())
-	return s.review(ctx, run, actor, protocol.RunReviewComplete, []domain.RunReview{domain.ReviewReady, domain.ReviewLater}, nil)
+	var once sync.Once
+	var refusal error
+	allowed := func() error {
+		once.Do(func() { refusal = confirmed(s.pausedLocked(run)) })
+		return refusal
+	}
+	return s.review(ctx, run, actor, protocol.RunReviewComplete, awaiting, allowed)
 }
 
 // CloseForParent closes a child run as actor when its parent closed with

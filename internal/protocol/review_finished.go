@@ -15,25 +15,38 @@ const MaxReviewFinishedRuns = 200
 const CloseWarningUnpublished = "unpublished"
 
 // RunReviewFinishedParams.WorkspaceID narrows the check to one workspace;
-// empty checks every workspace the caller reaches. Close names the
-// sessions to close; Acknowledge those among them closed despite their
-// warnings.
+// empty checks every workspace the caller reaches. ReadyOnly leaves out
+// the sessions put off for later, as Needs you does. Close names the
+// sessions to close, each as the caller was shown it.
 type RunReviewFinishedParams struct {
-	WorkspaceID string   `json:"workspace_id,omitempty"`
-	Close       []string `json:"close,omitempty"`
+	WorkspaceID string                `json:"workspace_id,omitempty"`
+	ReadyOnly   bool                  `json:"ready_only,omitempty"`
+	Close       []ReviewFinishedClose `json:"close,omitempty"`
+}
+
+// ReviewFinishedClose is one session to close: StatusSeq is the status_seq
+// its check returned, and Acknowledge the kinds of the close warnings the
+// caller was shown and closes it despite. It is not closed when its status
+// moved past StatusSeq or it has a warning of another kind.
+type ReviewFinishedClose struct {
+	RunID       string   `json:"run_id"`
+	StatusSeq   int64    `json:"status_seq"`
 	Acknowledge []string `json:"acknowledge,omitempty"`
 }
 
 // RunReviewFinished is one of the caller's sessions. A session with
 // warnings or an error is left out unless acknowledged; Closed reports a
-// close that took effect, Error one that did not.
+// close that took effect, Ending one whose end still runs, and Error one
+// that did not take effect.
 type RunReviewFinished struct {
 	RunID       string         `json:"run_id"`
 	WorkspaceID string         `json:"workspace_id,omitempty"`
 	Title       string         `json:"title,omitempty"`
+	StatusSeq   int64          `json:"status_seq"`
 	Warnings    []CloseWarning `json:"warnings"`
 	Error       *Error         `json:"error,omitempty"`
 	Closed      bool           `json:"closed,omitempty"`
+	Ending      bool           `json:"ending,omitempty"`
 }
 
 // RunReviewFinishedResult.Others counts the sessions of other members in
@@ -41,4 +54,16 @@ type RunReviewFinished struct {
 type RunReviewFinishedResult struct {
 	Runs   []RunReviewFinished `json:"runs"`
 	Others int                 `json:"others"`
+}
+
+// Shown is the close of row as its check returned it, despite its
+// warnings when acknowledge is set.
+func (row RunReviewFinished) Shown(acknowledge bool) ReviewFinishedClose {
+	c := ReviewFinishedClose{RunID: row.RunID, StatusSeq: row.StatusSeq}
+	if acknowledge {
+		for _, w := range row.Warnings {
+			c.Acknowledge = append(c.Acknowledge, w.Kind)
+		}
+	}
+	return c
 }

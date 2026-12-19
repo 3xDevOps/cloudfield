@@ -949,8 +949,9 @@ abandoned: ...` says what a kill loses and names the pause.
 your own sessions in Finished: review that has no close warning, and lists
 the rest under `untrusted.warned` with their warnings. To close some of those
 anyway, call it again with `all: true`, `acknowledge: true` and their ids in
-`run_ids`. The Cloudfield Assistant does not offer `all`; it marks sessions
-complete one at a time.
+`run_ids`; `run_ids` without `acknowledge` is refused. Without the control
+scope it does not close a live session put off for later. The Cloudfield
+Assistant does not offer `all`; it marks sessions complete one at a time.
 `acknowledge` is the caller's word that it showed them; the server keeps no
 record of a refusal and does not tie `acknowledge` to the warnings it
 returned, so a first call with `acknowledge: true` kills or closes at once.

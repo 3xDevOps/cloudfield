@@ -1,7 +1,10 @@
 package sshd
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +12,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -100,29 +104,102 @@ func TestRunReviewFinishedClosesOwnCleanSessions(t *testing.T) {
 		t.Fatalf("unpublished = %+v, want its kept checkout", w)
 	}
 
-	// changes gets a message after the check, so it now warns.
+	if row := got[clean.ID]; row.StatusSeq == 0 || row.Title != "clean" {
+		t.Fatalf("clean = %+v, want its title and status_seq", row)
+	}
+
+	// The scheduler's locked check: a live run whose review the close does
+	// not take is refused; confirmed is asked with whether it is paused.
+	var closed []domain.RunID
+	pausedAtLock := map[domain.RunID]bool{}
+	e.runs.mu.Lock()
+	e.runs.reviewFinished = func(id domain.RunID, awaiting []domain.RunReview, confirmed func(bool) error) (*domain.Run, error) {
+		r, err := e.db.GetRun(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if r.Status.Live() && !slices.Contains(awaiting, r.Review) {
+			return nil, fmt.Errorf("%w: session %s", scheduler.ErrReviewNotReported, id)
+		}
+		if cerr := confirmed(pausedAtLock[id]); cerr != nil {
+			return nil, cerr
+		}
+		closed = append(closed, id)
+		if r.Status.Live() {
+			return r, nil
+		}
+		r.Review = domain.ReviewAccepted
+		return r, nil
+	}
+	e.runs.mu.Unlock()
+	shown := func(id domain.RunID, acknowledge ...string) protocol.ReviewFinishedClose {
+		return protocol.ReviewFinishedClose{RunID: string(id), StatusSeq: got[id].StatusSeq, Acknowledge: acknowledge}
+	}
+
+	// changes gets a message after the check, so it now warns; warned's
+	// warning is not the kind acknowledged; again reports success again,
+	// and paused is paused as it closes.
+	again := newRun("again", e.member.ID, func(r *domain.Run) {
+		r.Status, r.Activity = domain.RunNeedsAttention, domain.ActivityFinished
+	})
+	paused := newRun("paused", e.member.ID, nil)
+	got = rows(call(protocol.RunReviewFinishedParams{WorkspaceID: string(e.ws.ID)}))
 	mail(sender, changes)
-	ids := []string{string(clean.ID), string(changes.ID), string(later.ID), string(warned.ID), string(unpublished.ID), string(theirs.ID)}
-	done := rows(call(protocol.RunReviewFinishedParams{Close: ids, Acknowledge: []string{string(unpublished.ID)}}))
+	if _, err := e.db.UpdateRunStatus(ctx, again.ID, domain.RunNeedsAttention, "agent reported success", domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	pausedAtLock[paused.ID] = true
+	done := rows(call(protocol.RunReviewFinishedParams{Close: []protocol.ReviewFinishedClose{
+		shown(clean.ID), shown(changes.ID), shown(later.ID), shown(warned.ID, protocol.CloseWarningProtected),
+		shown(unpublished.ID, protocol.CloseWarningUnpublished), {RunID: string(theirs.ID), Acknowledge: []string{protocol.CloseWarningMessages}},
+		shown(again.ID), shown(paused.ID),
+	}}))
 	for _, id := range []domain.RunID{clean.ID, later.ID, unpublished.ID} {
 		if row := done[id]; !row.Closed || row.Error != nil {
 			t.Errorf("%s was not closed: %+v", id, row)
 		}
 	}
-	for id, want := range map[domain.RunID]string{changes.ID: "has a close warning", warned.ID: "has a close warning", theirs.ID: "is not yours"} {
+	if !done[later.ID].Ending || done[clean.ID].Ending {
+		t.Errorf("ending: later %v, clean %v; want only the live one still ending", done[later.ID].Ending, done[clean.ID].Ending)
+	}
+	for id, want := range map[domain.RunID]string{changes.ID: "has a close warning", warned.ID: "has a close warning", theirs.ID: "is not yours",
+		again.ID: "changed after it was checked", paused.ID: "it is paused"} {
 		if row := done[id]; row.Closed || row.Error == nil || !strings.Contains(row.Error.Message, want) {
 			t.Errorf("%s = %+v, want not closed with %q", id, row, want)
 		}
 	}
-	var closed []string
-	for _, c := range e.runs.Calls() {
-		if strings.HasPrefix(c, "review-finished:") {
-			closed = append(closed, c)
-		}
+	if row := done[theirs.ID]; row.Title != "" || len(row.Warnings) != 0 || row.WorkspaceID != "" {
+		t.Errorf("a teammate's session returned %+v, want only its id and the refusal", row)
 	}
-	want := []string{"review-finished:" + string(clean.ID) + ":" + string(e.member.ID), "review-finished:" + string(later.ID) + ":" + string(e.member.ID),
-		"review-finished:" + string(unpublished.ID) + ":" + string(e.member.ID)}
-	if !slices.Equal(closed, want) {
+	if want := []domain.RunID{clean.ID, later.ID, unpublished.ID}; !slices.Equal(closed, want) {
 		t.Fatalf("closed %v, want %v", closed, want)
+	}
+
+	// A connector without control completes no live session put off for
+	// later: that ends a live run, as a single Mark complete refuses it.
+	deferred := newRun("deferred", e.member.ID, func(r *domain.Run) {
+		r.Status, r.Activity, r.Review = domain.RunNeedsAttention, domain.ActivityFinished, domain.ReviewLater
+	})
+	got = rows(call(protocol.RunReviewFinishedParams{WorkspaceID: string(e.ws.ID)}))
+	connector := context.WithValue(ctx, connIdentityKey{}, connIdentity{member: e.member.ID, connector: "conn-1", connectorClient: "ChatGPT",
+		scopes: []string{ConnectorScopeRead, ConnectorScopeWrite}})
+	res, perr := e.srv.runReviewFinished(connector, e.member.ID, json.RawMessage(`{"close":[{"run_id":"`+string(deferred.ID)+`","status_seq":`+fmt.Sprint(got[deferred.ID].StatusSeq)+`}]}`))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if row := res.(protocol.RunReviewFinishedResult).Runs[0]; row.Closed || row.Error == nil || !strings.Contains(row.Error.Message, ConnectorScopeControl) {
+		t.Fatalf("connector without control = %+v, want refused for the control scope", row)
+	}
+
+	// A failed read of the unpublished branches is the row's error, so the
+	// session is left out and not closed.
+	e.runs.mu.Lock()
+	e.runs.refusalsErr = errors.New("database is locked")
+	e.runs.mu.Unlock()
+	if row := rows(call(protocol.RunReviewFinishedParams{WorkspaceID: string(e.ws.ID)}))[deferred.ID]; row.Error == nil || !strings.Contains(row.Error.Message, "database is locked") {
+		t.Fatalf("check with an unreadable refusal = %+v, want its error", row)
+	}
+	if row := rows(call(protocol.RunReviewFinishedParams{Close: []protocol.ReviewFinishedClose{shown(deferred.ID)}}))[deferred.ID]; row.Closed || row.Error == nil {
+		t.Fatalf("close with an unreadable refusal = %+v, want not closed", row)
 	}
 }

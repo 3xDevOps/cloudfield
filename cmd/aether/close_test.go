@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -151,9 +153,9 @@ func TestCloseAndKillSayWhatWasNotPublished(t *testing.T) {
 // ones it leaves out, and reports each session the server did not close.
 func TestCloseAllFinished(t *testing.T) {
 	check := protocol.RunReviewFinishedResult{Others: 3, Runs: []protocol.RunReviewFinished{
-		{RunID: "run-1", Title: "Fix login", Warnings: []protocol.CloseWarning{}},
-		{RunID: "run-2", Warnings: []protocol.CloseWarning{}},
-		{RunID: "run-3", Title: "Docs", Warnings: []protocol.CloseWarning{{Kind: protocol.CloseWarningMessages, Detail: "1 message from run-9 is unread"}}},
+		{RunID: "run-1", Title: "Fix login", StatusSeq: 4, Warnings: []protocol.CloseWarning{}},
+		{RunID: "run-2", StatusSeq: 5, Warnings: []protocol.CloseWarning{}},
+		{RunID: "run-3", Title: "Docs", StatusSeq: 6, Warnings: []protocol.CloseWarning{{Kind: protocol.CloseWarningMessages, Detail: "1 message from run-9 is unread"}}},
 	}}
 	for _, tc := range []struct {
 		name               string
@@ -163,8 +165,12 @@ func TestCloseAllFinished(t *testing.T) {
 		wantErr            string
 	}{
 		{name: "declined", interactive: true, answer: "n\n", wantErr: named("cloudfield close: nothing was closed")},
-		{name: "confirmed", interactive: true, answer: "y\n", wantClose: `{"close":["run-1","run-2"]}`, wantErr: named("cloudfield close: 1 session was not closed")},
-		{name: "force", force: true, interactive: true, wantClose: `{"close":["run-1","run-2","run-3"],"acknowledge":["run-1","run-2","run-3"]}`},
+		{name: "confirmed", interactive: true, answer: "y\n", wantClose: `{"close":[{"run_id":"run-1","status_seq":4},{"run_id":"run-2","status_seq":5}]}`,
+			wantErr: named("cloudfield close: 1 session was not closed")},
+		{name: "unattended", wantClose: `{"close":[{"run_id":"run-1","status_seq":4},{"run_id":"run-2","status_seq":5}]}`,
+			wantErr: named("cloudfield close: 1 session with a close warning was left out; --force includes them")},
+		{name: "force", force: true, interactive: true,
+			wantClose: `{"close":[{"run_id":"run-1","status_seq":4},{"run_id":"run-2","status_seq":5},{"run_id":"run-3","status_seq":6,"acknowledge":["messages"]}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var closed json.RawMessage
@@ -177,9 +183,12 @@ func TestCloseAllFinished(t *testing.T) {
 				closed = raw
 				res := protocol.RunReviewFinishedResult{}
 				for _, id := range p.Close {
-					row := protocol.RunReviewFinished{RunID: id, Closed: true}
-					if id == "run-2" && !tc.force {
-						row = protocol.RunReviewFinished{RunID: id, Error: &protocol.Error{Code: protocol.CodeInvalidState, Message: "session run-2 is no longer in Finished: review; it is running"}}
+					row := protocol.RunReviewFinished{RunID: id.RunID, Closed: true}
+					if id.RunID == "run-1" {
+						row.Ending = true
+					}
+					if id.RunID == "run-2" && tc.name == "confirmed" {
+						row = protocol.RunReviewFinished{RunID: id.RunID, Error: &protocol.Error{Code: protocol.CodeInvalidState, Message: "session run-2 is no longer in Finished: review; it is running"}}
 					}
 					res.Runs = append(res.Runs, row)
 				}
@@ -195,6 +204,9 @@ func TestCloseAllFinished(t *testing.T) {
 				t.Fatalf("close params = %s, want %s", closed, tc.wantClose)
 			}
 			wantAsked := "3 sessions of other members are not included.\nMark 2 sessions complete? 1 with a close warning is left out:\n  run-3 (Docs)  messages: 1 message from run-9 is unread\nClose 2? [y/N]: "
+			if tc.name == "unattended" {
+				wantAsked = strings.TrimSuffix(wantAsked, "Close 2? [y/N]: ")
+			}
 			if tc.force {
 				wantAsked = "3 sessions of other members are not included.\nMark 3 sessions complete? 1 with a close warning is included:\n  run-3 (Docs)  messages: 1 message from run-9 is unread\n"
 			}
@@ -202,13 +214,30 @@ func TestCloseAllFinished(t *testing.T) {
 				t.Errorf("stderr = %q, want %q", errOut.String(), wantAsked)
 			}
 			wantOut := map[string]string{
-				"declined":  "",
-				"confirmed": "Marked 1 complete. 1 was not closed:\n  run-2  session run-2 is no longer in Finished: review; it is running\n",
-				"force":     "Marked 3 complete\n",
+				"declined":   "",
+				"confirmed":  "Marked 1 complete. 1 is still closing. 1 was not closed:\n  run-2  session run-2 is no longer in Finished: review; it is running\n",
+				"unattended": "Marked 2 complete. 1 is still closing.\n",
+				"force":      "Marked 3 complete. 1 is still closing.\n",
 			}[tc.name]
 			if out.String() != wantOut {
 				t.Errorf("stdout = %q, want %q", out.String(), wantOut)
 			}
 		})
+	}
+}
+
+// close --all-finished takes no session id: it gets past parsing to the
+// server, which here is not linked.
+func TestCloseAllFinishedParses(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AETHER_CONFIG_DIR", dir)
+	t.Setenv("CLOUDFIELD_CONFIG_DIR", dir)
+	for _, args := range [][]string{{"--all-finished"}, {"--all-finished", "--force"}, {"--force", "--all-finished"}} {
+		if err := runClose(args); !errors.Is(err, cli.ErrNotLinked) {
+			t.Errorf("close %v = %v, want it to reach the server", args, err)
+		}
+	}
+	if err := runClose([]string{"--all-finished", "run-1"}); err == nil || !strings.Contains(err.Error(), "usage:") {
+		t.Errorf("close --all-finished run-1 = %v, want the usage", err)
 	}
 }
