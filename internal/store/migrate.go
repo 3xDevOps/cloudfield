@@ -4886,6 +4886,8 @@ CREATE UNIQUE INDEX selected_park ON parked_checkouts(run_id, checkout) WHERE se
 	// most one that has not ended. released_at ends the size a finished
 	// operation gave: the session's next sandbox has the launch size.
 	// A consent is one person's latest answer to an operation's ask.
+	// usage_size is the size each session's sandbox holds memory at, for
+	// the usage record; like usage_awake it outlives its session.
 	`
 CREATE TABLE run_size_ops (
 	id           TEXT PRIMARY KEY,
@@ -4919,6 +4921,12 @@ CREATE TABLE run_size_consents (
 	at        INTEGER NOT NULL,
 	PRIMARY KEY (op_id, member_id)
 ) WITHOUT ROWID;
+CREATE TABLE usage_size (
+	run      TEXT PRIMARY KEY,
+	size     TEXT NOT NULL,
+	since    INTEGER NOT NULL,
+	observed INTEGER NOT NULL
+);
 `,
 }
 
