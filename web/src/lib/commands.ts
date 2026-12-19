@@ -301,7 +301,9 @@ export function runCommands(ctx: RunCommandContext): Command[] {
     const held = serves(sandboxFeature) && outcomeHeld(run)
     // The store holds every open parent the viewer can reach, so a missing one has ended or was deleted.
     const parent = held ? useStore.getState().runs[run.parent_run_id!] : undefined
-    if (held && (!parent || isTerminal(parent.status))) {
+    // A parent whose success stands ended its subsessions, and the server refuses to reopen one under it too.
+    const succeeded = parent && !isTerminal(parent.status) && parent.state === 'finished' ? parent : undefined
+    if (held && (!parent || isTerminal(parent.status) || succeeded)) {
       const withParent = parent && canResumeEnded(parent, cap) && allowed('steer', self, { owner: parent.member_id, protected: parent.protected, steerOthers })
       if (withParent) {
         list.push({
@@ -328,6 +330,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
           title: 'Resume this subsession on its own?',
           body: [
             withParent ? `Resume with its parent: resumes ${runLabel(parent)} first; this session keeps reporting to it.`
+              : succeeded ? `Its parent session, ${runLabel(succeeded)}, reported success, which ended its subsessions.`
               : parent ? `Its parent session, ${runLabel(parent)}, has ended.` : `Its parent session, ${run.parent_run_id}, was not found.`,
             'Resume on its own: this session stops reporting to any parent. This cannot be undone.',
           ].join('\n'),
