@@ -230,6 +230,9 @@ var sweepParams = map[string]any{
 	protocol.MethodRunOverlaps:             protocol.RunOverlapsParams{},
 	protocol.MethodRunPRFeedback:           protocol.RunPRFeedbackParams{},
 	protocol.MethodRunPRStatus:             protocol.RunPRStatusParams{},
+	protocol.MethodRunParks:                protocol.RunIDParams{},
+	protocol.MethodRunParksDiscard:         protocol.RunParksDiscardParams{Parked: []protocol.ParkRef{{Checkout: "zebu", Manifest: strings.Repeat("0", 64)}}},
+	protocol.MethodRunParksRetry:           protocol.RunIDParams{},
 	protocol.MethodRunPatch:                protocol.RunPatchParams{},
 	protocol.MethodRunPause:                sweepIDs{},
 	protocol.MethodRunProtect:              protocol.RunProtectParams{},
@@ -258,6 +261,8 @@ var sweepParams = map[string]any{
 	protocol.MethodScheduleDelete:          protocol.ScheduleDeleteParams{Template: "zebu"},
 	protocol.MethodScheduleList:            protocol.ScheduleListParams{},
 	protocol.MethodScheduleSave:            protocol.ScheduleSaveParams{Template: "zebu", Cron: "0 9 * * 1"},
+	protocol.MethodServerAwake:             sweepIDs{},
+	protocol.MethodServerAwakeSettings:     protocol.ServerAwakeSettingsParams{},
 	protocol.MethodServerCapacity:          sweepIDs{},
 	protocol.MethodServerDisk:              sweepIDs{},
 	protocol.MethodServerEdge:              sweepIDs{},
@@ -541,6 +546,7 @@ var sweepPersonReads = map[string]bool{
 // reader has called the rest, so no reader's read follows another's write.
 var sweepWrites = map[string]string{
 	protocol.MethodRunKill: "lifecycle", protocol.MethodRunRelease: "lifecycle", protocol.MethodRunClose: "lifecycle",
+	protocol.MethodRunParksDiscard: "lifecycle", protocol.MethodRunParksRetry: "lifecycle",
 	protocol.MethodRunArchive: "lifecycle", protocol.MethodRunReview: "lifecycle", protocol.MethodRunPause: "lifecycle",
 	protocol.MethodRunResume: "lifecycle", protocol.MethodRunWake: "lifecycle", protocol.MethodRunRelaunch: "lifecycle",
 	protocol.MethodRunInterrupt: "lifecycle", protocol.MethodRunACPCancel: "lifecycle", protocol.MethodRunWaitCancel: "lifecycle",
@@ -566,7 +572,8 @@ var sweepCheckout = map[string]bool{
 	protocol.MethodFilesRead: true, protocol.MethodFilesDownload: true, protocol.MethodFilesFind: true,
 	protocol.MethodFilesSearch: true, protocol.MethodFilesDiff: true, protocol.MethodRunPatch: true,
 	protocol.MethodRunEvidencePatch: true, protocol.MethodRunPull: true, protocol.MethodRunRepublish: true,
-	protocol.MethodRunOverlaps: true,
+	protocol.MethodRunOverlaps: true, protocol.MethodRunParks: true, protocol.MethodRunParksDiscard: true,
+	protocol.MethodRunParksRetry: true,
 }
 
 // sweepDigestStatus is a planted session's status as the digest reads it.
@@ -725,7 +732,9 @@ func TestCarriedTextSweep(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	t.Setenv("AETHER_FAKE_AGENT", "fake-agent {task}")
-	e := &coordEnv{rt: newE2ERuntime(), image: "e2e/fake", tune: func(c *Config) { c.AssistantCarryAnswers, c.AssistantMemory, c.AssistantScreens = true, true, true }}
+	e := &coordEnv{rt: newE2ERuntime(), image: "e2e/fake", tune: func(c *Config) {
+		c.AssistantCarryAnswers, c.AssistantMemory, c.AssistantScreens, c.AwakeSettings = true, true, true, true
+	}}
 	srv := e.seed(ctx, t, false)
 	release := make(chan struct{})
 	defer close(release)

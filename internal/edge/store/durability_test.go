@@ -19,8 +19,8 @@ import (
 // reads are the exported Store methods that write nothing.
 var reads = []string{
 	"AccountAccess", "Close", "DeviceAuth", "Devices", "Egress", "HasIdentities", "ListAccounts",
-	"ListServers", "OwnedBy", "Pairings", "PendingDeletions", "PendingDeviceAuth", "Ping", "Recorded",
-	"Server", "ServerAccess", "ServerBlocked", "ServerOwned", "SignInOrigins", "SignInsWithoutOrigin",
+	"ListServers", "OwnedBy", "Pairings", "PendingDeletions", "PendingDeviceAuth", "Ping", "ProvisionedOwner",
+	"Recorded", "Server", "ServerAccess", "ServerBlocked", "ServerOwned", "SignInOrigins", "SignInsWithoutOrigin",
 }
 
 // writeHelpers take a write; with Close, they are the only code that uses

@@ -33,9 +33,13 @@ for it. It never takes either from the document.
 | Limits | `limits`, `settings` |
 | Placement | `placement-grant`, `placement-lease`, `machine-order` |
 | A certified controller | `lease-create` |
+| A certified worker | [`usage-record`](#the-usage-record) |
 
-This module defines the payload of `placement-grant`. The other kinds are
-named so that no two share a context.
+This module defines the payloads of [team limits](limits.md),
+`placement-grant`,
+[`placement-lease`](#the-placement-lease),
+[`lease-create`](#the-create-statement) and `usage-record`. Each kind has
+its own signature context.
 
 ## Reading one
 
@@ -104,3 +108,131 @@ The worker writes the grant id to disk before it creates anything. A create
 that repeats an earlier one exactly, with the same grant, gets the earlier
 answer and creates nothing. The same grant with any other request is
 refused.
+
+## The placement lease
+
+A placement lease lets a team's controller go on creating while it cannot
+reach whoever grants placements. It names the workers the team may create
+on and how much each may hold. It creates nothing by itself: every create
+under it carries a [create statement](#the-create-statement). Package
+`placement/v1` holds it. Its payload, in order:
+
+| Field | Meaning |
+| --- | --- |
+| `v` | Format version, 1 |
+| `key_id` | The signing key, as in a grant |
+| `cell` | The workers' cell. Empty where there are no cells |
+| `team` | The team key |
+| `epoch` | The epoch of the team's controller |
+| `class` | The worker class the lease covers |
+| `workers` | At least two, in ascending order of `worker`, each once. Each has `worker`, a machine's id, and `residents`, the most of the team's sandboxes of `class` that machine may hold, at least 1 |
+| `seq` | From 1. It grows with each lease issued to the team at the epoch |
+| `issued_at`, `not_after` | When the lease holds, at most 12 hours |
+
+The envelope's size bounds how many workers a lease names.
+
+### What a worker checks
+
+A worker refuses a lease when:
+
+- no placement key it pinned signed it, or its `key_id` is not that key's;
+- `cell` is not its own, or `workers` does not name it;
+- `team` is not the team of the link the create arrived on, or `epoch` is
+  not exactly the epoch of that link's team certificate;
+- `class` is not the class the create asks for;
+- its clock is more than 30 seconds before `issued_at` or after `not_after`;
+- it has seen a lease for the team at that epoch with a higher `seq`, or
+  another lease with the same `seq`;
+- the team already holds `residents` sandboxes of the class on it, not
+  counting the one a repeated create made.
+
+`Lease.Check` makes the second to the fifth check and returns the
+worker's own `residents`. The highest `seq` seen and the count of the
+team's sandboxes are the worker's to keep. A lease with a higher `seq`
+replaces the cap. It never adds to it. A lease is void once the team's
+epoch changes.
+
+## The create statement
+
+A create statement is a controller's own signed word that it creates one
+generation of one thing on one worker. It stands where a placement grant
+would when the team's right to create comes from a standing document: a
+placement lease, or the serve order that assigns the team to the worker.
+The controller signs it, as kind `lease-create`, with the key of its team
+certificate. That key gives it no power to pick a worker the standing
+document does not name. Its payload, in order:
+
+| Field | Meaning |
+| --- | --- |
+| `v` | Format version, 1 |
+| `cell`, `worker`, `team` | As in a grant |
+| `controller` | The signing key itself: the 32 bytes of the Ed25519 public key in unpadded base64url |
+| `epoch` | The epoch of the controller's team certificate |
+| `under` | `placement-lease` or `serve-order`: the kind of the standing document |
+| `seq` | The `seq` of that lease or serve order |
+| `session`, `kind`, `class`, `generation` | As in a grant |
+| `shape`, `end_by` | As in a grant |
+| `create_id` | 16 to 64 of `0-9 a-z`, unique among the team's grants and statements |
+| `issued_at`, `create_by` | The window in which the create may start, at most 60 seconds |
+
+### What a worker checks
+
+A worker takes the controller's key from the team certificate of the link
+the create arrived on. It refuses a statement when:
+
+- that key did not sign it, or `controller` is not that key spelled as
+  above;
+- `cell`, `worker` or `team` is not its own;
+- `epoch` is not exactly the epoch of the link's team certificate;
+- `under` is not the kind of standing document the create is made under:
+  a statement under a serve order is none under a lease, nor the other way;
+- `seq` is not the `seq` of the lease it checked with the create, or of
+  the serve order it holds for the team now;
+- `session`, `kind` or `class` is not what the create asks for;
+- `generation` is not above the highest it holds for `session`;
+- the create asks for more CPU or memory than `shape`, or would end after
+  `end_by`;
+- its clock is more than 30 seconds before `issued_at` or after `create_by`;
+- it has used `create_id` before.
+
+`OpenStatement` makes the first check and `Statement.Check` each of the
+rest but the last. The worker writes the create id to disk before it
+creates anything, as it does a grant id, and answers a repeat the same
+way. It then checks the shape against the team's limits and its own room,
+which no statement vouches for.
+
+## The usage record
+
+A worker signs one interval at a time with its certified key. Use
+[`usage/v1`](../usage/v1/record.go) and the ordinary 8192-byte envelope.
+The payload has these fields in order.
+
+| Field | Meaning |
+| --- | --- |
+| `v` | Format version, 1 |
+| `worker`, `team`, `session` | The worker that ran the session and the team and session it ran |
+| `attempt`, `class` | The session attempt from 1 and its worker class |
+| `grant_id` or `lease_id` | Exactly one, from the placement that covered the work |
+| `limits_seq` | The limits in force, 0 where the team has none |
+| `state` | `awake`, `paused` or `stopped` |
+| `start`, `end` | First second included and first second excluded. End must be later |
+| `disk_bytes` | Session disk footprint at the end. Omit a missing reading and keep a measured zero |
+| `previous` | Lowercase hex SHA-256 of the preceding envelope, empty for the first record |
+
+Keep one chain per worker, team, session and attempt. To accept an interval,
+the reader must complete all four steps.
+
+1. Build the expected scope from the verified placement and limits. Use
+   the worker ID from that placement. Select the key from a verified
+   machine certificate for that exact worker ID, operator and cell. The
+   connection that delivered the record cannot choose the key.
+2. Call `usagev1.Verify` with the envelope, that key, the expected scope
+   and the last accepted head. Use `usagev1.Head{}` only for a new chain.
+   The function checks the signature, encoding, scope and previous digest
+   and refuses overlapping intervals. A gap carries no observation.
+3. Check that the certificate and the grant or lease authorize the entire
+   interval. For a grant, use the lifetime of the work through `end_by`.
+   The `create_by` deadline only governs when it can start. Refuse an end
+   later than the reader's clock plus `signed.ClockTolerance` (30 seconds).
+4. Store the signed envelope and advance the head together only if the
+   stored head still matches the one used to verify it.

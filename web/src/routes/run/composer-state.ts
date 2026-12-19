@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { resumeBackgroundFeature, type RoomMessage } from '@/lib/types'
+import { resumeBackgroundFeature, type RoomMessage, type RunParks } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import { useStore } from '@/store'
 import { isTerminal, pruneRuns, type RunRecord } from '@/store/runs'
@@ -133,16 +133,39 @@ export const pillHint: Record<Pill, string> = {
   ask: 'Asks a side question. The agent keeps working, and the question stays out of its conversation.',
 }
 
-/** The line under the box of an open session with no sandbox, or whose old one is being freed; `typing` starts one too. */
-export function noSandboxHint(run: RunRecord, typing: boolean): string {
-  const gone = run.sandbox?.state === 'releasing' ? 'The old sandbox is being freed.' : 'The session has no sandbox.'
-  return `${gone} ${typing ? 'Start typing, or press Resume, to build a new one on its branch.' : 'Resume starts a new one on its branch.'}`
+export const fromParked = 'from the parked checkout'
+export const fromReadable = 'from the images the server could read'
+export const fromBranch = 'from the session\'s branch'
+
+/**
+ * Where Resume starts a session's new sandbox from when the server keeps a checkout parked for it, or undefined. Each
+ * checkout comes back from an image the server could read, whatever other image of it the server could not, and a
+ * checkout with no such image starts from the session's branch.
+ */
+export function parkedStart(parks?: RunParks): typeof fromParked | typeof fromReadable | typeof fromBranch | undefined {
+  if (!parks?.parked.length) return undefined
+  const readable = new Set(parks.parked.filter((p) => p.readable).map((p) => p.checkout))
+  if (!readable.size) return fromBranch
+  return parks.parked.every((p) => readable.has(p.checkout)) ? fromParked : fromReadable
 }
 
-/** The line under the box of an ended session, whose send resumes it first. */
-export function endedHint(run: RunRecord): string {
+/**
+ * The line under the box of an open session with no sandbox, or whose old one is being freed. `typing` starts one too.
+ * `parks`: what the session's own member read of its parked checkouts, which a new sandbox starts from or waits on.
+ */
+export function noSandboxHint(run: RunRecord, typing: boolean, parks?: RunParks): string {
+  if (parks?.incomplete) {
+    return `The checkout is not parked yet. ${typing ? 'Start typing, or press Resume, to start a new sandbox once parking finishes.' : 'Resume starts a new sandbox once parking finishes.'}`
+  }
+  const gone = run.sandbox?.state === 'releasing' ? 'The old sandbox is being freed.' : 'The session has no sandbox.'
+  const from = parkedStart(parks) ?? 'on its branch'
+  return `${gone} ${typing ? `Start typing, or press Resume, to build a new one ${from}.` : `Resume starts a new one ${from}.`}`
+}
+
+/** The line under the box of an ended session, whose send resumes it first. `parks` is as in `noSandboxHint`. */
+export function endedHint(run: RunRecord, parks?: RunParks): string {
   if (run.container_retained_until) return 'This session has finished. Resume reopens it in its kept sandbox.'
-  const where = run.publish_refusals?.some((r) => r.kept) ? 'with the checkout Cloudfield kept' : 'on its branch'
+  const where = parkedStart(parks) ?? (run.publish_refusals?.some((r) => r.kept) ? 'with the checkout Cloudfield kept' : 'on its branch')
   return `This session has finished. Resume starts a new sandbox ${where}${run.mode === 'headless' ? ' and reopens it as a Standard session' : ''}; running processes and installed packages do not come back.`
 }
 

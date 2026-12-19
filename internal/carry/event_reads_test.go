@@ -167,6 +167,7 @@ func init() {
 			"RunArchivedPayload", "RunOutcomeSeenPayload", "RunFinishOpenedPayload", "RunReviewPayload", "RunCostPayload",
 			"PresencePayload", "TypingPayload", "EvidencePacketPayload", "RunWaitChangedPayload", "WatchChangedPayload",
 			"AssistantCardsPayload", "WorkspaceAccessPayload", "MemberAccessPayload", "RunPRPayload",
+			"RunResumeWaitingPayload",
 		},
 		"names the message, question or side question and its state; never its text": {
 			"CoordMessagePayload", "CoordMessageAckedPayload", "RoomMessagePayload", "RunQuestionPayload", "RunSideQuestionPayload",

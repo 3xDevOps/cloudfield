@@ -382,6 +382,7 @@ unavailable identity service is reported as `-32004`.
 | `GET` | `/api/v1/run/<run_id>/patch` | `run.patch` |
 | `GET` | `/api/runs/<run_id>/terminal-history` | non-dashboard compatibility stream of the complete retained raw ANSI archive |
 | `POST` | `/api/runs/<run_id>/terminal-history` | legacy form compatibility for that raw archive; not a dashboard action |
+| `POST` | `/api/runs/<run_id>/parks/<checkout>/<manifest>` | form download of one [parked checkout](failure-handling.md#a-parked-checkout) as a raw disk image, for the session's own member |
 | `GET` | `/api/v1/disk` | `server.disk` |
 | `GET` | `/api/v1/capabilities` | what this gateway can do |
 | `GET` | `/ws/events` | event subscription (WebSocket) |
@@ -1141,6 +1142,33 @@ set, including an empty set after the last close. Clients must preserve
 events received after a snapshot request began when merging that response,
 so an older `run.get`/`run.list` response cannot resurrect closed input.
 
+Only the session owner signed in directly can use the
+[parked checkout](failure-handling.md#a-parked-checkout) methods. Other
+callers get `-32001`. A server without `parked-checkouts` returns `-32601`.
+
+- `run.parks` accepts `{"run_id":"..."}`. Its `parked` array lists the
+  saved images while the session has no sandbox. Each entry gives the
+  `checkout`, `manifest`, raw image `size` in bytes, `sha256`, capture time
+  `at`, `reason` and `readable` flag. An extra checkout also has a `repo`
+  name. If a release is waiting for a save to finish, `incomplete` reports
+  the last failure in `reason`, the next attempt in `retry_at` when
+  scheduled, and `retrying: true` during an attempt.
+- `run.parks.discard` accepts
+  `{"run_id":"...","parked":[{"checkout":"...","manifest":"..."}]}`.
+  Send the entire set shown to the owner. The server returns `{}` after
+  discarding that set. A changed set returns `-32003`. An active sandbox
+  returns `-32002`, and so does a checkout of the session still on the
+  server, as after a start that restored a disk and then failed. Each
+  error leaves the images in place.
+- `run.parks.retry` accepts `{"run_id":"..."}` and returns `{}` when the
+  retry starts. It returns `-32002` if there is no unfinished save.
+
+`POST /api/runs/<run_id>/parks/<checkout>/<manifest>` takes a form body of
+`token=<bearer>` and answers the image as
+`Content-Disposition: attachment; filename="parked-checkout-<checkout>.raw"`
+with its exact `Content-Length`. The server rebuilds the image and checks
+it against its digest before the first byte. A stream that ends short
+aborts the response.
 
 `run.discard` accepts `{"run_id":"..."}` and returns `{}`, with the `Kill`
 permission. It deletes every checkout the server keeps for the session,
@@ -1400,6 +1428,18 @@ ended Background session reopens as a Standard one of the same agent
 `-32002`. A row removed by `run.delete` returns not found. An older
 server, without the `sandbox` feature, reopens only a session that kept its
 sandbox, and only through `run.relaunch`.
+
+On a server with `max_awake_sessions` set
+([Awake sessions](environments.md#awake-sessions)), the resume of a paused
+or an ended session that finds none free is `-32004` with
+`"resume_waits": true` in the error's `data`: the server kept it and makes
+the call again when one is free. While it waits the session's snapshot
+carries `resume_waiting: true`, and a `run.resume.waiting` event with
+`{"waiting": true}` or `{"waiting": false}` says when the wait begins and
+ends. The error's `data` also carries the refusal alone as `waiting`.
+`run.pause` of the session stops the wait and answers `{}`. With
+`"stop_waiting": true` it only stops the wait: it pauses nothing, and
+answers `{}` when no resume waits. A server restart ends every wait.
 
 `run.wake` and `run.inject` never reopen an ended session: they answer
 `-32002` `<method>: session <id> has ended; resume it first with run.resume
@@ -1948,6 +1988,8 @@ The dashboard also calls these methods through the same route:
 | `run.held` | `RunIDParams` (`{"run_id":"..."}`) | `RunHeld` - `{"lines":["..."],"window_seconds":60,"periods":600,"throttled_periods":120,"limit_cpus":2,"cpu_waited_percent":38.2}`; refused exactly as `run.get` for a session the caller cannot reach. What held the session's VM back for CPU over about the last minute, read from its unit's cgroup every 10 s: `periods` and `throttled_periods` from `cpu.stat`, `limit_cpus` from `cpu.max` (absent without a limit), and `cpu_waited_percent`, the share of the window `cpu.pressure` counts as `some`, absent without pressure. `lines` are the sentences to show, empty when nothing held it back ([A session held back for CPU or memory](failure-handling.md#a-session-held-back-for-cpu-or-memory)). Until the server has 30 s of readings, while the session is paused or its VM asleep, from the first reading after the VM was frozen or stopped (at most 10 s later), and when the last reading is over 30 s old, there is no CPU line or figure, and never for a Docker session. A VM started again begins a new window. For memory, also while the VM is asleep: `frozen_since` while the memory brake keeps the VM frozen, or `frozen_before_restart` for one a server before this one froze; `memory_saved_at` while it sleeps saved to disk for memory; `last_frozen` and `last_memory_save` (`from`, `to`) for the last brake freeze and save for memory that ended within the last hour. Times are RFC 3339 |
 | `server.run_limits` | optional `cpus`, `memory_bytes`, `pids` (`0` clears one); setting any is admin only | `{"limits":{...},"default":{...},"effective":{...}}` - what an admin set, what an unset field gets (the flag or automatic value), and what a session with no override of its own gets. New containers only. `run.launch` takes `limits` `{cpus,memory_bytes,pids}` to override them for one session |
 | `server.live_session_limit` | optional `max_live_sessions_per_member` (`0` is no limit); super admin only, to read or set | `{"max_live_sessions_per_member":8,"most_live":5}` - the most live sessions, subsessions included, a member may have when they start or resume one (a handoff is not checked), and how many the member with the most owns now; an open session with no sandbox does not count. A launch or the resume of an ended session past it is refused with `-32002` and `<member> has 8 live sessions, the limit; close one or ask a super admin`, with `data` `{"holding":[{"run_id":"...","title":"..."}]}`, the member's sessions that hold a sandbox and the caller may kill, least recently used first, the title falling back to the task; the start of a sandbox for an open session fails as a start, with that message as its sandbox error ([environments.md](environments.md#live-sessions-per-member)) |
+| `server.awake_settings` | none to read, or `settings` with all eight fields to replace them; super admin only, on a server with the [`awake-settings` option](install.md#server-options) (without it `-32002` and the command that turns it on) | `{"settings":{"max_awake_sessions":2,"max_waiting_starts":0,"start_wait_seconds":0,"cpu_floor":0.5,"host_cpu_reserve":2,"session_slice_weight":0,"max_spares":0,"start_brakes":false},"effective":{...},"awake":1,"cores":16}` - the settings for [awake sessions](environments.md#awake-sessions). `effective` is `settings` under the [operator file](install.md#operator-managed-servers), where the server has one, with the default in place of each `0` that has one; `start_limits` (`{"minute":6,"hour":30,"day":120}`) are what `start_brakes` allows under the settings in force, on or off; `"managed":true` says the operator owns the settings, and a set is then refused with `-32001` `set by your operator`; `awake` the sessions awake now and `cores` the server's physical cores (with `"cores_are_threads":true` its logical CPUs, where the cores could not be counted). A negative number, a `start_wait_seconds` above 9223372036 or with a fraction, a CPU figure above `cores` or a `session_slice_weight` outside 1 to 10000 is `-32602`. Settings that are saved and that the server could not put in force answer `-32603` with the reason |
+| `server.awake` | none; needs the `awake-settings` option as above | `{"awake":2,"limit":2,"holding":[{"run_id":"...","title":"...","owner":"Ada","working":true,"may_pause":true}],"others":[{"owner":"Grace","count":1}]}` - the sessions awake now: in `holding` those the caller may read, the one awake longest first, with `working` (a turn, a request or an operation keeps it awake) and `may_pause` (the caller may pause it with `run.pause`); in `others` the rest, counted by owner. `limit` is `0` with no limit |
 | `server.sysbox.status` | none; admin only | `{"state":"on"\|"off"\|"unsupported"\|"installing"\|"failed","reason":"...","log":"..."}` - whether Docker lists `sysbox-runc`. `reason` explains `off`, `unsupported` and `failed`; `off` with a reason naming `sudo cloudfield-server sysbox install` means the server is not root. `log` is the last 8 KiB of installer output |
 | `server.sysbox.install` | none; admin only | the same status. Starts the installer in the background, one at a time; a call while one runs returns `installing`. Poll `server.sysbox.status` until `on`, `unsupported` or `failed`. The server then uses Sysbox for new containers at once. Never retried after a transport failure. While it runs, `server.update` answers `-32003` |
 | `account.usage` | `{"account_member_id":"<member-id>","refresh":false}` (`account_member_id` may be empty for the caller's account) | `{"account_member_id":"<member-id>","providers":[{"provider":"claude"\|"codex","status":"ok"\|"stale"\|"unauthenticated"\|"unsupported"\|"unavailable"\|"error","windows":[{"id":"...","label":"...","used_percent":12.5,"resets_at":"2026-09-18T13:00:00Z"}],"plan":"...","updated_at":"2026-09-18T11:59:00Z","checked_at":"2026-09-18T12:00:00Z","retry_at":"...","error":"..."},...]}` |
@@ -3360,8 +3402,9 @@ the server snapshot from loading.
   generic SSH) the `known_hosts` file contents; the server generates and stores
   any deploy key.
   Results expose source, branch, status, observed/accepted commits, check
-  times, and the public key only. The source mirror dialog on the dashboard's
-  repository page calls these same methods.
+  times, and the public key only. **Workspace settings → Repository** calls
+  these same methods. **Connect and fetch** configures the source and fetches
+  its branch. **Use this commit** accepts the reviewed commit and generation.
   If refresh fails before observing a commit, `status` retains the last observed
   and accepted commits alongside the new status and `last_error`. Sources with no
   observation keep empty commit fields. Retention does not make the source

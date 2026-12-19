@@ -373,6 +373,11 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			}
 		}
 		if purpose == EnvironmentPurposeRun && run != nil && s.sessionVMs() {
+			if !confined {
+				if err := s.restoreMissingState(ctx, run); err != nil {
+					return nil, err
+				}
+			}
 			state, stateErr := s.vmStateMounts(run.ID, confined, member.ID, profile, home, env)
 			if stateErr != nil {
 				return nil, stateErr
@@ -607,20 +612,27 @@ func explicitEnvironment(profile harness.Profile, ws *domain.Workspace, secrets 
 // runs after a terminal's fingerprint is taken, so the added names do not
 // make a kept terminal look changed.
 func (s *Scheduler) createContainer(ctx context.Context, spec runtime.Spec) (runtime.ID, error) {
-	spec.Env = maps.Clone(spec.Env)
-	if spec.Env == nil {
-		spec.Env = map[string]string{}
+	spec.Env = sessionEnv(spec.Env)
+	return s.cfg.Runtime.Create(ctx, spec)
+}
+
+// sessionEnv is env as a session's sandbox gets it: with each of the
+// session's variables under its new name too.
+func sessionEnv(env map[string]string) map[string]string {
+	env = maps.Clone(env)
+	if env == nil {
+		env = map[string]string{}
 	}
 	for _, name := range coordtransport.SessionEnv {
-		if v, ok := spec.Env[name]; ok || slices.Contains(coordtransport.NewNameReadEnv[:], name) {
-			spec.Env[envname.New(name)] = v
+		if v, ok := env[name]; ok || slices.Contains(coordtransport.NewNameReadEnv[:], name) {
+			env[envname.New(name)] = v
 		}
 	}
 	// v0.10.0 clears the role card for a process it starts in the container
 	// under the AETHER_ name alone, and readers take a non-empty CLOUDFIELD_
 	// name first.
-	spec.Env[envname.New(coordtransport.RoleCardEnv)] = ""
-	return s.cfg.Runtime.Create(ctx, spec)
+	env[envname.New(coordtransport.RoleCardEnv)] = ""
+	return env
 }
 
 // harnessEnvironment is the harness configuration a run's container was
@@ -989,8 +1001,6 @@ var errNotLoggedIn = errors.New("not logged in")
 
 type unshareableLoginError struct{ error }
 
-// accountLogins changes nothing in account's home. When every declared path is
-// missing it refuses, since the run could only start logged out.
 // ownLoginFiles mounts the agent's login files from the member's own home
 // over an isolated run's throwaway copy: agents replace their refresh token
 // on every refresh, so a refresh kept in the copy would revoke the real
@@ -1015,6 +1025,7 @@ func ownLoginFiles(homes *memberhome.Manager, member domain.MemberID, profile ha
 	return mounts, nil
 }
 
+// accountLogins returns only logins that a session in another home can use.
 func (s *Scheduler) accountLogins(ctx context.Context, account domain.MemberID, profile harness.Profile) ([]accountLogin, error) {
 	paths, err := profile.LoginPaths()
 	if err != nil {
@@ -1028,6 +1039,15 @@ func (s *Scheduler) accountLogins(ctx context.Context, account domain.MemberID, 
 		}
 		if pathErr != nil {
 			return nil, unshareableLoginError{fmt.Errorf("scheduler: %w", pathErr)}
+		}
+		if profile.Name == "claude" && profile.AccountConfig != nil {
+			found, loginErr := s.cfg.Homes.ClaudeSubscriptionFound(account)
+			if loginErr != nil {
+				return nil, unshareableLoginError{fmt.Errorf("scheduler: check shared Claude Code login: %w", loginErr)}
+			}
+			if !found {
+				continue
+			}
 		}
 		logins = append(logins, accountLogin{rel: rel, dir: dir})
 	}

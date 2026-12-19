@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -57,6 +60,15 @@ func TestBackupRestoreConversation(t *testing.T) {
 	}
 	defer func() { _ = log.Close() }()
 	if err = log.Append(&acphost.Item{Kind: acphost.KindMessage, Message: &acphost.Message{Role: "user", Text: "check build"}}); err != nil {
+		t.Fatal(err)
+	}
+	objects, err := artifact.OpenLocal(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := []byte("session disk block")
+	digest := sha256.Sum256(block)
+	if err = objects.Put(ctx, digest, block); err != nil {
 		t.Fatal(err)
 	}
 	kept := []string{"scheduler/vm-databases/" + r + "/disk.img",
@@ -124,6 +136,13 @@ func TestBackupRestoreConversation(t *testing.T) {
 	}
 	if err = recoveryCommand("restore", append(args, "--drill"), &result); err != nil || result.String() != "12\n" {
 		t.Fatalf("restore: %q, %v", result.String(), err)
+	}
+	restored, err := artifact.OpenLocal(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, getErr := restored.Get(ctx, digest); getErr != nil || !bytes.Equal(got, block) {
+		t.Fatalf("read restored session block: %v", getErr)
 	}
 	if epoch, epochErr := store.ControllerEpoch(dst); epochErr != nil || epoch != 12 {
 		t.Fatalf("restored epoch %d, %v", epoch, epochErr)
@@ -252,5 +271,85 @@ func TestBackupServerFiles(t *testing.T) {
 	}
 	if err := snapshotFiles(dir, t.TempDir(), io.Discard); err == nil || !strings.Contains(err.Error(), "unsupported file") {
 		t.Fatalf("unexpected epoch file: %v", err)
+	}
+}
+
+func TestRestoreSavedRepositoriesWithoutTheSource(t *testing.T) {
+	src := t.TempDir()
+	if _, err := serverID(src); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(server.StorePath(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	git := func(dir, input string, args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir, cmd.Stdin = dir, strings.NewReader(input)
+		out, gitErr := cmd.CombinedOutput()
+		if gitErr != nil {
+			t.Fatalf("git %v: %v: %s", args, gitErr, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	repo := filepath.Join("repos", "ws-demo.git")
+	git(src, "", "init", "--quiet", "--bare", repo)
+	base := git(filepath.Join(src, repo), "workspace", "hash-object", "-w", "--stdin")
+	private := map[string]string{}
+	for _, session := range []string{"run-one.git", "run-two.git"} {
+		saved := filepath.Join(repo, "saved", session)
+		git(src, "", "init", "--quiet", "--bare", saved)
+		objects := filepath.Join(src, repo, "objects")
+		if session == "run-two.git" {
+			objects = "../../../objects"
+		}
+		if err = os.WriteFile(filepath.Join(src, saved, "objects", "info", "alternates"), []byte(objects+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		private[session] = git(filepath.Join(src, saved), session, "hash-object", "-w", "--stdin")
+	}
+	archive := filepath.Join(t.TempDir(), "saved.tar")
+	digest, err := archiveSnapshot(src, archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(src, filepath.Join(t.TempDir(), "offline")); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "restored")
+	if _, err = restoreSnapshot(archive, digest, dst, 0); err != nil {
+		t.Fatal(err)
+	}
+	for session, blob := range private {
+		saved := filepath.Join(dst, repo, "saved", session)
+		for id, want := range map[string]string{base: "workspace", blob: session} {
+			if got := git(saved, "", "cat-file", "blob", id); got != want {
+				t.Fatalf("%s: read %q, want %q", session, got, want)
+			}
+		}
+	}
+}
+
+func TestRestoreRequiresOneObjectDirectoryOfTheSameWorkspace(t *testing.T) {
+	stage := t.TempDir()
+	name := filepath.Join(stage, "repos", "ws-a.git", "saved", "run-one.git", "objects", "info", "alternates")
+	if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []string{
+		"/old/repos/ws-b.git/objects\n",
+		"/old/repos/ws-b.git/objects\n/old/repos/ws-a.git/objects\n",
+		"../../../../ws-b.git/objects\n",
+	} {
+		if err := os.WriteFile(name, []byte(other), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := relocateSavedRepositories(stage); err == nil || !strings.Contains(err.Error(), "unexpected workspace link") {
+			t.Fatalf("alternate %q: %v", other, err)
+		}
 	}
 }

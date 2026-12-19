@@ -26,6 +26,9 @@ type output struct {
 	read     int64
 	lossless bool
 	closed   bool
+	// stopped takes no more bytes into a stream that stays open: its pump
+	// closes it after its last append.
+	stopped bool
 	// changed is closed and replaced whenever data, read or closed change.
 	changed chan struct{}
 }
@@ -43,11 +46,11 @@ func (o *output) notify() {
 
 // room waits until the stream may take more bytes and says how many: a
 // lossy stream always may, a lossless one while its unread bytes are under
-// outputLimit. A closed stream takes none.
+// outputLimit. A closed or stopped stream takes none.
 func (o *output) room() int {
 	for {
 		o.mu.Lock()
-		if o.closed {
+		if o.closed || o.stopped {
 			o.mu.Unlock()
 			return 0
 		}
@@ -100,6 +103,14 @@ func (o *output) close() {
 		o.closed = true
 		o.notify()
 	}
+}
+
+// stop wakes a pump that waits for room and gives it none.
+func (o *output) stop() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.stopped = true
+	o.notify()
 }
 
 // readAt waits for bytes at or after offset and returns where they start.

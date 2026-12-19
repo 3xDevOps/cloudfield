@@ -271,7 +271,8 @@ precedence. Sending or clearing a draft removes its preview.
   Codex has none or more than one loaded; keep one conversation open in the
   terminal, wait a minute after leaving another, then send the message
   again`. A
-  message that waited for the agent or the sandbox keeps waiting for up to
+  message that waited for the agent or the sandbox, or that arrives while
+  the connected Codex is still loading its conversation, keeps waiting for up to
   120 seconds from the agent's start, kept across a server restart, then
   is sent through the connection
   or reads **Not sent** with that reason. A send whose reply is lost reads

@@ -845,7 +845,20 @@ func (b *sshBackend) Artifact(ctx context.Context, req protocol.DevArtifactDownl
 	return out.stream, out.artifact, err
 }
 
+func (b *sshBackend) ParkExport(ctx context.Context, req protocol.ParkExportRequest) (io.ReadCloser, protocol.ParkExport, error) {
+	type export struct {
+		stream io.ReadCloser
+		meta   protocol.ParkExport
+	}
+	out, err := stream(ctx, b, func(c *cli.Conn) (export, error) {
+		source, meta, err := c.ParkExport(ctx, req)
+		return export{stream: source, meta: meta}, err
+	})
+	return out.stream, out.meta, err
+}
+
 var (
+	_ webgate.ParkBackend        = (*sshBackend)(nil)
 	_ webgate.DevelopmentBackend = (*sshBackend)(nil)
 	_ webgate.ACPBackend         = (*sshBackend)(nil)
 	_ webgate.AssistantBackend   = (*sshBackend)(nil)

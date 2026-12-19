@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
@@ -27,15 +28,20 @@ func NewHost(cfg Config) (*Host, error) {
 	if cfg.Images == nil || len(cfg.Monitor) == 0 || cfg.Helper == "" || cfg.HostCheck == nil {
 		return nil, errors.New("vm runtime: the image store, the monitor command, the helper binary and the host check are required")
 	}
+	if err := cfg.Teams.check(cfg.DataDir); err != nil {
+		return nil, err
+	}
 	e := newEngine(cfg, SystemdUnits{}, dialHelper)
 	go e.settle(context.Background())
 	e.warmBrowser()
 	return &Host{e: e}, nil
 }
 
-// Create makes the VM of a session's spec; a host runs nothing else.
+// Create makes the VM of a session's spec; a host runs nothing else. The
+// guest of a session carries its run ID, which is the VM's key and, on a
+// host that keeps teams apart, the key of a team's VM without its team.
 func (h *Host) Create(ctx context.Context, spec runtime.Spec) error {
-	if !isSession(spec) {
+	if run := h.e.place(spec.CreationKey).name; run == "" || spec.Env[coordtransport.RunIDEnv] != run {
 		return fmt.Errorf("vm runtime: %q is not a session; a host runs session VMs only", spec.CreationKey)
 	}
 	if err := h.e.cfg.HostCheck(); err != nil {
@@ -104,7 +110,7 @@ var ErrGroupFrozen = errors.New("the machine's VMs are frozen; a stop now would 
 // Stop ends Main gracefully, which needs the guest to run: it is refused
 // while the machine's VMs are frozen, and End is the way to end one then.
 func (h *Host) Stop(ctx context.Context, key string, grace time.Duration) error {
-	if h.groupFrozen() {
+	if h.groupFrozen(key) {
 		return ErrGroupFrozen
 	}
 	return h.e.stop(ctx, key, grace)
@@ -113,7 +119,7 @@ func (h *Host) Stop(ctx context.Context, key string, grace time.Duration) error 
 // Destroy removes the VM, made or half made. While the machine's VMs are
 // frozen the unit's stop would wait out its timeout, so it is killed first.
 func (h *Host) Destroy(ctx context.Context, key string) error {
-	if h.groupFrozen() {
+	if h.groupFrozen(key) {
 		if err := h.e.end(ctx, key); err != nil {
 			return err
 		}
@@ -171,10 +177,24 @@ func (h *Host) Thaw(key string) error {
 	return h.e.thaw(key)
 }
 
-// groupFrozen reads the freezer of the slice that holds every VM.
-func (h *Host) groupFrozen() bool {
-	data, err := os.ReadFile(filepath.Join(h.e.cgroupRoot, runtime.SessionSlice, "cgroup.freeze"))
-	return err == nil && strings.TrimSpace(string(data)) == "1"
+// groupFrozen reads the freezer of each slice that holds key's unit: the
+// one that holds every VM and, for a team's VM, its team's and those
+// between the two. A frozen slice freezes what is in it, whatever the
+// freezer of the unit itself reads.
+func (h *Host) groupFrozen(key string) bool {
+	top := filepath.Join(h.e.cgroupRoot, runtime.SessionSlice)
+	dirs := []string{top}
+	if team := h.e.place(key).team; team != "" {
+		for dir := h.e.cfg.Teams.Cgroup(h.e.cgroupRoot, team); strings.HasPrefix(dir, top+string(filepath.Separator)); dir = filepath.Dir(dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	for _, dir := range dirs {
+		if data, err := os.ReadFile(filepath.Join(dir, "cgroup.freeze")); err == nil && strings.TrimSpace(string(data)) == "1" {
+			return true
+		}
+	}
+	return false
 }
 
 // VM is what the record and the unit say of one VM. Partial is a directory
@@ -182,22 +202,30 @@ func (h *Host) groupFrozen() bool {
 // earlier release that was refused (migrate): only Destroy and End act on
 // it.
 type VM struct {
-	Key          string
-	Partial      bool
-	UnitActive   bool
-	Frozen       bool
-	Booted       bool
-	Booting      bool
-	Boots        int
-	Exited       bool
-	ExitCode     int
-	Saved        bool
-	Snapshot     bool
-	Paused       bool
-	Image        string
-	Fingerprint  string
-	User         string
-	Env          []string
+	Key string
+	// Kind is empty for a partial VM and for one made before VMs kept
+	// their kind, which is a session's.
+	Kind vmkind.Kind
+	// EndsAt is set for a VM with an end.
+	EndsAt      time.Time
+	Partial     bool
+	UnitActive  bool
+	Frozen      bool
+	Booted      bool
+	Booting     bool
+	Boots       int
+	WakeCount   uint64
+	Exited      bool
+	ExitCode    int
+	Saved       bool
+	Snapshot    bool
+	Paused      bool
+	Image       string
+	Fingerprint string
+	User        string
+	Env         []string
+	// SecretEnv names the variables of Env whose values are secrets.
+	SecretEnv    []string
 	WorkingDir   string
 	Sudo         bool
 	MountTargets []string
@@ -236,30 +264,26 @@ func (h *Host) State(ctx context.Context, key string) (VM, error) {
 	}
 	_, err = os.Stat(filepath.Join(h.e.path(key, snapshotDir), "config.json"))
 	vm.Snapshot = err == nil
+	vm.Kind, vm.EndsAt = rec.Kind, rec.EndsAt
 	vm.Booted, vm.Booting, vm.Boots = rec.Booted, h.e.flag(h.e.booting, key), rec.Boots
+	vm.WakeCount = rec.WakeCount
 	// A frozen monitor takes the API's connection and never answers.
-	halted := up && !vm.Frozen && !h.groupFrozen() && h.e.halted(ctx, key)
+	halted := up && !vm.Frozen && !h.groupFrozen(key) && h.e.halted(ctx, key)
 	vm.Exited, vm.ExitCode, vm.Saved, vm.Paused = rec.Exited, rec.ExitCode, rec.Saved, rec.Frozen || halted
-	vm.Image, vm.Fingerprint, vm.User, vm.Env = rec.Image, rec.Fingerprint, rec.User, rec.Env
+	vm.Image, vm.Fingerprint, vm.User, vm.Env, vm.SecretEnv = rec.Image, rec.Fingerprint, rec.User, rec.Env, rec.SecretEnv
 	vm.WorkingDir, vm.Sudo, vm.MountTargets = rec.WorkingDir, rec.Sudo, mountTargets(rec)
 	return vm, nil
 }
 
 // List reads every VM directory, partial ones included.
 func (h *Host) List(ctx context.Context) ([]VM, error) {
-	entries, err := os.ReadDir(h.e.root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+	folders, err := h.e.folders()
 	if err != nil {
-		return nil, fmt.Errorf("vm runtime: list VMs: %w", err)
+		return nil, err
 	}
 	var vms []VM
-	for _, entry := range entries {
-		if !entry.IsDir() || checkKey(entry.Name()) != nil {
-			continue
-		}
-		vm, err := h.State(ctx, entry.Name())
+	for _, key := range folders {
+		vm, err := h.State(ctx, key)
 		if errors.Is(err, runtime.ErrNotFound) {
 			continue
 		}

@@ -5,11 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-var _ runtime.CaptureRuntime = (*Runtime)(nil)
+var (
+	_ runtime.CaptureRuntime     = (*Runtime)(nil)
+	_ runtime.ColdCaptureRuntime = (*Runtime)(nil)
+)
 
 // captureMain is the main process of a VM booted for capture.
 var captureMain = []string{"/bin/sh", "-c", "exec sleep infinity"}
@@ -73,6 +77,35 @@ func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
 		return nil
 	}
 	return r.vms.startLocked(ctx, key)
+}
+
+// CaptureCold reports whether id runs captureMain, as its record says.
+func (r *Runtime) CaptureCold(id runtime.ID) bool {
+	key, ok := vmKey(id)
+	if !ok {
+		return false
+	}
+	if _, remote := r.onHost(id); remote {
+		return false
+	}
+	rec, err := r.vms.load(key)
+	return err == nil && rec.CaptureMain && !rec.Exited
+}
+
+// StopCold stops id, which runs captureMain, and powers it off rather than
+// let it linger: its checkout was the capture's to finish, and is.
+func (r *Runtime) StopCold(ctx context.Context, id runtime.ID, grace time.Duration) error {
+	if v, ok := r.onHost(id); ok {
+		return v.notHere("stop")
+	}
+	key, ok := vmKey(id)
+	if !ok {
+		return fmt.Errorf("vm runtime: only a session VM boots for capture, not %s", id)
+	}
+	if err := r.vms.stop(ctx, key, grace); err != nil {
+		return err
+	}
+	return r.vms.powerOffExited(ctx, key)
 }
 
 // EndCapture lets id's VM serve git to every caller again, and be frozen.

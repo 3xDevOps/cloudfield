@@ -127,6 +127,9 @@ type engine struct {
 	captured map[string]bool
 	events   map[string]runtime.MemoryEvents
 	relays   map[string]*relay
+	// helperRelays holds each VM's relays for its helpers' sockets, by
+	// vsock port.
+	helperRelays map[string]map[uint32]*helperRelay
 	// frozenAt is when freeze froze each VM that is still frozen.
 	frozenAt map[string]time.Time
 	// startPriority ends the raised CPU weight of each VM this server
@@ -153,7 +156,7 @@ func newEngine(cfg Config, u units, dial func(string) (helper, error)) *engine {
 	return &engine{
 		cfg: cfg, root: filepath.Join(cfg.DataDir, "vm"), units: u, dial: dial, dialGit: guest.DialGit, run: runCommand,
 		locks: map[string]chan struct{}{}, helpers: map[string]helper{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
-		fresh: map[string]bool{}, capture: map[string]bool{}, captured: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, reserved: map[int]bool{},
+		fresh: map[string]bool{}, capture: map[string]bool{}, captured: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, helperRelays: map[string]map[uint32]*helperRelay{}, reserved: map[int]bool{},
 		frozenAt: map[string]time.Time{}, hostHasID: hostHasID,
 		startPriority: map[string]*time.Timer{}, startPriorityLimit: startPriorityLimit, controlWait: devexec.StartupTimeout,
 		listenDNS:  func() (*dnsRelay, error) { return listenDNS(proxyAddr, vmSubnet, hostResolvers) },
@@ -271,6 +274,9 @@ type options struct {
 	// Lifetime has systemd end the VM after it, even when no server is
 	// left to: the VM of a check that a crash interrupted.
 	Lifetime time.Duration
+	// EndsAt has systemd end the VM at that time, however often the VM or
+	// this machine started before it.
+	EndsAt time.Time
 	// OwnedDirs are made in the VM, owned by the spec's user, before the
 	// main process starts.
 	OwnedDirs []string
@@ -287,8 +293,16 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	if err = checkKey(key); err != nil {
 		return "", err
 	}
+	if err = e.fits(key); err != nil {
+		return "", err
+	}
 	if _, ok := vmkind.Of(opts.Kind); !ok {
 		return "", fmt.Errorf("vm runtime: create %s: %q is not a kind of VM", key, opts.Kind)
+	}
+	if opts.Kind == vmkind.Bare {
+		if err = checkBare(key, spec, opts, time.Now()); err != nil {
+			return "", fmt.Errorf("vm runtime: create %s: %w", key, err)
+		}
 	}
 	memMiB, err := memoryMiB(spec.MemoryLimitBytes)
 	if err != nil {
@@ -323,13 +337,16 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	if err != nil {
 		return "", fmt.Errorf("vm runtime: root disk: %w", err)
 	}
-	size := int64(dataDiskBytes)
-	if opts.Kind == vmkind.Session {
-		size = sessionDataDiskBytes
-	}
-	data, err := e.cfg.Images.NewDataDisk(ctx, e.path(key, dataDisk), size+swapBytes(memMiB, opts.NoSwap), dataRootPercent)
-	if err != nil {
-		return "", fmt.Errorf("vm runtime: data disk: %w", err)
+	// A bare VM is its image alone: it has no disk of its own to write.
+	var data vmimage.Disk
+	if opts.Kind != vmkind.Bare {
+		size := int64(dataDiskBytes)
+		if opts.Kind == vmkind.Session {
+			size = sessionDataDiskBytes
+		}
+		if data, err = e.cfg.Images.NewDataDisk(ctx, e.path(key, dataDisk), size+swapBytes(memMiB, opts.NoSwap), dataRootPercent); err != nil {
+			return "", fmt.Errorf("vm runtime: data disk: %w", err)
+		}
 	}
 	var cache vmimage.Disk
 	if m, ok := cacheMount(spec.Mounts); ok {
@@ -356,12 +373,15 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 		SetupScript: spec.SetupScript, SecretEnv: spec.SecretEnv, NestedDocker: spec.NestedDocker, Sudo: spec.Sudo,
 		CPUs: cpus, CPULimit: limit, MemoryMiB: memMiB, PidsLimit: spec.PidsLimit, Checkouts: shared, CheckoutDisks: disks, Mounts: spec.Mounts, Programs: spec.Programs, Net: index, Egress: spec.Egress,
 		CacheUnpublished: spec.CacheUnpublished,
-		NoSwap:           opts.NoSwap, Lifetime: opts.Lifetime, OwnedDirs: opts.OwnedDirs, Serves: opts.Serves,
+		NoSwap:           opts.NoSwap, Lifetime: opts.Lifetime, EndsAt: opts.EndsAt, OwnedDirs: opts.OwnedDirs, Serves: opts.Serves,
 	}
 	if opts.Browser {
 		if err = e.attachBrowser(ctx, rec); err != nil {
 			return "", err
 		}
+	}
+	if err = e.keepValues(rec); err != nil {
+		return "", err
 	}
 	if err = e.store(rec); err != nil {
 		return "", err
@@ -386,8 +406,12 @@ func guestMiB(limitMiB int64) int64 {
 	return limitMiB + limitMiB/32 + guestOverheadMiB
 }
 
-// unitMemoryMiB is the MemoryMax of rec's unit.
+// unitMemoryMiB is the MemoryMax of rec's unit. The rescue VM's is fixed:
+// its unit runs no file service.
 func unitMemoryMiB(rec *record) int64 {
+	if rec.Kind == vmkind.Rescue {
+		return rescueUnitMiB
+	}
 	return guestMiB(rec.MemoryMiB) + unitOverheadMiB
 }
 
@@ -510,9 +534,10 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 	}
 	runtime.Step(ctx, "network")
 	rec.Booted, rec.Exited, rec.Frozen = true, false, false
+	rec.CaptureMain = e.flag(e.capture, key)
 	rec.CacheRan, rec.CacheSynced = rec.Cache.Path != "", false
 	rec.Boots++
-	if err = e.store(rec); err != nil {
+	if err = e.reserveWake(rec); err != nil {
 		return err
 	}
 	if err = e.launch(ctx, rec, l); err != nil {
@@ -538,11 +563,26 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 	return nil
 }
 
+func guestKernelArgs(cfg guest.Config) (string, error) {
+	// Linux rounds the dentry and inode bucket counts up to powers of
+	// two. For large guests, apply its 8 KiB and 16 KiB scales to the
+	// session alone so the kernel reserve cannot double both tables.
+	if guestMiB(int64(cfg.MemoryLimit>>20)) > 16<<10 {
+		tables := fmt.Sprintf(" dhash_entries=%d ihash_entries=%d", cfg.MemoryLimit>>13, cfg.MemoryLimit>>14)
+		line, err := cfg.KernelArgs(cmdlineBase + tables)
+		if !errors.Is(err, guest.ErrCmdlineTooLong) {
+			return line, err
+		}
+	}
+	return cfg.KernelArgs(cmdlineBase)
+}
+
 func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	p, err := e.plan(rec)
 	if err != nil {
 		return launch{}, err
 	}
+	e.stopHelperRelays(rec.Key)
 	if err = linkSockets(e.dir(rec.Key), p.links); err != nil {
 		return launch{}, err
 	}
@@ -554,7 +594,10 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	if err != nil {
 		return launch{}, fmt.Errorf("vm runtime: helper disk: %w", err)
 	}
-	disks := []attached{{helperDisk, "helper", true}, {rec.Root, "root", false}, {rec.Data, "data", false}}
+	disks := []attached{{helperDisk, "helper", true}, {rec.Root, "root", false}}
+	if rec.Data.Path != "" {
+		disks = append(disks, attached{rec.Data, "data", false})
+	}
 	checkouts := make([]guest.CheckoutMount, len(rec.CheckoutDisks))
 	for i, c := range rec.CheckoutDisks {
 		disks = append(disks, attached{c.Disk, checkoutSerial(i), false})
@@ -573,9 +616,11 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	for i, d := range rec.ProgramDisks {
 		programs[i] = guest.Mount{Volume: guest.VolumeProgram, Source: strconv.Itoa(i), Target: d.Target, ReadOnly: true}
 	}
+	rec.Helpers = (e.cfg.Helpers || rec.Helpers) && rec.session()
 	cfg := guest.Config{
 		Hostname: rec.Key, Mounts: slices.Concat(p.mounts, programs), Checkouts: checkouts, Sockets: p.sockets, Serves: rec.Serves, Loopbacks: p.loopbacks,
-		MemoryLimit: uint64(rec.MemoryMiB) << 20, Swap: uint64(swapBytes(rec.MemoryMiB, rec.NoSwap)),
+		MemoryLimit: uint64(rec.MemoryMiB) << 20, Swap: uint64(swapBytes(rec.MemoryMiB, rec.NoSwap)), Bare: rec.Kind == vmkind.Bare,
+		Helpers: rec.Helpers,
 	}
 	if rec.Browser.Path != "" {
 		cfg.Serves = append(cfg.Serves, guest.Socket{Port: guest.BrowserPort, Path: guest.BrowserSocket})
@@ -587,19 +632,19 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 			_, cfg.Network.Search = hostResolvConf()
 		}
 	}
-	cmdline, err := cfg.KernelArgs(cmdlineBase)
+	cmdline, err := guestKernelArgs(cfg)
 	if errors.Is(err, guest.ErrCmdlineTooLong) && len(programs) > 0 {
 		slog.Warn("vm runtime: boot without the agent programs' disks, whose mounts do not fit the kernel command line", "vm", rec.Key)
 		if err = e.releasePrograms(rec); err != nil {
 			return launch{}, err
 		}
 		cfg.Mounts = p.mounts
-		cmdline, err = cfg.KernelArgs(cmdlineBase)
+		cmdline, err = guestKernelArgs(cfg)
 	}
 	if errors.Is(err, guest.ErrCmdlineTooLong) && cfg.Network != nil && len(cfg.Network.Search) > 0 {
 		slog.Warn("vm runtime: boot without the host's search domains, which do not fit the kernel command line", "vm", rec.Key, "search", cfg.Network.Search)
 		cfg.Network.Search = nil
-		cmdline, err = cfg.KernelArgs(cmdlineBase)
+		cmdline, err = guestKernelArgs(cfg)
 	}
 	if err != nil {
 		return launch{}, fmt.Errorf("vm runtime: kernel command line: %w", err)
@@ -706,7 +751,7 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	if err != nil {
 		return fmt.Errorf("vm runtime: encode launch: %w", err)
 	}
-	if err := writeFileAtomic(e.root, e.path(rec.Key, launchFile), data); err != nil {
+	if err = writeFileAtomic(e.place(rec.Key).root, e.path(rec.Key, launchFile), data); err != nil {
 		return err
 	}
 	logPath := e.path(rec.Key, monitorLog)
@@ -721,9 +766,6 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	}
 	if rec.CPULimit > 0 {
 		properties = append(properties, fmt.Sprintf("CPUQuota=%d%%", int(math.Ceil(rec.CPULimit*100))))
-	}
-	if rec.Lifetime > 0 {
-		properties = append(properties, fmt.Sprintf("RuntimeMaxSec=%d", int(rec.Lifetime.Seconds())))
 	}
 	// A spare no member has claimed starts beside the launch it follows,
 	// and nobody waits for it.
@@ -763,6 +805,34 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	if ahead {
 		e.limitStartPriority(rec.Key)
 	}
+	// Worked out last: what came before can take long, and a VM never
+	// starts past its end.
+	now := time.Now()
+	// A lifetime beside an end runs from the first boot. The end it gives
+	// is written down before the boot, so that no later start moves it.
+	if rec.Lifetime > 0 && !rec.EndsAt.IsZero() {
+		if end := now.Add(rec.Lifetime); end.Before(rec.EndsAt) {
+			rec.EndsAt = end
+		}
+		rec.Lifetime = 0
+		if storeErr := e.store(rec); storeErr != nil {
+			return storeErr
+		}
+	}
+	// Read again: writing the end down took time too.
+	lifetime, endErr := lifetimeLeft(rec, time.Now())
+	if endErr != nil {
+		return endErr
+	}
+	switch {
+	case !rec.EndsAt.IsZero():
+		properties = append(properties, fmt.Sprintf("RuntimeMaxSec=%dms", lifetime.Milliseconds()))
+	case lifetime > 0:
+		properties = append(properties, fmt.Sprintf("RuntimeMaxSec=%d", int(lifetime.Seconds())))
+	}
+	if team := e.place(rec.Key).team; team != "" {
+		properties = append(properties, "Slice="+e.cfg.Teams.Slice(team))
+	}
 	return e.units.Start(ctx, unitName(rec.Key), argv, properties)
 }
 
@@ -774,7 +844,7 @@ func (e *engine) stopUnit(ctx context.Context, key string) error {
 	if err := e.units.Stop(stopCtx, unitName(key)); err != nil {
 		return fmt.Errorf("vm runtime: stop the last unit of VM %s: %w", key, err)
 	}
-	_, err := os.Stat(filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key)))
+	_, err := os.Stat(e.cgroup(key))
 	switch {
 	case err == nil:
 		return fmt.Errorf("vm runtime: the last unit of VM %s still has processes after it stopped", key)
@@ -785,6 +855,10 @@ func (e *engine) stopUnit(ctx context.Context, key string) error {
 }
 
 func (e *engine) boot(ctx context.Context, rec *record) error {
+	env, err := e.env(rec)
+	if err != nil {
+		return err
+	}
 	h, err := e.helper(rec.Key)
 	if err != nil {
 		return err
@@ -808,7 +882,7 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 		if rec.Sudo {
 			allow = "sudo"
 		}
-		home := cmp.Or(runtime.EnvValue(rec.Env, "HOME"), "/")
+		home := cmp.Or(runtime.EnvValue(env, "HOME"), "/")
 		code, out, prepErr := e.runAsRoot(upCtx, h, rec, []string{"/bin/sh", "-c", runtime.UserScript, "aether-user", rec.User, home, allow})
 		if _, noShell := errors.AsType[*guest.StartError](prepErr); noShell {
 			return fmt.Errorf("vm runtime: prepare user %s: %w: %w", rec.User, prepErr, runtime.ErrUnstartableImage)
@@ -899,7 +973,7 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 	e.setFlag(e.booting, rec.Key, true)
 	bootSteps, err := h.Boot(upCtx, guest.BootSpec{
 		Main: guest.ProcessSpec{
-			ID: guest.MainID, Argv: argv, Env: rec.Env, User: rec.User, Dir: rec.WorkingDir, TTY: tty,
+			ID: guest.MainID, Argv: argv, Env: env, User: rec.User, Dir: rec.WorkingDir, TTY: tty,
 			NoNewPrivileges: !rec.Sudo,
 		},
 		SetupScript: script, NestedDocker: rec.NestedDocker, PidsLimit: rec.PidsLimit,
@@ -907,7 +981,7 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 	e.setFlag(e.booting, rec.Key, false)
 	var setup *guest.SetupError
 	if errors.As(err, &setup) {
-		return &runtime.SetupError{ExitCode: setup.ExitCode, Output: runtime.SetupOutput(setup.Output, setup.Cut, runtime.SecretValues(rec.SecretEnv, rec.Env))}
+		return &runtime.SetupError{ExitCode: setup.ExitCode, Output: runtime.SetupOutput(setup.Output, setup.Cut, runtime.SecretValues(rec.SecretEnv, env))}
 	}
 	if _, noMain := errors.AsType[*guest.StartError](err); noMain {
 		return stopped(fmt.Errorf("vm runtime: boot VM %s: %w: %w", rec.Key, err, runtime.ErrUnstartableImage))

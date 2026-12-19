@@ -111,6 +111,7 @@ internal/runtime: the Docker runtime; the vm list names the files the VM engine 
 internal/coordtransport: the VM engine reads two of its constants
 internal/protocol: reached only through coordtransport
 internal/store: reached only through coordtransport
+internal/artifact: the controller verifies and restores encrypted blocks from files, covered by the disk and backup tests without booting a VM
 internal/contextlevel: reached only through the store; it computes Assistant context levels in code, with no VM
 internal/shadow: reached only through the store; it records the picks of the Assistant in code, with no VM
 internal/ops: reached only through the unit tests in the scheduler of the tools of the Assistant
@@ -133,6 +134,7 @@ internal/carry/credscan: the git configuration scan internal/carry, the schedule
 internal/carry/reason: the words of the carried-session decision, data only
 internal/class: pure classification of calls, questions and permission requests, the same for Docker and VMs
 internal/operator: parses the same local settings and resolves the same limits for every runtime without starting a VM
+internal/provision: the operator reads the same provisioning file and checks its certificates for every runtime before any VM starts
 internal/scheduler: the vm list names the files that restart a killed agent and start its keeper, which the KVM tests in it cover; a change elsewhere in it waits for the nightly VM run
 internal/acphost: the ACP client, the same over Docker and VMs
 internal/acphost/acpmock: the mock agent the scheduler tests run

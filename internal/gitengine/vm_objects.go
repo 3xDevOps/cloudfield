@@ -180,7 +180,7 @@ func (e *Engine) vmStore(ctx context.Context, run domain.RunID, meta runMeta) (s
 // may then read from the workspace repository, a wanted tree or commit it
 // has and a have commit it has, is pinned first, as receiveVMCounted pins
 // it.
-func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, meta runMeta, store string, wants, haves []string, limit int64) error {
+func (e *Engine) fetchVMObjects(ctx context.Context, run, from domain.RunID, meta runMeta, store string, wants, haves []string, limit int64) error {
 	repo, err := e.existingRepoPath(meta.Workspace)
 	if err != nil {
 		return err
@@ -188,7 +188,7 @@ func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, meta runM
 	if err = e.pinBorrowed(ctx, repo, run, meta, wants, haves); err != nil {
 		return err
 	}
-	return e.receiveVMObjects(ctx, 0, run, store, wants, haves, limit, math.MaxUint64, nil, nil, nil)
+	return e.receiveVMObjects(ctx, 0, from, store, wants, haves, limit, math.MaxUint64, nil, nil, nil)
 }
 
 // receiveVMCounted receives a counted snapshot or evidence tree of run into

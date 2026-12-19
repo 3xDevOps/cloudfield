@@ -224,6 +224,9 @@ type Store interface {
 	// LastCoordReportAt is when run last reported an outcome of any kind,
 	// zero when it never did.
 	LastCoordReportAt(ctx context.Context, run domain.RunID) (time.Time, error)
+	// ReportDelivery returns when the parent received the latest report
+	// and whether the subsession received mail since it reported.
+	ReportDelivery(ctx context.Context, run, parent domain.RunID) (ReportDelivery, error)
 	// SetRunTitle sets only the run's title, leaving every other field
 	// untouched.
 	SetRunTitle(ctx context.Context, id domain.RunID, title string) error
@@ -338,7 +341,9 @@ type Store interface {
 	LaunchDefaultsStore
 	AutoAllowStore
 	RunLimitStore
+	LimitEpisodeStore
 	SessionCapStore
+	AwakeSettingsStore
 	DelegateGrantStore
 	CloseCheckStore
 	CapacityStore

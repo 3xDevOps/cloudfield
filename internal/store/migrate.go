@@ -4789,7 +4789,161 @@ ALTER TABLE launch_intents ADD COLUMN in_person INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE runs ADD COLUMN continued_branch TEXT NOT NULL DEFAULT '';
 UPDATE runs SET continued_branch = working_branch
 	WHERE working_branch <> '' AND (start_pr <> '' OR branch_source = 'launch');`,
-	// v200: revoke saved Team answers in the transaction that changes
+	// v200: quiet marks mail that starts no turn in its recipient. A limit
+	// episode is a session's time at one limit of one kind: limit_value is
+	// bytes of memory or thousandths of a vCPU, count how often the session
+	// hit it, notice_id the one message that told its agent.
+	`
+ALTER TABLE run_messages ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE limit_episodes (
+	run_id       TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	kind         TEXT NOT NULL CHECK (kind IN ('memory', 'cpu')),
+	limit_value  INTEGER NOT NULL,
+	count        INTEGER NOT NULL,
+	first_at     INTEGER NOT NULL,
+	last_at      INTEGER NOT NULL,
+	notice_id    TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (run_id, kind, limit_value)
+) WITHOUT ROWID;
+`,
+	// v201: verified session recovery points.
+	`
+CREATE TABLE state_points (
+	run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	generation INTEGER NOT NULL,
+	captured_at INTEGER NOT NULL,
+	manifest BLOB NOT NULL CHECK(length(manifest) = 32),
+	point BLOB NOT NULL,
+	PRIMARY KEY (run_id, generation, captured_at)
+);
+`,
+	// v202: sessions the server's operator holds (store/run_holds.go).
+	`
+CREATE TABLE run_holds (
+	run_id   TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	source   TEXT NOT NULL CHECK (source IN ('provider', 'detector')),
+	reason   TEXT NOT NULL,
+	held_at  INTEGER NOT NULL,
+	froze    INTEGER NOT NULL,
+	revision INTEGER NOT NULL
+);
+`,
+	// v203: the settings of sessions awake at once (store/awake_settings.go).
+	// 0 in a column keeps what the server does without the setting.
+	`
+CREATE TABLE awake_settings (
+	id                   INTEGER PRIMARY KEY CHECK (id = 1),
+	max_awake_sessions   INTEGER NOT NULL DEFAULT 0 CHECK (max_awake_sessions >= 0),
+	max_waiting_starts   INTEGER NOT NULL DEFAULT 0 CHECK (max_waiting_starts >= 0),
+	start_wait_seconds   INTEGER NOT NULL DEFAULT 0 CHECK (start_wait_seconds >= 0),
+	cpu_floor_millis     INTEGER NOT NULL DEFAULT 0 CHECK (cpu_floor_millis >= 0),
+	host_reserve_millis  INTEGER NOT NULL DEFAULT 0 CHECK (host_reserve_millis >= 0),
+	session_slice_weight INTEGER NOT NULL DEFAULT 0 CHECK (session_slice_weight = 0 OR session_slice_weight BETWEEN 1 AND 10000),
+	max_spares           INTEGER NOT NULL DEFAULT 0 CHECK (max_spares >= 0),
+	start_brakes         INTEGER NOT NULL DEFAULT 0 CHECK (start_brakes IN (0, 1)),
+	slice_weight_before  INTEGER NOT NULL DEFAULT 0 CHECK (slice_weight_before >= 0)
+);
+`,
+	// v204: one controller records one team's usage. Session deletion
+	// must not rewrite the record or the totals it contributed to.
+	`
+CREATE TABLE usage_v1 (
+	id INTEGER PRIMARY KEY,
+	record BLOB NOT NULL,
+	digest BLOB NOT NULL
+);
+CREATE TABLE usage_awake (
+	run TEXT PRIMARY KEY,
+	member TEXT NOT NULL
+);
+CREATE TABLE usage_daily (
+	day INTEGER PRIMARY KEY,
+	through INTEGER NOT NULL,
+	awake INTEGER NOT NULL,
+	peak INTEGER NOT NULL,
+	session_ns INTEGER NOT NULL,
+	builders INTEGER NOT NULL,
+	controller_bytes INTEGER,
+	session_bytes INTEGER,
+	disk_partial INTEGER NOT NULL DEFAULT 0
+);
+`,
+	// v205: parked checkout images.
+	`
+CREATE TABLE parked_checkouts (
+	run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	checkout TEXT NOT NULL,
+	manifest BLOB NOT NULL CHECK(length(manifest) = 32),
+	park BLOB NOT NULL,
+	selected INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (run_id, checkout, manifest)
+);
+CREATE UNIQUE INDEX selected_park ON parked_checkouts(run_id, checkout) WHERE selected = 1;
+`,
+	// v206: helpers that run beside their session in its VM
+	// (store/helper_slots.go). A removed helper gives its place back.
+	`
+CREATE TABLE helper_slots (
+	run_id       TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	host_run_id  TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	generation   INTEGER NOT NULL,
+	incarnation  TEXT NOT NULL,
+	state        TEXT NOT NULL CHECK (state IN ('starting', 'placed', 'ending', 'removed')),
+	place        INTEGER CHECK (place >= 0),
+	head         TEXT NOT NULL DEFAULT '',
+	kept_ref     TEXT NOT NULL DEFAULT '',
+	left_behind  INTEGER NOT NULL DEFAULT 0,
+	created_at   INTEGER NOT NULL,
+	updated_at   INTEGER NOT NULL,
+	CHECK ((state = 'removed') = (place IS NULL)),
+	CHECK (run_id <> host_run_id)
+);
+CREATE UNIQUE INDEX helper_slots_place ON helper_slots (host_run_id, place) WHERE place IS NOT NULL;
+`,
+	// v207: the receipts of a stopped sandbox's captured work, one set per
+	// session (store/captures_linux.go).
+	`
+CREATE TABLE captured_work (
+	run_id     TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	checkout   TEXT NOT NULL,
+	kind       TEXT NOT NULL CHECK (kind IN ('tree', 'carry', 'state')),
+	generation INTEGER NOT NULL,
+	wake       INTEGER NOT NULL CHECK (wake > 0),
+	manifest   BLOB NOT NULL CHECK (length(manifest) = 32),
+	receipt    BLOB NOT NULL,
+	released   INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0, 1)),
+	PRIMARY KEY (run_id, checkout, kind)
+) WITHOUT ROWID;
+`,
+	// v208: membership revisions. An identity's revision is replaced in
+	// the statement that binds it, moves it to another member, or changes
+	// its member's role, approval or merge state, so it commits or rolls
+	// back with that write. A merge also replaces the revisions the
+	// surviving member already had. ADD COLUMN takes no random default: the
+	// insert trigger fills new rows and the UPDATE fills existing ones.
+	`
+ALTER TABLE member_identities ADD COLUMN revision TEXT NOT NULL DEFAULT '';
+UPDATE member_identities SET revision = lower(hex(randomblob(16)));
+CREATE TRIGGER membership_revision_bind AFTER INSERT ON member_identities
+BEGIN
+	UPDATE member_identities SET revision = lower(hex(randomblob(16)))
+		WHERE provider = NEW.provider AND subject = NEW.subject;
+END;
+CREATE TRIGGER membership_revision_rebind AFTER UPDATE OF provider, subject, member_id ON member_identities
+WHEN NEW.provider <> OLD.provider OR NEW.subject <> OLD.subject OR NEW.member_id <> OLD.member_id
+BEGIN
+	UPDATE member_identities SET revision = lower(hex(randomblob(16)))
+		WHERE provider = NEW.provider AND subject = NEW.subject;
+END;
+CREATE TRIGGER membership_revision_member AFTER UPDATE OF role, pending, merged_into ON members
+WHEN NEW.role <> OLD.role OR NEW.pending <> OLD.pending OR NEW.merged_into <> OLD.merged_into
+BEGIN
+	UPDATE member_identities SET revision = lower(hex(randomblob(16)))
+		WHERE member_id = NEW.id OR (NEW.merged_into <> OLD.merged_into AND member_id = NEW.merged_into);
+END;
+`,
+	// v209: revoke saved Team answers in the transaction that changes
 	// their sources, including reads omitted from an answer's citations.
 	`
 CREATE INDEX peer_quote_session ON peer_request(json_extract(subject, '$.run_id'))
@@ -4853,7 +5007,7 @@ BEGIN
 	);
 END;
 `,
-	// v201: only the owner's device matches a completed empty search.
+	// v210: only the owner's device matches a completed empty search.
 	`
 ALTER TABLE peer_request ADD COLUMN suggestion_id TEXT;
 ALTER TABLE peer_request ADD COLUMN suggestion_version INTEGER CHECK (suggestion_version > 0);
@@ -4886,7 +5040,7 @@ BEGIN
 		WHERE id=NEW.id;
 END;
 `,
-	// v202: record whether the owner selected the exact version to share.
+	// v211: record whether the owner selected the exact version to share.
 	`ALTER TABLE assistant_memory_versions ADD COLUMN share_selected INTEGER NOT NULL DEFAULT 0
 		CHECK (share_selected IN (0,1));`,
 }

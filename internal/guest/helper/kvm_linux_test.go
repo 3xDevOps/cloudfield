@@ -28,7 +28,9 @@ var kvmHogHeld [][]byte
 // the VM for what the image may lack.
 func init() {
 	switch {
-	case os.Getpid() == 1:
+	// The kernel starts the helper as "<init> guest". A helper's holder is
+	// PID 1 of its own namespace and has more arguments.
+	case os.Getpid() == 1 && len(os.Args) < 3:
 		os.Exit(Main(nil))
 	case len(os.Args) == 3 && os.Args[1] == "kvm-connect":
 		os.Exit(kvmConnect(os.Args[2]))

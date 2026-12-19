@@ -147,6 +147,9 @@ func TestPartialMeasurementKeepsReadableBytesAndFailedOwner(t *testing.T) {
 	if u.DatabaseBytes != 8 || len(u.Warnings) != 1 || strings.Contains(u.Warnings[0], "private-credential-path") {
 		t.Fatalf("partial measurement: %+v", u)
 	}
+	if _, _, _, err = usageBytes(u, nil); err == nil {
+		t.Fatal("usage accepted a permission error")
+	}
 	for _, e := range u.Entries {
 		if e.Kind == "home" && e.Key == "member" && e.Error != "" && e.Bytes == 0 {
 			return
@@ -355,7 +358,39 @@ func TestASessionsTreePastTheCapsIsMarkedAndTheWalkMovesOn(t *testing.T) {
 	if len(want) != 0 {
 		t.Errorf("entries missing: %v", want)
 	}
+	controller, sessions, partial, err := usageBytes(u, nil)
+	if err != nil || !partial || controller != 1360 || sessions != 0 {
+		t.Fatalf("capped usage: controller %d, sessions %d, partial %v, error %v", controller, sessions, partial, err)
+	}
 	if !slices.Contains(u.Warnings, "scratch: partial measurement: "+errTooDeep.Error()) || !slices.Contains(u.Warnings, "checkout: partial measurement: "+errTooMany.Error()) {
 		t.Errorf("warnings = %q; want each cap named", u.Warnings)
+	}
+}
+
+type vanishedStorage struct{ fs.FS }
+
+func (f vanishedStorage) Open(name string) (fs.File, error) {
+	if name == "temporary" {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+	return f.FS.Open(name)
+}
+
+func TestUsageVanishedEntry(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"temporary", "kept"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	u := componentTree(vanishedStorage{root.FS()}, newSeen(root))
+	controller, _, partial, err := usageBytes(u, nil)
+	if err != nil || partial || controller != 4 {
+		t.Fatalf("usage after removal: controller %d, partial %v, error %v", controller, partial, err)
 	}
 }

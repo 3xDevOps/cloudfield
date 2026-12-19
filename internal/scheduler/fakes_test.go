@@ -38,12 +38,17 @@ type fakeRuntime struct {
 	createHook  func()
 	// pauseErr, when set, is what every Pause fails with.
 	pauseErr error
+	// pauseHook, when set, runs as each Pause starts.
+	pauseHook func()
+	// pauseBlock, when set, answers each Pause in the runtime's place.
+	pauseBlock func(context.Context, runtime.ID) error
 	// resumeHook, when set, runs as each Resume starts.
 	resumeHook func()
 	idByName   bool // one id per container name, as the VM runtime gives a session
 	stopErr    error
 	destroyErr error
 	findErr    error
+	findFails  func(key string) bool
 	waitCalls  int
 	startErr   error
 	waitErr    error
@@ -287,10 +292,18 @@ func (r *fakeRuntime) Start(_ context.Context, id runtime.ID) error {
 	return nil
 }
 
-func (r *fakeRuntime) Pause(_ context.Context, id runtime.ID) error {
+func (r *fakeRuntime) Pause(ctx context.Context, id runtime.ID) error {
 	r.mu.Lock()
-	pauseErr := r.pauseErr
+	pauseErr, hook, block := r.pauseErr, r.pauseHook, r.pauseBlock
 	r.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	if block != nil {
+		if err := block(ctx, id); err != nil {
+			return err
+		}
+	}
 	if pauseErr != nil {
 		return pauseErr
 	}
@@ -617,6 +630,9 @@ func (r *fakeRuntime) FindByCreationKey(ctx context.Context, key string) (runtim
 	if r.findErr != nil {
 		return "", r.findErr
 	}
+	if r.findFails != nil && r.findFails(key) {
+		return "", errors.New("runtime API unavailable")
+	}
 	for id, c := range r.containers {
 		if c.spec.CreationKey != "" && c.spec.CreationKey == key {
 			return id, nil
@@ -818,6 +834,15 @@ func (a *fakeAttachment) Close() error {
 // fakeGit implements the GitEngine seam with real checkout directories
 // and recorded git operations.
 type fakeGit struct {
+	// helperPublished are the subsession branches published from their
+	// session's checkout, and helperPublishErr what that answers instead.
+	helperPublished  []string
+	helperPublishErr error
+	// onHelperPublish runs as a subsession's branch is published.
+	onHelperPublish func(run, host domain.RunID)
+	// discarded are the runs whose checkout records DiscardRunCheckout
+	// removed: none of them is published by.
+	discarded map[domain.RunID]bool
 	// switched is the spare checkouts moved to another base, and
 	// switchErr what that answers instead.
 	switched  []string
@@ -1160,6 +1185,25 @@ func (g *fakeGit) commitSignings(run domain.RunID) []bool {
 	return slices.Clone(g.signed[run])
 }
 
+func (g *fakeGit) PublishHelperBranch(_ context.Context, run, host domain.RunID, head string) (string, error) {
+	g.mu.Lock()
+	hook := g.onHelperPublish
+	g.mu.Unlock()
+	if hook != nil {
+		hook(run, host)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.helperPublishErr != nil {
+		return "", g.helperPublishErr
+	}
+	if g.discarded[run] {
+		return "", fmt.Errorf("gitengine: session metadata not found for %s", run)
+	}
+	g.helperPublished = append(g.helperPublished, fmt.Sprintf("%s from %s at %s", run, host, head))
+	return head, nil
+}
+
 func (g *fakeGit) PublishRunBranch(ctx context.Context, run domain.RunID) (string, error) {
 	g.mu.Lock()
 	hook := g.publishHook
@@ -1228,6 +1272,12 @@ func (g *fakeGit) RemoveRunCheckout(_ context.Context, run domain.RunID) error {
 func (g *fakeGit) CheckUncarried(context.Context, domain.RunID) error { return nil }
 
 func (g *fakeGit) DiscardRunCheckout(_ context.Context, run domain.RunID) error {
+	g.mu.Lock()
+	if g.discarded == nil {
+		g.discarded = map[domain.RunID]bool{}
+	}
+	g.discarded[run] = true
+	g.mu.Unlock()
 	return os.RemoveAll(g.checkoutPath(run))
 }
 

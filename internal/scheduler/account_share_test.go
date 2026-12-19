@@ -77,7 +77,11 @@ func writeHomeFiles(t *testing.T, home string, rels ...string) {
 		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(name, []byte("secret of "+rel), 0o600); err != nil {
+		body := "secret of " + rel
+		if rel == claudeLogin {
+			body = defaultLoginFile
+		}
+		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

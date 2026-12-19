@@ -774,3 +774,75 @@ func TestIdleReleaseWhileAnEndRetries(t *testing.T) {
 		})
 	}
 }
+
+func TestTimedReleaseLogsAParkRecordedDuringProof(t *testing.T) {
+	logs := captureLog(t)
+	e := releaseEnv(t)
+	run := e.idleSession(t)
+	s := e.sched
+	s.mu.Lock()
+	entry := s.runs[run.ID]
+	entry.end = &endIntent{
+		Kind: endKindReleasing, Step: protocol.SandboxStepRemove,
+		Timed: &timedIntent{Rule: timedFinished}, Park: &parkRequest{At: time.Now().UTC()},
+	}
+	s.mu.Unlock()
+	if done, _ := s.releaseDone(t.Context(), entry, run, releaseResult{began: time.Now(), removed: true, saved: true}); !done {
+		t.Fatal("release did not complete")
+	}
+	checkActionLog(t, logs, run.ID, "scheduler: timed release done", "rule=finished", "kept=true")
+}
+
+func TestParkedReleaseReportsItsProgress(t *testing.T) {
+	t.Parallel()
+	e := releaseEnv(t)
+	run := e.idleSession(t)
+	sub := e.subscribe(t)
+	retry := time.Now().UTC().Add(time.Hour)
+	const detail = "checkout image conversion failed"
+	s := e.sched
+	s.mu.Lock()
+	entry := s.runs[run.ID]
+	entry.end = &endIntent{
+		Kind: endKindReleasing, Step: protocol.SandboxStepRemove, Actor: e.member.ID,
+		Park: &parkRequest{At: time.Now().UTC()}, RemoveError: detail, RetryAt: retry,
+	}
+	wait := s.endWaitsLocked(entry)
+	s.mu.Unlock()
+	if wait == nil || strings.Contains(wait.Error(), detail) {
+		t.Errorf("waiting for removal: %v", wait)
+	}
+	state := s.Sandbox(run.ID)
+	if state.State != protocol.SandboxReleasing || state.RetryAt != retry.Format(time.RFC3339) || state.Error == "" || strings.Contains(state.Error, detail) {
+		t.Errorf("release progress: %+v", state)
+	}
+	if done, _ := s.releaseDone(t.Context(), entry, run, releaseResult{began: time.Now(), removed: true, saved: true}); !done {
+		t.Fatal("release did not complete")
+	}
+	msg := releasedNote(t, sub, run.ID).Payload.(events.TimelinePayload).Message
+	if want := releasedAskedNote + "The session stays open." + releasedResumeNote; msg != want {
+		t.Errorf("release note %q, want %q", msg, want)
+	}
+}
+
+func TestCapturedReleaseReportsTheSessionStaysOpen(t *testing.T) {
+	t.Parallel()
+	e := releaseEnv(t)
+	run := e.idleSession(t)
+	sub := e.subscribe(t)
+	s := e.sched
+	s.mu.Lock()
+	entry := s.runs[run.ID]
+	entry.end = &endIntent{
+		Kind: endKindReleasing, Step: protocol.SandboxStepRemove, Actor: e.member.ID,
+		Captured: &capturedRelease{Wake: 1},
+	}
+	s.mu.Unlock()
+	if done, _ := s.releaseDone(t.Context(), entry, run, releaseResult{began: time.Now(), removed: true, saved: true}); !done {
+		t.Fatal("release did not complete")
+	}
+	msg := releasedNote(t, sub, run.ID).Payload.(events.TimelinePayload).Message
+	if want := releasedAskedNote + "The session stays open." + releasedResumeNote; msg != want {
+		t.Errorf("release note %q, want %q", msg, want)
+	}
+}

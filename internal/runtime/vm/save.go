@@ -63,6 +63,9 @@ func (e *engine) save(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
+	if rec.CaptureMain {
+		return fmt.Errorf("vm runtime: save VM %s: it runs a capture's stand-in for its command, nothing of its session", key)
+	}
 	// A guest back from a restart holds none of the session's processes;
 	// a restore of it takes the event log as the proof.
 	if e.rebooted(key) {
@@ -161,9 +164,11 @@ func (e *engine) save(ctx context.Context, key string) error {
 	if err != nil {
 		return failed(err)
 	}
+	beforeSave := *rec
 	rec.Saved, rec.Resumed, rec.Exited, rec.ExitCode = true, nil, true, killedExitCode
 	rec.CacheSynced = synced
 	if err = e.store(rec); err != nil {
+		*rec = beforeSave
 		return failed(errors.Join(err, swapSnapshot(dir, next)))
 	}
 	e.forgetHelper(key)
@@ -270,7 +275,7 @@ func (e *engine) syncGuest(ctx context.Context, key string, frameBytes int) (gue
 // awaitReported waits while the host gets back the page cache Sync freed
 // in the guest, so the save writes only what the session uses.
 func (e *engine) awaitReported(ctx context.Context, key string) {
-	dir := filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key))
+	dir := e.cgroup(key)
 	held, err := sysstats.CgroupWorkingSet(dir)
 	for deadline := time.Now().Add(reportTimeout); err == nil && time.Now().Before(deadline); {
 		select {
@@ -366,6 +371,9 @@ func (e *engine) resumeAfter(ctx context.Context, rec *record, cause error) erro
 // left, take their page cache with them. The snapshot directory stays: a
 // woken guest's memory is mapped from it.
 func (e *engine) resumeGuest(ctx context.Context, rec *record) error {
+	if err := e.reserveWake(rec); err != nil {
+		return err
+	}
 	if err := newCHAPI(e.path(rec.Key, apiSocket)).resume(ctx); err != nil {
 		return err
 	}
@@ -469,7 +477,7 @@ func (e *engine) restore(ctx context.Context, key string) error {
 		if rec.Resumed, err = diskTimes(dir); err == nil {
 			rec.Exited = false
 			rec.CacheRan, rec.CacheSynced = rec.Cache.Path != "", false
-			err = e.store(rec)
+			err = e.reserveWake(rec)
 		}
 		if err != nil {
 			e.kill(after, key)

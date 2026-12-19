@@ -1602,7 +1602,8 @@ describe('new run', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe('Launch failedscheduler: harness "claude" has no command for mode "acp"')
-    expect(alert.scrollIntoView).toHaveBeenCalled()
+    // The scroll is a passive effect: React may run it a task after the commit that shows the alert.
+    await waitFor(() => expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(alert))
     expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp' })
     expect(useStore.getState().paletteDialog).toBe('launch')
     expect(launchButton().disabled).toBe(false)
@@ -1723,7 +1724,7 @@ describe('new run', () => {
     fireEvent.click(launchButton())
 
     const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('Ask an admin to adopt it with Review source mirror → Adopt candidate under Advanced on the workspace settings page.')
+    expect(alert.textContent).toContain('Ask a workspace admin to open Workspace settings → Repository → Review commit.')
     expect(within(alert).getByLabelText('Adopt command').textContent).toBe('cloudfield workspace mirror adopt')
     expect(within(alert).queryByRole('button', { name: 'Open workspace settings' })).toBeNull()
   })
@@ -1735,7 +1736,7 @@ describe('new run', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('gitengine: mirror no-candidate')
-    expect(alert.textContent).not.toContain('Adopt candidate')
+    expect(alert.textContent).not.toContain('Review commit')
     expect(within(alert).queryByRole('button')).toBeNull()
   })
 

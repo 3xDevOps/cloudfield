@@ -76,12 +76,16 @@ func hostEngine(ctx context.Context, dir string, f *hostfreeze.Freezer) (opts ho
 	if _, err = proxy.Prepare(ctx); err != nil {
 		return opts, closeCalls, fmt.Errorf("host serve: start the egress proxy: %w", err)
 	}
-	svc, err := hostvm.New(engine, pushedEgress{pushed}, freezerHolds{f}, measure, filepath.Join(dir, "host", "journal.jsonl"), time.Now())
+	svc, err := hostvm.New(sessionVMs{engine}, pushedEgress{pushed}, freezerHolds{f}, measure, filepath.Join(dir, "host", "journal.jsonl"), time.Now())
 	if err != nil {
 		return opts, closeCalls, err
 	}
+	bare, err := hostBare(ctx, dir, engine, f, svc.Reserve)
+	if err != nil {
+		return opts, closeCalls, errors.Join(err, svc.Close())
+	}
 	guard := &linkGuard{Guard: f, pushed: pushed, blocker: engine, after: linkBlockAfter, down: true}
-	return hostlink.ServeOptions{Guard: guard, Calls: svc, SaveMemory: memory}, svc.Close, nil
+	return hostlink.ServeOptions{Guard: guard, Calls: svc, Services: bare, SaveMemory: memory}, svc.Close, nil
 }
 
 // hostMachine is the host's disk budget and the machine its admission

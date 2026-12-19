@@ -670,6 +670,7 @@ func (s *Session) openConversation(ctx context.Context) error {
 			Description: fmt.Sprintf("Conversation %s could not be restored: %v", s.cfg.SessionID, restoreErr),
 		}})
 	}
+	s.proj.omp = info.Name == "omp"
 	s.sessionOptionsLocked(res)
 	return nil
 }
@@ -749,6 +750,18 @@ func (s *Session) Cancel(ctx context.Context) error {
 // ran out, or they were cancelled. It is closed from the start for a
 // session that was not adopted.
 func (s *Session) Replayed() <-chan struct{} { return s.conn.replayDone() }
+
+// WaitsOnRequests reports a turn whose every pending or running tool call
+// waits on a person's answer to its own request.
+func (s *Session) WaitsOnRequests() bool {
+	asked := map[string]bool{}
+	for _, r := range s.conn.pendingRequests() {
+		asked[r.ToolCallID] = true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(asked) > 0 && !s.proj.toolsOpen(asked)
+}
 
 func (s *Session) Answer(requestID, optionID string, content map[string]any) error {
 	return s.conn.answer(requestID, optionID, content)
@@ -850,7 +863,7 @@ func (s *Session) State() State {
 	st.Pending = s.conn.pendingRequests()
 	st.LastActivity = s.conn.LastActivity()
 	st.LastProgress, st.OpenedAt, st.TurnStartedAt = s.progressAt, s.openedAt, s.turnAt
-	st.ToolsOpen, st.Compacting = s.proj.toolsOpen(), s.compacting
+	st.ToolsOpen, st.Compacting = s.proj.toolsOpen(nil), s.compacting
 	st.Closed = s.closingLocked()
 	st.Turn = s.turn
 	quiet := time.Since(s.subagentAt)

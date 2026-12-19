@@ -48,6 +48,9 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	dashboardURL, dashboardErr := s.tailnetDashboardURL, s.tailnetDashboardErr
 	s.mu.Unlock()
 	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox, protocol.FeatureDiscard, protocol.FeatureResumeBackground, protocol.FeatureRelease, protocol.FeatureBranchStart}
+	if s.parkControls() != nil {
+		features = append(features, protocol.FeatureParkedCheckouts)
+	}
 	if s.cfg.Services.Approvals != nil {
 		features = append(features, protocol.FeatureDraftPreviews)
 	}
@@ -62,6 +65,9 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	}
 	if s.cfg.AssistantActions {
 		features = append(features, protocol.FeatureAssistantActions)
+	}
+	if s.cfg.AwakeSettings {
+		features = append(features, protocol.FeatureAwakeSettings)
 	}
 	if s.cfg.AssistantMemory {
 		features = append(features, protocol.FeatureAssistantMemory)
@@ -440,7 +446,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		return nil, perr
 	}
 	if waiting != nil {
-		res := protocol.RunLaunchResult{Waiting: wireWaiting(waiting)}
+		res := protocol.RunLaunchResult{Waiting: wireWaiting(waiting, s.awakeSettings(ctx).Wait())}
 		if waiting.Limits != nil {
 			res.Limits, res.LimitsAsked = limitsReceipt(*waiting.Limits, p.Limits)
 		}
@@ -574,6 +580,7 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 	if attempt != nil {
 		in := attempt.intent
 		opts.ReservedRunID, opts.Intent, opts.Retry, opts.Reclaim, opts.Queue, opts.CachedBase = in.ID, true, true, attempt.reclaim, false, ""
+		opts.AskedAt = in.CreatedAt
 	}
 	run, err := launchWithOptions(ctx, s.cfg.Runs, domain.WorkspaceID(p.WorkspaceID), member, account, p.Task, p.Harness, mode, opts)
 	if err != nil {
@@ -650,6 +657,7 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 			}
 		}
 	}
+	out.ResumeWaiting = s.resumeWaitsFor(run.ID)
 	if s.cfg.Runs != nil {
 		out.Paused = s.cfg.Runs.Paused(run.ID)
 		sandbox := s.cfg.Runs.Sandbox(run.ID)
@@ -775,8 +783,39 @@ func (s *Server) runSeen(ctx context.Context, member domain.MemberID, params jso
 	return protocol.RunResult{Run: s.runSnapshot(ctx, member, run)}, nil
 }
 
+// runPause pauses a session, and ends the wait of a resume of it: a pause
+// of a session that is paused already and whose resume waited only does
+// that.
 func (s *Server) runPause(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-	return s.runAct(ctx, member, params, s.cfg.Runs.Pause)
+	p, perr := decodeParams[protocol.RunPauseParams](params)
+	if perr != nil {
+		return nil, perr
+	}
+	if p.RunID == "" {
+		return nil, invalidParams("run_id is required")
+	}
+	run := domain.RunID(p.RunID)
+	waited, err := s.stopResume(ctx, run)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	// A stop of the wait alone never pauses, so one sent after the
+	// session resumed leaves it at work.
+	if p.StopWaiting {
+		return struct{}{}, nil
+	}
+	err = s.cfg.Runs.Pause(ctx, run, member)
+	// The pause of a session that cannot be paused again, as it is paused
+	// or ended, was the stop of its resume that waited.
+	if waited && err != nil {
+		if row, rerr := s.cfg.Store.GetRun(ctx, run); s.cfg.Runs.Paused(run) || rerr == nil && row.Status.Terminal() {
+			return struct{}{}, nil
+		}
+	}
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	return struct{}{}, nil
 }
 
 const agentStartTheirs = "the shell in its agent's terminal is theirs to end"
@@ -1055,12 +1094,7 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 		if lerr != nil {
 			return nil, rpcError(fmt.Errorf("%s: read the server's session limits: %w", protocol.MethodRunHandoff, lerr))
 		}
-		auto := s.cfg.RunLimits
-		server := domain.RunLimits{
-			CPUs:        cmp.Or(saved.CPUs, auto.CPUs),
-			MemoryBytes: cmp.Or(saved.MemoryBytes, auto.MemoryBytes),
-			Pids:        cmp.Or(saved.Pids, auto.Pids),
-		}
+		server := s.sessionBoot().Resolve(s.cfg.RunLimits, saved, domain.RunLimits{})
 		if run.Limits.CPUs > server.CPUs || run.Limits.MemoryBytes > server.MemoryBytes || run.Limits.Pids > server.Pids {
 			sessionText, serverText := limitsTexts(run.Limits, server)
 			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: cannot hand off to %s: the session's limits (%s) are above the server's (%s); only a super admin can take it",
@@ -1086,6 +1120,13 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 			return errFirstDelivery
 		}
 		defer release()
+		if slots, ok := s.cfg.Store.(store.HelperSlotStore); ok {
+			if shares, err := slots.SharesVM(commitCtx, run.ID); err != nil {
+				return err
+			} else if shares {
+				return store.ErrSharedVM
+			}
+		}
 		// The new owner's agent never reads the previous owner's pack: it
 		// leaves the session's files before ownership moves.
 		if err := s.cfg.Runs.RevokeHandedOffPack(commitCtx, run.ID); err != nil {
@@ -1125,6 +1166,9 @@ var errFirstDelivery = errors.New("the session is still giving its first context
 func handoffError(err error) *protocol.Error {
 	if errors.Is(err, errFirstDelivery) {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: errFirstDelivery.Error()}
+	}
+	if errors.Is(err, store.ErrSharedVM) {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodRunHandoff + ": the session shares its VM with a subsession, so it cannot change owner; hand it off after the subsession has ended, or cancel the subsession first"}
 	}
 	return rpcError(err)
 }

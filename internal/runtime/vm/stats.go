@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -142,11 +141,11 @@ func (e *engine) sample(ctx context.Context, key string) (*runtime.ContainerStat
 }
 
 func (e *engine) unitMemory(key string) (uint64, error) {
-	return sysstats.CgroupWorkingSet(filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key)))
+	return sysstats.CgroupWorkingSet(e.cgroup(key))
 }
 
 func (e *engine) unitCPU(key string) (sysstats.CgroupCPUStat, error) {
-	return sysstats.CgroupCPU(filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key)))
+	return sysstats.CgroupCPU(e.cgroup(key))
 }
 
 func (e *engine) filesystem() (runtime.FilesystemCapacity, error) {

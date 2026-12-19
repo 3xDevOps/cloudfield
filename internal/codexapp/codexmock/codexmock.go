@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"sync"
 )
 
@@ -54,6 +55,10 @@ type Server struct {
 	listsLeft  int
 	// readError, when set, is the error every thread/read answers.
 	readError map[string]any
+	// readsToFail, when set, is how many more thread/reads answer readError.
+	readsToFail int
+	// unload leaves the loaded list once a thread/loaded/list answers.
+	unload string
 	// experimental is set by a client that opted into the experimental API,
 	// which Codex 0.131.0 needs to list a thread's turns.
 	experimental bool
@@ -103,7 +108,22 @@ func (s *Server) SilentLists(n int) {
 func (s *Server) FailReads(failure map[string]any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.readError = failure
+	s.readError, s.readsToFail = failure, 0
+}
+
+// FailNextRead answers the next thread/read alone with failure.
+func (s *Server) FailNextRead(failure map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.readError, s.readsToFail = failure, 1
+}
+
+// UnloadAfterNextList drops thread id from the loaded list once the next
+// thread/loaded/list has answered with it.
+func (s *Server) UnloadAfterNextList(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unload = id
 }
 
 // LateInterrupts makes every later turn/interrupt reach its turn after the
@@ -137,6 +157,11 @@ func (s *Server) Serve(in io.Reader, out io.Writer) {
 			reply := map[string]any{"id": msg.ID}
 			if msg.Method == "thread/read" && s.readError != nil {
 				reply["error"] = s.readError
+				if s.readsToFail > 0 {
+					if s.readsToFail--; s.readsToFail == 0 {
+						s.readError = nil
+					}
+				}
 			} else if failure != "" {
 				reply["error"] = map[string]any{"code": -32600, "message": failure}
 			} else {
@@ -171,7 +196,12 @@ func (s *Server) answer(method string, raw json.RawMessage) (any, string) {
 			}
 			s.listsLeft--
 		}
-		return map[string]any{"data": s.order}, ""
+		data := s.order
+		if s.unload != "" {
+			s.order = slices.DeleteFunc(slices.Clone(s.order), func(id string) bool { return id == s.unload })
+			s.unload = ""
+		}
+		return map[string]any{"data": data}, ""
 	case "thread/read":
 		if t == nil {
 			return nil, "thread not loaded: " + p.ThreadID

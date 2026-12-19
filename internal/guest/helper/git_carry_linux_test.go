@@ -53,6 +53,28 @@ func TestAVMCheckoutsGitWorkIsCarriedToItsNextDisk(t *testing.T) {
 		t.Fatalf("the disk's stat = %v, want it gone", err)
 	}
 
+	disk, client := p.reopenCarried(t, ctx)
+	for boot := range 3 {
+		if err := p.host.RestoreVMCheckoutCarry(ctx, testRun, client); err != nil {
+			t.Fatalf("boot %d: %v", boot, err)
+		}
+		if got := runGit(t, disk, "stash", "list", "--format=%H"); got != newer+"\n"+middle+"\n"+older {
+			t.Fatalf("boot %d: stash list = %q, want newest first", boot, got)
+		}
+		if got := runGit(t, disk, "rev-parse", "refs/tags/local", "refs/custom/thing"); got != tag+"\n"+p.base {
+			t.Fatalf("boot %d: the tag and the other ref = %q", boot, got)
+		}
+		if boot == 0 {
+			// Reproduce an interrupted restore after storing the oldest stash.
+			runGit(t, disk, "stash", "drop", "--quiet")
+			runGit(t, disk, "stash", "drop", "--quiet")
+		}
+	}
+	runGit(t, disk, "fsck", "--connectivity-only", "--no-dangling")
+}
+
+func (p *gitPair) reopenCarried(t *testing.T, ctx context.Context) (string, *guest.Git) {
+	t.Helper()
 	root := filepath.Dir(filepath.Dir(p.repo))
 	disk := filepath.Join(t.TempDir(), string(testRun))
 	runGit(t, root, "clone", "--quiet", "--no-hardlinks", "--no-checkout", p.repo, disk)
@@ -80,21 +102,75 @@ func TestAVMCheckoutsGitWorkIsCarriedToItsNextDisk(t *testing.T) {
 	if _, err = client.Setup(ctx, []guest.Checkout{id}); err != nil {
 		t.Fatal(err)
 	}
-	for boot := range 3 {
-		if err = p.host.RestoreVMCheckoutCarry(ctx, testRun, client); err != nil {
-			t.Fatalf("boot %d: %v", boot, err)
-		}
-		if got := runGit(t, disk, "stash", "list", "--format=%H"); got != newer+"\n"+middle+"\n"+older {
-			t.Fatalf("boot %d: stash list = %q, want newest first", boot, got)
-		}
-		if got := runGit(t, disk, "rev-parse", "refs/tags/local", "refs/custom/thing"); got != tag+"\n"+p.base {
-			t.Fatalf("boot %d: the tag and the other ref = %q", boot, got)
-		}
-		if boot == 0 {
-			// Reproduce an interrupted restore after storing the oldest stash.
-			runGit(t, disk, "stash", "drop", "--quiet")
-			runGit(t, disk, "stash", "drop", "--quiet")
+	return disk, client
+}
+
+func TestVMReleaseRetriesTheOriginalIndex(t *testing.T) {
+	checkVMReleaseIndex(t, false)
+}
+
+func TestVMReleaseAfterANewCommitUsesItsIndex(t *testing.T) {
+	checkVMReleaseIndex(t, true)
+}
+
+func checkVMReleaseIndex(t *testing.T, newCommit bool) {
+	t.Helper()
+	pairCarriesGitWork = true
+	t.Cleanup(func() { pairCarriesGitWork = false })
+	p := newGitPair(t, nil)
+	ctx := testContext(t)
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(p.checkout, "README"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
-	runGit(t, disk, "fsck", "--connectivity-only", "--no-dangling")
+	write("staged")
+	runGit(t, p.checkout, "add", "README")
+	staged := runGit(t, p.checkout, "write-tree")
+	write("unstaged")
+	commit := func() {
+		t.Helper()
+		if _, err := p.host.CommitAll(ctx, testRun, "wip: a task", removalAuthor, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit()
+	if err := os.Rename(p.repo, p.repo+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	_, publishErr := p.host.PublishRunBranch(ctx, testRun)
+	if err := os.Rename(p.repo+".offline", p.repo); err != nil {
+		t.Fatal(err)
+	}
+	if publishErr == nil {
+		t.Fatal("published without the repository")
+	}
+	want := "unstaged"
+	if newCommit {
+		want, staged = "later", ""
+		write(want)
+		runGit(t, p.checkout, "commit", "--quiet", "-am", "later work")
+	}
+	commit()
+	if _, err := p.host.PublishRunBranch(ctx, testRun); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.host.VerifyReleaseWork(ctx, &domain.Run{ID: testRun, WorkspaceID: testWorkspace}); err != nil {
+		t.Fatal(err)
+	}
+	p.gone.Store(true)
+	if err := p.host.RemoveRunCheckout(ctx, testRun); err != nil {
+		t.Fatal(err)
+	}
+	disk, client := p.reopenCarried(t, ctx)
+	if err := p.host.RestoreVMCheckoutCarry(ctx, testRun, client); err != nil {
+		t.Fatal(err)
+	}
+	if got := runGit(t, disk, "show", "HEAD:README"); got != want {
+		t.Fatalf("restored file = %q", got)
+	}
+	if got := runGit(t, disk, "for-each-ref", "--format=%(objectname)", "refs/carried/*/staged"); got != staged {
+		t.Fatalf("restored staged tree = %q, want %q", got, staged)
+	}
 }

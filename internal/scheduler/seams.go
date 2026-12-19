@@ -97,6 +97,10 @@ type GitEngine interface {
 	ReleaseSpareBranch(ctx context.Context, ws domain.WorkspaceID, run domain.RunID) error
 	CommitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (commit string, err error)
 	PublishRunBranch(ctx context.Context, run domain.RunID) (commit string, err error)
+	// PublishHelperBranch publishes head, which the checkout of session
+	// host holds, as the branch of run, a subsession beside host
+	// (gitengine.Engine.PublishHelperBranch).
+	PublishHelperBranch(ctx context.Context, run, host domain.RunID, head string) (commit string, err error)
 	// PublishKept publishes a kept checkout's commits as checkout cleanup
 	// does, never over a branch a member moved elsewhere or deleted.
 	PublishKept(ctx context.Context, run domain.RunID) error

@@ -97,7 +97,7 @@ func TestPeerMigrationPreservesMembersWithTeamOff(t *testing.T) {
 
 func TestPeerMigrationKeepsCarrySetupSeparate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "setup.db")
-	old := &DB{db: openLegacy(t, path, 199), launch: &launchMark{}, scope: newCarryScope()}
+	old := &DB{db: openLegacy(t, path, 208), launch: &launchMark{}, scope: newCarryScope()}
 	owner := mustCreateMember(t, old)
 	mustCreateTeammate(t, old)
 	if _, err := old.db.Exec(`INSERT INTO assistant_levels (member_id, level, accepted_steps, version, updated_at)
@@ -134,7 +134,7 @@ func TestPeerMigrationKeepsCarrySetupSeparate(t *testing.T) {
 
 func TestPeerMigrationKeepsPersonalShareUntilTeamStarts(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "share.db")
-	old := &DB{db: openLegacy(t, path, 201), launch: &launchMark{}, scope: newCarryScope()}
+	old := &DB{db: openLegacy(t, path, 210), launch: &launchMark{}, scope: newCarryScope()}
 	owner := mustCreateMember(t, old)
 	ws := mustCreateWorkspace(t, old)
 	if _, err := old.db.Exec(`INSERT INTO assistant_memory

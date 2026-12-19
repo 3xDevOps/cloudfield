@@ -106,6 +106,10 @@ type RunMessage struct {
 	DeliveredAt    *time.Time
 	AckedAt        *time.Time
 	RetiredAt      *time.Time
+	// Quiet marks mail that starts no turn in its recipient: nothing
+	// prompts or wakes the agent for it, and it is announced where other
+	// unread mail is. Set only on an append.
+	Quiet bool
 }
 
 // CoordReport is a durable outcome submitted by a run. A pending report is
@@ -362,6 +366,11 @@ func (d *DB) AppendRunMessageCreated(ctx context.Context, m *RunMessage, maxUnac
 			}
 		}
 		return false, fmt.Errorf("store: append session message to %s: %w", m.ToRun, ErrInboxFull)
+	}
+	if m.Quiet {
+		if _, err := tx.ExecContext(ctx, `UPDATE run_messages SET quiet = 1 WHERE id = ?`, id); err != nil {
+			return false, fmt.Errorf("store: append session message: %w", err)
+		}
 	}
 	if err := markMail(ctx, tx, m.FromRun, m.ToRun, ts); err != nil {
 		return false, fmt.Errorf("store: append session message: %w", err)

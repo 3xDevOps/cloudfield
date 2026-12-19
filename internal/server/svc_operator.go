@@ -21,12 +21,22 @@ func init() {
 		if d.Config.Operator == nil {
 			return nil, nil
 		}
-		return &operatorService{d: d}, nil
+		return &operatorService{d: d, apply: func(ctx context.Context) error {
+			changed, err := d.Runs.ApplyOperator(ctx)
+			if srv := d.SSHServer(); changed && srv != nil {
+				srv.RoomAppeared()
+			}
+			return err
+		}}, nil
 	})
 }
 
 type operatorService struct {
-	d      Deps
+	d Deps
+	// apply puts the accepted file's settings into force where they are
+	// not read at each use. It is called after every read of the file, so
+	// one that failed is tried again.
+	apply  func(context.Context) error
 	http   *http.Server
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -83,12 +93,23 @@ func (s *operatorService) Start(ctx context.Context) error {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+	mux.HandleFunc("POST /v1/sessions/{run}/hold", s.holdSession)
+	mux.HandleFunc("POST /v1/sessions/{run}/release", s.releaseSession)
+	mux.HandleFunc("GET /v1/sessions/holds", s.listHolds)
+	mux.HandleFunc("POST /v1/sessions/{run}/pause-unattended", s.pauseUnattended)
+	if s.d.Config.OperatorMembership {
+		mux.HandleFunc("POST /v1/membership", s.membership)
+	}
 	lifetime, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	s.http = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return lifetime }}
 	last := s.reload(ctx)
 	if last != nil {
 		slog.Warn("operator file refused", "error", last)
+	}
+	lastApply := s.apply(ctx)
+	if lastApply != nil {
+		slog.Warn("operator settings not in force", "error", lastApply)
 	}
 	s.wg.Go(func() {
 		defer func() { _ = os.Remove(path) }()
@@ -109,6 +130,11 @@ func (s *operatorService) Start(ctx context.Context) error {
 					slog.Warn("operator file refused", "error", err)
 				}
 				last = err
+				err = s.apply(lifetime)
+				if err != nil && fmt.Sprint(err) != fmt.Sprint(lastApply) {
+					slog.Warn("operator settings not in force", "error", err)
+				}
+				lastApply = err
 			}
 		}
 	})

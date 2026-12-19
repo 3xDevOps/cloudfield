@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -76,12 +77,9 @@ func (e *Engine) saveBranches(ctx context.Context, key domain.RunID, meta runMet
 	if len(tips) == 0 {
 		return nil
 	}
-	bound, err := e.workspaceBound(ctx, repo, defaultPublishBound)
+	bound, err := e.carryBound(ctx, repo, meta)
 	if err != nil {
 		return err
-	}
-	if meta.VM {
-		bound = min(bound, maxVMHistoryBytes)
 	}
 	lock := e.repoLock(meta.Workspace)
 	lock.RLock()
@@ -99,7 +97,8 @@ func (e *Engine) saveBranches(ctx context.Context, key domain.RunID, meta runMet
 // openSavedRepo makes archive, run's private archive beside repo, when it is
 // not there, and has it borrow repo's objects. The caller holds repo's lock.
 func (e *Engine) openSavedRepo(ctx context.Context, key, run domain.RunID, meta runMeta, repo, archive string) error {
-	if !isBareRepo(archive) {
+	made := !isBareRepo(archive)
+	if made {
 		if err := os.MkdirAll(archive, 0o700); err != nil {
 			return err
 		}
@@ -111,13 +110,29 @@ func (e *Engine) openSavedRepo(ctx context.Context, key, run domain.RunID, meta 
 			return err
 		}
 	}
-	if _, err := borrowObjects(archive, filepath.Join(repo, "objects"), key); err != nil {
+	// Git resolves this from saved/<run>.git/objects. The workspace
+	// and its saved repositories move together on restore.
+	if _, err := borrowObjects(archive, "../../../objects", key); err != nil {
+		return err
+	}
+	settled := filepath.Join(archive, "objects", "info")
+	if made {
+		settled = archive
+	}
+	if err := e.syncUnder(repo, settled); err != nil {
 		return err
 	}
 	// The fork is the only history left out of the private pack. Keep it
 	// through a rewrite of the workspace and through removal of diff history.
-	_, err := e.git(ctx, repo, "update-ref", savedBaseRef(run, meta.Base), meta.Base)
-	return err
+	base := savedBaseRef(run, meta.Base)
+	if _, err := e.git(ctx, repo, "update-ref", base, meta.Base); err != nil {
+		return err
+	}
+	// A pin the workspace packed has no file of its own.
+	if err := e.syncUnder(repo, pinsPath(repo, base)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // savedBaseRef pins, in a workspace repository, the fork point base of the
@@ -130,9 +145,20 @@ func savedBaseRef(run domain.RunID, base string) string {
 // repository when the session is deleted, unless the session's private
 // archive is there: its packs leave the fork out and go on needing it.
 func (e *Engine) forgetForkPoint(ctx context.Context, key domain.RunID) error {
+	run, _ := domain.ParentRun(key)
 	meta, err := e.readRunMeta(key)
 	if errors.Is(err, ErrRunMetadataNotFound) {
-		return nil
+		// The checkout's removal took its record. Its store, which stays
+		// until now, borrows the workspace repository the archive is beside.
+		store, storeErr := e.snapshotStorePath(key)
+		if storeErr != nil {
+			return storeErr
+		}
+		repo, repoErr := e.borrowedRepo(store)
+		if repoErr != nil || repo == "" {
+			return repoErr
+		}
+		return e.pruneCarries(ctx, savedRepo(repo, run), key)
 	}
 	if err != nil {
 		return err
@@ -144,10 +170,9 @@ func (e *Engine) forgetForkPoint(ctx context.Context, key domain.RunID) error {
 	if err != nil {
 		return err
 	}
-	run, _ := domain.ParentRun(key)
 	archive := savedRepo(repo, run)
 	if _, err = os.Stat(archive); err == nil {
-		return e.pruneCarries(ctx, archive, key, "")
+		return e.pruneCarries(ctx, archive, key)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -255,7 +280,15 @@ func (e *Engine) saveBranchPack(ctx context.Context, key domain.RunID, meta runM
 		}
 		size += info.Size()
 	}
-	return size, migrateQuarantine(quarantine, filepath.Join(archive, "objects", "pack"))
+	store := filepath.Join(archive, "objects", "pack")
+	if err = migrateQuarantine(quarantine, store); err != nil {
+		return 0, err
+	}
+	moved := make([]string, len(packed))
+	for i, file := range packed {
+		moved[i] = filepath.Join(store, file.Name())
+	}
+	return size, e.syncUnder(archive, moved...)
 }
 
 // SavedBranches includes pins made before original branch names were kept.
@@ -334,7 +367,7 @@ func (e *Engine) RestoreBranch(ctx context.Context, ws domain.WorkspaceID, run d
 	if err != nil {
 		return err
 	}
-	if err = e.receiveSessionPack(ctx, run, repo, savedRepo(repo, run), saved.Commit, "", bound, true); err != nil {
+	if err = e.receiveSessionPack(ctx, run, repo, savedRepo(repo, run), saved.Commit, "", bound, packFromSavedBranch); err != nil {
 		return err
 	}
 	if _, err = e.git(ctx, repo, "--no-replace-objects", "rev-list", "--objects", "--quiet", saved.Commit, "--not", "--branches", "--tags"); err != nil {

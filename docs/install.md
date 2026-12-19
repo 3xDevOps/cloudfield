@@ -1007,6 +1007,7 @@ after the key and value of `config set`.
 | `web-port` | `0` (off) | Serve the dashboard over HTTPS on the tailnet at this port ([networking.md](networking.md#the-dashboard)). |
 | `edge-url` | off; setup and install set `https://edge.cloudfield.ai` | The edge the server enrolls with, through which people sign in and join with GitHub. Empty, nobody new joins, and only tailnet logins and devices that signed in before reach the server, at its address. An invited GitHub account reaches the server through it from every device it signs in on ([edge.md](edge.md#access-policy)). The retired `edge-access` key is ignored. |
 | `edge-reviewer` | off | A connector authorized by the edge's [reviewer account](edge.md#reviewer-account) acts as the member an admin binds it to with `cfd member link --reviewer <login> <member-id>`. |
+| `provisioning-file` | off | The provisioning file of a server a program made. The server takes its first owner from the signed owner statement in it and has no claim codes ([edge.md](edge.md#a-server-a-program-made)). |
 | `assistant-sandbox` | off | Run each member's Assistant with no shell or file tools and no network but its agent's own hosts ([assistant.md](assistant.md#with-assistant-sandbox-on)). |
 | `assistant-wake` | off | Let each member's Assistant look at their sessions' needs while they are away and prepare picks. Needs `assistant-sandbox`: the server refuses to start with `assistant-wake` on and `assistant-sandbox` off. |
 | `assistant-access` | off | Let each member's assistant use the reads [What it reads](assistant.md#what-it-reads) lists. Off, its tools do not list them and the server refuses them. |
@@ -1014,14 +1015,20 @@ after the key and value of `config set`.
 | `assistant-actions` | off | Let each member's assistant offer, each on a card you approve, the actions [What it does on a card](assistant.md#what-it-does-on-a-card) lists. Needs `assistant-access`: with this on and that off, the server refuses to start with `-assistant-actions needs -assistant-access: turn both on, or neither`. With `assistant-memory` also on, members can [edit their memory as files](assistant-memory.md#edit-your-memory-as-files). |
 | `tailnet-sign-in` | on; setup writes `false` on a server where no member has a tailnet login | When tailscaled runs on the host, a member who joined by tailnet login before GitHub sign-in signs in by it, over SSH and on the dashboard ([networking.md](networking.md#who-is-let-in)). A tailnet login admits nobody new. `false` leaves signed-in devices as the only way in, over the tailnet too, and cannot be combined with `web-port`. The retired `tailnet-require-key = true` reads as `false`; `tailnet-require-key = false` and `tailnet-auto-join` are ignored. |
 | `operator-file` | off | Path to the root-owned JSON file for [operator-managed servers](#operator-managed-servers). |
+| `operator-membership` | off | Answer [membership lookups](#look-up-a-members-role) on `operator.sock`. Needs `operator-file`: without it the server refuses to start. |
 | `run-cpus`, `run-memory`, `run-pids` | 8 CPUs (at most the host's), 8 GiB, 4096 | Ceilings per session and member environment, not reservations. |
 | `min-free-disk` | `0` (5% of the filesystem, 5 to 20 GiB) | Free-space reserve the server's own writes leave free and below which a VM session's home takes no new space. With `session-runtime vm`, new sessions are refused that far plus the save band above it, and the writes the server can skip need 4 GiB more ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). Negative turns every one of these checks off. |
 | `run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced Claude Code session keeps its container running before Cloudfield stops it until its next use, and how long an idle session VM runs before it falls asleep ([Idle sleep](failure-handling.md#idle-sleep)). A value you set applies to both. `0` keeps every session awake. |
 | `vm-unload-after` | `1h` | How long a sleeping session VM stays paused in memory, where it wakes in milliseconds, before Cloudfield saves it to disk; sooner when the host is short of memory ([Sessions in VMs](failure-handling.md#sessions-in-vms)). `0` saves it as it falls asleep. |
+| `sleep-waiting-sessions` | off | Let a session VM that only waits fall asleep after `run-sleep-after`: an Enhanced session that is **Disconnected**, and an Enhanced session whose agent waits for your answer to a request, which stays paused in memory with the request until your answer wakes it ([Sessions in VMs](failure-handling.md#sessions-in-vms)). |
 | `run-release-after` | `48h` | How long an open session goes unused before Cloudfield commits its work to its branch and removes its sandbox, with the files git ignores and its processes. The session stays open, and its next message, mail or **Resume** starts a new sandbox ([Idle release](failure-handling.md#idle-release)). `0` releases nothing on the clock; low disk still releases sleeping sandboxes, and `run-disk` any sandbox. |
+| `finished-release-after` | `0` (off) | How long after its agent reported finished, its last use and its last work a sleeping session's sandbox is released, as `run-release-after` releases one ([Release after an agent finishes](failure-handling.md#release-after-an-agent-finishes)). The server keeps the sandbox until it verifies the saved work and can retry a start that has to wait for capacity. |
+| `helper-release-after` | `0` (off) | The same for a subsession, counted from when its parent's agent read its report. One whose report was not read waits `finished-release-after`. |
+| `usage-metrics` | off | Record awake sessions and disk use and serve [team usage totals](#read-team-usage) on a local socket. [Individual records](privacy.md#optional-team-usage-records) persist after session deletion. |
 | `run-disk` | `0` (32 GiB) | The disk one session's sandbox is held to, in bytes, saved memory included; Docker run inside a container session is not counted. At it Cloudfield commits the work to the branch and removes the sandbox; the session stays open, and only a person's **Resume** starts a new one, or a Background session ends ([Disk limit per session](failure-handling.md#disk-limit-per-session)). Negative sets no limit; sizes are still measured and shown. |
 | `browser-image` | `ghcr.io/3xdevops/cloudfield-browser:<release>` when the release's `aether-release.json` lists it, else `ghcr.io/3xdevops/aether-browser:<release>` ([the standard image](environments.md#the-standard-image) says how the server decides) | The image a session's **Browser** tab starts from. Set it and updates stop moving it. `CLOUDFIELD_BROWSER_IMAGE` in the env file sets it when neither `server.conf` nor the command line does; `AETHER_BROWSER_IMAGE` still works. |
 | `conflict-coordination` | on | Let overlapping sessions message each other ([coordination.md](coordination.md)). |
+| `awake-settings` | off | Let a super admin bound how many sessions are awake at once and the CPU kept for each ([Awake sessions](environments.md#awake-sessions)). While off, `server.awake_settings` and `server.awake` are refused and the dashboard shows neither the settings nor a waiting launch's list of awake sessions. Settings saved while it was on stay in force: clear them before turning it off. |
 | `assistant-memory` | off | Let the Assistant keep memory and rules ([assistant-memory.md](assistant-memory.md)). While off, the Assistant's preferences work as before and nothing is written to the memory tables. When on, each start brings every member's preferences into their memory as rules; switching off again shows each member the preferences they last saw. |
 | `assistant-screens` | off | With `assistant-memory` on, let the Assistant also recommend an option on a question, put questions in an order and offer a button that opens a place in the app ([assistant-memory.md](assistant-memory.md#recommendations-orders-and-buttons)). Off, it shows rule chips only. |
 | `assistant-team` | off | Keep this off. Startup with Team lookups on requires `assistant-memory` and active Assistant context checks. The server otherwise refuses to start with `server: -assistant-team requires -assistant-memory` or `server: -assistant-team requires active Assistant context checks`. |
@@ -1029,6 +1036,7 @@ after the key and value of `config set`.
 | `durable-commits` | off | Sync database and event writes, terminal output and conversation records to disk before reporting success or sending them to clients. Each write can take longer. If storage fails, terminal output stops or the agent refuses new prompts. Correct the storage error and restart the session. An item that cannot fit in conversation history leaves a warning. Enable with `sudo cfd-server config set durable-commits true` and restart the server. |
 | `carry-git-work` | off | When a sandbox is removed, copy the checkout's stashes, local tags, notes, other refs, linked worktree heads and the commits of an unfinished merge or rebase to the session's private archive, and put them back in its next sandbox, instead of keeping the checkout for them ([Carried git work](failure-handling.md#a-kept-checkout)). |
 | `git-view` | on | Run every git over a session checkout, its history or their scratch folders in a view of that checkout alone ([security.md](security.md#the-agent-container)). The server does not start when git cannot start in a view; the error names the step or file. A server that does not run as root, or runs in a container whose profile forbids mounts, needs it off; then staging git is no longer limited to the checkout's own objects, every start logs `staging git is not confined` and `cfd-server status` says so. The server writes the key only when you run `config set git-view` or name it to `install`. A build older than this option refuses to start while the file holds it (`serversetup: unknown option "git-view"`); before installing one by hand, remove the line: `sudo sed -i '/^git-view = /d' "$(cfd-server config path)"`. |
+| `limit-notices` | off | Tell a session's agent, in its inbox, when the kernel kills a process at the session's memory limit, once per limit, and answer `cloudfield-internal size` ([coordination.md](coordination.md#limit-notices-and-the-sessions-size)). |
 
 API keys for key-based agents go in `/etc/aether/aether-server.env`, which the
 unit loads. A member's agent logins live in their home
@@ -1037,6 +1045,48 @@ live under `logins/` in the [data directory](#what-lives-in-the-data-directory).
 The unit runs the server as root, since Docker access is root-equivalent
 anyway. Its header comment explains how to run
 unprivileged; then every image needs a root user and self-update is off.
+
+### Read team usage
+
+Enable recording only after the team’s admin has agreed to collect these
+totals. On the server, with the default data directory, run
+
+```sh
+sudo cloudfield-server config set usage-metrics true
+sudo systemctl restart cloudfield-server
+sudo curl --unix-socket /var/lib/aether/usage.sock http://localhost/v1/usage
+```
+
+The server opens `usage.sock` for its own user after session recovery.
+The socket returns only team totals. The response has `version` 1 and
+`rows` in date order. Each row covers one UTC `day` or `week` from `start`
+(YYYY-MM-DD). Today’s totals can change.
+
+- `builders` counts approved members who can launch in at least one
+  workspace, at the lowest count recorded in the period. If fewer than
+  three can launch now, only completed weeks appear, starting Monday.
+  A week that recorded fewer than three stays weekly even after more join.
+  Until the week ends, `rows` can be empty.
+- `peak_awake` is the most sessions awake together. `awake_session_hours`
+  adds up the time each held a place, including subsessions. Two sessions
+  awake for half an hour each contribute one hour. The server saves open
+  intervals every minute. After a restart, surviving sessions continue
+  across the gap. Missing sessions stop at the last saved observation.
+  Disabling recording ends all open usage intervals at that observation.
+- Add `controller_gb_days` and `session_gb_days` for total disk use.
+  Each daily reading contributes one GB-day per billion bytes. The server
+  measures files under `data-dir` once, assigning session disks, checkouts
+  and scratch files to sessions. It includes their Docker writable layers.
+  Shared bases count once on the server. Sparse VM disks count written blocks.
+  `disk_readings` counts complete days. If a session tree exceeds the
+  depth or entry limit, `partial_disk_readings` counts those days separately.
+  The totals include the bytes measured before the limit and are then
+  lower bounds. Other failures retry after five minutes, doubling up to
+  one hour. A day the server missed has no reading.
+
+To stop recording, set `usage-metrics` to `false` and restart the service.
+The server [keeps existing records indefinitely](privacy.md#deleting-your-data),
+including session IDs, member IDs and timestamps.
 
 ### Operator-managed servers
 
@@ -1072,11 +1122,15 @@ Each limit is optional and takes a positive integer. The server caps
 each new session at `vcpus` and `memory_bytes`, even for a super admin.
 A smaller local limit still applies. The file cannot request more virtual
 CPUs than the machine has. These checks do not limit the combined CPU
-or memory of running sessions. The server accepts and reports
-`awake_sessions` and `disk_bytes` but does not yet enforce them.
+or memory of running sessions. A start past `awake_sessions` waits as
+one past `max_awake_sessions` does
+([awake sessions](environments.md#awake-sessions)), on any server, with
+or without the `awake-settings` option. The server accepts and reports
+`disk_bytes` but does not yet enforce it.
 
 With `operator-owns` true, members including super admins cannot change
-session limits, machine assignments, or the server release or channel.
+session limits, the awake settings, machine assignments, or the server
+release or channel.
 A refused change says `set by your operator`.
 
 Optional `settings` entries include `boot_vcpus` and `boot_memory_bytes`
@@ -1121,6 +1175,121 @@ sudo curl --fail-with-body --unix-socket /var/lib/aether/operator.sock \
 Reboot only after a successful response. A failed request reopens
 admission. Fix the reported error and retry. A runtime that cannot save
 a session VM prevents preparation.
+
+#### Hold one session
+
+A hold pauses one session and leaves every other session running. Only
+this socket sets or releases one. Holds are stored: unsetting
+`operator-file` removes the socket and leaves every existing hold in
+force, so release them first.
+
+Set `run_id` to the session's id, such as `run_id=run-1a2b3c4d5e`.
+
+```sh
+sudo curl --fail-with-body --unix-socket /var/lib/aether/operator.sock \
+  -X POST -d '{"source":"provider","reason":"Held for review, ticket 1234"}' \
+  "http://localhost/v1/sessions/${run_id:?}/hold"
+```
+
+`source` is `provider` or `detector`. `reason` is one line of 1 to 200
+bytes that the session's members read. The session's sandbox is frozen in
+memory as [`cfd pause`](teams.md) freezes it. A session that is asleep,
+has no sandbox or has ended is held as it is. While the hold lasts no
+message, watch, schedule or member wakes, resumes or reopens the session,
+across server restarts too. Mail sent to it is kept. The session shows as
+paused with `Paused by the operator: <reason>`, also after it has ended.
+A held session's sandbox is not released while it is unused, and a
+`cfd free` of it is refused. Ending a held session whose VM does not
+run keeps its checkout as it is: the VM is not started to save it.
+
+`503` means the hold is recorded and already refuses every wake, but the
+sandbox is not proved frozen yet: the session was launching, starting,
+waking or busy with another operation, or the runtime has not answered
+the freeze. Send the same request again. The server also tries again
+about once a minute, and freezes the sandbox once the session runs and
+the runtime answers. After a restart a request waits until the server
+has recovered its sessions. `404` is an unknown session. `409` is a
+refused value, with the reason in the body.
+
+| Source | Who ends the hold |
+| -- | -- |
+| `provider` | You, with a release. A member's resume answers `Paused by the operator: <reason>. Only the operator can resume it.` |
+| `detector` | You, or a member with the admin or super admin role who resumes the session: the hold ends when that resume works, and stays when it is refused. Other members read `Paused by the operator: <reason>. An admin can resume it.` |
+
+A second hold on a held session replaces its source and reason, except
+that `detector` never replaces `provider`.
+
+```sh
+sudo curl --unix-socket /var/lib/aether/operator.sock \
+  http://localhost/v1/sessions/holds
+sudo curl --fail-with-body --unix-socket /var/lib/aether/operator.sock \
+  -X POST -d '{"reason":"Review closed, ticket 1234"}' \
+  "http://localhost/v1/sessions/${run_id:?}/release"
+```
+
+A release needs a reason. It resumes a sandbox the hold froze. A session
+its member had paused before the hold stays paused, and a sleeping one
+wakes on its next use. Each hold, release and admin resume is written to
+the audit log as `operator.hold` or `operator.release` with the session,
+source and reason.
+
+To pause a session that any member who steers it may resume, post a
+reason to `pause-unattended` instead:
+
+```sh
+sudo curl --fail-with-body --unix-socket /var/lib/aether/operator.sock \
+  -X POST -d '{"reason":"no one has used it for 12 hours"}' \
+  "http://localhost/v1/sessions/${run_id:?}/pause-unattended"
+```
+
+The session shows as paused with `Paused by the operator: <reason>.
+Resume the session to continue.` until `cfd resume <session>`. The
+request is refused with `409` for a session that is held, already
+paused, asleep, starting or without a sandbox. It is written to the
+audit log as `operator.pause`.
+
+#### Look up a member's role
+
+A program on the server can ask which role a sign-in account holds. The
+lookup is off until you turn it on:
+
+```sh
+sudo cfd-server config set operator-membership true
+sudo systemctl restart cloudfield-server
+sudo curl --fail-with-body --unix-socket /var/lib/aether/operator.sock \
+  -d '{"team":"tabcdefghijkl","provider":"github","subject":"1234567"}' \
+  http://localhost/v1/membership
+```
+
+The request holds exactly `team`, `provider` and `subject`, as strings,
+in at most 4096 bytes. `team` is the operator file's `team_id`. For
+`github`, `subject` is the account's numeric user id, written in decimal
+with no sign or leading zero.
+
+```json
+{"team":"tabcdefghijkl","provider":"github","subject":"1234567","member":{"role":"admin","revision":"0123456789abcdef0123456789abcdef"}}
+```
+
+`role` is `viewer`, `collaborator`, `admin` or `super_admin`. `member` is
+`null` when no member has that account. `revision` is 1 to 128 visible
+ASCII characters with no meaning of their own: compare it for equality
+only. It stays the same across reads, restarts and changes to other
+members, and is replaced in the same database transaction as a change to
+this member's role or approval, a merge, or the account being removed and
+added again, also with the same role. A role that changed and changed
+back between two reads therefore shows a different revision.
+
+| Status | Meaning |
+| -- | -- |
+| `400` | The request is not the three strings above. |
+| `404` | `operator-membership` is off. |
+| `409` | `team` is not this server's team. |
+| `503` | No operator file has been accepted, or the membership is not certain: the member waits for approval, or the stored role or revision cannot be read. Treat it as no answer, never as absence. |
+
+The server does not log or keep the account it was asked about. The
+revision describes this server's database only. It does not tell you
+that the database was restored from a backup or replaced: a caller that
+must know which copy answers checks that separately.
 
 ### Keep the server reachable under load
 
@@ -2289,6 +2458,7 @@ The server keeps all its state in `/var/lib/aether`, or the `data-dir` you set.
 | `push/` | The Web Push key, `vapid_key.pem`. Each device's subscription is tied to it. |
 | `slack/` | The Slack bot's `app-token` and `bot-token` ([slack.md](slack.md)). |
 | `preference-tombstones` | A file of deleted preferences, kept beside the database so that restoring an older database does not bring them back. |
+| `artifacts/`, `artifact.key` | Encrypted session recovery points and their key. The key must stay with the controller. Back up both with the database. |
 | `repos/` | One bare git repository per workspace. Inside each, `saved/<run-id>.git` is a session's private archive: its saved branches and, with `carry-git-work`, its carried git work. Back it up with its repository. |
 | `checkouts/` | One git worktree per session, and each session's recorded diff history in `<run-id>.diffsnap/`. With `session-runtime vm`, `<run-id>/` holds the session's checkout disk instead of a worktree. |
 | `transcripts/` | Terminal recordings and Enhanced conversation logs, kept until you delete the session. The recording of an Environment terminal tab named `login-…`, where a default login's sign-in runs, is deleted when the tab ends ([privacy.md](privacy.md#agent-logins)). |
@@ -2328,6 +2498,24 @@ members saved; they are sparse disks, so copy them with `tar --sparse` or
 `cp --sparse=always`. Like containers, each VM's own disks and saved memory
 are left out: a recovered server keeps those sessions' branches and history,
 and resumes them only in new sandboxes.
+
+With `carry-git-work` and `durable-commits` enabled together on a VM server,
+back up `artifacts/` and `artifact.key` with the server database. Restore
+all three together to recover both session databases and parked checkout
+images. Anyone with the key and files can read the disks.
+
+Deleting a session drops its recovery records. The server removes an
+encrypted block only after it is over 30 days old and two scans at least
+24 hours apart find it unused. Blocks shared by other sessions stay.
+Existing backup archives keep their own copies.
+
+For a local session with no state directory, the server tries the newest
+recovery point for its agent databases, then the preceding one. If neither
+can be verified, the session stays stopped. If the server reports a
+missing `disk.img` in an existing directory, stop the server and move that
+directory aside intact. Restart and retry the session. A carried sandbox's
+separate scratch disk is discarded when the sandbox is removed.
+
 Outside the data directory, also back up `/etc/aether/server.conf`, the
 server's options (and `/etc/cloudfield/server.conf` where it exists, or the
 file a `--config` in the unit names), and `/etc/aether/aether-server.env`, the API keys of
@@ -2451,8 +2639,9 @@ and any saved Docker images separately as described above.
 
 The archive includes the database and its write-ahead log from the same
 snapshot as the repositories, homes, conversations, VM session state
-disks, artifacts and saved VM environments. It omits running sandboxes,
-live checkouts and work that has yet to reach the server. It skips sockets
+disks, artifacts, the local recovery key and saved VM environments. It
+omits running sandboxes, live checkouts and work that has yet to reach the
+server. It skips sockets
 and omits named pipes and device nodes in homes, Assistant data,
 transcripts and login directories. If a kept
 checkout blocks the backup, [resume the session and save its work](failure-handling.md)
@@ -2482,6 +2671,9 @@ expanded data. Restore checks the digest, host key and database
 before publishing the directory. It stops if a host still needs to report
 or a session has a remote placement. Keep the archive and the original
 data directory intact if a check fails.
+
+Saved branches and carried Git work use the restored workspace's Git
+objects. The original data directory can stay offline.
 
 Restore starts no services. Before starting the recovered server, restore
 its configuration and the latest `preference-tombstones` file if available.

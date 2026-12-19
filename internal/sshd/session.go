@@ -125,6 +125,10 @@ func (s *Server) handleSession(ctx context.Context, member domain.MemberID, nc s
 				handler = func() { s.serveDevelopmentBrowser(ctx, member, sshConn{Channel: ch, abort: abortConn}) }
 			case protocol.SubsystemDevArtifact:
 				handler = func() { s.serveDevelopmentArtifact(ctx, member, sshConn{Channel: ch, abort: abortConn}) }
+			case protocol.SubsystemParkExport:
+				if s.parkControls() != nil {
+					handler = func() { s.serveParkExport(ctx, member, sshConn{Channel: ch, abort: abortConn}) }
+				}
 			case protocol.SubsystemSync:
 				handler = func() { s.serveSync(ctx, member, ch) }
 			case protocol.SubsystemRunSSH:
