@@ -1,10 +1,11 @@
 import { Fragment, type ReactNode, useEffect, useState } from 'react'
 import { AgentsError, offersAgents, SubsessionAgents } from '@/components/launch/subsession-agents'
 import { Callout } from '@/components/ui/callout'
-import { Checkbox } from '@/components/ui/checkbox'
+import { Switch } from '@/components/ui/switch'
 import type { Api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import type { ChildLimits, ChildSettingsParams } from '@/lib/types'
+import { HowItWorks } from '@/components/ui/collapsible'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { saveChildSettings, useChildSettings, useChildSettingsRead } from '@/store/children'
@@ -15,7 +16,7 @@ export const childRunsLabel = 'Let my sessions start subsessions'
 const scope: [string, string][] = [
   ['Allows', "An agent in one of your sessions starts another agent as a subsession, on your account or one shared with you, then messages it and receives its result. You own every subsession."],
   ['Limits', "The workspace budget and the workspace's subsession limits apply to every subsession."],
-  ['One session', "Options → Subsessions in the launch dialog, or More → Allow subsessions on a session, overrides this for that session."],
+  ['One session', "Options > Subsessions in New session, or More > Allow subsessions on a session, overrides this for that session."],
 ]
 
 export function limitsText(limits: ChildLimits): string {
@@ -46,7 +47,7 @@ function WorkspaceLimits({ client }: { client: Api }) {
   const workspaceID = useStore((s) => s.activeWorkspace)
   const name = useStore((s) => s.workspaces[s.activeWorkspace]?.name)
   const text = useChildLimitsText(client, workspaceID)
-  return <SettingRow id="child-limits" label={`Limits in ${name ?? workspaceID}`} help={`${text} An admin changes these in the workspace settings.`} />
+  return <SettingRow id="child-limits" label={`Limits in ${name ?? workspaceID}`} help={`${text} An admin sets this in workspace settings.`} />
 }
 
 export function ChildRunsSection({ client }: { client: Api }) {
@@ -73,32 +74,34 @@ export function ChildRunsSection({ client }: { client: Api }) {
   const help = settings === null
     ? readError ? null : 'Reading the setting…'
     : settings.enabled
-      ? 'On by default. Agents in your sessions may start subsessions.'
-      : 'Off. An agent that tries to start a subsession is refused.'
+      ? 'On by default. Agents may start other agents as subsessions, which you own.'
+      : 'An agent that tries to start a subsession is refused.'
 
   return (
-    <SettingsSection title="Subsessions" id="child-runs" scope="Your account">
+    <SettingsSection title="Subsessions" id="child-runs">
       <SettingRow
         label={childRunsLabel}
         labelFor="settings-child-runs"
         help={help}
         control={(
-          <Checkbox
+          <Switch
             id="settings-child-runs"
             checked={settings?.enabled === true}
             disabled={disabled}
-            onCheckedChange={(checked) => change({ enabled: checked === true })}
+            onCheckedChange={(checked) => change({ enabled: checked })}
           />
         )}
       >
-        <dl aria-label="What subsessions cover" className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-ui-sm [&_dt]:text-muted">
-          {scope.map(([term, text]) => (
-            <Fragment key={term}>
-              <dt>{term}</dt>
-              <dd className="min-w-0">{text}</dd>
-            </Fragment>
-          ))}
-        </dl>
+        <HowItWorks>
+          <dl aria-label="What subsessions cover" className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 [&_dd]:text-text">
+            {scope.map(([term, text]) => (
+              <Fragment key={term}>
+                <dt>{term}</dt>
+                <dd className="min-w-0">{text}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        </HowItWorks>
         {(error ?? readError) && <Callout tone="failed" role="alert">{error ?? readError}</Callout>}
         {readError && settings === null && (
           <TryAgain onClick={() => { useChildSettings.setState({ error: null }); setAttempt((n) => n + 1) }} />
@@ -108,7 +111,7 @@ export function ChildRunsSection({ client }: { client: Api }) {
         <SettingRow
           label="Subsession agents"
           labelFor="settings-child-agents"
-          help="The agents and accounts subsessions may use. Turn off an agent you do not want, or an account whose subscription no longer works."
+          help="The agents and accounts subsessions may use."
           control={<SubsessionAgents id="settings-child-agents" settings={settings} disabled={busy} client={client} />}
         >
           <AgentsError settings={settings} />

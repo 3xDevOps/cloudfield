@@ -25,7 +25,7 @@ describe('automatic updates setting', () => {
     })
     render(<AutoUpdateRow client={client} />)
     expect(screen.getByRole('radio', { name: 'When idle' }).getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByText(/once no session is working, no terminal is attached and no SSH connection into a session is open/)).toBeDefined()
+    expect(screen.getByText(/Installs once no session works and no terminal or SSH is open/)).toBeDefined()
     fireEvent.click(screen.getByRole('radio', { name: 'Off' }))
     await waitFor(() => expect(client.serverAutoUpdateSet).toHaveBeenCalledWith('off'))
     expect(await screen.findByText('The update to v0.9.0-nightly.13 the server had scheduled itself was cancelled.')).toBeDefined()

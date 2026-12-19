@@ -65,7 +65,7 @@ export function FolderHeader({ folder, phone, onNew }: { folder: Folder; phone?:
         ? add && <span className="self-start">{add}</span>
         : (
           <div className="flex min-h-7 items-center justify-between gap-2">
-            <SectionLabel as="h3" tabIndex={-1} data-list-heading className="outline-none">{`${folder.label} · ${folder.count}`}</SectionLabel>
+            <SectionLabel as="h3" tabIndex={-1} data-list-heading className="outline-none">{folder.label} <span className="tabular-nums">{folder.count}</span></SectionLabel>
             {add}
           </div>
         )}

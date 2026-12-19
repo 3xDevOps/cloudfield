@@ -214,7 +214,7 @@ it('shows the universal URL without minting a code when signing in replaces it, 
 it('shows the server’s own URL with how to link GitHub, and still asks for a code', async () => {
   show({ connectorList: vi.fn().mockResolvedValue({ connectors: [], url: own, universal_url: universal }) })
   expect(await screen.findByText(own)).toBeTruthy()
-  expect(screen.getByText(/Profile › Sign-ins › Link a GitHub account/)).toBeTruthy()
+  expect(screen.getByText(/Profile > Sign-ins > Link a GitHub account/)).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Get a code' })).toBeTruthy()
 })
 

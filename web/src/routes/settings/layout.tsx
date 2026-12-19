@@ -1,25 +1,58 @@
-import { type ReactNode, useId } from 'react'
-import { Badge } from '@/components/ui/badge'
+import { type ComponentType, type ReactNode, useId } from 'react'
+import { AppWindow, Monitor, Shield, Smartphone } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
-export function SettingsSection({ title, id: sectionID, heading = 'h3', scope, tone, children }: {
+/** A settings card: rows on the panel's fill, read by the card's ring and lit edge, divided by hairlines. */
+export const settingsCard = 'flex min-w-0 flex-col divide-y divide-seam overflow-hidden rounded-card border border-transparent bg-canvas shadow-card'
+
+/** A quiet block of facts or a note inside a row. */
+export const well = 'rounded-control bg-soft px-3 py-2.5 text-ui-sm ring-1 ring-seam'
+
+const scopeIcons: Record<string, ComponentType<{ className?: string }>> = {
+  'This browser': AppWindow,
+  'This device': Smartphone,
+  'This computer': Monitor,
+  'Admins only': Shield,
+  'Super admins only': Shield,
+}
+
+/** A card of settings rows under a heading; `scope` says where its settings apply when that is not the person. */
+export function SettingsSection({ title, id: sectionID, heading = 'h3', scope, description, tone, children }: {
   title: string
   id?: string
   heading?: 'h2' | 'h3'
   scope?: string
+  description?: ReactNode
   tone?: 'danger'
   children: ReactNode
 }) {
   const id = useId()
   const Heading = heading
+  const ScopeIcon = scope ? scopeIcons[scope] : undefined
   return (
-    <section id={sectionID} aria-labelledby={id} className="group/section flex min-w-0 scroll-mt-4 flex-col gap-2">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <Heading id={id} tabIndex={-1} className="text-title outline-none">{title}</Heading>
-        {scope && <Badge>{scope}</Badge>}
+    <section id={sectionID} aria-labelledby={id} className="group/section flex min-w-0 scroll-mt-4 flex-col gap-2.5">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+          <Heading id={id} tabIndex={-1} className="text-title text-text outline-none">{title}</Heading>
+          {scope && (
+            <span className="inline-flex items-center gap-1.25 self-center text-ui-sm text-muted">
+              {ScopeIcon && <ScopeIcon aria-hidden className="size-3 shrink-0" />}
+              {scope}
+            </span>
+          )}
+        </div>
+        {description && <div className="max-w-145 text-ui text-muted">{description}</div>}
       </div>
-      <div className={cn('flex min-w-0 flex-col divide-y divide-seam rounded-panel border transition-colors group-data-highlight/section:bg-hover motion-reduce:transition-none', tone === 'danger' ? 'border-state-failed/40' : 'border-seam')}>{children}</div>
+      <div
+        className={cn(
+          settingsCard,
+          'transition-colors group-data-highlight/section:bg-hover motion-reduce:transition-none',
+          tone === 'danger' && 'ring-1 ring-state-failed/33',
+        )}
+      >
+        {children}
+      </div>
     </section>
   )
 }
@@ -44,7 +77,7 @@ export function SettingRow({
 }) {
   const Caption = labelFor ? 'label' : 'p'
   return (
-    <div id={id} className="flex min-w-0 scroll-mt-4 flex-col gap-3 px-4 py-3 transition-colors data-highlight:bg-selection motion-reduce:transition-none">
+    <div id={id} className="flex min-w-0 scroll-mt-4 flex-col gap-2.5 py-3 pr-3 pl-3.5 transition-colors data-highlight:bg-selection motion-reduce:transition-none">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <div className="flex min-w-0 flex-[1_1_10rem] flex-col gap-0.5">
           <Caption htmlFor={labelFor} className="text-ui font-medium text-text">{label}</Caption>

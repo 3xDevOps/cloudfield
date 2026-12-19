@@ -95,13 +95,13 @@ describe('watches in settings', () => {
     const list = await screen.findByRole('list', { name: 'Active watches' })
     const rows = within(list).getAllByRole('listitem')
     expect(rows).toHaveLength(2)
-    expect(rows[0]!.textContent).toContain('Cannot check · CI finished')
+    expect(rows[0]!.textContent).toContain('Cannot check / CI finished')
     expect(rows[0]!.textContent).toContain('GitHub refused the token: 401 Bad credentials')
-    expect(rows[0]!.textContent).toContain('PR #12 · acme/app')
-    expect(rows[1]!.textContent).toContain('Watching · Needs you, Finished')
+    expect(rows[0]!.textContent).toContain('PR #12 in acme/app')
+    expect(rows[1]!.textContent).toContain('Watching / Needs you, Finished')
     expect(rows[1]!.querySelector('[data-slot="status-mark"] svg')!.getAttribute('class')).not.toContain('animate')
     expect(rows[1]!.textContent).toContain('Last notice: fix the login redirect needs you')
-    expect(rows[1]!.textContent).toContain('Session · Kept by the assistant')
+    expect(rows[1]!.textContent).toContain('SessionKept by the Assistant')
     expect(rows[0]!.textContent).not.toContain('Kept by')
     expect(screen.queryByText('old session')).toBeNull()
 
@@ -113,7 +113,7 @@ describe('watches in settings', () => {
   it('explains what a watch is when there are none', async () => {
     showSettings([])
     expect(await screen.findByRole('heading', { name: 'No watches yet' })).toBeDefined()
-    expect(screen.getByText(/after you close the dashboard, and notify you here and on your push devices/)).toBeDefined()
+    expect(screen.getByText(/after you close the dashboard, and notifies you when it changes/)).toBeDefined()
   })
 
   it('opens the detail from a row with what the server sees and where each notice went', async () => {
@@ -153,7 +153,7 @@ describe('watches in settings', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'fix the login redirect' })
     expect(within(dialog).getByText('Working: editing auth.go')).toBeDefined()
-    expect(within(dialog).getByText('Kept by the assistant')).toBeDefined()
+    expect(within(dialog).getByText('Kept by the Assistant')).toBeDefined()
     await within(dialog).findByText('Push delivered to 2 devices')
     expect(within(dialog).getByText('Held for quiet hours: Until 07:00 CET')).toBeDefined()
     expect(within(dialog).getByText('No push device - in-app only')).toBeDefined()
@@ -454,8 +454,8 @@ describe('watch notification preferences', () => {
       notifyPrefsSet: vi.fn(async (prefs) => ({ push: prefs.push ?? true, level: prefs.level ?? 'batched', digest: prefs.digest ?? { at: '09:00', tz: '' }, quiet_hours: prefs.quiet_hours, destinations: { push_devices: 2 } })),
     })
     render(<WatchNotifySection client={client} />)
-    expect(await screen.findByText(/Push to 2 devices · the desktop app while it is open · in-app on every dashboard/)).toBeDefined()
-    await user.click(screen.getByRole('checkbox', { name: 'Watch notifications on push devices' }))
+    expect(await screen.findByText(/Push to 2 devices, the desktop app while it is open and in-app on every dashboard/)).toBeDefined()
+    await user.click(screen.getByRole('switch', { name: 'Watch notifications on push devices' }))
     expect(client.notifyPrefsSet).toHaveBeenCalledWith({ push: false })
     expect(await screen.findByText(/Push is off/)).toBeDefined()
   })
@@ -467,8 +467,8 @@ describe('watch notification preferences', () => {
       notifyPrefsSet: vi.fn(async (prefs) => ({ push: prefs.push ?? true, level: prefs.level ?? 'batched', digest: prefs.digest ?? { at: '09:00', tz: '' }, quiet_hours: prefs.quiet_hours, destinations: { push_devices: 0 } })),
     })
     render(<WatchNotifySection client={client} />)
-    expect(await screen.findByText(/No push device subscribed · the desktop app/)).toBeDefined()
-    await user.click(screen.getByRole('checkbox', { name: 'Quiet hours' }))
+    expect(await screen.findByText(/No push device subscribed, the desktop app/)).toBeDefined()
+    await user.click(screen.getByRole('switch', { name: 'Quiet hours' }))
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
     expect(client.notifyPrefsSet).toHaveBeenCalledWith({ quiet_hours: { start: '22:00', end: '07:00', tz: zone } })
     expect(await screen.findByLabelText('Time zone')).toHaveProperty('value', zone)
@@ -482,8 +482,8 @@ describe('watch notification preferences', () => {
       pushStatus: vi.fn(async () => { throw new ApiError(503, 'push service not configured', codeUnavailable) }),
     })
     render(<WatchNotifySection client={client} />)
-    expect(await screen.findByText(/No push \(push service not configured\) · the desktop app/)).toBeDefined()
-    await user.click(screen.getByRole('checkbox', { name: 'Quiet hours' }))
+    expect(await screen.findByText(/No push \(push service not configured\), the desktop app/)).toBeDefined()
+    await user.click(screen.getByRole('switch', { name: 'Quiet hours' }))
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('unknown time zone')
     expect(alert.closest('#quiet-hours')).not.toBeNull()
@@ -501,11 +501,11 @@ describe('watch notification preferences', () => {
       notifyPrefsSet: vi.fn(async (p: NotifyPrefsSetParams) => (saved = { ...saved, level: p.level ?? saved.level, digest: p.digest ?? saved.digest, quiet_hours: p.quiet_hours })),
     })
     render(<WatchNotifySection client={client} />)
-    expect(await screen.findByRole('radio', { name: /^Blockers now, the rest every half hour.*\(default\)$/ })).toBeDefined()
-    expect(screen.getByText(/in one digest daily at 09:00/)).toBeDefined()
-    expect(screen.getByText(/in a digest on each half hour/)).toBeDefined()
-    expect(screen.getByText(/No device receives pushes yet; this takes effect once one does/)).toBeDefined()
-    await user.click(screen.getByRole('radio', { name: 'Blockers now, the rest daily' }))
+    expect(await screen.findByRole('radio', { name: /^Needs you now, the rest every 30 minutes.*Default$/ })).toBeDefined()
+    expect(screen.getByText('The rest in one digest at 09:00.')).toBeDefined()
+    expect(screen.getByText('The rest in a digest on each half hour.')).toBeDefined()
+    expect(screen.getByText(/No device receives pushes yet; this applies once one does/)).toBeDefined()
+    await user.click(screen.getByRole('radio', { name: 'Needs you now, the rest daily' }))
     // notify.prefs.set turns quiet hours off when they are left out.
     expect(client.notifyPrefsSet).toHaveBeenCalledWith({ level: 'blockers', quiet_hours: quiet })
     const time = await screen.findByLabelText(`Daily digest at (${away})`)
@@ -527,7 +527,7 @@ describe('watch notification preferences', () => {
     expect(await screen.findByText(/No push device subscribed/)).toBeDefined()
     notifyPrefsGet.mockResolvedValue({ push: true, level: 'batched' as const, digest: { at: '09:00', tz: '' }, destinations: { push_devices: 1 } })
     view.rerender(<WatchNotifySection client={client} subscriptions={1} />)
-    expect(await screen.findByText(/Push to 1 device ·/)).toBeDefined()
+    expect(await screen.findByText(/Push to 1 device,/)).toBeDefined()
   })
 
   it('does not claim the server lacks Web Push when push.status fails for another reason', async () => {

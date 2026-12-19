@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useState } from 'react'
 import { CapLine } from '@/components/assistant/setup/questions'
 import { OrdinaryLines, SetupScreen } from '@/components/assistant/setup/setup-screen'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogTitle, stickyFooterClass } from '@/components/ui/dialog'
-import { Radio, RadioGroup } from '@/components/ui/radio'
+import { ChoiceCard, RadioGroup } from '@/components/ui/radio'
 import { above, levelApi, levelLabel, levels, type LevelChange, type LevelGetResult, type LevelWorkspace } from '@/lib/assistant-level'
 import { carryAnswersFeature, setupApi, type SetupForm, type SetupOption } from '@/lib/assistant-setup'
 import { useIsMobile } from '@/lib/breakpoints'
@@ -17,7 +18,7 @@ import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 function setupState(form: SetupForm): string {
   const r = form.record
   if (!r) return 'Not answered'
-  if (r.outcome === 'answered') return `Answered · ${clockTime(r.answered_at ?? r.changed_at)}`
+  if (r.outcome === 'answered') return `Answered ${clockTime(r.answered_at ?? r.changed_at)}`
   if (r.outcome === 'kept') return 'Kept your earlier settings'
   if (r.outcome === 'card_shown') return 'Not answered'
   return 'Using the defaults'
@@ -43,14 +44,14 @@ function levelHelp(read: LevelGetResult): string {
   if (!read.level) return 'Not set'
   const applied = appliedEverywhere(read, read.level.level)
   return applied
-    ? `Saved: ${levelLabel(read.level.level)} · Applies: ${levelLabel(applied)}, the most your team allows`
+    ? `Saved: ${levelLabel(read.level.level)} / Applies: ${levelLabel(applied)}, the most your team allows`
     : levelLabel(read.level.level)
 }
 
 const viaNames: Record<string, string> = { dashboard: 'from the dashboard', cli: 'from the CLI' }
 
 function changeLine(c: LevelChange): string {
-  return `${clockTime(c.at)} · Level set to ${levelLabel(c.to)} · ${viaNames[c.via] ?? `via ${c.via}`}`
+  return `${clockTime(c.at)} / Level set to ${levelLabel(c.to)} ${viaNames[c.via] ?? `via ${c.via}`}`
 }
 
 /** What the setup's third question saved: its chips by name and the member's own line. */
@@ -68,7 +69,7 @@ function askFirstLine(form: SetupForm): string {
  * server refuses a raise from a connection without a signed-in device, which the dashboard the server serves never has,
  * so there it offers only the saved level and those below.
  */
-function LevelEditor({ read, base, onSaved, onCancel }: { read: LevelGetResult; base: number; onSaved: () => void; onCancel: () => void }) {
+function LevelEditor({ read, base, options, onSaved, onCancel }: { read: LevelGetResult; base: number; options: SetupOption[]; onSaved: () => void; onCancel: () => void }) {
   const level = read.level?.level ?? ''
   const capped = (id: string) => read.workspaces.length > 0 && read.workspaces.every((w) => above(id, w.max))
   const inPerson = useStore((s) => s.capabilities?.gateway !== 'server')
@@ -88,13 +89,13 @@ function LevelEditor({ read, base, onSaved, onCancel }: { read: LevelGetResult; 
     <>
       <RadioGroup aria-label="Level" aria-describedby={inPerson ? undefined : whyId} value={choice} onValueChange={setChoice} disabled={saving}>
         {levels.map((l) => (
-          <label key={l.id} className={cn('flex min-h-8 items-center gap-2 text-ui-sm coarse:min-h-11', raise(l.id) && 'text-muted')}>
-            <Radio value={l.id} disabled={raise(l.id)} />
-            {l.name}
-            {capped(l.id) && allowed && (
-              <span className="rounded-control bg-chrome px-1.5 py-0.5 text-ui-xs text-muted">Team limit: {allowed.name}</span>
-            )}
-          </label>
+          <ChoiceCard
+            key={l.id}
+            value={l.id}
+            disabled={raise(l.id)}
+            label={<>{l.name}{capped(l.id) && allowed && <Badge>Team limit: {allowed.name}</Badge>}</>}
+            description={options.find((o) => o.id === l.id)?.line}
+          />
         ))}
       </RadioGroup>
       {!inPerson && <p id={whyId} className="text-ui-sm text-muted">Raising your level needs the Cloudfield app or CLI on a signed-in device.</p>}
@@ -170,7 +171,7 @@ function LevelRows({ identity, generation, setUp, options, onSaved }: {
         {lines.length > 0 && <ul className="flex flex-col gap-0.5 text-ui-sm text-muted">{lines.map((l) => <li key={l}>{l}</li>)}</ul>}
         {cap && <CapLine cap={cap} />}
         {editBase !== null && (
-          <LevelEditor read={read} base={editBase} onCancel={() => setEditBase(null)} onSaved={() => {
+          <LevelEditor read={read} base={editBase} options={options} onCancel={() => setEditBase(null)} onSaved={() => {
             setEditBase(null)
             onSaved()
           }} />
@@ -236,9 +237,9 @@ function HowIWork({ identity }: { identity: string | null }) {
     setOpen(true)
   }
   return (
-    <SettingsSection title="How I work" id="how-i-work" scope="Your account">
+    <SettingsSection title="How I work" id="how-i-work">
       {form?.assistant_off && (
-        <div className="px-4 py-3">
+        <div className="py-3 pr-3 pl-3.5">
           <Callout role="status" tone="neutral" className="text-ui-sm">The Assistant is off. What you save here applies once you turn it on.</Callout>
         </div>
       )}

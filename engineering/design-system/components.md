@@ -20,7 +20,7 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Select | `Select`, `SelectTrigger`, `SelectContent`, `SelectItem` (`select.tsx`) | | [forms.md](forms.md#selects-and-comboboxes) |
 | Popover and its field trigger | `Popover`, `PopoverContent`, `PopoverFieldTrigger` (`popover.tsx`) | | [surfaces.md](surfaces.md#popovers) |
 | Checkbox | `Checkbox` (`checkbox.tsx`) | | [forms.md](forms.md#checkboxes) |
-| Radio, choice card | `RadioGroup`, `Radio`, `RadioMark` (`radio.tsx`) | `RadioMark` alone inside a card that is the radio item | [forms.md](forms.md#radios-and-choice-cards) |
+| Radio, choice card | `RadioGroup`, `Radio`, `ChoiceCard`, `RadioMark` (`radio.tsx`) | `ChoiceCard`: `label`, `description`; `RadioMark` alone inside a card that is the radio item | [forms.md](forms.md#radios-and-choice-cards) |
 | Switch | `Switch` (`switch.tsx`) | `size`: `compact` in list rows and dense panels | [forms.md](forms.md#switches) |
 | Segmented control | `RadioPills`, `RadioPillsItem` (`radio-pills.tsx`); the glide is `SlidingIndicator` (`sliding-indicator.tsx`) | | [controls.md](controls.md#segmented-controls) |
 | In-panel tabs | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent` (`tabs.tsx`) | `look`: `underline`, `segmented` | [controls.md](controls.md#tabs) |
@@ -40,10 +40,11 @@ its page in the same pull request. Never build a second copy of a part that has 
 | List row | `ListRow` (`list-row.tsx`) | | [surfaces.md](surfaces.md#rows-and-lists) |
 | Inset list | `InsetList`, `InsetListItem` (`inset-list.tsx`) | | [surfaces.md](surfaces.md#inset-list) |
 | Table | None yet: rows on a card | | [surfaces.md](surfaces.md#tables) |
-| Fold | `Collapsible`, `CollapsibleTrigger`, `CollapsibleContent` (`collapsible.tsx`) | | [surfaces.md](surfaces.md#folds) |
+| Fold | `Collapsible`, `CollapsibleTrigger`, `CollapsibleContent` (`collapsible.tsx`); the "How it works" fold is `HowItWorks` there | | [surfaces.md](surfaces.md#folds) |
 | Panel header | `PaneHeader` (`pane-header.tsx`) | | [surfaces.md](surfaces.md#panels) |
-| Page body | `PageBody` (`page-body.tsx`) | | [layout.md](layout.md#page-head) |
+| Page body | `PageBody` (`page-body.tsx`) | `width`: `settings` (a 658px column), `md`, `lg`, `xl` | [layout.md](layout.md#page-head) |
 | Group heading | `SectionLabel` (`section-label.tsx`) | | [tokens.md](tokens.md#scale) |
+| Settings section and row | `SettingsSection`, `SettingRow` (`web/src/routes/settings/layout.tsx`) | `SettingsSection`: `title`, `scope`, `description`, `tone="danger"`; `SettingRow`: `label`, `help`, `control`, `labelFor` | [layout.md](layout.md#page-templates) |
 | Dialog | `Dialog`, `DialogContent`, `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter` (`dialog.tsx`) | `DialogContent`: `variant` (`center`, `bottom`, `side`), `size` (`sm` 400px, `md` 480px, `lg` 640px) | [surfaces.md](surfaces.md#dialogs) |
 | Alert dialog | `AlertDialog`, `AlertDialogContent`, `AlertDialogAction`, `AlertDialogCancel` (`alert-dialog.tsx`); the confirm that holds open while the server works is `Confirm` (`web/src/components/confirm.tsx`) | `AlertDialogContent` `size` (`sm` by default); `AlertDialogAction` `variant` (`primary` by default, `danger` for a loss); `AlertDialogFooter` `escapeHint` (`false` while the action runs or where Escape keeps nothing); `Confirm` `tone="danger"` | [surfaces.md](surfaces.md#dialogs) |
 | Slide-out | `SlideOut` (`slide-out.tsx`) | | [surfaces.md](surfaces.md#sheets) |

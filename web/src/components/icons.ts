@@ -125,6 +125,7 @@ import {
   MousePointer2 as LucideMousePointer2,
   RotateCw as LucideRotateCw,
   Smartphone as LucideSmartphone,
+  AppWindow as LucideAppWindow,
   Tablet as LucideTablet,
   Bug as LucideBug,
   FileSymlink as LucideFileSymlink,
@@ -346,6 +347,7 @@ export const ChartGantt = icon(LucideChartGantt)
 export const MousePointer2 = icon(LucideMousePointer2)
 export const RotateCw = icon(LucideRotateCw)
 export const Smartphone = icon(LucideSmartphone)
+export const AppWindow = icon(LucideAppWindow)
 export const Tablet = icon(LucideTablet)
 export const Bug = icon(LucideBug)
 export const FileSymlink = icon(LucideFileSymlink)

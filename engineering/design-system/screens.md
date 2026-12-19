@@ -295,15 +295,23 @@ Who is on the server and what each may do; invitations; workspaces.
 Many small choices, grouped by whose they are: You, This computer, Server.
 
 - **Template:** Settings ([layout.md](layout.md#page-templates)). Its own navigation sits inside the main panel beside
-  the content: Search settings (`/`), the groups, and the sections of a long page under it.
-- **A page:** title and one line, then sections: a heading, one line, a card of rows. A control that saves at once shows
-  a tick; a failed save shows the server's error with Try again.
-- **Without asking** answers "what runs without asking you": your sessions' agents (Always allow tool requests with a
-  counted bar, "Allows 3 for you / asks you 4"), subsessions, your Assistant, what always asks, approval rules.
-- **Connections:** a directory grouped by job; each card has the service's mark, its state and the one action that fits.
-  **Watches:** a list sorted by what needs a look, each row with its Watching [switch](forms.md#switches).
-- A rule, host, connection or watch opens in the side panel beside its list. Agents leads to the Agents page; Usage is
-  under [Insights and Usage](#insights-and-usage).
+  the content: Search settings (`/`), then the pages in the groups You, This computer and Server. Entries that live on
+  another page (Members, Workspace settings, Session branch prefix) appear only in search and open that page.
+- **A page:** title and one line, then sections: a heading, an optional scope and line, a card of rows
+  ([layout.md](layout.md#page-templates)).
+- **Controls by job:** a setting that applies at once is a [switch](forms.md#switches); one of a few short options is
+  a [segmented control](controls.md#segmented-controls) (Theme with its icons, Text size); options that each need a
+  sentence are [choice cards](forms.md#radios-and-choice-cards) (How often, Automatic updates, Release channel, a
+  host's Mode, the Assistant's level). A choice that widens what runs without you (Let the assistant act without
+  asking, As soon as released, Nightly) confirms in a dialog first; Clear defaults, Revoke, Lift restriction and
+  Remove machine confirm too.
+- **States:** a read in progress says so in the row's help; a failed read shows the server's error where it happened,
+  with Try again; a failed save shows its error under its row and the control shows what the server holds.
+- **Wording:** at most one help line per row. How a setting behaves, what it covers and its edge cases sit in a
+  "How it works" fold under the row ([wording.md](wording.md#where-detail-goes)); the consequence of a risky choice
+  stays on the surface.
+- Rules, Memory, Watches and Machines keep their own lists inside the page; a rule's history and a watch's detail open
+  in a dialog.
 
 ## Onboarding
 

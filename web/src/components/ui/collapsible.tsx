@@ -48,3 +48,15 @@ export function CollapsibleContent({
     />
   )
 }
+
+/** The closed "How it works" fold under a help line: how a setting behaves, what it covers, its edge cases. */
+export function HowItWorks({ children }: { children: React.ReactNode }) {
+  return (
+    <Collapsible className="flex min-w-0 flex-col">
+      <CollapsibleTrigger className="-ml-1 min-h-6 w-auto self-start pr-1.5 text-ui-sm text-muted hover:text-text">How it works</CollapsibleTrigger>
+      <CollapsibleContent className="overflow-hidden">
+        <div className="flex min-w-0 flex-col gap-1 pt-1.5 text-ui-sm text-muted">{children}</div>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}

@@ -36,7 +36,7 @@ function untilPart(rule: MemberRule, title: (id: string) => string): string | un
 
 /** The caption under a rule's words: where it was said, why, until when, and how often it applied. */
 export function ruleCaption(rule: MemberRule, title: (id: string) => string): string {
-  if (rule.held) return [`Since ${day(rule.said_at)}`, rule.held_at && `words forgotten ${day(rule.held_at)}`, countPart(rule)].filter(Boolean).join(' · ')
+  if (rule.held) return [`Since ${day(rule.said_at)}`, rule.held_at && `words forgotten ${day(rule.held_at)}`, countPart(rule)].filter(Boolean).join(' / ')
   return [
     saidLine(rule.source, day(rule.said_at)),
     rule.reason && `because ${rule.reason}${rule.reason_by === 'assistant' ? ' (the Assistant’s summary)' : ''}`,
@@ -44,7 +44,7 @@ export function ruleCaption(rule: MemberRule, title: (id: string) => string): st
     countPart(rule),
     rule.state === 'off' && `off since ${day(rule.changed_at)}`,
     rule.unreached && 'Scoped to a workspace you no longer reach; not loaded',
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' / ')
 }
 
 /** "1 h 20 min": the age of the oldest call a rule holds. */
@@ -69,16 +69,13 @@ export function WaitingLine({ rule }: { rule: string }) {
   }
   return (
     <Callout tone="needs-you" className="text-ui-sm">
-      <span className="font-medium">Waiting on you: {cards.length} · oldest {waitAge(oldest)}</span>
-      {cards.map((card) => {
-        const run = (card.params as { run_id?: unknown } | null)?.run_id
-        return (
-          <span key={card.id}>
-            {' · '}
-            <Button variant="link" className="text-ui-sm" onClick={() => openCard(card.id)}>{typeof run === 'string' ? `Card on ${title(run)}` : card.summary}</Button>
-          </span>
-        )
-      })}
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+        <span className="font-medium">Waiting on you: {cards.length} / oldest {waitAge(oldest)}</span>
+        {cards.map((card) => {
+          const run = (card.params as { run_id?: unknown } | null)?.run_id
+          return <Button key={card.id} variant="link" className="text-ui-sm" onClick={() => openCard(card.id)}>{typeof run === 'string' ? `Card on ${title(run)}` : card.summary}</Button>
+        })}
+      </span>
     </Callout>
   )
 }
@@ -306,7 +303,7 @@ export function RuleRow({ rule, actions, workspaceName, selectable, selected, on
   })
 
   return (
-    <li id={`rule-${rule.id}`} data-rule={rule.id} className="flex min-w-0 scroll-mt-4 flex-col gap-1.5 px-3 py-3">
+    <li id={`rule-${rule.id}`} data-rule={rule.id} className="flex min-w-0 scroll-mt-4 flex-col gap-1.5 py-3 pr-3 pl-3.5">
       {mode !== 'edit' && <div className="flex items-start justify-between gap-3">
         {selectable && (
           <Checkbox aria-labelledby={wordsID} checked={selected} onCheckedChange={(checked) => onSelect?.(checked === true)} className="mt-0.5" />
@@ -367,8 +364,8 @@ export function HoldRow({ rule, actions }: { rule: MemberRule; actions: RowActio
   const title = useRunTitle()
   const sentence = rule.sentence ?? ''
   return (
-    <li id={`rule-${rule.id}`} data-rule={rule.id} data-hold className="flex min-w-0 scroll-mt-4 flex-col gap-1.5 bg-state-needs-you-soft/40 px-3 py-3">
-      <p className="text-ui font-medium text-text">Restriction kept · Review or lift</p>
+    <li id={`rule-${rule.id}`} data-rule={rule.id} data-hold className="flex min-w-0 scroll-mt-4 flex-col gap-1.5 py-3 pr-3 pl-3.5">
+      <p className="text-ui font-medium text-text">Restriction kept</p>
       <Badges rule={rule} />
       <p className="text-ui-sm text-text"><RuleSentence text={sentence} /></p>
       <p className="text-ui-sm text-muted">{ruleCaption(rule, title)}</p>
@@ -381,7 +378,7 @@ export function HoldRow({ rule, actions }: { rule: MemberRule; actions: RowActio
         <Confirm
           title="Lift this restriction?"
           description={<>Your Assistant will no longer “<RuleSentence text={sentence} />” because of it. Your other rules and the default still apply.</>}
-          action="Lift"
+          action="Lift restriction"
           onConfirm={async () => {
             await client.assistantMemoryRuleLiftHold(rule.id)
             lifted.current = true

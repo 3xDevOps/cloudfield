@@ -15,7 +15,7 @@ export function QuarantinedList({ entries, count, max, selected, onOpen }: { ent
   return (
     <>
       <div className="flex flex-col gap-1 px-3 pt-3 pb-2">
-        <SectionLabel as="h3" tabIndex={-1} data-list-heading className="outline-none">{`Quarantined · ${count} of ${max}`}</SectionLabel>
+        <SectionLabel as="h3" tabIndex={-1} data-list-heading className="outline-none">{`Quarantined: ${count} of ${max}`}</SectionLabel>
         <p className="text-ui-sm text-muted">Written after your Assistant read text from your team or from outside it. Never loaded and never shared until you keep it.</p>
         {count >= max && <p className="text-ui-sm text-state-needs-you">{`${max} of ${max}. New quarantined entries are refused until you keep or drop some.`}</p>}
       </div>
@@ -70,7 +70,7 @@ export function ReviewList({ entries, onOpen, onReview }: {
   return (
     <>
       <div className="flex flex-col gap-1 px-3 pt-3 pb-2">
-        <SectionLabel as="h3" tabIndex={-1} data-list-heading className="outline-none">{`Keep or remove · ${entries.length}`}</SectionLabel>
+        <SectionLabel as="h3" tabIndex={-1} data-list-heading className="outline-none">{`Keep or remove: ${entries.length}`}</SectionLabel>
         <p className="text-ui-sm text-muted">Unused for 60 days.</p>
       </div>
       <ul aria-label="Keep or remove" className="flex flex-col divide-y divide-seam border-t border-seam">

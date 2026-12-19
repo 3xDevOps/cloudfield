@@ -1,7 +1,8 @@
 import type * as React from 'react'
 import { cn } from '@/lib/utils'
 
-const widths = { md: 'max-w-3xl', lg: 'max-w-4xl', xl: 'max-w-6xl' } as const
+// `settings` holds a 658px column inside its side padding.
+const widths = { settings: 'max-w-176.5', md: 'max-w-3xl', lg: 'max-w-4xl', xl: 'max-w-6xl' } as const
 
 export function PageBody({
   width = 'md',

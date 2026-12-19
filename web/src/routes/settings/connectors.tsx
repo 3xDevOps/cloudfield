@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Confirm } from '@/components/confirm'
+import { Claude, OpenAI } from '@/components/icons'
 import { CopyableCommand } from '@/components/copyable-command'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -42,7 +43,7 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
 function failure(err: unknown): Failure {
   const text = errorSentence(err)
   if (err instanceof ApiError && err.code === codeMethodNotFound) {
-    return { text, old: true, fix: <>This server is older than connectors. An admin updates it in <strong>Settings › Server</strong> or with <Code>sudo aether-server update</Code>.</> }
+    return { text, old: true, fix: <>This server is older than connectors. An admin updates it in <strong>Settings &gt; Server</strong> or with <Code>sudo aether-server update</Code>.</> }
   }
   if (/has no edge|not connected to its edge/.test(text)) return { text, fix: <Link href={`${docs}/edge.md#turning-it-on`}>Edge guide</Link> }
   return { text, fix: <Link href={`${docs}/connectors.md#troubleshooting`}>Connector troubleshooting</Link> }
@@ -197,7 +198,7 @@ function Setup({
       {at && !atUniversal(info, at) && <p className="text-muted">This is this server’s own URL, where the connector you are reconnecting was added. Its page asks for a code.</p>}
       {url && info.universal_url && !universal && !at && (
         <p className="text-muted">
-          This is this server’s own URL. To use the one URL <Code>{info.universal_url}</Code> instead, link a GitHub account in <strong>Profile › Sign-ins › Link a GitHub account</strong>, or run <Code>{cli} member link --github &lt;login&gt;</Code>.
+          This is this server’s own URL. To use the one URL <Code>{info.universal_url}</Code> instead, link a GitHub account in <strong>Profile &gt; Sign-ins &gt; Link a GitHub account</strong>, or run <Code>{cli} member link --github &lt;login&gt;</Code>.
         </p>
       )}
     </>
@@ -529,7 +530,7 @@ function Connectors({ client }: { client: Api }) {
     <SettingsSection title="ChatGPT and Claude" id={CONNECTORS_SECTION_ID}>
       <SettingRow
         label="Connect ChatGPT or Claude"
-        help={<>Launch sessions, see what needs you and answer agents from a chat, on your phone too. The connector acts as you. <Link href={`${docs}/connectors.md`}>Connector guide</Link></>}
+        help={<>Use Cloudfield from a ChatGPT or Claude chat, on your phone too. It acts as you. <Link href={`${docs}/connectors.md`}>Connector guide</Link></>}
       >
         {listError && <FailureCallout failure={listError} />}
         {!tooOld && noEdge && (
@@ -540,8 +541,8 @@ function Connectors({ client }: { client: Api }) {
         {!tooOld && !noEdge && (
           <Tabs value={app} onValueChange={(next) => setApp(next as App)} activationMode="automatic" className="flex min-w-0 flex-col gap-3 text-ui-sm">
             <TabsList look="segmented" aria-label="App" className="self-start">
-              <TabsTrigger value="chatgpt">ChatGPT</TabsTrigger>
-              <TabsTrigger value="claude">Claude</TabsTrigger>
+              <TabsTrigger value="chatgpt"><OpenAI aria-hidden />ChatGPT</TabsTrigger>
+              <TabsTrigger value="claude"><Claude aria-hidden className="text-agent-claude" />Claude</TabsTrigger>
             </TabsList>
             {(['chatgpt', 'claude'] as const).map((value) => (
               <TabsContent key={value} value={value}>
@@ -597,7 +598,7 @@ function Connectors({ client }: { client: Api }) {
       </SettingRow>
       <SettingRow
         label="What a connector may do"
-        help="You choose its scopes on the Cloudfield page that opens when you connect; ChatGPT and Claude do not. To change them, reconnect."
+        help="You pick scopes when you connect. Reconnect to change them."
       >
         <dl className="flex min-w-0 flex-col gap-2 text-ui-sm">
           {scopes.map(([name, text]) => (
@@ -625,7 +626,7 @@ function Connectors({ client }: { client: Api }) {
                 <span className="block">{scopeList(c)}</span>
                 {c.resource && <span className="block">{c.notice ? <>Added at <Code>{c.resource}</Code></> : universal ? 'Universal URL' : <>This server’s own URL, <Code>{c.resource}</Code></>}</span>}
                 Added <RelativeTime at={c.created_at} />
-                {' · '}{c.last_used_at ? <>last used <RelativeTime at={c.last_used_at} /></> : 'never used'}
+                <span className="text-icon-faint"> / </span>{c.last_used_at ? <>last used <RelativeTime at={c.last_used_at} /></> : 'never used'}
               </>
             )}
             control={(

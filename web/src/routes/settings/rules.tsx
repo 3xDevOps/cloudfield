@@ -14,8 +14,9 @@ import type { AssistantRule } from '@/lib/assistant-types'
 import { useIsMobile } from '@/lib/breakpoints'
 import { errorSentence } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
+import { cn } from '@/lib/utils'
 import type { MemberRule, MemberRuleBudget } from '@/lib/member-rule-types'
-import { SettingRow, TryAgain } from '@/routes/settings/layout'
+import { SettingRow, settingsCard, TryAgain, well } from '@/routes/settings/layout'
 import { RuleAdd } from '@/routes/settings/rule-add'
 import { RuleDetail } from '@/routes/settings/rule-detail'
 import { RuleBudget, RuleMerge } from '@/routes/settings/rule-merge'
@@ -23,7 +24,7 @@ import { HoldRow, type RowActions, RuleRow } from '@/routes/settings/rule-row'
 import { useStore } from '@/store'
 import { useAssistantMemory } from '@/store/hooks'
 
-const box = 'flex min-w-0 flex-col divide-y divide-seam rounded-panel border border-seam'
+const box = settingsCard
 
 function RulesGroup({ title, count, lead, children }: { title: string; count?: number; lead?: ReactNode; children: ReactNode }) {
   const id = useId()
@@ -255,11 +256,11 @@ function RulesBody({ client }: { client: Api }) {
       )}
       {(load.kind === 'ready' || empty) && (
         <RulesGroup title="Always comes to you">
-          <p className="rounded-panel border border-seam px-3 py-3 text-ui-sm text-text">Questions with pictures, anything on a teammate’s session, sign-ins and keys, and anything that changes what your Assistant may do.</p>
+          <p className={cn(well, 'text-muted')}>Questions with pictures, anything on a teammate’s session, sign-ins and keys, and anything that changes what your Assistant may do.</p>
         </RulesGroup>
       )}
       <p className="text-ui-sm text-muted">
-        Approval rules from Always approve on a card are in Settings&nbsp;→&nbsp;Assistant.{' '}
+        Approval rules from Always approve on a card are in Settings &gt; Assistant.{' '}
         <Button variant="link" className="text-ui-sm" onClick={() => navigate('settings', { section: 'approval-rules' })}>Open</Button>
       </p>
       {migrated && !readOnly && (

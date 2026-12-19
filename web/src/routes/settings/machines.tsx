@@ -4,7 +4,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger, HowItWorks } from '@/components/ui/collapsible'
 import { CopyButton } from '@/components/ui/copy-button'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { verbatim } from '@/components/update-banner-shared'
@@ -149,7 +149,7 @@ function Machine({ title, result: r, readAt, failed, reading, refresh, live }: {
       <SettingRow
         label="Can a session launch now?"
         help={live
-          ? <>Read <RelativeTime at={readAt} />, and again every {readEveryMs / 1000} seconds while this page is open, less often after a read fails. The lines below are the least a launch needs, and the server can free room for one.</>
+          ? <>Read <RelativeTime at={readAt} />, again every {readEveryMs / 1000} seconds. The lines below are the least a launch needs.</>
           : <>Last read <RelativeTime at={readAt} />. Not connected to the server, so this is not read again until it is.</>}
         control={<Button size="sm" variant="secondary" disabled={reading || !live} onClick={refresh}><RefreshCw />Refresh</Button>}
       >
@@ -250,7 +250,7 @@ function StallRow({ r }: { r: ServerCapacity }) {
         : (
             <span className={cn('tabular-nums', value >= limit ? 'text-state-failed' : 'text-muted')}>
               {/* Rounded down, so a figure under its limit never reads as at it. */}
-              {(Math.floor(value * 10) / 10).toFixed(1)}% · {acts}
+              {(Math.floor(value * 10) / 10).toFixed(1)}%, {acts}
             </span>
           )}
     </li>
@@ -295,16 +295,19 @@ function VMsRow({ vms }: { vms: ServerCapacity['vms'] }) {
     [vms.stopped, 'Asleep with nothing kept'],
   ]
   return (
-    <SettingRow label="Session VMs" help="The VMs of open sessions. Awake includes VMs a member paused, which still hold their memory. The memory brake freezes awake VMs when memory runs short. Nothing kept means stopped, or still being saved.">
+    <SettingRow label="Session VMs" help="The VMs of open sessions.">
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {cells.map(([count, what]) => (
-          <div key={what} className="flex min-w-0 flex-col rounded-control border border-seam px-3 py-2">
+          <div key={what} className="flex min-w-0 flex-col rounded-control bg-soft px-3 py-2 ring-1 ring-seam">
             <dt className="order-last text-ui-sm text-muted">{what}</dt>
             <dd className="text-prose font-medium tabular-nums">{count}</dd>
           </div>
         ))}
       </dl>
       {vms.closed > 0 && <p className="text-ui-sm text-muted">{vms.closed} {vms.closed === 1 ? 'VM of a closed session still holds' : 'VMs of closed sessions still hold'} memory.</p>}
+      <HowItWorks>
+        <p>Awake includes VMs a member paused, which still hold their memory. The memory brake freezes awake VMs when memory runs short. Nothing kept means stopped, or still being saved.</p>
+      </HowItWorks>
     </SettingRow>
   )
 }

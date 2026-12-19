@@ -23,8 +23,8 @@ describe('readiness', () => {
     ['Ready', { agents: [claude()], usageError: 'account.usage: usage providers unavailable' }, { className: 'text-text', title: 'Usage not read: account.usage: usage providers unavailable' }],
     ['Not checked', { agentsError: 'agent.list: connection refused' }, { className: 'text-state-failed', title: 'agent.list: connection refused' }],
     ['40% used', { agents: [claude()], usage: usage(40) }, { className: 'text-text' }],
-    ['85% used', { agents: [claude()], usage: usage(85) }, { className: 'text-state-needs-you' }],
-    ['100% used', { agents: [claude()], usage: usage(100) }, { className: 'text-state-failed' }],
+    ['85% used', { agents: [claude()], usage: usage(85) }, { className: 'text-state-warning' }],
+    ['100% used', { agents: [claude()], usage: usage(100) }, { className: 'text-state-warning' }],
     ['40% used · stale', { agents: [claude()], usage: usage(40, 'stale') }, { className: 'text-text', title: 'vendor timed out' }],
   ])('says %s', (text, status, rest) => {
     expect(readiness(status, 'claude', 'Bob', now)).toEqual({ text, title: undefined, ...rest })

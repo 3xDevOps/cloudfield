@@ -10,6 +10,7 @@ import type { Api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import type { FallbackPolicy, LaunchDefaultsResult, Member, SavedLaunchDefaults } from '@/lib/types'
 import { autoAllowFeature, implicitAllow, permissionPromptDefaultsFeature, stillAsked } from '@/routes/run/auto-allow'
+import { HowItWorks } from '@/components/ui/collapsible'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
@@ -52,14 +53,13 @@ function AlwaysAllowRow({ client, result }: { client: Api; result: LaunchDefault
   }
   return (
     <SettingRow
-      label={defaults ? 'Answer tool requests automatically' : 'Always allow in all my sessions'}
+      label={defaults ? 'Always allow tool requests' : 'Always allow in all my sessions'}
       labelFor="settings-always-allow"
       help={defaults ? (
         <>
           <p>{on
-            ? `${status}. Cloudfield allows eligible tool requests once each in new Enhanced sessions on your own and shared accounts and in Background with an adapter.`
-            : 'Off. Tool requests sent to Cloudfield wait in Needs you.'}</p>
-          <p>Agents can still act without asking. {stillAsked}</p>
+            ? `${status}: Cloudfield allows eligible tool requests once each in new Enhanced sessions on your own and shared accounts, and in Background with an adapter.`
+            : 'Off: every tool request sent to Cloudfield waits in Needs you.'}</p>
           {on && !implicit && prompts.sessions > 0 && <p>This covers {sessions}.</p>}
         </>
       ) : on
@@ -67,6 +67,7 @@ function AlwaysAllowRow({ client, result }: { client: Api; result: LaunchDefault
         : `Off: agents ask before each tool use that needs permission. Turning it on allows them in your ${sessions} and in every Enhanced session you launch. ${stillAsked}`}
       control={<Switch id="settings-always-allow" checked={on} disabled={busy} onCheckedChange={set} />}
     >
+      {defaults && <HowItWorks><p>An agent&apos;s own settings may still skip asking. {stillAsked}</p></HowItWorks>}
       {defaults && (implicit || !on) && (
         <p className="text-ui-sm text-muted">
           {implicit ? 'Allow in all my sessions' : 'Turning this back on'} also covers custom commands{prompts.sessions > 0 && ` and ${sessions}`}.{' '}
@@ -135,14 +136,14 @@ function SavedLaunchDefaults({ client }: { client: Api }) {
     : [...accounts, { id: defaults.account_member_id, display_name: defaults.account_member_id } as Member]
 
   return (
-    <SettingsSection title="Saved defaults" id="saved-launch-defaults" scope="Your account">
+    <SettingsSection title="Saved defaults" id="saved-launch-defaults">
       <SettingRow
         label="Last saved"
         help={result === null
           ? readError ? null : 'Reading your saved defaults…'
           : saved
-            ? `The launch dialog starts from these on every device. Saved by ${result.source === 'assistant' ? 'the assistant' : 'you'}${result.updated_at ? ` on ${new Date(result.updated_at).toLocaleString()}` : ''}.`
-            : 'Nothing saved yet. A launch from the dialog saves its agent, mode and model here.'}
+            ? `New session starts from these on every device. Saved by ${result.source === 'assistant' ? 'the Assistant' : 'you'}${result.updated_at ? ` on ${new Date(result.updated_at).toLocaleString()}` : ''}.`
+            : 'Nothing saved yet. Launching from New session saves its agent, mode and model here.'}
         control={saved && editable && <Button size="sm" variant="secondary" disabled={disabled} onClick={() => setClearing(true)}>Clear</Button>}
       >
         {(error ?? readError) && <Callout tone="failed" role="alert">{error ?? readError}</Callout>}
@@ -164,14 +165,14 @@ function SavedLaunchDefaults({ client }: { client: Api }) {
       </SettingRow>
       <AlwaysAllowRow client={client} result={result} />
       {saved && (
-        <SettingRow label="Agent" help={defaults.agent ? `New launches preselect ${defaults.agent}.` : 'No agent saved; the dialog picks the newest session\'s agent.'}>
+        <SettingRow label="Agent" help={defaults.agent ? `New launches preselect ${defaults.agent}.` : 'No agent saved. New session picks the newest session\'s agent.'}>
           {agents.length > 0 && (
             <ul aria-label="Saved agent choices" className="flex flex-col gap-1">
               {agents.map(([agent, choice]) => (
                 <li key={agent} className="flex min-h-7 items-center gap-2 text-ui coarse:min-h-11">
                   <span className="min-w-0 flex-1 truncate">
                     <span className="font-medium">{agent}</span>
-                    <span className="text-muted"> · {choice.mode ? modeLabel(choice.mode) : 'Default mode'} · {choice.model ? choice.model : 'Default model'}</span>
+                    <span className="text-muted"><span className="text-icon-faint"> / </span>{choice.mode ? modeLabel(choice.mode) : 'Default mode'}<span className="text-icon-faint"> / </span>{choice.model ? choice.model : 'Default model'}</span>
                   </span>
                   {editable && (
                     <Button
@@ -195,15 +196,15 @@ function SavedLaunchDefaults({ client }: { client: Api }) {
         </SettingRow>
       )}
       {accountsError && (
-        <>
+        <div className="flex min-w-0 flex-col gap-2.5 py-3 pr-3 pl-3.5">
           <Callout tone="failed" role="alert">{accountsError}</Callout>
           <TryAgain onClick={() => setAccountsAttempt((n) => n + 1)} />
-        </>
+        </div>
       )}
       <SettingRow
         label="Account"
         labelFor="settings-launch-account"
-        help="The account a launch starts on unless you pick another. A teammate's account works only while they share it with you."
+        help="Whose logins and usage a launch runs on. A teammate's works only while they share it with you."
         control={(
           <Select
             value={defaults.account_member_id || ownAccount}
@@ -226,10 +227,10 @@ function SavedLaunchDefaults({ client }: { client: Api }) {
         label="Fallback"
         labelFor="settings-launch-fallback"
         help={ownLogins
-          ? 'A Claude Code launch moves only between your own logins, never to another account; any other agent\'s launch does not move. Change it in the launch dialog, then Save as default.'
+          ? 'A Claude Code launch moves only between your own logins, never to another account; any other agent\'s launch does not move. Change it in New session, then Save as default.'
           : fallback?.policy === 'ordered'
-            ? `When usage runs out, a launch moves to ${(fallback.order ?? []).map(name).join(', then ')}. Reorder the list in the launch dialog.`
-            : 'Where a launch moves when its account\'s usage runs out. Order the accounts in the launch dialog, then Save as default.'}
+            ? `When usage runs out, a launch moves to ${(fallback.order ?? []).map(name).join(', then ')}. Reorder the list in New session.`
+            : 'Where a launch moves when usage runs out. Set the order in New session, then Save as default.'}
         control={(
           <Select
             value={fallback?.policy ?? 'automatic'}
@@ -250,9 +251,9 @@ function SavedLaunchDefaults({ client }: { client: Api }) {
       {clearing && (
         <Confirm
           title="Clear your saved defaults?"
-          description="The launch dialog on every device goes back to Cloudfield's own defaults until a launch saves new ones."
+          description="New session goes back to Cloudfield's defaults on every device until a launch saves new ones."
           tone="danger"
-          action="Clear"
+          action="Clear defaults"
           pending="Clearing…"
           onConfirm={() => saveLaunchDefaults(() => null, client)}
           onClose={() => setClearing(false)}

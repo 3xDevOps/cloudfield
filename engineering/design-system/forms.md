@@ -130,9 +130,10 @@ Use checkboxes for several of a list, or for a yes-or-no choice in a form confir
 
 - The radio mark is a 16px circle with a 1.5px `--control-border` ring. Chosen, it fills with `bg-action` and a 6px
   `--on-accent` dot fades and scales in (200ms, `--ease-enter`).
-- A group whose options each need a sentence is a stack of choice cards, 8px apart. A card is `rounded-card`,
-  `bg-canvas`, `shadow-card`, 12px by 14px padding: the mark, 12px gap, the name in 500 and one `text-ui-sm`
-  `text-muted` line. Hover takes the hover fill; the chosen card adds a 1.5px ring of `--text` at 55% and a check at its
+- A group whose options each need a sentence is a stack of choice cards (`ChoiceCard`), 8px apart. A card is
+  `rounded-card`, `bg-canvas`, `shadow-card`, 12px by 14px padding: the mark, 12px gap, the name in 500 (a tag such as
+  Default or Team limit may follow it) and one `text-ui-sm` `text-muted` line. Three cards whose lines are short sit
+  side by side from 640px of window up (`sm:grid-cols-3`), so every meaning shows before the choice. Hover takes the hover fill; the chosen card adds a 1.5px ring of `--text` at 55% and a check at its
   trailing end. It is the one selected item that takes a ring. A card whose whole surface is the radio item draws its
   mark with `RadioMark`, the same circle and dot.
 - A risky choice keeps its consequence on its card: "Each sudo waits for you. The agent can still change your home."

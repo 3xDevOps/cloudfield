@@ -3,7 +3,7 @@ import { useAssistantAllowed } from '@/components/assistant/button'
 import { Brain } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Checkbox } from '@/components/ui/checkbox'
+import { Switch } from '@/components/ui/switch'
 import { EmptyState } from '@/components/ui/empty-state'
 import { FailureCallout } from '@/components/ui/failure-callout'
 import { SearchField } from '@/components/ui/input'
@@ -18,6 +18,7 @@ import type { Preference } from '@/lib/types'
 import { PortableSection } from '@/routes/settings/memory-portable'
 import { MemoryBrowser } from '@/routes/settings/memory-browser'
 import { forgetWarning, PreferenceRow, type Scope, ScopePills } from '@/routes/settings/memory-row'
+import { HowItWorks } from '@/components/ui/collapsible'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { assistantSessionID } from '@/store/assistant'
@@ -190,22 +191,23 @@ function MemoryBody({ client }: { client: Api }) {
       {load.kind === 'failed' && <FailureCallout error={load.error} onRetry={() => setAttempt((n) => n + 1)} />}
       {entry && load.kind === 'ready' && !found && <Callout tone="neutral">That preference no longer exists. It may have been forgotten.</Callout>}
       {assistant && (
-        <SettingsSection title="Assistant" id="preferences-enabled" scope="Your account">
+        <SettingsSection title="Assistant" id="preferences-enabled">
           <SettingRow
             label={preferencesLabel}
             labelFor="settings-preferences-enabled"
             help={enabled === false
-              ? "Off. The assistant doesn't read or save your preferences. They stay here until you turn this on. This setting applies only while Use the Assistant (Settings → Assistant) is on."
-              : 'On. The assistant reads these when they fit and saves new ones when you ask it to remember. This setting applies only while Use the Assistant (Settings → Assistant) is on.'}
+              ? "The Assistant doesn't read or save your preferences. They stay here until you turn this on."
+              : 'The Assistant reads these when they fit and saves new ones when you ask it to remember.'}
             control={(
-              <Checkbox
+              <Switch
                 id="settings-preferences-enabled"
                 checked={enabled !== false}
                 disabled={enabled === null || saving}
-                onCheckedChange={(checked) => void setUse(checked === true)}
+                onCheckedChange={(checked) => void setUse(checked)}
               />
             )}
           >
+            <HowItWorks><p>Applies only while Use the Assistant (Settings &gt; Assistant) is on.</p></HowItWorks>
             {toggleError && <Callout tone="failed" role="alert">{toggleError}</Callout>}
           </SettingRow>
         </SettingsSection>

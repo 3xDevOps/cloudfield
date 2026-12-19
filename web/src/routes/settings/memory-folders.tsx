@@ -178,13 +178,13 @@ export function PhoneFolderList({ folders, quarantined, review, onSelect, onRule
           {quarantined > 0 && (
             <PhoneRow name={`Quarantined, ${entries(quarantined)}`} onOpen={() => onSelect(quarantinedKey)}>
               <ShieldOff className="size-4 shrink-0 text-state-needs-you" />
-              <span className="min-w-0 flex-1 text-ui text-text">{`Quarantined · ${quarantined}`}</span>
+              <span className="min-w-0 flex-1 text-ui text-text">Quarantined <span className="text-muted tabular-nums">{quarantined}</span></span>
             </PhoneRow>
           )}
           {review > 0 && (
             <PhoneRow name={`Keep or remove, ${entries(review)}`} onOpen={() => onSelect(reviewKey)}>
               <Archive className="size-4 shrink-0 text-muted" />
-              <span className="min-w-0 flex-1 text-ui text-text">{`Keep or remove · ${review}`}</span>
+              <span className="min-w-0 flex-1 text-ui text-text">Keep or remove <span className="text-muted tabular-nums">{review}</span></span>
             </PhoneRow>
           )}
         </InsetList>

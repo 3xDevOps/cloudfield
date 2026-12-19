@@ -37,18 +37,18 @@ const WatchRow = memo(function WatchRow({ watch, onOpen }: { watch: Watch; onOpe
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-baseline gap-2">
           <span className="min-w-0 truncate text-ui font-medium text-text">{watch.label || watch.target_title}</span>
-          <span className="shrink-0 text-ui-sm text-muted">{[targetKindLabel(watch.target), sourceLabel(watch)].filter(Boolean).join(' · ')}</span>
+          <span className="flex shrink-0 gap-2 text-ui-sm text-muted"><span>{targetKindLabel(watch.target)}</span>{sourceLabel(watch) && <span>{sourceLabel(watch)}</span>}</span>
         </span>
         <StateLine tone={state.tone} still label={state.label} strong={watch.state === 'error'}>
-          {state.label} · {conditionsText(watch)}
+          {state.label}<span className="text-icon-faint"> / </span>{conditionsText(watch)}
         </StateLine>
         {watch.state === 'error' && watch.error && <span className="break-words text-ui-sm text-state-failed">{watch.error}</span>}
-        <span className="flex min-w-0 flex-wrap gap-x-1.5 text-ui-sm text-muted">
+        <span className="flex min-w-0 flex-wrap text-ui-sm text-muted">
           {notice
-            ? <span className="min-w-0 truncate">Last notice: {notice.title} · <RelativeTime at={notice.created_at} /></span>
+            ? <span className="min-w-0 truncate">Last notice: {notice.title}<span className="text-icon-faint"> / </span><RelativeTime at={notice.created_at} /></span>
             : <span>No notices yet</span>}
-          {watch.last_check_at && <span>· Checked <RelativeTime at={watch.last_check_at} /></span>}
-          {watch.next_check_at && isLive(watch) && <span>· Next check <RelativeTime at={watch.next_check_at} /></span>}
+          {watch.last_check_at && <span><span className="text-icon-faint"> / </span>Checked <RelativeTime at={watch.last_check_at} /></span>}
+          {watch.next_check_at && isLive(watch) && <span><span className="text-icon-faint"> / </span>Next check <RelativeTime at={watch.next_check_at} /></span>}
         </span>
       </div>
     </InsetListItem>
@@ -106,7 +106,7 @@ export function WatchesSection({ client }: { client: Api }) {
           ? <p className="text-ui text-muted">No active watches. {hidden === 1 ? 'One watch has' : `${hidden} watches have`} ended; show All to see {hidden === 1 ? 'it' : 'them'}.</p>
           : (
             <EmptyState icon={<Eye />} title="No watches yet" className="py-10">
-              A watch has the server keep checking a session or pull request after you close the dashboard, and notify you here and on your push devices when it needs you, finishes, or its checks or reviews come in. Choose Watch… in a session&apos;s menu or beside a session&apos;s pull request.
+              The server keeps checking a session or pull request after you close the dashboard, and notifies you when it changes. Start one with Watch… on either.
             </EmptyState>
           )
       )}

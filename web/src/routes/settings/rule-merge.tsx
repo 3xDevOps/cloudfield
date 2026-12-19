@@ -51,7 +51,7 @@ export function RuleMerge({ client, selected, onCancel, onMerged }: { client: Ap
       )}
       {error && <Callout tone="failed" role="alert">{error}</Callout>}
       <div className="flex flex-wrap items-center gap-2">
-        <p className="mr-auto text-ui-sm text-muted">{selected.length} selected · {bytes} bytes</p>
+        <p className="mr-auto text-ui-sm text-muted">{selected.length} selected / {bytes} bytes</p>
         {editing === null
           ? <Button size="sm" disabled={selected.length < 2} onClick={() => setEditing(selected.map((rule) => rule.words).join('\n'))}>Merge</Button>
           : <Button size="sm" disabled={busy || editing.trim() === ''} onClick={() => void save(editing)}>Save</Button>}

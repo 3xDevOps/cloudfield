@@ -68,7 +68,7 @@ describe('export', () => {
 
     await userEvent.click(within(dialog).getByRole('checkbox', { name: /Preferences/ }))
     expect(memberExport).toHaveBeenLastCalledWith({ only: ['notes', 'recipe'], recipe: true, dry_run: true })
-    expect(await within(dialog).findByText(/^cloudfield-export-\d{4}-\d{2}-\d{2}\.json · /)).toBeDefined()
+    expect(await within(dialog).findByText(/^cloudfield-export-\d{4}-\d{2}-\d{2}\.json, /)).toBeDefined()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Download' }))
     expect(memberExport).toHaveBeenLastCalledWith({ only: ['notes', 'recipe'], recipe: true })
     await waitFor(() => expect(saveFile).toHaveBeenCalledOnce())
@@ -201,11 +201,11 @@ describe('export', () => {
     render(<PortableSection client={fakeApi({ memberExport })} onImported={() => {}} />)
     await userEvent.click(screen.getByRole('button', { name: 'Export…' }))
     const dialog = await screen.findByRole('dialog', { name: 'Export' })
-    await within(dialog).findByText(/· 600 B$/)
+    await within(dialog).findByText(/, 600 B$/)
     await userEvent.click(within(dialog).getByRole('button', { name: 'Download' }))
     expect((await within(dialog).findByRole('alert')).textContent).toBe('the export changed since it was shown, so nothing was saved; check what it holds now and download again')
     expect(saveFile).not.toHaveBeenCalled()
-    expect(within(dialog).getByText(new RegExp(`· ${file.length} B$`))).toBeDefined()
+    expect(within(dialog).getByText(new RegExp(`, ${file.length} B$`))).toBeDefined()
   })
 
   it('says there is nothing to download when the only thing shown is gone at Download', async () => {
@@ -330,7 +330,7 @@ describe('import', () => {
     expect(within(dialog).getByRole('button', { name: 'Import 1 item' })).toBeDefined()
 
     await openSelect(within(dialog).getByRole('combobox', { name: /"api"/ }))
-    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Leave its items out', `"api" (${api.id}) · main · Owner: you`, `"api" (${twin.id}) · release · Owner: Bob${twin.origin}`, '"main-repo"'])
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Leave its items out', `"api" (${api.id}), main, Owner: you`, `"api" (${twin.id}), release, Owner: Bob${twin.origin}`, '"main-repo"'])
     await userEvent.keyboard('{Escape}')
     await pickOption(within(dialog).getByRole('combobox', { name: /"api"/ }), /release/)
     await within(dialog).findByRole('button', { name: 'Import 2 items' })
@@ -826,7 +826,7 @@ describe('import shows every value exactly', () => {
   it('shows the name in a workspace choice in stored order, apart from its id, branch and owner', async () => {
     const { dialog } = await rows([choosing])
     const list = await openSelect(within(dialog).getByRole('combobox', { name: /"zzz"/ }))
-    const option = within(list).getByRole('option', { name: /^"api" \(wsp_twin\) · release · Owner: Bob$/ })
+    const option = within(list).getByRole('option', { name: /^"api" \(wsp_twin\), release, Owner: Bob$/ })
     const name = within(option).getByText('"api"')
     expect(name.tagName).toBe('BDO')
     expect(name.getAttribute('dir')).toBe('ltr')

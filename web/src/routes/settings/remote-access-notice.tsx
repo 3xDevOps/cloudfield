@@ -12,7 +12,7 @@ function Unusable({ address }: { address?: string }) {
   return (
     <>
       <p>The edge sent a new address that is not a plain https address, so there is no command to run:</p>
-      <code className="min-w-0 border-l-2 border-current pl-2.5 font-code text-muted break-all">{address}</code>
+      <code className="min-w-0 rounded-control bg-soft px-3 py-2 font-code text-muted break-all ring-1 ring-seam">{address}</code>
       <p>Confirm the new address with whoever runs the edge.</p>
     </>
   )
@@ -86,7 +86,7 @@ export function EdgeNoticeCard({ need }: { need: EdgeNeed }) {
       </div>
       <div className={cn('mt-2 flex min-w-0 items-center gap-1.5 text-ui-sm text-muted', wideIndent)}>
         <StatusMark tone={tone} label={need.state === 'retired' ? 'Retired' : 'Retiring'} />
-        <span className="min-w-0 flex-1 break-words">{need.state === 'retired' ? 'Retired' : 'Retiring'} · Run on the server's host</span>
+        <span className="min-w-0 flex-1 break-words">{need.state === 'retired' ? 'Retired' : 'Retiring'} / Run on the server's host</span>
         <Button variant="ghost" size="sm" onClick={() => navigate('settings', { section: 'edge' })}>Remote access</Button>
       </div>
     </Card>

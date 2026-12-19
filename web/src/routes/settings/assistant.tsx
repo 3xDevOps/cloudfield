@@ -5,14 +5,16 @@ import { HeldResume } from '@/components/assistant/held'
 import { AssistantSignIn } from '@/components/assistant/sign-in'
 import { Confirm } from '@/components/confirm'
 import { ModelPicker } from '@/components/launch/model-picker'
+import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Checkbox } from '@/components/ui/checkbox'
+import { Switch } from '@/components/ui/switch'
 import type { Api } from '@/lib/api'
 import type { AssistantSettings } from '@/lib/assistant-types'
 import { errorSentence } from '@/lib/format'
 import { shortcutLabel } from '@/lib/keybindings'
 import { ApprovalRulesSection } from '@/routes/settings/approval-rules'
+import { HowItWorks } from '@/components/ui/collapsible'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { refreshAssistant } from '@/store/assistant-stream'
@@ -23,12 +25,12 @@ export const autoApproveLabel = 'Let the assistant act without asking'
 export const autoApproveWarning =
   'The assistant will launch sessions, message and stop your sessions and save your environment on its own, with no approval card. Text it reads from sessions, files or web pages could steer it into doing so.'
 
-const heldHelp = 'On, held. The assistant asks on a card until you resume.'
+const heldHelp = 'Held. The Assistant asks on a card until you resume.'
 
 const scope: [string, string][] = [
-  ['Without a card', 'Launching sessions, messaging and stopping your own sessions, saving your environment. Each is noted in the assistant’s conversation before it runs.'],
+  ['Without a card', 'Launching sessions, messaging and stopping your own sessions, saving your environment. Each is noted in the Assistant’s conversation before it runs.'],
   ['Always asks', 'Messaging or stopping another member’s session.'],
-  ['Not affected', 'The assistant’s own shell and file tools, which run without asking either way.'],
+  ['Not affected', 'The Assistant’s own shell and file tools, which run without asking either way.'],
 ]
 
 export function AssistantSection({ client, onSettings }: { client: Api; onSettings?: (settings: AssistantSettings) => void }) {
@@ -99,40 +101,42 @@ export function AssistantSection({ client, onSettings }: { client: Api; onSettin
   const help = on === null
     ? error ? null : 'Reading the setting…'
     : on
-      ? held ? heldHelp : 'On. The assistant launches sessions, messages and stops your sessions and saves your environment without a card.'
-      : 'Off. The assistant asks on a card before it launches, messages or stops a session, or saves your environment.'
+      ? held ? heldHelp : 'Launches, messages and stops your sessions and saves your environment without a card. Another member’s session always asks.'
+      : 'Asks on a card before it launches, messages or stops a session, or saves your environment.'
 
   return (
     <>
     <UseSection client={client} used={used} onSaved={showAndRead} />
     {used && <SignInSection client={client} />}
     <ModelSection client={client} settings={loaded} used={used} onSaved={show} />
-    <SettingsSection title="Approvals" id="auto-approve" scope="Your account">
+    <SettingsSection title="Approvals" id="auto-approve">
       <SettingRow
         label={autoApproveLabel}
         labelFor="settings-assistant-auto-approve"
         help={help}
         control={(
-          <Checkbox
+          <Switch
             id="settings-assistant-auto-approve"
             checked={on === true}
             disabled={on === null || busy}
             onCheckedChange={(checked) => {
               setError(null)
-              if (checked === true) setConfirming(true)
+              if (checked) setConfirming(true)
               else turnOff()
             }}
           />
         )}
       >
-        <dl aria-label="What auto-approval covers" className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-ui-sm [&_dt]:text-muted">
-          {scope.map(([term, text]) => (
-            <Fragment key={term}>
-              <dt>{term}</dt>
-              <dd className="min-w-0">{text}</dd>
-            </Fragment>
-          ))}
-        </dl>
+        <HowItWorks>
+          <dl aria-label="What auto-approval covers" className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 [&_dd]:text-text">
+            {scope.map(([term, text]) => (
+              <Fragment key={term}>
+                <dt>{term}</dt>
+                <dd className="min-w-0">{text}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        </HowItWorks>
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
         {error && on === null && (
           <TryAgain onClick={() => { setError(null); setAttempt((n) => n + 1) }} />
@@ -175,28 +179,29 @@ function UseSection({ client, used, onSaved }: { client: Api; used: boolean | nu
   const help = on === null
     ? 'Reading the setting…'
     : on
-      ? `On. ${surfaces} show. Nothing starts for it until you send it a message. Turning it off ends a turn that is running; your conversation is kept.`
-      : `Off. ${surfaces} are hidden, and nothing runs or is kept ready for it. Turn it on to bring them back; the conversation is where you left it.`
+      ? 'Turning it off hides it everywhere but this page and ends a running turn. Your conversation is kept.'
+      : 'Hidden everywhere but this page, and nothing runs for it. Your conversation is kept.'
   return (
-    <SettingsSection title="On or off" id="assistant-use" scope="Your account">
+    <SettingsSection title="On or off" id="assistant-use">
       <SettingRow
         label="Use the Assistant"
         labelFor="settings-assistant-use"
         help={help}
         control={(
-          <Checkbox
+          <Switch
             id="settings-assistant-use"
             checked={on === true}
             disabled={on === null || saving !== null}
-            onCheckedChange={(checked) => set(checked === true)}
+            onCheckedChange={set}
           />
         )}
       >
+        <HowItWorks><p>{surfaces} show only while it is on. Nothing starts for it until you send it a message.</p></HowItWorks>
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
         {on && <HeldResume client={client} where="settings" />}
         {statusError && (
           <>
-            <Callout tone="failed" role="alert">{`Could not read the assistant’s status, so its other surfaces stay hidden: ${statusError}`}</Callout>
+            <Callout tone="failed" role="alert">{`Could not read the Assistant’s status, so its other surfaces stay hidden: ${statusError}`}</Callout>
             <TryAgain onClick={() => void refreshAssistant(useStore, client)} />
           </>
         )}
@@ -222,14 +227,14 @@ function ModelSection({ client, settings, used, onSaved }: { client: Api; settin
     client.assistantSettings({ model, model_agent: agent }).then(onSaved, (err: unknown) => setError(errorSentence(err))).finally(() => setSaving(null))
   }
   const help = !agent
-    ? used === false ? 'Turn on Use the Assistant above to choose its agent and sign in.' : 'Choose the assistant’s agent first: open the assistant and sign in.'
+    ? used === false ? 'Turn on Use the Assistant above to choose its agent and sign in.' : 'Choose the Assistant’s agent first: open the Assistant and sign in.'
     : settings === null
       ? 'Reading the setting…'
       : used === false
         ? 'Turn on Use the Assistant above to change the model.'
-        : `Applies from the assistant’s next turn, while it runs ${name}. If ${name} refuses the model, the assistant answers on its current model and says why.`
+        : `Applies from its next turn on ${name}. If ${name} refuses the model, the Assistant keeps its current one and says why.`
   return (
-    <SettingsSection title="Model" id="assistant-model" scope="Your account">
+    <SettingsSection title="Model" id="assistant-model">
       <SettingRow
         label="Model the assistant uses"
         labelFor="settings-assistant-model"
@@ -251,7 +256,7 @@ function ModelSection({ client, settings, used, onSaved }: { client: Api; settin
           />
         ))}
       >
-        {unlisted && <p className="text-ui-sm text-muted">{`Not in ${name}’s list now. The assistant still asks for it; pick another model or Agent default to change it.`}</p>}
+        {unlisted && <p className="text-ui-sm text-muted">{`Not in ${name}’s list now. The Assistant still asks for it; pick another model or Agent default to change it.`}</p>}
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
       </SettingRow>
     </SettingsSection>
@@ -264,12 +269,12 @@ function SignInSection({ client }: { client: Api }) {
   const [signing, setSigning] = useState('')
   if (!agents?.length) return null
   return (
-    <SettingsSection title="Sign-in" id="assistant-sign-in" scope="Your account">
+    <SettingsSection title="Sign-in" id="assistant-sign-in">
       {agents.map((agent) => (
         <SettingRow
           key={agent.name}
-          label={agent.display_name}
-          help={agent.ready ? 'Signed in for the assistant.' : agent.reason}
+          label={<span className="inline-flex items-center gap-2"><AgentGlyph agent={agent.name} colored />{agent.display_name}</span>}
+          help={agent.ready ? 'Signed in for the Assistant.' : agent.reason}
           control={signing !== agent.name && (
             <Button size="sm" variant="secondary" onClick={() => setSigning(agent.name)}>{agent.ready ? 'Sign in again' : 'Sign in'}</Button>
           )}

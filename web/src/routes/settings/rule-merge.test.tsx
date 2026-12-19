@@ -25,7 +25,7 @@ describe('Rules over the always-loaded budget', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: '“ask me about billing”' }))
     await userEvent.click(screen.getByRole('checkbox', { name: '“ask me about pricing”' }))
     const bar = screen.getByRole('region', { name: 'Merge judged rules' })
-    expect(within(bar).getByText('2 selected · 40 bytes')).toBeDefined()
+    expect(within(bar).getByText('2 selected / 40 bytes')).toBeDefined()
     await userEvent.click(within(bar).getByRole('button', { name: 'Merge' }))
     expect((within(bar).getByRole('textbox', { name: 'Merged rule' }) as HTMLTextAreaElement).value).toBe('ask me about billing\nask me about pricing')
     await userEvent.click(within(bar).getByRole('button', { name: 'Save' }))

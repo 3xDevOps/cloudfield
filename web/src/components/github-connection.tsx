@@ -108,7 +108,7 @@ export function GitHubConnection({ client = api, onConnected, onDisconnected }: 
             if (version === copyGeneration.current) setError(`${message(cause)}. Select and copy the code above, then use Open GitHub.`)
           })
           if (!navigator.clipboard) setError('Clipboard unavailable. Select and copy the code above, then use Open GitHub.')
-        }}>{copied ? 'Code copied — open GitHub' : 'Copy code and open GitHub'}</Button>
+        }}>{copied ? 'Code copied, open GitHub' : 'Copy code and open GitHub'}</Button>
         <a href={verificationURL} target="_blank" rel="noopener noreferrer" className="text-accent underline">Open GitHub</a>
       </div>
       <p className="text-ui-sm text-muted">This page completes automatically after authorization. If no tab opened, use Open GitHub.</p>

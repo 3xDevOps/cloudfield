@@ -22,7 +22,7 @@ export const maxBytes = 8192
 const stale = /changed since you saw it/
 
 const bodyOverrides: Components = {
-  img: ({ alt, src }) => <span className="text-muted">{`Image: ${alt ?? ''} · ${typeof src === 'string' ? src : ''}`}</span>,
+  img: ({ alt, src }) => <span className="text-muted">{`Image: ${alt ?? ''} at ${typeof src === 'string' ? src : ''}`}</span>,
   a: ({ href, children }) => <Link href={href}>{children}</Link>,
 }
 

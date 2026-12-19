@@ -88,7 +88,7 @@ function AgentSettings({ client }: { client: Api }) {
 
   return (
     <>
-      <SettingsSection title="Sign-in" id="agents-list" scope="Your account">
+      <SettingsSection title="Default logins" id="agents-list">
         <SettingRow
           label="Manage agents and logins"
           help="Add a login, change the default mode or remove an agent."

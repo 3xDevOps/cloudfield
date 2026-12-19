@@ -288,7 +288,7 @@ function ResetSection({ client }: { client: Api }) {
     <SettingsSection title="Danger zone" id="danger-zone" tone="danger">
       <SettingRow
         label="Disconnect and clear local state"
-        help="Forgets every server, edge sign-in and device key on this computer so you can connect to a different machine and set up again."
+        help="Forgets every server, edge sign-in and device key on this computer."
         control={<Button size="sm" variant="danger" onClick={() => setOpen(true)}>Clear local state</Button>}
       />
       {open && (
