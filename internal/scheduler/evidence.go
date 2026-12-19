@@ -202,6 +202,10 @@ func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigg
 	defer release()
 	s.mu.Lock()
 	service := s.evidence
+	var releaseCommit string
+	if entry := s.runs[run]; entry != nil && entry.end != nil && entry.end.Captured != nil {
+		releaseCommit = entry.end.Published
+	}
 	s.mu.Unlock()
 	if service == nil {
 		if cleanup != nil {
@@ -247,11 +251,16 @@ func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigg
 		UnresolvedFacts:       unresolved,
 		SourceFacts:           []store.EvidenceSourceFact{roomSource},
 		Provenance:            "scheduler-finish",
+		ReleaseCommit:         releaseCommit,
 	}
 	capture := func(ctx context.Context) (protocol.EvidencePacket, error) { return service.Capture(ctx, req) }
 	if cleanup != nil {
-		// cleanup removes the checkout: its work must be on the run branch.
+		// Cleanup removes the checkout, so its work must already be saved.
 		req.Uncaptured = func(ctx context.Context, refusal error) error {
+			if releaseCommit != "" {
+				// The release already pinned the commit before removing the VM.
+				return s.noteCleanup(ctx, run, evidenceOverLimitReason)
+			}
 			commitCtx, cancel := context.WithTimeout(ctx, finalCommitTimeout)
 			_, commitErr := s.commitAll(commitCtx, run, "wip: "+taskLine(r.Task))
 			cancel()

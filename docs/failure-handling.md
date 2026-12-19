@@ -2673,8 +2673,9 @@ that reported its result.
    sandbox** the first sentence is `Released this session's sandbox on
    request.`, and after disk cleanup `Released this session's sandbox: disk
    space was low.` For a saved tree or parked checkout, the second sentence
-   is simply `The session stays open.` A kept checkout reads `The session stays open, and keeps
-   its checkout, which holds work branch <branch> lacks.` The note adds `Its
+   is simply `The session stays open.` A kept checkout reads `The session
+   stays open, and keeps its checkout, which holds work branch <branch>
+   lacks.` The note adds `Its
    open connections were closed.` and `The request "<text>" was withdrawn,
    and the session waits for a person with its text.` when they apply.
 
@@ -3183,6 +3184,9 @@ commit, publishes the session branch, adds `evidence unavailable: evidence
 storage limit exceeded` to the session's reason (shown by `cfd sessions
 <session-id>` and the dashboard), and only then removes the checkout. If the
 commit, the publish or that reason write fails, the checkout stays.
+For a [release from a saved tree](#a-kept-checkout), the private archive
+already holds the commit. Cloudfield records the same reason before
+removing the checkout.
 
 Removing a checkout first moves the session's diff history out of it into
 `checkouts/<run-id>.diffsnap/`, which stays; this reads the session's diff

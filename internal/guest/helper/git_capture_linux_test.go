@@ -82,6 +82,16 @@ func TestAVMCheckoutIsCapturedThroughItsGuestAndReleasedWithoutIt(t *testing.T) 
 	if again, againErr := p.host.PublishCaptured(ctx, run, receipts, "wip: a task", removalAuthor, nil); againErr != nil || again != commit {
 		t.Fatalf("a second release = %q, %v, want %s again", again, againErr, commit)
 	}
+	if _, err = p.host.CaptureReleaseEvidence(ctx, testRun, "packet-other", p.base); err == nil {
+		t.Fatal("retained evidence for a commit other than the release")
+	}
+	revision, err := p.host.CaptureReleaseEvidence(ctx, testRun, "packet-released", commit)
+	if err != nil {
+		t.Fatalf("capture release evidence with the VM gone: %v", err)
+	}
+	if want := runGit(t, p.repo, "rev-parse", commit+"^{tree}"); revision.Tree != want || revision.BaseCommit != p.base {
+		t.Fatalf("release evidence = %+v, want tree %s on %s", revision, want, p.base)
+	}
 	if err = p.host.DiscardRunCheckout(context.WithoutCancel(ctx), testRun); err != nil {
 		t.Fatal(err)
 	}
