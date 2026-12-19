@@ -37,12 +37,14 @@ var errHelperTaken = errors.New("the subsession is ending or has ended")
 // PublishHelper publishes the commits of run where run is a subsession
 // beside its session, which has no checkout the git engine could publish
 // from, and reports whether it is one. It commits nothing: the agent may be
-// at work in the tree.
+// at work in the tree. A subsession whose tree a cleanup removed has no
+// place to publish from, and its branch is published: it is not one.
 func (s *Scheduler) PublishHelper(ctx context.Context, run domain.RunID) (bool, error) {
 	s.mu.Lock()
 	entry := s.runs[run]
+	beside := entry != nil && entry.helper != nil && !entry.gone
 	s.mu.Unlock()
-	if entry == nil || entry.helper == nil {
+	if !beside {
 		return false, nil
 	}
 	return true, s.publishHelper(ctx, entry, "", "")
@@ -112,14 +114,22 @@ func (s *Scheduler) publishHelper(ctx context.Context, entry *supervised, report
 	defer entry.lifecycleMu.Unlock()
 	// An end may have taken the helper while this waited.
 	slot, err := slots.GetHelperSlot(ctx, entry.runID)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) || err == nil && slot.Incarnation != was.Incarnation {
 		return errHelperTaken
 	}
 	if err != nil {
 		return err
 	}
+	return s.publishHelperLocked(ctx, entry, host, slot, report, commit, thawed)
+}
+
+// publishHelperLocked is publishHelper for a caller that holds the
+// lifecycle lock of host, the session, and then entry's, and read slot
+// under them. thawed lets the session's lock go, once.
+func (s *Scheduler) publishHelperLocked(ctx context.Context, entry, host *supervised, slot *store.HelperSlot, report, commit string, thawed func()) error {
+	hr, slots := s.cfg.Helpers, s.cfg.HelperSlots
 	s.mu.Lock()
-	taken := slot.State != store.HelperPlaced || slot.Incarnation != was.Incarnation ||
+	taken := slot.State != store.HelperPlaced ||
 		s.runs[entry.runID] != entry || entry.helper == nil || entry.endingLocked() || entry.status.Terminal()
 	paused := host.paused
 	var hostVM runtime.ID

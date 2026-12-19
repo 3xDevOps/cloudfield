@@ -393,6 +393,16 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		if !s.endHelperSandbox(ctx, entry, &intent) {
 			return
 		}
+		if releasing {
+			// The next sandbox, beside the session or the subsession's own,
+			// starts from the published branch.
+			if err := s.cfg.Git.DiscardRunCheckout(ctx, entry.runID); err != nil {
+				slog.Warn("scheduler: remove the checkout record of a subsession whose tree was removed", "run", entry.runID, "error", err)
+			}
+			if released, startAfter = s.releaseDone(ctx, entry, nil, false, conns); released {
+				return
+			}
+		}
 		if !s.writeEnd(ctx, entry) {
 			return
 		}

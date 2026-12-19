@@ -37,6 +37,9 @@ type helperSandbox struct {
 	// held is set while the run's launch holds a place beside host that
 	// no row records yet (holdHelperPlace).
 	held bool
+	// cleanAfter is when the next cleanup of the helper's tree may be
+	// tried, after one that could not publish its work.
+	cleanAfter time.Time
 }
 
 const (
@@ -70,10 +73,13 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	// The parent's end ends each helper under the helper's lifecycle lock,
 	// so it neither misses a place this start takes nor frees one while
 	// this start still makes the helper in it.
-	if err := entry.lockLifecycle(ctx); err != nil {
-		return "", err
+	// The build of a new sandbox holds the lock already.
+	if ctx.Value(buildKey{}) == nil {
+		if err := entry.lockLifecycle(ctx); err != nil {
+			return "", err
+		}
+		defer entry.lifecycleMu.Unlock()
 	}
-	defer entry.lifecycleMu.Unlock()
 	s.mu.Lock()
 	sb := entry.helper
 	host, coordDir := s.runs[sb.host], entry.coordDir
@@ -138,6 +144,16 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	if reason := (helperPlacing{Parent: parent, Owner: run.MemberID, Account: run.Account(), Harness: run.Harness, Mode: run.Mode, Permission: run.Permission}).otherSession(); reason != "" {
 		return "", fmt.Errorf("session %s no longer takes this subsession beside it: %s", sb.host, reason)
 	}
+	// A subsession placed again goes on from the commit its last place
+	// parked: the guest cuts a tree whose branch the checkout already holds
+	// only at exactly that branch's commit.
+	commit := run.BaseCommit
+	switch last, lastErr := s.cfg.HelperSlots.GetHelperSlot(ctx, run.ID); {
+	case lastErr == nil && last.Head != "":
+		commit = last.Head
+	case lastErr != nil && !errors.Is(lastErr, store.ErrNotFound):
+		return "", lastErr
+	}
 	ref := guest.HelperRef{Run: string(run.ID), Incarnation: strings.ToLower(rand.Text())}
 	slot, err := s.cfg.HelperSlots.PlaceHelper(ctx, run.ID, sb.host, ref.Generation, ref.Incarnation, s.cfg.HelperRoom, time.Now().UTC())
 	if err != nil {
@@ -168,7 +184,7 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	tree := string(run.ID)
 	err = g.StartHelper(ctx, guest.HelperSpec{
 		Ref:     ref,
-		Trees:   []guest.HelperTree{{Key: tree, ParentKey: string(sb.host), Commit: run.BaseCommit, Branch: run.Branch}},
+		Trees:   []guest.HelperTree{{Key: tree, ParentKey: string(sb.host), Commit: commit, Branch: run.Branch}},
 		Sockets: sockets, Files: files,
 		// The keeper of the helper's agent listens here, out of reach of
 		// the agent's user.
@@ -231,7 +247,7 @@ const helperCommitScript = `git add -A && { git diff --cached --quiet || git com
 // endHelper ends run's helper without saving anything of it: what the
 // session's checkout cannot take is left behind.
 func (s *Scheduler) endHelper(ctx context.Context, run domain.RunID) error {
-	_, _, err := s.endHelperWhere(ctx, run, "", false, false)
+	_, _, err := s.endHelperWhere(ctx, run, "", false, false, false)
 	return err
 }
 
@@ -246,7 +262,9 @@ func (s *Scheduler) endHelper(ctx context.Context, run domain.RunID) error {
 // that fails, or a tree the guest refuses to park as it is, ends the call
 // with errUnsaved for the caller to try again. spent says the caller's
 // tries have run out, and only then is what cannot be saved left behind.
-func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit string, lost, spent bool) (ended helperEnded, up bool, err error) {
+// With first the parked commit is published before anything of the helper
+// is removed, and a publish that fails ends the call.
+func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit string, lost, spent, first bool) (ended helperEnded, up bool, err error) {
 	slots := s.cfg.HelperSlots
 	slot, err := slots.GetHelperSlot(ctx, run)
 	if errors.Is(err, store.ErrNotFound) || err == nil && slot.State == store.HelperRemoved {
@@ -303,6 +321,14 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 		ender := helperEnder{
 			guest: g, git: git, slots: slots, limits: defaultHelperLimits, now: func() time.Time { return time.Now().UTC() },
 			unlink: func(ports []uint32) { hr.UnlinkHelperSockets(slot.Host, ports) },
+		}
+		if first {
+			ender.parked = func(ctx context.Context, head string) error {
+				if _, pubErr := s.cfg.Git.PublishHelperBranch(ctx, slot.Run, slot.Host, head); pubErr != nil {
+					return fmt.Errorf("publish commit %s before the tree is removed: %w", head, pubErr)
+				}
+				return nil
+			}
 		}
 		// A start that did not finish has no work to save.
 		save := commit != "" && slot.State != store.HelperStarting
@@ -390,7 +416,7 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 		return ended, up, err
 	}
 	hr.ForgetHelper(hr.HelperID(slot.Host, ref))
-	if up && ended.Head != "" {
+	if up && ended.Head != "" && !first {
 		// The session's checkout holds the commit either way, and the note
 		// on the subsession says where: a publish that fails holds no end.
 		_, ended.Unpublished = s.cfg.Git.PublishHelperBranch(ctx, slot.Run, slot.Host, ended.Head)
@@ -466,7 +492,7 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 				return false
 			}
 		}
-		ended, up, err := s.endHelperWhere(ctx, slot.Run, commit, lost, intent.unsavedSpent(slot.Run))
+		ended, up, err := s.endHelperWhere(ctx, slot.Run, commit, lost, intent.unsavedSpent(slot.Run), false)
 		if helper != nil {
 			helper.lifecycleMu.Unlock()
 		}

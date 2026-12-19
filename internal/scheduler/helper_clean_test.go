@@ -1,0 +1,509 @@
+package scheduler
+
+import (
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// helperReports has child report success: the store holds the report and
+// its message to parent, which with handed the parent's inbox returned,
+// and the scheduler has published the report's commit. It returns when
+// the report was made.
+func (e *testEnv) helperReports(t *testing.T, parent, child *domain.Run, key string, handed bool) time.Time {
+	t.Helper()
+	ctx := t.Context()
+	at := time.Now().UTC()
+	before := len(e.helperPublished())
+	r := &store.CoordReport{WorkspaceID: e.ws.ID, RunID: child.ID, Outcome: store.CoordOutcomeSuccess, Summary: "done", IdempotencyKey: key, CreatedAt: at}
+	if err := e.db.AppendCoordReport(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	mail := &store.RunMessage{WorkspaceID: e.ws.ID, FromRun: child.ID, ToRun: parent.ID, Body: "done", CorrelationID: r.ID, IdempotencyKey: "mail-" + key}
+	if err := e.db.AppendRunMessage(ctx, mail, 16); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.FinishReported(ctx, child.ID, r.ID, domain.RunCompleted, at); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the report's publish", func() bool { return len(e.helperPublished()) == before+1 })
+	// The publish holds the subsession's lifecycle lock until it returns,
+	// and a look that finds it held starts no cleanup.
+	e.sched.mu.Lock()
+	entry := e.sched.runs[child.ID]
+	e.sched.mu.Unlock()
+	entry.lifecycleMu.Lock()
+	entry.lifecycleMu.Unlock() //nolint:staticcheck // SA2001: waits for the publish
+	if handed {
+		// The inbox returns an earlier batch again until it is acknowledged.
+		_, token, _, err := e.db.DeliverRunMessages(ctx, parent.ID, "", 16)
+		if err == nil {
+			_, _, _, err = e.db.DeliverRunMessages(ctx, parent.ID, token, 16)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if delivery, err := e.db.ReportDelivery(ctx, child.ID, parent.ID); err != nil || delivery.HandedAt.IsZero() {
+			t.Fatalf("delivery of report %s = %+v, %v; want handed over", key, delivery, err)
+		}
+	}
+	return at
+}
+
+// cleaned runs the cleanup's look at now and reports whether it removed
+// child's tree: it waits for a cleanup that started to stop.
+func (e *testEnv) cleaned(t *testing.T, child domain.RunID, now time.Time) bool {
+	t.Helper()
+	e.sched.cleanHelpers(t.Context(), now)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[child]
+	e.sched.mu.Unlock()
+	if entry == nil {
+		t.Fatalf("subsession %s is no longer open", child)
+	}
+	// The look holds the lifecycle lock from before it returns until its
+	// cleanup stops.
+	entry.lifecycleMu.Lock()
+	entry.lifecycleMu.Unlock() //nolint:staticcheck // SA2001: waits for the cleanup
+	return e.slot(t, child).State == store.HelperRemoved
+}
+
+// A subsession beside its session keeps its tree for 15 minutes after its
+// parent's agent was handed its report. Then its work is published, its
+// tree removed and its place given back, and it stays open with no
+// sandbox while its session runs on.
+func TestASubsessionsTreeIsRemovedOnceItsReportWasRead(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.mu.Unlock()
+	at := e.helperReports(t, parent, child, "first", true)
+	before := len(vms.guest.made())
+
+	if e.cleaned(t, child.ID, at.Add(14*time.Minute)) || len(vms.guest.made()) != before {
+		t.Fatalf("a look before the time: guest calls %v, want none", vms.guest.made()[before:])
+	}
+	if !e.cleaned(t, child.ID, time.Now().UTC().Add(16*time.Minute)) {
+		t.Fatalf("slot after the time = %+v, want removed", e.slot(t, child.ID))
+	}
+	tree := string(child.ID)
+	want := []string{"quiesce", "park " + tree, "thaw", "quiesce", "park " + tree, "copy", "remove"}
+	if got := vms.guest.made()[before:]; !slices.Equal(got, want) {
+		t.Fatalf("guest calls of the cleanup = %v, want %v", got, want)
+	}
+	published := tree + " from " + string(parent.ID) + " at 0a1b2c3"
+	if got := e.helperPublished(); !slices.Equal(got, []string{published, published, published}) {
+		t.Fatalf("published = %v, want the report's, the check's and the removal's", got)
+	}
+	got, err := e.db.GetRun(t.Context(), child.ID)
+	if err != nil || got.Status.Terminal() || got.SandboxReleasedAt == nil {
+		t.Fatalf("subsession after the cleanup = %+v, %v; want open with no sandbox", got, err)
+	}
+	if state := e.sched.Sandbox(child.ID); state.State != protocol.SandboxNone {
+		t.Fatalf("sandbox of the subsession = %+v, want none", state)
+	}
+	// The removal is a release of a run with no sandbox of its own: it
+	// keeps no captured work.
+	if _, captured, err := e.db.ReleasedTree(t.Context(), child.ID); err != nil || captured {
+		t.Fatalf("release receipt of the subsession = %v, %v; want none", captured, err)
+	}
+	e.sched.mu.Lock()
+	host, entry := e.sched.runs[parent.ID], e.sched.runs[child.ID]
+	shares, open, helper := host.sharesVMLocked(), host.status.Live() && !host.endingLocked(), entry.helper != nil && entry.end == nil
+	e.sched.mu.Unlock()
+	if shares || !open || !helper {
+		t.Fatalf("after the cleanup: session shares its VM %v, runs on %v, subsession still a helper with no end %v", shares, open, helper)
+	}
+}
+
+// A report nobody was handed keeps the tree for an hour.
+func TestASubsessionsTreeIsRemovedAnHourAfterAReportNobodyRead(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.mu.Unlock()
+	at := e.helperReports(t, parent, child, "first", false)
+	if e.cleaned(t, child.ID, at.Add(59*time.Minute)) {
+		t.Fatal("the tree was removed before the hour")
+	}
+	if !e.cleaned(t, child.ID, time.Now().UTC().Add(61*time.Minute)) {
+		t.Fatalf("slot after the hour = %+v, want removed", e.slot(t, child.ID))
+	}
+}
+
+// A subsession that was sent a message since its report, or that works
+// again, has a new instruction: its tree stays.
+func TestASubsessionWithANewInstructionKeepsItsTree(t *testing.T) {
+	t.Parallel()
+	for _, how := range []string{"mail", "prompt"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			e, _, vms, parent, child := withHelper(t)
+			vms.guest.mu.Lock()
+			vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+			vms.guest.mu.Unlock()
+			e.helperReports(t, parent, child, "first", true)
+			if how == "mail" {
+				mail := &store.RunMessage{WorkspaceID: e.ws.ID, FromRun: parent.ID, ToRun: child.ID, Body: "one more", IdempotencyKey: "more"}
+				if err := e.db.AppendRunMessage(t.Context(), mail, 16); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if _, err := e.sched.Inject(t.Context(), child.ID, e.member.ID, domain.AgentPrompt{Text: "one more"}, false, nil); err != nil {
+					t.Fatal(err)
+				}
+				waitItems(t, e.sched, child.ID, "the turn after the report", turnEnded("end_turn", 2))
+			}
+			before := len(vms.guest.made())
+			if e.cleaned(t, child.ID, time.Now().UTC().Add(2*time.Hour)) || len(vms.guest.made()) != before {
+				t.Fatalf("guest calls after a new instruction = %v, want none", vms.guest.made()[before:])
+			}
+		})
+	}
+}
+
+// A cleanup whose park the guest refuses leaves the subsession as it was,
+// running, and is not tried again for an hour.
+func TestACleanupThatCannotPublishLeavesTheSubsessionRunning(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	tree := string(child.ID)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.mu.Unlock()
+	e.helperReports(t, parent, child, "first", true)
+	vms.guest.mu.Lock()
+	refuse := true
+	vms.guest.fail = func(call string, _ int) error {
+		if refuse && call == "park "+tree {
+			return status.Error(codes.FailedPrecondition, "park tree: the tree holds 1 commits its branch does not")
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+	before := len(vms.guest.made())
+	due := time.Now().UTC().Add(16 * time.Minute)
+
+	if e.cleaned(t, child.ID, due) {
+		t.Fatal("the tree was removed though its park was refused")
+	}
+	if got, want := vms.guest.made()[before:], []string{"quiesce", "park " + tree, "thaw"}; !slices.Equal(got, want) {
+		t.Fatalf("guest calls of the refused cleanup = %v, want %v", got, want)
+	}
+	e.sched.mu.Lock()
+	entry := e.sched.runs[child.ID]
+	left := entry.end == nil && !entry.finalizing && !entry.gone
+	e.sched.mu.Unlock()
+	if slot := e.slot(t, child.ID); !left || slot.State != store.HelperPlaced {
+		t.Fatalf("after the refused cleanup: subsession as it was %v, slot %+v; want as it was and placed", left, slot)
+	}
+	if _, err := e.sched.Inject(t.Context(), child.ID, e.member.ID, domain.AgentPrompt{Text: "still there?"}, false, nil); err != nil {
+		t.Fatalf("a prompt after the refused cleanup: %v", err)
+	}
+	waitItems(t, e.sched, child.ID, "the turn after the refused cleanup", turnEnded("end_turn", 2))
+
+	vms.guest.mu.Lock()
+	refuse = false
+	vms.guest.mu.Unlock()
+	e.helperReports(t, parent, child, "second", true)
+	before = len(vms.guest.made())
+	if e.cleaned(t, child.ID, due.Add(30*time.Minute)) || len(vms.guest.made()) != before {
+		t.Fatalf("a look within the hour: guest calls %v, want none", vms.guest.made()[before:])
+	}
+	if !e.cleaned(t, child.ID, time.Now().UTC().Add(2*time.Hour)) {
+		t.Fatalf("slot after the hour = %+v, want removed", e.slot(t, child.ID))
+	}
+}
+
+// Nothing of the helper is removed until the commit its park left is
+// published: a publish that fails holds the cleanup, with the helper held
+// still, and the next try goes on.
+func TestACleanupRemovesNothingBeforeItsParkedCommitIsPublished(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	tree := string(child.ID)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.mu.Unlock()
+	e.helperReports(t, parent, child, "first", true)
+	// The check before the release publishes; the publish before the
+	// removal fails.
+	vms.guest.mu.Lock()
+	quiesces := 0
+	vms.guest.fail = func(call string, _ int) error {
+		if call == "quiesce" {
+			if quiesces++; quiesces == 2 {
+				e.git.mu.Lock()
+				e.git.helperPublishErr = errors.New("git: the workspace's repository refused the push")
+				e.git.mu.Unlock()
+			}
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+	before := len(vms.guest.made())
+
+	if e.cleaned(t, child.ID, time.Now().UTC().Add(16*time.Minute)) {
+		t.Fatal("the tree was removed though its commit was not published")
+	}
+	if got, want := vms.guest.made()[before:], []string{"quiesce", "park " + tree, "thaw", "quiesce", "park " + tree}; !slices.Equal(got, want) {
+		t.Fatalf("guest calls up to the failed publish = %v, want %v", got, want)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperEnding || slot.LeftBehind {
+		t.Fatalf("slot after the failed publish = %+v, want ending with nothing left behind", slot)
+	}
+	e.git.mu.Lock()
+	e.git.helperPublishErr = nil
+	e.git.mu.Unlock()
+	if end := e.endAgain(t, child.ID); end != nil {
+		t.Fatalf("the cleanup's next try left %+v, want it done", end)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved || slot.LeftBehind {
+		t.Fatalf("slot after the next try = %+v, want removed with nothing left behind", slot)
+	}
+	if made := vms.guest.made()[before:]; slices.Contains(made, "park-discard "+tree) {
+		t.Fatalf("guest calls of the cleanup = %v, want no park that leaves work behind", made)
+	}
+	if got, err := e.db.GetRun(t.Context(), child.ID); err != nil || got.Status.Terminal() {
+		t.Fatalf("subsession after the cleanup = %+v, %v; want open", got, err)
+	}
+}
+
+// cleanedHelper is withHelper, with both sessions Isolated as the rule
+// that places a subsession asks, once the subsession reported, its
+// parent's agent read the report and the cleanup removed its tree.
+func cleanedHelper(t *testing.T) (e *testEnv, rt *acpRuntime, vms *fakeHelperVMs, parent, child *domain.Run) {
+	t.Helper()
+	vms = &fakeHelperVMs{guest: &fakeHelperGuest{}, mains: map[runtime.ID]runtime.ExecSpec{}}
+	e, rt = newACPEnv(t, func(cfg *Config) {
+		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = vms, true, 4
+		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
+		cfg.Egress = fakeEgress{}
+	})
+	vms.rt = rt.fakeRuntime
+	isolated := domain.LaunchOptions{Permission: domain.PermissionIsolated}
+	parent, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "lead the work", "fake", domain.LaunchACP, isolated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, parent.ID)
+	isolated.HelperHost = parent.ID
+	if child, err = e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, isolated); err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, child.ID)
+	waitItems(t, e.sched, child.ID, "the subsession's turn", turnEnded("end_turn", 1))
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.mu.Unlock()
+	e.helperReports(t, parent, child, "first", true)
+	if !e.cleaned(t, child.ID, time.Now().UTC().Add(16*time.Minute)) {
+		t.Fatalf("slot after the time = %+v, want removed", e.slot(t, child.ID))
+	}
+	return e, rt, vms, parent, child
+}
+
+// The next message to a subsession whose tree was removed places it
+// beside its session again, in a new life of its place, with its tree cut
+// from the commit the cleanup published.
+func TestACleanedSubsessionsNextMessageStartsItBesideItsSessionAgain(t *testing.T) {
+	t.Parallel()
+	e, rt, vms, parent, child := cleanedHelper(t)
+	first := e.slot(t, child.ID).Incarnation
+	row, err := e.db.GetRun(t.Context(), child.ID)
+	if err != nil || row.HarnessSessionID == "" {
+		t.Fatalf("the cleaned subsession records the conversation %q, %v; want one", row.HarnessSessionID, err)
+	}
+	before, anew := len(vms.guest.made()), startedAnew(rt)
+
+	if err = e.sched.WakeRun(t.Context(), child.ID, e.member.ID); err != nil {
+		t.Fatalf("the start a message asks for after the cleanup: %v", err)
+	}
+	if sess := e.sched.acp.session(child.ID); sess == nil || sess.SessionID() != row.HarnessSessionID || startedAnew(rt) != anew {
+		t.Fatalf("the agent placed again was asked for %d new conversations, want none and %s taken up", startedAnew(rt)-anew, row.HarnessSessionID)
+	}
+	waitFor(t, "the subsession to be placed again", func() bool {
+		slot := e.slot(t, child.ID)
+		return slot.State == store.HelperPlaced && slot.Incarnation != first
+	})
+	if got, want := vms.guest.made()[before:], []string{"start", "cut " + string(child.ID)}; !slices.Equal(got, want) {
+		t.Fatalf("guest calls of the new start = %v, want %v", got, want)
+	}
+	vms.guest.mu.Lock()
+	spec := vms.guest.started[len(vms.guest.started)-1]
+	vms.guest.mu.Unlock()
+	if len(spec.Trees) != 1 || spec.Trees[0].Commit != "0a1b2c3" || spec.Ref.Incarnation == first {
+		t.Fatalf("the new start = %+v, want one tree at the published commit in a new life", spec)
+	}
+	waitFor(t, "the subsession to have a sandbox again", func() bool { return e.sched.Sandbox(child.ID).State != protocol.SandboxNone })
+	e.sched.mu.Lock()
+	host, entry := e.sched.runs[parent.ID], e.sched.runs[child.ID]
+	shares, helper := host.sharesVMLocked(), entry.helper != nil && !entry.gone
+	e.sched.mu.Unlock()
+	if !shares || !helper || e.rt.byName(string(child.ID)) != nil {
+		t.Fatalf("after the new start: session shares its VM %v, subsession a helper %v, a sandbox of its own %v", shares, helper, e.rt.byName(string(child.ID)) != nil)
+	}
+}
+
+// A cleaned subsession whose session has ended stays open, and its next
+// message gives it a sandbox of its own.
+func TestACleanedSubsessionWhoseSessionEndedStartsInASandboxOfItsOwn(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := cleanedHelper(t)
+	if err := e.sched.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the session to end", func() bool {
+		got, err := e.db.GetRun(t.Context(), parent.ID)
+		return err == nil && got.Status.Terminal()
+	})
+	if got, err := e.db.GetRun(t.Context(), child.ID); err != nil || got.Status.Terminal() {
+		t.Fatalf("subsession after its session ended = %+v, %v; want open", got, err)
+	}
+	before := len(vms.guest.made())
+
+	if err := e.sched.WakeRun(t.Context(), child.ID, e.member.ID); err != nil {
+		t.Fatalf("the start a message asks for after the session ended: %v", err)
+	}
+	waitFor(t, "the subsession's own sandbox", func() bool { return e.rt.byName(string(child.ID)) != nil })
+	waitFor(t, "the subsession to have a sandbox again", func() bool { return e.sched.Sandbox(child.ID).State != protocol.SandboxNone })
+	e.sched.mu.Lock()
+	helper := e.sched.runs[child.ID].helper != nil
+	e.sched.mu.Unlock()
+	if helper || len(vms.guest.made()) != before {
+		t.Fatalf("after the new start: still a helper %v, guest calls %v; want a session of its own and none", helper, vms.guest.made()[before:])
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
+		t.Fatalf("slot after the new start = %+v, want removed", slot)
+	}
+}
+
+// A parent's fetch asks the scheduler to publish a subsession beside its
+// session. One whose tree was removed has no place: the scheduler answers
+// that it is not beside its session and asks the guest for nothing, so the
+// fetch reads the branch the cleanup published.
+func TestACleanedSubsessionIsNotPublishedFromItsSessionsVM(t *testing.T) {
+	t.Parallel()
+	e, _, vms, _, child := cleanedHelper(t)
+	before, published := len(vms.guest.made()), len(e.helperPublished())
+	beside, err := e.sched.PublishHelper(t.Context(), child.ID)
+	if beside || err != nil {
+		t.Fatalf("publish of a cleaned subsession = beside %v, %v; want not beside", beside, err)
+	}
+	if got := vms.guest.made()[before:]; len(got) != 0 || len(e.helperPublished()) != published {
+		t.Fatalf("guest calls %v and %d publishes, want none", got, len(e.helperPublished())-published)
+	}
+}
+
+// A server that starts takes up a subsession whose tree was removed as an
+// open session with no sandbox that is still its session's subsession:
+// its next message places it beside that session again.
+func TestARestartKeepsACleanedSubsessionOpen(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := cleanedHelper(t)
+	first := e.slot(t, child.ID).Incarnation
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next := e.startNextACP(t)
+	waitFor(t, "the subsession to be taken up", func() bool {
+		next.mu.Lock()
+		defer next.mu.Unlock()
+		entry := next.runs[child.ID]
+		return entry != nil && entry.gone && entry.helper != nil && entry.helper.host == parent.ID && next.runs[parent.ID] != nil
+	})
+	if got, err := e.db.GetRun(t.Context(), child.ID); err != nil || got.Status.Terminal() {
+		t.Fatalf("subsession after the restart = %+v, %v; want open", got, err)
+	}
+	before := len(vms.guest.made())
+	if err := next.WakeRun(t.Context(), child.ID, e.member.ID); err != nil {
+		t.Fatalf("the start a message asks for after the restart: %v", err)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperPlaced || slot.Incarnation == first {
+		t.Fatalf("slot after the new start = %+v, want placed in a new life", slot)
+	}
+	if got, want := vms.guest.made()[before:], []string{"start", "cut " + string(child.ID)}; !slices.Equal(got, want) {
+		t.Fatalf("guest calls of the new start = %v, want %v", got, want)
+	}
+}
+
+// A server that stops while a cleanup waits to publish goes on with it
+// when it starts: the tree is removed once its commit is published, and
+// the subsession stays open.
+func TestARestartGoesOnWithACleanupItsPublishHeld(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	tree := string(child.ID)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.mu.Unlock()
+	e.helperReports(t, parent, child, "first", true)
+	vms.guest.mu.Lock()
+	quiesces := 0
+	vms.guest.fail = func(call string, _ int) error {
+		if call == "quiesce" {
+			if quiesces++; quiesces == 2 {
+				e.git.mu.Lock()
+				e.git.helperPublishErr = errors.New("git: the workspace's repository refused the push")
+				e.git.mu.Unlock()
+			}
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+	if e.cleaned(t, child.ID, time.Now().UTC().Add(16*time.Minute)) {
+		t.Fatal("the tree was removed though its commit was not published")
+	}
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e.git.mu.Lock()
+	e.git.helperPublishErr = nil
+	e.git.mu.Unlock()
+	before := len(vms.guest.made())
+
+	next := e.startNextACP(t)
+	// The cleanup waits for the time its last try set: it is made due.
+	var entry *supervised
+	waitFor(t, "the cleanup to be taken up", func() bool {
+		next.mu.Lock()
+		defer next.mu.Unlock()
+		entry = next.runs[child.ID]
+		return entry != nil && entry.end != nil && entry.endDone == nil
+	})
+	next.updateEnd(entry, func(i *endIntent) { i.RetryAt = time.Time{} })
+	next.mu.Lock()
+	done := next.goEndLocked(entry)
+	next.mu.Unlock()
+	<-done
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
+		t.Fatalf("slot after the next server's try = %+v, want removed", slot)
+	}
+	next.mu.Lock()
+	left := next.runs[child.ID] == entry && entry.gone && entry.end == nil && entry.helper != nil
+	next.mu.Unlock()
+	if !left {
+		t.Fatal("the subsession is not left open with no sandbox, still its session's subsession")
+	}
+	if made := vms.guest.made()[before:]; slices.Contains(made, "park-discard "+tree) || !slices.Contains(made, "remove") {
+		t.Fatalf("guest calls after the restart = %v, want a removal and no park that leaves work behind", made)
+	}
+	if slot := e.slot(t, child.ID); slot.LeftBehind {
+		t.Fatalf("slot after the cleanup = %+v, want nothing left behind", slot)
+	}
+	if got, err := e.db.GetRun(t.Context(), child.ID); err != nil || got.Status.Terminal() || got.SandboxReleasedAt == nil {
+		t.Fatalf("subsession after the restart = %+v, %v; want open with no sandbox", got, err)
+	}
+}

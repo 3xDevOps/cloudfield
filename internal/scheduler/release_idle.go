@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -437,6 +438,11 @@ func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domai
 		return false, false
 	}
 	intent, withdrawn, member := *entry.end, entry.withdrawn, entry.memberID
+	var beside domain.RunID
+	if entry.helper != nil {
+		beside = entry.helper.host
+		entry.helper.ref, entry.helper.links = guest.HelperRef{}, nil
+	}
 	// The freeze was the release's; a person's pause stays.
 	entry.end, entry.finalizing, entry.paused, entry.diskHeld = nil, false, false, false
 	var why error
@@ -458,6 +464,9 @@ func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domai
 
 	note := fmt.Sprintf(releasedIdleNote, intent.LastUsed.UTC().Format("2006-01-02 15:04 MST"))
 	switch {
+	case beside != "":
+		s.publishAgentNote(ctx, entry.workspaceID, entry.runID, "", fmt.Sprintf(helperCleanedNote, beside, intent.Reason))
+		return true, intent.StartAfter
 	case intent.Disk:
 		note = fmt.Sprintf(releasedDiskNote, intent.Reason)
 	case intent.Actor != "":

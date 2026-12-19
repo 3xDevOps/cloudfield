@@ -1537,6 +1537,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			s.sweepRetained(ctx)
 			s.flushLastUsed(ctx)
 			s.releaseIdle(ctx)
+			s.cleanHelpers(ctx, time.Now().UTC())
 			s.drainOne(ctx)
 			s.drainEvidencePublications(ctx)
 			s.tickUpdates(ctx)
