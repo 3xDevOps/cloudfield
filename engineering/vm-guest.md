@@ -2252,6 +2252,9 @@ its parent. A subsession takes a VM of its own when:
 - its agent is not the parent's, or either of the two is not Enhanced;
 - its permission is not the parent's;
 - the parent runs as a carried session;
+- the parent's VM is a team's. A helper's environment is kept in the VM's
+  record, which holds no value of a team's named variables, and
+  `StartHelperMain` refuses one there;
 - the parent has extra repositories: a helper gets one tree;
 - the agent signs in through the auth broker, or `helperStateOf` finds its
   state does not fit a shared VM;
@@ -2337,7 +2340,10 @@ packs from its checked copy of the checkout's objects, which that read
 brings up to date, and a park moves a ref that is not HEAD, so no snapshot
 did. That read and the lookup of the git service share one limit, the
 engine's step for a record of a VM's HEAD (30 s): an end's context has
-none, and the receive's own starts later. Three things publish it:
+none, and the receive's own starts later. A checkout whose HEAD names no
+commit, as after `git switch --orphan`, fails that read, so nothing of the
+subsession is published until the session's HEAD has a commit.
+Three things publish it:
 
 - A report of success or failure by a subsession that stays open
   (`FinishReported`). `publishHelper` commits what the tree holds, makes
@@ -2383,6 +2389,10 @@ its three tries, as a helper it leaves held still is ended. The park, the
 thaw and the write of the row go on when their caller has gone, so a
 fetch whose client went away still thaws the helper; the write has a
 limit of its own. The quiesce and the receive end with their caller.
+A server that stops waits for a report's publish, so the park ends with
+the server too and the stop waits for the thaw alone: 90 seconds when the
+guest answers none of the three tries. The server that starts thaws a
+helper it finds held still and makes the publish again.
 
 A helper that does not thaw after a publish's park answers no prompt, so
 the subsession is ended as interrupted. That end asks the guest for
@@ -2393,6 +2403,10 @@ which a publish needs, stays until the session's end has published. That
 end holds the subsession as `holdKept` does, from before the row is
 `removed` until it has discarded the record, so a resume in between is
 answered as still ending and builds no checkout the discard would take.
+The two ends take the subsession's lifecycle lock one after the other,
+and the one that runs last discards the record: the subsession's own end
+when it finds the row `removed`, the session's end when it finds the
+subsession's end done.
 
 The end of a session ends each helper in its VM first, the same way and
 before the VM is frozen or saved. An end that saves the session's work
