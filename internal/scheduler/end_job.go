@@ -331,7 +331,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		case intent.Captured != nil && intent.Published != "":
 			captured = true
 		case intent.Captured != nil || asleep && !spare:
-			captured, saved = s.releaseCaptured(ctx, entry, &intent, cid)
+			captured = s.releaseCaptured(ctx, entry, &intent, cid)
 		}
 		if captured && intent.Timed == nil {
 			// As saveForEnd lets a verified carry drop the images it replaced.

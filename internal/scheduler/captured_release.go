@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
@@ -13,12 +14,15 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// workCapturer reads the Git work of a stopped VM's checkouts without
-// booting it, and publishes what it read. CaptureWork runs under the
-// runtime's lock on the VM, so it must not call the runtime.
+// workCapturer reads the Git work of a VM's checkouts through its guest,
+// while the session's processes are frozen, and publishes what it read.
 type workCapturer interface {
 	CaptureWork(ctx context.Context, run *domain.Run, c artifact.Capture) ([]artifact.Receipt, error)
 	PublishCaptured(ctx context.Context, run *domain.Run, receipts []artifact.Receipt, message string, author domain.GitIdentity, signingKey []byte) (string, error)
+}
+
+type frozenWake interface {
+	FrozenWake(context.Context, runtime.ID) (uint64, error)
 }
 
 type captureStore interface {
@@ -42,17 +46,72 @@ func (s *Scheduler) capturing() bool {
 	return s.capture != nil && s.captures != nil && s.images != nil
 }
 
-// captureWork records the work of r's stopped VM at wake, with state, the
-// point just saved of its state disk, zero when it has none. The caller
-// holds the runtime's lock on the VM. Work that cannot be captured leaves
-// the release to boot the VM, as without this.
-func (s *Scheduler) captureWork(ctx context.Context, r *domain.Run, state artifact.Point, at time.Time, wake uint64, clean bool) {
-	if !s.capturing() || r.Spare || elsewhere(r) || !s.cfg.Git.IsVMCheckout(r.ID) {
+// stagedWork is the Git work of a session read while its processes were
+// frozen, before its save. It is only a candidate until the stopped VM is
+// read at the same wake.
+type stagedWork struct {
+	run        domain.RunID
+	generation int64
+	wake       uint64
+	receipts   []artifact.Receipt
+}
+
+// stageWork freezes the session in entry's VM cid, which runs and is not
+// frozen, and reads its Git work, which the caller saves frozen. On any
+// failure the session runs on as it did: nil means nothing is staged and
+// nothing is left frozen.
+func (s *Scheduler) stageWork(ctx context.Context, entry *supervised, cid runtime.ID) *stagedWork {
+	fw, ok := s.cfg.Runtime.(frozenWake)
+	if !s.capturing() || !ok {
+		return nil
+	}
+	r, err := s.cfg.Store.GetRun(ctx, entry.runID)
+	if err != nil || r.Spare || elsewhere(r) || !s.cfg.Git.IsVMCheckout(r.ID) {
+		return nil
+	}
+	// A session something else froze stays as it is.
+	if _, err = fw.FrozenWake(ctx, cid); err == nil {
+		return nil
+	}
+	if err = s.cfg.Runtime.Pause(ctx, cid); err != nil {
+		slog.Info("scheduler: the session's work was not captured before its save", "run", r.ID, "error", err)
+		return nil
+	}
+	staged := &stagedWork{run: r.ID, generation: r.VMGeneration}
+	if staged.wake, err = fw.FrozenWake(ctx, cid); err == nil {
+		c := artifact.Capture{Run: r.ID, Generation: r.VMGeneration, Wake: staged.wake, At: time.Now().UTC()}
+		staged.receipts, err = s.capture.CaptureWork(ctx, r, c)
+	}
+	if err != nil {
+		slog.Info("scheduler: the session's work was not captured before its save", "run", r.ID, "error", err)
+		s.thawStaged(context.WithoutCancel(ctx), r.ID, cid)
+		return nil
+	}
+	return staged
+}
+
+// thawStaged lets the session stageWork froze run again.
+func (s *Scheduler) thawStaged(ctx context.Context, run domain.RunID, cid runtime.ID) {
+	if err := s.cfg.Runtime.Resume(ctx, cid); err != nil {
+		slog.Warn("scheduler: let a session frozen for its capture run again", "run", run, "error", err)
+	}
+}
+
+// acceptStaged records staged as r's captured work once r's VM is read
+// stopped at wake, with state, the point just saved of its state disk,
+// zero when it has none. The caller holds the runtime's lock on the VM.
+// Work of another wake or generation is dropped: a release then boots the
+// VM, as without this.
+func (s *Scheduler) acceptStaged(ctx context.Context, r *domain.Run, staged *stagedWork, state artifact.Point, wake uint64) {
+	if staged == nil || !s.capturing() {
 		return
 	}
-	c := artifact.Capture{Run: r.ID, Generation: r.VMGeneration, Wake: wake, At: at, Clean: clean}
-	receipts, err := s.capture.CaptureWork(ctx, r, c)
-	if err == nil {
+	var err error
+	switch {
+	case staged.run != r.ID || staged.generation != r.VMGeneration || staged.wake != wake:
+		err = errors.New("the sandbox changed between the capture and the save")
+	default:
+		receipts := slices.Clone(staged.receipts)
 		if state.Manifest != (artifact.Digest{}) {
 			receipts = append(receipts, artifact.Receipt{
 				Run: r.ID, Generation: state.Generation, Wake: state.Wake, Kind: "state",
@@ -112,12 +171,13 @@ func (s *Scheduler) checkCaptured(ctx context.Context, r *domain.Run, c captured
 
 // releaseCaptured makes the final commit of the release of entry's
 // sleeping sandbox cid from its captured work, and records it in intent.
-// ok reports whether it did; one that did not leaves the release to boot
-// the VM. saved is false when the commit was made and its publish failed,
-// which holds a timed release as it holds one that booted.
-func (s *Scheduler) releaseCaptured(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID) (ok, saved bool) {
+// It reports whether it did. One that did not, including a publish of any
+// checkout that failed, leaves the release to boot the VM, whose own
+// commit and checks decide what is kept: no checkout goes on the strength
+// of an incomplete publish.
+func (s *Scheduler) releaseCaptured(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID) bool {
 	if !s.capturing() || intent.Kind != endKindReleasing || cid == "" {
-		return false, false
+		return false
 	}
 	run := entry.runID
 	r, err := s.cfg.Store.GetRun(ctx, run)
@@ -139,10 +199,10 @@ func (s *Scheduler) releaseCaptured(ctx context.Context, entry *supervised, inte
 		}
 		message, author, key := s.commitIdentity(ctx, r, intent.Prefix+taskLine(entry.task))
 		publishCtx, cancel := context.WithTimeout(ctx, finalCommitTimeout+finalPublishTimeout)
-		res.committed, res.publishErr = s.capture.PublishCaptured(publishCtx, r, git, message, author, key)
+		res.committed, err = s.capture.PublishCaptured(publishCtx, r, git, message, author, key)
 		cancel()
-		if res.committed == "" {
-			err = errors.Join(errors.New("scheduler: no commit was made of the captured work"), res.publishErr)
+		if err == nil && res.committed == "" {
+			err = errors.New("scheduler: no commit was made of the captured work")
 		}
 	}
 	if err != nil {
@@ -151,13 +211,9 @@ func (s *Scheduler) releaseCaptured(ctx context.Context, entry *supervised, inte
 			intent.Captured = nil
 			s.updateEnd(entry, func(i *endIntent) { i.Captured = nil })
 		}
-		return false, false
+		return false
 	}
-	if res.publishErr == nil {
-		res.published = res.committed
-	} else {
-		slog.Warn("scheduler: publish the captured work", "run", run, "error", res.publishErr)
-	}
+	res.published = res.committed
 	recordCtx, cancel := context.WithTimeout(ctx, finalizeTimeout)
 	s.recordFinal(recordCtx, run, res)
 	cancel()
@@ -168,7 +224,7 @@ func (s *Scheduler) releaseCaptured(ctx context.Context, entry *supervised, inte
 	s.mu.Unlock()
 	intent.Published, intent.Captured = res.published, &c
 	s.updateEnd(entry, func(i *endIntent) { i.Published, i.Captured = res.published, &c })
-	return true, intent.Timed == nil || res.publishErr == nil
+	return true
 }
 
 // stoppedAtWake checks under the runtime's lock that cid is stopped at

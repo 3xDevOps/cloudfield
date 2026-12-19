@@ -14,18 +14,44 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// captureVM is a stopped VM with a state disk at disk, empty for none,
-// on its wake. A boot for capture is counted and refused.
+// captureVM is a session VM with a state disk at disk, empty for none, on
+// its wake. Its guest answers while it runs; Pause freezes its session and
+// Resume thaws it on a new wake, as the VM runtime's do. A boot for capture
+// is counted and refused.
 type captureVM struct {
 	runtime.Runtime
-	disk    string
-	wake    uint64
-	boots   int
-	removed bool
+	disk                   string
+	wake                   uint64
+	frozen, saved, removed bool
+	boots, thaws           int
+	failPause              bool
+}
+
+func (v *captureVM) Pause(context.Context, runtime.ID) error {
+	if v.failPause || v.saved {
+		return errors.New("pause refused")
+	}
+	v.frozen = true
+	return nil
+}
+
+func (v *captureVM) Resume(context.Context, runtime.ID) error {
+	v.frozen = false
+	v.wake++
+	v.thaws++
+	return nil
+}
+
+func (v *captureVM) FrozenWake(context.Context, runtime.ID) (uint64, error) {
+	if !v.frozen || v.saved {
+		return 0, errors.New("not frozen")
+	}
+	return v.wake, nil
 }
 
 func (v *captureVM) visit(visit func(*os.File, uint64, bool) error) error {
@@ -41,8 +67,11 @@ func (v *captureVM) visit(visit func(*os.File, uint64, bool) error) error {
 }
 
 func (v *captureVM) WithStoppedState(_ context.Context, _ runtime.ID, visit func(*os.File, uint64, bool) error) error {
-	if v.removed {
+	switch {
+	case v.removed:
 		return runtime.ErrNotFound
+	case !v.saved:
+		return errors.New("not stopped")
 	}
 	return v.visit(visit)
 }
@@ -65,17 +94,23 @@ func (v *captureVM) BootForCapture(context.Context, runtime.ID) error {
 
 func (v *captureVM) EndCapture(runtime.ID) {}
 
-// captureGit proves the tree and carry of every checkout but skip.
+// captureGit proves the tree and carry of every checkout but skip,
+// through the guest of vm, which must run with its session frozen.
 type captureGit struct {
 	GitEngine
-	skip      domain.RunID
-	published [][]artifact.Receipt
-	removed   []domain.RunID
+	vm                      *captureVM
+	skip                    domain.RunID
+	failPublic, failCapture bool
+	published               [][]artifact.Receipt
+	removed                 []domain.RunID
 }
 
 func (g *captureGit) IsVMCheckout(domain.RunID) bool { return true }
 
 func (g *captureGit) CaptureWork(_ context.Context, r *domain.Run, c artifact.Capture) ([]artifact.Receipt, error) {
+	if g.failCapture || g.vm.saved || !g.vm.frozen || c.Wake != g.vm.wake {
+		return nil, fmt.Errorf("%w: the guest cannot stage the session's work", guest.ErrVMNotRunning)
+	}
 	var out []artifact.Receipt
 	for _, key := range checkoutKeys(r) {
 		if key == g.skip {
@@ -93,6 +128,9 @@ func (g *captureGit) CaptureWork(_ context.Context, r *domain.Run, c artifact.Ca
 
 func (g *captureGit) PublishCaptured(_ context.Context, _ *domain.Run, receipts []artifact.Receipt, _ string, _ domain.GitIdentity, _ []byte) (string, error) {
 	g.published = append(g.published, receipts)
+	if g.failPublic {
+		return "0123456789abcdef0123456789abcdef01234567", errors.New("publish of an extra checkout failed")
+	}
 	return "0123456789abcdef0123456789abcdef01234567", nil
 }
 
@@ -121,7 +159,8 @@ type capturedFixture struct {
 func newCapturedFixture(t *testing.T) *capturedFixture {
 	t.Helper()
 	ctx := t.Context()
-	f := &capturedFixture{data: t.TempDir(), vm: &captureVM{wake: 4}, git: &captureGit{}}
+	f := &capturedFixture{data: t.TempDir(), vm: &captureVM{wake: 4}}
+	f.git = &captureGit{vm: f.vm}
 	f.reopen(t)
 	var err error
 	if f.objects, err = artifact.OpenLocal(f.data); err != nil {
@@ -175,6 +214,19 @@ func (f *capturedFixture) writeState(t *testing.T, s *Scheduler, content string)
 	}
 }
 
+// sleep stages the session's work while it is frozen, saves the VM and
+// reads it stopped, as a sleep does; staged reports whether work was
+// staged.
+func (f *capturedFixture) sleep(t *testing.T, s *Scheduler, entry *supervised) (staged bool) {
+	t.Helper()
+	work := s.stageWork(t.Context(), entry, "vm")
+	f.vm.saved = true
+	if err := s.captureStoppedState(t.Context(), f.run.ID, "vm", work); err != nil {
+		t.Fatal(err)
+	}
+	return work != nil
+}
+
 // scheduler is the server as it starts, with a release of the session
 // recorded and not yet begun.
 func (f *capturedFixture) scheduler(t *testing.T) (*Scheduler, *supervised) {
@@ -203,17 +255,17 @@ func (f *capturedFixture) scheduler(t *testing.T) (*Scheduler, *supervised) {
 func TestACapturedReleaseRemovesTheStoppedSandboxWithoutABoot(t *testing.T) {
 	ctx := t.Context()
 	f := newCapturedFixture(t)
-	s, _ := f.scheduler(t)
+	s, entry := f.scheduler(t)
 	f.writeState(t, s, "state at wake 4")
-	if err := s.captureStoppedState(ctx, f.run.ID, "vm"); err != nil {
-		t.Fatal(err)
+	if !f.sleep(t, s, entry) || !f.vm.frozen || f.vm.thaws != 0 {
+		t.Fatalf("staged work leaves the session frozen through its save: frozen %t, thaws %d", f.vm.frozen, f.vm.thaws)
 	}
 	f.reopen(t)
-	s, entry := f.scheduler(t)
+	s, entry = f.scheduler(t)
 	intent := *entry.end
-	ok, saved := s.releaseCaptured(ctx, entry, &intent, "vm")
-	if !ok || !saved || f.vm.boots != 0 || intent.Captured == nil || intent.Published == "" {
-		t.Fatalf("captured release: ok %t, saved %t, boots %d, intent %+v", ok, saved, f.vm.boots, intent)
+	ok := s.releaseCaptured(ctx, entry, &intent, "vm")
+	if !ok || f.vm.boots != 0 || intent.Captured == nil || intent.Published == "" {
+		t.Fatalf("captured release: ok %t, boots %d, intent %+v", ok, f.vm.boots, intent)
 	}
 	if len(f.git.published) != 1 || len(f.git.published[0]) != 4 ||
 		slices.ContainsFunc(f.git.published[0], func(r artifact.Receipt) bool { return r.Kind == "state" }) {
@@ -259,7 +311,7 @@ func TestACapturedReleaseRemovesTheStoppedSandboxWithoutABoot(t *testing.T) {
 	f.vm.removed = false
 	s, entry = f.scheduler(t)
 	intent = *entry.end
-	if ok, _ := s.releaseCaptured(ctx, entry, &intent, "vm"); ok {
+	if ok := s.releaseCaptured(ctx, entry, &intent, "vm"); ok {
 		t.Fatal("a new sandbox was released from the work an earlier release kept")
 	}
 	if err := f.db.ForgetCapture(ctx, f.run.ID, true); err != nil {
@@ -281,26 +333,22 @@ func TestACapturedReleaseRefusesStaleOrIncompleteWork(t *testing.T) {
 		f := newCapturedFixture(t)
 		f.git.skip = f.run.Extras[0].Key
 		s, entry := f.scheduler(t)
-		if err := s.captureStoppedState(ctx, f.run.ID, "vm"); err != nil {
-			t.Fatal(err)
-		}
+		f.sleep(t, s, entry)
 		if got, err := f.db.CapturedWork(ctx, f.run.ID); err != nil || len(got) != 0 {
 			t.Fatalf("incomplete capture recorded %d receipts, %v", len(got), err)
 		}
 		intent := *entry.end
-		if ok, _ := s.releaseCaptured(ctx, entry, &intent, "vm"); ok || len(f.git.published) != 0 {
+		if ok := s.releaseCaptured(ctx, entry, &intent, "vm"); ok || len(f.git.published) != 0 {
 			t.Fatal("released from an incomplete capture")
 		}
 	})
 	t.Run("the sandbox woke since", func(t *testing.T) {
 		f := newCapturedFixture(t)
 		s, entry := f.scheduler(t)
-		if err := s.captureStoppedState(ctx, f.run.ID, "vm"); err != nil {
-			t.Fatal(err)
-		}
+		f.sleep(t, s, entry)
 		f.vm.wake++
 		intent := *entry.end
-		if ok, _ := s.releaseCaptured(ctx, entry, &intent, "vm"); ok || len(f.git.published) != 0 {
+		if ok := s.releaseCaptured(ctx, entry, &intent, "vm"); ok || len(f.git.published) != 0 {
 			t.Fatal("released from the work of an earlier wake")
 		}
 	})
@@ -308,11 +356,9 @@ func TestACapturedReleaseRefusesStaleOrIncompleteWork(t *testing.T) {
 		f := newCapturedFixture(t)
 		s, entry := f.scheduler(t)
 		f.writeState(t, s, "state at wake 4")
-		if err := s.captureStoppedState(ctx, f.run.ID, "vm"); err != nil {
-			t.Fatal(err)
-		}
+		f.sleep(t, s, entry)
 		intent := *entry.end
-		if ok, _ := s.releaseCaptured(ctx, entry, &intent, "vm"); !ok {
+		if ok := s.releaseCaptured(ctx, entry, &intent, "vm"); !ok {
 			t.Fatal("captured work refused")
 		}
 		if err := os.WriteFile(f.vm.disk, []byte("written after the capture"), 0o600); err != nil {
@@ -325,11 +371,9 @@ func TestACapturedReleaseRefusesStaleOrIncompleteWork(t *testing.T) {
 	t.Run("the wake changed before removal", func(t *testing.T) {
 		f := newCapturedFixture(t)
 		s, entry := f.scheduler(t)
-		if err := s.captureStoppedState(ctx, f.run.ID, "vm"); err != nil {
-			t.Fatal(err)
-		}
+		f.sleep(t, s, entry)
 		intent := *entry.end
-		if ok, _ := s.releaseCaptured(ctx, entry, &intent, "vm"); !ok {
+		if ok := s.releaseCaptured(ctx, entry, &intent, "vm"); !ok {
 			t.Fatal("captured work refused")
 		}
 		f.vm.wake++
@@ -343,14 +387,12 @@ func TestACapturedReleaseRefusesStaleOrIncompleteWork(t *testing.T) {
 	t.Run("a new sandbox forgets the capture", func(t *testing.T) {
 		f := newCapturedFixture(t)
 		s, entry := f.scheduler(t)
-		if err := s.captureStoppedState(ctx, f.run.ID, "vm"); err != nil {
-			t.Fatal(err)
-		}
+		f.sleep(t, s, entry)
 		if err := f.db.ForgetCapture(ctx, f.run.ID, false); err != nil {
 			t.Fatal(err)
 		}
 		intent := *entry.end
-		if ok, _ := s.releaseCaptured(ctx, entry, &intent, "vm"); ok {
+		if ok := s.releaseCaptured(ctx, entry, &intent, "vm"); ok {
 			t.Fatal("released from a forgotten capture")
 		}
 	})
@@ -358,12 +400,86 @@ func TestACapturedReleaseRefusesStaleOrIncompleteWork(t *testing.T) {
 		f := newCapturedFixture(t)
 		f.run.Machine = "worker-1"
 		s, entry := f.scheduler(t)
-		if err := s.captureStoppedState(ctx, f.run.ID, "vm"); err != nil {
+		f.sleep(t, s, entry)
+		intent := *entry.end
+		if ok := s.releaseCaptured(ctx, entry, &intent, "vm"); ok {
+			t.Fatal("released a remote sandbox from local captured work")
+		}
+	})
+	t.Run("a failed publish of any checkout", func(t *testing.T) {
+		f := newCapturedFixture(t)
+		f.git.failPublic = true
+		s, entry := f.scheduler(t)
+		f.sleep(t, s, entry)
+		intent := *entry.end
+		if ok := s.releaseCaptured(ctx, entry, &intent, "vm"); ok || intent.Captured != nil || entry.end.Captured != nil {
+			t.Fatal("a release went on from work whose publish failed")
+		}
+	})
+}
+
+// TestStagingLeavesNoSessionFrozenAndNoStaleWork stages Git work only
+// while the session is frozen and its guest answers, before the save, and
+// keeps it only for the wake the save kept.
+func TestStagingLeavesNoSessionFrozenAndNoStaleWork(t *testing.T) {
+	ctx := t.Context()
+	captured := func(t *testing.T, f *capturedFixture) int {
+		t.Helper()
+		got, err := f.db.CapturedWork(ctx, f.run.ID)
+		if err != nil {
 			t.Fatal(err)
 		}
-		intent := *entry.end
-		if ok, _ := s.releaseCaptured(ctx, entry, &intent, "vm"); ok {
-			t.Fatal("released a remote sandbox from local captured work")
+		return len(got)
+	}
+	t.Run("the capture fails", func(t *testing.T) {
+		f := newCapturedFixture(t)
+		f.git.failCapture = true
+		s, entry := f.scheduler(t)
+		if f.sleep(t, s, entry) || f.vm.frozen || f.vm.thaws != 1 || captured(t, f) != 0 {
+			t.Fatalf("frozen %t, thaws %d after a failed capture", f.vm.frozen, f.vm.thaws)
+		}
+	})
+	t.Run("the pause fails", func(t *testing.T) {
+		f := newCapturedFixture(t)
+		f.vm.failPause = true
+		s, entry := f.scheduler(t)
+		if f.sleep(t, s, entry) || f.vm.frozen || f.vm.thaws != 0 || captured(t, f) != 0 {
+			t.Fatalf("frozen %t, thaws %d after a refused pause", f.vm.frozen, f.vm.thaws)
+		}
+	})
+	t.Run("the session was frozen already", func(t *testing.T) {
+		f := newCapturedFixture(t)
+		f.vm.frozen = true
+		s, entry := f.scheduler(t)
+		if f.sleep(t, s, entry) || !f.vm.frozen || f.vm.thaws != 0 || captured(t, f) != 0 {
+			t.Fatalf("frozen %t, thaws %d for a session frozen before", f.vm.frozen, f.vm.thaws)
+		}
+	})
+	t.Run("the session ran between the capture and the save", func(t *testing.T) {
+		f := newCapturedFixture(t)
+		s, entry := f.scheduler(t)
+		work := s.stageWork(ctx, entry, "vm")
+		if work == nil {
+			t.Fatal("nothing staged")
+		}
+		s.thawStaged(ctx, f.run.ID, "vm")
+		f.vm.saved = true
+		if err := s.captureStoppedState(ctx, f.run.ID, "vm", work); err != nil {
+			t.Fatal(err)
+		}
+		if captured(t, f) != 0 {
+			t.Fatal("kept work staged before a thaw")
+		}
+	})
+	t.Run("a save with nothing staged", func(t *testing.T) {
+		f := newCapturedFixture(t)
+		s, _ := f.scheduler(t)
+		f.vm.saved = true
+		if err := s.captureStoppedState(ctx, f.run.ID, "vm", nil); err != nil {
+			t.Fatal(err)
+		}
+		if captured(t, f) != 0 {
+			t.Fatal("captured work of a VM its guest could no longer answer for")
 		}
 	})
 }

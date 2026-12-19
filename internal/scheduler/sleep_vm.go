@@ -188,7 +188,7 @@ func (s *Scheduler) stopVMKeepingDisks(ctx context.Context, entry *supervised, w
 	if err := s.whileLettingGo(stopCtx, entry, func() error { return s.stopSandbox(stopCtx, entry, cid) }); err != nil {
 		return fmt.Errorf("stop the idle session's VM, %s: %w", why, err)
 	}
-	if err := s.recordSaved(entry, false); err != nil {
+	if err := s.recordSaved(entry, false, nil); err != nil {
 		return err
 	}
 	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, note)
@@ -225,6 +225,7 @@ func (s *Scheduler) saveMarked(ctx context.Context, entry *supervised, saver run
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wakeTimeout)
 	defer cancel()
 	var detachErr, saveErr error
+	var staged *stagedWork
 	aborted := false
 	if frozen {
 		saveErr = s.whileLettingGo(saveCtx, entry, func() error {
@@ -239,7 +240,8 @@ func (s *Scheduler) saveMarked(ctx context.Context, entry *supervised, saver run
 		s.mu.Lock()
 		// A save the memory guard or admission makes is for memory the host
 		// lacks: a wake waits for it, and is admitted like any other.
-		if entry.memorySaving == 0 {
+		pressure := entry.memorySaving != 0
+		if !pressure {
 			entry.abortSleep = cancel
 			if entry.wakeWaits && s.superCtx.Err() == nil {
 				cancel()
@@ -247,7 +249,14 @@ func (s *Scheduler) saveMarked(ctx context.Context, entry *supervised, saver run
 		}
 		s.mu.Unlock()
 		detachErr = s.detachForSave(saveCtx, entry)
+		if !pressure {
+			staged = s.stageWork(saveCtx, entry, cid)
+		}
 		saveErr = saver.Save(saveCtx, cid)
+		if saveErr != nil && staged != nil {
+			s.thawStaged(context.WithoutCancel(ctx), entry.runID, cid)
+			staged = nil
+		}
 		// A save cut short by a wake says so; one that failed otherwise
 		// while a wake came in keeps its own error for the log.
 		aborted = saveErr != nil && errors.Is(saveCtx.Err(), context.Canceled) && errors.Is(saveErr, context.Canceled)
@@ -256,7 +265,7 @@ func (s *Scheduler) saveMarked(ctx context.Context, entry *supervised, saver run
 		}
 	}
 	if saveErr == nil {
-		recordErr := s.recordSaved(entry, true)
+		recordErr := s.recordSaved(entry, true, staged)
 		s.endSleep(entry, true)
 		return errors.Join(detachErr, recordErr)
 	}
@@ -615,8 +624,10 @@ func (s *Scheduler) superviseWoken(entry *supervised) {
 	go s.superviseWait(entry, cid, gen)
 }
 
-// recordSaved records whether entry's sleeping VM holds its saved memory.
-func (s *Scheduler) recordSaved(entry *supervised, saved bool) error {
+// recordSaved records whether entry's sleeping VM holds its saved memory,
+// and keeps staged, the work read before the save, only as of the wake
+// the save kept.
+func (s *Scheduler) recordSaved(entry *supervised, saved bool, staged *stagedWork) error {
 	s.mu.Lock()
 	entry.asleepSaved, entry.asleepRunning, entry.asleepHeld = saved, false, false
 	entry.loadErr = ""
@@ -631,7 +642,7 @@ func (s *Scheduler) recordSaved(entry *supervised, saved bool) error {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.superCtx), wakeTimeout)
 	defer cancel()
-	return s.captureStoppedState(ctx, entry.runID, cid)
+	return s.captureStoppedState(ctx, entry.runID, cid, staged)
 }
 
 // resaveAsleep saves an open session's VM again after a failed wake
@@ -647,7 +658,7 @@ func (s *Scheduler) resaveAsleep(ctx context.Context, entry *supervised, saver r
 	if err := saver.Save(ctx, cid); err != nil {
 		return errors.Join(fmt.Errorf("save the session again: %w", err), detachErr)
 	}
-	return errors.Join(detachErr, s.recordSaved(entry, true))
+	return errors.Join(detachErr, s.recordSaved(entry, true, nil))
 }
 
 // saveRecoveredAsleep finishes the save of the VM of a run recorded asleep
@@ -665,7 +676,7 @@ func (s *Scheduler) saveRecoveredAsleep(ctx context.Context, entry *supervised, 
 		s.mu.Unlock()
 		return fmt.Errorf("save the sleeping session: %w", err)
 	}
-	return s.recordSaved(entry, true)
+	return s.recordSaved(entry, true, nil)
 }
 
 // saveAsleepRunning is saveRecoveredAsleep for the memory guard: the VM is

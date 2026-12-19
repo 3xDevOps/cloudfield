@@ -25,7 +25,7 @@ type stoppedState interface {
 	WithStoppedState(context.Context, runtime.ID, func(*os.File, uint64, bool) error) error
 }
 
-func (s *Scheduler) captureStoppedState(ctx context.Context, run domain.RunID, cid runtime.ID) error {
+func (s *Scheduler) captureStoppedState(ctx context.Context, run domain.RunID, cid runtime.ID, staged *stagedWork) error {
 	if s.cfg.StateObjects == nil {
 		return nil
 	}
@@ -49,7 +49,7 @@ func (s *Scheduler) captureStoppedState(ctx context.Context, run domain.RunID, c
 				return err
 			}
 		}
-		s.captureWork(ctx, r, point, at, wake, clean)
+		s.acceptStaged(ctx, r, staged, point, wake)
 		return nil
 	})
 }

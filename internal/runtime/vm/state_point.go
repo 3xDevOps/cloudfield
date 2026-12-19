@@ -121,3 +121,29 @@ func (r *Runtime) CloneRunningState(ctx context.Context, id runtime.ID, source s
 	}
 	return clone, rec.WakeCount, nil
 }
+
+// FrozenWake is the wake of a running VM whose session Pause froze, for
+// work staged while it stays frozen. A save keeps the wake; any later
+// start, restore or unhalt takes the next one.
+func (r *Runtime) FrozenWake(ctx context.Context, id runtime.ID) (uint64, error) {
+	key, ok := vmKey(id)
+	if !ok {
+		return 0, runtime.ErrNotFound
+	}
+	if v, remote := r.onHost(id); remote {
+		return 0, v.notHere("read the wake of")
+	}
+	unlock, err := r.vms.lockCtx(ctx, key)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
+	rec, err := r.vms.requireRunning(ctx, key, "read the wake of")
+	if err != nil {
+		return 0, err
+	}
+	if !rec.Frozen || rec.WakeCount == 0 || rec.Saved {
+		return 0, errors.New("vm runtime: the session is not frozen at a known wake")
+	}
+	return rec.WakeCount, nil
+}
