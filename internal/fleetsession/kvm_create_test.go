@@ -89,9 +89,11 @@ func (g *kvmGuest) boots(want int) (written []string, now string) {
 }
 
 // kvmHouse is a machine over a real VM engine that keeps teams apart, with
-// team A and team B assigned and a link of one controller of each, in no
-// fixed order. Each guest is given a value of its own.
-func kvmHouse(t *testing.T) (h *house, host *vm.Host, dir string, guests []*kvmGuest) {
+// team A and team B assigned and one controller of each, in no fixed
+// order. Each guest is given a value of its own. Where linked is set each
+// controller has a link opened in the test's own process, and reaches its
+// guest on it; otherwise a test makes its own connections.
+func kvmHouse(t *testing.T, linked bool) (h *house, host *vm.Host, dir string, guests []*kvmGuest) {
 	t.Helper()
 	dir = os.Getenv("AETHER_VM_TEST_DIR")
 	kernel, server := os.Getenv("AETHER_VM_TEST_KERNEL"), os.Getenv("AETHER_VM_TEST_SERVER")
@@ -159,10 +161,12 @@ func kvmHouse(t *testing.T) (h *house, host *vm.Host, dir string, guests []*kvmG
 		if _, err = rand.Read(raw); err != nil {
 			t.Fatal(err)
 		}
-		ctx, l := h.on(team, key)
-		guests = append(guests, &kvmGuest{
-			t: t, team: team, key: key, ctx: ctx, token: hex.EncodeToString(raw), reach: h.service.Guests(l, host.VsockPath).(hosttunnel.Dialer),
-		})
+		g := &kvmGuest{t: t, team: team, key: key, token: hex.EncodeToString(raw)}
+		if linked {
+			ctx, l := h.on(team, key)
+			g.ctx, g.reach = ctx, h.service.Guests(l, host.VsockPath).(hosttunnel.Dialer)
+		}
+		guests = append(guests, g)
 	}
 	return h, host, dir, guests
 }
@@ -182,7 +186,7 @@ func (g *kvmGuest) asks() *hostpb.CallRequest {
 // create gave its guest, while the VM another team made under the same
 // session, generation, create and call IDs runs on untouched.
 func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
-	h, host, dir, guests := kvmHouse(t)
+	h, host, dir, guests := kvmHouse(t, true)
 	var err error
 	first, second := guests[0], guests[1]
 	// carries is whether an answer holds what either guest alone was given.
@@ -344,7 +348,7 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 // controller, and is not started again; the other team's runs on, on the
 // boot it had.
 func TestKVMATeamsVMEndsAtItsOwnEnd(t *testing.T) {
-	h, host, _, guests := kvmHouse(t)
+	h, host, _, guests := kvmHouse(t, true)
 	short, long := guests[0], guests[1]
 	state := func(g *kvmGuest) vm.VM {
 		t.Helper()
@@ -424,5 +428,107 @@ func TestKVMATeamsVMEndsAtItsOwnEnd(t *testing.T) {
 	}
 	if v := state(long); !v.UnitActive || v.Boots != 1 {
 		t.Errorf("%s: its VM: unit active %t, %d boots", long.team, v.UnitActive, v.Boots)
+	}
+}
+
+// Two teams' controllers are stood in for by SSH peers the worker dials.
+// Each makes and starts one session ID over its own connection and reads
+// its guest through the tunnel on it. When one connection is cut its link
+// ends; after a new handshake the same boot is answered from its record,
+// the guest is reached again and is on the boot it had. The other team's
+// connection and guest are untouched. The peers are no controllers: this
+// shows the worker's side of the link alone.
+func TestKVMADialedLinkIsCutAndDialedAgain(t *testing.T) {
+	h, host, _, guests := kvmHouse(t, false)
+	type side struct {
+		g     *kvmGuest
+		peer  *peer
+		calls hostpb.HostClient
+		wire  *dialedLink
+	}
+	connect := func(s *side) {
+		t.Helper()
+		w, err := h.wired(s.peer, s.g.team, h.certificate(h.identity, s.g.team, 3, s.g.key), host.VsockPath)
+		if err != nil {
+			t.Fatalf("%s: the worker's connection: %v", s.g.team, err)
+		}
+		s.wire, s.calls = w, s.peer.linked()
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+	defer cancel()
+	boot := func(calls hostpb.HostClient, id string, seq int64) (*hostpb.CallReply, error) {
+		return calls.Call(ctx, &hostpb.CallRequest{OpId: id, RunId: kvmRun, Generation: 1, Seq: seq, Op: "boot"})
+	}
+	boots := func(s *side) int {
+		t.Helper()
+		v, err := host.State(t.Context(), s.g.team+"-"+kvmRun)
+		if err != nil {
+			t.Fatalf("%s: %v", s.g.team, err)
+		}
+		return v.Boots
+	}
+	first, second := &side{g: guests[0]}, &side{g: guests[1]}
+	ids := map[*side]string{}
+	for _, s := range []*side{first, second} {
+		s.peer = newPeer(t, s.g.key)
+		connect(s)
+		s.peer.primary.Route(kvmRun, "worker", 1, nil)
+		s.g.reach = s.peer
+		// The first create fetches the image, so each statement is dated
+		// when it is made.
+		statement := h.stated(s.g.key, s.g.team, kvmRun, 1, 1, func(st *placementv1.Statement) {
+			now := time.Now().UTC().Truncate(time.Second)
+			st.IssuedAt, st.CreateBy, st.EndBy = signed.At(now.Add(-10*time.Second)), signed.At(now.Add(50*time.Second)), signed.At(now.Add(time.Hour))
+		})
+		if reply, err := s.calls.Call(stating(ctx, statement), s.g.asks()); err != nil || reply.GetStatus() != hostcall.StatusDone || reply.GetRepeat() {
+			t.Fatalf("%s: the create: %v, %v", s.g.team, reply.GetStatus(), err)
+		}
+		if reply, err := boot(s.calls, "op-boot", 3); err != nil || reply.GetStatus() != hostcall.StatusDone || reply.GetRepeat() {
+			t.Fatalf("%s: the boot: %v, %q, %v", s.g.team, reply.GetStatus(), reply.GetError(), err)
+		}
+	}
+	for _, s := range []*side{first, second} {
+		written, now := s.g.boots(1)
+		if written[0] != s.g.token || written[1] != now {
+			t.Fatalf("%s: its guest was given its own value: %t; the boot it wrote is the one that runs: %t", s.g.team, written[0] == s.g.token, written[1] == now)
+		}
+		ids[s] = now
+	}
+	if ids[first] == ids[second] {
+		t.Fatal("the two teams reached one guest")
+	}
+
+	stale, old := first.wire.link, first.calls
+	first.peer.proxy.Cut()
+	select {
+	case <-first.wire.ended:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the worker's connection did not end 10s after it was cut")
+	}
+	if reply, err := h.service.Call(WithLink(ctx, stale), &hostpb.CallRequest{OpId: "op-boot", RunId: kvmRun, Generation: 1, Seq: 3, Op: "boot"}); err == nil {
+		t.Errorf("a call on the link whose connection ended: %v", reply.GetStatus())
+	}
+	if reply, err := boot(old, "op-boot", 3); err == nil {
+		t.Errorf("a call on the connection that ended: %v", reply.GetStatus())
+	}
+	if _, now := second.g.boots(1); now != ids[second] {
+		t.Error("the other team's guest did not run on through the cut")
+	}
+
+	connect(first)
+	if first.wire.link == stale || first.peer.shook() != 2 || second.peer.shook() != 1 {
+		t.Errorf("the redial: the same link %t, %d handshakes with the cut peer and %d with the other", first.wire.link == stale, first.peer.shook(), second.peer.shook())
+	}
+	if reply, err := boot(first.calls, "op-boot", 3); err != nil || reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() {
+		t.Errorf("the boot asked again on the new link: %v, %v", reply.GetStatus(), err)
+	}
+	if _, now := first.g.boots(1); now != ids[first] || boots(first) != 1 {
+		t.Errorf("after the redial the guest is on the boot it had: %t; boots %d", now == ids[first], boots(first))
+	}
+	if reply, err := boot(second.calls, "op-boot", 3); err != nil || reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() {
+		t.Errorf("the other team's boot asked again: %v, %v", reply.GetStatus(), err)
+	}
+	if _, now := second.g.boots(1); now != ids[second] || boots(second) != 1 {
+		t.Errorf("the other team's guest is on the boot it had: %t; boots %d", now == ids[second], boots(second))
 	}
 }

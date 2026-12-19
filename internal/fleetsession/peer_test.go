@@ -1,0 +1,357 @@
+package fleetsession
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"fmt"
+	"net"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/linktest"
+	"github.com/3xDevOps/cloudfield/internal/hostproto"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
+)
+
+// statementHeader carries a create's statement in these tests alone: no
+// machine reads it.
+const statementHeader = "cloudfield-test-create-statement"
+
+// workerKey is the SSH key the tests' worker dials with, and the only one
+// a peer lets in.
+var workerKey = testKey(90)
+
+// peer stands in for one controller on the far end of a connection the
+// worker dials: an SSH server that holds the controller's key and lets in
+// the tests' worker alone. It is no controller: it checks nothing of what
+// a controller must before it admits a worker, and proves nothing of that.
+type peer struct {
+	t       *testing.T
+	proxy   *linktest.Proxy
+	primary *hosttunnel.Primary
+	// links gets the Host client of each connection, once the worker has
+	// opened its down channel on it.
+	links chan hostpb.HostClient
+
+	mu         sync.Mutex
+	conn       *ssh.ServerConn
+	handshakes int
+}
+
+// newPeer listens on a loopback port, behind a proxy the test cuts, with
+// host as its SSH host key.
+func newPeer(t *testing.T, host ed25519.PrivateKey) *peer {
+	t.Helper()
+	signer, err := ssh.NewSignerFromKey(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker, err := ssh.NewPublicKey(workerKey.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &ssh.ServerConfig{PublicKeyCallback: func(c ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+		if c.User() != hostproto.UserLink || !bytes.Equal(key.Marshal(), worker.Marshal()) {
+			return nil, errors.New("not the worker this peer stands in for")
+		}
+		return &ssh.Permissions{}, nil
+	}}
+	cfg.AddHostKey(signer)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	p := &peer{t: t, links: make(chan hostpb.HostClient, 4)}
+	p.primary = hosttunnel.NewPrimary(p, nil)
+	go func() {
+		for {
+			c, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			go p.serve(c, cfg)
+		}
+	}()
+	p.proxy = linktest.New(t, ln.Addr().String())
+	return p
+}
+
+// serve takes one connection: the worker opens the down channel on it,
+// and the peer calls the worker's Host service there.
+func (p *peer) serve(c net.Conn, cfg *ssh.ServerConfig) {
+	sconn, chans, reqs, err := ssh.NewServerConn(c, cfg)
+	if err != nil {
+		_ = c.Close()
+		return
+	}
+	go ssh.DiscardRequests(reqs)
+	p.mu.Lock()
+	p.conn, p.handshakes = sconn, p.handshakes+1
+	p.mu.Unlock()
+	for nc := range chans {
+		if nc.ChannelType() != hostproto.ChannelDown {
+			_ = nc.Reject(ssh.UnknownChannelType, "this peer takes the down channel alone")
+			continue
+		}
+		ch, chReqs, acceptErr := nc.Accept()
+		if acceptErr != nil {
+			continue
+		}
+		go ssh.DiscardRequests(chReqs)
+		client, clientErr := chanconn.Client(chanconn.New(ch, sconn.LocalAddr(), sconn.RemoteAddr()))
+		if clientErr != nil {
+			continue
+		}
+		go func() {
+			_ = sconn.Wait()
+			_ = client.Close()
+		}()
+		p.links <- hostpb.NewHostClient(client)
+	}
+}
+
+// linked is the Host client of the next connection the worker made.
+func (p *peer) linked() hostpb.HostClient {
+	p.t.Helper()
+	select {
+	case calls := <-p.links:
+		return calls
+	case <-time.After(10 * time.Second):
+		p.t.Fatal("the worker opened no down channel in 10s")
+		return nil
+	}
+}
+
+// shook is how many SSH handshakes the worker completed with the peer.
+func (p *peer) shook() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.handshakes
+}
+
+// OpenHostGuest opens a guest channel on the worker's latest connection:
+// hosttunnel.GuestOpener.
+func (p *peer) OpenHostGuest(_ context.Context, _ domain.HostID, extra []byte) (ssh.Channel, error) {
+	p.mu.Lock()
+	conn := p.conn
+	p.mu.Unlock()
+	if conn == nil {
+		return nil, errors.New("the worker has made no connection")
+	}
+	ch, reqs, err := conn.OpenChannel(hostproto.ChannelGuest, extra)
+	if err != nil {
+		return nil, err
+	}
+	go ssh.DiscardRequests(reqs)
+	return ch, nil
+}
+
+// DialGuest reaches a port of the VM of run through the tunnel, once the
+// test gave the peer's end a route for run: hosttunnel.Dialer.
+func (p *peer) DialGuest(ctx context.Context, run string, _ int64, port uint32) (net.Conn, error) {
+	return p.primary.DialGuest(ctx, run, port)
+}
+
+// statementHost is the Host service as the tests' worker serves it: a
+// create goes to Residents.Create with the one statement its metadata
+// carries, and is refused with none or more; every other call goes to
+// Residents.Call. Nothing in the metadata says who calls.
+type statementHost struct{ *Residents }
+
+func (s statementHost) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	if req.GetOp() != "create" {
+		return s.Residents.Call(ctx, req)
+	}
+	md, _ := metadata.FromIncomingContext(ctx)
+	statements := md.Get(statementHeader)
+	if len(statements) != 1 {
+		return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused, Error: "a create carries one statement"}, nil
+	}
+	return s.Residents.Create(ctx, statements[0], req)
+}
+
+// stating is ctx for a create that carries statement.
+func stating(ctx context.Context, statement string) context.Context {
+	return metadata.AppendToOutgoingContext(ctx, statementHeader, statement)
+}
+
+// dialedLink is one connection the worker made to a peer and the link the
+// checks opened on it. ended closes once the connection has ended and its
+// link is closed.
+type dialedLink struct {
+	link  *workercheck.Link
+	ended chan struct{}
+}
+
+// wired makes the connection the worker makes to p under the order it
+// holds for team: an SSH handshake whose host key Dialed keeps, a link the
+// checks open for that key and certificate, and then the Host service on
+// the down channel, every call on it bound to that link. With vsock it
+// takes the guest channels p opens too. The link is closed when the
+// connection ends.
+func (h *house) wired(p *peer, team, certificate string, vsock func(key string) (string, error)) (*dialedLink, error) {
+	h.t.Helper()
+	at := slices.IndexFunc(h.s.Targets(), func(target workercheck.DialTarget) bool { return target.Team == teamkey.Key(team) })
+	if at < 0 {
+		return nil, fmt.Errorf("the worker holds no target for team %s", team)
+	}
+	d := h.s.Dial(h.s.Targets()[at])
+	signer, err := ssh.NewSignerFromKey(workerKey)
+	if err != nil {
+		return nil, err
+	}
+	client, err := ssh.Dial("tcp", p.proxy.Addr(), &ssh.ClientConfig{
+		User: hostproto.UserLink, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: d.HostKey, Timeout: 5 * time.Second,
+	})
+	if err != nil {
+		return nil, err
+	}
+	l, err := d.Open(certificate, h.now, func() { _ = client.Close() })
+	if err != nil {
+		_ = client.Close()
+		return nil, err
+	}
+	w := &dialedLink{link: l, ended: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		_ = client.Wait()
+		h.s.CloseLink(l)
+		cancel()
+		close(w.ended)
+	}()
+	h.t.Cleanup(func() {
+		_ = client.Close()
+		<-w.ended
+	})
+	ch, reqs, err := client.OpenChannel(hostproto.ChannelDown, nil)
+	if err != nil {
+		return nil, err
+	}
+	go ssh.DiscardRequests(reqs)
+	g := grpc.NewServer(grpc.UnaryInterceptor(func(callCtx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		return handler(WithLink(callCtx, l), req)
+	}))
+	hostpb.RegisterHostServer(g, statementHost{h.service})
+	go func() { _ = g.Serve(chanconn.Listen(chanconn.New(ch, client.LocalAddr(), client.RemoteAddr()))) }()
+	context.AfterFunc(ctx, g.Stop)
+	if vsock != nil {
+		guests := client.HandleChannelOpen(hostproto.ChannelGuest)
+		tunnel := hosttunnel.NewHost(h.service.Guests(l, vsock))
+		go func() {
+			for nc := range guests {
+				go tunnel.Guest(ctx, nc)
+			}
+		}()
+	}
+	return w, nil
+}
+
+// A link the worker dialed carries its own controller's calls, bound to
+// it by the connection and nothing a call says, and ends with the
+// connection: a call on the link that ended is refused, and after a new
+// handshake the boot asked again is answered from the record and starts
+// nothing. Another team's link, with the same session, generation and
+// call IDs, is untouched throughout.
+func TestADialedLinkCarriesItsControllersCallsUntilItsConnectionEnds(t *testing.T) {
+	h := newCreateHouse(t)
+	type side struct {
+		team  string
+		host  ed25519.PrivateKey
+		peer  *peer
+		calls hostpb.HostClient
+		wire  *dialedLink
+	}
+	a, b := &side{team: teamA, host: firstOfA}, &side{team: teamB, host: onlyOfB}
+	connect := func(s *side) {
+		t.Helper()
+		w, err := h.wired(s.peer, s.team, h.certificate(h.identity, s.team, 3, s.host), nil)
+		if err != nil {
+			t.Fatalf("team %s: the worker's connection: %v", s.team, err)
+		}
+		s.wire, s.calls = w, s.peer.linked()
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	boot := func(calls hostpb.HostClient, id string, seq int64) (*hostpb.CallReply, error) {
+		return calls.Call(ctx, &hostpb.CallRequest{OpId: id, RunId: "run-8", Generation: 1, Seq: seq, Op: "boot"})
+	}
+
+	// A peer that shows another key than its certificate names gets no
+	// link, and so no channel.
+	other := newPeer(t, secondOfA)
+	if w, err := h.wired(other, teamA, h.certificate(h.identity, teamA, 3, firstOfA), nil); err == nil {
+		t.Fatalf("a link opened for a key the handshake did not prove: %v", w.link)
+	}
+
+	var want []string
+	for _, s := range []*side{a, b} {
+		s.peer = newPeer(t, s.host)
+		connect(s)
+		statement := h.stated(s.host, s.team, "run-8", 1, 1, nil)
+		for name, carried := range map[string]context.Context{
+			"no statement":   ctx,
+			"two statements": stating(stating(ctx, statement), statement),
+		} {
+			if reply, err := s.calls.Call(carried, asks("run-8", 1)); err != nil || reply.GetStatus() != hostcall.StatusRefused {
+				t.Fatalf("team %s: a create with %s: %v, %v", s.team, name, reply, err)
+			}
+		}
+		if reply, err := s.calls.Call(stating(ctx, statement), asks("run-8", 1)); err != nil || reply.GetStatus() != hostcall.StatusDone {
+			t.Fatalf("team %s: the create: %v, %v", s.team, reply, err)
+		}
+		if reply, err := boot(s.calls, "op-boot", 3); err != nil || reply.GetStatus() != hostcall.StatusDone || reply.GetRepeat() {
+			t.Fatalf("team %s: the boot: %v, %v", s.team, reply, err)
+		}
+		want = append(want, "create "+s.team+"-run-8", "start "+s.team+"-run-8")
+	}
+	// A statement of another team's controller makes nothing on this link.
+	if reply, err := a.calls.Call(stating(ctx, h.stated(onlyOfB, teamB, "run-9", 1, 2, nil)), asks("run-9", 1)); err != nil || reply.GetStatus() != hostcall.StatusRefused {
+		t.Errorf("a create on team A's link under team B's statement: %v, %v", reply, err)
+	}
+
+	stale, old := a.wire.link, a.calls
+	a.peer.proxy.Cut()
+	select {
+	case <-a.wire.ended:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the worker's connection did not end 10s after it was cut")
+	}
+	if reply, err := h.service.Call(WithLink(ctx, stale), &hostpb.CallRequest{OpId: "op-boot", RunId: "run-8", Generation: 1, Seq: 3, Op: "boot"}); err == nil {
+		t.Errorf("a call on the link whose connection ended: %v", reply)
+	}
+	if reply, err := boot(old, "op-boot", 3); err == nil {
+		t.Errorf("a call on the connection that ended: %v", reply)
+	}
+	if reply, err := boot(b.calls, "op-boot", 3); err != nil || reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() {
+		t.Errorf("team B's boot asked again while team A's connection is down: %v, %v", reply, err)
+	}
+
+	connect(a)
+	if a.wire.link == stale || a.peer.shook() != 2 || b.peer.shook() != 1 {
+		t.Errorf("the redial: the same link %t, %d handshakes with team A's peer and %d with team B's", a.wire.link == stale, a.peer.shook(), b.peer.shook())
+	}
+	if reply, err := boot(a.calls, "op-boot", 3); err != nil || reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() {
+		t.Errorf("the boot asked again on the new link: %v, %v", reply, err)
+	}
+	if reply, err := boot(a.calls, "op-boot-2", 4); err != nil || reply.GetStatus() != hostcall.StatusRefused {
+		t.Errorf("another boot on the new link: %v, %v", reply, err)
+	}
+	if got := h.did(); !slices.Equal(got, want) {
+		t.Errorf("the machine's VMs were asked %v, want %v", got, want)
+	}
+}
