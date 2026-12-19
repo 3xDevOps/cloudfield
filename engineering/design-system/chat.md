@@ -95,15 +95,16 @@ expanded where the request is what the view is about (Home's preview panel, the 
 - **Expanded.** The answers are numbered rows, `AnswerRows` (`request-choice.tsx`), in a group framed by a 1px inner
   `--seam` ring, `rounded-panel`, 4px padding, rows 2px apart and `rounded-control`. A row is at least 36px (44px on a
   coarse pointer): a 20px keycap with its digit for the first four, the answer in `text-ui` 500 with its tags (Its pick,
-  Assistant, the default's countdown "Default in 3:57" as a peach tag), and one line in `text-ui-sm` `text-muted`;
-  hover `bg-hover`, a press scales it to 0.985. The row is named by its answer alone; its line describes it. A row
-  answers on a click, or on its digit when its card holds the keys. Always allow is its own framed row under the group, holding its scope as a
-  segmented control (This session, All my sessions) and a "How it works" fold.
-- **Listed**, in the Needs you list ([screens.md](screens.md#needs-you)): `bg-canvas` with the card's lit edge and
-  ring (`shadow-card`), and the 1.5px `--state-needs-you` ring with the overlay's lift only on the card the keys act on
-  (`listedRequest`). The head names the session; the state badge at its trailing end names what is asked. The footer
-  has no band of its own: it sits under the text, 44px in (`listedFooter`). A question ends with a field "Or answer in
-  words…", then Open session and Later, whose `Esc` keycap shows on the card in hand.
+  Assistant, the default's countdown "Default in 3:57" as a peach tag), and one line in `text-ui-sm` `text-muted`; hover
+  `bg-hover`, a press scales it to 0.985. The row is named by its answer alone; its line describes it. A row answers on
+  a click, or on its digit when its card holds the keys. Always allow is its own framed row under the group, holding its
+  scope as a segmented control (This session, All my sessions) and a "How it works" fold.
+- **Listed**, in the Needs you list ([screens.md](screens.md#needs-you)): `bg-canvas` with the card's lit edge and ring
+  (`shadow-card`), and the 1.5px `--state-needs-you` ring with the overlay's lift only on the card the keys act on
+  (`listedRequest`). The head names the session; the state badge at its trailing end names what is asked. The footer has
+  no band of its own: it sits under the text, 44px in (`listedFooter`); on a phone the text and footer run the card's
+  full width. A question ends with a field "Or answer in words…", then Open session and Later, whose `Esc` keycap shows
+  on the card in hand.
 - A question lists its options as those rows; the agent's own pick is tagged; the last row takes your own words.
   Decline sits in the footer. A form lays out its fields as in [forms.md](forms.md#form-layout); its Accept stays off
   until every required field is set.

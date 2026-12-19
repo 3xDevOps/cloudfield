@@ -60,7 +60,7 @@ export function RequestCard({
           <span className={cn('flex h-5 min-w-0 shrink-0 items-center', badge !== undefined && 'max-w-55 shrink', centered && 'mt-1.5')}>{badge ?? <StatusMark tone={tone} />}</span>
         </div>
         {description && (
-          <div id={descriptionID} className={cn('mt-2.5 min-w-0 text-ui-sm break-words whitespace-pre-wrap text-muted', avatar && '@min-[21rem]:ml-11')}>{description}</div>
+          <div id={descriptionID} data-slot="request-description" className={cn('mt-2.5 min-w-0 text-ui-sm break-words whitespace-pre-wrap text-muted', avatar && '@min-[21rem]:ml-11')}>{description}</div>
         )}
       </div>
       {children}
@@ -71,11 +71,11 @@ export function RequestCard({
 }
 
 /**
- * A request card standing in a list of them: the card's edge and lift in place of the seam border. The one the keys
- * act on (`held`) carries the 1.5px Needs you ring and the overlay's lift.
+ * A request card standing in a list of them: the card's edge and lift in place of the seam border, and its text full
+ * width on a phone. The one the keys act on (`held`) carries the 1.5px Needs you ring and the overlay's lift.
  */
 export function listedRequest(held: boolean): string {
-  return cn('rounded-card border-transparent bg-canvas', held ? 'shadow-[0_0_0_1.5px_var(--state-needs-you),var(--lit-shadow),var(--overlay-drop)]' : 'shadow-card')
+  return cn('rounded-card border-transparent bg-canvas max-md:[&_[data-slot=request-description]]:ml-0', held ? 'shadow-[0_0_0_1.5px_var(--state-needs-you),var(--lit-shadow),var(--overlay-drop)]' : 'shadow-card')
 }
 
 export function RequestTimeBar({ left, total }: { left: number; total: number }) {

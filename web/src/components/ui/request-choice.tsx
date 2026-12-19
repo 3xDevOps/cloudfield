@@ -19,7 +19,7 @@ export function RequestFooter({ className, ...props }: React.ComponentProps<'div
 }
 
 /** A request card's footer where the card stands in a list: no band of its own, flush with the card's text. */
-export const listedFooter = 'static border-t-0 bg-transparent pt-0 @min-[21rem]:pl-15'
+export const listedFooter = 'static border-t-0 bg-transparent pt-0 md:@min-[21rem]:pl-15'
 
 const ReasonShown = createContext(false)
 
