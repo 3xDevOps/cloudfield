@@ -436,8 +436,8 @@ func TestMoveGivesTheManualSteps(t *testing.T) {
 	go func() {
 		defer close(accepted)
 		for {
-			c, err := silent.Accept()
-			if err != nil {
+			c, acceptErr := silent.Accept()
+			if acceptErr != nil {
 				return
 			}
 			held = append(held, c)
