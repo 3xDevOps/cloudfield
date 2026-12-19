@@ -2,6 +2,7 @@ package operator
 
 import (
 	"crypto/ed25519"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -23,6 +24,19 @@ func TestProvisionedLimits(t *testing.T) {
 	open := func() (*Policy, error) {
 		provisiontest.Write(t, path, f)
 		return local.WithProvisioning(path, dir, now)
+	}
+	if p, err := local.WithProvisioning(path, dir, now); err != nil || p != nil {
+		t.Fatalf("missing owner file: %v, %v", p, err)
+	}
+	provisiontest.Write(t, path, f)
+	if err := os.Chmod(path, 0660); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := local.WithProvisioning(path, dir, now); err != nil || p != nil {
+		t.Fatalf("unusable owner file: %v, %v", p, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
 	}
 	if p, err := open(); err != nil || p != nil {
 		t.Fatalf("owner only: %v, %v", p, err)
@@ -74,6 +88,12 @@ func TestProvisionedLimits(t *testing.T) {
 	}
 	if got := restored.Lookup(Limits{}); got != doc.Limits {
 		t.Fatalf("lost accepted document after restart: %+v", got)
+	}
+	if err = os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = local.WithProvisioning(path, dir, now); err == nil {
+		t.Fatal("started without the configured anchor for stored limits")
 	}
 }
 

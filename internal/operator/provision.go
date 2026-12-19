@@ -17,16 +17,18 @@ func (p *Policy) WithProvisioning(path, dataDir string, now time.Time) (*Policy,
 		return p, nil
 	}
 	f, err := provision.Read(path)
-	if err != nil {
-		return nil, err
-	}
 	cache := filepath.Join(dataDir, "limits.last")
 	if f.LimitsDocument == "" {
+		// Until a team uses signed limits, the edge reports a missing
+		// or unreadable first-owner file when it connects.
 		if _, statErr := os.Stat(cache); errors.Is(statErr, os.ErrNotExist) {
 			return p, nil
 		} else if statErr != nil {
 			return nil, statErr
 		}
+	}
+	if err != nil {
+		return nil, err
 	}
 	if f.Version != 1 {
 		return nil, fmt.Errorf("unsupported provisioning file version %d", f.Version)
