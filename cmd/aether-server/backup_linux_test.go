@@ -290,9 +290,9 @@ func TestRestoreSavedRepositoriesWithoutTheSource(t *testing.T) {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), "git", args...)
 		cmd.Dir, cmd.Stdin = dir, strings.NewReader(input)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, out)
+		out, gitErr := cmd.CombinedOutput()
+		if gitErr != nil {
+			t.Fatalf("git %v: %v: %s", args, gitErr, out)
 		}
 		return strings.TrimSpace(string(out))
 	}
