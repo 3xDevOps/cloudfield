@@ -544,6 +544,82 @@ func TestKVMHelperReportPublishes(t *testing.T) {
 	}
 }
 
+// TestKVMHelperCleanup has a subsession beside its session report with a
+// file it did not commit, its parent's inbox return the report, and the
+// time pass. The cleanup publishes the subsession's work and removes its
+// helper from the guest, and the subsession stays open with no sandbox
+// while its session runs on. Its next start places it beside its session
+// again, in a new life of its place: the file is in its tree at the
+// published commit, and its agent holds the conversation it had.
+func TestKVMHelperCleanup(t *testing.T) {
+	e, vms, parent, child, _, hid := kvmHelperPair(t)
+	ctx := t.Context()
+	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > before-cleanup")
+	conversation := e.sched.acp.session(child.ID).SessionID()
+	at := time.Now().UTC()
+	report := &store.CoordReport{WorkspaceID: e.ws.ID, RunID: child.ID, Outcome: store.CoordOutcomeSuccess, Summary: "done", IdempotencyKey: "first", CreatedAt: at}
+	if err := e.db.AppendCoordReport(ctx, report); err != nil {
+		t.Fatal(err)
+	}
+	mail := &store.RunMessage{WorkspaceID: e.ws.ID, FromRun: child.ID, ToRun: parent.ID, Body: "done", CorrelationID: report.ID, IdempotencyKey: "mail-first"}
+	if err := e.db.AppendRunMessage(ctx, mail, 16); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.FinishReported(ctx, child.ID, report.ID, domain.RunCompleted, at); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the report's publish", func() bool {
+		head := kvmSlot(t, e, child.ID).Head
+		return head != "" && head != child.BaseCommit
+	})
+	// The inbox returns an earlier batch again until it is acknowledged.
+	_, token, _, err := e.db.DeliverRunMessages(ctx, parent.ID, "", 16)
+	if err == nil {
+		_, _, _, err = e.db.DeliverRunMessages(ctx, parent.ID, token, 16)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !e.cleaned(t, child.ID, time.Now().UTC().Add(16*time.Minute)) {
+		t.Fatalf("slot after the time = %+v, want removed", kvmSlot(t, e, child.ID))
+	}
+	first := kvmSlot(t, e, child.ID)
+	if first.Head == "" || first.Head == child.BaseCommit || first.LeftBehind {
+		t.Fatalf("slot after the cleanup = %+v, want the published commit and nothing left behind", first)
+	}
+	if code, _, _, execErr := vms.Exec(ctx, hid, []string{"/bin/true"}, "/"); execErr == nil {
+		t.Fatalf("a command in the removed helper ran and exited %d, want it refused", code)
+	}
+	for _, run := range []domain.RunID{child.ID, parent.ID} {
+		if got, getErr := e.db.GetRun(ctx, run); getErr != nil || got.Status.Terminal() {
+			t.Fatalf("session %s after the cleanup = %+v, %v; want it open", run, got, getErr)
+		}
+	}
+
+	if err = e.sched.WakeRun(ctx, child.ID, e.member.ID); err != nil {
+		t.Fatalf("the start a message asks for after the cleanup: %v", err)
+	}
+	again := kvmSlot(t, e, child.ID)
+	if again.State != store.HelperPlaced || again.Incarnation == first.Incarnation {
+		t.Fatalf("slot after the new start = %+v, want placed in a new life", again)
+	}
+	if own, findErr := vms.FindByCreationKey(ctx, string(child.ID)); !errors.Is(findErr, runtime.ErrNotFound) {
+		t.Fatalf("the subsession has a VM of its own: %s, %v", own, findErr)
+	}
+	next := vm.HelperID(parent.ID, guest.HelperRef{Run: string(child.ID), Generation: again.Generation, Incarnation: again.Incarnation})
+	if got, want := kvmSh(t, vms, next, e.cfg.WorktreeMount, "cat before-cleanup && git rev-parse HEAD && git status --porcelain"), "made\n"+first.Head; got != want {
+		t.Fatalf("the tree of the new life holds %q, want %q", got, want)
+	}
+	if sess := e.sched.acp.session(child.ID); sess == nil || sess.SessionID() != conversation {
+		t.Fatalf("the agent placed again holds the conversation %v, want %s taken up", sess, conversation)
+	}
+	if _, err = e.sched.Inject(ctx, child.ID, e.member.ID, domain.AgentPrompt{Text: "after the cleanup"}, false, nil); err != nil {
+		t.Fatalf("a prompt after the cleanup: %v", err)
+	}
+	waitItems(t, e.sched, child.ID, "the turn after the cleanup", turnEnded("end_turn", 2))
+}
+
 // TestKVMHelperVMKilled kills the VM of a session under a live helper with
 // an uncommitted file. The session's end boots the VM from its disks,
 // where the guest places the helper again from its record, commits and
