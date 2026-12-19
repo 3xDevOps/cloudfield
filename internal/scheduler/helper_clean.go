@@ -45,16 +45,6 @@ func helperCleanDue(delivery store.ReportDelivery, reported, used, now time.Time
 	return helperCleanReportReason, !now.Before(latest(reported, used).Add(helperCleanAfterReport))
 }
 
-func latest(times ...time.Time) time.Time {
-	var last time.Time
-	for _, t := range times {
-		if t.After(last) {
-			last = t
-		}
-	}
-	return last
-}
-
 // cleanableLocked reports a subsession beside its session that has
 // reported and done nothing since, beside a session whose VM answers and
 // that nothing holds. The caller holds s.mu.
