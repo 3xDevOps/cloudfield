@@ -126,7 +126,7 @@ func (s *Scheduler) DiscardParks(ctx context.Context, run domain.RunID, shown []
 			return fmt.Errorf("scheduler: read session %s's checkout %s: %w", run, key, keptErr)
 		}
 		if kept.Kept {
-			return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s still has a checkout on this server, which may hold work newer than the parked image; nothing was discarded. Resume the session to continue from that checkout", run)}
+			return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s still has a checkout on this server. It may contain newer work. Nothing was discarded. Resume the session to continue from that checkout", run)}
 		}
 	}
 	if err = forgetter.ForgetSelectedParks(ctx, run, set); errors.Is(err, store.ErrConflict) {

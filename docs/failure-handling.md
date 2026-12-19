@@ -3763,15 +3763,15 @@ from.
 
 Discard answers `-32002` and changes nothing while a checkout of the
 session is still on the server. A start that restored one disk and then
-failed leaves it there, and it may hold work newer than the image:
+failed leaves that disk in place. The server reports this error.
 
 ```text
-session <run-id> still has a checkout on this server, which may hold work newer than the parked image; nothing was discarded. Resume the session to continue from that checkout
+session <run-id> still has a checkout on this server. It may contain newer work. Nothing was discarded. Resume the session to continue from that checkout
 ```
 
 Select **Resume**. The new sandbox keeps that disk as it is and restores
 only the missing ones. If Resume fails again, the session shows why its
-sandbox did not start; fix that cause and resume again.
+sandbox did not start. Fix that cause and resume again.
 
 Export and Discard act only on the image shown. If the server holds a
 different one by then, they answer `-32003`

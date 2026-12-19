@@ -4359,13 +4359,16 @@ note that a branch's outcome changed re-reads the session.
 
 A session's own member gets one more row there on a server with
 `parked-checkouts` (`components/parked-checkouts.tsx`), read with
-`run.parks` while the session has no sandbox or one being released. No
-other viewer's page makes the call. **Checkout parked** has **Resume**,
+`run.parks` while the session has no sandbox, while its sandbox is being
+released or while the session is closing. Only the owner's page makes
+the call. **Checkout parked** has **Resume**,
 **Export** and **Discard…**. **Checkout not parked yet** has only
 **Retry**. Export is a form POST into a hidden frame, so the token stays
 out of the URL and a refusal, which loads in the frame as JSON, opens the
-row with `Export failed: <error>`. Discard sends back the manifests it
-showed ([A parked checkout](../docs/failure-handling.md#a-parked-checkout)).
+row with `Export failed: <error>`. Discard sends the manifests shown when
+the confirmation opened. If the selection changes, the owner must close
+the dialog and start again
+([A parked checkout](../docs/failure-handling.md#a-parked-checkout)).
 
 The actions, in order:
 
