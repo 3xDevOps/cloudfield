@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -143,5 +144,71 @@ func TestCloseAndKillSayWhatWasNotPublished(t *testing.T) {
 	out.Reset()
 	if err := killSession(c, &out, "run-1"); err != nil || out.String() != want {
 		t.Fatalf("kill printed %q, %v; want %q", out.String(), err, want)
+	}
+}
+
+// close --all-finished asks once for the clean sessions, lists the warned
+// ones it leaves out, and reports each session the server did not close.
+func TestCloseAllFinished(t *testing.T) {
+	check := protocol.RunReviewFinishedResult{Others: 3, Runs: []protocol.RunReviewFinished{
+		{RunID: "run-1", Title: "Fix login", Warnings: []protocol.CloseWarning{}},
+		{RunID: "run-2", Warnings: []protocol.CloseWarning{}},
+		{RunID: "run-3", Title: "Docs", Warnings: []protocol.CloseWarning{{Kind: protocol.CloseWarningMessages, Detail: "1 message from run-9 is unread"}}},
+	}}
+	for _, tc := range []struct {
+		name               string
+		force, interactive bool
+		answer             string
+		wantClose          string
+		wantErr            string
+	}{
+		{name: "declined", interactive: true, answer: "n\n", wantErr: named("cloudfield close: nothing was closed")},
+		{name: "confirmed", interactive: true, answer: "y\n", wantClose: `{"close":["run-1","run-2"]}`, wantErr: named("cloudfield close: 1 session was not closed")},
+		{name: "force", force: true, interactive: true, wantClose: `{"close":["run-1","run-2","run-3"],"acknowledge":["run-1","run-2","run-3"]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var closed json.RawMessage
+			reply := &fakeReply{byParams: func(raw json.RawMessage) any {
+				var p protocol.RunReviewFinishedParams
+				_ = json.Unmarshal(raw, &p)
+				if len(p.Close) == 0 {
+					return check
+				}
+				closed = raw
+				res := protocol.RunReviewFinishedResult{}
+				for _, id := range p.Close {
+					row := protocol.RunReviewFinished{RunID: id, Closed: true}
+					if id == "run-2" && !tc.force {
+						row = protocol.RunReviewFinished{RunID: id, Error: &protocol.Error{Code: protocol.CodeInvalidState, Message: "session run-2 is no longer in Finished: review; it is running"}}
+					}
+					res.Runs = append(res.Runs, row)
+				}
+				return res
+			}}
+			c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodRunReviewFinished: reply})
+			var out, errOut bytes.Buffer
+			err := closeAllFinished(c, tc.force, tc.interactive, strings.NewReader(tc.answer), &out, &errOut)
+			if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || err.Error() != tc.wantErr) {
+				t.Fatalf("closeAllFinished = %v, want %q", err, tc.wantErr)
+			}
+			if string(closed) != tc.wantClose {
+				t.Fatalf("close params = %s, want %s", closed, tc.wantClose)
+			}
+			wantAsked := "3 sessions of other members are not included.\nMark 2 sessions complete? 1 with a close warning is left out:\n  run-3 (Docs)  messages: 1 message from run-9 is unread\nClose 2? [y/N]: "
+			if tc.force {
+				wantAsked = "3 sessions of other members are not included.\nMark 3 sessions complete? 1 with a close warning is included:\n  run-3 (Docs)  messages: 1 message from run-9 is unread\n"
+			}
+			if errOut.String() != wantAsked {
+				t.Errorf("stderr = %q, want %q", errOut.String(), wantAsked)
+			}
+			wantOut := map[string]string{
+				"declined":  "",
+				"confirmed": "Marked 1 complete. 1 was not closed:\n  run-2  session run-2 is no longer in Finished: review; it is running\n",
+				"force":     "Marked 3 complete\n",
+			}[tc.name]
+			if out.String() != wantOut {
+				t.Errorf("stdout = %q, want %q", out.String(), wantOut)
+			}
+		})
 	}
 }

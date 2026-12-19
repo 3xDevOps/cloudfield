@@ -12,13 +12,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const closeUsage = "usage: cloudfield close <session-id> --outcome completed|merged|abandoned [--force]"
+const closeUsage = "usage: cloudfield close <session-id> --outcome completed|merged|abandoned [--force]\n       cloudfield close --all-finished [--force]"
 
 func init() {
 	register(command{
 		name:    "close",
 		short:   "close a session as completed, merged or abandoned without merging or pushing upstream; Cloudfield saves work to its backup branch and removes the sandbox, including files git ignores",
-		usage:   "cloudfield close <session-id> --outcome <completed|merged|abandoned> [--force]",
+		usage:   "cloudfield close <session-id> --outcome <completed|merged|abandoned> [--force] | --all-finished [--force]",
 		example: "cloudfield close run-d6ay38tj8j --outcome merged",
 		flags:   true,
 		run:     runClose,
@@ -29,14 +29,23 @@ func runClose(args []string) error {
 	fs := newFlagSet("close")
 	outcome := fs.String("outcome", "", "record completed, merged or abandoned; this does not merge branches or pull requests")
 	force := fs.Bool("force", false, "close without asking even with close warnings, as answering yes does")
+	allFinished := fs.Bool("all-finished", false, "mark every one of your sessions in Finished: review complete; those with a close warning are left out unless --force")
 	runID, err := parseLeadingArg(fs, args)
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, named(closeUsage))
 	}
+	interactive := term.IsTerminal(int(os.Stdin.Fd()))
+	if *allFinished {
+		if runID != "" || *outcome != "" && *outcome != "completed" {
+			return errors.New(named(closeUsage))
+		}
+		return withControl(func(c *protocol.Client) error {
+			return closeAllFinished(c, *force, interactive, os.Stdin, os.Stdout, os.Stderr)
+		})
+	}
 	if runID == "" || (*outcome != "completed" && *outcome != "merged" && *outcome != "abandoned") {
 		return errors.New(named(closeUsage))
 	}
-	interactive := term.IsTerminal(int(os.Stdin.Fd()))
 	return withControl(func(c *protocol.Client) error {
 		return closeSession(c, runID, *outcome, *force, interactive, os.Stdin, os.Stdout, os.Stderr)
 	})
@@ -100,4 +109,106 @@ func closeWarnings(c *protocol.Client, runID, outcome string) ([]protocol.CloseW
 		return nil, runNotFound(runID, check.Runs[0].Error)
 	}
 	return check.Runs[0].Warnings, nil
+}
+
+// closeAllFinished marks the caller's sessions in Finished: review
+// complete, as the dashboard's Mark all complete does: the server leaves
+// out those with a close warning unless force acknowledges them, and
+// checks each again as it closes.
+func closeAllFinished(c *protocol.Client, force, interactive bool, in io.Reader, out, errOut io.Writer) error {
+	var check protocol.RunReviewFinishedResult
+	if err := c.Call(protocol.MethodRunReviewFinished, protocol.RunReviewFinishedParams{}, &check); err != nil {
+		return olderServer(err)
+	}
+	var clean, warned []protocol.RunReviewFinished
+	for _, row := range check.Runs {
+		if row.Error != nil || len(row.Warnings) > 0 {
+			warned = append(warned, row)
+		} else {
+			clean = append(clean, row)
+		}
+	}
+	if check.Others > 0 {
+		_, _ = fmt.Fprintf(errOut, "%d %s of other members %s not included.\n", check.Others, pick(check.Others, "session", "sessions"), pick(check.Others, "is", "are"))
+	}
+	closing := clean
+	if force {
+		closing = check.Runs
+	}
+	if len(closing) == 0 && len(warned) == 0 {
+		_, _ = fmt.Fprintln(out, "No session of yours is in Finished: review.")
+		return nil
+	}
+	n := len(closing)
+	switch {
+	case len(warned) == 0:
+		_, _ = fmt.Fprintf(errOut, "Mark %d %s complete?\n", n, pick(n, "session", "sessions"))
+	case force:
+		_, _ = fmt.Fprintf(errOut, "Mark %d %s complete? %d with a close warning %s included:\n", n, pick(n, "session", "sessions"), len(warned), pick(len(warned), "is", "are"))
+	default:
+		_, _ = fmt.Fprintf(errOut, "Mark %d %s complete? %d with a close warning %s left out:\n", n, pick(n, "session", "sessions"), len(warned), pick(len(warned), "is", "are"))
+	}
+	for _, row := range warned {
+		if row.Error != nil {
+			_, _ = fmt.Fprintf(errOut, "  %s  error: %s\n", finishedLabel(row), row.Error.Message)
+		}
+		for _, w := range row.Warnings {
+			_, _ = fmt.Fprintf(errOut, "  %s  %s: %s\n", finishedLabel(row), w.Kind, w.Detail)
+		}
+	}
+	if n == 0 {
+		return errors.New(named("cloudfield close: nothing was closed; --force includes the sessions with a close warning"))
+	}
+	if interactive && !force {
+		_, _ = fmt.Fprintf(errOut, "Close %d? [y/N]: ", n)
+		if !yesAnswer(bufio.NewReader(in)) {
+			return errors.New(named("cloudfield close: nothing was closed"))
+		}
+	}
+	var failed []protocol.RunReviewFinished
+	for start := 0; start < n; start += protocol.MaxReviewFinishedRuns {
+		p := protocol.RunReviewFinishedParams{}
+		for _, row := range closing[start:min(n, start+protocol.MaxReviewFinishedRuns)] {
+			p.Close = append(p.Close, row.RunID)
+			if force {
+				p.Acknowledge = append(p.Acknowledge, row.RunID)
+			}
+		}
+		var res protocol.RunReviewFinishedResult
+		if err := c.Call(protocol.MethodRunReviewFinished, p, &res); err != nil {
+			return err
+		}
+		for _, row := range res.Runs {
+			if !row.Closed {
+				failed = append(failed, row)
+			}
+		}
+	}
+	if len(failed) == 0 {
+		_, _ = fmt.Fprintf(out, "Marked %d complete\n", n)
+		return nil
+	}
+	_, _ = fmt.Fprintf(out, "Marked %d complete. %d %s not closed:\n", n-len(failed), len(failed), pick(len(failed), "was", "were"))
+	for _, row := range failed {
+		message := "not closed"
+		if row.Error != nil {
+			message = row.Error.Message
+		}
+		_, _ = fmt.Fprintf(out, "  %s  %s\n", finishedLabel(row), message)
+	}
+	return fmt.Errorf(named("cloudfield close: %d %s not closed"), len(failed), pick(len(failed), "session was", "sessions were"))
+}
+
+func finishedLabel(row protocol.RunReviewFinished) string {
+	if row.Title == "" {
+		return row.RunID
+	}
+	return row.RunID + " (" + row.Title + ")"
+}
+
+func pick(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
