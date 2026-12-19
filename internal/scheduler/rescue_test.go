@@ -181,6 +181,9 @@ func TestARescueThatDoesNotFinishKeepsTheSandbox(t *testing.T) {
 		},
 		"ran":       func(_ *Scheduler, v *rescueVM, _ *rescueGit) { v.ran = true },
 		"timed out": func(_ *Scheduler, _ *rescueVM, g *rescueGit) { g.unreadable = context.DeadlineExceeded },
+		"timeout at another wake": func(_ *Scheduler, v *rescueVM, _ *rescueGit) {
+			v.answer = func(error) error { return expiredRescue{rescueMountFailure{wake: v.wake + 1}} }
+		},
 		"no record": func(s *Scheduler, _ *rescueVM, _ *rescueGit) { s.captures = failingCaptures{s.captures} },
 	}
 	for name, change := range cases {
@@ -347,18 +350,25 @@ func (v *rescueVM) Inspect(context.Context, runtime.ID) (runtime.ContainerInfo, 
 }
 
 func TestARescueForAnExplicitRelease(t *testing.T) {
-	for _, failure := range []string{"read", "teardown", "silent guest"} {
+	for _, failure := range []string{"read", "teardown", "silent guest", "setup refused", "visit expired", "missing stock image"} {
 		t.Run(failure, func(t *testing.T) {
 			f := newCapturedFixture(t)
 			f.vm.saved = true
 			vm := &rescueVM{captureVM: f.vm}
 			git := &rescueGit{captureGit: f.git, unreadable: errors.New("cannot read checkout")}
-			if failure == "teardown" {
+			switch failure {
+			case "missing stock image":
+				vm.lane = missingRescueImage{vm.wake}
+			case "setup refused":
+				vm.lane = rescueMountFailure{wake: vm.wake}
+			case "visit expired":
+				vm.answer = func(error) error { return expiredRescue{rescueMountFailure{wake: vm.wake}} }
+			case "teardown":
 				vm.answer = func(err error) error { return errors.Join(err, errors.New("stop failed")) }
 			}
 			e := newTestEnv(t, func(cfg *Config) {
 				f.git.GitEngine, f.vm.Runtime = cfg.Git, cfg.Runtime
-				cfg.Runtime, cfg.Git, cfg.DefaultStandardImage = vm, git, "stock"
+				cfg.Runtime, cfg.Git, cfg.StandardImage, cfg.DefaultStandardImage = vm, git, "pinned", "stock"
 				cfg.StateObjects, cfg.StatePoints = f.objects, f.db
 				cfg.Store = pointRunStore{Store: f.db, run: f.run}
 				cfg.hostMemory = func() (uint64, uint64, error) { return 8 << 30, 6 << 30, nil }
@@ -388,12 +398,26 @@ func TestARescueForAnExplicitRelease(t *testing.T) {
 				return
 			}
 			parks, err := f.db.SelectedParks(t.Context(), f.run.ID)
+			for _, p := range parks {
+				if !p.Readable {
+					t.Fatalf("no mount failed, yet %s is export only", p.Checkout)
+				}
+			}
 			if err != nil || len(parks) != 2 || !vm.removed || len(git.removed) != 2 || entry.end != nil {
 				t.Fatalf("parks %d, VM removed %t, checkouts removed %v, end %+v, %v", len(parks), vm.removed, git.removed, entry.end, err)
 			}
 		})
 	}
 }
+
+type missingRescueImage struct{ wake uint64 }
+
+func (missingRescueImage) Error() string                          { return "missing stock image" }
+func (e missingRescueImage) RescueImageMissing() (string, uint64) { return "stock", e.wake }
+
+type expiredRescue struct{ rescueMountFailure }
+
+func (expiredRescue) Unwrap() error { return context.DeadlineExceeded }
 
 type rescueMountFailure struct {
 	wake uint64
@@ -413,7 +437,7 @@ func TestRescueParksOnlyTheUnmountedDiskForExport(t *testing.T) {
 	intent := *entry.end
 	for _, err := range []error{
 		rescueMountFailure{0, failure.keys},
-		rescueMountFailure{vm.wake, nil},
+		errors.Join(rescueMountFailure{vm.wake, nil}, errors.New("teardown failed")),
 		rescueMountFailure{vm.wake, []string{string(extra), string(extra)}},
 		rescueMountFailure{vm.wake, []string{string(extra), "unknown"}},
 		errors.Join(failure, errors.New("teardown failed")),

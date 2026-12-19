@@ -34,8 +34,12 @@ func (s *Scheduler) checkoutRescuer() checkoutRescue {
 	return r
 }
 
-// Only a direct result from a completed rescue identifies disks that
-// failed to mount. A joined teardown error leaves the outcome unknown.
+// Only a direct result proves the rescue lane is clear and identifies
+// the stopped wake. A joined teardown error leaves the outcome unknown.
+type missingRescueBase interface {
+	RescueImageMissing() (image string, wake uint64)
+}
+
 type unreadableCheckouts interface {
 	UnreadableCheckoutWake() uint64
 	UnreadableCheckoutKeys() []string
@@ -109,11 +113,22 @@ func (s *Scheduler) rescueRelease(ctx context.Context, entry *supervised, intent
 		defer admitted()
 		return rescuer.WithCheckoutRescue(rescueCtx, cid, s.cfg.DefaultStandardImage, visit)
 	}()
-	unmounted, mountFailed := err.(unreadableCheckouts)
+	unread, unreadable := err.(unreadableCheckouts)
+	missing, noImage := err.(missingRescueBase)
 	switch {
-	case mountFailed && read == 0 && rescueCtx.Err() == nil:
-		if failed := unmounted.UnreadableCheckoutKeys(); len(failed) > 0 {
-			if park = s.rescuePark(r, err, unmounted.UnreadableCheckoutWake(), failed); park != nil {
+	case noImage && read == 0 && rescueCtx.Err() == nil:
+		image, wake := missing.RescueImageMissing()
+		if image == s.cfg.DefaultStandardImage {
+			if park = s.rescuePark(r, err, wake, nil); park != nil {
+				return false, park, nil
+			}
+		}
+	case unreadable && rescueCtx.Err() == nil:
+		wake, failed := unread.UnreadableCheckoutWake(), unread.UnreadableCheckoutKeys()
+		// Only the rescue's own deadline can turn an interrupted visit
+		// into a park, and only for the wake that visit saw.
+		if read == 0 || read == wake && len(failed) == 0 && errors.Is(err, context.DeadlineExceeded) {
+			if park = s.rescuePark(r, err, wake, failed); park != nil {
 				return false, park, nil
 			}
 		}

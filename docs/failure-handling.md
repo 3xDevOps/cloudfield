@@ -3627,11 +3627,13 @@ to find the saved `HEAD` and staged tree.
 If the VM fails to boot for a release or stops answering before the
 final commit, the server can read copies of a stopped VM's checkout
 disks in a rescue VM. It waits if the session is still running or has
-saved memory. The rescue VM uses the server's standard
-image, without the agent, home directory, network or setup script. Only
-one runs at a time, for up to ten minutes. If it cannot read the work,
-Cloudfield tries to [park the checkouts](#a-parked-checkout) and skips
-the evidence packet. A changed sandbox invalidates the rescue. If the
+saved memory. The rescue VM uses the standard image shipped with the
+server, even if you set `--standard-image`. It has no agent, home
+directory, network or setup script. Only one runs at a time, for up to
+ten minutes. If the image is missing, the guest cannot set up Git or
+the rescue cannot read the work in time, Cloudfield tries to
+[park the checkouts](#a-parked-checkout) and skips the evidence packet.
+A changed sandbox invalidates the rescue. If the
 server cannot confirm that the rescue VM stopped, an automatic timed
 release is withdrawn. A requested release waits and retries with
 `scheduler: waiting to recover the stopped sandbox's checkouts`.
@@ -3790,8 +3792,9 @@ size, the time it was saved and its SHA-256 digest.
 If the rescue VM cannot mount one checkout, **Resume** uses the branch
 for that checkout and restores the other images it could read. An image
 that failed to mount stays available for **Export** until you discard it
-or delete the session. Saving the work in a later sandbox also removes
-the images the server could read.
+or delete the session. A later park can show a second image for the same
+checkout. **Resume** uses the newer image if it is readable. Saving the
+work in a later sandbox removes the images the server could read.
 
 **Checkout not parked yet** means the save did not finish. The server
 keeps the sandbox's disks until it verifies the saved images. Wait for

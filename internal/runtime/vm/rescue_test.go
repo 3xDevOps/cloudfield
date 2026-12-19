@@ -467,11 +467,11 @@ func TestCheckoutRescueTriesNothingOnASourceItDoesNotProveStopped(t *testing.T) 
 		// names it and the store holds it.
 		err := h.rt.WithCheckoutRescue(t.Context(), "vm-run-a", "aether/standard:1", noVisit(t))
 		refused(t, h, err, ErrRescueImage, "aether/standard:1")
-		// The scheduler reads which image is missing without this package,
-		// from the result itself.
-		missing, ok := err.(interface{ RescueImageMissing() string })
-		if !ok || missing.RescueImageMissing() != "aether/standard:1" || !errors.Is(err, runtime.ErrNotFound) {
-			t.Errorf("rescue = %#v, want the missing image named", err)
+		before, loadErr := h.engine.load("run-a")
+		missing, ok := err.(*RescueImageError)
+		if loadErr != nil || !ok || missing.Wake == 0 || missing.Wake != before.WakeCount ||
+			missing.Image != "aether/standard:1" || !errors.Is(err, runtime.ErrNotFound) {
+			t.Errorf("rescue = %#v, want the stopped wake and missing image, load: %v", err, loadErr)
 		}
 		if _, statErr := os.Stat(h.engine.dir("rescue")); !errors.Is(statErr, os.ErrNotExist) {
 			t.Errorf("the rescue VM's folder after the refusal: %v", statErr)

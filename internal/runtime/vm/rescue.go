@@ -66,12 +66,13 @@ var (
 // RescueImageError is ErrRescueImage with the image the machine lacks.
 type RescueImageError struct {
 	Image string
+	Wake  uint64
 	Err   error
 }
 
 // RescueImageMissing lets a package that does not import this one read the
 // error through an interface.
-func (e *RescueImageError) RescueImageMissing() string { return e.Image }
+func (e *RescueImageError) RescueImageMissing() (string, uint64) { return e.Image, e.Wake }
 
 func (e *RescueImageError) Error() string { return fmt.Sprintf("%v: %v", ErrRescueImage, e.Err) }
 
@@ -244,15 +245,15 @@ func (e *engine) rescue(ctx context.Context, key, image string, visit func(conte
 	if err != nil {
 		return err
 	}
+	if err = e.endRescue(work); err != nil {
+		return fmt.Errorf("%w: remove the last rescue VM: %w", ErrRescueFailed, err)
+	}
 	base, err := e.cfg.Images.LookupBase(image)
 	if errors.Is(err, runtime.ErrNotFound) {
-		return &RescueImageError{Image: image, Err: err}
+		return &RescueImageError{Image: image, Wake: src.WakeCount, Err: err}
 	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrRescueFailed, err)
-	}
-	if err = e.endRescue(work); err != nil {
-		return fmt.Errorf("%w: remove the last rescue VM: %w", ErrRescueFailed, err)
 	}
 
 	visited, lasted, timedOut := false, false, false
