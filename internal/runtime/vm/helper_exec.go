@@ -109,10 +109,13 @@ func (r *Runtime) HelperEnvKept(id runtime.ID) (bool, error) {
 
 // helperEnv is env, a helper's environment whose variables secret names
 // hold secrets, as the record of rec's VM keeps it. The record of a team's
-// VM holds no value of such a variable or of one the VM's spec named: it
-// keeps the name alone where the value is the VM's own, which every
-// process of the helper is started with (spawn), and refuses any other.
-// Another VM's record keeps env as it is.
+// VM holds no value of a secret variable: a pair that is the VM's own
+// under a name the VM's spec named is kept by name alone, and every
+// process of the helper is started with the VM's value (spawn). A secret
+// variable of the helper with any other value, or one the VM keeps no
+// value of, is refused. A pair under a name the VM's spec named that the
+// helper does not call secret, with another value, is no secret now and
+// is kept as given. Another VM's record keeps env as it is.
 func (e *engine) helperEnv(rec *record, env, secret []string) ([]string, error) {
 	if e.place(rec.Key).team == "" {
 		return env, nil
@@ -124,18 +127,22 @@ func (e *engine) helperEnv(rec *record, env, secret []string) ([]string, error) 
 	kept := make([]string, len(env))
 	for i, pair := range env {
 		name, _, ok := strings.Cut(pair, "=")
-		named := slices.Contains(rec.SecretEnv, name)
-		if kept[i] = pair; !ok || !named && !slices.Contains(secret, name) {
+		named, called := slices.Contains(rec.SecretEnv, name), slices.Contains(secret, name)
+		if kept[i] = pair; !ok || !named && !called {
 			continue
 		}
-		at := slices.IndexFunc(own, func(p string) bool { return strings.HasPrefix(p, name+"=") })
+		at := -1
+		if named {
+			at = slices.IndexFunc(own, func(p string) bool { return strings.HasPrefix(p, name+"=") })
+		}
 		switch {
-		case !named || at < 0:
+		case at >= 0 && subtle.ConstantTimeCompare([]byte(own[at]), []byte(pair)) == 1:
+			kept[i] = name
+		case called && at < 0:
 			return nil, fmt.Errorf("vm runtime: VM %s keeps no value of the variable %s, which the helper's environment holds", rec.Key, name)
-		case subtle.ConstantTimeCompare([]byte(own[at]), []byte(pair)) != 1:
+		case called:
 			return nil, fmt.Errorf("vm runtime: the helper's value of the variable %s is not the one VM %s keeps", name, rec.Key)
 		}
-		kept[i] = name
 	}
 	return kept, nil
 }

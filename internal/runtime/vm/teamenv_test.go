@@ -2,7 +2,9 @@ package vm
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -118,12 +120,15 @@ func TestATeamsVMKeepsNamedValuesOnItsDataDisk(t *testing.T) {
 // A helper in a team's VM gets the value of a variable the VM's spec names
 // in SecretEnv, and neither record file ever holds it: the record keeps
 // the name alone for a value that is the VM's own, and refuses a helper
-// whose value differs or whose secret variable the VM keeps no value of.
+// whose secret variable has another value or none in the VM. A variable
+// the VM's spec named that is no secret of the helper keeps the helper's
+// own value.
 func TestAHelperInATeamsVMGetsNamedValuesNoRecordHolds(t *testing.T) {
 	h := newTeamHarness(t)
 	const key = teamA + "-run-a"
 	spec := sessionSpec(key)
-	spec.SecretEnv = []string{"TOKEN"}
+	spec.Env["GOCACHE"] = "0wn-c4che"
+	spec.SecretEnv = []string{"GOCACHE", "TOKEN"}
 	h.createStarted(key, spec)
 	r := &Runtime{vms: h.engine}
 	files := func() [2][]byte {
@@ -134,7 +139,7 @@ func TestAHelperInATeamsVMGetsNamedValuesNoRecordHolds(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if bytes.Contains(data, []byte("s3cret")) || bytes.Contains(data, []byte("0ther-v4lue")) {
+			if bytes.Contains(data, []byte("s3cret")) || bytes.Contains(data, []byte("0wn-c4che")) || bytes.Contains(data, []byte("0ther-v4lue")) {
 				t.Fatalf("%s holds a value of a named variable", path)
 			}
 			out[i] = data
@@ -152,7 +157,6 @@ func TestAHelperInATeamsVMGetsNamedValuesNoRecordHolds(t *testing.T) {
 		env, secret []string
 	}{
 		{"a value that is not the VM's", "TOKEN", []string{"TOKEN=0ther-v4lue"}, []string{"TOKEN"}},
-		{"a value that is not the VM's, not called secret by the helper", "TOKEN", []string{"TOKEN=0ther-v4lue"}, nil},
 		{"a secret variable the VM keeps no value of", "ADDED", []string{"TOKEN=s3cret", "ADDED=0ther-v4lue"}, []string{"ADDED", "TOKEN"}},
 	} {
 		for how, err := range map[string]error{"asked": r.HelperValues(key, c.env, c.secret), "started": start(c.env, c.secret)} {
@@ -168,7 +172,9 @@ func TestAHelperInATeamsVMGetsNamedValuesNoRecordHolds(t *testing.T) {
 		}
 	}
 
-	env := []string{"AETHER_RUN_ID=run-b", "TOKEN=s3cret"}
+	// GOCACHE was a secret when the VM was made and is none of the helper's:
+	// the helper's value is a plain one.
+	env := []string{"AETHER_RUN_ID=run-b", "TOKEN=s3cret", "GOCACHE=/cache/go-build"}
 	if err := r.HelperValues(key, env, []string{"TOKEN"}); err != nil {
 		t.Fatal(err)
 	}
@@ -179,14 +185,14 @@ func TestAHelperInATeamsVMGetsNamedValuesNoRecordHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	files()
-	if rec := mustLoad(t, h.engine, key); !slices.Equal(rec.HelperEnv["run-b"], []string{"AETHER_RUN_ID=run-b", "TOKEN"}) {
-		t.Fatalf("the record keeps %v for the helper, want the named variable by name", rec.HelperEnv["run-b"])
+	if rec := mustLoad(t, h.engine, key); !slices.Equal(rec.HelperEnv["run-b"], []string{"AETHER_RUN_ID=run-b", "TOKEN", "GOCACHE=/cache/go-build"}) {
+		t.Fatalf("the record keeps %v for the helper, want its secret variable by name and the plain one whole", rec.HelperEnv["run-b"])
 	}
 	whole := func(when, pid string) {
 		t.Helper()
 		for _, p := range h.guest(key).spawned() {
 			if p.ID == pid || pid == "" && slices.Contains(p.Argv, "keeper") {
-				if !slices.Contains(p.Env, "TOKEN=s3cret") || !slices.Contains(p.Env, "AETHER_RUN_ID=run-b") {
+				if !slices.Contains(p.Env, "TOKEN=s3cret") || !slices.Contains(p.Env, "AETHER_RUN_ID=run-b") || !slices.Contains(p.Env, "GOCACHE=/cache/go-build") || slices.Contains(p.Env, "GOCACHE=0wn-c4che") {
 					t.Fatalf("%s: the helper's process started with %v, want its whole environment", when, p.Env)
 				}
 				return
@@ -218,6 +224,19 @@ func TestAHelpersEnvironmentIsKeptWholeInAVMOfNoTeam(t *testing.T) {
 	spec.SecretEnv = []string{"TOKEN"}
 	h.createStarted("run-a", spec)
 	r := &Runtime{vms: h.engine}
+	fields := func() map[string]json.RawMessage {
+		t.Helper()
+		data, err := os.ReadFile(h.engine.recordPath("run-a"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]json.RawMessage
+		if err = json.Unmarshal(data, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	before := fields()
 	env := []string{"TOKEN=0ther-v4lue", "ADDED=0ther-v4lue"}
 	if err := r.HelperValues("run-a", env, []string{"ADDED", "TOKEN"}); err != nil {
 		t.Fatal(err)
@@ -226,11 +245,13 @@ func TestAHelpersEnvironmentIsKeptWholeInAVMOfNoTeam(t *testing.T) {
 	if err := r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: env, Cols: 80, Rows: 24}, []string{"ADDED", "TOKEN"}); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(h.engine.recordPath("run-a"))
-	if err != nil {
-		t.Fatal(err)
+	after := fields()
+	var got bytes.Buffer
+	if err := json.Compact(&got, after["helper_env"]); err != nil || got.String() != `{"run-b":["TOKEN=0ther-v4lue","ADDED=0ther-v4lue"]}` {
+		t.Fatalf("the record of a VM of no team keeps %s for the helper (%v), want its environment whole", after["helper_env"], err)
 	}
-	if want := `"helper_env":{"run-b":["TOKEN=0ther-v4lue","ADDED=0ther-v4lue"]}`; !bytes.Contains(bytes.ReplaceAll(bytes.ReplaceAll(data, []byte(" "), nil), []byte("\n"), nil), []byte(want)) {
-		t.Fatalf("the record of a VM of no team holds %s, want %s in it", data, want)
+	delete(after, "helper_env")
+	if !maps.EqualFunc(before, after, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) }) {
+		t.Fatalf("placing a helper changed the record of a VM of no team beyond the helper's environment: %s, was %s", after, before)
 	}
 }

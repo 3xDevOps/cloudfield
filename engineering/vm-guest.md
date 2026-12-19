@@ -2254,8 +2254,8 @@ its parent. A subsession takes a VM of its own when:
 - the parent runs as a carried session;
 - the parent's VM is a team's and its record cannot keep the
   subsession's secret variables (`HelperValues`): one of the workspace's
-  secret variables was added or changed since the VM was made. The reason
-  names the variable and never a value;
+  secrets has another value than the VM runs with, or the VM keeps no
+  value under its name. The reason names the variable and never a value;
 - the parent has extra repositories: a helper gets one tree;
 - the agent signs in through the auth broker, or `helperStateOf` finds its
   state does not fit a shared VM;
@@ -2517,21 +2517,46 @@ scheduler's state directory holds the host (`helper_host`) and the host
 socket each of the helper's ports reaches (`helper_links`).
 
 The record of a team's VM holds no value of a variable its spec names in
-`SecretEnv` (`namedValues`), and none of a helper's either (`helperEnv`).
-A helper's secret variable whose value is the VM's own is kept there by
-name alone, and each process of the helper gets the value with the VM's
-environment (`engine.env`), also after a restart. `StartHelperMain`
-refuses a helper whose value differs, or whose secret variable the VM
-keeps no value of, with an error that names the variable. The comparison
-and the write are one step under the record's lock. The placement asks
-first, with the variables the start builds from the workspace and the
-agent's profile (`explicitEnvironment`), so such a subsession takes a VM
-of its own. A variable changed between the placement and the start fails
-that start, and so does a secret named as a variable the start sets
-after those: `HOME`, `TERM`, `PATH` and the model's launch variables. A variable removed
-from the workspace since the VM was made still reaches the helper with
-the VM's value, as it reaches the session's own processes. The record of
-any other VM keeps a helper's environment whole.
+`SecretEnv` (`namedValues`), and none of a helper's secret variable
+either (`helperEnv`). A helper's secret variables are the workspace's
+secrets as they are at its start, less the names the server sets
+(`ServerSets`). Each pair of the helper's environment is kept in one of
+three ways:
+
+- A pair that is the VM's own, under a name the VM's spec named, is kept
+  by name alone. Each process of the helper gets the value with the VM's
+  environment (`engine.env`), also after a restart.
+- A secret variable of the helper with another value than the VM's, or
+  one the VM keeps no value of, is refused with an error that names the
+  variable.
+- A pair with another value under a name the VM's spec named, which the
+  helper does not call secret, is kept as given, as the record of any
+  other VM keeps it. By the workspace's list at that start it is a plain
+  variable of the workspace or of the agent's profile, or a value the
+  server sets. It replaces the VM's value in the helper's processes.
+
+A variable the VM's spec named that the helper's environment does not
+hold reaches the helper with the VM's value, as it reaches the session's
+own processes. The record of a VM of no team keeps a helper's environment
+whole.
+
+The comparison is made twice. The placement asks first (`HelperValues`,
+which writes nothing) with the variables the start builds from the
+workspace and the agent's profile (`explicitEnvironment`), so a
+subsession the record would refuse takes a VM of its own.
+`StartHelperMain` compares the whole environment, and its comparison and
+write are one step under the record's lock. The start's environment holds
+settings the placement does not see: the cache defaults such as `GOCACHE`
+where the workspace sets none (`applyCacheEnvironment`), the install
+prefixes, the proxy of an Isolated session, the signing socket
+(`SSH_AUTH_SOCK`), `GIT_CONFIG_GLOBAL`, the session's own variables, the
+agent's launch settings, `HOME`, `TERM`, `PATH` and the model's launch
+variables. The two therefore differ
+for a secret under a name the start then sets. `HTTPS_PROXY` as a secret
+of an Isolated session is compared at the placement by its stored value
+against the proxy the VM runs with, and the subsession takes a VM of its
+own although the start would agree. A secret changed between the
+placement and the start fails that start.
 
 A server that starts takes up the sessions first and reads, from the rows
 that are not `removed`, which runs are helpers beside each. It then takes
