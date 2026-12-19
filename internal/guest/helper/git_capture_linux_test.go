@@ -114,3 +114,52 @@ func TestAVMCheckoutIsCapturedThroughItsGuestAndReleasedWithoutIt(t *testing.T) 
 	}
 	runGit(t, disk, "fsck", "--connectivity-only", "--no-dangling")
 }
+
+// A release from a capture is a publish of the session's own: with its
+// branch deleted afterwards, the session's next disk starts at the released
+// commit, not at the tip an earlier publish recorded.
+func TestAVMSessionStartsAgainAtTheCommitItsCaptureReleased(t *testing.T) {
+	pairCarriesGitWork = true
+	t.Cleanup(func() { pairCarriesGitWork = false })
+	p := newGitPair(t, nil)
+	ctx := testContext(t)
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(p.checkout, "work.txt"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("published\n")
+	if _, err := p.host.CommitAll(ctx, testRun, "a first commit", removalAuthor, nil); err != nil {
+		t.Fatal(err)
+	}
+	published, err := p.host.PublishRunBranch(ctx, testRun)
+	if err != nil || published == p.base {
+		t.Fatalf("an ordinary publish = %q, %v, want a commit past the fork point", published, err)
+	}
+	write("released\n")
+
+	run := &domain.Run{ID: testRun, WorkspaceID: testWorkspace, Branch: p.branch, BaseBranch: "main", BaseCommit: p.base, VMGeneration: 2}
+	receipts, err := p.host.CaptureWork(ctx, run, artifact.Capture{Run: testRun, Generation: 2, Wake: 4, At: time.Unix(1_700_000_000, 0), Clean: true})
+	if err != nil {
+		t.Fatalf("CaptureWork: %v", err)
+	}
+	p.gone.Store(true)
+	commit, err := p.host.PublishCaptured(ctx, run, receipts, "wip: a task", removalAuthor, nil)
+	if err != nil {
+		t.Fatalf("PublishCaptured: %v", err)
+	}
+	ref := "refs/heads/" + p.branch
+	if tip := runGit(t, p.repo, "rev-parse", ref); tip != commit || commit == published {
+		t.Fatalf("the branch is at %s, want the released commit %s past %s", tip, commit, published)
+	}
+	if err = p.host.DiscardRunCheckout(context.WithoutCancel(ctx), testRun); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, p.repo, "update-ref", "-d", ref)
+
+	p.reopenCarried(t, ctx)
+	if tip := runGit(t, p.repo, "rev-parse", ref); tip != commit {
+		t.Fatalf("the deleted branch was made again at %s, want the released commit %s (the earlier publish was %s)", tip, commit, published)
+	}
+}
