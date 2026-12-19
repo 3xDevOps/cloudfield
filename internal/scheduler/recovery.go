@@ -114,6 +114,10 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: reconnecting sessions", "sessions", len(active), "at_once", runRecoveryConcurrency)
 	}
+	left, err := s.readLeftHelpers(ctx)
+	if err != nil {
+		return fmt.Errorf("scheduler: recovery: %w", err)
+	}
 	began := time.Now()
 	var (
 		wg        sync.WaitGroup
@@ -156,7 +160,9 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 			}
 			switch r.Status {
 			case domain.RunQueued, domain.RunProvisioning:
-				s.recoverUnstarted(ctx, r)
+				if !s.leaveHelper(ctx, r, false) {
+					s.recoverUnstarted(ctx, r)
+				}
 			case domain.RunRunning, domain.RunNeedsAttention:
 				s.recoverSupervised(ctx, r)
 			}
@@ -165,6 +171,10 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 		})
 	}
 	wg.Wait()
+	s.mu.Lock()
+	s.leftHelpers = nil
+	s.mu.Unlock()
+	s.endLeftStarts(ctx, left)
 	s.askHeld(ctx, active)
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: sessions done", "sessions", recovered.Load(), "took", time.Since(began).Round(time.Millisecond))
@@ -287,6 +297,13 @@ func (s *Scheduler) adoptTerminalSidecar(ctx context.Context, run domain.RunID) 
 	}
 	if err != nil {
 		return err
+	}
+	if sc.DestroyPending {
+		// A subsession beside its session has no sandbox to destroy: what a
+		// start of it that failed left is a place to end.
+		if r, getErr := s.cfg.Store.GetRun(ctx, run); getErr == nil && s.leaveHelper(ctx, r, true) {
+			return nil
+		}
 	}
 	var lookupErr error
 	if sc.DestroyPending && sc.ContainerID == "" {
@@ -721,6 +738,9 @@ func (s *Scheduler) interrupt(ctx context.Context, r *domain.Run) {
 	s.removeSidecar(r.ID)
 }
 func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
+	if s.leaveHelper(ctx, r, false) {
+		return
+	}
 	if r.Status.Terminal() {
 		if sc, err := s.readSidecar(r.ID); err == nil {
 			if cleanupErr := s.cleanupLeftoverContainer(ctx, runtime.ID(sc.ContainerID), r.ID); cleanupErr != nil {
@@ -1515,5 +1535,6 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		diskAllowance: sc.DiskAllowance,
 		diskAtSleep:   sc.DiskAtSleep,
 		releasedFor:   sc.ReleasedFor,
+		helpers:       leftHelperSet(s.leftHelpers[r.ID]),
 	}
 }

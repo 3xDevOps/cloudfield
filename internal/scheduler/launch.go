@@ -394,10 +394,33 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		// The session's record shows it awake once the launch returns.
 		defer awake.release()
 	}
+	if sp != nil || reserved != "" || s.cfg.Helpers == nil || !s.cfg.PlaceHelpers {
+		// A spare, and a subsession reserved under one, has a VM of its own.
+		if opts.HelperHost != "" && (sp != nil || reserved != "") {
+			slog.Info("scheduler: subsession takes a VM of its own", "session", opts.HelperHost, "reason", "a spare VM was reserved for it when it was accepted")
+		}
+		opts.HelperHost = ""
+	}
+	// provisioning is set once the launch's entry holds the place.
+	provisioning := false
+	if host := opts.HelperHost; host != "" {
+		if s.holdHelperPlace(host) {
+			defer func() {
+				if !provisioning {
+					s.mu.Lock()
+					s.dropHelperHoldLocked(host)
+					s.mu.Unlock()
+				}
+			}()
+		} else {
+			slog.Info("scheduler: subsession takes a VM of its own", "session", host, "reason", "the session takes no subsession beside it now, or its places are taken")
+			opts.HelperHost = ""
+		}
+	}
 	// A launch that may claim the member's spare captures its base first:
 	// the claim needs it, and takes no admission of its own.
 	var run *domain.Run
-	if sp == nil && (reserved != "" || reservedID == "" && s.spareReady(member)) {
+	if sp == nil && (reserved != "" || reservedID == "" && opts.HelperHost == "" && s.spareReady(member)) {
 		if run, err = s.launchRun(ctx, workspace, member, account, task, harness, mode, acp, perUse, extraRepos, opts); err != nil {
 			return nil, err
 		}
@@ -438,9 +461,13 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		}
 	}
 	var release func()
-	if sp != nil {
+	switch {
+	case sp != nil:
 		release, err = s.reserveSpare(ctx)
-	} else {
+	case opts.HelperHost != "":
+		// It starts no VM: the room it runs in is its session's.
+		release = func() {}
+	default:
 		release, err = s.reserveLaunch(ctx, reservedID, opts.Retry, opts.Reclaim)
 	}
 	if err != nil {
@@ -490,7 +517,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			parent = stored.ParentRunID
 			run.ParentRunID = parent
 		}
-		if kind, spareable := spareTargetOf(run, ws, opts, profile, parent != ""); spareable {
+		if kind, spareable := spareTargetOf(run, ws, opts, profile, parent != ""); spareable && opts.HelperHost == "" {
 			target = &kind
 		}
 	}
@@ -515,7 +542,8 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		return nil, fmt.Errorf("session %s failed: %w", run.ID, choiceErr)
 	}
 	s.noteLaunchChoice(ctx, run, member, opts)
-	if err := s.provision(ctx, run, ws, actor, argv, profile, sp, opts.Branch); err != nil {
+	provisioning = true
+	if err := s.provision(ctx, run, ws, actor, argv, profile, sp, opts.Branch, opts.HelperHost); err != nil {
 		return nil, err
 	}
 	runtime.LogSteps(ctx, "scheduler: launch steps", "run", run.ID)
@@ -525,8 +553,13 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 // provision registers the run in s.runs before any provisioning I/O so a
 // concurrent Kill takes the supervised path instead of transitioning the row
 // underneath the in-flight launch.
-func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.Workspace, actor *domain.Member, argv []string, profile harness.Profile, sp *spare, branch string) error {
+func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.Workspace, actor *domain.Member, argv []string, profile harness.Profile, sp *spare, branch string, beside domain.RunID) error {
+	var helper *helperSandbox
+	if beside != "" {
+		helper = &helperSandbox{host: beside, held: true}
+	}
 	entry := &supervised{
+		helper:      helper,
 		spare:       sp,
 		runID:       run.ID,
 		workspaceID: run.WorkspaceID,
@@ -550,6 +583,9 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 	err := s.transitionLocked(ctx, run.ID, run.WorkspaceID, domain.RunQueued, domain.RunProvisioning, "", actor.ID)
 	if err == nil {
 		s.runs[run.ID] = entry
+	}
+	if err != nil {
+		s.dropHeldPlaceLocked(entry)
 	}
 	s.mu.Unlock()
 	if err != nil {
@@ -602,6 +638,9 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 	held := s.decideStart(ctx, entry, &decided, ws, actor)
 	if _, ok := errors.AsType[*carry.HeldError](held); held != nil && !ok {
 		return held
+	}
+	if entry.helper != nil && (held != nil || s.sandboxConfined(run.ID)) {
+		return errors.New("a carried session takes a VM of its own, and this subsession was placed beside its session")
 	}
 	checkout, branch, err := s.createCheckouts(ctx, run, ws, named)
 	if errors.Is(err, gitengine.ErrBranchName) {
@@ -688,6 +727,10 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 	if plan == nil {
 		return err
 	}
+	if err != nil && entry.helper != nil {
+		// No image is the helper's: an older one changes nothing for it.
+		return err
+	}
 	if err != nil {
 		canRetry := func() bool {
 			s.mu.Lock()
@@ -720,9 +763,12 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 	s.mu.Lock()
 	cid := entry.containerID
 	s.mu.Unlock()
-	if derr := s.cfg.Git.StartDiffWatch(ctx, run.WorkspaceID, run.ID); derr != nil {
-		_ = driver.Stop(context.WithoutCancel(ctx), run.ID)
-		return s.failContainer(ctx, entry, cid, "start diff watch", derr)
+	// A helper's tree is not watched: its work shows once it is parked.
+	if entry.helper == nil {
+		if derr := s.cfg.Git.StartDiffWatch(ctx, run.WorkspaceID, run.ID); derr != nil {
+			_ = driver.Stop(context.WithoutCancel(ctx), run.ID)
+			return s.failContainer(ctx, entry, cid, "start diff watch", derr)
+		}
 	}
 	s.mu.Lock()
 	if entry.killStandsLocked() {
@@ -1120,6 +1166,12 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		return nil, err
 	}
 	runtime.Step(ctx, "plan")
+	if s.captures != nil {
+		// A new VM counts its wakes from the start again.
+		if err = s.captures.ForgetCapture(ctx, run.ID, false); err != nil {
+			return nil, fmt.Errorf("forget the previous sandbox's captured work: %w", err)
+		}
+	}
 	if err = s.spareVMBegins(ctx, entry); err != nil {
 		return nil, fmt.Errorf("create container: %w", err)
 	}
@@ -1131,8 +1183,12 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		}
 		spec.Command = supervisorCommand(path.Join(s.createdDir(), coordtransport.NextCommandName), supervisorStateFile, agentstatus.ReporterCommand, boot.text, agent)
 	}
-	cid, err := s.createContainer(ctx, spec)
-	if err != nil {
+	var cid runtime.ID
+	if entry.helper != nil {
+		if cid, err = s.startHelper(ctx, entry, run, profile, spec); err != nil {
+			return nil, fmt.Errorf("start beside session %s: %w", entry.helper.host, err)
+		}
+	} else if cid, err = s.createContainer(ctx, spec); err != nil {
 		s.spareVMEnded(run.ID)
 		return nil, fmt.Errorf("create container: %w", err)
 	}
@@ -1167,9 +1223,12 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	}
 	timing, _ := ctx.Value(buildKey{}).(*sandboxBuild)
 	var serr error
-	if spec.SetupScript != "" {
+	switch {
+	case entry.helper != nil:
+		// startHelper started it, in a VM that is set up.
+	case spec.SetupScript != "":
 		serr = s.startWithSetup(ctx, entry, run, cid)
-	} else {
+	default:
 		serr = s.cfg.Runtime.Start(ctx, cid)
 	}
 	if serr != nil {
@@ -1182,6 +1241,13 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		return nil, s.failContainer(ctx, entry, cid, "start container", serr)
 	}
 	runtime.Step(ctx, "sandbox")
+	if s.captures != nil {
+		// A failed start or setup rolls back the new checkout. Until
+		// startup succeeds, a parent still fetches the last release.
+		if err = s.captures.ForgetCapture(ctx, run.ID, true); err != nil {
+			return nil, s.failContainer(ctx, entry, cid, "forget the work the last release kept", err)
+		}
+	}
 	s.noteCheckoutReset(ctx, run)
 	if !run.ACP {
 		s.dropLaunchHold(run.ID)
@@ -1233,7 +1299,12 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 // go before the destroy, which no delivery follows.
 func (s *Scheduler) failContainer(ctx context.Context, entry *supervised, cid runtime.ID, step string, cause error) error {
 	s.dropLaunchHold(entry.runID)
-	derr := s.cfg.Runtime.Destroy(context.WithoutCancel(ctx), cid)
+	var derr error
+	if entry.helper != nil {
+		derr = s.endHelper(context.WithoutCancel(ctx), entry.runID)
+	} else {
+		derr = s.cfg.Runtime.Destroy(context.WithoutCancel(ctx), cid)
+	}
 	s.acp.dropKeeperAhead(entry.runID, s.acp.takeKeeperAhead(entry.runID))
 	s.spareVMEnded(entry.runID)
 	if derr != nil && !errors.Is(derr, runtime.ErrNotFound) {
@@ -1303,6 +1374,7 @@ func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cau
 	slog.Error("scheduler: provisioning failed", "run", run.ID, "error", cause)
 	s.mu.Lock()
 	entry := s.runs[run.ID]
+	s.dropHeldPlaceLocked(entry)
 	// A stop that already ended the launch is not asked again.
 	killed := entry != nil && (errors.Is(cause, errKillRequested) && entry.killRequested || entry.killStandsLocked())
 	var killActor domain.MemberID
@@ -1317,7 +1389,8 @@ func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cau
 	if unshown {
 		s.publishTimeline(context.Background(), run.WorkspaceID, run.ID, killActor, events.TimelineKill, "")
 	}
-	if killed && run.Worktree != "" {
+	// A helper that did not start has no work, and no checkout to commit.
+	if killed && run.Worktree != "" && entry.helper == nil {
 		s.finalCommitPublish(context.Background(), run.ID, "wip: "+taskLine(run.Task))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

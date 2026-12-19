@@ -177,6 +177,16 @@ type Config struct {
 	// LimitNotices tells a session's agent of the limits the session runs
 	// into and answers run.size.
 	LimitNotices bool
+	// Helpers is how the scheduler reaches the helpers in session VMs, and
+	// PlaceHelpers lets a subsession run as one beside its parent, in the
+	// parent's VM, where placeHelper allows it; HelperRoom is how many
+	// helpers one VM holds. Without PlaceHelpers every subsession gets a
+	// VM of its own, and the helpers an earlier server placed are still
+	// ended through Helpers. HelperSlots keeps the helpers placed.
+	Helpers      HelperRuntime
+	PlaceHelpers bool
+	HelperRoom   int
+	HelperSlots  store.HelperSlotStore
 	// RunSleepAfter is how long an Enhanced session of an agent with
 	// harness.Capabilities.Sleep stays idle before its
 	// container is stopped; zero keeps every session awake. VMSleepAfter is
@@ -331,9 +341,14 @@ func defaultHarnesses() map[string]HarnessSpec {
 type Scheduler struct {
 	images    checkoutImages
 	parks     checkoutParks
+	capture   workCapturer
+	captures  captureStore
 	parkIndex parkIndex
 
 	setupStarts sync.Map // member whose cache lock is held to starting container ID
+	// leftHelpers holds, while recovery installs the runs, the helpers the
+	// stored places name beside each session. Guarded by mu.
+	leftHelpers map[domain.RunID][]domain.RunID
 	// recoveredConfined holds, while recovery installs a run, the stored
 	// confinement of its newest sandbox.
 	recoveredConfined sync.Map // domain.RunID to carry.Confinement
@@ -653,6 +668,14 @@ type supervised struct {
 	runID       domain.RunID
 	workspaceID domain.WorkspaceID
 	containerID runtime.ID
+	// helper is set for a run that runs beside its session, in that
+	// session's VM, and has no sandbox of its own: containerID is then the
+	// helper's runtime ID. helpers holds the runs that are helpers beside
+	// this one, and helperHolds counts the launches that hold a place
+	// beside it and have not taken one yet.
+	helper      *helperSandbox
+	helpers     map[domain.RunID]struct{}
+	helperHolds int
 	task        string
 	// packed is the launch's reading of its workspace's knowledge switch,
 	// and launchPack the context pack its provision resolved, which its
@@ -1360,6 +1383,8 @@ func New(cfg Config) (*Scheduler, error) {
 	if cfg.StateObjects != nil {
 		s.images, _ = cfg.Git.(checkoutImages)
 		s.parks, _ = cfg.StatePoints.(checkoutParks)
+		s.capture, _ = cfg.Git.(workCapturer)
+		s.captures, _ = cfg.StatePoints.(captureStore)
 	}
 	s.parkIndex, _ = cfg.Store.(parkIndex)
 	if cfg.WorkProof == nil && cfg.StateObjects != nil {

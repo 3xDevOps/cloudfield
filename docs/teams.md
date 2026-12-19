@@ -550,8 +550,16 @@ workspace repository has `fetch.fsckObjects` (or `transfer.fsckObjects`)
 on, a publish checks the session's objects as a fetch would, with the
 repository's `fetch.fsck.<msg-id>` severities. These severities also
 apply over the server's own when it checks a container checkout's objects
-([failure-handling.md](failure-handling.md)). A refused publish of one
-repository does not stop the others.
+([failure-handling.md](failure-handling.md)). During an ordinary publish,
+a refusal for one repository does not stop the others.
+
+When releasing a sleeping VM from a saved Git tree, the server stops at
+the first pack that exceeds the limit or fails the workspace's object
+checks and [parks every checkout](failure-handling.md#a-parked-checkout).
+Branches already published stay at their new commits. The refused
+branch stays at its previous commit. Use **Resume** to recover the files
+and correct the rejected changes. For a size refusal, reduce the changes
+or ask an operator to raise the limit.
 
 After a session ends, its refused commits stay with its checkout, in a VM
 or on the server's disk. When the publish a session makes as it ends is
@@ -638,10 +646,12 @@ lacks ([A kept checkout](failure-handling.md#a-kept-checkout)), are not in that 
 the details say why, as does the CLI. **Publish again** only appears if
 there is a branch to retry.
 
-A parent's `aether-internal subsession fetch` of an ended subsession
-publishes the checkout of the branch it fetches as cleanup does, without
-waiting for the next try, and fails with that publish's error while it
-cannot.
+When an ended subsession keeps a checkout, the parent's
+`aether-internal subsession fetch` tries to publish it immediately and
+reports any publish error. If Cloudfield [released the subsession from a
+saved tree](failure-handling.md#a-kept-checkout), fetch uses the commit
+recorded at release. If the branch moved or was deleted, fetch looks in
+the subsession's private archive. It fails if the commit is unavailable.
 
 A session's end, and the hourly pass after it, remove a checkout only once
 the session's branch holds its HEAD, among the other checks of [A kept

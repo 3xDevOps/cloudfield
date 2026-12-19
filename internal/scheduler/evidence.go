@@ -202,8 +202,17 @@ func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigg
 	defer release()
 	s.mu.Lock()
 	service := s.evidence
+	var releaseCommit string
+	var parked bool
+	if entry := s.runs[run]; entry != nil && entry.end != nil && entry.end.Captured != nil {
+		releaseCommit = entry.end.Published
+		parked = entry.end.Park != nil
+	}
 	s.mu.Unlock()
-	if service == nil {
+	// A refused capture has no release commit. Asking its guest for a
+	// tree would boot the VM or report the parked work lost. The caller
+	// checks the complete park selection before requesting cleanup.
+	if service == nil || parked {
 		if cleanup != nil {
 			return cleanup(ctx)
 		}
@@ -247,11 +256,16 @@ func (s *Scheduler) captureEvidence(ctx context.Context, run domain.RunID, trigg
 		UnresolvedFacts:       unresolved,
 		SourceFacts:           []store.EvidenceSourceFact{roomSource},
 		Provenance:            "scheduler-finish",
+		ReleaseCommit:         releaseCommit,
 	}
 	capture := func(ctx context.Context) (protocol.EvidencePacket, error) { return service.Capture(ctx, req) }
 	if cleanup != nil {
-		// cleanup removes the checkout: its work must be on the run branch.
+		// Cleanup removes the checkout, so its work must already be saved.
 		req.Uncaptured = func(ctx context.Context, refusal error) error {
+			if releaseCommit != "" {
+				// The release already pinned the commit before removing the VM.
+				return s.noteCleanup(ctx, run, evidenceOverLimitReason)
+			}
 			commitCtx, cancel := context.WithTimeout(ctx, finalCommitTimeout)
 			_, commitErr := s.commitAll(commitCtx, run, "wip: "+taskLine(r.Task))
 			cancel()

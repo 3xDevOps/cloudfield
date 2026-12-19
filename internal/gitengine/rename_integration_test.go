@@ -195,7 +195,7 @@ func TestAPublishUnderTheOldNameIsRefusedAfterARename(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.publishPack(ctx, "run1", "ws1", repo, repo, "refs/heads/"+old, tip, tip, 0, true, false)
+	_, err = e.publishPack(ctx, "run1", "ws1", repo, repo, "refs/heads/"+old, tip, tip, 0, true, packFromCheckout)
 	if !errors.Is(err, errBranchMoved) {
 		t.Fatalf("publishPack under the old name = %v, want errBranchMoved", err)
 	}

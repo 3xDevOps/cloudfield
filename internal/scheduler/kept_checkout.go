@@ -124,29 +124,40 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evi
 	}
 	s.mu.Lock()
 	var park *parkRequest
+	var captured *capturedRelease
 	if entry := s.runs[r.ID]; entry != nil && entry.end != nil {
-		park = entry.end.Park
+		park, captured = entry.end.Park, entry.end.Captured
 	}
 	s.mu.Unlock()
-	if park != nil {
+	switch {
+	case park != nil:
 		if s.images == nil || s.parks == nil {
 			return errors.New("scheduler: cannot verify parked disks")
 		}
 		if err = s.checkParkSelection(ctx, r.ID, *park); err != nil {
 			return err
 		}
-	} else if checkErr := s.checkUncarried(ctx, r.ID); checkErr != nil {
-		err = fmt.Errorf("scheduler: check session %s's checkout for work a commit cannot carry: %w", r.ID, checkErr)
-		held, listErr := s.cfg.Store.ListPublishRefusals(ctx, r.ID)
-		if listErr != nil {
-			return errors.Join(err, fmt.Errorf("scheduler: read session %s's unpublished branches: %w", r.ID, listErr))
+	case captured != nil:
+		if !s.capturing() {
+			return errors.New("scheduler: cannot verify captured work")
 		}
-		kept := slices.DeleteFunc(held, func(h domain.PublishRefusal) bool { return h.Outcome != domain.PublishCheckoutKept || h.Key == r.ID })
-		failure := boundedError(keptCheckFailed + ": " + gitengine.ReasonText(checkErr))
-		s.recordKeptCheckouts(ctx, r, append(kept, domain.PublishRefusal{Key: r.ID, Outcome: domain.PublishCheckoutKept, Failure: failure}))
-		return err
-	}
-	if park == nil {
+		// The VM is gone: the receipts its removal checked name the disks,
+		// and are all that the release keeps of them.
+		if err = s.captures.ReleaseCapture(ctx, r.ID, captured.Generation, captured.Wake, checkoutKeys(r)); err != nil {
+			return err
+		}
+	default:
+		if checkErr := s.checkUncarried(ctx, r.ID); checkErr != nil {
+			err = fmt.Errorf("scheduler: check session %s's checkout for work a commit cannot carry: %w", r.ID, checkErr)
+			held, listErr := s.cfg.Store.ListPublishRefusals(ctx, r.ID)
+			if listErr != nil {
+				return errors.Join(err, fmt.Errorf("scheduler: read session %s's unpublished branches: %w", r.ID, listErr))
+			}
+			kept := slices.DeleteFunc(held, func(h domain.PublishRefusal) bool { return h.Outcome != domain.PublishCheckoutKept || h.Key == r.ID })
+			failure := boundedError(keptCheckFailed + ": " + gitengine.ReasonText(checkErr))
+			s.recordKeptCheckouts(ctx, r, append(kept, domain.PublishRefusal{Key: r.ID, Outcome: domain.PublishCheckoutKept, Failure: failure}))
+			return err
+		}
 		if err = s.retireCheckoutSelection(ctx, r); err != nil {
 			return err
 		}
@@ -157,7 +168,7 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evi
 		if devErr := s.deleteDevelopment(cleanupCtx, r.ID); devErr != nil {
 			return devErr
 		}
-		if park != nil {
+		if park != nil || captured != nil {
 			return s.images.RemoveParkedCheckouts(cleanupCtx, r.ID, checkoutKeys(r))
 		}
 		if rmErr := s.cfg.Git.RemoveRunCheckout(cleanupCtx, r.ID); rmErr != nil {

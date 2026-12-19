@@ -499,7 +499,7 @@ func (s *Scheduler) dropSavedState(ctx context.Context, entry *supervised) (stri
 	if err := s.stopSandbox(ctx, entry, cid); err != nil {
 		return "", err
 	}
-	if err := s.recordSaved(entry, false); err != nil {
+	if err := s.recordSaved(entry, false, nil); err != nil {
 		return "", err
 	}
 	s.publishSleep(entry)

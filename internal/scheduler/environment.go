@@ -695,20 +695,27 @@ func explicitEnvironment(profile harness.Profile, ws *domain.Workspace, secrets 
 // runs after a terminal's fingerprint is taken, so the added names do not
 // make a kept terminal look changed.
 func (s *Scheduler) createContainer(ctx context.Context, spec runtime.Spec) (runtime.ID, error) {
-	spec.Env = maps.Clone(spec.Env)
-	if spec.Env == nil {
-		spec.Env = map[string]string{}
+	spec.Env = sessionEnv(spec.Env)
+	return s.cfg.Runtime.Create(ctx, spec)
+}
+
+// sessionEnv is env as a session's sandbox gets it: with each of the
+// session's variables under its new name too.
+func sessionEnv(env map[string]string) map[string]string {
+	env = maps.Clone(env)
+	if env == nil {
+		env = map[string]string{}
 	}
 	for _, name := range coordtransport.SessionEnv {
-		if v, ok := spec.Env[name]; ok || slices.Contains(coordtransport.NewNameReadEnv[:], name) {
-			spec.Env[envname.New(name)] = v
+		if v, ok := env[name]; ok || slices.Contains(coordtransport.NewNameReadEnv[:], name) {
+			env[envname.New(name)] = v
 		}
 	}
 	// v0.10.0 clears the role card for a process it starts in the container
 	// under the AETHER_ name alone, and readers take a non-empty CLOUDFIELD_
 	// name first.
-	spec.Env[envname.New(coordtransport.RoleCardEnv)] = ""
-	return s.cfg.Runtime.Create(ctx, spec)
+	env[envname.New(coordtransport.RoleCardEnv)] = ""
+	return env
 }
 
 // harnessEnvironment is the harness configuration a run's container was

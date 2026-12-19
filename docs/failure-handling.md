@@ -2661,11 +2661,14 @@ that reported its result.
    ([How a session ends](#how-a-session-ends)): it commits what changed as
    `wip: <task>`, publishes each branch, checks for work a commit cannot
    carry, removes the sandbox, and deletes each checkout whose branch holds
-   all its work ([A kept checkout](#a-kept-checkout)). A sleeping VM is
-   booted without its agent for the commit. Before it deletes a checkout it
+   all its work ([A kept checkout](#a-kept-checkout)). Cloudfield can commit
+   a verified saved tree without booting a sleeping VM. Otherwise it boots
+   the VM without its agent for the commit. Before it deletes a checkout it
    captures an evidence packet of it, which stays the session's evidence if
    the session is closed before it has a sandbox again: that close has no
-   checkout left to capture.
+   checkout left to capture. If the workspace refuses the saved tree,
+   the server keeps a [parked checkout](#a-parked-checkout) for each
+   repository and skips the evidence packet for that release.
 4. Notes on the timeline why, where the work is, and how to go on:
    `Released this session's sandbox: nobody had used the session since
    <time>. The session stays open, and its work is on branch <branch>;
@@ -2673,8 +2676,10 @@ that reported its result.
    the sandbox. A message or Resume starts a new sandbox.` After **Free
    sandbox** the first sentence is `Released this session's sandbox on
    request.`, and after disk cleanup `Released this session's sandbox: disk
-   space was low.` A kept checkout reads `The session stays open, and keeps
-   its checkout, which holds work branch <branch> lacks.` The note adds `Its
+   space was low.` For a saved tree or parked checkout, the second sentence
+   is simply `The session stays open.` A kept checkout reads `The session
+   stays open, and keeps its checkout, which holds work branch <branch>
+   lacks.` The note adds `Its
    open connections were closed.` and `The request "<text>" was withdrawn,
    and the session waits for a person with its text.` when they apply.
 
@@ -3183,6 +3188,9 @@ commit, publishes the session branch, adds `evidence unavailable: evidence
 storage limit exceeded` to the session's reason (shown by `cfd sessions
 <session-id>` and the dashboard), and only then removes the checkout. If the
 commit, the publish or that reason write fails, the checkout stays.
+For a [release from a saved tree](#a-kept-checkout), the private archive
+already holds the commit. Cloudfield records the same reason before
+removing the checkout.
 
 Removing a checkout first moves the session's diff history out of it into
 `checkouts/<run-id>.diffsnap/`, which stays; this reads the session's diff
@@ -3604,6 +3612,15 @@ saved branches:
   commit holds something else. The next checkout has that tree at
   `refs/carried/<carry>/staged`, and `git read-tree` of it stages it again.
 
+With both `carry-git-work` and `durable-commits` on, Cloudfield can save
+a session VM's working files as a Git tree in that archive while the
+session is frozen. Saving leaves the index and branch unchanged. If the VM
+has stayed asleep and Cloudfield verifies every checkout and the state
+disk, it can make the release commit from the saved tree without booting
+the VM. If the branch moved or was deleted, the commit stays in the
+private archive. After **Resume**, use `git for-each-ref refs/carried/`
+to find the saved `HEAD` and staged tree.
+
 The server keeps the checkout if the stash log has more than 256 entries,
 or if a linked worktree is inside the checkout and `git-view` is off.
 Each verified carry replaces the previous one. Deleting the session removes
@@ -3739,6 +3756,9 @@ clone then brings the commits in.
 When a local VM server cannot verify the checkout's Git work before
 [releasing a sandbox](#release-after-an-agent-finishes), it can save the
 entire checkout disk as a raw image. This is a **parked checkout**.
+The server also parks the session's checkouts if publishing a saved
+tree exceeds the [publish bound](teams.md#push-and-publish-bounds)
+or fails the workspace's Git object checks.
 With `carry-git-work` and `durable-commits` enabled, the server lists
 `parked-checkouts` in `server.info`.
 

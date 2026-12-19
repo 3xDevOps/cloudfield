@@ -137,6 +137,10 @@ func (e *supervised) releaseHoldLocked() string {
 	switch {
 	case e.spare != nil:
 		return "a spare session"
+	case e.helper != nil:
+		return "a subsession that runs beside its session, with no sandbox of its own"
+	case e.sharesVMLocked():
+		return "a subsession runs beside it, in its sandbox"
 	case !e.status.Live():
 		return "a session that is not open"
 	case !e.launchMode.Interactive():
@@ -463,7 +467,7 @@ func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domai
 	case intent.Reason != "":
 		note = fmt.Sprintf(releasedDueNote, intent.Reason)
 	}
-	if intent.Park != nil {
+	if intent.Park != nil || intent.Captured != nil {
 		note += "The session stays open."
 	} else if r != nil {
 		said := releasedSavedNote
