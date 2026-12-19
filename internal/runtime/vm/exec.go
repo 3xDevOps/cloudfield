@@ -218,7 +218,9 @@ const helperExecStop = 10 * time.Second
 func (e *engine) execIn(ctx context.Context, place execPlace, argv []string, workDir string) (int, string, string, error) {
 	p, att, err := e.spawn(ctx, place.key, guest.ProcessSpec{ID: processID("exec"), Argv: argv, Dir: workDir, Lossless: true, Helper: place.helper})
 	var start *guest.StartError
-	if errors.As(err, &start) {
+	// A helper's command the guest gave up starting did not run: its
+	// caller must not read that as the command's own exit.
+	if errors.As(err, &start) && (!start.TimedOut || place.helper == (guest.HelperRef{})) {
 		return start.Code, "", err.Error(), nil
 	}
 	if err != nil {

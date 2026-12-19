@@ -178,6 +178,33 @@ func TestACommandOfAHelperIsStoppedWhenItsCallerStopsWaiting(t *testing.T) {
 	}
 }
 
+// A helper's command the guest gave up starting comes back as an error,
+// not as the command's exit. The same in the VM itself is an exit, as it
+// was.
+func TestAHelpersCommandTheGuestGaveUpStartingIsNotAnExit(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	g := h.guest("run-a")
+	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
+	id := HelperID("run-a", ref)
+	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
+	place, _ := helperPlace(id)
+	g.mu.Lock()
+	g.slowStarts = 2
+	g.mu.Unlock()
+	if start, ok := errors.AsType[*guest.StartError](func() error {
+		_, _, _, err := h.engine.execIn(t.Context(), place, []string{"true"}, "")
+		return err
+	}()); !ok || !start.TimedOut {
+		t.Fatalf("a helper's command whose start timed out did not come back as that error: %v, %v", start, ok)
+	}
+	if code, _, _, err := h.engine.execIn(t.Context(), execPlace{key: "run-a"}, []string{"true"}, ""); err != nil || code != 126 {
+		t.Fatalf("the VM's own command whose start timed out = exit %d, %v; want exit 126", code, err)
+	}
+}
+
 // A command for a helper in a paused VM is refused before the guest is
 // asked for anything.
 func TestACommandOfAHelperInAPausedVMDoesNotReachTheGuest(t *testing.T) {
