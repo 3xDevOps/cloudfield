@@ -157,9 +157,9 @@ func (s *Service) start(ctx context.Context, run domain.RunID, req protocol.Chil
 	if p.refusal != "" {
 		return protocol.ChildReceipt{}, denied("%s: %s", method, p.refusal)
 	}
-	if p.parent.AwaitsReview(false) {
+	if p.parent.AwaitsReview(false) || s.cfg.Runs.TurnReportedSuccess(run) {
 		return protocol.ChildReceipt{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-			"%s: session %s is in Finished: review, so no subsession starts under it until a prompt or message sets it working again; do the new work in this session", method, run)}
+			"%s: session %s reported success or is in Finished: review, so no subsession starts under it until a prompt or message starts a new turn; do the new work in this session", method, run)}
 	}
 	spec, perr := s.choose(ctx, p, req)
 	if perr != nil {

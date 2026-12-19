@@ -1466,3 +1466,49 @@ func TestNeedsInputIsRefusedForABackgroundRun(t *testing.T) {
 		t.Fatalf("run after the refused question = %+v, %v", row, err)
 	}
 }
+
+// A turn that reported success is known to have done so before the turn
+// ends and the run awaits review, across a restart in that turn, and no
+// longer once a new turn starts, even while the agent still works.
+func TestATurnsSuccessIsKnownBeforeItsTurnEnds(t *testing.T) {
+	t.Parallel()
+	e := newReportingEnv(t, func(cfg *Config) {
+		cfg.StallThreshold = time.Hour
+		cfg.PollInterval = 10 * time.Millisecond
+	})
+	run, _ := e.launchReporting(t)
+	if err := e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, TurnStart: true}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	if e.sched.TurnReportedSuccess(run.ID) {
+		t.Fatal("a turn that reported nothing reads as one that reported success")
+	}
+	if err := e.sched.FinishReported(t.Context(), run.ID, "turn-success", domain.RunCompleted, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := e.db.GetRun(t.Context(), run.ID); err != nil || r.Status != domain.RunRunning || r.AwaitsReview(false) {
+		t.Fatalf("run in the turn that reported success = %+v, %v; want it still running, not yet awaiting review", r, err)
+	}
+	if !e.sched.TurnReportedSuccess(run.ID) {
+		t.Fatal("the turn's success is not known before the turn ends")
+	}
+	if err := e.sched.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	pty2 := newFakePTY()
+	s2 := e.newScheduler(t, e.rt, pty2)
+	startScheduler(t, s2)
+	waitFor(t, "supervision resumed", func() bool { return pty2.session(run.ID) != nil })
+	if !s2.TurnReportedSuccess(run.ID) {
+		t.Fatal("the turn's success is forgotten by a restart in that turn")
+	}
+	// A prompt that starts a turn while the agent still works.
+	time.Sleep(10 * time.Millisecond)
+	if err := s2.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, TurnStart: true}); err != nil {
+		t.Fatal(err)
+	}
+	if s2.TurnReportedSuccess(run.ID) {
+		t.Fatal("a new turn still reads as the one that reported success")
+	}
+}

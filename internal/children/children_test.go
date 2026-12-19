@@ -86,6 +86,8 @@ type fakeRuns struct {
 	beforeClose func(run domain.RunID)
 	// newCLI are the runs whose container has the command's new name.
 	newCLI map[domain.RunID]bool
+	// turnSucceeded are the runs whose current turn reported success.
+	turnSucceeded map[domain.RunID]bool
 }
 
 var (
@@ -169,6 +171,12 @@ func (f *fakeRuns) StopForParent(ctx context.Context, run, parent domain.RunID, 
 }
 
 func (f *fakeRuns) Paused(run domain.RunID) bool { return f.paused[run] }
+
+func (f *fakeRuns) TurnReportedSuccess(run domain.RunID) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.turnSucceeded[run]
+}
 
 func (f *fakeRuns) PublishHelper(_ context.Context, run domain.RunID) (bool, error) {
 	if f.helpers[run] {

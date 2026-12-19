@@ -2456,11 +2456,12 @@ subsessions are open: <id> (still working), <id>. ...`. Collect each with
 `subsession fetch --run-id <id>`, then end it with
 `subsession cancel --run-id <id>`, or report another outcome (`waiting`,
 `answered`, `needs-input`, `blocked` or `failure`); none of those is refused.
-Cloudfield never ends a subsession because its parent reported. While a
-session is in Finished: review, `subsession start` under it answers `-32002`
-`child.start: session <id> is in Finished: review, so no subsession starts
-under it until a prompt or message sets it working again; do the new work in
-this session`.
+Cloudfield never ends a subsession because its parent reported. Once a
+session's turn has reported success, and while it is in Finished: review,
+`subsession start` under it answers `-32002` `child.start: session <id>
+reported success or is in Finished: review, so no subsession starts under it
+until a prompt or message starts a new turn; do the new work in this
+session`.
 
 A subsession its parent cancels ends `completed` with the
 reason `stopped by parent session <id>`, and its page says who stopped it. When a

@@ -217,3 +217,21 @@ func TestNothingRunsUnderALeadInFinishedReview(t *testing.T) {
 	}
 	h.mustStart(lead.ID, protocol.ChildStartParams{Harness: "codex"})
 }
+
+// A start right after the lead's success, in the same turn, is refused
+// though the lead's row still reads working; one in a later turn starts.
+func TestNoSubsessionStartsInTheTurnThatReportedSuccess(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	lead := h.run(h.ada.ID, domain.LaunchACP, "lead")
+	h.runs.mu.Lock()
+	h.runs.turnSucceeded = map[domain.RunID]bool{lead.ID: true}
+	h.runs.mu.Unlock()
+	if _, err := h.start(lead.ID, protocol.ChildStartParams{Harness: "codex"}); code(err) != protocol.CodeInvalidState || !strings.Contains(err.Error(), "reported success") {
+		t.Fatalf("start in the turn that reported success = %v; want it refused", err)
+	}
+	h.runs.mu.Lock()
+	h.runs.turnSucceeded[lead.ID] = false
+	h.runs.mu.Unlock()
+	h.mustStart(lead.ID, protocol.ChildStartParams{Harness: "codex"})
+}

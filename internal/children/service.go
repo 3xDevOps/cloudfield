@@ -61,6 +61,9 @@ type Runs interface {
 	FallbackLaunchable(ctx context.Context, member, requested domain.MemberID, account domain.Account, harnessName string, mode domain.LaunchMode, permission domain.Permission) (bool, error)
 	AgentModels(ctx context.Context, member, account domain.MemberID, name string, refresh bool) (protocol.AgentModelsResult, error)
 	Paused(run domain.RunID) bool
+	// TurnReportedSuccess reports whether run's current turn reported
+	// success, which its row shows only once the turn ends.
+	TurnReportedSuccess(run domain.RunID) bool
 	// CapacityRefused reports whether a launch failed only because the
 	// server had no room for it.
 	CapacityRefused(err error) bool

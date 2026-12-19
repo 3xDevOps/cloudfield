@@ -202,7 +202,7 @@ Steps:
    refs/remotes/children/<id> and verify, then end it with
    aether-internal subsession cancel --run-id <id>. A success report is refused
    while any subsession is open, even one that reported; other outcomes are not.
-   In Finished: review, subsession start is refused until you work again.
+   After your success, subsession start is refused until a new turn.
 Accounts: a subsession of this session's agent starts on this session's
 account; any other agent starts on your session owner's own sign-in.
 --account picks the owner's account or one a teammate shared with the owner,
