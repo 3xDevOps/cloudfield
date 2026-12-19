@@ -166,7 +166,7 @@ func (s *Server) admitRunSSH(ctx context.Context, member domain.MemberID, runID 
 	if err != nil {
 		return nil, nil, err
 	}
-	return &runSSHConn{s: s, svc: svc, run: run.ID, principal: principal, authorize: authorize, use: s.usage(run.ID)}, release, nil
+	return &runSSHConn{s: s, svc: svc, run: run.ID, principal: principal, authorize: authorize, use: s.usage(run.ID), work: s.work(run.ID)}, release, nil
 }
 
 type runSSHCount struct {
@@ -236,6 +236,7 @@ type runSSHConn struct {
 	principal control.Principal
 	authorize func() error
 	use       *usage
+	work      *usage
 
 	mu       sync.Mutex
 	sessions int
@@ -625,7 +626,7 @@ func (c *runSSHConn) forwardPort(ctx context.Context, nc ssh.NewChannel, kind st
 		ssh.DiscardRequests(reqs)
 		cancel()
 	})
-	proxyDirectTCPIP(ctx, upstream, ch, c.use)
+	proxyDirectTCPIP(ctx, upstream, ch, c.work)
 	return 0, nil
 }
 

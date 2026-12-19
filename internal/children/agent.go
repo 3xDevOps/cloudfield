@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -185,8 +186,12 @@ func (s *Service) start(ctx context.Context, run domain.RunID, req protocol.Chil
 	// A spare session that waits for a subsession of this kind becomes it,
 	// unless the subsession waits for one of its parent's to finish: the
 	// spare would be kept from the member's other sessions until then.
+	// A subsession that runs beside its parent, in the parent's VM, takes
+	// no spare: it needs no VM. Its launch decides again, with the account
+	// it ends on.
+	beside := s.cfg.Runs.HelperPlacement(ctx, p.parent, c.OwnerID, domain.Account{Member: c.AccountID, Login: c.AccountLogin}, c.Harness, c.Mode, p.parent.Permission, p.limits.MaxLive) == ""
 	var spare domain.RunID
-	if counts.Busy+counts.Queued < p.limits.MaxLive {
+	if !beside && counts.Busy+counts.Queued < p.limits.MaxLive {
 		spare = s.cfg.Runs.ReserveSpare(ctx, c.WorkspaceID, c.OwnerID, c.Task, c.Harness, c.Mode, func() (domain.MemberID, domain.LaunchOptions, error) {
 			return s.launchOf(ctx, p, c, func() (*domain.Run, error) { return p.parent, nil })
 		})
@@ -417,23 +422,50 @@ func (s *Service) fetch(ctx context.Context, c *domain.ChildReservation) (protoc
 	if err != nil {
 		return protocol.ChildFetchResult{}, rpcErr(method, err)
 	}
+	var tree artifact.Receipt
+	var captured bool
+	if r.SandboxReleasedAt != nil {
+		// A released checkout can have a private commit even when the
+		// workspace branch now names another commit or is gone.
+		tree, captured, err = s.cfg.Store.ReleasedTree(ctx, r.ID)
+		if err != nil {
+			return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("read the subsession's release receipt: %w", err))
+		}
+		if captured && (tree.Run != r.ID || tree.Checkout != r.ID || tree.Generation != r.VMGeneration || tree.Kind != "tree") {
+			return protocol.ChildFetchResult{}, rpcErr(method, errors.New("the release receipt does not match the subsession"))
+		}
+	}
 	// Release and close publish before removing the checkout. A kept
 	// checkout may still hold commits the workspace refused.
 	if _, err = s.attached(ctx, c.RunID); err != nil {
 		return protocol.ChildFetchResult{}, rpcErr(method, err)
 	}
-	if !r.Status.Terminal() && r.SandboxReleasedAt == nil {
-		if _, err = s.cfg.Git.PublishRunBranch(ctx, c.RunID); err != nil {
-			return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the subsession's branch: %w", err))
+	// A subsession beside its parent has no checkout the git engine could
+	// publish from: the scheduler publishes what its tree holds.
+	beside, err := s.cfg.Runs.PublishHelper(ctx, c.RunID)
+	switch {
+	case beside:
+	case err != nil:
+	case !r.Status.Terminal() && r.SandboxReleasedAt == nil:
+		_, err = s.cfg.Git.PublishRunBranch(ctx, c.RunID)
+	case !captured:
+		if err = s.cfg.Git.PublishKeptBranch(ctx, c.RunID); err != nil {
+			return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the subsession's kept commits: %w", err))
 		}
-	} else if err = s.cfg.Git.PublishKeptBranch(ctx, c.RunID); err != nil {
-		return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the subsession's kept commits: %w", err))
+	}
+	if err != nil {
+		return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the subsession's branch: %w", err))
 	}
 	if _, err = s.attached(ctx, c.RunID); err != nil {
 		return protocol.ChildFetchResult{}, rpcErr(method, err)
 	}
 	ref := "refs/remotes/children/" + string(c.RunID)
-	commit, err := s.cfg.Git.FetchRunBranch(ctx, r.WorkspaceID, r.Branch, c.ParentRunID, ref)
+	var commit string
+	if captured {
+		commit, err = s.cfg.Git.FetchCaptured(ctx, r.WorkspaceID, tree, c.ParentRunID, ref)
+	} else {
+		commit, err = s.cfg.Git.FetchRunBranch(ctx, r.WorkspaceID, r.Branch, c.ParentRunID, ref)
+	}
 	if err != nil {
 		return protocol.ChildFetchResult{}, rpcErr(method, err)
 	}

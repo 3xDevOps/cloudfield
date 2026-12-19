@@ -213,6 +213,11 @@ export function useAssistantMemory(): boolean {
   return useStore((s) => !!s.info?.features?.includes('assistant-memory'))
 }
 
+/** Whether the server's awake-settings option is on: the Awake sessions settings and a waiting launch's list of awake sessions. */
+export function useAwakeSettings(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('awake-settings'))
+}
+
 /** Whether the server's assistant-actions option is on: the Assistant's daily actions and the person's own parts of them, such as Annotate. */
 export function useAssistantActions(): boolean {
   return useStore((s) => !!s.info?.features?.includes('assistant-actions'))

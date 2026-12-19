@@ -33,7 +33,6 @@ export function WorkspaceSwitcher({ needsYou }: { needsYou?: Record<string, numb
   const name = (
     <span className="flex min-w-0 flex-1 items-baseline gap-1.5 text-left">
       <span className="truncate font-medium text-text">{current?.name ?? 'No workspace'}</span>
-      {current && <span className="truncate text-ui-sm text-muted">{current.base_branch}</span>}
     </span>
   )
   const badge = total > 0 && (

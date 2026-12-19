@@ -77,7 +77,7 @@ describe('GitHub repository onboarding', () => {
   })
 
   it('reconnects an auth-failed import locally and accepts the retained workspace without creating a duplicate', async () => {
-    const failed: WorkspaceMirrorResult = { ...observed, source_url: repository.clone_url, observed_commit: undefined, status: 'auth-failed', last_error: 'GitHub authorization revoked' }
+    const failed: WorkspaceMirrorResult = { ...observed, github_member_id: serverInfo.member.id, github_user_id: 7, source_url: repository.clone_url, observed_commit: undefined, status: 'auth-failed', last_error: 'GitHub authorization revoked' }
     const recovered = { ...observed, generation: 9 }
     const client = clientWith({
       githubOAuthStatus: vi.fn().mockResolvedValueOnce({ state: 'connected', login: page.account.login }).mockResolvedValue({ state: 'disconnected' }),
@@ -94,7 +94,7 @@ describe('GitHub repository onboarding', () => {
     expect(useStore.getState().workspaces[workspace.id]).toEqual(imported.workspace)
     expect(screen.getByRole('button', { name: 'Use repository' })).toHaveProperty('disabled', true)
     fireEvent.click(screen.getByRole('button', { name: 'Source settings' }))
-    expect(await screen.findByRole('heading', { name: 'Workspace Source' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Repository source' })).toBeTruthy()
     await screen.findByText('GitHub is not connected.')
     fireEvent.click(screen.getByRole('button', { name: 'Connect GitHub' }))
     await screen.findByText(`Connected as ${page.account.login}`)

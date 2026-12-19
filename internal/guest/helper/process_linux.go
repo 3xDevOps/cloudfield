@@ -75,9 +75,9 @@ type process struct {
 	// reported is set once a caller has been told the exit.
 	reported atomic.Bool
 	exit     uint64
-	// socket marks a connection to a Unix socket (connect): stdin is the
-	// connection, which its output also reads, and there is no PID.
-	socket bool
+	// conn is a connection to a Unix socket (connect): stdin is the same
+	// file, which its output also reads, and there is no PID.
+	conn *os.File
 }
 
 // settled reports that no caller has more to read of p: its exit was
@@ -155,16 +155,20 @@ func newProcesses(cgroup *os.File) *processes {
 // both output streams to a file instead of the process's buffers; root runs
 // the process chrooted there, with an absolute program in it; cgroup starts
 // it in that cgroup instead of the session's; newIPC gives it an IPC
-// namespace of its own; passed is a file the program inherits as fd 5.
+// namespace of its own; passed is a file the program inherits as fd 5;
+// namespaces are more clone flags; slot is the view file of the helper the
+// process belongs to, which it runs in the namespaces of.
 type spawnSpec struct {
 	guest.ProcessSpec
 	log    *os.File
 	passed *os.File
 	// cgroup, when set, is the directory the process starts in instead of
 	// the session cgroup.
-	cgroup *os.File
-	root   string
-	newIPC bool
+	cgroup     *os.File
+	root       string
+	newIPC     bool
+	namespaces uintptr
+	slot       string
 }
 
 // inSession reports a process of the session: in its cgroup, or in one
@@ -213,7 +217,11 @@ func (t *processes) spawn(spec spawnSpec) (*process, error) {
 			err = execErr
 		}
 	}
-	if info, statErr := os.Stat(filepath.Join(spec.root, dir)); err == nil && (statErr != nil || !info.IsDir()) {
+	// A helper's program and working directory are looked up where it
+	// runs, in its own view of the VM.
+	if spec.slot != "" {
+		program, err = spec.Argv[0], nil
+	} else if info, statErr := os.Stat(filepath.Join(spec.root, dir)); err == nil && (statErr != nil || !info.IsDir()) {
 		err = &execError{code: 126, err: fmt.Errorf("working directory %s: %w", dir, cmp.Or[error](statErr, syscall.ENOTDIR))}
 	}
 	var early *forked
@@ -261,6 +269,7 @@ func (t *processes) start(p *process, spec spawnSpec, program, dir string, env [
 	if spec.newIPC {
 		attr.Cloneflags |= syscall.CLONE_NEWIPC
 	}
+	attr.Cloneflags |= spec.namespaces
 	var child []*os.File
 	defer func() {
 		for _, f := range child {
@@ -328,6 +337,18 @@ func (t *processes) start(p *process, spec spawnSpec, program, dir string, env [
 				attr.Credential = nil
 				attr.Cloneflags |= syscall.CLONE_NEWNS
 				argv = append([]string{"aether-internal", "guest", enterRootArg, spec.root, strconv.Itoa(uid), strconv.Itoa(gid), dir, program}, spec.Argv...)
+			}
+			if spec.slot != "" {
+				uid, gid := os.Getuid(), os.Getgid()
+				if cred != nil {
+					uid, gid = int(cred.Uid), int(cred.Gid)
+				}
+				attr.Credential = nil
+				attr.Cloneflags |= syscall.CLONE_NEWNS
+				argv = append([]string{
+					"aether-internal", "guest", slotEnterArg, spec.slot, strconv.Itoa(uid), strconv.Itoa(gid), slotGroups(cred),
+					strconv.FormatBool(spec.NoNewPrivileges), dir, program,
+				}, spec.Argv...)
 			}
 			fds := make([]uintptr, 0, len(child)+3)
 			for _, f := range append(child, statusW, environ) {
@@ -645,6 +666,21 @@ func (t *processes) retire(p *process) {
 	t.exited = kept
 }
 
+// forget drops p once it exited, so its ID can be used again. A later
+// process under that ID stays, and nothing of p's is left among the exited
+// that retire would take for it.
+func (t *processes) forget(p *process) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.byID[p.id] != p || !p.exited() {
+		return
+	}
+	p.stdout.close()
+	p.stderr.close()
+	delete(t.byID, p.id)
+	t.exited = slices.DeleteFunc(t.exited, func(id string) bool { return id == p.id })
+}
+
 func (t *processes) get(id string) (*process, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -719,7 +755,7 @@ func (p *process) closeInput() error {
 		return nil
 	}
 	var err error
-	if p.socket {
+	if p.conn != nil {
 		err = shutdownWrite(p.stdin)
 	} else {
 		err = p.stdin.Close()

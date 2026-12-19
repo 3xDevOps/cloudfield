@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -145,7 +146,7 @@ func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
 		case end.Step == protocol.SandboxStepSave:
 			state.Step = protocol.SandboxStepWaitToSave
 		}
-		if failed := cmp.Or(end.RemoveError, end.BootError); failed != "" && !end.RetryAt.IsZero() {
+		if failed := end.waitReason(); failed != "" && !end.RetryAt.IsZero() {
 			state.Error, state.RetryAt = failed, end.RetryAt.UTC().Format(time.RFC3339)
 		}
 	case entry.gone:
@@ -201,6 +202,7 @@ func (s *Scheduler) sandboxGone(entry *supervised, why error) {
 	}
 	s.sandboxGoneLocked(entry, why)
 	s.mu.Unlock()
+	s.noteUsage("removed")
 	s.publishSleep(entry)
 }
 
@@ -298,15 +300,17 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 		refused = entry.endingErrLocked()
 	case entry.status.Terminal() || entry.finalizing || entry.killRequested || entry.ending > 0:
 		refused = fmt.Errorf("%w: the session is ending", ErrNoLiveEnvironment)
+	case entry.sharedVMRefusalLocked("start a new sandbox") != "":
+		refused = fmt.Errorf("%w: %s", ErrInvalidTransition, entry.sharedVMRefusalLocked("start a new sandbox"))
 	case entry.personPaused && ctx.Value(resuming{}) == nil:
 		refused = fmt.Errorf("%w: the session is paused; resume it to start its sandbox", ErrInvalidTransition)
 	case entry.releasedFor == protocol.ReleasedForDisk && ctx.Value(resuming{}) == nil:
 		refused = fmt.Errorf("%w: "+diskRemovedRefusal, ErrNoLiveEnvironment, entry.startErr)
 	case domain.CarriedRefusal(entry.startErr) && ctx.Value(unattendedWake{}) != nil:
 		refused = errors.New("The session's sandbox did not start, and Cloudfield will not try again on its own. Resume the session to try again.") //nolint:staticcheck // ST1005: a person reads it as written
-	case entry.startErr != "" && ctx.Value(unattendedWake{}) != nil:
+	case entry.startErr != "" && entry.returnWaits == nil && ctx.Value(unattendedWake{}) != nil:
 		refused = fmt.Errorf("the session's sandbox did not start, and Cloudfield does not start it on its own again; resume the session to try again: %s", entry.startErr)
-	case entry.startErr != "" && ctx.Value(resuming{}) == nil:
+	case entry.startErr != "" && entry.returnWaits == nil && ctx.Value(resuming{}) == nil:
 		refused = fmt.Errorf("%w: the session's sandbox did not start; resume the session to try again: %s", ErrNoLiveEnvironment, entry.startErr)
 	}
 	if refused != nil {
@@ -325,6 +329,9 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 	buildCtx, stop := context.WithCancelCause(runtime.WithParts(runtime.WithSteps(s.superCtx)))
 	if ctx.Value(shellWake{}) != nil {
 		buildCtx = context.WithValue(buildCtx, shellWake{}, true)
+	}
+	if ctx.Value(unattendedWake{}) != nil {
+		buildCtx = context.WithValue(buildCtx, unattendedWake{}, true)
 	}
 	released := entry.endedBefore == nil && !entry.releasedAt.IsZero()
 	build := &sandboxBuild{run: entry.runID, began: time.Now()}
@@ -390,6 +397,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	s.mu.Lock()
 	release := entry.startClaim
 	entry.startClaim = nil
+	member := entry.memberID
 	ending := s.runs[entry.runID] != entry || entry.killRequested || entry.finalizing || entry.status.Terminal() || entry.ending > 0
 	s.mu.Unlock()
 	if release != nil {
@@ -434,6 +442,11 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		err = s.startFailed(ctx, entry, err)
 	}()
 	if release == nil {
+		awake, awakeErr := s.admitWake(ctx, domain.StartAsk{Run: entry.runID, Member: member, Unattended: ctx.Value(unattendedWake{}) != nil})
+		if awakeErr != nil {
+			return awakeErr
+		}
+		defer awake.release()
 		admitted, admitErr := s.admitStart(ctx)
 		if admitErr != nil {
 			return admitErr
@@ -486,14 +499,25 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if reopened, err = s.cfg.Git.ReopenRunCheckout(ctx, run, origins, run.Permission != domain.PermissionIsolated || serverUnprivileged, carried, resetAfter); err != nil {
 		return fmt.Errorf("check out the session's branch: %w", err)
 	}
-	s.mu.Lock()
-	intent := *entry.starting
-	intent.Reopened = reopened
-	entry.starting = &intent
-	err = s.writeSidecar(entry.sidecar())
-	s.mu.Unlock()
+	if err = s.recordReopened(entry, reopened); err != nil {
+		return err
+	}
+	var restoreErr error
+	reopened, restoreErr = s.restoreCheckoutParks(ctx, run, reopened, resetAfter)
+	if slices.ContainsFunc(reopened, func(c gitengine.ReopenedCheckout) bool { return c.Restored }) {
+		// A server that restarts now keeps the restored disks as this
+		// start's own cleanup does.
+		err = s.recordReopened(entry, reopened)
+	}
+	if errors.Is(restoreErr, errRecoveryOff) {
+		return restoreErr
+	}
+	if restoreErr != nil {
+		slog.Warn("scheduler: restore parked checkouts", "run", run.ID, "error", restoreErr)
+		return errors.New("the server could not restore the session's checkout")
+	}
 	if err != nil {
-		return fmt.Errorf("record the checkout: %w", err)
+		return err
 	}
 	// The checkout sweep forgets the path of a checkout it removed.
 	if run.Worktree == "" {
@@ -644,6 +668,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		}
 	}
 	s.mu.Unlock()
+	s.noteUsage("rebuilt")
 	if line != "" {
 		s.publishAgentNote(ctx, run.WorkspaceID, run.ID, "", line)
 	}
@@ -736,8 +761,11 @@ func (s *Scheduler) startFailed(ctx context.Context, entry *supervised, err erro
 			slog.Warn("scheduler: record the failed start the owner allowed", "run", entry.runID, "error", failErr)
 		}
 	}
+	waits := s.markReturn(ctx, entry, err)
 	s.sandboxGone(entry, err)
-	s.showNotStarted(ctx, entry)
+	if !waits {
+		s.showNotStarted(ctx, entry)
+	}
 	if held, ok := errors.AsType[*carry.HeldError](err); ok {
 		s.askToStart(context.WithoutCancel(ctx), entry.runID, held.Reason)
 	}
@@ -868,6 +896,20 @@ func (s *Scheduler) checkoutCarried(ctx context.Context, run domain.RunID) (bool
 		return false, fmt.Errorf("scheduler: read whether the session was carried: %w", err)
 	}
 	return ever, nil
+}
+
+// recordReopened writes what the build under way did for each checkout to
+// entry's record.
+func (s *Scheduler) recordReopened(entry *supervised, reopened gitengine.Reopened) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	intent := *entry.starting
+	intent.Reopened = reopened
+	entry.starting = &intent
+	if err := s.writeSidecar(entry.sidecar()); err != nil {
+		return fmt.Errorf("record the checkout: %w", err)
+	}
+	return nil
 }
 
 // checkoutResetAfter names the confined sandbox whose writes to run's kept

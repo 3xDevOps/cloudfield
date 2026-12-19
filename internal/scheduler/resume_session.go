@@ -153,14 +153,24 @@ func reopenedRow(r *domain.Run, now time.Time) *domain.Run {
 // launch's admission and hands it to the build. login, when set, is
 // written to the reopened row for the build to mount.
 func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor domain.MemberID, login *resumeLogin, detach bool) (*domain.Run, error) {
-	admitted, err := s.admitStart(ctx)
+	awake, err := s.admitAwake(ctx, domain.StartAsk{Run: run, Member: actor})
 	if err != nil {
 		return nil, err
 	}
-	release, err := s.reserveLaunch(ctx, run, false, nil)
+	admitted, err := s.admitStart(ctx)
+	if err != nil {
+		awake.release()
+		return nil, err
+	}
+	reserved, err := s.reserveLaunch(ctx, run, false, nil)
 	admitted()
 	if err != nil {
+		awake.release()
 		return nil, err
+	}
+	release := func() {
+		reserved()
+		awake.release()
 	}
 	now := time.Now().UTC()
 	s.archiveMu.Lock()
@@ -186,6 +196,9 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 	}
 	if !latest.Status.Terminal() {
 		return refuse(fmt.Errorf("%w: session %s is already open", ErrInvalidTransition, run))
+	}
+	if beside := s.placeBesideLocked(ctx, run); beside != nil {
+		return refuse(beside)
 	}
 	if latest.Status == domain.RunInterrupted && latest.Reason == store.RestoreBeforeCheckout {
 		return refuse(fmt.Errorf("%w: %w", ErrInvalidTransition, &protocol.Error{
@@ -328,14 +341,15 @@ func (s *Scheduler) saveEarlierWork(entry *supervised, saving chan struct{}) boo
 	s.mu.Lock()
 	intent := *entry.end
 	cid, asleep := entry.containerID, !entry.asleepSince.IsZero()
-	still := asleep || entry.paused || entry.exitObserved
+	down := asleep || entry.exitObserved
+	still := down || entry.paused
 	s.mu.Unlock()
 	s.stopForEnd(ctx, entry, cid, still, false)
 	freeVM := func() {}
 	defer func() { freeVM() }()
 	if intent.Step == protocol.SandboxStepSave {
 		var stopped bool
-		if freeVM, _, stopped = s.saveForEnd(ctx, entry, &intent, cid, asleep, false); stopped {
+		if freeVM, _, stopped, _ = s.saveForEnd(ctx, entry, &intent, cid, asleep, false, down); stopped {
 			if s.superCtx.Err() == nil {
 				s.mu.Lock()
 				why := entry.end.BootError
@@ -348,6 +362,11 @@ func (s *Scheduler) saveEarlierWork(entry *supervised, saving chan struct{}) boo
 	}
 	if err := s.StopDevelopmentRun(ctx, run); err != nil {
 		slog.Warn("scheduler: stop the development resources of the sandbox a resumed session kept", "run", run, "error", err)
+	}
+	// As the end does: what no boot saved of a helper goes with the VM.
+	if down && !s.endHelpersOf(ctx, entry, &intent, true) {
+		s.endResumeAsBefore(ctx, entry, errors.New("the places of the subsessions beside the session were not freed"))
+		return false
 	}
 	if cid != "" {
 		if err := s.destroyDevelopmentContainer(ctx, run, cid); err != nil {

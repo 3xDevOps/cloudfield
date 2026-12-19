@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -265,7 +266,7 @@ func TestAWaitingLaunchExpiresAfterADay(t *testing.T) {
 		t.Fatalf("launch = %+v, %v", w, perr)
 	}
 	tried := e.launches()
-	e.srv.startWaitingLaunches(t.Context(), e.intent(w.Waiting.ID).CreatedAt.Add(launchWaitLimit))
+	e.srv.startWaitingLaunches(t.Context(), e.intent(w.Waiting.ID).CreatedAt.Add(domain.DefaultStartWait))
 	in := e.intent(w.Waiting.ID)
 	if in.State != domain.IntentExpired || !strings.Contains(in.Refusal, errTestNoRoom.Error()) || e.launches() != tried {
 		t.Fatalf("after a day = %+v, want it expired with the last refusal and not tried", in)
@@ -275,11 +276,54 @@ func TestAWaitingLaunchExpiresAfterADay(t *testing.T) {
 	}
 }
 
+// A launch whose wait is over takes no place in the start order, the wait
+// in its reason is the server's, and its member sees it for a day however
+// short that wait is.
+func TestAnExpiredLaunchTakesNoPlaceAndIsListedForADay(t *testing.T) {
+	e := newWaitEnv(t)
+	if err := e.db.SetAwakeSettings(t.Context(), "", domain.AwakeSettings{StartWait: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	w, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "wait", Wait: true})
+	if perr != nil || w.Waiting == nil {
+		t.Fatalf("launch = %+v, %v", w, perr)
+	}
+	// It took its place when it was kept, before any pass.
+	e.runs.mu.Lock()
+	placed := slices.Clone(e.runs.startWaits)
+	e.runs.mu.Unlock()
+	if want := []string{"launches " + w.Waiting.ID}; !slices.Equal(placed, want) {
+		t.Fatalf("places taken when the launch was kept = %v; want %v", placed, want)
+	}
+	var ordered []domain.RunID
+	e.runs.startOrder = func(ids []domain.RunID) []domain.RunID {
+		ordered = append(ordered, ids...)
+		return ids
+	}
+	created := e.intent(w.Waiting.ID).CreatedAt
+	e.srv.startWaitingLaunches(t.Context(), created.Add(2*time.Minute))
+	in := e.intent(w.Waiting.ID)
+	if want := "no room within 1 minute; the last refusal: "; in.State != domain.IntentExpired || !strings.HasPrefix(in.Refusal, want) || len(ordered) != 0 {
+		t.Fatalf("after its wait = %+v, ordered %v; want it expired with %q and given no place", in, ordered, want)
+	}
+	// One that ended two minutes ago, twice the wait, is still within the day.
+	old, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "ended before", Wait: true})
+	if perr != nil || old.Waiting == nil {
+		t.Fatalf("launch = %+v, %v", old, perr)
+	}
+	if err := e.db.EndLaunchIntent(t.Context(), domain.RunID(old.Waiting.ID), domain.IntentExpired, "no room", time.Now().Add(-2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if list := e.listed(e.member.ID); len(list) != 2 || list[1].ID != old.Waiting.ID || list[1].State != "expired" {
+		t.Fatalf("what its member sees two minutes after a launch expired = %+v; want both expired launches", list)
+	}
+}
+
 // One member cannot fill the queue: past the cap a launch gets the refusal
 // it always got.
 func TestWaitingLaunchesAreCappedPerMember(t *testing.T) {
 	e := newWaitEnv(t)
-	for i := range maxWaitingLaunches {
+	for i := range domain.DefaultMaxWaitingStarts {
 		if w, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: fmt.Sprintf("wait %d", i), Wait: true}); perr != nil || w.Waiting == nil {
 			t.Fatalf("launch %d = %+v, %v", i, w, perr)
 		}
@@ -332,7 +376,7 @@ func TestAWaitingLaunchOfARemovedConnectorDoesNotStart(t *testing.T) {
 		MemberID: e.member.ID, WorkspaceID: e.ws.ID, Method: protocol.MethodRunLaunch,
 		Params: []byte(fmt.Sprintf(`{"workspace_id":%q,"harness":"claude","task":"from a connector"}`, e.ws.ID)),
 		Via:    "ChatGPT", Connector: "con-removed", Refusal: errTestNoRoom.Error(),
-	}, maxWaitingLaunches, maxDailyWaiting)
+	}, domain.DefaultMaxWaitingStarts, maxDailyWaiting)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +397,7 @@ func TestAWaitingLaunchOfARevokedDeviceDoesNotStart(t *testing.T) {
 		MemberID: e.member.ID, WorkspaceID: e.ws.ID, Method: protocol.MethodRunLaunch,
 		Params: []byte(fmt.Sprintf(`{"workspace_id":%q,"harness":"claude","task":"from a device"}`, e.ws.ID)),
 		Device: "dev-gone", Refusal: errTestNoRoom.Error(),
-	}, maxWaitingLaunches, maxDailyWaiting)
+	}, domain.DefaultMaxWaitingStarts, maxDailyWaiting)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -637,7 +681,7 @@ func (e waitEnv) connectorLaunch(connectors *scriptedConnectors) *domain.LaunchI
 		MemberID: e.member.ID, WorkspaceID: e.ws.ID, Method: protocol.MethodRunLaunch,
 		Params: []byte(fmt.Sprintf(`{"workspace_id":%q,"harness":"claude","task":"from a connector"}`, e.ws.ID)),
 		Via:    "ChatGPT", Connector: "con-1", Refusal: errTestNoRoom.Error(),
-	}, maxWaitingLaunches, maxDailyWaiting)
+	}, domain.DefaultMaxWaitingStarts, maxDailyWaiting)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -703,7 +747,7 @@ func TestAMergedInKeyIsNotAnsweredToAnotherRequest(t *testing.T) {
 	first, _, err := e.db.CreateLaunchIntent(t.Context(), &domain.LaunchIntent{
 		MemberID: survivor.ID, WorkspaceID: e.ws.ID, IdempotencyKey: "k-merged", Method: protocol.MethodRunLaunch, Params: e.intent(absorbed.Waiting.ID).Params,
 		Harness: "claude", Task: "task X", Refusal: errTestNoRoom.Error(),
-	}, maxWaitingLaunches, maxDailyWaiting)
+	}, domain.DefaultMaxWaitingStarts, maxDailyWaiting)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -836,7 +880,7 @@ func TestAStartedLaunchsKeyWithNoReceiptIsRefused(t *testing.T) {
 	in, _, err := e.db.CreateLaunchIntent(t.Context(), &domain.LaunchIntent{
 		MemberID: e.member.ID, WorkspaceID: e.ws.ID, IdempotencyKey: "k-merged", Method: protocol.MethodRunLaunch, Params: json.RawMessage(`{}`),
 		Harness: "claude", Task: "task X", Refusal: errTestNoRoom.Error(),
-	}, maxWaitingLaunches, maxDailyWaiting)
+	}, domain.DefaultMaxWaitingStarts, maxDailyWaiting)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -867,7 +911,7 @@ func TestAMergeOfKeysAnEarlierMergeLeftWithoutReceipts(t *testing.T) {
 		in, _, err := e.db.CreateLaunchIntent(t.Context(), &domain.LaunchIntent{
 			MemberID: member, WorkspaceID: e.ws.ID, IdempotencyKey: key, Method: protocol.MethodRunLaunch, Params: json.RawMessage(`{}`),
 			Harness: "claude", Task: task, Refusal: errTestNoRoom.Error(),
-		}, maxWaitingLaunches, maxDailyWaiting)
+		}, domain.DefaultMaxWaitingStarts, maxDailyWaiting)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -964,7 +1008,7 @@ func TestLaunchIdentityRefusesARevokedDeviceAtOnce(t *testing.T) {
 		"a revoked device": {MemberID: e.member.ID, Device: dev.ID},
 		"a removed member": {MemberID: "mem-gone-test", Device: dev.ID},
 	} {
-		if _, err := e.srv.launchIdentity(ctx, in, time.Now()); err == nil || errors.Is(err, errUnverified) {
+		if _, err := e.srv.launchIdentity(ctx, in, false, time.Now()); err == nil || errors.Is(err, errUnverified) {
 			t.Errorf("a launch from %s = %v, want refused at once", name, err)
 		}
 	}
@@ -1002,7 +1046,7 @@ func TestAWaitingLaunchStartsInPersonOnlyAsItsRequestWas(t *testing.T) {
 	stored, _, err := e.db.CreateLaunchIntent(t.Context(), &domain.LaunchIntent{
 		MemberID: e.member.ID, WorkspaceID: e.ws.ID, Method: protocol.MethodRunLaunch, Device: devices[0].ID,
 		Params: []byte(fmt.Sprintf(`{"workspace_id":%q,"harness":"claude","task":"stored not in person"}`, e.ws.ID)), Refusal: errTestNoRoom.Error(),
-	}, maxWaitingLaunches, maxDailyWaiting)
+	}, domain.DefaultMaxWaitingStarts, maxDailyWaiting)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1058,7 +1102,7 @@ func TestAWaitingLaunchsTryReadsOnlyItsStoredRequestForInPerson(t *testing.T) {
 				in, _, err := e.db.CreateLaunchIntent(t.Context(), &domain.LaunchIntent{
 					MemberID: e.member.ID, WorkspaceID: e.ws.ID, Method: protocol.MethodRunLaunch, Device: devices(e)[0].ID, InPerson: inPerson,
 					Params: []byte(fmt.Sprintf(`{"workspace_id":%q,"harness":"claude","task":%q}`, e.ws.ID, task)), Refusal: errTestNoRoom.Error(),
-				}, maxWaitingLaunches, maxDailyWaiting)
+				}, domain.DefaultMaxWaitingStarts, maxDailyWaiting)
 				if err != nil {
 					t.Fatal(err)
 				}

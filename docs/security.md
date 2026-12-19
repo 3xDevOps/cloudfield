@@ -17,7 +17,7 @@ repository and its sessions. [Concepts](README.md#concepts) has the full glossar
 Do not open a public issue for a security problem. Follow
 [Security](../CONTRIBUTING.md#security) in CONTRIBUTING.md, and leave live
 credentials out of the report.
-Email <hugo@cloudfield.ai> and <team@cloudfield.ai> instead.
+Email <team@cloudfield.ai> instead.
 
 ## At a glance
 
@@ -628,7 +628,9 @@ file is yours before their agent starts. Their own
 `~/.claude/.credentials.json` and `~/.gemini/oauth_creds.json` are mounted in
 place in their other containers, so a refresh in another of their sessions
 does not replace the file yours is mounted over. For `claude` that is
-`~/.claude/.credentials.json`;
+`~/.claude/.credentials.json`. A new session on your shared default Claude
+login needs a subscription sign-in in that file. It gets the whole file,
+including any MCP sign-ins there, not just the subscription token.
 [harnesses.md](harnesses.md#per-agent-setup) gives each agent's path.
 
 A login you share is readable and usable by every session that runs on it, as

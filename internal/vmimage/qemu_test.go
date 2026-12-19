@@ -2,7 +2,6 @@ package vmimage
 
 import (
 	"bytes"
-	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -43,20 +42,25 @@ func TestQemuImgNamesFormatsAndNeverOpensAHeadersBackingFile(t *testing.T) {
 	if err != nil || root.Format != FormatQcow2 {
 		t.Fatalf("root disk %+v, %v", root, err)
 	}
-	if err = s.NewCheckoutDisk(ctx, "k", 64<<20, noNeed, func(context.Context, string) error { return nil }, filepath.Join(dir, "checkout.qcow2")); err != nil {
-		t.Fatal(err)
-	}
+	checkout, prepared := writtenCheckoutDisk(t, s)
 	if out, ioErr := exec.Command("qemu-io", "-f", "qcow2", "-c", "write -P 0xab 0 512", root.Path).CombinedOutput(); ioErr != nil {
 		t.Fatalf("qemu-io: %v: %s", ioErr, out)
 	}
-	// A copy whose header names a backing file that does not exist: a save
-	// that opened it would fail.
+	// Both headers name a backing file that does not exist. A save or
+	// checkout conversion that opened it would fail.
 	copyPath := filepath.Join(dir, "root-copy.img")
 	if err = copyDisk(ctx, root.Path, copyPath); err != nil {
 		t.Fatal(err)
 	}
-	if out, rebaseErr := exec.Command(real, "rebase", "-u", "-f", "qcow2", "-F", "raw", "-b", filepath.Join(dir, "absent"), copyPath).CombinedOutput(); rebaseErr != nil {
-		t.Fatalf("qemu-img rebase: %v: %s", rebaseErr, out)
+	for _, path := range []string{copyPath, checkout} {
+		if out, rebaseErr := exec.Command(real, "rebase", "-u", "-f", "qcow2", "-F", "raw", "-b", filepath.Join(dir, "absent"), path).CombinedOutput(); rebaseErr != nil {
+			t.Fatalf("qemu-img rebase: %v: %s", rebaseErr, out)
+		}
+	}
+	var properties []string
+	confineWith(t, unconfined(&properties))
+	if _, _, err = s.FlattenCheckoutDisk(ctx, checkout, prepared, filepath.Join(dir, "checkout.raw")); err != nil {
+		t.Fatal(err)
 	}
 	saved, err := s.SaveBase(ctx, Disk{Path: copyPath, Format: FormatQcow2}, base, "aether/qemu-test:1", nil)
 	if err != nil {
@@ -117,18 +121,26 @@ func TestQemuImgNamesFormatsAndNeverOpensAHeadersBackingFile(t *testing.T) {
 			if !strings.HasPrefix(opts, "driver=qcow2,") || !strings.Contains(opts, ",backing.driver=raw,") || !storeCopy {
 				t.Errorf("qemu-img %v: the input %q must be qcow2 over the store's raw copy of a base it recorded", args, opts)
 			}
+			if strings.HasPrefix(filepath.Base(filepath.Dir(backing)), "flatten-") {
+				top := filepath.Join(filepath.Dir(backing), "top.qcow2")
+				if !slices.Contains(properties, "BindPaths="+backing+":/disk.raw "+top+":/top.qcow2") ||
+					opts != "driver=qcow2,file.driver=file,file.filename="+top+",backing.driver=raw,backing.file.driver=file,backing.file.filename="+backing {
+					t.Errorf("checkout conversion does not use the two bound copies: %q", opts)
+				}
+				seen["flatten"] = true
+			}
 			commits++
 		default:
 			t.Errorf("qemu-img %v: a call this test does not check", args)
 		}
 	}
-	if !seen["create"] || commits != 2 {
-		t.Errorf("recorded calls %q, want creates and a commit for the save and for the cache", recorded)
+	if !seen["create"] || !seen["flatten"] || commits != 3 {
+		t.Errorf("recorded calls %q, want creates and one commit each for the checkout, save and cache", recorded)
 	}
 
 	// Every qemu-img call in the module's code is one the store made above.
 	sites := qemuImgCalls(t, filepath.Join("..", ".."))
-	if want := []string{"vmimage/store.go:create", "vmimage/store.go:commit"}; !slices.Equal(sites, want) {
+	if want := []string{"vmimage/flat.go:LookPath", "vmimage/store.go:create", "vmimage/store.go:commit"}; !slices.Equal(sites, want) {
 		t.Errorf("qemu-img is called at %v, want only %v: check every new call in this test", sites, want)
 	}
 }
@@ -139,7 +151,8 @@ func hasPair(args []string, flag, value string) bool {
 }
 
 // qemuImgCalls lists each call in the module's non-test code that passes the
-// string "qemu-img", as the file under internal/ and the subcommand.
+// string "qemu-img", as the file under internal/ and the subcommand or
+// executable lookup. The confined command needs an absolute path.
 func qemuImgCalls(t *testing.T, root string) []string {
 	t.Helper()
 	var sites []string
@@ -169,7 +182,9 @@ func qemuImgCalls(t *testing.T, root string) []string {
 			for i, arg := range call.Args {
 				if lit, ok := arg.(*ast.BasicLit); ok && lit.Value == `"qemu-img"` {
 					sub := "?"
-					if i+1 < len(call.Args) {
+					if fn, ok := call.Fun.(*ast.SelectorExpr); ok && fn.Sel.Name == "LookPath" {
+						sub = fn.Sel.Name
+					} else if i+1 < len(call.Args) {
 						if next, ok := call.Args[i+1].(*ast.BasicLit); ok {
 							sub, _ = strconv.Unquote(next.Value)
 						}

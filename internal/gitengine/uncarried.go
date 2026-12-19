@@ -496,6 +496,9 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []Uncar
 	}), true, nil
 }
 
+// carriedKinds are the kinds of uncarried work a carry holds.
+var carriedKinds = []string{uncarriedStash, uncarriedWorktree, uncarriedDirtyWorktree, uncarriedOperation}
+
 // carryUncarried carries the git work of key's checkout and drops from
 // found what its carry holds: each stash, each linked worktree's head and
 // each operation in progress, whose position no release keeps. A checkout
@@ -514,7 +517,7 @@ func (e *Engine) carryUncarried(ctx context.Context, key domain.RunID, found []U
 	if err != nil {
 		return found, nil, false, err
 	}
-	carried, err = e.carryCheckout(ctx, key, meta, repo)
+	_, carried, err = e.carryCheckout(ctx, key, meta, repo, nil)
 	if err != nil {
 		return found, nil, false, fmt.Errorf("gitengine: carry the git work of session %s: %w", key, err)
 	}
@@ -522,7 +525,7 @@ func (e *Engine) carryUncarried(ctx context.Context, key domain.RunID, found []U
 		return found, nil, true, nil
 	}
 	return slices.DeleteFunc(found, func(w UncarriedWork) bool {
-		return slices.Contains([]string{uncarriedStash, uncarriedWorktree, uncarriedDirtyWorktree, uncarriedOperation}, w.Kind)
+		return slices.Contains(carriedKinds, w.Kind)
 	}), carried, true, nil
 }
 

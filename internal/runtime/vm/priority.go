@@ -3,6 +3,7 @@ package vm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -25,6 +26,29 @@ const (
 	startPriorityLimit = time.Minute
 	setPropertyTimeout = 30 * time.Second
 )
+
+// SetSessionSliceWeight sets, until the host restarts, the CPU weight of the
+// slice every session VM runs in against the host's other slices.
+func (r *Runtime) SetSessionSliceWeight(ctx context.Context, weight int) error {
+	return r.vms.units.SetProperty(ctx, runtime.SessionSlice, "CPUWeight="+strconv.Itoa(weight))
+}
+
+// SessionSliceWeight is the CPU weight systemd holds for the sessions'
+// slice now: 100, systemd's own, where none is set.
+func (r *Runtime) SessionSliceWeight(ctx context.Context) (int, error) {
+	value, err := r.vms.units.Property(ctx, runtime.SessionSlice, "CPUWeight")
+	if err != nil {
+		return 0, err
+	}
+	if value == "[not set]" {
+		return 100, nil
+	}
+	weight, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, fmt.Errorf("vm runtime: CPUWeight of %s is %q: %w", runtime.SessionSlice, value, err)
+	}
+	return weight, nil
+}
 
 // EndStartPriority never waits: the unit's weight changes behind the call.
 func (r *Runtime) EndStartPriority(id runtime.ID) {
@@ -69,7 +93,7 @@ func (e *engine) lowerCPUWeight(key string) {
 	e.mu.Lock()
 	delete(e.startPriority, key)
 	e.mu.Unlock()
-	data, err := os.ReadFile(filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key), "cpu.weight"))
+	data, err := os.ReadFile(filepath.Join(e.cgroup(key), "cpu.weight"))
 	if err == nil && strings.TrimSpace(string(data)) == strconv.Itoa(startCPUWeight) {
 		ctx, cancel := context.WithTimeout(context.Background(), setPropertyTimeout)
 		defer cancel()

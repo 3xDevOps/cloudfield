@@ -94,9 +94,9 @@ func (s *Scheduler) releaseOpen(ctx context.Context, run domain.RunID, actor dom
 			return err
 		}
 		var err error
-		var still func() error
+		var still func(*endIntent) error
 		if sandbox != nil {
-			still = func() error {
+			still = func(*endIntent) error {
 				if !sandboxNamed(entry, sandbox) {
 					return ErrSandboxChanged
 				}

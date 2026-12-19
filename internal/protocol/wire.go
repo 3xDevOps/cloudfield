@@ -107,6 +107,9 @@ type Run struct {
 	// Paused has no omitempty: absence must keep meaning "gateway too old
 	// to know", never "not paused", or clients cannot seed pause state.
 	Paused bool `json:"paused"`
+	// ResumeWaiting is set while a person's Resume of the run waits for an
+	// awake session, which run.pause stops.
+	ResumeWaiting bool `json:"resume_waiting,omitempty"`
 	// AsleepSince is when idleness stopped the live session's container, or
 	// saved its VM, set while it sleeps; AsleepSaved while the VM keeps
 	// every process, AsleepInMemory while it keeps them in memory, not yet

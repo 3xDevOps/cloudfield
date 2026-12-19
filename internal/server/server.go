@@ -165,6 +165,9 @@ type Config struct {
 	// the actions behind the assistant-actions option; it needs
 	// AssistantAccess.
 	AssistantActions bool
+	// AwakeSettings serves the settings for sessions awake at once, the
+	// awake-settings option.
+	AwakeSettings bool
 	// ConfigPath is the options file the server read at start; server.edge
 	// reads its edge-url again to tell a move waiting for a restart.
 	ConfigPath string
@@ -237,12 +240,24 @@ type Config struct {
 	PollInterval     time.Duration
 	// LimitNotices is limit-notices: a session's agent is told of the
 	// limits the session runs into, and run.size answers.
-	LimitNotices     bool
-	RunSleepAfter    time.Duration
-	VMSleepAfter     time.Duration
-	VMUnloadAfter    time.Duration
-	RunReleaseAfter  time.Duration
-	MinFreeDiskBytes int64
+	LimitNotices bool
+	// SharedHelpers is shared-helpers: a session's VM runs its subsessions
+	// beside the session where the scheduler places them there, at most
+	// HelpersPerVM in one VM. Off, every subsession gets a VM of its own.
+	SharedHelpers   bool
+	HelpersPerVM    int
+	RunSleepAfter   time.Duration
+	VMSleepAfter    time.Duration
+	VMUnloadAfter   time.Duration
+	SleepWaiting    bool
+	RunReleaseAfter time.Duration
+	// FinishedReleaseAfter and HelperReleaseAfter release the sandbox of a
+	// session that long after its agent reported finished, and of a
+	// subsession that long after its parent's agent read its report (zero
+	// never does).
+	FinishedReleaseAfter time.Duration
+	HelperReleaseAfter   time.Duration
+	MinFreeDiskBytes     int64
 	// Run budgets apply to runs and member environments. Zero selects
 	// automatic up-to-8 CPUs, 8 GiB memory, and 4096 processes.
 	RunCPULimit    float64
@@ -251,6 +266,7 @@ type Config struct {
 	// RunDiskBytes bounds what one session's sandbox takes of the disk;
 	// zero selects 32 GiB and negative sets no bound.
 	RunDiskBytes int64
+	UsageMetrics bool
 
 	// ContainerRuntime is the OCI runtime of run and member environment
 	// containers: DefaultContainerRuntime picks sysbox-runc when Docker has
@@ -298,6 +314,7 @@ type Server struct {
 	carry     *carry.Service
 	carryGit  *endpoint.Handler
 	disk      *storageGauge
+	usage     *usageMeter
 	signing   *signing.Service
 	assistant *assistant.Service
 	// wake starts the turns the Assistant takes on its own; nil with
@@ -470,7 +487,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			for i, m := range members {
 				ids[i] = string(m.ID)
 			}
-			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases)
+			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases, cfg.SharedHelpers)
 			if vmErr != nil {
 				return nil, vmErr
 			}
@@ -641,7 +658,26 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		stateObjects.Ledger = ledger
 		statePoints = s.db
 	}
+	openUsage, err := s.db.UsageAwake(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("server: read open usage intervals: %w", err)
+	}
+	var changed func(scheduler.AwakeChange)
+	if cfg.UsageMetrics {
+		s.usage = &usageMeter{dir: cfg.DataDir, db: s.db}
+		changed = s.usage.changed
+	} else {
+		now := time.Now().UTC()
+		for run, member := range openUsage {
+			if err = s.db.RecordAwake(ctx, store.AwakeChange{Run: run, Member: member, From: "awake", To: "none", Cause: "recording disabled", At: now}); err != nil {
+				return nil, fmt.Errorf("server: stop recording usage: %w", err)
+			}
+		}
+		openUsage = nil
+	}
 	if s.sched, err = scheduler.New(scheduler.Config{
+		AwakeChanged:   changed,
+		AwakeAtStart:   openUsage,
 		Operator:       cfg.Operator,
 		DurableHistory: cfg.DurableCommits,
 		StatePoints:    statePoints,
@@ -680,10 +716,17 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		StreamQuietGrace:     cfg.StreamQuietGrace,
 		PollInterval:         cfg.PollInterval,
 		LimitNotices:         cfg.LimitNotices,
+		Helpers:              sharedHelpers(s.rt),
+		PlaceHelpers:         cfg.SharedHelpers,
+		HelperRoom:           cfg.HelpersPerVM,
+		HelperSlots:          s.db,
 		RunSleepAfter:        cfg.RunSleepAfter,
 		VMSleepAfter:         cfg.VMSleepAfter,
 		VMUnloadAfter:        cfg.VMUnloadAfter,
+		SleepWaiting:         cfg.SleepWaiting,
 		RunReleaseAfter:      cfg.RunReleaseAfter,
+		FinishedReleaseAfter: cfg.FinishedReleaseAfter,
+		HelperReleaseAfter:   cfg.HelperReleaseAfter,
 		MinFreeBytes:         cfg.MinFreeDiskBytes,
 		Ledger:               ledger,
 		RunCPULimit:          cfg.RunCPULimit,
@@ -871,6 +914,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		slog.Warn("server: " + protocol.CarryAnswersNoRules)
 	}
 	sshCfg.AssistantActions = cfg.AssistantActions
+	sshCfg.AwakeSettings = cfg.AwakeSettings
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage
 	if sshCfg.Services.Usage == nil {
@@ -1250,8 +1294,16 @@ func (s *Server) Run(ctx context.Context) error {
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
 	var wg sync.WaitGroup
+	if s.usage != nil {
+		wg.Go(func() {
+			if err := s.usage.serve(runCtx, s.sched, s.rt); err != nil && runCtx.Err() == nil {
+				errc <- fmt.Errorf("server: usage metrics: %w", err)
+				cancel()
+			}
+		})
+	}
 	wg.Add(2)
 	if s.edge != nil {
 		// The agent never ends the server: it retries an unreachable

@@ -109,7 +109,6 @@ export function RepositoryStep({
         <div className="flex min-w-0 items-center gap-2 rounded-panel border border-seam px-3 py-2">
           <FolderGit2 aria-hidden className="size-4 shrink-0 text-muted" />
           <span className="min-w-0 truncate text-ui font-medium text-text">{workspace.name}</span>
-          <Code>{workspace.base_branch}</Code>
           <span className="flex-1" />
           <Button size="sm" variant="ghost" aria-label="Choose another workspace" onClick={() => setChoosing(true)}>
             Change

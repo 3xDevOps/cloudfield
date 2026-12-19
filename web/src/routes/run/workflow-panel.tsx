@@ -17,6 +17,7 @@ import type { RunView } from '@/routes/run/views'
 import { useStore } from '@/store'
 import { SubsessionsNotice } from '@/routes/run/subsessions-notice'
 import { useChildRunFacts, useRunPresentation } from '@/store/hooks'
+import { useParks } from '@/store/parks'
 import { stateContextOf } from '@/store/selectors'
 import type { RunRecord } from '@/store/runs'
 import { noAgents } from '@/store/subagents'
@@ -45,7 +46,7 @@ export function WorkflowChip({ run, open, onToggle }: { run: RunRecord; open: bo
   const shown = useRunPresentation(run, 'header')
   const checks = usePullRequest(run, false).feedback?.checks
   const { state } = tree
-  const label = headerStateName(run, shown)
+  const label = headerStateName(run, shown, useParks(run))
   const running = tree.counts?.running ?? 0
   const busy = state === 'waiting-ci' && checks && checks.length > 0
     ? `${countChecks(checks).passing} of ${checks.length} checks`
