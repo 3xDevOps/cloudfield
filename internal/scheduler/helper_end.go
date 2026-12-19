@@ -80,11 +80,13 @@ type helperEnded struct {
 	NoVM bool
 }
 
-// errUnsaved is an end that stopped because the guest refused to save the
-// helper's work: git ended the commit with an error, or the guest refused
-// to park a tree as it is, or the VM starts no process for the commit
-// (runtime.ErrValuesChanged). A call that did not reach the guest, or that
-// its limit cut short, is not one: nothing says what the guest holds.
+// errUnsaved is an end that stopped because the helper's work could not
+// be saved and no repeat of the same call would save it: git ended the
+// commit with an error, the guest refused to park a tree as it is, or the
+// VM starts no process for the commit (runtime.ErrValuesChanged), which
+// the runtime says before it asks the guest. Any other call that did not
+// reach the guest, or that its limit cut short, is not one: nothing says
+// what the guest holds.
 var errUnsaved = errors.New("the subsession's work is not saved")
 
 // errQuiesce is an end that stopped before anything of the helper was
