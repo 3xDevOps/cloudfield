@@ -258,15 +258,6 @@ func (s *Scheduler) FinishReported(ctx context.Context, run domain.RunID, report
 	return nil
 }
 
-// TurnReportedSuccess reports whether run's current turn reported success.
-// The run is parked as finished, and awaits review, only once the turn ends.
-func (s *Scheduler) TurnReportedSuccess(run domain.RunID) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	entry := s.runs[run]
-	return entry != nil && entry.idleReason == reportedSuccessReason && !entry.idleReportAt.Before(entry.turnStartedAt)
-}
-
 // reportSuperseded fences an outbox hand-off loaded before a newer reservation.
 // Direct lifecycle callers may not have a coordination row.
 func (s *Scheduler) reportSuperseded(ctx context.Context, id string) (bool, error) {

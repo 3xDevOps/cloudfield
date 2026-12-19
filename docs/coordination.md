@@ -2393,7 +2393,10 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   is saving its work and removing its sandbox; list it again for its end
   time`; one whose step failed answers `-32002` `session <id> did not finish
   ending: <error>; Cloudfield tries again from <time>`. Either way the end
-  goes on. A handoff of
+  goes on. A cancel while a person's resume of the subsession is still saving
+  its earlier work answers `-32002` `session <id> is resuming and still saving
+  its earlier work; cancel it again in a few seconds`; once that step is done,
+  the cancel stops the reopened subsession. A handoff of
   either session to another member detaches the subsession from its parent: the parent
   can no longer cancel or fetch it. `subsession fetch` copies the subsession's
   commit into the parent's checkout at `refs/remotes/children/<run-id>`.
@@ -2456,12 +2459,10 @@ subsessions are open: <id> (still working), <id>. ...`. Collect each with
 `subsession fetch --run-id <id>`, then end it with
 `subsession cancel --run-id <id>`, or report another outcome (`waiting`,
 `answered`, `needs-input`, `blocked` or `failure`); none of those is refused.
-Cloudfield never ends a subsession because its parent reported. Once a
-session's turn has reported success, and while it is in Finished: review,
-`subsession start` under it answers `-32002` `child.start: session <id>
-reported success or is in Finished: review, so no subsession starts under it
-until a prompt or message starts a new turn; do the new work in this
-session`.
+Cloudfield never ends a subsession because its parent reported. The
+refusal covers only the report itself: a subsession started, or resumed by a
+person, after the success report can still be open under a session in
+Finished: review.
 
 A subsession its parent cancels ends `completed` with the
 reason `stopped by parent session <id>`, and its page says who stopped it. When a
@@ -2479,8 +2480,7 @@ starts a new one as any mail does
 ([Delivery, acknowledgement, and retries](#delivery-acknowledgement-and-retries)).
 A subsession a person resumes while its parent is open reports to it again,
 and its parent hears of its next end too; one whose parent has ended is resumed only with its parent
-or on its own, which detaches it for good, and one whose parent is in
-Finished: review only on its own or after its parent is prompted again
+or on its own, which detaches it for good
 ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)). A subsession's result is for its parent
 alone, never shown to a person as needing review
 ([failure-handling.md](failure-handling.md#needs-you)). Their own subsessions follow. Pausing a

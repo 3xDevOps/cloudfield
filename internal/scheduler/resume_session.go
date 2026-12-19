@@ -24,7 +24,7 @@ type ResumeOptions struct {
 	// on, in place of the one it records. The caller checked that the
 	// session may use it.
 	Account *domain.Account
-	// Detach detaches a subsession from its parent
+	// Detach detaches a subsession whose parent has ended from that parent
 	// in the write that reopens it, so a refusal leaves it attached.
 	Detach bool
 }

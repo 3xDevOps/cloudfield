@@ -244,13 +244,11 @@ func (s *Service) SetLimits(ctx context.Context, p protocol.WorkspaceChildLimits
 
 // Resume refuses a person's resume of ended session ended that its tie to
 // its parent forbids, and writes nothing: the reopening of the row applies
-// the tie. A subsession resumed with its open parent stays attached, so account, a
+// the tie. A subsession whose parent is open stays attached, so account, a
 // login chosen in place of the one it records, may not be on an account its
 // owner turned off for subsessions. One whose parent has ended would be
 // stopped with it again: it is refused, unless detach resumes it on its
-// own, after which it reports to no parent. One whose parent is in
-// Finished: review is refused the same way: nothing runs under a session
-// waiting for its owner's review.
+// own, after which it reports to no parent.
 func (s *Service) Resume(ctx context.Context, ended *domain.Run, detach bool, account *domain.Account) error {
 	c, err := s.cfg.Store.GetChild(ctx, ended.ID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -267,10 +265,7 @@ func (s *Service) Resume(ctx context.Context, ended *domain.Run, detach bool, ac
 	switch {
 	case err != nil && !gone:
 		return err
-	case !gone && !detach && !parent.Status.Terminal() && parent.AwaitsReview(false):
-		return fmt.Errorf("%w: session %s is a subsession of %s, which is in Finished: review, so nothing runs under it. Resume it on its own (cloudfield resume %s --on-its-own), after which it reports to no parent, or first send %s a prompt that sets it working again",
-			store.ErrConflict, ended.ID, c.ParentRunID, ended.ID, c.ParentRunID)
-	case !gone && !detach && !parent.Status.Terminal():
+	case !gone && !parent.Status.Terminal():
 		if account == nil || *account == ended.Account() {
 			return nil
 		}
