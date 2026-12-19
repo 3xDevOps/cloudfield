@@ -132,3 +132,46 @@ func TestRetireForgetsEndedAttemptsOfASessionThatIsGone(t *testing.T) {
 	p.Drop(hold(teamA, "s", 0).ID, 1)
 	wantAdmitted(t, acquire(t, p, start(teamB, "new", 1)))
 }
+
+// A wake for a later generation fails, with and without a restart of the
+// worker while it was under way. Either way the session sleeps at the
+// generation it had before the wake.
+func TestAFailedWakeEndsTheSameAcrossARestart(t *testing.T) {
+	later := wake(teamA, "s", 1)
+	later.Generation = 3
+
+	straight := newPool(t, 1, 1000, sleeper(teamA, "s"))
+	wantAdmitted(t, acquire(t, straight, later))
+
+	restarted, err := New(Settings{CapacityMillicores: 500, FloorMillicores: 500, AllowanceThousandths: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.Restore([]Resident{{Hold: later.Hold, State: Uncertain, Resumable: true}}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, p := range map[string]*Pool{"no restart": straight, "restart": restarted} {
+		if err := p.Release(later.Hold); err != nil {
+			t.Fatal(err)
+		}
+		u, err := p.Use()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := (Use{Sleepers: 1, Headroom: Headroom{Free: 1, Protected: 1}}); u != want {
+			t.Errorf("%s: after the release use is %+v, want %+v", name, u, want)
+		}
+		p.Drop(later.ID, 3)
+		if u, _ := p.Use(); u.Sleepers != 1 {
+			t.Errorf("%s: a drop at the failed generation left %d sleepers, want 1", name, u.Sleepers)
+		}
+		p.Drop(later.ID, 1)
+		if u, _ := p.Use(); u != (Use{Headroom: Headroom{Free: 1}}) {
+			t.Errorf("%s: a drop at the generation it slept at left %+v, want nothing held", name, u)
+		}
+		if _, err := p.Acquire(later); err == nil {
+			t.Errorf("%s: the failed attempt was taken again", name)
+		}
+	}
+}
