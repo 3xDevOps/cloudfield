@@ -51,6 +51,10 @@ func (f *fakeHelperGuest) did(ctx context.Context, call string) error {
 	f.calls = append(f.calls, call)
 	fail, hang := f.fail, f.hang
 	f.mu.Unlock()
+	// No call reaches a guest for a caller that is gone.
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("guest: %s: %w", call, status.FromContextError(err).Err())
+	}
 	if hang != nil && hang(call, made) {
 		<-ctx.Done()
 		return fmt.Errorf("guest: %s: %w", call, status.FromContextError(ctx.Err()).Err())
@@ -83,7 +87,10 @@ func (f *fakeHelperGuest) FreezeHelper(ctx context.Context, _ guest.HelperRef, f
 		return f.did(ctx, "freeze")
 	}
 	err := f.did(ctx, "thaw")
+	// A thawed helper's trees may change again, so the guest parks none
+	// before the next quiesce.
 	f.mu.Lock()
+	f.quiesced = f.quiesced && err != nil
 	if err == nil {
 		f.answered = nil
 	}

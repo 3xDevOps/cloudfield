@@ -62,9 +62,15 @@ type endIntent struct {
 	StartAfter  bool             `json:"start_after,omitempty"`
 	LastUsed    time.Time        `json:"last_used,omitzero"`
 	Disk        bool             `json:"disk,omitempty"`
+	// KeepPlace ends a subsession beside its session without ending its
+	// helper: the place and the tree stay for that session's end.
+	KeepPlace bool `json:"keep_place,omitempty"`
 	// Timed marks a timed release (timed_release.go).
 	Timed *timedIntent `json:"timed,omitempty"`
 	Park  *parkRequest `json:"park,omitempty"`
+	// Captured marks a timed release made from captured work
+	// (captured_release.go).
+	Captured *capturedRelease `json:"captured,omitempty"`
 }
 
 // errEnding answers a call that would start, wake or change a sandbox, or
@@ -234,6 +240,34 @@ func (s *Scheduler) updateEndLocked(entry *supervised, change func(*endIntent)) 
 	}
 }
 
+// persistEnd is updateEnd for a change that must be on disk before the
+// end goes on.
+func (s *Scheduler) persistEnd(entry *supervised, change func(*endIntent)) error {
+	s.mu.Lock()
+	err := s.persistEndLocked(entry, change)
+	s.mu.Unlock()
+	s.publishSleep(entry)
+	return err
+}
+
+func (s *Scheduler) persistEndLocked(entry *supervised, change func(*endIntent)) error {
+	if s.runs[entry.runID] != entry || entry.end == nil {
+		return errors.New("scheduler: the end is no longer recorded")
+	}
+	next := *entry.end
+	change(&next)
+	sc := entry.sidecar()
+	sc.Ending = &next
+	if err := s.writeSidecar(sc); err != nil {
+		return err
+	}
+	if err := fsyncDir(s.cfg.StateDir); err != nil {
+		return err
+	}
+	entry.end = &next
+	return nil
+}
+
 // endJob ends entry's session under its lifecycle lock, held for the whole
 // length: it stops the agent, saves the work, writes the status, removes
 // the sandbox and asks rule 5 for the checkout, then removes the record. A
@@ -362,21 +396,63 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		if !s.writeEnd(ctx, entry) {
 			return
 		}
-		if err := s.cfg.Git.DiscardRunCheckout(ctx, entry.runID); err != nil {
-			slog.Warn("scheduler: remove the checkout record of an ended subsession", "run", entry.runID, "error", err)
+		// A place that stays is published from by its session's end, which
+		// needs the record and discards it. That end takes this run's
+		// lifecycle lock, so it ran before this job or runs after it: one
+		// that has closed the place leaves the discard to this job.
+		if !intent.KeepPlace || s.helperPlaceGone(ctx, entry.runID) {
+			s.discardHelperCheckout(ctx, entry.runID)
 		}
 		s.dropRecord(ctx, entry)
 		return
 	}
+	var rescuedPark *needsPark
 	if intent.Step == protocol.SandboxStepSave {
 		var stopped bool
-		if freeVM, saved, stopped = s.saveForEnd(ctx, entry, &intent, cid, asleep, spare, down); stopped {
-			return
+		var unanswered error
+		captured := (intent.Captured != nil || asleep && !spare) && s.releaseCaptured(ctx, entry, &intent, cid)
+		if !captured {
+			if freeVM, saved, stopped, unanswered = s.saveForEnd(ctx, entry, &intent, cid, asleep, spare, down); stopped {
+				return
+			}
 		}
-		if intent.Timed == nil {
+		if unanswered != nil {
+			var rescueErr error
+			captured, rescuedPark, rescueErr = s.rescueRelease(ctx, entry, &intent, cid)
+			switch {
+			case captured || rescuedPark != nil:
+				saved = true
+			case rescueErr == nil:
+				s.noBoot(ctx, entry, unanswered)
+			case intent.Timed == nil:
+				// A timed release is taken back below. An explicit one
+				// must retry before it can remove the source.
+				s.retryEnd(entry, errors.New("scheduler: waiting to recover the stopped sandbox's checkouts"))
+				return
+			}
+		}
+		switch {
+		case intent.Timed != nil:
+		case rescuedPark != nil:
+			// The park, like a publish, follows only a removal on disk.
+			req := rescuedPark.request(s.cfg.Now())
+			if err := s.persistEnd(entry, func(i *endIntent) { i.Park, i.Step = req, protocol.SandboxStepRemove }); err != nil {
+				s.retryEnd(entry, fmt.Errorf("record the park: %w", err))
+				return
+			}
+			intent.Park, intent.Step = req, protocol.SandboxStepRemove
+		case captured:
+			// The publish may move branches: past it the VM never boots.
+			if err := s.persistEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove }); err != nil {
+				s.retryEnd(entry, fmt.Errorf("record the removal: %w", err))
+				return
+			}
+		default:
 			s.updateEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
 		}
 	}
+	// A captured release recorded past its last check is not taken back.
+	committed := intent.Captured != nil && intent.Step == protocol.SandboxStepRemove
 	removedBeforeRestart := false
 	if intent.Timed != nil && intent.Step == protocol.SandboxStepRemove {
 		// A crash can leave only the release record to finish. A missing
@@ -417,9 +493,9 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			}
 		}
 	}
-	if intent.Timed != nil && !removedBeforeRestart && intent.Park == nil {
+	if intent.Timed != nil && !removedBeforeRestart && intent.Park == nil && !committed {
 		var proven bool
-		if proven, startAfter = s.proveTimed(ctx, entry, *intent.Timed, cid, saved); !proven {
+		if proven, startAfter = s.proveTimed(ctx, entry, *intent.Timed, cid, saved, rescuedPark); !proven {
 			// A close can take over this job while the proof runs.
 			s.mu.Lock()
 			ending := s.runs[entry.runID] == entry && entry.end != nil && entry.end.Kind == endKindEnding
@@ -428,12 +504,17 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 				s.putBackTaken(ctx, entry, cid, wasFinal)
 				return
 			}
-			releasing = false
-			s.updateEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
+			// Nothing captured was published: the close goes on as one
+			// with no capture, whose checkout rule keeps unsaved work.
+			releasing, intent.Captured = false, nil
+			s.updateEnd(entry, func(i *endIntent) { i.Step, i.Captured = protocol.SandboxStepRemove, nil })
 		}
 	}
 	// What no boot saved goes with the VM.
 	if down && !spare && !s.endHelpersOf(ctx, entry, &intent, true) {
+		return
+	}
+	if intent.Captured != nil && !s.publishCaptured(ctx, entry, &intent, cid) {
 		return
 	}
 	if !s.writeEnd(ctx, entry) {
@@ -555,11 +636,13 @@ func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runti
 // did not run when the end began, whose helpers are ended here. freeVM lets go of
 // that boot once the VM is removed. saved is false when the VM did not
 // boot: the no-boot exit, which keeps the checkout. stopped is set when the
-// boot waits for host memory or the server stopped.
-func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID, asleep, spare, down bool) (freeVM func(), saved, stopped bool) {
+// boot waits for host memory or the server stopped. unanswered is the
+// failure of a released VM to boot or answer, which the caller notes once no
+// rescue VM saved the work (rescueRelease).
+func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID, asleep, spare, down bool) (freeVM func(), saved, stopped bool, unanswered error) {
 	freeVM, saved = func() {}, true
 	if spare {
-		return freeVM, saved, false
+		return freeVM, saved, false, nil
 	}
 	run := entry.runID
 	vmCheckout := s.cfg.Git.IsVMCheckout(run)
@@ -585,6 +668,8 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 			freeVM, booted = release, true
 		case errors.Is(err, errEndWaits) || s.superCtx.Err() != nil:
 			stopped = true
+		case intent.Kind == endKindReleasing && errors.As(err, new(*captureBootFailure)):
+			saved, unanswered = false, err
 		default:
 			saved = false
 			s.noBoot(ctx, entry, err)
@@ -600,21 +685,29 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 		slots, err := s.helpersOf(ctx, run)
 		if err != nil {
 			s.retryEnd(entry, err)
-			return freeVM, saved, true
+			return freeVM, saved, true, unanswered
 		}
 		if len(slots) > 0 && boot() && !s.endHelpersOf(ctx, entry, intent, false) {
-			return freeVM, saved, true
+			return freeVM, saved, true, unanswered
 		}
 	}
 	// A VM checkout with no VM left is kept as it is: nothing can commit it.
 	if intent.Published == "" && saved && !stopped && (cid != "" || !vmCheckout) {
+		// Probe before any repository can publish. A commit or publish
+		// error afterwards may already have moved some of the branches.
+		if rescuer := s.checkoutRescuer(); canBoot && rescuer != nil && intent.Kind == endKindReleasing &&
+			s.releasing(entry) && s.checkOperatorHold(ctx, run) == nil {
+			if err := rescuer.CheckReleaseGuest(ctx, cid); err != nil {
+				return freeVM, false, false, err
+			}
+		}
 		msg := intent.Prefix + taskLine(entry.task)
 		res := s.finalCommitPublish(ctx, run, msg)
 		if errors.Is(res.commitErr, guest.ErrVMNotRunning) && canBoot && boot() {
 			res = s.finalCommitPublish(ctx, run, msg)
 		}
 		if intent.Timed != nil && (res.commitErr != nil || res.publishErr != nil) {
-			return freeVM, false, false
+			return freeVM, false, stopped, unanswered
 		}
 		intent.Published = res.published
 		s.mu.Lock()
@@ -625,7 +718,7 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 		s.updateEnd(entry, func(i *endIntent) { i.Published = res.published })
 	}
 	if stopped {
-		return freeVM, saved, true
+		return freeVM, saved, true, unanswered
 	}
 	err := s.checkUncarried(ctx, run)
 	if errors.Is(err, guest.ErrVMNotRunning) && canBoot && boot() {
@@ -658,7 +751,7 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 			slog.Info("scheduler: keep the parked checkout images", "run", run, "error", err)
 		}
 	}
-	return freeVM, saved, stopped
+	return freeVM, saved, stopped, unanswered
 }
 
 var errBootHeld = errors.New("scheduler: capture boot on hold")

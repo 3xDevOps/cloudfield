@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -27,6 +28,10 @@ type Runs interface {
 	// owner on account under permission, takes a VM of its own, or the empty string when it
 	// runs beside parent in parent's VM.
 	HelperPlacement(ctx context.Context, parent *domain.Run, owner domain.MemberID, account domain.Account, harness string, mode domain.LaunchMode, permission domain.Permission, maxLive int) string
+	// PublishHelper publishes the work of run where run runs beside its
+	// parent, and reports whether it does: such a subsession has no
+	// checkout to publish from.
+	PublishHelper(ctx context.Context, run domain.RunID) (bool, error)
 	StopForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error
 	// CloseForParent closes a child as its closed parent's outcome, a
 	// completed one accepted; attached is asked where the close commits,
@@ -78,6 +83,7 @@ type Git interface {
 	// holds commits it cannot publish.
 	PublishKeptBranch(ctx context.Context, run domain.RunID) error
 	FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, branch string, into domain.RunID, ref string) (string, error)
+	FetchCaptured(ctx context.Context, ws domain.WorkspaceID, tree artifact.Receipt, into domain.RunID, ref string) (string, error)
 }
 
 // Agents lists the agents member can launch on account, as agent.list does.
@@ -102,6 +108,7 @@ type Admitter interface {
 type Store interface {
 	store.Store
 	store.ChildStore
+	ReleasedTree(ctx context.Context, run domain.RunID) (artifact.Receipt, bool, error)
 	GetRunMessageByIdempotency(ctx context.Context, from domain.RunID, key string) (*store.RunMessage, error)
 }
 

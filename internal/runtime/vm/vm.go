@@ -117,6 +117,7 @@ func New(cfg Config) (*Runtime, error) {
 		rt.vms.remoteGuest = rt.remote.guest
 	}
 	go rt.vms.settle(context.Background())
+	go rt.vms.dropRescue(context.Background())
 	rt.vms.warmBrowser()
 	return rt, nil
 }

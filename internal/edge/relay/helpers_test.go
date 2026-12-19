@@ -330,6 +330,10 @@ func (d *fakeDir) deleteAccount(serverID string, a edgeproto.Account, at time.Ti
 	d.owedAt[serverID] = at
 }
 
+func (d *fakeDir) ProvisionedOwner(context.Context, string) (*edgeproto.Account, error) {
+	return nil, nil
+}
+
 func (d *fakeDir) owner(serverID string) (edgeproto.Principal, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

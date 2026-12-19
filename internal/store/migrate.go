@@ -4901,7 +4901,22 @@ CREATE TABLE helper_slots (
 );
 CREATE UNIQUE INDEX helper_slots_place ON helper_slots (host_run_id, place) WHERE place IS NOT NULL;
 `,
-	// v207: membership revisions. An identity's revision is replaced in
+	// v207: the receipts of a stopped sandbox's captured work, one set per
+	// session (store/captures_linux.go).
+	`
+CREATE TABLE captured_work (
+	run_id     TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	checkout   TEXT NOT NULL,
+	kind       TEXT NOT NULL CHECK (kind IN ('tree', 'carry', 'state')),
+	generation INTEGER NOT NULL,
+	wake       INTEGER NOT NULL CHECK (wake > 0),
+	manifest   BLOB NOT NULL CHECK (length(manifest) = 32),
+	receipt    BLOB NOT NULL,
+	released   INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0, 1)),
+	PRIMARY KEY (run_id, checkout, kind)
+) WITHOUT ROWID;
+`,
+	// v208: membership revisions. An identity's revision is replaced in
 	// the statement that binds it, moves it to another member, or changes
 	// its member's role, approval or merge state, so it commits or rolls
 	// back with that write. A merge also replaces the revisions the

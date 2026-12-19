@@ -1007,6 +1007,7 @@ after the key and value of `config set`.
 | `web-port` | `0` (off) | Serve the dashboard over HTTPS on the tailnet at this port ([networking.md](networking.md#the-dashboard)). |
 | `edge-url` | off; setup and install set `https://edge.cloudfield.ai` | The edge the server enrolls with, through which people sign in and join with GitHub. Empty, nobody new joins, and only tailnet logins and devices that signed in before reach the server, at its address. An invited GitHub account reaches the server through it from every device it signs in on ([edge.md](edge.md#access-policy)). The retired `edge-access` key is ignored. |
 | `edge-reviewer` | off | A connector authorized by the edge's [reviewer account](edge.md#reviewer-account) acts as the member an admin binds it to with `cfd member link --reviewer <login> <member-id>`. |
+| `provisioning-file` | off | The provisioning file of a server a program made. The server takes its first owner from the signed owner statement in it and has no claim codes ([edge.md](edge.md#a-server-a-program-made)). |
 | `assistant-sandbox` | off | Run each member's Assistant with no shell or file tools and no network but its agent's own hosts ([assistant.md](assistant.md#with-assistant-sandbox-on)). |
 | `assistant-wake` | off | Let each member's Assistant look at their sessions' needs while they are away and prepare picks. Needs `assistant-sandbox`: the server refuses to start with `assistant-wake` on and `assistant-sandbox` off. |
 | `assistant-access` | off | Let each member's assistant use the reads [What it reads](assistant.md#what-it-reads) lists. Off, its tools do not list them and the server refuses them. |
@@ -2668,6 +2669,9 @@ expanded data. Restore checks the digest, host key and database
 before publishing the directory. It stops if a host still needs to report
 or a session has a remote placement. Keep the archive and the original
 data directory intact if a check fails.
+
+Saved branches and carried Git work use the restored workspace's Git
+objects. The original data directory can stay offline.
 
 Restore starts no services. Before starting the recovered server, restore
 its configuration and the latest `preference-tombstones` file if available.

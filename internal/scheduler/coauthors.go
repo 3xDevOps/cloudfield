@@ -258,37 +258,45 @@ func (s *Scheduler) containerCoAuthors(ctx context.Context, run *domain.Run, aut
 // A run or member the store cannot answer for still gets its work
 // committed - losing the commit would be worse than losing the byline.
 func (s *Scheduler) commitAll(ctx context.Context, run domain.RunID, message string) (string, error) {
-	var author domain.GitIdentity
-	var signingKey []byte
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
 		slog.Warn("scheduler: resolve run for commit author", "run", run, "error", err)
+		return s.cfg.Git.CommitAll(ctx, run, message, domain.GitIdentity{}, nil)
+	}
+	message, author, signingKey := s.commitIdentity(ctx, r, message)
+	return s.cfg.Git.CommitAll(ctx, run, message, author, signingKey)
+}
+
+// commitIdentity is message with r's co-author trailers, and the author
+// and signing key of r's final commit.
+func (s *Scheduler) commitIdentity(ctx context.Context, r *domain.Run, message string) (string, domain.GitIdentity, []byte) {
+	var author domain.GitIdentity
+	var signingKey []byte
+	run := r.ID
+	// The run's owner is both who the commit is authored as and whose
+	// key signs it, so an owner the store cannot answer for, or a key
+	// the server cannot read, costs the signature, not the commit.
+	if owner, oerr := s.cfg.Store.GetMember(ctx, r.MemberID); oerr != nil {
+		slog.Warn("scheduler: resolve commit author", "run", run, "error", oerr)
 	} else {
-		// The run's owner is both who the commit is authored as and whose
-		// key signs it, so an owner the store cannot answer for, or a key
-		// the server cannot read, costs the signature, not the commit.
-		if owner, oerr := s.cfg.Store.GetMember(ctx, r.MemberID); oerr != nil {
-			slog.Warn("scheduler: resolve commit author", "run", run, "error", oerr)
-		} else {
-			author = owner.GitIdentity()
-			if s.cfg.Signing != nil {
-				key, kerr := s.cfg.Signing.Key(r.MemberID)
-				if kerr != nil {
-					slog.Warn("scheduler: read commit signing key", "run", run, "error", kerr)
-				} else {
-					signingKey = key
-				}
+		author = owner.GitIdentity()
+		if s.cfg.Signing != nil {
+			key, kerr := s.cfg.Signing.Key(r.MemberID)
+			if kerr != nil {
+				slog.Warn("scheduler: read commit signing key", "run", run, "error", kerr)
+			} else {
+				signingKey = key
 			}
 		}
-		trailers, terr := s.runCoAuthors(ctx, r, author.Email)
-		if terr != nil {
-			slog.Warn("scheduler: resolve commit co-authors", "run", run, "error", terr)
-		}
-		if len(trailers) > 0 {
-			message += "\n\n" + strings.Join(trailers, "\n")
-		}
 	}
-	return s.cfg.Git.CommitAll(ctx, run, message, author, signingKey)
+	trailers, terr := s.runCoAuthors(ctx, r, author.Email)
+	if terr != nil {
+		slog.Warn("scheduler: resolve commit co-authors", "run", run, "error", terr)
+	}
+	if len(trailers) > 0 {
+		message += "\n\n" + strings.Join(trailers, "\n")
+	}
+	return message, author, signingKey
 }
 
 // RecordSteer notes that a member other than the run's owner steered it -

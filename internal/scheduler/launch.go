@@ -1166,6 +1166,12 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		return nil, err
 	}
 	runtime.Step(ctx, "plan")
+	if s.captures != nil {
+		// A new VM counts its wakes from the start again.
+		if err = s.captures.ForgetCapture(ctx, run.ID, false); err != nil {
+			return nil, fmt.Errorf("forget the previous sandbox's captured work: %w", err)
+		}
+	}
 	if err = s.spareVMBegins(ctx, entry); err != nil {
 		return nil, fmt.Errorf("create container: %w", err)
 	}
@@ -1180,7 +1186,16 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	var cid runtime.ID
 	if entry.helper != nil {
 		if cid, err = s.startHelper(ctx, entry, run, profile, spec); err != nil {
-			return nil, fmt.Errorf("start beside session %s: %w", entry.helper.host, err)
+			step := "start beside session " + string(entry.helper.host)
+			if cid == "" {
+				return nil, fmt.Errorf("%s: %w", step, err)
+			}
+			// As for a sandbox that did not start: a helper that cannot be
+			// ended now stays the run's to end.
+			s.mu.Lock()
+			entry.containerID = cid
+			s.mu.Unlock()
+			return nil, s.failContainer(ctx, entry, cid, step, err)
 		}
 	} else if cid, err = s.createContainer(ctx, spec); err != nil {
 		s.spareVMEnded(run.ID)
@@ -1235,6 +1250,13 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		return nil, s.failContainer(ctx, entry, cid, "start container", serr)
 	}
 	runtime.Step(ctx, "sandbox")
+	if s.captures != nil {
+		// A failed start or setup rolls back the new checkout. Until
+		// startup succeeds, a parent still fetches the last release.
+		if err = s.captures.ForgetCapture(ctx, run.ID, true); err != nil {
+			return nil, s.failContainer(ctx, entry, cid, "forget the work the last release kept", err)
+		}
+	}
 	s.noteCheckoutReset(ctx, run)
 	if !run.ACP {
 		s.dropLaunchHold(run.ID)

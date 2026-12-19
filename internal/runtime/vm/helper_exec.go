@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -71,10 +72,11 @@ func (r *Runtime) StartHelperMain(ctx context.Context, id runtime.ID, spec runti
 	if !ok {
 		return fmt.Errorf("vm runtime: %s is not a helper", id)
 	}
-	r.vms.mu.Lock()
-	r.vms.helperEnv[id] = spec.Env
-	r.vms.mu.Unlock()
-	_, _, err := r.vms.spawn(ctx, place.key, guest.ProcessSpec{
+	err := r.vms.setHelperEnv(ctx, place, spec.Env, false)
+	if err != nil {
+		return err
+	}
+	_, _, err = r.vms.spawn(ctx, place.key, guest.ProcessSpec{
 		ID: helperMainID(place.helper), Argv: spec.Argv, User: spec.User, Dir: spec.WorkingDir,
 		TTY: &guest.Size{Cols: uint16(spec.Cols), Rows: uint16(spec.Rows)}, Helper: place.helper,
 	})
@@ -84,12 +86,71 @@ func (r *Runtime) StartHelperMain(ctx context.Context, id runtime.ID, spec runti
 	return nil
 }
 
+// ErrNoHelperEnv is a helper whose VM's record holds no environment for
+// it: a server from before the record held one started it.
+var ErrNoHelperEnv = errors.New("vm runtime: the VM's record holds no environment for the helper")
+
+// HelperEnvKept reports whether the record of the VM holds the environment
+// of the helper id names.
+func (r *Runtime) HelperEnvKept(id runtime.ID) (bool, error) {
+	place, ok := helperPlace(id)
+	if !ok {
+		return false, fmt.Errorf("vm runtime: %s is not a helper", id)
+	}
+	rec, err := r.vms.load(place.key)
+	if err != nil {
+		return false, err
+	}
+	_, kept := rec.HelperEnv[place.helper.Run]
+	return kept, nil
+}
+
+// setHelperEnv keeps env in the VM's record as the environment of the
+// helper at place, so a server that starts later starts that helper's
+// processes as this one does; remove takes it out.
+func (e *engine) setHelperEnv(ctx context.Context, place execPlace, env []string, remove bool) error {
+	unlock, err := e.lockCtx(ctx, place.key)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	rec, err := e.load(place.key)
+	if err != nil {
+		return err
+	}
+	if !remove && e.place(place.key).team != "" {
+		return fmt.Errorf("vm runtime: %s is a team's VM, and a helper's environment is kept in the VM's record, which holds no value of a team's named variables", place.key)
+	}
+	if remove {
+		if _, held := rec.HelperEnv[place.helper.Run]; !held {
+			return nil
+		}
+		delete(rec.HelperEnv, place.helper.Run)
+	} else {
+		if rec.HelperEnv == nil {
+			rec.HelperEnv = map[string][]string{}
+		}
+		rec.HelperEnv[place.helper.Run] = env
+	}
+	return e.store(rec)
+}
+
 // ForgetHelper drops what the runtime keeps of the helper id names, once
-// its guest removed it.
+// its guest removed it. A VM that is gone keeps nothing.
 func (r *Runtime) ForgetHelper(id runtime.ID) {
-	r.vms.mu.Lock()
-	delete(r.vms.helperEnv, id)
-	r.vms.mu.Unlock()
+	place, ok := helperPlace(id)
+	if !ok {
+		return
+	}
+	if err := r.vms.setHelperEnv(context.Background(), place, nil, true); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+		slog.Warn("vm runtime: forget a helper's environment", "vm", place.key, "helper", place.helper.Run, "error", err)
+	}
+}
+
+// TeamHost reports whether the VM of host's session is a team's. No
+// helper starts in one: StartHelperMain refuses it.
+func (r *Runtime) TeamHost(host domain.RunID) bool {
+	return r.vms.place(string(host)).team != ""
 }
 
 // HostFrozen reports whether the record of host's VM reads its session as

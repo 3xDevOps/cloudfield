@@ -52,7 +52,11 @@ func (h helperVMs) HelperID(host domain.RunID, ref guest.HelperRef) runtime.ID {
 	return vm.HelperID(host, ref)
 }
 
+func (h helperVMs) HelperEnvKept(id runtime.ID) (bool, error) { return h.vms.HelperEnvKept(id) }
+
 func (h helperVMs) ForgetHelper(id runtime.ID) { h.vms.ForgetHelper(id) }
+
+func (h helperVMs) TeamHost(host domain.RunID) bool { return h.vms.TeamHost(host) }
 
 func (h helperVMs) HostFrozen(host domain.RunID) (bool, error) { return h.vms.HostFrozen(host) }
 

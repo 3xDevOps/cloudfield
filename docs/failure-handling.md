@@ -934,6 +934,9 @@ otherwise the error ends `<n> available bytes; reserve <n> bytes plus ...`.
 Memory ceilings (`--run-memory`) are never counted, only what sessions hold
 now.
 
+- With `carry-git-work` and `durable-commits` on together, a VM server
+  keeps another 1 GiB available for a [rescue VM](#a-kept-checkout).
+  This does not raise the threshold for freezing session VMs.
 - A launch takes 512 MiB while it runs, an Enhanced one until its agent has
   started. On a hosted test runner a 2 GiB session VM held 159 MiB of the
   host once booted; what it grows to later is memory the next check sees as
@@ -2659,11 +2662,14 @@ that reported its result.
    ([How a session ends](#how-a-session-ends)): it commits what changed as
    `wip: <task>`, publishes each branch, checks for work a commit cannot
    carry, removes the sandbox, and deletes each checkout whose branch holds
-   all its work ([A kept checkout](#a-kept-checkout)). A sleeping VM is
-   booted without its agent for the commit. Before it deletes a checkout it
+   all its work ([A kept checkout](#a-kept-checkout)). Cloudfield can commit
+   a verified saved tree without booting a sleeping VM. Otherwise it boots
+   the VM without its agent for the commit. Before it deletes a checkout it
    captures an evidence packet of it, which stays the session's evidence if
    the session is closed before it has a sandbox again: that close has no
-   checkout left to capture.
+   checkout left to capture. If the workspace refuses the saved tree,
+   the server keeps a [parked checkout](#a-parked-checkout) for each
+   repository and skips the evidence packet for that release.
 4. Notes on the timeline why, where the work is, and how to go on:
    `Released this session's sandbox: nobody had used the session since
    <time>. The session stays open, and its work is on branch <branch>;
@@ -2671,8 +2677,10 @@ that reported its result.
    the sandbox. A message or Resume starts a new sandbox.` After **Free
    sandbox** the first sentence is `Released this session's sandbox on
    request.`, and after disk cleanup `Released this session's sandbox: disk
-   space was low.` A kept checkout reads `The session stays open, and keeps
-   its checkout, which holds work branch <branch> lacks.` The note adds `Its
+   space was low.` For a saved tree or parked checkout, the second sentence
+   is simply `The session stays open.` A kept checkout reads `The session
+   stays open, and keeps its checkout, which holds work branch <branch>
+   lacks.` The note adds `Its
    open connections were closed.` and `The request "<text>" was withdrawn,
    and the session waits for a person with its text.` when they apply.
 
@@ -3181,6 +3189,9 @@ commit, publishes the session branch, adds `evidence unavailable: evidence
 storage limit exceeded` to the session's reason (shown by `cfd sessions
 <session-id>` and the dashboard), and only then removes the checkout. If the
 commit, the publish or that reason write fails, the checkout stays.
+For a [release from a saved tree](#a-kept-checkout), the private archive
+already holds the commit. Cloudfield records the same reason before
+removing the checkout.
 
 Removing a checkout first moves the session's diff history out of it into
 `checkouts/<run-id>.diffsnap/`, which stays; this reads the session's diff
@@ -3487,7 +3498,9 @@ done`, where the error is the boot's refusal or the runtime's removal error.
 While the boot backs off, a delete does not try it again; after a failed
 removal, a delete tries the removal again.
 
-When the VM does not boot, or the host refuses it a sixth time, the end
+For a release, Cloudfield can also try a [rescue VM](#a-kept-checkout)
+if the session VM fails to boot. Otherwise, when the VM does not boot
+or the host refuses it a sixth time, the end
 goes on without the commit. It removes the VM, keeps the checkout disk by
 the rules below, and notes on the timeline `Cloudfield could not boot this
 session's VM before removing it, so it keeps the session's checkout:
@@ -3601,6 +3614,34 @@ saved branches:
 - what was staged when Cloudfield committed the session's files, when the
   commit holds something else. The next checkout has that tree at
   `refs/carried/<carry>/staged`, and `git read-tree` of it stages it again.
+
+With both `carry-git-work` and `durable-commits` on, Cloudfield can save
+a session VM's working files as a Git tree in that archive while the
+session is frozen. Saving leaves the index and branch unchanged. If the VM
+has stayed asleep and Cloudfield verifies every checkout and the state
+disk, it can make the release commit from the saved tree without booting
+the VM. If the branch moved or was deleted, the commit stays in the
+private archive. After **Resume**, use `git for-each-ref refs/carried/`
+to find the saved `HEAD` and staged tree.
+
+If the VM fails to boot for a release or stops answering before the
+final commit, the server can read copies of a stopped VM's checkout
+disks in a rescue VM. It waits if the session is still running or has
+saved memory. The rescue VM uses the standard image shipped with the
+server, even if you set `--standard-image`. It has no agent, home
+directory, network or setup script. Only one runs at a time, for up to
+ten minutes. If the image is missing, the guest cannot set up Git or
+the rescue cannot read the work in time, Cloudfield tries to
+[park the checkouts](#a-parked-checkout) and skips the evidence packet.
+If the server created a checkout disk before it recorded disk bases,
+it cannot park that disk. A requested release then keeps the checkouts
+[on the server](#a-kept-checkout) for **Resume**. An automatic release
+is withdrawn.
+
+A changed sandbox invalidates the rescue. If the server cannot confirm
+that the rescue VM stopped, an automatic release is withdrawn. A
+requested release waits and retries with
+`scheduler: waiting to recover the stopped sandbox's checkouts`.
 
 The server keeps the checkout if the stash log has more than 256 entries,
 or if a linked worktree is inside the checkout and `git-view` is off.
@@ -3737,6 +3778,9 @@ clone then brings the commits in.
 When a local VM server cannot verify the checkout's Git work before
 [releasing a sandbox](#release-after-an-agent-finishes), it can save the
 entire checkout disk as a raw image. This is a **parked checkout**.
+The server also parks the session's checkouts if publishing a saved
+tree exceeds the [publish bound](teams.md#push-and-publish-bounds)
+or fails the workspace's Git object checks.
 With `carry-git-work` and `durable-commits` enabled, the server lists
 `parked-checkouts` in `server.info`.
 
@@ -3750,8 +3794,12 @@ size, the time it was saved and its SHA-256 digest.
 | **Export** | Downloads the raw disk image as `parked-checkout-<checkout>.raw`, uncompressed. Compare its SHA-256 with the one shown. If the download stops early, start it again. |
 | **Discard…** | Asks for confirmation, then discards the displayed images and any work saved only there. The next sandbox starts from the tip of the session's branch. |
 
-The server keeps a parked checkout until its member discards it, a later
-sandbox of the session saves its work, or the session is deleted.
+If the rescue VM cannot mount one checkout, **Resume** uses the branch
+for that checkout and restores the other images it could read. An image
+that failed to mount stays available for **Export** until you discard it
+or delete the session. A later park can show a second image for the same
+checkout. **Resume** uses the newer image if it is readable. Saving the
+work in a later sandbox removes the images the server could read.
 
 **Checkout not parked yet** means the save did not finish. The server
 keeps the sandbox's disks until it verifies the saved images. Wait for

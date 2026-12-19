@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -59,6 +60,10 @@ type fakeRuns struct {
 	killed     []domain.RunID
 	closed     []domain.RunID
 	paused     map[domain.RunID]bool
+	// helpers are the subsessions that run beside their parent, and
+	// helpersPublished those PublishHelper published.
+	helpers          map[domain.RunID]bool
+	helpersPublished []domain.RunID
 	// full is the capacity refusal every launch gets while set, and
 	// attempts counts the launches asked for.
 	full     error
@@ -161,6 +166,13 @@ func (f *fakeRuns) StopForParent(ctx context.Context, run, parent domain.RunID, 
 }
 
 func (f *fakeRuns) Paused(run domain.RunID) bool { return f.paused[run] }
+
+func (f *fakeRuns) PublishHelper(_ context.Context, run domain.RunID) (bool, error) {
+	if f.helpers[run] {
+		f.helpersPublished = append(f.helpersPublished, run)
+	}
+	return f.helpers[run], nil
+}
 
 func (f *fakeRuns) WakeRefusal(agent string, mode domain.LaunchMode) error {
 	return agentharness.WakeRefusal(agent, mode)
@@ -284,10 +296,11 @@ func (f *fakeRuns) AgentModels(context.Context, domain.MemberID, domain.MemberID
 // ended session's kept checkout fails with. published, when set, runs as a
 // live branch is published, and fetches counts the parent's fetches.
 type fakeGit struct {
-	head      string
-	keptErr   error
-	published func()
-	fetches   int
+	head          string
+	keptErr       error
+	published     func()
+	fetches       int
+	fetchCaptured func(domain.WorkspaceID, artifact.Receipt, domain.RunID, string) (string, error)
 }
 
 func (g *fakeGit) PublishRunBranch(context.Context, domain.RunID) (string, error) {
@@ -300,6 +313,10 @@ func (g *fakeGit) PublishKeptBranch(context.Context, domain.RunID) error { retur
 func (g *fakeGit) FetchRunBranch(context.Context, domain.WorkspaceID, string, domain.RunID, string) (string, error) {
 	g.fetches++
 	return g.head, nil
+}
+
+func (g *fakeGit) FetchCaptured(_ context.Context, ws domain.WorkspaceID, tree artifact.Receipt, into domain.RunID, ref string) (string, error) {
+	return g.fetchCaptured(ws, tree, into, ref)
 }
 
 // fakeAgents signs every member in to every agent except those in missing,
@@ -394,8 +411,13 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	return newHarnessUsing(t, store.Open)
+}
+
+func newHarnessUsing(t *testing.T, open func(string) (*store.DB, error)) *harness {
+	t.Helper()
 	ctx := context.Background()
-	db, err := store.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := open(filepath.Join(t.TempDir(), "aether.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2267,6 +2289,23 @@ func TestFetchOfASubsessionHandedOffMeanwhileIsRefused(t *testing.T) {
 	var pe *protocol.Error
 	if !errors.As(err, &pe) || pe.Code != protocol.CodeDenied || h.git.fetches != 0 {
 		t.Fatalf("fetch of a subsession handed off meanwhile = %v with %d fetches, want denied with none", err, h.git.fetches)
+	}
+}
+
+func TestFetchOfASubsessionBesideItsParentPublishesWhatItsTreeHolds(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	child := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "big"})
+	h.settle()
+	id := domain.RunID(child.RunID)
+	h.runs.helpers = map[domain.RunID]bool{id: true}
+	h.git.published = func() { t.Error("the git engine was asked to publish from a checkout the subsession does not have") }
+	if _, err := h.svc.HandleAgent(h.ctx, parent.ID, protocol.MethodChildFetch, json.RawMessage(`{"run_id":"`+child.RunID+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(h.runs.helpersPublished, []domain.RunID{id}) || h.git.fetches != 1 {
+		t.Fatalf("published %v with %d fetches, want %s published and one fetch", h.runs.helpersPublished, h.git.fetches, id)
 	}
 }
 

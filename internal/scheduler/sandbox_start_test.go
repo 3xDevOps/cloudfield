@@ -3,10 +3,13 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -61,6 +64,45 @@ func TestAResumeAfterTheSweepRecordsTheNewCheckout(t *testing.T) {
 	}
 	if row, err := e.db.GetRun(ctx, ended.ID); err != nil || row.Worktree != checkout {
 		t.Fatalf("row after the resume = %+v, %v; want its checkout %s", row, err, checkout)
+	}
+}
+
+func TestAReleasedTreeSurvivesAFailedResume(t *testing.T) {
+	t.Parallel()
+	e, ended := endedWithNoSandbox(t)
+	ctx := t.Context()
+	db, err := store.OpenDurable(filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	e.sched.captures = db
+	if err = e.git.RemoveRunCheckout(ctx, ended.ID); err != nil {
+		t.Fatal(err)
+	}
+	tree := artifact.Receipt{Run: ended.ID, Checkout: ended.ID, Generation: ended.VMGeneration, Wake: 2, Kind: "tree", Manifest: artifact.Digest{1}, At: time.Now().UTC()}
+	carry := tree
+	carry.Kind, carry.Manifest = "carry", artifact.Digest{2}
+	keys := []domain.RunID{ended.ID}
+	if err = db.RecordCapture(ctx, ended.ID, ended.VMGeneration, tree.Wake, keys, artifact.Digest{}, []artifact.Receipt{tree, carry}); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.ReleaseCapture(ctx, ended.ID, ended.VMGeneration, tree.Wake, keys); err != nil {
+		t.Fatal(err)
+	}
+	failure := failedStart(t, e, ended.ID)
+	if sandbox := e.sched.Sandbox(ended.ID); sandbox.State != protocol.SandboxNone || !strings.Contains(sandbox.Error, failure) {
+		t.Fatalf("after the failed resume: %+v", sandbox)
+	}
+	if got, found, readErr := db.ReleasedTree(ctx, ended.ID); readErr != nil || !found || got != tree {
+		t.Fatalf("the parent's fetch after a failed resume lost the release receipt: %+v, %t, %v", got, found, readErr)
+	}
+	if err = e.sched.Resume(ctx, ended.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitAwake(t, e.sched, ended.ID)
+	if _, found, readErr := db.ReleasedTree(ctx, ended.ID); readErr != nil || found {
+		t.Fatalf("release receipt after a successful resume: %t, %v", found, readErr)
 	}
 }
 

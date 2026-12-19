@@ -25,7 +25,7 @@ type stoppedState interface {
 	WithStoppedState(context.Context, runtime.ID, func(*os.File, uint64, bool) error) error
 }
 
-func (s *Scheduler) captureStoppedState(ctx context.Context, run domain.RunID, cid runtime.ID) error {
+func (s *Scheduler) captureStoppedState(ctx context.Context, run domain.RunID, cid runtime.ID, staged *stagedWork) error {
 	if s.cfg.StateObjects == nil {
 		return nil
 	}
@@ -40,7 +40,20 @@ func (s *Scheduler) captureStoppedState(ctx context.Context, run domain.RunID, c
 	if !ok {
 		return errors.New("scheduler: runtime cannot capture state disks")
 	}
-	return vm.WithStoppedState(ctx, cid, s.stateCapture(ctx, r, nil))
+	return vm.WithStoppedState(ctx, cid, func(disk *os.File, wake uint64, clean bool) error {
+		at := time.Now().UTC()
+		var point artifact.Point
+		if disk != nil {
+			var err error
+			if point, err = s.saveStatePoint(ctx, r, at, disk, wake, clean); err != nil {
+				return err
+			}
+		}
+		if err := s.acceptStaged(ctx, r, staged, point, wake); err != nil {
+			slog.Info("scheduler: the stopped sandbox's work was not captured; a release boots it", "run", r.ID, "wake", wake, "error", err)
+		}
+		return nil
+	})
 }
 
 type stateDestroyer interface {
@@ -50,12 +63,16 @@ type stateDestroyer interface {
 func (s *Scheduler) destroyWithState(ctx context.Context, run domain.RunID, cid runtime.ID) error {
 	s.mu.Lock()
 	var req *parkRequest
+	var captured *capturedRelease
 	if entry := s.runs[run]; entry != nil && entry.end != nil {
-		req = entry.end.Park
+		req, captured = entry.end.Park, entry.end.Captured
 	}
 	s.mu.Unlock()
 	if req != nil && (s.cfg.StateObjects == nil || s.parks == nil || s.images == nil) {
 		return errors.New("scheduler: checkout parking is unavailable")
+	}
+	if captured != nil && (s.cfg.StateObjects == nil || !s.capturing()) {
+		return errors.New("scheduler: captured work is unavailable")
 	}
 	if s.cfg.StateObjects == nil {
 		return s.cfg.Runtime.Destroy(ctx, cid)
@@ -65,7 +82,7 @@ func (s *Scheduler) destroyWithState(ctx context.Context, run domain.RunID, cid 
 		return errors.New("scheduler: runtime cannot capture state disks on removal")
 	}
 	err := vm.DestroyWithState(ctx, cid, func(disk *os.File, wake uint64, clean bool) error {
-		if disk == nil && req == nil {
+		if disk == nil && req == nil && captured == nil {
 			return nil
 		}
 		r, err := s.cfg.Store.GetRun(ctx, run)
@@ -78,8 +95,36 @@ func (s *Scheduler) destroyWithState(ctx context.Context, run domain.RunID, cid 
 		if elsewhere(r) {
 			return errors.New("scheduler: cannot capture local state for a session on another machine")
 		}
+		if captured != nil && (wake != captured.Wake || r.VMGeneration != captured.Generation) {
+			return errors.New("scheduler: the sandbox ran since its work was captured")
+		}
+		var point artifact.Point
 		if disk != nil {
-			if err = s.stateCapture(ctx, r, req)(disk, wake, clean); err != nil {
+			at := time.Now().UTC()
+			switch {
+			case req != nil:
+				// Retrying the same stopped disk must not evict the previous recovery point.
+				at = req.At
+			case captured != nil:
+				// Record the stopped disk again as the point it already
+				// has: a reclaim can record one later than the capture's.
+				_, head, headErr := s.checkCaptured(ctx, r, *captured)
+				if headErr != nil {
+					return headErr
+				}
+				at = captured.At
+				if !head.At.IsZero() {
+					at = head.At
+				}
+			}
+			if point, err = s.saveStatePoint(ctx, r, at, disk, wake, clean); err != nil {
+				return err
+			}
+		}
+		if captured != nil {
+			// Captured work no publish could take is parked whole,
+			// still under the capture's checks.
+			if err = s.capturedRemoval(ctx, r, *captured, wake, point.Disk); err != nil || req == nil {
 				return err
 			}
 		}
@@ -99,29 +144,23 @@ func (s *Scheduler) destroyWithState(ctx context.Context, run domain.RunID, cid 
 	return s.checkParkSelection(ctx, run, *req)
 }
 
-func (s *Scheduler) stateCapture(ctx context.Context, r *domain.Run, park *parkRequest) func(*os.File, uint64, bool) error {
-	return func(disk *os.File, wake uint64, clean bool) error {
-		run := r.ID
-		// The confined sandbox's scratch disk is discarded with the sandbox.
-		if disk.Name() == filepath.Join(s.vmStateDir(run, true), "disk.img") {
-			return nil
-		}
-		dir := s.vmStateDir(run, false)
-		if disk.Name() != filepath.Join(dir, "disk.img") {
-			return errors.New("scheduler: state disk does not belong to session")
-		}
-		dirs, err := readStateDirs(dir)
-		if err != nil {
-			return err
-		}
-		c := artifact.Capture{Run: run, Generation: r.VMGeneration, Wake: wake, At: time.Now().UTC(), Clean: clean}
-		if park != nil {
-			// Retrying the same stopped disk must not evict the previous recovery point.
-			c.At = park.At
-		}
-		_, err = s.cfg.StatePoints.CaptureState(ctx, s.cfg.StateObjects, c, dirs, disk)
-		return err
+// saveStatePoint records disk as r's recovery point. The confined
+// sandbox's scratch disk is discarded with the sandbox: it gives the zero
+// point.
+func (s *Scheduler) saveStatePoint(ctx context.Context, r *domain.Run, at time.Time, disk *os.File, wake uint64, clean bool) (artifact.Point, error) {
+	if disk.Name() == filepath.Join(s.vmStateDir(r.ID, true), "disk.img") {
+		return artifact.Point{}, nil
 	}
+	dir := s.vmStateDir(r.ID, false)
+	if disk.Name() != filepath.Join(dir, "disk.img") {
+		return artifact.Point{}, errors.New("scheduler: state disk does not belong to session")
+	}
+	dirs, err := readStateDirs(dir)
+	if err != nil {
+		return artifact.Point{}, err
+	}
+	c := artifact.Capture{Run: r.ID, Generation: r.VMGeneration, Wake: wake, At: at, Clean: clean}
+	return s.cfg.StatePoints.CaptureState(ctx, s.cfg.StateObjects, c, dirs, disk)
 }
 
 // Restore only into a missing session directory. The current disk can have

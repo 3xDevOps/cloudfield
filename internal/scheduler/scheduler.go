@@ -330,6 +330,8 @@ func defaultHarnesses() map[string]HarnessSpec {
 type Scheduler struct {
 	images    checkoutImages
 	parks     checkoutParks
+	capture   workCapturer
+	captures  captureStore
 	parkIndex parkIndex
 
 	setupStarts sync.Map // member whose cache lock is held to starting container ID
@@ -1366,6 +1368,8 @@ func New(cfg Config) (*Scheduler, error) {
 	if cfg.StateObjects != nil {
 		s.images, _ = cfg.Git.(checkoutImages)
 		s.parks, _ = cfg.StatePoints.(checkoutParks)
+		s.capture, _ = cfg.Git.(workCapturer)
+		s.captures, _ = cfg.StatePoints.(captureStore)
 	}
 	s.parkIndex, _ = cfg.Store.(parkIndex)
 	if cfg.WorkProof == nil && cfg.StateObjects != nil {

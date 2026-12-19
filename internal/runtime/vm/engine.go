@@ -119,13 +119,10 @@ type engine struct {
 	// its context (lockCtx).
 	locks   map[string]chan struct{}
 	helpers map[string]helper
-	// helperEnv is the environment of each session helper's main process,
-	// by its runtime ID, which every later process of the helper gets too.
-	helperEnv map[runtime.ID][]string
-	gits      map[string]*guest.Git
-	booting   map[string]bool
-	fresh     map[string]bool
-	capture   map[string]bool
+	gits    map[string]*guest.Git
+	booting map[string]bool
+	fresh   map[string]bool
+	capture map[string]bool
 	// captured holds each VM from BootForCapture until EndCapture.
 	captured map[string]bool
 	events   map[string]runtime.MemoryEvents
@@ -158,7 +155,7 @@ type engine struct {
 func newEngine(cfg Config, u units, dial func(string) (helper, error)) *engine {
 	return &engine{
 		cfg: cfg, root: filepath.Join(cfg.DataDir, "vm"), units: u, dial: dial, dialGit: guest.DialGit, run: runCommand,
-		locks: map[string]chan struct{}{}, helpers: map[string]helper{}, helperEnv: map[runtime.ID][]string{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
+		locks: map[string]chan struct{}{}, helpers: map[string]helper{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
 		fresh: map[string]bool{}, capture: map[string]bool{}, captured: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, helperRelays: map[string]map[uint32]*helperRelay{}, reserved: map[int]bool{},
 		frozenAt: map[string]time.Time{}, hostHasID: hostHasID,
 		startPriority: map[string]*time.Timer{}, startPriorityLimit: startPriorityLimit, controlWait: devexec.StartupTimeout,
@@ -409,8 +406,12 @@ func guestMiB(limitMiB int64) int64 {
 	return limitMiB + limitMiB/32 + guestOverheadMiB
 }
 
-// unitMemoryMiB is the MemoryMax of rec's unit.
+// unitMemoryMiB is the MemoryMax of rec's unit. The rescue VM's is fixed:
+// its unit runs no file service.
 func unitMemoryMiB(rec *record) int64 {
+	if rec.Kind == vmkind.Rescue {
+		return rescueUnitMiB
+	}
 	return guestMiB(rec.MemoryMiB) + unitOverheadMiB
 }
 

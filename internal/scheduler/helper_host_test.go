@@ -1273,17 +1273,17 @@ func TestAThawWhoseRowWriteFailsEndsTheTry(t *testing.T) {
 func TestAThawAfterAQuiesceThatFailedClearsWhatAParkLeftBehind(t *testing.T) {
 	t.Parallel()
 	for name, commit := range map[string]string{
-		"an end that saves nothing":                              "",
-		"a saving end of a subsession this server does not hold": "wip: subsession",
+		"an end that saves nothing":                                  "",
+		"a saving end of a subsession whose environment is not kept": "wip: subsession",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e, _, vms, parent, child := withHelper(t)
 			leftBehindAtARemovalThatFails(t, e, vms, parent, child, false)
 			tree := string(child.ID)
-			e.sched.mu.Lock()
-			e.sched.runs[child.ID].helper = nil
-			e.sched.mu.Unlock()
+			vms.mu.Lock()
+			clear(vms.mains)
+			vms.mu.Unlock()
 			vms.guest.mu.Lock()
 			rest := vms.guest.fail
 			var quiesces atomic.Int32

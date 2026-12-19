@@ -21,6 +21,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -118,13 +119,19 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("scheduler: recovery: %w", err)
 	}
+	beside := map[domain.RunID]bool{}
+	for _, slot := range left {
+		beside[slot.Run] = true
+	}
 	began := time.Now()
 	var (
 		wg        sync.WaitGroup
 		recovered atomic.Int64
 	)
 	slots := make(chan struct{}, runRecoveryConcurrency)
-	for _, r := range active {
+	// A helper is taken up once the session it runs beside is.
+	var helpers []*domain.Run
+	recoverRun := func(r *domain.Run) {
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
@@ -160,9 +167,7 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 			}
 			switch r.Status {
 			case domain.RunQueued, domain.RunProvisioning:
-				if !s.leaveHelper(ctx, r, false) {
-					s.recoverUnstarted(ctx, r)
-				}
+				s.recoverUnstarted(ctx, r)
 			case domain.RunRunning, domain.RunNeedsAttention:
 				s.recoverSupervised(ctx, r)
 			}
@@ -170,10 +175,22 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 			recovered.Add(1)
 		})
 	}
+	for _, r := range active {
+		if beside[r.ID] {
+			helpers = append(helpers, r)
+			continue
+		}
+		recoverRun(r)
+	}
 	wg.Wait()
+	// Every session is there now: one that is not has no VM that runs.
 	s.mu.Lock()
 	s.leftHelpers = nil
 	s.mu.Unlock()
+	for _, r := range helpers {
+		recoverRun(r)
+	}
+	wg.Wait()
 	s.endLeftStarts(ctx, left)
 	s.askHeld(ctx, active)
 	if len(active) > 0 {
@@ -298,13 +315,7 @@ func (s *Scheduler) adoptTerminalSidecar(ctx context.Context, run domain.RunID) 
 	if err != nil {
 		return err
 	}
-	if sc.DestroyPending {
-		// A subsession beside its session has no sandbox to destroy: what a
-		// start of it that failed left is a place to end.
-		if r, getErr := s.cfg.Store.GetRun(ctx, run); getErr == nil && s.leaveHelper(ctx, r, true) {
-			return nil
-		}
-	}
+	s.nameHelperHost(ctx, run, &sc)
 	var lookupErr error
 	if sc.DestroyPending && sc.ContainerID == "" {
 		cid, findErr := s.cfg.Runtime.FindByCreationKey(ctx, string(run))
@@ -637,6 +648,7 @@ func (s *Scheduler) captureRecovery(ctx context.Context, run domain.RunID, outco
 // agent would keep mutating the checkout. A crash between Runtime.Create and
 // the sidecar write is reconciled through the container's creation key.
 func (s *Scheduler) recoverUnstarted(ctx context.Context, r *domain.Run) {
+	s.endLeftStart(ctx, r.ID)
 	var (
 		cid       runtime.ID
 		sc        sidecar
@@ -738,9 +750,6 @@ func (s *Scheduler) interrupt(ctx context.Context, r *domain.Run) {
 	s.removeSidecar(r.ID)
 }
 func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
-	if s.leaveHelper(ctx, r, false) {
-		return
-	}
 	if r.Status.Terminal() {
 		if sc, err := s.readSidecar(r.ID); err == nil {
 			if cleanupErr := s.cleanupLeftoverContainer(ctx, runtime.ID(sc.ContainerID), r.ID); cleanupErr != nil {
@@ -750,7 +759,11 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 		return
 	}
 	sc, err := s.readSidecar(r.ID)
+	if err == nil {
+		s.nameHelperHost(ctx, r.ID, &sc)
+	}
 	if err != nil && (r.SandboxReleasedAt == nil || !os.IsNotExist(err)) {
+		s.endLeftStart(ctx, r.ID)
 		s.interrupt(ctx, r)
 		return
 	}
@@ -770,6 +783,10 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 			entry.lifecycleMu.Unlock()
 			s.retryDestroyPending(ctx, entry)
 		}
+		return
+	}
+	if sc.HelperHost != "" && sc.ContainerID != "" {
+		s.recoverHelper(ctx, r, sc)
 		return
 	}
 	// A session whose sandbox was confirmed gone, or was being built, stays
@@ -867,6 +884,20 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 // an older server armed on an interactive run.
 func (s *Scheduler) finishRecoveredExit(ctx context.Context, r *domain.Run, sc sidecar) {
 	if sc.ExitCode > 128 && !sc.KillRequested && sc.UsageLimit == "" && s.entryFromSidecar(r, sc).reported == "" {
+		// Removed without a boot, the VM would take the work of the helpers
+		// beside its session with it: the end boots it and parks theirs.
+		if slots, err := s.helpersOf(ctx, r.ID); err != nil || len(slots) > 0 {
+			sc.Ending = &endIntent{
+				Kind: endKindEnding, Outcome: domain.RunInterrupted, Reason: fmt.Sprintf("server restarted: container exited %d", sc.ExitCode),
+				Prefix: commitPrefix(domain.RunInterrupted), Step: protocol.SandboxStepSave,
+			}
+			s.mu.Lock()
+			if s.runs[r.ID] == nil && s.pending[r.ID] == nil {
+				s.adoptEnding(r, sc)
+			}
+			s.mu.Unlock()
+			return
+		}
 		s.didNotSurvive(ctx, r, runtime.ID(sc.ContainerID))
 		return
 	}
@@ -1423,8 +1454,13 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	if acp {
 		inputRestored = maps.Clone(inputOpened)
 	}
+	var helper *helperSandbox
+	if sc.HelperHost != "" {
+		helper = &helperSandbox{host: sc.HelperHost, links: sc.HelperLinks}
+	}
 	return &supervised{
-		runID: r.ID,
+		runID:  r.ID,
+		helper: helper,
 		// Older sidecars have no workspace scope; the row is the source of truth.
 		workspaceID:    r.WorkspaceID,
 		containerID:    runtime.ID(sc.ContainerID),

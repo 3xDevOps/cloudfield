@@ -28,11 +28,12 @@ import (
 )
 
 // helperSandbox is where a run that is a helper runs: beside host's
-// session, in host's VM. ref and ports are set once it has its slot.
+// session, in host's VM. links, set once it has its place, names the host
+// socket each vsock port of that place reaches.
 type helperSandbox struct {
 	host  domain.RunID
+	links map[uint32]string
 	ref   guest.HelperRef
-	ports []uint32
 	// held is set while the run's launch holds a place beside host that
 	// no row records yet (holdHelperPlace).
 	held bool
@@ -60,7 +61,7 @@ func helperPorts(place int) []uint32 {
 // main process with spec's command and environment. profile is the
 // agent's. The ID it returns is the helper's, under which the run's
 // commands start in the helper. A start that fails once the helper has its
-// place ends the helper in the guest's order and leaves the place free.
+// place returns that ID with the error, for the caller to end the helper.
 func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *domain.Run, profile harness.Profile, spec runtime.Spec) (runtime.ID, error) {
 	hr := s.cfg.Helpers
 	if hr == nil {
@@ -145,28 +146,22 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	placed = true
 	id := hr.HelperID(sb.host, ref)
 	s.mu.Lock()
-	sb.ref, sb.ports = ref, helperPorts(slot.Place)
+	sb.ref = ref
 	ending := host.endingLocked()
 	s.mu.Unlock()
 	fail := func(step string, cause error) (runtime.ID, error) {
-		if endErr := s.endHelper(context.WithoutCancel(ctx), run.ID); endErr != nil {
-			cause = errors.Join(cause, fmt.Errorf("scheduler: end the helper that did not start: %w", endErr))
-			// The run stays supervised, as one whose sandbox could not be
-			// removed, for its place to be ended on a later try.
-			s.mu.Lock()
-			entry.destroyPending, entry.cleanupError = true, cleanupRuntimeError
-			_ = s.writeSidecar(entry.sidecar())
-			s.mu.Unlock()
-		}
-		return "", fmt.Errorf("%s: %w", step, cause)
+		return id, fmt.Errorf("%s: %w", step, cause)
 	}
 	if ending {
 		return fail("take a place in the VM", fmt.Errorf("session %s is ending", sb.host))
 	}
-	sockets, links, err := hr.HelperSockets(spec.Mounts, sb.ports)
+	sockets, links, err := hr.HelperSockets(spec.Mounts, helperPorts(slot.Place))
 	if err != nil {
 		return fail("list the helper's sockets", err)
 	}
+	s.mu.Lock()
+	sb.links = links
+	s.mu.Unlock()
 	if err = hr.LinkHelperSockets(sb.host, links); err != nil {
 		return fail("link the helper's sockets", err)
 	}
@@ -277,10 +272,6 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 	s.mu.Lock()
 	host := s.runs[slot.Host]
 	up = !lost && host != nil && !host.gone && host.containerID != "" && !host.status.Terminal()
-	// A process started in a helper gets the environment the server that
-	// started the helper holds for it.
-	own := s.runs[slot.Run]
-	ours := own != nil && own.helper != nil
 	// While recovery installs the sessions, one that is not there yet is
 	// not one whose VM runs no more.
 	installing := host == nil && s.leftHelpers != nil
@@ -315,20 +306,24 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 		}
 		// A start that did not finish has no work to save.
 		save := commit != "" && slot.State != store.HelperStarting
-		// Nothing is started in a helper an earlier server left: its work
-		// is parked as it was committed.
-		commits := save && ours
-		if commits && slot.State == store.HelperEnding {
-			// An earlier end held the helper still and did not finish: what
-			// its tree holds since is committed in it, thawed, as in one
-			// that runs.
-			// The row still says ending and what the park left behind, so
-			// the next try thaws and clears again.
+		// Nothing is started in a helper whose environment the VM's record
+		// does not hold: its work is parked as it was committed.
+		var kept bool
+		if kept, err = hr.HelperEnvKept(hr.HelperID(slot.Host, ref)); err != nil {
+			return helperEnded{}, up, err
+		}
+		commits := save && kept
+		if commits && (slot.State == store.HelperEnding || slot.LeftBehind) {
+			// An earlier end, or a publish whose thaw failed, held the
+			// helper still: what its tree holds since is committed in it,
+			// thawed, as in one that runs.
+			// The row still says what the park left behind, so the next
+			// try thaws and clears again.
 			thawErr, rowErr := ender.thaw(ctx, slot, ref)
 			if rowErr != nil {
 				return helperEnded{}, up, rowErr
 			}
-			if commits = thawErr == nil; commits {
+			if commits = thawErr == nil; commits && slot.State == store.HelperEnding {
 				if err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperPlaced, ender.now(), store.HelperEnding); err != nil {
 					return helperEnded{}, up, err
 				}
@@ -336,24 +331,13 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 			}
 		}
 		if commits {
-			commitIn := func() error {
-				// The runtime sends a kill to a commit this limit cuts
-				// short. A git of it that still runs holds the index's
-				// lock, on which the next try's commit fails and repeats.
-				bounded, cancel := context.WithTimeout(ctx, ender.limits.Commit)
-				defer cancel()
-				code, _, errOut, execErr := s.cfg.Runtime.Exec(bounded, hr.HelperID(slot.Host, ref), []string{"/bin/sh", "-c", helperCommitScript, "commit", commit}, s.cfg.WorktreeMount)
-				if execErr == nil && code != 0 {
-					execErr = fmt.Errorf("%w: git exited %d: %s", errUnsaved, code, strings.TrimSpace(errOut))
-				}
-				return execErr
-			}
+			commitIn := func() error { return s.commitInHelper(ctx, hr.HelperID(slot.Host, ref), commit) }
 			err = commitIn()
 			// FAILED_PRECONDITION is the guest's answer for a helper that
 			// takes no process: one frozen, as under a pause, which a thaw
 			// ends, or one whose tree was never cut.
 			if status.Code(err) == codes.FailedPrecondition {
-				// No park left anything behind on a row that is placed.
+				// A row that says what a park left behind was thawed above.
 				if thawErr, _ := ender.thaw(ctx, slot, ref); thawErr == nil {
 					err = commitIn()
 				}
@@ -375,9 +359,9 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 				}
 			}
 		}
-		// No commit can be started in a helper an earlier server left, so
-		// no later try saves what its tree holds uncommitted.
-		ended, err = ender.end(ctx, slot, []string{string(slot.Run)}, ports, !save || !ours || spent)
+		// No commit can be started in a helper whose environment was not
+		// kept, so no later try saves what its tree holds uncommitted.
+		ended, err = ender.end(ctx, slot, []string{string(slot.Run)}, ports, !save || !kept || spent)
 		if errors.Is(err, errQuiesce) && status.Code(err) == codes.NotFound {
 			// NOT_FOUND is the guest's answer for a helper it holds no
 			// record of, as when its start wrote none or its removal ended
@@ -406,6 +390,11 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 		return ended, up, err
 	}
 	hr.ForgetHelper(hr.HelperID(slot.Host, ref))
+	if up && ended.Head != "" {
+		// The session's checkout holds the commit either way, and the note
+		// on the subsession says where: a publish that fails holds no end.
+		_, ended.Unpublished = s.cfg.Git.PublishHelperBranch(ctx, slot.Run, slot.Host, ended.Head)
+	}
 	s.mu.Lock()
 	s.forgetHelperLocked(slot.Host, slot.Run)
 	s.mu.Unlock()
@@ -426,12 +415,7 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 	}
 	for _, slot := range slots {
 		s.mu.Lock()
-		helper := s.runs[slot.Run]
-		// A run opened again in a sandbox of its own since is not the
-		// helper this place is for.
-		if helper != nil && (helper.helper == nil || helper.helper.ref.Incarnation != slot.Incarnation) {
-			helper = nil
-		}
+		helper := s.helperOfLocked(slot)
 		s.mu.Unlock()
 		var commit string
 		if intent.Step == protocol.SandboxStepSave {
@@ -455,11 +439,39 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 				slog.Warn("scheduler: stop the agent of a subsession whose session ends", "run", slot.Run, "error", stopErr)
 			}
 		}
+		// Read under the helper's lock, which the helper's own end holds
+		// for its whole length: one that kept the place has dropped the
+		// run by now, or runs after this and finds the place closed.
+		s.mu.Lock()
+		known := s.runs[slot.Run] != nil
+		s.mu.Unlock()
+		// A subsession that ended and left its place is not opened again
+		// from when its place goes until the record this end publishes its
+		// branch by is discarded: a checkout built meanwhile would go with
+		// that record.
+		reserved := func() {}
+		if !known {
+			_, release, holdErr := s.holdKept(ctx, slot.Run)
+			switch {
+			case holdErr == nil:
+				reserved = release
+			case errors.Is(holdErr, errKeptBusy):
+				// The run is another's by now, and so is its record.
+				known = true
+			default:
+				if helper != nil {
+					helper.lifecycleMu.Unlock()
+				}
+				s.retryEnd(entry, fmt.Errorf("hold subsession %s, which ran beside the session: %w", slot.Run, holdErr))
+				return false
+			}
+		}
 		ended, up, err := s.endHelperWhere(ctx, slot.Run, commit, lost, intent.unsavedSpent(slot.Run))
 		if helper != nil {
 			helper.lifecycleMu.Unlock()
 		}
 		if err != nil {
+			reserved()
 			s.countUnsaved(entry, slot.Run, err)
 			s.retryEnd(entry, fmt.Errorf("end subsession %s, which runs beside the session: %w", slot.Run, err))
 			return false
@@ -468,6 +480,12 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 			// An end of the helper's own that waits to try again is due now.
 			s.updateEnd(helper, func(i *endIntent) { i.RetryAt = time.Time{} })
 		}
+		if !known {
+			// The subsession ended and left its place, with the record this
+			// end published its branch by.
+			s.discardHelperCheckout(ctx, slot.Run)
+		}
+		reserved()
 		note := helperEndNote(slot.Host, ended, up)
 		if lost {
 			note = fmt.Sprintf(helperKeptNote, slot.Host)
@@ -479,6 +497,25 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 		}
 	}
 	return true
+}
+
+// helperOfLocked returns the run that slot is the place of, where the
+// server holds it. A run opened again in a sandbox of its own since is not
+// the helper the place is for. An end taken over from an earlier server
+// has no ref yet and is known by its sandbox. The caller holds s.mu.
+func (s *Scheduler) helperOfLocked(slot *store.HelperSlot) *supervised {
+	entry := s.runs[slot.Run]
+	if entry == nil || entry.helper == nil {
+		return nil
+	}
+	ref := guest.HelperRef{Run: string(slot.Run), Generation: slot.Generation, Incarnation: slot.Incarnation}
+	if hr := s.cfg.Helpers; entry.helper.ref == (guest.HelperRef{}) && hr != nil && entry.containerID == hr.HelperID(slot.Host, ref) {
+		entry.helper.ref = ref
+	}
+	if entry.helper.ref.Incarnation != slot.Incarnation {
+		return nil
+	}
+	return entry
 }
 
 // helpersOf lists the places taken in host's VM.
@@ -505,65 +542,36 @@ func (e *supervised) sharedVMRefusalLocked(change string) string {
 	return ""
 }
 
-// leaveHelper reports whether r has a place beside a session, in that
-// session's VM. A server that starts takes up no such run again: it holds
-// the helper still where its guest answers, so that no process of it runs
-// on with nothing watching, leaves its tree and its place for the end its
-// session gives it, and ends the run as interrupted. installed is false
-// while recovery installs the sessions: whether r's session is there is
-// not known yet, so the place of a start that did not finish is ended
-// once every session is, from its row (endLeftStarts).
-func (s *Scheduler) leaveHelper(ctx context.Context, r *domain.Run, installed bool) bool {
-	if s.cfg.HelperSlots == nil {
-		return false
+// endLeftStart ends the place of run, whose start an earlier server did
+// not finish, beside a session recovery has installed if it runs. No
+// subsession worked in its tree. A place it cannot end stays until its
+// session ends.
+//
+// A place whose start finished is not ended here: the subsession may have
+// worked in its tree, which its session's end commits and parks. Its
+// helper is held still until then, where its guest answers.
+func (s *Scheduler) endLeftStart(ctx context.Context, run domain.RunID) {
+	hr, slots := s.cfg.Helpers, s.cfg.HelperSlots
+	if slots == nil {
+		return
 	}
-	slot, err := s.cfg.HelperSlots.GetHelperSlot(ctx, r.ID)
+	slot, err := slots.GetHelperSlot(ctx, run)
 	if errors.Is(err, store.ErrNotFound) || err == nil && slot.State == store.HelperRemoved {
-		return false
+		return
+	}
+	if err == nil && slot.State == store.HelperStarting {
+		err = s.endHelperOfEnded(ctx, run)
+	} else if err == nil && hr != nil {
+		reach, cancel := context.WithTimeout(ctx, defaultHelperLimits.Reach)
+		defer cancel()
+		var g HelperGuest
+		if g, err = hr.HelperGuest(reach, slot.Host); err == nil {
+			err = g.QuiesceHelper(reach, guest.HelperRef{Run: string(slot.Run), Generation: slot.Generation, Incarnation: slot.Incarnation})
+		}
 	}
 	if err != nil {
-		slog.Warn("scheduler: read whether a session runs beside another", "run", r.ID, "error", err)
-		return false
+		slog.Warn("scheduler: end or hold still a subsession's place whose record cannot be read", "run", run, "error", err)
 	}
-	// A start that did not finish left no work: its place is ended when
-	// the guest answers, and by its session's end when not.
-	sc, scErr := s.readSidecar(r.ID)
-	failed := scErr == nil && sc.DestroyPending
-	hr := s.cfg.Helpers
-	switch {
-	case failed && installed:
-		if endErr := s.endHelperOfEnded(ctx, r.ID); endErr != nil {
-			slog.Warn("scheduler: end a subsession's place whose start did not finish", "run", r.ID, "error", endErr)
-		}
-	case failed && slot.State != store.HelperStarting:
-		// The failed start moved its row on, and the record that says it
-		// failed goes with the run's end here. The row says it again.
-		if moveErr := s.cfg.HelperSlots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperStarting, time.Now().UTC(), store.HelperPlaced, store.HelperEnding); moveErr != nil {
-			slog.Warn("scheduler: record that a subsession's start did not finish", "run", r.ID, "session", slot.Host, "error", moveErr)
-		}
-	case slot.State == store.HelperStarting:
-		// Ended from its row once every session is installed.
-	case hr != nil:
-		bounded, cancel := context.WithTimeout(ctx, defaultHelperLimits.Quiesce)
-		g, guestErr := hr.HelperGuest(bounded, slot.Host)
-		if guestErr == nil {
-			guestErr = g.QuiesceHelper(bounded, guest.HelperRef{Run: string(slot.Run), Generation: slot.Generation, Incarnation: slot.Incarnation})
-		}
-		cancel()
-		if guestErr == nil {
-			// Nothing starts in a helper held still: the end its session
-			// gives it later parks what it committed and runs no commit.
-			guestErr = s.cfg.HelperSlots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperEnding, time.Now().UTC(), store.HelperStarting, store.HelperPlaced)
-		}
-		if guestErr != nil {
-			slog.Warn("scheduler: hold still a subsession left beside its session", "run", r.ID, "session", slot.Host, "error", guestErr)
-		}
-	}
-	if !r.Status.Terminal() {
-		s.interrupt(ctx, r)
-	}
-	s.removeSidecar(r.ID)
-	return true
 }
 
 // forgetHelperLocked takes run, whose place is closed, out of what host

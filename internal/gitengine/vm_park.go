@@ -74,15 +74,21 @@ func (e *Engine) CanFlattenVMCheckout(key domain.RunID) error {
 	if err != nil {
 		return err
 	}
+	if _, err = e.existingCheckoutPath(key); err != nil {
+		return err
+	}
 	if meta.DiskBase == "" {
 		return errNoDiskBase(key)
 	}
-	_, err = e.existingCheckoutPath(key)
-	return err
+	return nil
 }
 
+// ErrDiskBaseUnrecorded marks an older disk whose base cannot be inferred
+// after creation. Retrying the same park cannot make it eligible.
+var ErrDiskBaseUnrecorded = errors.New("was not recorded when the disk was made")
+
 func errNoDiskBase(key domain.RunID) error {
-	return fmt.Errorf("gitengine: the base of session %s's checkout disk was not recorded when the disk was made", key)
+	return fmt.Errorf("gitengine: the base of session %s's checkout disk %w", key, ErrDiskBaseUnrecorded)
 }
 
 // FlattenVMCheckout writes the disk of key's checkout in a VM to dst as

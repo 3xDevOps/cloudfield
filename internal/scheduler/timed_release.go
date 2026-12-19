@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -615,12 +614,14 @@ func (s *Scheduler) timedHeld(e *supervised, hold string, wait time.Duration) {
 }
 
 // proveTimed is the last check of the timed release t of entry's sandbox
-// cid, after its commit and publish and before anything is removed: the
+// cid, after its commit and publish, or before the publish of captured
+// work, and before anything is removed: the
 // sandbox is the one the check saw and has not run since, nobody asked for
 // a new one, the work was saved, and WorkProof proves it. It reports
 // whether the release goes on. One that does not is taken back, the sandbox
-// stays as it slept, and startAfter says a person waits for it.
-func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIntent, cid runtime.ID, saved bool) (ok, startAfter bool) {
+// stays as it slept, and startAfter says a person waits for it. rescued,
+// when set, is the park a rescue VM asked for in place of the work proof.
+func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIntent, cid runtime.ID, saved bool, rescued *needsPark) (ok, startAfter bool) {
 	// Proving every checkout may take minutes. Commit to removal under
 	// the same lock that records a return, after rechecking the sandbox.
 	check := func() string {
@@ -648,9 +649,17 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 	wait := timedRetry
 	hold := check()
 	if hold == "" {
-		proof := s.cfg.WorkProof
+		proof, captured := s.cfg.WorkProof, entry.end.Captured
 		s.mu.Unlock()
-		err := proof.Prove(ctx, entry.runID, cid)
+		var err error
+		switch {
+		case captured != nil:
+			err = s.proveCaptured(ctx, entry.runID, *captured)
+		case rescued != nil:
+			err = rescued
+		default:
+			err = proof.Prove(ctx, entry.runID, cid)
+		}
 		// The check that recorded this release asked before it, and a
 		// restart or a change of the settings may lie between.
 		returns := s.returnStill(ctx, entry.runID)
@@ -682,23 +691,20 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 		case returns != nil:
 			hold = "F6: " + returns.Error()
 		default:
+			change := func(i *endIntent) { i.Step = protocol.SandboxStepRemove }
 			if park {
-				next := *entry.end
-				next.Park = &parkRequest{
-					Generation: need.generation, At: s.cfg.Now().UTC(),
-					Reason: publicRunStatusReason(gitengine.ReasonText(need.error)),
-				}
-				next.Step = protocol.SandboxStepRemove
-				entry.end = &next
-				if err = s.writeSidecar(entry.sidecar()); err == nil {
-					err = fsyncDir(s.cfg.StateDir)
-				}
-				if err != nil {
+				req := need.request(s.cfg.Now())
+				change = func(i *endIntent) { i.Park, i.Step = req, protocol.SandboxStepRemove }
+			}
+			// A park or a publish of captured work follows only a
+			// removal on disk: neither is taken back.
+			if park || captured != nil {
+				if err = s.persistEndLocked(entry, change); err != nil {
 					hold = "F5: " + err.Error()
 					break
 				}
 			} else {
-				s.updateEndLocked(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
+				s.updateEndLocked(entry, change)
 			}
 			s.mu.Unlock()
 			s.publishSleep(entry)

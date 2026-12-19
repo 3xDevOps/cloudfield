@@ -32,6 +32,9 @@ const (
 	claimFile  = "claim.json"
 	statusFile = "status.json"
 	lockFile   = "lock"
+	// firstOwnerFile is the FirstOwnerUse. It is not kept per edge key: a
+	// statement is good once whichever edge the server is at.
+	firstOwnerFile = "first_owner.json"
 	// keysDir holds one directory per edge key the server has pinned,
 	// with the owner it has at the edge holding that key.
 	keysDir = "keys"
@@ -93,6 +96,9 @@ type Status struct {
 	// Regional is the connection's latest measurement of the edge and the
 	// regional relays it listed, nil while it listed none.
 	Regional *Regional `json:"regional,omitempty"`
+	// FirstOwnerRefusal is why a server a program made took no owner
+	// from its owner statement at its latest enrollment.
+	FirstOwnerRefusal string `json:"first_owner_refusal,omitempty"`
 }
 
 // HeartbeatMaxAge is how old the heartbeat of a live control connection
@@ -421,11 +427,27 @@ func (s *State) Owner() (*edgeproto.Account, error) {
 }
 
 // ClearOwner forgets the owner, which leaves the server unclaimed at the
-// edge. Members keep their access to the server itself.
+// edge. Members keep their access to the server itself. It first marks
+// taken a FirstOwnerUse that recorded this owner and stopped before its
+// own mark, so the use stays spent whichever command removes the owner.
 func (s *State) ClearOwner() error {
 	name, err := s.ownerName()
 	if err != nil || name == "" {
 		return err
+	}
+	owner, err := s.Owner()
+	if err != nil {
+		return err
+	}
+	use, begun, err := s.FirstOwnerUse()
+	if err != nil {
+		return err
+	}
+	if owner != nil && begun && !use.Taken {
+		use.Taken = true
+		if err = s.write(firstOwnerFile, use); err != nil {
+			return err
+		}
 	}
 	return s.remove(name)
 }
@@ -602,6 +624,106 @@ func (s *State) writeOwner(owner edgeproto.Account) error {
 		return errors.New("edgeagent: no edge key is pinned, so no owner can be recorded")
 	}
 	return s.write(name, owner)
+}
+
+// FirstOwnerUse is the one use a server a program made makes of an owner
+// statement: the statement's id and the account it names. It is recorded
+// before the server makes that account its first member. Until Taken, a
+// later enrollment may finish that use and no other. Taken, the owner
+// was recorded and the server takes no first owner again, whatever
+// became of that owner since.
+type FirstOwnerUse struct {
+	StatementID string              `json:"statement_id"`
+	Owner       edgeproto.Principal `json:"owner"`
+	Taken       bool                `json:"taken,omitempty"`
+}
+
+// FirstOwnerUse returns the use this server began, false when it began
+// none.
+func (s *State) FirstOwnerUse() (FirstOwnerUse, bool, error) {
+	var use FirstOwnerUse
+	ok, err := s.read(firstOwnerFile, &use)
+	return use, ok, err
+}
+
+// firstOwnerOpen reports whether this server may take its first owner
+// from an owner statement, and the use an earlier enrollment began and
+// did not finish, nil when there is none. A server with an owner or a
+// taken use may not. An owner beside a use that is not taken is a stop
+// between finishFirstOwner's two writes, and marks the use taken here,
+// as ClearOwner does before it removes that owner.
+func (s *State) firstOwnerOpen() (bool, *FirstOwnerUse, error) {
+	unlock, err := s.lock()
+	if err != nil {
+		return false, nil, err
+	}
+	defer unlock()
+	use, begun, err := s.FirstOwnerUse()
+	if err != nil {
+		return false, nil, err
+	}
+	owner, err := s.Owner()
+	switch {
+	case err != nil:
+		return false, nil, err
+	case owner != nil && begun && !use.Taken:
+		use.Taken = true
+		return false, nil, s.write(firstOwnerFile, use)
+	case owner != nil || use.Taken:
+		return false, nil, nil
+	case begun:
+		return true, &use, nil
+	}
+	return true, nil, nil
+}
+
+// beginFirstOwner records use before the server makes the account it
+// names its first member. It replaces a use that is not taken: the
+// caller found that use made no member.
+func (s *State) beginFirstOwner(use FirstOwnerUse) error {
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	cur, _, err := s.FirstOwnerUse()
+	if err != nil {
+		return err
+	}
+	if cur.Taken {
+		return fmt.Errorf("edgeagent: this server took its first owner from owner statement %s before; a statement is good once", cur.StatementID)
+	}
+	use.Taken = false
+	return s.write(firstOwnerFile, use)
+}
+
+// finishFirstOwner records owner, the account the use begun names, on a
+// server that has no owner, and then marks the use taken.
+func (s *State) finishFirstOwner(owner edgeproto.Account) error {
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	use, begun, err := s.FirstOwnerUse()
+	if err != nil {
+		return err
+	}
+	if !begun || use.Taken || use.Owner != edgeproto.AccountPrincipal(owner) {
+		return fmt.Errorf("edgeagent: no owner statement in use names %s account %s", owner.Provider, owner.Subject)
+	}
+	cur, err := s.Owner()
+	if err != nil {
+		return err
+	}
+	if cur != nil {
+		return fmt.Errorf("edgeagent: this server already has the owner %s %s", cur.Provider, cur.Subject)
+	}
+	if err = s.writeOwner(owner); err != nil {
+		return err
+	}
+	use.Taken = true
+	return s.write(firstOwnerFile, use)
 }
 
 // ClaimCode returns the current claim code's record, false when there is

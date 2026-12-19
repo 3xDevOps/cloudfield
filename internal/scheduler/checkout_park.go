@@ -40,10 +40,14 @@ type checkoutParks interface {
 	UnselectParks(context.Context, domain.RunID, []domain.RunID) error
 }
 
+// Wake, when set, is the wake a rescue VM read the stopped VM at: the
+// park takes the checkouts only of the VM still stopped at it.
 type parkRequest struct {
-	Reason     string    `json:"reason,omitempty"`
-	Generation int64     `json:"generation"`
-	At         time.Time `json:"at"`
+	Unreadable []domain.RunID `json:"unreadable,omitempty"`
+	Reason     string         `json:"reason,omitempty"`
+	Generation int64          `json:"generation"`
+	At         time.Time      `json:"at"`
+	Wake       uint64         `json:"wake,omitempty"`
 }
 
 func checkoutKeys(r *domain.Run) []domain.RunID {
@@ -57,7 +61,7 @@ func checkoutKeys(r *domain.Run) []domain.RunID {
 // The runtime keeps the VM stopped until all receipts are durable.
 // At comes from the recorded intent so retries produce the same manifests.
 func (s *Scheduler) parkCheckouts(ctx context.Context, r *domain.Run, req parkRequest, wake uint64, clean bool) error {
-	if s.images == nil || s.parks == nil || r.VMGeneration != req.Generation || elsewhere(r) || wake == 0 {
+	if s.images == nil || s.parks == nil || r.VMGeneration != req.Generation || elsewhere(r) || wake == 0 || req.Wake != 0 && wake != req.Wake {
 		return errors.New("scheduler: cannot park the recorded sandbox")
 	}
 	keys := checkoutKeys(r)
@@ -67,7 +71,7 @@ func (s *Scheduler) parkCheckouts(ctx context.Context, r *domain.Run, req parkRe
 		if parent, _ := domain.ParentRun(key); parent != r.ID {
 			return errors.New("scheduler: checkout does not belong to this session")
 		}
-		receipt, err := s.parkCheckout(ctx, key, c, req.Reason)
+		receipt, err := s.parkCheckout(ctx, key, c, req)
 		if err != nil {
 			return fmt.Errorf("scheduler: park checkout %s: %w", key, err)
 		}
@@ -76,7 +80,7 @@ func (s *Scheduler) parkCheckouts(ctx context.Context, r *domain.Run, req parkRe
 	return s.parks.SelectParks(ctx, r.ID, req.Generation, wake, keys, receipts)
 }
 
-func (s *Scheduler) parkCheckout(ctx context.Context, key domain.RunID, c artifact.Capture, reason string) (artifact.Receipt, error) {
+func (s *Scheduler) parkCheckout(ctx context.Context, key domain.RunID, c artifact.Capture, req parkRequest) (artifact.Receipt, error) {
 	dir, err := os.MkdirTemp(s.cfg.StateDir, ".park-")
 	if err != nil {
 		return artifact.Receipt{}, err
@@ -97,7 +101,8 @@ func (s *Scheduler) parkCheckout(ctx context.Context, key domain.RunID, c artifa
 	}
 	candidate := artifact.Park{
 		Point:    artifact.Point{Capture: c, Disk: digest, Size: flat.Size},
-		Checkout: key, Reason: cmp.Or(reason, "The server could not verify all the Git work in this sandbox."), Readable: true,
+		Checkout: key, Reason: cmp.Or(req.Reason, "The server could not verify all the Git work in this sandbox."),
+		Readable: !slices.Contains(req.Unreadable, key),
 	}
 	receipt, err := s.parks.ParkCheckout(ctx, s.cfg.StateObjects, candidate, f)
 	return receipt, errors.Join(err, f.Close())
@@ -177,9 +182,13 @@ func (s *Scheduler) checkParkSelection(ctx context.Context, id domain.RunID, req
 		return errIncompletePark
 	}
 	wake := parks[id].Wake
+	if req.Wake != 0 && wake != req.Wake {
+		return errIncompletePark
+	}
 	for _, key := range keys {
 		p := parks[key]
-		if p.Run != id || p.Checkout != key || p.Generation != req.Generation || wake == 0 || p.Wake != wake || !p.At.Equal(req.At) {
+		if p.Run != id || p.Checkout != key || p.Generation != req.Generation || wake == 0 || p.Wake != wake || !p.At.Equal(req.At) ||
+			p.Readable == slices.Contains(req.Unreadable, key) {
 			return errIncompletePark
 		}
 	}

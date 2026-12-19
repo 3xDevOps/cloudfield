@@ -3,6 +3,7 @@ package vm
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -44,6 +45,9 @@ func TestASocketOfAHelperIsReachedInTheHelper(t *testing.T) {
 	r := &Runtime{vms: h.engine}
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	id := HelperID("run-a", ref)
+	if err := r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
 	m, err := r.StartExecPipe(t.Context(), id, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: "acp-1"})
 	if err != nil {
 		t.Fatal(err)
@@ -82,6 +86,9 @@ func TestACommandOfAHelperRunsInTheHelper(t *testing.T) {
 	g.mu.Unlock()
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	place, _ := helperPlace(HelperID("run-a", ref))
+	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), place.id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
 	m, err := h.engine.startExecIn(t.Context(), place, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: "acp-1"}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -107,6 +114,52 @@ func TestACommandOfAHelperRunsInTheHelper(t *testing.T) {
 		if id != guest.MainID && p.spec.Helper != ref {
 			t.Errorf("process %s runs in %+v, want the helper %+v", id, p.spec.Helper, ref)
 		}
+	}
+}
+
+// A server that starts later gives a helper's processes the environment the
+// helper started with. Once the helper is forgotten, or where no server
+// kept its environment, no process of it starts: none gets the VM's
+// environment, which names the session.
+func TestAHelpersEnvironmentOutlivesTheServerThatStartedIt(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
+	id := HelperID("run-a", ref)
+	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
+	later := &Runtime{vms: h.newEngine(filepath.Dir(h.engine.root))}
+	env := func(key string) []string {
+		t.Helper()
+		if _, err := later.StartExecPipe(t.Context(), id, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: key}); err != nil {
+			t.Fatal(err)
+		}
+		g := h.guest("run-a")
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		for pid, p := range g.procs {
+			if pid != guest.MainID && pid != helperMainID(ref) && slices.Contains(p.spec.Argv, "keeper") {
+				got := p.spec.Env
+				delete(g.procs, pid)
+				return got
+			}
+		}
+		t.Fatal("the guest started no keeper")
+		return nil
+	}
+	if got := env("acp-1"); !slices.Contains(got, "AETHER_RUN_ID=run-b") {
+		t.Fatalf("a later server started the helper's process with %v, want the helper's AETHER_RUN_ID=run-b", got)
+	}
+	if kept, err := later.HelperEnvKept(id); err != nil || !kept {
+		t.Fatalf("the helper's environment is kept = %v, %v; want it kept", kept, err)
+	}
+	later.ForgetHelper(id)
+	if kept, err := later.HelperEnvKept(id); err != nil || kept {
+		t.Fatalf("a forgotten helper's environment is kept = %v, %v; want it gone", kept, err)
+	}
+	if _, err := later.StartExecPipe(t.Context(), id, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: "acp-2"}); !errors.Is(err, ErrNoHelperEnv) {
+		t.Fatalf("a process of a helper with no environment kept: %v, want it refused", err)
 	}
 }
 
@@ -157,7 +210,11 @@ func TestACommandOfAHelperIsStoppedWhenItsCallerStopsWaiting(t *testing.T) {
 	g := h.guest("run-a")
 	g.output = map[string]string{"hang": "hang"}
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
-	place, _ := helperPlace(HelperID("run-a", ref))
+	id := HelperID("run-a", ref)
+	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
+	place, _ := helperPlace(id)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
 	defer cancel()
 	if _, _, _, err := h.engine.execIn(ctx, place, []string{"hang"}, ""); !errors.Is(err, context.DeadlineExceeded) {

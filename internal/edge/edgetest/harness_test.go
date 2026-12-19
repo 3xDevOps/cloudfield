@@ -862,6 +862,11 @@ type serverNode struct {
 	// edge is the server's edge-url, the harness's relay origin when
 	// empty.
 	edge string
+	// provisioning is the server's provisioning-file option.
+	provisioning string
+	// firstOwnerLost, when set, has the next start lose the answer of the
+	// call that makes the first member, as a stop right after it would.
+	firstOwnerLost error
 }
 
 func (h *harness) newServer() *serverNode {
@@ -942,7 +947,21 @@ func (s *serverNode) start() {
 			t.Fatal(err)
 		}
 	}
-	agent, err := edgeagent.New(edgeagent.Config{EdgeURL: edgeURL, DataDir: s.dir, HostKey: hostKey, SSH: srv, HTTP: mcp})
+	agentCfg := edgeagent.Config{EdgeURL: edgeURL, DataDir: s.dir, HostKey: hostKey, SSH: srv, HTTP: mcp}
+	if s.provisioning != "" {
+		agentCfg.FirstOwner = srv.FirstOwner(s.provisioning)
+	}
+	if lost := s.firstOwnerLost; lost != nil {
+		s.firstOwnerLost = nil
+		take := agentCfg.FirstOwner
+		agentCfg.FirstOwner = func(ctx context.Context, edgeOwner edgeproto.Account, begun *edgeagent.FirstOwnerUse, begin func(edgeagent.FirstOwnerUse) error) (edgeproto.Account, error) {
+			if _, takeErr := take(ctx, edgeOwner, begun, begin); takeErr != nil {
+				return edgeproto.Account{}, takeErr
+			}
+			return edgeproto.Account{}, lost
+		}
+	}
+	agent, err := edgeagent.New(agentCfg)
 	if err != nil {
 		t.Fatal(err)
 	}
