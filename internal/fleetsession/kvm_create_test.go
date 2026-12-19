@@ -88,12 +88,13 @@ func (g *kvmGuest) boots(want int) (written []string, now string) {
 	}
 }
 
-// A controller's create under its statement makes a real VM in its team's
-// folder, which boots, stops and boots again from its disk with what the
-// create gave its guest, while the VM another team made under the same
-// session, generation, create and call IDs runs on untouched.
-func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
-	dir, kernel, server := os.Getenv("AETHER_VM_TEST_DIR"), os.Getenv("AETHER_VM_TEST_KERNEL"), os.Getenv("AETHER_VM_TEST_SERVER")
+// kvmHouse is a machine over a real VM engine that keeps teams apart, with
+// team A and team B assigned and a link of one controller of each, in no
+// fixed order. Each guest is given a value of its own.
+func kvmHouse(t *testing.T) (h *house, host *vm.Host, dir string, guests []*kvmGuest) {
+	t.Helper()
+	dir = os.Getenv("AETHER_VM_TEST_DIR")
+	kernel, server := os.Getenv("AETHER_VM_TEST_KERNEL"), os.Getenv("AETHER_VM_TEST_SERVER")
 	if dir == "" || kernel == "" || server == "" {
 		t.Skip("set AETHER_VM_TEST_DIR, AETHER_VM_TEST_KERNEL and AETHER_VM_TEST_SERVER to boot real VMs")
 	}
@@ -108,7 +109,7 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	slice := func(team teamkey.Key) string { return "aether-t-" + team.String() + ".slice" }
-	host, err := vm.NewHost(vm.Config{
+	host, err = vm.NewHost(vm.Config{
 		DataDir: dir, Images: images, Monitor: []string{server, vm.MonitorCommand}, Helper: server, MinFreeDisk: -1,
 		HostCheck: func() error { return nil },
 		Teams: &vm.TeamLayout{
@@ -126,7 +127,7 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 
 	// The engine's sockets need a short path, so the machine's data
 	// directory is the engine's and not a folder of the test's own.
-	h := &house{bench: newBench(t), engine: &engine{}, egress: &lists{}, group: &group{}}
+	h = &house{bench: newBench(t), engine: &engine{}, egress: &lists{}, group: &group{}}
 	h.dir, h.statements = dir, true
 	if err = os.MkdirAll(filepath.Join(dir, "host"), 0o700); err != nil {
 		t.Fatal(err)
@@ -153,7 +154,6 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 	t.Cleanup(func() { _ = h.teams.Close() })
 	h.service = h.s.Residents(h.teams)
 
-	var guests []*kvmGuest
 	for team, key := range map[string]ed25519.PrivateKey{teamA: firstOfA, teamB: onlyOfB} {
 		raw := make([]byte, 16)
 		if _, err = rand.Read(raw); err != nil {
@@ -164,6 +164,26 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 			t: t, team: team, key: key, ctx: ctx, token: hex.EncodeToString(raw), reach: h.service.Guests(l, host.VsockPath).(hosttunnel.Dialer),
 		})
 	}
+	return h, host, dir, guests
+}
+
+// asks is the call that asks for g's VM, whose main program writes what
+// it was given and its kernel's boot ID at each start.
+func (g *kvmGuest) asks() *hostpb.CallRequest {
+	return &hostpb.CallRequest{OpId: "op-create", RunId: kvmRun, Generation: 1, Seq: 2, Op: "create", Spec: &hostpb.HostSpec{
+		Image: "docker.io/library/ubuntu:24.04", Tty: true, CpuLimit: 2, MemoryLimitBytes: 1 << 30, PidsLimit: 512,
+		Command: []string{"/bin/sh", "-c", `printf '%s\n' "$GIVEN" >> /root/boots; cat /proc/sys/kernel/random/boot_id >> /root/boots; exec sleep infinity`},
+		Env:     []string{"AETHER_RUN_ID=" + kvmRun, "HOME=/root", "GIVEN=" + g.token}, SecretEnv: []string{"GIVEN"},
+	}}
+}
+
+// A controller's create under its statement makes a real VM in its team's
+// folder, which boots, stops and boots again from its disk with what the
+// create gave its guest, while the VM another team made under the same
+// session, generation, create and call IDs runs on untouched.
+func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
+	h, host, dir, guests := kvmHouse(t)
+	var err error
 	first, second := guests[0], guests[1]
 	// carries is whether an answer holds what either guest alone was given.
 	carries := func(answer any) bool {
@@ -221,11 +241,7 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 			now := time.Now().UTC().Truncate(time.Second)
 			s.IssuedAt, s.CreateBy, s.EndBy = signed.At(now.Add(-10*time.Second)), signed.At(now.Add(50*time.Second)), signed.At(now.Add(time.Hour))
 		})
-		asks[team] = &hostpb.CallRequest{OpId: "op-create", RunId: kvmRun, Generation: 1, Seq: 2, Op: "create", Spec: &hostpb.HostSpec{
-			Image: "docker.io/library/ubuntu:24.04", Tty: true, CpuLimit: 2, MemoryLimitBytes: 1 << 30, PidsLimit: 512,
-			Command: []string{"/bin/sh", "-c", `printf '%s\n' "$GIVEN" >> /root/boots; cat /proc/sys/kernel/random/boot_id >> /root/boots; exec sleep infinity`},
-			Env:     []string{"AETHER_RUN_ID=" + kvmRun, "HOME=/root", "GIVEN=" + g.token}, SecretEnv: []string{"GIVEN"},
-		}}
+		asks[team] = g.asks()
 		reply, createErr := h.service.Create(g.ctx, statements[team], asks[team])
 		if createErr != nil || reply.GetStatus() != hostcall.StatusDone || reply.GetRepeat() || carries(reply) {
 			t.Fatalf("%s: the create: status %q, repeat %t, %v; it carries a value a guest alone was given: %t", team, reply.GetStatus(), reply.GetRepeat(), createErr, carries(reply))
@@ -320,5 +336,93 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 		if carries(string(journal)) {
 			t.Errorf("%s: its journal carries what a guest alone was given", g.team)
 		}
+	}
+}
+
+// Two teams make and start one session ID with different ends. The VM
+// whose end comes is ended by the machine with nothing asked of it by any
+// controller, and is not started again; the other team's runs on, on the
+// boot it had.
+func TestKVMATeamsVMEndsAtItsOwnEnd(t *testing.T) {
+	h, host, _, guests := kvmHouse(t)
+	short, long := guests[0], guests[1]
+	state := func(g *kvmGuest) vm.VM {
+		t.Helper()
+		v, err := host.State(t.Context(), g.team+"-"+kvmRun)
+		if err != nil {
+			t.Fatalf("%s: %v", g.team, err)
+		}
+		return v
+	}
+	boot := func(g *kvmGuest, id string, seq int64) *hostpb.CallReply {
+		t.Helper()
+		reply, err := h.service.Call(g.ctx, &hostpb.CallRequest{OpId: id, RunId: kvmRun, Generation: 1, Seq: seq, Op: "boot"})
+		if err != nil {
+			t.Fatalf("%s: the boot %s: %v", g.team, id, err)
+		}
+		return reply
+	}
+	// The long one is made first: the first create fetches the image, and
+	// the short one's end is counted from after that.
+	ends := map[*kvmGuest]time.Time{}
+	for _, g := range []*kvmGuest{long, short} {
+		now := time.Now().UTC().Truncate(time.Second)
+		ends[g] = now.Add(time.Hour)
+		if g == short {
+			ends[g] = now.Add(90 * time.Second)
+		}
+		statement := h.stated(g.key, g.team, kvmRun, 1, 1, func(s *placementv1.Statement) {
+			s.IssuedAt, s.CreateBy, s.EndBy = signed.At(now.Add(-10*time.Second)), signed.At(now.Add(50*time.Second)), signed.At(ends[g])
+		})
+		reply, err := h.service.Create(g.ctx, statement, g.asks())
+		if err != nil || reply.GetStatus() != hostcall.StatusDone {
+			t.Fatalf("%s: the create: status %q, %v", g.team, reply.GetStatus(), err)
+		}
+		if v := state(g); !v.EndsAt.Equal(ends[g]) {
+			t.Fatalf("%s: its VM ends %s, its statement %s", g.team, v.EndsAt, ends[g])
+		}
+		if reply = boot(g, "op-boot", 3); reply.GetStatus() != hostcall.StatusDone || reply.GetRepeat() {
+			t.Fatalf("%s: the boot: status %q, repeat %t, %q", g.team, reply.GetStatus(), reply.GetRepeat(), reply.GetError())
+		}
+	}
+	ids := map[*kvmGuest]string{}
+	for _, g := range []*kvmGuest{long, short} {
+		written, now := g.boots(1)
+		if written[0] != g.token || written[1] != now {
+			t.Fatalf("%s: its guest was given its own value: %t; the boot it wrote is the one that runs: %t", g.team, written[0] == g.token, written[1] == now)
+		}
+		ids[g] = now
+	}
+
+	// No controller asks anything until the short one's end has come.
+	// systemd then stops the unit, which takes as long as a stop does.
+	for limit := ends[short].Add(vm.StopBound + time.Minute); state(short).UnitActive; time.Sleep(time.Second) {
+		if time.Now().After(limit) {
+			t.Fatalf("%s: its VM still runs %s after its end", short.team, time.Since(ends[short]).Round(time.Second))
+		}
+	}
+	if early := time.Until(ends[short]); early > time.Second {
+		t.Fatalf("%s: its VM was ended %s before its end", short.team, early.Round(time.Second))
+	}
+	if v := state(long); !v.UnitActive {
+		t.Fatalf("%s: its VM does not run after the other team's ended", long.team)
+	}
+	if _, now := long.boots(1); now != ids[long] {
+		t.Errorf("%s: its guest did not run on through the other team's end", long.team)
+	}
+
+	// The boot asked again is answered from its record; another is
+	// refused. Neither starts the VM that ended.
+	if reply := boot(short, "op-boot", 3); reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() {
+		t.Errorf("%s: the boot asked again after the end: status %q, repeat %t", short.team, reply.GetStatus(), reply.GetRepeat())
+	}
+	if reply := boot(short, "op-boot-late", 4); reply.GetStatus() != hostcall.StatusRefused {
+		t.Errorf("%s: a boot after the end: status %q", short.team, reply.GetStatus())
+	}
+	if v := state(short); v.UnitActive || v.Boots != 1 {
+		t.Errorf("%s: its VM after the boots asked past its end: unit active %t, %d boots", short.team, v.UnitActive, v.Boots)
+	}
+	if v := state(long); !v.UnitActive || v.Boots != 1 {
+		t.Errorf("%s: its VM: unit active %t, %d boots", long.team, v.UnitActive, v.Boots)
 	}
 }

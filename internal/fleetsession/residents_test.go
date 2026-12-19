@@ -51,7 +51,7 @@ func (e *engine) did(call, key string) error {
 	return e.failing
 }
 
-func (e *engine) Create(_ context.Context, spec runtime.Spec) error {
+func (e *engine) Create(ctx context.Context, spec runtime.Spec) error {
 	if err := e.did("create", spec.CreationKey); err != nil {
 		return err
 	}
@@ -64,7 +64,7 @@ func (e *engine) Create(_ context.Context, spec runtime.Spec) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.vms = append(e.vms, vm.VM{Key: spec.CreationKey})
+	e.vms = append(e.vms, vm.VM{Key: spec.CreationKey, EndsAt: vm.End(ctx)})
 	return nil
 }
 func (e *engine) Start(_ context.Context, key string) error {

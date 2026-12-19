@@ -11,6 +11,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
 // madeHouse is a machine on which the first controller of team A made the
@@ -216,5 +218,60 @@ func TestNoOtherCallStartsAVM(t *testing.T) {
 	}
 	if got := off.did(); len(got) != 0 {
 		t.Errorf("a start on a machine that takes no statements reached its VMs: %v", got)
+	}
+}
+
+// A create gives the VM it makes the end the checks keep for it, which is
+// its statement's: two teams that make one session ID each get their own.
+func TestACreateGivesItsVMTheEndTheChecksKeep(t *testing.T) {
+	h := newCreateHouse(t)
+	ends := map[string]time.Time{}
+	for _, c := range []struct {
+		team   string
+		host   ed25519.PrivateKey
+		sooner time.Duration
+	}{{teamA, firstOfA, 0}, {teamB, onlyOfB, time.Minute}} {
+		ctx, l := h.on(c.team, c.host)
+		var stated time.Time
+		statement := h.stated(c.host, c.team, "run-8", 1, 1, func(s *placementv1.Statement) {
+			stated = s.EndBy.Add(-c.sooner)
+			s.EndBy = signed.At(stated)
+		})
+		if reply := h.create(ctx, statement, asks("run-8", 1)); reply.GetStatus() != hostcall.StatusDone {
+			t.Fatalf("team %s's create: %v", c.team, reply)
+		}
+		record, ok := h.record(l, "run-8")
+		made, err := h.engine.State(ctx, c.team+"-run-8")
+		if !ok || err != nil || record.EndsAt.IsZero() || !record.EndsAt.Equal(stated) || !made.EndsAt.Equal(record.EndsAt) {
+			t.Errorf("team %s's statement ends %s, the checks' record %s (kept: %t), its VM %s, %v", c.team, stated, record.EndsAt, ok, made.EndsAt, err)
+		}
+		ends[c.team] = made.EndsAt
+	}
+	if ends[teamA].Equal(ends[teamB]) {
+		t.Errorf("both teams' VMs end %s", ends[teamA])
+	}
+}
+
+// A VM that does not end when the checks say it does is not started: one
+// with another end, and one with none.
+func TestAStartOfAVMWithAnotherEndStartsNothing(t *testing.T) {
+	for name, end := range map[string]func(time.Time) time.Time{
+		"another end": func(end time.Time) time.Time { return end.Add(time.Second) },
+		"no end":      func(time.Time) time.Time { return time.Time{} },
+	} {
+		h, ctx := madeHouse(t)
+		h.engine.mu.Lock()
+		for i := range h.engine.vms {
+			if h.engine.vms[i].Key == teamA+"-run-8" {
+				h.engine.vms[i].EndsAt = end(h.engine.vms[i].EndsAt)
+			}
+		}
+		h.engine.mu.Unlock()
+		if reply := h.call(ctx, "op-boot", "run-8", 1, 3, "boot"); reply.GetStatus() != hostcall.StatusRefused || reply.GetState() != nil {
+			t.Errorf("a start of a VM with %s: %v", name, reply)
+		}
+		if got := h.did(); !slices.Equal(got, []string{"create " + teamA + "-run-8"}) {
+			t.Errorf("a start of a VM with %s: the machine's VMs were asked %v", name, got)
+		}
 	}
 }

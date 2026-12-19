@@ -43,7 +43,7 @@ func (f *fakeEngine) record(call, key string) *vm.VM {
 	return f.vms[key]
 }
 
-func (f *fakeEngine) Create(_ context.Context, spec runtime.Spec) error {
+func (f *fakeEngine) Create(ctx context.Context, spec runtime.Spec) error {
 	f.record("create", spec.CreationKey)
 	if f.creating != nil {
 		f.creating <- struct{}{}
@@ -63,7 +63,7 @@ func (f *fakeEngine) Create(_ context.Context, spec runtime.Spec) error {
 		env = append(env, k+"="+v)
 	}
 	slices.Sort(env)
-	f.vms[spec.CreationKey] = &vm.VM{Key: spec.CreationKey, Image: spec.Image, User: spec.User, Env: env, SecretEnv: spec.SecretEnv}
+	f.vms[spec.CreationKey] = &vm.VM{Key: spec.CreationKey, Image: spec.Image, User: spec.User, Env: env, SecretEnv: spec.SecretEnv, EndsAt: vm.End(ctx)}
 	return nil
 }
 

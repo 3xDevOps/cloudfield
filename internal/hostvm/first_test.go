@@ -10,6 +10,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 )
@@ -27,20 +28,35 @@ func (f *teamsFixture) machine(m scheduler.MachineStatus) {
 	f.teams.budget.measure = func() scheduler.MachineStatus { return m }
 }
 
-// made admits and creates run-1 at generation 1 for team, as start does,
-// boots nothing, and returns the answers to the admit and the create.
+// firstEnd is the end made gives its VMs.
+var firstEnd = time.Unix(1_900_000_000, 0)
+
+// made admits and creates run-1 at generation 1 for team, as start does
+// and with firstEnd as the VM's end, boots nothing, and returns the
+// answers to the admit and the create.
 func (f *teamsFixture) made(team teamkey.Key) (admitted, created *hostpb.CallReply) {
 	f.t.Helper()
 	admitted = f.call(team, &hostpb.CallRequest{OpId: "op-admit", RunId: "run-1", Op: "admit", Generation: 1, Seq: 1})
 	if admitted.GetStatus() != hostcall.StatusDone {
 		return admitted, nil
 	}
-	return admitted, f.call(team, &hostpb.CallRequest{OpId: "op-create", RunId: "run-1", Op: "create", Generation: 1, Seq: 2, Spec: hostSpec("run-1"), Reservation: admitted.GetReservation()})
+	created, err := f.teams.Call(vm.EndingAt(onLink(f.t, team), firstEnd), &hostpb.CallRequest{
+		OpId: "op-create", RunId: "run-1", Op: "create", Generation: 1, Seq: 2, Spec: hostSpec("run-1"), Reservation: admitted.GetReservation(),
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return admitted, created
 }
 
 func (f *teamsFixture) firstBoot(team teamkey.Key, id string, seq int64, still func() error) *hostpb.CallReply {
 	f.t.Helper()
-	reply, err := f.teams.Call(FirstBoot(onLink(f.t, team), 1, still), &hostpb.CallRequest{OpId: id, RunId: "run-1", Op: "boot", Generation: 1, Seq: seq})
+	return f.firstBootEnding(team, id, seq, firstEnd, still)
+}
+
+func (f *teamsFixture) firstBootEnding(team teamkey.Key, id string, seq int64, end time.Time, still func() error) *hostpb.CallReply {
+	f.t.Helper()
+	reply, err := f.teams.Call(FirstBoot(onLink(f.t, team), 1, end, still), &hostpb.CallRequest{OpId: id, RunId: "run-1", Op: "boot", Generation: 1, Seq: seq})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -208,8 +224,10 @@ func TestAFirstBootCountsTheRoomItsCreateHoldsOnce(t *testing.T) {
 	if admitted.GetStatus() != hostcall.StatusDone {
 		t.Fatalf("another team's admit once the boot ended = %v", admitted)
 	}
-	created := f.call(teamB, &hostpb.CallRequest{OpId: "op-create", RunId: "run-1", Op: "create", Generation: 1, Seq: 3, Spec: hostSpec("run-1"), Reservation: admitted.GetReservation()})
-	if created.GetStatus() != hostcall.StatusDone {
+	created, err := f.teams.Call(vm.EndingAt(onLink(t, teamB), firstEnd), &hostpb.CallRequest{
+		OpId: "op-create", RunId: "run-1", Op: "create", Generation: 1, Seq: 3, Spec: hostSpec("run-1"), Reservation: admitted.GetReservation(),
+	})
+	if err != nil || created.GetStatus() != hostcall.StatusDone {
 		t.Fatalf("another team's create = %v", created)
 	}
 	if reply := f.firstBoot(teamB, "op-boot", 4, stands); reply.GetStatus() != hostcall.StatusDone {
@@ -372,6 +390,40 @@ func TestStartingCountsItsStartWhenItsHoldRunsOutAsItMeasures(t *testing.T) {
 		}
 		if _, _, err = a.admit("b-run-1/1"); err == nil {
 			t.Errorf("another start was admitted beside it (room for the boot: %t)", room)
+		}
+	}
+}
+
+// A first boot starts only a VM that was made with the end the boot
+// names: not one made with another end, one made with none, or any VM
+// when the boot names none.
+func TestAFirstBootOfAVMWithAnotherEndStartsNothing(t *testing.T) {
+	for name, c := range map[string]struct {
+		// made is the end the VM is made with, and asked the boot's.
+		made, asked time.Time
+	}{
+		"a VM made with another end": {made: firstEnd, asked: firstEnd.Add(time.Second)},
+		"a VM made with no end":      {asked: firstEnd},
+		"a boot that names no end":   {made: firstEnd},
+		"no end at all":              {},
+	} {
+		f := newTeamsFixture(t)
+		admitted := f.call(teamA, &hostpb.CallRequest{OpId: "op-admit", RunId: "run-1", Op: "admit", Generation: 1, Seq: 1})
+		ctx := onLink(t, teamA)
+		if !c.made.IsZero() {
+			ctx = vm.EndingAt(ctx, c.made)
+		}
+		created, err := f.teams.Call(ctx, &hostpb.CallRequest{
+			OpId: "op-create", RunId: "run-1", Op: "create", Generation: 1, Seq: 2, Spec: hostSpec("run-1"), Reservation: admitted.GetReservation(),
+		})
+		if err != nil || created.GetStatus() != hostcall.StatusDone {
+			t.Fatalf("%s: create = %v, %v", name, created, err)
+		}
+		if reply := f.firstBootEnding(teamA, "op-boot", 3, c.asked, stands); reply.GetStatus() != hostcall.StatusRefused || reply.GetState() != nil {
+			t.Errorf("%s: first boot = %v", name, reply)
+		}
+		if got := f.boots(); len(got) != 0 {
+			t.Errorf("%s: the engine was asked %v", name, got)
 		}
 	}
 }
