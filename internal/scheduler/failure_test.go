@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -48,5 +49,86 @@ func TestDeadVMOutranksTheAdapterDisconnect(t *testing.T) {
 	log, err := e.sched.RunConsole(run.ID)
 	if last == nil || last.Evidence != panicLine || err != nil || !strings.Contains(string(log), panicLine) {
 		t.Fatalf("after removal: last interruption %+v, console %q, %v", last, log, err)
+	}
+}
+
+func TestMissingReplacementDoesNotShowThePreviousVMConsole(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t, func(cfg *Config) { cfg.Runtime = vmACPRuntime{cfg.Runtime.(*acpRuntime)} })
+	const run = "run-replaced"
+	if err := e.sched.recordInterruption(run, runtime.Failure{Reason: "VM stopped", Console: []byte(panicLine)}); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.sandboxExit(t.Context(), &supervised{workspaceID: e.ws.ID, runID: run, containerID: "gone"}, -1)
+	if last := e.sched.LastInterruption(run, true); last == nil || !strings.Contains(last.Reason, "disappeared") || last.ConsoleUntil != "" {
+		t.Fatalf("last interruption after the replacement went missing: %+v", last)
+	}
+}
+
+func TestViewerWaitingForReconnectSeesTheSandboxExit(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "first reply", turnEnded("end_turn", 1))
+	if err := e.sched.acp.stopAdapter(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	stream, err := e.sched.ACPSubscribe(run.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Cancel()
+	e.sched.sandboxExit(t.Context(), &supervised{workspaceID: e.ws.ID, runID: run.ID, containerID: "gone", acp: true}, -1)
+	select {
+	case <-stream.Started:
+	case <-time.After(time.Second):
+		t.Fatal("viewer still waiting for an agent that cannot return")
+	}
+	next, err := e.sched.ACPSubscribe(run.ID, stream.Seq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Cancel()
+	if !noticed("Sandbox stopped", "disappeared")(next.Replay) {
+		t.Fatalf("new items after the disconnect: %+v", next.Replay)
+	}
+}
+
+func TestAdapterExitDuringInitializeKeepsTheExitCode(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t)
+	rt.fixture.OnInitialize = func() {
+		exec := rt.all()[0]
+		exec.exitCode.Store(42)
+		_ = exec.agentOut.Close()
+		_ = exec.agentIn.Close()
+	}
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "failure during initialize", noticed("Enhanced agent failed", "code 42"))
+	if got := e.sched.LastInterruption(run.ID, true); got == nil || !strings.Contains(got.Reason, "42") {
+		t.Fatalf("lost exit before initialize: %+v", got)
+	}
+}
+
+type failedDocker struct{ *fakeRuntime }
+
+func (failedDocker) SandboxFailure(context.Context, runtime.ID, int) (runtime.Failure, error) {
+	return runtime.Failure{Reason: "Docker reported exit code 137. The cause is unknown.", CodeOnly: true}, nil
+}
+
+func TestDockerBackgroundExitPreservesCommandOutput(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) { c.Runtime = failedDocker{c.Runtime.(*fakeRuntime)} })
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "build", "fake", domain.LaunchHeadless)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	c := e.rt.byName(string(run.ID))
+	c.output("linker failed\r\n")
+	c.exitNow(137)
+	got := e.waitStoreStatus(t, run.ID, domain.RunFailed)
+	if got.Reason != "agent exited 137: linker failed" {
+		t.Fatalf("failed background command: %q", got.Reason)
 	}
 }

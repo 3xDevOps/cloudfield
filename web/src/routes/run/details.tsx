@@ -702,6 +702,7 @@ export function RunDetails({ run, shown, agent, agentName, room, nav, inset, not
   const condition = useStore((s) => needsYou(run, stateContextOf(s, now))?.id)
   const presented = useRunPresentation(run)
   const showNeeds = waiting > 0 || (condition && condition !== 'checkout-kept')
+  const interrupted = run.status === 'failed' || run.status === 'interrupted' || run.state === 'disconnected' || agentNotRunning(run)
   return (
     <div className="flex flex-col">
       {room.error && !room.errorFromComposer && (
@@ -717,7 +718,7 @@ export function RunDetails({ run, shown, agent, agentName, room, nav, inset, not
             : <ConditionCard run={run} shown={shown} agent={agent} nav={nav} />}
         </Section>
       )}
-      <LastInterruption run={run} inset={inset} />
+      {interrupted && <LastInterruption run={run} inset={inset} />}
       <WaitConditions run={run} inset={inset} />
       <RunBranches run={run} pullRequest={pullRequest} nav={nav} inset={inset} />
       <ChildRuns run={run} inset={inset} />
@@ -725,6 +726,7 @@ export function RunDetails({ run, shown, agent, agentName, room, nav, inset, not
       <Notes run={run} room={room} nav={nav} inset={inset} focus={noteFocus} onFocused={onNoteFocused} wide={notesWide} />
       <RunContext run={run} inset={inset} />
       <Facts run={run} agent={agent} agentName={agentName} inset={inset} cardReason={waiting === 0 && condition && condition !== 'conversation' ? presented.reason : undefined} />
+      {!interrupted && <LastInterruption run={run} inset={inset} />}
     </div>
   )
 }

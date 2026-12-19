@@ -8,6 +8,9 @@ type Failure struct {
 	Reason   string
 	Evidence string
 	Console  []byte
+	// CodeOnly cannot distinguish the agent's own exit from sandbox loss
+	// when the agent is the sandbox's main process.
+	CodeOnly bool
 }
 
 // ConsoleTailBytes bounds the console retained from one stopped VM.

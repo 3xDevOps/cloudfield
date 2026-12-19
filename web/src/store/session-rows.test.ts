@@ -226,8 +226,8 @@ describe('session rows from the item log', () => {
   it('shows dismissed questions and interruption errors whole and clamps unrelated warnings', () => {
     const notice = (severity: string, title: string) => item('notice', 2, { notice: { severity, title, description: 'Why.' } })
     const rows = turnRows(turnOf([notice('warning', 'Codex questions dismissed'), notice('warning', 'Codex question dismissed'),
-      notice('warning', 'Background turn ended'), notice('error', 'Turn interrupted')]))
-    expect(rows.map((row) => row.kind === 'event' && row.full === true)).toEqual([true, true, false, true])
+      notice('warning', 'Background turn ended'), notice('error', 'Turn interrupted'), notice('warning', 'Agent exited')]))
+    expect(rows.map((row) => row.kind === 'event' && row.full === true)).toEqual([true, true, false, true, true])
   })
 
   it('keeps a prompt\'s room images and attached files apart and ignores any other link', () => {

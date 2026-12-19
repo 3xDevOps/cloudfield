@@ -423,7 +423,7 @@ export function latestScreens(rows: SessionRow[]): SessionRow[] {
 
 const frozen = new WeakMap<Turn, SessionRow[]>()
 
-const plainNotice = /^(Codex questions? dismissed|Turn interrupted|Enhanced agent exited|Agent killed|Agent restarted|Sandbox stopped)$/
+const plainNotice = /^(Codex questions? dismissed|Turn interrupted|Enhanced agent exited|Agent connection lost|Agent killed|Agent exited|Agent restarted|Sandbox stopped)$/
 
 export function rowsOfTurn(turn: Turn): SessionRow[] {
   if (!turn.closed) return turnRows(turn)

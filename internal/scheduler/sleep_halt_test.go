@@ -418,18 +418,35 @@ func TestATakeUpWhoseVMDoesNotHaltAgainLeavesItsAgentToTheWake(t *testing.T) {
 	}
 }
 
+type lostHaltVM struct{ *haltRuntime }
+
+func (v lostHaltVM) SandboxFailure(ctx context.Context, id runtime.ID, code int) (runtime.Failure, error) {
+	info, err := v.Inspect(ctx, id)
+	if err != nil || !info.Exited || code != 255 {
+		return runtime.Failure{}, err
+	}
+	return runtime.Failure{Reason: "VM monitor killed by signal 9"}, nil
+}
+
 func TestAVMThatDiedHaltedStartsFromItsDisk(t *testing.T) {
 	t.Parallel()
-	e, hr := newHaltEnv(t, time.Hour)
-	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	e, mr := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
+		return lostHaltVM{&haltRuntime{memoryRuntime: mr}}
+	}, func(cfg *Config) {
+		cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, time.Hour
+	})
+	cid := e.launchVM(t, mr, "say pong", 1<<30)
 	run := e.runOf(t, cid)
 	e.sleepRun(t, run)
-	e.container(t, run).endProcess(137)
+	e.container(t, run).endProcess(255)
 	e.prompt(t, e.sched, run, "after the VM died")
 	if got, _ := e.db.GetRun(t.Context(), run); got.Status.Terminal() || containerState(e.container(t, run)) != "running" {
 		t.Fatalf("the session is %s in a %s VM, want it open and started from its disk", got.Status, containerState(e.container(t, run)))
 	}
 	waitItems(t, e.sched, run, "the wake's notice", noticed("Woke from sleep", "started the session again from its disk"))
+	if last := e.sched.LastInterruption(run, true); last == nil || !strings.Contains(last.Reason, "monitor killed") {
+		t.Fatalf("the cold start lost the sleeping VM's cause: %+v", last)
+	}
 }
 
 // brakedHaltRuntime is haltRuntime on a host whose memory brake froze VMs:

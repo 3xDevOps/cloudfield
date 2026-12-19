@@ -256,11 +256,13 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 		idle.Reason = acpEndedReason + stopped
 	} else {
 		d.s.noteInterruption(context.Background(), entry.workspaceID, entry.runID, failure)
-		detail := cause.Error()
-		if exit == nil || failure.Evidence != "" {
+		title, detail := "Enhanced agent exited", cause.Error()
+		if exit == nil {
+			title = "Agent connection lost"
+		} else if failure.Evidence != "" {
 			detail = failureText(failure) + "\n" + detail
 		}
-		d.notice(entry.runID, "error", "Enhanced agent exited", detail)
+		d.notice(entry.runID, "error", title, detail)
 	}
 	if d.oneShot(entry) {
 		d.endOneShot(entry, r, false, idle)

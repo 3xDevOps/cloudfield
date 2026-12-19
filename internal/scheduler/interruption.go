@@ -150,7 +150,7 @@ func (s *Scheduler) RunConsole(run domain.RunID) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return io.ReadAll(io.LimitReader(f, runtime.ConsoleTailBytes))
 }
 

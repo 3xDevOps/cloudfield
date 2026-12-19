@@ -22,16 +22,17 @@ func TestSandboxFailureDistinguishesMain255FromVMLoss(t *testing.T) {
 	if err != nil || st.Code != 255 {
 		t.Fatalf("wait = %+v, %v", st, err)
 	}
-	if f, err := r.SandboxFailure(ctx, id, st.Code); err != nil || f.Reason != "" || f.Console != nil {
+	f, err := r.SandboxFailure(ctx, id, st.Code)
+	if err != nil || f.Reason != "" || f.Console != nil {
 		t.Fatalf("normal exit misreported as VM loss: %+v, %v", f, err)
 	}
-	if err := r.Start(ctx, id); err != nil {
+	if err = r.Start(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.units.Stop(ctx, unitName(key)); err != nil {
+	if err = h.units.Stop(ctx, unitName(key)); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(h.engine.path(key, monitorExit), []byte("\n{\"code\":137,\"signal\":-1}\n"), 0o600); err != nil {
+	if err = os.WriteFile(h.engine.path(key, monitorExit), []byte("\n{\"code\":137,\"signal\":-1}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// Discover the loss via Inspect after a server restart, not Wait.
@@ -40,7 +41,7 @@ func TestSandboxFailureDistinguishesMain255FromVMLoss(t *testing.T) {
 	if err != nil || !info.Exited {
 		t.Fatalf("inspect = %+v, %v", info, err)
 	}
-	f, err := r.SandboxFailure(ctx, id, info.ExitCode)
+	f, err = r.SandboxFailure(ctx, id, info.ExitCode)
 	if err != nil || !strings.Contains(f.Reason, "code 137") || strings.Contains(f.Reason, "signal") || f.Console == nil {
 		t.Fatalf("hypervisor exit = %+v, %v", f, err)
 	}
@@ -104,7 +105,7 @@ func TestVMFailureRebootBeforeShutdownAndMaskedConsole(t *testing.T) {
 		t.Errorf("console length %d, tail %q", len(f.Console), f.Console[max(0, len(f.Console)-60):])
 	}
 	for _, tt := range []struct{ events, want string }{
-		{`{"event": "rebooting"} {"event":"shutdown"}`, "rebooted"},
+		{`{"event": "rebooting"} {"event":"shutdown"}`, "requested a reboot"},
 		{`{"event":"shutdown"}`, "powered off"},
 	} {
 		if got := vmFailure(nil, []byte(tt.events), &hypervisorExit{}, unitExit{}); !strings.Contains(got.Reason, tt.want) {
@@ -127,6 +128,22 @@ func TestConsoleDoesNotExposeASecretSplitAtTheTailLimit(t *testing.T) {
 	console, err := h.engine.failureConsole(&record{Key: key, SecretEnv: []string{"TOKEN"}, Env: []string{"TOKEN=s3cret"}})
 	if err != nil || len(console) == 0 || bytes.Contains(console, []byte("ret")) {
 		t.Fatalf("partial secret at tail boundary: %q, %v", console[:min(len(console), 8)], err)
+	}
+}
+
+func TestLongWorkspaceSecretKeepsTheConsoleTail(t *testing.T) {
+	h := newHarness(t)
+	const key = "run-a"
+	h.createStarted(key, sessionSpec(key))
+	secret := strings.Repeat("s", 24<<10)
+	const line = "\nKernel panic - not syncing: test fault\n"
+	data := strings.Repeat("x", 3*runtime.ConsoleTailBytes) + secret + line
+	if err := os.WriteFile(h.engine.path(key, consoleLog), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	console, err := h.engine.failureConsole(&record{Key: key, SecretEnv: []string{"TOKEN"}, Env: []string{"TOKEN=" + secret}})
+	if err != nil || !bytes.HasSuffix(console, []byte("***"+line)) || bytes.Contains(console, []byte("ssss")) || len(console) > runtime.ConsoleTailBytes {
+		t.Fatalf("panic evidence lost or secret exposed in %d bytes: %v", len(console), err)
 	}
 }
 

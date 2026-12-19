@@ -35,7 +35,7 @@ func (r *Runtime) SandboxFailure(ctx context.Context, id runtime.ID, code int) (
 	}
 	if _, remote := r.onHost(id); remote {
 		// A host reports only the code, not whether Main returned it.
-		return runtime.Failure{Reason: "Remote VM or main process exited with code 255; cause unknown"}, nil
+		return runtime.Failure{Reason: "Remote VM or main process exited with code 255; cause unknown", CodeOnly: true}, nil
 	}
 	e := r.vms
 	unlock, err := e.lockCtx(ctx, key)
@@ -128,9 +128,10 @@ func vmFailure(console, events []byte, ch *hypervisorExit, unit unitExit) runtim
 	if rebootEvent.Match(events) {
 		// The runtime stops the unit on seeing a reboot; the resulting
 		// shutdown event and process exits are consequences, not causes.
-		f.Reason = "Guest rebooted; cause unknown"
+		f.Reason = "Guest requested a reboot; cause unknown"
+		f.Evidence = kernelLine(console, "reboot: Restarting system")
 		if line := kernelLine(console, "Kernel panic - not syncing:"); line != "" {
-			f.Reason, f.Evidence = "Guest kernel panic caused a reboot", line
+			f.Reason, f.Evidence = "Guest kernel panic stopped the VM", line
 		}
 		return f
 	}
@@ -237,24 +238,26 @@ func kernelLine(console []byte, prefixes ...string) string {
 // Join before masking: a secret or a kernel message can straddle rotation.
 func (e *engine) failureConsole(rec *record) ([]byte, error) {
 	path := e.path(rec.Key, consoleLog)
-	data, cut := fileTail(path, runtime.ConsoleTailBytes)
-	if left := runtime.ConsoleTailBytes - len(data); left > 0 {
+	var secrets []string
+	limit := runtime.ConsoleTailBytes
+	if len(rec.SecretEnv) != 0 {
+		env, err := e.env(rec)
+		if err != nil {
+			return nil, err
+		}
+		secrets = runtime.SecretValues(rec.SecretEnv, env)
+		limit += runtime.MaskOverlap(secrets)
+	}
+	data, cut := fileTail(path, limit)
+	if left := limit - len(data); left > 0 {
 		previous, truncated := fileTail(path+".1", left)
 		if len(previous) > 0 {
 			data, cut = append(previous, data...), truncated
 		}
 	}
-	if len(rec.SecretEnv) != 0 && len(data) != 0 {
-		env, err := e.env(rec)
-		if err != nil {
-			return nil, err
-		}
-		if secrets := runtime.SecretValues(rec.SecretEnv, env); len(secrets) != 0 {
-			// Even an exact fit can start mid-secret if earlier bytes
-			// are in the previous rotation.
-			masked := runtime.MaskSecrets(string(data), cut || len(data) == runtime.ConsoleTailBytes, secrets)
-			data = []byte(masked[max(0, len(masked)-runtime.ConsoleTailBytes):])
-		}
+	if len(secrets) != 0 && len(data) != 0 {
+		masked := runtime.MaskSecrets(string(data), cut || len(data) == limit, secrets)
+		data = []byte(masked[max(0, len(masked)-runtime.ConsoleTailBytes):])
 	}
 	return data, nil
 }

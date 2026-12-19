@@ -386,7 +386,10 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	if exited && !helper && !spare && !releasing && intent.Step == protocol.SandboxStepSave &&
 		(intent.Reason == exitedCompletedReason || strings.HasPrefix(intent.Reason, exitedFailedReasonPrefix)) &&
 		(interactive || code > 128 || code < 0) {
-		if why := s.sandboxExit(ctx, entry.workspaceID, entry.runID, cid, code, enhanced); why != "" {
+		if why := s.sandboxExit(ctx, entry, code); why != "" {
+			if _, output, ok := strings.Cut(intent.Reason, ": "); ok {
+				why += " " + output
+			}
 			intent.Reason = why
 			s.updateEnd(entry, func(i *endIntent) { i.Reason = why })
 		}

@@ -136,6 +136,16 @@ func SecretValues(names, env []string) []string {
 
 const secretMask = "***"
 
+// MaskOverlap is the extra prefix a bounded reader needs when a cut
+// could split a secret. Masking can expand each byte into secretMask.
+func MaskOverlap(secrets []string) int {
+	longest := 0
+	for _, value := range secrets {
+		longest = max(longest, len(value))
+	}
+	return len(secretMask) * longest
+}
+
 // MaskSecrets masks exact values, longest first so a secret holding
 // another is masked whole. A cut at the start may split a secret: the
 // span that could hold its remainder is dropped. That span is measured after

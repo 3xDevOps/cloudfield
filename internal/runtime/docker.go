@@ -1073,7 +1073,7 @@ func (d *Docker) SandboxFailure(ctx context.Context, id ID, code int) (Failure, 
 	if st := info.Container.State; st != nil && !st.Running && st.ExitCode == code && st.OOMKilled {
 		return Failure{Reason: fmt.Sprintf("Docker recorded an out-of-memory kill (exit code %d, OOMKilled=true).", code)}, nil
 	}
-	return Failure{Reason: fmt.Sprintf("Docker reported exit code %d. The cause is unknown.", code)}, nil
+	return Failure{Reason: fmt.Sprintf("Docker reported exit code %d. The cause is unknown.", code), CodeOnly: true}, nil
 }
 
 func dockerWaitError(action string, id ID, err error) error {

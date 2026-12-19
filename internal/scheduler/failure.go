@@ -33,7 +33,11 @@ func failureText(f runtime.Failure) string {
 
 // The adapter must have stopped, but the checkout's save boot must not
 // have started: it would replace the dead guest's serial console.
-func (s *Scheduler) sandboxExit(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, cid runtime.ID, code int, enhanced bool) string {
+func (s *Scheduler) sandboxExit(ctx context.Context, entry *supervised, code int) string {
+	s.mu.Lock()
+	cid, enhanced, interactive := entry.containerID, entry.acp, entry.launchMode.Interactive()
+	s.mu.Unlock()
+	run := entry.runID
 	var failure runtime.Failure
 	if code < 0 {
 		failure.Reason = "The sandbox disappeared without an exit status. The cause is unknown."
@@ -46,13 +50,18 @@ func (s *Scheduler) sandboxExit(ctx context.Context, workspace domain.WorkspaceI
 			slog.Warn("scheduler: read sandbox exit", "run", run, "error", err)
 			if failure.Reason == "" {
 				failure.Reason = fmt.Sprintf("The runtime reported status %d. The cause is unknown.", code)
+				failure.CodeOnly = true
 			}
 		}
 	}
-	if failure.Reason == "" {
+	if failure.Reason == "" || failure.CodeOnly && !interactive {
 		return ""
 	}
-	s.noteInterruption(ctx, workspace, run, failure)
+	// An unreadable or missing sandbox still supersedes the last one.
+	if failure.Console == nil {
+		failure.Console = []byte{}
+	}
+	s.noteInterruption(ctx, entry.workspaceID, run, failure)
 	if enhanced {
 		s.acp.switchNotice(run, "error", "Sandbox stopped", failureText(failure))
 	}
@@ -63,7 +72,7 @@ func (s *Scheduler) sandboxExit(ctx context.Context, workspace domain.WorkspaceI
 // counter can also have advanced because the kernel killed a command.
 func (s *Scheduler) agentExitFailure(target oomTarget, exit *acpkeeper.Exit) runtime.Failure {
 	if exit == nil {
-		return runtime.Failure{Reason: "The agent connection closed without an exit status. The cause is unknown."}
+		return runtime.Failure{Reason: "The agent connection closed. Its exit status is unknown."}
 	}
 	if exit.Signal == 0 {
 		return runtime.Failure{Reason: fmt.Sprintf("The agent exited with code %d.", exit.Code)}

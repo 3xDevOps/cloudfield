@@ -1576,6 +1576,14 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	}
 	if err != nil {
 		close(published)
+		// watch starts only after the conversation opens. An exit frame
+		// can also be what ended initialize, session/new or resume.
+		if exit := r.exit(); exit != nil {
+			failure := d.s.agentExitFailure(oomTarget{cid, entry.workspaceID, runID}, exit)
+			d.s.noteInterruption(context.WithoutCancel(ctx), entry.workspaceID, runID, failure)
+			_, _ = stderr.Write([]byte(exit.Stderr))
+			err = fmt.Errorf("%s %w", failureText(failure), err)
+		}
 		r.release()
 		if how == openTakeUp {
 			return fmt.Errorf("adopt the agent's session: %w", err)
@@ -1982,6 +1990,13 @@ func (d *acpDriver) notice(run domain.RunID, severity, title, description string
 	if err := log.Close(); err != nil {
 		slog.Warn("scheduler: close item log", "run", run, "error", err)
 	}
+	// A viewer may already be waiting for the next live session. A
+	// sandbox exit can leave this notice as the last item indefinitely.
+	d.mu.Lock()
+	if d.opening[run] == nil {
+		d.wakeLocked(run)
+	}
+	d.mu.Unlock()
 }
 
 func (d *acpDriver) record(entry *supervised, change func()) {
