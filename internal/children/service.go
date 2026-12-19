@@ -28,6 +28,10 @@ type Runs interface {
 	// owner on account under permission, takes a VM of its own, or the empty string when it
 	// runs beside parent in parent's VM.
 	HelperPlacement(ctx context.Context, parent *domain.Run, owner domain.MemberID, account domain.Account, harness string, mode domain.LaunchMode, permission domain.Permission, maxLive int) string
+	// PublishHelper publishes the work of run where run runs beside its
+	// parent, and reports whether it does: such a subsession has no
+	// checkout to publish from.
+	PublishHelper(ctx context.Context, run domain.RunID) (bool, error)
 	StopForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error
 	// CloseForParent closes a child as its closed parent's outcome, a
 	// completed one accepted; attached is asked where the close commits,

@@ -18,7 +18,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/devexec"
-	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -164,10 +163,12 @@ func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) 
 	}
 	if spec.Helper.Run != "" {
 		// The VM's environment names its session; the helper's own names
-		// the helper.
-		e.mu.Lock()
-		base = overrideEnv(base, e.helperEnv[HelperID(domain.RunID(key), spec.Helper)])
-		e.mu.Unlock()
+		// the helper, and no process of a helper starts without it.
+		own, kept := rec.HelperEnv[spec.Helper.Run]
+		if !kept {
+			return nil, nil, fmt.Errorf("%w: helper %s of VM %s", ErrNoHelperEnv, spec.Helper.Run, key)
+		}
+		base = overrideEnv(base, own)
 	}
 	spec.Env = overrideEnv(base, spec.Env)
 	if spec.Dir == "" {

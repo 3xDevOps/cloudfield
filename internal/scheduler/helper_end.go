@@ -68,6 +68,8 @@ type helperEnded struct {
 	// Uncommitted is a saving end that left behind what a tree held
 	// beyond its branch.
 	Uncommitted bool
+	// Unpublished is why Head did not reach the workspace's repository.
+	Unpublished error
 	// Discarded is an end that parked a tree with discard after the guest
 	// refused to park it without: the guest then leaves behind the files
 	// no commit holds and the commits the tree's branch does not, and

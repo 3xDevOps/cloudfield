@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // A team's VM gets the value of a variable its spec names in SecretEnv at
@@ -112,4 +113,42 @@ func TestATeamsVMKeepsNamedValuesOnItsDataDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	started("start on the disk as it was written")
+}
+
+// No helper starts in a team's VM: a helper's environment is kept in the
+// VM's record, and the record files of a team's VM stay as they were.
+func TestNoHelperStartsInATeamsVM(t *testing.T) {
+	h := newTeamHarness(t)
+	const key = teamA + "-run-a"
+	spec := sessionSpec(key)
+	spec.SecretEnv = []string{"TOKEN"}
+	h.createStarted(key, spec)
+	r := &Runtime{vms: h.engine}
+	if !r.TeamHost(key) || r.TeamHost("run-a") {
+		t.Fatalf("a team's VM reads as one = %v, a VM of no team = %v", r.TeamHost(key), r.TeamHost("run-a"))
+	}
+	files := func() [2][]byte {
+		t.Helper()
+		var out [2][]byte
+		for i, path := range []string{h.engine.recordPath(key), h.engine.path(key, recordFile)} {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[i] = data
+		}
+		return out
+	}
+	before := files()
+	id := HelperID(key, guest.HelperRef{Run: "run-b", Incarnation: "life"})
+	err := r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"TOKEN=s3cret"}, Cols: 80, Rows: 24})
+	if err == nil || !strings.Contains(err.Error(), "is a team's VM") {
+		t.Fatalf("a helper's main process in a team's VM: %v, want it refused as a team's", err)
+	}
+	if after := files(); !bytes.Equal(after[0], before[0]) || !bytes.Equal(after[1], before[1]) {
+		t.Fatal("a record file of the team's VM changed")
+	}
+	if kept, keptErr := r.HelperEnvKept(id); keptErr != nil || kept {
+		t.Fatalf("the helper's environment is kept = %v, %v; want none", kept, keptErr)
+	}
 }

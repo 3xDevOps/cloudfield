@@ -122,6 +122,10 @@ func (s *Scheduler) helperEndsDue(ctx context.Context, host domain.RunID) {
 // says on the run what that left. False means the end waits for its next
 // try.
 func (s *Scheduler) endHelperSandbox(ctx context.Context, entry *supervised, intent *endIntent) bool {
+	if intent.KeepPlace {
+		s.publishAgentNote(ctx, entry.workspaceID, entry.runID, "", fmt.Sprintf(helperPlaceKeptNote, entry.helper.host))
+		return true
+	}
 	var commit string
 	if intent.Step == protocol.SandboxStepSave {
 		commit = intent.Prefix + taskLine(entry.task)
@@ -174,6 +178,26 @@ func (s *Scheduler) endHelperOfEnded(ctx context.Context, run domain.RunID) erro
 	return nil
 }
 
+// discardHelperCheckout removes what the git engine holds of run, an ended
+// subsession that ran beside its session: the record its branch was
+// published by.
+func (s *Scheduler) discardHelperCheckout(ctx context.Context, run domain.RunID) {
+	if err := s.cfg.Git.DiscardRunCheckout(ctx, run); err != nil {
+		slog.Warn("scheduler: remove the checkout record of an ended subsession", "run", run, "error", err)
+	}
+}
+
+// helperPlaceGone reports that run has no place beside a session any more.
+// A place that cannot be read counts as there.
+func (s *Scheduler) helperPlaceGone(ctx context.Context, run domain.RunID) bool {
+	slot, err := s.cfg.HelperSlots.GetHelperSlot(ctx, run)
+	return errors.Is(err, store.ErrNotFound) || err == nil && slot.State == store.HelperRemoved
+}
+
+// helperPlaceKeptNote is the note on a subsession that ended while its
+// helper was held still: nothing of its tree was touched.
+const helperPlaceKeptNote = "This subsession's tree stays in the sandbox of session %s, which it ran beside. That session's end commits what the tree holds and leaves it on the subsession's branch in its checkout."
+
 // helperKeptNote is the note on a subsession whose session ended with a VM
 // that did not boot: the end keeps that session's checkout, and the
 // helper's tree is on it.
@@ -199,6 +223,13 @@ func helperEndNote(host domain.RunID, ended helperEnded, up bool) string {
 	}
 	if ended.Uncommitted {
 		lines = append(lines, "What this subsession's tree held beyond its branch was not kept: files it had not committed, and commits its branch did not hold. The tree could not be parked with them.")
+	}
+	switch {
+	case !up || ended.Head == "":
+	case ended.Unpublished != nil:
+		lines = append(lines, fmt.Sprintf("It was not published to the workspace's repository: %v.", ended.Unpublished))
+	default:
+		lines = append(lines, "It is published on this subsession's branch in the workspace's repository.")
 	}
 	if len(ended.Kept) > 0 {
 		lines = append(lines, "The home already held these files of its conversations from another session and kept its own: "+strings.Join(ended.Kept, ", ")+".")

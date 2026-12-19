@@ -62,6 +62,9 @@ type endIntent struct {
 	StartAfter  bool             `json:"start_after,omitempty"`
 	LastUsed    time.Time        `json:"last_used,omitzero"`
 	Disk        bool             `json:"disk,omitempty"`
+	// KeepPlace ends a subsession beside its session without ending its
+	// helper: the place and the tree stay for that session's end.
+	KeepPlace bool `json:"keep_place,omitempty"`
 	// Timed marks a timed release (timed_release.go).
 	Timed *timedIntent `json:"timed,omitempty"`
 	Park  *parkRequest `json:"park,omitempty"`
@@ -393,8 +396,12 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		if !s.writeEnd(ctx, entry) {
 			return
 		}
-		if err := s.cfg.Git.DiscardRunCheckout(ctx, entry.runID); err != nil {
-			slog.Warn("scheduler: remove the checkout record of an ended subsession", "run", entry.runID, "error", err)
+		// A place that stays is published from by its session's end, which
+		// needs the record and discards it. That end takes this run's
+		// lifecycle lock, so it ran before this job or runs after it: one
+		// that has closed the place leaves the discard to this job.
+		if !intent.KeepPlace || s.helperPlaceGone(ctx, entry.runID) {
+			s.discardHelperCheckout(ctx, entry.runID)
 		}
 		s.dropRecord(ctx, entry)
 		return

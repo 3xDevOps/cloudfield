@@ -323,7 +323,34 @@ func (e *Engine) publishVM(ctx context.Context, run domain.RunID, meta runMeta) 
 	if err != nil {
 		return "", vmErr(err)
 	}
-	return e.publishVMHead(ctx, run, meta, head)
+	return e.publishVMHead(ctx, run, run, meta, head)
+}
+
+// PublishHelperBranch publishes head as the branch of run, a subsession
+// that runs beside session host and has no checkout of its own. The commit
+// comes from host's checkout, where the park of run's tree left it, and the
+// branch moves as PublishRunBranch moves a session's.
+func (e *Engine) PublishHelperBranch(ctx context.Context, run, host domain.RunID, head string) (string, error) {
+	meta, err := e.readRunMeta(run)
+	if err != nil {
+		return "", err
+	}
+	// An end's context has no deadline, and the receive's own limit starts
+	// later: a git service that does not answer holds this for one step.
+	step, cancel := context.WithTimeout(ctx, e.vmRecordStep)
+	defer cancel()
+	g, err := e.vmGit(step, host)
+	if err != nil {
+		return "", err
+	}
+	// The guest packs from its checked copy of the checkout's objects, which
+	// a snapshot or a read of HEAD brings up to date. A park moves a ref
+	// that is not HEAD, so no snapshot followed it: this read does, as the
+	// one before a session's own publish.
+	if _, err = g.Head(step, string(host)); err != nil {
+		return "", vmErr(err)
+	}
+	return e.publishVMHead(ctx, run, host, meta, head)
 }
 
 // removeVMCheckout deletes the checkout's disk and identity. Its snapshot
