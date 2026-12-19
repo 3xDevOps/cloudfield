@@ -119,7 +119,7 @@ function Parked({ run, parked, controls, reload }: { run: RunRecord; parked: Par
     <>
       {resume && (
         <Button type="button" size="sm" variant="secondary" aria-disabled={resume.disabled || undefined} onClick={() => !resume.disabled && resume.act()}
-          hint={unreadable ? 'Starts a new sandbox from the last recorded commit' : 'Starts a new sandbox from the parked checkout'}>
+          hint={unreadable ? 'Starts a new sandbox from the session\'s branch' : 'Starts a new sandbox from the parked checkout'}>
           {resume.label}
         </Button>
       )}
@@ -142,7 +142,7 @@ function Parked({ run, parked, controls, reload }: { run: RunRecord; parked: Par
         list={parked.map((park) => <Image key={park.checkout} park={park} named={!one} onExport={one ? undefined : () => save(park)} />)}>
         <p>
           {unreadable
-            ? 'Resume starts a new sandbox from the last recorded commit, without an image the server could not read.'
+            ? 'Resume starts a new sandbox from the session\'s branch, without an image the server could not read.'
             : 'Resume starts a new sandbox from the parked checkout.'}{' '}
           Export downloads the raw disk image as it is. Discard deletes {one ? 'it' : 'them all'} and any work saved only there.
         </p>
@@ -155,7 +155,7 @@ function Parked({ run, parked, controls, reload }: { run: RunRecord; parked: Par
           title={asked.length === 1 ? 'Discard the parked checkout?' : `Discard ${asked.length} parked checkouts?`}
           description={changed
             ? 'What the server keeps parked for this session changed while this was open. Close this, then press Discard… to see what it would delete now.'
-            : `This deletes ${asked.length === 1 ? `the ${totalSize(asked)} disk image` : `the ${asked.length} disk images, ${totalSize(asked)} in all,`} the server parked for this session. Work saved only there exists nowhere else and is deleted with it. The session's next sandbox then starts from Git, at its branch as it stands by then. The server refuses, and deletes nothing, if it still keeps a copy of the checkout that it cannot safely remove. This cannot be undone.`}
+            : `This deletes ${asked.length === 1 ? `the ${totalSize(asked)} disk image` : `the ${asked.length} disk images, ${totalSize(asked)} in all,`} the server parked for this session. Work saved only there exists nowhere else and is deleted with it. The next sandbox starts from the tip of the session's branch. If a checkout is still on the server, nothing is discarded. This cannot be undone.`}
           action={changed ? undefined : 'Discard'}
           pending="Discarding…"
           onConfirm={() => api.runParksDiscard(run.id, asked).finally(reload)}

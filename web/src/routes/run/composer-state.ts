@@ -136,7 +136,7 @@ export const pillHint: Record<Pill, string> = {
 /** Where Resume starts a session's new sandbox from when the server keeps a checkout parked for it, or undefined. */
 function parkedStart(parks?: RunParks): string | undefined {
   if (!parks?.parked.length) return undefined
-  return parks.parked.some((p) => !p.readable) ? 'from the last recorded commit' : 'from the parked checkout'
+  return parks.parked.some((p) => !p.readable) ? 'from the session\'s branch' : 'from the parked checkout'
 }
 
 /**
