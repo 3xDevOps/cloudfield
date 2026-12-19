@@ -7,6 +7,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -113,7 +114,7 @@ func (t *Teams) team(ctx context.Context) (*Service, scope, error) {
 		holds = scopedHolds{sc, t.holds}
 	}
 	journal := filepath.Join(t.dataDir, "teams", key.String(), "host", "journal.jsonl")
-	s, err := newService(scopedEngine{sc, t.engine}, scopedEgress{sc, t.egress}, holds, scopedRoom{sc, t.budget}, t.budget, journal, t.now(),
+	s, err := newService(scopedEngine{sc, t.engine, t}, scopedEgress{sc, t.egress}, holds, scopedRoom{sc, t.budget}, t.budget, journal, t.now(),
 		func(run string) (func(), error) { return t.gate(sc.key(run)) }, true)
 	if err != nil {
 		return nil, scope{}, status.Errorf(codes.Unavailable, "team %s: %v", key, err)
@@ -251,6 +252,7 @@ func (s scope) fits(run string) bool {
 type scopedEngine struct {
 	scope
 	engine Engine
+	teams  *Teams
 }
 
 func (e scopedEngine) Create(ctx context.Context, spec runtime.Spec) error {
@@ -259,7 +261,56 @@ func (e scopedEngine) Create(ctx context.Context, spec runtime.Spec) error {
 }
 
 func (e scopedEngine) Start(ctx context.Context, run string) error {
+	if first, ok := ctx.Value(firstBootKey{}).(firstBoot); ok {
+		leave, err := e.teams.gate(e.key(run))
+		if err != nil {
+			return refusal{err}
+		}
+		defer leave()
+		if err = e.unstarted(ctx, run, first); err != nil {
+			return refusal{err}
+		}
+	}
 	return e.engine.Start(ctx, e.key(run))
+}
+
+// unstarted is why a first boot does not start run's VM now.
+func (e scopedEngine) unstarted(ctx context.Context, run string, first firstBoot) error {
+	key := e.key(run)
+	v, err := e.engine.State(ctx, key)
+	switch {
+	case err != nil:
+		return fmt.Errorf("session %s has no VM this machine can read", run)
+	case v.Partial || v.Booted || v.Boots != 0 || v.Booting || v.Exited || v.Saved || v.UnitActive:
+		return fmt.Errorf("session %s has no VM that was made and has never started", run)
+	}
+	if e.teams.holds != nil {
+		if generation, reasons := e.teams.holds.Of(key); generation == first.generation && len(reasons) > 0 {
+			return fmt.Errorf("session %s is held (%s): it runs only once every hold is released", run, strings.Join(reasons, ", "))
+		}
+	}
+	if err = first.still(); err != nil {
+		return err
+	}
+	return e.teams.budget.starting(key + "/" + strconv.FormatInt(first.generation, 10))
+}
+
+type firstBootKey struct{}
+
+type firstBoot struct {
+	generation int64
+	still      func() error
+}
+
+// FirstBoot is ctx for a boot Call of a VM of generation that starts it
+// only as its first start. The boot asks once it has waited its turn and
+// the group's, just before it starts the VM: the machine's gate is open,
+// and is held until the start has ended; the VM was made whole, has never
+// started and is not held; still returns nil; and the machine has room,
+// counting once the room the VM's create still holds. Any of them failing
+// refuses the boot, which starts nothing.
+func FirstBoot(ctx context.Context, generation int64, still func() error) context.Context {
+	return context.WithValue(ctx, firstBootKey{}, firstBoot{generation, still})
 }
 
 func (e scopedEngine) Stop(ctx context.Context, run string, grace time.Duration) error {

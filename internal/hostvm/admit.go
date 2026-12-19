@@ -155,6 +155,29 @@ func (a *admission) spend(run string, token []byte) error {
 	return nil
 }
 
+// starting refuses the first boot of run's VM when the machine has no room
+// for it, and otherwise holds its room until release. Room the VM's create
+// still holds is the boot's own and is counted once.
+func (a *admission) starting(run string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	starts := uint64(1)
+	if r := a.byRun[run]; r != nil && (r.expires.IsZero() || !a.now().After(r.expires)) {
+		starts = 0
+	}
+	if err := a.room(starts, 0); err != nil {
+		return err
+	}
+	r := a.byRun[run]
+	if r == nil {
+		// No admit's token is this long, and release finds it by its run.
+		r = &reservation{token: "first boot of " + run, run: run, spent: true}
+		a.held[r.token], a.byRun[run] = r, r
+	}
+	r.expires = time.Time{}
+	return nil
+}
+
 // created starts startHold for the boot of run's VM.
 func (a *admission) created(run string) {
 	a.mu.Lock()
