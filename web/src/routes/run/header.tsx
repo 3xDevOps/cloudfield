@@ -538,7 +538,8 @@ export function RunHeader({
     >
       {detached ? <GitCommitHorizontal aria-hidden /> : <GitBranch aria-hidden />}
       <span className="flex min-w-0 font-code @max-[660px]/views:hidden">
-        {prefix && <span className="shrink-0">{prefix}</span>}
+        {/* Shortened, the branch keeps its end, which tells branches apart. */}
+        {prefix && <span className={cn('shrink-0 @max-[860px]/views:hidden', fold.branch && 'hidden')}>{prefix}</span>}
         <span className="min-w-0 truncate [direction:rtl]"><span dir="ltr">{branchName.slice(prefix.length)}</span></span>
       </span>
     </Button>

@@ -170,6 +170,8 @@ export function useWorkbench(config: BenchConfig) {
     if (!focused || (!big && !peek)) return
     const key = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || inOverlay(event.target)) return
+      // Handled here, so the same Escape does not also leave the session.
+      event.preventDefault()
       if (peek) setPeek(false)
       else restore()
     }

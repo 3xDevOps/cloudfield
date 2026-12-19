@@ -550,6 +550,22 @@ describe('run frame', () => {
     expect(changes.closest('[inert]')).toBeNull()
   })
 
+  it('steps back out of an expanded panel with Escape, one layer a press, and stays on the session', () => {
+    wide()
+    follow({ mode: 'acp', acp: true })
+    fireEvent.click(panelSwitch('Changes'))
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Chat', pressed: false }))
+    expect(screen.getByRole('button', { name: 'Hide chat' })).toBeDefined()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.queryByRole('button', { name: 'Hide chat' })).toBeNull()
+    expect(screen.getByRole('button', { name: /^Back to layout/ })).toBeDefined()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.queryByRole('button', { name: /^Back to layout/ })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Expand Changes' })).toBeDefined()
+    expect(useStore.getState().route.name).toBe('run')
+  })
+
   it("slides Changes in from Chat's changes bar as from its switch, at the review the bar asked for, and the bar gives way to it while it is open", () => {
     wide()
     useStore.setState({ diffs: { run_1: { ...initialDiff, snapshots: [diffSnapshot('2026-08-14T10:05:00Z', { files: [{ path: 'a.go', additions: 1, deletions: 0, status: 'added' }] })] } } })

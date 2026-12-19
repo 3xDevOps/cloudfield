@@ -937,6 +937,8 @@ describe('the Enhanced session view', () => {
   })
 
   it('points Details at the docked request instead of repeating it', async () => {
+    // Laid out at the width the observer reports, so the workbench reads its size as settled.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 736, height: 24 }))
     open().unmount()
     const View = lookupRoute('run')!
     const Routed = () => <View params={useStore((s) => s.route.params)} />
