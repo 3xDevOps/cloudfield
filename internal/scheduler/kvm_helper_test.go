@@ -639,6 +639,9 @@ func TestKVMHelperCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if row.HarnessSessionID != "" {
+		t.Fatalf("the subsession records the conversation %s after the cleanup, want none", row.HarnessSessionID)
+	}
 	kvmPublished(t, e, row, first.Head)
 	repo, err := e.cfg.Git.(*gitengine.Engine).InitWorkspaceRepo(ctx, e.ws.ID)
 	if err != nil {
@@ -656,6 +659,14 @@ func TestKVMHelperCleanup(t *testing.T) {
 		}
 	}
 
+	// The harness ends the session's VM alone.
+	t.Cleanup(func() {
+		cctx, ccancel := context.WithTimeout(context.Background(), time.Minute)
+		defer ccancel()
+		if id, findErr := vms.FindByCreationKey(cctx, string(child.ID)); findErr == nil {
+			_ = vms.Destroy(cctx, id)
+		}
+	})
 	if err = e.sched.WakeRun(ctx, child.ID, e.member.ID); err != nil {
 		t.Fatalf("the start a message asks for after the cleanup: %v", err)
 	}
@@ -669,15 +680,21 @@ func TestKVMHelperCleanup(t *testing.T) {
 	if got, want := kvmSh(t, vms, own, e.cfg.WorktreeMount, "cat before-cleanup && git rev-parse HEAD && git status --porcelain"), "made\n"+first.Head; got != want {
 		t.Fatalf("the tree in the subsession's own VM holds %q, want %q", got, want)
 	}
-	if sess := e.sched.acp.session(child.ID); sess == nil || sess.SessionID() == conversation {
-		t.Fatalf("the agent in the subsession's own VM holds the conversation %v, want a new one, not %s", sess, conversation)
-	}
+	// The driver holds the session of the agent that was stopped until the
+	// new agent's is open.
+	var opened string
+	waitFor(t, "the agent in the subsession's own VM to open a conversation other than "+conversation, func() bool {
+		if sess := e.sched.acp.session(child.ID); sess != nil {
+			opened = sess.SessionID()
+		}
+		return opened != "" && opened != conversation
+	})
 	if _, err = e.sched.Inject(ctx, child.ID, e.member.ID, domain.AgentPrompt{Text: "after the cleanup"}, false, nil); err != nil {
 		t.Fatalf("a prompt after the cleanup: %v", err)
 	}
 	waitFor(t, "the turn after the cleanup", func() bool {
 		sess := e.sched.acp.session(child.ID)
-		return sess != nil && acphost.LastItem(sess.Log(), acphost.KindTurnEnd).StopReason == "end_turn"
+		return sess != nil && sess.SessionID() == opened && acphost.LastItem(sess.Log(), acphost.KindTurnEnd).StopReason == "end_turn"
 	})
 }
 
