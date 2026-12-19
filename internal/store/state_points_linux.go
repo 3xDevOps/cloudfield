@@ -141,7 +141,7 @@ func requireDurableWriter(ctx context.Context, tx *sql.Tx) error {
 }
 
 func (d *DB) RecoveryManifests(ctx context.Context) ([]artifact.Digest, error) {
-	rows, err := d.db.QueryContext(ctx, "SELECT manifest FROM state_points")
+	rows, err := d.db.QueryContext(ctx, "SELECT manifest FROM state_points UNION ALL SELECT manifest FROM parked_checkouts")
 	if err != nil {
 		return nil, err
 	}

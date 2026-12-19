@@ -1,14 +1,17 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -1034,5 +1037,55 @@ func TestATimedReleaseTakesNoSessionThatSharesAVM(t *testing.T) {
 		if due.IsZero() || now.Before(due) || hold != want {
 			t.Errorf("timed release of %s: due %v, held by %q; want it past its time and held by %q", run, due, hold, want)
 		}
+	}
+}
+
+// askedParks records the sessions whose saved checkout images are asked
+// for, and holds none.
+type askedParks struct {
+	checkoutParks
+	mu    sync.Mutex
+	asked []domain.RunID
+}
+
+func (p *askedParks) HasParkedCheckouts(ctx context.Context, id domain.RunID) (bool, error) {
+	_, err := p.SelectedParks(ctx, id)
+	return false, err
+}
+
+func (p *askedParks) SelectedParks(_ context.Context, id domain.RunID) (map[domain.RunID]artifact.Park, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.asked = append(p.asked, id)
+	return nil, nil
+}
+
+// A subsession beside its session has no checkout disk, so its start and
+// its end ask for no saved image of one; its session's end does.
+func TestASubsessionsStartAndEndAskForNoSavedCheckoutImage(t *testing.T) {
+	t.Parallel()
+	e, _, _ := newHelperEnv(t)
+	parks := &askedParks{}
+	e.sched.parks = parks
+	parent := e.launchACP(t, "lead the work")
+	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, child.ID)
+	waitItems(t, e.sched, child.ID, "the subsession's turn", turnEnded("end_turn", 1))
+	if err = e.sched.Kill(t.Context(), child.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
+		t.Fatalf("slot after the end = %s, want removed", slot.State)
+	}
+	if err = e.sched.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	parks.mu.Lock()
+	defer parks.mu.Unlock()
+	if !slices.Contains(parks.asked, parent.ID) || slices.Contains(parks.asked, child.ID) {
+		t.Fatalf("saved checkout images were asked for %v, want for session %s and not for subsession %s", parks.asked, parent.ID, child.ID)
 	}
 }
