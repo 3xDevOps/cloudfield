@@ -137,9 +137,18 @@ type Manager struct {
 	// confirm is confirmLimit; tests shorten it.
 	confirm time.Duration
 
-	// mu guards holds and every write of a slice's cgroup.freeze.
+	// mu guards holds, turns and every write of a slice's cgroup.freeze.
 	mu    sync.Mutex
 	holds map[teamkey.Key]*hold
+	turns map[teamkey.Key]*turn
+}
+
+// turn is the right to change one team's slice, held by one Apply at a
+// time from its reading of the slice until its settings are written.
+type turn struct {
+	taken chan struct{}
+	// n is how many Apply calls hold or wait for it.
+	n int
 }
 
 // hold is a slice kept frozen while Apply lowers its cap.
@@ -156,7 +165,10 @@ func New(units Units) *Manager { return NewAt(units, cgroupRoot) }
 // NewAt is New for a control group tree at root, for a test that drives
 // the Manager on a tree of its own.
 func NewAt(units Units, root string) *Manager {
-	return &Manager{units: units, root: root, confirm: confirmLimit, holds: map[teamkey.Key]*hold{}}
+	return &Manager{
+		units: units, root: root, confirm: confirmLimit,
+		holds: map[teamkey.Key]*hold{}, turns: map[teamkey.Key]*turn{},
+	}
 }
 
 // Apply starts team key's slice if it is not there and sets it to shape.
@@ -168,6 +180,10 @@ func NewAt(units Units, root string) *Manager {
 // cannot grow past a reading already taken. A freeze asked for by Freeze,
 // or found on the slice, stays. When the slice does not read frozen in
 // time the cap is not lowered and the error is ErrNotFrozen.
+//
+// Calls for one team take effect one after another, each on the slice as
+// the one before left it; a call that waits for another ends with ctx.
+// Calls for other teams, Freeze and Thaw do not wait.
 func (m *Manager) Apply(ctx context.Context, key teamkey.Key, shape Shape) (err error) {
 	name, err := Name(key)
 	if err != nil {
@@ -180,6 +196,11 @@ func (m *Manager) Apply(ctx context.Context, key teamkey.Key, shape Shape) (err 
 	if err = m.units.Start(ctx, name); err != nil {
 		return err
 	}
+	done, err := m.takeTurn(ctx, key)
+	if err != nil {
+		return fmt.Errorf("team slice: wait to change %s: %w", name, err)
+	}
+	defer done()
 	dir, _ := Path(m.root, key)
 	lowers, first, err := lowersCap(dir, shape.MemoryMaxBytes)
 	if err != nil {
@@ -216,6 +237,32 @@ func (m *Manager) Apply(ctx context.Context, key teamkey.Key, shape Shape) (err 
 		}
 	}
 	return m.units.SetProperties(ctx, name, properties...)
+}
+
+// takeTurn waits for team key's turn and returns what gives it back.
+func (m *Manager) takeTurn(ctx context.Context, key teamkey.Key) (func(), error) {
+	m.mu.Lock()
+	t := m.turns[key]
+	if t == nil {
+		t = &turn{taken: make(chan struct{}, 1)}
+		m.turns[key] = t
+	}
+	t.n++
+	m.mu.Unlock()
+	leave := func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if t.n--; t.n == 0 {
+			delete(m.turns, key)
+		}
+	}
+	select {
+	case t.taken <- struct{}{}:
+		return func() { <-t.taken; leave() }, nil
+	case <-ctx.Done():
+		leave()
+		return nil, ctx.Err()
+	}
 }
 
 // lowersCap reports whether limit is a memory cap under the one the slice

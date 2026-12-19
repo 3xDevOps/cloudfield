@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,6 +27,7 @@ const (
 type fakeUnits struct {
 	root   string
 	frozen string
+	mu     sync.Mutex
 	calls  []string
 	// onStart runs at the end of each Start and onSet at the start of
 	// each SetProperties, as what the machine does meanwhile.
@@ -32,8 +35,14 @@ type fakeUnits struct {
 	onSet   func()
 }
 
+func (f *fakeUnits) called(call string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, call)
+}
+
 func (f *fakeUnits) Start(ctx context.Context, unit string) error {
-	f.calls = append(f.calls, "start "+unit)
+	f.called("start " + unit)
 	dir := filepath.Join(f.root, runtime.SessionSlice, Parent, unit)
 	if _, err := os.Stat(dir); err != nil {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -52,7 +61,7 @@ func (f *fakeUnits) Start(ctx context.Context, unit string) error {
 }
 
 func (f *fakeUnits) Stop(_ context.Context, unit string) error {
-	f.calls = append(f.calls, "stop "+unit)
+	f.called("stop " + unit)
 	return nil
 }
 
@@ -61,7 +70,7 @@ func (f *fakeUnits) SetProperties(_ context.Context, unit string, properties ...
 	if f.onSet != nil {
 		f.onSet()
 	}
-	f.calls = append(f.calls, "set "+unit+" "+strings.Join(properties, " "))
+	f.called("set " + unit + " " + strings.Join(properties, " "))
 	for _, p := range properties {
 		if v, ok := strings.CutPrefix(p, "MemoryMax="); ok {
 			if v == "infinity" {
@@ -370,6 +379,83 @@ func TestApplyNeedsAReadingToLowerACap(t *testing.T) {
 	events(dir, "populated 1\nfrozen 1\n")
 	if err := m.Apply(ctx, teamA, Shape{MemoryMaxBytes: 2 << 30}); err != nil {
 		t.Fatalf("control: a cap lowered on a slice in use with a reading: %v", err)
+	}
+}
+
+// Two changes to one team's slice take effect in the order they were
+// decided: one decided while the cap was 4 GiB is not written after a
+// later one raised it and the team grew. A change that waits ends with
+// its context, and neither another team nor a freeze waits for it.
+func TestApplyKeepsOneTeamsChangesInOrder(t *testing.T) {
+	const gib = int64(1) << 30
+	ctx := context.Background()
+	m, units, dir := capped(t, "1", 3*gib)
+	four, eight := Shape{MemoryMaxBytes: 4 * gib}, Shape{MemoryMaxBytes: 8 * gib}
+	if err := m.Apply(ctx, teamA, four); err != nil {
+		t.Fatal(err)
+	}
+	number := func(name string) int64 {
+		t.Helper()
+		n, err := strconv.ParseInt(readFile(t, filepath.Join(dir, name)), 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// The same cap is applied again, and systemd is slow to take it.
+	var sets atomic.Int32
+	entered, resume := make(chan struct{}), make(chan struct{})
+	units.onSet = func() {
+		if sets.Add(1) == 1 {
+			close(entered)
+			<-resume
+		}
+	}
+	again := make(chan error, 1)
+	go func() { again <- m.Apply(ctx, teamA, four) }()
+	<-entered
+
+	if err := m.Apply(ctx, teamB, four); err != nil {
+		t.Errorf("another team's slice meanwhile: %v", err)
+	}
+	if err := m.Freeze(ctx, teamA); err != nil {
+		t.Errorf("a freeze of the team meanwhile: %v", err)
+	}
+	if err := m.Thaw(teamA); err != nil || readFile(t, filepath.Join(dir, "cgroup.freeze")) != "0" {
+		t.Errorf("a thaw of the team meanwhile: %v", err)
+	}
+	short, cancel := context.WithTimeout(ctx, m.confirm)
+	defer cancel()
+	if err := m.Apply(short, teamA, eight); !errors.Is(err, context.DeadlineExceeded) || number("memory.max") != 4*gib {
+		t.Errorf("a change that waits past its context: %v, memory.max %d", err, number("memory.max"))
+	}
+
+	// The cap is raised, and under it the team grows past the old one.
+	raised := make(chan error, 1)
+	go func() {
+		err := m.Apply(ctx, teamA, eight)
+		if err == nil {
+			err = os.WriteFile(filepath.Join(dir, "memory.current"), []byte(strconv.FormatInt(5*gib, 10)), 0o644)
+		}
+		raised <- err
+	}()
+	var err error
+	waiting := true
+	select {
+	case err = <-raised:
+		waiting = false
+	case <-time.After(4 * m.confirm):
+	}
+	close(resume)
+	if err = errors.Join(err, <-again); waiting {
+		err = errors.Join(err, <-raised)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if limit, held := number("memory.max"), number("memory.current"); limit < held {
+		t.Fatalf("a cap of %d bytes was written over the %d the slice holds", limit, held)
 	}
 }
 

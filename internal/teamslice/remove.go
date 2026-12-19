@@ -80,6 +80,8 @@ func RemoveTeam(dataDir string, key teamkey.Key, receipt func(entry string) bool
 		}
 		done.Quarantined = append(done.Quarantined, generation+"/"+name)
 	}
+	dropEmpty(root, quarantineDir)
+	_ = root.Remove(quarantineDir)
 	if _, err := root.Lstat(quarantineDir); errors.Is(err, fs.ErrNotExist) {
 		if err := os.Remove(dir); err != nil {
 			return done, fmt.Errorf("team slice: remove team %s: %w", key, err)
@@ -101,6 +103,18 @@ func newGeneration(root *os.Root) (string, error) {
 		return "", err
 	}
 	return name, nil
+}
+
+// dropEmpty removes the folders in dir of root that hold nothing: a
+// removal stopped before its first move leaves one. Remove takes only an
+// empty folder, so one that holds anything stays.
+func dropEmpty(root *os.Root, dir string) {
+	entries, _ := fs.ReadDir(root.FS(), dir)
+	for _, e := range entries {
+		if e.IsDir() {
+			_ = root.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 // Quarantined lists what team key has in quarantine under dataDir, each
@@ -161,6 +175,7 @@ func DeleteQuarantined(dataDir string, key teamkey.Key, entry string) error {
 	if err := root.RemoveAll(filepath.FromSlash(entry)); err != nil {
 		return fmt.Errorf("team slice: %w", err)
 	}
+	dropEmpty(root, ".")
 	// Remove fails on a folder that is not empty, so other quarantined
 	// entries, and a team that has come back to this machine, keep theirs.
 	for _, d := range []string{filepath.Join(quarantine, path.Dir(entry)), quarantine, dir} {
