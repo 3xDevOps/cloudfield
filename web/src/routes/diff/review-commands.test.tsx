@@ -91,7 +91,8 @@ test('copy writes the command to the clipboard when the API exists', async () =>
   fireEvent.click(screen.getByRole('button', { name: `Copy ${command}` }))
 
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(command))
-  expect(toast.success).toHaveBeenCalledWith('Copied')
+  expect(await screen.findByRole('button', { name: 'Copied' })).toBeDefined()
+  expect(toast.success).not.toHaveBeenCalled()
   vi.unstubAllGlobals()
 })
 

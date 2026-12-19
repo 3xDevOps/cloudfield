@@ -86,7 +86,7 @@ function DetailBody({ client, id, onForgotten }: { client: Api; id: string; onFo
       </div>
       {!rule.held && <Versions rule={rule} chain={chain} />}
       {!rule.held && rule.words !== '' && entry && name && (
-        <Button size="sm" variant="ghost" className="-ml-2 self-start text-state-failed coarse:h-11" onClick={askForget} data-forget>
+        <Button size="sm" variant="danger" className="self-start" onClick={askForget} data-forget>
           <Trash2 />Forget the words…
         </Button>
       )}

@@ -3,12 +3,12 @@
 import { memo } from 'react'
 import { describeEvent } from '@/components/event-words'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { typeLabel } from '@/lib/events'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { runLabel } from '@/lib/status'
 import type { Event } from '@/lib/types'
-import { cn, focusRing } from '@/lib/utils'
 import { useStore } from '@/store'
 
 export const FeedEntry = memo(function FeedEntry({ event, runLink = false }: { event: Event; runLink?: boolean }) {
@@ -40,18 +40,15 @@ export const FeedEntry = memo(function FeedEntry({ event, runLink = false }: { e
             {describeEvent(event)}
           </span>
           {run && (
-            <button
-              type="button"
+            <Button
+              variant="quiet"
               onClick={() => navigate('run', { runId: run.id })}
               aria-label={runLabel(run)}
-              title={runLabel(run)}
-              className={cn(
-                focusRing,
-                'col-start-2 row-start-3 min-h-[26px] coarse:min-h-11 min-w-0 max-w-full justify-self-start break-words text-left text-ui-sm text-muted hover:text-text hover:underline @md/feed-entry:col-start-3 @md/feed-entry:row-start-1 @md/feed-entry:row-span-2 @md/feed-entry:justify-self-end',
-              )}
+              hint={runLabel(run)}
+              className="col-start-2 row-start-3 min-h-6.5 min-w-0 max-w-full justify-self-start break-words text-left text-ui-sm font-normal whitespace-normal @md/feed-entry:col-start-3 @md/feed-entry:row-start-1 @md/feed-entry:row-span-2 @md/feed-entry:justify-self-end"
             >
               <span className="line-clamp-2">{runLabel(run)}</span>
-            </button>
+            </Button>
           )}
         </div>
       </div>

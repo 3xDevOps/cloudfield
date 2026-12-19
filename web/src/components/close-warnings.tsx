@@ -203,7 +203,7 @@ function Runs({ ids, onLeave }: { ids: string[]; onLeave: () => void }) {
       {i > 0 && ', '}
       <Button
         variant="link"
-        className="h-auto p-0 text-ui-sm"
+        className="text-ui-sm"
         onClick={() => {
           onLeave()
           navigate('run', { runId: id })

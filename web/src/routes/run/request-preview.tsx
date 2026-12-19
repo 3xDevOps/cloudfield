@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
-import { Copy, ExternalLink, FileText, Globe } from '@/components/icons'
+import { ExternalLink, FileText, Globe } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { CopyButton } from '@/components/ui/copy-button'
 import { CodeBlock } from '@/components/ui/code'
 import { Markdown } from '@/components/ui/markdown'
 import { Clamped } from '@/components/ui/request-card'
 import { RequestRow, RequestRows, RequestSection } from '@/components/ui/request-section'
 import { DiffLines, patchFile } from '@/components/ui/session-blocks'
 import { api } from '@/lib/api'
-import { copyText } from '@/lib/clipboard'
 import { message } from '@/lib/format'
 import { Counts } from '@/routes/diff/patch-view'
 import type { SessionItem, SessionRequest, SessionToolCall } from '@/lib/session-types'
@@ -134,7 +134,7 @@ export function LinkSection({ url }: { url: string }) {
         <a ref={link} href={url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate font-code text-ui-sm text-accent hover:underline">
           {url}
         </a>
-        <Button variant="ghost" size="icon-sm" label="Copy link" onClick={() => void copyText(url, () => link.current)}><Copy /></Button>
+        <CopyButton text={url} label="Copy link" source={link} />
         <Button variant="secondary" size="sm" onClick={() => window.open(url, '_blank', 'noreferrer')}><ExternalLink />Open</Button>
       </div>
     </RequestSection>

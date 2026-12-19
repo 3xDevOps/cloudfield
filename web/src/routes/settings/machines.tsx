@@ -341,7 +341,7 @@ function RefusalRow({ what, refusal }: { what: 'launch' | 'wake'; refusal?: Serv
         <p className="flex min-w-0 items-center gap-1 text-ui-sm text-muted">
           Session
           {known ? (
-            <Button variant="link" size="sm" className="h-auto min-w-0 p-0" onClick={() => navigate('run', { runId: refusal.run_id! })}>
+            <Button variant="link" size="sm" className="min-w-0" onClick={() => navigate('run', { runId: refusal.run_id! })}>
               <span className="truncate">{session}</span>
             </Button>
           ) : (

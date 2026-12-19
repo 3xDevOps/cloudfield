@@ -51,12 +51,12 @@ describe('the context window trigger', () => {
     expect(row.textContent).toContain('1.42')
   })
 
-  it('turns to the needs-you tone from 90 percent', async () => {
+  it('turns to the warning tone from 90 percent', async () => {
     mount({ used: 190_000, size: 200_000 })
     await userEvent.click(trigger(/^Context window/))
     const panel = await screen.findByRole('dialog')
-    expect(within(panel).getByText('95%').getAttribute('data-tone')).toBe('needs-you')
-    expect(within(panel).getByText('10K left').className).toContain('text-state-needs-you')
+    expect(within(panel).getByText('95%').getAttribute('data-tone')).toBe('warning')
+    expect(within(panel).getByText('10K left').className).toContain('text-state-warning')
   })
 
   it('says how far past the window it is, with no free row', async () => {

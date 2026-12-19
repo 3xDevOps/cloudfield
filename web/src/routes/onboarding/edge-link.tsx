@@ -257,16 +257,16 @@ function SignInBody({ signIn: { phase, error, revoked, starting, signIn }, prima
             {phase.login.user_code}
           </span>
           <div className="flex w-full flex-col gap-2 sm:flex-row">
-            <Button ref={primary} className="h-9 sm:flex-1" onClick={() => void copyText(phase.login.user_code, code.current)}>
+            <Button ref={primary} size="lg" className="sm:flex-1" onClick={() => void copyText(phase.login.user_code, code.current)}>
               Copy code
             </Button>
-            <Button variant="secondary" className="h-9 sm:flex-1" onClick={() => window.open(phase.login.verification_uri, '_blank', 'noopener,noreferrer')}>
+            <Button variant="secondary" size="lg" className="sm:flex-1" onClick={() => window.open(phase.login.verification_uri, '_blank', 'noopener,noreferrer')}>
               Open sign-in page
             </Button>
           </div>
         </>
       ) : phase.name === 'signed-out' ? (
-        <Button ref={primary} className="h-9 w-full" disabled={starting} onClick={() => void signIn()}>
+        <Button ref={primary} size="lg" className="w-full" disabled={starting} onClick={() => void signIn()}>
           <GitHub aria-hidden />
           {starting ? 'Signing in…' : error ? 'Sign in again' : 'Sign in with GitHub'}
         </Button>

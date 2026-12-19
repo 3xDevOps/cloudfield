@@ -42,7 +42,8 @@ describe('keybinding table', () => {
   it('writes keys the way this platform reads them', () => {
     expect(formatKeys('$mod+K')).toBe('Ctrl+K')
     expect(formatKeys('$mod+Shift+M')).toBe('Ctrl+Shift+M')
-    expect(formatKeys('g b')).toBe('g then b')
+    expect(formatKeys('g b')).toBe('G then B')
+    expect(formatKeys('n')).toBe('N')
     expect(formatKeys('[Shift]+?')).toBe('?')
     expect(formatKeys('Escape')).toBe('Esc')
     expect(formatKeys('$mod+Enter')).toBe('Ctrl+Enter')

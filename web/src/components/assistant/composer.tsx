@@ -194,7 +194,7 @@ export function AssistantComposer({ textarea, running, dock }: {
               {stopping ? 'Stopping…' : 'Stop'}
             </Button>
           )}
-          <Button size="sm" disabled={busy || !draft.trim() || dictating} hint={coarse ? undefined : `${running ? 'Queue' : 'Send'} (${shortcutLabel('composer-send')} or Enter)`} onClick={() => void send()}>
+          <Button size="sm" disabled={busy || !draft.trim() || dictating} hint={coarse ? undefined : `${running ? 'Queue' : 'Send'} / ${shortcutLabel('composer-send')} or Enter`} onClick={() => void send()}>
             <ArrowUp />
             {busy ? 'Sending…' : running ? 'Queue' : 'Send'}
           </Button>

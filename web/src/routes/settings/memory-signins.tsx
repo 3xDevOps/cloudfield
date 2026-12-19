@@ -75,7 +75,7 @@ export function SignInsPreview({ plan }: { plan: MemberSignInsExportResult }) {
                     <span className="text-ui-sm break-words text-muted">{visible(s.account ? `${s.kind}, ${s.account}` : s.kind)}</span>
                     {(s.dropped ?? 0) > 0 && <span className="text-ui-sm text-muted">{counted(s.dropped!, 'other field')} of its file left out, never copied</span>}
                   </span>
-                  <Badge tone={s.moves ? 'needs-you' : 'neutral'}>{s.moves ? 'Moves' : 'Copy'}</Badge>
+                  <Badge tone={s.moves ? 'warning' : 'neutral'}>{s.moves ? 'Moves' : 'Copy'}</Badge>
                 </InsetListItem>
               ))}
             </InsetList>
@@ -203,7 +203,7 @@ function SignInRow({ s, done }: { s: MemberSignInImport; done: boolean }) {
         <span className="text-ui-sm break-words text-muted">{visible(s.kind)}{s.account && <>; the file says {visible(s.account)}</>}</span>
         <span className="text-ui-sm break-words text-muted">{words[done ? 1 : 0]}{s.outcome === 'add' ? ' ' : ': '}{action}</span>
       </span>
-      {s.moves && s.outcome === 'add' && <Badge tone="needs-you">Moves</Badge>}
+      {s.moves && s.outcome === 'add' && <Badge tone="warning">Moves</Badge>}
     </InsetListItem>
   )
 }

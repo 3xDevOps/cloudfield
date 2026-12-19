@@ -4,9 +4,9 @@ import { CopyableCommand } from '@/components/copyable-command'
 import { ArrowUpCircle, CircleAlert, LoaderCircle } from '@/components/icons'
 import { desktopBridge } from '@/components/shell/window-bar'
 import { Button } from '@/components/ui/button'
+import { CopyButton } from '@/components/ui/copy-button'
 import { ManualInstall, manualInstallLine, verbatim } from '@/components/update-banner-shared'
 import { api, type Api } from '@/lib/api'
-import { copyText } from '@/lib/clipboard'
 import { message } from '@/lib/format'
 import { savedServers, switchServer } from '@/lib/saved-servers'
 import { cn } from '@/lib/utils'
@@ -169,9 +169,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
           )}
 
           <div className="flex flex-wrap items-center gap-1 border-t border-seam pt-3">
-            <Button size="sm" variant="secondary" onClick={() => void copyText(details, detailsRef.current)}>
-              Copy details
-            </Button>
+            <CopyButton text={details} source={detailsRef} size="sm">Copy details</CopyButton>
             <Button size="sm" variant="secondary" onClick={() => window.location.reload()}>
               Reload
             </Button>

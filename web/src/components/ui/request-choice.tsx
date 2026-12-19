@@ -39,33 +39,25 @@ export function RequestActions({ extras, className, children }: { extras?: React
   )
 }
 
-function Digit({ digit, onFill }: { digit: number; onFill: boolean }) {
-  return (
-    <Kbd size="sm" aria-hidden className={cn('coarse:hidden', onFill && 'border-current/35 text-current')}>
-      {digit}
-    </Kbd>
-  )
-}
-
+/** One answer to a request. The one that lets the work go on is `primary`; a refusal is `secondary`. */
 export function RequestAction({ label, digit, variant = 'secondary', className, disabled, ...props }: Omit<React.ComponentProps<'button'>, 'children'> & {
   label: string
   digit?: number
-  variant?: 'primary' | 'secondary' | 'danger' | 'confirm' | 'quiet'
+  variant?: 'primary' | 'secondary' | 'danger' | 'quiet'
 }) {
   const stale = useStale()
-  const filled = variant === 'primary' || variant === 'danger' || variant === 'confirm'
   return (
     <Button
-      size="md"
+      size="sm"
       variant={variant}
       aria-keyshortcuts={digit ? String(digit) : undefined}
-      className={cn('gap-2', className)}
+      className={className}
       disabled={disabled || stale}
       title={stale ? 'Reconnect to act' : props.title}
       {...props}
     >
       <TextSwap mode="crossfade" layerClassName="whitespace-nowrap">{label}</TextSwap>
-      {digit !== undefined && <Digit digit={digit} onFill={filled} />}
+      {digit !== undefined && <Kbd aria-hidden className="coarse:hidden">{digit}</Kbd>}
     </Button>
   )
 }

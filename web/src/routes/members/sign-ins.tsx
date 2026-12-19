@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Copy, GitHub } from '@/components/icons'
+import { GitHub } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { CopyButton } from '@/components/ui/copy-button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Code } from '@/components/ui/code'
@@ -14,7 +15,6 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { SectionLabel } from '@/components/ui/section-label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { Api } from '@/lib/api'
-import { copyText } from '@/lib/clipboard'
 import { useCountdown } from '@/lib/hooks'
 import { toastFailure } from '@/components/failure'
 import { message, providerName } from '@/lib/format'
@@ -218,10 +218,7 @@ function CopyField({ label, value }: { label: string; value: string }) {
         <code ref={codeRef} tabIndex={0} title={value} className="min-w-0 flex-1 overflow-x-auto whitespace-pre px-1 font-code text-ui-sm leading-5 text-text select-text">
           {value}
         </code>
-        <Button size="sm" variant="ghost" onClick={() => void copyText(value, codeRef.current)}>
-          <Copy aria-hidden />
-          Copy
-        </Button>
+        <CopyButton text={value} source={codeRef} variant="ghost" size="sm">Copy</CopyButton>
       </div>
     </div>
   )

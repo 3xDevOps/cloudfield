@@ -136,7 +136,7 @@ export function Consumers({ stats }: { stats: SystemStats }) {
                         onClick={() => toggle(slice)}
                         className={cn(
                           'h-auto max-w-full min-w-0 justify-start gap-1.5 px-1.5 py-1 text-ui-sm font-normal text-text',
-                          selected?.key === slice.key && 'bg-accent-soft',
+                          selected?.key === slice.key && 'bg-selection',
                         )}
                       >
                         {content}

@@ -70,7 +70,7 @@ export function GeneralSections() {
         <SettingRow
           label="Single-key shortcuts"
           labelFor="settings-single-keys"
-          help={<>Keys such as <Kbd>n</Kbd>, <Kbd>?</Kbd> and <Kbd>g</Kbd> <Kbd>b</Kbd>. Turn off if speech input or a stray key triggers them.</>}
+          help={<>Keys such as <Kbd>N</Kbd>, <Kbd>?</Kbd> and <Kbd>G</Kbd> then <Kbd>B</Kbd>. Turn off if speech input or a stray key triggers them.</>}
           control={<Checkbox id="settings-single-keys" checked={singleKeys} onCheckedChange={(checked) => setSingleKeys(checked === true)} />}
         />
       </SettingsSection>

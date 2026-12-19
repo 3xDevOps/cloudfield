@@ -147,17 +147,19 @@ export function isSingleKey(binding: Keybinding): boolean {
   return !isChord(binding) && pressesOf(binding).every(([, , key]) => String(key).length === 1)
 }
 
-const modifierLabels: Record<string, string> = { Control: 'Ctrl', Meta: '⌘', Alt: 'Alt', Shift: 'Shift' }
+const modifierLabels: Record<string, string> = mac
+  ? { Control: '⌃', Meta: '⌘', Alt: '⌥', Shift: '⇧' }
+  : { Control: 'Ctrl', Meta: 'Meta', Alt: 'Alt', Shift: 'Shift' }
 const keyLabels: Record<string, string> = { Space: 'Space', Escape: 'Esc', Enter: 'Enter', ArrowLeft: '←', ArrowRight: '→', Backslash: '\\' }
 
-/** A tinykeys string as this platform writes it: `⌘K` on macOS, `Ctrl+K`
- * elsewhere, `g then b` for a sequence. Optional modifiers are left out. */
+/** A tinykeys string as this platform writes it: `⌘⇧P` on macOS, `Ctrl+Shift+P`
+ * elsewhere, letters in capitals, `G then B` for a sequence. Optional modifiers are left out. */
 export function formatKeys(keys: string): string {
   return parseKeybinding(keys)
     .map(([required, , key]) => {
-      const name = keyLabels[String(key)] ?? (required.length > 0 ? String(key).replace(/^(Digit|Key)/, '').toUpperCase() : String(key))
-      const parts = [...required.map((modifier) => modifierLabels[modifier] ?? modifier), name]
-      return mac && parts[0] === '⌘' ? `⌘${parts.slice(1).join('+')}` : parts.join('+')
+      const bare = String(key).replace(/^(Digit|Key)/, '')
+      const name = keyLabels[String(key)] ?? (bare.length === 1 ? bare.toUpperCase() : bare)
+      return [...required.map((modifier) => modifierLabels[modifier] ?? modifier), name].join(mac ? '' : '+')
     })
     .join(' then ')
 }

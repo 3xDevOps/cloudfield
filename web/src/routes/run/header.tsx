@@ -286,7 +286,7 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
       {/* What the session costs stays when every other part has gone. */}
       {payer && <PerUseBadge className="shrink-0" payer={compact ? payer.payer : undefined} folded={compact && accountFolded} title={payer.title} />}
       {!narrow && run.permission && run.permission !== 'default' && (
-        <Badge tone={run.permission === 'root' ? 'needs-you' : 'neutral'} className="shrink-0" title={permissions.find((p) => p.value === run.permission)?.detail}>{permissionLabel(run.permission)}</Badge>
+        <Badge tone={run.permission === 'root' ? 'warning' : 'neutral'} className="shrink-0" title={permissions.find((p) => p.value === run.permission)?.detail}>{permissionLabel(run.permission)}</Badge>
       )}
       {!narrow && <AutoAllowBadge run={run} />}
       {!narrow && controls && watch && (
@@ -660,7 +660,7 @@ export function RunHeader({
               variant="ghost"
               size="icon"
               label={detailsOpen ? 'Hide details' : 'Show details'}
-              hint={`Details (${shortcutLabel('run-details')})`}
+              hint={`Details / ${shortcutLabel('run-details')}`}
               aria-expanded={detailsOpen}
               aria-controls="run-details"
               className={cn(detailsOpen && 'bg-hover text-text')}

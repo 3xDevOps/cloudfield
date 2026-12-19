@@ -52,7 +52,7 @@ export function Constellation({ nodes, count, caption, title }: { nodes: Node[];
         return (
           <div key={node.key} className="absolute w-[32%] max-w-80 -translate-1/2" style={{ left: `${x}%`, top: `${y}%` }}>
             <Button variant="secondary" hint={node.label} aria-label={`${node.label}, ${node.detail}`}
-              className={cn('h-auto min-h-16 w-full flex-col items-start gap-1 px-2 py-2 text-left whitespace-normal coarse:h-auto coarse:px-2 @md:flex-row @md:items-center @md:justify-start @md:gap-2 @md:px-3', node.highlight && 'border-accent bg-selection')}
+              className={cn('h-auto min-h-16 w-full flex-col items-start gap-1 px-2 py-2 text-left whitespace-normal coarse:h-auto coarse:px-2 @md:flex-row @md:items-center @md:justify-start @md:gap-2 @md:px-3', node.highlight && 'bg-selection')}
               onClick={node.onSelect}>
               <Icon aria-hidden className="size-3.5 @md:size-4" style={{ color: `var(--series-${series[node.kind]})` }} />
               <span className="flex w-full min-w-0 flex-col gap-0.5">

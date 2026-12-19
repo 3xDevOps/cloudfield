@@ -3,6 +3,7 @@ import type * as React from 'react'
 import { assistantLabel, assistantTriggerID, useAssistantAvailable } from '@/components/assistant/button'
 import { Bell, Ellipsis, List, Plus, Sparkles } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { CountBadge } from '@/components/ui/count-badge'
 import { useUpdateNotice } from '@/components/update-banner'
 import { canLaunch, launchBlocked } from '@/lib/commands'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
@@ -41,8 +42,8 @@ function Tab({ label, icon, active, badge, dot, className, ...props }: Omit<Reac
         <span className="relative flex h-7 w-11 items-center justify-center">
           {icon}
           {badge !== undefined && badge > 0 && (
-            <span aria-hidden className="absolute -top-1 left-6 inline-flex h-4 min-w-4 items-center justify-center rounded-chip bg-state-needs-you px-1 text-ui-xs leading-none font-semibold text-canvas tabular-nums">
-              {badge > 99 ? '99+' : badge}
+            <span aria-hidden className="absolute -top-1 left-6 rounded-full bg-chrome">
+              <CountBadge tone="needs-you">{badge}</CountBadge>
             </span>
           )}
           {dot && <span aria-hidden className="absolute top-0.5 right-2.5 size-2 rounded-full bg-state-needs-you" />}

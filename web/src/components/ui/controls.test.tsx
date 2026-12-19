@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { CountBadge } from '@/components/ui/count-badge'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { Radio, RadioGroup } from '@/components/ui/radio'
@@ -22,12 +23,12 @@ test('an icon-only button is named by its label and shows it as a tooltip', asyn
 
 test('a hint replaces the tooltip text but not the name', async () => {
   render(
-    <Button size="icon" label="Collapse sidebar" hint="Collapse sidebar · Ctrl+B">
+    <Button size="icon" label="Collapse sidebar" hint="Collapse sidebar / Ctrl+B">
       <X />
     </Button>,
   )
   const button = screen.getByRole('button', { name: 'Collapse sidebar' })
-  expect(await hintOn(button)).toBe('Collapse sidebar · Ctrl+B')
+  expect(await hintOn(button)).toBe('Collapse sidebar / Ctrl+B')
 })
 
 test('a text button has no tooltip unless it is given a hint', () => {
@@ -70,20 +71,22 @@ test('an aria-disabled button keeps its tab stop; a disabled one does not', asyn
   expect(document.activeElement).toBe(document.body)
 })
 
-test('buttons size to 28px, 24px small, and 44px on a coarse pointer', () => {
+test('buttons size to 32px, 28px small, 24px in a panel header, and 44px on a coarse pointer', () => {
   render(
     <>
       <Button>Default</Button>
       <Button size="sm">Small</Button>
+      <Button size="header">Header</Button>
       <Button size="icon-sm" label="Tiny">
         <X />
       </Button>
     </>,
   )
   const md = screen.getByRole('button', { name: 'Default' }).className
-  expect(md).toContain('h-7')
+  expect(md).toContain('h-8')
   expect(md).toContain('coarse:h-11')
-  expect(screen.getByRole('button', { name: 'Small' }).className).toContain('h-6')
+  expect(screen.getByRole('button', { name: 'Small' }).className).toContain('h-7')
+  expect(screen.getByRole('button', { name: 'Header' }).className).toContain('rounded-control-sm')
   const tiny = screen.getByRole('button', { name: 'Tiny' }).className
   expect(tiny).toContain('size-6')
   expect(tiny).toContain('coarse:size-11')
@@ -103,8 +106,37 @@ test('the variants paint the tokens the design system names', () => {
   expect(secondary).toContain('shadow-button')
   expect(secondary).toContain('hover:not-aria-disabled:bg-hover')
   const danger = screen.getByRole('button', { name: 'Danger' }).className
-  expect(danger).toContain('bg-state-failed')
-  expect(danger).toContain('text-on-failed')
+  expect(danger).toContain('bg-state-failed-soft')
+  expect(danger).toContain('text-state-failed')
+})
+
+test('a busy button keeps its label, puts a spinner in its icon\'s place and ignores clicks', () => {
+  const onClick = vi.fn()
+  render(
+    <>
+      <Button busy onClick={onClick}><X />Merge</Button>
+      <Button busy>Save</Button>
+    </>,
+  )
+  const merge = screen.getByRole('button', { name: 'Merge' })
+  expect(merge.getAttribute('aria-busy')).toBe('true')
+  expect(merge.querySelectorAll('svg')).toHaveLength(1)
+  expect(merge.querySelector('[data-slot=spinner]')).not.toBeNull()
+  fireEvent.click(merge)
+  expect(onClick).not.toHaveBeenCalled()
+  const save = screen.getByRole('button', { name: 'Save' })
+  expect(save.firstElementChild?.getAttribute('data-slot')).toBe('spinner')
+})
+
+test('the Needs you count reads 99+ past 99 and pops only as it rises', () => {
+  const { rerender } = render(<CountBadge tone="needs-you">{3}</CountBadge>)
+  const count = () => screen.getByText(/^\d+\+?$/)
+  expect(count().className).not.toContain('animate-count-pop')
+  rerender(<CountBadge tone="needs-you">{2}</CountBadge>)
+  expect(count().className).not.toContain('animate-count-pop')
+  rerender(<CountBadge tone="needs-you">{120}</CountBadge>)
+  expect(count().textContent).toBe('99+')
+  expect(count().className).toContain('animate-count-pop')
 })
 
 function ThreeTabs({ look }: { look?: 'underline' | 'segmented' }) {

@@ -149,7 +149,7 @@ function AgentMessages({ run, inset }: { run: RunRecord; inset: boolean }) {
       )}
       <div role="status" className="sticky top-2 z-10 -mb-2 flex h-0 justify-center">
         {waiting > 0 && (
-          <Button size="pill" variant="secondary" className="border-accent shadow-overlay hover:not-aria-disabled:shadow-overlay" onClick={showNew}>
+          <Button size="sm" variant="secondary" className="rounded-full bg-raised shadow-overlay hover:not-aria-disabled:bg-hover" onClick={showNew}>
             <ArrowUp className="text-accent" />
             {waiting === 1 ? '1 new message' : `${waiting} new messages`}
           </Button>
@@ -379,7 +379,7 @@ function ContextLine({ line }: { line: KnowledgeDeliveryLine }) {
   ].filter(Boolean)
   return (
     <li className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5">
-      <Badge className="border border-seam">{line.session ? 'session' : (line.kind ?? 'item')}</Badge>
+      <Badge>{line.session ? 'session' : (line.kind ?? 'item')}</Badge>
       <span className="min-w-0 break-words text-text">{line.title || <Code className="whitespace-nowrap">{line.id}</Code>}</span>
       {line.held_back && (
         <span className="col-start-2 text-muted">

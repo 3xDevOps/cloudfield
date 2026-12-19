@@ -316,7 +316,7 @@ function SendActions({ pill, plain, label, hint, description, disabled, onClick,
 }) {
   const look = pillLook[pill]
   const variant = plain ? 'secondary' : look.variant
-  const tip = [hint ? `${look.label} (${hint})` : look.label, description].filter(Boolean).join('. ')
+  const tip = [hint ? `${look.label} / ${hint}` : look.label, description].filter(Boolean).join('. ')
   const stop = pill === 'interrupt' ? 'Interrupt the agent' : pill === 'stop-waiting' ? 'Stop waiting for background work' : undefined
   const icon = <look.Icon className={cn(stop && 'size-3 fill-current coarse:size-4')} />
   return (
@@ -326,12 +326,12 @@ function SendActions({ pill, plain, label, hint, description, disabled, onClick,
       <Tooltip content={tip}>
         <span className="inline-flex">
           {(pill === 'send' || stop) && label === look.label ? (
-            <Button size="round" variant={variant} label={stop ?? look.label} hint={false} disabled={disabled} onClick={onClick}>
+            <Button size="icon" variant={variant} label={stop ?? look.label} hint={false} disabled={disabled} onClick={onClick}>
               {icon}
             </Button>
           ) : (
             <Button
-              size="pill"
+              size="sm"
               variant={variant}
               hint={false}
               aria-label={stop}

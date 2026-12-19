@@ -806,11 +806,11 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
             {branchStart ? <p aria-label="Target workspace" title={workspace.name} className="truncate text-ui-sm text-muted">In <span className="text-text">{workspace.name}</span></p> : <WorkspaceLine workspace={workspace} />}
           </div>
           {reopened
-            ? <Button variant="ghost" className="text-state-failed hover:not-aria-disabled:text-state-failed" onClick={() => discard(false)}>Delete draft</Button>
+            ? <Button variant="danger" onClick={() => discard(false)}>Delete draft</Button>
             : <Button variant="secondary" onClick={() => discard(false)}>Cancel</Button>}
           <Button type="submit" form="launch-form" aria-describedby={summary ? summaryID : undefined} disabled={launchDisabled}>
             {launchLabel}
-            <Kbd size="sm" aria-hidden className="border-current/35 text-current coarse:hidden">{shortcutLabel('launch-submit')}</Kbd>
+            <Kbd aria-hidden className="coarse:hidden">{shortcutLabel('launch-submit')}</Kbd>
           </Button>
         </DialogFooter>
         <DialogPrimitive.Close asChild>

@@ -115,7 +115,7 @@ export function FilesPane({
             <div className="flex shrink-0 items-center gap-1.5 pt-2 pr-2 pl-tab-2">
               <Button
                 variant="ghost"
-                hint={`Go to file · ${formatKeys(goToFile)}`}
+                hint={`Go to file / ${formatKeys(goToFile)}`}
                 onClick={() => setFinding(true)}
                 className={cn(field, 'min-w-0 flex-1 justify-start font-normal')}
               >

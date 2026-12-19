@@ -15,7 +15,6 @@ import { RequestRows, RequestSection } from '@/components/ui/request-section'
 import { api } from '@/lib/api'
 import type { AssistantConfirmation, AssistantQueueEntry } from '@/lib/assistant-types'
 import { message } from '@/lib/format'
-import { cn } from '@/lib/utils'
 import { useSecondsUntil } from '@/lib/hooks'
 import type { SessionRequest } from '@/lib/session-types'
 import { AcpRequestCard } from '@/routes/run/session-requests'
@@ -206,8 +205,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
               <Button
                 size="md"
                 variant="secondary"
-                className={cn('h-auto min-h-8 w-full min-w-0 justify-start py-1.5 text-left whitespace-normal coarse:h-auto coarse:min-h-11',
-                  rule.suggested && 'border-l-2 border-l-accent bg-accent-soft')}
+                className="h-auto min-h-8 w-full min-w-0 justify-start py-1.5 text-left whitespace-normal coarse:h-auto coarse:min-h-11"
                 disabled={busy !== null}
                 onClick={() => void run('always', () => api.assistantApproveAlways(confirmation.id).then(() => useStore.getState().noteRuleSaved(), (err: unknown) => {
                   // The server may have approved the card before saving the rule failed, and the card is gone by then.

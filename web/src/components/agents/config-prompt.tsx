@@ -1,7 +1,7 @@
 import { useRef, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
+import { CopyButton } from '@/components/ui/copy-button'
 import { CodeBlock } from '@/components/ui/code'
-import { copyText } from '@/lib/clipboard'
 import { configPrompt } from '@/lib/config-prompt'
 import { cn, focusRing } from '@/lib/utils'
 import { useStore } from '@/store'
@@ -41,9 +41,7 @@ export function ConfigPrompt() {
         {configPrompt}
       </CodeBlock>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" onClick={() => void copyText(configPrompt, prompt.current)}>
-          Copy prompt
-        </Button>
+        <CopyButton text={configPrompt} source={prompt} variant="primary" size="sm">Copy prompt</CopyButton>
         <Button size="sm" variant="secondary" onClick={() => navigate('files', { home: 'open' })}>
           Open remote files
         </Button>

@@ -8,7 +8,6 @@ import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { ChevronRight, Columns2, Copy, Network } from '@/components/icons'
-import { CountBadge } from '@/components/ui/count-badge'
 import { OwnerHiddenLine } from '@/components/owner-filter'
 import { ProtectedMark } from '@/components/protected-mark'
 import { ListRow } from '@/components/ui/list-row'
@@ -253,7 +252,7 @@ function Group({ group, expanded, toggled, onToggle }: { group: SidebarGroup; ex
         >
           <ChevronRight className={cn(chevronTurn, expanded && 'rotate-90')} />
           <span className="truncate">{group.label}</span>
-          <CountBadge className="ml-auto">{count}</CountBadge>
+          <span className={cn('ml-auto tabular-nums', group.key === 'needs-you' && 'text-state-needs-you')}>{count}</span>
         </Button>
       </h2>
       <ul id={listID} hidden={!expanded} className={cn(toggled && 'animate-fade-in motion-reduce:animate-none')}>

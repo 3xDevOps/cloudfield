@@ -136,7 +136,7 @@ test('a session can finish successfully without merging its commits', async ({ p
   const planted = await open(page, aether, { check: { warnings: [unmerged] } })
   const row = box(page).getByRole('button', { name: 'Finished · commits not merged into main' })
   await expect(row).toBeVisible()
-  expect((await box(page).boundingBox())!.height).toBeLessThanOrEqual(36)
+  expect((await box(page).boundingBox())!.height).toBeLessThanOrEqual(38)
   await row.click()
   await expect(box(page).getByText('Commits on cloudfield/run-finish-1 are not merged into main. The branch stays.')).toBeVisible()
   await expect(box(page).getByRole('button', { name: 'Close anyway' })).toHaveCount(0)

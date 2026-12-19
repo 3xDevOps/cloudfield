@@ -1,5 +1,6 @@
 import { ChevronsUpDown } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { CountBadge } from '@/components/ui/count-badge'
 import {
   Menu,
   MenuContent,
@@ -36,9 +37,7 @@ export function WorkspaceSwitcher({ needsYou }: { needsYou?: Record<string, numb
     </span>
   )
   const badge = total > 0 && (
-    <span role="img" aria-label={needsYouLabel(total)} className="shrink-0 text-ui-sm font-medium tabular-nums text-state-needs-you">
-      {total}
-    </span>
+    <CountBadge tone="needs-you" role="img" aria-label={needsYouLabel(total)}>{total}</CountBadge>
   )
 
   if (list.length <= 1 && !caps.hasMethod('workspace.list')) {
@@ -73,7 +72,7 @@ export function WorkspaceSwitcher({ needsYou }: { needsYou?: Record<string, numb
                     aria-label={count > 0 ? `${workspace.name}, ${needsYouLabel(count)}` : workspace.name}
                   >
                     <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
-                    {count > 0 && <span className="tabular-nums text-state-needs-you">{count}</span>}
+                    {count > 0 && <CountBadge tone="needs-you" aria-hidden>{count}</CountBadge>}
                   </MenuRadioItem>
                 )
               })}

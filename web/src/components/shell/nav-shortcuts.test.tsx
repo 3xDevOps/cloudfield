@@ -206,7 +206,7 @@ describe('navigation shortcuts', () => {
   it('leaves the shortcuts alone while a tooltip is open', async () => {
     render(<AppShell />)
     const control = screen.getByRole('button', { name: 'Search' })
-    expect(await hintOn(control)).toBe('Search · Ctrl+K')
+    expect(await hintOn(control)).toBe('Search / Ctrl+K')
 
     press('n', control)
 

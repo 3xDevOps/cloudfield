@@ -164,7 +164,7 @@ function RunLink({ runID }: { runID: string }) {
   const navigate = useStore((s) => s.navigate)
   const label = useStore((s) => (s.runs[runID] ? runLabel(s.runs[runID]) : runID))
   return (
-    <Button variant="link" size="sm" className="h-auto min-w-0 max-w-60 p-0" onClick={() => navigate('run', { runId: runID })}>
+    <Button variant="link" size="sm" className="min-w-0 max-w-60" onClick={() => navigate('run', { runId: runID })}>
       <span className="truncate">{label}</span>
     </Button>
   )

@@ -18,7 +18,7 @@ export function AssistantSettingsLink({ children }: { children: React.ReactNode 
     if (sheet) useStore.getState().setAssistantOpen(false)
   }
   return (
-    <Button variant="link" size="sm" className="h-auto p-0" onClick={open}>
+  <Button variant="link" size="sm" onClick={open}>
       {children}
     </Button>
   )

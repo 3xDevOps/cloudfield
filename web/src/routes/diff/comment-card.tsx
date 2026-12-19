@@ -97,7 +97,7 @@ export function CommentCard({
             <Button
               variant="secondary"
               size="sm"
-              hint={coarse ? undefined : `Comment (${formatKeys('$mod+Enter')})`}
+              hint={coarse ? undefined : `Comment / ${formatKeys('$mod+Enter')}`}
               disabled={!draft.trim()}
               onClick={() => close(true)}
             >

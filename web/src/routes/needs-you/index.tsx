@@ -216,7 +216,7 @@ function ToolDecision({ item, allow, deny, onReview, onError, onAnswered }: {
       {locked && busy === null && (
         <p className="text-ui-sm text-muted">
           The answer may have gone through, and the list could not be read again.{' '}
-          <Button size="sm" variant="link" className="h-auto p-0" onClick={() => void unlock()}>Read again</Button>
+     <Button size="sm" variant="link" onClick={() => void unlock()}>Read again</Button>
         </p>
       )}
       {offer && (
@@ -261,8 +261,8 @@ function Decision({ item, onError }: { item: AttentionItem; onError: (error?: st
     const start = request.carry_kind === 'unconfined_start'
     const blocked = start && noDevice
     const answers: DecisionAnswers = {
-      approve: [allow.label, `${allow.label}…`], deny: [deny.label, `${deny.label}…`], denyVariant: 'secondary',
-      approveVariant: blocked ? 'secondary' : start ? 'primary' : undefined, approveBlockedBy: blocked ? whyID : undefined,
+      approve: [allow.label, `${allow.label}…`], deny: [deny.label, `${deny.label}…`],
+      approveVariant: blocked ? 'secondary' : undefined, approveBlockedBy: blocked ? whyID : undefined,
     }
     return (
       <div className="grid gap-2 coarse:gap-3 md:grid-cols-2">

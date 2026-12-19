@@ -53,7 +53,7 @@ export function Column({
   const heading = (
     <>
       <span className="truncate">{label}</span>{' '}
-      <CountBadge>{count + unread}</CountBadge>
+      {column.key === 'needs-you' ? count + unread > 0 && <CountBadge tone="needs-you">{count + unread}</CountBadge> : <CountBadge>{count + unread}</CountBadge>}
     </>
   )
   const body = (

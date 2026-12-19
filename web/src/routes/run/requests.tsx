@@ -44,7 +44,7 @@ export function DeliveryCountdown({ deliverAfter, mail = false }: { deliverAfter
 }
 
 /** A held mail wake is typed or dismissed, not approved or denied. */
-export const mailWakeAnswers: DecisionAnswers = { approve: ['Type it now', 'Typing…'], deny: ['Dismiss', 'Dismissing…'], denyVariant: 'secondary' }
+export const mailWakeAnswers: DecisionAnswers = { approve: ['Type it now', 'Typing…'], deny: ['Dismiss', 'Dismissing…'] }
 
 export function useRunRequests(run: RunRecord, localControl: boolean) {
   const room = useStore((s) => s.roomMessages[run.id] ?? emptyMessages)

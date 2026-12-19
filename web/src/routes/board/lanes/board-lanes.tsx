@@ -440,7 +440,7 @@ function PhoneFilters({ filtersOn, onReset, children }: { filtersOn: number; onR
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant={filtersOn ? 'secondary' : 'ghost'} size="sm" aria-label={filtersOn ? `Filters, ${filtersOn} changed` : 'Filters'} className={cn(filtersOn > 0 && 'text-accent')}>
+        <Button variant={filtersOn ? 'secondary' : 'ghost'} size="sm" aria-label={filtersOn ? `Filters, ${filtersOn} changed` : 'Filters'}>
           <ListFilter />
           Filters
           {filtersOn > 0 && <CountBadge aria-hidden>{filtersOn}</CountBadge>}

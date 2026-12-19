@@ -15,7 +15,6 @@ import { message } from '@/lib/format'
 import { useIsMobile } from '@/lib/breakpoints'
 import { useElementSize } from '@/lib/hooks'
 import type { LinearIssue, LinearTeam } from '@/lib/types'
-import { cn } from '@/lib/utils'
 import { canonicalIssueURL, linearTask } from '@/routes/linear/issues'
 import { LinearStatusIcon } from '@/routes/linear/status-icon'
 import { registerRoute, type RouteProps } from '@/routes/registry'
@@ -51,7 +50,7 @@ function Actions({ issue }: { issue: LinearIssue }) {
       ) : (
         <Button size="sm" variant="secondary" onClick={() => useStore.getState().openLaunchWithTask(linearTask(issue), { identifier: issue.identifier, url: issue.url })}>Start session</Button>
       )}
-      <a className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'gap-1.5')} href={issue.url} target="_blank" rel="noreferrer">
+      <a className={buttonVariants({ variant: 'ghost', size: 'sm' })} href={issue.url} target="_blank" rel="noreferrer">
         <Linear aria-hidden className="size-3.5" />Open in Linear
       </a>
     </span>

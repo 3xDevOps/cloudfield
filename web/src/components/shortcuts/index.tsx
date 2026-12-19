@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import {
   Dialog,
   DialogContent,
@@ -6,6 +7,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useAssistantAvailable } from '@/components/assistant/button'
+import { Kbd } from '@/components/ui/kbd'
 import { SectionLabel } from '@/components/ui/section-label'
 import { useReturnFocus } from '@/lib/hooks'
 import type { KeyScope } from '@/lib/key-scope'
@@ -95,21 +97,15 @@ const localGroups = (assistant: boolean): { name: string; entries: [string, stri
   },
 ]
 
+/** A chord is one cap; a sequence is one cap per press, with "then" between. */
 function ShortcutKeys({ value }: { value: string }) {
-  const parts = value.split(/\+|\s+then\s+/)
   return (
-    <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1 break-words" aria-label={value}>
-      {parts.map((part, index) => (
-        <span key={`${part}-${index}`} className="flex min-w-0 max-w-full flex-wrap items-center gap-1 break-words">
-          {index > 0 && (
-            <span aria-hidden className="text-ui-xs text-muted">
-              {value.includes('then') ? 'then' : '+'}
-            </span>
-          )}
-          <kbd className="inline-flex min-h-[22px] min-w-0 max-w-full items-center justify-center break-words rounded-chip border border-seam bg-chrome px-1 font-code text-ui-xs font-medium leading-4 text-text">
-            {part}
-          </kbd>
-        </span>
+    <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1 pt-px text-ui-xs text-muted" aria-label={value}>
+      {value.split(' then ').map((press, index) => (
+        <Fragment key={`${press}-${index}`}>
+          {index > 0 && <span aria-hidden>then</span>}
+          <Kbd aria-hidden>{press}</Kbd>
+        </Fragment>
       ))}
     </span>
   )

@@ -82,7 +82,7 @@ test('callouts and badges share one tone palette', () => {
   expect(screen.getByText('The remote rejected the branch.').closest('[data-slot="callout"]')?.className).toContain(soft)
   expect(screen.getByRole('button', { name: 'Retry' })).toBeDefined()
   expect(screen.getByText('Failed').className).toContain(soft)
-  expect(screen.getByText('3 sessions').className).toContain(toneClasses('neutral').soft)
+  expect(screen.getByText('3 sessions').className).toContain('bg-soft')
 })
 
 test('a callout row shows its text folded, opens its panel from the arrow, titles a colourless tone in the text colour, sizes nothing on its container by its own width, and has no arrow without a panel', () => {

@@ -1,11 +1,11 @@
 import { useContext, useRef } from 'react'
 import type * as React from 'react'
-import { Bot, Copy, ExternalLink, MessageSquare, X, ZoomIn } from '@/components/icons'
+import { Bot, ExternalLink, MessageSquare, X, ZoomIn } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { CopyButton } from '@/components/ui/copy-button'
 import { Callout } from '@/components/ui/callout'
 import { StatusDot } from '@/components/ui/status-dot'
 import { Tooltip } from '@/components/ui/tooltip'
-import { copyText } from '@/lib/clipboard'
 import { clockTime } from '@/lib/format'
 import { stepTarget } from '@/routes/run/session-rows'
 import { openAgent } from '@/routes/run/subagent-cards'
@@ -162,10 +162,7 @@ export function TraceDetail({
           </Button>
         )}
         {span.command && (
-          <Button size="sm" variant="secondary" onClick={() => void copyText(span.command!, command.current)}>
-            <Copy />
-            Copy command
-          </Button>
+          <CopyButton text={span.command} source={command} size="sm">Copy command</CopyButton>
         )}
       </div>
     </div>

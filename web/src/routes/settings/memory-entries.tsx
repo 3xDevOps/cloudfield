@@ -49,7 +49,7 @@ function EntryRow({ entry, selected, phone, onOpen }: { entry: MemoryEntry; sele
       </span>
       <span aria-hidden className="flex min-w-0 items-center gap-1.5">
         <span className={cn('min-w-0 flex-1 truncate text-ui-sm', selected ? 'text-text' : 'text-muted')}>{second}</span>
-        {badges.map((b) => <Badge key={b} tone={b === 'Quarantined' ? 'needs-you' : 'neutral'}>{b}</Badge>)}
+        {badges.map((b) => <Badge key={b} tone={b === 'Quarantined' ? 'warning' : 'neutral'}>{b}</Badge>)}
       </span>
       <span className="sr-only">{[nameOf(entry.path), memoryDate(entry.updated_at, new Date(), false), ...badges].join(', ')}</span>
     </InsetListItem>

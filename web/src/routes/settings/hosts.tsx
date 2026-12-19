@@ -153,7 +153,7 @@ function FingerprintRow({ host: h, superAdmin }: { host: Host; superAdmin: boole
         : <>Of this machine&apos;s key, as <Code>cloudfield-server host join</Code> printed it.</>}
       control={(
         <>
-          {h.mode === 'joined' && superAdmin && <Badge tone="needs-you" className="bg-transparent ring-1 ring-current ring-inset">Not checked yet</Badge>}
+          {h.mode === 'joined' && superAdmin && <Badge tone="warning">Not checked yet</Badge>}
           <CopyButton text={h.fingerprint} label={`Copy the fingerprint of ${h.name}`} source={text} />
         </>
       )}
@@ -352,7 +352,7 @@ function ReleaseRow({ host: h }: { host: Host }) {
     <SettingRow
       label="Release"
       help={h.needs_update ? "Older than this server's release." : undefined}
-      control={h.needs_update ? <Badge tone="needs-you" className="bg-transparent ring-1 ring-current ring-inset">Needs update</Badge> : null}
+      control={h.needs_update ? <Badge tone="warning">Needs update</Badge> : null}
     >
       <Code className="self-start">{h.release}</Code>
     </SettingRow>

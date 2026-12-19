@@ -156,7 +156,7 @@ export function PhoneLaunchSheet({
           {summary}
         </div>
         {onDelete
-          ? <div className="flex gap-3"><Button type="button" variant="ghost" className="text-state-failed hover:not-aria-disabled:text-state-failed" onClick={onDelete} disabled={disabled}>Delete draft</Button><div className="min-w-0 flex-1">{launch}</div></div>
+          ? <div className="flex gap-3"><Button type="button" variant="danger" onClick={onDelete} disabled={disabled}>Delete draft</Button><div className="min-w-0 flex-1">{launch}</div></div>
           : launch}
       </DialogContent>
     </Dialog>

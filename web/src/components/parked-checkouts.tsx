@@ -130,7 +130,7 @@ function Parked({ run, parked, controls, reload }: { run: RunRecord; parked: Par
         </Button>
       )}
       {(resume || one) && <span aria-hidden className="h-4 w-px bg-seam" />}
-      <Button type="button" size="sm" variant="ghost" className="text-state-failed hover:not-aria-disabled:text-state-failed"
+      <Button type="button" size="sm" variant="danger"
         hint="Asks first, then deletes the parked checkout and the work only it holds" onClick={() => setAsked(parked)}>
         Discard…
       </Button>

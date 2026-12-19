@@ -218,7 +218,7 @@ function SidebarContent({ onHide }: { onHide: () => void }) {
           variant="ghost"
           size="icon"
           label="Hide sidebar"
-          hint={`Hide sidebar · ${shortcutLabel('sidebar')}`}
+          hint={`Hide sidebar / ${shortcutLabel('sidebar')}`}
           onClick={onHide}
         >
           <PanelLeft />
@@ -238,7 +238,7 @@ function SidebarContent({ onHide }: { onHide: () => void }) {
       <div className="flex shrink-0 items-center gap-1 px-2 pb-1">
         <Button
           variant="ghost"
-          hint={`Search · ${shortcutLabel('palette')}`}
+          hint={`Search / ${shortcutLabel('palette')}`}
           onClick={() => togglePalette(true)}
           className={cn(field, 'min-w-20 flex-1 justify-start font-normal')}
         >
