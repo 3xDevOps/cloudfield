@@ -55,6 +55,29 @@ func TestKVMTeamSessionKeepsNamedValuesOnItsDisks(t *testing.T) {
 	sum := sha256.Sum256([]byte(value))
 	digest := hex.EncodeToString(sum[:])
 
+	// The searches below read every file of this VM's data directory. A
+	// file another engine left in the directory the tests share is none
+	// of them.
+	earlier, leftErr := os.MkdirTemp(os.Getenv("AETHER_VM_TEST_DIR"), "earlier-")
+	if leftErr != nil {
+		t.Fatal(leftErr)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(earlier) })
+	if _, leftErr = rand.Read(raw); leftErr != nil {
+		t.Fatal(leftErr)
+	}
+	unrelated := []byte("vmtest-" + hex.EncodeToString(raw))
+	if leftErr = os.WriteFile(filepath.Join(earlier, "left"), unrelated, 0o600); leftErr != nil {
+		t.Fatal(leftErr)
+	}
+	read, leftErr := disk.FilesHolding(dataDir, [][]byte{unrelated}, func(string) bool { return false })
+	if leftErr != nil {
+		t.Fatalf("search the data directory: %v", leftErr)
+	}
+	if len(read) != 0 {
+		t.Fatalf("the search of this VM's data directory reads what another engine left beside it: %s", strings.Join(read, ", "))
+	}
+
 	t.Cleanup(func() { _ = e.destroy(context.Background(), key) })
 	spec := runtime.Spec{
 		Image: "docker.io/library/ubuntu:24.04", CreationKey: key,
