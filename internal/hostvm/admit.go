@@ -179,7 +179,6 @@ func (a *admission) starting(run string) error {
 		r = &reservation{token: "first boot of " + run, run: run, spent: true}
 		a.held[r.token], a.byRun[run] = r, r
 	}
-	r.expires = time.Time{}
 	return nil
 }
 
