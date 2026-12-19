@@ -217,8 +217,10 @@ func TestAHelperInATeamsVMGetsNamedValuesNoRecordHolds(t *testing.T) {
 }
 
 // A team's VM whose data disk no longer holds the values written when it
-// was made starts no process in a helper: the error is
-// runtime.ErrValuesChanged, names no value, and the guest is not asked.
+// was made, or has none, starts no process in a helper: the error is
+// runtime.ErrValuesChanged, names no value, and the guest is not asked. A
+// disk that cannot be opened for another reason is not known to have
+// changed.
 func TestAHelperGetsNoProcessOnceItsVMsValuesChanged(t *testing.T) {
 	h := newTeamHarness(t)
 	const key = teamA + "-run-a"
@@ -235,20 +237,27 @@ func TestAHelperGetsNoProcessOnceItsVMsValuesChanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	disk := rec.Data.Path
 	for _, c := range []struct {
-		name string
-		disk []byte
+		name    string
+		put     func() error
+		changed bool
 	}{
-		{"another value of the same length", bytes.Replace(written, []byte("s3cret"), []byte("0ther!"), 1)},
-		{"a disk cut where the values were", written[:rec.Named.Offset]},
+		{"another value of the same length", func() error {
+			return os.WriteFile(disk, bytes.Replace(written, []byte("s3cret"), []byte("0ther!"), 1), 0o600)
+		}, true},
+		{"a disk cut where the values were", func() error { return os.WriteFile(disk, written[:rec.Named.Offset], 0o600) }, true},
+		{"no file", func() error { return os.Remove(disk) }, true},
+		// A link is never followed, so the open fails with the file there.
+		{"a link in the file's place", func() error { return os.Symlink(filepath.Join(t.TempDir(), "elsewhere"), disk) }, false},
 	} {
-		if err = os.WriteFile(rec.Data.Path, c.disk, 0o600); err != nil {
+		if err = c.put(); err != nil {
 			t.Fatal(err)
 		}
 		spawned := len(h.guest(key).spawned())
 		_, _, _, err = r.Exec(t.Context(), id, []string{"true"}, "")
-		if !errors.Is(err, runtime.ErrValuesChanged) || strings.Contains(err.Error(), "3cret") || strings.Contains(err.Error(), "0ther") {
-			t.Errorf("%s: exec in the helper = %v; want runtime.ErrValuesChanged and no value", c.name, err)
+		if err == nil || errors.Is(err, runtime.ErrValuesChanged) != c.changed || strings.Contains(err.Error(), "3cret") || strings.Contains(err.Error(), "0ther") {
+			t.Errorf("%s: exec in the helper = %v; want a refusal with no value that is runtime.ErrValuesChanged: %v", c.name, err, c.changed)
 		}
 		if got := len(h.guest(key).spawned()) - spawned; got != 0 {
 			t.Errorf("%s: the guest was asked to start %d processes, want none", c.name, got)

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -104,8 +105,8 @@ func (e *engine) env(rec *record) ([]string, error) {
 		return nil, changed
 	}
 	body, err := readAt(rec.Data.Path, rec.Named.Offset, rec.Named.Length)
-	if errors.Is(err, errShortDisk) {
-		return nil, changed
+	if errors.Is(err, errShortDisk) || errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w (%w)", changed, err)
 	}
 	if err != nil {
 		// A read that failed says nothing of what the disk holds.
@@ -150,10 +151,10 @@ func appendBlocks(path string, body []byte) (int64, error) {
 	return offset, err
 }
 
-// readAt reads length bytes at offset of the regular file at path, never
-// through a link.
 var errShortDisk = errors.New("no regular file of that many bytes")
 
+// readAt reads length bytes at offset of the regular file at path, never
+// through a link.
 func readAt(path string, offset, length int64) ([]byte, error) {
 	// The VM's unit could have put a pipe there, which would never open.
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
