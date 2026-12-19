@@ -49,7 +49,9 @@ func (s *Scheduler) captureStoppedState(ctx context.Context, run domain.RunID, c
 				return err
 			}
 		}
-		s.acceptStaged(ctx, r, staged, point, wake)
+		if err := s.acceptStaged(ctx, r, staged, point, wake); err != nil {
+			slog.Info("scheduler: the stopped sandbox's work was not captured; a release boots it", "run", r.ID, "wake", wake, "error", err)
+		}
 		return nil
 	})
 }
