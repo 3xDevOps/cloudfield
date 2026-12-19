@@ -2449,10 +2449,14 @@ two steps:
    (`helperEnder.parked`): a publish that fails holds it with the helper
    held still, to be tried again as an end is. It counts no tries and
    never parks with discard. Where the session ends while the release
-   waits for that next try, the session's end ends the helper as it ends
-   any other: the commit it parks stays on the subsession's branch in
-   the session's checkout, the note on the subsession says so where its
-   publish failed, and the release's next try finds the row `removed`.
+   waits for that next try, the session's end ends the helper by its
+   ordinary rules, below. It parks the commit on the subsession's branch
+   in the session's checkout, or, where the session moved or removed its
+   copy of that branch, under
+   `refs/cloudfield/helpers/<run>/<incarnation>/<branch>`, and the note
+   on the subsession says where the commit is and whether it was
+   published. That checkout lasts as long as the session's end keeps it.
+   The release's next try finds the row `removed`.
 
 The release also clears the conversation the run records, with the note
 an Isolated session's lost conversation gets: the agent kept it in the
@@ -2460,7 +2464,7 @@ helper's home, which went with the helper. The row is then `removed`, the
 place free, and the run open with no sandbox (`sandbox_released_at`) and
 no helper on its record. It is still its parent's subsession: no outcome
 is written and the parent waits on. A message sent once the release is
-recorded is held for the next sandbox.
+done is held for the agent the next sandbox starts.
 
 From there the subsession is a session like any other whose sandbox was
 released. Its next start goes through the ordinary admission and gives it
