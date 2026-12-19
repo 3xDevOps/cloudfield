@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ParkedCheckouts } from '@/components/parked-checkouts'
 import { api } from '@/lib/api'
 import type * as apiModule from '@/lib/api'
@@ -65,6 +65,7 @@ describe('ParkedCheckouts', () => {
     { says: 'another member, even a super admin', over: { self: { ...bob, role: 'super_admin' as const } } },
     { says: 'a server that parks nothing', over: { features: ['sandbox'] } },
     { says: 'a session whose sandbox is up', over: { fields: { sandbox: { state: 'awake' as const } } } },
+    { says: 'another member of a session that is closing', over: { self: bob, fields: { sandbox: { state: 'ending' as const } } } },
   ])('asks the server nothing and shows nothing for $says', async ({ over }) => {
     show({ parked: [parked] }, over)
     await Promise.resolve()
@@ -114,7 +115,7 @@ describe('ParkedCheckouts', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Discard…' }))
     expect(api.runParksDiscard).not.toHaveBeenCalled()
     expect(screen.getByRole('alertdialog').textContent).toContain('Discard 2 parked checkouts?')
-    expect(screen.getByRole('alertdialog').textContent).toContain('This deletes the 2 disk images, 6.0 GB in all, the server parked for this session. Work saved only there exists nowhere else and is deleted with it.')
+    expect(screen.getByRole('alertdialog').textContent).toContain('This deletes the 2 disk images, 6.0 GB in all, the server parked for this session. Work saved only there exists nowhere else and is deleted with it. The session\'s next sandbox then starts from Git, at its branch as it stands by then. The server refuses, and deletes nothing, if it still keeps a copy of the checkout that it cannot safely remove. This cannot be undone.')
     vi.mocked(api.runParks).mockResolvedValue({ parked: [] })
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
     await waitFor(() => expect(api.runParksDiscard).toHaveBeenCalledWith('run_1', [parked, extra]))
@@ -127,6 +128,28 @@ describe('ParkedCheckouts', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Discard…' }))
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
     await waitFor(() => expect(screen.getByRole('alertdialog').textContent).toContain('the parked checkout changed since it was shown; nothing was done'))
+  })
+
+  it('asks again before it discards an image that replaced the one it asked about', async () => {
+    const refusal = 'the parked checkout changed since it was shown; nothing was done. Open the session again to see what the server keeps now'
+    const later = { ...parked, manifest: 'c5'.repeat(32), sha256: '6f'.repeat(32) }
+    vi.mocked(api.runParksDiscard).mockRejectedValueOnce(new Error(refusal))
+    show({ parked: [parked] })
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard…' }))
+    vi.mocked(api.runParks).mockResolvedValue({ parked: [later] })
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    await waitFor(() => expect(screen.getByRole('alertdialog').textContent).toContain(refusal))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull())
+    expect(screen.getByRole('alertdialog').textContent).toContain('What the server keeps parked for this session changed while this was open. Close this, then press Discard… to see what it would delete now.')
+    expect(screen.getByRole('alertdialog').textContent).toContain(refusal)
+    expect(api.runParksDiscard).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard…' }))
+    expect(api.runParksDiscard).toHaveBeenCalledTimes(1)
+    vi.mocked(api.runParks).mockResolvedValue({ parked: [] })
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    await waitFor(() => expect(api.runParksDiscard).toHaveBeenLastCalledWith('run_1', [later]))
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
   })
 
   it('exports by a form post that carries the token in its body, and shows a refusal', async () => {
@@ -164,6 +187,29 @@ describe('ParkedCheckouts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(api.runParksRetry).toHaveBeenCalledWith('run_1'))
     await waitFor(() => expect(api.runParks).toHaveBeenCalledTimes(2))
+  })
+
+  it('keeps the reason and Retry for its member when the session is closed while the park is unfinished', async () => {
+    const banner = () => screen.getByRole('status', { name: 'Parked checkout' })
+    const text = () => banner().textContent?.replace(/\s+/g, ' ') ?? ''
+    const fields = { id: 'run_1', status: 'needs-attention' as const, mode: 'acp' as const, member_id: alice.id }
+    show({ parked: [], incomplete: { retry_at: new Date(Date.now() + 10 * 60_000).toISOString(), reason: 'copy the checkout disk: write /srv/parks/run_1.img: no space left on device' } },
+      { fields: { sandbox: { state: 'releasing' } } })
+    fireEvent.click(await screen.findByRole('button', { name: /Checkout not parked yet/ }))
+    const again = 'copy the checkout disk: write /srv/parks/run_1.img: input/output error'
+    const retryAt = new Date(Date.now() + 20 * 60_000).toISOString()
+    vi.mocked(api.runParks).mockResolvedValue({ parked: [], incomplete: { retry_at: retryAt, reason: again } })
+    const closing = toRecord(run({ ...fields, sandbox: { state: 'ending', step: 'Saving work', error: 'the server could not finish removing the sandbox', retry_at: retryAt } }))
+    act(() => useStore.setState({ runs: { [closing.id]: closing } }))
+    await waitFor(() => expect(text()).toContain(again))
+    expect(api.runParks).toHaveBeenCalledTimes(2)
+    expect(text()).toContain('Retry tries now. The server retries by itself at ')
+    expect(text()).toContain('Closing the session finishes once parking does, and these disks stay on the server until then.')
+    expect(text()).toContain('Only you, the session owner, can see or use this.')
+    expect(text()).not.toContain('Resume')
+    expect(within(banner()).getAllByRole('button').map((b) => b.textContent)).toEqual([expect.stringContaining('Checkout not parked yet'), 'Retry'])
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(api.runParksRetry).toHaveBeenCalledWith('run_1'))
   })
 
   it('offers only Retry while one park is unfinished, whatever else is parked', async () => {

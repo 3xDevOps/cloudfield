@@ -7,7 +7,7 @@
 // for are answered empty. The screenshots land in the test's output
 // directory, dark, at desktop and phone width.
 
-import type { Browser, Page } from '@playwright/test'
+import type { Browser, Locator, Page } from '@playwright/test'
 import { type Aether, expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
@@ -26,6 +26,14 @@ const unfinished = 'copy the checkout disk: write /srv/parks/run-parked-1.img: n
 
 const ownerOnly = 'Only you, the session owner, can see or use this.'
 const kept = `${ownerOnly} The server keeps it until you discard it, a resumed sandbox's work is saved, or the session is deleted.`
+
+/** Whether all of `target` is on screen, with no scroller cutting any of it off. */
+const inView = (target: Locator) => target.evaluate((el) => new Promise<boolean>((resolve) => {
+  new IntersectionObserver(([entry], observer) => {
+    observer.disconnect()
+    resolve(entry.intersectionRatio === 1)
+  }).observe(el)
+}))
 
 type Planted = { url: string; run: Record<string, unknown>; sent: string[]; answer: { parked: unknown[]; incomplete?: Record<string, unknown> } }
 
@@ -143,11 +151,52 @@ test('a parked checkout shows its member the reason, with Resume, Export and Dis
 
   await session.getByRole('button', { name: 'Discard…' }).click()
   const dialog = page.getByRole('alertdialog', { name: 'Discard the parked checkout?' })
-  await expect(dialog).toContainText('This deletes the 3.0 GB disk image the server parked for this session. Work saved only there exists nowhere else and is deleted with it. The session\'s next sandbox starts from its last recorded commit. This cannot be undone.')
+  await expect(dialog).toContainText('This deletes the 3.0 GB disk image the server parked for this session. Work saved only there exists nowhere else and is deleted with it. The session\'s next sandbox then starts from Git, at its branch as it stands by then. The server refuses, and deletes nothing, if it still keeps a copy of the checkout that it cannot safely remove. This cannot be undone.')
   expect(planted.sent).toHaveLength(1)
   await dialog.getByRole('button', { name: 'Discard', exact: true }).click()
   await expect(box(page)).toHaveCount(0)
   expect(planted.sent.at(-1)).toBe(`run.parks.discard ${JSON.stringify({ run_id: 'run-parked-1', parked: [{ checkout: parked.checkout, manifest: parked.manifest }] })}`)
+})
+
+test('five parked checkouts stay inside the phone screen, and a touch scroll reaches the last Export', async ({ aether, browser }, testInfo) => {
+  const five = Array.from({ length: 5 }, (_, n) => ({
+    ...parked, checkout: n ? `run-parked-1-extra-${n}` : parked.checkout, ...(n ? { repo: `service-${n}` } : {}), manifest: `${n}a`.repeat(32), sha256: `${n}e`.repeat(32),
+    reason: `The server could not verify all the Git work in this sandbox: the archive of cloudfield/run-parked-1 lacks commit 5f3e2a1c9b, which refs/heads/cloudfield/run-parked-1-a-long-branch-name-${n} and 14 other refs under refs/cloudfield/carried/ still reach; its pack objects/pack/pack-${`${n}c`.repeat(20)}.pack did not pass its check.`,
+  }))
+  const planted = await plant(aether, { parked: five }, { state: 'none', released_at: ago(20) })
+  const phone = await browser.newContext({ colorScheme: 'dark', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  try {
+    const small = await phone.newPage()
+    await show(small, planted)
+    await small.route('**/api/runs/run-parked-1/parks/**', (route) => {
+      planted.sent.push(`export ${new URL(route.request().url()).pathname}`)
+      return route.fulfill({ status: 409, json: { error: { message: 'the parked checkout changed since it was shown; nothing was done' } } })
+    })
+    const summary = box(small).getByRole('button', { name: /5 checkouts parked.*15 GB kept on the server/ })
+    await summary.tap()
+    const exports = box(small).getByRole('button', { name: 'Export', exact: true })
+    await expect(exports).toHaveCount(5)
+    await expect(box(small)).toBeInViewport({ ratio: 1 })
+    await expect(box(small).getByText(`${ownerOnly} The server keeps them until you discard them, a resumed sandbox's work is saved, or the session is deleted.`)).toBeInViewport({ ratio: 1 })
+    await expect(box(small).getByText('Scroll for more')).toBeVisible()
+    await expect(exports.last()).not.toBeInViewport()
+    await small.screenshot({ path: testInfo.outputPath('parked-checkouts-five-390.png'), animations: 'disabled' })
+
+    const first = (await box(small).getByText(five[0].reason, { exact: true }).boundingBox())!
+    const finger = await phone.newCDPSession(small)
+    for (let swipe = 0; swipe < 10 && !(await inView(exports.last())); swipe++) {
+      await finger.send('Input.synthesizeScrollGesture', { x: first.x + first.width / 2, y: first.y + first.height / 2, yDistance: -200, gestureSourceType: 'touch' })
+    }
+    await expect(exports.last()).toBeInViewport({ ratio: 1 })
+    await expect(summary).toBeInViewport({ ratio: 1 })
+    await expect(box(small)).toBeInViewport({ ratio: 1 })
+    await small.screenshot({ path: testInfo.outputPath('parked-checkouts-five-390-last.png'), animations: 'disabled' })
+    const last = (await exports.last().boundingBox())!
+    await small.touchscreen.tap(last.x + last.width / 2, last.y + last.height / 2)
+    await expect.poll(() => planted.sent).toEqual([`export /api/runs/run-parked-1/parks/${five[4].checkout}/${five[4].manifest}`])
+  } finally {
+    await phone.close()
+  }
 })
 
 test('a park that did not finish offers its member Retry and nothing that touches the disks', async ({ page, aether, browser }, testInfo) => {
