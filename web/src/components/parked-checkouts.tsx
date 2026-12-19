@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { Confirm } from '@/components/confirm'
 import { TriangleAlert } from '@/components/icons'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
@@ -78,13 +79,14 @@ function Row({ title, summary, actions, controls, failure, unfinished = false, l
       >
         {actions}
       </div>
-      <div id={panel} hidden={!open} className="w-full space-y-2 pb-2 pl-5.5 text-ui-sm">
+      {/* The panel has the bound and the list gives way inside it, so shorter lines under the list leave it more room. */}
+      <div id={panel} hidden={!open} className={cn('w-full space-y-2 pb-2 pl-5.5 text-ui-sm', open && list && 'flex max-h-[min(53dvh,28rem)] flex-col')}>
         {open && (
           <>
             {failure && <p role="alert" className="break-words text-state-failed">{failure}</p>}
             {list && (
               // The bottom padding holds the copy button's hit area, which reaches past its row and would count as more to scroll.
-              <div ref={scroller} data-more={more || undefined} className="max-h-[min(28dvh,16rem)] space-y-2 overflow-y-auto overscroll-contain pr-1 pb-1 data-more:[mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]">
+              <div ref={scroller} data-more={more || undefined} className="min-h-0 space-y-2 overflow-y-auto overscroll-contain pr-1 pb-1 data-more:[mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]">
                 {list}
               </div>
             )}
@@ -115,6 +117,9 @@ function Parked({ run, parked, controls, reload }: { run: RunRecord; parked: Par
   // Two images of one checkout are one parked checkout.
   const checkouts = new Set(parked.map((p) => p.checkout)).size
   const size = totalSize(parked)
+  // Beside an image the server could not read, each row says what Resume does with its own.
+  const labelled = !one && unread > 0
+  const shared = !one && parked.every((p) => p.reason === parked[0]!.reason)
   const save = (park: ParkedCheckout) => {
     setFailure('')
     exportPark(run.id, park, (said) => {
@@ -147,16 +152,30 @@ function Parked({ run, parked, controls, reload }: { run: RunRecord; parked: Par
       <Row title={checkouts === 1 ? 'Checkout parked' : `${checkouts} checkouts parked`}
         summary={`${checkouts === parked.length ? '' : `${parked.length} images, `}${size} kept on the server`}
         actions={actions} controls={controls} failure={failure}
-        list={parked.map((park) => <Image key={`${park.checkout}:${park.manifest}`} park={park} named={!one} onExport={one ? undefined : () => save(park)} />)}>
+        list={
+          <>
+            {shared && <p className="break-words">{parked[0]!.reason}</p>}
+            {parked.map((park) => (
+              <Image key={`${park.checkout}:${park.manifest}`} park={park} named={checkouts > 1} labelled={labelled} reason={!shared}
+                onExport={one ? undefined : () => save(park)} />
+            ))}
+          </>
+        }>
         <p>
-          Resume starts a new sandbox {from}
-          {!unread ? '.' : from === fromReadable ? ', and from the session\'s branch for a checkout it could not read.' : ', without an image the server could not read.'}{' '}
+          Resume starts a new sandbox{' '}
+          {!unread
+            ? `${from}.`
+            : from === fromReadable
+              ? `${from}, and from the session's branch for a checkout it could not read.`
+              : others
+                ? `from the image${others === 1 ? '' : 's'} labelled for it.`
+                : `${from}, without an image the server could not read.`}{' '}
           Export downloads the raw disk image as it is. Discard deletes {one ? 'it' : 'them all'} and any work saved only there.
         </p>
         <p className="text-muted">
           {ownerOnly}{' '}
           {unread
-            ? `The server keeps an image it could not read until you discard it or delete the session.${others ? ` Saving the resumed sandbox's work removes the other image${others === 1 ? '' : 's'}.` : ''}`
+            ? `The server keeps an image it could not read until you discard it or delete the session.${others ? ` Saving the resumed sandbox's work removes the image${others === 1 ? '' : 's'} Resume uses.` : ''}`
             : `The server keeps ${one ? 'it' : 'them'} until you discard ${one ? 'it' : 'them'}, a resumed sandbox's work is saved, or the session is deleted.`}
         </p>
       </Row>
@@ -176,18 +195,23 @@ function Parked({ run, parked, controls, reload }: { run: RunRecord; parked: Par
   )
 }
 
-/** One image: when and why the server parked it, then the two facts that check an export, its exact size and its digest. */
-function Image({ park, named, onExport }: { park: ParkedCheckout; named: boolean; onExport?: () => void }) {
+/**
+ * One image: when and why the server parked it, then the two facts that check an export, its exact size and its digest.
+ * `labelled` leads with what Resume does with it, and `reason` is false where the list said one reason for every image.
+ */
+function Image({ park, named, labelled, reason, onExport }: { park: ParkedCheckout; named: boolean; labelled: boolean; reason: boolean; onExport?: () => void }) {
   const digest = useRef<HTMLElement>(null)
   const [whole, setWhole] = useState(false)
   return (
     <div>
       <p>
-        {named && <><Code className="max-w-full wrap-anywhere">{park.repo || 'session repository'}</Code>: </>}
+        {/* The name has no fill here, so its right padding would stand as a space before the colon. */}
+        {named && <><Code className="max-w-full pr-0 wrap-anywhere">{park.repo || 'session repository'}</Code>: </>}
+        {labelled && <><Badge tone={park.readable ? 'done' : 'failed'}>{park.readable ? 'Resume uses this image' : 'Unreadable, export only'}</Badge>{' '}</>}
         The server parked the whole checkout as a {formatBytes(park.size)} disk image {timeAgo(park.at)}.
-        {!park.readable && ' The server could not read this image.'}
+        {!labelled && !park.readable && ' The server could not read this image.'}
       </p>
-      <p className="mt-1 break-words">{park.reason}</p>
+      {reason && <p className="mt-1 break-words">{park.reason}</p>}
       <p className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1">
         <span>To check an export: {bytes.format(park.size)} bytes, SHA-256</span>
         {/* The whole digest is the element's text, clipped to its first characters, so a copy by selection takes all of it. */}
