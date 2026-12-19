@@ -218,9 +218,9 @@ func (p *Pool) Configure(s Settings) error {
 // latest attempt it must refuse: the last that ended, or any the caller
 // gave out since. A session that holds a floor refuses everything before
 // its own attempt and needs none. waiting is every attempt that was asked
-// for and neither admitted nor released, as Waiting listed them and in the
-// order they first came: each waits on, from its first ask, and none is
-// admitted or measured until it asks again. A list that does not agree
+// for and neither admitted nor released, each as Waiting listed it, in
+// any order: each waits on, from its first ask and in its Order, and none
+// is admitted or measured until it asks again. A list that does not agree
 // with the others is refused whole.
 func (p *Pool) Restore(residents []Resident, ended []Hold, waiting []Waiting) error {
 	sessions := make(map[ID]*session, len(residents))
@@ -262,7 +262,9 @@ func (p *Pool) Restore(residents []Resident, ended []Hold, waiting []Waiting) er
 		marks[e.ID] = e
 	}
 	waiters := make(map[ID]*waiter, len(waiting))
-	for i, w := range waiting {
+	orders := make(map[uint64]bool, len(waiting))
+	var seq uint64
+	for _, w := range waiting {
 		if err := w.check(); err != nil {
 			return err
 		}
@@ -270,6 +272,8 @@ func (p *Pool) Restore(residents []Resident, ended []Hold, waiting []Waiting) er
 		switch {
 		case w.Since.IsZero():
 			return fmt.Errorf("wakepool: the attempt that waits for session %s of %s has no first ask", w.ID.Session, w.ID.Team)
+		case w.Order == 0 || orders[w.Order]:
+			return fmt.Errorf("wakepool: the attempt that waits for session %s of %s has order %d, want one above 0 that no other has", w.ID.Session, w.ID.Team, w.Order)
 		case waiters[w.ID] != nil:
 			return fmt.Errorf("wakepool: two attempts wait for session %s of %s", w.ID.Session, w.ID.Team)
 		case w.Kind == Start && s == nil:
@@ -280,14 +284,16 @@ func (p *Pool) Restore(residents []Resident, ended []Hold, waiting []Waiting) er
 		if last, ok := marks[w.ID]; ok && !w.after(last) {
 			return fmt.Errorf("wakepool: the attempt that waits for session %s of %s has ended", w.ID.Session, w.ID.Team)
 		}
-		waiters[w.ID] = &waiter{hold: w.Hold, kind: w.Kind, unattended: w.Unattended, first: w.Since, seq: uint64(i) + 1}
+		waiters[w.ID] = &waiter{hold: w.Hold, kind: w.Kind, unattended: w.Unattended, first: w.Since, seq: w.Order}
+		orders[w.Order] = true
+		seq = max(seq, w.Order)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.restored {
 		return errors.New("wakepool: the pool was restored before")
 	}
-	p.sessions, p.ended, p.waiters, p.seq, p.restored = sessions, marks, waiters, uint64(len(waiting)), true
+	p.sessions, p.ended, p.waiters, p.seq, p.restored = sessions, marks, waiters, seq, true
 	return nil
 }
 
@@ -547,6 +553,10 @@ type Waiting struct {
 	Unattended bool
 	// Since is when it was first asked.
 	Since time.Time
+	// Order is its place among every attempt the worker was asked for,
+	// 1 or more: of two that wait, the one first asked has the lower. It
+	// stays the same while the attempt waits.
+	Order uint64
 }
 
 // Waiting lists the attempts that wait, people's before unattended ones
@@ -570,7 +580,7 @@ func (p *Pool) Waiting() []Waiting {
 	})
 	out := make([]Waiting, len(waiters))
 	for i, w := range waiters {
-		out[i] = Waiting{Hold: w.hold, Kind: w.kind, Unattended: w.unattended, Since: w.first}
+		out[i] = Waiting{Hold: w.hold, Kind: w.kind, Unattended: w.unattended, Since: w.first, Order: w.seq}
 	}
 	return out
 }

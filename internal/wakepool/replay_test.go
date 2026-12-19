@@ -294,11 +294,19 @@ func TestRestoredWaitsKeepTheirOrderAndHoldNothing(t *testing.T) {
 func TestRestoreRefusesWaitsThatDoNotFit(t *testing.T) {
 	residents := []Resident{up(teamA, "busy"), sleeper(teamB, "s"), {Hold: hold(teamB, "waking", 2), State: Uncertain, SleptGeneration: 1}}
 	ended := []Hold{hold(teamB, "s", 3), hold(teamA, "gone", 3)}
-	waits := func(a Ask) Waiting { return Waiting{Hold: a.Hold, Kind: a.Kind, Since: t0} }
+	var order uint64
+	waits := func(a Ask) Waiting {
+		order++
+		return Waiting{Hold: a.Hold, Kind: a.Kind, Since: t0, Order: order}
+	}
 	noTime, noKind, earlier := waits(start(teamA, "new", 1)), waits(start(teamA, "new", 1)), waits(wake(teamB, "s", 4))
 	noTime.Since, noKind.Kind, earlier.Generation = time.Time{}, 0, 0
+	noOrder, sameOrder := waits(start(teamA, "new", 1)), waits(start(teamA, "new", 1))
+	noOrder.Order, sameOrder.Order = 0, order+1
 	for name, bad := range map[string][]Waiting{
 		"no first ask":                   {noTime},
+		"no order":                       {noOrder},
+		"one order twice":                {sameOrder, waits(wake(teamB, "s", 4))},
 		"no kind":                        {noKind},
 		"attempt 0":                      {waits(start(teamA, "new", 0))},
 		"a bad team":                     {waits(start("team-a", "new", 1))},
@@ -347,7 +355,9 @@ func TestTheOrderAttemptsCameInOutlastsARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := restarted.Restore(residents, nil, straight.Waiting()); err != nil {
+	stored := straight.Waiting()
+	slices.Reverse(stored)
+	if err := restarted.Restore(residents, nil, stored); err != nil {
 		t.Fatal(err)
 	}
 
