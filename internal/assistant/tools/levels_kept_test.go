@@ -454,7 +454,7 @@ var outsidePaths = func() map[string][]string {
 			auto_allow.source auto_allow_lost_by auto_allow_off base_branch base_commit base_source branch cause
 			checkout_refused.error checkout_refused.reported checkout_refused.since child_purpose children
 			conversation_error effort fallback_account_member_ids[] harness last_commit linear_issue linear_issue_url liveness.connected_at
-			liveness.last_progress_at liveness.phase liveness.transport mode model model_error pending_inputs[].for
+			liveness.last_progress_at liveness.phase liveness.transport mode model model_error pending_inputs[].body pending_inputs[].for
 			pending_inputs[].id pending_inputs[].kind pending_inputs[].session_id pending_inputs[].title permission
 			publish_refusals[].branch publish_refusals[].command publish_refusals[].error publish_refusals[].head
 			publish_refusals[].note publish_refusals[].outcome publish_refusals[].retry_reason reason refused_model
@@ -467,10 +467,11 @@ var outsidePaths = func() map[string][]string {
 			wait_conditions[].ended_cause wait_conditions[].expires_at wait_conditions[].head_sha wait_conditions[].id
 			wait_conditions[].kind wait_conditions[].last_checked_at wait_conditions[].last_delivery_error
 			wait_conditions[].last_error wait_conditions[].last_error_at wait_conditions[].next_check_at
-			wait_conditions[].observed.conflict_since wait_conditions[].observed.head_sha
+			wait_conditions[].observed.conflict_since wait_conditions[].observed.exit_code
+			wait_conditions[].observed.head_sha
 			wait_conditions[].observed.merged_at wait_conditions[].observed.pr_state
 			wait_conditions[].observed.queue_checked_at wait_conditions[].observed.ready_since
-			wait_conditions[].observed.run_status wait_conditions[].outcome wait_conditions[].repo
+			wait_conditions[].observed.run_status wait_conditions[].observed.terminal_state wait_conditions[].outcome wait_conditions[].repo
 			wait_conditions[].resolved_at wait_conditions[].run_id wait_conditions[].source_checked_at
 			wait_conditions[].spec wait_conditions[].state wait_conditions[].summary wake_error warning`
 		watch = `conditions[] error label last_notification.body last_notification.condition last_notification.deliveries[].at
@@ -485,7 +486,7 @@ var outsidePaths = func() map[string][]string {
 			question.options[].pictures[].digest question.options[].pictures[].packet_id
 			question.options[].pictures[].revision question.options[].pictures[].viewport question.pick question.recommends
 			question.pictures_requested.at question.state
-			question.urgency reason released_for request.id request.kind request.options[].id request.options[].kind
+			question.urgency reason released_for request.body request.id request.kind request.options[].id request.options[].kind
 			request.options[].label request.schema request.title request.tool_kind request.url stalled title
 			hold.error`
 		message = `agent_delivery anchor.kind anchor.path attachments[] behind_turn_since cause correlation_id

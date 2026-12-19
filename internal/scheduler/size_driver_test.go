@@ -26,8 +26,10 @@ type sizeRuntime struct {
 	limits map[runtime.ID]int64
 	// failStartAt fails the start of a VM whose limit it is.
 	failStartAt int64
-	// failSet fails every change of a limit.
-	failSet error
+	// failSet fails every change of a limit, and failSetTo, when not zero,
+	// every change to that limit.
+	failSet   error
+	failSetTo int64
 	// total is the host's memory, 32 GiB when zero.
 	total uint64
 }
@@ -77,6 +79,9 @@ func (r *sizeRuntime) SetMemoryLimit(ctx context.Context, id runtime.ID, bytes i
 	defer r.sizeMu.Unlock()
 	if r.failSet != nil {
 		return r.failSet
+	}
+	if bytes == r.failSetTo {
+		return errors.New("the record could not be written")
 	}
 	if !info.Exited || r.isSaved(id) {
 		return errors.New("the VM is not stopped")
@@ -362,26 +367,26 @@ func TestAServerRestartUndoesASizeChangeLeftHalfDone(t *testing.T) {
 	ctx := t.Context()
 	cid := e.launchVM(t, sr.memoryRuntime, "say pong", 1<<30)
 	run := e.runOf(t, cid)
-	sr.set(func() { sr.failStartAt = 4 << 30 })
+	// The start at the new size fails and the undo cannot give the old
+	// limit back, as with a server that stops there.
+	sr.set(func() { sr.failStartAt, sr.failSetTo = 4<<30, sizeBase })
 	if got, err := e.sched.SetRunSize(ctx, run, "", "mem-4", "the build needs it"); err != nil || got.Outcome != SizeAccepted {
 		t.Fatalf("the ask = %+v, %v", got, err)
 	}
-	// The undo cannot give the old limit back, as a server that stops there.
-	waitFor(t, "the change starting", func() bool {
+	waitFor(t, "the undo under way", func() bool {
 		ops := e.sizeOps(t, run)
-		if len(ops) == 1 && ops[0].State == store.SizeOpStarting {
-			sr.set(func() { sr.failSet = errors.New("the server is stopping") })
-		}
-		return len(ops) == 1 && (ops[0].State == store.SizeOpReverting || ops[0].State.Ended())
+		return len(ops) == 1 && ops[0].State == store.SizeOpReverting && containerState(e.container(t, run)) == "stopped"
 	})
 	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
-	ops := e.sizeOps(t, run)
-	if ops[0].State.Ended() {
-		t.Skipf("the change ended as %s before the limit could be made to fail", ops[0].State)
+	if ops := e.sizeOps(t, run); len(ops) != 1 || ops[0].State != store.SizeOpReverting {
+		t.Fatalf("the server stopped with the operation %+v, want it left reverting", ops)
 	}
-	sr.set(func() { sr.failSet, sr.failStartAt = nil, 0 })
+	if limit, _ := sr.MemoryLimit(ctx, cid); limit != 4<<30 {
+		t.Fatalf("the stopped VM's limit = %d, want the new one the undo could not take back", limit)
+	}
+	sr.set(func() { sr.failStartAt, sr.failSetTo = 0, 0 })
 
 	cfg := e.cfg
 	cfg.PTY = newFakePTY()
