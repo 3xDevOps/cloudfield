@@ -44,7 +44,7 @@ func TestAnUnsettledAttemptAskedAgainIsNotAdmitted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Restore([]Resident{{Hold: hold(teamA, "s", 1), State: Uncertain, Resumable: true}}, nil); err != nil {
+	if err := p.Restore([]Resident{{Hold: hold(teamA, "s", 1), State: Uncertain, SleptGeneration: 1}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -147,7 +147,7 @@ func TestAFailedWakeEndsTheSameAcrossARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := restarted.Restore([]Resident{{Hold: later.Hold, State: Uncertain, Resumable: true}}, nil); err != nil {
+	if err := restarted.Restore([]Resident{{Hold: later.Hold, State: Uncertain, SleptGeneration: 1}}, nil); err != nil {
 		t.Fatal(err)
 	}
 

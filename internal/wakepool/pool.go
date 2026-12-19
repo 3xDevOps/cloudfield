@@ -101,8 +101,8 @@ func (s Settings) budget(t tally) Budget {
 // settles, and one that names another changes nothing.
 type Hold struct {
 	ID ID
-	// Generation is the generation of the session's sandbox. It may stay
-	// the same from one wake to the next.
+	// Generation is the generation of the session's sandbox, 1 or more. It
+	// may stay the same from one wake to the next.
 	Generation uint64
 	// Attempt numbers the session's starts and wakes within a generation,
 	// upward from 1 and never twice. The same attempt asked again is a
@@ -114,8 +114,8 @@ func (h Hold) check() error {
 	if err := h.ID.check(); err != nil {
 		return err
 	}
-	if h.Attempt == 0 {
-		return fmt.Errorf("wakepool: session %s of %s has attempt 0, want 1 or more", h.ID.Session, h.ID.Team)
+	if h.Generation == 0 || h.Attempt == 0 {
+		return fmt.Errorf("wakepool: session %s of %s has generation %d and attempt %d, want 1 or more of each", h.ID.Session, h.ID.Team, h.Generation, h.Attempt)
 	}
 	return nil
 }
@@ -148,9 +148,12 @@ type Resident struct {
 	// or started it. A Sleeping session has attempt 0.
 	Hold
 	State State
-	// Resumable says an Uncertain session sleeps here again when its
-	// attempt is released: it was a wake, not a start.
-	Resumable bool
+	// SleptGeneration is, for an Uncertain wake, the generation the
+	// session slept at before it: the session sleeps here at that
+	// generation again when the attempt is released. It is the attempt's
+	// own generation where the wake kept it, never later, and 0 for a
+	// start and for every other state.
+	SleptGeneration uint64
 }
 
 type session struct {
@@ -227,10 +230,19 @@ func (p *Pool) Restore(residents []Resident, ended []Hold) error {
 		if (r.State == Sleeping) != (r.Attempt == 0) {
 			return fmt.Errorf("wakepool: session %s of %s has attempt %d for its state", r.ID.Session, r.ID.Team, r.Attempt)
 		}
+		if r.Generation == 0 {
+			return fmt.Errorf("wakepool: session %s of %s has generation 0, want 1 or more", r.ID.Session, r.ID.Team)
+		}
+		if r.SleptGeneration > 0 && r.State != Uncertain {
+			return fmt.Errorf("wakepool: session %s of %s has a generation to sleep at and no unsettled wake", r.ID.Session, r.ID.Team)
+		}
+		if r.SleptGeneration > r.Generation {
+			return fmt.Errorf("wakepool: session %s of %s slept at generation %d, after its wake's %d", r.ID.Session, r.ID.Team, r.SleptGeneration, r.Generation)
+		}
 		if sessions[r.ID] != nil {
 			return fmt.Errorf("wakepool: session %s of %s is listed twice", r.ID.Session, r.ID.Team)
 		}
-		sessions[r.ID] = &session{gen: r.Generation, attempt: r.Attempt, state: r.State, resumable: r.Resumable, slept: r.Generation}
+		sessions[r.ID] = &session{gen: r.Generation, attempt: r.Attempt, state: r.State, resumable: r.SleptGeneration > 0, slept: r.SleptGeneration}
 	}
 	marks := make(map[ID]Hold, len(ended))
 	for _, e := range ended {

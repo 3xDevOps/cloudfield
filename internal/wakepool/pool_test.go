@@ -369,7 +369,7 @@ func TestRestoreChargesWhatARestartLeftUnsettled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waking := Resident{Hold: hold(teamA, "waking", 7), State: Uncertain, Resumable: true}
+	waking := Resident{Hold: hold(teamA, "waking", 7), State: Uncertain, SleptGeneration: 1}
 	starting := Resident{Hold: hold(teamB, "starting", 1), State: Uncertain}
 	landed := Resident{Hold: hold(teamB, "landed", 2), State: Uncertain}
 	residents := []Resident{up(teamA, "up"), sleeper(teamB, "asleep"), waking, starting, landed}
@@ -382,6 +382,11 @@ func TestRestoreChargesWhatARestartLeftUnsettled(t *testing.T) {
 		"a session awake for no attempt":   {[]Resident{{Hold: hold(teamA, "up", 0), State: Awake}}, nil},
 		"a sleeper with an attempt":        {[]Resident{{Hold: hold(teamA, "s", 1), State: Sleeping}}, nil},
 		"a session in no state":            {[]Resident{{Hold: hold(teamA, "up", 1)}}, nil},
+		"a session at generation 0":        {[]Resident{{Hold: Hold{ID: up(teamA, "up").ID, Attempt: 1}, State: Awake}}, nil},
+		"a wake that slept after its own":  {[]Resident{{Hold: hold(teamA, "s", 1), State: Uncertain, SleptGeneration: 2}}, nil},
+		"an awake session to sleep again":  {[]Resident{{Hold: hold(teamA, "up", 1), State: Awake, SleptGeneration: 1}}, nil},
+		"a sleeper to sleep again":         {[]Resident{{Hold: hold(teamA, "s", 0), State: Sleeping, SleptGeneration: 1}}, nil},
+		"an ended attempt at generation 0": {nil, []Hold{{ID: up(teamA, "gone").ID, Attempt: 1}}},
 		"an ended attempt listed twice":    {nil, []Hold{hold(teamA, "gone", 4), hold(teamA, "gone", 5)}},
 		"an ended attempt 0":               {nil, []Hold{hold(teamA, "gone", 0)}},
 		"a floor held by an ended attempt": {residents, []Hold{hold(teamA, "waking", 7)}},
@@ -517,6 +522,7 @@ func TestAcquireRefusesAnAskItCannotPlace(t *testing.T) {
 		"a bad team":    func(a *Ask) { a.ID.Team = "team-a" },
 		"no session":    func(a *Ask) { a.ID.Session = "" },
 		"no attempt":    func(a *Ask) { a.Attempt = 0 },
+		"generation 0":  func(a *Ask) { a.Generation = 0 },
 		"no kind":       func(a *Ask) { a.Kind = 0 },
 		"unknown kind":  func(a *Ask) { a.Kind = 3 },
 		"no time":       func(a *Ask) { a.Now = time.Time{} },
