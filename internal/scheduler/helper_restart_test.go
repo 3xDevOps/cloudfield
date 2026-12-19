@@ -589,7 +589,7 @@ func TestARestartClosesThePlaceOfASubsessionWhoseSessionEndedWithNoRecord(t *tes
 					}
 					return e.slot(t, child.ID).State == store.HelperRemoved
 				})
-				if _, err := rt.FindByCreationKey(t.Context(), string(parent.ID)); !errors.Is(err, runtime.ErrNotFound) {
+				if _, err = rt.FindByCreationKey(t.Context(), string(parent.ID)); !errors.Is(err, runtime.ErrNotFound) {
 					t.Fatalf("the session's VM after its end: %v, want it removed", err)
 				}
 				return
