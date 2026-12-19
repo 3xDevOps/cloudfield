@@ -23,6 +23,7 @@ type memStore struct {
 	found    bool
 	failSave bool
 	failLoad bool
+	onSave   func()
 }
 
 func copyState(st State) State {
@@ -42,6 +43,9 @@ func (m *memStore) Load() (State, bool, error) {
 }
 
 func (m *memStore) Save(st State) error {
+	if m.onSave != nil {
+		m.onSave()
+	}
 	if m.failSave {
 		return errors.New("disk write failed")
 	}
@@ -646,6 +650,56 @@ func TestOfflineWindowEndsWithTheViewAndKeepsLinks(t *testing.T) {
 	h.wantAdmit("w2", ErrExpired)
 }
 
+// An Apply is held inside its write with the lock taken while the clock moves
+// to the view's expiry. Admit can only read the time once it has the lock, so
+// it sees the expiry whether or not it was already waiting; the clock itself
+// fails the test if it is ever read with the lock free.
+func TestTimeIsReadUnderTheLockAfterAnyWait(t *testing.T) {
+	h := newHarness(t)
+	cfg := h.config(scope)
+	readUnlocked := false
+	cfg.Now = func() time.Time {
+		if h.r.mu.TryLock() {
+			readUnlocked = true
+			h.r.mu.Unlock()
+		}
+		return h.now
+	}
+	r, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.r = r
+	h.install(v712())
+	h.wantAdmit("w1", nil)
+	h.r.RefreshDue()
+
+	resp := answer(h.begin(), Current)
+	resp.Head = h712
+	entered, release := make(chan struct{}), make(chan struct{})
+	h.store.onSave = func() {
+		close(entered)
+		<-release
+	}
+	applied, admitted := make(chan error, 1), make(chan error, 1)
+	go func() { applied <- h.r.Apply(resp) }()
+	<-entered
+	go func() {
+		_, admitErr := h.r.Admit(candidate("w1", Assign, 5))
+		admitted <- admitErr
+	}()
+	h.now = t0.Add(MaxLife)
+	close(release)
+
+	if err := <-applied; err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	wantErr(t, <-admitted, ErrExpired)
+	if readUnlocked {
+		t.Fatal("the clock was read without the admission lock")
+	}
+}
+
 func TestHoldsKeepCheckedLinks(t *testing.T) {
 	h := newHarness(t)
 	h.install(v712())
@@ -676,8 +730,8 @@ func TestWithdrawalIsResidentOnly(t *testing.T) {
 	}
 
 	h.install(view(h813, resident("w1", 6), entry("w2", Withdraw, 6)))
-	if only, err := h.r.Review(full); err != nil || !only {
-		t.Fatalf("an established link after withdrawal = %v, %v; want kept for residents only", only, err)
+	if only, reviewErr := h.r.Review(full); reviewErr != nil || !only {
+		t.Fatalf("an established link after withdrawal = %v, %v; want kept for residents only", only, reviewErr)
 	}
 	h.wantAdmit("w1", ErrOrderMismatch)
 	_, err = h.r.Admit(candidate("w2", Withdraw, 6))
