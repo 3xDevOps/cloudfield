@@ -268,9 +268,7 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 			return helperEnded{}, false, err
 		}
 		s.mu.Lock()
-		if host := s.runs[slot.Host]; host != nil {
-			delete(host.helpers, slot.Run)
-		}
+		s.forgetHelperLocked(slot.Host, slot.Run)
 		s.mu.Unlock()
 		return helperEnded{NoVM: true}, true, nil
 	}
@@ -283,7 +281,13 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 	// started the helper holds for it.
 	own := s.runs[slot.Run]
 	ours := own != nil && own.helper != nil
+	// While recovery installs the sessions, one that is not there yet is
+	// not one whose VM runs no more.
+	installing := host == nil && s.leftHelpers != nil
 	s.mu.Unlock()
+	if installing {
+		return helperEnded{}, false, fmt.Errorf("scheduler: session %s, which subsession %s runs beside, is not taken up yet", slot.Host, slot.Run)
+	}
 	if !up {
 		hr.UnlinkHelperSockets(slot.Host, ports)
 		err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, time.Now().UTC(), store.HelperStarting, store.HelperPlaced, store.HelperEnding)
@@ -394,9 +398,7 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 	}
 	hr.ForgetHelper(hr.HelperID(slot.Host, ref))
 	s.mu.Lock()
-	if host != nil {
-		delete(host.helpers, slot.Run)
-	}
+	s.forgetHelperLocked(slot.Host, slot.Run)
 	s.mu.Unlock()
 	return ended, up, nil
 }
@@ -498,8 +500,11 @@ func (e *supervised) sharedVMRefusalLocked(change string) string {
 // session's VM. A server that starts takes up no such run again: it holds
 // the helper still where its guest answers, so that no process of it runs
 // on with nothing watching, leaves its tree and its place for the end its
-// session gives it, and ends the run as interrupted.
-func (s *Scheduler) leaveHelper(ctx context.Context, r *domain.Run) bool {
+// session gives it, and ends the run as interrupted. installed is false
+// while recovery installs the sessions: whether r's session is there is
+// not known yet, so the place of a start that did not finish is ended
+// once every session is (endLeftStarts).
+func (s *Scheduler) leaveHelper(ctx context.Context, r *domain.Run, installed bool) bool {
 	if s.cfg.HelperSlots == nil {
 		return false
 	}
@@ -511,11 +516,15 @@ func (s *Scheduler) leaveHelper(ctx context.Context, r *domain.Run) bool {
 		slog.Warn("scheduler: read whether a session runs beside another", "run", r.ID, "error", err)
 		return false
 	}
-	// A start that did not finish left no work: its place is ended here
-	// when the guest answers, and by its session's end when not.
+	// A start that did not finish left no work: its place is ended when
+	// the guest answers, and by its session's end when not.
 	if sc, scErr := s.readSidecar(r.ID); slot.State == store.HelperStarting || scErr == nil && sc.DestroyPending {
-		if endErr := s.endHelper(ctx, r.ID); endErr != nil {
-			slog.Warn("scheduler: end a subsession's place whose start did not finish", "run", r.ID, "session", slot.Host, "error", endErr)
+		if installed {
+			s.endLeftStart(ctx, r.ID)
+		} else {
+			s.mu.Lock()
+			s.leftStarts = append(s.leftStarts, r.ID)
+			s.mu.Unlock()
 		}
 	} else if hr := s.cfg.Helpers; hr != nil {
 		bounded, cancel := context.WithTimeout(ctx, defaultHelperLimits.Quiesce)
@@ -538,4 +547,23 @@ func (s *Scheduler) leaveHelper(ctx context.Context, r *domain.Run) bool {
 	}
 	s.removeSidecar(r.ID)
 	return true
+}
+
+// endLeftStart ends the place of run, whose start an earlier server did
+// not finish, beside a session recovery has installed if it runs.
+func (s *Scheduler) endLeftStart(ctx context.Context, run domain.RunID) {
+	if err := s.endHelperOfEnded(ctx, run); err != nil {
+		slog.Warn("scheduler: end a subsession's place whose start did not finish", "run", run, "error", err)
+	}
+}
+
+// forgetHelperLocked takes run, whose place is closed, out of what host
+// holds. The caller holds Scheduler.mu.
+func (s *Scheduler) forgetHelperLocked(host, run domain.RunID) {
+	if entry := s.runs[host]; entry != nil {
+		delete(entry.helpers, run)
+	}
+	if s.leftHelpers != nil {
+		s.leftHelpers[host] = slices.DeleteFunc(s.leftHelpers[host], func(left domain.RunID) bool { return left == run })
+	}
 }

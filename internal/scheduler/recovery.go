@@ -140,7 +140,7 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 			}
 			switch r.Status {
 			case domain.RunQueued, domain.RunProvisioning:
-				if !s.leaveHelper(ctx, r) {
+				if !s.leaveHelper(ctx, r, false) {
 					s.recoverUnstarted(ctx, r)
 				}
 			case domain.RunRunning, domain.RunNeedsAttention:
@@ -152,8 +152,12 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	}
 	wg.Wait()
 	s.mu.Lock()
-	s.leftHelpers = nil
+	starts := s.leftStarts
+	s.leftHelpers, s.leftStarts = nil, nil
 	s.mu.Unlock()
+	for _, run := range starts {
+		s.endLeftStart(ctx, run)
+	}
 	s.askHeld(ctx, active)
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: sessions done", "sessions", recovered.Load(), "took", time.Since(began).Round(time.Millisecond))
@@ -280,7 +284,7 @@ func (s *Scheduler) adoptTerminalSidecar(ctx context.Context, run domain.RunID) 
 	if sc.DestroyPending {
 		// A subsession beside its session has no sandbox to destroy: what a
 		// start of it that failed left is a place to end.
-		if r, getErr := s.cfg.Store.GetRun(ctx, run); getErr == nil && s.leaveHelper(ctx, r) {
+		if r, getErr := s.cfg.Store.GetRun(ctx, run); getErr == nil && s.leaveHelper(ctx, r, true) {
 			return nil
 		}
 	}
@@ -717,7 +721,7 @@ func (s *Scheduler) interrupt(ctx context.Context, r *domain.Run) {
 	s.removeSidecar(r.ID)
 }
 func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
-	if s.leaveHelper(ctx, r) {
+	if s.leaveHelper(ctx, r, false) {
 		return
 	}
 	if r.Status.Terminal() {
