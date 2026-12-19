@@ -8,13 +8,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -32,11 +31,13 @@ const (
 	// rescueEndTimeout is what a rescue keeps of its time to remove the
 	// rescue VM.
 	rescueEndTimeout = time.Minute
-	// checkoutsStep and checkoutStep start what the guest's helper reports
-	// of a boot whose checkout disks did not mount, and of each such disk
-	// (guest/helper: serve, mountCheckouts).
+	// checkoutsStep starts what the guest's helper reports of a boot whose
+	// checkout disks did not mount, and checkoutStep, of a checkout's key
+	// and target, each line of it for a disk the guest found and whose
+	// filesystem it could not mount (guest/helper: serve, mountCheckouts,
+	// mountOnce).
 	checkoutsStep = "mount checkouts: "
-	checkoutStep  = "mount checkout "
+	checkoutStep  = "mount checkout %s at %s: mount ext4 at "
 )
 
 // What WithCheckoutRescue returns when the visit did not decide the
@@ -61,14 +62,23 @@ var (
 )
 
 // UnreadableCheckoutError reports checkout disks that a rescue VM, booted
-// and removed in full, could not serve: its guest could not mount one, or
-// its git service refused to set the checkouts up. Wake is the stopped
-// VM's wake count, which the rescue left as it was.
+// and removed in full, could not serve: its guest found each of them and
+// could not mount its filesystem. Wake is the stopped VM's wake count,
+// which the rescue left as it was.
 type UnreadableCheckoutError struct {
 	Wake uint64
+	// Keys are the checkouts of those disks, each one of the stopped VM's
+	// record. The VM's other checkout disks mounted.
+	Keys []string
 	// Err is what the guest said.
 	Err error
 }
+
+// UnreadableCheckoutWake and UnreadableCheckoutKeys let a package that
+// does not import this one read the error through an interface.
+func (e *UnreadableCheckoutError) UnreadableCheckoutWake() uint64 { return e.Wake }
+
+func (e *UnreadableCheckoutError) UnreadableCheckoutKeys() []string { return slices.Clone(e.Keys) }
 
 func (e *UnreadableCheckoutError) Error() string {
 	return fmt.Sprintf("vm runtime: the rescue VM cannot read the checkouts: %v", e.Err)
@@ -377,8 +387,7 @@ var cloneDisk = func(src, dst string) (err error) {
 // bootRescue starts rec's VM and returns its git service once it serves
 // rec's checkouts. It is no boot of a session: nothing is asked of the
 // server's record of the checkouts, and the guest starts no process. A
-// guest that came up and said it cannot mount a checkout disk, or whose
-// git service refused to set the checkouts up, is an
+// guest that came up and said which checkout disks it cannot mount is an
 // *UnreadableCheckoutError with wake; every other failure is
 // ErrRescueFailed.
 func (e *engine) bootRescue(ctx context.Context, rec *record, pins []string, wake uint64) (*guest.Git, error) {
@@ -407,8 +416,10 @@ func (e *engine) bootRescue(ctx context.Context, rec *record, pins []string, wak
 		}
 		pingCtx, cancel := context.WithTimeout(ctx, helperCallTimeout)
 		defer cancel()
-		if info, pingErr := h.Ping(pingCtx); pingErr == nil && unmountedCheckouts(info.BootError) {
-			return nil, &UnreadableCheckoutError{Wake: wake, Err: errors.New(info.BootError)}
+		if info, pingErr := h.Ping(pingCtx); pingErr == nil {
+			if keys := unmountedCheckouts(info.BootError, rec.CheckoutDisks); len(keys) > 0 {
+				return nil, &UnreadableCheckoutError{Wake: wake, Keys: keys, Err: errors.New(info.BootError)}
+			}
 		}
 		return failed(err)
 	}
@@ -423,27 +434,31 @@ func (e *engine) bootRescue(ctx context.Context, rec *record, pins []string, wak
 	setupCtx, cancel := context.WithTimeout(ctx, BootTimeout)
 	defer cancel()
 	if _, err = g.Setup(setupCtx, checkouts); err != nil {
-		if st, _ := status.FromError(err); st.Code() == codes.FailedPrecondition {
-			return nil, &UnreadableCheckoutError{Wake: wake, Err: errors.New(st.Message())}
-		}
 		return failed(fmt.Errorf("set up the copies of the checkouts: %w%s", err, e.logTail(rec.Key)))
 	}
 	return g, nil
 }
 
-// unmountedCheckouts reports whether a guest's boot error names checkout
-// disks it could not mount and nothing else.
-func unmountedCheckouts(bootError string) bool {
+// unmountedCheckouts returns the keys of the checkouts a guest's boot
+// error says it could not mount, or none when the error says anything
+// else too: each of its lines must name one of disks, by key and target,
+// once.
+func unmountedCheckouts(bootError string, disks []checkoutDisk) []string {
 	rest, ok := strings.CutPrefix(bootError, checkoutsStep)
 	if !ok {
-		return false
+		return nil
 	}
+	var keys []string
 	for line := range strings.SplitSeq(rest, "\n") {
-		if !strings.HasPrefix(line, checkoutStep) {
-			return false
+		i := slices.IndexFunc(disks, func(c checkoutDisk) bool {
+			return strings.HasPrefix(line, fmt.Sprintf(checkoutStep, c.Checkout.Key, c.Target))
+		})
+		if i < 0 || slices.Contains(keys, disks[i].Checkout.Key) {
+			return nil
 		}
+		keys = append(keys, disks[i].Checkout.Key)
 	}
-	return true
+	return keys
 }
 
 // dropRescue removes the rescue VM a server that stopped mid-rescue left.
