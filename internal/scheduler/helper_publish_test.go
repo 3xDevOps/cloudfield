@@ -445,26 +445,22 @@ func TestAPauseOfASessionWaitsForAPublishBesideIt(t *testing.T) {
 	<-entered
 	go func() { paused <- e.sched.Pause(context.WithoutCancel(t.Context()), parent.ID, e.member.ID) }()
 	// A pause that does not wait is made within this time.
-	var pauseErr error
-	var done bool
 	select {
-	case pauseErr = <-paused:
-		done = true
+	case err := <-paused:
+		close(release)
+		t.Fatalf("the pause did not wait for the subsession to run again: %v", err)
 	case <-time.After(300 * time.Millisecond):
 	}
 	close(release)
-	if done {
-		t.Fatal("the pause did not wait for the subsession to run again")
-	}
 	// The pause waits for the thaw alone, not for the publish to the
 	// workspace's repository.
 	select {
-	case pauseErr = <-paused:
+	case err := <-paused:
+		if err != nil {
+			t.Fatalf("the pause: %v", err)
+		}
 	case <-time.After(waitTimeout):
 		t.Fatal("the pause waits for the publish to the workspace's repository")
-	}
-	if pauseErr != nil {
-		t.Fatalf("the pause: %v", pauseErr)
 	}
 	close(inRepo)
 	if err := <-published; err != nil {
