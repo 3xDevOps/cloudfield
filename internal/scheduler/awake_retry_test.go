@@ -183,3 +183,47 @@ func TestAwakeCountSettlesWhenTheVMStops(t *testing.T) {
 		})
 	}
 }
+
+type lateSaveError struct {
+	*haltRuntime
+	err error
+}
+
+func (r lateSaveError) Save(ctx context.Context, id runtime.ID) error {
+	if err := r.haltRuntime.Save(ctx, id); err != nil {
+		return err
+	}
+	return r.err
+}
+
+func TestAwakeCountRequiresAPlaceBeforeRestoringALateSave(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	var git *watchFailGit
+	late := errors.New("monitor stop failed after save")
+	e, hr := newWaitEnv(t, time.Hour, false, func(cfg *Config) {
+		git = &watchFailGit{fakeGit: cfg.Git.(*fakeGit)}
+		cfg.Git = git
+		cfg.Runtime = lateSaveError{cfg.Runtime.(*haltRuntime), late}
+	})
+	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	e.sleepRun(t, run)
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
+	other, err := e.sched.admitLaunch(ctx, domain.StartAsk{Run: "run-other", Member: e.member.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	git.fail.Store(true)
+	if err = e.sched.WakeRun(ctx, run, e.member.ID); !errors.Is(err, late) || !hr.isSaved(cid) {
+		t.Fatalf("late save: %v, saved %t", err, hr.isSaved(cid))
+	}
+	git.fail.Store(false)
+	restores := hr.restores
+	err = e.sched.WakeRun(ctx, run, e.member.ID)
+	if !errors.Is(err, ErrAwakeLimit) || hr.restores != restores || !hr.isSaved(cid) {
+		t.Fatalf("retry while full: %v, restores %d to %d, saved %t", err, restores, hr.restores, hr.isSaved(cid))
+	}
+	other.release()
+	waitAwake(t, e.sched, run)
+}
