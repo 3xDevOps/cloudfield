@@ -119,7 +119,7 @@ func TestWhatCountsAsUse(t *testing.T) {
 			e.sched.mu.Unlock()
 			e.sched.flushLastUsed(t.Context())
 		},
-		"bytes on a connection": func(_ *testing.T, e *testEnv, run domain.RunID) { e.sched.NoteUse(run) },
+		"bytes on a connection": func(_ *testing.T, e *testEnv, run domain.RunID) { e.sched.NoteWork(run) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

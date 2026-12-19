@@ -79,6 +79,7 @@ type Policy struct {
 	Verified     func() (Limits, bool)
 	VerifiedHold func() (paused, unsupported bool)
 	signed       *SignedLimits
+	reloadSigned func() error
 	current      atomic.Pointer[Snapshot]
 	path, cache  string
 }
@@ -133,6 +134,7 @@ func (p *Policy) Status() Status {
 		doc := p.signed.current
 		p.signed.mu.RUnlock()
 		if doc.Seq != 0 {
+			v.TeamID = doc.TeamID
 			if doc.Hold != nil && doc.MinReader <= limitsv1.Version {
 				v.Compute, v.ReasonCode = "paused", doc.Hold.ReasonCode
 			}
@@ -315,6 +317,17 @@ func Open(path, dataDir string) (*Policy, error) {
 // Reload has a single writer. Readers see the new generation only
 // after both the audit entries and the recovery copy are durable.
 func (p *Policy) Reload(audit func(string, string) error) error {
+	var signedErr error
+	if p.reloadSigned != nil {
+		signedErr = p.reloadSigned()
+	}
+	if p.path == "" {
+		return signedErr
+	}
+	return errors.Join(signedErr, p.reloadFile(audit))
+}
+
+func (p *Policy) reloadFile(audit func(string, string) error) error {
 	f, err := os.OpenFile(p.path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err

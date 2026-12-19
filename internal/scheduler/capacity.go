@@ -212,9 +212,13 @@ func (s *Scheduler) reserveWake(ctx context.Context, run domain.RunID, cid runti
 // reserveBoot admits the boot of a stopped VM to commit its work on memory
 // alone, as a wake: disk reclaim runs that boot to free checkouts, so it
 // neither waits on disk nor saves idle VMs.
-func (s *Scheduler) reserveBoot(ctx context.Context, run domain.RunID, cid runtime.ID) (release func(), err error) {
+func (s *Scheduler) reserveBoot(ctx context.Context, run domain.RunID, cid runtime.ID) (func(), error) {
 	claim := s.wakeClaim(ctx, cid)
 	claim.op, claim.run = opBoot, run
+	return s.reserveCaptureBoot(ctx, claim)
+}
+
+func (s *Scheduler) reserveCaptureBoot(ctx context.Context, claim *memoryClaim) (release func(), err error) {
 	defer func() { s.countRefusal(ctx, claim, err) }()
 	probeCtx, cancel := context.WithTimeout(ctx, capacityProbeTimeout)
 	defer cancel()
@@ -332,12 +336,22 @@ func (s *Scheduler) bookStart(claim *memoryClaim, runtimes []runtime.FilesystemC
 	return release, nil
 }
 
+// A rescue uses this room even when no session could start. Leave the
+// guard's freeze threshold alone when the rescue itself uses the memory.
+func (s *Scheduler) rescueMemory() uint64 {
+	if s.checkoutRescuer() != nil {
+		return 1 << 30
+	}
+	return 0
+}
+
 // fitMemory refuses claim unless available memory covers the floor, claim
 // and what admitted claims have yet to take. Caller holds capacityGate.
 func (s *Scheduler) fitMemory(ctx context.Context, available, floor uint64, claim *memoryClaim) error {
 	if claim.spare {
 		floor *= 2
 	}
+	floor += s.rescueMemory()
 	claimed := s.claimedMemory(ctx)
 	if saving := s.savingFor.Load(); saving != nil && saving != claim {
 		claimed += saving.bytes

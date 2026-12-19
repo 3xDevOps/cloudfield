@@ -335,6 +335,8 @@ type fakeUnits struct {
 	pids    int
 	// versionTakes is how long ManagerVersion takes.
 	versionTakes time.Duration
+	// sliceOf is the slice of each unit started with a Slice property.
+	sliceOf sync.Map
 }
 
 // fakeRAM is the guest memory every fake snapshot saves: one range that
@@ -342,7 +344,23 @@ type fakeUnits struct {
 const fakeRAM = 16 * frameSize
 
 func (u *fakeUnits) cgroup(name string) string {
-	return filepath.Join(u.cgroups, runtime.SessionSlice, name)
+	slice := runtime.SessionSlice
+	if s, ok := u.sliceOf.Load(name); ok {
+		slice = s.(string)
+	}
+	return filepath.Join(u.cgroups, slicePath(slice), name)
+}
+
+// slicePath is where systemd puts a slice's control group: a-b.slice is
+// inside a.slice.
+func slicePath(slice string) string {
+	path := ""
+	for i, c := range slice {
+		if c == '-' {
+			path = filepath.Join(path, slice[:i]+".slice")
+		}
+	}
+	return filepath.Join(path, slice)
 }
 
 type startCall struct {
@@ -356,6 +374,12 @@ type startCall struct {
 
 func (u *fakeUnits) Start(_ context.Context, name string, argv, properties []string) error {
 	at := time.Now()
+	u.sliceOf.Delete(name)
+	for _, p := range properties {
+		if slice, ok := strings.CutPrefix(p, "Slice="); ok {
+			u.sliceOf.Store(name, slice)
+		}
+	}
 	data, err := os.ReadFile(filepath.Join(argv[len(argv)-1], launchFile))
 	if err != nil {
 		return err
@@ -753,6 +777,10 @@ type fakeHelper struct {
 	// slowConnects is how many of the next Connects get no answer before
 	// their context ends, and connects counts every Connect.
 	slowConnects, connects int
+	// helperSockets has the guest reach a helper's sockets, and
+	// helperConnects are the helpers it was asked to.
+	helperSockets  bool
+	helperConnects []guest.HelperRef
 }
 
 func (g *fakeHelper) Ping(ctx context.Context) (guest.Info, error) {
@@ -852,6 +880,19 @@ func (g *fakeHelper) control(key, execID, claim, action string) string {
 	}
 	data, _ := json.Marshal(state)
 	return string(data)
+}
+
+// ConnectHelper is Connect for a guest that reaches a helper's sockets,
+// and is counted as one too.
+func (g *fakeHelper) ConnectHelper(ctx context.Context, ref guest.HelperRef, id, path string) (process, error) {
+	g.mu.Lock()
+	if !g.helperSockets {
+		g.mu.Unlock()
+		return nil, errors.ErrUnsupported
+	}
+	g.helperConnects = append(g.helperConnects, ref)
+	g.mu.Unlock()
+	return g.Connect(ctx, id, path)
 }
 
 // Connect reaches a running supervisor's control socket once sockets is

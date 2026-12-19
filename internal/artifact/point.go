@@ -189,6 +189,20 @@ func (s *Folder) diskManifest(ctx context.Context, p Point, kind string, key dom
 }
 
 func (s *Folder) restoreBlocks(ctx context.Context, m diskManifest, dst *os.File) error {
+	err := s.walkDisk(ctx, m, func(block []byte, offset int64, hole bool) error {
+		if hole {
+			return nil
+		}
+		_, err := dst.WriteAt(block, offset)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return dst.Truncate(m.Size)
+}
+
+func (s *Folder) walkDisk(ctx context.Context, m diskManifest, visit func([]byte, int64, bool) error) error {
 	h := sha256.New()
 	left := m.Size
 	var zero []byte
@@ -213,8 +227,8 @@ func (s *Folder) restoreBlocks(ctx context.Context, m diskManifest, dst *os.File
 		if int64(len(block)) != min(left, BlockSize) {
 			return errors.New("artifact: disk block length mismatch")
 		}
-		if zero == nil || id != empty {
-			if _, err := dst.WriteAt(block, m.Size-left); err != nil {
+		if visit != nil {
+			if err := visit(block, m.Size-left, zero != nil && id == empty); err != nil {
 				return err
 			}
 		}
@@ -224,5 +238,5 @@ func (s *Folder) restoreBlocks(ctx context.Context, m diskManifest, dst *os.File
 	if Digest(h.Sum(nil)) != m.Disk {
 		return errors.New("artifact: disk digest mismatch")
 	}
-	return dst.Truncate(m.Size)
+	return nil
 }

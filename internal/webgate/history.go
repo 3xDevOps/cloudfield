@@ -17,41 +17,49 @@ import (
 const maxHistoryFormBody = 8 << 10
 
 // handleHistoryForm is the native-download fallback for browsers that cannot
-// stream a fetch response into a save-file writer. The bearer is in the
-// bounded POST body, never the URL; the cloned request then takes the exact
-// same Origin and authorizer path as the GET handler.
+// stream a fetch response into a save-file writer.
 func (g *Gateway) handleHistoryForm(w http.ResponseWriter, r *http.Request) {
+	if clone, ok := formRequest(w, r, "history download"); ok {
+		g.handleHistory(w, clone)
+	}
+}
+
+// formRequest turns a form POST that starts a native download into the
+// request a GET handler takes. The bearer is in the bounded POST body,
+// never the URL; the cloned request then takes the exact same Origin and
+// authorizer path as a GET. what names the download in a refusal.
+func formRequest(w http.ResponseWriter, r *http.Request, what string) (*http.Request, bool) {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/x-www-form-urlencoded" {
 		WriteError(w, http.StatusUnsupportedMediaType, &protocol.Error{
 			Code:    protocol.CodeInvalidRequest,
-			Message: "history download form must be application/x-www-form-urlencoded",
+			Message: what + " form must be application/x-www-form-urlencoded",
 		})
-		return
+		return nil, false
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxHistoryFormBody))
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, &protocol.Error{
 			Code:    protocol.CodeParse,
-			Message: "read history download form: " + err.Error(),
+			Message: "read " + what + " form: " + err.Error(),
 		})
-		return
+		return nil, false
 	}
 	values, err := url.ParseQuery(string(body))
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, &protocol.Error{
 			Code:    protocol.CodeParse,
-			Message: "history download form is not valid URL encoding",
+			Message: what + " form is not valid URL encoding",
 		})
-		return
+		return nil, false
 	}
 	tokenValues, hasToken := values["token"]
 	if (len(values) > 0 && !hasToken) || len(values) > 1 || (hasToken && len(tokenValues) != 1) {
 		WriteError(w, http.StatusBadRequest, &protocol.Error{
 			Code:    protocol.CodeInvalidParams,
-			Message: "history download form accepts only one token",
+			Message: what + " form accepts only one token",
 		})
-		return
+		return nil, false
 	}
 	clone := r.Clone(r.Context())
 	clone.Body = http.NoBody
@@ -59,13 +67,13 @@ func (g *Gateway) handleHistoryForm(w http.ResponseWriter, r *http.Request) {
 		if strings.ContainsAny(tokenValues[0], "\r\n") {
 			WriteError(w, http.StatusBadRequest, &protocol.Error{
 				Code:    protocol.CodeInvalidParams,
-				Message: "history download token is invalid",
+				Message: what + " token is invalid",
 			})
-			return
+			return nil, false
 		}
 		clone.Header.Set("Authorization", "Bearer "+tokenValues[0])
 	}
-	g.handleHistory(w, clone)
+	return clone, true
 }
 
 // handleHistory serves the complete retained transcript for one run. The
@@ -192,8 +200,18 @@ func writeHistoryAttachError(w http.ResponseWriter, ack protocol.AttachResponse,
 }
 
 func historyFilename(run string) string {
+	safe := safeFilenamePart(run)
+	if safe == "" || safe == "." || safe == ".." {
+		return "terminal-history.ansi"
+	}
+	return "terminal-history-" + safe + ".ansi"
+}
+
+// safeFilenamePart is s cut to 96 bytes with everything but letters,
+// digits, dashes, underscores and dots replaced.
+func safeFilenamePart(s string) string {
 	var safe strings.Builder
-	for _, r := range run {
+	for _, r := range s {
 		if safe.Len() >= 96 {
 			break
 		}
@@ -203,8 +221,5 @@ func historyFilename(run string) string {
 			safe.WriteByte('_')
 		}
 	}
-	if safe.Len() == 0 || safe.String() == "." || safe.String() == ".." {
-		return "terminal-history.ansi"
-	}
-	return "terminal-history-" + safe.String() + ".ansi"
+	return safe.String()
 }

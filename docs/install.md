@@ -1007,6 +1007,7 @@ after the key and value of `config set`.
 | `web-port` | `0` (off) | Serve the dashboard over HTTPS on the tailnet at this port ([networking.md](networking.md#the-dashboard)). |
 | `edge-url` | off; setup and install set `https://edge.cloudfield.ai` | The edge the server enrolls with, through which people sign in and join with GitHub. Empty, nobody new joins, and only tailnet logins and devices that signed in before reach the server, at its address. An invited GitHub account reaches the server through it from every device it signs in on ([edge.md](edge.md#access-policy)). The retired `edge-access` key is ignored. |
 | `edge-reviewer` | off | A connector authorized by the edge's [reviewer account](edge.md#reviewer-account) acts as the member an admin binds it to with `cfd member link --reviewer <login> <member-id>`. |
+| `provisioning-file` | off | The provisioning file of a server a program made. The server takes its first owner from the signed owner statement in it and has no claim codes ([edge.md](edge.md#a-server-a-program-made)). |
 | `assistant-sandbox` | off | Run each member's Assistant with no shell or file tools and no network but its agent's own hosts ([assistant.md](assistant.md#with-assistant-sandbox-on)). |
 | `assistant-wake` | off | Let each member's Assistant look at their sessions' needs while they are away and prepare picks. Needs `assistant-sandbox`: the server refuses to start with `assistant-wake` on and `assistant-sandbox` off. |
 | `assistant-access` | off | Let each member's assistant use the reads [What it reads](assistant.md#what-it-reads) lists. Off, its tools do not list them and the server refuses them. |
@@ -1020,6 +1021,8 @@ after the key and value of `config set`.
 | `vm-unload-after` | `1h` | How long a sleeping session VM stays paused in memory, where it wakes in milliseconds, before Cloudfield saves it to disk; sooner when the host is short of memory ([Sessions in VMs](failure-handling.md#sessions-in-vms)). `0` saves it as it falls asleep. |
 | `sleep-waiting-sessions` | off | Let a session VM that only waits fall asleep after `run-sleep-after`: an Enhanced session that is **Disconnected**, and an Enhanced session whose agent waits for your answer to a request, which stays paused in memory with the request until your answer wakes it ([Sessions in VMs](failure-handling.md#sessions-in-vms)). |
 | `run-release-after` | `48h` | How long an open session goes unused before Cloudfield commits its work to its branch and removes its sandbox, with the files git ignores and its processes. The session stays open, and its next message, mail or **Resume** starts a new sandbox ([Idle release](failure-handling.md#idle-release)). `0` releases nothing on the clock; low disk still releases sleeping sandboxes, and `run-disk` any sandbox. |
+| `finished-release-after` | `0` (off) | How long after its agent reported finished, its last use and its last work a sleeping session's sandbox is released, as `run-release-after` releases one ([Release after an agent finishes](failure-handling.md#release-after-an-agent-finishes)). The server keeps the sandbox until it verifies the saved work and can retry a start that has to wait for capacity. |
+| `helper-release-after` | `0` (off) | The same for a subsession, counted from when its parent's agent read its report. One whose report was not read waits `finished-release-after`. |
 | `usage-metrics` | off | Record awake sessions and disk use and serve [team usage totals](#read-team-usage) on a local socket. [Individual records](privacy.md#optional-team-usage-records) persist after session deletion. |
 | `run-disk` | `0` (32 GiB) | The disk one session's sandbox is held to, in bytes, saved memory included; Docker run inside a container session is not counted. At it Cloudfield commits the work to the branch and removes the sandbox; the session stays open, and only a person's **Resume** starts a new one, or a Background session ends ([Disk limit per session](failure-handling.md#disk-limit-per-session)). Negative sets no limit; sizes are still measured and shown. |
 | `browser-image` | `ghcr.io/3xdevops/cloudfield-browser:<release>` when the release's `aether-release.json` lists it, else `ghcr.io/3xdevops/aether-browser:<release>` ([the standard image](environments.md#the-standard-image) says how the server decides) | The image a session's **Browser** tab starts from. Set it and updates stop moving it. `CLOUDFIELD_BROWSER_IMAGE` in the env file sets it when neither `server.conf` nor the command line does; `AETHER_BROWSER_IMAGE` still works. |
@@ -2452,7 +2455,8 @@ and resumes them only in new sandboxes.
 
 With `carry-git-work` and `durable-commits` enabled together on a VM server,
 back up `artifacts/` and `artifact.key` with the server database. Restore
-all three together. Anyone with the key and files can read the disks.
+all three together to recover both session databases and parked checkout
+images. Anyone with the key and files can read the disks.
 
 Deleting a session drops its recovery records. The server removes an
 encrypted block only after it is over 30 days old and two scans at least

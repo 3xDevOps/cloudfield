@@ -633,7 +633,7 @@ func TestStoreHelperDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries, _ := os.ReadDir(s.helpersDir())
-	if want, _ := fileDigest(bin); len(entries) != 1 || entries[0].Name() != want {
+	if want, _ := fileDigest(t.Context(), bin); len(entries) != 1 || entries[0].Name() != want {
 		t.Errorf("sweep left %v, want only the current binary's helper disk %s", entries, want)
 	}
 }

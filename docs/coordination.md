@@ -2385,9 +2385,11 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
 - `subsession cancel` stops a subsession or drops it from the queue; a subsession still
   starting answers `-32002`, so cancel again a few seconds later. A handoff of
   either session to another member detaches the subsession from its parent: the parent
-  can no longer cancel or fetch it. `subsession fetch` publishes the subsession's
-  branch and copies it into the parent's checkout at
-  `refs/remotes/children/<run-id>`.
+  can no longer cancel or fetch it. `subsession fetch` copies the subsession's
+  commit into the parent's checkout at `refs/remotes/children/<run-id>`.
+  For a live checkout it publishes the branch first. For a subsession
+  [released from a saved tree](failure-handling.md#a-kept-checkout), it
+  fetches the commit recorded at release even if the branch has moved.
 
 Parent and subsession may always message each other with `send`, `ask` and
 `reply`, as may any two sessions; `status` lists them with

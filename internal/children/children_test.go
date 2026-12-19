@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -59,10 +60,20 @@ type fakeRuns struct {
 	killed     []domain.RunID
 	closed     []domain.RunID
 	paused     map[domain.RunID]bool
+	// helpers are the subsessions that run beside their parent, and
+	// helpersPublished those PublishHelper published.
+	helpers          map[domain.RunID]bool
+	helpersPublished []domain.RunID
 	// full is the capacity refusal every launch gets while set, and
 	// attempts counts the launches asked for.
 	full     error
 	attempts int
+	// beside is how many times HelperPlacement answers that the
+	// subsession runs beside its parent, before it answers with a reason.
+	beside int
+	// ownVM is that reason; empty is a server that runs no subsession
+	// beside its session.
+	ownVM string
 	// childRefusal is what ChildLogin refuses with, when set.
 	childRefusal error
 	// payerReads counts LoginPayer's calls.
@@ -156,6 +167,13 @@ func (f *fakeRuns) StopForParent(ctx context.Context, run, parent domain.RunID, 
 
 func (f *fakeRuns) Paused(run domain.RunID) bool { return f.paused[run] }
 
+func (f *fakeRuns) PublishHelper(_ context.Context, run domain.RunID) (bool, error) {
+	if f.helpers[run] {
+		f.helpersPublished = append(f.helpersPublished, run)
+	}
+	return f.helpers[run], nil
+}
+
 func (f *fakeRuns) WakeRefusal(agent string, mode domain.LaunchMode) error {
 	return agentharness.WakeRefusal(agent, mode)
 }
@@ -218,6 +236,19 @@ func (f *fakeRuns) ReserveSpare(_ context.Context, _ domain.WorkspaceID, _ domai
 	return f.spare
 }
 
+func (f *fakeRuns) HelperPlacement(_ context.Context, _ *domain.Run, _ domain.MemberID, account domain.Account, _ string, _ domain.LaunchMode, _ domain.Permission, _ int) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.beside > 0 {
+		f.beside--
+		return ""
+	}
+	if f.ownVM != "" {
+		return f.ownVM
+	}
+	return domain.HelpersOff
+}
+
 func (f *fakeRuns) DropReservedSpare(_ domain.MemberID, run domain.RunID) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -265,10 +296,11 @@ func (f *fakeRuns) AgentModels(context.Context, domain.MemberID, domain.MemberID
 // ended session's kept checkout fails with. published, when set, runs as a
 // live branch is published, and fetches counts the parent's fetches.
 type fakeGit struct {
-	head      string
-	keptErr   error
-	published func()
-	fetches   int
+	head          string
+	keptErr       error
+	published     func()
+	fetches       int
+	fetchCaptured func(domain.WorkspaceID, artifact.Receipt, domain.RunID, string) (string, error)
 }
 
 func (g *fakeGit) PublishRunBranch(context.Context, domain.RunID) (string, error) {
@@ -281,6 +313,10 @@ func (g *fakeGit) PublishKeptBranch(context.Context, domain.RunID) error { retur
 func (g *fakeGit) FetchRunBranch(context.Context, domain.WorkspaceID, string, domain.RunID, string) (string, error) {
 	g.fetches++
 	return g.head, nil
+}
+
+func (g *fakeGit) FetchCaptured(_ context.Context, ws domain.WorkspaceID, tree artifact.Receipt, into domain.RunID, ref string) (string, error) {
+	return g.fetchCaptured(ws, tree, into, ref)
 }
 
 // fakeAgents signs every member in to every agent except those in missing,
@@ -375,8 +411,13 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	return newHarnessUsing(t, store.Open)
+}
+
+func newHarnessUsing(t *testing.T, open func(string) (*store.DB, error)) *harness {
+	t.Helper()
 	ctx := context.Background()
-	db, err := store.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := open(filepath.Join(t.TempDir(), "aether.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -605,6 +646,42 @@ func TestStartReservesASpareWithTheLaunchItsDispatchMakes(t *testing.T) {
 	launched.Unattended, launched.AskedAt = false, time.Time{}
 	if got := h.runs.reserved[0]; got.account != h.runs.accounts[0] || got.opts.AccountLogin != h.runs.startLogin || !reflect.DeepEqual(got.opts, launched) {
 		t.Fatalf("asked for a spare for a launch on %s with %+v, and launched on %s with %+v", got.account, got.opts, h.runs.accounts[0], launched)
+	}
+}
+
+// A subsession that runs beside its parent needs no VM, so it takes no
+// spare, and its launch names the session whose VM it runs in.
+func TestASubsessionBesideItsParentTakesNoSpare(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	a := h.run(h.ada.ID, domain.LaunchACP, "parent a")
+	h.runs.spare = "run-spare"
+	h.runs.beside = 2
+	if got := h.mustStart(a.ID, protocol.ChildStartParams{Harness: "codex", IdempotencyKey: "review-1"}); got.RunID == "run-spare" {
+		t.Fatal("a subsession that runs beside its parent was reserved under the spare")
+	}
+	h.settle()
+	h.runs.mu.Lock()
+	defer h.runs.mu.Unlock()
+	if len(h.runs.reserved) != 0 || len(h.runs.launched) != 1 || h.runs.launched[0].HelperHost != a.ID {
+		t.Fatalf("asked for a spare %d times and launched %+v, want no spare and a launch beside %s", len(h.runs.reserved), h.runs.launched, a.ID)
+	}
+}
+
+// What the launch decides is what holds: a subsession that could run beside
+// its parent when it was accepted, and no longer can when it launches, takes
+// a VM of its own.
+func TestASubsessionsLaunchDecidesWhereItRuns(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	a := h.run(h.ada.ID, domain.LaunchACP, "parent a")
+	h.runs.beside = 1
+	h.mustStart(a.ID, protocol.ChildStartParams{Harness: "codex", IdempotencyKey: "review-1"})
+	h.settle()
+	h.runs.mu.Lock()
+	defer h.runs.mu.Unlock()
+	if len(h.runs.launched) != 1 || h.runs.launched[0].HelperHost != "" {
+		t.Fatalf("launched %+v, want one launch in a VM of its own", h.runs.launched)
 	}
 }
 
@@ -2212,6 +2289,23 @@ func TestFetchOfASubsessionHandedOffMeanwhileIsRefused(t *testing.T) {
 	var pe *protocol.Error
 	if !errors.As(err, &pe) || pe.Code != protocol.CodeDenied || h.git.fetches != 0 {
 		t.Fatalf("fetch of a subsession handed off meanwhile = %v with %d fetches, want denied with none", err, h.git.fetches)
+	}
+}
+
+func TestFetchOfASubsessionBesideItsParentPublishesWhatItsTreeHolds(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	child := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "big"})
+	h.settle()
+	id := domain.RunID(child.RunID)
+	h.runs.helpers = map[domain.RunID]bool{id: true}
+	h.git.published = func() { t.Error("the git engine was asked to publish from a checkout the subsession does not have") }
+	if _, err := h.svc.HandleAgent(h.ctx, parent.ID, protocol.MethodChildFetch, json.RawMessage(`{"run_id":"`+child.RunID+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(h.runs.helpersPublished, []domain.RunID{id}) || h.git.fetches != 1 {
+		t.Fatalf("published %v with %d fetches, want %s published and one fetch", h.runs.helpersPublished, h.git.fetches, id)
 	}
 }
 

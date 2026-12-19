@@ -99,6 +99,15 @@ func (e *testEnv) restartAfter(t *testing.T, down func()) *Scheduler {
 // before it is closed.
 func (e *testEnv) startNextACP(t *testing.T) *Scheduler {
 	t.Helper()
+	s2 := e.beginNextACP(t)
+	<-s2.RecoveryReady()
+	return s2
+}
+
+// beginNextACP starts the next server and does not wait for it to have
+// taken up what the last one left.
+func (e *testEnv) beginNextACP(t *testing.T) *Scheduler {
+	t.Helper()
 	cfg := e.cfg
 	cfg.PTY = newFakePTY()
 	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
@@ -108,7 +117,6 @@ func (e *testEnv) startNextACP(t *testing.T) *Scheduler {
 	}
 	t.Cleanup(func() { _ = s2.Close() })
 	startScheduler(t, s2)
-	<-s2.RecoveryReady()
 	return s2
 }
 

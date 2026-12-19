@@ -63,6 +63,9 @@ func (e *engine) save(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
+	if rec.CaptureMain {
+		return fmt.Errorf("vm runtime: save VM %s: it runs a capture's stand-in for its command, nothing of its session", key)
+	}
 	// A guest back from a restart holds none of the session's processes;
 	// a restore of it takes the event log as the proof.
 	if e.rebooted(key) {
@@ -272,7 +275,7 @@ func (e *engine) syncGuest(ctx context.Context, key string, frameBytes int) (gue
 // awaitReported waits while the host gets back the page cache Sync freed
 // in the guest, so the save writes only what the session uses.
 func (e *engine) awaitReported(ctx context.Context, key string) {
-	dir := filepath.Join(e.cgroupRoot, runtime.SessionSlice, unitName(key))
+	dir := e.cgroup(key)
 	held, err := sysstats.CgroupWorkingSet(dir)
 	for deadline := time.Now().Add(reportTimeout); err == nil && time.Now().Before(deadline); {
 		select {

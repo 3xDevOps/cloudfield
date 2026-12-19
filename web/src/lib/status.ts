@@ -13,7 +13,7 @@ import {
 import { clockTime, compactAge, timeAgo } from '@/lib/format'
 import { agentNotRunningPrefix, plainReason, possibleStallPrefix } from '@/lib/reasons'
 import type { BackgroundTask } from '@/lib/session-types'
-import type { RunActivity, RunStatus, RunStatusCause, RunWait } from '@/lib/types'
+import type { RunActivity, RunParks, RunStatus, RunStatusCause, RunWait } from '@/lib/types'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
 /**
@@ -261,10 +261,11 @@ export function stateName({ state, cause }: Pick<RunPresentation, 'state' | 'cau
 
 /**
  * A session header's state name: an open session with no sandbox, or whose sandbox is being freed, says so, and an
- * Enhanced session's sandbox is fine when only the conversation is missing.
+ * Enhanced session's sandbox is fine when only the conversation is missing. `parks`: what the session's own member read
+ * of its parked checkouts, so a release that waits on an unfinished park is named as its banner names it.
  */
-export function headerStateName(run: Pick<RunRecord, 'mode' | 'status' | 'conversation_error' | 'sandbox'>, shown: Pick<RunPresentation, 'state' | 'cause'>): string {
-  if (!isTerminal(run.status) && run.sandbox?.state === 'releasing') return 'Freeing the sandbox'
+export function headerStateName(run: Pick<RunRecord, 'mode' | 'status' | 'conversation_error' | 'sandbox'>, shown: Pick<RunPresentation, 'state' | 'cause'>, parks?: RunParks): string {
+  if (!isTerminal(run.status) && run.sandbox?.state === 'releasing') return parks?.incomplete ? 'Checkout not parked yet' : 'Freeing the sandbox'
   if (!isTerminal(run.status) && run.sandbox?.state === 'none') {
     if (run.sandbox.released_for === 'disk') return 'Sandbox removed at its disk limit'
     if (run.sandbox.error) return 'Sandbox did not start'

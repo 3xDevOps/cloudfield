@@ -91,11 +91,17 @@ type Config struct {
 	// beside it (engineering/vm-guest.md#helpers). Off, as it is unless a
 	// caller sets it, the guest refuses every helper call.
 	Helpers bool
+	// Teams, when set, keeps each team's VMs on a host apart. Only NewHost
+	// takes one.
+	Teams *TeamLayout
 }
 
 // New returns a Runtime that keeps its VMs under DataDir/vm, and starts
 // building the browser's disk.
 func New(cfg Config) (*Runtime, error) {
+	if cfg.Teams != nil {
+		return nil, errors.New("vm runtime: a team layout is a host's (NewHost); a server's runtime keeps no teams apart")
+	}
 	if cfg.Docker == nil || cfg.Images == nil || len(cfg.Monitor) == 0 || cfg.Helper == "" || cfg.HostCheck == nil {
 		return nil, errors.New("vm runtime: Docker, the image store, the monitor command, the helper binary and the host check are required")
 	}
@@ -111,6 +117,7 @@ func New(cfg Config) (*Runtime, error) {
 		rt.vms.remoteGuest = rt.remote.guest
 	}
 	go rt.vms.settle(context.Background())
+	go rt.vms.dropRescue(context.Background())
 	rt.vms.warmBrowser()
 	return rt, nil
 }
@@ -296,6 +303,9 @@ func (r *Runtime) Stop(ctx context.Context, id runtime.ID, grace time.Duration) 
 	if key, ok := vmKey(id); ok {
 		return r.vms.stop(ctx, key, grace)
 	}
+	if place, ok := helperPlace(id); ok {
+		return r.vms.stopSessionHelper(ctx, place)
+	}
 	return r.Docker.Stop(ctx, id, grace)
 }
 
@@ -334,6 +344,9 @@ func (r *Runtime) Attach(ctx context.Context, id runtime.ID) (runtime.Attachment
 	if key, ok := vmKey(id); ok {
 		return r.vms.attach(ctx, key)
 	}
+	if place, ok := helperPlace(id); ok {
+		return r.vms.attachSessionHelper(ctx, place)
+	}
 	return r.Docker.Attach(ctx, id)
 }
 
@@ -358,6 +371,9 @@ func (r *Runtime) Exec(ctx context.Context, id runtime.ID, argv []string, workDi
 	if key, ok := vmKey(id); ok {
 		return r.vms.exec(ctx, key, argv, workDir)
 	}
+	if place, ok := helperPlace(id); ok {
+		return r.vms.execIn(ctx, place, argv, workDir)
+	}
 	return r.Docker.Exec(ctx, id, argv, workDir)
 }
 
@@ -378,6 +394,9 @@ func (r *Runtime) Wait(ctx context.Context, id runtime.ID) (runtime.ExitStatus, 
 	if key, ok := vmKey(id); ok {
 		return r.vms.wait(ctx, key)
 	}
+	if place, ok := helperPlace(id); ok {
+		return r.vms.waitSessionHelper(ctx, place)
+	}
 	return r.Docker.Wait(ctx, id)
 }
 
@@ -387,6 +406,11 @@ func (r *Runtime) Inspect(ctx context.Context, id runtime.ID) (runtime.Container
 	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.inspect(ctx, key)
+	}
+	// A helper runs as its session does, in the image and under the mounts
+	// of the session's VM.
+	if place, ok := helperPlace(id); ok {
+		return r.vms.inspect(ctx, place.key)
 	}
 	return r.Docker.Inspect(ctx, id)
 }
@@ -476,6 +500,9 @@ func (r *Runtime) StartExecTTY(ctx context.Context, id runtime.ID, spec runtime.
 	if key, ok := vmKey(id); ok {
 		return r.vms.startManagedExec(ctx, key, spec, true)
 	}
+	if place, ok := helperPlace(id); ok {
+		return nil, fmt.Errorf("vm runtime: helper %s runs beside its session in VM %s, where no terminal is opened for it", place.helper.Run, place.key)
+	}
 	return r.Docker.StartExecTTY(ctx, id, spec)
 }
 
@@ -485,6 +512,9 @@ func (r *Runtime) StartExecPipe(ctx context.Context, id runtime.ID, spec runtime
 	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.startManagedExec(ctx, key, spec, false)
+	}
+	if place, ok := helperPlace(id); ok {
+		return r.vms.startExecIn(ctx, place, spec, false)
 	}
 	return r.Docker.StartExecPipe(ctx, id, spec)
 }
@@ -496,6 +526,9 @@ func (r *Runtime) RecoverExec(ctx context.Context, identity runtime.ExecIdentity
 	if key, ok := vmKey(identity.ContainerID); ok {
 		return r.vms.recoverExec(ctx, key, identity)
 	}
+	if place, ok := helperPlace(identity.ContainerID); ok {
+		return r.vms.recoverExecIn(ctx, place, identity)
+	}
 	return r.Docker.RecoverExec(ctx, identity)
 }
 
@@ -504,7 +537,10 @@ func (r *Runtime) DialSocket(ctx context.Context, id runtime.ID, path string) (i
 		return nil, v.notHere("dial the socket of")
 	}
 	if key, ok := vmKey(id); ok {
-		return r.vms.dialSocket(ctx, key, path)
+		return r.vms.dialSocket(ctx, execPlace{key: key}, path)
+	}
+	if place, ok := helperPlace(id); ok {
+		return r.vms.dialSocket(ctx, place, path)
 	}
 	return nil, fmt.Errorf("runtime: connect to a socket in container %s: %w", id, errors.ErrUnsupported)
 }

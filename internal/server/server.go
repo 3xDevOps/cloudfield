@@ -152,6 +152,9 @@ type Config struct {
 	// EdgeReviewer lets a connector authorized by the edge's reviewer
 	// account act as the member an admin bound it to.
 	EdgeReviewer bool
+	// ProvisioningFile is the provisioning file of a server a program
+	// made (docs/edge.md); empty is a server its administrator claims.
+	ProvisioningFile string
 	// AssistantAccess lets each member's assistant reach the reads behind
 	// the assistant-access option (docs/assistant.md#what-it-reads).
 	AssistantAccess bool
@@ -237,13 +240,24 @@ type Config struct {
 	PollInterval     time.Duration
 	// LimitNotices is limit-notices: a session's agent is told of the
 	// limits the session runs into, and run.size answers.
-	LimitNotices     bool
-	RunSleepAfter    time.Duration
-	VMSleepAfter     time.Duration
-	VMUnloadAfter    time.Duration
-	SleepWaiting     bool
-	RunReleaseAfter  time.Duration
-	MinFreeDiskBytes int64
+	LimitNotices bool
+	// SharedHelpers is shared-helpers: a session's VM runs its subsessions
+	// beside the session where the scheduler places them there, at most
+	// HelpersPerVM in one VM. Off, every subsession gets a VM of its own.
+	SharedHelpers   bool
+	HelpersPerVM    int
+	RunSleepAfter   time.Duration
+	VMSleepAfter    time.Duration
+	VMUnloadAfter   time.Duration
+	SleepWaiting    bool
+	RunReleaseAfter time.Duration
+	// FinishedReleaseAfter and HelperReleaseAfter release the sandbox of a
+	// session that long after its agent reported finished, and of a
+	// subsession that long after its parent's agent read its report (zero
+	// never does).
+	FinishedReleaseAfter time.Duration
+	HelperReleaseAfter   time.Duration
+	MinFreeDiskBytes     int64
 	// Run budgets apply to runs and member environments. Zero selects
 	// automatic up-to-8 CPUs, 8 GiB memory, and 4096 processes.
 	RunCPULimit    float64
@@ -392,6 +406,10 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if err = os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("server: create data dir: %w", err)
 	}
+	cfg.Operator, err = cfg.Operator.WithProvisioning(cfg.ProvisioningFile, cfg.DataDir, time.Now())
+	if err != nil {
+		return nil, fmt.Errorf("server: load signed limits: %w", err)
+	}
 	// Only the server's user reaches the directory the Assistant's sockets
 	// are under, whatever the data directory's own mode.
 	assistantDir := filepath.Join(cfg.DataDir, "assistant")
@@ -473,7 +491,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			for i, m := range members {
 				ids[i] = string(m.ID)
 			}
-			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases)
+			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases, cfg.SharedHelpers)
 			if vmErr != nil {
 				return nil, vmErr
 			}
@@ -702,11 +720,17 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		StreamQuietGrace:     cfg.StreamQuietGrace,
 		PollInterval:         cfg.PollInterval,
 		LimitNotices:         cfg.LimitNotices,
+		Helpers:              sharedHelpers(s.rt),
+		PlaceHelpers:         cfg.SharedHelpers,
+		HelperRoom:           cfg.HelpersPerVM,
+		HelperSlots:          s.db,
 		RunSleepAfter:        cfg.RunSleepAfter,
 		VMSleepAfter:         cfg.VMSleepAfter,
 		VMUnloadAfter:        cfg.VMUnloadAfter,
 		SleepWaiting:         cfg.SleepWaiting,
 		RunReleaseAfter:      cfg.RunReleaseAfter,
+		FinishedReleaseAfter: cfg.FinishedReleaseAfter,
+		HelperReleaseAfter:   cfg.HelperReleaseAfter,
 		MinFreeBytes:         cfg.MinFreeDiskBytes,
 		Ledger:               ledger,
 		RunCPULimit:          cfg.RunCPULimit,
@@ -1192,8 +1216,12 @@ func newEdgeAgent(cfg Config, db *store.DB, sshSrv *sshd.Server) (*edgeagent.Age
 	}
 	// NewHostNames turns true when an update's trial start commits, and is
 	// true at once for a start known not to be one.
-	return edgeagent.New(edgeagent.Config{EdgeURL: cfg.EdgeURL, DataDir: cfg.DataDir, HostKey: hostKey, SSH: sshSrv,
-		HTTP: mcp, Committed: cfg.SelfUpdate.NewHostNames})
+	agentCfg := edgeagent.Config{EdgeURL: cfg.EdgeURL, DataDir: cfg.DataDir, HostKey: hostKey, SSH: sshSrv,
+		HTTP: mcp, Committed: cfg.SelfUpdate.NewHostNames}
+	if cfg.ProvisioningFile != "" {
+		agentCfg.FirstOwner = sshSrv.FirstOwner(cfg.ProvisioningFile)
+	}
+	return edgeagent.New(agentCfg)
 }
 
 // Store is the server's persistence layer.

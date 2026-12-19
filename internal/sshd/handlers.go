@@ -48,6 +48,9 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	dashboardURL, dashboardErr := s.tailnetDashboardURL, s.tailnetDashboardErr
 	s.mu.Unlock()
 	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox, protocol.FeatureDiscard, protocol.FeatureResumeBackground, protocol.FeatureRelease, protocol.FeatureBranchStart}
+	if s.parkControls() != nil {
+		features = append(features, protocol.FeatureParkedCheckouts)
+	}
 	if s.cfg.Services.Approvals != nil {
 		features = append(features, protocol.FeatureDraftPreviews)
 	}
@@ -1106,6 +1109,13 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 			return errFirstDelivery
 		}
 		defer release()
+		if slots, ok := s.cfg.Store.(store.HelperSlotStore); ok {
+			if shares, err := slots.SharesVM(commitCtx, run.ID); err != nil {
+				return err
+			} else if shares {
+				return store.ErrSharedVM
+			}
+		}
 		// The new owner's agent never reads the previous owner's pack: it
 		// leaves the session's files before ownership moves.
 		if err := s.cfg.Runs.RevokeHandedOffPack(commitCtx, run.ID); err != nil {
@@ -1145,6 +1155,9 @@ var errFirstDelivery = errors.New("the session is still giving its first context
 func handoffError(err error) *protocol.Error {
 	if errors.Is(err, errFirstDelivery) {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: errFirstDelivery.Error()}
+	}
+	if errors.Is(err, store.ErrSharedVM) {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodRunHandoff + ": the session shares its VM with a subsession, so it cannot change owner; hand it off after the subsession has ended, or cancel the subsession first"}
 	}
 	return rpcError(err)
 }

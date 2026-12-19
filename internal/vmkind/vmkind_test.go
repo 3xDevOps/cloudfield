@@ -23,6 +23,7 @@ func TestTableListsWhatEachKindHas(t *testing.T) {
 		ImageCheck:       {false, false, false, false, LadderLifetime, 10 * time.Minute},
 		Dictation:        {false, false, false, false, LadderOwner, 0},
 		Bare:             {false, false, false, false, LadderLifetime, 0},
+		Rescue:           {false, false, false, false, LadderLifetime, 10 * time.Minute},
 	}
 	all := All()
 	if len(all) != len(want) {

@@ -254,8 +254,8 @@ type ServerKind string
 const (
 	// ServerSelfHosted runs on hardware its owner operates.
 	ServerSelfHosted ServerKind = "self-hosted"
-	// ServerHosted is reserved for a server Aether operates. This version
-	// parses and shows it and never produces it.
+	// ServerHosted is a server its operator's program made: the edge
+	// records it only from a signed order (aether-edge servers provision).
 	ServerHosted ServerKind = "hosted"
 )
 

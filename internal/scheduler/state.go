@@ -340,6 +340,7 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		if d.stalled == "" && (!owedWakeShows(activity) || e.stalled == "" && !owedWakeShows(e.activity)) {
 			e.parkedSince, e.owedWake = now, ""
 		}
+		s.timedActivityLocked(e, activity, now)
 		e.status, e.reason, e.warned, e.activity, e.cause, e.wait = to, public, d.warning, activity, d.cause, d.wait
 		// The raw reason says so whatever the run shows: a parent's reads
 		// "waiting for 1 subsession", and an agent's summary is never raw.
@@ -417,8 +418,12 @@ type sidecar struct {
 	RunID string `json:"run_id"`
 	// TerminalMember identifies a member-terminal reference kept outside the
 	// run sidecar directory. It is never populated for run supervision.
-	TerminalMember   string            `json:"terminal_member,omitempty"`
-	ContainerID      string            `json:"container_id"`
+	TerminalMember string `json:"terminal_member,omitempty"`
+	ContainerID    string `json:"container_id"`
+	// HelperHost is the session a run that is a helper runs beside, and
+	// HelperLinks the host socket each vsock port of its place reaches.
+	HelperHost       domain.RunID      `json:"helper_host,omitempty"`
+	HelperLinks      map[uint32]string `json:"helper_links,omitempty"`
 	WorkspaceID      string            `json:"workspace_id"`
 	Mode             domain.LaunchMode `json:"mode,omitempty"`
 	AppServer        bool              `json:"app_server,omitempty"`
@@ -551,6 +556,8 @@ type sidecar struct {
 	DiskAllowance int64  `json:"disk_allowance,omitempty"`
 	DiskAtSleep   bool   `json:"disk_at_sleep,omitempty"`
 	ReleasedFor   string `json:"released_for,omitempty"`
+	// Timed is the clock of the session's timed release.
+	Timed timedClock `json:"timed,omitzero"`
 }
 
 // sidecar snapshots the entry's durable state. Caller must hold s.mu.
@@ -578,6 +585,13 @@ func (e *supervised) sidecar() sidecar {
 		copied := *e.accountSwap
 		swap = &copied
 	}
+	timed := e.timed
+	if !timed.Finished.IsZero() {
+		timed.Used = e.lastUsed
+		if e.asleepSince.IsZero() {
+			timed.Seen = time.Now().UTC()
+		}
+	}
 	var relaunchedAt, idleReportAt, answeredAt, turnStartedAt, asleepSince *time.Time
 	if t := e.asleepSince; !t.IsZero() {
 		asleepSince = &t
@@ -598,9 +612,16 @@ func (e *supervised) sidecar() sidecar {
 	if t := e.answeredAt; !t.IsZero() {
 		answeredAt = &t
 	}
+	var helperHost domain.RunID
+	var helperLinks map[uint32]string
+	if e.helper != nil {
+		helperHost, helperLinks = e.helper.host, e.helper.links
+	}
 	return sidecar{
 		RunID:               string(e.runID),
 		ContainerID:         string(e.containerID),
+		HelperHost:          helperHost,
+		HelperLinks:         helperLinks,
 		WorkspaceID:         string(e.workspaceID),
 		Mode:                e.launchMode,
 		AppServer:           e.appServer,
@@ -685,6 +706,7 @@ func (e *supervised) sidecar() sidecar {
 		DiskAllowance:       e.diskAllowance,
 		DiskAtSleep:         e.diskAtSleep,
 		ReleasedFor:         e.releasedFor,
+		Timed:               timed,
 	}
 }
 

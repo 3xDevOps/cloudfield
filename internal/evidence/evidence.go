@@ -212,6 +212,8 @@ type Request struct {
 	Provenance        string
 	ArtifactIDs       []string
 	VerificationNotes string
+	// ReleaseCommit is the scheduler's verified commit of a saved VM.
+	ReleaseCommit string
 	// Authorize re-resolves the authenticated caller's current authority using
 	// bounded local reads. Nil is reserved for trusted lifecycle captures.
 	// Explicit selection must supply it, never a caller-controlled identity.
@@ -440,7 +442,16 @@ func (s *Service) captureLocked(ctx context.Context, req Request) (protocol.Evid
 	// Git is required: metadata claiming a retained revision is never written
 	// unless the exact tree/commit has already been copied to the workspace's
 	// private evidence ref.
-	revision, err := s.git.CaptureEvidence(ctx, req.RunID, key)
+	var revision gitengine.EvidenceRevision
+	if req.ReleaseCommit == "" {
+		revision, err = s.git.CaptureEvidence(ctx, req.RunID, key)
+	} else if git, ok := s.git.(interface {
+		CaptureReleaseEvidence(context.Context, domain.RunID, string, string) (gitengine.EvidenceRevision, error)
+	}); ok && origin.Kind == store.EvidenceOriginServer && req.Trigger == store.EvidenceFinish {
+		revision, err = git.CaptureReleaseEvidence(ctx, req.RunID, key, req.ReleaseCommit)
+	} else {
+		err = fmt.Errorf("%w: cannot capture release evidence", ErrInvalidRequest)
+	}
 	gitCreated := revision.RetainedRefCreated
 	if err != nil {
 		rollbackErr := s.rollbackCapture(ctx, run.WorkspaceID, key, gitCreated, false, journaled)

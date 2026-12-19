@@ -116,7 +116,8 @@ func roleOf(acc edgestore.Access, a edgeproto.Account, now time.Time) (string, b
 // AdmitClaim admits account, connecting from addr, to open a claim
 // connection to serverID: it fails with edgeproto.RefusalTooMany past the
 // limit per address, per account or per server, and
-// edgeproto.RefusalClaimed when serverID has an owner. The relay admits
+// edgeproto.RefusalClaimed when serverID has an owner or its record is
+// one a signed order made, with or without an owner. The relay admits
 // the connection only to a connected server; the server checks the claim
 // code inside SSH.
 func (s *Service) AdmitClaim(ctx context.Context, serverID string, account edgeproto.Account, addr netip.Addr) error {
