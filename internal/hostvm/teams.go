@@ -284,15 +284,17 @@ func (e scopedEngine) unstarted(ctx context.Context, run string, first firstBoot
 	case v.Partial || v.Booted || v.Boots != 0 || v.Booting || v.Exited || v.Saved || v.UnitActive:
 		return fmt.Errorf("session %s has no VM that was made and has never started", run)
 	}
+	// The room is taken first, since the machine is measured for it: the
+	// boot's release gives it back if what follows refuses the boot.
+	if err = e.teams.budget.starting(key + "/" + strconv.FormatInt(first.generation, 10)); err != nil {
+		return err
+	}
 	if e.teams.holds != nil {
 		if generation, reasons := e.teams.holds.Of(key); generation == first.generation && len(reasons) > 0 {
 			return fmt.Errorf("session %s is held (%s): it runs only once every hold is released", run, strings.Join(reasons, ", "))
 		}
 	}
-	if err = first.still(); err != nil {
-		return err
-	}
-	return e.teams.budget.starting(key + "/" + strconv.FormatInt(first.generation, 10))
+	return first.still()
 }
 
 type firstBootKey struct{}
@@ -306,9 +308,9 @@ type firstBoot struct {
 // only as its first start. The boot asks once it has waited its turn and
 // the group's, just before it starts the VM: the machine's gate is open,
 // and is held until the start has ended; the VM was made whole, has never
-// started and is not held; still returns nil; and the machine has room,
-// counting once the room the VM's create still holds. Any of them failing
-// refuses the boot, which starts nothing.
+// started; the machine has room, counting once the room the VM's create
+// still holds; the VM is not held; and, asked last, still returns nil.
+// Any of them failing refuses the boot, which starts nothing.
 func FirstBoot(ctx context.Context, generation int64, still func() error) context.Context {
 	return context.WithValue(ctx, firstBootKey{}, firstBoot{generation, still})
 }

@@ -171,7 +171,14 @@ func (r *Residents) boot(ctx context.Context, l *workercheck.Link, record worker
 		}):
 			return errors.New("the team's serve order is not the one the VM was made under")
 		}
-		return r.sessions.MayStart(l.Team)
+		if mayErr := r.sessions.MayStart(l.Team); mayErr != nil {
+			return mayErr
+		}
+		// Reading the order and the machine's readiness may have waited.
+		if !time.Now().Before(current.EndsAt) {
+			return errors.New("the VM's end has come")
+		}
+		return nil
 	}
 	answer, err := r.teams.Call(hostvm.FirstBoot(ctx, generation, may), &hostpb.CallRequest{
 		OpId: id, RunId: run, Generation: generation, Seq: req.GetSeq(), Op: "boot",

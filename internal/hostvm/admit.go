@@ -161,15 +161,20 @@ func (a *admission) spend(run string, token []byte) error {
 func (a *admission) starting(run string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	starts := uint64(1)
-	if r := a.byRun[run]; r != nil && (r.expires.IsZero() || !a.now().After(r.expires)) {
-		starts = 0
+	r, starts := a.byRun[run], uint64(1)
+	var expires time.Time
+	if r != nil && (r.expires.IsZero() || !a.now().After(r.expires)) {
+		// Kept through the measure: a hold that ran out during it would
+		// leave the boot counted as no start at all.
+		starts, expires, r.expires = 0, r.expires, time.Time{}
 	}
 	if err := a.room(starts, 0); err != nil {
+		if starts == 0 {
+			r.expires = expires
+		}
 		return err
 	}
-	r := a.byRun[run]
-	if r == nil {
+	if starts == 1 {
 		// No admit's token is this long, and release finds it by its run.
 		r = &reservation{token: "first boot of " + run, run: run, spent: true}
 		a.held[r.token], a.byRun[run] = r, r
