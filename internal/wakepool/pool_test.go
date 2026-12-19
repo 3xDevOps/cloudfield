@@ -47,7 +47,7 @@ func newPool(t *testing.T, floors, allowance int64, residents ...Resident) *Pool
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Restore(residents, nil); err != nil {
+	if err := p.Restore(residents, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	return p
@@ -100,7 +100,7 @@ func TestNoAskBeforeRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantErr(t, p, start(teamA, "new", 1), ErrNotRestored)
-	if err := p.Restore(nil, nil); err != nil {
+	if err := p.Restore(nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	wantAdmitted(t, acquire(t, p, start(teamA, "new", 1)))
@@ -391,14 +391,14 @@ func TestRestoreChargesWhatARestartLeftUnsettled(t *testing.T) {
 		"an ended attempt 0":               {nil, []Hold{hold(teamA, "gone", 0)}},
 		"a floor held by an ended attempt": {residents, []Hold{hold(teamA, "waking", 7)}},
 	} {
-		if err := p.Restore(bad.residents, bad.ended); err == nil {
+		if err := p.Restore(bad.residents, bad.ended, nil); err == nil {
 			t.Fatalf("%s was restored", name)
 		}
 	}
-	if err := p.Restore(residents, ended); err != nil {
+	if err := p.Restore(residents, ended, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Restore(residents, ended); err == nil {
+	if err := p.Restore(residents, ended, nil); err == nil {
 		t.Fatal("the pool was restored twice")
 	}
 	unsettled := Use{Awake: 1, Uncertain: 3, Sleepers: 1, Headroom: Headroom{Free: 1, Protected: 1}}

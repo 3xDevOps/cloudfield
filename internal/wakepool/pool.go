@@ -217,8 +217,12 @@ func (p *Pool) Configure(s Settings) error {
 // session whose earlier attempts may still be asked or settled again, the
 // latest attempt it must refuse: the last that ended, or any the caller
 // gave out since. A session that holds a floor refuses everything before
-// its own attempt and needs none.
-func (p *Pool) Restore(residents []Resident, ended []Hold) error {
+// its own attempt and needs none. waiting is every attempt that was asked
+// for and neither admitted nor released, as Waiting listed them and in the
+// order they first came: each waits on, from its first ask, and none is
+// admitted or measured until it asks again. A list that does not agree
+// with the others is refused whole.
+func (p *Pool) Restore(residents []Resident, ended []Hold, waiting []Waiting) error {
 	sessions := make(map[ID]*session, len(residents))
 	for _, r := range residents {
 		if err := r.ID.check(); err != nil {
@@ -257,12 +261,33 @@ func (p *Pool) Restore(residents []Resident, ended []Hold) error {
 		}
 		marks[e.ID] = e
 	}
+	waiters := make(map[ID]*waiter, len(waiting))
+	for i, w := range waiting {
+		if err := w.check(); err != nil {
+			return err
+		}
+		s := sessions[w.ID]
+		switch {
+		case w.Since.IsZero():
+			return fmt.Errorf("wakepool: the attempt that waits for session %s of %s has no first ask", w.ID.Session, w.ID.Team)
+		case waiters[w.ID] != nil:
+			return fmt.Errorf("wakepool: two attempts wait for session %s of %s", w.ID.Session, w.ID.Team)
+		case w.Kind == Start && s == nil:
+		case w.Kind == Wake && s != nil && s.state == Sleeping && w.Generation >= s.gen:
+		default:
+			return fmt.Errorf("wakepool: the attempt that waits for session %s of %s does not fit what the session is", w.ID.Session, w.ID.Team)
+		}
+		if last, ok := marks[w.ID]; ok && !w.after(last) {
+			return fmt.Errorf("wakepool: the attempt that waits for session %s of %s has ended", w.ID.Session, w.ID.Team)
+		}
+		waiters[w.ID] = &waiter{hold: w.Hold, kind: w.Kind, unattended: w.Unattended, first: w.Since, seq: uint64(i) + 1}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.restored {
 		return errors.New("wakepool: the pool was restored before")
 	}
-	p.sessions, p.ended, p.restored = sessions, marks, true
+	p.sessions, p.ended, p.waiters, p.seq, p.restored = sessions, marks, waiters, uint64(len(waiting)), true
 	return nil
 }
 

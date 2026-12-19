@@ -1,6 +1,8 @@
 package wakepool
 
 import (
+	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -47,7 +49,7 @@ func TestAnUnsettledAttemptAskedAgainIsNotAdmitted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Restore([]Resident{{Hold: hold(teamA, "s", 1), State: Uncertain, SleptGeneration: 1}}, nil); err != nil {
+	if err := p.Restore([]Resident{{Hold: hold(teamA, "s", 1), State: Uncertain, SleptGeneration: 1}}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -150,7 +152,7 @@ func TestAFailedWakeEndsTheSameAcrossARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := restarted.Restore([]Resident{{Hold: later.Hold, State: Uncertain, SleptGeneration: 1}}, nil); err != nil {
+	if err := restarted.Restore([]Resident{{Hold: later.Hold, State: Uncertain, SleptGeneration: 1}}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -191,7 +193,7 @@ func restartedWithAWait(t *testing.T) (*Pool, Ask) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Restore([]Resident{up(teamA, "busy"), sleeper(teamB, "s")}, nil); err != nil {
+	if err := p.Restore([]Resident{up(teamA, "busy"), sleeper(teamB, "s")}, nil, before.Waiting()); err != nil {
 		t.Fatal(err)
 	}
 	return p, waits
@@ -227,5 +229,105 @@ func TestAWaitKeepsItsFirstAskAcrossARestart(t *testing.T) {
 	}
 	if next.Thousandths != 600 {
 		t.Fatalf("a week of %+v left the allowance at %d, want 600", week, next.Thousandths)
+	}
+}
+
+// Starts and wakes wait across a restart in the order they had, hold no
+// floor until they ask again, and are each one attempt still.
+func TestRestoredWaitsKeepTheirOrderAndHoldNothing(t *testing.T) {
+	residents := []Resident{up(teamA, "busy"), sleeper(teamA, "s1"), sleeper(teamB, "s2")}
+	before := newPool(t, 1, 1000, residents...)
+	helper := wake(teamA, "s1", 1)
+	helper.Unattended = true
+	for i, a := range []Ask{helper, start(teamB, "new", 1), wake(teamB, "s2", 1), start(teamA, "other", 1)} {
+		a.Now = t0.Add(time.Duration(i) * time.Second)
+		if d := acquire(t, before, a); d.Admitted {
+			t.Fatalf("%s was admitted to a full worker", a.ID.Session)
+		}
+	}
+	listed := before.Waiting()
+
+	p, err := New(Settings{CapacityMillicores: 1500, FloorMillicores: 500, AllowanceThousandths: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Restore(residents, nil, listed); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Waiting(); !slices.Equal(got, listed) {
+		t.Fatalf("after the restart the attempts that wait are %+v, want %+v", got, listed)
+	}
+	wantUse(t, p, Use{Awake: 1, Sleepers: 2, Headroom: Headroom{Free: 2, Protected: 2}})
+
+	late := start(teamA, "late", 1)
+	late.Now = t0.Add(time.Minute)
+	wantWaits(t, acquire(t, p, late), ReasonHeadroom)
+	var order []string
+	for _, w := range p.Waiting() {
+		order = append(order, w.ID.Session)
+	}
+	if want := []string{"new", "s2", "other", "late", "s1"}; !slices.Equal(order, want) {
+		t.Fatalf("attempts are listed %v, want %v", order, want)
+	}
+
+	again := start(teamB, "new", 1)
+	again.Now = t0.Add(time.Minute)
+	wantWaits(t, acquire(t, p, again), ReasonHeadroom)
+	wantErr(t, p, start(teamB, "new", 2), ErrBusy)
+	if got := len(p.Waiting()); got != 5 {
+		t.Fatalf("%d attempts wait, want 5", got)
+	}
+	if err := p.Release(again.Hold); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, p, again, ErrStale)
+
+	helper.Now = t0.Add(time.Minute)
+	if d := acquire(t, p, helper); d != (Decision{Admitted: true, Measured: true, Wait: time.Minute}) {
+		t.Fatalf("the wake that waited from t0 gave %+v, want a measured wait of a minute", d)
+	}
+	if d := acquire(t, p, helper); d != (Decision{Admitted: true, Again: true}) {
+		t.Fatalf("that wake asked again gave %+v, want admitted again", d)
+	}
+}
+
+func TestRestoreRefusesWaitsThatDoNotFit(t *testing.T) {
+	residents := []Resident{up(teamA, "busy"), sleeper(teamB, "s"), {Hold: hold(teamB, "waking", 2), State: Uncertain, SleptGeneration: 1}}
+	ended := []Hold{hold(teamB, "s", 3), hold(teamA, "gone", 3)}
+	waits := func(a Ask) Waiting { return Waiting{Hold: a.Hold, Kind: a.Kind, Since: t0} }
+	noTime, noKind, earlier := waits(start(teamA, "new", 1)), waits(start(teamA, "new", 1)), waits(wake(teamB, "s", 4))
+	noTime.Since, noKind.Kind, earlier.Generation = time.Time{}, 0, 0
+	for name, bad := range map[string][]Waiting{
+		"no first ask":                   {noTime},
+		"no kind":                        {noKind},
+		"attempt 0":                      {waits(start(teamA, "new", 0))},
+		"a bad team":                     {waits(start("team-a", "new", 1))},
+		"generation 0":                   {earlier},
+		"two for one session":            {waits(wake(teamB, "s", 4)), waits(wake(teamB, "s", 5))},
+		"a wake of no session":           {waits(wake(teamA, "none", 1))},
+		"a wake of an awake session":     {waits(wake(teamA, "busy", 2))},
+		"a wake of an unsettled session": {waits(wake(teamB, "waking", 3))},
+		"a start of a sleeper":           {waits(start(teamB, "s", 4))},
+		"a start of an awake session":    {waits(start(teamA, "busy", 2))},
+		"an ended wake":                  {waits(wake(teamB, "s", 3))},
+		"an ended start":                 {waits(start(teamA, "gone", 2))},
+		"a good one before a bad one":    {waits(wake(teamB, "s", 4)), waits(wake(teamA, "none", 1))},
+	} {
+		p, err := New(Settings{CapacityMillicores: 1000, FloorMillicores: 500})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Restore(residents, ended, bad); err == nil {
+			t.Errorf("%s: restored", name)
+		}
+		if _, err := p.Acquire(start(teamA, "new", 1)); !errors.Is(err, ErrNotRestored) {
+			t.Errorf("%s: an ask after the refused restore gave %v, want ErrNotRestored", name, err)
+		}
+		if err := p.Restore(residents, ended, []Waiting{waits(wake(teamB, "s", 4)), waits(start(teamA, "gone", 4))}); err != nil {
+			t.Errorf("%s: a good restore after the refused one: %v", name, err)
+		}
+		if got := len(p.Waiting()); got != 2 {
+			t.Errorf("%s: %d attempts wait, want 2", name, got)
+		}
 	}
 }
