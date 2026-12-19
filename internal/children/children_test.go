@@ -64,6 +64,8 @@ type fakeRuns struct {
 	// helpersPublished those PublishHelper published.
 	helpers          map[domain.RunID]bool
 	helpersPublished []domain.RunID
+	// helperAsked runs as PublishHelper is asked about a subsession.
+	helperAsked func(domain.RunID)
 	// full is the capacity refusal every launch gets while set, and
 	// attempts counts the launches asked for.
 	full     error
@@ -168,6 +170,9 @@ func (f *fakeRuns) StopForParent(ctx context.Context, run, parent domain.RunID, 
 func (f *fakeRuns) Paused(run domain.RunID) bool { return f.paused[run] }
 
 func (f *fakeRuns) PublishHelper(_ context.Context, run domain.RunID) (bool, error) {
+	if f.helperAsked != nil {
+		f.helperAsked(run)
+	}
 	if f.helpers[run] {
 		f.helpersPublished = append(f.helpersPublished, run)
 	}
@@ -2334,6 +2339,27 @@ func TestFetchOfASubsessionWithNoPlaceBesideItsParentReadsItsBranch(t *testing.T
 	h.git.keptErr = nil
 	if err := fetch(); err != nil || h.git.fetches != 1 || len(h.runs.helpersPublished) != 0 {
 		t.Fatalf("fetch = %v with %d fetches and %v published beside; want one fetch of the branch", err, h.git.fetches, h.runs.helpersPublished)
+	}
+}
+
+// A cleanup that removes a subsession's tree between the fetch's read of
+// its run and its question to the scheduler leaves a session with no
+// sandbox: the fetch reads the run again and fetches its published branch.
+func TestFetchOfASubsessionWhoseTreeIsRemovedMeanwhileReadsItsBranch(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	child := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "big"})
+	h.settle()
+	h.runs.helperAsked = func(id domain.RunID) {
+		if err := h.db.SetRunSandboxReleased(h.ctx, id, h.now); err != nil {
+			t.Error(err)
+		}
+	}
+	h.git.published = func() { t.Error("the git engine was asked to publish from a sandbox the subsession does not have") }
+	_, err := h.svc.HandleAgent(h.ctx, parent.ID, protocol.MethodChildFetch, json.RawMessage(`{"run_id":"`+child.RunID+`"}`))
+	if err != nil || h.git.fetches != 1 {
+		t.Fatalf("fetch = %v with %d fetches, want one fetch of the branch", err, h.git.fetches)
 	}
 }
 

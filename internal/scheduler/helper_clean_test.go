@@ -357,6 +357,61 @@ func TestACleanupLeavesASubsessionUsedWhileItsWorkWasPublished(t *testing.T) {
 	}
 }
 
+// A fetch asks whether a subsession runs beside its session while a
+// cleanup removes its tree: it is told the subsession is ending until the
+// cleanup is done, and from then on that it is not beside its session.
+func TestAFetchThatCrossesACleanupIsToldTheSubsessionHasNoPlace(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.mu.Unlock()
+	e.helperReported(t, parent, child, "first", true, 20*time.Minute)
+	// The publish before the removal waits, with the place ending.
+	entered, letGo := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	e.git.mu.Lock()
+	e.git.onHelperPublish = func(domain.RunID, domain.RunID) {
+		if slot, err := e.cfg.HelperSlots.GetHelperSlot(context.Background(), child.ID); err == nil && slot.State == store.HelperEnding {
+			once.Do(func() { close(entered) })
+			<-letGo
+		}
+	}
+	e.git.mu.Unlock()
+	e.looked(t, child.ID, time.Now().UTC().Add(16*time.Minute))
+	select {
+	case <-entered:
+	case <-time.After(30 * time.Second):
+		close(letGo)
+		t.Fatal("the look started no cleanup of a report handed over 16 minutes before")
+	}
+	var asked atomic.Int32
+	answer := make(chan error, 1)
+	go func() {
+		for {
+			beside, err := e.sched.PublishHelper(t.Context(), child.ID)
+			asked.Add(1)
+			if !beside || !errors.Is(err, errHelperTaken) {
+				if beside {
+					err = errors.Join(errors.New("it was answered as one beside its session"), err)
+				}
+				answer <- err
+				return
+			}
+		}
+	}()
+	waitFor(t, "the fetch to ask while the cleanup runs", func() bool { return asked.Load() > 100 })
+	close(letGo)
+	select {
+	case err := <-answer:
+		if err != nil {
+			t.Fatalf("the fetch across the cleanup was answered %v, want that it is not beside its session", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the fetch was not answered that the subsession is not beside its session")
+	}
+}
+
 // No commit can be started in a helper whose environment the VM's record
 // does not hold, so a cleanup could leave its files behind: none starts,
 // and the look says why.

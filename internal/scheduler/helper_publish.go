@@ -41,11 +41,23 @@ var errHelperTaken = errors.New("the subsession is ending or has ended")
 func (s *Scheduler) PublishHelper(ctx context.Context, run domain.RunID) (bool, error) {
 	s.mu.Lock()
 	entry := s.runs[run]
+	beside := entry != nil && entry.helper != nil
 	s.mu.Unlock()
-	if entry == nil || entry.helper == nil {
+	if !beside {
 		return false, nil
 	}
-	return true, s.publishHelper(ctx, entry, "", "")
+	err := s.publishHelper(ctx, entry, "", "")
+	if errors.Is(err, errHelperTaken) {
+		// A cleanup that removed its tree while this waited published its
+		// work and left a session with no sandbox.
+		s.mu.Lock()
+		beside = s.runs[run] != entry || entry.helper != nil
+		s.mu.Unlock()
+		if !beside {
+			return false, nil
+		}
+	}
+	return true, err
 }
 
 // publishReportedHelper publishes what entry's helper holds when its
