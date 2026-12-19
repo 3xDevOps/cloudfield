@@ -152,14 +152,14 @@ func judgeSize(a sizeAsk) (sizeVerdict, error) {
 				break
 			}
 		}
-		detail := "this machine has no room for " + a.want + " now: a sandbox of that size may hold " + formatGiB(uint64(need)) + " more than one of " + a.current
+		detail := "this machine has no room for " + a.want + " right now.\nA sandbox of " + a.want + " may hold " + formatGiB(uint64(need)) + " more than one of " + a.current + ".\n"
 		if a.room != "" {
-			detail += "; " + a.room
+			detail += a.room + "\n"
 		}
 		if fits != "" {
-			detail += "; " + fits + " fits"
+			detail += fits + " fits."
 		} else {
-			detail += "; no larger size fits"
+			detail += "No larger size fits."
 		}
 		return sizeVerdict{Outcome: SizeNoRoom, Detail: detail}, nil
 	}

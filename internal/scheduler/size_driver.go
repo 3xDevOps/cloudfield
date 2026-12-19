@@ -146,7 +146,7 @@ func (s *Scheduler) dropSize(ctx context.Context, op *store.SizeOp, why string, 
 		slog.Warn("scheduler: take down the requests of a dropped size change", "run", op.RunID, "error", err)
 	}
 	s.sizeNotice(ctx, op, "dropped", quiet,
-		"Dropped: the restart of this session's sandbox at "+op.ToSize+" did not happen: "+why+". Nothing stopped: it keeps "+op.FromSize+".")
+		"Dropped: the restart of this session's sandbox at "+op.ToSize+" did not happen: "+strings.TrimSuffix(why, ".")+". Nothing stopped: it keeps "+op.FromSize+".")
 }
 
 // sizeNotice writes op's session's agent body, once per what. A quiet one

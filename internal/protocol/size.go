@@ -9,6 +9,10 @@ const MethodRunSizeRequest = "run.size.request"
 // answers run.size.request.
 const FeatureSessionSizes = "session-sizes"
 
+// SessionSizesOff is what a server started without session-sizes answers
+// an ask about a session's size.
+const SessionSizesOff = "session sizes are not turned on on this server (session-sizes)"
+
 // RunSizeRequestParams are the params of run.size.request.
 type RunSizeRequestParams struct {
 	RunID  string `json:"run_id"`

@@ -677,7 +677,12 @@ func TestASizeFitsOnlyWithWhatItsVMMayHold(t *testing.T) {
 	need := sr.HostMemory(4<<30) - sr.HostMemory(sizeBase)
 	sr.setAvailable(uint64(available - room + need - 1))
 	got, err := e.sched.SetRunSize(ctx, run, "", "mem-4", "the build needs it")
-	if err != nil || got.Outcome != SizeNoRoom || !strings.Contains(got.Detail, "are kept free") || !strings.Contains(got.Detail, "no larger size fits") ||
+	lines := strings.Split(got.Detail, "\n")
+	if err != nil || got.Outcome != SizeNoRoom || len(lines) != 7 ||
+		lines[0] != "this machine has no room for mem-4 right now." || lines[1] != "A sandbox of mem-4 may hold 2.0 GiB more than one of base." ||
+		!strings.HasPrefix(lines[2], "Available on this machine: ") || !strings.HasPrefix(lines[3], "Kept free: ") ||
+		!strings.HasPrefix(lines[4], "Set aside for other sandboxes: ") || !strings.HasPrefix(lines[5], "Set aside for what this session does not use of its size: ") ||
+		lines[6] != "No larger size fits." ||
 		strings.Contains(got.Detail, string(run)) || strings.Contains(got.Detail, string(e.member.ID)) {
 		t.Fatalf("one byte short of the room = %+v, %v; want no_room with the machine's totals and no names", got, err)
 	}

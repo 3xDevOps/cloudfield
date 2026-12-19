@@ -50,7 +50,7 @@ func ParseSizes(list string) ([]Size, error) {
 }
 
 // errNoSizes refuses a size change on a server that lists none.
-var errNoSizes = &protocol.Error{Code: protocol.CodeUnavailable, Message: "this server has no size but " + launchSize + " (session-sizes)"}
+var errNoSizes = &protocol.Error{Code: protocol.CodeUnavailable, Message: protocol.SessionSizesOff}
 
 // resizable reports whether cid is a session VM that takes another memory
 // limit while stopped.
@@ -226,8 +226,8 @@ func (s *Scheduler) sizeTerminals(ctx context.Context, run domain.RunID) ([]stri
 // sizeRoom is the memory this machine can still give cid's session above
 // its floor and every claim, for a size above the one it has, whose VM may
 // hold fromHeld bytes: what the session does not hold of that is not room
-// it has. said tells what holds the machine's memory, in totals that name
-// no session and no person.
+// it has. said tells what holds the machine's memory, a line for each
+// total, naming no session and no person.
 func (s *Scheduler) sizeRoom(ctx context.Context, cid runtime.ID, fromHeld int64) (room int64, said string, err error) {
 	held := int64(s.vmMemoryUse(ctx)[cid])
 	s.capacityGate <- struct{}{}
@@ -244,8 +244,8 @@ func (s *Scheduler) sizeRoom(ctx context.Context, cid runtime.ID, fromHeld int64
 	}
 	unheld := max(0, fromHeld-held)
 	room = max(0, int64(available)-int64(floor)-int64(claimed)-unheld)
-	said = "of the " + formatGiB(available) + " the machine has available, " + formatGiB(floor) + " are kept free, " +
-		formatGiB(claimed) + " are set aside for other sandboxes and " + formatGiB(uint64(unheld)) + " for what this session does not use of its size"
+	said = "Available on this machine: " + formatGiB(available) + ".\nKept free: " + formatGiB(floor) + ".\nSet aside for other sandboxes: " + formatGiB(claimed) +
+		".\nSet aside for what this session does not use of its size: " + formatGiB(uint64(unheld)) + "."
 	return room, said, nil
 }
 

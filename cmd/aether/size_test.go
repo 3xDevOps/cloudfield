@@ -19,7 +19,9 @@ func TestSizeSetPrintsTheServersAnswer(t *testing.T) {
 			"accepted: the restart at mem-32 comes once the agent's turn has ended\nThe restart stops:\n- Terminal build, running\n- Every other process in the sandbox, and files in memory file systems\n"},
 		{"too soon", &fakeReply{result: protocol.RunSizeSetResult{Outcome: "too_soon", Detail: "the session changed size at 2026-12-18T09:00:00Z; it may change again at 2026-12-18T09:10:00Z", Until: "2026-12-18T09:10:00Z"}},
 			"too_soon: the session changed size at 2026-12-18T09:00:00Z; it may change again at 2026-12-18T09:10:00Z\n"},
-		{"off", &fakeReply{err: &protocol.Error{Code: protocol.CodeUnavailable, Message: "run.size.request: this server has no size but base (session-sizes)"}}, ""},
+		{"no room", &fakeReply{result: protocol.RunSizeSetResult{Outcome: "no_room", Detail: "this machine has no room for mem-32 right now.\nA sandbox of mem-32 may hold 16.5 GiB more than one of base.\nAvailable on this machine: 20.0 GiB.\nKept free: 12.8 GiB.\nSet aside for other sandboxes: 4.0 GiB.\nSet aside for what this session does not use of its size: 1.5 GiB.\nmem-4 fits."}},
+			"no_room: this machine has no room for mem-32 right now.\nA sandbox of mem-32 may hold 16.5 GiB more than one of base.\nAvailable on this machine: 20.0 GiB.\nKept free: 12.8 GiB.\nSet aside for other sandboxes: 4.0 GiB.\nSet aside for what this session does not use of its size: 1.5 GiB.\nmem-4 fits.\n"},
+		{"off", &fakeReply{err: &protocol.Error{Code: protocol.CodeUnavailable, Message: "run.size.request: " + protocol.SessionSizesOff}}, ""},
 	} {
 		c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodRunSizeRequest: tc.reply})
 		var out bytes.Buffer

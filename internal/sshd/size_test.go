@@ -105,7 +105,8 @@ func TestAPersonWhoMaySteerAsksForASize(t *testing.T) {
 	}
 
 	off := newTestEnv(t, nil)
-	if _, perr := callJSON(t, off, off.member.ID, protocol.MethodRunSizeRequest, params(newRun(off))); perr == nil || perr.Code != protocol.CodeUnavailable {
+	if _, perr := callJSON(t, off, off.member.ID, protocol.MethodRunSizeRequest, params(newRun(off))); perr == nil || perr.Code != protocol.CodeUnavailable ||
+		perr.Message != "run.size.request: session sizes are not turned on on this server (session-sizes)" {
 		t.Fatalf("with no sizes on the server: %v", perr)
 	}
 

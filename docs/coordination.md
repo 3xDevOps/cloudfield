@@ -1502,7 +1502,7 @@ itself:
 | `accepted` | The restart is recorded. `stops` lists what it stops. End the turn. |
 | `already` | The session has that size, or a restart at it is accepted. |
 | `not_allowed` | The size is above `agent-size-limit`, or the agent's asks restarted the session 6 times in a day. |
-| `no_room` | The machine lacks the memory: what a VM of the size may hold, which is its limit, a 32nd of it and 944 MiB, less what the VM holds now, must fit beside every other claim. `detail` gives the machine's totals and the largest size that fits. It names no other session. |
+| `no_room` | The machine lacks the memory: what a VM of the size may hold, which is its limit, a 32nd of it and 944 MiB, less what the VM holds now, must fit beside every other claim. `detail` starts `this machine has no room for mem-32 right now.` with the size asked for, then has a line for how much more a sandbox of the size may hold, one for each of the machine's totals (available, kept free, set aside for other sandboxes, set aside for what this session does not use of its size), and one for the largest size that fits or `No larger size fits.` It names no other session. |
 | `too_soon` | The session changed size less than 10 minutes ago and no process was killed for memory since, another change is accepted, or a person answered **Not now** in the last 30 minutes. `until` says when to ask again. |
 | `setup_running` | The setup script still runs. |
 | `cannot_resume` | The agent's conversation would not come back after the restart. |
@@ -1558,7 +1558,8 @@ start has `base`, and the agent's next turn opens with one line that says
 so.
 
 With `session-sizes` empty, `size set` fails with
-`run.size.set: this server has no size but base (session-sizes)` and code
+`run.size.set: session sizes are not turned on on this server (session-sizes)`
+and code
 `-32004`.
 
 ### Send a message

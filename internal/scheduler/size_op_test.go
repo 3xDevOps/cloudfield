@@ -120,8 +120,8 @@ func TestJudgeSize(t *testing.T) {
 			}
 		}), outcome: SizeAccepted},
 		"no room, a smaller step fits": {ask: ask(func(a *sizeAsk) { a.want, a.byAgent, a.free = "mem-48", false, 20<<30 }),
-			outcome: SizeNoRoom, detail: "mem-32 fits"},
-		"no room at all": {ask: ask(func(a *sizeAsk) { a.free = 1 << 30 }), outcome: SizeNoRoom, detail: "no larger size fits"},
+			outcome: SizeNoRoom, detail: "\nmem-32 fits."},
+		"no room at all": {ask: ask(func(a *sizeAsk) { a.free = 1 << 30 }), outcome: SizeNoRoom, detail: "this machine has no room for mem-32 right now.\nA sandbox of mem-32 may hold 16.0 GiB more than one of base.\nNo larger size fits."},
 		"a smaller size needs no room": {ask: ask(func(a *sizeAsk) { a.current, a.want, a.free = "mem-32", "base", 0 }),
 			outcome: SizeAccepted},
 	} {

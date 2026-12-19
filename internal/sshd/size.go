@@ -27,7 +27,7 @@ func init() {
 // their own Allow; the other people attached are still asked.
 func (s *Server) runSizeRequest(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	if s.cfg.Sizes == nil {
-		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: protocol.MethodRunSizeRequest + ": this server has no size but base (session-sizes)"}
+		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: protocol.MethodRunSizeRequest + ": " + protocol.SessionSizesOff}
 	}
 	var p protocol.RunSizeRequestParams
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -47,7 +47,7 @@ func (s *Server) runSizeRequest(ctx context.Context, member domain.MemberID, par
 // option. Only a person answers, and only the member it asks.
 func (s *Server) decideSize(ctx context.Context, member domain.MemberID, run domain.RunID, request, option string) *protocol.Error {
 	if s.cfg.Sizes == nil {
-		return &protocol.Error{Code: protocol.CodeUnavailable, Message: "this server does not change a session's size"}
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: protocol.SessionSizesOff}
 	}
 	if option != domain.SudoAllow && option != domain.SudoDeny {
 		return invalidParams(fmt.Sprintf("a request to change a session's size is answered %s or %s, not %q", domain.SudoAllow, domain.SudoDeny, option))

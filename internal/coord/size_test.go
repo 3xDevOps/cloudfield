@@ -73,10 +73,10 @@ func TestRunSizeSetAsksForTheSocketsSessionAsItsAgent(t *testing.T) {
 	if got.Outcome != "accepted" || got.Detail != "|mem-32|the build was killed" || len(sizes.asked) != 1 || sizes.asked[0] != run {
 		t.Fatalf("run.size.set = %+v for %v, want the socket's session asked for by no member", got, sizes.asked)
 	}
-	sizes.refuse = &protocol.Error{Code: protocol.CodeUnavailable, Message: "this server has no size but base (session-sizes)"}
+	sizes.refuse = &protocol.Error{Code: protocol.CodeUnavailable, Message: "session sizes are not turned on on this server (session-sizes)"}
 	var perr *protocol.Error
 	if err := client.Call(protocol.MethodRunSizeSet, protocol.RunSizeSetParams{Size: "mem-32"}, nil); !errors.As(err, &perr) || perr.Code != protocol.CodeUnavailable ||
-		perr.Message != "run.size.set: this server has no size but base (session-sizes)" {
+		perr.Message != "run.size.set: session sizes are not turned on on this server (session-sizes)" {
 		t.Fatalf("refused run.size.set = %v", err)
 	}
 }
