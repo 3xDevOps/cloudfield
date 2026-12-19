@@ -107,7 +107,11 @@ function Parked({ run, parked, controls, reload }: { run: RunRecord; parked: Par
   const [asked, setAsked] = useState<ParkedCheckout[]>()
   const changed = !!asked && (asked.length !== parked.length || asked.some((a) => !parked.some((p) => p.checkout === a.checkout && p.manifest === a.manifest)))
   const one = parked.length === 1
-  const unreadable = parked.some((p) => !p.readable)
+  const unread = parked.filter((p) => !p.readable).length
+  const others = parked.length - unread
+  // A checkout comes back from an image the server could read, whatever older image of it the server could not.
+  const restored = parked.every((p) => parked.some((q) => q.checkout === p.checkout && q.readable))
+  const from = restored ? 'from the parked checkout' : others ? 'from the images the server could read' : 'from the session\'s branch'
   const size = totalSize(parked)
   const save = (park: ParkedCheckout) => {
     setFailure('')
@@ -120,7 +124,7 @@ function Parked({ run, parked, controls, reload }: { run: RunRecord; parked: Par
     <>
       {resume && (
         <Button type="button" size="sm" variant="secondary" aria-disabled={resume.disabled || undefined} onClick={() => !resume.disabled && resume.act()}
-          hint={unreadable ? 'Starts a new sandbox from the session\'s branch' : 'Starts a new sandbox from the parked checkout'}>
+          hint={`Starts a new sandbox ${from}`}>
           {resume.label}
         </Button>
       )}
@@ -142,13 +146,15 @@ function Parked({ run, parked, controls, reload }: { run: RunRecord; parked: Par
         actions={actions} controls={controls} failure={failure}
         list={parked.map((park) => <Image key={`${park.checkout}:${park.manifest}`} park={park} named={!one} onExport={one ? undefined : () => save(park)} />)}>
         <p>
-          {unreadable
-            ? 'Resume starts a new sandbox from the session\'s branch, without an image the server could not read.'
-            : 'Resume starts a new sandbox from the parked checkout.'}{' '}
+          Resume starts a new sandbox {from}
+          {!unread ? '.' : restored || !others ? ', without an image the server could not read.' : ', and from the session\'s branch for a checkout it could not read.'}{' '}
           Export downloads the raw disk image as it is. Discard deletes {one ? 'it' : 'them all'} and any work saved only there.
         </p>
         <p className="text-muted">
-          {ownerOnly} The server keeps {one ? 'it' : 'them'} until you discard {one ? 'it' : 'them'}, a resumed sandbox&apos;s work is saved, or the session is deleted.
+          {ownerOnly}{' '}
+          {unread
+            ? `The server keeps an image it could not read until you discard it or delete the session.${others ? ` Saving the resumed sandbox's work removes the other image${others === 1 ? '' : 's'}.` : ''}`
+            : `The server keeps ${one ? 'it' : 'them'} until you discard ${one ? 'it' : 'them'}, a resumed sandbox's work is saved, or the session is deleted.`}
         </p>
       </Row>
       {asked && (
