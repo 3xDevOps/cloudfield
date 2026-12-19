@@ -38,3 +38,14 @@ func (v *runCountValue) Set(text string) error {
 	*v = runCountValue(value)
 	return nil
 }
+
+type sessionSizesValue string
+
+func (v *sessionSizesValue) String() string { return string(*v) }
+func (v *sessionSizesValue) Set(text string) error {
+	if _, err := scheduler.ParseSizes(text); err != nil {
+		return err
+	}
+	*v = sessionSizesValue(text)
+	return nil
+}

@@ -22,6 +22,14 @@ func (f *fakeSizes) RunSize(_ context.Context, run domain.RunID) (protocol.RunSi
 	return protocol.RunSizeResult{Size: "base", Sizes: []protocol.RunSize{{Name: "base", VCPUs: 8, MemoryBytes: 8 << 30}}}, nil
 }
 
+func (f *fakeSizes) SetRunSize(_ context.Context, run domain.RunID, asker domain.MemberID, size, reason string) (protocol.RunSizeSetResult, error) {
+	f.asked = append(f.asked, run)
+	if f.refuse != nil {
+		return protocol.RunSizeSetResult{}, f.refuse
+	}
+	return protocol.RunSizeSetResult{Outcome: "accepted", Detail: string(asker) + "|" + size + "|" + reason}, nil
+}
+
 // run.size reads the socket's own session's size, or answers with the
 // refusal's reason.
 func TestRunSizeReadsTheSocketsSession(t *testing.T) {
@@ -45,5 +53,30 @@ func TestRunSizeReadsTheSocketsSession(t *testing.T) {
 	if err := client.Call(protocol.MethodRunSize, nil, nil); !errors.As(err, &perr) || perr.Code != protocol.CodeUnavailable ||
 		perr.Message != "run.size: limit notices are off on this server (limit-notices)" {
 		t.Fatalf("refused run.size = %v", err)
+	}
+}
+
+// run.size.set asks for the socket's own session, as its agent.
+func TestRunSizeSetAsksForTheSocketsSessionAsItsAgent(t *testing.T) {
+	sizes := &fakeSizes{}
+	h := newHarness(t, 2, func(c *Config) { c.Sizes = sizes })
+	h.start()
+	run := h.run(1)
+	if _, err := h.svc.Provision(context.Background(), run, nil); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	client := h.dial(t, run)
+	var got protocol.RunSizeSetResult
+	if err := client.Call(protocol.MethodRunSizeSet, protocol.RunSizeSetParams{Size: "mem-32", Reason: "the build was killed"}, &got); err != nil {
+		t.Fatalf("run.size.set: %v", err)
+	}
+	if got.Outcome != "accepted" || got.Detail != "|mem-32|the build was killed" || len(sizes.asked) != 1 || sizes.asked[0] != run {
+		t.Fatalf("run.size.set = %+v for %v, want the socket's session asked for by no member", got, sizes.asked)
+	}
+	sizes.refuse = &protocol.Error{Code: protocol.CodeUnavailable, Message: "this server has no size but base (session-sizes)"}
+	var perr *protocol.Error
+	if err := client.Call(protocol.MethodRunSizeSet, protocol.RunSizeSetParams{Size: "mem-32"}, nil); !errors.As(err, &perr) || perr.Code != protocol.CodeUnavailable ||
+		perr.Message != "run.size.set: this server has no size but base (session-sizes)" {
+		t.Fatalf("refused run.size.set = %v", err)
 	}
 }

@@ -37,6 +37,8 @@ type woke struct {
 	// shell is why a Standard session started from the VM's disks runs a
 	// login shell and no agent.
 	shell string
+	// resized is a VM stopped to start at another size.
+	resized bool
 	// unproven is an agent started from the disks that is not known to
 	// reopen its conversation: an Enhanced one that may not restore it in a
 	// new process, or a Standard one whose conversation may be gone.
@@ -56,6 +58,8 @@ func (w woke) notice() string {
 		return "Cloudfield had left this sleeping session's VM in memory, not saved to disk, and took it up again. Its processes, terminals and conversation carry on where they were; connections to outside the session may have dropped while it slept."
 	case w.restored:
 		return "Cloudfield had saved this session to disk and restored it. Its processes, terminals and conversation carry on where they were; connections to outside the session may have dropped while it slept."
+	case w.resized:
+		return "Cloudfield stopped this session's VM and started it again for a change of its size. Processes and terminals that were running were stopped; " + kept
 	case w.restoreErr != nil:
 		return "Cloudfield could not restore this session's saved state, so it started the session again from its disk. Processes and terminals that were running were stopped; " + kept + " The restore failed: " + w.restoreErr.Error()
 	}
@@ -148,6 +152,10 @@ func (s *Scheduler) saveLive(ctx context.Context, entry *supervised, saver runti
 	s.mu.Lock()
 	cid := entry.containerID
 	s.mu.Unlock()
+	if s.aboveSaved(ctx, cid) {
+		defer s.endSleep(entry, true)
+		return s.stopAboveSaved(ctx, entry, cid)
+	}
 	memory := s.vmMemoryUse(ctx)[cid]
 	if s.saveOverLimit(entry, memory) {
 		defer s.endSleep(entry, true)
@@ -487,8 +495,13 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	if s.superCtx.Err() != nil {
 		return woke{}, restoreErr
 	}
-	slog.Warn("scheduler: restore a sleeping session; starting it from its disk", "run", entry.runID, "error", restoreErr)
+	if ctx.Value(sizeWake{}) == nil {
+		slog.Warn("scheduler: restore a sleeping session; starting it from its disk", "run", entry.runID, "error", restoreErr)
+	}
 	how := woke{restoreErr: restoreErr}
+	if ctx.Value(sizeWake{}) != nil && errors.Is(restoreErr, runtime.ErrNotSaved) {
+		how = woke{resized: true}
+	}
 	// Stop discards the saved state and a half-restored VM alike.
 	if err := s.stopSandbox(ctx, entry, cid); err != nil {
 		return woke{}, errors.Join(how.restoreErr, fmt.Errorf("discard the saved state: %w", err))

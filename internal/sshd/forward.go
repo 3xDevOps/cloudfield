@@ -92,6 +92,7 @@ func (s *Server) forwardExposedPort(ctx context.Context, member domain.MemberID,
 		return
 	}
 	defer release()
+	defer s.attach(run, member, port)()
 	sandbox := s.cfg.Runs.Sandbox(run)
 	if sandbox.State != protocol.SandboxAwake || sandbox.Instance == "" {
 		rejectDirectTCPIP(nc, ssh.Prohibited, "session has no live sandbox")
@@ -225,6 +226,7 @@ func (p *runForwards) acquire(ctx context.Context, s *Server, member domain.Memb
 		hold, err := s.cfg.Runs.HoldRunConnection(ctx, c.run)
 		if err == nil {
 			defer hold()
+			defer s.attach(c.run, member, 0)()
 			defer c.close()
 			_, err = c.relayConn(ctx)
 		}
@@ -367,4 +369,16 @@ func proxyDirectTCPIP(ctx context.Context, tcp halfCloser, ch ssh.Channel, use *
 		}
 	}
 	closeBoth()
+}
+
+// attach tells the scheduler that member holds a connection into run's
+// sandbox until detach: a forward of port, or with port 0 an SSH connection.
+// The scheduler asks the people attached before it restarts the sandbox.
+func (s *Server) attach(run domain.RunID, member domain.MemberID, port uint32) (detach func()) {
+	if a, ok := s.cfg.Runs.(interface {
+		AttachMember(run domain.RunID, member domain.MemberID, port uint32) func()
+	}); ok {
+		return a.AttachMember(run, member, port)
+	}
+	return func() {}
 }

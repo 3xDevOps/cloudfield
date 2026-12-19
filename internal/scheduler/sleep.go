@@ -332,6 +332,9 @@ func (s *Scheduler) wake(ctx context.Context, entry *supervised) error {
 	if ctx.Value(unattendedWake{}) != nil {
 		timed = context.WithValue(timed, unattendedWake{}, true)
 	}
+	if ctx.Value(sizeWake{}) != nil {
+		timed = context.WithValue(timed, sizeWake{}, true)
+	}
 	waited := false
 	for {
 		if err := s.checkCompute(); err != nil {
@@ -520,6 +523,9 @@ func (s *Scheduler) noteWake(ctx context.Context, run domain.RunID, how woke) {
 		if how.restoreErr != nil {
 			severity = "warning"
 		}
+		if how.resized {
+			title = "Restarted at another size"
+		}
 		if err := sess.Notice(severity, title, text); err != nil {
 			slog.Warn("scheduler: note the wake in the session", "run", run, "error", err)
 		}
@@ -564,6 +570,9 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 		return woke{}, err
 	}
 	if err = s.checkWakeLogin(ctx, entry, run); err != nil {
+		return woke{}, err
+	}
+	if err = s.settleOwedSize(ctx, entry, cid); err != nil {
 		return woke{}, err
 	}
 	s.mu.Lock()

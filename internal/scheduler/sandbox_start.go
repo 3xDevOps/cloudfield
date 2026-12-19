@@ -210,7 +210,7 @@ func (s *Scheduler) sandboxGone(entry *supervised, why error) {
 // current, and publishes the sandbox state once it lets go of s.mu.
 func (s *Scheduler) sandboxGoneLocked(entry *supervised, why error) {
 	entry.gone, entry.containerID = true, ""
-	entry.starting = nil
+	entry.starting, entry.sizeAsk = nil, nil
 	if entry.userReservation != nil {
 		delete(s.credentialUsers, entry.userReservation)
 		entry.userReservation = nil

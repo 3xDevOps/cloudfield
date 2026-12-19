@@ -236,6 +236,9 @@ func (s *Scheduler) Interrupt(ctx context.Context, run *domain.Run, actor domain
 	var appServer, sleeping, asleep, midTurn, paused bool
 	var cid runtime.ID
 	if entry := s.runs[run.ID]; entry != nil {
+		if entry.sizeAsk != nil {
+			entry.sizeAsk.interrupted = true
+		}
 		appServer, sleeping, paused, cid = entry.appServer, entry.sleeping, entry.paused, entry.containerID
 		asleep = !entry.asleepSince.IsZero()
 		// A failed wake drops the memory guard's mark and saves a working

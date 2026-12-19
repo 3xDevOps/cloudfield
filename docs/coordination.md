@@ -1454,18 +1454,91 @@ cloudfield-internal size
 {"schema_version":"v3","ok":true,"result":{"size":"base","sizes":[{"name":"base","vcpus":8,"memory_bytes":8589934592}],"episodes":[{"kind":"memory","limit":8589934592,"count":3,"first_at":"2026-12-18T09:00:00Z","last_at":"2026-12-18T09:04:10Z","told":true}]}}
 ```
 
-- `size` is the session's size. Every session has `base`, the only size a
-  server has.
-- `sizes` lists each size with the ceilings a sandbox of this session is
-  created with now ([Resource limits](environments.md#resource-limits-and-launch-admission)).
+- `size` is the session's size. A sandbox is created at `base`.
+- `sizes` lists each size, smallest first. `base` has the ceilings a sandbox
+  of this session is created with now ([Resource limits](environments.md#resource-limits-and-launch-admission)).
   A sandbox created before an admin changed the server's limits keeps the
-  ones it was created with.
+  ones it was created with. The sizes above `base` are the server's
+  `session-sizes` with more memory, for a session whose sandbox is a VM
+  ([Change the session's size](#change-the-sessions-size)).
+- `fits` names the largest size the machine has memory for now. It is set
+  only after a process was killed at the memory limit of the size the
+  session has.
 - `episodes` are the limits the session ran into, oldest first, one per
   kind and limit. For `memory`, `limit` is bytes and `count` the processes
   killed there. `told` says the notice for it was written.
 
 With `limit-notices` off, `size` fails with
 `run.size: limit notices are off on this server (limit-notices)` and code
+`-32004`.
+
+### Change the session's size
+
+Off by default. An admin lists the sizes a session VM may restart at, each
+`mem-<n>` for n GiB of memory, and may name the largest an agent takes
+with no person attached:
+
+```sh
+sudo cfd-server config set session-sizes mem-16,mem-32
+sudo cfd-server config set agent-size-limit mem-16
+sudo systemctl restart cloudfield-server
+```
+
+A size changes the memory limit only; the vCPUs stay. The agent asks:
+
+```sh
+cloudfield-internal size set mem-16 --reason "the test suite is killed at 8 GiB"
+```
+
+`size set` calls `run.size.set` with `size` and `reason`. It stops nothing
+itself:
+
+```json
+{"schema_version":"v3","ok":true,"result":{"outcome":"accepted","detail":"the restart at mem-16 comes once this turn has ended","stops":["Terminal build, running","Nested containers (their data stays)","Every other process in the sandbox, and files in memory file systems"]}}
+```
+
+| `outcome` | Meaning |
+| --- | --- |
+| `accepted` | The restart is recorded. `stops` lists what it stops. End the turn. |
+| `already` | The session has that size, or a restart at it is accepted. |
+| `not_allowed` | The size is above `agent-size-limit`, or the agent's asks restarted the session 6 times in a day. |
+| `no_room` | The machine lacks the memory: the size's full limit, less what the VM holds, must fit beside every other claim. |
+| `too_soon` | The session changed size less than 10 minutes ago and no process was killed for memory since, another change is accepted, or a person answered **Not now** in the last 30 minutes. `until` says when to ask again. |
+| `setup_running` | The setup script still runs. |
+| `cannot_resume` | The agent's conversation would not come back after the restart. |
+| `running` | The session waits on a terminal whose command still runs ([Waiting on a terminal's exit](watches.md#waiting-on-a-terminals-exit)). |
+
+After `accepted`:
+
+1. The server waits for the asking turn to end. It drops the change, and
+   says so in the inbox, when the turn is interrupted, a person writes
+   first, or 30 minutes pass.
+2. Each person attached to the session is asked to allow the restart. A
+   person is attached while they hold an SSH connection, a file sync or a
+   forwarded port into the sandbox, typed in one of its open terminals, or
+   control its browser. The session's owner is asked whenever anyone is.
+   **Not now**, or no answer in 30 minutes, drops the change for 30
+   minutes.
+3. The server stops the VM, keeping its disks, and starts it with the new
+   memory limit. A start that fails is undone: the VM starts at the old
+   size on the same disks.
+4. The agent gets one message that starts a turn: the size the session has
+   now, and what stopped. Every process, terminal, nested container and
+   connection stops. Files on disk, the checkout and the conversation are
+   kept. Nothing is started again.
+
+A change the server was stopped in the middle of is finished or undone when
+the server starts.
+
+A size holds its full memory limit against the machine while the VM holds
+memory. A session VM whose limit is above 16 GiB is not saved to disk when
+it sleeps: it is stopped, and starts from its disks at the next wake. That
+stop, and a release of the sandbox, end a size the agent took: the next
+start has `base`, and the agent's next turn opens with one line that says
+so.
+
+With `session-sizes` empty, `size set` fails with
+`run.size.set: this server has no size but base (session-sizes)` and code
 `-32004`.
 
 ### Send a message

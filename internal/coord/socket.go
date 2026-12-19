@@ -644,6 +644,13 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 		result, rpcErr = s.NameBranch(ctx, run, p)
 	case protocol.MethodRunSize:
 		result, rpcErr = s.Size(ctx, run)
+	case protocol.MethodRunSizeSet:
+		p, perr := decodeParams[protocol.RunSizeSetParams](req.Method, req.Params)
+		if perr != nil {
+			resp.Error = perr
+			return resp
+		}
+		result, rpcErr = s.SetSize(ctx, run, p)
 	default:
 		if isMemoryMethod(req.Method) || isKnowledgeMethod(req.Method) {
 			result, rpcErr = s.handleMemory(ctx, run, req.Method, req.Params)

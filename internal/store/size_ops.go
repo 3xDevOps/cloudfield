@@ -47,7 +47,10 @@ func (s SizeOpState) Ended() bool {
 // at AskedAt; empty while nobody was asked. AskRev counts the asks: an
 // answer is to one of them. DeferredUntil is set on an operation a person
 // did not allow: its session is asked about again only after it. ToldAt is
-// when the agent was told so.
+// when the agent was told so. ReturnMemory is the launch memory the
+// sandbox went back to at ReleasedAt, on the operation whose size it had;
+// ReturnOwed while its stopped sandbox has yet to be given that limit, and
+// LineOwed while the agent has yet to be told.
 type SizeOp struct {
 	ID            string
 	RunID         domain.RunID
@@ -70,6 +73,9 @@ type SizeOp struct {
 	UpdatedAt     time.Time
 	EndedAt       *time.Time
 	ReleasedAt    *time.Time
+	ReturnMemory  int64
+	ReturnOwed    bool
+	LineOwed      bool
 }
 
 // SizeOpStore records size operations.
@@ -92,9 +98,28 @@ type SizeOpStore interface {
 	// HeldSizeOp is the done operation whose size run's sandbox has;
 	// ErrNotFound when the sandbox has the launch size.
 	HeldSizeOp(ctx context.Context, run domain.RunID) (*SizeOp, error)
-	// ReleaseRunSize ends the size run's done operations gave: its next
-	// sandbox has the launch size.
-	ReleaseRunSize(ctx context.Context, run domain.RunID, at time.Time) error
+	// HeldSizeOps lists, for every session, the done operation whose size
+	// its sandbox has.
+	HeldSizeOps(ctx context.Context) ([]*SizeOp, error)
+	// ReturnRunSize ends the size run's sandbox has, which operation expect
+	// gave, at a stop that keeps its disks or, with removed, at the removal
+	// of the sandbox: the next start is at the launch size. It returns the
+	// operation with the launch memory, or nil when the size stays: one a
+	// person took outlasts a stop. ErrNotFound when run has the launch
+	// size already, so a second call ends nothing; ErrConflict when a newer
+	// operation than expect gave the size.
+	ReturnRunSize(ctx context.Context, run domain.RunID, expect string, removed bool, at time.Time) (*SizeOp, error)
+	// OwedSizeReturn is run's operation whose stopped sandbox has yet to be
+	// given its launch memory; ErrNotFound when none is owed.
+	OwedSizeReturn(ctx context.Context, run domain.RunID) (*SizeOp, error)
+	// SettleSizeReturn records that operation id's sandbox has its launch
+	// memory.
+	SettleSizeReturn(ctx context.Context, id string) error
+	// OwedSizeLines lists the operations whose agent has yet to be told
+	// its size went back to the launch size, oldest first.
+	OwedSizeLines(ctx context.Context) ([]*SizeOp, error)
+	// MarkSizeLineTold records that operation id's agent was told so.
+	MarkSizeLineTold(ctx context.Context, id string) error
 	// AskSizeOp records card as what people are asked to allow for pending
 	// operation id from at, drops every answer to an earlier card, and
 	// returns the new ask's revision. ErrConflict when the operation is
@@ -126,7 +151,8 @@ type SizeConsent struct {
 }
 
 const sizeOpCols = `id, run_id, workspace_id, from_size, from_memory, to_size, to_memory, by_agent, asked_by, reason,
-	state, detail, card, asked_at, ask_rev, deferred_until, told_at, created_at, updated_at, ended_at, released_at`
+	state, detail, card, asked_at, ask_rev, deferred_until, told_at, created_at, updated_at, ended_at, released_at,
+	return_memory, return_owed, line_owed`
 
 func scanSizeOp(row interface{ Scan(...any) error }) (*SizeOp, error) {
 	var (
@@ -136,7 +162,8 @@ func scanSizeOp(row interface{ Scan(...any) error }) (*SizeOp, error) {
 		ended, released       *int64
 	)
 	if err := row.Scan(&op.ID, &op.RunID, &op.WorkspaceID, &op.FromSize, &op.FromMemory, &op.ToSize, &op.ToMemory, &op.ByAgent,
-		&op.AskedBy, &op.Reason, &op.State, &op.Detail, &op.Card, &asked, &op.AskRev, &deferred, &told, &created, &updated, &ended, &released); err != nil {
+		&op.AskedBy, &op.Reason, &op.State, &op.Detail, &op.Card, &asked, &op.AskRev, &deferred, &told, &created, &updated, &ended, &released,
+		&op.ReturnMemory, &op.ReturnOwed, &op.LineOwed); err != nil {
 		return nil, err
 	}
 	op.CreatedAt, op.UpdatedAt = decodeTime(created), decodeTime(updated)
@@ -224,7 +251,7 @@ func (d *DB) SizeOpsSince(ctx context.Context, run domain.RunID, since time.Time
 
 func (d *DB) HeldSizeOp(ctx context.Context, run domain.RunID) (*SizeOp, error) {
 	op, err := scanSizeOp(d.db.QueryRowContext(ctx, `SELECT `+sizeOpCols+` FROM run_size_ops
-		WHERE run_id = ? AND state = 'done' AND released_at IS NULL ORDER BY ended_at DESC, id DESC LIMIT 1`, run))
+		WHERE run_id = ? AND `+heldSizeOp+` ORDER BY ended_at DESC, id DESC LIMIT 1`, run))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("store: size of %s: %w", run, ErrNotFound)
 	}
@@ -234,13 +261,88 @@ func (d *DB) HeldSizeOp(ctx context.Context, run domain.RunID) (*SizeOp, error) 
 	return op, nil
 }
 
-func (d *DB) ReleaseRunSize(ctx context.Context, run domain.RunID, at time.Time) error {
+const heldSizeOp = `state = 'done' AND released_at IS NULL`
+
+func (d *DB) HeldSizeOps(ctx context.Context) ([]*SizeOp, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT `+sizeOpCols+` FROM run_size_ops o WHERE `+heldSizeOp+`
+		AND NOT EXISTS (SELECT 1 FROM run_size_ops n WHERE n.run_id = o.run_id AND n.state = 'done' AND n.released_at IS NULL
+			AND (n.ended_at > o.ended_at OR n.ended_at = o.ended_at AND n.id > o.id))
+		ORDER BY ended_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("store: held sizes: %w", err)
+	}
+	return collect(rows, scanSizeOp)
+}
+
+func (d *DB) ReturnRunSize(ctx context.Context, run domain.RunID, expect string, removed bool, at time.Time) (*SizeOp, error) {
 	stamp, err := encodeTime(at)
 	if err != nil {
-		return fmt.Errorf("store: release the size of %s: %w", run, err)
+		return nil, fmt.Errorf("store: return the size of %s: %w", run, err)
 	}
-	if _, err = d.db.ExecContext(ctx, `UPDATE run_size_ops SET released_at = ? WHERE run_id = ? AND state = 'done' AND released_at IS NULL`, stamp, run); err != nil {
-		return fmt.Errorf("store: release the size of %s: %w", run, err)
+	var returned *SizeOp
+	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		held, err := scanSizeOp(tx.QueryRowContext(ctx, `SELECT `+sizeOpCols+` FROM run_size_ops
+			WHERE run_id = ? AND `+heldSizeOp+` ORDER BY ended_at DESC, id DESC LIMIT 1`, run))
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if held.ID != expect {
+			return fmt.Errorf("its size is from operation %s, not %s: %w", held.ID, expect, ErrConflict)
+		}
+		if !removed && !held.ByAgent {
+			return nil
+		}
+		var launch int64
+		if err := tx.QueryRowContext(ctx, `SELECT from_memory FROM run_size_ops
+			WHERE run_id = ? AND `+heldSizeOp+` ORDER BY ended_at, id LIMIT 1`, run).Scan(&launch); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE run_size_ops SET released_at = ? WHERE run_id = ? AND `+heldSizeOp, stamp, run); err != nil {
+			return err
+		}
+		returned, err = scanSizeOp(tx.QueryRowContext(ctx, `UPDATE run_size_ops SET return_memory = ?, return_owed = ?, line_owed = by_agent
+			WHERE id = ? RETURNING `+sizeOpCols, launch, !removed, held.ID))
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store: return the size of %s: %w", run, err)
+	}
+	return returned, nil
+}
+
+func (d *DB) OwedSizeReturn(ctx context.Context, run domain.RunID) (*SizeOp, error) {
+	op, err := scanSizeOp(d.db.QueryRowContext(ctx, `SELECT `+sizeOpCols+` FROM run_size_ops
+		WHERE run_id = ? AND return_owed = 1 ORDER BY released_at DESC, id DESC LIMIT 1`, run))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("store: owed size return of %s: %w", run, ErrNotFound)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: owed size return of %s: %w", run, err)
+	}
+	return op, nil
+}
+
+func (d *DB) SettleSizeReturn(ctx context.Context, id string) error {
+	if _, err := d.db.ExecContext(ctx, `UPDATE run_size_ops SET return_owed = 0 WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("store: settle the size return of operation %s: %w", id, err)
+	}
+	return nil
+}
+
+func (d *DB) OwedSizeLines(ctx context.Context) ([]*SizeOp, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT `+sizeOpCols+` FROM run_size_ops WHERE line_owed = 1 ORDER BY released_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("store: owed size lines: %w", err)
+	}
+	return collect(rows, scanSizeOp)
+}
+
+func (d *DB) MarkSizeLineTold(ctx context.Context, id string) error {
+	if _, err := d.db.ExecContext(ctx, `UPDATE run_size_ops SET line_owed = 0 WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("store: mark the size line of operation %s told: %w", id, err)
 	}
 	return nil
 }

@@ -124,11 +124,91 @@ func TestEachStepOfASizeOperationIsTakenOnce(t *testing.T) {
 	if err != nil || held.ToSize != "mem-32" || held.ToMemory != 32<<30 {
 		t.Fatalf("size after the operation = %+v, %v; want mem-32", held, err)
 	}
-	if err = db.ReleaseRunSize(ctx, run.ID, at.Add(time.Hour)); err != nil {
-		t.Fatal(err)
+	if _, err = db.ReturnRunSize(ctx, run.ID, "szo-other", true, at.Add(time.Hour)); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a return naming another operation = %v, want a conflict", err)
+	}
+	returned, err := db.ReturnRunSize(ctx, run.ID, op.ID, true, at.Add(time.Hour))
+	if err != nil || returned == nil || returned.ReturnMemory != 16<<30 || returned.ReturnOwed || !returned.LineOwed || returned.ReleasedAt == nil {
+		t.Fatalf("return at the sandbox's removal = %+v, %v; want the launch memory, nothing owed to a sandbox and the agent's line owed", returned, err)
 	}
 	if _, err = db.HeldSizeOp(ctx, run.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("size after its sandbox ended = %v, want the launch size", err)
+	}
+	if _, err = db.ReturnRunSize(ctx, run.ID, op.ID, true, at.Add(2*time.Hour)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a second return = %v, want nothing left to end", err)
+	}
+	lines, err := db.OwedSizeLines(ctx)
+	if err != nil || len(lines) != 1 || lines[0].ID != op.ID {
+		t.Fatalf("owed lines = %+v, %v; want the returned operation's", lines, err)
+	}
+	if err = db.MarkSizeLineTold(ctx, op.ID); err != nil {
+		t.Fatal(err)
+	}
+	if lines, err = db.OwedSizeLines(ctx); err != nil || len(lines) != 0 {
+		t.Fatalf("owed lines once told = %+v, %v", lines, err)
+	}
+}
+
+// doneSizeOp takes run from one size to another through every step.
+func doneSizeOp(t *testing.T, db *DB, op *SizeOp, at time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	op.CreatedAt = at
+	if err := db.CreateSizeOp(ctx, op); err != nil {
+		t.Fatal(err)
+	}
+	for i, step := range [][2]SizeOpState{{SizeOpPending, SizeOpStopping}, {SizeOpStopping, SizeOpStarting}, {SizeOpStarting, SizeOpDone}} {
+		if _, err := db.AdvanceSizeOp(ctx, op.ID, step[0], step[1], "", at.Add(time.Duration(i+1)*time.Second)); err != nil {
+			t.Fatalf("%s to %s: %v", step[0], step[1], err)
+		}
+	}
+}
+
+func TestAStopEndsOnlyAnAgentsSizeAndNeverUnderAPersonsNewerOne(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	workspace, member := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+	run := mustCreateRun(t, db, workspace.ID, member.ID, domain.RunRunning)
+	at := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	agent := sizeOpFor(run, at)
+	doneSizeOp(t, db, agent, at)
+	person := &SizeOp{RunID: run.ID, WorkspaceID: run.WorkspaceID, FromSize: "mem-32", FromMemory: 32 << 30, ToSize: "mem-48", ToMemory: 48 << 30, AskedBy: member.ID}
+	doneSizeOp(t, db, person, at.Add(time.Hour))
+
+	if _, err := db.ReturnRunSize(ctx, run.ID, agent.ID, false, at.Add(2*time.Hour)); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a stop that names the agent's older size = %v, want a conflict: a person chose since", err)
+	}
+	kept, err := db.ReturnRunSize(ctx, run.ID, person.ID, false, at.Add(2*time.Hour))
+	if err != nil || kept != nil {
+		t.Fatalf("a stop under a person's size = %+v, %v; want the size kept", kept, err)
+	}
+	if held, err := db.HeldSizeOp(ctx, run.ID); err != nil || held.ID != person.ID {
+		t.Fatalf("size after the stop = %+v, %v; want the person's", held, err)
+	}
+	returned, err := db.ReturnRunSize(ctx, run.ID, person.ID, true, at.Add(3*time.Hour))
+	if err != nil || returned == nil || returned.ID != person.ID || returned.ReturnMemory != 16<<30 || returned.LineOwed {
+		t.Fatalf("return at removal = %+v, %v; want the person's size ended at the launch memory of the chain, with no line owed", returned, err)
+	}
+	if held, err := db.HeldSizeOps(ctx); err != nil || len(held) != 0 {
+		t.Fatalf("held sizes after the removal = %+v, %v; want the whole chain ended", held, err)
+	}
+
+	second := mustCreateRun(t, db, workspace.ID, member.ID, domain.RunRunning)
+	taken := sizeOpFor(second, at)
+	doneSizeOp(t, db, taken, at)
+	stopped, err := db.ReturnRunSize(ctx, second.ID, taken.ID, false, at.Add(time.Hour))
+	if err != nil || stopped == nil || !stopped.ReturnOwed || !stopped.LineOwed || stopped.ReturnMemory != 16<<30 {
+		t.Fatalf("a stop under an agent's size = %+v, %v; want it ended, the sandbox's memory and the agent's line owed", stopped, err)
+	}
+	owed, err := db.OwedSizeReturn(ctx, second.ID)
+	if err != nil || owed.ID != taken.ID {
+		t.Fatalf("owed return = %+v, %v", owed, err)
+	}
+	if err = db.SettleSizeReturn(ctx, taken.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.OwedSizeReturn(ctx, second.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("owed return once settled = %v", err)
 	}
 }
 

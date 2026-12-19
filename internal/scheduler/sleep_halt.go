@@ -185,7 +185,8 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 		return nil
 	}
 	memory := s.vmMemoryUse(ctx)[cid]
-	over := s.saveOverLimit(entry, memory)
+	above := s.aboveSaved(ctx, cid)
+	over := above || s.saveOverLimit(entry, memory)
 	var err error
 	if !over {
 		var release func()
@@ -213,6 +214,9 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 	if over {
 		s.mu.Unlock()
 		defer s.publishSleep(entry)
+		if above {
+			return s.stopAboveSaved(ctx, entry, cid)
+		}
 		return s.stopOverLimit(ctx, entry)
 	}
 	if held {

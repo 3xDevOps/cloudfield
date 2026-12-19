@@ -4885,6 +4885,9 @@ CREATE UNIQUE INDEX selected_park ON parked_checkouts(run_id, checkout) WHERE se
 	// another size, recorded before the sandbox stops. A session has at
 	// most one that has not ended. released_at ends the size a finished
 	// operation gave: the session's next sandbox has the launch size.
+	// return_memory is the launch memory a released size went back to;
+	// return_owed while the stopped sandbox has yet to be given it, and
+	// line_owed while the agent has yet to be told.
 	// A consent is one person's latest answer to an operation's ask.
 	// usage_size is the size each session's sandbox holds memory at, for
 	// the usage record; like usage_awake it outlives its session.
@@ -4910,7 +4913,10 @@ CREATE TABLE run_size_ops (
 	created_at   INTEGER NOT NULL,
 	updated_at   INTEGER NOT NULL,
 	ended_at     INTEGER,
-	released_at  INTEGER
+	released_at  INTEGER,
+	return_memory INTEGER NOT NULL DEFAULT 0,
+	return_owed  INTEGER NOT NULL DEFAULT 0,
+	line_owed    INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX idx_run_size_ops_open ON run_size_ops(run_id) WHERE ended_at IS NULL;
 CREATE INDEX idx_run_size_ops_run ON run_size_ops(run_id, created_at);

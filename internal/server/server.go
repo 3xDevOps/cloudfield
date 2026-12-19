@@ -240,7 +240,12 @@ type Config struct {
 	LimitNotices bool
 	// TerminalWaits is terminal-waits: a session's agent may wait on the
 	// exit of one of the session's terminals.
-	TerminalWaits   bool
+	TerminalWaits bool
+	// SessionSizes is session-sizes, the sizes a session VM may restart
+	// at, and AgentSizeLine agent-size-limit, the largest an agent takes
+	// for itself.
+	SessionSizes    []scheduler.Size
+	AgentSizeLine   string
 	RunSleepAfter   time.Duration
 	VMSleepAfter    time.Duration
 	VMUnloadAfter   time.Duration
@@ -551,6 +556,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		},
 		OnInput: func(key ptyhost.SessionKey, member domain.MemberID) {
 			forwardRunSteer(s.sched, key, member)
+			if run, tab, ok := key.RunShell(); ok {
+				s.sched.NoteShellInput(run, tab, member)
+			}
 		},
 	}); err != nil {
 		return nil, err
@@ -711,6 +719,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		StreamQuietGrace:     cfg.StreamQuietGrace,
 		PollInterval:         cfg.PollInterval,
 		LimitNotices:         cfg.LimitNotices,
+		Sizes:                cfg.SessionSizes,
+		AgentSizeLine:        cfg.AgentSizeLine,
 		RunSleepAfter:        cfg.RunSleepAfter,
 		VMSleepAfter:         cfg.VMSleepAfter,
 		VMUnloadAfter:        cfg.VMUnloadAfter,

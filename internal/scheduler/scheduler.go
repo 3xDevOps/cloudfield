@@ -177,6 +177,12 @@ type Config struct {
 	// LimitNotices tells a session's agent of the limits the session runs
 	// into and answers run.size.
 	LimitNotices bool
+	// Sizes are the sizes above the launch size, smallest first, that a
+	// session VM may restart at; none turns size changes off. AgentSizeLine
+	// names the largest an agent takes when nobody has to allow it, empty
+	// for none.
+	Sizes         []Size
+	AgentSizeLine string
 	// RunSleepAfter is how long an Enhanced session of an agent with
 	// harness.Capabilities.Sleep stays idle before its
 	// container is stopped; zero keeps every session awake. VMSleepAfter is
@@ -347,6 +353,7 @@ type Scheduler struct {
 
 	oom        oomWatcher
 	held       cpuHolds
+	ties       sizeTies
 	livePoints ctxlock.Mutex
 
 	// recoveryReady closes after startup reconciliation; room delivery waits
@@ -394,6 +401,10 @@ type Scheduler struct {
 	pressureSkipLog sync.Once
 	// memoryClaims is guarded by capacityGate.
 	memoryClaims []*memoryClaim
+	// sizeClaims is the memory limit of each session VM that has a size
+	// above the launch size, which it counts at while it holds memory.
+	// Guarded by capacityGate.
+	sizeClaims map[runtime.ID]uint64
 	// Only one start saves idle VMs at a time, under vmMemoryMu. Other
 	// probes need to count its claim without waiting for the saves.
 	savingFor atomic.Pointer[memoryClaim]
@@ -1098,6 +1109,8 @@ type supervised struct {
 	// browserLeft marks a browser companion a sleep could not remove,
 	// which the next Browser call removes before it acts.
 	browserLeft bool
+	// sizeAsk is the session's accepted size change that has not happened.
+	sizeAsk *sizeAsking
 	// typedAt, browsedAt and execAt are when a member last typed in the
 	// composer, used the development browser, and had an exec running.
 	typedAt   time.Time
@@ -1440,6 +1453,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		_ = limits.Close()
 		return recoveryError(ctx, err)
 	}
+	s.recoverSizes(ctx)
 	// Reconcile usage and rank waiting returns before admitting starts.
 	s.noteAwake("recovery")
 	s.recoveryReadyOnce.Do(func() { close(s.recoveryReady) })
@@ -1517,6 +1531,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			s.tickUpdates(ctx)
 			s.checkOOMKills(ctx)
 			s.retellLimits(ctx)
+			s.retellSizes(ctx)
 			s.leaveRevokedAccounts(ctx, nil)
 			if s.reclaimMu.TryLock() {
 				s.reclaimDiskLocked(ctx, "", false)

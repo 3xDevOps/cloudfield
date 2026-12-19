@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -71,6 +73,9 @@ func (s *Scheduler) tellEpisode(ctx context.Context, ep store.LimitEpisode) {
 		return
 	}
 	notice := memoryLimitNotice
+	if ep.Kind == store.LimitMemory && s.hasLargerSize(ctx, ep.RunID, ep.Limit) {
+		notice = memoryLimitSizeNotice
+	}
 	if ep.Kind == store.LimitCPU {
 		notice = cpuLimitNotice
 		s.held.mu.Lock()
@@ -117,6 +122,33 @@ func memoryLimitNotice(limit int64, cli string) string {
 		"Check what still runs: it may have been a command, a terminal's job or a nested container. " +
 		"This server has no larger size for a running session: use less memory at once, or ask a person, since an admin can raise the limit of new sessions.\n" +
 		"Next: " + cli + " size"
+}
+
+func memoryLimitSizeNotice(limit int64, cli string) string {
+	return "Out of memory: the kernel killed a process in this session at its " + formatGiB(uint64(limit)) + " memory limit. " +
+		"Check what still runs: it may have been a command, a terminal's job or a nested container. " +
+		"Use less memory at once, or ask for a size with more: the change restarts this session's sandbox, which stops what runs in it.\n" +
+		"Next: " + cli + " size"
+}
+
+// hasLargerSize reports whether run's session may restart at a size with
+// more memory than limit.
+func (s *Scheduler) hasLargerSize(ctx context.Context, run domain.RunID, limit int64) bool {
+	if len(s.cfg.Sizes) == 0 {
+		return false
+	}
+	row, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return false
+	}
+	s.mu.Lock()
+	var cid runtime.ID
+	if entry := s.runs[run]; entry != nil {
+		cid = entry.containerID
+	}
+	s.mu.Unlock()
+	sizes, _, err := s.runSizes(ctx, row, cid)
+	return err == nil && sizes[len(sizes)-1].MemoryBytes > limit
 }
 
 func cpuLimitNotice(limit int64, cli string) string {
@@ -174,7 +206,13 @@ func (s *Scheduler) RunSize(ctx context.Context, run domain.RunID) (protocol.Run
 	if err != nil {
 		return protocol.RunSizeResult{}, fmt.Errorf("scheduler: size of %s: %w", run, err)
 	}
-	limits, err := s.runLimits(ctx, row.Limits)
+	s.mu.Lock()
+	var cid runtime.ID
+	if entry := s.runs[run]; entry != nil {
+		cid = entry.containerID
+	}
+	s.mu.Unlock()
+	sizes, current, err := s.runSizes(ctx, row, cid)
 	if err != nil {
 		return protocol.RunSizeResult{}, err
 	}
@@ -183,9 +221,24 @@ func (s *Scheduler) RunSize(ctx context.Context, run domain.RunID) (protocol.Run
 		return protocol.RunSizeResult{}, fmt.Errorf("scheduler: size of %s: %w", run, err)
 	}
 	out := protocol.RunSizeResult{
-		Size:     launchSize,
-		Sizes:    []protocol.RunSize{{Name: launchSize, VCPUs: limits.CPUs, MemoryBytes: limits.MemoryBytes}},
+		Size:     current,
+		Sizes:    sizes,
 		Episodes: make([]protocol.RunLimitEpisode, len(episodes)),
+	}
+	at := sizeRank(sizes, current)
+	killed := slices.ContainsFunc(episodes, func(ep store.LimitEpisode) bool {
+		return ep.Kind == store.LimitMemory && ep.Limit == sizes[at].MemoryBytes
+	})
+	if killed && at < len(sizes)-1 {
+		room, roomErr := s.sizeRoom(ctx, cid, sizes[at].MemoryBytes)
+		if roomErr != nil {
+			return protocol.RunSizeResult{}, roomErr
+		}
+		for _, size := range sizes[at+1:] {
+			if size.MemoryBytes-sizes[at].MemoryBytes <= room {
+				out.Fits = size.Name
+			}
+		}
 	}
 	for i, ep := range episodes {
 		out.Episodes[i] = protocol.RunLimitEpisode{

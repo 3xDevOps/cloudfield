@@ -351,7 +351,8 @@ func (s *Scheduler) fitMemory(ctx context.Context, available, floor uint64, clai
 // it has not loaded back. That claim ends once a measurement shows the VM
 // stopped or holding all of it, or memoryLoadTime after what it held last
 // grew; a frozen VM loads nothing, so its time does not run. A failed
-// measurement changes nothing else. The memory guard calls it every check,
+// measurement changes nothing else. It adds what each session VM with a
+// size above the launch size does not hold of its limit. The memory guard calls it every check,
 // so growth is seen however rarely admission runs. Caller holds
 // capacityGate.
 func (s *Scheduler) claimedMemory(ctx context.Context) uint64 {
@@ -359,7 +360,7 @@ func (s *Scheduler) claimedMemory(ctx context.Context) uint64 {
 	var frozen []runtime.ID
 	measured := false
 	source, ok := s.cfg.Runtime.(runtime.MemoryUseRuntime)
-	if ok && slices.ContainsFunc(s.memoryClaims, func(c *memoryClaim) bool { return c.vm != "" }) {
+	if ok && (len(s.sizeClaims) > 0 || slices.ContainsFunc(s.memoryClaims, func(c *memoryClaim) bool { return c.vm != "" })) {
 		var err error
 		use, err = source.MemoryUse(ctx)
 		if err != nil {
@@ -383,6 +384,12 @@ func (s *Scheduler) claimedMemory(ctx context.Context) uint64 {
 		total += c.bytes - min(c.bytes, c.held)
 		return false
 	})
+	// A size counts at its limit while its VM holds memory, used or not.
+	for vm, limit := range s.sizeClaims {
+		if held, running := use[vm]; running || !measured {
+			total += limit - min(limit, held)
+		}
+	}
 	return total
 }
 

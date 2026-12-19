@@ -155,7 +155,11 @@ func Run(ctx context.Context, args []string, cfg Config) (int, error) {
 	case "branch":
 		result, err = branch(ctx, cfg.Socket, args[1:])
 	case "size":
-		result, err = size(ctx, cfg.Socket, args[1:])
+		if len(args) > 1 && args[1] == "set" {
+			result, err = sizeSet(ctx, cfg.Socket, args[2:])
+		} else {
+			result, err = size(ctx, cfg.Socket, args[1:])
+		}
 	case "pr":
 		result, err = prCommand(ctx, cfg.Socket, args[1:], cfg.In)
 	case "question":
@@ -259,8 +263,20 @@ Delivery and denials work as for send. To ask the user, report needs-input.
 Read this session's size, the sizes its server has, each with its vCPUs and
 memory in bytes, and the limits the session ran into: for memory, the limit
 in bytes and how many processes the kernel killed there. told says a notice
-in your inbox named the limit. It changes nothing. A server with
+in your inbox named the limit. fits, after a memory kill, names the largest
+size the machine has room for now. It changes nothing. A server with
 limit-notices off answers -32004.
+
+usage: aether-internal size set <name> --reason "<why>"
+
+Ask to restart this session's sandbox at <name>, one of the sizes above. The
+first field back is the outcome: accepted, with stops listing what the
+restart stops, already, or why not: not_allowed, no_room, too_soon (until
+says when it ends), setup_running, cannot_resume or running. An accepted
+restart comes after this turn ends, once each person attached to the
+session allowed it: end the turn, and expect one message with the new size.
+Every file on disk, the checkout and the conversation stay; every process,
+terminal and connection stops.
 `,
 	"branch": `usage: aether-internal branch <short-name>
 
@@ -500,6 +516,29 @@ func size(ctx context.Context, socket string, args []string) (protocol.RunSizeRe
 	}
 	var out protocol.RunSizeResult
 	err := coordtransport.Call(ctx, socket, protocol.MethodRunSize, nil, &out)
+	return out, err
+}
+
+func sizeSet(ctx context.Context, socket string, args []string) (protocol.RunSizeSetResult, error) {
+	fs := newFlags("size set")
+	reason := fs.String("reason", "", "why the session needs the size, in a sentence")
+	var name string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		name, args = args[0], args[1:]
+	}
+	if err := parseFlags(fs, args); err != nil {
+		return protocol.RunSizeSetResult{}, err
+	}
+	if name == "" && fs.NArg() == 1 {
+		name = fs.Arg(0)
+	} else if fs.NArg() != 0 {
+		name = ""
+	}
+	if name == "" || strings.TrimSpace(*reason) == "" {
+		return protocol.RunSizeSetResult{}, usageError(`size set requires one size name and --reason "<why>"`)
+	}
+	var out protocol.RunSizeSetResult
+	err := coordtransport.Call(ctx, socket, protocol.MethodRunSizeSet, protocol.RunSizeSetParams{Size: name, Reason: *reason}, &out)
 	return out, err
 }
 

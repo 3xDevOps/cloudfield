@@ -391,6 +391,8 @@ type serveOptions struct {
 	limitNotices         *bool
 	sleepWaiting         *bool
 	terminalWaits        *bool
+	sessionSizes         sessionSizesValue
+	agentSizeLimit       *string
 	stallThreshold       *time.Duration
 	firstEventGrace      *time.Duration
 	streamQuietGrace     *time.Duration
@@ -467,6 +469,10 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"tell a session's agent when the session runs into a limit, such as a process killed for memory, and answer cloudfield-internal size")
 	o.terminalWaits = fs.Bool("terminal-waits", false,
 		"let a session's agent end its turn waiting on the exit of one of the session's terminals (report --until terminal:<id>:<incarnation>:exit)")
+	fs.Var(&o.sessionSizes, "session-sizes",
+		"sizes with more memory a session VM may restart at, as comma-separated names mem-<n> for n GiB, such as mem-16,mem-32 (default none: no session changes size)")
+	o.agentSizeLimit = fs.String("agent-size-limit", "",
+		"the largest of -session-sizes a session's agent takes for itself while no person is attached to the session (default none: a person allows each change)")
 	o.stallThreshold = fs.Duration("stall-threshold", 0,
 		"how long a session may go with no output and no file changes before it parks needs-attention (0 = 10m)")
 	o.firstEventGrace = fs.Duration("first-event-grace", 0,
@@ -552,6 +558,13 @@ func serve(args []string) error {
 	}
 	if *o.assistantWake && !*o.assistantSandbox {
 		return errors.New("assistant-wake needs assistant-sandbox: the Assistant's own turns run only in its sandbox; set assistant-sandbox=true or assistant-wake=false")
+	}
+	sizes, err := scheduler.ParseSizes(string(o.sessionSizes))
+	if err != nil {
+		return err
+	}
+	if *o.agentSizeLimit != "" && !slices.ContainsFunc(sizes, func(s scheduler.Size) bool { return s.Name == *o.agentSizeLimit }) {
+		return fmt.Errorf("agent-size-limit %q is not one of session-sizes %q", *o.agentSizeLimit, string(o.sessionSizes))
 	}
 	if *o.assistantActions && !*o.assistantAccess {
 		return errors.New("-assistant-actions needs -assistant-access: turn both on, or neither")
@@ -642,6 +655,8 @@ func serve(args []string) error {
 
 		LimitNotices:  *o.limitNotices,
 		TerminalWaits: *o.terminalWaits,
+		SessionSizes:  sizes,
+		AgentSizeLine: *o.agentSizeLimit,
 
 		// The one place a process is granted the right to replace itself
 		// and to ask systemd for a restart. Nothing else supplies it, so

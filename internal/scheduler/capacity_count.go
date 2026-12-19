@@ -21,6 +21,7 @@ const (
 	opWakeAuto    = "wake-auto"
 	opBoot        = "boot"
 	opStart       = "start"
+	opSize        = "size"
 )
 
 // A save of a session VM while a background task of its agent was alive,
