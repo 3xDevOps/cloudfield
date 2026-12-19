@@ -313,8 +313,16 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 			guest: g, git: git, slots: slots, limits: defaultHelperLimits, now: func() time.Time { return time.Now().UTC() },
 			unlink: func(ports []uint32) { hr.UnlinkHelperSockets(slot.Host, ports) },
 		}
+		// A thawed helper's tree still holds what a park left behind, and
+		// the guest answers the next park anew: the row stops saying so,
+		// also for a later try.
 		thaw := func() error {
-			return ender.call(ctx, ender.limits.Thaw, func(ctx context.Context) error { return g.FreezeHelper(ctx, ref, false) })
+			thawErr := ender.call(ctx, ender.limits.Thaw, func(ctx context.Context) error { return g.FreezeHelper(ctx, ref, false) })
+			if thawErr != nil || !slot.LeftBehind {
+				return thawErr
+			}
+			slot.LeftBehind = false
+			return slots.SetHelperSlotParked(ctx, slot.Run, slot.Incarnation, slot.Head, slot.KeptRef, false, ender.now())
 		}
 		// A start that did not finish has no work to save.
 		save := commit != "" && slot.State != store.HelperStarting

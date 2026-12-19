@@ -1089,3 +1089,90 @@ func TestASubsessionsStartAndEndAskForNoSavedCheckoutImage(t *testing.T) {
 		t.Fatalf("saved checkout images were asked for %v, want for session %s and not for subsession %s", parks.asked, parent.ID, child.ID)
 	}
 }
+
+// An end whose park left files behind and whose removal then failed is
+// tried again. Until a thaw the guest answers the next park with the
+// earlier one's answer, so the row still says what was not kept, and the
+// note of a saving end with it: after a saving end whose helper does not
+// thaw, and after an end that saves nothing, which asks for no thaw and
+// whose note never has that line. Where the helper thaws, its tree still
+// holds those files, the commit takes them and nothing is lost.
+func TestARetriedEndKeepsWhatItsParkLeftBehind(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ saves, thaws, commitWaits bool }{
+		"a saving end whose helper does not thaw":                      {saves: true},
+		"a saving end whose helper thaws":                              {saves: true, thaws: true},
+		"a saving end whose helper thaws and whose commit comes later": {saves: true, thaws: true, commitWaits: true},
+		"an end that saves nothing":                                    {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, rt, vms, parent, child := withHelper(t)
+			tree := string(child.ID)
+			var flagged, takes, removeFailed, commitWaited atomic.Bool
+			rt.mu.Lock()
+			rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+				if c.commitWaits && takes.Load() && slices.Contains(argv, helperCommitScript) && !commitWaited.Swap(true) {
+					return 0, "", status.Error(codes.Unavailable, "the guest does not answer")
+				}
+				return 0, "", nil
+			}
+			rt.mu.Unlock()
+			vms.guest.mu.Lock()
+			vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+			vms.guest.fail = func(call string, made int) error {
+				switch {
+				case call == "park "+tree && !takes.Load():
+					return status.Error(codes.FailedPrecondition, "park tree: the tree has uncommitted files")
+				case call == "park-discard "+tree:
+					flagged.Store(true)
+				case call == "thaw" && flagged.Load() && !c.thaws:
+					return status.Error(codes.Unavailable, "the helper does not thaw")
+				case call == "thaw" && flagged.Load():
+					takes.Store(true)
+				case call == "remove" && made < defaultHelperLimits.Tries:
+					removeFailed.Store(true)
+					return status.Error(codes.Unavailable, "the reply was lost")
+				}
+				return nil
+			}
+			vms.guest.mu.Unlock()
+			if c.saves {
+				_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
+				for !removeFailed.Load() {
+					if end := e.endAgain(t, parent.ID); end == nil {
+						t.Fatalf("the session ended before the removal failed: %v", vms.guest.made())
+					}
+				}
+			} else if _, _, err := e.sched.endHelperWhere(t.Context(), child.ID, "", false, false); err == nil || !removeFailed.Load() {
+				t.Fatalf("the end whose removal fails = %v", err)
+			}
+			if slot := e.slot(t, child.ID); slot.State != store.HelperEnding || !slot.LeftBehind {
+				t.Fatalf("slot after the park = %+v, want it ending with what the park left behind", slot)
+			}
+			before := len(vms.guest.made())
+			if c.saves {
+				if c.commitWaits {
+					if end := e.endAgain(t, parent.ID); end == nil || !commitWaited.Load() {
+						t.Fatalf("the try whose commit did not reach the guest = %+v, want the end to wait", end)
+					}
+				}
+				sub := e.subscribe(t)
+				if end := e.endAgain(t, parent.ID); end != nil {
+					t.Fatalf("the session's end = %+v, want the session ended", end)
+				}
+				if note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message; strings.Contains(note, "was not kept") == c.thaws {
+					t.Fatalf("note after the retried end = %q, want what was not kept said = %v", note, !c.thaws)
+				}
+			} else {
+				ended, _, err := e.sched.endHelperWhere(t.Context(), child.ID, "", false, false)
+				if got := vms.guest.made()[before:]; err != nil || !ended.Discarded || slices.Contains(got, "thaw") {
+					t.Fatalf("the next try = %+v, %v after guest calls %v; want it to end with what was left behind and no thaw", ended, err, got)
+				}
+			}
+			if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved || slot.LeftBehind == c.thaws {
+				t.Fatalf("row after the retried end = %+v, want it removed with left behind = %v", slot, !c.thaws)
+			}
+		})
+	}
+}

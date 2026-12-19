@@ -117,6 +117,9 @@ func (e helperEnder) end(ctx context.Context, slot *store.HelperSlot, trees []st
 	var ended helperEnded
 	for i, key := range trees {
 		parked, discarded, err := e.park(ctx, ref, key, discard)
+		// Until a thaw the guest answers a park with what an earlier one
+		// of this quiesce answered, whichever way that one was asked.
+		discarded = discarded || slot.LeftBehind
 		if parkRefused(err) {
 			err = fmt.Errorf("%w: %w", errUnsaved, err)
 		}
