@@ -174,6 +174,33 @@ test('a parked checkout shows its member the reason, with Resume, Export and Dis
   expect(planted.sent.at(-1)).toBe(`run.parks.discard ${JSON.stringify({ run_id: 'run-parked-1', parked: [{ checkout: parked.checkout, manifest: parked.manifest }] })}`)
 })
 
+test('an image the server could not read stays beside a later one it could', async ({ page, aether, browser }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const older = { ...parked, at: ago(50), readable: false }
+  const newer = { ...parked, manifest: 'c5'.repeat(32), sha256: '6f'.repeat(32) }
+  const planted = await plant(aether, { parked: [older, newer] }, { state: 'none', released_at: ago(20) })
+  const resume = 'Resume starts a new sandbox from the parked checkout, without an image the server could not read.'
+  const keptUnread = `${ownerOnly} The server keeps an image it could not read until you discard it or delete the session. Saving the resumed sandbox's work removes the other image.`
+  await show(page, planted)
+  await box(page).getByRole('button', { name: /2 checkouts parked/ }).click()
+  await expect(box(page)).toContainText('The server could not read this image.')
+  await expect(box(page)).toContainText(resume)
+  await expect(box(page)).toContainText(keptUnread)
+  await expect(box(page).getByRole('button', { name: 'Export', exact: true })).toHaveCount(2)
+  await page.screenshot({ path: testInfo.outputPath('parked-checkouts-unread-desktop.png'), animations: 'disabled' })
+  const phone = await browser.newContext({ colorScheme: 'dark', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  try {
+    const small = await phone.newPage()
+    await show(small, planted)
+    await box(small).getByRole('button', { name: /2 checkouts parked/ }).tap()
+    await expect(box(small)).toContainText(resume)
+    await expect(box(small).getByText(keptUnread)).toBeInViewport({ ratio: 1 })
+    await small.screenshot({ path: testInfo.outputPath('parked-checkouts-unread-390.png'), animations: 'disabled' })
+  } finally {
+    await phone.close()
+  }
+})
+
 test('one image with a long reason scrolls inside the banner on a phone', async ({ aether, browser }) => {
   const long = { ...parked, reason: `${parked.reason} `.repeat(12).trim() }
   const planted = await plant(aether, { parked: [long] }, { state: 'none', released_at: ago(20) })

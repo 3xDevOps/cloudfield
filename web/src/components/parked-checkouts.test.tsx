@@ -101,12 +101,35 @@ describe('ParkedCheckouts', () => {
     show({ parked: [{ ...parked, readable: false }] })
     fireEvent.click(await screen.findByRole('button', { name: /Checkout parked/ }))
     expect(said()).toContain('The server could not read this image.')
-    expect(said()).toContain('Resume starts a new sandbox from the session\'s branch, without an image the server could not read.')
+    expect(said()).toContain('Resume starts a new sandbox from the session\'s branch, without an image the server could not read. Export downloads')
+    expect(said()).toContain('Only you, the session owner, can see or use this. The server keeps an image it could not read until you discard it or delete the session.')
+    expect(said()).not.toContain('work is saved')
+    expect(said()).not.toContain('Saving the resumed')
     expect(screen.getByRole('button', { name: 'Export' })).toBeDefined()
     expect(screen.getByRole('button', { name: 'Discard…' })).toBeDefined()
     expect(screen.getByTestId('hint').textContent).toBe('The session has no sandbox. Resume starts a new one from the session\'s branch.')
     expect(screen.getByTestId('ended').textContent).toBe('This session has finished. Resume starts a new sandbox from the session\'s branch; running processes and installed packages do not come back.')
     expect(screen.getByTestId('terminal').textContent).toContain('Resume starts a new one from the session\'s branch.')
+  })
+
+  it('says a later image the server could read is what Resume restores and what a save removes, beside one it could not read', async () => {
+    const older = { ...parked, readable: false }
+    const newer = { ...parked, manifest: 'c5'.repeat(32), sha256: '6f'.repeat(32) }
+    show({ parked: [older, newer] })
+    fireEvent.click(await screen.findByRole('button', { name: /2 checkouts parked/ }))
+    expect(said()).toContain('Resume starts a new sandbox from the parked checkout, without an image the server could not read. Export downloads')
+    expect(said()).toContain('The server keeps an image it could not read until you discard it or delete the session. Saving the resumed sandbox\'s work removes the other image.')
+    expect(said()).not.toContain('work is saved, or')
+    expect(said()).not.toContain(';')
+  })
+
+  it('says which checkouts Resume takes from the branch when the server could read only some', async () => {
+    const docs = { ...parked, checkout: 'run_1-docs', repo: 'docs', manifest: 'b4'.repeat(32), readable: false }
+    const site = { ...parked, checkout: 'run_1-site', repo: 'site', manifest: 'd6'.repeat(32) }
+    show({ parked: [parked, docs, site] })
+    fireEvent.click(await screen.findByRole('button', { name: /3 checkouts parked/ }))
+    expect(said()).toContain('Resume starts a new sandbox from the images the server could read, and from the session\'s branch for a checkout it could not read. Export downloads')
+    expect(said()).toContain('The server keeps an image it could not read until you discard it or delete the session. Saving the resumed sandbox\'s work removes the other images.')
   })
 
   it('discards exactly the images it showed, after asking, and reads the server again', async () => {
