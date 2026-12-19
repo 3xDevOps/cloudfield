@@ -11,6 +11,7 @@ export function RequestCard({
   source,
   meta,
   tone = 'needs-you',
+  badge,
   description,
   timeBar,
   footer,
@@ -23,6 +24,8 @@ export function RequestCard({
   source?: React.ReactNode
   meta?: React.ReactNode
   tone?: Tone
+  /** The state badge that names what is asked, in place of the bare mark. */
+  badge?: React.ReactNode
   description?: React.ReactNode
   timeBar?: React.ReactNode
   footer?: React.ReactNode
@@ -45,22 +48,19 @@ export function RequestCard({
       {...props}
     >
       <div className="px-4 pt-3.5 pb-3">
-        <div className="flex min-w-0 items-start gap-2.5">
-          {avatar && <span className="flex size-7 shrink-0 items-center justify-center">{avatar}</span>}
-          <div className={cn('min-w-0 flex-1', centered && 'pt-1')}>
+        <div className="flex min-w-0 items-start gap-3">
+          {avatar && <span className="flex size-8 shrink-0 items-center justify-center">{avatar}</span>}
+          <div className={cn('min-w-0 flex-1', centered && 'pt-1.5')}>
             <p id={titleID} className="font-medium break-words">{title}</p>
             {source !== undefined && (
               <p className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted [&_svg]:size-3.5 [&_svg]:shrink-0">{source}</p>
             )}
           </div>
-          {meta !== undefined && <div className={cn('flex h-5 shrink-0 items-center gap-1 text-ui-sm text-muted tabular-nums', centered && 'mt-1')}>{meta}</div>}
-          <span className={cn('flex h-5 shrink-0 items-center', centered && 'mt-1')}><StatusMark tone={tone} /></span>
+          {meta !== undefined && <div className={cn('flex h-5 shrink-0 items-center gap-1 text-ui-sm text-muted tabular-nums', centered && 'mt-1.5')}>{meta}</div>}
+          <span className={cn('flex h-5 min-w-0 shrink-0 items-center', badge !== undefined && 'max-w-55 shrink', centered && 'mt-1.5')}>{badge ?? <StatusMark tone={tone} />}</span>
         </div>
         {description && (
-          <div className={cn('mt-2.5 flex min-w-0 gap-2.5', avatar && '@min-[21rem]:ml-9.5')}>
-            <span aria-hidden className="w-0.5 shrink-0 self-stretch rounded-full bg-icon-faint/30" />
-            <div id={descriptionID} className="min-w-0 flex-1 text-ui-sm break-words whitespace-pre-wrap text-muted">{description}</div>
-          </div>
+          <div id={descriptionID} className={cn('mt-2.5 min-w-0 text-ui-sm break-words whitespace-pre-wrap text-muted', avatar && '@min-[21rem]:ml-11')}>{description}</div>
         )}
       </div>
       {children}
@@ -68,6 +68,14 @@ export function RequestCard({
       {footer}
     </div>
   )
+}
+
+/**
+ * A request card standing in a list of them: the card's edge and lift in place of the seam border. The one the keys
+ * act on (`held`) carries the 1.5px Needs you ring and the overlay's lift.
+ */
+export function listedRequest(held: boolean): string {
+  return cn('rounded-card border-transparent bg-canvas', held ? 'shadow-[0_0_0_1.5px_var(--state-needs-you),var(--lit-shadow),var(--overlay-drop)]' : 'shadow-card')
 }
 
 export function RequestTimeBar({ left, total }: { left: number; total: number }) {

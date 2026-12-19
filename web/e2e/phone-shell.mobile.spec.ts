@@ -115,7 +115,6 @@ test('Needs you denies a permission and replies to a question from their cards',
     return JSON.stringify(history.frames)
   }, { timeout: 30_000 }).toContain('permission: reject')
 
-  await question.getByRole('button', { name: 'Reply…' }).tap()
   await question.getByRole('textbox', { name: /^Reply to / }).fill('carry on with the tests')
   await question.getByRole('button', { name: 'Send', exact: true }).tap()
   await expect(page.getByText(/^Reply (sent|queued)$/)).toBeVisible()

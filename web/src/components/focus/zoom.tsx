@@ -50,10 +50,10 @@ export function Zoom({ runID, choice, start, open, onOpenChange, opener }: {
         }}
         className="flex h-dvh w-screen max-w-none flex-col gap-0 overflow-hidden p-0 md:h-[90dvh] md:w-[min(90rem,94vw)]">
         <div className="border-b border-seam px-4 py-3 pr-12">
-          <DialogTitle className="text-ui font-medium">{`${choice.letter} · ${choice.label}`}</DialogTitle>
+          <DialogTitle className="text-ui font-medium">{`${choice.letter}, ${choice.label}`}</DialogTitle>
           <p className="flex flex-wrap items-center gap-x-2 text-ui-sm text-muted">
-            <span>{[viewport === 'desktop' ? 'Desktop' : 'Phone', width && height ? `${width} × ${height}` : undefined, picture && !(picture.verified && picture.revision) ? 'Revision unknown' : undefined].filter(Boolean).join(' · ')}</span>
-            {picture?.verified && picture.revision && <span className="flex items-center gap-1 font-mono"><span aria-hidden className="font-sans">·</span><GitCommitHorizontal aria-hidden className="size-3.5" />{picture.revision.slice(0, 7)}</span>}
+            <span>{[viewport === 'desktop' ? 'Desktop' : 'Phone', width && height ? `${width} × ${height}` : undefined, picture && !(picture.verified && picture.revision) ? 'Revision unknown' : undefined].filter(Boolean).join(' / ')}</span>
+            {picture?.verified && picture.revision && <span className="flex items-center gap-1 font-mono"><GitCommitHorizontal aria-hidden className="size-3.5" />{picture.revision.slice(0, 7)}</span>}
           </p>
           <DialogDescription className="sr-only">Use the arrow keys to pan.</DialogDescription>
         </div>

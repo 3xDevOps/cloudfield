@@ -115,6 +115,9 @@ export const keybindings = [
   { id: 'request-option-2', keys: '2', scope: 'request', label: 'Pick option 2 of the focused request' },
   { id: 'request-option-3', keys: '3', scope: 'request', label: 'Pick option 3 of the focused request' },
   { id: 'request-option-4', keys: '4', scope: 'request', label: 'Pick option 4 of the focused request' },
+  { id: 'needs-you-next', keys: 'j', scope: 'needs-you', label: 'Move to the next request on Needs you' },
+  { id: 'needs-you-previous', keys: 'k', scope: 'needs-you', label: 'Move to the previous request on Needs you' },
+  { id: 'needs-you-later', keys: 'Escape', scope: 'needs-you', label: 'Put the request off until later' },
   { id: 'card-reply', keys: 'r', scope: 'card', label: "Reply to the focused card's agent" },
   { id: 'card-open', keys: 'o', scope: 'card', label: 'Open the focused card' },
 ] as const satisfies readonly Keybinding[]

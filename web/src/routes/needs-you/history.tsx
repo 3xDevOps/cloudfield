@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, ZoomIn } from '@/components/icons'
+import { ChevronRight, MessageCircleQuestion, ZoomIn } from '@/components/icons'
 import { choiceOf, choices, type Choice } from '@/components/focus/decisions'
 import { Picture, useReach } from '@/components/focus/picture'
 import { Zoom } from '@/components/focus/zoom'
@@ -7,10 +7,8 @@ import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { EmptyState } from '@/components/ui/empty-state'
-import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { Clamped } from '@/components/ui/request-card'
-import { SectionLabel } from '@/components/ui/section-label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
@@ -21,6 +19,7 @@ import { memberName } from '@/lib/member-name'
 import type { QuestionHistoryItem, QuestionPicture } from '@/lib/types'
 import { optionLabel } from '@/routes/needs-you/ask-card'
 import { runRoute } from '@/routes/run/views'
+import { cn, chevronTurn } from '@/lib/utils'
 import { useStore } from '@/store'
 
 interface Shown {
@@ -51,7 +50,7 @@ function dayHeading(iso: string, now: number): string {
 function named(q: QuestionHistoryItem['question'], id: string): string {
   const decision = q.group !== undefined || (q.options ?? []).some((option) => option.pictures?.length)
   const choice = decision ? choiceOf(q, id) : undefined
-  return choice ? `${choice.letter} · ${choice.label}` : optionLabel(q, id)
+  return choice ? `${choice.letter}, ${choice.label}` : optionLabel(q, id)
 }
 
 /** What was decided, in words: `who` is "You" or the member who answered or dismissed it. */
@@ -90,11 +89,11 @@ function Entry({ item, today }: { item: QuestionHistoryItem; today: boolean }) {
     navigate(route.name, route.params, { remember: false })
   }
   return (
-    <InsetListItem className="items-start gap-2.5">
-      <AgentGlyph agent={item.harness} className="mt-0.5 size-4" />
+    <li className="flex min-w-0 items-start gap-2.5 px-3.5 py-2.5">
+      <AgentGlyph agent={item.harness} className="mt-0.75 size-3.5" />
       <div className="flex min-w-0 flex-1 flex-col gap-1 text-ui-sm">
         <div className="flex min-w-0 items-start gap-2">
-          <Button variant="quiet" onClick={open} className="min-w-0 text-left font-normal whitespace-normal">
+          <Button variant="quiet" onClick={open} className="min-w-0 text-left font-medium whitespace-normal text-text">
             <span className="line-clamp-1">{item.title}</span>
           </Button>
           {today ? <RelativeTime at={item.closed_at} compact className="ml-auto shrink-0 text-muted tabular-nums" /> : (
@@ -112,7 +111,7 @@ function Entry({ item, today }: { item: QuestionHistoryItem; today: boolean }) {
         {otherPick && <p className="text-muted">Its pick: {named(q, q.pick!)}</p>}
         {item.earlier && item.earlier.length > 0 && <Earlier item={item} />}
       </div>
-    </InsetListItem>
+    </li>
   )
 }
 
@@ -123,15 +122,15 @@ function Earlier({ item }: { item: QuestionHistoryItem }) {
   return (
     <details className="group text-muted" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden">
-        <ChevronRight aria-hidden className="size-4 transition-transform group-open:rotate-90" />
-        {`Asked earlier · ${earlier.length}`}
+        <ChevronRight aria-hidden className={cn('size-3.5 text-icon-faint group-open:rotate-90', chevronTurn)} />
+        {`Asked earlier (${earlier.length})`}
       </summary>
-      {open && <ul className="mt-1 flex flex-col gap-2 border-l border-seam pl-3">
+      {open && <ul className="mt-1 flex flex-col gap-3 rounded-control bg-soft p-3">
         {earlier.map((earlier) => (
           <li key={earlier.version} className="break-words">
             <p>
-              <span className="text-text">{`Asked ${clockTime(earlier.asked_at)}`}</span>
-              {' · '}
+              <span className="text-text">{`Asked ${clockTime(earlier.asked_at)}:`}</span>
+              {' '}
               {choices(earlier).map((choice, index) => (
                 <span key={choice.id}>{index > 0 && ', '}<span className="whitespace-nowrap">{`${choice.letter} ${choice.label}`}</span></span>
               ))}
@@ -154,7 +153,7 @@ function Thumbnail({ runID, choice, picture, position }: { runID: string; choice
   const opener = useRef<HTMLButtonElement>(null)
   const size = picture.viewport === 'desktop' ? 'Desktop' : 'Phone'
   return (
-    <span className="relative flex min-h-28 w-44 overflow-hidden rounded-control border border-seam bg-canvas [&>img]:h-28">
+    <span className="relative flex min-h-28 w-44 overflow-hidden rounded-control bg-canvas ring-1 ring-seam [&>img]:h-28">
       <Picture runID={runID} picture={picture} name={`${choice.letter}, ${choice.label}, ${size}, picture ${position}`} />
       {!picture.expired && (
         <>
@@ -216,7 +215,7 @@ export function History() {
     days.at(-1)!.items.push(item)
   }
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-6">
+    <div className="flex flex-col gap-3">
       {unsupported && (
         <Callout tone="neutral" role="status" title="This server does not keep past questions">
           <p>{unsupported}</p>
@@ -228,7 +227,6 @@ export function History() {
           tone="failed"
           role="alert"
           title="Could not read past questions"
-          className="mb-3"
           actions={(
             <Button
               size="sm"
@@ -247,21 +245,25 @@ export function History() {
       )}
       {loading && (
         <div aria-label="Loading" className="flex flex-col gap-3">
-          <Skeleton className="h-20 rounded-panel" />
-          <Skeleton className="h-20 rounded-panel" />
+          <Skeleton className="h-20 rounded-card" />
+          <Skeleton className="h-20 rounded-card" />
         </div>
       )}
       {shown?.items.length === 0 && !shown.next && (
-        <EmptyState title="No past questions yet" className="py-10">
+        <EmptyState icon={<MessageCircleQuestion />} title="No past questions yet" className="py-12">
           Each question your sessions ask you shows up here once it closes, with what was decided.
         </EmptyState>
       )}
-      {days.map(({ day, items }) => (
-        <div key={day} className="mb-4">
-          <SectionLabel as="h2" className="px-1 pb-1">{day}</SectionLabel>
-          <InsetList>{items.map((item) => <Entry key={item.question.id} item={item} today={day === 'Today'} />)}</InsetList>
+      {days.length > 0 && (
+        <div className="overflow-clip rounded-card border border-transparent bg-canvas shadow-card">
+          {days.map(({ day, items }) => (
+            <section key={day} className="border-seam not-first:border-t">
+              <h2 className="flex h-9 items-center px-3.5 text-eyebrow text-icon-faint">{day}</h2>
+              <ul className="divide-y divide-seam">{items.map((item) => <Entry key={item.question.id} item={item} today={day === 'Today'} />)}</ul>
+            </section>
+          ))}
         </div>
-      ))}
+      )}
       {shown?.next && (
         <div className="flex flex-col items-center gap-2">
           <Button size="sm" variant="secondary" disabled={more.busy} onClick={() => void loadMore()}>

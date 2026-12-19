@@ -174,9 +174,9 @@ describe('Needs you cards', () => {
     useStore.getState().upsertRun(run({ id: 'run_q', task: 'wait for CI', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', stalled: 'owed-wake', reason: 'wait broken: a Cloudfield notice arrived at 2026-11-29 03:12 UTC and started no turn' }))
     const behind = within(cards.getByLabelText('wait for CI'))
     await waitFor(() => expect(behind.getByRole('button', { name: 'Open' })).toBeDefined())
-    expect(behind.queryByRole('button', { name: 'Reply…' })).toBeNull()
+    expect(behind.queryByRole('textbox')).toBeNull()
     expect(behind.getByText('Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.')).toBeDefined()
-    expect(within(cards.getByLabelText('read the report')).getByRole('button', { name: 'Reply…' })).toBeDefined()
+    expect(within(cards.getByLabelText('read the report')).getByRole('textbox', { name: 'Reply to read the report' })).toBeDefined()
     // The item does not say whether its session takes input.
     expect(within(cards.getByLabelText('merge the fix')).getByRole('button', { name: 'Open' })).toBeDefined()
   })
@@ -251,14 +251,14 @@ describe('Needs you cards', () => {
     useStore.getState().upsertRun(run({ id: 'run_q', task: 'read the report', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', stalled: 'message-behind-turn', reason: 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.' }))
     const card = within(cards.getByLabelText('read the report'))
     await waitFor(() => expect(card.getByRole('button', { name: 'Open' })).toBeDefined())
-    expect(card.queryByRole('button', { name: 'Reply…' })).toBeNull()
+    expect(card.queryByRole('textbox')).toBeNull()
     expect(card.getByText('Stalled: a Cloudfield notice arrived at 2026-11-29 03:12 UTC and started no turn')).toBeDefined()
   })
 
   it('lets an item that names no stall choose its own action over a stall its session last had', async () => {
     const cards = await showNeedsYou([{ ...base, kind: 'needs-input', run_id: 'run_q', title: 'wait for CI', reason: 'Turn interrupted · reply to continue' }])
     useStore.getState().upsertRun(run({ id: 'run_q', task: 'wait for CI', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', stalled: 'message-behind-turn', reason: 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.' }))
-    await waitFor(() => expect(within(cards.getByLabelText('wait for CI')).getByRole('button', { name: 'Reply…' })).toBeDefined())
+    await waitFor(() => expect(within(cards.getByLabelText('wait for CI')).getByRole('textbox', { name: 'Reply to wait for CI' })).toBeDefined())
   })
 
   it('keeps a typed reply in sight, unsent, when its row turns to a stall a message does not answer', async () => {
@@ -268,8 +268,7 @@ describe('Needs you cards', () => {
     }])
     useStore.getState().upsertRun(run({ id: 'run_q', task: 'read the report', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', stalled: 'owed-wake', status_seq: 2, reason: 'wait broken: a Cloudfield notice arrived at 2026-11-29 03:12 UTC and started no turn' }))
     const card = within(cards.getByLabelText('read the report'))
-    fireEvent.click(await card.findByRole('button', { name: 'Reply…' }))
-    fireEvent.change(card.getByRole('textbox'), { target: { value: 'carry on' } })
+    fireEvent.change(await card.findByRole('textbox'), { target: { value: 'carry on' } })
     act(() => useStore.getState().applyRunStatus('run_q', { to: 'needs-attention', state: 'needs-you', cause: 'stall', stalled: 'message-behind-turn', reason: 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.', status_seq: 3 }, '2026-11-29T03:45:00Z'))
     expect(card.getByRole('textbox')).toHaveProperty('value', 'carry on')
     expect(card.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true)
@@ -300,7 +299,6 @@ describe('Needs you cards', () => {
       message: { id: 'msg_q', body: 'Which port?', from: 'mem_bob' },
     }])
 
-    fireEvent.click(cards.getByRole('button', { name: 'Reply…' }))
     const field = cards.getByRole('textbox', { name: 'Reply to pick a port' })
     fireEvent.change(field, { target: { value: 'Use port 8080' } })
     fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true })
@@ -427,6 +425,36 @@ describe('a retiring edge address', () => {
     await screen.findByText('Nothing needs you')
     expect(document.querySelector('[data-edge-notice]')).toBeNull()
     expect(screen.queryByText(/cloudfield-server/)).toBeNull()
+  })
+})
+
+describe('Needs you keys', () => {
+  const ask = (runID: string): AttentionItem => ({
+    ...base, kind: 'permission', run_id: runID, title: `session ${runID}`, reason: 'Permission requested',
+    request: { id: `req_${runID}`, kind: 'permission', title: 'Run go vet?', options: [{ id: 'allow', label: 'Allow', kind: 'allow_once' }, { id: 'deny', label: 'Reject', kind: 'reject_once' }] },
+  })
+  const held = (cards: Awaited<ReturnType<typeof showNeedsYou>>) => cards.getAllByRole('listitem').findIndex((item) => item.querySelector('[aria-keyshortcuts="Escape"]'))
+  const order = (cards: Awaited<ReturnType<typeof showNeedsYou>>) => cards.getAllByRole('listitem').map((item) => item.dataset.queueKey)
+
+  it('moves with J and K, answers the request in hand with a digit, and puts it off with Esc', async () => {
+    const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue({ status: 'answered' })
+    onTestFinished(() => respond.mockRestore())
+    const cards = await showNeedsYou([ask('run_a'), ask('run_b'), ask('run_c')])
+    expect(held(cards)).toBe(0)
+    fireEvent.keyDown(window, { key: 'j' })
+    expect(held(cards)).toBe(1)
+    expect(document.activeElement).toBe(cards.getAllByRole('listitem')[1])
+    fireEvent.keyDown(window, { key: 'k' })
+    expect(held(cards)).toBe(0)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(order(cards)).toEqual(['run_b', 'run_c', 'run_a'])
+    expect(held(cards)).toBe(0)
+    expect(respond).not.toHaveBeenCalled()
+    fireEvent.keyDown(window, { key: '2' })
+    await waitFor(() => expect(respond).toHaveBeenCalledWith('run_b', 'req_run_b', 'deny'))
+    expect(respond).toHaveBeenCalledOnce()
+    fireEvent.click(within(cards.getAllByRole('listitem')[1]!).getByRole('button', { name: /^Later/ }))
+    expect(order(cards)).toEqual(['run_b', 'run_a', 'run_c'])
   })
 })
 
@@ -779,19 +807,19 @@ describe("a carried session's requests on Needs you", () => {
     expect(await force.findByText('Answered')).toBeDefined()
   })
 
-  it('labels only a start request as one, and keeps a merge or force push a permission, each with its approval as the main action', async () => {
+  it('labels only a start request as one, and keeps a merge or force push a permission, each with its approval first', async () => {
     const startTitle = 'Start "Fix the login form" as an ordinary session, with your GitHub login? It cannot start as a carried session: a repository uses Git LFS.'
     const cards = await showNeedsYou([...items, carried('carry-start', startTitle, 'Start with my GitHub login', 'Keep it stopped', 'unconfined_start')])
     const card = (title: string) => within(cards.getByText(title).closest('li')!)
     for (const [title, allow] of [[mergeTitle, 'Merge'], [forceTitle, 'Force push']]) {
       expect(card(title).getByText('Permission requested')).toBeDefined()
       expect(card(title).queryByText('Start request')).toBeNull()
-      expect(card(title).getByRole('button', { name: allow }).className).toContain('bg-action')
+      expect(within(card(title).getByRole('group', { name: /^Answers to / })).getAllByRole('button')[0]!.getAttribute('aria-label')).toBe(allow)
     }
     const start = card(startTitle)
     expect(start.getByText('Start request')).toBeDefined()
     expect(start.queryByText('Permission requested')).toBeNull()
-    expect(start.getByRole('button', { name: 'Start with my GitHub login' }).className).toContain('bg-action')
+    expect(within(start.getByRole('group', { name: /^Answers to / })).getAllByRole('button')[0]!.getAttribute('aria-label')).toBe('Start with my GitHub login')
   })
 
   it('brings a linked start request into view and focus, where it is answered, on each link to it', async () => {
@@ -811,7 +839,7 @@ describe("a carried session's requests on Needs you", () => {
     await waitFor(() => expect(document.activeElement).toBe(start))
   })
 
-  it("on the server's own dashboard shows Start disabled, not as the primary answer, with why under it, and answers Keep it stopped", async () => {
+  it("on the server's own dashboard shows Start disabled, with why under it, and answers Keep it stopped", async () => {
     const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue({ status: 'answered' })
     onTestFinished(() => respond.mockRestore())
     const startTitle = 'Start "Fix the login form" as an ordinary session, with your GitHub login? It cannot start as a carried session: a repository uses Git LFS.'
@@ -820,10 +848,8 @@ describe("a carried session's requests on Needs you", () => {
     const start = within(cards.getByText(startTitle).closest('li')!)
     const allow = start.getByRole('button', { name: 'Start with my GitHub login' }) as HTMLButtonElement
     expect(allow.disabled).toBe(true)
-    expect(allow.className).not.toContain('bg-action')
     const why = start.getByText('Starting it needs the Cloudfield app or CLI on a signed-in device.')
     expect(allow.getAttribute('aria-describedby')).toBe(why.id)
-    expect(why.className).toContain('md:col-start-2')
     expect(cards.getByText(mergeTitle).closest('li')!.querySelector('button[aria-describedby]')).toBeNull()
     fireEvent.click(start.getByRole('button', { name: 'Keep it stopped' }))
     await waitFor(() => expect(respond).toHaveBeenCalledWith('run_c', 'carry-start', 'deny-once'))

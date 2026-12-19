@@ -3,9 +3,12 @@ import type { KeyScope } from '@/lib/key-scope'
 import { formatKeys, isSingleKey, keybindings, type Keybinding } from '@/lib/keybindings'
 
 // Global keys are live everywhere; a request card and the composer sit
-// inside a run, never inside each other.
+// inside a run, never inside each other. Needs you is a page of request
+// cards outside any run, and takes J and K over from the sidebar while shown.
 function overlap(a: KeyScope, b: KeyScope): boolean {
-  if (a === b || a === 'global' || b === 'global') return true
+  if (a === b) return true
+  if (a === 'needs-you' || b === 'needs-you') return a === 'request' || b === 'request'
+  if (a === 'global' || b === 'global') return true
   return a === 'run' || b === 'run'
 }
 

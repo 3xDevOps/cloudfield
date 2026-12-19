@@ -79,7 +79,7 @@ work folded; only blocks that arrive later play the entrance ([motion.md](motion
 
 `RequestCard` (`request-card.tsx`). A request card is one item of Needs you: a permission request, a question, a form,
 an approval. One card serves the session, Home and the Needs you page, in two layouts: compact in a session's dock,
-expanded where the request is what the view is about (Home's preview panel, the focus column of Needs you).
+expanded where the request is what the view is about (Home's preview panel, the Needs you list).
 
 - Card: `rounded-card`, `bg-canvas`, lit edge, a 1.5px ring of `--state-needs-you` at full strength and a lift
   ([tokens.md](tokens.md#component-values)) so it stands above the log. It takes focus when it appears.
@@ -92,15 +92,18 @@ expanded where the request is what the view is about (Home's preview panel, the 
   All my sessions) with one line on the chosen one's consequence. Footer: a `--seam` line, padding 10px 12px 12px 16px;
   on a fine pointer a `text-icon-faint` hint at the leading end ("Press a number to answer"); the
   [answer buttons](controls.md#answer-buttons) at the trailing end, the main answer ink (`primary`).
-- **Expanded.** The answers are numbered rows in a group framed by a 1px `--seam` ring, `rounded-control`, rows 2px
-  apart. A row is a keycap digit, the answer in `text-ui` 500 with its tags (Its pick, Assistant, the default's
-  countdown "Default in 3:57" as a peach tag), and one consequence line in `text-ui-sm` `text-muted`; hover `bg-hover`.
-  A row answers on a click or its digit. Always allow is its own framed row under the group, holding its scope as a
+- **Expanded.** The answers are numbered rows, `AnswerRows` (`request-choice.tsx`), in a group framed by a 1px inner
+  `--seam` ring, `rounded-panel`, 4px padding, rows 2px apart and `rounded-control`. A row is at least 36px (44px on a
+  coarse pointer): a 20px keycap with its digit for the first four, the answer in `text-ui` 500 with its tags (Its pick,
+  Assistant, the default's countdown "Default in 3:57" as a peach tag), and one line in `text-ui-sm` `text-muted`;
+  hover `bg-hover`, a press scales it to 0.985. The row is named by its answer alone; its line describes it. A row
+  answers on a click, or on its digit when its card holds the keys. Always allow is its own framed row under the group, holding its scope as a
   segmented control (This session, All my sessions) and a "How it works" fold.
-- In the Needs you focus column the request is the page: no card frame or ring. The question is the page's one
-  `text-page-title`, the reason under it in `text-prose` `text-muted`; the phone's one-request screen does the same. A
-  question ends with "Or answer in words…", then Open session at the leading end and Later, with its `Esc` keycap, at
-  the trailing end.
+- **Listed**, in the Needs you list ([screens.md](screens.md#needs-you)): `bg-canvas` with the card's lit edge and
+  ring (`shadow-card`), and the 1.5px `--state-needs-you` ring with the overlay's lift only on the card the keys act on
+  (`listedRequest`). The head names the session; the state badge at its trailing end names what is asked. The footer
+  has no band of its own: it sits under the text, 44px in (`listedFooter`). A question ends with a field "Or answer in
+  words…", then Open session and Later, whose `Esc` keycap shows on the card in hand.
 - A question lists its options as those rows; the agent's own pick is tagged; the last row takes your own words.
   Decline sits in the footer. A form lays out its fields as in [forms.md](forms.md#form-layout); its Accept stays off
   until every required field is set.
