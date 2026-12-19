@@ -461,7 +461,7 @@ func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domai
 	case intent.Reason != "":
 		note = fmt.Sprintf(releasedDueNote, intent.Reason)
 	}
-	if intent.Park != nil {
+	if intent.Park != nil || intent.Captured != nil {
 		note += "The session stays open."
 	} else if r != nil {
 		said := releasedSavedNote

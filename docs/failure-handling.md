@@ -2672,7 +2672,8 @@ that reported its result.
    the sandbox. A message or Resume starts a new sandbox.` After **Free
    sandbox** the first sentence is `Released this session's sandbox on
    request.`, and after disk cleanup `Released this session's sandbox: disk
-   space was low.` A kept checkout reads `The session stays open, and keeps
+   space was low.` For a saved tree or parked checkout, the second sentence
+   is simply `The session stays open.` A kept checkout reads `The session stays open, and keeps
    its checkout, which holds work branch <branch> lacks.` The note adds `Its
    open connections were closed.` and `The request "<text>" was withdrawn,
    and the session waits for a person with its text.` when they apply.
