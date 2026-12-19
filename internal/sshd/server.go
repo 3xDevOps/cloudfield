@@ -116,7 +116,11 @@ type Config struct {
 	AssistantMemory bool
 	// AssistantScreens is -assistant-screens while AssistantMemory is on,
 	// announced as protocol.FeatureAssistantScreens.
-	AssistantScreens bool
+	AssistantScreens      bool
+	PeerPreview           PeerPreviewFunc
+	PeerSuggestions       PeerSuggestionsFunc
+	PeerResolveSuggestion PeerResolveSuggestionFunc
+	PeerCountFYI          func(context.Context, domain.MemberID) (int, error)
 	// RewriteMemoryFiles re-renders the member's instruction files from
 	// memory. A Forget or Drop calls it after the purge commits, before it
 	// answers.

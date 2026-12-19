@@ -148,3 +148,19 @@ func TestPeerCacheWindowIncludesPolicyChecks(t *testing.T) {
 		})
 	}
 }
+
+func TestFYITopicUsesStandardCooldownBothWays(t *testing.T) {
+	tx := limitsTx(t)
+	now := time.Now()
+	row := limitRequest()
+	row.request.Kind, row.effective, row.state, row.visible = "fyi", "fyi", "pending", true
+	row.expires = now.Add(24 * time.Hour)
+	row.insert(t, tx, now)
+	for range 2 {
+		ask := row
+		ask.request.Kind, ask.effective, ask.request.Key = "preference", "preference", "next"
+		ask.check(t, tx, now.Add(29*time.Minute), "", peer.ErrUnavailable)
+		ask.check(t, tx, now.Add(30*time.Minute), "", nil)
+		row.request.To, row.binding.Member = row.binding.Member, row.request.To
+	}
+}

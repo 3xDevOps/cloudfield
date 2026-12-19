@@ -24,6 +24,7 @@ import (
 const memoryExcerpt = 2048
 
 func init() {
+	registerGuarded(protocol.MethodAssistantMemoryPeerPreview, permissions.View, nil, peerPreview(func(s *Server) PeerPreviewFunc { return s.cfg.PeerPreview }))
 	memoryMethod(protocol.MethodAssistantMemoryList, memoryList)
 	memoryMethod(protocol.MethodAssistantMemoryRead, memoryRead)
 	memoryMethod(protocol.MethodAssistantMemoryHistory, memoryHistory)
@@ -393,11 +394,35 @@ func memoryShare(ctx context.Context, c memoryCall, p protocol.AssistantMemorySh
 	if err := sameMember(c.member, p.ExpectedMemberID); err != nil {
 		return nil, err
 	}
+	teamShare := c.s.cfg.PeerPreview != nil && p.Share == string(memstore.ShareShareable)
+	if teamShare {
+		var cancel context.CancelFunc
+		var ok bool
+		ctx, cancel, ok = c.s.peerDeviceContext(ctx, c.member)
+		if !ok {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: memstore.ErrNoDevice.Error()}
+		}
+		defer cancel()
+	} else if p.Share == string(memstore.ShareShareable) {
+		until, ok := c.s.peerDeviceLease(ctx, c.member)
+		if !ok || !until.IsZero() {
+			ctx = store.WithTeamShareDeadline(ctx, until)
+		}
+	}
 	e, err := c.s.cfg.Store.SetMemoryShare(ctx, c.member, p.ID, memstore.Share(p.Share), p.ExpectedVersion, c.device)
 	if err != nil {
+		if teamShare && (ctx.Err() != nil || !c.s.peerDevice(ctx, c.member)) {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: memstore.ErrNoDevice.Error()}
+		}
 		return nil, err
 	}
-	return memoryEntryResult(ctx, c, e)
+	out, err := memoryEntryResult(ctx, c, e)
+	if teamShare && (err != nil || ctx.Err() != nil || !c.s.peerDevice(ctx, c.member)) {
+		return protocol.AssistantMemoryEntryResult{Refresh: true, Entry: protocol.AssistantMemoryEntry{
+			ID: e.ID, Version: e.Version, Share: string(e.Share),
+		}}, nil
+	}
+	return out, err
 }
 
 func memoryKeep(ctx context.Context, c memoryCall, p protocol.AssistantMemoryChangeParams) (any, error) {

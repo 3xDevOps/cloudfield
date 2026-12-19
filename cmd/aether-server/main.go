@@ -412,6 +412,9 @@ type serveOptions struct {
 	containerRuntime     *string
 	sessionRuntime       *string
 	vmKernel             *string
+
+	assistantTeam          *bool
+	assistantTeamResponder *bool
 }
 
 // serveFlags declares the server options on fs. It is the single definition
@@ -466,6 +469,10 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)")
 	o.assistantScreens = fs.Bool("assistant-screens", false,
 		"let the Assistant recommend, order questions and offer buttons that open a place (aether_present's recommend, order and open kinds), and announce them to clients; takes effect only while -assistant-memory is on (default off)")
+	o.assistantTeam = fs.Bool("assistant-team", false,
+		"let Assistants ask about work the asker can see and notes teammates shared in the workspace (off by default, requires -assistant-memory and active Assistant context checks)")
+	o.assistantTeamResponder = fs.Bool("assistant-team-responder", false,
+		"let members use their model account to answer teammates' lookups (off by default, requires -assistant-team and the Assistant sandbox)")
 	o.carryGitWork = fs.Bool("carry-git-work", false,
 		"when a sandbox is removed, copy its checkout's stashes, local tags, notes, other refs, linked worktree heads and the heads of an unfinished merge or rebase to the session's private archive, and put them back in its next sandbox, instead of keeping the checkout for them (default off)")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
@@ -647,9 +654,11 @@ func serve(args []string) error {
 
 		CoordinationDisabled: !*o.conflictCoordination,
 
-		AssistantMemory:  *o.assistantMemory,
-		AssistantScreens: *o.assistantScreens,
-		CarryGitWork:     *o.carryGitWork,
+		AssistantMemory:        *o.assistantMemory,
+		AssistantScreens:       *o.assistantScreens,
+		AssistantTeam:          *o.assistantTeam,
+		AssistantTeamResponder: *o.assistantTeamResponder,
+		CarryGitWork:           *o.carryGitWork,
 
 		HarnessUpdateDisabled: !*o.agentUpdate,
 

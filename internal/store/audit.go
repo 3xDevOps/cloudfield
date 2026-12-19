@@ -138,7 +138,11 @@ func addAudit(ctx context.Context, q execer, e *AuditEntry) error {
 	if e.Seq, err = res.LastInsertId(); err != nil {
 		return fmt.Errorf("store: add audit: %w", err)
 	}
-	if _, err = q.ExecContext(ctx, `DELETE FROM audit WHERE member_id = ? AND security = ? AND seq <= (
+	return trimAudit(ctx, q, e)
+}
+
+func trimAudit(ctx context.Context, q execer, e *AuditEntry) error {
+	if _, err := q.ExecContext(ctx, `DELETE FROM audit WHERE member_id = ? AND security = ? AND seq <= (
 		SELECT seq FROM audit WHERE member_id = ? AND security = ? ORDER BY seq DESC LIMIT 1 OFFSET ?)`,
 		e.Member, e.Security, e.Member, e.Security, auditKeep); err != nil {
 		return fmt.Errorf("store: trim audit: %w", err)

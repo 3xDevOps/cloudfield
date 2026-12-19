@@ -9,7 +9,7 @@ import (
 
 func checkPeerOff(t *testing.T, db *DB) {
 	t.Helper()
-	for _, table := range []string{"peer_request", "peer_read", "peer_answer", "peer_hold", "peer_member_policy", "peer_workspace_policy", "peer_mute", "assistant_queue", "push_cards", "push_digest"} {
+	for _, table := range []string{"peer_request", "peer_read", "peer_answer", "peer_hold", "peer_member_policy", "peer_workspace_policy", "peer_mute", "peer_suggestion_dismissal", "assistant_queue", "push_cards", "push_digest"} {
 		var n int
 		if err := db.db.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil || n != 0 {
 			t.Fatalf("%s: got %d rows, %v, want none", table, n, err)
@@ -92,5 +92,79 @@ func TestPeerMigrationPreservesMembersWithTeamOff(t *testing.T) {
 		if err = db.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestPeerMigrationKeepsCarrySetupSeparate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "setup.db")
+	old := &DB{db: openLegacy(t, path, 208), launch: &launchMark{}, scope: newCarryScope()}
+	owner := mustCreateMember(t, old)
+	mustCreateTeammate(t, old)
+	if _, err := old.db.Exec(`INSERT INTO assistant_levels (member_id, level, accepted_steps, version, updated_at)
+		VALUES (?, 'answer_routine', '[1]', 1, 10)`, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.Exec(`INSERT INTO assistant_setup
+		(member_id, version, form_version, path, outcome, wording, wording_digest, via, shown_at, changed_at, set_up_at)
+		VALUES (?, 1, 1, 'existing', 'kept', 'Keep current settings', 'sample', 'dashboard', 5, 10, 10)`, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		db, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkPeerOff(t, db)
+		var setups, levels, kept int
+		err = db.db.QueryRow(`SELECT (SELECT count(*) FROM assistant_setup), (SELECT count(*) FROM assistant_levels),
+			(SELECT count(*) FROM assistant_setup s JOIN assistant_levels l USING (member_id)
+			WHERE s.member_id = ? AND s.set_up_at = 10 AND s.outcome = 'kept'
+				AND l.level = 'answer_routine' AND l.accepted_steps = '[1]')`, owner.ID).Scan(&setups, &levels, &kept)
+		if err != nil || setups != 1 || levels != 1 || kept != 1 {
+			t.Fatalf("setups=%d levels=%d kept=%d: %v", setups, levels, kept, err)
+		}
+		if err = db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPeerMigrationKeepsPersonalShareUntilTeamStarts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "share.db")
+	old := &DB{db: openLegacy(t, path, 210), launch: &launchMark{}, scope: newCarryScope()}
+	owner := mustCreateMember(t, old)
+	ws := mustCreateWorkspace(t, old)
+	if _, err := old.db.Exec(`INSERT INTO assistant_memory
+		(id,member_id,kind,slug,workspace_id,share,state,written_by,source_kind,trust,confirmed,touched_private,version,body,created_at,updated_at)
+		VALUES ('mem-note',?,'context','note',?,'shareable','active','person','settings','person',1,0,2,'Note',1,2)`, owner.ID, ws.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.Exec(`INSERT INTO assistant_memory_versions
+		(entry_id,version,change,body,state,share,written_by,source_kind,trust,workspace_id,changed_by,device,created_at)
+		VALUES ('mem-note',2,'share','Note','active','shareable','person','settings','person',?,'person','device-a',2)`, ws.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	for _, want := range []string{"shareable", "mine"} {
+		if want == "mine" {
+			enableTeamForTest(t, db)
+		}
+		var share, history string
+		var selected bool
+		if err = db.db.QueryRow(`SELECT m.share,v.share,v.share_selected FROM assistant_memory m
+			JOIN assistant_memory_versions v ON v.entry_id=m.id AND v.version=m.version WHERE m.id='mem-note'`).Scan(&share, &history, &selected); err != nil || share != want || history != "shareable" || selected {
+			t.Fatalf("entry %q, history %q, selected %t, want %q: %v", share, history, selected, want, err)
+		}
+		checkPeerOff(t, db)
 	}
 }

@@ -110,10 +110,11 @@ var questionAuditMethods = []string{protocol.MethodQuestionAnswer, protocol.Meth
 // assistantReads are the read-only methods the assistant calls that no
 // connector may; with connectorMethodScopes' reads they are not audited.
 var assistantReads = map[string]bool{
-	protocol.MethodMemberList:     true,
-	protocol.MethodTerminalStatus: true,
-	protocol.MethodGrantGet:       true,
-	protocol.MethodCeilingGet:     true,
+	protocol.MethodAssistantMemoryPeerPreview: true,
+	protocol.MethodMemberList:                 true,
+	protocol.MethodTerminalStatus:             true,
+	protocol.MethodGrantGet:                   true,
+	protocol.MethodCeilingGet:                 true,
 
 	protocol.MethodFilesTree:             true,
 	protocol.MethodFilesRead:             true,
@@ -295,6 +296,11 @@ func (s *Server) auditEntry(ctx context.Context, member domain.MemberID, method 
 	}
 	if answerReplay(method, params) {
 		return nil
+	}
+	switch method {
+	case protocol.MethodAssistantMemoryPeerSuggestions, protocol.MethodAssistantMemoryPeerResolveSuggestion:
+		// Share choices are recorded with the memory version.
+		params, result = nil, nil
 	}
 	via, connector, client := auditVia(ctx)
 	write := auditWrite(method)
@@ -503,11 +509,11 @@ func clipID(id string) string {
 	return id
 }
 
-// personalAudit reports whether method's audit entries are about a
-// member's own rules, memory, rule requests or setup answers, which only
-// that member lists, whatever the reader's role.
+// personalAudit reports whether only the member named on an entry
+// can list it, whatever the reader's role.
 func personalAudit(method string) bool {
 	return strings.HasPrefix(method, "assistant.memory.") || strings.HasPrefix(method, "assistant.my_memory.") ||
+		strings.HasPrefix(method, "assistant.peer.fyi.") ||
 		method == protocol.MethodAssistantPresent || method == protocol.MethodAssistantSetupSave
 }
 

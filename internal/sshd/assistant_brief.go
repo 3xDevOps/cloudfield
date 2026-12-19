@@ -26,6 +26,17 @@ func (s *Server) assistantBrief(ctx context.Context, member domain.MemberID, raw
 	if err != nil {
 		return nil, assistantError(err)
 	}
+	if count := s.cfg.PeerCountFYI; count != nil && s.cfg.AssistantMemory && member != "" {
+		countCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		defer cancel()
+		id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+		if !id.edgeSignIn && s.peerDevice(countCtx, member) {
+			n, countErr := count(countCtx, member)
+			if countErr == nil && n > 0 && s.peerDevice(countCtx, member) && countCtx.Err() == nil {
+				brief.TeamUpdates = n
+			}
+		}
+	}
 	return brief, nil
 }
 

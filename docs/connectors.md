@@ -1259,10 +1259,12 @@ SEQ  TIME                 MEMBER          VIA                                MET
 813  2026-10-26 14:01:40  mem-4f8x2kq9vd  connector ChatGPT con-7k2m9q4xbd    run.launch  run-d6ay38tj8j  ok
 ```
 
-You see your own entries; a super admin sees everyone's. An admin also sees the
-entries in the workspaces they own, except another member's entries about a
-session they do not reach in every workspace, or one since deleted, and about a
-note from such a session or one since deleted. The `audit.list` RPC
+You see your own entries. A super admin can see entries across members.
+Only you can list your Assistant memory, rule request and Team update
+entries. An admin also sees entries in the workspaces they own, except
+another member's entries about a session they do not reach in every
+workspace, or one since deleted, and about a note from such a session
+or one since deleted. The `audit.list` RPC
 returns the same entries, at most 200 a page; `"method"` narrows them to
 one method, `"security":true` to the security entries (a change that took
 effect; a sign-ins export, written once the file is sealed and before it is

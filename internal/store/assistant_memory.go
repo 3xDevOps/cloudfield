@@ -235,7 +235,7 @@ func (d *DB) PutMemoryEntry(ctx context.Context, member domain.MemberID, w memst
 		return memstore.Entry{}, fmt.Errorf("store: put memory entry: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
-	e, err := putMemoryEntryTx(ctx, tx, member, "", w)
+	e, err := putMemoryEntryTx(ctx, tx, member, "", w, d.memory.team.Load())
 	if err != nil {
 		return memstore.Entry{}, err
 	}
@@ -248,7 +248,7 @@ func (d *DB) PutMemoryEntry(ctx context.Context, member domain.MemberID, w memst
 // putMemoryEntryTx creates the entry at w's path, or writes a new version
 // of the one there in the same state group. id names the new entry; ""
 // makes a mem- id.
-func putMemoryEntryTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, id string, w memstore.Write) (memstore.Entry, error) {
+func putMemoryEntryTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, id string, w memstore.Write, team bool) (memstore.Entry, error) {
 	if err := memstore.CheckWrite(w); err != nil {
 		return memstore.Entry{}, err
 	}
@@ -293,7 +293,7 @@ func putMemoryEntryTx(ctx context.Context, tx *sql.Tx, member domain.MemberID, i
 		next.Confirmed = memstore.Confirmed(w.WrittenBy)
 		next.TouchedPrivate = next.TouchedPrivate || w.TouchedPrivate
 		next.WorkspaceID, next.UntilAt, next.UntilEvent = w.WorkspaceID, w.UntilAt, w.UntilEvent
-		if next.TouchedPrivate && next.Share == memstore.ShareShareable {
+		if (team || next.TouchedPrivate) && next.Share == memstore.ShareShareable {
 			next.Share = memstore.ShareMine
 		}
 		return writeMemoryVersionTx(ctx, tx, cur, next, memstore.ChangeEdit, changedBy, w.Device)
@@ -363,12 +363,16 @@ func writeMemoryVersionTx(ctx context.Context, tx *sql.Tx, old, next memstore.En
 }
 
 func insertMemoryVersionTx(ctx context.Context, tx *sql.Tx, e memstore.Entry, change, changedBy, device string) error {
+	selected := change == changeShareSelected
+	if selected {
+		change = memstore.ChangeShare
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO assistant_memory_versions (entry_id, version, change, body, reason,
 		reason_by, state, share, written_by, source_kind, source_ref, trust, touched_private, workspace_id, until_at,
-		until_event, changed_by, device, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		until_event, changed_by, device, created_at, share_selected) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.ID, e.Version, change, e.Body, e.Reason, e.ReasonBy, string(e.State), string(e.Share), e.WrittenBy,
 		e.SourceKind, e.SourceRef, string(e.Trust), e.TouchedPrivate, nullText(string(e.WorkspaceID)), nullMS(e.UntilAt),
-		untilEventText(e.UntilEvent), changedBy, device, e.UpdatedAt.UnixMilli()); err != nil {
+		untilEventText(e.UntilEvent), changedBy, device, e.UpdatedAt.UnixMilli(), selected); err != nil {
 		return fmt.Errorf("store: write memory version: %w", err)
 	}
 	return nil
@@ -398,8 +402,26 @@ func (d *DB) changeMemoryEntry(ctx context.Context, member domain.MemberID, id s
 	if err != nil {
 		return old, cur, err
 	}
+	if kind == changeShareSelected && expectVersion < 1 {
+		kind = memstore.ChangeShare
+	}
+	if d.memory.team.Load() && next.Share == memstore.ShareShareable && kind != changeShareSelected {
+		next.Share = memstore.ShareMine
+	}
 	if cur, err = writeMemoryVersionTx(ctx, tx, old, next, kind, changedBy, device); err != nil {
 		return old, cur, err
+	}
+	if kind == changeShareSelected {
+		if d.memory.team.Load() {
+			if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+				return old, cur, context.DeadlineExceeded
+			}
+		} else if until, ok := ctx.Value(teamShareDeadlineKey{}).(time.Time); ok && !time.Now().Before(until) {
+			if _, err = tx.ExecContext(ctx, `UPDATE assistant_memory_versions SET share_selected = 0
+				WHERE entry_id = ? AND version = ?`, cur.ID, cur.Version); err != nil {
+				return old, cur, fmt.Errorf("store: record personal share: %w", err)
+			}
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return old, cur, fmt.Errorf("store: change memory entry: %w", err)

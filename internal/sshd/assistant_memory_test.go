@@ -8,9 +8,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memstore"
+	"github.com/3xDevOps/cloudfield/internal/peer"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -62,6 +64,57 @@ func addEntry(t *testing.T, call func(string, any, any) *protocol.Error, path, b
 		t.Fatalf("add %s: %v", path, perr)
 	}
 	return res.Entry
+}
+
+func TestTeamShareUsesCurrentDevice(t *testing.T) {
+	e := newAssistantMemoryEnv(t, true)
+	ctx := t.Context()
+	if err := e.db.GrantWorkspace(ctx, e.ws.ID, e.member.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	dev := previewDevice(t, e, e.member.ID)
+	call := memoryCaller(t, e, e.member.ID, dev)
+	add := protocol.AssistantMemoryEditParams{Path: "context/queue.md", Body: "Queue", WorkspaceID: string(e.ws.ID)}
+	var added protocol.AssistantMemoryEntryResult
+	if perr := call(protocol.MethodAssistantMemoryEdit, add, &added); perr != nil {
+		t.Fatal(perr)
+	}
+	if err := e.db.TouchDevice(ctx, dev, time.Now().Add(-deviceLease-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	share := protocol.AssistantMemoryShareParams{ID: added.Entry.ID, ExpectedVersion: added.Entry.Version, Share: "shareable"}
+	raw, err := json.Marshal(share)
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct := context.WithValue(ctx, connIdentityKey{}, connIdentity{member: e.member.ID, device: dev, direct: true})
+	var receipt protocol.AssistantMemoryEntryResult
+	res, perr := e.srv.dispatch(direct, e.member.ID, protocol.MethodAssistantMemoryShare, raw)
+	if perr != nil || json.Unmarshal(res, &receipt) != nil || receipt.Entry.Share != "shareable" || receipt.Refresh {
+		t.Fatalf("personal choice = %+v, %v", receipt, perr)
+	}
+	if err = e.db.EnableAssistantTeam(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.srv.cfg.PeerPreview = func(context.Context, peer.Device, domain.WorkspaceID, string, int) (*protocol.PeerPreviewQuote, error) {
+		t.Fatal("share should not request a preview")
+		return nil, nil
+	}
+	current, err := e.db.GetMemoryEntry(ctx, e.member.ID, added.Entry.ID, memstore.AudiencePage)
+	if err != nil || current.Share != memstore.ShareMine || current.Version != receipt.Entry.Version {
+		t.Fatalf("Team choice = %+v, %v", current, err)
+	}
+	share.ExpectedVersion = current.Version
+	raw, err = json.Marshal(share)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := e.srv.dispatch(direct, e.member.ID, protocol.MethodAssistantMemoryShare, raw); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("direct share = %v", perr)
+	}
+	if perr := call(protocol.MethodAssistantMemoryShare, share, nil); perr != nil {
+		t.Fatal(perr)
+	}
 }
 
 func TestMemoryMethodsAdminReadsOnlyOwn(t *testing.T) {
