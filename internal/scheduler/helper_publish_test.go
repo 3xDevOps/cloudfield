@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -209,6 +210,56 @@ func TestASubsessionThatDoesNotThawAfterAReportsParkIsEnded(t *testing.T) {
 	}
 }
 
+// A subsession that ended and kept its place is not opened again while its
+// session's end publishes its branch: the record that end then discards
+// would be the reopened session's.
+func TestASubsessionIsNotOpenedAgainWhileItsSessionsEndPublishesIt(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.fail = func(call string, made int) error {
+		if call == "thaw" && made == 0 {
+			return errors.New("guest: the helper's processes did not thaw")
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+	if err := e.sched.FinishReported(t.Context(), child.ID, "report-1", domain.RunCompleted, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the subsession to end", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return e.sched.runs[child.ID] == nil
+	})
+	var resumeErr error
+	asked := false
+	e.git.mu.Lock()
+	e.git.onHelperPublish = func(domain.RunID, domain.RunID) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
+		defer cancel()
+		asked = true
+		_, resumeErr = e.sched.ResumeSession(ctx, child.ID, e.member.ID, ResumeOptions{})
+	}
+	e.git.mu.Unlock()
+
+	if err := e.sched.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the session's end to end the place", func() bool { return e.slot(t, child.ID).State == store.HelperRemoved })
+	waitFor(t, "the session's end", func() bool {
+		got, err := e.db.GetRun(t.Context(), parent.ID)
+		return err == nil && got.Status.Terminal()
+	})
+	e.git.mu.Lock()
+	discarded := e.git.discarded[child.ID]
+	e.git.mu.Unlock()
+	if !asked || !errors.Is(resumeErr, ErrInvalidTransition) || !discarded {
+		t.Fatalf("a resume during the publish: asked %v, answered %v; record discarded %v; want it refused as %v and the record discarded", asked, resumeErr, discarded, ErrInvalidTransition)
+	}
+}
+
 // The end of a subsession publishes the commit its park left in the
 // session's checkout, and an end whose publish fails still ends, with the
 // failure on the subsession.
@@ -405,6 +456,39 @@ func TestAReportsPublishMadeLaterCommitsOnlyForItsOwnTurn(t *testing.T) {
 				t.Fatalf("commits in the subsession's tree = %q, want %d", got, c.commits)
 			}
 		})
+	}
+}
+
+// A turn that begins while a report's publish looks for the guest gets no
+// file of its own into that report's commit.
+func TestAReportsPublishCommitsNothingOfATurnBegunWhileItFoundTheGuest(t *testing.T) {
+	t.Parallel()
+	e, rt, vms, _, child := withHelper(t)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.mu.Unlock()
+	commits := commitsIn(rt)
+	entry := e.entry(child.ID)
+	var once sync.Once
+	vms.down = func(domain.RunID) bool {
+		once.Do(func() {
+			if _, err := e.sched.Inject(context.WithoutCancel(t.Context()), child.ID, e.member.ID, domain.AgentPrompt{Text: "go on"}, false, nil); err != nil {
+				t.Error(err)
+			}
+			waitFor(t, "the subsession's next turn", func() bool {
+				e.sched.mu.Lock()
+				defer e.sched.mu.Unlock()
+				return entry.idleReason == ""
+			})
+		})
+		return false
+	}
+	if err := e.sched.FinishReported(t.Context(), child.ID, "report-1", domain.RunCompleted, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the publish of the report", func() bool { return len(e.helperPublished()) == 1 })
+	if got := commits(); len(got) != 0 {
+		t.Fatalf("commits in the subsession's tree = %q, want none", got)
 	}
 }
 

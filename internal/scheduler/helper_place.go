@@ -108,10 +108,15 @@ func (s *Scheduler) readLeftHelpers(ctx context.Context) ([]*store.HelperSlot, e
 // endLeftStarts ends each place among left, the ones read before recovery
 // installed the sessions, whose start did not finish. The stored row alone
 // says so, whatever became of its run: a server that stops before this ran
-// ends the place at its next start.
+// ends the place at its next start. A place whose start did finish is
+// closed where nothing is left to end it (closeLostPlace).
 func (s *Scheduler) endLeftStarts(ctx context.Context, left []*store.HelperSlot) {
 	for _, was := range left {
 		slot, err := s.cfg.HelperSlots.GetHelperSlot(ctx, was.Run)
+		if err == nil && slot.Incarnation == was.Incarnation && (slot.State == store.HelperPlaced || slot.State == store.HelperEnding) {
+			s.closeLostPlace(ctx, slot)
+			continue
+		}
 		if err == nil && (slot.Incarnation != was.Incarnation || slot.State != store.HelperStarting) {
 			continue
 		}
@@ -122,6 +127,34 @@ func (s *Scheduler) endLeftStarts(ctx context.Context, left []*store.HelperSlot)
 			slog.Warn("scheduler: recovery: end a subsession's place whose start did not finish", "run", was.Run, "session", was.Host, "error", err)
 		}
 	}
+}
+
+// closeLostPlace closes slot's life of a place once recovery took up
+// neither its session nor its subsession and the session has ended: no end
+// is pending that would close it, and the VM the helper was in runs no
+// more, so what the helper had not parked went with it. A place it cannot
+// tell that of stays.
+func (s *Scheduler) closeLostPlace(ctx context.Context, slot *store.HelperSlot) {
+	s.mu.Lock()
+	held := s.runs[slot.Host] != nil || s.runs[slot.Run] != nil
+	s.mu.Unlock()
+	if held {
+		return
+	}
+	host, err := s.cfg.Store.GetRun(ctx, slot.Host)
+	if err == nil && (!host.Status.Terminal() || elsewhere(host)) {
+		return
+	}
+	var ended helperEnded
+	var up bool
+	if err == nil {
+		ended, up, err = s.endHelperWhere(ctx, slot.Run, "", false, false)
+	}
+	if err != nil {
+		slog.Warn("scheduler: recovery: close a subsession's place whose session has ended", "run", slot.Run, "session", slot.Host, "error", err)
+		return
+	}
+	s.publishAgentNote(ctx, host.WorkspaceID, slot.Run, "", helperEndNote(slot.Host, ended, up))
 }
 
 // placeBesideLocked refuses to open again a run that still has a place

@@ -433,11 +433,30 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 				slog.Warn("scheduler: stop the agent of a subsession whose session ends", "run", slot.Run, "error", stopErr)
 			}
 		}
+		// A subsession that ended and left its place is not opened again
+		// from when its place goes until the record this end publishes its
+		// branch by is discarded: a checkout built meanwhile would go with
+		// that record.
+		reserved := func() {}
+		if !known {
+			_, release, holdErr := s.holdKept(ctx, slot.Run)
+			switch {
+			case holdErr == nil:
+				reserved = release
+			case errors.Is(holdErr, errKeptBusy):
+				// The run is another's by now, and so is its record.
+				known = true
+			default:
+				s.retryEnd(entry, fmt.Errorf("hold subsession %s, which ran beside the session: %w", slot.Run, holdErr))
+				return false
+			}
+		}
 		ended, up, err := s.endHelperWhere(ctx, slot.Run, commit, lost, intent.unsavedSpent(slot.Run))
 		if helper != nil {
 			helper.lifecycleMu.Unlock()
 		}
 		if err != nil {
+			reserved()
 			s.countUnsaved(entry, slot.Run, err)
 			s.retryEnd(entry, fmt.Errorf("end subsession %s, which runs beside the session: %w", slot.Run, err))
 			return false
@@ -451,6 +470,7 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 			// end published its branch by.
 			s.discardHelperCheckout(ctx, slot.Run)
 		}
+		reserved()
 		note := helperEndNote(slot.Host, ended, up)
 		if lost {
 			note = fmt.Sprintf(helperKeptNote, slot.Host)

@@ -524,6 +524,52 @@ func TestARestartLeavesAPlacedSubsessionWhoseRecordCannotBeRead(t *testing.T) {
 	}
 }
 
+// A restart that finds the place of a subsession and no record of it or of
+// its session ends both runs with no end pending. The place is closed then,
+// with a note on the subsession, and the subsession can be opened again.
+func TestARestartClosesThePlaceOfASubsessionWhoseSessionEndedWithNoRecord(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	sub := e.subscribe(t)
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range []domain.RunID{parent.ID, child.ID} {
+		if err := os.Remove(e.sched.sidecarPath(run)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vms.down = func(domain.RunID) bool { return true }
+
+	next := e.startNextACP(t)
+	for _, run := range []domain.RunID{parent.ID, child.ID} {
+		if got, err := e.db.GetRun(t.Context(), run); err != nil || !got.Status.Terminal() {
+			t.Fatalf("run %s after the restart = %+v, %v; want it ended", run, got, err)
+		}
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
+		t.Fatalf("slot after the restart = %s, want removed", slot.State)
+	}
+	next.mu.Lock()
+	err := next.placeBesideLocked(t.Context(), child.ID)
+	next.mu.Unlock()
+	if err != nil {
+		t.Fatalf("the subsession cannot be opened again: %v", err)
+	}
+	for limit := time.After(5 * time.Second); ; {
+		select {
+		case ev := <-sub.Events():
+			tl, ok := ev.Payload.(events.TimelinePayload)
+			if !ok || ev.RunID != child.ID || tl.Kind != events.TimelineNote || !strings.Contains(tl.Message, "had no sandbox any more") {
+				continue
+			}
+		case <-limit:
+			t.Fatal("no note on the subsession says its work went with the sandbox")
+		}
+		break
+	}
+}
+
 // The end of a subsession that waited to try again when the server stopped
 // is known to the next server as the end of the helper beside its session:
 // that session's end ends the helper and makes the waiting end due.

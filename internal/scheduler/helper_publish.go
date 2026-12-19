@@ -118,7 +118,11 @@ func (s *Scheduler) publishHelper(ctx context.Context, entry *supervised, report
 	if s.runs[slot.Host] == host && host.runsHelpersLocked() {
 		hostVM = host.containerID
 	}
-	if report != "" && (entry.idleReportID != report || !reportedIdleReason(entry.idleReason)) {
+	// The caller holds s.mu.
+	ownTurn := func() bool {
+		return report == "" || entry.idleReportID == report && reportedIdleReason(entry.idleReason)
+	}
+	if !ownTurn() {
 		commit = ""
 	}
 	s.mu.Unlock()
@@ -149,6 +153,12 @@ func (s *Scheduler) publishHelper(ctx context.Context, entry *supervised, report
 	if err != nil {
 		return err
 	}
+	// Finding the guest took time in which a turn may have come and gone.
+	s.mu.Lock()
+	if !ownTurn() {
+		commit = ""
+	}
+	s.mu.Unlock()
 	if kept && commit != "" {
 		if err = s.commitInHelper(ctx, id, commit); err != nil {
 			return fmt.Errorf("commit the subsession's work in its tree: %w", err)
