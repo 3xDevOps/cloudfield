@@ -3,7 +3,9 @@ package children
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -121,13 +123,14 @@ func TestASuccessWaitsForASubsessionOpenedAfterIt(t *testing.T) {
 // subsession stops counting without a status event for it: handed to
 // another member, or ended while the bus dropped its event.
 func TestAWaitingSuccessIsToldWhenItsSubsessionStopsCountingUnseen(t *testing.T) {
-	for _, way := range []string{"handed off", "ended unseen"} {
+	for _, way := range []string{"handed off", "ended unseen", "told once in vain"} {
 		t.Run(way, func(t *testing.T) {
 			h := newHarness(t)
-			bus, err := events.NewInProc(h.ctx, nil)
+			inproc, err := events.NewInProc(h.ctx, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
+			bus := &failingBus{Bus: inproc}
 			h.svc.cfg.Bus = bus
 			h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
 			lead := h.run(h.ada.ID, domain.LaunchACP, "lead")
@@ -165,6 +168,13 @@ func TestAWaitingSuccessIsToldWhenItsSubsessionStopsCountingUnseen(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
+			if way == "told once in vain" {
+				bus.fail.Store(true)
+				h.svc.reconcile(h.ctx)
+				if bus.fail.Load() {
+					t.Fatal("the pass published nothing for the lead")
+				}
+			}
 			h.svc.reconcile(h.ctx)
 			told(0)
 			if r, err := h.db.GetRun(h.ctx, lead.ID); err != nil || !r.AwaitsReview(false) {
@@ -172,4 +182,17 @@ func TestAWaitingSuccessIsToldWhenItsSubsessionStopsCountingUnseen(t *testing.T)
 			}
 		})
 	}
+}
+
+// failingBus refuses the one publish asked for while fail is set.
+type failingBus struct {
+	events.Bus
+	fail atomic.Bool
+}
+
+func (b *failingBus) Publish(ctx context.Context, e events.Event) (events.Event, error) {
+	if b.fail.CompareAndSwap(true, false) {
+		return events.Event{}, errors.New("event log write failed")
+	}
+	return b.Bus.Publish(ctx, e)
 }

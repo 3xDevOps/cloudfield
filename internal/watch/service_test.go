@@ -1793,39 +1793,49 @@ func TestAnExpiredWatchsQueuedNoticeLeavesTheDigest(t *testing.T) {
 	}
 }
 
-// A success back from waiting for its subsessions is a finish of its own,
-// announced once, live or completed, and its close keeps that key.
-func TestASuccessBackFromItsSubsessionsIsAnnouncedAgain(t *testing.T) {
+// A watched success that waits for a subsession opened after it reads so,
+// live and once completed, and its finish is not announced again.
+func TestAWatchedSuccessReadsAsWaitingForItsSubsession(t *testing.T) {
 	t.Parallel()
-	reportedAt := time.Unix(100, 0)
-	endedAt := time.Unix(200, 0)
-	completedAt := time.Unix(150, 0)
-	live := &domain.Run{Status: domain.RunNeedsAttention, Activity: domain.ActivityFinished, Reason: domain.ReportedSuccessReason,
-		Review: domain.ReviewReady, StatusChangedAt: &reportedAt, ReviewChangedAt: &reportedAt}
-	first, _, ok := runFinish(live, "")
-	if !ok {
-		t.Fatal("no finish for the reported success")
+	h := newHarness(t)
+	lead := h.run(h.bob, "Lead")
+	w := h.watch(h.ada, runTarget(lead)).Watch
+	if _, err := h.db.FinishRunReported(h.ctx, lead.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatalf("FinishRunReported: %v", err)
 	}
-	waiting := *live
-	waiting.OpenSubsessions = 1
-	if key, _, ok := runFinish(&waiting, first); ok && key != first {
-		t.Fatalf("finish while it waits = %q; want none, or the one already fired", key)
+	h.publish(lead.ID, events.RunStatusPayload{To: domain.RunNeedsAttention, Activity: domain.ActivityFinished})
+	h.eventually("the finish announced", func() bool { return len(h.notices(w.ID)) == 1 })
+	fired := h.watchState(w.ID).Fired[protocol.WatchFinished]
+	if _, _, err := h.db.ReserveChild(h.ctx, &domain.ChildReservation{ParentRunID: lead.ID, RootRunID: lead.ID, TreeKey: string(lead.ID),
+		WorkspaceID: h.ws.ID, OwnerID: h.bob.ID, AccountID: h.bob.ID, Harness: "codex", Mode: domain.LaunchACP, Purpose: "review",
+		Task: "review", IdempotencyKey: "k1", RequestHash: "h1"}); err != nil {
+		t.Fatalf("ReserveChild: %v", err)
 	}
-	back := *live
-	back.SubsessionsEndedAt = &endedAt
-	again, _, ok := runFinish(&back, first)
-	if !ok || again == first {
-		t.Fatalf("finish once its subsession ended = %q, %v; want a key other than %q", again, ok, first)
+	summary := func() string {
+		var observed protocol.WatchObserved
+		_ = json.Unmarshal(h.watchState(w.ID).Observed, &observed)
+		return observed.Summary
 	}
-	closed := back
-	closed.Status, closed.Activity = domain.RunCompleted, ""
-	if key, _, _ := runFinish(&closed, again); key != again {
-		t.Fatalf("finish once the returned success completed = %q; want the same %q", key, again)
+	const waiting = "Reported success; waiting for 1 open subsession"
+	h.publish(lead.ID, events.RunChildrenPayload{OpenSubsessions: 1})
+	h.eventually("the live success read as waiting", func() bool { return summary() == waiting })
+	if _, err := h.db.FinishRunReported(h.ctx, lead.ID, domain.RunCompleted, domain.ReportedSuccessReason, "", nil, nil); err != nil {
+		t.Fatalf("FinishRunReported: %v", err)
 	}
-	completed := closed
-	completed.StatusChangedAt = &completedAt
-	if key, _, ok := runFinish(&completed, first); !ok || key == first {
-		t.Fatalf("finish of a success that completed while it waited, then came back = %q, %v; want a key other than %q", key, ok, first)
+	h.publish(lead.ID, events.RunStatusPayload{From: domain.RunNeedsAttention, To: domain.RunCompleted, Reason: domain.ReportedSuccessReason})
+	h.eventually("the completion read", func() bool {
+		var observed protocol.WatchObserved
+		_ = json.Unmarshal(h.watchState(w.ID).Observed, &observed)
+		return observed.RunStatus == string(domain.RunCompleted)
+	})
+	if got := summary(); got != waiting {
+		t.Fatalf("summary of the completed success = %q, want %q", got, waiting)
+	}
+	if got := h.watchState(w.ID).Fired[protocol.WatchFinished]; got != fired {
+		t.Fatalf("finished key = %q, want the one fired, %q", got, fired)
+	}
+	if n := len(h.notices(w.ID)); n != 1 {
+		t.Fatalf("notices = %d, want the one finish", n)
 	}
 }
 

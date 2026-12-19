@@ -326,7 +326,7 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 			r.notices = append(r.notices, Notice{Condition: protocol.WatchFinished, Key: key, Title: r.title, Body: body, Link: link})
 		}
 	}
-	r.observed.Summary = cmp.Or(r.observed.Need, finished, runSummary(run))
+	r.observed.Summary = cmp.Or(r.observed.Need, finished, waitingFor(run), runSummary(run))
 	if prConditions := prConditionsOf(w.Conditions); len(prConditions) > 0 && s.pr != nil {
 		res, err := s.pr.Evaluate(ctx, PRCheck{Member: w.MemberID, Target: targetOf(w), Conditions: prConditions, Previous: prev, Since: w.CreatedAt})
 		if err != nil {
@@ -343,6 +343,17 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 		r.nextCheck = res.NextCheck
 	}
 	return r, nil
+}
+
+// waitingFor words a success that waits for its open subsessions, or "".
+func waitingFor(run *domain.Run) string {
+	switch {
+	case !run.WaitsForSubsessions(false):
+		return ""
+	case run.OpenSubsessions == 1:
+		return "Reported success; waiting for 1 open subsession"
+	}
+	return fmt.Sprintf("Reported success; waiting for %d open subsessions", run.OpenSubsessions)
 }
 
 func runSummary(run *domain.Run) string {
@@ -448,12 +459,13 @@ func inputKey(r *domain.RunInputRequest) string {
 // finished key last fired. A live reported success that then completes,
 // by its report or by a member accepting or closing it, keeps that key: it
 // is the same finish. The caller clears prev when the run went back to
-// work since, so a later finish is a new one. A success back from waiting
-// for its subsessions is keyed by that return too, as push keys it.
+// work since, so a later finish is a new one. A success waiting for its
+// subsessions is no finish yet.
 func runFinish(run *domain.Run, prev string) (key, body string, ok bool) {
-	back := returned(run)
-	if run.Status == domain.RunCompleted && strings.HasPrefix(prev, "reported|live|") &&
-		(back == "" || strings.HasSuffix(prev, back) || !run.AwaitsReview(false)) {
+	if run.Status == domain.RunCompleted && strings.HasPrefix(prev, "reported|live|") {
+		if run.OpenSubsessions > 0 {
+			return "", "", false
+		}
 		return prev, "Agent reported done", true
 	}
 	switch run.Status {
@@ -480,17 +492,7 @@ func runFinish(run *domain.Run, prev string) (key, body string, ok bool) {
 	if run.Status.Live() {
 		key += "live|"
 	}
-	return key + changedAt(run) + back, "Agent reported done", true
-}
-
-// returned is the key suffix of a success that came back from waiting for
-// its subsessions (domain.Run.ReviewSince), or "".
-func returned(run *domain.Run) string {
-	at := run.ReviewSince()
-	if at == nil || at == run.ReviewChangedAt {
-		return ""
-	}
-	return "|" + strconv.FormatInt(at.UnixNano(), 10)
+	return key + changedAt(run), "Agent reported done", true
 }
 
 func changedAt(run *domain.Run) string {

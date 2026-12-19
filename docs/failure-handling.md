@@ -488,7 +488,9 @@ the last one ends, the session is back in Finished: review and is announced
 once more. A detached subsession never counts. When the last one stops
 counting without ending, because it was handed to another member, cancelled
 or refused before it started, or deleted, the session returns to Finished:
-review without that second announcement.
+review without that second announcement. A [watch](watches.md) that already
+fired on the session's success does not fire again on its return; the
+dashboard and the owner's notification show it.
 
 Only a top-level session can be Needs you or Finished: review, but for an
 ended subsession whose parent has ended too. An attached

@@ -446,6 +446,13 @@ func (s *Service) publish(ctx context.Context, run domain.RunID, actor domain.Me
 		slog.Warn("subsessions: read session for its event", "run", run, "error", err)
 		return
 	}
+	if _, err := s.cfg.Bus.Publish(ctx, events.Event{
+		WorkspaceID: r.WorkspaceID, RunID: r.ID, ActorID: actor,
+		Payload: events.RunChildrenPayload{Children: r.Children, Detached: r.Detached, OpenSubsessions: r.OpenSubsessions},
+	}); err != nil {
+		slog.Warn("subsessions: publish run.children", "run", run, "error", err)
+		return
+	}
 	s.mu.Lock()
 	if r.OpenSubsessions > 0 && (r.Review == domain.ReviewReady || r.Review == domain.ReviewLater) {
 		s.waiting[run] = r.OpenSubsessions
@@ -453,10 +460,4 @@ func (s *Service) publish(ctx context.Context, run domain.RunID, actor domain.Me
 		delete(s.waiting, run)
 	}
 	s.mu.Unlock()
-	if _, err := s.cfg.Bus.Publish(ctx, events.Event{
-		WorkspaceID: r.WorkspaceID, RunID: r.ID, ActorID: actor,
-		Payload: events.RunChildrenPayload{Children: r.Children, Detached: r.Detached, OpenSubsessions: r.OpenSubsessions},
-	}); err != nil {
-		slog.Warn("subsessions: publish run.children", "run", run, "error", err)
-	}
 }
