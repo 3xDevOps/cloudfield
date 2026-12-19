@@ -1157,7 +1157,9 @@ callers get `-32001`. A server without `parked-checkouts` returns `-32601`.
   `{"run_id":"...","parked":[{"checkout":"...","manifest":"..."}]}`.
   Send the entire set shown to the owner. The server returns `{}` after
   discarding that set. A changed set returns `-32003`. An active sandbox
-  returns `-32002`. Both errors leave the images in place.
+  returns `-32002`, and so does a checkout of the session still on the
+  server, as after a start that restored a disk and then failed. Each
+  error leaves the images in place.
 - `run.parks.retry` accepts `{"run_id":"..."}` and returns `{}` when the
   retry starts. It returns `-32002` if there is no unfinished save.
 

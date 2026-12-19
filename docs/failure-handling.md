@@ -3746,9 +3746,9 @@ size, the time it was saved and its SHA-256 digest.
 
 | Action | What it does |
 | --- | --- |
-| **Resume** | Starts a new sandbox from the parked checkout. For an image the server could not read, it starts from the last recorded commit. |
+| **Resume** | Starts a new sandbox from the parked checkout. For an image the server could not read, it starts from the tip of the session's branch. |
 | **Export** | Downloads the raw disk image as `parked-checkout-<checkout>.raw`, uncompressed. Compare its SHA-256 with the one shown. If the download stops early, start it again. |
-| **Discard…** | Asks for confirmation, then discards the displayed images and any work saved only there. The next sandbox starts from the last recorded commit. |
+| **Discard…** | Asks for confirmation, then discards the displayed images and any work saved only there. The next sandbox starts from the tip of the session's branch. |
 
 The server keeps a parked checkout until its member discards it, a later
 sandbox of the session saves its work, or the session is deleted.
@@ -3756,6 +3756,22 @@ sandbox of the session saves its work, or the session is deleted.
 **Checkout not parked yet** means the save did not finish. The server
 keeps the sandbox's disks until it verifies the saved images. Wait for
 the automatic retry or select **Retry** to try again now.
+
+If the session's branch is gone, the server makes it again at the last
+commit the session published, or else at the commit the session started
+from.
+
+Discard answers `-32002` and changes nothing while a checkout of the
+session is still on the server. A start that restored one disk and then
+failed leaves it there, and it may hold work newer than the image:
+
+```text
+session <run-id> still has a checkout on this server, which may hold work newer than the parked image; nothing was discarded. Resume the session to continue from that checkout
+```
+
+Select **Resume**. The new sandbox keeps that disk as it is and restores
+only the missing ones. If Resume fails again, the session shows why its
+sandbox did not start; fix that cause and resume again.
 
 Export and Discard act only on the image shown. If the server holds a
 different one by then, they answer `-32003`

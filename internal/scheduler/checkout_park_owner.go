@@ -87,9 +87,9 @@ func (s *Scheduler) ParkStatus(ctx context.Context, run domain.RunID) (protocol.
 }
 
 // DiscardParks forgets the parked checkouts of run when shown is exactly
-// the set the server holds for it, and run has no sandbox, and none
-// starting or ending. Its next sandbox then starts from the last recorded
-// commit.
+// the set the server holds for it, and run has no sandbox, none starting
+// or ending, and no checkout left on this server. Its next sandbox then
+// starts where a reopen puts a new checkout: at the tip of its branch.
 func (s *Scheduler) DiscardParks(ctx context.Context, run domain.RunID, shown []protocol.ParkRef, actor domain.MemberID) error {
 	if err := s.parksOff(); err != nil {
 		return err
@@ -116,6 +116,18 @@ func (s *Scheduler) DiscardParks(ctx context.Context, run domain.RunID, shown []
 	defer release()
 	if elsewhere(r) {
 		return errParkChanged
+	}
+	// A start that failed after it restored a disk keeps that disk, and
+	// the next start reuses it. Its contents cannot be told from the
+	// image's here, so it is neither removed nor left behind a discard.
+	for _, key := range checkoutKeys(r) {
+		kept, keptErr := s.cfg.Git.KeptCheckoutOf(key)
+		if keptErr != nil {
+			return fmt.Errorf("scheduler: read session %s's checkout %s: %w", run, key, keptErr)
+		}
+		if kept.Kept {
+			return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s still has a checkout on this server, which may hold work newer than the parked image; nothing was discarded. Resume the session to continue from that checkout", run)}
+		}
 	}
 	if err = forgetter.ForgetSelectedParks(ctx, run, set); errors.Is(err, store.ErrConflict) {
 		return errParkChanged
