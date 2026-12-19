@@ -550,6 +550,36 @@ func TestAQuestionShownAfterADiskLimitResumeIsClearedByTheAnswer(t *testing.T) {
 	}
 }
 
+func TestCloseDuringADiskReleaseDoesNotLogABackgroundEnd(t *testing.T) {
+	logs := captureLog(t)
+	e, sizes, _, _ := diskEnv(t)
+	ctx := t.Context()
+	run := e.idleSession(t)
+	saving, release := e.holdCommits()
+	release = sync.OnceFunc(release)
+	t.Cleanup(release)
+	sizes.set(run.ID, 5*gib)
+	e.sched.guardVMDisks(ctx)
+	sizes.set(run.ID, 10*gib+1)
+	e.sched.guardVMDisks(ctx)
+	<-saving
+	ended := make(chan error, 1)
+	go func() { ended <- e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged) }()
+	waitFor(t, "the close to join the release", func() bool {
+		return e.sched.Sandbox(run.ID).State == protocol.SandboxEnding
+	})
+	release()
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	e.waitEnded(t, run.ID)
+	for _, line := range logs.of("scheduler: disk limit action", run.ID) {
+		if strings.Contains(line, " action=end ") {
+			t.Fatalf("a person's close logged as a disk guard end: %s", line)
+		}
+	}
+}
+
 // A Background session, which no release leaves open with no sandbox, ends
 // at its disk limit with its work saved, and Resume reopens it as a
 // Standard session.

@@ -320,6 +320,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		s.timedOffLocked(entry)
 	}
 	releasing := intent.Kind == endKindReleasing
+	diskEnd := intent.Disk && !entry.launchMode.Interactive()
 	cid, asleep := entry.containerID, !entry.asleepSince.IsZero()
 	frozen := entry.paused || entry.exitObserved
 	spare, gone, conns, enhanced := entry.spare != nil, entry.gone, entry.conns, entry.acp
@@ -541,8 +542,8 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			s.publishAgentNote(ctx, entry.workspaceID, entry.runID, "", leftNote+fmt.Sprintf(said, r.Branch))
 		}
 		if releasing {
-			if released, startAfter = s.releaseDone(ctx, entry, r, !removed || !saved, conns); released {
-				s.logRelease(entry.runID, intent, !removed || intent.Park != nil, began)
+			result := releaseResult{began: began, conns: conns, removed: removed, saved: saved}
+			if released, startAfter = s.releaseDone(ctx, entry, r, result); released {
 				return
 			}
 			// The end written onto the release after its status step.
@@ -551,7 +552,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			}
 			s.acp.ended(entry.runID)
 		}
-		if intent.Disk {
+		if diskEnd {
 			logDiskAction(entry.runID, "end", !removed, began)
 		}
 	}
