@@ -99,11 +99,12 @@ A control nobody can see is a control nobody uses.
 ### Split buttons
 
 New session is two buttons in a `role="group"` named New session. Both halves are `bg-action` with `text-on-accent`,
-1px apart; outer corners are `rounded-control`, the corners beside the gap 2px (`rounded-r-xs`, `rounded-l-xs`). The gap is structure, not an accent.
-The main half holds a 15px plus icon, the words and the `N` keycap. The second half is square, shows the logo of the
-agent the last session ran, and its tooltip says what it repeats (Launch again: Claude Code / Enhanced). Each half has
-its own name and focus ring. A pressed half takes `bg-action-pressed` and does not scale. In the sidebar both are
-`--row-height` (30px); the compact form is 28px with no keycap.
+1px apart; outer corners are `rounded-control`, the corners beside the gap 2px (`rounded-r-xs`, `rounded-l-xs`). The gap
+is structure, not an accent. The main half holds a 15px plus icon, the words and, while single-key shortcuts are on, the
+`N` keycap. The second half is square, shows the logo of the agent the last session ran, and its tooltip says what it
+repeats (Launch again: Claude Code / Enhanced). Each half has its own name and focus ring. A pressed half takes
+`bg-action-pressed` and does not scale. In the sidebar both are `--row-height` (30px); the compact form is 28px with no
+keycap.
 
 ### Answer buttons
 
@@ -112,8 +113,8 @@ buttons in the agent's own order and words, `RequestActions` (`request-choice.ts
 (Allow, Approve) is the main answer, `primary` (ink); a refusal and every other answer are `secondary`. The request
 card around them carries the peach: its `--state-needs-you` ring ([chat.md](chat.md#request-cards)). Answers split a narrow card into halves and sit at their own width on the right of a wide one.
 
-- On a fine pointer each answer shows its number as a keycap (1, 2, 3) and that digit answers; the main answer also
-  shows `⌘Enter`. `Esc` never answers: it closes or puts off whatever holds the request.
+- On a fine pointer each answer shows its number as a keycap (1, 2, 3) and that digit answers. No other key answers:
+  `Esc` closes or puts off whatever holds the request.
 - The label swaps through `TextSwap` once sent. When the request can no longer be answered from this view, every
   answer is disabled and one `text-muted` line beside them says why, such as Reconnect to act.
 
@@ -146,10 +147,10 @@ Do not: rely on an icon button for a common action whose icon is not obvious; us
 - Use `<a>` for a place, and the `link` button for an action that reads as words in a sentence, such as Pull branch.
 - A `quiet` text button is `text-muted` and turns `text-text` with an underline on hover: a secondary inline action
   inside muted copy, such as Show older (12), Retry account read or Sign in again in a note.
-- Neither has a height or padding of its own. Both set their words in `text-ui`; inside a 12px line pass `text-ui-sm`
-  so the words match the sentence. Both widen their touch target to 44px on a coarse pointer; their focus ring takes
-  `rounded-chip`. Do not colour either with a state colour, or underline it at rest: there is no third,
-  underlined look.
+- Neither has a height or padding of its own. Both set their words in `text-ui`; inside a 12px line use `size="sm"`,
+  which sets them in `text-ui-sm`, so the words match the sentence. Both widen their touch target to 44px on a coarse
+  pointer; their focus ring takes `rounded-chip`. Do not colour either with a state colour, or underline it at rest:
+  there is no third, underlined look.
 
 ## Segmented controls
 
