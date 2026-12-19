@@ -916,6 +916,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	sshCfg.AssistantActions = cfg.AssistantActions
 	sshCfg.AwakeSettings = cfg.AwakeSettings
+	if len(cfg.SessionSizes) > 0 {
+		sshCfg.Sizes = s.sched
+	}
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage
 	if sshCfg.Services.Usage == nil {

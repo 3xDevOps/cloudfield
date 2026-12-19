@@ -2,16 +2,45 @@ package sshd
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// SizeRequests records a member's answer to a request to allow a session's
-// size change. *scheduler.Scheduler implements it.
+// SizeRequests takes a member's ask to change a session's size and records
+// a member's answer to a request to allow one. *scheduler.Scheduler
+// implements it.
 type SizeRequests interface {
+	SetRunSize(ctx context.Context, run domain.RunID, asker domain.MemberID, size, reason string) (protocol.RunSizeSetResult, error)
 	AnswerSizeRequest(ctx context.Context, run domain.RunID, request string, member domain.MemberID, allow bool) error
+}
+
+func init() {
+	registerGuarded(protocol.MethodRunSizeRequest, permissions.Steer, runTarget, (*Server).runSizeRequest)
+}
+
+// runSizeRequest asks to restart a session's sandbox at another size for
+// the person on the connection, who may steer the session. Their ask is
+// their own Allow; the other people attached are still asked.
+func (s *Server) runSizeRequest(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+	if s.cfg.Sizes == nil {
+		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: protocol.MethodRunSizeRequest + ": this server has no size but base (session-sizes)"}
+	}
+	var p protocol.RunSizeRequestParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, invalidParams("invalid params: " + err.Error())
+	}
+	if !carryCaller(ctx, member).Person {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodRunSizeRequest + ": a person asks this in Cloudfield, not a connector or the Assistant"}
+	}
+	out, err := s.cfg.Sizes.SetRunSize(ctx, domain.RunID(p.RunID), member, p.Size, p.Reason)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	return out, nil
 }
 
 // decideSize answers a request to allow a session's size change with

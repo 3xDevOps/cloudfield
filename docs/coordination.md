@@ -1530,6 +1530,26 @@ After `accepted`:
 A change the server was stopped in the middle of is finished or undone when
 the server starts.
 
+A person who may steer the session asks from their own machine:
+
+```sh
+cloudfield size set run-d6ay38tj8j mem-32 --reason "the build is killed at 16 GiB"
+```
+
+```
+session run-d6ay38tj8j accepted: the restart at mem-32 comes once the agent's turn has ended
+The restart stops:
+- Terminal build, running
+- Every other process in the sandbox, and files in memory file systems
+```
+
+It calls `run.size.request` with `run_id`, `size` and `reason`, and prints
+the same `outcome`, `detail`, `until` and `stops`. The ask is that person's
+own Allow; the other people attached are asked as above. `agent-size-limit`,
+the 6 restarts a day and `cannot_resume` bind only the agent's asks. A size
+a person took outlasts a stop of the VM and ends with the sandbox. The
+Assistant and connectors are refused.
+
 A size holds its full memory limit against the machine while the VM holds
 memory. A session VM whose limit is above 16 GiB is not saved to disk when
 it sleeps: it is stopped, and starts from its disks at the next wake. That

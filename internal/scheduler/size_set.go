@@ -300,6 +300,9 @@ func (s *Scheduler) SetRunSize(ctx context.Context, run domain.RunID, asker doma
 	s.goMove(func() { s.driveSize(run, op.ID) })
 	out.Stops = sizeStopLines(f.stops)
 	out.Detail = "the restart at " + op.ToSize + " comes once this turn has ended"
+	if asker != "" {
+		out.Detail = "the restart at " + op.ToSize + " comes once the agent's turn has ended"
+	}
 	if len(f.asked) > 0 {
 		out.Detail += " and each person attached to the session allowed it"
 	}

@@ -66,6 +66,9 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	if s.cfg.AwakeSettings {
 		features = append(features, protocol.FeatureAwakeSettings)
 	}
+	if s.cfg.Sizes != nil {
+		features = append(features, protocol.FeatureSessionSizes)
+	}
 	if s.cfg.AssistantMemory {
 		features = append(features, protocol.FeatureAssistantMemory)
 		if s.cfg.AssistantScreens {

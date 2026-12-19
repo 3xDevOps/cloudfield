@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -16,7 +17,21 @@ type sizeAnswer struct {
 	allow   bool
 }
 
-type fakeSizes struct{ answers []sizeAnswer }
+type sizeAskOf struct {
+	run          domain.RunID
+	asker        domain.MemberID
+	size, reason string
+}
+
+type fakeSizes struct {
+	answers []sizeAnswer
+	asks    []sizeAskOf
+}
+
+func (f *fakeSizes) SetRunSize(_ context.Context, run domain.RunID, asker domain.MemberID, size, reason string) (protocol.RunSizeSetResult, error) {
+	f.asks = append(f.asks, sizeAskOf{run, asker, size, reason})
+	return protocol.RunSizeSetResult{Outcome: "accepted", Stops: []string{"Terminal build, running"}}, nil
+}
 
 func (f *fakeSizes) AnswerSizeRequest(_ context.Context, run domain.RunID, request string, member domain.MemberID, allow bool) error {
 	f.answers = append(f.answers, sizeAnswer{run, request, member, allow})
@@ -71,5 +86,51 @@ func TestASizeRequestIsListedForItsMemberAndAnsweredByAPerson(t *testing.T) {
 	}
 	if len(sizes.answers) != 1 || sizes.answers[0] != (sizeAnswer{run.ID, request.ID, e.member.ID, false}) {
 		t.Fatalf("recorded %+v", sizes.answers)
+	}
+}
+
+// run.size.request is off on a server with no sizes; with them it takes
+// the ask of a person who may steer the session, as that person, and of
+// nobody else.
+func TestAPersonWhoMaySteerAsksForASize(t *testing.T) {
+	params := func(run *domain.Run) protocol.RunSizeRequestParams {
+		return protocol.RunSizeRequestParams{RunID: string(run.ID), Size: "mem-32", Reason: "the build is killed at 16 GiB"}
+	}
+	newRun := func(e *testEnv) *domain.Run {
+		run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "build the app", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+		if err := e.store.CreateRun(t.Context(), run); err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+
+	off := newTestEnv(t, nil)
+	if _, perr := callJSON(t, off, off.member.ID, protocol.MethodRunSizeRequest, params(newRun(off))); perr == nil || perr.Code != protocol.CodeUnavailable {
+		t.Fatalf("with no sizes on the server: %v", perr)
+	}
+
+	sizes := &fakeSizes{}
+	e := newTestEnv(t, func(cfg *Config) { cfg.Sizes = sizes })
+	run := newRun(e)
+	_, viewer := addMember(t, e, "Vera", domain.RoleViewer, false)
+	if _, perr := callJSON(t, e, viewer.ID, protocol.MethodRunSizeRequest, params(run)); perr == nil {
+		t.Fatal("a member who may not steer the session asked for a size")
+	}
+	if perr := assistantCall(t, e, e.member.ID, protocol.MethodRunSizeRequest, params(run)); perr == nil {
+		t.Fatal("the Assistant asked for a size")
+	}
+	if len(sizes.asks) != 0 {
+		t.Fatalf("refused asks reached the scheduler: %+v", sizes.asks)
+	}
+	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodRunSizeRequest, params(run))
+	if perr != nil {
+		t.Fatalf("its member's ask: %v", perr)
+	}
+	var got protocol.RunSizeSetResult
+	if err := json.Unmarshal(raw, &got); err != nil || got.Outcome != "accepted" || len(got.Stops) != 1 {
+		t.Fatalf("the answer = %s, %v", raw, err)
+	}
+	if len(sizes.asks) != 1 || sizes.asks[0] != (sizeAskOf{run.ID, e.member.ID, "mem-32", "the build is killed at 16 GiB"}) {
+		t.Fatalf("the scheduler was asked %+v; want the ask as the person on the connection", sizes.asks)
 	}
 }
