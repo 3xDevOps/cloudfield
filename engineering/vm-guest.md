@@ -1443,6 +1443,45 @@ was running out of memory
 is saved with neither `Sync` nor the wait, which would let its guest run:
 its saved state holds its page cache too.
 
+## The disk limit
+
+The server holds a session to its
+[disk limit](../docs/failure-handling.md#disk-limit-per-session) through
+the helper. On every 5-second disk check it calls `DiskBudget` with the
+limit and what the session's disks take on the host. The helper notes each
+filesystem's free blocks (`statfs`) at the call. At once, then every
+250 ms, it counts what is left: the limit, less the server's figure, less
+what each filesystem grew since the call. It then sets each filesystem's
+`/sys/fs/ext4/<device>/reserved_clusters`, the blocks ext4 gives no writer,
+root included, so that the free space a writer finds is:
+
+| Filesystem | Free space |
+| --- | --- |
+| A checkout disk | What is left |
+| The root, data and cache disks | What is left less 512 MiB, so a session that filled `/tmp`, its caches or its root disk can still edit and commit in its checkouts |
+| The state disk | Not held |
+
+For a session whose main process (`Boot`'s user) is not root, the reserve
+also covers the blocks ext4 keeps for root, which the git service, running
+as root, can still use. A reserve is never set below the
+one the filesystem had when the helper first read it. A limit of 0, which
+the server sends before the commit at a session's end, puts that value
+back. A write past what is left fails with `No space left on device`;
+deleting, renaming, overwriting in place and truncating still work, and
+`df` shows what is left as available. The server's figure trails the
+guest by the writes still in its page cache and by the deletes discard has
+not yet reached the host, so what is left can be off by those until a later
+call.
+
+A mount sets the reserve back to its default, so the helper reads each
+reserve on every pass and writes only one that differs. A cold start
+begins again with no budget until the first call. A VM restored from a save
+keeps the helper's budget, and the first call after the wake starts a new
+count. A filesystem without the file, such as XFS, is left alone, though
+its growth still counts. A helper older than the call answers
+`Unimplemented`: its session has no limit in the guest until its next cold
+start. `TestKVMDiskBudgetFailsWritesAndGivesThemBack` checks it on a real VM.
+
 ## Save and restore
 
 An idle session's VM is first only paused, with Cloud Hypervisor's
