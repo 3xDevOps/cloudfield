@@ -155,6 +155,8 @@ import {
   FolderPlus as LucideFolderPlus,
   FolderOpen as LucideFolderOpen,
   ChevronsDownUp as LucideChevronsDownUp,
+  GripVertical as LucideGripVertical,
+  Move as LucideMove,
   type LucideIcon,
   type LucideProps,
 } from 'lucide-react'
@@ -337,6 +339,8 @@ export const WifiOff = icon(LucideWifiOff)
 export const Columns2 = icon(LucideColumns2)
 export const Rows2 = icon(LucideRows2)
 export const Maximize2 = icon(LucideMaximize2)
+export const GripVertical = icon(LucideGripVertical)
+export const Move = icon(LucideMove)
 export const Minimize2 = icon(LucideMinimize2)
 export const ArrowUpRight = icon(LucideArrowUpRight)
 export const FileDiff = icon(LucideFileDiff)

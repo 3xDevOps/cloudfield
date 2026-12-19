@@ -174,15 +174,15 @@ export function TerminalView({ run, agent, shells, onCaptures }: {
   const wakeOnKey = useWakeOnTyping(run, allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers }), true)
 
   return (
-    <div className="tab-room-first relative flex h-full min-h-0 flex-col">
+    <div className="relative flex h-full min-h-0 flex-col">
       {shells.error && (
-        <div className="flex min-h-tab-0 shrink-0 items-center gap-2 border-b border-seam py-1 pr-3 pl-tab-3">
+        <div className="flex min-h-0 shrink-0 items-center gap-2 border-b border-seam py-1 pr-3 pl-3">
           <p role="alert" className="min-w-0 flex-1 text-ui-sm text-state-failed">{shells.error}</p>
           {retryShellList && <Button size="sm" variant="ghost" onClick={retryShellList}>Retry</Button>}
         </div>
       )}
       {/* A Standard session's main view, with no message box to hold a refused Resume or offer one. */}
-      <div className="flex shrink-0 flex-col gap-2 px-3 pt-tab-2 empty:hidden">
+      <div className="flex shrink-0 flex-col gap-2 px-3 pt-2 empty:hidden">
         {!run.acp && <DraftFailure runID={run.id} failure={resumeError} compact />}
         <SleepCallout run={run} noComposer={!run.acp} />
       </div>
@@ -246,7 +246,7 @@ export function TerminalView({ run, agent, shells, onCaptures }: {
         </div>
       ) : !shellShown && (
         <div className="absolute inset-0 flex flex-col">
-          <div role="toolbar" aria-label="Terminal toolbar" className="flex h-8 shrink-0 items-center gap-1 border-b border-seam bg-chrome pr-1 pl-tab-1 coarse:h-11">
+          <div role="toolbar" aria-label="Terminal toolbar" className="flex h-8 shrink-0 items-center gap-1 border-b border-seam bg-chrome pr-1 pl-1 coarse:h-11">
             {tabs}
           </div>
           <EmptyState

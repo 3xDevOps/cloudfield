@@ -322,6 +322,14 @@ export function withoutPanel(layout: TileLayout, runId: string, view: RunView): 
   return root === layout.root ? layout : { ...layout, root }
 }
 
+/** `layout` with the tab `tabId` showing exactly `panels` beside its view. */
+export function withTabPanels(layout: TileLayout, tabId: string, panels: RunView[]): TileLayout {
+  const root = mapTiles(layout.root, (tile) => (tile.tabs.some((tab) => tab.id === tabId)
+    ? { ...tile, tabs: tile.tabs.map((tab) => (tab.id === tabId ? withPanels(tab, panels) : tab)) }
+    : tile))!
+  return { ...layout, root }
+}
+
 function withPanels({ panels: _, ...tab }: TileTab, panels: RunView[]): TileTab {
   return panels.length ? { ...tab, panels } : tab
 }

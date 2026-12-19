@@ -118,7 +118,7 @@ const occupiedRoom: RoomStatusResult = {
 beforeEach(() => {
   StubSocket.install()
   vi.mocked(api.runRoomStatus).mockReset()
-  useStore.setState({ runs: {}, roomStatusControl: {} })
+  useStore.setState({ runs: {}, roomStatusControl: {}, detailsOpen: false })
 })
 
 afterEach(() => {

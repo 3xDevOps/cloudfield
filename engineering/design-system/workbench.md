@@ -10,16 +10,19 @@ The session toolbar runs across the whole work area on the frame (`--chrome`), a
 each panel are separate cards, 8px apart. It is `--toolbar-height` (44px), padding 0 8px 0 10px, and holds, left to
 right:
 
-1. **Show sidebar**, only while the sidebar is hidden.
-2. The crumbs: the workspace, then the session's title ([layout.md](layout.md#toolbar)).
-3. The [state badge](status-identity.md#state-badge).
-4. The people on the session as a [stack](status-identity.md#stacks), then the controller's name in `text-ui-sm`
-   `text-muted` ("You" when it is you).
-5. **Take control** or **Release** as a Small `secondary` button, while the session is shared.
-6. Space, then the session menu (`⋯`).
-7. A 1px by 18px `--seam` rule, the [panel bar](#panels) and **Layout**.
+1. The crumbs: the workspace, then the session's title ([layout.md](layout.md#toolbar)). The title is at most 40% of
+   the toolbar.
+2. The [state badge](status-identity.md#state-badge), or the Session tree chip on a session with a tree.
+3. The people on the session as a [stack](status-identity.md#stacks), then the controller's name in `text-ui-sm`
+   `text-muted` ("You" when it is you), then **Take control** or **Release** as a Small `secondary` button, while the
+   session is shared.
+4. The state's reason and facts in `text-ui-sm` `text-muted`, which take the spare room and truncate first.
+5. The session's actions: the branch, the pull request, the main action, **Side questions** and the session menu (`⋯`),
+   on the tile that carries the session's controls.
+6. A 1px by 18px `--seam` rule, the [panel bar](#panels) and **Layout**, on every tile.
 
-It gives way in the order in [layout.md](layout.md#toolbar).
+**Show sidebar** sits in the tile strip above the toolbar while the sidebar is hidden. The toolbar gives way in the
+order in [layout.md](layout.md#toolbar); the panel bar never folds, its chips drop their words instead.
 
 ## The chat card
 
@@ -40,6 +43,8 @@ Five panels, in this fixed order: **Details**, **Changes** (with its file count)
   over a 1px `--seam` line: its icon, its name at weight 500, then **Expand**, **Move** and **Close** as 24px icon
   buttons that name the panel ("Expand Browser").
 - The chat card stays leftmost. Only Expand covers it.
+- In a tile whose chat card shows one of these views (opened in a tile of its own), that view's chip stays pressed and
+  does nothing; its tooltip says it is the tile's main view.
 
 ## Opening and placing
 
@@ -50,14 +55,17 @@ Five panels, in this fixed order: **Details**, **Changes** (with its file count)
 - Each next panel goes under the last panel of the last column. Once that column holds two and the window has room, the
   next one starts a column to its right. So Browser, then Terminal, gives Browser above Terminal in two clicks.
 - **Move** opens a menu: **Move up**, **Move down**, **Put beside Browser**, **Put below Changes** (named after the real
-  neighbour). An item that cannot apply is disabled; "No room" says why when the window is too narrow. Its last line:
-  "Or drag the panel by its header."
+  neighbour), then **Open in its own tile**, or **Open in a new tab** where the tiles have no room to split. An item
+  that cannot apply is disabled; "No room" says why when the window is too narrow. Its last line: "Or drag the panel
+  by its header."
 - **Drag.** Drag a panel by its header (its icon turns into a grip under the pointer), or drag a chip from the panel bar
   onto the workbench. A drag starts after 5px of movement. Other panels show a dashed `--accent-mark` outline; the half
   of the panel under the pointer (top, bottom, left or right) fills `bg-accent-soft` with a 1.5px `--accent-mark` ring,
   or grey when it cannot fit. A chip by the pointer says the result in `--accent-text` ("Put above Details", "Open below
   Browser"), or "No room beside at this width" in `--text-muted`. The dragged panel dims to `--opacity-muted` at
-  `--scale-lift`. Release places it; `Esc` cancels.
+  `--scale-lift`. Release places it; `Esc` cancels. A shaky click on a chip that ends on the chip is still a click.
+- A panel dragged over another tile leaves the workbench and becomes a [tile drag](#several-sessions): released there,
+  its view opens in that tile.
 - Content can open a panel: the chat's **In Terminal**, **In Browser** and **Review** open it, or flash a 1.5px
   `--accent-mark` ring on it for 900ms when it is already open.
 
@@ -96,8 +104,12 @@ The chat's and panels' minimum sizes are tokens ([tokens.md](tokens.md#workbench
   Terminal), **Review** (Changes wide, Files beside), **Watch** (Browser large, Terminal under). A preset that needs a
   panel the page lacks is not listed.
 - **Save this layout** adds the current one under "Saved", each with a remove button.
-- The arrangement (which panels are open, where, and their sizes) is remembered on this device, as other panel state is,
-  and used in every session there. Expand is not part of it.
+- Where panels sit and their sizes are one layout, remembered on this device and used in every session there. Which
+  views a session has open is remembered with the session; a panel open there that the layout lacks is placed as
+  opening it would place it. Expand is not part of it.
+- Details is open by default. In a tile alone its state is remembered on the device; in a tile beside others it opens
+  on demand. Beside a lone tile it gives way to a subagent or Side questions.
+- A preset or a saved layout opens exactly its panels and closes the others.
 - Closing a panel hides it. Terminal keeps running and Changes and Files keep their drafts while closed.
 
 ## Keyboard and announcements
@@ -111,3 +123,10 @@ The chat's and panels' minimum sizes are tokens ([tokens.md](tokens.md#workbench
 
 A tile is one session with its own workbench. **Open to the side** (`⌘Enter`) puts another session in a tile beside
 the current one. Panels are this session's tools; tiles are other sessions.
+
+- Tiles stand `--panel-gap` apart on the frame. Each starts with its strip of session tabs on the frame; the current
+  tab of the focused tile is underlined in `--accent-mark`.
+- The Session tree, a subagent and Side questions open as cards right of the workbench, `--panel-gap` from it, where
+  the chat keeps 560px beside a panel; otherwise as sheets.
+- A phone has no workbench: the chat card fills the view, and each panel is a view of its own in the phone's view
+  tabs.

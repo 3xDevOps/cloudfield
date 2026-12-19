@@ -21,8 +21,8 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return { ...actual, api: fakeApi() }
 })
 
-const focusedTile: FrameTile = { panels: [], focused: true, controls: true, alone: false, terminalHost: true, chatOnScreen: false, onCovered: () => {}, elsewhere: [], arrows: {}, onArrow: () => {}, roomBeside: true, right: 0 }
-const otherTile: FrameTile = { panels: [], focused: false, controls: false, alone: false, terminalHost: false, chatOnScreen: false, onCovered: () => {}, elsewhere: [], arrows: {}, onArrow: () => {}, roomBeside: true, right: 0 }
+const focusedTile: FrameTile = { tabId: 'tab_1', panels: [], focused: true, controls: true, alone: false, terminalHost: true, chatOnScreen: false, onCovered: () => {}, elsewhere: [], arrows: {}, onArrow: () => {}, roomBeside: true, right: 0 }
+const otherTile: FrameTile = { tabId: 'tab_2', panels: [], focused: false, controls: false, alone: false, terminalHost: false, chatOnScreen: false, onCovered: () => {}, elsewhere: [], arrows: {}, onArrow: () => {}, roomBeside: true, right: 0 }
 
 function record(over: Partial<Run> = {}) {
   useStore.getState().upsertRun(run(over))

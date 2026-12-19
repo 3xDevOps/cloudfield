@@ -242,7 +242,7 @@ export function SideQuestionsPanel({ runID, inline, mobile, fallback }: {
   )
   if (inline) {
     return (
-      <aside ref={aside} id={sideQuestionsID} aria-label="Side questions" className="flex w-[28rem] shrink-0 flex-col border-l border-seam bg-canvas">
+      <aside ref={aside} id={sideQuestionsID} aria-label="Side questions" className="flex w-[28rem] shrink-0 flex-col overflow-hidden rounded-panel bg-canvas shadow-panel">
         {body}
       </aside>
     )

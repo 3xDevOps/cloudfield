@@ -349,7 +349,7 @@ describe('subagents in the session view', () => {
     open('a1')
     acpSocket().open({}, transcript())
     expect(await screen.findByRole('complementary', { name: 'Subagent' })).toBeDefined()
-    await userEvent.click(screen.getByRole('button', { name: 'Show details' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }))
     expect(useStore.getState().route.params.agent).toBeUndefined()
     expect(await screen.findByRole('complementary', { name: 'Session details' })).toBeDefined()
   })

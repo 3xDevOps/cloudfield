@@ -58,7 +58,7 @@ function RepoSwitch({ runID, agent, agentName }: { runID: string; agent: AgentTe
   const primary = repos.find((item) => item.repo.primary)!.repo.workspace_id
   const caps = useCapability()
   const views = (
-    <div className="tab-room-first flex h-full min-h-0 min-w-0 flex-col">
+    <div className="flex h-full min-h-0 min-w-0 flex-col">
       <RepoTabs run={run} selected={selected === allRepos ? allRepos : (entry?.repo.workspace_id ?? primary)} />
       <div className="min-h-0 flex-1">
         {selected === allRepos ? (
@@ -180,11 +180,11 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
       <div
         ref={scroller}
         style={{ '--diff-top': `${toolbar.height}px` } as CSSProperties}
-        className={cn('min-w-0 flex-1 overflow-x-hidden overflow-y-auto', files.length > 0 && '@min-[780px]:clear-of-tab')}
+        className={cn('min-w-0 flex-1 overflow-x-hidden overflow-y-auto')}
       >
-        <div ref={setContent} className="tab-room-first relative">
+        <div ref={setContent} className="relative">
           <Land run={run} />
-          <div className="px-2 pt-tab-2 pb-2 empty:hidden">
+          <div className="px-2 pt-2 pb-2 empty:hidden">
             <GitFlow runId={run.id} compact={pane.height > 0 && pane.height < fullCardHeight} onChanges />
           </div>
           <div ref={setToolbar} className="sticky top-0 z-20">

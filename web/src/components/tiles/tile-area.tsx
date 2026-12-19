@@ -591,6 +591,7 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
                   slot: opens && !opening.onScreen.includes(tab.id) ? null : slots[tile.id] ?? null,
                   moved: opens,
                   tile: {
+                    tabId: tab.id,
                     panels: phone ? [] : runViews.filter((item) => tab.panels?.includes(item)),
                     focused: tile.id === layout.focused,
                     controls: tile.id === controlsTile(on, runId)?.id,

@@ -88,7 +88,7 @@ export function RunFiles({ run, shown, client = api }: { run: Run; shown: boolea
         <div className="flex h-full min-h-0 min-w-0 flex-col bg-canvas">
           <FilesPane
             location={repos.length > 0 && (
-              <Tabs value={chosen?.workspace_id ?? ''} onValueChange={setRepoID} className="shrink-0 pt-2 pr-2 pl-tab-2">
+              <Tabs value={chosen?.workspace_id ?? ''} onValueChange={setRepoID} className="shrink-0 pt-2 pr-2 pl-2">
                 <TabsList look="segmented" aria-label="Repos" className="flex-nowrap overflow-x-auto [scrollbar-width:none]">
                   {repos.map(({ repo }) => (
                     <TabsTrigger key={repo.workspace_id} value={repo.primary ? '' : repo.workspace_id}>{repo.name}</TabsTrigger>
