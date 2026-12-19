@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -426,12 +427,6 @@ func TestMoveGivesTheManualSteps(t *testing.T) {
 		t.Errorf("no key pinned, IPv6 target: %v, want the address quoted", err)
 	}
 
-	closed, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	refusing := "http://" + closed.Addr().String()
-	_ = closed.Close()
 	silent, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -455,6 +450,14 @@ func TestMoveGivesTheManualSteps(t *testing.T) {
 			_ = c.Close()
 		}
 	})
+	// The client's port stays bound without listening. A closed listener's
+	// port could be reused by the TLS server before Move dials it.
+	client, err := net.Dial("tcp", silent.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	refusing := "http://" + client.LocalAddr().String()
 	tlsHost := httptest.NewTLSServer(http.NotFoundHandler())
 	t.Cleanup(tlsHost.Close)
 	for _, tc := range []struct {
@@ -466,6 +469,9 @@ func TestMoveGivesTheManualSteps(t *testing.T) {
 		{"an untrusted certificate", tlsHost.URL, false},
 	} {
 		_, err := moveHeld(t, moveAgentAt(t, tc.from, edge.pub), edge.origin)
+		if tc.from == refusing && !errors.Is(err, syscall.ECONNREFUSED) {
+			t.Errorf("%s: %v, want ECONNREFUSED", tc.from, err)
+		}
 		if err == nil || !strings.HasPrefix(err.Error(), "edgeagent: enroll at "+tc.from+": dial "+tc.from+"/v1/server/control: ") ||
 			strings.HasSuffix(err.Error(), ". "+manualSteps(tc.from, edge.origin)) != tc.steps || strings.Contains(err.Error(), "\n") {
 			t.Errorf("%s: %v; want the manual steps: %v", tc.name, err, tc.steps)
