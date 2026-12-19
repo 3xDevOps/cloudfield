@@ -1,8 +1,13 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
+	"log/slog"
+	"os"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,13 +42,6 @@ func (e *testEnv) helperReports(t *testing.T, parent, child *domain.Run, key str
 		t.Fatal(err)
 	}
 	waitFor(t, "the report's publish", func() bool { return len(e.helperPublished()) == before+1 })
-	// The publish holds the subsession's lifecycle lock until it returns,
-	// and a look that finds it held starts no cleanup.
-	e.sched.mu.Lock()
-	entry := e.sched.runs[child.ID]
-	e.sched.mu.Unlock()
-	entry.lifecycleMu.Lock()
-	entry.lifecycleMu.Unlock() //nolint:staticcheck // SA2001: waits for the publish
 	if handed {
 		// The inbox returns an earlier batch again until it is acknowledged.
 		_, token, _, err := e.db.DeliverRunMessages(ctx, parent.ID, "", 16)
@@ -60,22 +58,86 @@ func (e *testEnv) helperReports(t *testing.T, parent, child *domain.Run, key str
 	return at
 }
 
+// keptTrees holds, by subsession, why the cleanup's last look left its
+// tree: what the scheduler's debug line said.
+type keptTrees struct {
+	slog.Handler
+	mu  sync.Mutex
+	why map[string]string
+}
+
+func (k *keptTrees) Enabled(context.Context, slog.Level) bool { return true }
+
+func (k *keptTrees) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == helperKeptLog {
+		var run string
+		var why []string
+		r.Attrs(func(a slog.Attr) bool {
+			if a.Key == "run" {
+				run = a.Value.String()
+			} else {
+				why = append(why, a.Key+"="+a.Value.String())
+			}
+			return true
+		})
+		k.mu.Lock()
+		k.why[run] = strings.Join(why, " ")
+		k.mu.Unlock()
+	}
+	if !k.Handler.Enabled(ctx, r.Level) {
+		return nil
+	}
+	return k.Handler.Handle(ctx, r)
+}
+
+// keptLog reads the scheduler's log for every test of the package from
+// its first use on: the tests that look for a cleanup run side by side.
+// It writes the lines on itself, as a handler around the default one would
+// be handed its own output again.
+var keptLog = sync.OnceValue(func() *keptTrees {
+	k := &keptTrees{Handler: slog.NewTextHandler(os.Stderr, nil), why: map[string]string{}}
+	slog.SetDefault(slog.New(k))
+	return k
+})
+
 // cleaned runs the cleanup's look at now and reports whether it removed
-// child's tree: it waits for a cleanup that started to stop.
+// child's tree: it waits for a cleanup that started to stop. A look starts
+// no cleanup while another operation holds the lifecycle lock of the
+// session or of the subsession, as the publish of a report does until the
+// workspace's repository has its commit, so it waits for those first. It
+// logs why a look left the tree.
 func (e *testEnv) cleaned(t *testing.T, child domain.RunID, now time.Time) bool {
 	t.Helper()
-	e.sched.cleanHelpers(t.Context(), now)
+	kept := keptLog()
 	e.sched.mu.Lock()
 	entry := e.sched.runs[child]
-	e.sched.mu.Unlock()
-	if entry == nil {
-		t.Fatalf("subsession %s is no longer open", child)
+	var host *supervised
+	if entry != nil && entry.helper != nil {
+		host = e.sched.runs[entry.helper.host]
 	}
+	e.sched.mu.Unlock()
+	if entry == nil || host == nil {
+		t.Fatalf("subsession %s is no longer open beside its session", child)
+	}
+	host.lifecycleMu.Lock()
+	host.lifecycleMu.Unlock() //nolint:staticcheck // SA2001: waits for the operation
+	entry.lifecycleMu.Lock()
+	entry.lifecycleMu.Unlock() //nolint:staticcheck // SA2001: waits for the operation
+	kept.mu.Lock()
+	delete(kept.why, string(child))
+	kept.mu.Unlock()
+	e.sched.cleanHelpers(t.Context(), now)
 	// The look holds the lifecycle lock from before it returns until its
 	// cleanup stops.
 	entry.lifecycleMu.Lock()
 	entry.lifecycleMu.Unlock() //nolint:staticcheck // SA2001: waits for the cleanup
-	return e.slot(t, child).State == store.HelperRemoved
+	slot := e.slot(t, child)
+	if slot.State != store.HelperRemoved {
+		kept.mu.Lock()
+		t.Logf("the look at %s left the tree of %s in state %s: %s", now.Format(time.RFC3339), child, slot.State, kept.why[string(child)])
+		kept.mu.Unlock()
+	}
+	return slot.State == store.HelperRemoved
 }
 
 // A subsession beside its session keeps its tree for 15 minutes after its

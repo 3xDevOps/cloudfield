@@ -611,7 +611,9 @@ func TestKVMHelperCleanup(t *testing.T) {
 	if err := e.sched.FinishReported(ctx, child.ID, report.ID, domain.RunCompleted, at); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the report's publish", func() bool {
+	// The row has the commit before the workspace's repository does: the
+	// look waits for the publish to return.
+	waitFor(t, "the report's park", func() bool {
 		head := kvmSlot(t, e, child.ID).Head
 		return head != "" && head != child.BaseCommit
 	})
