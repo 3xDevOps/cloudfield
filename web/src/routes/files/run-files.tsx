@@ -118,7 +118,6 @@ export function RunFiles({ run, shown, client = api }: { run: Run; shown: boolea
                 }}
                 onBrowse={browse}
                 reveal={reveal?.key === key ? reveal.target : null}
-                shown={shown}
                 client={client}
                 epoch={filesEpoch}
               />

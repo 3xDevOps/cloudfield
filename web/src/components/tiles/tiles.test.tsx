@@ -830,14 +830,14 @@ describe('the header row', () => {
     expect(frames.get('run_1:session')).toMatchObject({ alone: false })
   })
 
-  it('offers Open sidebar on the first strip while the sidebar is hidden', () => {
+  it('offers Show sidebar on the first strip while the sidebar is hidden', () => {
     useStore.setState({ sidebarCollapsed: true })
     show()
     beside('run_2')
-    expect(tile(2).queryByRole('button', { name: 'Open sidebar' })).toBeNull()
-    fireEvent.click(tile(1).getByRole('button', { name: 'Open sidebar' }))
+    expect(tile(2).queryByRole('button', { name: 'Show sidebar' })).toBeNull()
+    fireEvent.click(tile(1).getByRole('button', { name: 'Show sidebar' }))
     expect(state().sidebarCollapsed).toBe(false)
-    expect(screen.queryByRole('button', { name: 'Open sidebar' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Show sidebar' })).toBeNull()
   })
 })
 
@@ -1269,7 +1269,8 @@ describe('the layout', () => {
 
 describe('the sidebar', () => {
   const row = (title: string) => screen.getByRole('button', { name: new RegExp(` · ${title} · `) }).closest<HTMLElement>('[data-slot=list-row]')!
-  const marked = () => [...document.querySelectorAll('[data-slot=list-row]')].filter((node) => node.className.includes('before:bg-accent'))
+  // The open session's row carries the gliding fill; a session on screen beside it sits on the selection fill.
+  const marked = () => [...document.querySelectorAll('[data-slot=list-row]')].filter((node) => node.hasAttribute('data-selected') || node.querySelector('[aria-current=page]'))
 
   it('opens a session to the side and marks each session on screen once', () => {
     act(() => state().navigate('run', { runId: 'run_1' }))
@@ -1278,7 +1279,7 @@ describe('the sidebar', () => {
     fireEvent.click(within(row(second)).getByRole('button', { name: 'Open to the side' }))
     expect(names()).toEqual([`${first}, Chat, tile 1 of 2`, `${second}, Chat, tile 2 of 2`])
     expect(state().route.params.runId).toBe('run_2')
-    expect(row(second).getAttribute('data-selected')).toBe('true')
+    expect(row(second).querySelector('[aria-current=page]')).not.toBeNull()
 
     fireEvent.click(within(row(first)).getByRole('button', { name: 'Open to the side' }))
     expect(tiles()).toHaveLength(3)

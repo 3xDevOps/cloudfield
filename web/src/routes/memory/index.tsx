@@ -34,7 +34,7 @@ import { useNotes } from '@/routes/memory/use-notes'
 import { useRemoval } from '@/routes/memory/use-removal'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { useStore } from '@/store'
-import { useCapability, useHeaderPrimary, useSelf } from '@/store/hooks'
+import { useCapability, useSelf } from '@/store/hooks'
 
 const searchDelay = 250
 const noticeMs = 4000
@@ -287,7 +287,6 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
 
   const ready = Boolean(workspaceID) && load.kind !== 'unsupported' && !notes.waiting
   const knowledge = Boolean(workspaces.find((w) => w.id === workspaceID)?.knowledge)
-  useHeaderPrimary(ready && canWrite)
   const addButton = canWrite && !draft && (
     <Button ref={addRef} onClick={() => setDraft({ reopen: false })}>
       <Plus aria-hidden />

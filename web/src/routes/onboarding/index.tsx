@@ -9,7 +9,7 @@ import { FirstRunStep } from '@/routes/onboarding/first-run-step'
 import { RepositoryStep } from '@/routes/onboarding/repository-step'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { useStore } from '@/store'
-import { useCapability, useHeaderPrimary } from '@/store/hooks'
+import { useCapability } from '@/store/hooks'
 import { onboardingStepIndex, onboardingSteps } from '@/store/ui'
 
 function StepChips({ current, furthest, skipped, onJump }: { current: number; furthest: number; skipped: number; onJump: (step: number) => void }) {
@@ -54,7 +54,6 @@ function StepChips({ current, furthest, skipped, onJump }: { current: number; fu
 
 export function OnboardingRoute({ client = api }: RouteProps & { client?: Api }) {
   const caps = useCapability()
-  useHeaderPrimary(true)
   const persistedStep = useStore((s) => s.onboardingStep)
   const persistedFurthest = useStore((s) => s.onboardingFurthest)
   const agentSkipped = useStore((s) => s.onboardingAgentSkipped)

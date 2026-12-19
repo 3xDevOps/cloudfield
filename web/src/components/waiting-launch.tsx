@@ -307,7 +307,7 @@ export function WaitingLaunches({ narrow }: { narrow?: boolean }) {
   const list = own.flatMap((id) => launches[id] ?? [])
   if (list.length === 0) return null
   return (
-    <ul aria-label="Launches waiting for room" className={`border-b border-seam/80 ${narrow ? '' : 'mx-3 sm:mx-4'}`}>
+    <ul aria-label="Launches waiting for room" className={narrow ? 'flex flex-col gap-px' : 'mx-3 border-b border-seam/80 sm:mx-4'}>
       {list.map((w) => {
         const over = !launchOpen(w)
         const Icon = over ? CircleX : Hourglass
@@ -315,7 +315,7 @@ export function WaitingLaunches({ narrow }: { narrow?: boolean }) {
           <li
             key={w.id}
             aria-current={narrow && shown === w.id ? 'page' : undefined}
-            className={`flex min-w-0 flex-wrap items-start gap-x-2.5 gap-y-1.5 border-t border-seam/60 px-3 py-2 first:border-t-0 aria-[current]:bg-selection border-l-2 ${over ? 'border-l-state-failed' : 'border-l-transparent'}`}
+            className={`flex min-w-0 flex-wrap items-start gap-x-2.5 gap-y-1.5 aria-[current]:bg-selection ${narrow ? 'rounded-control px-1.5 py-1.5' : 'border-t border-seam/60 px-3 py-2 first:border-t-0'}`}
           >
             <Icon className={`mt-0.5 size-4 shrink-0 ${over ? 'text-state-failed' : 'text-state-paused'}`} aria-hidden />
             <Button

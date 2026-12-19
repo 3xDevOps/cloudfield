@@ -25,7 +25,6 @@ import { ViewerSlot } from '@/routes/files/viewers/parts'
 import { previewAbove, useHold, viewerFor } from '@/routes/files/viewers/registry'
 import { useStore } from '@/store'
 import { followKey, type FileDocumentState } from '@/store/files'
-import { useHeaderPrimary } from '@/store/hooks'
 
 export type ViewerMode = 'file' | 'diff'
 
@@ -41,7 +40,6 @@ export function FileEditor({
   onClose,
   onBrowse,
   reveal,
-  shown = true,
   client,
   epoch,
 }: {
@@ -53,14 +51,11 @@ export function FileEditor({
   onClose: (selection: Selection) => void
   onBrowse?: () => void
   reveal?: FileTarget | null
-  /** False while the editor stays mounted behind another view. */
-  shown?: boolean
   client: Api
   epoch: number
 }) {
   const key = sourceKey(selection, selection.path)
   const identityEpoch = useStore((s) => s.identityEpoch)
-  useHeaderPrimary(shown)
   const stored = useStore((s) => s.documents[key])
   const draft = useStore((s) => s.drafts[key])
   // A file is reread whenever its run's checkout changes, a save included.

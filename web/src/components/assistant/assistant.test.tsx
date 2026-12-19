@@ -129,7 +129,8 @@ describe('opening the assistant', () => {
     expect(within(header).queryByRole('button', { name: 'Assistant' })).toBeNull()
 
     act(() => useStore.getState().toggleSidebar())
-    expect(screen.queryByRole('navigation', { name: 'Cloudfield' })).toBeNull()
+    // The sidebar glides shut, inert, before it leaves.
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Cloudfield' })).toBeNull())
     const button = within(header).getByRole('button', { name: 'Assistant' })
     await userEvent.click(button)
     expect(button.getAttribute('aria-expanded')).toBe('true')

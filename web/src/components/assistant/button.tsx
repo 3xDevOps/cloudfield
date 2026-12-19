@@ -30,8 +30,8 @@ export function useAssistantAvailable(): boolean {
   return allowed && on
 }
 
-/** Mounted in exactly one place at a time: the sidebar header, or the top bar when the sidebar is hidden. A phone has its Assistant tab instead. */
-export function AssistantButton({ variant = 'ghost' }: { variant?: 'ghost' | 'secondary' }) {
+/** Mounted in exactly one place at a time: the sidebar's action row, or the top bar when the sidebar is hidden. A phone has its Assistant tab instead. */
+export function AssistantButton({ variant = 'ghost', className }: { variant?: 'ghost' | 'secondary'; className?: string }) {
   const supported = useAssistantAvailable()
   const open = useStore((s) => s.assistantOpen)
   const setOpen = useStore((s) => s.setAssistantOpen)
@@ -49,6 +49,7 @@ export function AssistantButton({ variant = 'ghost' }: { variant?: 'ghost' | 'se
         aria-expanded={open}
         aria-controls="assistant"
         onClick={() => setOpen(!open)}
+        className={className}
       >
         <Sparkles />
       </Button>

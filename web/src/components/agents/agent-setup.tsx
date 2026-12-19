@@ -23,7 +23,7 @@ import { cn, focusRing } from '@/lib/utils'
 import { TerminalDock } from '@/routes/environment/terminal-dock'
 import { useStore } from '@/store'
 import { rememberChoice } from '@/store/launch-defaults'
-import { useCapability, useCommandName, useHeaderPrimary } from '@/store/hooks'
+import { useCapability, useCommandName } from '@/store/hooks'
 
 function SetupStep({ number, title, headingRef, children }: {
   number: number
@@ -208,7 +208,6 @@ export function AgentSetup({
     const read = await check()
     if (read && !wasReady && runnable(read)) finish(read)
   }
-  useHeaderPrimary(!changed && ((canInstall && needsInstall) || done))
 
   if (changed) return <Callout tone="needs-you" role="alert">{serverChanged}</Callout>
 

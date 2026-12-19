@@ -719,8 +719,6 @@ describe('Claude Code logins', () => {
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again' })
     expect(within(codex!).getByRole('button', { name: 'Sign in to Codex' }).className).toContain('bg-action')
     expect(within(codex!).getByText(agentLabels.codexLogin)).toBeDefined()
-    // The phone tab bar's New yields to sign-in prompts.
-    expect(useStore.getState().headerPrimaries).toBe(1)
     fireEvent.click(within(codex!).getByRole('button', { name: 'Sign in to Codex' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'codex', mode: 'first' })
   })
@@ -749,7 +747,6 @@ describe('Claude Code logins', () => {
     await flush()
     expect(claudeRow().textContent).toContain('Sign-in for spare is still running')
     expect(claudeRow().textContent).toContain('If you do not finish, it stops in about 9 minutes and adds nothing.')
-    expect(useStore.getState().headerPrimaries).toBe(1)
     expect(api.agentLoginResult).toHaveBeenCalledWith('claude', 'lgn-spare000001', expect.any(AbortSignal))
     fireEvent.click(within(claudeRow()).getByRole('button', { name: 'Return to the sign-in' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'add', login: 'lgn-spare000001', name: 'spare', replaces: null, console: false })
@@ -758,7 +755,6 @@ describe('Claude Code logins', () => {
     fireEvent.click(within(claudeRow()).getByRole('button', { name: 'Cancel sign-in' }))
     expect(api.agentLoginCancel).toHaveBeenCalledWith('claude', 'lgn-spare000001')
     await waitFor(() => expect(claudeRow().textContent).not.toContain('still running'))
-    await waitFor(() => expect(useStore.getState().headerPrimaries).toBe(0))
   })
 
   describe('order', () => {

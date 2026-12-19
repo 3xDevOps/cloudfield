@@ -1,11 +1,19 @@
 import type * as React from 'react'
 import { PanelLeft } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { shortcutLabel } from '@/lib/keybindings'
 import { cn } from '@/lib/utils'
 
+export type Crumb = { label: string; onClick: () => void }
+
+/**
+ * A panel's toolbar: Show sidebar while the sidebar is hidden, the crumbs ending in the title, a quiet state line,
+ * the view switch, then the actions. Short of room, parent crumbs drop first and the title truncates last.
+ */
 export function PaneHeader({
   title,
   level = 1,
+  parents = [],
   stateLine,
   viewSwitch,
   actions,
@@ -17,6 +25,7 @@ export function PaneHeader({
   title: React.ReactNode
   /** A pane beside the page's own header titles itself one level below it. */
   level?: 1 | 2
+  parents?: Crumb[]
   stateLine?: React.ReactNode
   viewSwitch?: React.ReactNode
   actions?: React.ReactNode
@@ -29,21 +38,35 @@ export function PaneHeader({
   return (
     <header
       data-slot="pane-header"
-      className={cn(
-        'flex h-11 shrink-0 items-center gap-2 border-b border-seam bg-canvas px-4 coarse:px-2',
-        className,
-      )}
+      className={cn('flex h-(--toolbar-height) shrink-0 items-center gap-0.5 bg-canvas pr-2 pl-2.5 coarse:pl-2', className)}
     >
       {onOpenSidebar && (
-        <Button variant="ghost" size="icon" label="Open sidebar" onClick={onOpenSidebar} className="-ml-2">
+        <Button variant="ghost" size="icon" label="Show sidebar" hint={`Show sidebar / ${shortcutLabel('sidebar')}`} onClick={onOpenSidebar}>
           <PanelLeft />
         </Button>
       )}
-      <div className="flex min-w-0 flex-1 flex-col justify-center gap-px">
-        <Heading ref={titleRef} tabIndex={-1} className="truncate text-title outline-none">
-          {title}
-        </Heading>
-        {stateLine}
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        {/* Reversed and wrapping, so the parents nearest the root fall onto the clipped second line first. */}
+        <div className="flex h-7 min-w-0 flex-row-reverse flex-wrap content-start items-center justify-end gap-x-px gap-y-3 overflow-clip [overflow-clip-margin:4px]">
+          <Heading ref={titleRef} tabIndex={-1} style={{ order: -parents.length - 1 }} className="max-w-full min-w-0 truncate px-1.5 text-ui leading-7 font-medium text-text outline-none">
+            {title}
+          </Heading>
+          {parents.map((parent, index) => (
+            <span key={index} style={{ order: -index }} className="flex shrink-0 items-center gap-px">
+              <Button
+                variant="ghost"
+                size="sm"
+                hint={parent.label}
+                onClick={parent.onClick}
+                className="block max-w-40 truncate rounded-control-sm px-1.5 leading-7 font-normal text-icon-faint hover:not-aria-disabled:bg-hover-chrome"
+              >
+                {parent.label}
+              </Button>
+              <span aria-hidden className="text-icon-faint">/</span>
+            </span>
+          ))}
+        </div>
+        {stateLine && <div className="flex min-w-0 shrink-[4] items-center text-ui-sm text-icon-faint">{stateLine}</div>}
       </div>
       {viewSwitch}
       {actions && (

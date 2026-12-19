@@ -14,7 +14,6 @@ import { PushStep } from '@/routes/diff/publish-push'
 import type { ScopedRun } from '@/routes/diff/publish-pr'
 import { usePublish, type Publish } from '@/routes/diff/publish-state'
 import { useStore } from '@/store'
-import { useHeaderPrimary } from '@/store/hooks'
 
 const useRequests = create<Record<string, true>>(() => ({}))
 
@@ -48,14 +47,12 @@ export function PublishHosts({ repos, children }: { repos: { run: ScopedRun; nam
  * the view's one filled button to another action. */
 export function PublishDialog({ run, client = api, quiet = false, repoName }: { run: ScopedRun; client?: Api; quiet?: boolean; repoName?: string }) {
   const hosted = useContext(Hosted)
-  useHeaderPrimary(hosted)
   if (!hosted) return <PublishPanel run={run} client={client} quiet={quiet} repoName={repoName} />
   return <Button size="sm" variant={quiet ? 'secondary' : 'primary'} onClick={() => openPublish(requestKeyOf(run))}>Publish…</Button>
 }
 
 function PublishPanel({ run, client = api, quiet, repoName }: { run: ScopedRun; client?: Api; quiet?: boolean; repoName?: string }) {
   const hosted = useContext(Hosted)
-  useHeaderPrimary(!hosted)
   const [open, setOpen] = useState(false)
   const requestKey = requestKeyOf(run)
   const requested = useRequests((all) => all[requestKey])

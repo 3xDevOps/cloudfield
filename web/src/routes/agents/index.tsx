@@ -38,7 +38,7 @@ import { GitHubConnect } from '@/routes/onboarding/github-connect'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { useStore } from '@/store'
 import { rememberChoice, rememberedChoice, useLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
-import { useCapability, useCommandName, useHeaderPrimary, useLoginsServer } from '@/store/hooks'
+import { useCapability, useCommandName, useLoginsServer } from '@/store/hooks'
 import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 
 const addScreen = '@add'
@@ -159,9 +159,6 @@ function AgentsPage({ client }: { client: Api }) {
   const canInstall = caps.hasMethod('agent.install') || canSignIn
   const installed = agents?.filter((agent) => agent.installed === true)
   const primary = !installed?.length && canInstall ? agents?.[0]?.name : undefined
-  // The phone tab bar yields to setup and sign-in prompts.
-  const prompt = canSignIn && installed?.some((agent) => agent.login_command && (agent.login_found === false || agent.login_problem))
-  useHeaderPrimary(!screen && (primary !== undefined || !!prompt || !!pending || (!!signIn && loginsServer && !!claude)))
   const loading = useDelayed(agents === null && error === null)
   const settingUp = agents?.find((agent) => agent.name === screen)
   const close = () => {

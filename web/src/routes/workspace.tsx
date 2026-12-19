@@ -80,7 +80,11 @@ export function WorkspaceView({ params, client = api }: RouteProps & { client?: 
 
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <ViewHeader title={workspace.name} subtitle="Workspace settings" />
+      <ViewHeader
+        title={workspace.name}
+        parents={caps.hasMethod('workspace.list') ? [{ label: 'Manage workspaces', onClick: () => navigate('workspaces') }] : undefined}
+        subtitle="Workspace settings"
+      />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <PageBody>
           <section aria-label="Repository" className="flex min-w-0 flex-col gap-2">

@@ -109,8 +109,8 @@ export function onboardingStepIndex(step: OnboardingStep): number {
 }
 
 export const minSidebarWidth = 220
-export const maxSidebarWidth = 400
-const defaultSidebarWidth = 260
+export const maxSidebarWidth = 420
+const defaultSidebarWidth = 258
 export const minLaunchWidth = 360
 export const maxLaunchWidth = 720
 const defaultLaunchWidth = 416
@@ -158,8 +158,6 @@ export interface UiSlice {
   runPanelShares: Partial<Record<RunView, number>>
   sidebarCollapsed: boolean
   sidebarDrawerOpen: boolean
-  /** Mounted pages showing their own filled action in their header. */
-  headerPrimaries: number
   terminalDockHeight: number
   /** Zoom level shared by every terminal, in pixels. */
   terminalFontSize: number
@@ -232,7 +230,6 @@ export interface UiSlice {
   setRunPanelWidth: (width: number) => void
   setRunPanelShares: (shares: Partial<Record<RunView, number>>) => void
   setSidebarDrawerOpen: (open: boolean) => void
-  holdHeaderPrimary: () => () => void
   setTerminalDockHeight: (height: number) => void
   setTerminalFontSize: (size: number) => void
   fitTerminalWidth: () => void
@@ -288,7 +285,6 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   runPanelShares: {},
   sidebarCollapsed: false,
   sidebarDrawerOpen: false,
-  headerPrimaries: 0,
   terminalDockHeight: 280,
   terminalFontSize: defaultTerminalFontSize,
   terminalFitWidth: true,
@@ -343,10 +339,6 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   toggleEditorWrap: () => set((s) => ({ editorWrap: !s.editorWrap })),
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   setSidebarDrawerOpen: (sidebarDrawerOpen) => set({ sidebarDrawerOpen }),
-  holdHeaderPrimary: () => {
-    set((s) => ({ headerPrimaries: s.headerPrimaries + 1 }))
-    return () => set((s) => ({ headerPrimaries: s.headerPrimaries - 1 }))
-  },
   setOnboarded: (onboarded) =>
     set(
       onboarded ? { onboarded: true, ...wizardReset } : { onboarded: false },

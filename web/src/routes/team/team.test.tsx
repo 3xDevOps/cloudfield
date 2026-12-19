@@ -64,7 +64,7 @@ describe('team refresh and summary', () => {
     render(<><TeamRefresh client={client} /><TeamSummary /></>)
 
     // A budget never stops a run, so nothing here may say that it did.
-    const line = await screen.findByText('1 online · $0.50 spent, nearing the cap')
+    const line = await screen.findByText('1 online / $0.50 spent, nearing the cap')
     expect(line.getAttribute('title')).toBe('Online: Bob')
     expect(client.presenceHeartbeat).toHaveBeenCalledWith(workspace.id)
   })

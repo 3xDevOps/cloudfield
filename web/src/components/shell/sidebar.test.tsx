@@ -176,13 +176,13 @@ describe('run rows', () => {
     expect(resume).toHaveBeenCalledWith('run_5')
   })
 
-  it('shows a light Resume in place of the indicators on a coarse pointer, where it shows at rest', () => {
+  it('shows Resume in place of the meta at rest on a coarse pointer', () => {
     atViewport(1024, { pointer: 'coarse' })
     useStore.setState((s) => ({ info: { ...s.info!, features: ['sandbox'] } }))
     render(<AppShell />)
     const rowOf = (task: string) => runList().getByText(task).closest('[data-slot="list-row"]') as HTMLElement
 
-    expect(within(rowOf('tidy the readme')).getByRole('button', { name: 'Resume' }).className).toContain('text-accent')
+    expect(within(rowOf('tidy the readme')).getByRole('button', { name: 'Resume' })).toBeDefined()
     expect(rowOf('tidy the readme').querySelector('time')!.closest('.coarse\\:hidden')).not.toBeNull()
     expect(rowOf('rewrite the checkout flow').querySelector('time')!.closest('.coarse\\:hidden')).toBeNull()
   })
@@ -219,15 +219,19 @@ describe('run rows', () => {
     expect(row.getAttribute('aria-current')).toBe('page')
   })
 
-  it('lights a row under the pointer with the frame hover, which stays below the open run’s fill', () => {
+  it('lights a row under the pointer with the frame hover, and glides one fill to the open run, which takes no hover', () => {
     render(<AppShell />)
     const row = (name: RegExp) => runList().getByRole('button', { name }).closest('[data-slot=list-row]')!.className
 
     fireEvent.click(runList().getByRole('button', { name: /^Working · rewrite the checkout flow/ }))
 
-    expect(row(/^Working · rewrite the checkout flow/)).not.toMatch(/hover:bg-/)
+    expect(row(/^Working · rewrite the checkout flow/)).toContain('hover:bg-transparent')
+    expect(row(/^Working · rewrite the checkout flow/)).not.toContain('bg-selection')
     expect(row(/answer the schema question/)).toContain('hover:bg-hover-chrome')
     expect(row(/answer the schema question/)).not.toMatch(/hover:bg-hover(?!-chrome)/)
+    const indicator = runList().getByRole('button', { name: /^Working · rewrite/ }).closest('[data-indicator-key]')!
+    expect(indicator.getAttribute('data-indicator-key')).toBe('run_1')
+    expect(document.querySelector('#sidebar-runs [data-slot=sliding-indicator]')!.className).toContain('bg-selection')
   })
 
   it('shows how long ago each row last changed and says it in full in its name', () => {
@@ -289,13 +293,13 @@ describe('run rows', () => {
 
     const context = () => {
       const row = runList().getByRole('button', { name: /^Failed · .* · bump the linter · / })
-      const tone = (el: Element) => ['text-text', 'text-muted', 'text-recede'].find((c) => el.classList.contains(c))
-      return { prefix: tone(within(row).getByText(/\+1 ·$/)), meta: tone(row.querySelector('time')!.parentElement!) }
+      const tone = (el: Element) => ['text-text', 'text-muted', 'text-recede', 'text-icon-faint'].find((c) => el.classList.contains(c))
+      return { prefix: tone(within(row).getByText(/\+1$/)), meta: tone(row.querySelector('time')!.parentElement!) }
     }
 
     fireEvent.click(runList().getByRole('button', { name: '1 finished' }))
     expect(shown('Failed', 'bump the linter')).toEqual({ unopened: true, muted: false, weight: 600, unread: true })
-    expect(context()).toEqual({ prefix: 'text-muted', meta: 'text-muted' })
+    expect(context()).toEqual({ prefix: 'text-muted', meta: 'text-icon-faint' })
     expect(shown('Completed', 'port the parser')).toEqual({ unopened: true, muted: false, weight: 600, unread: true })
     expect(shown('Merged', 'tidy the readme')).toEqual({ unopened: false, muted: true, weight: 400, unread: false })
 
@@ -306,7 +310,7 @@ describe('run rows', () => {
 
     act(() => useStore.getState().navigate('run', { runId: 'run_5' }))
     expect(shown('Failed', 'bump the linter')).toEqual({ unopened: false, muted: false, weight: 500, unread: false })
-    expect(context()).toEqual({ prefix: 'text-muted', meta: 'text-text' })
+    expect(context()).toEqual({ prefix: 'text-muted', meta: 'text-muted' })
   })
 
   it('folds a session’s subsessions independently and keeps Needs you subsessions visible', () => {
@@ -322,7 +326,7 @@ describe('run rows', () => {
 
     const disclosure = runList().getByRole('button', { name: 'Collapse 1 subsession' })
     expect(disclosure.getAttribute('aria-expanded')).toBe('true')
-    expect(disclosure.querySelector('[data-slot=owner-mark]')?.getAttribute('class')).toContain('rotate-90')
+    expect(disclosure.querySelector('[data-slot=chevron]')?.getAttribute('class')).toContain('rotate-90')
     fireEvent.click(disclosure)
     expect(disclosure.getAttribute('aria-expanded')).toBe('false')
     expect(runList().queryByText('running check')).toBeNull()
@@ -438,7 +442,7 @@ describe('run rows', () => {
 
     const disclosure = await runList().findByRole('button', { name: 'Collapse 1 subsession' })
     expect(disclosure.getAttribute('aria-expanded')).toBe('true')
-    expect(disclosure.querySelector('[data-slot=owner-mark]')?.getAttribute('class')).toContain('rotate-90')
+    expect(disclosure.querySelector('[data-slot=chevron]')?.getAttribute('class')).toContain('rotate-90')
     expect(runList().getByText('new check')).toBeDefined()
   })
 
@@ -454,64 +458,27 @@ describe('run rows', () => {
         runs: { ...s.runs, run_1: toRecord(run(over)) },
       }))
     const row = () => runList().getByRole('button', { name: /^Working · rewrite the checkout flow/ })
-    const faces = () => [...row().querySelectorAll('[data-slot=run-people] [data-slot=avatar]')].map((face) => face.getAttribute('aria-label'))
     const details = () => document.querySelector<HTMLElement>('[data-slot=run-details]')
 
-    it("fills the owner mark with the owner's colour, whoever backs or controls the run", () => {
+    it("shows the owner's avatar in their colour on someone else's session, and none on yours", () => {
       seed({ member_id: bob.id, account_member_id: alice.id, controller_member_id: vera.id })
       render(<AppShell />)
 
-      expect(row().querySelector<HTMLElement>('[data-slot=owner-mark]')?.style.backgroundColor).toBe('rgb(60, 180, 75)')
+      const owner = within(row()).getByRole('img', { name: 'Bob' })
+      expect(owner.style.borderColor).toBe('rgb(60, 180, 75)')
       expect(row().getAttribute('aria-label')).toContain(" · Bob's session · Vera controls")
+      expect(within(runList().getByRole('button', { name: /answer the schema question/ })).queryByRole('img', { name: 'Alice' })).toBeNull()
     })
 
-    it("folds a parent's subsessions with its owner mark", () => {
-      seed({ member_id: bob.id })
-      useStore.setState((s) => ({ runs: { ...s.runs, run_child: toRecord(run({ id: 'run_child', task: 'running check', parent_run_id: 'run_1' })) } }))
-      render(<AppShell />)
-
-      const marks = row().closest('[data-slot=list-row]')?.querySelectorAll<HTMLElement>('[data-slot=owner-mark]')
-      expect(marks).toHaveLength(1)
-      expect(marks?.[0].closest('button')?.getAttribute('aria-label')).toBe('Collapse 1 subsession')
-      expect(marks?.[0].style.backgroundColor).toBe('rgb(60, 180, 75)')
-    })
-
-    it('stacks who is on the run with its controller in front, and counts past three', () => {
+    it('names who is on the run, its controller first, and the last controller while nobody controls', () => {
       seed({ controller_member_id: vera.id }, bob, alice, vera)
-      render(<AppShell />)
-
-      expect(faces()).toEqual(['Bob', 'Alice', 'Vera'])
+      const { unmount } = render(<AppShell />)
       expect(row().getAttribute('aria-label')).toMatch(/ · your session · Vera controls · you and Bob watching$/)
+      unmount()
 
-      act(() => useStore.getState().setPresence(on(bob, alice, vera, dan)))
-      expect(faces()).toEqual(['Alice', 'Vera'])
-      expect(within(row()).getByText('+2')).toBeDefined()
-    })
-
-    it('puts the last controller in front while nobody controls, and draws nothing for an empty run', () => {
       seed({ controller_member_id: '', last_controller_member_id: bob.id }, alice, bob)
       render(<AppShell />)
-
-      expect(faces()).toEqual(['Alice', 'Bob'])
       expect(row().getAttribute('aria-label')).toMatch(/ · nobody controls · Bob and you watching$/)
-
-      act(() => useStore.getState().setPresence([]))
-      expect(row().querySelector('[data-slot=run-people]')).toBeNull()
-    })
-
-    it('steps the stack aside while a Needs you row shows its action', () => {
-      seed({}, alice)
-      useStore.getState().setPresence([
-        { member_id: alice.id, state: 'watching', watching: ['run_1', 'run_2'], last_seen: '2026-08-14T10:10:00Z' },
-      ])
-      render(<AppShell />)
-      const waiting = runList().getByRole('button', { name: /^Needs you · answer the schema question/ })
-      const yielding = ['group-hover/row:hidden', 'group-focus-within/row:hidden']
-
-      for (const token of yielding) {
-        expect(waiting.querySelector('[data-slot=run-people]')?.className).toContain(token)
-        expect(row().querySelector('[data-slot=run-people]')?.className).not.toContain(token)
-      }
     })
 
     it('holds the run details while a row menu is open, until the menu closes or its session is gone', () => {
@@ -917,8 +884,8 @@ describe('run rows', () => {
   })
 })
 
-describe('navigation rows', () => {
-  it('marks the open page and keeps Manage workspaces, Members and Settings at the foot for every role', () => {
+describe('navigation', () => {
+  it('marks the open page tab, keeps Members and Settings beside the account for every role, and Manage workspaces in the switcher', async () => {
     useStore.setState((s) => ({ info: s.info && { ...s.info, member: { ...s.info.member, role: 'collaborator' } } }))
     render(<AppShell />)
 
@@ -927,29 +894,25 @@ describe('navigation rows', () => {
     expect(useStore.getState().route.name).toBe('environment')
     expect(navigation.getByRole('button', { name: 'Environment' }).getAttribute('aria-current')).toBe('page')
     expect(navigation.getByRole('button', { name: 'Home' }).getAttribute('aria-current')).toBeNull()
-    const foot = ['Manage workspaces', 'Members', 'Settings']
-    expect(foot.map((name) => nav().getByRole('button', { name }).textContent)).toEqual(foot)
 
-    act(() => useStore.getState().navigate('workspace', { workspaceId: useStore.getState().activeWorkspace }))
-    expect(nav().getByRole('button', { name: 'Manage workspaces' }).getAttribute('aria-current')).toBe('page')
-  })
-
-  it('draws the selection beside the list, so the overflow measuring still counts only items', () => {
-    render(<AppShell />)
-
-    const navigation = screen.getByRole('navigation', { name: 'Main navigation' })
-    const list = navigation.querySelector('ul')!
-    expect(navigation.querySelector(':scope > [data-slot="sliding-indicator"]')).not.toBeNull()
-    expect(list.querySelector('[data-slot="sliding-indicator"]')).toBeNull()
-    expect([...list.children].slice(0, -1).every((item) => item.hasAttribute('data-indicator-key'))).toBe(true)
+    for (const name of ['Members', 'Settings']) {
+      const button = nav().getByRole('button', { name })
+      expect(button.getAttribute('aria-current')).toBeNull()
+      fireEvent.click(button)
+      expect(useStore.getState().route.name).toBe(name.toLowerCase())
+      expect(button.getAttribute('aria-current')).toBe('page')
+    }
+    fireEvent.keyDown(nav().getByRole('button', { name: /^Workspace:/ }), { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Manage workspaces' }))
+    expect(useStore.getState().route.name).toBe('workspaces')
   })
 })
 
 describe('workspace switcher', () => {
-  it('shows the Needs you total closed and each workspace its own count', async () => {
+  it('shows the open workspace its own Needs you count closed, and each workspace its own in the menu', async () => {
     render(<AppShell />)
 
-    const trigger = nav().getByRole('button', { name: 'Workspace: main-repo, 2 sessions need you' })
+    const trigger = nav().getByRole('button', { name: 'Workspace: main-repo, 1 session needs you' })
     fireEvent.keyDown(trigger, { key: 'Enter' })
 
     expect(await screen.findByRole('menuitemradio', { name: 'main-repo, 1 session needs you' })).toBeDefined()
@@ -973,7 +936,7 @@ describe('workspace switcher', () => {
 })
 
 describe('sidebar visibility', () => {
-  it('hides on Mod+B, leaves a terminal its keys, and reopens from the pane header', () => {
+  it('hides on Mod+B, leaves a terminal its keys, and reopens from the toolbar', async () => {
     render(<AppShell />)
     const terminal = document.createElement('div')
     terminal.className = 'xterm'
@@ -984,9 +947,10 @@ describe('sidebar visibility', () => {
     expect(useStore.getState().sidebarCollapsed).toBe(false)
 
     fireEvent.keyDown(window, { key: 'b', ctrlKey: true })
-    expect(screen.queryByRole('navigation', { name: 'Cloudfield' })).toBeNull()
+    // It glides shut, then leaves.
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Cloudfield' })).toBeNull())
 
-    fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Open sidebar' }))
+    fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Show sidebar' }))
     expect(screen.getByRole('navigation', { name: 'Cloudfield' })).toBeDefined()
   })
 })
@@ -1053,7 +1017,7 @@ describe('update notice and footer', () => {
     const pending = { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-11-29T10:00:00Z', by_server: true, rule: 'available' as const }
     useStore.setState({ info: serverInfo, serverUpdate: serverUpdateStatus({ update_available: true, auto_update: 'available', pending }) })
     render(<AppShell />)
-    expect(nav().getByRole('status').textContent).toBe('Server update scheduled· Details')
+    expect(nav().getByRole('status').textContent).toBe('Server update scheduled/ Details')
     expect(nav().queryByText(/in progress/)).toBeNull()
   })
 
@@ -1143,7 +1107,7 @@ describe('update notice and footer', () => {
   it('keeps the line of a server from before the setting for members too', () => {
     useStore.setState({ info: { ...serverInfo, member: bob }, serverUpdate: serverUpdateStatus({ update_available: true, auto_update: undefined }) })
     render(<AppShell />)
-    expect(nav().getByRole('status').textContent).toBe('Server 1.3.0 is available, ask an admin· Update')
+    expect(nav().getByRole('status').textContent).toBe('Server 1.3.0 is available, ask an admin/ Update')
   })
 
   it('leaves a packaged CLI to its app, with no row', () => {

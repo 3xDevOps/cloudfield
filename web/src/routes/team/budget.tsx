@@ -26,7 +26,7 @@ export function TeamSummary({ heading }: { heading?: ReactNode }) {
   return (
     <div className="pb-1 text-ui-sm text-muted">
       {heading}
-      {parts.length > 0 && <p className="px-2" title={names.length ? `Online: ${names.join(', ')}` : undefined}>{parts.join(' · ')}</p>}
+      {parts.length > 0 && <p className="px-2.25" title={names.length ? `Online: ${names.join(', ')}` : undefined}>{parts.join(' / ')}</p>}
     </div>
   )
 }

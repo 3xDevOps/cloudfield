@@ -138,9 +138,9 @@ test('a pane header holds the view heading, its toolbar and the sidebar button',
   const heading = screen.getByRole('heading', { level: 1, name: 'Board' })
   expect(heading.tabIndex).toBe(-1)
   expect(screen.getByRole('toolbar', { name: 'Board actions' })).toBeDefined()
-  fireEvent.click(screen.getByRole('button', { name: 'Open sidebar' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Show sidebar' }))
   expect(onOpenSidebar).toHaveBeenCalled()
-  expect(heading.closest('header')?.className).toContain('h-11')
+  expect(heading.closest('header')?.className).toContain('h-(--toolbar-height)')
 })
 
 test('a list row is a button whose hover action stays focusable, shows on focus and always on a coarse pointer', () => {

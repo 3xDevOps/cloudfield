@@ -13,6 +13,7 @@ import { TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useElementSize } from '@/lib/hooks'
 import { markOf, runLabel, stateName, stateTitle, toneOf } from '@/lib/status'
 import { redirectRoute } from '@/lib/url-state'
+import { shortcutLabel } from '@/lib/keybindings'
 import { cn } from '@/lib/utils'
 import { runViewIcon } from '@/routes/run/view-icons'
 import { runViewLabel } from '@/routes/run/views'
@@ -224,7 +225,7 @@ export function TabStrip({ tile, opening, narrow, room }: {
     <Popover open={picking === tile.id} onOpenChange={(open) => pick(open ? tile.id : null)}>
     <div className={cn('flex h-8 shrink-0 items-center gap-1 border-b border-seam pr-1 coarse:h-11', focused ? 'bg-canvas' : 'bg-chrome', opening && '*:invisible')}>
       {sidebarCollapsed && visibleTiles(layout)[0] === tile && (
-        <Button variant="ghost" size="icon-sm" label="Open sidebar" onClick={toggleSidebar} className="ml-1">
+        <Button variant="ghost" size="icon-sm" label="Show sidebar" hint={`Show sidebar / ${shortcutLabel('sidebar')}`} onClick={toggleSidebar} className="ml-1">
           <PanelLeft />
         </Button>
       )}

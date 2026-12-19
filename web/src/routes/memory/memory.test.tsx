@@ -337,7 +337,6 @@ describe('memory page', () => {
     expect(toolbar.closest('header')).toBeNull()
     expect(within(toolbar).getByRole('combobox', { name: 'Workspace' })).toBeDefined()
     expect(await within(toolbar).findByRole('button', { name: /^Brief/ })).toBeDefined()
-    expect(useStore.getState().headerPrimaries).toBe(1)
   })
 
   it('offers no writes to a viewer', async () => {

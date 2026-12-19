@@ -1,29 +1,27 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AssistantButton } from '@/components/assistant/button'
 import { PanelLeft, Search } from '@/components/icons'
 import { OwnerFilter } from '@/components/owner-filter'
 import { focusView } from '@/components/shell/center-view'
-import { SplitNewRun } from '@/components/shell/new-run-button'
-import { NeedsYouButton } from '@/components/shell/needs-you-button'
-import { SidebarFooter, UpdateNotice } from '@/components/shell/sidebar-footer'
+import { NewSessionButton } from '@/components/shell/new-run-button'
+import { AccountMenu, SidebarFooter, UpdateNotice } from '@/components/shell/sidebar-footer'
 import { runRowSelector, SidebarRuns } from '@/components/shell/sidebar-runs'
 import { WaitingLaunches } from '@/components/waiting-launch'
 import { WorkspaceSwitcher } from '@/components/shell/workspace-switcher'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Kbd } from '@/components/ui/kbd'
-import { ListRow } from '@/components/ui/list-row'
 import { useIsMobile } from '@/lib/breakpoints'
-import { canLaunch, launchBlocked } from '@/lib/commands'
-import { useDrag } from '@/lib/hooks'
+import { prefersReducedMotion, useDrag } from '@/lib/hooks'
 import { isPress, shortcutLabel, useKeybindings } from '@/lib/keybindings'
 import { splitterTarget } from '@/lib/keys'
+import { type Motion, play } from '@/lib/motion'
 import { surfaces } from '@/lib/surfaces'
-import { cn, focusRing } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { askingByWorkspace, useAttention } from '@/routes/needs-you/attention'
 import { isRunRoute } from '@/routes/run/views'
 import { useStore } from '@/store'
-import { ownerFilterOf, useCapability, useSelfRole } from '@/store/hooks'
+import { ownerFilterOf, useCapability } from '@/store/hooks'
 import { sidebarGroups, stateContextOf } from '@/store/selectors'
 import { maxSidebarWidth, minSidebarWidth } from '@/store/ui'
 
@@ -61,6 +59,15 @@ export function Sidebar() {
     if (mobile) setDrawerOpen(!useStore.getState().sidebarDrawerOpen)
     else toggleSidebar()
   }, [mobile, setDrawerOpen, toggleSidebar])
+  // Kept while it glides shut. Once someone hides or shows it, it glides; on load it is simply there.
+  const [present, setPresent] = useState(!collapsed)
+  if (!collapsed && !present) setPresent(true)
+  const [seen, setSeen] = useState(collapsed)
+  const [toggled, setToggled] = useState(false)
+  if (seen !== collapsed) {
+    setSeen(collapsed)
+    setToggled(true)
+  }
 
   // Hiding or showing the sidebar removes the control that did it, so its
   // counterpart takes the focus that fell to the body.
@@ -68,9 +75,9 @@ export function Sidebar() {
   useEffect(() => {
     if (shown.current === collapsed) return
     shown.current = collapsed
-    if (document.activeElement && document.activeElement !== document.body) return
+    if (document.activeElement && document.activeElement !== document.body && !document.getElementById('sidebar')?.contains(document.activeElement)) return
     const target = collapsed
-      ? document.querySelector<HTMLElement>('main [aria-label="Open sidebar"]')
+      ? document.querySelector<HTMLElement>('main [aria-label="Show sidebar"]')
       : document.getElementById('sidebar-hide')
     target?.focus()
   }, [collapsed])
@@ -134,14 +141,43 @@ export function Sidebar() {
     )
   }
 
-  if (collapsed) return null
-  return <DesktopSidebar onHide={toggle} />
+  if (!present) return null
+  return <DesktopSidebar hidden={collapsed} glide={toggled} onHide={toggle} onHidden={() => setPresent(false)} />
 }
 
-function DesktopSidebar({ onHide }: { onHide: () => void }) {
+const glide: Motion = { duration: '--duration-glide', easing: '--ease-glide' }
+
+function DesktopSidebar({ hidden, glide: glides, onHide, onHidden }: {
+  hidden: boolean
+  /** Shown or hidden by a person, so its width glides. */
+  glide: boolean
+  onHide: () => void
+  onHidden: () => void
+}) {
   const width = useStore((s) => Math.min(maxSidebarWidth, Math.max(minSidebarWidth, s.sidebarWidth)))
   const setSidebarWidth = useStore((s) => s.setSidebarWidth)
   const beginDrag = useDrag()
+  const box = useRef<HTMLDivElement>(null)
+  const [gliding, setGliding] = useState(false)
+  const done = useRef(onHidden)
+  done.current = onHidden
+
+  useLayoutEffect(() => {
+    const element = box.current
+    if (!element || (!hidden && !glides)) return
+    if (prefersReducedMotion()) {
+      if (hidden) done.current()
+      return
+    }
+    const from = `${element.offsetWidth}px`
+    const animation = play(element, [{ width: hidden ? from : '0px' }, { width: hidden ? '0px' : from }], glide, { fill: hidden ? 'forwards' : 'none' })
+    setGliding(true)
+    animation.finished.then(() => {
+      setGliding(false)
+      if (hidden) done.current()
+    }, () => {})
+    return () => animation.cancel()
+  }, [hidden, glides])
 
   const startResize = (event: React.PointerEvent) => {
     event.preventDefault()
@@ -174,11 +210,16 @@ function DesktopSidebar({ onHide }: { onHide: () => void }) {
 
   return (
     <div
+      ref={box}
       id="sidebar"
       style={{ width }}
-      className="relative flex h-full shrink-0 flex-col border-r border-seam bg-chrome pl-[env(safe-area-inset-left)]"
+      inert={hidden}
+      // Clipped only while it glides: the Launch again preview slides out past its edge.
+      className={cn('relative flex h-full shrink-0 flex-col bg-chrome pl-[env(safe-area-inset-left)]', gliding && 'overflow-hidden')}
     >
-      <SidebarContent onHide={onHide} />
+      <div style={{ width }} className="flex min-h-0 flex-1 flex-col px-2.5 pb-2">
+        <SidebarContent onHide={onHide} />
+      </div>
       <div
         role="separator"
         aria-orientation="vertical"
@@ -191,10 +232,11 @@ function DesktopSidebar({ onHide }: { onHide: () => void }) {
         onPointerDown={startResize}
         onKeyDown={resizeKey}
         className={cn(
-          focusRing,
           // Without `touch-none` the browser claims a touch drag as a pan
           // and cancels the pointer stream this listens to.
-          'absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none hover:bg-hover-chrome coarse:-right-3 coarse:w-6',
+          'absolute inset-y-0 -right-1 z-10 w-2.25 cursor-col-resize touch-none outline-none coarse:-right-3 coarse:w-6',
+          'after:absolute after:inset-y-0 after:left-1/2 after:w-0.75 after:-translate-x-1/2 after:rounded-full after:transition-colors after:duration-hover',
+          'hover:after:bg-accent focus-visible:after:bg-accent active:after:bg-accent motion-reduce:after:transition-none',
         )}
       />
     </div>
@@ -202,17 +244,9 @@ function DesktopSidebar({ onHide }: { onHide: () => void }) {
 }
 
 function SidebarContent({ onHide }: { onHide: () => void }) {
-  const cap = useCapability()
-  const role = useSelfRole()
-  const blocked = useStore((s) => launchBlocked(s.linkStatus))
-  const togglePalette = useStore((s) => s.togglePalette)
-  const openDialog = useStore((s) => s.openPaletteDialog)
-  const singleKeys = useStore((s) => s.singleKeyShortcuts)
-  const lower = surfaces(cap).filter((surface) => surface.place === 'admin')
-
   return (
     <nav aria-label="Cloudfield" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-11 shrink-0 items-center gap-1 px-2">
+      <div className="-mx-0.5 flex h-(--toolbar-height) shrink-0 items-center gap-1">
         <WorkspaceSwitcher />
         <Button
           id="sidebar-hide"
@@ -225,88 +259,76 @@ function SidebarContent({ onHide }: { onHide: () => void }) {
           <PanelLeft />
         </Button>
       </div>
-      <div className="flex shrink-0 items-center gap-1 px-2 pb-1 empty:hidden">
-        {canLaunch({ cap, role }) && (
-          <SplitNewRun
-            blocked={blocked ?? null}
-            shortcut={singleKeys ? shortcutLabel('launch') : undefined}
-            onOpen={() => openDialog('launch')}
-          />
-        )}
-        <NeedsYouButton variant="secondary" />
-        <AssistantButton variant="secondary" />
-      </div>
-      <div className="flex shrink-0 items-center gap-1 px-2 pb-1">
-        <Button
-          variant="ghost"
-          hint={`Search / ${shortcutLabel('palette')}`}
-          onClick={() => togglePalette(true)}
-          className="h-(--row-height) min-w-20 flex-1 justify-start border border-transparent bg-canvas px-2.5 font-normal text-icon-faint shadow-thumb coarse:h-11"
-        >
-          <Search />
-          {/* The shortcut wraps onto the clipped second line when it and the label do not both fit. */}
-          <span className="flex h-5 min-w-0 flex-1 flex-wrap items-center justify-between gap-x-1.5 overflow-hidden">
-            <span className="truncate">Search</span>
-            <Kbd aria-hidden className="coarse:hidden">{shortcutLabel('palette')}</Kbd>
-          </span>
-        </Button>
-        <OwnerFilter className="max-w-[60%]" />
+      <SearchButton />
+      <div className="mt-2 mb-2.5 flex shrink-0 items-center gap-1.5 empty:hidden">
+        <NewSessionButton />
+        <AssistantButton variant="secondary" className="size-(--row-height)" />
       </div>
       <WaitingLaunches narrow />
+      <div className="mt-1.5 flex h-8 shrink-0 items-center justify-between gap-2 pl-1.5">
+        <p className="truncate text-eyebrow text-icon-faint">Sessions</p>
+        <OwnerFilter className="-mr-0.5 max-w-[60%]" />
+      </div>
       <SidebarRuns />
-      {lower.length > 0 && (
-        <div className="shrink-0 border-t border-seam px-2 py-2">
-          <NavRows surfaces={lower} />
-        </div>
-      )}
       <UpdateNotice />
       <SidebarFooter />
     </nav>
   )
 }
 
-/** On a phone the tab bar carries Needs you, sessions, launch and the assistant; More holds every other page. */
+/** Opens the command palette; the sidebar's, and the first thing in the phone's More sheet. */
+function SearchButton() {
+  const togglePalette = useStore((s) => s.togglePalette)
+  return (
+    <Button
+      variant="ghost"
+      hint={`Search / ${shortcutLabel('palette')}`}
+      onClick={() => togglePalette(true)}
+      className="h-(--row-height) w-full shrink-0 justify-start gap-2 bg-canvas pr-1.5 pl-2.25 font-normal text-icon-faint shadow-thumb hover:not-aria-disabled:bg-canvas hover:not-aria-disabled:text-muted forced-colors:outline-1 forced-colors:outline-solid"
+    >
+      <Search className="text-current" />
+      <span className="truncate">Search</span>
+      <Kbd aria-hidden className="ml-auto coarse:hidden">{shortcutLabel('palette')}</Kbd>
+    </Button>
+  )
+}
+
+/** On a phone the tab bar carries Needs you, sessions, launch and the assistant; More holds every other page, as tiles. */
 function MoreContent() {
   const cap = useCapability()
   const items = useAttention((s) => s.items)
   const needsYou = useMemo(() => askingByWorkspace(items), [items])
-  const list = surfaces(cap)
-    .filter((surface) => surface.place !== 'link')
-  return (
-    <nav aria-label="More" className="flex min-h-0 flex-col gap-1">
-      <div className="flex shrink-0 items-center pr-10">
-        <WorkspaceSwitcher needsYou={needsYou} />
-      </div>
-      <div className="min-h-0 overflow-y-auto">
-        <NavRows surfaces={list} />
-      </div>
-      <UpdateNotice />
-      <SidebarFooter />
-    </nav>
-  )
-}
-
-function NavRows({ surfaces: list }: { surfaces: ReturnType<typeof surfaces> }) {
   const current = useStore((s) => s.route.name)
   const navigate = useStore((s) => s.navigate)
+  const list = surfaces(cap).filter((surface) => surface.place !== 'link')
   return (
-    <ul>
-      {list.map(({ name, label, Icon, tabs }) => {
-        const selected = current === name || !!tabs?.includes(current)
-        return (
-          <li key={name}>
-            <ListRow
-              selected={selected}
-              className={selected ? undefined : 'hover:bg-hover-chrome'}
-              aria-current={selected ? 'page' : undefined}
-              leading={<Icon />}
-              onClick={() => navigate(name)}
-            >
-              {label}
-            </ListRow>
-          </li>
-        )
-      })}
-    </ul>
+    <nav aria-label="More" className="flex min-h-0 min-w-0 flex-col gap-3">
+      <div className="flex min-w-0 shrink-0 items-center pr-10">
+        <WorkspaceSwitcher needsYou={needsYou} />
+      </div>
+      <SearchButton />
+      <ul className="grid min-h-0 grid-cols-2 gap-2 overflow-y-auto">
+        {list.map(({ name, label, Icon, tabs }) => {
+          const selected = current === name || !!tabs?.includes(current)
+          return (
+            <li key={name} className="min-w-0">
+              <Button
+                variant="secondary"
+                aria-current={selected ? 'page' : undefined}
+                onClick={() => navigate(name)}
+                className="h-13 w-full justify-start gap-2.5 px-3 aria-[current=page]:bg-selection coarse:h-13 [&>svg]:size-4 [&>svg]:text-muted"
+              >
+                <Icon />
+                <span className="truncate">{label}</span>
+              </Button>
+            </li>
+          )
+        })}
+      </ul>
+      <UpdateNotice />
+      <div className="flex shrink-0 border-t border-seam pt-1.5">
+        <AccountMenu />
+      </div>
+    </nav>
   )
 }

@@ -1,74 +1,116 @@
-// jsdom has no layout, so the header's widths are stubbed with what Chromium
-// measures for the real fonts: each destination's width at the default and
-// Larger text sizes, the 4px gap between them, and the row as the viewport
-// less the 16px of padding, an 8px gap and the mark with a 15-character
-// version beside it.
-
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { AppShell } from '@/components/shell/app-shell'
 import { TopBar } from '@/components/shell/top-bar'
 import { useStore } from '@/store'
-import { serverInfo } from '@/test/fixtures'
+import { toRecord } from '@/store/runs'
+import { hydrate } from '@/store/sync'
+import { fakeApi, otherWorkspace, run, serverInfo, vera, workspace } from '@/test/fixtures'
 
-const destinations = {
-  default: [74, 80, 113, 65, 88, 100, 84, 84],
-  larger: [79, 88, 128, 70, 96, 110, 94, 93],
-}
-const brand = { default: 127, larger: 141 }
-const more = 28
+Element.prototype.scrollIntoView = vi.fn()
 
-function layOut(viewport: number, size: keyof typeof destinations) {
-  const style = window.getComputedStyle
-  vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) =>
-    element.matches('nav[aria-label="Main navigation"] ul') ? ({ columnGap: '4px' } as CSSStyleDeclaration) : style(element, pseudo))
-  const real = Element.prototype.getBoundingClientRect
-  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-    const row = this.closest('nav[aria-label="Main navigation"] ul')
-    if (this === row) return { width: viewport - 24 - brand[size] } as DOMRect
-    if (this.parentElement === row && row) {
-      const index = Array.from(row.children).indexOf(this)
-      return { width: destinations[size][index] ?? more } as DOMRect
-    }
-    return real.call(this)
-  })
-}
+const asking = [
+  run({ id: 'run_2', task: 'answer the schema question', status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which schema?' }),
+  run({ id: 'run_3', task: 'ship the invoice export', status: 'needs-attention', state: 'failed', outcome_unseen: true, workspace_id: otherWorkspace.id }),
+]
 
-beforeEach(() => {
+async function shell(runs = asking) {
+  useStore.setState({ sidebarCollapsed: false, activeWorkspace: '', ownerFilter: '', route: { name: 'board', params: {} } })
+  useStore.getState().setOnboarded(true)
+  await hydrate(useStore, fakeApi({ workspaceListFull: vi.fn(async () => [workspace, otherWorkspace]) }))
   useStore.setState({
-    info: serverInfo,
-    capabilities: { gateway: 'remote', methods: ['*'], ws: ['events', 'attach', 'terminal'] },
+    activeWorkspace: workspace.id,
+    runs: Object.fromEntries([run(), ...runs].map((r) => [r.id, toRecord(r)])),
+    capabilities: { gateway: 'local', methods: ['*'], ws: ['events'], local: [] },
   })
-})
+}
 
-afterEach(() => vi.restoreAllMocks())
+// jsdom counts a header inside main as a banner; a browser does not.
+const topBar = () => within(screen.getAllByRole('banner').find((header) => !header.closest('main'))!)
+const tabs = () => within(topBar().getByRole('navigation', { name: 'Main navigation' }))
 
-describe('header brand', () => {
-  it.each([
-    [1280, 'default', true],
-    [867, 'default', true],
-    [866, 'default', false],
-    [1280, 'larger', true],
-    [951, 'larger', true],
-    [950, 'larger', false],
-    [768, 'larger', false],
-  ] as const)('at %ipx and %s text shows the mark and version, Activity visible: %s', (viewport, size, activity) => {
-    layOut(viewport, size)
+describe('top bar', () => {
+  beforeEach(() => {
+    useStore.setState({
+      info: serverInfo,
+      capabilities: { gateway: 'remote', methods: ['*'], ws: ['events', 'attach', 'terminal'] },
+      route: { name: 'board', params: {} },
+    })
+  })
+
+  it('lists every page as a tab in order, Home first, with no menu for the ones that do not fit', () => {
     render(<TopBar />)
-    const banner = screen.getByRole('banner')
-    expect(within(banner).getAllByRole('img', { name: 'Cloudfield' }).map((mark) => mark.getAttribute('src'))).toEqual(['/cloudfield-mark.svg', '/cloudfield-mark-for-light-backgrounds.svg'])
-    expect(within(banner).getByText('v1.2.3').getAttribute('title')).toBe(serverInfo.server_version)
-    const navigation = within(banner).getByRole('navigation', { name: 'Main navigation' })
-    expect(within(navigation).queryByRole('button', { name: 'Activity' }) !== null).toBe(activity)
-    expect(within(navigation).queryByRole('button', { name: 'More navigation' }) === null).toBe(activity)
+    expect(tabs().getAllByRole('button').map((tab) => tab.textContent)).toEqual(
+      ['Home', 'Needs you', 'Agents', 'Environment', 'Files', 'Memory', 'Templates', 'Insights', 'Activity'],
+    )
+    expect(screen.queryByRole('button', { name: 'More navigation' })).toBeNull()
+  })
+
+  it('ends with the mark and the release, its whole version on hover', () => {
+    render(<TopBar />)
+    expect(topBar().getAllByRole('img', { name: 'Cloudfield' }).map((mark) => mark.getAttribute('src'))).toEqual(['/cloudfield-mark.svg', '/cloudfield-mark-for-light-backgrounds.svg'])
+    expect(topBar().getByText('v1.2.3').getAttribute('title')).toBe(serverInfo.server_version)
+  })
+
+  it('lights a page tab under the pointer with the frame hover and leaves the current one to its gliding fill', () => {
+    render(<TopBar />)
+    const home = tabs().getByRole('button', { name: 'Home' })
+    const agents = tabs().getByRole('button', { name: 'Agents' })
+    expect(home.getAttribute('aria-current')).toBe('page')
+    expect(home.className).toContain('hover:not-aria-disabled:bg-transparent')
+    expect(agents.className).toContain('hover:not-aria-disabled:bg-hover-chrome')
+    expect(agents.className).not.toMatch(/:bg-hover(?!-chrome)/)
+    expect(topBar().getByRole('navigation').parentElement!.querySelector('[data-slot=sliding-indicator]')!.className).toContain('bg-selection')
   })
 })
 
-it('lights a page tab under the pointer with the frame hover and leaves the current one to its fill', () => {
-  layOut(1280, 'default')
-  useStore.setState({ route: { name: 'board', params: {} } })
-  render(<TopBar />)
-  const tab = (name: string) => screen.getByRole('button', { name }).closest('[data-slot=list-row]')!.className
+describe('Needs you tab', () => {
+  it('carries the count the sidebar\'s Needs you group shows, and opens Needs you', async () => {
+    await shell()
+    render(<AppShell />)
+    const tab = tabs().getByRole('button', { name: 'Needs you, 2 waiting' })
+    expect(tab.textContent).toBe('Needs you2')
+    expect(tab.getAttribute('aria-current')).toBeNull()
 
-  expect(tab('Home')).not.toMatch(/hover:bg-/)
-  expect(tab('Agents')).toContain('hover:bg-hover-chrome')
-  expect(tab('Agents')).not.toMatch(/hover:bg-hover(?!-chrome)/)
+    fireEvent.click(tab)
+    expect(useStore.getState().route).toEqual({ name: 'needs-you', params: {} })
+    expect(tab.getAttribute('aria-current')).toBe('page')
+
+    useStore.getState().navigate('needs-you', { tab: 'history' })
+    fireEvent.click(tab)
+    expect(useStore.getState().route).toEqual({ name: 'needs-you', params: { tab: 'history' } })
+  })
+
+  it('shows no count when nothing waits', async () => {
+    await shell([])
+    render(<AppShell />)
+    expect(tabs().getByRole('button', { name: 'Needs you' }).textContent).toBe('Needs you')
+  })
+
+  it('shows for a member who cannot launch, and not on a gateway without attention.list', async () => {
+    await shell()
+    useStore.setState({ info: { ...serverInfo, member: vera } })
+    const { unmount } = render(<AppShell />)
+    expect(screen.queryByRole('button', { name: /New session/ })).toBeNull()
+    // Nothing of Alice's waits on Vera.
+    expect(tabs().getByRole('button', { name: 'Needs you' })).toBeDefined()
+    unmount()
+
+    useStore.setState({ capabilities: { gateway: 'local', methods: ['run.list', 'run.launch'], ws: ['events'], local: [] } })
+    render(<AppShell />)
+    expect(screen.queryByRole('button', { name: /^Needs you(, \d+ waiting)?$/ })).toBeNull()
+  })
+})
+
+describe('with the sidebar hidden', () => {
+  it('holds New session, the Assistant and your account, whose menu reaches Members and Settings', async () => {
+    await shell()
+    useStore.setState({ sidebarCollapsed: true })
+    render(<AppShell />)
+    expect(screen.queryByRole('navigation', { name: 'Cloudfield' })).toBeNull()
+    expect(topBar().getByRole('group', { name: 'New session' })).toBeDefined()
+
+    fireEvent.keyDown(topBar().getByRole('button', { name: 'Alice, Connecting' }), { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Members' }))
+    expect(useStore.getState().route.name).toBe('members')
+  })
 })

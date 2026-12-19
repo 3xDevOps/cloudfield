@@ -31,7 +31,7 @@ import { minReadableWidth, uncoveredWidth, useIsMobile } from '@/lib/breakpoints
 import { useDrag } from '@/lib/hooks'
 import { useKeybindings } from '@/lib/keybindings'
 import { splitterTarget } from '@/lib/keys'
-import { cn, focusRing } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { requestAnnouncement } from '@/routes/run/session-requests'
 import { useStore } from '@/store'
 import { assistantSessionID, assistantWaiting, cardPending, clampAssistantWidth, maxAssistantWidth, minAssistantWidth } from '@/store/assistant'
@@ -450,8 +450,10 @@ function DesktopAside({ children, main, onClose }: { children: React.ReactNode; 
         onClose()
       }}
       className={cn(
-        'flex flex-col border-l border-seam bg-canvas pr-[env(safe-area-inset-right)] outline-none',
-        floating ? 'absolute right-0 bottom-0 z-30 shadow-overlay animate-sheet-right motion-reduce:animate-none' : 'relative h-full min-w-0 shrink-0',
+        'flex flex-col overflow-clip rounded-panel bg-canvas outline-none forced-colors:outline-1 forced-colors:outline-solid',
+        floating
+          ? 'absolute right-(--panel-gap) bottom-(--panel-gap) z-30 shadow-overlay animate-sheet-right motion-reduce:animate-none'
+          : 'relative ml-(--panel-gap) h-full min-w-0 shrink-0 shadow-panel',
         // Below a session's tab strip and header, so the header's switches at its right end stay in reach.
         floating && (session ? 'top-16 coarse:top-22' : 'top-0'),
       )}
@@ -469,7 +471,11 @@ function DesktopAside({ children, main, onClose }: { children: React.ReactNode; 
           tabIndex={0}
           onPointerDown={startResize}
           onKeyDown={resizeKey}
-          className={cn(focusRing, 'absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none hover:bg-hover-chrome coarse:-left-3 coarse:w-6')}
+          className={cn(
+            'absolute inset-y-0 left-0 z-10 w-2.25 cursor-col-resize touch-none outline-none coarse:w-6',
+            'after:absolute after:inset-y-0 after:left-1/2 after:w-0.75 after:-translate-x-1/2 after:rounded-full after:transition-colors after:duration-hover',
+            'hover:after:bg-accent focus-visible:after:bg-accent active:after:bg-accent motion-reduce:after:transition-none',
+          )}
         />
       )}
     </aside>

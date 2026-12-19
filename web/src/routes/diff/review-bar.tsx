@@ -18,7 +18,6 @@ import type { PatchFile } from '@/routes/diff/parse'
 import { patchReview, review, reviewEntries, reviewMessage, useReview, written, type Review } from '@/routes/diff/review'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { useStore } from '@/store'
-import { useHeaderPrimary } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 
 function plural(count: number): string {
@@ -52,7 +51,6 @@ export function ReviewBar({
   const latest = useRef({ files, scope })
   latest.current = { files, scope }
   const pinned = comments.filter((comment) => comment.body).length
-  useHeaderPrimary(pinned > 0)
 
   const deliver = async () => {
     const { files: shown, scope: at } = latest.current

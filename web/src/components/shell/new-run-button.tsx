@@ -6,15 +6,31 @@ import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { SlideOut, useLingering } from '@/components/ui/slide-out'
+import { canLaunch, launchBlocked } from '@/lib/commands'
+import { shortcutLabel } from '@/lib/keybindings'
 import { cn } from '@/lib/utils'
+import { useStore } from '@/store'
+import { useCapability, useSelfRole } from '@/store/hooks'
 
 // Joined halves share an edge, so a pressed half changes its fill and never scales.
-const half = 'h-(--row-height) pointer-fine:active:not-aria-disabled:scale-100 coarse:h-11 coarse:active:not-aria-disabled:brightness-100'
+const half = 'pointer-fine:active:not-aria-disabled:scale-100 coarse:h-11 coarse:active:not-aria-disabled:brightness-100'
 
-export function SplitNewRun({ blocked, shortcut, onOpen }: {
+/** The frame's New session: the sidebar's, or the top bar's while the sidebar is hidden (`compact`, 28px). */
+export function NewSessionButton({ compact = false }: { compact?: boolean }) {
+  const cap = useCapability()
+  const role = useSelfRole()
+  const blocked = useStore((s) => launchBlocked(s.linkStatus))
+  const openDialog = useStore((s) => s.openPaletteDialog)
+  const singleKeys = useStore((s) => s.singleKeyShortcuts)
+  if (!canLaunch({ cap, role })) return null
+  return <SplitNewRun blocked={blocked ?? null} shortcut={singleKeys ? shortcutLabel('launch') : undefined} onOpen={() => openDialog('launch')} compact={compact} />
+}
+
+export function SplitNewRun({ blocked, shortcut, onOpen, compact = false }: {
   blocked: string | null
   shortcut?: string
   onOpen: () => void
+  compact?: boolean
 }) {
   const { last, saved } = useLastLaunch()
   const [busy, setBusy] = useState(false)
@@ -53,16 +69,16 @@ export function SplitNewRun({ blocked, shortcut, onOpen }: {
   }
 
   return (
-    <div role="group" aria-label="New session" className="flex min-w-0 flex-1 items-center gap-px">
+    <div role="group" aria-label="New session" className={cn('flex min-w-0 items-center gap-px', !compact && 'flex-1')}>
       <Button
         hint={blocked ?? (shortcut ? `New session / ${shortcut}` : 'New session')}
         aria-disabled={blocked ? true : undefined}
         onClick={() => !blocked && onOpen()}
-        className={cn(half, 'min-w-0 flex-1 justify-start gap-1.5 px-2.5', last && 'rounded-r-xs')}
+        className={cn(half, compact ? 'h-7 gap-1.5 px-2.5' : 'h-(--row-height) min-w-0 flex-1 justify-start gap-1.5 pr-1.5 pl-2.25', last && 'rounded-r-xs')}
       >
         <Plus className="size-3.75" />
         <span className="truncate">New session</span>
-        {shortcut && <Kbd aria-hidden className="ml-auto coarse:hidden">{shortcut}</Kbd>}
+        {shortcut && !compact && <Kbd aria-hidden className="ml-auto coarse:hidden">{shortcut}</Kbd>}
       </Button>
       {last && (
         <>
@@ -71,13 +87,15 @@ export function SplitNewRun({ blocked, shortcut, onOpen }: {
             aria-label={`Launch again: ${last.harness}, ${modeLabel(last.mode)}`}
             aria-disabled={blocked || !saved.fresh ? true : undefined}
             aria-describedby={lingering ? previewID : undefined}
+            // The preview slides out of the sidebar, so in the top bar the tooltip says what it launches.
+            hint={compact ? `Launch again: ${last.harness} / ${modeLabel(last.mode)}` : undefined}
             busy={busy}
             onClick={() => void launchQuick()}
-            onPointerEnter={showPreview}
+            onPointerEnter={compact ? undefined : showPreview}
             onPointerLeave={() => setPreviewTop(null)}
-            onFocus={(event) => event.currentTarget.matches(':focus-visible') && showPreview()}
+            onFocus={(event) => !compact && event.currentTarget.matches(':focus-visible') && showPreview()}
             onBlur={() => setPreviewTop(null)}
-            className={cn(half, 'w-(--row-height) rounded-l-xs px-0 coarse:w-11')}
+            className={cn(half, 'rounded-l-xs px-0', compact ? 'size-7 coarse:w-11' : 'size-(--row-height) coarse:w-11')}
           >
             <AgentGlyph agent={last.harness} className="size-3.5 text-on-accent" />
           </Button>

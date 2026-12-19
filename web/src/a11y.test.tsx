@@ -476,7 +476,7 @@ describe('sidebar resizer', () => {
     render(<AppShell />)
 
     collapse()
-    const expand = screen.getByRole('button', { name: 'Open sidebar' })
+    const expand = screen.getByRole('button', { name: 'Show sidebar' })
     expect(document.activeElement).toBe(expand)
 
     fireEvent.click(expand)

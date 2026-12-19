@@ -53,7 +53,7 @@ import { isPanelView, runViewLabel, type RunView } from '@/routes/run/views'
 import type { FrameTile } from '@/routes/run'
 import { useStore } from '@/store'
 import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
-import { useHeaderPrimary, useNeedsYouRuns, useRunPresentation, useRunSince } from '@/store/hooks'
+import { useNeedsYouRuns, useRunPresentation, useRunSince } from '@/store/hooks'
 import { useParks } from '@/store/parks'
 import type { RunRecord } from '@/store/runs'
 import type { NavigateOptions } from '@/store/ui'
@@ -507,7 +507,6 @@ export function RunHeader({
   const shared = useSharedPresence(run, agent)
   const { asker } = useTakeoverParty(agent)
   const said = usePresenceSummary(run, agent).summary
-  useHeaderPrimary(focused && Boolean(primary))
   const panelViews = panelOrder.filter((item) => views.includes(item) && isPanelView(run, item))
   const pullRequestShown = controls && !narrow && Boolean(pullRequest.status)
   const { checkout, base } = pullRequest.repos[0]!

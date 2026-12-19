@@ -1,21 +1,22 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Ellipsis, Search } from '@/components/icons'
-import { focusView } from '@/components/shell/center-view'
+import { useMemo } from 'react'
+import { Bell, Search } from '@/components/icons'
+import { AssistantButton } from '@/components/assistant/button'
 import { ConnectionLine } from '@/components/shell/connection'
-import { NeedsYouButton } from '@/components/shell/needs-you-button'
+import { NewSessionButton } from '@/components/shell/new-run-button'
+import { AccountMenu } from '@/components/shell/sidebar-footer'
 import { desktopBridge, WindowControls } from '@/components/shell/window-bar'
 import { Button } from '@/components/ui/button'
-import { ListRow } from '@/components/ui/list-row'
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
+import { CountBadge } from '@/components/ui/count-badge'
+import { FadeStrip } from '@/components/ui/fade-strip'
 import { SlidingIndicator } from '@/components/ui/sliding-indicator'
 import { useIsMobile } from '@/lib/breakpoints'
-import { AssistantButton } from '@/components/assistant/button'
 import { surfaces } from '@/lib/surfaces'
-import { cn } from '@/lib/utils'
+import { cn, focusRingInset } from '@/lib/utils'
 import { releaseOf } from '@/lib/version'
+import { useAttentionSupported, useWaitingCards } from '@/routes/needs-you/attention'
 import { SessionsViewSwitch } from '@/routes/sessions'
 import { useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useCapability, useSidebarGroups } from '@/store/hooks'
 
 const titles: Record<string, string> = {
   overview: 'All workspaces',
@@ -28,23 +29,9 @@ export function TopBar({ navigation = true }: { navigation?: boolean }) {
   const mobile = useIsMobile()
   const collapsed = useStore((s) => s.sidebarCollapsed)
   const version = useStore((s) => s.info?.server_version)
-  const header = useRef<HTMLElement>(null)
-  useLayoutEffect(() => {
-    const element = header.current
-    if (!element) return
-    const root = document.documentElement
-    const measure = () => root.style.setProperty('--app-header-bottom', `${element.getBoundingClientRect().bottom}px`)
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    return () => {
-      observer.disconnect()
-      root.style.removeProperty('--app-header-bottom')
-    }
-  }, [])
 
   return (
-    <header ref={header} className="shrink-0 border-b border-seam bg-chrome pt-[var(--safe-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
+    <header className={cn('shrink-0 bg-chrome pt-[var(--safe-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]', navigation && mobile && 'border-b border-seam')}>
       {navigation && mobile ? <PhoneToolbar /> : (
         <div
           onContextMenu={desktop?.controls?.showMenu && ((event) => {
@@ -53,19 +40,24 @@ export function TopBar({ navigation = true }: { navigation?: boolean }) {
             desktop.controls?.showMenu?.(event.clientX, event.clientY)
           })}
           className={cn(
-            'flex min-h-10 flex-wrap items-center gap-x-2 px-2 coarse:min-h-12',
-            desktop && 'flex-nowrap select-none [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]',
+            'flex h-(--top-bar-height) items-center gap-2 pr-2.5 pl-1.5',
+            desktop && 'select-none [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]',
             desktop?.platform === 'darwin' && 'pl-20',
           )}
         >
-          {navigation && <HeaderNavigation />}
-          {navigation && collapsed && <NeedsYouButton />}
-          {navigation && collapsed && <AssistantButton />}
-          <div className="ml-auto flex shrink-0 items-center gap-2">
-            <img src="/cloudfield-mark.svg" alt="Cloudfield" width={24} height={24} className="hidden dark:block" />
-            <img src="/cloudfield-mark-for-light-backgrounds.svg" alt="Cloudfield" width={24} height={24} className="dark:hidden" />
-            {version && <span title={version} className="max-w-28 truncate text-ui-xs text-muted tabular-nums [-webkit-app-region:no-drag]">{releaseOf(version) ?? 'dev'}</span>}
+          {navigation ? <PageTabs /> : <span className="flex-1" />}
+          {navigation && collapsed && (
+            <div className="flex shrink-0 items-center gap-1.5">
+              <NewSessionButton compact />
+              <AssistantButton variant="secondary" />
+            </div>
+          )}
+          <div className="flex shrink-0 items-center gap-1.75">
+            <img src="/cloudfield-mark.svg" alt="Cloudfield" width={18} height={18} className="hidden dark:block" />
+            <img src="/cloudfield-mark-for-light-backgrounds.svg" alt="Cloudfield" width={18} height={18} className="dark:hidden" />
+            {version && <span title={version} className="max-w-28 truncate text-ui-xs text-icon-faint tabular-nums [-webkit-app-region:no-drag]">{releaseOf(version) ?? 'dev'}</span>}
           </div>
+          {navigation && collapsed && <AccountMenu compact />}
           <WindowControls />
         </div>
       )}
@@ -73,122 +65,57 @@ export function TopBar({ navigation = true }: { navigation?: boolean }) {
   )
 }
 
-function HeaderNavigation() {
+/** The count Needs you carries: the sidebar's Needs you group, so the two never disagree, and the cards, which are not sessions. */
+function useNeedsYouCount(): number {
+  const sessions = useSidebarGroups().find((group) => group.key === 'needs-you')?.count ?? 0
+  return sessions + useWaitingCards()
+}
+
+function PageTabs() {
   const cap = useCapability()
-  const list = useMemo(() => surfaces(cap).filter((surface) => surface.place === 'nav'), [cap])
-  const pinned = list.filter(({ name }) => name === 'board').length
+  const attention = useAttentionSupported()
+  const waiting = useNeedsYouCount()
   const current = useStore((s) => s.route.name)
   const navigate = useStore((s) => s.navigate)
-  const row = useRef<HTMLUListElement>(null)
-  const trigger = useRef<HTMLButtonElement>(null)
-  const focusAfterResize = useRef<HTMLElement | null>(null)
-  const navigated = useRef(false)
-  const [open, setOpen] = useState(false)
-  const [layout, setLayout] = useState({ count: list.length, minimum: 0 })
+  const list = useMemo(() => {
+    const [home, ...rest] = surfaces(cap).filter((surface) => surface.place === 'nav')
+    return attention ? [home!, { name: 'needs-you', label: 'Needs you', Icon: Bell, tabs: undefined }, ...rest] : [home!, ...rest]
+  }, [cap, attention])
+  const active = list.find(({ name, tabs }) => current === name || tabs?.includes(current))?.name
 
-  useLayoutEffect(() => {
-    const element = row.current
-    if (!element) return
-    const items = Array.from(element.children) as HTMLElement[]
-    const more = items[list.length]!
-    const measure = () => {
-      const gap = Number.parseFloat(getComputedStyle(element).columnGap) || 0
-      const widths = items.slice(0, list.length).map((item) => item.getBoundingClientRect().width)
-      const moreWidth = more.getBoundingClientRect().width
-      let count = list.length
-      let width = widths.reduce((sum, value) => sum + value, 0) + gap * (count - 1)
-      const available = element.getBoundingClientRect().width
-      if (width > available) {
-        width += moreWidth + gap
-        while (count > pinned && width > available) {
-          width -= widths[--count]! + gap
-        }
-      }
-      const minimum = widths.slice(0, pinned).reduce((sum, value) => sum + value, 0)
-        + gap * (pinned - 1) + (list.length > pinned ? moreWidth + gap : 0)
-      const focused = items.findIndex((item) => item.contains(document.activeElement))
-      if (focused >= count && focused < list.length) focusAfterResize.current = trigger.current
-      if (count === list.length) {
-        if (focused === list.length) focusAfterResize.current = items[0]!.querySelector('button')
-        setOpen(false)
-      }
-      setLayout((previous) => previous.count === count && previous.minimum === minimum ? previous : { count, minimum })
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    for (const item of items) observer.observe(item)
-    return () => observer.disconnect()
-  }, [list, pinned])
-
-  useLayoutEffect(() => {
-    focusAfterResize.current?.focus()
-    focusAfterResize.current = null
-  }, [layout])
-
-  const overflow = list.slice(layout.count)
-  const active = list.findIndex(({ name, tabs }) => current === name || tabs?.includes(current))
   return (
-    <nav aria-label="Main navigation" className="relative min-w-0 flex-1" style={{ minWidth: layout.minimum }}>
-      {/* A sibling of the list, which the overflow measuring counts child by child. */}
-      <SlidingIndicator activeKey={active >= 0 && active < layout.count ? list[active]!.name : undefined} className="rounded-control bg-selection" />
-      <ul ref={row} className="relative flex items-center gap-1">
-        {list.map(({ name, label, Icon }, index) => {
-          const hidden = index >= layout.count
-          const selected = index === active
-          return (
-            <li key={name} data-indicator-key={name} aria-hidden={hidden || undefined} inert={hidden} className={cn('w-max shrink-0', hidden && 'invisible absolute')}>
-              <ListRow
-                selected={selected}
-                className={cn('bg-transparent', !selected && 'hover:bg-hover-chrome')}
-                aria-current={selected ? 'page' : undefined}
-                leading={<Icon />}
-                onClick={() => navigate(name)}
-              >
-                {label}
-              </ListRow>
-            </li>
-          )
-        })}
-        <li aria-hidden={overflow.length === 0 || undefined} inert={overflow.length === 0} className={cn('shrink-0', overflow.length === 0 && 'invisible absolute')}>
-          <Menu open={open} onOpenChange={setOpen}>
-            <MenuTrigger asChild>
-              <Button ref={trigger} variant="ghost" size="icon" label="More navigation">
-                <Ellipsis />
-              </Button>
-            </MenuTrigger>
-            <MenuContent
-              align="end"
-              onCloseAutoFocus={(event) => {
-                if (navigated.current) {
-                  event.preventDefault()
-                  navigated.current = false
-                  focusView()
-                } else if (overflow.length === 0) {
-                  event.preventDefault()
-                  const element = row.current
-                  ;(element?.querySelector<HTMLElement>('button[aria-current="page"]') ?? element?.querySelector('button'))?.focus()
-                }
-              }}
-            >
-              {overflow.map(({ name, label, Icon, tabs }) => (
-                <MenuItem
-                  key={name}
-                  aria-current={current === name || tabs?.includes(current) ? 'page' : undefined}
-                  onSelect={() => {
-                    navigated.current = true
-                    navigate(name)
-                  }}
+    <FadeStrip className="h-full">
+      <nav aria-label="Main navigation" className="relative flex h-full w-max items-center">
+        <SlidingIndicator activeKey={active} className="rounded-control bg-selection" />
+        <ul className="flex items-center gap-0.5">
+          {list.map(({ name, label, Icon }) => {
+            const selected = name === active
+            const count = name === 'needs-you' ? waiting : 0
+            return (
+              <li key={name} data-indicator-key={name} className="relative">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-current={selected ? 'page' : undefined}
+                  aria-label={count > 0 ? `${label}, ${count} waiting` : undefined}
+                  // Needs you keeps the view it is on, such as Past questions.
+                  onClick={() => !(name === 'needs-you' && current === name) && navigate(name)}
+                  className={cn(
+                    focusRingInset,
+                    'gap-1.75 px-2.5 font-normal [&>svg]:size-3.5',
+                    selected ? 'text-text hover:not-aria-disabled:bg-transparent' : 'hover:not-aria-disabled:bg-hover-chrome',
+                  )}
                 >
-                  <Icon />
+                  <Icon className={selected ? 'text-text' : undefined} />
                   {label}
-                </MenuItem>
-              ))}
-            </MenuContent>
-          </Menu>
-        </li>
-      </ul>
-    </nav>
+                  {count > 0 && <CountBadge tone="needs-you" aria-hidden className="-mr-1">{count}</CountBadge>}
+                </Button>
+              </li>
+            )
+          })}
+        </ul>
+      </nav>
+    </FadeStrip>
   )
 }
 

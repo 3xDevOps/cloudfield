@@ -11,6 +11,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from '@/components/ui/menu'
+import { WorkspaceIcon } from '@/components/ui/workspace-icon'
 import { useStore } from '@/store'
 import { useCapability, useNeedsYouByWorkspace } from '@/store/hooks'
 
@@ -29,12 +30,13 @@ export function WorkspaceSwitcher({ needsYou }: { needsYou?: Record<string, numb
   const counts = needsYou ?? own
   const list = Object.values(workspaces).sort((a, b) => a.name.localeCompare(b.name))
   const current = workspaces[active]
-  const total = Object.values(counts).reduce((sum, n) => sum + n, 0)
+  const total = counts[active] ?? 0
 
   const name = (
-    <span className="flex min-w-0 flex-1 items-baseline gap-1.5 text-left">
-      <span className="truncate font-medium text-text">{current?.name ?? 'No workspace'}</span>
-    </span>
+    <>
+      <WorkspaceIcon name={current?.name} />
+      <span className="min-w-0 truncate text-left font-semibold text-text">{current?.name ?? 'No workspace'}</span>
+    </>
   )
   const badge = total > 0 && (
     <CountBadge tone="needs-you" role="img" aria-label={needsYouLabel(total)}>{total}</CountBadge>
@@ -42,7 +44,7 @@ export function WorkspaceSwitcher({ needsYou }: { needsYou?: Record<string, numb
 
   if (list.length <= 1 && !caps.hasMethod('workspace.list')) {
     return (
-      <div className="flex h-7 min-w-0 flex-1 items-center gap-2 px-2 text-ui">
+      <div className="flex h-(--row-height) min-w-0 flex-1 items-center gap-2 px-1.5 text-ui">
         {name}
         {badge}
       </div>
@@ -52,10 +54,14 @@ export function WorkspaceSwitcher({ needsYou }: { needsYou?: Record<string, numb
   return (
     <Menu>
       <MenuTrigger asChild>
-        <Button variant="ghost" aria-label={`Workspace: ${current?.name ?? 'none'}${total > 0 ? `, ${needsYouLabel(total)}` : ''}`} className="min-w-0 flex-1 justify-start">
+        <Button
+          variant="ghost"
+          aria-label={`Workspace: ${current?.name ?? 'none'}${total > 0 ? `, ${needsYouLabel(total)}` : ''}`}
+          className="h-(--row-height) min-w-0 flex-1 justify-start gap-2 px-1.5 hover:not-aria-disabled:bg-hover-chrome"
+        >
           {name}
           {badge}
-          <ChevronsUpDown />
+          <ChevronsUpDown className="ml-auto size-3" />
         </Button>
       </MenuTrigger>
       <MenuContent align="start" className="w-64">
@@ -71,13 +77,17 @@ export function WorkspaceSwitcher({ needsYou }: { needsYou?: Record<string, numb
                     value={workspace.id}
                     aria-label={count > 0 ? `${workspace.name}, ${needsYouLabel(count)}` : workspace.name}
                   >
+                    <WorkspaceIcon name={workspace.name} />
                     <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
                     {count > 0 && <CountBadge tone="needs-you" aria-hidden>{count}</CountBadge>}
                   </MenuRadioItem>
                 )
               })}
             </MenuRadioGroup>
-            <MenuItem onSelect={() => navigate('overview')}>All workspaces</MenuItem>
+            <MenuItem onSelect={() => navigate('overview')}>
+              <WorkspaceIcon all />
+              All workspaces
+            </MenuItem>
             <MenuSeparator />
           </>
         )}

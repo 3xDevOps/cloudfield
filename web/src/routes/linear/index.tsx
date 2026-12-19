@@ -19,7 +19,6 @@ import { canonicalIssueURL, linearTask } from '@/routes/linear/issues'
 import { LinearStatusIcon } from '@/routes/linear/status-icon'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { useStore } from '@/store'
-import { useHeaderPrimary } from '@/store/hooks'
 import { loadLinear } from '@/store/linear'
 import { isTerminal } from '@/store/runs'
 
@@ -129,7 +128,6 @@ function LinearPage({ client }: RouteProps & { client: Api }) {
   const refused = status?.refused === true
   const issues = read && 'issues' in read ? read.issues : null
   const filters = !noKey && !(refused && issues === null)
-  useHeaderPrimary(read !== null && 'error' in read)
   const retry = () => { setAttempt((n) => n + 1); void loadLinear(useStore, client) }
   const subtitle = read && 'error' in read ? undefined : status?.organization ? `Assigned to you · ${status.organization}` : 'Assigned to you'
 

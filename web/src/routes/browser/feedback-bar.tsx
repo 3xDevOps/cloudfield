@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils'
 import { receipt, refusal, useAgentSend } from '@/routes/diff/agent-send'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { useStore } from '@/store'
-import { useCapability, useHeaderPrimary } from '@/store/hooks'
+import { useCapability } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import { feedback, feedbackMessage, logKey, noteText, patchFeedback, summary, updateNote, useFeedback, written, type Feedback, type Note } from './feedback'
 
@@ -38,7 +38,6 @@ export function FeedbackBar({ run, agent, agentName }: { run: RunRecord; agent: 
   const cap = useCapability()
   const [discarding, setDiscarding] = useState(false)
   const confirmed = notes.filter((note) => note.kind === 'screenshot' || note.body).length + logs.length
-  useHeaderPrimary(confirmed > 0)
 
   const deliver = async () => {
     const taken = feedback(run.id)

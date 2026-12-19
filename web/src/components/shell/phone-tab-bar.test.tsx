@@ -48,7 +48,7 @@ describe('phone tab bar', () => {
     render(<PhoneTabBar />)
     const point = 0.37
     const pressed = tabAt(point)
-    expect(pressed.textContent).toBe('New')
+    expect(pressed.textContent).toBe('New session')
     press(pressed)
     act(() => useStore.setState({ capabilities: everything, linkStatus: linked }))
     const lifted = tabAt(point)
@@ -62,7 +62,7 @@ describe('phone tab bar', () => {
     render(<PhoneTabBar />)
     const point = 0.7
     const pressed = tabAt(point)
-    expect(pressed.textContent).toBe('New')
+    expect(pressed.textContent).toBe('New session')
     press(pressed)
     setRole('collaborator')
     const lifted = tabAt(point)
@@ -147,7 +147,7 @@ describe('phone tab bar', () => {
     render(<PhoneTabBar />)
     expect(screen.queryByRole('button', { name: 'Assistant' })).toBeNull()
     const cells = [...screen.getByRole('list').children]
-    expect(cells.map((li) => li.textContent)).toEqual(['Needs you', 'Sessions', 'New', '', 'More'])
+    expect(cells.map((li) => li.textContent)).toEqual(['Needs you', 'Sessions', 'New session', '', 'More'])
     expect(cells[3]!.getAttribute('aria-hidden')).toBe('true')
   })
 })

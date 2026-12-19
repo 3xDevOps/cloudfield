@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { ConnectionLine, useConnectionProblem } from '@/components/shell/connection'
-import { PaneHeader } from '@/components/ui/pane-header'
+import { type Crumb, PaneHeader } from '@/components/ui/pane-header'
 import { useIsMobile } from '@/lib/breakpoints'
 import { useStore } from '@/store'
 
@@ -12,11 +12,14 @@ import { useStore } from '@/store'
  */
 export function ViewHeader({
   title,
+  parents,
   titleAdornment,
   subtitle,
   actions,
 }: {
   title: string
+  /** The crumbs before the title, nearest the root first. */
+  parents?: Crumb[]
   titleAdornment?: ReactNode
   subtitle?: ReactNode
   actions?: ReactNode
@@ -34,10 +37,11 @@ export function ViewHeader({
   }
   const stateLine = !mobile && problem
     ? <ConnectionLine />
-    : !mobile && (typeof subtitle === 'string' ? <span className="truncate text-ui-sm text-muted">{subtitle}</span> : subtitle)
+    : !mobile && (typeof subtitle === 'string' ? <span className="truncate">{subtitle}</span> : subtitle)
   return (
     <PaneHeader
       title={mobile ? <span className="sr-only">{title}</span> : title}
+      parents={mobile ? undefined : parents}
       stateLine={stateLine || undefined}
       viewSwitch={titleAdornment}
       actions={actions}
