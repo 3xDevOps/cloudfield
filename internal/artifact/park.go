@@ -38,7 +38,7 @@ func (s *Folder) SavePark(ctx context.Context, p Park, disk io.Reader) (Park, er
 }
 
 // RestorePark returns a private, verified raw image. The caller removes
-// it once the checkout has its own backing file or export has finished.
+// it once the checkout has its own backing file.
 func (s *Folder) RestorePark(ctx context.Context, p Park, dir string) (string, error) {
 	defer s.Hold()()
 	if p.Checkout == "" {
@@ -57,4 +57,31 @@ func (s *Folder) RestorePark(ctx context.Context, p Park, dir string) (string, e
 		return "", errors.Join(err, os.Remove(f.Name()))
 	}
 	return f.Name(), nil
+}
+
+// ExportPark verifies the whole disk before returning a reader. A second
+// pass verifies each block again while streaming, without staging a raw
+// copy on the controller.
+func (s *Folder) ExportPark(ctx context.Context, p Park) (io.ReadCloser, error) {
+	release := s.Hold()
+	m, err := s.diskManifest(ctx, p.Point, "park", p.Checkout)
+	if err == nil {
+		err = s.walkDisk(ctx, m, nil)
+	}
+	if err != nil {
+		release()
+		return nil, err
+	}
+	r, w := io.Pipe()
+	go func() {
+		defer release()
+		stop := context.AfterFunc(ctx, func() { _ = w.CloseWithError(ctx.Err()) })
+		defer stop()
+		err := s.walkDisk(ctx, m, func(block []byte, _ int64, _ bool) error {
+			_, err := w.Write(block)
+			return err
+		})
+		_ = w.CloseWithError(err)
+	}()
+	return r, nil
 }

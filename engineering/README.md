@@ -14,6 +14,7 @@ under `docs/`. Put new contributor guides here and add them to this index.
 
 ## Build and test
 
+- [Check contributions](contributions/README.md).
 - [Choose a test suite](testing.md#which-suite-to-run) and
   [capture PR screenshots](testing.md#pictures-for-a-pull-request).
 - [Add an agent or an adapter](adapters.md).

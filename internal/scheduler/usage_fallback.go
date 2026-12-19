@@ -670,6 +670,12 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 	stop := func(cause string) (usageOutcome, string) {
 		return usageNoFallback, m.cannotContinue(fromName, cause)
 	}
+	s.mu.Lock()
+	shared := entry.sharedVMRefusalLocked("change account")
+	s.mu.Unlock()
+	if shared != "" {
+		return stop(shared)
+	}
 	if run.Harness == "codex" && from.Login.Added() {
 		return stop("a named Codex login cannot change during a session. Start a new session to use another login")
 	}

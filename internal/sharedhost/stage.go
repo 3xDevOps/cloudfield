@@ -1,16 +1,12 @@
 package sharedhost
 
 import (
-	"bytes"
-	"errors"
 	"fmt"
-	"io"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
 )
@@ -45,72 +41,7 @@ func ByDigest(image string, staged []string) error {
 // disk images, where a secret may rest. It follows no link and reads
 // regular files only.
 func FindSecret(root string, values [][]byte, skip func(rel string) bool) ([]string, error) {
-	longest := 0
-	for _, v := range values {
-		if len(v) == 0 {
-			return nil, errors.New("shared host: an empty value is in every file")
-		}
-		longest = max(longest, len(v))
-	}
-	var found []string
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		if rel != "." && skip(rel) {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		holds, err := fileHolds(path, values, longest)
-		if err != nil {
-			return err
-		}
-		if holds {
-			found = append(found, rel)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("shared host: search %s: %w", root, err)
-	}
-	return found, nil
-}
-
-// fileHolds reads path in blocks that overlap by the longest value, so
-// one that spans two blocks is still found.
-func fileHolds(path string, values [][]byte, longest int) (bool, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = file.Close() }()
-	block := make([]byte, 0, 1<<20+longest)
-	for {
-		n, err := file.Read(block[len(block):cap(block)])
-		block = block[:len(block)+n]
-		for _, v := range values {
-			if bytes.Contains(block, v) {
-				return true, nil
-			}
-		}
-		if err == io.EOF {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		keep := min(len(block), longest-1)
-		block = append(block[:0], block[len(block)-keep:]...)
-	}
+	return disk.FilesHolding(root, values, skip)
 }
 
 // KeyAtRest refuses a machine whose /etc/crypttab, given as crypttab,

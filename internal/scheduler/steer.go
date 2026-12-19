@@ -545,6 +545,9 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 		}
 		break
 	}
+	if err := s.endHelperOfEnded(ctx, run); err != nil {
+		return "", err
+	}
 	ctx, release, err := s.holdRun(ctx, run)
 	if err != nil {
 		return "", err
@@ -1011,6 +1014,7 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 	entry.resuming = acp
 	s.mu.Unlock()
 	s.setPaused(entry, false)
+	s.helperEndsDue(ctx, run)
 	terminalsErr := s.RecoverDevelopmentTerminals(ctx, run)
 	var packErr error
 	if acp {

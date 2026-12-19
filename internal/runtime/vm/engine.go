@@ -119,10 +119,13 @@ type engine struct {
 	// its context (lockCtx).
 	locks   map[string]chan struct{}
 	helpers map[string]helper
-	gits    map[string]*guest.Git
-	booting map[string]bool
-	fresh   map[string]bool
-	capture map[string]bool
+	// helperEnv is the environment of each session helper's main process,
+	// by its runtime ID, which every later process of the helper gets too.
+	helperEnv map[runtime.ID][]string
+	gits      map[string]*guest.Git
+	booting   map[string]bool
+	fresh     map[string]bool
+	capture   map[string]bool
 	// captured holds each VM from BootForCapture until EndCapture.
 	captured map[string]bool
 	events   map[string]runtime.MemoryEvents
@@ -155,7 +158,7 @@ type engine struct {
 func newEngine(cfg Config, u units, dial func(string) (helper, error)) *engine {
 	return &engine{
 		cfg: cfg, root: filepath.Join(cfg.DataDir, "vm"), units: u, dial: dial, dialGit: guest.DialGit, run: runCommand,
-		locks: map[string]chan struct{}{}, helpers: map[string]helper{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
+		locks: map[string]chan struct{}{}, helpers: map[string]helper{}, helperEnv: map[runtime.ID][]string{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
 		fresh: map[string]bool{}, capture: map[string]bool{}, captured: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, helperRelays: map[string]map[uint32]*helperRelay{}, reserved: map[int]bool{},
 		frozenAt: map[string]time.Time{}, hostHasID: hostHasID,
 		startPriority: map[string]*time.Timer{}, startPriorityLimit: startPriorityLimit, controlWait: devexec.StartupTimeout,
@@ -380,6 +383,9 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 			return "", err
 		}
 	}
+	if err = e.keepValues(rec); err != nil {
+		return "", err
+	}
 	if err = e.store(rec); err != nil {
 		return "", err
 	}
@@ -601,10 +607,11 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	for i, d := range rec.ProgramDisks {
 		programs[i] = guest.Mount{Volume: guest.VolumeProgram, Source: strconv.Itoa(i), Target: d.Target, ReadOnly: true}
 	}
+	rec.Helpers = (e.cfg.Helpers || rec.Helpers) && rec.session()
 	cfg := guest.Config{
 		Hostname: rec.Key, Mounts: slices.Concat(p.mounts, programs), Checkouts: checkouts, Sockets: p.sockets, Serves: rec.Serves, Loopbacks: p.loopbacks,
 		MemoryLimit: uint64(rec.MemoryMiB) << 20, Swap: uint64(swapBytes(cmp.Or(rec.SwapMiB, rec.MemoryMiB), rec.NoSwap)), Bare: rec.Kind == vmkind.Bare,
-		Helpers: e.cfg.Helpers && rec.session(),
+		Helpers: rec.Helpers,
 	}
 	if rec.Browser.Path != "" {
 		cfg.Serves = append(cfg.Serves, guest.Socket{Port: guest.BrowserPort, Path: guest.BrowserSocket})
@@ -839,6 +846,10 @@ func (e *engine) stopUnit(ctx context.Context, key string) error {
 }
 
 func (e *engine) boot(ctx context.Context, rec *record) error {
+	env, err := e.env(rec)
+	if err != nil {
+		return err
+	}
 	h, err := e.helper(rec.Key)
 	if err != nil {
 		return err
@@ -862,7 +873,7 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 		if rec.Sudo {
 			allow = "sudo"
 		}
-		home := cmp.Or(runtime.EnvValue(rec.Env, "HOME"), "/")
+		home := cmp.Or(runtime.EnvValue(env, "HOME"), "/")
 		code, out, prepErr := e.runAsRoot(upCtx, h, rec, []string{"/bin/sh", "-c", runtime.UserScript, "aether-user", rec.User, home, allow})
 		if _, noShell := errors.AsType[*guest.StartError](prepErr); noShell {
 			return fmt.Errorf("vm runtime: prepare user %s: %w: %w", rec.User, prepErr, runtime.ErrUnstartableImage)
@@ -953,7 +964,7 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 	e.setFlag(e.booting, rec.Key, true)
 	bootSteps, err := h.Boot(upCtx, guest.BootSpec{
 		Main: guest.ProcessSpec{
-			ID: guest.MainID, Argv: argv, Env: rec.Env, User: rec.User, Dir: rec.WorkingDir, TTY: tty,
+			ID: guest.MainID, Argv: argv, Env: env, User: rec.User, Dir: rec.WorkingDir, TTY: tty,
 			NoNewPrivileges: !rec.Sudo,
 		},
 		SetupScript: script, NestedDocker: rec.NestedDocker, PidsLimit: rec.PidsLimit,
@@ -961,7 +972,7 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 	e.setFlag(e.booting, rec.Key, false)
 	var setup *guest.SetupError
 	if errors.As(err, &setup) {
-		return &runtime.SetupError{ExitCode: setup.ExitCode, Output: runtime.SetupOutput(setup.Output, setup.Cut, runtime.SecretValues(rec.SecretEnv, rec.Env))}
+		return &runtime.SetupError{ExitCode: setup.ExitCode, Output: runtime.SetupOutput(setup.Output, setup.Cut, runtime.SecretValues(rec.SecretEnv, env))}
 	}
 	if _, noMain := errors.AsType[*guest.StartError](err); noMain {
 		return stopped(fmt.Errorf("vm runtime: boot VM %s: %w: %w", rec.Key, err, runtime.ErrUnstartableImage))

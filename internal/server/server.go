@@ -244,8 +244,13 @@ type Config struct {
 	// SessionSizes is session-sizes, the sizes a session VM may restart
 	// at, and AgentSizeLine agent-size-limit, the largest an agent takes
 	// for itself.
-	SessionSizes    []scheduler.Size
-	AgentSizeLine   string
+	SessionSizes  []scheduler.Size
+	AgentSizeLine string
+	// SharedHelpers is shared-helpers: a session's VM runs its subsessions
+	// beside the session where the scheduler places them there, at most
+	// HelpersPerVM in one VM. Off, every subsession gets a VM of its own.
+	SharedHelpers   bool
+	HelpersPerVM    int
 	RunSleepAfter   time.Duration
 	VMSleepAfter    time.Duration
 	VMUnloadAfter   time.Duration
@@ -487,7 +492,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			for i, m := range members {
 				ids[i] = string(m.ID)
 			}
-			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases)
+			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases, cfg.SharedHelpers)
 			if vmErr != nil {
 				return nil, vmErr
 			}
@@ -721,6 +726,10 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		LimitNotices:         cfg.LimitNotices,
 		Sizes:                cfg.SessionSizes,
 		AgentSizeLine:        cfg.AgentSizeLine,
+		Helpers:              sharedHelpers(s.rt),
+		PlaceHelpers:         cfg.SharedHelpers,
+		HelperRoom:           cfg.HelpersPerVM,
+		HelperSlots:          s.db,
 		RunSleepAfter:        cfg.RunSleepAfter,
 		VMSleepAfter:         cfg.VMSleepAfter,
 		VMUnloadAfter:        cfg.VMUnloadAfter,

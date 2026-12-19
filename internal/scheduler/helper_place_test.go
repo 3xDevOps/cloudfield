@@ -1,0 +1,93 @@
+package scheduler
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
+)
+
+// sharedPlacing is a subsession that runs beside its parent: every case of
+// TestPlaceHelper changes one thing of it.
+func sharedPlacing() helperPlacing {
+	return helperPlacing{
+		Enabled: true,
+		Parent: &domain.Run{
+			ID: "run-parent", MemberID: "mem-owner", AccountMemberID: "mem-account", AccountLogin: "work", HomeMemberID: "mem-owner",
+			Harness: "claude", Mode: domain.LaunchACP, Permission: domain.PermissionIsolated,
+		},
+		Owner: "mem-owner", Account: domain.Account{Member: "mem-account", Login: "work"}, Harness: "claude", Mode: domain.LaunchACP, Permission: domain.PermissionIsolated,
+		Guest:  guestSays(guest.Info{Helpers: true, HelperKeepers: true, HelperLacks: []string{guest.HelperLacksDocker, guest.HelperLacksLiveDiff}}, nil),
+		Placed: 1, Room: 4, MaxLive: 8,
+	}
+}
+
+func guestSays(info guest.Info, err error) func() (guest.Info, error) {
+	return func() (guest.Info, error) { return info, err }
+}
+
+func TestPlaceHelper(t *testing.T) {
+	t.Parallel()
+	if reason := placeHelper(sharedPlacing()); reason != "" {
+		t.Fatalf("a helper of its parent's owner, login and agent got a VM of its own: %s", reason)
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*helperPlacing)
+		want   string
+	}{
+		{"the switch is off", func(p *helperPlacing) { p.Enabled = false }, "off on this server"},
+		{"the parent's VM is elsewhere", func(p *helperPlacing) { p.Parent.Machine = "host-2" }, "another machine"},
+		{"a handed-off parent", func(p *helperPlacing) { p.Parent.HomeMemberID = "mem-before" }, "handed to its owner"},
+		{"another owner", func(p *helperPlacing) { p.Owner = "mem-other" }, "another owner"},
+		{"another account", func(p *helperPlacing) { p.Account.Member = "mem-other" }, "another account"},
+		{"another login, as after a fallback", func(p *helperPlacing) { p.Account.Login = "spare" }, "another login"},
+		{"the default login beside an added one", func(p *helperPlacing) { p.Account.Login = "" }, "another login"},
+		{"another agent", func(p *helperPlacing) { p.Harness = "codex" }, "another agent"},
+		{"a Standard subsession", func(p *helperPlacing) { p.Mode = domain.LaunchTUI }, "only an Enhanced subsession"},
+		{"a Standard parent", func(p *helperPlacing) { p.Parent.Mode = domain.LaunchTUI }, "only an Enhanced subsession"},
+		{"another permission", func(p *helperPlacing) { p.Permission = domain.PermissionDefault }, "another permission"},
+		{"a carried parent", func(p *helperPlacing) { p.Carried = true }, "carried session"},
+		{"a parent with extra repositories", func(p *helperPlacing) { p.Parent.Extras = []domain.RunRepo{{}} }, "extra repositories"},
+		{"an agent not for a shared VM", func(p *helperPlacing) { p.AgentErr = errors.New("not for a shared VM: its login") }, "not for a shared VM"},
+		{"a guest that cannot be asked", func(p *helperPlacing) { p.Guest = guestSays(guest.Info{}, errors.New("the VM is asleep")) }, "the VM is asleep"},
+		{"a guest without the capability", func(p *helperPlacing) { p.Guest = guestSays(guest.Info{}, nil) }, "runs no helpers"},
+		{"a guest without a directory for the keeper", func(p *helperPlacing) { p.Guest = guestSays(guest.Info{Helpers: true}, nil) }, "no directory that only root writes"},
+		{"a guest that gives a helper no Docker, under a parent with Docker", func(p *helperPlacing) {
+			p.Permission, p.Parent.Permission = domain.PermissionDefault, domain.PermissionDefault
+		}, "gives a helper no docker"},
+		{"no room", func(p *helperPlacing) { p.Placed = 4 }, "no room"},
+		{"the live-helper limit", func(p *helperPlacing) { p.Room, p.Placed = 64, 8 }, "may have live"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := sharedPlacing()
+			tc.change(&p)
+			if reason := placeHelper(p); !strings.Contains(reason, tc.want) {
+				t.Fatalf("placeHelper = %q, want a reason with %q", reason, tc.want)
+			}
+		})
+	}
+}
+
+// A guest that hides nothing from a helper still gets none beside a session
+// whose processes can become root: Root has sudo, Default the sudo gate, and
+// both run nested Docker.
+func TestNoHelperBesideASessionThatCanBecomeRoot(t *testing.T) {
+	t.Parallel()
+	for _, permission := range []domain.Permission{domain.PermissionRoot, domain.PermissionDefault} {
+		p := sharedPlacing()
+		p.Guest = guestSays(guest.Info{Helpers: true, HelperKeepers: true}, nil)
+		p.Permission, p.Parent.Permission = permission, permission
+		if reason := placeHelper(p); !strings.Contains(reason, "can become root") {
+			t.Fatalf("placeHelper beside a %s session = %q, want a VM of its own for root", permission, reason)
+		}
+	}
+	p := sharedPlacing()
+	p.Guest = guestSays(guest.Info{Helpers: true, HelperKeepers: true}, nil)
+	if reason := placeHelper(p); reason != "" {
+		t.Fatalf("placeHelper beside an Isolated session = %q, want it shared", reason)
+	}
+}

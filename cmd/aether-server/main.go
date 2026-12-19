@@ -389,6 +389,8 @@ type serveOptions struct {
 	agentUpdate          *bool
 	gitView              *bool
 	limitNotices         *bool
+	sharedHelpers        *bool
+	helpersPerVM         *int
 	sleepWaiting         *bool
 	terminalWaits        *bool
 	sessionSizes         sessionSizesValue
@@ -473,6 +475,9 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"sizes with more memory a session VM may restart at, as comma-separated names mem-<n> for n GiB, such as mem-16,mem-32 (default none: no session changes size)")
 	o.agentSizeLimit = fs.String("agent-size-limit", "",
 		"the largest of -session-sizes a session's agent takes for itself while no person is attached to the session (default none: a person allows each change)")
+	o.sharedHelpers = fs.Bool("shared-helpers", false,
+		"run a subsession beside its session, in the session's VM, where the two may share one; a server restart interrupts a subsession that runs this way; off gives every subsession a VM of its own")
+	o.helpersPerVM = fs.Int("helpers-per-vm", 4, "with shared-helpers, how many subsessions one session's VM holds beside the session, from 1 to 64")
 	o.stallThreshold = fs.Duration("stall-threshold", 0,
 		"how long a session may go with no output and no file changes before it parks needs-attention (0 = 10m)")
 	o.firstEventGrace = fs.Duration("first-event-grace", 0,
@@ -569,6 +574,9 @@ func serve(args []string) error {
 	if *o.assistantActions && !*o.assistantAccess {
 		return errors.New("-assistant-actions needs -assistant-access: turn both on, or neither")
 	}
+	if *o.sharedHelpers && (*o.helpersPerVM < 1 || *o.helpersPerVM > 64) {
+		return fmt.Errorf("-helpers-per-vm %d: want a number from 1 to 64", *o.helpersPerVM)
+	}
 
 	var harnesses map[string]scheduler.HarnessSpec
 	if *o.agentDefinitions != "" {
@@ -657,6 +665,9 @@ func serve(args []string) error {
 		TerminalWaits: *o.terminalWaits,
 		SessionSizes:  sizes,
 		AgentSizeLine: *o.agentSizeLimit,
+
+		SharedHelpers: *o.sharedHelpers,
+		HelpersPerVM:  *o.helpersPerVM,
 
 		// The one place a process is granted the right to replace itself
 		// and to ask systemd for a restart. Nothing else supplies it, so
