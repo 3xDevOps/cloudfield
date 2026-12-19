@@ -192,10 +192,22 @@ test('five parked checkouts stay inside the phone screen, and a touch scroll rea
     await expect(exports.last()).not.toBeInViewport()
     await small.screenshot({ path: testInfo.outputPath('parked-checkouts-five-390.png'), animations: 'disabled' })
 
-    const first = (await box(small).getByText(five[0].reason, { exact: true }).boundingBox())!
+    // The finger stays inside the list's own box, read from the page without moving it.
+    const list = await exports.first().evaluate((el) => {
+      let node = el.parentElement!
+      while (getComputedStyle(node).overflowY !== 'auto') node = node.parentElement!
+      const { left, top, bottom } = node.getBoundingClientRect()
+      return { x: left + 24, top: top + 24, bottom: bottom - 24 }
+    })
     const finger = await phone.newCDPSession(small)
-    for (let swipe = 0; swipe < 10 && !(await inView(exports.last())); swipe++) {
-      await finger.send('Input.synthesizeScrollGesture', { x: first.x + first.width / 2, y: first.y + first.height / 2, yDistance: -200, gestureSourceType: 'touch' })
+    for (let swipe = 0; swipe < 15 && !(await inView(exports.last())); swipe++) {
+      await finger.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: list.x, y: list.bottom, id: 1 }] })
+      for (let step = 1; step <= 10; step++) {
+        await finger.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: list.x, y: list.bottom - (list.bottom - list.top) * step / 10, id: 1 }] })
+        await small.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+      }
+      await finger.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await small.waitForTimeout(300)
     }
     await expect(exports.last()).toBeInViewport({ ratio: 1 })
     await expect(summary).toBeInViewport({ ratio: 1 })
