@@ -184,6 +184,10 @@ func TestAHelperInATeamsVMGetsNamedValuesNoRecordHolds(t *testing.T) {
 	if err := start(env, []string{"TOKEN"}); err != nil {
 		t.Fatal(err)
 	}
+	// A cleanup leaves a helper whose environment is not kept.
+	if kept, err := r.HelperEnvKept(id); err != nil || !kept {
+		t.Fatalf("the placed helper's environment is kept = %v, %v; want kept", kept, err)
+	}
 	files()
 	if rec := mustLoad(t, h.engine, key); !slices.Equal(rec.HelperEnv["run-b"], []string{"AETHER_RUN_ID=run-b", "TOKEN", "GOCACHE=/cache/go-build"}) {
 		t.Fatalf("the record keeps %v for the helper, want its secret variable by name and the plain one whole", rec.HelperEnv["run-b"])

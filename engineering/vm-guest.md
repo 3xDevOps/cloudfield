@@ -2631,7 +2631,9 @@ start refuses that start.
 A team's VM whose data disk no longer holds its values as written, or
 has no such file, starts no process (`runtime.ErrValuesChanged`), so no
 commit runs in a helper beside its session. A saving end counts that try
-as it counts one git refused, by the rule under the end's order above.
+as it counts one git refused, by the rule under the end's order above. A
+cleanup counts no tries: one whose VM's values change between its
+publish and its commit repeats until the subsession or its session ends.
 
 A server that starts takes up the sessions first and reads, from the rows
 that are not `removed`, which runs are helpers beside each. It then takes
