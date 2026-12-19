@@ -11,6 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -134,7 +135,8 @@ func (s *Scheduler) endLeftStarts(ctx context.Context, left []*store.HelperSlot)
 // neither its session nor its subsession and the session has ended: no end
 // is pending that would close it, and the VM the helper was in runs no
 // more, so what the helper had not parked went with it. A place it cannot
-// tell that of stays.
+// tell that of stays, as does one whose session's VM the runtime still
+// knows.
 func (s *Scheduler) closeLostPlace(ctx context.Context, slot *store.HelperSlot) {
 	s.mu.Lock()
 	held := s.runs[slot.Host] != nil || s.runs[slot.Run] != nil
@@ -145,6 +147,13 @@ func (s *Scheduler) closeLostPlace(ctx context.Context, slot *store.HelperSlot) 
 	host, err := s.cfg.Store.GetRun(ctx, slot.Host)
 	if err == nil && (!host.Status.Terminal() || elsewhere(host)) {
 		return
+	}
+	if err == nil {
+		// An ended session may still have a VM the runtime knows, and the
+		// helper in it.
+		if _, findErr := s.cfg.Runtime.FindByCreationKey(ctx, string(slot.Host)); !errors.Is(findErr, runtime.ErrNotFound) {
+			return
+		}
 	}
 	var ended helperEnded
 	var up bool
