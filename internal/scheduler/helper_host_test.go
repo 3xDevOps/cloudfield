@@ -1009,3 +1009,30 @@ func TestAnEndFinishesARemovalThatFailedMidway(t *testing.T) {
 		t.Fatalf("session = %+v, %v; want ended", got, err)
 	}
 }
+
+// The timed release of a finished session takes neither a subsession
+// beside its session nor the session it runs beside, whatever their clocks
+// say: asleep, past their time and with a conversation to reopen, each is
+// held by the VM it shares.
+func TestATimedReleaseTakesNoSessionThatSharesAVM(t *testing.T) {
+	t.Parallel()
+	e, _, _, parent, child := withHelper(t)
+	now := time.Now().UTC()
+	at := now.Add(-2 * time.Hour)
+	for run, want := range map[domain.RunID]string{
+		parent.ID: "F3: a subsession runs beside it, in its sandbox",
+		child.ID:  "F3: a subsession that runs beside its session, with no sandbox of its own",
+	} {
+		e.sched.mu.Lock()
+		entry := e.sched.runs[run]
+		activity, timed, used, asleep, session := entry.activity, entry.timed, entry.lastUsed, entry.asleepSince, entry.agentSessionID
+		entry.activity, entry.timed, entry.lastUsed, entry.asleepSince = domain.ActivityFinished, timedClock{Finished: at}, at, at
+		entry.agentSessionID = "conversation-1"
+		due, hold := judgeTimed(e.sched.timedFactsLocked(entry, timedRead{rule: timedFinished, after: time.Hour, resumes: true}), now)
+		entry.activity, entry.timed, entry.lastUsed, entry.asleepSince, entry.agentSessionID = activity, timed, used, asleep, session
+		e.sched.mu.Unlock()
+		if due.IsZero() || now.Before(due) || hold != want {
+			t.Errorf("timed release of %s: due %v, held by %q; want it past its time and held by %q", run, due, hold, want)
+		}
+	}
+}
