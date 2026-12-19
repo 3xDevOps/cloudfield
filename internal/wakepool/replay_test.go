@@ -331,3 +331,35 @@ func TestRestoreRefusesWaitsThatDoNotFit(t *testing.T) {
 		}
 	}
 }
+
+// An unattended wake comes first and a person's wake second, both at the
+// same instant. Once a person waits for the first too it goes first
+// again, whether or not the worker restarted in between.
+func TestTheOrderAttemptsCameInOutlastsARestart(t *testing.T) {
+	residents := []Resident{up(teamA, "busy"), sleeper(teamA, "first"), sleeper(teamB, "second")}
+	first, second := wake(teamA, "first", 1), wake(teamB, "second", 1)
+	first.Unattended = true
+	straight := newPool(t, 1, 1000, residents...)
+	wantWaits(t, acquire(t, straight, first), ReasonNoFloor)
+	wantWaits(t, acquire(t, straight, second), ReasonNoFloor)
+
+	restarted, err := New(Settings{CapacityMillicores: 500, FloorMillicores: 500, AllowanceThousandths: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.Restore(residents, nil, straight.Waiting()); err != nil {
+		t.Fatal(err)
+	}
+
+	first.Unattended = false
+	for name, p := range map[string]*Pool{"no restart": straight, "restart": restarted} {
+		wantWaits(t, acquire(t, p, first), ReasonNoFloor)
+		var order []string
+		for _, w := range p.Waiting() {
+			order = append(order, w.ID.Session)
+		}
+		if want := []string{"first", "second"}; !slices.Equal(order, want) {
+			t.Errorf("%s: attempts are listed %v, want %v", name, order, want)
+		}
+	}
+}
