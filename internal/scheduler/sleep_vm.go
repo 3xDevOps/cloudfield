@@ -448,7 +448,7 @@ var errLeftMemory = errors.New("the session's VM is no longer in memory")
 // holds entry.lifecycleMu and has reserved capacity.
 func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver runtime.SaveRuntime, inMemory bool) (woke, error) {
 	s.mu.Lock()
-	cid := entry.containerID
+	cid, halted := entry.containerID, entry.asleepHalted
 	s.mu.Unlock()
 	if run, runErr := s.cfg.Store.GetRun(ctx, entry.runID); runErr == nil {
 		s.resupplyCacheMount(ctx, run, cid)
@@ -458,7 +458,12 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	if err := s.clearForeignPack(ctx, entry); err != nil {
 		return woke{}, fmt.Errorf("clear the instructions file before the session runs again: %w", err)
 	}
-	restoreErr := saver.Restore(ctx, cid)
+	// Reusing a place permits taking up an existing guest only. A save
+	// can commit its snapshot before reporting a late stop error.
+	restoreErr := runtime.ErrNotSaved
+	if !inMemory || halted {
+		restoreErr = saver.Restore(ctx, cid)
+	}
 	if restoreErr == nil {
 		// As below: only a session saved with its processes frozen in the
 		// guest comes back frozen, and resuming any other fails.
@@ -489,6 +494,12 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 		return woke{restored: true, running: errors.Is(restoreErr, runtime.ErrNotSaved)}, nil
 	}
 	if inMemory {
+		// A capture stand-in holds its place until it actually stops.
+		if !info.Exited {
+			if err := s.cfg.Runtime.(runtime.ColdCaptureRuntime).StopCold(ctx, cid, s.cfg.StopGrace); err != nil {
+				return woke{}, fmt.Errorf("stop the capture VM before starting from disk: %w", err)
+			}
+		}
 		return woke{}, errLeftMemory
 	}
 	// A shutdown cut the restore short before the guest ran: its saved state
@@ -656,6 +667,9 @@ func (s *Scheduler) resaveAsleep(ctx context.Context, entry *supervised, saver r
 	defer s.markSaving(entry)()
 	detachErr := s.detachForSave(ctx, entry)
 	if err := saver.Save(ctx, cid); err != nil {
+		s.mu.Lock()
+		entry.asleepRunning, entry.asleepHalted = true, false
+		s.mu.Unlock()
 		return errors.Join(fmt.Errorf("save the session again: %w", err), detachErr)
 	}
 	return errors.Join(detachErr, s.recordSaved(entry, true, nil))
