@@ -4904,7 +4904,8 @@ CREATE UNIQUE INDEX helper_slots_place ON helper_slots (host_run_id, place) WHER
 	// v207: membership revisions. An identity's revision is replaced in
 	// the statement that binds it, moves it to another member, or changes
 	// its member's role, approval or merge state, so it commits or rolls
-	// back with that write. ADD COLUMN takes no random default: the
+	// back with that write. A merge also replaces the revisions the
+	// surviving member already had. ADD COLUMN takes no random default: the
 	// insert trigger fills new rows and the UPDATE fills existing ones.
 	`
 ALTER TABLE member_identities ADD COLUMN revision TEXT NOT NULL DEFAULT '';
@@ -4923,7 +4924,8 @@ END;
 CREATE TRIGGER membership_revision_member AFTER UPDATE OF role, pending, merged_into ON members
 WHEN NEW.role <> OLD.role OR NEW.pending <> OLD.pending OR NEW.merged_into <> OLD.merged_into
 BEGIN
-	UPDATE member_identities SET revision = lower(hex(randomblob(16))) WHERE member_id = NEW.id;
+	UPDATE member_identities SET revision = lower(hex(randomblob(16)))
+		WHERE member_id = NEW.id OR (NEW.merged_into <> OLD.merged_into AND member_id = NEW.merged_into);
 END;
 `,
 }

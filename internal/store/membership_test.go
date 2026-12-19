@@ -141,8 +141,12 @@ func TestMembershipRevisionMovesWithMerge(t *testing.T) {
 	}
 	mustBind(t, db, keep.ID, "2001")
 	mustBind(t, db, gone.ID, "2002")
+	bystander := mustMember(t, db, "bystander", domain.RoleCollaborator)
+	mustBind(t, db, bystander.ID, "2003")
 	seen := map[string]bool{}
+	mustChange(t, db, "2001", domain.RoleCollaborator, seen)
 	mustChange(t, db, "2002", domain.RoleCollaborator, seen)
+	unrelated := *mustMembership(t, db, "2003")
 
 	if err := db.CreateMergeCode(ctx, keep.ID, "code", now, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
@@ -162,9 +166,13 @@ func TestMembershipRevisionMovesWithMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustChange(t, db, "2002", survivor.Role, seen)
-	if got := mustMembership(t, db, "2001"); got == nil || got.Role != survivor.Role {
-		t.Fatalf("survivor's own account = %+v; want role %s", got, survivor.Role)
+	if survivor.Role != domain.RoleCollaborator {
+		t.Fatalf("the kept member's role = %s; want it unchanged", survivor.Role)
+	}
+	mustChange(t, db, "2002", domain.RoleCollaborator, seen)
+	mustChange(t, db, "2001", domain.RoleCollaborator, seen)
+	if got := *mustMembership(t, db, "2003"); got != unrelated {
+		t.Fatalf("another member's account after the merge = %+v; want %+v", got, unrelated)
 	}
 }
 
