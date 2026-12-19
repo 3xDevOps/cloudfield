@@ -30,7 +30,7 @@ function useParksKey(run: RunRecord): string | undefined {
   const cap = useCapability()
   const sandbox = run.sandbox
   const on = serves && cap.hasMethod('run.parks') && member === run.member_id &&
-    (sandbox?.state === 'none' || sandbox?.state === 'releasing' || (!sandbox && isTerminal(run.status)))
+    (sandbox?.state === 'none' || sandbox?.state === 'releasing' || sandbox?.state === 'ending' || (!sandbox && isTerminal(run.status)))
   return on ? `${member}:${run.id}` : undefined
 }
 
@@ -41,8 +41,8 @@ export function useParks(run: RunRecord): RunParks | undefined {
 }
 
 /**
- * Reads run.parks for the session's own member while the session has no sandbox or one being released, and again when
- * the returned function is called. The answer goes when the last reader of that member and session does.
+ * Reads run.parks for the session's own member while the session has no sandbox or one being released or closed, and
+ * again when the returned function is called. The answer goes when the last reader of that member and session does.
  */
 export function useParksReader(run: RunRecord): () => void {
   const key = useParksKey(run)

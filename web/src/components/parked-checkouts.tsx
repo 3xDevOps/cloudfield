@@ -9,6 +9,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { WorkGroup } from '@/components/ui/timeline'
 import { api, exportPark } from '@/lib/api'
 import { clockTime, formatBytes, message, timeAgo } from '@/lib/format'
+import { useMoreBelow } from '@/lib/hooks'
 import type { ParkedCheckout, RunParks } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useResumeAction } from '@/routes/run/resume-action'
@@ -37,12 +38,17 @@ export function ParkedCheckouts({ run, controls = true, className = '' }: { run:
   )
 }
 
-/** The folded row: its name and one fact, then the buttons, beside it where there is room and under everything where there is not. */
-function Row({ title, summary, actions, controls, failure, unfinished = false, children }: {
-  title: string; summary: string; actions: ReactNode; controls: boolean; failure: string; unfinished?: boolean; children: ReactNode
+/**
+ * The folded row: its name and one fact, then the buttons, beside it where there is room and under everything where there
+ * is not. `list` scrolls in a box of its own, so that any number of images leaves the rest of the banner on screen.
+ */
+function Row({ title, summary, actions, controls, failure, unfinished = false, list, children }: {
+  title: string; summary: string; actions: ReactNode; controls: boolean; failure: string; unfinished?: boolean; list?: ReactNode; children: ReactNode
 }) {
   const [open, setOpen] = useState(false)
   const panel = useId()
+  const scroller = useRef<HTMLDivElement>(null)
+  const more = useMoreBelow(scroller, open)
   useEffect(() => {
     if (failure) setOpen(true)
   }, [failure])
@@ -75,6 +81,12 @@ function Row({ title, summary, actions, controls, failure, unfinished = false, c
         {open && (
           <>
             {failure && <p role="alert" className="break-words text-state-failed">{failure}</p>}
+            {list && (
+              <div ref={scroller} data-more={more || undefined} className="max-h-[min(28dvh,16rem)] space-y-2 overflow-y-auto overscroll-contain pr-1 data-more:[mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]">
+                {list}
+              </div>
+            )}
+            {more && <p className="text-muted">Scroll for more</p>}
             {children}
           </>
         )}
@@ -85,13 +97,17 @@ function Row({ title, summary, actions, controls, failure, unfinished = false, c
 
 const ownerOnly = 'Only you, the session owner, can see or use this.'
 
+const totalSize = (parked: ParkedCheckout[]) => formatBytes(parked.reduce((sum, p) => sum + p.size, 0))
+
 function Parked({ run, parked, controls, reload }: { run: RunRecord; parked: ParkedCheckout[]; controls: boolean; reload: () => void }) {
   const { action: resume } = useResumeAction(run)
   const [failure, setFailure] = useState('')
-  const [confirming, setConfirming] = useState(false)
+  // The images Discard… asked about: the confirmation names and sends these, whatever the server is read to keep later.
+  const [asked, setAsked] = useState<ParkedCheckout[]>()
+  const changed = !!asked && (asked.length !== parked.length || asked.some((a) => !parked.some((p) => p.checkout === a.checkout && p.manifest === a.manifest)))
   const one = parked.length === 1
   const unreadable = parked.some((p) => !p.readable)
-  const size = formatBytes(parked.reduce((sum, p) => sum + p.size, 0))
+  const size = totalSize(parked)
   const save = (park: ParkedCheckout) => {
     setFailure('')
     exportPark(run.id, park, (said) => {
@@ -114,7 +130,7 @@ function Parked({ run, parked, controls, reload }: { run: RunRecord; parked: Par
       )}
       {(resume || one) && <span aria-hidden className="h-4 w-px bg-seam" />}
       <Button type="button" size="sm" variant="ghost" className="text-state-failed hover:not-aria-disabled:text-state-failed"
-        hint="Asks first, then deletes the parked checkout and the work only it holds" onClick={() => setConfirming(true)}>
+        hint="Asks first, then deletes the parked checkout and the work only it holds" onClick={() => setAsked(parked)}>
         Discard…
       </Button>
     </>
@@ -122,8 +138,8 @@ function Parked({ run, parked, controls, reload }: { run: RunRecord; parked: Par
   return (
     <>
       <Row title={one ? 'Checkout parked' : `${parked.length} checkouts parked`} summary={`${size} kept on the server`}
-        actions={actions} controls={controls} failure={failure}>
-        {parked.map((park) => <Image key={park.checkout} park={park} named={!one} onExport={one ? undefined : () => save(park)} />)}
+        actions={actions} controls={controls} failure={failure}
+        list={parked.map((park) => <Image key={park.checkout} park={park} named={!one} onExport={one ? undefined : () => save(park)} />)}>
         <p>
           {unreadable
             ? 'Resume starts a new sandbox from the last recorded commit, without an image the server could not read.'
@@ -134,14 +150,16 @@ function Parked({ run, parked, controls, reload }: { run: RunRecord; parked: Par
           {ownerOnly} The server keeps {one ? 'it' : 'them'} until you discard {one ? 'it' : 'them'}, a resumed sandbox&apos;s work is saved, or the session is deleted.
         </p>
       </Row>
-      {confirming && (
+      {asked && (
         <Confirm
-          title={one ? 'Discard the parked checkout?' : `Discard ${parked.length} parked checkouts?`}
-          description={`This deletes ${one ? `the ${size} disk image` : `the ${parked.length} disk images, ${size} in all,`} the server parked for this session. Work saved only there exists nowhere else and is deleted with it. The session's next sandbox starts from its last recorded commit. This cannot be undone.`}
-          action="Discard"
+          title={asked.length === 1 ? 'Discard the parked checkout?' : `Discard ${asked.length} parked checkouts?`}
+          description={changed
+            ? 'What the server keeps parked for this session changed while this was open. Close this, then press Discard… to see what it would delete now.'
+            : `This deletes ${asked.length === 1 ? `the ${totalSize(asked)} disk image` : `the ${asked.length} disk images, ${totalSize(asked)} in all,`} the server parked for this session. Work saved only there exists nowhere else and is deleted with it. The session's next sandbox then starts from Git, at its branch as it stands by then. The server refuses, and deletes nothing, if it still keeps a copy of the checkout that it cannot safely remove. This cannot be undone.`}
+          action={changed ? undefined : 'Discard'}
           pending="Discarding…"
-          onConfirm={() => api.runParksDiscard(run.id, parked).finally(reload)}
-          onClose={() => setConfirming(false)}
+          onConfirm={() => api.runParksDiscard(run.id, asked).finally(reload)}
+          onClose={() => setAsked(undefined)}
         />
       )}
     </>
@@ -209,7 +227,9 @@ function Incomplete({ run, incomplete, controls, reload }: {
         {incomplete.retrying
           ? 'The server is trying again now.'
           : `Retry tries now. The server retries by itself${incomplete.retry_at ? ` at ${clockTime(incomplete.retry_at)}` : ''}.`}{' '}
-        Resume does not skip the park: the new sandbox starts once parking finishes, and these disks stay on the server until then.
+        {run.sandbox?.state === 'ending'
+          ? 'Closing the session finishes once parking does, and these disks stay on the server until then.'
+          : 'Resume does not skip the park: the new sandbox starts once parking finishes, and these disks stay on the server until then.'}
       </p>
       <p className="text-muted">{ownerOnly}</p>
     </Row>
