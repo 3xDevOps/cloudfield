@@ -9,7 +9,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -264,5 +266,107 @@ func TestACleanupRemovesNothingBeforeItsParkedCommitIsPublished(t *testing.T) {
 	}
 	if got, err := e.db.GetRun(t.Context(), child.ID); err != nil || got.Status.Terminal() {
 		t.Fatalf("subsession after the cleanup = %+v, %v; want open", got, err)
+	}
+}
+
+// cleanedHelper is withHelper, with both sessions Isolated as the rule
+// that places a subsession asks, once the subsession reported, its
+// parent's agent read the report and the cleanup removed its tree.
+func cleanedHelper(t *testing.T) (e *testEnv, rt *acpRuntime, vms *fakeHelperVMs, parent, child *domain.Run) {
+	t.Helper()
+	vms = &fakeHelperVMs{guest: &fakeHelperGuest{}, mains: map[runtime.ID]runtime.ExecSpec{}}
+	e, rt = newACPEnv(t, func(cfg *Config) {
+		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = vms, true, 4
+		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
+		cfg.Egress = fakeEgress{}
+	})
+	vms.rt = rt.fakeRuntime
+	isolated := domain.LaunchOptions{Permission: domain.PermissionIsolated}
+	parent, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "lead the work", "fake", domain.LaunchACP, isolated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, parent.ID)
+	isolated.HelperHost = parent.ID
+	if child, err = e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, isolated); err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, child.ID)
+	waitItems(t, e.sched, child.ID, "the subsession's turn", turnEnded("end_turn", 1))
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.mu.Unlock()
+	e.helperReports(t, parent, child, "first", true)
+	if !e.cleaned(t, child.ID, time.Now().UTC().Add(16*time.Minute)) {
+		t.Fatalf("slot after the time = %+v, want removed", e.slot(t, child.ID))
+	}
+	return e, rt, vms, parent, child
+}
+
+// The next message to a subsession whose tree was removed places it
+// beside its session again, in a new life of its place, with its tree cut
+// from the commit the cleanup published.
+func TestACleanedSubsessionsNextMessageStartsItBesideItsSessionAgain(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := cleanedHelper(t)
+	first := e.slot(t, child.ID).Incarnation
+	before := len(vms.guest.made())
+
+	if err := e.sched.WakeRun(t.Context(), child.ID, e.member.ID); err != nil {
+		t.Fatalf("the start a message asks for after the cleanup: %v", err)
+	}
+	waitFor(t, "the subsession to be placed again", func() bool {
+		slot := e.slot(t, child.ID)
+		return slot.State == store.HelperPlaced && slot.Incarnation != first
+	})
+	if got, want := vms.guest.made()[before:], []string{"start", "cut " + string(child.ID)}; !slices.Equal(got, want) {
+		t.Fatalf("guest calls of the new start = %v, want %v", got, want)
+	}
+	vms.guest.mu.Lock()
+	spec := vms.guest.started[len(vms.guest.started)-1]
+	vms.guest.mu.Unlock()
+	if len(spec.Trees) != 1 || spec.Trees[0].Commit != "0a1b2c3" || spec.Ref.Incarnation == first {
+		t.Fatalf("the new start = %+v, want one tree at the published commit in a new life", spec)
+	}
+	waitFor(t, "the subsession to have a sandbox again", func() bool { return e.sched.Sandbox(child.ID).State != protocol.SandboxNone })
+	e.sched.mu.Lock()
+	host, entry := e.sched.runs[parent.ID], e.sched.runs[child.ID]
+	shares, helper := host.sharesVMLocked(), entry.helper != nil && !entry.gone
+	e.sched.mu.Unlock()
+	if !shares || !helper || e.rt.byName(string(child.ID)) != nil {
+		t.Fatalf("after the new start: session shares its VM %v, subsession a helper %v, a sandbox of its own %v", shares, helper, e.rt.byName(string(child.ID)) != nil)
+	}
+}
+
+// A cleaned subsession whose session has ended stays open, and its next
+// message gives it a sandbox of its own.
+func TestACleanedSubsessionWhoseSessionEndedStartsInASandboxOfItsOwn(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := cleanedHelper(t)
+	if err := e.sched.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the session to end", func() bool {
+		got, err := e.db.GetRun(t.Context(), parent.ID)
+		return err == nil && got.Status.Terminal()
+	})
+	if got, err := e.db.GetRun(t.Context(), child.ID); err != nil || got.Status.Terminal() {
+		t.Fatalf("subsession after its session ended = %+v, %v; want open", got, err)
+	}
+	before := len(vms.guest.made())
+
+	if err := e.sched.WakeRun(t.Context(), child.ID, e.member.ID); err != nil {
+		t.Fatalf("the start a message asks for after the session ended: %v", err)
+	}
+	waitFor(t, "the subsession's own sandbox", func() bool { return e.rt.byName(string(child.ID)) != nil })
+	waitFor(t, "the subsession to have a sandbox again", func() bool { return e.sched.Sandbox(child.ID).State != protocol.SandboxNone })
+	e.sched.mu.Lock()
+	helper := e.sched.runs[child.ID].helper != nil
+	e.sched.mu.Unlock()
+	if helper || len(vms.guest.made()) != before {
+		t.Fatalf("after the new start: still a helper %v, guest calls %v; want a session of its own and none", helper, vms.guest.made()[before:])
+	}
+	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
+		t.Fatalf("slot after the new start = %+v, want removed", slot)
 	}
 }

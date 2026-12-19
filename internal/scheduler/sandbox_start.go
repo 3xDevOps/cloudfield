@@ -299,7 +299,7 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 		refused = entry.endingErrLocked()
 	case entry.status.Terminal() || entry.finalizing || entry.killRequested || entry.ending > 0:
 		refused = fmt.Errorf("%w: the session is ending", ErrNoLiveEnvironment)
-	case entry.sharedVMRefusalLocked("start a new sandbox") != "":
+	case entry.sharesVMLocked():
 		refused = fmt.Errorf("%w: %s", ErrInvalidTransition, entry.sharedVMRefusalLocked("start a new sandbox"))
 	case entry.personPaused && ctx.Value(resuming{}) == nil:
 		refused = fmt.Errorf("%w: the session is paused; resume it to start its sandbox", ErrInvalidTransition)
@@ -421,6 +421,9 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		if err == nil {
 			return
 		}
+		s.mu.Lock()
+		s.dropHeldPlaceLocked(entry)
+		s.mu.Unlock()
 		clean := context.WithoutCancel(ctx)
 		s.finishStandard(clean, entry, open, err)
 		s.mu.Lock()
@@ -440,7 +443,16 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		}
 		err = s.startFailed(ctx, entry, err)
 	}()
-	if release == nil {
+	s.mu.Lock()
+	beside := entry.helper != nil
+	s.mu.Unlock()
+	if beside {
+		if beside, err = s.helperReturns(ctx, entry); err != nil {
+			return err
+		}
+	}
+	// A subsession that goes on beside its session takes no VM.
+	if release == nil && !beside {
 		awake, awakeErr := s.admitWake(ctx, domain.StartAsk{Run: entry.runID, Member: member, Unattended: ctx.Value(unattendedWake{}) != nil})
 		if awakeErr != nil {
 			return awakeErr
@@ -625,9 +637,12 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
-	if err = s.cfg.Git.StartDiffWatch(ctx, run.WorkspaceID, run.ID); err != nil {
-		s.stopKeepingHeld(context.WithoutCancel(ctx), driver, run.ID)
-		return s.failContainer(ctx, entry, cid, "start diff watch", err)
+	// A helper's tree is not watched: its work shows once it is parked.
+	if !beside {
+		if err = s.cfg.Git.StartDiffWatch(ctx, run.WorkspaceID, run.ID); err != nil {
+			s.stopKeepingHeld(context.WithoutCancel(ctx), driver, run.ID)
+			return s.failContainer(ctx, entry, cid, "start diff watch", err)
+		}
 	}
 	runtime.Step(ctx, "diff_watch")
 	s.mu.Lock()

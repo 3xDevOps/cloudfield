@@ -3,7 +3,9 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"math"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -146,4 +148,62 @@ func (s *Scheduler) cleanHelper(ctx context.Context, entry *supervised, report, 
 	if err != nil {
 		slog.Warn("scheduler: record the cleanup of a subsession's tree", "run", entry.runID, "error", err)
 	}
+}
+
+// helperReturns decides where entry, a subsession whose tree a cleanup
+// removed, gets its next sandbox, by the rule its launch was placed by. It
+// reports true with a place held beside its session, and false once entry
+// is a session that takes a VM of its own: the session ended, takes no
+// helper now, or moved the subsession's branch in its checkout, from which
+// the guest then cuts no tree.
+func (s *Scheduler) helperReturns(ctx context.Context, entry *supervised) (bool, error) {
+	s.mu.Lock()
+	host := entry.helper.host
+	s.mu.Unlock()
+	var reason string
+	if slots := s.cfg.HelperSlots; slots != nil {
+		slot, err := slots.GetHelperSlot(ctx, entry.runID)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+		case err != nil:
+			return false, err
+		case slot.State != store.HelperRemoved:
+			return false, fmt.Errorf("%w: the subsession still has a place in the VM of session %s", ErrInvalidTransition, slot.Host)
+		case slot.KeptRef != "":
+			reason = "the session moved or removed the subsession's branch in its checkout"
+		}
+	}
+	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
+	if err != nil {
+		return false, err
+	}
+	parent, err := s.cfg.Store.GetRun(ctx, host)
+	switch {
+	case reason != "":
+	case errors.Is(err, store.ErrNotFound) || err == nil && parent.Status.Terminal():
+		reason = "the session it ran beside has ended"
+	case err != nil:
+		return false, err
+	default:
+		// The subsession was among its parent's live ones all along.
+		reason = s.HelperPlacement(ctx, parent, run.MemberID, run.Account(), run.Harness, run.Mode, run.Permission, math.MaxInt)
+		if reason == "" && !s.holdHelperPlace(host) {
+			reason = "the session takes no subsession beside it now"
+		}
+	}
+	s.mu.Lock()
+	if reason == "" {
+		entry.helper.held = true
+	} else {
+		entry.helper = nil
+	}
+	err = s.writeSidecar(entry.sidecar())
+	s.mu.Unlock()
+	if err != nil {
+		return false, fmt.Errorf("record where the subsession starts again: %w", err)
+	}
+	if reason != "" {
+		slog.Info("scheduler: subsession starts again in a VM of its own", "run", entry.runID, "session", host, "reason", reason)
+	}
+	return reason == "", nil
 }
