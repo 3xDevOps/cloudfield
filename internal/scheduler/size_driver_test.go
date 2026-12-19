@@ -495,3 +495,81 @@ func TestASizeClaimsItsFullLimit(t *testing.T) {
 		t.Fatalf("after the size ended %d bytes are claimed, want %d", got, before)
 	}
 }
+
+// sizeClock probes the usage ledger's clock of run: which of sizes it
+// counts, empty when it counts none. Recording the size a clock has changes
+// nothing, and another size is refused.
+func (e *testEnv) sizeClock(t *testing.T, run domain.RunID, sizes ...string) string {
+	t.Helper()
+	ctx, now := t.Context(), e.sched.cfg.Now()
+	err := e.db.RecordSizeHeld(ctx, run, "probe", now)
+	if err == nil {
+		if err = e.db.RecordSizeHeld(ctx, run, "", now); err != nil {
+			t.Fatal(err)
+		}
+		return ""
+	}
+	for _, size := range sizes {
+		if err = e.db.RecordSizeHeld(ctx, run, size, now); err == nil {
+			return size
+		}
+	}
+	t.Fatalf("the clock of %s counts none of %v: %v", run, sizes, err)
+	return ""
+}
+
+// With usage recorded, the ledger counts a session VM at the size it
+// holds: the new size after a change, the same across a server restart,
+// and nothing once the VM is stopped and its agent's size ended.
+func TestTheLedgerCountsAVMAtTheSizeItHolds(t *testing.T) {
+	t.Parallel()
+	e, sr, c := sizeEnv(t, "mem-32", sleepsAtOnce, func(cfg *Config) { cfg.AwakeChanged = func(AwakeChange) {} })
+	ctx := t.Context()
+	sr.setAvailable(64 << 30)
+	cid := e.launchVM(t, sr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	e.sched.observeSizes(ctx)
+	if got := e.sizeClock(t, run, launchSize, "mem-32"); got != launchSize {
+		t.Fatalf("the clock of a launched VM counts %q, want the launch size", got)
+	}
+	if got, err := e.sched.SetRunSize(ctx, run, "", "mem-32", "the build needs it"); err != nil || got.Outcome != SizeAccepted {
+		t.Fatalf("the ask = %+v, %v", got, err)
+	}
+	if op := e.waitSizeOp(t, run); op.State != store.SizeOpDone {
+		t.Fatalf("the operation ended as %+v", op)
+	}
+	if got := e.sizeClock(t, run, launchSize, "mem-32"); got != "mem-32" {
+		t.Fatalf("the clock after the change counts %q, want mem-32", got)
+	}
+
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.cfg
+	cfg.PTY = newFakePTY()
+	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
+	s2, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s2.Close() })
+	s2.UseCoordination(c, filepath.Join(t.TempDir(), "bin"))
+	startScheduler(t, s2)
+	<-s2.RecoveryReady()
+	s2.observeSizes(ctx)
+	if got := e.sizeClock(t, run, launchSize, "mem-32"); got != "mem-32" {
+		t.Fatalf("the clock after a server restart counts %q, want mem-32 still", got)
+	}
+
+	waitFor(t, "the VM stopped instead of saved", func() bool {
+		s2.sleepIdle(ctx)
+		return containerState(e.container(t, run)) == "stopped" && s2.Sleep(run).AsleepSince != nil
+	})
+	if _, err = e.db.HeldSizeOp(ctx, run); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the size held after the stop: %v", err)
+	}
+	s2.observeSizes(ctx)
+	if got := e.sizeClock(t, run, launchSize, "mem-32"); got != "" {
+		t.Fatalf("the clock of a stopped VM counts %q, want none", got)
+	}
+}

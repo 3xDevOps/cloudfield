@@ -403,11 +403,30 @@ func TestTheUsageLedgerGetsASizeChangeWithItsOperation(t *testing.T) {
 	if len(got) != 1 || got[0].Run != run.ID || got[0].From != "base" || got[0].To != "mem-32" || !got[0].At.Equal(at.Add(10*time.Minute)) {
 		t.Fatalf("changes once done = %+v; want base to mem-32 once", got)
 	}
+	// A server restart that finds the VM holding its size adds nothing.
+	if err := db.RecoverSizeUsage(ctx, map[domain.RunID]string{run.ID: "mem-32"}, at.Add(30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got = changes(); len(got) != 1 {
+		t.Fatalf("changes after a restart = %+v; want the one", got)
+	}
 	if _, err := db.ReturnRunSize(ctx, run.ID, op.ID, false, true, at.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ReturnRunSize(ctx, run.ID, op.ID, true, true, at.Add(2*time.Hour)); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a second return: %v", err)
+	}
+	if err := db.RecoverSizeUsage(ctx, map[domain.RunID]string{}, at.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	held := map[string]time.Duration{}
+	for _, r := range readSizeUsage(t, db) {
+		if r.Held != nil {
+			held[r.Held.Size] += r.Held.End.Sub(r.Held.Start)
+		}
+	}
+	if len(held) != 2 || held["base"] != 10*time.Minute || held["mem-32"] != 50*time.Minute {
+		t.Fatalf("time held = %v; want 10m at base and 50m at mem-32, counted once across the restart", held)
 	}
 	got = changes()
 	if len(got) != 2 || got[1].From != "mem-32" || got[1].To != "base" || !got[1].At.Equal(at.Add(time.Hour)) {
