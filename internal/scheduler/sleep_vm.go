@@ -645,6 +645,9 @@ func (s *Scheduler) resaveAsleep(ctx context.Context, entry *supervised, saver r
 	defer s.markSaving(entry)()
 	detachErr := s.detachForSave(ctx, entry)
 	if err := saver.Save(ctx, cid); err != nil {
+		s.mu.Lock()
+		entry.asleepRunning, entry.asleepHalted = true, false
+		s.mu.Unlock()
 		return errors.Join(fmt.Errorf("save the session again: %w", err), detachErr)
 	}
 	return errors.Join(detachErr, s.recordSaved(entry, true))

@@ -843,3 +843,151 @@ func TestAScheduledStartKeepsItsPlaceUntilItsWaitIsOver(t *testing.T) {
 		t.Fatalf("the session the schedule's start named: %v", err)
 	}
 }
+
+func (e *testEnv) checkRunningSleeper(t *testing.T, run domain.RunID) {
+	t.Helper()
+	if got := e.awakeRuns(); len(got) != 1 || got[0] != run {
+		t.Errorf("awake sessions %v, want only %s", got, run)
+	}
+	other, err := e.sched.admitLaunch(t.Context(), domain.StartAsk{Member: e.member.ID})
+	other.release()
+	if !errors.Is(err, ErrAwakeLimit) {
+		t.Errorf("another launch with the VM still running: %v, want the awake limit", err)
+	}
+}
+
+func TestAwakeCountAfterFailedHalt(t *testing.T) {
+	t.Parallel()
+	p := &proofs{err: errors.New("one tree has no copy")}
+	e, vr := takebackEnv(t, p, true)
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
+	run := e.finishedAsleep(t, 2*time.Hour)
+	cid := e.cid(t, run)
+	if !vr.Halted(t.Context(), cid) || len(e.awakeRuns()) != 0 {
+		t.Fatal("a successful halt should free the place")
+	}
+	vr.setHaltErr(errors.New("no answer"))
+	e.takeBack(t, p, run, "F5: one tree has no copy")
+	if vr.Halted(t.Context(), cid) {
+		t.Fatal("the VM halted")
+	}
+	e.checkRunningSleeper(t, run)
+	vr.setHaltErr(nil)
+	e.waitAwake(t, e.sched, run, cid, vr)
+	if got := e.awakeRuns(); len(got) != 1 || got[0] != run {
+		t.Fatalf("awake after retry: %v", got)
+	}
+}
+
+func TestAwakeCountAfterFailedUnload(t *testing.T) {
+	t.Parallel()
+	p := &proofs{err: errors.New("one tree has no copy")}
+	e, vr := takebackEnv(t, p, true)
+	run := e.finishedAsleep(t, 2*time.Hour)
+	e.takeBack(t, p, run, "F5: one tree has no copy")
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
+	entry := e.entryOf(run)
+	vr.saveMu.Lock()
+	vr.saveErr = errors.New("cannot save")
+	vr.saveMu.Unlock()
+	haltErr := errors.New("cannot halt")
+	vr.setHaltErr(haltErr)
+	if err := e.sched.unloadIdle(t.Context(), entry); !errors.Is(err, haltErr) {
+		t.Fatalf("failed unload: %v", err)
+	}
+	e.checkRunningSleeper(t, run)
+	vr.setHaltErr(nil)
+	vr.saveMu.Lock()
+	vr.saveErr = nil
+	vr.saveMu.Unlock()
+	if err := e.sched.saveRecoveredAsleep(t.Context(), entry, vr); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.awakeRuns(); len(got) != 0 {
+		t.Fatalf("after save: %v", got)
+	}
+}
+
+func TestAwakeCountAfterFailedWatch(t *testing.T) {
+	t.Parallel()
+	t.Run("saved", func(t *testing.T) { checkWatchWake(t, nil) })
+	t.Run("save failed", func(t *testing.T) { checkWatchWake(t, errors.New("save unavailable")) })
+}
+
+func checkWatchWake(t *testing.T, saveErr error) {
+	t.Helper()
+	ctx := t.Context()
+	var git *watchFailGit
+	e, hr := newWaitEnv(t, time.Hour, false, func(cfg *Config) {
+		git = &watchFailGit{fakeGit: cfg.Git.(*fakeGit)}
+		cfg.Git = git
+	})
+	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	e.sleepRun(t, run)
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
+	other, err := e.sched.admitLaunch(ctx, domain.StartAsk{Run: "run-other", Member: e.member.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	git.fail.Store(true)
+	hr.saveMu.Lock()
+	hr.saveErr = saveErr
+	hr.saveMu.Unlock()
+	err = e.sched.WakeRun(ctx, run, e.member.ID)
+	other.release()
+	if err == nil || errors.Is(err, ErrAwakeLimit) || !strings.Contains(err.Error(), "diff watch") {
+		t.Fatalf("wake from memory with another place held: %v, want the watch failure", err)
+	}
+	if saveErr != nil && !errors.Is(err, saveErr) {
+		t.Fatalf("wake: %v, want the save failure", err)
+	}
+	if !hr.Halted(ctx, cid) && !hr.isSaved(cid) {
+		e.checkRunningSleeper(t, run)
+	} else if got := e.awakeRuns(); len(got) != 0 {
+		t.Errorf("stopped VM still counted: %v", got)
+	}
+	hr.saveMu.Lock()
+	hr.saveErr = nil
+	hr.saveMu.Unlock()
+	git.fail.Store(false)
+	if err = e.sched.WakeRun(ctx, run, e.member.ID); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if got := e.awakeRuns(); len(got) != 1 || got[0] != run {
+		t.Fatalf("after retry: %v", got)
+	}
+	e.sleepRun(t, run)
+	if got := e.awakeRuns(); len(got) != 0 {
+		t.Fatalf("after sleep: %v", got)
+	}
+}
+
+func TestAwakeCountSettlesWhenTheVMStops(t *testing.T) {
+	t.Parallel()
+	for _, stop := range []string{"exit", "halt"} {
+		t.Run(stop, func(t *testing.T) {
+			ctx := t.Context()
+			p := &proofs{err: errors.New("one tree has no copy")}
+			e, vr := takebackEnv(t, p, true)
+			run := e.finishedAsleep(t, 2*time.Hour)
+			cid := e.cid(t, run)
+			vr.setHaltErr(errors.New("no reply"))
+			e.takeBack(t, p, run, "F5: one tree has no copy")
+			vr.setHaltErr(nil)
+			e.sched.settleUnstopped(ctx)
+			if got := e.awakeRuns(); len(got) != 1 || got[0] != run {
+				t.Fatalf("before %s: %v", stop, got)
+			}
+			if stop == "exit" {
+				e.container(t, run).endProcess(137)
+			} else if err := vr.Halt(ctx, cid); err != nil {
+				t.Fatal(err)
+			}
+			e.sched.settleUnstopped(ctx)
+			if got := e.awakeRuns(); len(got) != 0 {
+				t.Fatalf("after %s: %v", stop, got)
+			}
+		})
+	}
+}

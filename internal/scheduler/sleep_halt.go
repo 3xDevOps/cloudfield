@@ -149,9 +149,6 @@ func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error)
 		return err
 	}
 	runtime.Step(ctx, "terminal")
-	s.mu.Lock()
-	entry.asleepRunning, entry.asleepHeld = false, false
-	s.mu.Unlock()
 	return s.recordAwake(entry)
 }
 

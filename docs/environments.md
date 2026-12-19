@@ -566,7 +566,8 @@ turn, a request or an operation under way is never put to sleep for
 another, and one that stays awake after all, as with a command in a
 terminal's foreground, leaves the next to sleep. A session that is being
 paused or put to sleep holds its awake session until its sandbox has
-stopped.
+stopped. If a VM fails to halt or wakes only partway, it still counts
+while its virtual CPUs run. Retrying the wake uses the same place.
 
 A free awake session goes to the starts that wait in one order, whichever
 way they were asked for: a person's start before an unattended one (a

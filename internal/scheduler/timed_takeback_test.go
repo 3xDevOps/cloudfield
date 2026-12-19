@@ -555,6 +555,8 @@ func TestATimedReleaseTakenBackWhoseCaptureVMWillNotStopWakesFromDisk(t *testing
 	if !vr.CaptureCold(cid) || vr.Halted(t.Context(), cid) {
 		t.Fatalf("cold %v, halted %v; want the stand-in still up and not halted", vr.CaptureCold(cid), vr.Halted(t.Context(), cid))
 	}
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
+	e.checkRunningSleeper(t, run)
 	e.waitAwake(t, e.sched, run, cid, vr)
 	if vr.command(cid) == nil || vr.CaptureCold(cid) {
 		t.Fatalf("command %q, cold %v; want the wake to start the VM from its disks with its own command", vr.command(cid), vr.CaptureCold(cid))

@@ -174,17 +174,19 @@ func (s *Scheduler) ApplyOperator(ctx context.Context) (bool, error) {
 // awakeLimit is the most sessions awake at once, 0 for no limit.
 func awakeLimit(settings domain.AwakeSettings) int { return settings.MaxAwakeSessions }
 
-// awakeByState lists the sessions whose sandbox is awake: it runs, or its
-// start has registered it. A spare, a frozen or sleeping sandbox and a
-// session with none hold no awake session. One whose pause or sleep is
-// under way is awake until its sandbox has stopped: the stop may fail, and
-// one whose stop did fail is awake until its sandbox is seen exited.
+// A sleep is recorded before the sandbox stops. A failed halt or a
+// partial wake can leave the VM's CPUs running with the session frozen.
+func (e *supervised) sleepingButRunningLocked() bool {
+	return !e.asleepSince.IsZero() && (e.asleepUnstopped || e.asleepRunning && !e.asleepHalted)
+}
+
+// awakeByState counts a pause or sleep until the sandbox has stopped.
 func (s *Scheduler) awakeByState() []domain.AwakeSession {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []domain.AwakeSession
 	for _, e := range s.runs {
-		stopping := e.pausing || e.sleeping && !e.asleepHalted || e.asleepUnstopped && !e.asleepSince.IsZero()
+		stopping := e.pausing || e.sleeping && !e.asleepHalted || e.sleepingButRunningLocked()
 		stopped := (e.paused || !e.asleepSince.IsZero()) && !stopping
 		if e.spare != nil || e.gone || stopped || e.status.Terminal() {
 			continue
@@ -812,7 +814,7 @@ func (s *Scheduler) yield(c sleepCandidate, now time.Time) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !c.e.asleepSince.IsZero() && !c.e.asleepUnstopped
+	return !c.e.asleepSince.IsZero() && !c.e.sleepingButRunningLocked()
 }
 
 // ApplyAwakeSettings puts the settings that are not read at each

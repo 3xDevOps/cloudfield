@@ -711,6 +711,7 @@ func (s *Scheduler) recordAwake(entry *supervised) error {
 		entry.asleepSince, entry.memorySaved, entry.loadErr, entry.endedBefore = asleepSince, memorySaved, loadErr, endedBefore
 		return fmt.Errorf("record the wake: %w", err)
 	}
+	entry.asleepRunning, entry.asleepHeld, entry.asleepHalted = false, false, false
 	if !entry.memorySavedAt.IsZero() && !asleepSince.After(entry.memorySavedAt) {
 		entry.lastMemorySave = domain.HeldSpan{From: entry.memorySavedAt, To: entry.quietFrom}
 		entry.memorySavedAt = time.Time{}
@@ -1358,30 +1359,38 @@ func (s *Scheduler) stopSleeping(ctx context.Context, entry *supervised) error {
 	return nil
 }
 
-// settleUnstopped looks again at each sleeping container whose stop
-// failed: one that has exited since no longer holds an awake session.
+// A stop or halt can complete after the caller gave up. Check only
+// those sleepers, outside admission, and never across another wake.
 func (s *Scheduler) settleUnstopped(ctx context.Context) {
 	s.mu.Lock()
 	var unstopped []*supervised
 	for _, e := range s.runs {
-		if e.asleepUnstopped && !e.asleepSince.IsZero() {
+		if e.sleepingButRunningLocked() {
 			unstopped = append(unstopped, e)
 		}
 	}
 	s.mu.Unlock()
 	for _, e := range unstopped {
-		s.mu.Lock()
-		cid, since := e.containerID, e.asleepSince
-		s.mu.Unlock()
-		info, err := s.cfg.Runtime.Inspect(ctx, cid)
-		if err != nil && !errors.Is(err, runtime.ErrNotFound) || err == nil && !info.Exited {
+		if !e.lifecycleMu.TryLock() {
 			continue
 		}
 		s.mu.Lock()
-		if e.asleepSince.Equal(since) {
-			e.asleepUnstopped = false
-		}
+		check := s.runs[e.runID] == e && e.sleepingButRunningLocked()
+		cid, vm := e.containerID, e.asleepRunning
 		s.mu.Unlock()
+		if check {
+			info, err := s.cfg.Runtime.Inspect(ctx, cid)
+			exited := errors.Is(err, runtime.ErrNotFound) || err == nil && info.Exited
+			halted := vm && err == nil && !exited && s.runHalted(ctx, e.runID)
+			s.mu.Lock()
+			if exited {
+				e.asleepUnstopped, e.asleepRunning, e.asleepHeld = false, false, false
+			} else if halted {
+				e.asleepHalted = true
+			}
+			s.mu.Unlock()
+		}
+		e.lifecycleMu.Unlock()
 	}
 }
 
