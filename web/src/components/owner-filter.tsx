@@ -39,7 +39,7 @@ export function OwnerFilter({ className }: { className?: string }) {
           aria-label="Session owner"
           className={cn(
             'h-6 w-auto min-w-0 gap-1.25 rounded-control-sm bg-transparent px-1.5 text-ui-sm text-muted shadow-none coarse:h-11',
-            'hover:bg-hover-chrome hover:text-text hover:shadow-none data-[state=open]:bg-hover-chrome data-[state=open]:text-text [&>svg]:size-3 [&>svg]:text-icon-faint',
+            'hover:bg-hover-chrome hover:text-text hover:shadow-none data-[state=open]:bg-hover-chrome data-[state=open]:text-text data-[state=open]:shadow-none [&>svg]:size-3 [&>svg]:text-icon-faint',
             className,
           )}
         >
