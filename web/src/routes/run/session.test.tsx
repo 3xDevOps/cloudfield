@@ -1676,6 +1676,8 @@ describe('Enhanced multiplayer controls', () => {
       if (node.matches('.sr-only, .hidden, [data-slot=state-reason]')) return 0
       if (node.matches('[data-fold=text]') && header().className.includes('[data-fold=text]]:sr-only')) return 0
       if (node.matches('[data-fold=crumb]') && header().className.includes('[data-fold=crumb]]:hidden')) return 0
+      if (node.matches('[data-fold=layout]') && header().className.includes('[data-fold=layout]]:sr-only')) return 0
+      if (node.matches('[data-fold=chips]') && header().className.includes('[data-fold=chips]]:hidden')) return 0
       const inner = [...node.childNodes].reduce((sum, child) => sum + (child instanceof Element ? shown(child) : 8 * child.textContent!.length), 0)
       return inner === 0 && node.matches('button') ? 24 : inner
     }
@@ -1763,6 +1765,17 @@ describe('Enhanced multiplayer controls', () => {
     }
   })
 
+  it('gives the session title no room in the toolbar, so a long one leaves the panel bar and Layout theirs', async () => {
+    const row = laidOut(2000)
+    open()
+    acpSocket().open({ has_control: false })
+    await screen.findByRole('group', { name: 'Panels' })
+    const needed = row.needs()
+    act(() => useStore.getState().upsertRun(run({ mode: 'acp', acp: true, title: 'a session title long enough on its own to push the panel bar out of a narrow tile' })))
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('a session title long enough')
+    expect(row.needs()).toBe(needed)
+  })
+
   it('lets the account line truncate only once every other part has folded', async () => {
     const row = laidOut(2000)
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, watchers: [alice.id, bob.id, 'mem_carol'] })
@@ -1770,6 +1783,7 @@ describe('Enhanced multiplayer controls', () => {
     acpSocket().open({ has_control: false })
     const line = await screen.findByText(/login Work$/)
     row.narrowUntil(() => folds().words === '')
+    row.narrowUntil(() => document.querySelector('[data-slot=pane-header]')!.className.includes('[data-fold=chips]]:hidden'))
     expect(line.className).toContain('shrink-0')
     row.resize(row.needs() - 1)
     expect(line.className).toContain('min-w-0')

@@ -32,13 +32,13 @@ describe('workbench layout', () => {
     expect(seen(review, narrow).columns).toEqual([['changes', 'files']])
   })
 
-  it('lays the panels over the chat when the chat would fall under its floor, and over all of it below that', () => {
+  it('lays the panels over the chat when the chat would fall under its floor, and over all of it but its head below that', () => {
     const one = normalize({ columns: [['browser']], side: 0.5 }, known)
     expect(geometry(one, 640, 600, mins, []).overlay).toBe(true)
     expect(geometry(one, 640, 600, mins, []).covered).toBe(false)
     const covered = geometry(one, 500, 600, mins, [])
     expect(covered.covered).toBe(true)
-    expect(covered.rects.browser).toEqual({ x: 0, y: 0, w: 500, h: 600 })
+    expect(covered.rects.browser).toEqual({ x: 0, y: 42, w: 500, h: 558 })
   })
 
   it('folds the least recently used panels of a column too tall to hold them all', () => {

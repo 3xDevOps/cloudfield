@@ -10,7 +10,6 @@ import { api } from '@/lib/api'
 import { clockTime } from '@/lib/format'
 import { extraRepoCount } from '@/lib/repos'
 import { coarsePointer, useElementSize, useMediaQuery } from '@/lib/hooks'
-import { cn } from '@/lib/utils'
 import { DiffSkeleton } from '@/routes/diff/diff-skeleton'
 import { FileList } from '@/routes/diff/file-list'
 import { isLargeDiff, scrollWithin, useOffsetTop } from '@/routes/diff/large-diff'
@@ -180,11 +179,11 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
       <div
         ref={scroller}
         style={{ '--diff-top': `${toolbar.height}px` } as CSSProperties}
-        className={cn('min-w-0 flex-1 overflow-x-hidden overflow-y-auto')}
+        className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto"
       >
         <div ref={setContent} className="relative">
           <Land run={run} />
-          <div className="px-2 pt-2 pb-2 empty:hidden">
+          <div className="p-2 empty:hidden">
             <GitFlow runId={run.id} compact={pane.height > 0 && pane.height < fullCardHeight} onChanges />
           </div>
           <div ref={setToolbar} className="sticky top-0 z-20">

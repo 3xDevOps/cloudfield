@@ -18,7 +18,7 @@ export type Geo = {
   flat: boolean
   /** The panels lie over the chat instead of beside it. */
   overlay: boolean
-  /** The panels cover all of the chat. */
+  /** The panels cover all of the chat but its head. */
   covered: boolean
 }
 
@@ -106,16 +106,19 @@ export function geometry(layout: BenchLayout, width: number, height: number, min
   // Covering all of the chat, the panels take the area as it is, narrower than their minimums if it must be.
   const widths = share(weights.map((item) => (item / scale) * total), cols.map((column) => (covered ? 0 : widest(column, mins))), total)
   const rank = (id: string) => (recent.includes(id) ? recent.indexOf(id) : recent.length + 1)
+  // Covering the chat, the panels start under its head, so its view switch stays in reach.
+  const top = covered ? HEAD + GAP : 0
+  const tall = height - top
   let x = width - side
   cols.forEach((column, index) => {
     const w = widths[index]
-    const fit = Math.max(1, Math.floor((height - GAP * (column.length - 1) - HEAD * column.length) / (MIN_H - HEAD)))
+    const fit = Math.max(1, Math.floor((tall - GAP * (column.length - 1) - HEAD * column.length) / (MIN_H - HEAD)))
     if (column.length > fit) [...column].sort((a, b) => rank(a) - rank(b)).slice(fit).forEach((id) => folded.add(id))
     const shown = column.filter((id) => !folded.has(id))
-    const free = height - GAP * (column.length - 1) - HEAD * (column.length - shown.length)
+    const free = tall - GAP * (column.length - 1) - HEAD * (column.length - shown.length)
     const scaleRows = sum(shown.map((id) => layout.rows[id] ?? 1))
     const heights = share(shown.map((id) => ((layout.rows[id] ?? 1) / scaleRows) * free), shown.map(() => MIN_H), free)
-    let y = 0
+    let y = top
     let next = 0
     column.forEach((id, row) => {
       const h = folded.has(id) ? HEAD : heights[next++]
@@ -124,7 +127,7 @@ export function geometry(layout: BenchLayout, width: number, height: number, min
       if (below && !folded.has(id) && !folded.has(below)) dividers.push({ key: `row:${id}:${below}`, kind: 'row', rect: { x, y: y + h, w, h: GAP }, a: id, b: below, col: index })
       y += h + GAP
     })
-    if (index < cols.length - 1) dividers.push({ key: `col:${index}`, kind: 'col', rect: { x: x + w, y: 0, w: GAP, h: height }, a: String(index), b: String(index + 1), col: index })
+    if (index < cols.length - 1) dividers.push({ key: `col:${index}`, kind: 'col', rect: { x: x + w, y: top, w: GAP, h: tall }, a: String(index), b: String(index + 1), col: index })
     x += w + GAP
   })
   return { rects, folded, dividers, cols, widths, side, least, flat, overlay, covered }
@@ -137,19 +140,31 @@ const heightsOf = (layout: BenchLayout, geo: Geo, col: number) => {
   return rows
 }
 
-export function resize(layout: BenchLayout, geo: Geo, divider: Divider, delta: number, width: number, mins: Record<string, number>): BenchLayout {
-  if (divider.kind === 'side') return { ...layout, side: clamp(geo.side - delta, geo.least, Math.max(geo.least, width - CHAT_MIN - GAP)) / width }
+/** What a handle sizes now (the chat's width, the left column's width or the upper panel's height), and its least and most. */
+export function measure(geo: Geo, divider: Divider, width: number, mins: Record<string, number>): [now: number, low: number, high: number] {
+  if (divider.kind === 'side') {
+    const most = width - geo.least - GAP
+    return [width - geo.side - GAP, Math.min(CHAT_MIN, most), most]
+  }
   if (divider.kind === 'col') {
-    const index = divider.col
-    const a = geo.widths[index]
-    const b = geo.widths[index + 1]
-    const next = clamp(a + delta, widest(geo.cols[index], mins), a + b - widest(geo.cols[index + 1], mins))
-    return { ...layout, split: geo.widths.map((size, at) => (at === index ? next : at === index + 1 ? a + b - next : size)) }
+    const a = geo.widths[divider.col]
+    return [a, widest(geo.cols[divider.col], mins), a + geo.widths[divider.col + 1] - widest(geo.cols[divider.col + 1], mins)]
   }
   const a = geo.rects[divider.a].h
-  const b = geo.rects[divider.b].h
-  const next = clamp(a + delta, MIN_H, a + b - MIN_H)
-  return { ...layout, rows: { ...heightsOf(layout, geo, divider.col), [divider.a]: next, [divider.b]: a + b - next } }
+  return [a, MIN_H, a + geo.rects[divider.b].h - MIN_H]
+}
+
+export function resize(layout: BenchLayout, geo: Geo, divider: Divider, delta: number, width: number, mins: Record<string, number>): BenchLayout {
+  const [now, low, high] = measure(geo, divider, width, mins)
+  const next = clamp(now + delta, low, high)
+  if (divider.kind === 'side') return { ...layout, side: (width - next - GAP) / width }
+  if (divider.kind === 'col') {
+    const index = divider.col
+    const total = now + geo.widths[index + 1]
+    return { ...layout, split: geo.widths.map((size, at) => (at === index ? next : at === index + 1 ? total - next : size)) }
+  }
+  const total = now + geo.rects[divider.b].h
+  return { ...layout, rows: { ...heightsOf(layout, geo, divider.col), [divider.a]: next, [divider.b]: total - next } }
 }
 
 export function even(layout: BenchLayout, geo: Geo, divider: Divider): BenchLayout {

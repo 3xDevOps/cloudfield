@@ -7,7 +7,7 @@ import { replaceRouteKeepingFocus } from '@/components/shell/center-view'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Tabs, TabsContent } from '@/components/ui/tabs'
 import { PanelBar } from '@/components/workbench/bar'
-import { panelOrder, PANEL_MIN } from '@/components/workbench/layout'
+import { CHAT_MIN, GAP, panelOrder, PANEL_MIN } from '@/components/workbench/layout'
 import { BenchArea, useWorkbench, type BenchPanel } from '@/components/workbench/workbench'
 import { Info } from '@/components/icons'
 import { minReadableWidth, useIsMobile } from '@/lib/breakpoints'
@@ -215,15 +215,17 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const workflowInline = alone && row.width >= workflowWidth + readable
   const besideAgent = row.width >= workflowWidth + agentWidth + readable
   // Details is a workbench panel on a desktop, which gives way to an inspector beside a lone tile; a phone opens it as a sheet.
-  const detailsOpen = alone && !mobile ? detailsPreference && !inspecting : ownDetails
+  // The device's choice holds only where Details fits beside a readable chat; elsewhere it opens on demand.
+  const remembered = alone && !mobile && row.width >= panelMinWidth.details + CHAT_MIN + GAP
+  const detailsOpen = remembered ? detailsPreference && !inspecting : ownDetails
   const workflowOpen = workflowInline ? workflowPreference && (!inspecting || besideAgent) : overlayWorkflow
   // The workbench ends where a floating assistant over the tile begins, so both show.
   const aside = Math.max(0, useAssistantFloating() - right)
   const setDetails = useCallback((open: boolean) => {
     if (alone && !mobile && open && inspecting) closeInspector()
-    if (alone && !mobile) setDetailsPreference(open)
+    if (remembered) setDetailsPreference(open)
     else setOwnDetails(open)
-  }, [alone, mobile, setDetailsPreference, inspecting, closeInspector])
+  }, [alone, mobile, remembered, setDetailsPreference, inspecting, closeInspector])
   // A change to what is on screen from inside the sheet, such as the git card's Review changes opening Changes, leaves the sheet.
   const onScreen = [view, ...open].join()
   useEffect(() => setOverlayWorkflow(false), [onScreen])
@@ -285,7 +287,9 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     onClose: (id) => (id === 'details' ? setDetails(false) : changeTiles((layout) => withoutPanel(layout, run.id, id as RunView))),
     onApply: (ids) => {
       setDetails(ids.includes('details'))
-      changeTiles((layout) => withTabPanels(layout, tabId, benchPanels.map((panel) => panel.id).filter((id) => id !== 'details' && ids.includes(id)) as RunView[]))
+      // The tile's own view, and a view another tab holds, stay where they are.
+      const panels = benchPanels.filter((panel) => panel.id !== 'details' && !panel.own && !elsewhere.includes(panel.id as RunView) && ids.includes(panel.id))
+      changeTiles((layout) => withTabPanels(layout, tabId, panels.map((panel) => panel.id as RunView)))
     },
     onDetach: (id, card) => {
       openToSide(run.id, id as RunView, card)
@@ -548,7 +552,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
           bare={mobile}
           chat={(
             <>
-              {!mobile && <ChatHead views={main} covering={covered} elsewhere={elsewhere} uncover={uncover} arrows={arrows} onArrow={onArrow} />}
+              {!mobile && <ChatHead view={view} views={main} covering={covered} elsewhere={elsewhere} uncover={uncover} arrows={arrows} onArrow={onArrow} />}
               {mainPane}
             </>
           )}

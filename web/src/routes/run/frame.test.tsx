@@ -365,7 +365,7 @@ describe('run frame', () => {
 
   it('keeps the model and effort out of the state line and in the agent tooltip', async () => {
     open({ model: 'opus', effort: 'high' })
-    await waitFor(() => expect(screen.getByTitle('Claude Code · Standard · opus · high')).toBeDefined())
+    await waitFor(() => expect(screen.getByTitle('Claude Code / Standard / opus / high')).toBeDefined())
     expect(screen.getByRole('banner').textContent).not.toMatch(/opus|high/)
   })
 
@@ -566,6 +566,48 @@ describe('run frame', () => {
     expect(useStore.getState().route.name).toBe('run')
   })
 
+  it('keeps the keyboard on the panel head as Expand, Back to layout and Hide chat take each other\'s place', () => {
+    wide()
+    follow({ mode: 'acp', acp: true })
+    fireEvent.click(panelSwitch('Changes'))
+    const press = (button: HTMLElement) => {
+      button.focus()
+      fireEvent.click(button)
+    }
+    press(screen.getByRole('button', { name: 'Expand Changes' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Back to layout/ }))
+    press(screen.getByRole('button', { name: /^Back to layout/ }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Expand Changes' }))
+    press(screen.getByRole('button', { name: 'Expand Changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Chat', pressed: false }))
+    press(screen.getByRole('button', { name: 'Hide chat' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Chat', pressed: false }))
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Expand Changes' }))
+  })
+
+  it('leaves a panel expanded when Escape is for a field in it', async () => {
+    wide()
+    follow({ mode: 'acp', acp: true })
+    fireEvent.click(panelSwitch('Details'))
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Details' }))
+    const field = (await within(screen.getByRole('complementary', { name: 'Session details' })).findAllByRole('textbox'))[0]!
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(screen.getByRole('button', { name: /^Back to layout/ })).toBeDefined()
+  })
+
+  it('opens a panel content asks for at what it asked for, full size, while another panel is expanded', () => {
+    wide()
+    useStore.setState({ diffs: { run_1: { ...initialDiff, snapshots: [diffSnapshot('2026-08-14T10:05:00Z', { files: [{ path: 'a.go', additions: 1, deletions: 0, status: 'added' }] })] } } })
+    follow({ mode: 'acp', acp: true })
+    fireEvent.click(panelSwitch('Details'))
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Details' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Chat', pressed: false }))
+    fireEvent.click(within(screen.getByRole('region', { name: 'Changes' })).getByRole('button', { name: 'Review' }))
+    expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'changes', diff: 'current', main: 'session' })
+    expect(within(screen.getByRole('region', { name: 'Changes' })).getByRole('button', { name: /^Back to layout/ })).toBeDefined()
+  })
+
   it("slides Changes in from Chat's changes bar as from its switch, at the review the bar asked for, and the bar gives way to it while it is open", () => {
     wide()
     useStore.setState({ diffs: { run_1: { ...initialDiff, snapshots: [diffSnapshot('2026-08-14T10:05:00Z', { files: [{ path: 'a.go', additions: 1, deletions: 0, status: 'added' }] })] } } })
@@ -752,6 +794,9 @@ describe('run frame', () => {
     useStore.setState({ assistantStatus: assistantOn, assistantOpen: true, assistantWidth: 400, sidebarCollapsed: false, sidebarWidth: 260 })
     follow({ mode: 'acp', acp: true }, 'changes')
     expect(mainView().getAllByRole('tab').map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'false'])
+    // The panels start under the chat card's head, which stays in reach.
+    expect(screen.getByRole('region', { name: 'Changes' }).parentElement!.style.getPropertyValue('--y')).toBe('42px')
+    expect(mainView().getByRole('tab', { name: 'Chat' }).closest('[inert]')).toBeNull()
     // Radix ignores a press on the tab its value names, Chat here, so the click alone uncovers.
     fireEvent.click(mainView().getByRole('tab', { name: 'Chat' }))
     expect(current()).toBe('Chat')
@@ -1097,6 +1142,26 @@ describe('run details', () => {
     fireEvent.pointerUp(window)
     expect(useStore.getState().runBench.side * 1600).toBeCloseTo(460)
     expect(JSON.parse(localStorage.getItem('aether.ui')!).state.runBench.columns).toEqual([['details']])
+    // Home and End take the chat to the least and the most it can have.
+    expect([handle.getAttribute('aria-valuemin'), handle.getAttribute('aria-valuemax')]).toEqual(['380', String(1600 - 300 - 8)])
+    fireEvent.keyDown(handle, { key: 'Home' })
+    expect(handle.getAttribute('aria-valuenow')).toBe('380')
+    fireEvent.keyDown(handle, { key: 'End' })
+    expect(handle.getAttribute('aria-valuenow')).toBe(String(1600 - 300 - 8))
+  })
+
+  it("opens Details only when asked where it does not fit beside the chat, and leaves the device's choice for wider windows alone", () => {
+    useStore.setState({ detailsOpen: true })
+    atViewport(800)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 534, height: 800 }))
+    open()
+    const chip = screen.getByRole('button', { name: 'Details' })
+    expect(chip.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(chip)
+    expect(chip.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(chip)
+    expect(chip.getAttribute('aria-pressed')).toBe('false')
+    expect(useStore.getState().detailsOpen).toBe(true)
   })
 
   describe('agent messages', () => {

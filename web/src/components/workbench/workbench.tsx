@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { ArrowDown, ArrowUp, ArrowUpRight, ChevronDown, Columns2, GripVertical, Maximize2, MessageSquare, Minimize2, Move, Rows2, X, type LucideIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
@@ -9,6 +9,7 @@ import {
   even,
   fits,
   geometry,
+  measure,
   open,
   place,
   reconcile,
@@ -24,7 +25,7 @@ import {
   type Zone,
 } from '@/components/workbench/layout'
 import { useReducedMotion } from '@/lib/hooks'
-import { inOverlay } from '@/lib/keys'
+import { keyboardBusy } from '@/lib/keys'
 import { play } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
@@ -70,6 +71,8 @@ export interface BenchConfig {
 }
 
 type Size = { w: number; h: number }
+/** How near the workbench's right or bottom edge a dragged panel leaves it to split the tile there. */
+const EDGE = 24
 type Drop = { target: string; zone: Zone; ok: boolean }
 export type Bench = ReturnType<typeof useWorkbench>
 
@@ -169,11 +172,11 @@ export function useWorkbench(config: BenchConfig) {
   useEffect(() => {
     if (!focused || (!big && !peek)) return
     const key = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || inOverlay(event.target)) return
+      if (event.key !== 'Escape' || event.defaultPrevented || keyboardBusy(event)) return
       // Handled here, so the same Escape does not also leave the session.
       event.preventDefault()
-      if (peek) setPeek(false)
-      else restore()
+      if (peek) keep(big!, 'chat', () => setPeek(false))
+      else keep(big!, 'expand', restore)
     }
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
@@ -188,6 +191,12 @@ export function useWorkbench(config: BenchConfig) {
     changed(words)
   }
   const bump = (id: string) => setRecent((list) => [id, ...list.filter((item) => item !== id)])
+  /** Runs `act` at once; a keyboard it left on the page, or in what turned inert, goes to `target` in `id`'s head. */
+  const keep = (id: string, target: 'back' | 'chat' | 'expand', act: () => void) => {
+    flushSync(act)
+    const at = document.activeElement
+    if (!at || at === document.body || at.closest('[inert]')) nodes.current.get(id)?.querySelector<HTMLElement>(`[data-bench-head] [data-bench="${target}"]`)?.focus()
+  }
   /** A card's head fades where it stood while the rest glide into its room; its body has already gone with the panel. */
   const fadeOut = (id: string) => {
     const node = nodes.current.get(id)
@@ -237,13 +246,14 @@ export function useWorkbench(config: BenchConfig) {
     if (!order.includes(id)) add(id)
     expand(id)
   }
-  /** What content calls to bring a panel up: it opens, or rings for a moment where it already is. */
+  /** What content calls to bring a panel up: it opens, or rings for a moment where it already is; full size while another is. */
   const show = (id: string, opener = () => onOpen(id)) => {
-    if (big && big !== id) return toggle(id)
     bump(id)
-    if (order.includes(id)) return setFlash(id)
-    commit(open(layout, id, size?.w ?? 1200, mins), `${named(id)} opened`)
-    opener()
+    if (!order.includes(id)) {
+      commit(open(layout, id, size?.w ?? 1200, mins), `${named(id)} opened`)
+      opener()
+    } else if (!big || big === id) return setFlash(id)
+    if (big) expand(id)
   }
   const apply = (next: BenchLayout, ids: string[], name: string) => {
     onApply(ids)
@@ -279,9 +289,10 @@ export function useWorkbench(config: BenchConfig) {
   }
   const nudge = (divider: Divider) => (event: ReactKeyboardEvent) => {
     const step = (divider.kind === 'row' ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight']).indexOf(event.key)
-    if (step < 0 || !geo || !size) return
+    const delta = event.key === 'Home' ? -Infinity : event.key === 'End' ? Infinity : step < 0 ? 0 : (step ? 1 : -1) * (event.shiftKey ? 64 : 16)
+    if (!delta || !geo || !size) return
     event.preventDefault()
-    onStore(resize(layout, geo, divider, (step ? 1 : -1) * (event.shiftKey ? 64 : 16), size.w, mins))
+    onStore(resize(layout, geo, divider, delta, size.w, mins))
   }
   const evenOut = (divider: Divider) => geo && commit(even(layout, geo, divider), 'Split evenly')
 
@@ -315,6 +326,16 @@ export function useWorkbench(config: BenchConfig) {
     const root = area.current!
     const own = root.closest('[data-tile]')
     const detach = panels.find((panel) => panel.id === id)?.detach
+    const frame = root.closest('[data-run-frame]') ?? root
+    /** Over the tile strip, at the workbench's right or bottom edge, or over another tile, the tile drag takes over. */
+    const away = (x: number, y: number) => {
+      const box = root.getBoundingClientRect()
+      if (y < frame.getBoundingClientRect().top || x > box.right - EDGE || y > box.bottom - EDGE) return true
+      return [...document.querySelectorAll('[data-tile]')].some((tile) => {
+        const at = tile.getBoundingClientRect()
+        return tile !== own && x >= at.left && x < at.right && y >= at.top && y < at.bottom
+      })
+    }
     let on = false
     let found: Drop | null = null
     const stop = new AbortController()
@@ -347,13 +368,9 @@ export function useWorkbench(config: BenchConfig) {
         root.dataset.live = 'move'
         setDrag({ id, adding })
       }
-      const other = detach && [...document.querySelectorAll('[data-tile]')].find((tile) => {
-        const box = tile.getBoundingClientRect()
-        return tile !== own && move.clientX >= box.left && move.clientX < box.right && move.clientY >= box.top && move.clientY < box.bottom
-      })
-      if (other) {
+      if (detach && away(move.clientX, move.clientY)) {
         end(false, true)
-        config.onHandoff(id, (nodes.current.get(id) ?? root).getBoundingClientRect(), move.clientX, move.clientY)
+        config.onHandoff(id, pressed, move.clientX, move.clientY)
         return
       }
       const next = hit(id, adding, move.clientX, move.clientY)
@@ -372,7 +389,7 @@ export function useWorkbench(config: BenchConfig) {
 
   return {
     current, config, mins, named, order, layout, geo, rects, size, big, peek, setPeek, recent, bump, glide, drag, drop, flash, said,
-    area, ghost, reg, nodes, reduce, toggle, show, close, expand, restore, apply, commit, startResize, nudge, evenOut, startMove,
+    area, ghost, reg, nodes, reduce, toggle, show, close, expand, restore, keep, apply, commit, startResize, nudge, evenOut, startMove,
   }
 }
 
@@ -437,7 +454,7 @@ function PanelHead({ bench, panel, folded }: { bench: Bench; panel: BenchPanel; 
     <div
       data-bench-head=""
       onPointerDown={bench.startMove(panel.id, false)}
-      onClick={folded ? () => bench.bump(panel.id) : undefined}
+      onClick={folded ? () => bench.keep(panel.id, 'expand', () => bench.bump(panel.id)) : undefined}
       className={cn(
         'group/head relative flex h-(--panel-head-height) shrink-0 touch-none items-center gap-1.75 pr-1.25 pl-2.5 select-none',
         folded ? 'cursor-pointer hover:bg-hover' : 'border-b border-seam',
@@ -450,17 +467,17 @@ function PanelHead({ bench, panel, folded }: { bench: Bench; panel: BenchPanel; 
       </span>
       <span className="min-w-0 flex-1 truncate text-ui font-medium">{panel.label}</span>
       {folded ? (
-        <Button variant="ghost" size="header" className="text-ui-sm font-normal" onClick={() => bench.bump(panel.id)}>
+        <Button variant="ghost" size="header" className="text-ui-sm font-normal" onClick={() => bench.keep(panel.id, 'expand', () => bench.bump(panel.id))}>
           Show
           <ChevronDown aria-hidden className="size-3" />
         </Button>
       ) : big ? (
         <>
-          <Button variant="ghost" size="header" aria-pressed={bench.peek} className="aria-pressed:bg-hover aria-pressed:text-text" onClick={() => bench.setPeek(!bench.peek)}>
+          <Button variant="ghost" size="header" data-bench="chat" aria-pressed={bench.peek} className="aria-pressed:bg-hover aria-pressed:text-text" onClick={() => bench.setPeek(!bench.peek)}>
             <MessageSquare aria-hidden />
             Chat
           </Button>
-          <Button variant="secondary" size="header" onClick={bench.restore}>
+          <Button variant="secondary" size="header" data-bench="back" onClick={() => bench.keep(panel.id, 'expand', bench.restore)}>
             <Minimize2 aria-hidden />
             Back to layout
             <Kbd>Esc</Kbd>
@@ -468,7 +485,7 @@ function PanelHead({ bench, panel, folded }: { bench: Bench; panel: BenchPanel; 
         </>
       ) : (
         <>
-          <Button variant="ghost" size="icon-sm" label={`Expand ${panel.label}`} onClick={() => bench.expand(panel.id)}>
+          <Button variant="ghost" size="icon-sm" label={`Expand ${panel.label}`} data-bench="expand" onClick={() => bench.keep(panel.id, 'back', () => bench.expand(panel.id))}>
             <Maximize2 aria-hidden />
           </Button>
           <MoveMenu bench={bench} id={panel.id} />
@@ -497,7 +514,7 @@ function PanelHead({ bench, panel, folded }: { bench: Bench; panel: BenchPanel; 
  * is the chat alone, edge to edge, in the same place in the tree, so nothing in it mounts again when the window crosses over.
  */
 export function BenchArea({ bench, chat, body, bare = false }: { bench: Bench; chat: ReactNode; body: (id: string) => ReactNode; bare?: boolean }) {
-  const { geo, rects, big, peek, drag, drop, flash, config, order, area, reg, glide, reduce } = bench
+  const { geo, rects, big, peek, drag, drop, flash, config, order, area, reg, glide, reduce, size, mins } = bench
   const before = useRef<string[]>([])
   const shown = geo ? geo.cols.flat() : []
   const entering = glide && !reduce ? shown.filter((id) => !before.current.includes(id)) : []
@@ -540,12 +557,12 @@ export function BenchArea({ bench, chat, body, bare = false }: { bench: Bench; c
           reg(CHAT)(node)
         }}
         style={vars(rects[CHAT])}
-        inert={(Boolean(big) && !peek) || geo?.covered}
+        inert={Boolean(big) && !peek}
         className={cn(geo ? slot : 'absolute inset-0', big && peek && 'z-30')}
       >
         <div className={cn('flex h-full flex-col overflow-hidden', !bare && 'rounded-panel bg-canvas shadow-panel forced-colors:outline-1 forced-colors:outline-solid', big && peek && 'shadow-dialog')}>{chat}</div>
         {big && peek && (
-          <Button variant="ghost" size="icon-sm" label="Hide chat" hint="Hide chat / Esc" className="absolute top-1.5 right-1.5" onClick={() => bench.setPeek(false)}>
+          <Button variant="ghost" size="icon-sm" label="Hide chat" hint="Hide chat / Esc" className="absolute top-1.5 right-1.5" onClick={() => bench.keep(big, 'chat', () => bench.setPeek(false))}>
             <X aria-hidden />
           </Button>
         )}
@@ -564,7 +581,7 @@ export function BenchArea({ bench, chat, body, bare = false }: { bench: Bench; c
             className={cn(
               !on ? 'invisible absolute inset-0' : geo ? slot : 'absolute inset-0',
               big === id && 'z-10',
-              'data-lifted:scale-lift data-lifted:opacity-muted data-lifted:transition-[opacity,scale] data-lifted:duration-200 data-lifted:ease-enter',
+              'data-lifted:scale-lift data-lifted:opacity-muted data-lifted:transition-[opacity,scale] data-lifted:duration-200 data-lifted:ease-enter data-lifted:motion-reduce:transition-none',
             )}
           >
             <Card
@@ -573,7 +590,7 @@ export function BenchArea({ bench, chat, body, bare = false }: { bench: Bench; c
               inert={!on || (Boolean(big) && big !== id)}
               className={cn(
                 'flex h-full flex-col overflow-hidden rounded-panel bg-canvas shadow-panel transition-shadow duration-300 ease-hover forced-colors:outline-1 forced-colors:outline-solid motion-reduce:transition-none',
-                big === id && 'shadow-dialog',
+                (big === id || geo?.overlay) && 'shadow-dialog',
                 flash === id && 'ring-[1.5px] ring-accent',
               )}
             >
@@ -586,7 +603,9 @@ export function BenchArea({ bench, chat, body, bare = false }: { bench: Bench; c
         )
       })}
       {geo && big && peek && <div aria-hidden className="absolute inset-0 z-20 rounded-panel bg-scrim animate-scrim-in motion-reduce:animate-none" onClick={() => bench.setPeek(false)} />}
-      {geo && !big && geo.dividers.map((divider) => (
+      {geo && size && !big && geo.dividers.map((divider) => {
+        const [now, low, high] = measure(geo, divider, size.w, mins)
+        return (
         <div
           key={divider.key}
           ref={reg(`d:${divider.key}`)}
@@ -594,7 +613,9 @@ export function BenchArea({ bench, chat, body, bare = false }: { bench: Bench; c
           tabIndex={0}
           aria-orientation={divider.kind === 'row' ? 'horizontal' : 'vertical'}
           aria-label={divider.kind === 'row' ? `Resize ${bench.named(divider.a)} and ${bench.named(divider.b)}` : divider.kind === 'side' ? 'Resize chat and panels' : 'Resize columns'}
-          aria-valuenow={Math.round(divider.kind === 'row' ? geo.rects[divider.a].h : divider.kind === 'side' ? geo.rects[CHAT].w : geo.widths[divider.col])}
+          aria-valuenow={Math.round(now)}
+          aria-valuemin={Math.round(low)}
+          aria-valuemax={Math.round(high)}
           style={vars(divider.rect)}
           onPointerDown={bench.startResize(divider)}
           onDoubleClick={() => bench.evenOut(divider)}
@@ -606,7 +627,8 @@ export function BenchArea({ bench, chat, body, bare = false }: { bench: Bench; c
             divider.kind === 'row' ? lineY : lineX,
           )}
         />
-      ))}
+        )
+      })}
       {geo && drag && (shown.some((id) => id !== drag.id) ? shown.filter((id) => id !== drag.id) : drag.adding ? [CHAT] : []).map((id) => (
         <div
           key={`t:${id}`}

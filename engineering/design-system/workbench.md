@@ -10,8 +10,8 @@ The session toolbar runs across the whole work area on the frame (`--chrome`), a
 each panel are separate cards, 8px apart. It is `--toolbar-height` (44px), padding 0 8px 0 10px, and holds, left to
 right:
 
-1. The crumbs: the workspace, then the session's title ([layout.md](layout.md#toolbar)). The title is at most 40% of
-   the toolbar.
+1. The workspace crumb ([layout.md](layout.md#toolbar)), which opens Home on that workspace. The tile's tab names the
+   session, so the toolbar's title is for screen readers only.
 2. The [state badge](status-identity.md#state-badge), or the Session tree chip on a session with a tree.
 3. The people on the session as a [stack](status-identity.md#stacks), then the controller's name in `text-ui-sm`
    `text-muted` ("You" when it is you), then **Take control** or **Release** as a Small `secondary` button, while the
@@ -30,7 +30,8 @@ session menu. The panel bar never folds and never leaves the toolbar.
 
 The chat is always the leftmost card: `--canvas`, `rounded-panel`, `shadow-panel`. Its head is `--panel-head-height`
 (34px) over a 1px `--seam` line and holds the view switch **Chat**, **Run** and **Trace**, a segmented
-[tab list](controls.md#tabs) with an icon per view. A Standard session shows its agent's terminal in place of Chat. The
+[tab list](controls.md#tabs) with an icon per view. A Standard session shows its agent's terminal in place of Chat. A
+card showing a panel's view, opened in a tile of its own, names that view (its icon and name) before the switch. The
 chat itself is drawn in [chat.md](chat.md).
 
 ## Panels
@@ -46,7 +47,8 @@ Five panels, in this fixed order: **Details**, **Changes** (with its file count)
   buttons that name the panel ("Expand Browser").
 - The chat card stays leftmost. Only Expand covers it.
 - In a tile whose chat card shows one of these views (opened in a tile of its own), that view's chip stays pressed and
-  does nothing; its tooltip says it is the tile's main view.
+  does nothing; its tooltip says it is the tile's main view. It keeps the pressed look at full colour, not the disabled
+  dimming.
 
 ## Opening and placing
 
@@ -66,8 +68,9 @@ Five panels, in this fixed order: **Details**, **Changes** (with its file count)
   or grey when it cannot fit. A chip by the pointer says the result in `--accent-text` ("Put above Details", "Open below
   Browser"), or "No room beside at this width" in `--text-muted`. The dragged panel dims to `--opacity-muted` at
   `--scale-lift`. Release places it; `Esc` cancels. A shaky click on a chip that ends on the chip is still a click.
-- A panel dragged over another tile leaves the workbench and becomes a [tile drag](#several-sessions): released there,
-  its view opens in that tile.
+- A panel dragged over another tile, over the tile strip, or within 24px of the workbench's right or bottom edge leaves
+  the workbench and becomes a [tile drag](#several-sessions): released, its view opens in that tile, in a new tab, or
+  in a tile of its own split off at that edge.
 - Content can open a panel: the chat's **In Terminal**, **In Browser** and **Review** open it, or flash a 1.5px
   `--accent-mark` ring on it for 900ms when it is already open.
 
@@ -76,7 +79,8 @@ Five panels, in this fixed order: **Details**, **Changes** (with its file count)
 - The 8px gaps between cards are the handles: chat and panels, column and column, panel and panel. Each shows a 4 by
   22px grip at `--text` 14%; under the pointer, with focus or while dragging, a 2px `--accent-mark` line and an accent
   grip.
-- Drag to resize. With focus, arrow keys move 16px, `⇧` with an arrow 64px. Double-click splits the two sides evenly.
+- Drag to resize. With focus, arrow keys move 16px, `⇧` with an arrow 64px, `Home` and `End` to either end.
+  Double-click splits the two sides evenly.
   `Esc` while dragging puts the sizes back.
 - While dragging, sizes go straight to CSS variables; React renders once, on release.
 
@@ -87,7 +91,9 @@ Five panels, in this fixed order: **Details**, **Changes** (with its file count)
 - An expanded panel's header holds **Chat**, which slides the chat over it from the left (42% of the width, at most
   440px, with a click-away layer behind), and **Back to layout** with an `Esc` keycap.
 - While a panel is expanded, the panel bar switches which panel is full size; the expanded panel's chip, or **Back to
-  layout**, or `Esc`, restores the layout exactly.
+  layout**, or `Esc` outside a field, restores the layout exactly. A panel content opens meanwhile, such as Changes
+  from the chat's **Review**, opens at what it asked for, full size.
+- The keyboard stays on the head: **Expand** hands it to **Back to layout** and back, and **Hide chat** to **Chat**.
 
 ## Minimum sizes and narrow windows
 
@@ -95,6 +101,9 @@ The chat's and panels' minimum sizes are tokens ([tokens.md](tokens.md#workbench
 
 - When the columns do not fit beside a 380px chat, they stack into one column until the window widens. The Layout menu
   then says "Side by side comes back when the window is wider."
+- Where the chat would keep under 300px, the panels lie over it with `shadow-dialog`, so they read as resting on top.
+  Where it would keep under 240px, they cover it but its head: they start 8px under it, and its **Chat** and **Trace**
+  close them to show that view.
 - When a column holds more panels than fit at 150px each, the least recently used fold to their header with a **Show**
   chevron. Clicking a folded header unfolds it and folds the next least used.
 - Under 1000px of toolbar, the parent crumbs and the word "Layout" drop. Under 760px, the chips drop their words and
@@ -109,9 +118,11 @@ The chat's and panels' minimum sizes are tokens ([tokens.md](tokens.md#workbench
 - Where panels sit and their sizes are one layout, remembered on this device and used in every session there. Which
   views a session has open is remembered with the session; a panel open there that the layout lacks is placed as
   opening it would place it. Expand is not part of it.
-- Details is open by default. In a tile alone its state is remembered on the device; in a tile beside others it opens
-  on demand. Beside a lone tile it gives way to a subagent or Side questions.
-- A preset or a saved layout opens exactly its panels and closes the others.
+- Details is open by default. In a tile alone, where it fits beside a 380px chat, its state is remembered on the device;
+  in a tile beside others or a narrower one it opens on demand. Beside a lone tile it gives way to a subagent or Side
+  questions.
+- A preset or a saved layout opens exactly its panels and closes the others, leaving out the tile's own view and a view
+  another tile shows.
 - Closing a panel hides it. Terminal keeps running and Changes and Files keep their drafts while closed.
 
 ## Keyboard and announcements

@@ -448,7 +448,6 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
   const drop = useComposerDrop()
 
   // The log's first row is the view's top unless a notice sits above it.
-  const logTop = !session?.truncatedBefore && !log?.error && !roomError && !olderError
   return (
     <div className="relative flex h-full min-h-0 flex-col" {...drop.handlers}>
       {session?.truncatedBefore && (
@@ -468,7 +467,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
         onPointerDownCapture={markPointer}
       >
         {(log?.error || roomError || olderError) && (
-          <div className={cn(sessionColumn, 'flex flex-col gap-2', session?.truncatedBefore ? 'pt-3' : 'pt-3')}>
+          <div className={cn(sessionColumn, 'flex flex-col gap-2 pt-3')}>
             {log?.error && (
               <Callout tone="failed" title="The conversation history could not be read" actions={<Button size="sm" variant="secondary" onClick={() => void readSessionLog(useStore, api, run)}>Retry</Button>}>
                 {log.error}
@@ -510,7 +509,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
           onResize={loadEarlier}
         >
           {(item: FlatRow | null, index: number) => item === null ? (
-            <div key="older" className={cn(sessionColumn, 'flex justify-center', logTop ? 'pt-4' : 'pt-4')}>
+            <div key="older" className={cn(sessionColumn, 'flex justify-center pt-4')}>
               {enhanced ? (
                 <span role="status" className="flex h-7 items-center text-ui-sm text-muted">
                   {loadingOlder ? 'Loading earlier…' : ''}
@@ -533,7 +532,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
               onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) setFocused(null)
               }}
-              className={cn(sessionColumn, rowGap(item), index === count - 1 && 'pb-4', index === 0 && (logTop ? 'pt-4' : 'pt-4'))}
+              className={cn(sessionColumn, rowGap(item), index === count - 1 && 'pb-4', index === 0 && 'pt-4')}
             >
               <RunFileLinks run={run}>
                 <TimelineRow item={item} ctx={ctx} />

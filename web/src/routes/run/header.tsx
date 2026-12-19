@@ -195,7 +195,7 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
     state !== 'completed' && (words.detail?.startsWith(`${name}: `) ? words.detail.slice(name.length + 2).replace(/^open the agent conversation: /, '') : words.detail),
   ]
     .filter(Boolean)
-    .join(' · ')
+    .join(' / ')
   const account = useRunAccountWords(run)
   const payer = useRunPayer(run)
   const owner = useRunAccountOwner(run)
@@ -240,38 +240,38 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
             {short && <span aria-hidden className="h-full" />}
             {detail && !short && (
               <span className={part}>
-                <span aria-hidden>·</span>
+                <span aria-hidden className="text-icon-faint">/</span>
                 <span className={asks && !run.switching ? 'min-w-0 truncate text-text' : 'min-w-0 truncate'}>{detail}</span>
               </span>
             )}
             {run.linear_issue && (
               <span className={part}>
-                <span aria-hidden>·</span>
+                <span aria-hidden className="text-icon-faint">/</span>
                 <RunLinearIssue run={run} />
               </span>
             )}
             {extraRepoCount(run) > 0 && (
               <span className={part}>
-                <span aria-hidden>·</span>
+                <span aria-hidden className="text-icon-faint">/</span>
                 <span className="min-w-0 truncate" title={run.repos!.map((repo) => repo.name).join(', ')}>{repoLabel(run.repos![0]!.name, run)}</span>
               </span>
             )}
             <span className={part}>
-              <span aria-hidden>·</span>
-              <span className="min-w-0 truncate" title={[agentName, mode, run.model, run.effort].filter(Boolean).join(' · ')}>
+              <span aria-hidden className="text-icon-faint">/</span>
+              <span className="min-w-0 truncate" title={[agentName, mode, run.model, run.effort].filter(Boolean).join(' / ')}>
                 <span className="sr-only">{agentName} · </span>
                 {mode}
               </span>
             </span>
             {accountID && (
               <span className={part}>
-                <span aria-hidden>·</span>
+                <span aria-hidden className="text-icon-faint">/</span>
                 <span className="min-w-0 truncate">On {accountOwner}&apos;s account (fallback)</span>
               </span>
             )}
             {run.via && (
               <span className={part}>
-                <span aria-hidden>·</span>
+                <span aria-hidden className="text-icon-faint">/</span>
                 <span className="min-w-0 truncate">Launched via {run.via}</span>
               </span>
             )}
@@ -318,7 +318,9 @@ const arrowHandlers = (arrow: FrameTile['arrows'][RunView], onArrow: FrameTile['
  * The chat card's head: the switch between the views that fill the card. While `covering`, the workbench's panels cover all
  * of the card, so no view reads as current and a pick closes them. A view on screen in another tile carries an arrow there.
  */
-export function ChatHead({ views, covering, elsewhere, uncover, arrows, onArrow }: {
+export function ChatHead({ view, views, covering, elsewhere, uncover, arrows, onArrow }: {
+  /** What the card shows: one of `views`, or a panel's view opened in a tile of its own, which the head names. */
+  view: RunView
   views: RunView[]
   covering: boolean
   elsewhere: RunView[]
@@ -326,8 +328,15 @@ export function ChatHead({ views, covering, elsewhere, uncover, arrows, onArrow 
   arrows: FrameTile['arrows']
   onArrow: FrameTile['onArrow']
 }) {
+  const Shown = runViewIcon[view]
   return (
     <div className="flex h-(--panel-head-height) shrink-0 items-center border-b border-seam px-1.5">
+      {!views.includes(view) && (
+        <span className="flex min-w-0 items-center gap-1.75 pr-2.5 pl-1 text-ui font-medium">
+          <Shown aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
+          <span className="truncate">{runViewLabel[view]}</span>
+        </span>
+      )}
       <TabsList look="segmented" aria-label="Main view">
         {views.map((item) => {
           const Icon = runViewIcon[item]
@@ -608,27 +617,23 @@ export function RunHeader({
         className={cn('@container/views relative flex h-(--toolbar-height) shrink-0 items-center gap-1.5 pr-2 pl-2.5', fold.text && '[&_[data-fold=text]]:sr-only [&_[data-slot=state-badge]]:gap-0 [&_[data-slot=state-badge]]:px-0.75',
           fold.crumb && '[&_[data-fold=crumb]]:hidden [&_[data-fold=layout]]:sr-only', fold.chips && '[&_[data-fold=chips]]:hidden')}
       >
-        {/* The title keeps its room as the row narrows: the parent crumb drops first, and the title truncates last. */}
-        <div className="flex max-w-[40cqw] min-w-0 shrink-0 items-center gap-px">
-          {workspace && (
-            <span data-fold="crumb" className="flex shrink-0 items-center gap-px @max-[1000px]/views:hidden">
-              <Button
-                variant="ghost"
-                size="sm"
-                hint={workspace}
-                onClick={() => {
-                  setActiveWorkspace(run.workspace_id)
-                  navigate('board')
-                }}
-                className="block max-w-40 min-w-0 truncate rounded-control-sm px-1.5 leading-7 font-normal text-icon-faint hover:not-aria-disabled:bg-hover-chrome hover:not-aria-disabled:text-text"
-              >
-                {workspace}
-              </Button>
-              <span aria-hidden className="text-icon-faint">/</span>
-            </span>
-          )}
-          <Heading tabIndex={-1} className="min-w-0 truncate px-1.5 text-ui leading-7 font-medium text-text outline-none">{runLabel(run)}</Heading>
-        </div>
+        {/* The tile's tab names the session; the heading is for screen readers and for the keyboard landing on the tile. */}
+        <Heading tabIndex={-1} className="sr-only">{runLabel(run)}</Heading>
+        {workspace && (
+          <Button
+            variant="ghost"
+            size="sm"
+            hint={workspace}
+            data-fold="crumb"
+            onClick={() => {
+              setActiveWorkspace(run.workspace_id)
+              navigate('board')
+            }}
+            className="block max-w-40 min-w-0 truncate rounded-control-sm px-1.5 leading-7 font-normal text-icon-faint hover:not-aria-disabled:bg-hover-chrome hover:not-aria-disabled:text-text @max-[1000px]/views:hidden"
+          >
+            {workspace}
+          </Button>
+        )}
         <StateLine
           run={run}
           agentName={agentName}

@@ -76,7 +76,7 @@ describe('the header state of a session whose conversation the agent did not res
   it('names what is missing in place of Disconnected, once', () => {
     render(<StateLine run={record} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
     expect(screen.getByRole('status').textContent).toBe('Conversation not restored')
-    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('·restore conversation sess-1: Session not found·Claude Code · Enhanced')
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('/restore conversation sess-1: Session not found/Claude Code · Enhanced')
   })
 
   describe('for its owner, whom it asks', () => {
@@ -91,7 +91,7 @@ describe('the header state of a session whose conversation the agent did not res
     it('follows it with the agent\'s error alone', () => {
       render(<StateLine run={record} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls chip={<WorkflowChip run={record} open={false} onToggle={vi.fn()} />} />)
       expect(screen.getByRole('status').textContent).toBe('Conversation not restored')
-      expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('·restore conversation sess-1: Session not found·Claude Code · Enhanced')
+      expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('/restore conversation sess-1: Session not found/Claude Code · Enhanced')
     })
   })
 
@@ -131,7 +131,7 @@ describe('the header state of an open session with no sandbox', () => {
     const failed = runRecords(run({ ...open, sandbox: { state: 'none', error: 'setup script exited with code 1' } })).run_1!
     render(<StateLine run={failed} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
     expect(screen.getByRole('status').textContent).toBe('Sandbox did not start')
-    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('·setup script exited with code 1·Claude Code · Standard')
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('/setup script exited with code 1/Claude Code · Standard')
   })
 
   it('names a removal at the disk limit once, followed by how far the sandbox grew', () => {
@@ -141,7 +141,7 @@ describe('the header state of an open session with no sandbox', () => {
     const removed = runRecords(run({ ...open, state: 'needs-you', reason: `disk limit: ${reached}`, sandbox: { state: 'none', error: reached, released_for: 'disk' } })).run_1!
     render(<StateLine run={removed} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
     expect(screen.getByRole('status').textContent).toBe('Sandbox removed at its disk limit')
-    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe(`·${reached}·Claude Code · Standard`)
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe(`/${reached}/Claude Code · Standard`)
   })
 })
 
@@ -150,7 +150,7 @@ describe('the header state of a session marked complete', () => {
     const done = runRecords(run({ id: 'run_1', status: 'completed', state: 'finished', review: 'accepted', mode: 'acp', acp: true })).run_1!
     render(<StateLine run={done} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
     expect(screen.getByRole('status').textContent).toBe('Completed')
-    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('·Claude Code · Enhanced')
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('/Claude Code · Enhanced')
   })
 })
 

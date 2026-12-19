@@ -52,14 +52,14 @@ export function Tile({ tile, phone, rect, parked, opening, narrow, room, linked,
         aria-label={phone ? undefined : `${name}, tile ${visible.indexOf(tile) + 1} of ${visible.length}`}
         style={{ left: `${rect.left}%`, top: `${rect.top}%`, width: `${rect.width}%`, height: `${rect.height}%` }}
         className={cn(
-          // The ring lies over every layer of the tile, the main view tab's z-30 included.
+          // The ring lies over every layer of the tile, a drag's targets and the chat peek's z-30 included.
           'absolute isolate flex min-h-0 min-w-0 flex-col outline-none after:pointer-events-none after:absolute after:inset-0 after:z-40 after:rounded-panel after:border',
           // A parked tile stays in sight under the glide of the tile that covers it.
           parked && 'invisible transition-[visibility] delay-[var(--duration-glide)] duration-0 motion-reduce:delay-0',
           layout.maximized && focused && 'z-1',
           // Tiles stand apart on the frame as the workbench's cards do.
-          rect.left > 0 && 'pl-(--panel-gap)',
-          rect.top > 0 && 'pt-(--panel-gap)',
+          rect.left > 0 && 'pl-(--panel-gap) after:left-(--panel-gap)',
+          rect.top > 0 && 'pt-(--panel-gap) after:top-(--panel-gap)',
           linked ? 'after:border-dashed after:border-accent' : focused && visible.length > 1 && !dragging ? 'after:border-accent' : 'after:border-transparent',
         )}
       >

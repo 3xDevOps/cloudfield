@@ -4084,9 +4084,9 @@ no tile control: `TileArea` draws the one tile that shows it, without its
 strip, and the layout still follows the route.
 
 A session tile is two 32px rows (44px on a coarse pointer) over its view:
-the strip (`tab-strip.tsx`) and the session's [header row](#header). Its
-[Main view tab](#header) hangs from the header row over the top-left corner
-of the view. None moves when the focus does. The strip is a `tablist` named "Sessions in this tile":
+the strip (`tab-strip.tsx`) and the session's [header row](#header). The
+[Main view tab](#header) sits in the chat card's head. None moves when the
+focus does. The strip is a `tablist` named "Sessions in this tile":
 
 - Each tab shows the status mark, the agent's glyph, the title and a lock for a
   protected session; its tooltip is the full title, then the state and
@@ -4264,7 +4264,7 @@ protected session. The row holds, from the left:
 - From 560px of row width, the reason, then `repo +N` on a
   [multi-repo session](#multi-repo-sessions), the mode ("Standard"; the
   tooltip adds the `agent.list` display name, `run.model` and `run.effort`,
-  "Claude Code · Standard · opus · high"), "Launched via `<name>`". Each
+  "Claude Code / Standard / opus / high"), "Launched via `<name>`". Each
   part that does not fit drops whole, last first; the reason truncates
   last, and with under 96px left for it drops whole too, leaving the room
   to the parts after it beside a login or a per-use badge; a session with
@@ -4522,17 +4522,15 @@ opens.
 
 ### Panels
 
-Browser, Changes, Files and, on an Enhanced session, Terminal open as
-panels on the right of the main view instead of in its place
-(`routes/run/panels.tsx`). Each is a switch in the header's "Panels"
-group, an icon button that is pressed (`aria-pressed`) while its panel is
-open in this tile and carries an arrow while another tile shows it. In a
-tile whose main view is one of these, such as one opened by **Open `<view>`
-in its own tile**, that view's switch stays in place, pressed and
-`aria-disabled`, with the hint "Changes is this tile's main view". When the
-[header row](#header) has no room for the switches, they fold into one
-**Panels** menu button: a checkbox item per panel, with the same arrows and
-tooltips, and the tile's main view disabled with a "Main view" note.
+Details, Browser, Changes, Files and, on an Enhanced session, Terminal open
+as panels on the right of the main view instead of in its place. Each is a
+chip in the toolbar's "Panels" group, pressed (`aria-pressed`) while its
+panel is open in this tile, with an arrow while another tile shows it. In a
+tile whose main view is one of these, such as one opened by **Open in its
+own tile**, that view's chip stays in place, pressed and `aria-disabled`,
+with the hint "Changes is this tile's main view", and the chat card's head
+names the view before the Main view tab. The chips never fold into a menu;
+as the [header row](#header) narrows they drop their words.
 
 A link, a palette command or a board button that names one of these views
 opens it as a panel too: beside the main view of the session's tab where it
@@ -4586,8 +4584,9 @@ What sits where, and the sizes, is one layout for the device,
 saved from the Layout menu are `savedBenches`. Which of a session's views
 are open is still the tab's `panels`, remembered as above; Details, a panel
 of its own, is open by the device's `detailsOpen` in a tile alone and on
-demand in a tile beside others, and gives way to a subagent's inspector or
-Side questions beside a lone tile. A panel open here but missing from the
+demand in a tile beside others or one too narrow for it beside a 380px chat,
+and gives way to a subagent's inspector or Side questions beside a lone
+tile. A panel open here but missing from the
 stored layout is placed as opening it would place it. Every change a person
 makes through the workbench stores the layout of the panels open in that
 tile. A preset or a saved layout opens exactly its panels.
@@ -4597,8 +4596,13 @@ A panel's head carries its name (a grip under the pointer, to drag it),
 beside and Put below, then **Open in its own tile**, or **Open in a new
 tab** where the tile area has no room to split the tile, which moves the
 keyboard to the heading of the tile the view lands in and keeps the repo
-picked in Changes. A panel dragged by its head or chip over another tile
-is handed to the tile drag, which opens its view there. **Close** moves the
+picked in Changes. A panel dragged by its head or chip over another tile,
+over the tile strip or within 24px of the workbench's right or bottom edge
+is handed to the tile drag, which opens its view there, in a new tab, or in
+a tile of its own split off at that edge. A layout from the Layout menu
+leaves out the tile's own view and a view another tab holds. While panels
+cover the chat they start under its head, so its Main view tab stays in
+reach. **Close** moves the
 keyboard to the panel's chip. Closed, Changes and Files stay mounted,
 invisible and inert, so a Publish draft or an open file survives; a closed
 Terminal stays mounted in the chat card, out of sight, so its shell keeps

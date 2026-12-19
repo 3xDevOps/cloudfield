@@ -321,6 +321,43 @@ describe('dragging a tab', () => {
 })
 
 describe('dragging a view', () => {
+  it('tears a view off to the edge of a lone tile into a tile of its own', () => {
+    show()
+    lift(panelSwitch(1, 'Changes'))
+    expect(state().tileDrag).toBeNull()
+    over(1590, 450)
+    expect(chip()).toBe(`${first}·ChangesSplit right`)
+    expect(document.querySelector('[data-slot=drop-stays]')!.textContent).toBe(first)
+    release(1590, 450)
+    expect(names()).toEqual([`${first}, Chat`, `${first}, Changes`])
+  })
+
+  it('drags an open panel by its head to the edge of its tile into a tile of its own', () => {
+    show()
+    fireEvent.click(panelSwitch(1, 'Changes'))
+    const panel = () => within(tiles()[0]).queryByRole('region', { name: 'Changes' })
+    lift(panel()!.querySelector('[data-bench-head]')!)
+    over(1590, 450)
+    expect(chip()).toBe(`${first}·ChangesSplit right`)
+    release(1590, 450)
+    expect(names()).toEqual([`${first}, Chat`, `${first}, Changes`])
+    expect(panel()).toBeNull()
+    expect(panelSwitch(1, 'Changes').getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('moves the tab that already holds the view and never makes a second one', async () => {
+    show()
+    await beside('run_1', 'changes')
+    act(() => changeTiles((layout) => ({ ...layout, focused: tileList(layout.root)[0].id })))
+    const before = tabIds()
+    lift(panelSwitch(1, 'Changes'))
+    over(400, 890)
+    release(400, 890)
+    expect(names()).toEqual([`${first}, Chat`, `${first}, Changes`])
+    expect(state().tiles.root).toMatchObject({ dir: 'column' })
+    expect(tabIds()).toEqual(before)
+  })
+
   it('opens the panel when a shaky click travels 4px and ends on its switch', () => {
     show()
     fireEvent.pointerDown(panelSwitch(1, 'Changes'), { button: 0, pointerType: 'mouse', clientX: 5, clientY: 37 })

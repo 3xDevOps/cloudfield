@@ -391,6 +391,20 @@ describe('a session in two tiles', () => {
     expect(state().route.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
   })
 
+  it("leaves out of a picked layout the tile's own view and a view another tile shows", () => {
+    sized(1600, 900)
+    showOwn('run_1', 'changes')
+    beside('run_1', 'terminal')
+    fireEvent.pointerDown(tiles()[0])
+    fireEvent.pointerDown(tile(1).getByRole('button', { name: 'Layout' }), { button: 0, ctrlKey: false })
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^Review/ }))
+    expect(tileList(state().tiles.root)[0].tabs[0]).toMatchObject({ view: 'changes', panels: ['files'] })
+    fireEvent.pointerDown(tile(1).getByRole('button', { name: 'Layout' }), { button: 0, ctrlKey: false })
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^Build/ }))
+    expect(tileList(state().tiles.root)[0].tabs[0]).toMatchObject({ view: 'changes', panels: ['browser'] })
+    expect(document.querySelectorAll('[role=group][aria-label=Changes]')).toHaveLength(1)
+  })
+
   it('keeps the repo a Changes view shows when a panel opens beside it', () => {
     showOwn('run_1', 'changes')
     act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
@@ -672,7 +686,9 @@ describe('a session in two tiles', () => {
     expect(tile(1).queryByRole('region', { name: 'Changes' })).toBeNull()
     expect(panelSwitch(1, 'Changes').getAttribute('aria-pressed')).toBe('false')
     expect(document.querySelectorAll('[role=group][aria-label=Changes]')).toHaveLength(1)
-    // The new tile's own main view keeps its switch in place, pressed and doing nothing.
+    // The new tile's chat card names the view it shows, and its own chip stays in place, pressed and doing nothing.
+    expect(tile(2).getByRole('tablist', { name: 'Main view' }).previousElementSibling!.textContent).toBe('Changes')
+    expect(tile(1).getByRole('tablist', { name: 'Main view' }).previousElementSibling).toBeNull()
     const own = panelSwitch(2, 'Changes')
     expect([own.getAttribute('aria-pressed'), own.getAttribute('aria-disabled')]).toEqual(['true', 'true'])
     const layout = state().tiles
