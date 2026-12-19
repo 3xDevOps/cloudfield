@@ -175,8 +175,21 @@ func (s *Scheduler) sizeNotice(ctx context.Context, op *store.SizeOp, what strin
 // hold yet of what it may hold at a limit of to bytes. The session's
 // standing claim at its present size gives way to it in the same step.
 func (s *Scheduler) reserveSize(ctx context.Context, run domain.RunID, cid runtime.ID, limits runtime.MemoryLimitRuntime, to int64) (release func(), err error) {
-	held := int64(s.vmMemoryUse(ctx)[cid])
-	return s.tryReserveCapacity(ctx, &memoryClaim{bytes: uint64(max(0, limits.HostMemory(to)-held)), op: opSize, run: run, wake: true, resizes: cid})
+	held, limit := int64(s.vmMemoryUse(ctx)[cid]), limits.HostMemory(to)
+	return s.tryReserveCapacity(ctx, &memoryClaim{bytes: uint64(max(0, limit-held)), limit: uint64(limit), op: opSize, run: run, wake: true, resizes: cid})
+}
+
+// sizeReserved reports whether a restart of cid at another size holds a
+// claim; with a limit it first makes that claim count for a VM that may
+// hold limit bytes, as for its start at the old size.
+func (s *Scheduler) sizeReserved(cid runtime.ID, limit int64) bool {
+	s.capacityGate <- struct{}{}
+	defer func() { <-s.capacityGate }()
+	i := slices.IndexFunc(s.memoryClaims, func(c *memoryClaim) bool { return c.resizes == cid })
+	if i >= 0 && limit > 0 {
+		s.memoryClaims[i].limit = uint64(limit)
+	}
+	return i >= 0
 }
 
 // setSizeClaim makes cid's session count at limit bytes, what its VM may
@@ -309,6 +322,14 @@ func (s *Scheduler) finishSize(ctx context.Context, entry *supervised, op *store
 	ctx = context.WithoutCancel(ctx)
 	run := entry.runID
 	startErr := setErr
+	// A server restart forgot the claim the restart held.
+	if startErr == nil && !s.sizeReserved(cid, 0) {
+		release, err := s.reserveSize(ctx, run, cid, limits, op.ToMemory)
+		if err == nil {
+			defer release()
+		}
+		startErr = err
+	}
 	if startErr == nil {
 		startErr = s.wakeAfterSize(ctx, entry)
 	}
@@ -351,6 +372,7 @@ func (s *Scheduler) revertSize(ctx context.Context, entry *supervised, op *store
 		slog.Warn("scheduler: give a session's sandbox its old memory limit back", "run", run, "error", err)
 		return
 	}
+	s.sizeReserved(cid, limits.HostMemory(op.FromMemory))
 	wakeErr := s.wakeAfterSize(ctx, entry)
 	if op.FromSize != launchSize {
 		s.setSizeClaim(cid, limits.HostMemory(op.FromMemory))

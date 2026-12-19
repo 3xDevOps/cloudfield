@@ -715,3 +715,77 @@ func TestARestartKeepsItsStandingClaimUntilTheNewOneIsAdmitted(t *testing.T) {
 		t.Fatalf("the standing claim stayed at %d bytes beside the new one", claim)
 	}
 }
+
+// The claim of a restart follows what the VM holds: all the new size may
+// hold once the VM is stopped, so no other start is admitted into it.
+func TestARestartsClaimCoversTheStoppedVM(t *testing.T) {
+	t.Parallel()
+	e, sr, _ := sizeEnv(t, "mem-8")
+	ctx := t.Context()
+	cid := e.launchVM(t, sr.memoryRuntime, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	claimed := func() uint64 {
+		e.sched.capacityGate <- struct{}{}
+		defer func() { <-e.sched.capacityGate }()
+		return e.sched.claimedMemory(ctx)
+	}
+	before := claimed()
+	release, err := e.sched.reserveSize(ctx, run, cid, sr, 8<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	limit := uint64(sr.HostMemory(8 << 30))
+	if got := claimed() - before; got != limit-1<<30 {
+		t.Fatalf("with the VM holding 1 GiB the restart claims %d bytes, want %d", got, limit-1<<30)
+	}
+	// The stop: the VM holds nothing, and the host has its memory back.
+	sr.memMu.Lock()
+	delete(sr.vm, cid)
+	sr.memMu.Unlock()
+	if got := claimed() - before; got != limit {
+		t.Fatalf("with the VM stopped the restart claims %d bytes, want all %d", got, limit)
+	}
+	sr.setAvailable(memoryFloor(sr.hostTotal()) + limit + startupMemoryBytes - 1)
+	if other, err := e.sched.tryReserveCapacity(ctx, &memoryClaim{bytes: startupMemoryBytes, op: opWake}); err == nil {
+		other()
+		t.Fatal("another start was admitted into the memory of a VM stopped for its restart")
+	}
+	old := uint64(sr.HostMemory(sizeBase))
+	if !e.sched.sizeReserved(cid, int64(old)) || claimed()-before != old {
+		t.Fatalf("the claim for a start at the old size = %d bytes, want %d", claimed()-before, old)
+	}
+}
+
+// A restart on a machine with exactly the room for its size ends done, or
+// undone with the VM running at its old size when the start fails: the wake
+// that starts the VM runs on the restart's claim and adds none of its own.
+func TestARestartWithExactlyItsRoomStartsItsVM(t *testing.T) {
+	t.Parallel()
+	for _, want := range []store.SizeOpState{store.SizeOpDone, store.SizeOpUndone} {
+		t.Run(string(want), func(t *testing.T) {
+			t.Parallel()
+			e, sr, _ := sizeEnv(t, "mem-32")
+			ctx := t.Context()
+			sr.roomy()
+			cid := e.launchVM(t, sr.memoryRuntime, "say pong", 0)
+			run := e.runOf(t, cid)
+			limit := int64(sizeBase)
+			if want == store.SizeOpDone {
+				limit = 32 << 30
+			} else {
+				sr.set(func() { sr.failStartAt = 32 << 30 })
+			}
+			sr.setAvailable(memoryFloor(sr.hostTotal()) + uint64(sr.HostMemory(32<<30)))
+			if got, err := e.sched.SetRunSize(ctx, run, "", "mem-32", "the build needs it"); err != nil || got.Outcome != SizeAccepted {
+				t.Fatalf("the ask = %+v, %v", got, err)
+			}
+			if op := e.waitSizeOp(t, run); op.State != want {
+				t.Fatalf("the operation ended as %+v, want %s", op, want)
+			}
+			if got, _ := sr.MemoryLimit(ctx, cid); got != limit || containerState(e.container(t, run)) != "running" {
+				t.Fatalf("limit %d, container %s; want the VM running at %d", got, containerState(e.container(t, run)), limit)
+			}
+		})
+	}
+}

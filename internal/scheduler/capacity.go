@@ -136,8 +136,14 @@ type memoryClaim struct {
 	grew     time.Time
 	released bool
 	// resizes is the session VM whose standing size claim this claim takes
-	// the place of once it is admitted.
+	// the place of once it is admitted, for its restart at another size.
+	// limit is what that VM may hold at the new size: the claim counts what
+	// the VM does not hold of it now, all of it once the VM is stopped.
 	resizes runtime.ID
+	limit   uint64
+	// wakes is the VM a wake starts. A wake of a VM whose restart holds a
+	// claim starts on that claim.
+	wakes runtime.ID
 	// admitted marks the reservation of a start that already holds an
 	// admission (admitStart): closing starts does not refuse it.
 	admitted bool
@@ -203,7 +209,7 @@ func (s *Scheduler) reserveLaunch(ctx context.Context, run domain.RunID, retry b
 // free that no write under way has booked, but not the reserve.
 func (s *Scheduler) reserveWake(ctx context.Context, run domain.RunID, cid runtime.ID, admitted bool) (func(), error) {
 	claim := s.wakeClaim(ctx, cid)
-	claim.op, claim.run, claim.admitted = opWake, run, admitted
+	claim.op, claim.run, claim.admitted, claim.wakes = opWake, run, admitted, cid
 	if ctx.Value(autoWake{}) != nil {
 		claim.op = opWakeAuto
 	}
@@ -348,8 +354,12 @@ func (s *Scheduler) fitMemory(ctx context.Context, available, floor uint64, clai
 	if saving := s.savingFor.Load(); saving != nil && saving != claim {
 		claimed += saving.bytes
 	}
-	if available < floor+claim.bytes+claimed {
-		return &memoryShortage{available: available, floor: floor, need: claim.bytes, claimed: claimed}
+	need := claim.bytes
+	if claim.wakes != "" && slices.ContainsFunc(s.memoryClaims, func(c *memoryClaim) bool { return c.resizes == claim.wakes }) {
+		need = 0
+	}
+	if available < floor+need+claimed {
+		return &memoryShortage{available: available, floor: floor, need: need, claimed: claimed}
 	}
 	return nil
 }
@@ -368,7 +378,7 @@ func (s *Scheduler) claimedMemory(ctx context.Context) uint64 {
 	var frozen []runtime.ID
 	measured := false
 	source, ok := s.cfg.Runtime.(runtime.MemoryUseRuntime)
-	if ok && (len(s.sizeClaims) > 0 || slices.ContainsFunc(s.memoryClaims, func(c *memoryClaim) bool { return c.vm != "" })) {
+	if ok && (len(s.sizeClaims) > 0 || slices.ContainsFunc(s.memoryClaims, func(c *memoryClaim) bool { return c.vm != "" || c.resizes != "" })) {
 		var err error
 		use, err = source.MemoryUse(ctx)
 		if err != nil {
@@ -382,6 +392,11 @@ func (s *Scheduler) claimedMemory(ctx context.Context) uint64 {
 	now := time.Now()
 	var total uint64
 	s.memoryClaims = slices.DeleteFunc(s.memoryClaims, func(c *memoryClaim) bool {
+		if c.resizes != "" {
+			// A VM that could not be measured counts as holding nothing.
+			total += c.limit - min(c.limit, use[c.resizes])
+			return false
+		}
 		held, running := use[c.vm]
 		if measured && held > c.held || slices.Contains(frozen, c.vm) {
 			c.held, c.grew = max(c.held, held), now
