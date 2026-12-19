@@ -283,6 +283,8 @@ func (e scopedEngine) unstarted(ctx context.Context, run string, first firstBoot
 		return fmt.Errorf("session %s has no VM this machine can read", run)
 	case v.Partial || v.Booted || v.Boots != 0 || v.Booting || v.Exited || v.Saved || v.UnitActive:
 		return fmt.Errorf("session %s has no VM that was made and has never started", run)
+	case first.end.IsZero() || !v.EndsAt.Equal(first.end):
+		return fmt.Errorf("session %s has no VM that was made to end when its first boot says", run)
 	}
 	// The room is taken first, since the machine is measured for it: the
 	// boot's release gives it back if what follows refuses the boot.
@@ -301,18 +303,19 @@ type firstBootKey struct{}
 
 type firstBoot struct {
 	generation int64
+	end        time.Time
 	still      func() error
 }
 
 // FirstBoot is ctx for a boot Call of a VM of generation that starts it
 // only as its first start. The boot asks once it has waited its turn and
 // the group's, just before it starts the VM: the machine's gate is open,
-// and is held until the start has ended; the VM was made whole, has never
-// started; the machine has room, counting once the room the VM's create
+// and is held until the start has ended; the VM was made whole, to end at
+// end, which is not zero, and has never started; the machine has room, counting once the room the VM's create
 // still holds; the VM is not held; and, asked last, still returns nil.
 // Any of them failing refuses the boot, which starts nothing.
-func FirstBoot(ctx context.Context, generation int64, still func() error) context.Context {
-	return context.WithValue(ctx, firstBootKey{}, firstBoot{generation, still})
+func FirstBoot(ctx context.Context, generation int64, end time.Time, still func() error) context.Context {
+	return context.WithValue(ctx, firstBootKey{}, firstBoot{generation, end, still})
 }
 
 func (e scopedEngine) Stop(ctx context.Context, run string, grace time.Duration) error {

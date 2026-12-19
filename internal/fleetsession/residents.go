@@ -128,8 +128,8 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 // still record that create for the link's controller, the end they gave
 // the VM has not come, the serve order they hold for the team is the one
 // the VM was made under, and the machine may start a VM for the team. The
-// machine itself starts no VM that has started before, is held or has no
-// room.
+// machine itself starts no VM that has started before, was not made to
+// end when the checks say it does, is held or has no room.
 func (r *Residents) boot(ctx context.Context, l *workercheck.Link, record workercheck.VMRecord, req *hostpb.CallRequest, reply *hostpb.CallReply) (*hostpb.CallReply, error) {
 	run, generation := req.GetRunId(), req.GetGeneration()
 	if record.Kind != kindSession || record.Admission.Under != workercheck.UnderOrder {
@@ -162,7 +162,7 @@ func (r *Residents) boot(ctx context.Context, l *workercheck.Link, record worker
 		current, vmErr := r.sessions.worker.VM(l, run)
 		made := current.Admission
 		switch {
-		case vmErr != nil || current.Generation != generation || current.Grant != record.Grant:
+		case vmErr != nil || current.Generation != generation || current.Grant != record.Grant || !current.EndsAt.Equal(record.EndsAt):
 			return errors.New("the checks no longer record the VM's create")
 		case current.EndsAt.IsZero() || !time.Now().Before(current.EndsAt):
 			return errors.New("the VM's end has come")
@@ -180,7 +180,7 @@ func (r *Residents) boot(ctx context.Context, l *workercheck.Link, record worker
 		}
 		return nil
 	}
-	answer, err := r.teams.Call(hostvm.FirstBoot(ctx, generation, may), &hostpb.CallRequest{
+	answer, err := r.teams.Call(hostvm.FirstBoot(ctx, generation, record.EndsAt, may), &hostpb.CallRequest{
 		OpId: id, RunId: run, Generation: generation, Seq: req.GetSeq(), Op: "boot",
 	})
 	if err != nil {

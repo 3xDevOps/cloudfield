@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
@@ -35,7 +36,7 @@ const kindSession = string(vmkind.Session)
 // is checked, held or made. A session this machine has a VM for, of any
 // generation and whoever made it, gets no other. The worker's checks then
 // record the create, and the machine admits and makes the VM as it does
-// any, in the room every team shares.
+// any, in the room every team shares, to end when the checks' record says.
 //
 // A repeat of a create is answered from the records, and nothing is held
 // or made for it: not where the machine never answered the create, which
@@ -140,6 +141,12 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 		reply.Error = "this machine did not finish the create, and does not begin it again: state another"
 		return reply, nil
 	}
+	// The VM ends when the checks say, not when anything asked says.
+	kept, err := r.sessions.worker.VM(l, run)
+	if err != nil || kept.Generation != generation || kept.Grant != s.CreateID || kept.EndsAt.IsZero() {
+		reply.Error = "the create statement was used for a create that no longer stands"
+		return reply, nil
+	}
 	admit, err := r.teams.Call(ctx, &hostpb.CallRequest{
 		OpId: admitID, RunId: run, Generation: generation, Seq: req.GetSeq() - 1, Op: "admit",
 	})
@@ -149,7 +156,7 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 	if admit.GetStatus() != hostcall.StatusDone {
 		return relayed(reply, admit, ""), nil
 	}
-	create, err := r.teams.Call(hostvm.Guarded(ctx, func() error {
+	create, err := r.teams.Call(hostvm.Guarded(vm.EndingAt(ctx, kept.EndsAt), func() error {
 		if !stands() {
 			return errors.New("the checks no longer record the create")
 		}
