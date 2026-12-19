@@ -155,12 +155,17 @@ func (s *Scheduler) publishHelper(ctx context.Context, entry *supervised, report
 		}
 	}
 	ender := helperEnder{guest: g, git: git, slots: slots, limits: defaultHelperLimits, now: func() time.Time { return time.Now().UTC() }}
-	err = ender.call(ctx, ender.limits.Quiesce, func(ctx context.Context) error { return g.QuiesceHelper(ctx, ref) })
+	// A prompt to the session waits behind this, so the quiesce and the
+	// park are asked for once: the next report or the end publishes. The
+	// thaw keeps its tries, as a helper it leaves held still is ended.
+	once := ender
+	once.limits.Tries = 1
+	err = once.call(ctx, once.limits.Quiesce, func(ctx context.Context) error { return g.QuiesceHelper(ctx, ref) })
 	// A caller that goes away leaves no helper held still.
 	held := context.WithoutCancel(ctx)
 	var parked guest.Parked
 	if err == nil {
-		parked, _, err = ender.park(held, ref, string(slot.Run), commit == "")
+		parked, _, err = once.park(held, ref, string(slot.Run), commit == "")
 	}
 	if thawErr := ender.call(held, ender.limits.Thaw, func(ctx context.Context) error { return g.FreezeHelper(ctx, ref, false) }); thawErr != nil {
 		// A helper left held still answers no prompt, so its subsession

@@ -518,6 +518,44 @@ func TestAFetchThatWaitedForASubsessionsEndTouchesNothing(t *testing.T) {
 	}
 }
 
+// A prompt to the session waits behind a publish, so a guest that does not
+// answer the quiesce or the park is asked once, and the thaw, whose failure
+// ends the subsession, is asked again.
+func TestAPublishAsksAGuestThatDoesNotAnswerOnce(t *testing.T) {
+	t.Parallel()
+	for _, unanswered := range []string{"quiesce", "park"} {
+		t.Run(unanswered, func(t *testing.T) {
+			t.Parallel()
+			e, _, vms, _, child := withHelper(t)
+			tree := string(child.ID)
+			calls := []string{"quiesce", "thaw", "thaw"}
+			if unanswered == "park" {
+				calls = []string{"quiesce", "park " + tree, "thaw", "thaw"}
+			}
+			vms.guest.mu.Lock()
+			vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+			vms.guest.fail = func(call string, made int) error {
+				if strings.HasPrefix(call, unanswered) || call == "thaw" && made == 0 {
+					return status.Error(codes.Unavailable, "guest: no answer")
+				}
+				return nil
+			}
+			vms.guest.mu.Unlock()
+			before := len(vms.guest.made())
+
+			if _, err := e.sched.PublishHelper(t.Context(), child.ID); status.Code(err) != codes.Unavailable {
+				t.Fatalf("the fetch = %v, want the guest's %v", err, codes.Unavailable)
+			}
+			if got := vms.guest.made()[before:]; !slices.Equal(got, calls) {
+				t.Fatalf("guest calls of the fetch = %v, want %v", got, calls)
+			}
+			if !e.runsOn(child.ID) {
+				t.Fatal("the subsession ends after a fetch its guest did not answer")
+			}
+		})
+	}
+}
+
 // Once a subsession's helper is removed, nothing keeps its environment: it
 // is forgotten before the publish, which may take long or fail.
 func TestASubsessionsEndForgetsItsEnvironmentBeforeItPublishes(t *testing.T) {

@@ -2370,7 +2370,10 @@ the helper is thawed, and a publish beside a paused session fails and
 holds nothing still. The session's lock is let go after the thaw: the
 copy of the commit into the workspace's repository runs under the
 helper's lock alone.
-Finding the guest has the limit an end gives it. From the quiesce on the
+Finding the guest has the limit an end gives it. A prompt to the session
+waits behind those locks, so a publish asks for the quiesce and the park
+once where an end asks three times; the thaw keeps its three tries, as a
+helper it leaves held still is ended. From the quiesce on the
 calls no longer end with their caller, so a fetch whose client went away
 still thaws the helper.
 
