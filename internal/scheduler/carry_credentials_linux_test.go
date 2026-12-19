@@ -42,7 +42,7 @@ var forgeStores = []struct{ name, rel, content, canary string }{
 
 const (
 	agentLogin        = ".claude/.credentials.json"
-	agentLoginContent = "agent-login-made-up"
+	agentLoginContent = `{"claudeAiOauth":{"accessToken":"agent-login-made-up"}}`
 	claudeVersion     = ".local/share/claude/versions/1.0.0"
 	claudeAdapter     = ".local/lib/node_modules/@agentclientprotocol/claude-agent-acp"
 )

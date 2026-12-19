@@ -12,8 +12,10 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// WithStoppedState excludes a cold boot or restore until a local state
-// disk saved without a reflink has been read in full.
+// WithStoppedState excludes a cold boot or restore until visit returns,
+// so a local state disk saved without a reflink, and the stopped VM's
+// checkout disks, are read as they were at wake. A nil file means the VM
+// has no state disk.
 func (r *Runtime) WithStoppedState(ctx context.Context, id runtime.ID, visit func(*os.File, uint64, bool) error) error {
 	key, ok := vmKey(id)
 	if !ok {
@@ -28,7 +30,7 @@ func (r *Runtime) WithStoppedState(ctx context.Context, id runtime.ID, visit fun
 	}
 	defer unlock()
 	rec, err := r.vms.load(key)
-	if err != nil || rec.State.Path == "" {
+	if err != nil {
 		return err
 	}
 	up, err := r.vms.running(ctx, key)
@@ -36,13 +38,19 @@ func (r *Runtime) WithStoppedState(ctx context.Context, id runtime.ID, visit fun
 		return err
 	}
 	if up || !rec.Exited || rec.WakeCount == 0 {
+		if rec.State.Path == "" {
+			return nil
+		}
 		return errors.New("vm runtime: state disk is not ready to capture")
+	}
+	if rec.State.Path == "" {
+		return visit(nil, rec.WakeCount, rec.CacheSynced)
 	}
 	return visitState(rec, visit)
 }
 
 // DestroyWithState holds the VM lock from power-off through capture and
-// removal. Only sessions with a local state disk have a capture here.
+// removal. A nil file means the VM has no state disk to capture.
 func (r *Runtime) DestroyWithState(ctx context.Context, id runtime.ID, visit func(*os.File, uint64, bool) error) error {
 	key, local := vmKey(id)
 	_, remote := r.onHost(id)
@@ -112,4 +120,30 @@ func (r *Runtime) CloneRunningState(ctx context.Context, id runtime.ID, source s
 		return nil, 0, fmt.Errorf("vm runtime: clone state disk: %w", err)
 	}
 	return clone, rec.WakeCount, nil
+}
+
+// FrozenWake is the wake of a running VM whose session Pause froze, for
+// work staged while it stays frozen. A save keeps the wake; any later
+// start, restore or unhalt takes the next one.
+func (r *Runtime) FrozenWake(ctx context.Context, id runtime.ID) (uint64, error) {
+	key, ok := vmKey(id)
+	if !ok {
+		return 0, runtime.ErrNotFound
+	}
+	if v, remote := r.onHost(id); remote {
+		return 0, v.notHere("read the wake of")
+	}
+	unlock, err := r.vms.lockCtx(ctx, key)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
+	rec, err := r.vms.requireRunning(ctx, key, "read the wake of")
+	if err != nil {
+		return 0, err
+	}
+	if !rec.Frozen || rec.WakeCount == 0 || rec.Saved {
+		return 0, errors.New("vm runtime: the session is not frozen at a known wake")
+	}
+	return rec.WakeCount, nil
 }

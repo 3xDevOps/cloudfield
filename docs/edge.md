@@ -545,6 +545,147 @@ which case you are in:
   leaves it without an owner on both sides, then claim with a code from `sudo
   cfd-server edge claim-code --admin <member id>`.
 
+### A server a program made
+
+A program that creates servers for people, such as an operator's
+provisioning tool, cannot read a claim code off a console. Such a server
+takes its first owner from two things that must agree:
+
+- the edge's record of the server, written before the server first connects
+  and naming the owner's account ([`servers provision`](#operator-commands));
+- an owner statement, a document the operator's identity key signed, in the
+  server's provisioning file.
+
+Either one alone makes nobody an owner. They agree when they name the same
+server id and account: the edge's record keeps those two and nothing else of
+the order it was made from. A record an ordinary claim made is not such a
+record, and a claim never becomes the owner of one.
+
+The server has no claim codes: `sudo cfd-server edge claim-code` answers `this
+server takes its owner from the owner statement in <file>`, and a claim that
+reaches it is refused with `this server takes its owner from its provisioning
+file, not from a claim code`.
+
+A statement is good once. The server records the statement it uses before it
+makes the account its first member, and takes no first owner again once that
+owner is recorded, also after the owner gives the server to someone else or
+removes it at the edge. `edge status` then shows `owner  none; the server took
+its first owner from owner statement <id>, and a statement is good once`, and
+the server tells the edge it has no owner.
+
+The operator holds three keys, all Ed25519. The anchor is the root key's
+public half; the root key signs only key certificates. A key certificate names
+the identity key. The identity key signs owner statements. The edge and the
+server hold public keys only.
+
+The steps, in this order, inside the statement's 10 minutes:
+
+1. The account that will own the server signs in at the edge once
+   (`cfd login --edge <edge url>`, or the sign-in page).
+2. On the new server, before it starts, read its id. With `edge-url` set this
+   creates the host key if there is none, and exits 3 because the server is
+   not connected yet:
+
+   ```sh
+   sudo cfd-server edge status | grep 'server id'
+   ```
+
+3. Sign an owner statement for that server id and account, and write the
+   provisioning file (format below) on the server, owned by root or the
+   server's user, mode 0600. Point the server at it:
+
+   ```sh
+   sudo cfd-server config set provisioning-file /etc/aether/provision.json
+   ```
+
+4. Copy the file to the edge's host, owned by the edge's user (`aether-edge`),
+   mode 0600, and record the server from it as that user:
+
+   ```sh
+   sudo -u aether-edge aether-edge servers provision --anchor <anchor> provision.json
+   ```
+
+   It prints `server <server id> is recorded as claimed by github:<user id>
+   (owner statement <id>)`. The owner's Servers page at the edge shows a
+   server recorded this way as `runs on Cloudfield's hardware`, whoever
+   operates the edge.
+5. Start the server: `sudo systemctl enable --now aether-server`.
+
+Check it on the server:
+
+```sh
+sudo cfd-server edge status
+```
+
+`owner` names the account. That account is the server's first member and its
+super admin, and reaches it from any device signed in at that edge: `cfd link
+<server id> --edge <edge url>`.
+
+Before the server first connects, and while it is disconnected, `owner` reads
+`none; the server takes it from the owner statement in provisioning-file when
+it connects to the edge`.
+
+When the statement is not taken, the server has no owner, the edge keeps its
+record, and `edge status` shows the reason on the `owner` line. Except in the
+row that says so, the server has no member either:
+
+| `edge status` shows `owner  none; the owner statement in provisioning-file was not taken:` and | Cause | Fix |
+| --- | --- | --- |
+| `owner statement <id> names github account <a>, but the edge records github account <b> as this server's owner` | The statement and the edge's record name different accounts | Find which is wrong. A wrong record: `aether-edge servers remove <server id>`, then provision it again |
+| `<edge> has no claimed record of server <server id>` | The server connected before step 4, or the record was removed | Run step 4 |
+| `outside its validity window: owner statement <id> expired at ...` | More than 10 minutes passed since the statement was signed | Sign a new statement and write the file again |
+| `issued for another scope: owner statement is for server <x>, this server is <y>` | The statement was signed for another server id | Sign it for the id step 2 printed |
+| `signature is not from the expected key: ...` | The statement or a certificate was not signed by the key the file's anchor leads to | Write the file with the operator's own certificates |
+| `the server already has members; an owner statement sets only a first owner` | The server had members before it used a statement | Nothing: a statement never adds a second owner |
+| `<edge> named no owner for server <server id>` | The record came from a claim, has no owner, or names a blocked account. Older edges also omit the owner | Check `aether-edge accounts list` first. If the block is intentional, leave it in place. Otherwise lift it with `aether-edge accounts unblock github:<user id>`. For a claim or an ownerless record, remove the record and repeat step 4. Update an older edge |
+| `owner statement <id> made github account <a> this server's first member, but the edge now records github account <b> as its owner` | The server stopped after it made `<a>` its first member, a super admin, and before it recorded the owner; the edge's record was replaced since | Remove the record and run step 4 with a new order for `<a>`. The server reads no statement to finish |
+
+A server that stops after it made the first member and before it recorded the
+owner finishes at its next connection, for that account only and with no new
+statement. If recording the owner fails, the connection ends and `edge status`
+shows the error on the `connection` line, not as a refused statement; the
+account is already a member and a super admin.
+
+After a fix, restart the server (`sudo systemctl restart aether-server`): it
+reads the file again each time it connects to the edge. A restart after the
+owner was taken changes nothing.
+
+The provisioning file is JSON. A reader ignores members it does not know.
+
+```json
+{
+  "version": 1,
+  "operator": "example-operator",
+  "cell_id": "cell-1",
+  "team_id": "tabcdefghijkl",
+  "anchor": "<root public key, unpadded base64url>",
+  "key_certificates": ["<signed key certificate>"],
+  "owner_statement": "<signed owner statement>"
+}
+```
+
+A signed document is `base64url(JSON) "." base64url(signature)`, unpadded, at
+most 8192 bytes. The signature is Ed25519 over the bytes `cloudfield-<kind>-v1`,
+one zero byte, then the JSON exactly as sent. The JSON has its members in the
+order below and no others, no white space, and times in UTC to the second
+(`2026-12-18T06:00:00Z`). A document in any other form is refused: one with a
+line break in its base64url, or a time written with another offset, such as
+`+01:00`, among them. Clocks may differ by 30 seconds.
+
+| Kind | Signed by | Members, in order | Life |
+| --- | --- | --- | --- |
+| `key-certificate` | The root key | `version` (1), `operator`, `purpose` (`identity` or `limits`), `cell_id`, `seq` (from 1), `public_key`, `issued_at`, `not_after` | At most 90 days |
+| `owner-statement` | The identity key | `version` (1), `operator`, `cell_id`, `team_id`, `server_id`, `owner` (`{"type":"account","provider":"github","subject":"<user id>"}`), `statement_id` (26 characters of a-z and 2-7), `issued_at`, `not_after` | At most 10 minutes |
+
+Every certificate in the file must verify under the anchor. The identity
+certificate with the highest `seq` gives the key the statement is checked
+under. `operator` and `cell_id` must be the same in the file, the identity
+certificate and the statement, and `team_id` in the file and the statement.
+The first-owner check passes over a certificate of purpose `limits`, the key
+that signs limits documents. Such a certificate may leave `cell_id` empty and
+then holds in every cell of its operator. The file may carry a
+`limits_document` member; the first-owner check does not read it.
+
 ### Checking the connection
 
 `sudo cfd-server edge status` prints the edge, server id, the
@@ -3069,8 +3210,10 @@ before the argument. They never migrate while an edge runs, so use the running
 edge's binary or image, as `docker exec <container> aether-edge servers list`
 does. `reviewer`, `relay` and `relays list` are the exceptions: none opens
 `edge.db`; `relay` runs on a host of its own and `relays list` reads only the
-metrics listener, as `healthcheck` does. None grants anything: no command
-admits a device or an account to a server, or records an owner.
+metrics listener, as `healthcheck` does. None admits a device or an account
+to a server. Only `servers provision` records an owner, the one a signed order
+names, and the server admits that owner only with an owner statement of its
+own that names the same server id and account.
 
 ```sh
 sudo -u aether-edge aether-edge servers list
@@ -3078,6 +3221,7 @@ sudo -u aether-edge aether-edge servers remove <server id>
 sudo -u aether-edge aether-edge servers block <server id>
 sudo -u aether-edge aether-edge servers unblock <server id>
 sudo -u aether-edge aether-edge servers accept-unsigned <server id>
+sudo -u aether-edge aether-edge servers provision [--anchor <anchor>] <order file>
 sudo -u aether-edge aether-edge accounts list
 sudo -u aether-edge aether-edge accounts block github:<user id>
 sudo -u aether-edge aether-edge accounts unblock github:<user id>
@@ -3092,6 +3236,7 @@ sudo -u aether-edge aether-edge relays list [--json]
 | `servers remove` | Forgets the server's claim and directory and refuses new connections. The server learns it is unclaimed when it next connects, which also ends the ssh connections relayed to it before the removal unless their accounts may connect to it again by then, and its administrator claims it again with a new code. The edge accepts a server's claim report that arrives within 60 seconds of granting the claim connection, and can record it after the removal. To keep a pending claim from being recorded, use `servers block`, which no claim passes |
 | `servers block` | Forgets the claim and directory and refuses new connections as `remove` does, and refuses the id at enrollment with `server is blocked by this edge's operator`; the block itself ends no connection already relayed to it |
 | `servers accept-unsigned` | Clears the edge's record that the server signs its control messages ([Checking the connection](#checking-the-connection)), so its next connection is accepted with unsigned ones. A signed `signing` message records it again |
+| `servers provision` | Records the server a signed order names as claimed by the account it names, before that server first connects ([A server a program made](#a-server-a-program-made)). The order file is the server's provisioning file; the command reads its key certificates and owner statement and checks them under `--anchor` (default `CLOUDFIELD_EDGE_OPERATOR_ANCHOR`), the operator's root public key in unpadded base64url, never under the anchor the file carries. A command you run by hand does not read the unit's environment file, so pass `--anchor` there. Without an anchor it is off: `aether-edge servers provision is off: this edge has no operator anchor`. The file must be readable by the edge's user, owned by it or by root, and not writable by its group or by others. The record keeps the order's server id and account only. The account must have signed in at this edge. The same order again succeeds; an order for a server that has any other record, or for a blocked server or account, is refused and changes nothing |
 | `accounts block` | Deletes the account's sessions, device tokens and pending sign-ins, and refuses its sign-ins with `account is blocked by this edge's operator`. Servers it owns stay claimed |
 | `accounts delete` | What the person's own deletion does, except that it closes no live connection and each server receives the deletion at its next enrollment. A block stays |
 | `retiring` | Prints who the edge last saw on each origin pair ([Monitoring](#monitoring)). It changes nothing |

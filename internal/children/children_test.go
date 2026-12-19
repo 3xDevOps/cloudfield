@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -51,14 +52,28 @@ type fakeRuns struct {
 	inflight atomic.Int32
 	mu       sync.Mutex
 	launched []domain.LaunchOptions
-	accounts []domain.MemberID
-	killed   []domain.RunID
-	closed   []domain.RunID
-	paused   map[domain.RunID]bool
+	// ordered are the starts the last StartOrder was given, and orderQueue
+	// the queue it named.
+	ordered    []domain.RunID
+	orderQueue string
+	accounts   []domain.MemberID
+	killed     []domain.RunID
+	closed     []domain.RunID
+	paused     map[domain.RunID]bool
+	// helpers are the subsessions that run beside their parent, and
+	// helpersPublished those PublishHelper published.
+	helpers          map[domain.RunID]bool
+	helpersPublished []domain.RunID
 	// full is the capacity refusal every launch gets while set, and
 	// attempts counts the launches asked for.
 	full     error
 	attempts int
+	// beside is how many times HelperPlacement answers that the
+	// subsession runs beside its parent, before it answers with a reason.
+	beside int
+	// ownVM is that reason; empty is a server that runs no subsession
+	// beside its session.
+	ownVM string
 	// childRefusal is what ChildLogin refuses with, when set.
 	childRefusal error
 	// payerReads counts LoginPayer's calls.
@@ -85,6 +100,21 @@ func (f *fakeRuns) tried() int {
 }
 
 func (f *fakeRuns) CapacityRefused(err error) bool { return errors.Is(err, errNoRoom) }
+
+func (f *fakeRuns) AwakeSettings(ctx context.Context) (domain.AwakeSettings, error) {
+	return f.db.AwakeSettings(ctx)
+}
+
+func (f *fakeRuns) StartOrder(_ context.Context, queue string, asks []domain.StartAsk) ([]domain.RunID, error) {
+	ids := make([]domain.RunID, len(asks))
+	for i, ask := range asks {
+		ids[i] = ask.Run
+	}
+	f.mu.Lock()
+	f.orderQueue, f.ordered = queue, ids
+	f.mu.Unlock()
+	return ids, nil
+}
 
 func (f *fakeRuns) RunCLI(_ context.Context, run domain.RunID) string {
 	if f.newCLI[run] {
@@ -136,6 +166,13 @@ func (f *fakeRuns) StopForParent(ctx context.Context, run, parent domain.RunID, 
 }
 
 func (f *fakeRuns) Paused(run domain.RunID) bool { return f.paused[run] }
+
+func (f *fakeRuns) PublishHelper(_ context.Context, run domain.RunID) (bool, error) {
+	if f.helpers[run] {
+		f.helpersPublished = append(f.helpersPublished, run)
+	}
+	return f.helpers[run], nil
+}
 
 func (f *fakeRuns) WakeRefusal(agent string, mode domain.LaunchMode) error {
 	return agentharness.WakeRefusal(agent, mode)
@@ -199,6 +236,19 @@ func (f *fakeRuns) ReserveSpare(_ context.Context, _ domain.WorkspaceID, _ domai
 	return f.spare
 }
 
+func (f *fakeRuns) HelperPlacement(_ context.Context, _ *domain.Run, _ domain.MemberID, account domain.Account, _ string, _ domain.LaunchMode, _ domain.Permission, _ int) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.beside > 0 {
+		f.beside--
+		return ""
+	}
+	if f.ownVM != "" {
+		return f.ownVM
+	}
+	return domain.HelpersOff
+}
+
 func (f *fakeRuns) DropReservedSpare(_ domain.MemberID, run domain.RunID) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -246,10 +296,11 @@ func (f *fakeRuns) AgentModels(context.Context, domain.MemberID, domain.MemberID
 // ended session's kept checkout fails with. published, when set, runs as a
 // live branch is published, and fetches counts the parent's fetches.
 type fakeGit struct {
-	head      string
-	keptErr   error
-	published func()
-	fetches   int
+	head          string
+	keptErr       error
+	published     func()
+	fetches       int
+	fetchCaptured func(domain.WorkspaceID, artifact.Receipt, domain.RunID, string) (string, error)
 }
 
 func (g *fakeGit) PublishRunBranch(context.Context, domain.RunID) (string, error) {
@@ -262,6 +313,10 @@ func (g *fakeGit) PublishKeptBranch(context.Context, domain.RunID) error { retur
 func (g *fakeGit) FetchRunBranch(context.Context, domain.WorkspaceID, string, domain.RunID, string) (string, error) {
 	g.fetches++
 	return g.head, nil
+}
+
+func (g *fakeGit) FetchCaptured(_ context.Context, ws domain.WorkspaceID, tree artifact.Receipt, into domain.RunID, ref string) (string, error) {
+	return g.fetchCaptured(ws, tree, into, ref)
 }
 
 // fakeAgents signs every member in to every agent except those in missing,
@@ -356,8 +411,13 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	return newHarnessUsing(t, store.Open)
+}
+
+func newHarnessUsing(t *testing.T, open func(string) (*store.DB, error)) *harness {
+	t.Helper()
 	ctx := context.Background()
-	db, err := store.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := open(filepath.Join(t.TempDir(), "aether.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -583,8 +643,45 @@ func TestStartReservesASpareWithTheLaunchItsDispatchMakes(t *testing.T) {
 	}
 	launched := h.runs.launched[0]
 	launched.ReservedRunID, launched.Admitted, launched.Created = "", nil, nil
+	launched.Unattended, launched.AskedAt = false, time.Time{}
 	if got := h.runs.reserved[0]; got.account != h.runs.accounts[0] || got.opts.AccountLogin != h.runs.startLogin || !reflect.DeepEqual(got.opts, launched) {
 		t.Fatalf("asked for a spare for a launch on %s with %+v, and launched on %s with %+v", got.account, got.opts, h.runs.accounts[0], launched)
+	}
+}
+
+// A subsession that runs beside its parent needs no VM, so it takes no
+// spare, and its launch names the session whose VM it runs in.
+func TestASubsessionBesideItsParentTakesNoSpare(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	a := h.run(h.ada.ID, domain.LaunchACP, "parent a")
+	h.runs.spare = "run-spare"
+	h.runs.beside = 2
+	if got := h.mustStart(a.ID, protocol.ChildStartParams{Harness: "codex", IdempotencyKey: "review-1"}); got.RunID == "run-spare" {
+		t.Fatal("a subsession that runs beside its parent was reserved under the spare")
+	}
+	h.settle()
+	h.runs.mu.Lock()
+	defer h.runs.mu.Unlock()
+	if len(h.runs.reserved) != 0 || len(h.runs.launched) != 1 || h.runs.launched[0].HelperHost != a.ID {
+		t.Fatalf("asked for a spare %d times and launched %+v, want no spare and a launch beside %s", len(h.runs.reserved), h.runs.launched, a.ID)
+	}
+}
+
+// What the launch decides is what holds: a subsession that could run beside
+// its parent when it was accepted, and no longer can when it launches, takes
+// a VM of its own.
+func TestASubsessionsLaunchDecidesWhereItRuns(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	a := h.run(h.ada.ID, domain.LaunchACP, "parent a")
+	h.runs.beside = 1
+	h.mustStart(a.ID, protocol.ChildStartParams{Harness: "codex", IdempotencyKey: "review-1"})
+	h.settle()
+	h.runs.mu.Lock()
+	defer h.runs.mu.Unlock()
+	if len(h.runs.launched) != 1 || h.runs.launched[0].HelperHost != "" {
+		t.Fatalf("launched %+v, want one launch in a VM of its own", h.runs.launched)
 	}
 }
 
@@ -1925,7 +2022,78 @@ func TestSubsessionWithNoRoomWaitsAndStartsLater(t *testing.T) {
 	}
 }
 
-// After capacityWaitLimit a capacity refusal is final, as it was at once
+// Room that comes after the start wait is over starts the subsession no
+// more: it is refused, and its parent was told the wait the server keeps.
+func TestRoomAfterTheStartWaitDoesNotStartASubsession(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	if err := h.db.SetAwakeSettings(h.ctx, "", domain.AwakeSettings{StartWait: 5 * time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	h.runs.full = errNoRoom
+	c := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex"})
+	h.settle()
+	if notice := h.mail.sent[len(h.mail.sent)-1].body; !strings.Contains(notice, "within 5 seconds of your request") {
+		t.Fatalf("notice of the wait = %q; want the server's start wait of 5 seconds", notice)
+	}
+	tried := h.runs.tried()
+	h.runs.mu.Lock()
+	h.runs.full = nil
+	h.runs.mu.Unlock()
+	h.now = h.now.Add(capacityRetryEvery)
+	h.settle()
+	h.settle()
+	child, err := h.db.GetChild(h.ctx, domain.RunID(c.RunID))
+	if want := "no room within 5 seconds; the last refusal: " + errNoRoom.Error(); err != nil || child.State != domain.ChildRefused || child.Error != want {
+		t.Fatalf("subsession whose room came after its wait = %+v, %v; want it refused with %q", child, err, want)
+	}
+	if got := h.runs.tried(); got != tried || len(h.runs.launched) != 0 {
+		t.Fatalf("launch attempts after the wait = %d, started %d; want none", got-tried, len(h.runs.launched))
+	}
+}
+
+// A wait that ends while the subsession's try waits for the admission lock
+// starts it no more: the wait is read again once the try holds the lock.
+func TestAWaitThatEndsBeforeAdmissionDoesNotStartASubsession(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	if err := h.db.SetAwakeSettings(h.ctx, "", domain.AwakeSettings{StartWait: capacityRetryEvery + time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	h.runs.full = errNoRoom
+	c := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex"})
+	h.settle()
+	tried := h.runs.tried()
+	h.runs.mu.Lock()
+	h.runs.full = nil
+	h.runs.mu.Unlock()
+	// The try begins a second before the wait ends, and two seconds pass
+	// between its first look at the wait and the admission lock.
+	var late atomic.Bool
+	h.svc.cfg.Cost = func() Admitter {
+		late.Store(true)
+		return nil
+	}
+	h.svc.cfg.Now = func() time.Time {
+		if late.Load() {
+			return h.now.Add(2 * time.Second)
+		}
+		return h.now
+	}
+	h.now = h.now.Add(capacityRetryEvery)
+	h.settle()
+	child, err := h.db.GetChild(h.ctx, domain.RunID(c.RunID))
+	if want := "no room within 31 seconds; the last refusal: " + errNoRoom.Error(); err != nil || child.State != domain.ChildRefused || child.Error != want {
+		t.Fatalf("subsession whose wait ended before admission = %+v, %v; want it refused with %q", child, err, want)
+	}
+	if got := h.runs.tried(); got != tried || len(h.runs.launched) != 0 {
+		t.Fatalf("launch attempts after the wait = %d, started %d; want none", got-tried, len(h.runs.launched))
+	}
+}
+
+// After the default start wait a capacity refusal is final, as it was at once
 // before subsessions waited.
 func TestSubsessionWithNoRoomIsRefusedAfterADay(t *testing.T) {
 	h := newHarness(t)
@@ -1934,11 +2102,11 @@ func TestSubsessionWithNoRoomIsRefusedAfterADay(t *testing.T) {
 	h.runs.full = errNoRoom
 	c := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex"})
 	h.settle()
-	h.now = h.now.Add(capacityWaitLimit + time.Minute)
+	h.now = h.now.Add(domain.DefaultStartWait + time.Minute)
 	h.settle()
 	child, err := h.db.GetChild(h.ctx, domain.RunID(c.RunID))
-	if err != nil || child.State != domain.ChildRefused || child.Error != errNoRoom.Error() {
-		t.Fatalf("subsession with no room for a day = %+v, %v; want it refused with the last refusal", child, err)
+	if want := "no room within 24 hours; the last refusal: " + errNoRoom.Error(); err != nil || child.State != domain.ChildRefused || child.Error != want {
+		t.Fatalf("subsession with no room for a day = %+v, %v; want it refused with %q", child, err, want)
 	}
 	if last := h.mail.sent[len(h.mail.sent)-1]; !strings.Contains(last.body, "did not start") {
 		t.Fatalf("last notice = %q, want the refusal", last.body)
@@ -2124,6 +2292,23 @@ func TestFetchOfASubsessionHandedOffMeanwhileIsRefused(t *testing.T) {
 	}
 }
 
+func TestFetchOfASubsessionBesideItsParentPublishesWhatItsTreeHolds(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	child := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "big"})
+	h.settle()
+	id := domain.RunID(child.RunID)
+	h.runs.helpers = map[domain.RunID]bool{id: true}
+	h.git.published = func() { t.Error("the git engine was asked to publish from a checkout the subsession does not have") }
+	if _, err := h.svc.HandleAgent(h.ctx, parent.ID, protocol.MethodChildFetch, json.RawMessage(`{"run_id":"`+child.RunID+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(h.runs.helpersPublished, []domain.RunID{id}) || h.git.fetches != 1 {
+		t.Fatalf("published %v with %d fetches, want %s published and one fetch", h.runs.helpersPublished, h.git.fetches, id)
+	}
+}
+
 // getRunHookStore runs read as a fetch reads the subsession's run, after
 // its ownership check and before any Git call.
 type getRunHookStore struct {
@@ -2244,5 +2429,43 @@ func TestNamedCodexChild(t *testing.T) {
 	h.settle()
 	if len(h.runs.launched) != 1 || h.runs.accounts[0] != h.ada.ID || h.runs.launched[0].AccountLogin != id || !h.runs.launched[0].Fallback.Disabled {
 		t.Fatal("lost inherited login")
+	}
+}
+
+// A queued subsession the dispatcher cannot try, here one whose parent has
+// no free slot, takes no place in the order of starts: another parent's
+// subsession that waits for room is the only one named.
+func TestASubsessionThatCannotBeTriedTakesNoPlaceInTheStartOrder(t *testing.T) {
+	h := newHarness(t)
+	cy := h.member("Cy", domain.RoleAdmin)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	h.enable(cy.ID, protocol.ChildSettingsParams{Enabled: on()})
+	one := 1
+	if _, err := h.svc.SetLimits(h.ctx, protocol.WorkspaceChildLimitsParams{WorkspaceID: string(h.ws.ID), MaxLive: &one}); err != nil {
+		t.Fatal(err)
+	}
+	adaParent := h.run(h.ada.ID, domain.LaunchACP, "ada parent")
+	cyParent := h.run(cy.ID, domain.LaunchACP, "cy parent")
+	h.mustStart(adaParent.ID, protocol.ChildStartParams{Harness: "codex", Task: "ada first"})
+	h.settle()
+	blocked := h.mustStart(adaParent.ID, protocol.ChildStartParams{Harness: "codex", Task: "ada second"})
+	h.settle()
+	h.runs.mu.Lock()
+	h.runs.full = errNoRoom
+	h.runs.mu.Unlock()
+	waits := h.mustStart(cyParent.ID, protocol.ChildStartParams{Harness: "codex", Task: "cy first"})
+	h.settle()
+	for id, want := range map[string]domain.ChildState{blocked.RunID: domain.ChildQueued, waits.RunID: domain.ChildQueued} {
+		if c, err := h.db.GetChild(h.ctx, domain.RunID(id)); err != nil || c.State != want {
+			t.Fatalf("subsession %s = %+v, %v; want it %s", id, c, err, want)
+		}
+	}
+
+	h.settle()
+	h.runs.mu.Lock()
+	queue, ordered := h.runs.orderQueue, slices.Clone(h.runs.ordered)
+	h.runs.mu.Unlock()
+	if queue != "subsessions" || !slices.Equal(ordered, []domain.RunID{domain.RunID(waits.RunID)}) {
+		t.Fatalf("StartOrder(%q) was given %v; want only %s, which can be tried: %s waits on its parent's limit", queue, ordered, waits.RunID, blocked.RunID)
 	}
 }

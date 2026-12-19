@@ -198,6 +198,7 @@ func (s *Scheduler) reserveWithSaves(ctx context.Context, claim *memoryClaim, re
 // save going, which ends the pass as it ends a guard check. Caller holds
 // vmMemoryMu.
 func (s *Scheduler) saveIdleVMs(ctx context.Context, need uint64) bool {
+	need += s.rescueMemory()
 	candidates := s.memoryCandidates(ctx)
 	var idle uint64
 	for _, c := range candidates {
@@ -266,18 +267,22 @@ func (s *Scheduler) markSaving(entry *supervised) func() {
 // memoryCandidate is a running session VM a save under memory pressure may
 // take. asleep is one of a run recorded asleep, which this server holds
 // nothing in. idle is false while its agent works, since is its last
-// activity and memory is what it holds of the host's.
+// activity and memory is what it holds of the host's. card is one that
+// sleeps with a request its agent waits on, which a save takes last.
 type memoryCandidate struct {
 	e      *supervised
 	cid    runtime.ID
 	asleep bool
 	idle   bool
+	card   bool
 	since  time.Time
 	memory uint64
 }
 
 func (c memoryCandidate) rank() int {
 	switch {
+	case c.card:
+		return 3
 	case c.asleep:
 		return 0
 	case c.idle:
@@ -288,7 +293,8 @@ func (c memoryCandidate) rank() int {
 
 // memoryCandidates lists the running session VMs in the order a save takes
 // them: those of runs recorded asleep, the longest asleep first, then open ones whose agent is idle, the longest idle first, then
-// the rest, the one holding the most memory first. A run that must stay
+// the rest, the one holding the most memory first, and last those that sleep
+// with a request their agent waits on. A run that must stay
 // awake whatever the host is short of, a Background one, one being saved
 // or ending, one whose capture job runs and one whose save failed within
 // memorySaveRetry are left out.
@@ -312,7 +318,8 @@ func (s *Scheduler) memoryCandidates(ctx context.Context) (out []memoryCandidate
 		switch {
 		case !e.asleepSince.IsZero():
 			if !e.asleepSaved && memory[e.containerID] > 0 {
-				out = append(out, memoryCandidate{e: e, cid: e.containerID, asleep: true, idle: true, since: e.asleepSince, memory: memory[e.containerID]})
+				card := holdsCardLocked(e)
+				out = append(out, memoryCandidate{e: e, cid: e.containerID, asleep: true, idle: !card, card: card, since: e.asleepSince, memory: memory[e.containerID]})
 			}
 		case heldAwakeLocked(e) == "":
 			opens = append(opens, open{e: e, cid: e.containerID, facts: s.liveFactsLocked(e), enhanced: enhanced})

@@ -7,7 +7,7 @@
   },
   "files": {
     "images/edge/Dockerfile": "b80d023f5fc9369ee50d4876aa4a4f3fce6b995f4d1912ac04ed775a9f5bda7a",
-    "packaging/edge/aether-edge.env.example": "1780a2e16c69f61402af75596908b79983e50123caea200884db38d2802e2bdd",
+    "packaging/edge/aether-edge.env.example": "b01365499da5df23e4e040dda3ebcad0a68f7de8205c6315ce7ecde3244e5356",
     "packaging/systemd/aether-edge.service": "056fe4e4d3e773ae9b99b3d3c85382ede0e883d4ddb2c3b63346766e69a3717f"
   },
   "min_upgrade_from": "v0.5.2-alpha.4",

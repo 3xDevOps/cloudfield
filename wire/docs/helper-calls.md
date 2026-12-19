@@ -47,7 +47,8 @@ had, under the service `aether.guest.v1.Guest`: `MethodSpawn`,
 - `Status` with `wait` answers once the process has exited. The exit code
   of a process a signal ended is 128 plus the signal's number.
 
-Field 6 of `Process`, a terminal's size, is reserved here and not defined.
+Fields 6 and 9 of `Process`, a terminal's size and the helper of a session
+the process runs in, are reserved here and not defined.
 
 ## Bytes to check against
 

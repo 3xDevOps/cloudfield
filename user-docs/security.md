@@ -46,6 +46,5 @@ addresses and who signs in.
 
 ## Report a security issue
 
-Email both [hugo@cloudfield.ai](mailto:hugo@cloudfield.ai) and
-[team@cloudfield.ai](mailto:team@cloudfield.ai) privately. Keep details
-out of public issues.
+Email [team@cloudfield.ai](mailto:team@cloudfield.ai) privately.
+Keep details out of public issues.

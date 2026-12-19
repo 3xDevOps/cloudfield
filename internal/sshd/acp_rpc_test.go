@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -185,6 +188,12 @@ func (f *fakeRuns) ACPPending(run domain.RunID) []acphost.Request {
 }
 
 func (f *fakeRuns) ACPPendingReplayed(_ context.Context, run domain.RunID) ([]acphost.Request, error) {
+	f.mu.Lock()
+	replayed := f.acpReplayed
+	f.mu.Unlock()
+	if replayed != nil {
+		return replayed[run], nil
+	}
 	return f.ACPPending(run), nil
 }
 
@@ -235,4 +244,107 @@ func (f *fakeRuns) ACPItem(run domain.RunID, seq int64) (acphost.Item, error) {
 		}
 	}
 	return acphost.Item{}, scheduler.ErrACPItemNotFound
+}
+
+// A viewer's stream of a session with no agent attached ends when the agent
+// starts, and takes its lease up again when it resubscribes.
+func TestAnAnswerThatWakesItsSessionIsAdmittedOnceItsViewerIsBack(t *testing.T) {
+	const same, fenced, nobody = "the same tab", "a lease taken away", "nobody"
+	for _, c := range []struct {
+		name string
+		// awake is a session that was not asleep, gone is a lease whose
+		// stream had ended before the answer, and fails is an answer the
+		// session refuses with the stream still open.
+		awake, gone, fails bool
+		back               string
+		answers            int
+	}{
+		{name: "the same tab is back", back: same, answers: 1},
+		{name: "the lease is taken away", back: fenced},
+		{name: "nobody is back", back: nobody},
+		{name: "the session was awake", awake: true, back: same},
+		{name: "the stream had ended before", gone: true, back: same},
+		{name: "the session refuses the answer", fails: true, back: nobody, answers: 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newTestEnv(t, func(cfg *Config) { cfg.Control = control.New(control.Config{ReconnectWindow: time.Second}) })
+			run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+			if err := e.store.CreateRun(t.Context(), run); err != nil {
+				t.Fatal(err)
+			}
+			if !c.awake {
+				e.runs.asleep = map[domain.RunID]time.Time{run.ID: time.Now()}
+			}
+			started := make(chan struct{})
+			e.runs.acpStream = scheduler.ACPStream{Started: started}
+			subscribe := func(generation uint64) (io.Closer, protocol.ACPStreamResponse, error) {
+				return e.srv.Local(e.member.ID).ACP(t.Context(), protocol.ACPStreamRequest{
+					RunID: string(run.ID), Write: true, ControlSessionID: "tab-1", ControlGeneration: generation,
+				})
+			}
+			_, ack, err := subscribe(0)
+			if err != nil || !ack.HasControl || ack.Live {
+				t.Fatalf("the first stream: %+v, %v", ack, err)
+			}
+			end := func() {
+				e.runs.mu.Lock()
+				e.runs.acpStream = scheduler.ACPStream{Items: make(chan acphost.Item)}
+				e.runs.mu.Unlock()
+				close(started)
+				for lease, _ := e.srv.cfg.Control.Status(string(run.ID)); lease.Connected; lease, _ = e.srv.cfg.Control.Status(string(run.ID)) {
+					time.Sleep(time.Millisecond)
+				}
+			}
+			if c.gone {
+				end()
+			}
+			settled := make(chan struct{})
+			e.runs.onSettle = func() {
+				switch {
+				case c.fails:
+					e.runs.mu.Lock()
+					e.runs.err = control.ErrStale
+					e.runs.mu.Unlock()
+				case !c.gone:
+					end()
+				}
+				close(settled)
+			}
+			result := make(chan *protocol.Error, 1)
+			go func() {
+				_, perr := callJSON(t, e, e.member.ID, protocol.MethodRunInputAnswer, protocol.RunInputAnswerParams{
+					RunID: string(run.ID), RequestID: "r1", OptionID: "allow",
+					ACPLease: protocol.ACPLease{ControlSessionID: "tab-1", ControlGeneration: ack.ControlGeneration},
+				})
+				result <- perr
+			}()
+			<-settled
+			time.Sleep(50 * time.Millisecond)
+			switch c.back {
+			case same:
+				stream, again, subErr := subscribe(ack.ControlGeneration)
+				if subErr != nil || !again.HasControl || again.ControlGeneration != ack.ControlGeneration {
+					t.Fatalf("the stream again: %+v, %v", again, subErr)
+				}
+				defer func() { _ = stream.Close() }()
+			case fenced:
+				e.srv.cfg.Control.Fence(string(run.ID))
+			}
+			perr := <-result
+			answers := 0
+			e.runs.mu.Lock()
+			for _, call := range e.runs.calls {
+				if strings.HasPrefix(call, "acp.answer:") {
+					answers++
+				}
+			}
+			e.runs.mu.Unlock()
+			if answers != c.answers {
+				t.Fatalf("answer: %v, %d handed on, want %d", perr, answers, c.answers)
+			}
+			if refused := perr != nil && perr.Code == protocol.CodeConflict; refused == (c.answers == 1 && !c.fails) {
+				t.Fatalf("answer: %v", perr)
+			}
+		})
+	}
 }

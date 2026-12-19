@@ -334,6 +334,31 @@ func TestBootForCaptureRestoresASavedVM(t *testing.T) {
 	}
 }
 
+// A capture of a VM still running its session reattaches to it: the VM
+// holds that session, not a capture's stand-in.
+func TestBootForCaptureOfARunningVMLeavesItTheSession(t *testing.T) {
+	h := newHarness(t)
+	id := h.createStarted("run-a", sessionSpec("run-a"))
+	g := h.guest("run-a")
+	main := g.procs[guest.MainID]
+	rt := &Runtime{vms: h.engine}
+	if err := rt.BootForCapture(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if g.procs[guest.MainID] != main {
+		t.Fatal("the capture replaced the main process of the running VM")
+	}
+	if rt.CaptureCold(id) {
+		t.Fatal("during the capture the running session VM reads as a capture's stand-in")
+	}
+	rt.EndCapture(id)
+	restarted := &Runtime{vms: h.newEngine(filepath.Dir(h.engine.root))}
+	if rt.CaptureCold(id) || restarted.CaptureCold(id) {
+		t.Errorf("CaptureCold = %v, after a restart %v; want the running session VM never marked a capture's stand-in",
+			rt.CaptureCold(id), restarted.CaptureCold(id))
+	}
+}
+
 // A VM booted for capture serves git only to the capture's own calls until
 // EndCapture: a write that reached it after the capture staged the tree
 // would be in no commit. Nor is it frozen meanwhile.
@@ -469,6 +494,72 @@ func TestStateCaptureRequiresStoppedGuest(t *testing.T) {
 	}
 }
 
+func TestStoppedVisitWithoutStateDisk(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	rt := &Runtime{vms: h.engine}
+	id := runtime.ID(idPrefix + "run-a")
+	var visits []uint64
+	visit := func(disk *os.File, wake uint64, _ bool) error {
+		if disk != nil {
+			t.Fatalf("visited a state disk %s", disk.Name())
+		}
+		visits = append(visits, wake)
+		return nil
+	}
+	if err := rt.WithStoppedState(t.Context(), id, visit); err != nil || len(visits) != 0 {
+		t.Fatalf("running guest: visits %v, err %v", visits, err)
+	}
+	if err := h.engine.save(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.WithStoppedState(t.Context(), id, visit); err != nil || len(visits) != 1 || visits[0] != 1 {
+		t.Fatalf("saved guest: visits %v, err %v", visits, err)
+	}
+}
+
+// Work staged while a session is frozen is of the wake its save keeps; the
+// restore and the thaw after it take new ones.
+func TestFrozenWakeSurvivesTheSaveOnly(t *testing.T) {
+	h := newHarness(t)
+	h.createWithCheckoutDisk("run-b")
+	rt := &Runtime{vms: h.engine}
+	id := runtime.ID(idPrefix + "run-b")
+	if _, err := rt.FrozenWake(t.Context(), id); err == nil {
+		t.Fatal("read the wake of a session that runs")
+	}
+	if err := h.engine.pause(t.Context(), "run-b"); err != nil {
+		t.Fatal(err)
+	}
+	wake, err := rt.FrozenWake(t.Context(), id)
+	if err != nil || wake == 0 {
+		t.Fatalf("frozen wake %d, %v", wake, err)
+	}
+	if err = h.engine.save(t.Context(), "run-b"); err != nil {
+		t.Fatal(err)
+	}
+	var stopped uint64
+	if err = rt.WithStoppedState(t.Context(), id, func(_ *os.File, at uint64, _ bool) error {
+		stopped = at
+		return nil
+	}); err != nil || stopped != wake {
+		t.Fatalf("stopped at wake %d, staged at %d: %v", stopped, wake, err)
+	}
+	if err = h.engine.restore(t.Context(), "run-b"); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.engine.resume(t.Context(), "run-b"); err != nil {
+		t.Fatal(err)
+	}
+	if h.guest("run-b").isSessionFrozen() {
+		t.Fatal("the session stayed frozen after its wake")
+	}
+	rec, err := h.engine.load("run-b")
+	if err != nil || rec.WakeCount <= wake {
+		t.Fatalf("wake after the restore %d, staged %d: %v", rec.WakeCount, wake, err)
+	}
+}
+
 func TestLiveStateCloneLeavesNoFile(t *testing.T) {
 	h := newHarness(t)
 	dir := t.TempDir()
@@ -514,6 +605,7 @@ func TestRemovalWaitsForTheStoppedDiskReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec.WakeCount = 0
+	rec.CacheSynced = true
 	if err = h.engine.store(rec); err != nil {
 		t.Fatal(err)
 	}
@@ -526,6 +618,9 @@ func TestRemovalWaitsForTheStoppedDiskReceipt(t *testing.T) {
 		up, err := h.engine.running(t.Context(), "run-a")
 		if err != nil || up || wake != 1 || disk.Name() != filepath.Join(spec.Mounts[0].HostPath, stateDiskFile) {
 			t.Fatalf("capture before removal: up %v, wake %d, disk %s, err %v", up, wake, disk.Name(), err)
+		}
+		if clean {
+			t.Fatal("a retry reported a forced stop as clean")
 		}
 		if visits == 1 {
 			return failure

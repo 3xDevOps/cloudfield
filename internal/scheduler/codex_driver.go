@@ -106,7 +106,8 @@ func (d *appServerDriver) disconnect(run domain.RunID) {
 
 // Deliver never types into the terminal: a message reaches Codex only
 // through its app-server, and is refused while no connection has one main
-// conversation to take it.
+// conversation to take it. A connected Codex with none yet, within the wait
+// from the agent's start, holds it as one held for the agent.
 func (d *appServerDriver) Deliver(ctx context.Context, run *domain.Run, member *domain.Member, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error) {
 	d.s.mu.Lock()
 	entry := d.s.runs[run.ID]
@@ -114,32 +115,55 @@ func (d *appServerDriver) Deliver(ctx context.Context, run *domain.Run, member *
 	if entry == nil {
 		return "", fmt.Errorf("%w: the session has no live sandbox", ptyhost.ErrNoSession)
 	}
-	if d.s.park(parkedPrompt{ctx: context.WithoutCancel(ctx), run: run, member: member, prompt: prompt, steer: steer, delivered: delivered}, func() bool { return d.s.agentNotRunning(run.ID) }) {
+	held := parkedPrompt{ctx: context.WithoutCancel(ctx), run: run, member: member, prompt: prompt, steer: steer, delivered: delivered}
+	if d.s.park(held, func() bool { return d.s.agentNotRunning(run.ID) }) {
 		return acphost.OutcomeQueued, nil
 	}
 	wait, cancel := context.WithTimeout(ctx, acpSteerTimeout)
 	client := d.await(wait, entry)
 	cancel()
+	var write func(context.Context, string) error
+	if client != nil {
+		write = client.Send
+	}
+	// Codex loads the conversation it resumes after its start. The read that
+	// holds the message is the one it is sent on.
+	if client != nil && d.s.codexWaits(run.ID) {
+		read, cancelRead := context.WithTimeout(ctx, acpSteerTimeout)
+		thread, err := client.Conversation(read)
+		cancelRead()
+		if errors.Is(err, codexapp.ErrNoneLoaded) {
+			d.s.park(held, func() bool { return true })
+			d.s.unpark(run.ID)
+			return acphost.OutcomeQueued, nil
+		}
+		write = func(ctx context.Context, text string) error {
+			if err != nil {
+				return err
+			}
+			return client.SendTo(ctx, thread, text)
+		}
+	}
 	// The room delivers it under the session's control admission.
-	return "", d.send(ctx, client, run, member, prompt)
+	return "", d.send(ctx, write, run, member, prompt)
 }
 
-// send takes prompt's message and hands it to client.
-func (d *appServerDriver) send(ctx context.Context, client *codexapp.Client, run *domain.Run, member *domain.Member, prompt domain.AgentPrompt) error {
+// send takes prompt's message and hands it to write, nil without a client.
+func (d *appServerDriver) send(ctx context.Context, write func(context.Context, string) error, run *domain.Run, member *domain.Member, prompt domain.AgentPrompt) error {
 	switch err := ctx.Err(); {
 	case errors.Is(err, context.DeadlineExceeded):
 		return fmt.Errorf("%w: timed out", codexapp.ErrNoConversation)
 	case err != nil:
 		return fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
-	if client == nil {
+	if write == nil {
 		return codexapp.ErrNoConversation
 	}
 	text, sent := prompt.TextWithAttachments(), time.Now().UTC()
 	if err := d.s.take(prompt.MessageID); err != nil {
 		return err
 	}
-	if err := client.Send(ctx, text); err != nil {
+	if err := write(ctx, text); err != nil {
 		return err
 	}
 	d.s.confirm(prompt.MessageID)
@@ -185,7 +209,11 @@ func (d *appServerDriver) deliverHeld(p parkedPrompt, deadline time.Time) {
 				// Nothing is sent once the wait ends or the server stops.
 				wait, cancel := context.WithDeadline(d.s.superCtx, deadline)
 				defer cancel()
-				sendErr := d.send(wait, d.await(wait, entry), p.run, p.member, p.prompt)
+				var write func(context.Context, string) error
+				if client := d.await(wait, entry); client != nil {
+					write = client.Send
+				}
+				sendErr := d.send(wait, write, p.run, p.member, p.prompt)
 				if sendErr != nil && !errors.Is(sendErr, domain.ErrPromptNotSent) && !errors.Is(sendErr, acphost.ErrNotTaken) {
 					return fmt.Errorf("%w: %w", acphost.ErrPromptUnaccepted, sendErr)
 				}

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { PaletteDialogs } from '@/components/palette/dialogs'
 import { api, ApiError } from '@/lib/api'
-import type { AttentionItem, Event, GatewayCapabilities, MergeProposal, Run, TimelinePage } from '@/lib/types'
+import type { AttentionItem, Event, GatewayCapabilities, MergeProposal, Run, TimelinePage, WorkspaceMirrorResult } from '@/lib/types'
 import { Board } from '@/routes/board'
 import { useReply } from '@/routes/board/card-action'
 import { virtualizeAbove } from '@/routes/board/card-list'
@@ -837,6 +837,22 @@ describe('empty board', () => {
     expect(screen.getByRole('heading', { name: 'No workspace yet' })).toBeDefined()
   })
 
+  it('offers a session on an accepted mirror instead of asking for a push to the local base', async () => {
+    seed([])
+    vi.mocked(api.workspaceMirrorStatus).mockResolvedValueOnce({ enabled: true, status: 'ready', branch: 'trunk', accepted_commit: 'a'.repeat(40) })
+    renderBoard()
+    expect(await screen.findByRole('heading', { name: 'No sessions yet' })).toBeDefined()
+    expect(api.filesTree).not.toHaveBeenCalled()
+  })
+
+  it('directs a pending source to review instead of a local base push', async () => {
+    seed([])
+    vi.mocked(api.workspaceMirrorStatus).mockResolvedValueOnce({ enabled: true, status: 'pending', branch: 'trunk' })
+    renderBoard()
+    fireEvent.click(await screen.findByRole('button', { name: 'Review repository' }))
+    expect(useStore.getState().route).toEqual({ name: 'workspace', params: { workspaceId: workspace.id } })
+  })
+
   it('asks for the base branch when the server cannot read it, with its error', async () => {
     seed([])
     vi.mocked(api.filesTree).mockRejectedValueOnce(
@@ -858,7 +874,12 @@ describe('empty board', () => {
     renderBoard()
     expect(await screen.findByRole('heading', { name: 'Base branch missing' })).toBeDefined()
 
+    const recheck = Promise.withResolvers<WorkspaceMirrorResult>()
+    vi.mocked(api.workspaceMirrorStatus).mockReturnValueOnce(recheck.promise)
     act(() => window.dispatchEvent(new Event('focus')))
+    expect(screen.getByRole('button', { name: 'Push your base branch' })).toBeDefined()
+    expect(screen.getByText(/workspace has no repository yet/)).toBeDefined()
+    await act(async () => recheck.resolve({ enabled: false }))
     expect(await screen.findByRole('heading', { name: 'No sessions yet' })).toBeDefined()
   })
 

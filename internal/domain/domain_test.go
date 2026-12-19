@@ -315,3 +315,15 @@ func TestOriginForNote(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitTextSaysTheWaitExactly(t *testing.T) {
+	t.Parallel()
+	for wait, want := range map[time.Duration]string{
+		45 * time.Second: "45 seconds", 90 * time.Second: "90 seconds", time.Second: "1 second",
+		time.Minute: "1 minute", 90 * time.Minute: "90 minutes", time.Hour: "1 hour", 24 * time.Hour: "24 hours",
+	} {
+		if got := WaitText(wait); got != want {
+			t.Errorf("WaitText(%s) = %q, want %q", wait, got, want)
+		}
+	}
+}

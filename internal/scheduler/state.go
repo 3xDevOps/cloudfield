@@ -340,6 +340,7 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		if d.stalled == "" && (!owedWakeShows(activity) || e.stalled == "" && !owedWakeShows(e.activity)) {
 			e.parkedSince, e.owedWake = now, ""
 		}
+		s.timedActivityLocked(e, activity, now)
 		e.status, e.reason, e.warned, e.activity, e.cause, e.wait = to, public, d.warning, activity, d.cause, d.wait
 		// The raw reason says so whatever the run shows: a parent's reads
 		// "waiting for 1 subsession", and an agent's summary is never raw.
@@ -417,8 +418,12 @@ type sidecar struct {
 	RunID string `json:"run_id"`
 	// TerminalMember identifies a member-terminal reference kept outside the
 	// run sidecar directory. It is never populated for run supervision.
-	TerminalMember   string            `json:"terminal_member,omitempty"`
-	ContainerID      string            `json:"container_id"`
+	TerminalMember string `json:"terminal_member,omitempty"`
+	ContainerID    string `json:"container_id"`
+	// HelperHost is the session a run that is a helper runs beside, and
+	// HelperLinks the host socket each vsock port of its place reaches.
+	HelperHost       domain.RunID      `json:"helper_host,omitempty"`
+	HelperLinks      map[uint32]string `json:"helper_links,omitempty"`
 	WorkspaceID      string            `json:"workspace_id"`
 	Mode             domain.LaunchMode `json:"mode,omitempty"`
 	AppServer        bool              `json:"app_server,omitempty"`
@@ -518,11 +523,13 @@ type sidecar struct {
 	Switch      *switchIntent `json:"switch,omitempty"`
 	AccountSwap *accountSwap  `json:"account_swap,omitempty"`
 	UsageLimit  string        `json:"usage_limit,omitempty"`
-	// AsleepSince is when idleness stopped the container; WakeError is the
+	// AsleepSince is when idleness stopped the container, AsleepCard a sleep
+	// that began with a request the agent waits on; WakeError is the
 	// last wake's failure, and LoadError the boot error of a saved memory
 	// the runtime kept but a wake could not load.
 	AsleepSince *time.Time `json:"asleep_since,omitempty"`
 	AsleepSaved bool       `json:"asleep_saved,omitempty"`
+	AsleepCard  bool       `json:"asleep_card,omitempty"`
 	WakeError   string     `json:"wake_error,omitempty"`
 	LoadError   string     `json:"load_error,omitempty"`
 	// Spare is what the next server takes a spare session up by.
@@ -534,6 +541,7 @@ type sidecar struct {
 	// kept until a sandbox starts.
 	Starting     *startIntent `json:"starting,omitempty"`
 	StartError   string       `json:"start_error,omitempty"`
+	ReturnWaits  *returnWait  `json:"return_waits,omitempty"`
 	PersonPaused bool         `json:"person_paused,omitempty"`
 	EndedBefore  *endedBefore `json:"ended_before,omitempty"`
 	// Ending is the end under way, written before its agent stops.
@@ -548,6 +556,8 @@ type sidecar struct {
 	DiskAllowance int64  `json:"disk_allowance,omitempty"`
 	DiskAtSleep   bool   `json:"disk_at_sleep,omitempty"`
 	ReleasedFor   string `json:"released_for,omitempty"`
+	// Timed is the clock of the session's timed release.
+	Timed timedClock `json:"timed,omitzero"`
 }
 
 // sidecar snapshots the entry's durable state. Caller must hold s.mu.
@@ -575,6 +585,13 @@ func (e *supervised) sidecar() sidecar {
 		copied := *e.accountSwap
 		swap = &copied
 	}
+	timed := e.timed
+	if !timed.Finished.IsZero() {
+		timed.Used = e.lastUsed
+		if e.asleepSince.IsZero() {
+			timed.Seen = time.Now().UTC()
+		}
+	}
 	var relaunchedAt, idleReportAt, answeredAt, turnStartedAt, asleepSince *time.Time
 	if t := e.asleepSince; !t.IsZero() {
 		asleepSince = &t
@@ -595,9 +612,16 @@ func (e *supervised) sidecar() sidecar {
 	if t := e.answeredAt; !t.IsZero() {
 		answeredAt = &t
 	}
+	var helperHost domain.RunID
+	var helperLinks map[uint32]string
+	if e.helper != nil {
+		helperHost, helperLinks = e.helper.host, e.helper.links
+	}
 	return sidecar{
 		RunID:               string(e.runID),
 		ContainerID:         string(e.containerID),
+		HelperHost:          helperHost,
+		HelperLinks:         helperLinks,
 		WorkspaceID:         string(e.workspaceID),
 		Mode:                e.launchMode,
 		AppServer:           e.appServer,
@@ -667,11 +691,13 @@ func (e *supervised) sidecar() sidecar {
 		UsageLimit:          e.usageLimit,
 		AsleepSince:         asleepSince,
 		AsleepSaved:         e.asleepSaved,
+		AsleepCard:          e.asleepCard,
 		WakeError:           wakeError,
 		LoadError:           e.loadErr,
 		Spare:               e.spare.record(),
 		Starting:            e.starting,
 		StartError:          e.startErr,
+		ReturnWaits:         e.returnWaits,
 		PersonPaused:        e.personPaused,
 		EndedBefore:         e.endedBefore,
 		Ending:              e.end,
@@ -680,6 +706,7 @@ func (e *supervised) sidecar() sidecar {
 		DiskAllowance:       e.diskAllowance,
 		DiskAtSleep:         e.diskAtSleep,
 		ReleasedFor:         e.releasedFor,
+		Timed:               timed,
 	}
 }
 

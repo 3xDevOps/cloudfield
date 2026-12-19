@@ -119,9 +119,14 @@ func (e *engine) checkoutIdentities(rec *record) ([]guest.Checkout, error) {
 }
 
 // Git returns the git service of the session VM of run, which serves while
-// the VM runs, also after the session's main process exited.
+// the VM runs, also after the session's main process exited. Under the
+// context of a rescue of run's checkouts it is the rescue VM's
+// (WithCheckoutRescue).
 func (r *Runtime) Git(ctx context.Context, run domain.RunID) (*guest.Git, error) {
 	key := string(run)
+	if g, ok := rescuedGit(ctx, key); ok {
+		return g, nil
+	}
 	if v, ok := r.remote.on(key); ok {
 		return r.remote.gitClient(ctx, v)
 	}

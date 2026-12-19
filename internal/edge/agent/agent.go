@@ -80,6 +80,17 @@ type Config struct {
 	// RemoteAddr is not the client's: edgeproto.HeaderClientAddr carries
 	// the address the edge saw. Nil refuses those connections.
 	HTTP http.Handler
+	// FirstOwner is set on a server a program made. It checks the server's
+	// owner statement against edgeOwner, the account a signed order made
+	// this server's owner at the edge, calls begin with the statement and
+	// then makes that account the server's first super admin and returns
+	// it. begun is the use an earlier call recorded with begin and the
+	// agent did not finish: when that call made its member, FirstOwner
+	// reads no statement and returns the account again only if it is
+	// still edgeOwner. An error means this call made nobody a member.
+	// With FirstOwner set the server takes its owner no other way: it
+	// issues no claim code and refuses every claim.
+	FirstOwner func(ctx context.Context, edgeOwner edgeproto.Account, begun *FirstOwnerUse, begin func(FirstOwnerUse) error) (edgeproto.Account, error)
 }
 
 const (
@@ -132,6 +143,9 @@ type Agent struct {
 	// edgeReports counts the states recorded, so a claim records its own
 	// only when none followed the session it reported on.
 	edgeReports uint64
+	// firstOwnerRefusal is why the last enrollment took no owner from
+	// the owner statement, empty when it did or had none to take.
+	firstOwnerRefusal string
 	// edgeStateMu orders the records of edgeState in the state directory.
 	// It is taken before mu and the state lock, never under either.
 	edgeStateMu sync.Mutex
@@ -211,7 +225,7 @@ func (a *Agent) Run(ctx context.Context) {
 		if connected > 0 || down.IsZero() {
 			down = time.Now()
 		}
-		a.state.writeStatus(Status{Edge: a.origin, Error: err.Error(), Since: down})
+		a.state.writeStatus(Status{Edge: a.origin, Error: err.Error(), Since: down, FirstOwnerRefusal: a.firstOwnerRefused()})
 		window := backoff
 		a.mu.Lock()
 		if a.grace != nil {
@@ -255,7 +269,7 @@ func (a *Agent) stop() {
 	for _, rc := range conns {
 		_ = rc.Close()
 	}
-	a.state.writeStatus(Status{Edge: a.origin, Error: "server stopped", Since: time.Now()})
+	a.state.writeStatus(Status{Edge: a.origin, Error: "server stopped", Since: time.Now(), FirstOwnerRefusal: a.firstOwnerRefused()})
 }
 
 // firstUse records a grant's connection id and refuses one already

@@ -130,6 +130,14 @@ type timer struct {
 	spec string
 	rule cron.Schedule
 	next time.Time
+	// waits is set while the last fire was refused for want of an awake
+	// session: each scan tries it again until it starts, another refusal
+	// ends it or the next slot is due. reserved is the session that fire
+	// starts and asked when it was due, which keep its place among the
+	// starts that wait and end its wait.
+	waits    bool
+	reserved domain.RunID
+	asked    time.Time
 }
 
 // Launched is a template launch and the run carrying its immutable base
@@ -291,15 +299,16 @@ func (s *Service) Launch(ctx context.Context, workspace domain.WorkspaceID, name
 	if current := Version(t); version != "" && version != current {
 		return nil, fmt.Errorf("%w: %s was saved again and is now version %s, not %s", ErrChanged, name, current, version)
 	}
-	return s.launch(ctx, t, member, params, created, false)
+	return s.launch(ctx, t, member, params, domain.LaunchOptions{Created: created})
 }
 
-func (s *Service) launch(ctx context.Context, t *store.Template, member domain.MemberID, params map[string]string, created func(domain.RunID), scheduled bool) (*Launched, error) {
+func (s *Service) launch(ctx context.Context, t *store.Template, member domain.MemberID, params map[string]string, opts domain.LaunchOptions) (*Launched, error) {
 	task, err := Render(t.Task, t.Params, params)
 	if err != nil {
 		return nil, fmt.Errorf("templates: launch %s: %w", t.Name, err)
 	}
-	run, err := s.runs.LaunchWithOptions(ctx, t.WorkspaceID, member, member, task, t.Harness, t.Mode, domain.LaunchOptions{Model: t.Model, Effort: t.Effort, LinearIssueURL: linear.FindIssueURL(task), Created: created, Scheduled: scheduled})
+	opts.Model, opts.Effort, opts.LinearIssueURL = t.Model, t.Effort, linear.FindIssueURL(task)
+	run, err := s.runs.LaunchWithOptions(ctx, t.WorkspaceID, member, member, task, t.Harness, t.Mode, opts)
 	if err != nil {
 		return nil, fmt.Errorf("templates: launch %s: %w", t.Name, err)
 	}

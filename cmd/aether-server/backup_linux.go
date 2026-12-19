@@ -397,6 +397,9 @@ func restoreSnapshot(input, digest, target string, floor uint64) (uint64, error)
 	if err != nil {
 		return 0, err
 	}
+	if err = relocateSavedRepositories(stage); err != nil {
+		return 0, fmt.Errorf("restore saved repositories: %w", err)
+	}
 	epoch, err := store.ControllerEpoch(stage)
 	if err != nil {
 		return 0, err
@@ -431,4 +434,45 @@ func restoreSnapshot(input, digest, target string, floor uint64) (uint64, error)
 		return 0, err
 	}
 	return epoch, publishRecovery(stage, target)
+}
+
+// Older saved repositories borrow their workspace's objects by absolute
+// path. Repair them in the private staging directory before publication.
+func relocateSavedRepositories(stage string) error {
+	root, err := os.OpenRoot(stage)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	matches, err := fs.Glob(root.FS(), "repos/*.git/saved/*.git/objects/info/alternates")
+	if err != nil {
+		return err
+	}
+	for _, name := range matches {
+		f, err := rootfs.Open(root, name)
+		if err != nil {
+			return err
+		}
+		data, readErr := io.ReadAll(io.LimitReader(f, unix.PathMax+1))
+		if err = errors.Join(readErr, f.Close()); err != nil {
+			return err
+		}
+		path := strings.TrimSuffix(string(data), "\n")
+		const relative = "../../../objects"
+		if path == relative {
+			continue
+		}
+		workspace := strings.Split(name, "/")[1]
+		if len(data) > unix.PathMax || !filepath.IsAbs(path) || filepath.Clean(path) != path ||
+			strings.ContainsAny(path, "\r\n\x00") || !strings.HasSuffix(path, "/repos/"+workspace+"/objects") {
+			return fmt.Errorf("unexpected workspace link in %s", name)
+		}
+		if err = root.Remove(name); err != nil {
+			return err
+		}
+		if err = root.WriteFile(name, []byte(relative+"\n"), 0600); err != nil {
+			return err
+		}
+	}
+	return nil
 }

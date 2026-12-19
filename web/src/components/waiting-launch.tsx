@@ -1,12 +1,24 @@
 import { type ReactNode, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { ArrowLeft, CircleX, Hourglass } from '@/components/icons'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { StatusDot } from '@/components/ui/status-dot'
 import { api, ApiError } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { errorSentence, formatDuration, timeAgo } from '@/lib/format'
-import type { LaunchWaiting } from '@/lib/types'
+import type { LaunchWaiting, ServerAwake } from '@/lib/types'
 import { useStore } from '@/store'
+import { useAwakeSettings, useCapability } from '@/store/hooks'
 import { keepsLaunches, launchOpen, refreshWaitingLaunches } from '@/store/waiting-launches'
 
 const retryMs = 5000
@@ -122,7 +134,7 @@ export function WaitingLaunch({ runId, fallback }: { runId: string; fallback: Re
       <div className={`min-w-0 w-full max-w-3xl border-l-2 px-3 py-2.5 sm:px-4 ${over ? 'border-state-failed bg-state-failed/10' : 'border-state-paused bg-state-paused/10'}`}>
         <div className="flex min-w-0 items-start gap-2.5">
           <Icon className={`mt-0.5 size-4 shrink-0 ${over ? 'text-state-failed' : 'text-state-paused'}`} aria-hidden />
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <h1 className="text-title leading-5">{heading[launch.state]}</h1>
             {launch.task && <p className="mt-0.5 break-words text-ui leading-5">{launch.task}</p>}
             {open && (
@@ -156,6 +168,7 @@ export function WaitingLaunch({ runId, fallback }: { runId: string; fallback: Re
                 </p>
               </>
             )}
+            {open && <AwakeHolders />}
           </div>
         </div>
         <div className="mt-2.5 flex flex-wrap gap-2">
@@ -173,6 +186,98 @@ export function WaitingLaunch({ runId, fallback }: { runId: string; fallback: Re
         </div>
       </div>
     </section>
+  )
+}
+
+/**
+ * The sessions awake now, under a launch that waits while the server is at
+ * its limit of awake sessions: the ones this member may read, each with
+ * Sleep now where they may pause it, and the rest as a count by owner.
+ * Sleep now asks first for a session at work, which it interrupts.
+ */
+function AwakeHolders() {
+  const methods = useCapability()
+  const offered = useAwakeSettings() && methods.hasMethod('server.awake')
+  const navigate = useStore((s) => s.navigate)
+  const [awake, setAwake] = useState<ServerAwake | null>(null)
+  const [pausing, setPausing] = useState<ReadonlySet<string>>(new Set())
+  // The working session Sleep now asks about before it interrupts it.
+  const [asking, setAsking] = useState<ServerAwake['holding'][number] | null>(null)
+  useEffect(() => {
+    if (!offered) return
+    const abort = new AbortController()
+    // A failed read keeps the last list: the refusal above already says why the launch waits.
+    const read = () => api.serverAwake(abort.signal).then((next) => !abort.signal.aborted && setAwake(next), () => {})
+    void read()
+    const timer = setInterval(read, retryMs)
+    return () => {
+      abort.abort()
+      clearInterval(timer)
+    }
+  }, [offered])
+  if (!awake || awake.limit === 0 || awake.awake < awake.limit) return null
+  const pause = (id: string) => {
+    setPausing((ids) => new Set(ids).add(id))
+    api.runPause(id)
+      .then(
+        () => api.serverAwake().then(setAwake),
+        (err: unknown) => toast.error(`Could not put the session to sleep: ${errorSentence(err)}`),
+      )
+      .finally(() => setPausing((ids) => new Set([...ids].filter((other) => other !== id))))
+  }
+  return (
+    <>
+      <p className="mt-1.5 text-ui-sm leading-5">
+        <span className="text-muted">Awake now on this server · </span>
+        {awake.awake} of {awake.limit}
+      </p>
+      <p className="text-ui-sm leading-5 text-muted">
+        Sessions in every workspace count; the ones you may read are listed. An idle session sleeps by itself for this launch; one at work keeps its place.
+      </p>
+      <ul aria-label="Awake sessions" className="mt-1 divide-y divide-seam/60 border-y border-seam/60">
+        {awake.holding.map((h) => (
+          <li key={h.run_id} className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 py-1.5">
+            <Button
+              variant="quiet"
+              className="block min-w-0 flex-1 shrink text-left font-normal whitespace-normal text-text hover:not-aria-disabled:no-underline"
+              onClick={() => navigate('run', { runId: h.run_id })}
+            >
+              <span className="block truncate text-ui leading-5">{h.title || h.run_id}</span>
+              <span className="flex items-center gap-1.5 text-ui-sm leading-5 text-muted">
+                <StatusDot tone={h.working ? 'working' : 'neutral'} />
+                <span className={h.working ? 'text-state-working' : undefined}>{h.working ? 'Working' : 'Idle'}</span>
+                <span>· {h.owner}</span>
+              </span>
+            </Button>
+            {h.may_pause && (
+              <Button variant="secondary" size="sm" disabled={pausing.has(h.run_id)} onClick={() => (h.working ? setAsking(h) : pause(h.run_id))}>
+                {h.working ? 'Sleep now…' : 'Sleep now'}
+              </Button>
+            )}
+          </li>
+        ))}
+        {awake.others.map((o) => (
+          <li key={o.owner} className="py-1.5 text-ui-sm leading-5 text-muted">
+            {o.count} {o.count === 1 ? 'session' : 'sessions'} of {o.owner}
+          </li>
+        ))}
+      </ul>
+      <AlertDialog open={asking !== null} onOpenChange={(open) => !open && setAsking(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Put a working session to sleep?</AlertDialogTitle>
+            <AlertDialogDescription>
+              “{asking?.title || asking?.run_id}” of {asking?.owner} is working. Sleep now stops it where it is, in the middle of its work, until someone presses
+              Resume on it. Its Resume waits like a start when no session is free.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it working</AlertDialogCancel>
+            <AlertDialogAction onClick={() => asking && pause(asking.run_id)}>Sleep now</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   )
 }
 

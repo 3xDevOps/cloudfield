@@ -111,6 +111,8 @@ type CarryStarts interface {
 }
 
 type Config struct {
+	AwakeChanged   func(AwakeChange)
+	AwakeAtStart   map[domain.RunID]domain.MemberID
 	Operator       *operator.Policy
 	DurableHistory bool
 	Store          store.Store
@@ -175,6 +177,16 @@ type Config struct {
 	// LimitNotices tells a session's agent of the limits the session runs
 	// into and answers run.size.
 	LimitNotices bool
+	// Helpers is how the scheduler reaches the helpers in session VMs, and
+	// PlaceHelpers lets a subsession run as one beside its parent, in the
+	// parent's VM, where placeHelper allows it; HelperRoom is how many
+	// helpers one VM holds. Without PlaceHelpers every subsession gets a
+	// VM of its own, and the helpers an earlier server placed are still
+	// ended through Helpers. HelperSlots keeps the helpers placed.
+	Helpers      HelperRuntime
+	PlaceHelpers bool
+	HelperRoom   int
+	HelperSlots  store.HelperSlotStore
 	// RunSleepAfter is how long an Enhanced session of an agent with
 	// harness.Capabilities.Sleep stays idle before its
 	// container is stopped; zero keeps every session awake. VMSleepAfter is
@@ -184,10 +196,23 @@ type Config struct {
 	RunSleepAfter time.Duration
 	VMSleepAfter  time.Duration
 	VMUnloadAfter time.Duration
+	// SleepWaiting lets a session VM that only waits fall asleep: one whose
+	// agent is disconnected, and an Enhanced one whose agent waits for a
+	// person's answer, halted in memory with the request kept.
+	SleepWaiting bool
 	// RunReleaseAfter is how long an open session goes without use before
 	// the end job releases its sandbox and leaves the session open; zero
 	// never releases one.
 	RunReleaseAfter time.Duration
+	// FinishedReleaseAfter and HelperReleaseAfter are how long the sandbox
+	// of a session whose agent reported finished, and of a subsession whose
+	// report its parent's agent read, waits before its timed release
+	// (timed_release.go); zero never releases one on that clock. A release
+	// needs proof of saved work and a return path through admission.
+	FinishedReleaseAfter time.Duration
+	HelperReleaseAfter   time.Duration
+	WorkProof            WorkProof
+	ReturnProof          ReturnProof
 	// DefaultBrowserImage is this build's browser image; its repository is
 	// swept of unused tags.
 	DefaultBrowserImage string
@@ -303,7 +328,16 @@ func defaultHarnesses() map[string]HarnessSpec {
 
 // Scheduler is the run lifecycle engine behind the sshd.RunController seam.
 type Scheduler struct {
+	images    checkoutImages
+	parks     checkoutParks
+	capture   workCapturer
+	captures  captureStore
+	parkIndex parkIndex
+
 	setupStarts sync.Map // member whose cache lock is held to starting container ID
+	// leftHelpers holds, while recovery installs the runs, the helpers the
+	// stored places name beside each session. Guarded by mu.
+	leftHelpers map[domain.RunID][]domain.RunID
 	// recoveredConfined holds, while recovery installs a run, the stored
 	// confinement of its newest sandbox.
 	recoveredConfined sync.Map // domain.RunID to carry.Confinement
@@ -362,6 +396,8 @@ type Scheduler struct {
 	// capacityCounts carries capacity events to countCapacityEvents.
 	capacityCounts chan capacityCount
 	reclaimMu      sync.Mutex
+	// releaseSweepMu serializes releaseIdle.
+	releaseSweepMu sync.Mutex
 	// reclaimSpent is the last pass that ran the whole ladder and left the
 	// filesystem short. Guarded by reclaimMu.
 	reclaimSpent reclaimPass
@@ -395,6 +431,15 @@ type Scheduler struct {
 	// sparesKept counts the spares members holds, for the memory brake,
 	// which reads it before it may take a lock.
 	sparesKept atomic.Int32
+	// maxSpares is the setting max_spares or its default, as last applied.
+	maxSpares atomic.Int32
+	// applyMu makes one ApplyAwakeSettings read the settings and put them
+	// into force before the next reads them.
+	applyMu sync.Mutex
+	// operatorApplied is the digest of the operator's policy whose
+	// settings ApplyOperator last put into force, under operatorMu.
+	operatorMu      sync.Mutex
+	operatorApplied string
 
 	// vmDiskMu serializes the disk guard's checks. vmDiskBase is each VM's
 	// disk use when the filesystem first fell below the reserve, held while
@@ -425,6 +470,7 @@ type Scheduler struct {
 	// vmMemoryWaking holds, under mu, while a wake the guard started runs.
 	vmMemoryWaking bool
 	vmCPU          vmCPURings
+	awake          awakeGate
 	vmFreezes      vmFreezes
 
 	mu   sync.Mutex
@@ -610,6 +656,14 @@ type supervised struct {
 	runID       domain.RunID
 	workspaceID domain.WorkspaceID
 	containerID runtime.ID
+	// helper is set for a run that runs beside its session, in that
+	// session's VM, and has no sandbox of its own: containerID is then the
+	// helper's runtime ID. helpers holds the runs that are helpers beside
+	// this one, and helperHolds counts the launches that hold a place
+	// beside it and have not taken one yet.
+	helper      *helperSandbox
+	helpers     map[domain.RunID]struct{}
+	helperHolds int
 	task        string
 	// packed is the launch's reading of its workspace's knowledge switch,
 	// and launchPack the context pack its provision resolved, which its
@@ -999,7 +1053,8 @@ type supervised struct {
 	// this server is still attached to the agent of a VM it halted, so a
 	// wake reattaches nothing. asleepHalted, read only with asleepRunning,
 	// is set while that VM's CPUs are known to be stopped, so the memory
-	// brake leaves it thawed. saveFailedAt is the last failed save, which the sleep sweep waits
+	// brake leaves it thawed. asleepCard is set for a sleep that began with a
+	// request the agent waits on, whatever the settings say since. saveFailedAt is the last failed save, which the sleep sweep waits
 	// a full sleep delay after. saveRefusedAt is the last save bookSave did
 	// not let start, which the sleep sweep waits saveRefusedRetry after and
 	// the memory guard does not wait for.
@@ -1010,9 +1065,14 @@ type supervised struct {
 	asleepRunning bool
 	asleepHeld    bool
 	asleepHalted  bool
-	saveFailedAt  time.Time
-	saveRefusedAt time.Time
-	memorySaving  int
+	asleepCard    bool
+	// asleepUnstopped is set while a sleeping container's stop failed and
+	// it is not yet seen exited: its processes may run on, so it still
+	// holds its awake session.
+	asleepUnstopped bool
+	saveFailedAt    time.Time
+	saveRefusedAt   time.Time
+	memorySaving    int
 	// frozenNotedAt is when the timeline last said the memory brake froze
 	// the session's VM. frozenSave is set while the memory guard saves the
 	// VM frozen, and admitting while a wake holding the lifecycle lock
@@ -1030,6 +1090,16 @@ type supervised struct {
 	// holds.
 	lastUsed      time.Time
 	lastUsedSaved time.Time
+	// timed is the clock of the session's timed release, timedHold what
+	// last held its sandbox past its time and timedCheck when it is judged
+	// next.
+	// timedKept is the clock as last written, and timedBase the latest
+	// time it counted from when last judged.
+	timed      timedClock
+	timedHold  string
+	timedCheck time.Time
+	timedKept  timedClock
+	timedBase  time.Time
 	// releaseDue is why the host sweep marked the sandbox due for release,
 	// empty when it did not, and withdrawn the text of the request the last
 	// release withdrew, until a new sandbox's line says it.
@@ -1064,7 +1134,10 @@ type supervised struct {
 	// person asks, nothing builds again. releasedAt is when the sandbox was
 	// found gone. ending counts the kills and closes that stopped a build
 	// and have yet to end the session, during which none starts.
-	gone       bool
+	gone bool
+	// yielding marks the next sleep as one a start that waits asked for:
+	// it does not wait out the sleep delay.
+	yielding   bool
 	ending     int
 	starting   *startIntent
 	startStop  context.CancelCauseFunc
@@ -1073,7 +1146,12 @@ type supervised struct {
 	// heldReason is the carry reason of startErr when it holds the start
 	// for the run's owner.
 	heldReason reason.Reason
-	releasedAt time.Time
+	// returnWaits is set while the last build was refused for room: the
+	// scheduler builds again in the session's turn, with no person asking.
+	returnWaits *returnWait
+	// returnRefused is when the build that waits was last refused.
+	returnRefused time.Time
+	releasedAt    time.Time
 	// personPaused is a person's pause. It outlives the sandbox, and only
 	// Resume ends it.
 	personPaused bool
@@ -1257,6 +1335,7 @@ func New(cfg Config) (*Scheduler, error) {
 		cfg:                  cfg,
 		harnesses:            harnesses,
 		capacityGate:         make(chan struct{}, 1),
+		awake:                awakeGate{admitted: map[*domain.AwakeSession]struct{}{}, waiting: map[domain.RunID]awakeWait{}},
 		capacityCounts:       make(chan capacityCount, capacityCountBacklog),
 		captureBootGate:      newBootGate(),
 		operatorHolds:        map[domain.RunID]store.RunHold{},
@@ -1275,6 +1354,29 @@ func New(cfg Config) (*Scheduler, error) {
 		publishRefused:       make(map[domain.RunID][]domain.PublishRefusal),
 		slowChecks:           make(map[domain.RunID]int),
 		parked:               make(map[domain.RunID]*parked),
+	}
+	if len(cfg.AwakeAtStart) > 0 {
+		s.awake.known = make(map[domain.RunID]domain.AwakeSession, len(cfg.AwakeAtStart))
+		for run, member := range cfg.AwakeAtStart {
+			s.awake.known[run] = domain.AwakeSession{Run: run, Member: member, Since: time.Now().UTC()}
+		}
+		s.cfg.AwakeAtStart = nil
+	}
+	s.maxSpares.Store(domain.DefaultMaxSpares)
+	if cfg.ReturnProof == nil {
+		s.cfg.ReturnProof = s
+	}
+	if cfg.StateObjects != nil {
+		s.images, _ = cfg.Git.(checkoutImages)
+		s.parks, _ = cfg.StatePoints.(checkoutParks)
+		s.capture, _ = cfg.Git.(workCapturer)
+		s.captures, _ = cfg.StatePoints.(captureStore)
+	}
+	s.parkIndex, _ = cfg.Store.(parkIndex)
+	if cfg.WorkProof == nil && cfg.StateObjects != nil {
+		if verifier, ok := cfg.Git.(releaseVerifier); ok {
+			s.cfg.WorkProof = releaseWork{git: verifier, parks: s.parks, db: cfg.Store, budget: cfg.uncarriedCheck}
+		}
 	}
 	s.cfg.Git = refusalRecordingGit{GitEngine: cfg.Git, s: s}
 	if s.cfg.Ledger == nil {
@@ -1351,6 +1453,10 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		_ = limits.Close()
 		return recoveryError(ctx, err)
 	}
+	// Before the spares are recovered, which the settings limit.
+	if err := s.ApplyAwakeSettings(ctx); err != nil {
+		slog.Warn("scheduler: apply the awake settings", "error", err)
+	}
 	s.recoverSpares(ctx)
 	if err := s.recoverTerminals(ctx); err != nil {
 		_ = limits.Close()
@@ -1360,6 +1466,8 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		_ = limits.Close()
 		return recoveryError(ctx, err)
 	}
+	// Reconcile usage and rank waiting returns before admitting starts.
+	s.noteAwake("recovery")
 	s.recoveryReadyOnce.Do(func() { close(s.recoveryReady) })
 	s.recovering.Store(false)
 	s.goMove(func() { s.sweepHolds(s.superCtx) })
@@ -1422,6 +1530,8 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			s.checkStalls(ctx)
 			s.queueLivePoints(time.Now())
 			s.sleepIdle(ctx)
+			s.settleUnstopped(ctx)
+			s.noteAwake("observed")
 			s.sweepSpares()
 			s.refreshActivities(ctx)
 			s.finishOverdueReports()

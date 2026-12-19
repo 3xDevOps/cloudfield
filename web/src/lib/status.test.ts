@@ -261,6 +261,8 @@ describe('run presentation', () => {
   it('shows a paused live run as Paused, grouped under Working', () => {
     const paused = toRecord(run({ status: 'needs-attention', state: 'needs-you', paused: true }))
     expect(presentRun(paused, ctx).state).toBe('paused')
+    expect(presentRun(paused, ctx).reason).toBe('Paused')
+    expect(presentRun({ ...paused, resume_waiting: true }, ctx).reason).toBe('Paused, waiting for a free session')
     for (const review of ['ready', 'later'] as const) {
       expect(shown({ status: 'needs-attention', state: 'finished', review, paused: true }).state).toBe('paused')
     }

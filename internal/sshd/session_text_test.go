@@ -35,6 +35,7 @@ var readsSessionText = map[string]string{
 	protocol.MethodPRQueue:               "prQueue: prLine of each entry",
 	protocol.MethodRunChildren:           "runChildren: WireChild",
 	protocol.MethodRunCloseCheck:         "visibleRuns: Title",
+	protocol.MethodServerAwake:           "serverAwake: DomainRun, then its title or task",
 	protocol.MethodRunEvidenceGet:        "wirePackets: WirePacket",
 	protocol.MethodRunEvidenceList:       "wirePackets: WirePacket",
 	protocol.MethodRunEvidenceTranscript: "runEvidenceTranscript: refuses with Line",
@@ -120,6 +121,7 @@ func init() {
 		"answers with the server, its hosts, limits, disks, updates and the calls members made; names no session's text": {
 			protocol.MethodServerInfo, protocol.MethodServerCapacity, protocol.MethodServerDisk, protocol.MethodServerEdge,
 			protocol.MethodServerEdgeClaimCode, protocol.MethodServerLiveSessionLimit, protocol.MethodServerRunLimits,
+			protocol.MethodServerAwakeSettings,
 			protocol.MethodServerOwnerTransfer, protocol.MethodServerReleaseChannelSet, protocol.MethodServerAutoUpdateSet,
 			protocol.MethodServerUpdate, protocol.MethodServerUpdateStatus, protocol.MethodServerSysboxInstall,
 			protocol.MethodServerSysboxStatus, protocol.MethodHostList, protocol.MethodHostSet, protocol.MethodHostRemove,
@@ -195,12 +197,16 @@ func init() {
 		"refuses the Assistant and connectors, so a person reads every branch name it answers with: the workspace's branches and pull requests to start from, and the session owner's own saved branch tips": {
 			protocol.MethodWorkspaceBranches, protocol.MethodRunSavedBranches, protocol.MethodRunRestoreBranch,
 		},
+		"parkOwner admits only the session owner in person to read checkout metadata and the server's reason for parking": {
+			protocol.MethodRunParks,
+		},
 		"answers with who is present and typing: member and session ids": {
 			protocol.MethodPresenceHeartbeat, protocol.MethodPresenceRoster, protocol.MethodPresenceTyping,
 		},
 		"acts on a session and answers with its state, a setting, what the caller sent, lines the server wrote or nothing": {
 			protocol.MethodRunKill, protocol.MethodRunPause, protocol.MethodRunRelease, protocol.MethodRunDelete,
 			protocol.MethodRunDiscard, protocol.MethodRunAdopt, protocol.MethodRunInterrupt, protocol.MethodRunHandoff,
+			protocol.MethodRunParksDiscard, protocol.MethodRunParksRetry,
 			protocol.MethodRunWake, protocol.MethodRunConversation, protocol.MethodRunInject, protocol.MethodRunCaptureFeedback,
 			protocol.MethodRunInputAnswer, protocol.MethodRunInputRespond, protocol.MethodRunACPCancel, protocol.MethodRunACPSetOption, protocol.MethodRunOptionSet,
 			protocol.MethodRunChildrenAllow, protocol.MethodRunSubscriptionList, protocol.MethodRunHeld,

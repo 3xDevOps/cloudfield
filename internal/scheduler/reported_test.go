@@ -1010,7 +1010,10 @@ func TestFinishEvidenceFollowsAnOverriddenExit(t *testing.T) {
 	}
 	bus.reportID.Store(report.ID)
 	e.rt.byName(string(run.ID)).exitNow(1)
-	waitFor(t, "container destroyed", func() bool { return e.rt.byName(string(run.ID)) == nil })
+	e.waitEnded(t, run.ID)
+	if e.rt.byName(string(run.ID)) != nil {
+		t.Fatal("container still present after the session ended")
+	}
 	if bus.err != nil {
 		t.Fatalf("overrideExitLocked: %v", bus.err)
 	}
@@ -1020,9 +1023,10 @@ func TestFinishEvidenceFollowsAnOverriddenExit(t *testing.T) {
 	capture.mu.Lock()
 	defer capture.mu.Unlock()
 	var keys []string
-	for _, req := range capture.reqs {
-		if strings.HasPrefix(req.IdempotencyKey, "finish:"+string(run.ID)+":") {
-			keys = append(keys, req.IdempotencyKey)
+	// Checkout cleanup requests the same packet again after sandbox removal.
+	for key := range capture.packets {
+		if strings.HasPrefix(key, "finish:"+string(run.ID)+":") {
+			keys = append(keys, key)
 		}
 	}
 	if len(keys) != 1 || !strings.HasSuffix(keys[0], ":"+string(domain.RunCompleted)) {

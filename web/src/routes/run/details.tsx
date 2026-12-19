@@ -27,7 +27,7 @@ import { memberName, resolveMember } from '@/lib/member-name'
 import { agentNotRunning, keptCheckout, needsYou } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
 import { stateTone } from '@/lib/status'
-import type { KnowledgeDelivery, KnowledgeDeliveryLine, KnowledgeDeliveryResult, RoomMessage, RunDisk, RunDiskParts } from '@/lib/types'
+import type { KnowledgeDelivery, KnowledgeDeliveryLine, KnowledgeDeliveryResult, RoomMessage, RunDisk, RunDiskParts, RunParks } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { AutoAllowStatus, autoAllowShown, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
@@ -50,6 +50,7 @@ import { useStore } from '@/store'
 import { compareInstants, isDoneNote, isOpenNote } from '@/store/collaboration'
 import { useCapability, useRunPresentation } from '@/store/hooks'
 import { useShallow } from 'zustand/react/shallow'
+import { useParks } from '@/store/parks'
 import { loadMessagePage, messageScopeKey, useMessageList, type MessageScope } from '@/store/messages'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import { stateContextOf } from '@/store/selectors'
@@ -232,10 +233,11 @@ export function Row({ label, children }: { label: React.ReactNode; children: Rea
   )
 }
 
-export function container(run: RunRecord): string {
+/** The Sandbox row. `parks`: what the session's own member read of its parked checkouts, as in `headerStateName`. */
+export function container(run: RunRecord, parks?: RunParks): string {
   if (run.status === 'queued' || run.status === 'provisioning') return 'Starting'
   if (run.sandbox?.state === 'ending') return 'Closing'
-  if (run.sandbox?.state === 'releasing') return 'Freeing'
+  if (run.sandbox?.state === 'releasing') return parks?.incomplete ? 'Checkout not parked yet' : 'Freeing'
   if (!isTerminal(run.status)) {
     if (run.sandbox?.state === 'starting') return 'Starting'
     if (run.sandbox?.state === 'none') return run.sandbox.released_for === 'disk' ? 'Removed at its disk limit' : run.sandbox.error ? 'Did not start' : 'None'
@@ -592,6 +594,7 @@ function Facts({ run, agent, agentName, inset, cardReason }: { run: RunRecord; a
   const selfID = useStore((s) => s.info?.member.id)
   const controllerID = agent.localControl ? selfID : agent.leaseHolder
   const presence = usePresenceSummary(run, agent)
+  const parks = useParks(run)
   const watching = status?.watchers.filter((id) => id !== controllerID) ?? []
   const login = runLoginName(run)
   const payer = useRunPayer(run)
@@ -617,7 +620,7 @@ function Facts({ run, agent, agentName, inset, cardReason }: { run: RunRecord; a
             ? <span className="flex flex-wrap gap-2">{watching.map((id) => <Person key={id} id={id} />)}</span>
             : 'Nobody else'}
         </Row>
-        <Row label="Sandbox">{container(run)}</Row>
+        <Row label="Sandbox">{container(run, parks)}</Row>
         <Held run={run} />
         {run.sandbox?.disk && (run.sandbox.state === 'awake' || run.sandbox.state === 'asleep') && <SandboxSize disk={run.sandbox.disk} />}
         {run.archived_at && <Row label="Archived"><RelativeTime at={run.archived_at} /></Row>}

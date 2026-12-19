@@ -28,7 +28,7 @@ test('a member picks an account shared with them to launch on, and the server re
   for (const id of [aliceID, bobID, carolID]) aether.installAgent(id, 'claude')
   const login = path.join(aether.server.memberHome(aliceID), '.claude', '.credentials.json')
   mkdirSync(path.dirname(login), { recursive: true })
-  writeFileSync(login, '{}\n', { mode: 0o600 })
+  writeFileSync(login, '{"claudeAiOauth":{"accessToken":"fixture-access"}}\n', { mode: 0o600 })
   const name = async (member: typeof alice) => (await member.api.rpc<{ member: { display_name: string } }>('server.info')).member.display_name
   const [aliceName, bobName, carolName] = await Promise.all([name(alice), name(bob), name(carol)])
   await alice.api.rpc('account.share', { member_id: bobID })

@@ -60,11 +60,13 @@ func (s *Server) runInputRespond(ctx context.Context, member domain.MemberID, ra
 	if perr = s.transcriptRefusal(ctx, member, run); perr != nil {
 		return nil, perr
 	}
-	if perr = s.connectorAnswerRefusal(ctx, run, p.RequestID); perr != nil {
-		return nil, perr
-	}
+	// First, so that the agent holds the request whose kind the scope
+	// check reads.
 	if err := s.cfg.Runs.SettleSleep(ctx, run); err != nil {
 		return nil, rpcError(err)
+	}
+	if perr = s.connectorAnswerRefusal(ctx, run, p.RequestID); perr != nil {
+		return nil, perr
 	}
 	always, perr := s.checkAlways(ctx, member, run, protocol.MethodRunInputRespond, p.RequestID, p.OptionID, p.Always, p.Client)
 	if perr != nil {

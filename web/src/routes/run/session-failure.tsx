@@ -25,7 +25,7 @@ import { loginNameProblem } from '@/lib/login-name'
 import { runLoginName } from '@/lib/run-account'
 import { focusRingShown } from '@/lib/utils'
 import type { AuthMethod, SessionItem } from '@/lib/session-types'
-import { noSandbox } from '@/routes/run/agent-callout'
+import { noSandbox, useMaySteer } from '@/routes/run/agent-callout'
 import type { RunNavigation } from '@/routes/run/header'
 import type { RunShells } from '@/routes/run/shells'
 import { useStore } from '@/store'
@@ -249,6 +249,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
   nav: RunNavigation
 }) {
   const [retrying, setRetrying] = useState(false)
+  const maySteer = useMaySteer(run)
   const viewer = useStore((s) => s.info?.member.id)
   const own = (run.account_member_id || run.member_id) === viewer
   const agent = useStore((s) => (s.agentList?.identity === s.identityKey ? s.agentList.agents.find((item) => item.name === run.harness) : undefined))
@@ -271,7 +272,8 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
   const retry = async () => {
     setRetrying(true)
     try {
-      await api.runPause(run.id)
+      // A sleeping session cannot be paused, and its wake starts the agent.
+      if (!run.asleep_since) await api.runPause(run.id)
       await api.runResume(run.id)
     } catch (err) {
       toast.error(`Retry Enhanced failed: ${errorSentence(err)}`)
@@ -280,10 +282,15 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
     }
   }
   const retryButton = (variant?: 'secondary') => (
-    <Button size="sm" variant={variant} disabled={retrying} hint="Pauses and resumes the session, which starts the agent again" onClick={() => void retry()}>
+    <Button size="sm" variant={variant} disabled={retrying} hint={run.asleep_since ? undefined : 'Pauses and resumes the session, which starts the agent again'} onClick={() => void retry()}>
       {retrying ? 'Retrying…' : 'Retry Enhanced'}
     </Button>
   )
+  // Shown, not a hint, so that it reads on a touch screen. The sleep line under this one offers Resume to a member who may steer.
+  const wakes = !run.asleep_since ? undefined
+    : maySteer
+      ? 'Retry Enhanced and Resume both wake the session and start the agent again.'
+      : 'Retry Enhanced wakes the session and starts the agent again.'
   if (failure.kind === 'auth') {
     if (codexLogin) {
       const name = run.account_login_name
@@ -335,6 +342,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
         tone="needs-you"
         title={signedOut ? signedOutTitle(signedOut) : addedName ? `${agentLabel(agent, run.harness)}'s sign-in to ${addedName} was refused` : 'The agent is not signed in'}
         inline={failure.detail || (signedOut?.login_blocks_launch && signedOut.login_problem) || addedRefused || label}
+        note={stopped && !conversationWaits && wakes}
         // Signing in again does not fix a session on an added login; only its steps say so.
         defaultOpen={!!added && signIn}
         actions={
@@ -377,6 +385,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
       tone="failed"
       title={failure.title}
       inline={failure.detail?.match(/^\w*Error: .*/m)?.[0] ?? failure.detail}
+      note={wakes}
       actions={
         <>
           {retryButton()}

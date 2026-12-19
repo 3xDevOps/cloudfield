@@ -376,11 +376,13 @@ type serveOptions struct {
 	tailnetSignIn        *bool
 	edgeURL              *edgeURLValue
 	edgeReviewer         *bool
+	provisioningFile     *string
 	assistantSandbox     *bool
 	assistantWake        *bool
 	assistantAccess      *bool
 	assistantCarry       *bool
 	assistantActions     *bool
+	awakeSettings        *bool
 	conflictCoordination *bool
 	assistantMemory      *bool
 	assistantScreens     *bool
@@ -390,6 +392,9 @@ type serveOptions struct {
 	agentUpdate          *bool
 	gitView              *bool
 	limitNotices         *bool
+	sharedHelpers        *bool
+	helpersPerVM         *int
+	sleepWaiting         *bool
 	stallThreshold       *time.Duration
 	firstEventGrace      *time.Duration
 	streamQuietGrace     *time.Duration
@@ -397,11 +402,14 @@ type serveOptions struct {
 	runSleepAfter        *time.Duration
 	vmUnloadAfter        *time.Duration
 	runReleaseAfter      *time.Duration
+	finishedReleaseAfter *time.Duration
+	helperReleaseAfter   *time.Duration
 	minFreeDisk          *int64
 	runCPUs              *runCPUValue
 	runMemory            *runCountValue
 	runPids              *runCountValue
 	runDisk              *int64
+	usageMetrics         *bool
 	containerRuntime     *string
 	sessionRuntime       *string
 	vmKernel             *string
@@ -439,6 +447,9 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.edgeReviewer = fs.Bool("edge-reviewer", false,
 		"let a connector authorized by the edge's reviewer account, for an app directory's review, act as the member an admin binds it to "+
 			"with cloudfield member link --reviewer; changed only on this host")
+	o.provisioningFile = fs.String("provisioning-file", "",
+		"provisioning file of a server a program made: the server takes its first owner from the signed owner statement in it, "+
+			"and has no claim codes (empty = off; docs/edge.md)")
 	o.assistantSandbox = fs.Bool("assistant-sandbox", false, "run every Assistant turn in its sandbox")
 	o.assistantWake = fs.Bool("assistant-wake", false,
 		"let each member's Assistant look at their sessions' needs while they are away and prepare picks (needs assistant-sandbox)")
@@ -448,6 +459,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"after a member's setup, let their assistant answer their own sessions' routine questions and allow or deny a tool's permission once")
 	o.assistantActions = fs.Bool("assistant-actions", false,
 		"let each member's assistant offer the actions its guide lists under \"What it does on a card\" (docs/assistant.md); needs -assistant-access")
+	o.awakeSettings = fs.Bool("awake-settings", false,
+		"let a super admin bound the sessions awake at once, in Settings → Server → Awake sessions (docs/environments.md#awake-sessions)")
 	o.conflictCoordination = fs.Bool("conflict-coordination", true, "let overlapping sessions exchange coordination messages")
 	o.assistantMemory = fs.Bool("assistant-memory", false,
 		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)")
@@ -464,6 +477,9 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
 	o.limitNotices = fs.Bool("limit-notices", false,
 		"tell a session's agent when the session runs into a limit, such as a process killed for memory, and answer cloudfield-internal size")
+	o.sharedHelpers = fs.Bool("shared-helpers", false,
+		"run a subsession beside its session, in the session's VM, where the two may share one; a server restart interrupts a subsession that runs this way; off gives every subsession a VM of its own")
+	o.helpersPerVM = fs.Int("helpers-per-vm", 4, "with shared-helpers, how many subsessions one session's VM holds beside the session, from 1 to 64")
 	o.stallThreshold = fs.Duration("stall-threshold", 0,
 		"how long a session may go with no output and no file changes before it parks needs-attention (0 = 10m)")
 	o.firstEventGrace = fs.Duration("first-event-grace", 0,
@@ -477,9 +493,17 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.vmUnloadAfter = fs.Duration("vm-unload-after", scheduler.DefaultVMUnloadAfter,
 		"how long a sleeping session VM stays paused in memory, where it wakes at once, before it is saved to disk (0 = saved as it falls asleep); "+
 			"the server saves it sooner when the host runs short of memory")
+	o.sleepWaiting = fs.Bool("sleep-waiting-sessions", false,
+		"let a session VM that only waits fall asleep after -run-sleep-after: one whose Enhanced agent is disconnected, and an Enhanced one whose agent waits for an answer to a request, "+
+			"which stays paused in memory with the request until the answer wakes it (default off)")
 	o.runReleaseAfter = fs.Duration("run-release-after", scheduler.DefaultRunReleaseAfter,
 		"how long an open session goes unused before its work is committed to its branch and its sandbox is removed with the files git ignores (0 = never); "+
 			"the session stays open, and its next use starts a new sandbox")
+	o.finishedReleaseAfter = fs.Duration("finished-release-after", 0,
+		"how long after its agent reported finished, and after its last use and its last work, a sleeping session's sandbox is released as -run-release-after releases one (0 = never); "+
+			"none is released until the server can prove the work in it is saved and that a new sandbox can start")
+	o.helperReleaseAfter = fs.Duration("helper-release-after", 0,
+		"the same for a subsession, counted from when its parent's agent read its report (0 = never); one whose report was not read waits -finished-release-after")
 	o.minFreeDisk = fs.Int64("min-free-disk", 0,
 		"free-byte reserve on data/runtime filesystems (0 = automatic 5-20GiB, negative = disable disk admission, the free-space check on cache promotions and the reserve VM session homes keep)")
 	o.runCPUs = new(runCPUValue)
@@ -488,6 +512,7 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	fs.Var(o.runMemory, "run-memory", "memory ceiling in bytes per session/member environment (0 = automatic 8GiB)")
 	o.runPids = new(runCountValue)
 	fs.Var(o.runPids, "run-pids", "process ceiling per session/member environment (0 = automatic 4096)")
+	o.usageMetrics = fs.Bool("usage-metrics", false, "record session usage and serve team totals on usage.sock in the data directory")
 	o.runDisk = fs.Int64("run-disk", 0,
 		"disk ceiling in bytes per session sandbox, saved memory included: at it the work is committed to the session's branch and the sandbox removed, "+
 			"and the session stays open for a person to resume, or a Background session ends (0 = automatic 32GiB, negative = no limit)")
@@ -543,6 +568,9 @@ func serve(args []string) error {
 	}
 	if *o.assistantActions && !*o.assistantAccess {
 		return errors.New("-assistant-actions needs -assistant-access: turn both on, or neither")
+	}
+	if *o.sharedHelpers && (*o.helpersPerVM < 1 || *o.helpersPerVM > 64) {
+		return fmt.Errorf("-helpers-per-vm %d: want a number from 1 to 64", *o.helpersPerVM)
 	}
 
 	var harnesses map[string]scheduler.HarnessSpec
@@ -607,15 +635,17 @@ func serve(args []string) error {
 		Harnesses:       harnesses,
 		NoTailnetSignIn: !*o.tailnetSignIn,
 
-		EdgeURL:      string(*o.edgeURL),
-		EdgeReviewer: *o.edgeReviewer,
-		ConfigPath:   *configPath,
+		EdgeURL:          string(*o.edgeURL),
+		EdgeReviewer:     *o.edgeReviewer,
+		ProvisioningFile: *o.provisioningFile,
+		ConfigPath:       *configPath,
 
 		AssistantSandbox:      *o.assistantSandbox,
 		AssistantWake:         *o.assistantWake,
 		AssistantAccess:       *o.assistantAccess,
 		AssistantCarryAnswers: *o.assistantCarry,
 		AssistantActions:      *o.assistantActions,
+		AwakeSettings:         *o.awakeSettings,
 
 		CoordinationDisabled: !*o.conflictCoordination,
 
@@ -633,24 +663,31 @@ func serve(args []string) error {
 
 		LimitNotices: *o.limitNotices,
 
+		SharedHelpers: *o.sharedHelpers,
+		HelpersPerVM:  *o.helpersPerVM,
+
 		// The one place a process is granted the right to replace itself
 		// and to ask systemd for a restart. Nothing else supplies it, so
 		// no test binary can reach the host's service manager.
 		SelfUpdate: serverupdate.Config{Host: host, Drain: drain, NewHostNames: trial.NewHostNames},
 
-		StallThreshold:   *o.stallThreshold,
-		FirstEventGrace:  *o.firstEventGrace,
-		StreamQuietGrace: *o.streamQuietGrace,
-		PollInterval:     *o.pollInterval,
-		RunSleepAfter:    *o.runSleepAfter,
-		VMSleepAfter:     vmSleepAfter,
-		VMUnloadAfter:    *o.vmUnloadAfter,
-		RunReleaseAfter:  *o.runReleaseAfter,
-		MinFreeDiskBytes: *o.minFreeDisk,
-		RunCPULimit:      float64(*o.runCPUs),
-		RunMemoryBytes:   int64(*o.runMemory),
-		RunPidsLimit:     int64(*o.runPids),
-		RunDiskBytes:     *o.runDisk,
+		StallThreshold:       *o.stallThreshold,
+		FirstEventGrace:      *o.firstEventGrace,
+		StreamQuietGrace:     *o.streamQuietGrace,
+		PollInterval:         *o.pollInterval,
+		RunSleepAfter:        *o.runSleepAfter,
+		VMSleepAfter:         vmSleepAfter,
+		VMUnloadAfter:        *o.vmUnloadAfter,
+		SleepWaiting:         *o.sleepWaiting,
+		RunReleaseAfter:      *o.runReleaseAfter,
+		FinishedReleaseAfter: *o.finishedReleaseAfter,
+		HelperReleaseAfter:   *o.helperReleaseAfter,
+		MinFreeDiskBytes:     *o.minFreeDisk,
+		RunCPULimit:          float64(*o.runCPUs),
+		RunMemoryBytes:       int64(*o.runMemory),
+		RunPidsLimit:         int64(*o.runPids),
+		RunDiskBytes:         *o.runDisk,
+		UsageMetrics:         *o.usageMetrics,
 
 		ContainerRuntime: *o.containerRuntime,
 		SessionRuntime:   *o.sessionRuntime,
