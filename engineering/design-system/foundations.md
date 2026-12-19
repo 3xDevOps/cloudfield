@@ -99,6 +99,8 @@ limit", and the Root access and Always allow tags.
 
 - A warning shows the `TriangleAlert` icon in `--state-warning`, in an icon tile or inline. A callout or toast adds a
   `--tone-wash` wash and a `--tone-ring` ring of the same colour; its text stays `--text`.
+- `Badge`, `Callout` and the toast take the warning's text and soft fill from one place, `toneClasses('warning')`
+  (`status-dot.tsx`); a new part that warns does the same.
 - Peach never means warning, a warning never borrows a state colour, and no session state takes warning yellow.
 - Code syntax colours are their own palette and never stand for a warning.
 

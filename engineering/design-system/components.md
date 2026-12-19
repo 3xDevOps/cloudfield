@@ -27,7 +27,7 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Count | `CountBadge` (`count-badge.tsx`) | `tone`: `needs-you` | [controls.md](controls.md#counts-and-tags) |
 | Tag | `Badge` (`badge.tsx`) | `tone`: a state's tone, `neutral` or `warning` | [controls.md](controls.md#counts-and-tags) |
 | Keycap | `Kbd` (`kbd.tsx`) | | [controls.md](controls.md#keycaps) |
-| Menu | `Menu`, `MenuTrigger`, `MenuContent`, `MenuItem`, `MenuCheckboxItem`, `MenuLabel`, `MenuSeparator`, `MenuSub` (`menu.tsx`) | | [controls.md](controls.md#menus) |
+| Menu | `Menu`, `MenuTrigger`, `MenuContent`, `MenuItem`, `MenuCheckboxItem`, `MenuRadioGroup`, `MenuRadioItem`, `MenuShortcut`, `MenuLabel`, `MenuSeparator`, `MenuSub` (`menu.tsx`) | `MenuItem`: `tone="danger"`, `icon`, `description`; `MenuRadioItem`: `icon`, `description` | [controls.md](controls.md#menus) |
 | Command palette items | `Command`, `CommandInput`, `CommandList`, `CommandGroup`, `CommandItem` (`command.tsx`) | | [controls.md](controls.md#command-items) |
 | Tooltip | `Tooltip` (`tooltip.tsx`) | | [controls.md](controls.md#tooltips) |
 | Resize handle | `Splitter` (`splitter.tsx`) | | [workbench.md](workbench.md#resizing) |
@@ -45,7 +45,7 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Page body | `PageBody` (`page-body.tsx`) | | [layout.md](layout.md#page-head) |
 | Group heading | `SectionLabel` (`section-label.tsx`) | | [tokens.md](tokens.md#scale) |
 | Dialog | `Dialog`, `DialogContent`, `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter` (`dialog.tsx`) | `DialogContent`: `variant` (`center`, `bottom`, `side`), `size` (`sm` 400px, `md` 480px, `lg` 640px) | [surfaces.md](surfaces.md#dialogs) |
-| Alert dialog | `AlertDialog`, `AlertDialogContent`, `AlertDialogAction`, `AlertDialogCancel` (`alert-dialog.tsx`); the confirm that holds open while the server works is `Confirm` (`web/src/components/confirm.tsx`) | `AlertDialogContent` `size` (`sm` by default); `AlertDialogAction` `variant` (`primary` by default, `danger` for a loss); `Confirm` `tone="danger"` | [surfaces.md](surfaces.md#dialogs) |
+| Alert dialog | `AlertDialog`, `AlertDialogContent`, `AlertDialogAction`, `AlertDialogCancel` (`alert-dialog.tsx`); the confirm that holds open while the server works is `Confirm` (`web/src/components/confirm.tsx`) | `AlertDialogContent` `size` (`sm` by default); `AlertDialogAction` `variant` (`primary` by default, `danger` for a loss); `AlertDialogFooter` `escapeHint` (`false` while the action runs or where Escape keeps nothing); `Confirm` `tone="danger"` | [surfaces.md](surfaces.md#dialogs) |
 | Slide-out | `SlideOut` (`slide-out.tsx`) | | [surfaces.md](surfaces.md#sheets) |
 | Toast | `Toaster` (`toast.tsx`) shows them; code calls `toast()` from `sonner` | | [surfaces.md](surfaces.md#toasts) |
 | Banner, callout | `Callout`, `CalloutRow` (`callout.tsx`); a failure with Retry is `FailureCallout` (`failure-callout.tsx`) | `tone` (a session state's tone or `warning`), `title` (the sentence), the detail as children, `actions`; `icon={false}` for a notice folded to a row | [surfaces.md](surfaces.md#banners-and-callouts) |

@@ -231,8 +231,8 @@ gets its edge back as a forced-colors outline or a transparent 1px border
 | `shadow-field-hover` | sunk, `0 0 0 1px` `--text` at 17% | The same under the pointer. |
 | `shadow-field-focus` | sunk, `0 0 0 1px` `--text` at `--field-focus-ring` | The same focused or open: 3:1 on `--canvas`, `--chrome`, `--raised` and `--soft`. |
 | `shadow-field-invalid` | sunk, `0 0 0 1px var(--state-failed)` | The same when its value is refused. |
-| `shadow-overlay` | lit, `0 0 0 1px` `--text` at 9%, then `--overlay-drop`: `0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px -8px rgb(0 0 0 / 55%)` | Menus, popovers, hover cards, tooltips, toasts. `--overlay-drop` is its drop alone, which the tone shadows below and a floating notice reuse; `--overlay-drop` comes with its component. |
-| `shadow-overlay-failed`, `shadow-overlay-warning` | `shadow-overlay` with its ring replaced by `0 0 0 1px` of `--state-failed` or `--state-warning` at `--tone-ring` (20%) | A failed or warning toast. The tone ring replaces the neutral ring; there is never a second ring. |
+| `shadow-overlay` | lit, `0 0 0 1px` `--text` at 9%, then `--overlay-drop`: `0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px -8px rgb(0 0 0 / 55%)` | Menus, popovers, hover cards, tooltips, toasts. `--overlay-drop` is its drop alone, which the tone shadows below and a floating notice reuse. |
+| `shadow-overlay-failed`, `shadow-overlay-warning` | lit, `0 0 0 1px` of `--state-failed` or `--state-warning` at `--tone-ring` (20%), then `--overlay-drop`: `shadow-overlay` with its ring replaced | A failed or warning toast. The tone ring replaces the neutral ring; there is never a second ring. |
 | `shadow-dialog` | lit, `0 0 0 1px` `--text` at 9%, `0 1px 2px rgb(0 0 0 / 30%), 0 12px 32px -8px rgb(0 0 0 / 60%)` | Dialogs, the command palette, an expanded workbench panel. |
 
 ## Size

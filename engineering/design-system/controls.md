@@ -284,10 +284,11 @@ symbols on macOS (⌘ ⇧ ⌥ ⌃) and as words elsewhere. Detect the platform: 
 `Menu` (`menu.tsx`) draws dropdown and context menus.
 
 - Surface: `bg-raised`, `rounded-panel` (12px), `shadow-overlay`, 4px padding, as wide as its longest item and at least
-  180px; labels truncate before it leaves the window. It opens 6px from its trigger and scales in from the corner
+  180px, at most 480px tall, then it scrolls; labels truncate before it leaves the window. It opens 6px from its trigger and scales in from the corner
   nearest it ([motion.md](motion.md#overlays)).
 - Item: `--menu-item-height` (32px), 9px side padding, 9px gap, `rounded-control`, `text-ui` `text-muted`, a 15px
   `--icon-faint` icon. Highlighted by pointer or keys: `bg-hover`, `text-text`, at once; the highlight never glides.
+  Forced-colors mode paints over the fill, so there the highlighted item also takes a 2px inset outline.
   With a second line it is 46px, the line `text-ui-sm` `text-muted`.
 - At the right end: the shortcut as keycaps, a 13px chevron for a submenu, or a 14px `text-text` check for an item that
   is on (`menuitemcheckbox`, `menuitemradio`). The room for the check stays when the item is off, so the labels of a
@@ -299,8 +300,8 @@ symbols on macOS (⌘ ⇧ ⌥ ⌃) and as words elsewhere. Detect the platform: 
   `text-eyebrow` `text-muted`.
 - A submenu opens to the right, 9px from its trigger item, or to the left when the right would leave the window.
 - One thing, one menu: the More button, a right-click and the phone sheet show the same items in the same order. A
-  context menu opens at the pointer, or below the focused row from the keyboard. On a phone a menu is a bottom sheet
-  ([surfaces.md](surfaces.md#sheets)).
+  context menu opens at the pointer, or below the focused row from the keyboard. On a phone a menu of more than six
+  items is a bottom sheet ([surfaces.md](surfaces.md#sheets)).
 
 | Key | Does |
 | --- | --- |
@@ -317,7 +318,8 @@ symbols on macOS (⌘ ⇧ ⌥ ⌃) and as words elsewhere. Detect the platform: 
 ## Command items
 
 `CommandItem` (`command.tsx`). The command palette ([layout.md](layout.md#command-palette)) lists items with the menu
-item's anatomy: icon, name, and the shortcut as keycaps at the right end. A command row is 36px.
+item's anatomy: icon, name, and the shortcut as keycaps at the right end. A command row is 36px. The highlighted row
+takes `bg-hover` at once, and in forced-colors mode the same 2px inset outline as a menu item.
 
 A session result is 46px with two lines. It leads with a 24px tile holding the agent's muted logo; the title in
 `text-ui` 500 over its workspace and branch, joined by a comma because the branch holds a slash

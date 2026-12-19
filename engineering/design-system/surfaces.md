@@ -126,7 +126,10 @@ page until it gets it.
 - An alert is a dialog that confirms what cannot be undone: close, kill or delete a session, free its sandbox, delete
   a template or a schedule. It has no close button; Cancel takes focus with its ring showing
   ([layout.md](layout.md#focus-and-keyboard)); the footer's leading end shows the `Esc` keycap and "keeps it", except
-  on a touch screen and in the phone layout, where no key is at hand.
+  on a touch screen and in the phone layout, where no key is at hand, and wherever Escape would not keep it: while the
+  action runs, and on an alert that ignores Escape, such as a request for control that passes when its countdown ends
+  (`AlertDialogFooter escapeHint={false}`). An alert with a second choice or long button labels takes 480px, so the
+  hint and the buttons share one row.
 - A delete started from a row or a menu asks in a 400px alert. A confirm popover is only for a second step inside a
   dialog or a form, where a second dialog may not open.
 - Body: padding 16px; form rows 16px apart and other blocks 14px ([forms.md](forms.md#form-layout)). Facts are rows or
@@ -171,10 +174,10 @@ without blocking. It names the session it is about. Something you must act on la
 | --- | --- |
 | Place | Bottom right, 20px from both edges, 372px wide. In the phone layout: centred, 8px above the tab bar or the composer, as wide as the window less 16px each side |
 | Surface | `bg-raised`, `rounded-panel`, `shadow-overlay`; padding 13px, 14px leading, 36px trailing; 11px between columns |
-| Mark | 16px, 2px from the top so it sits on the title's first line: `CircleCheck` in `--state-done`, `CircleX` in `--state-failed`, `Info` in `--accent-mark`, or a `Spinner` while loading |
+| Mark | 16px, 2px from the top so it sits on the title's first line: `CircleCheck` in `--state-done`, `CircleX` in `--state-failed`, `TriangleAlert` in `--state-warning`, `Info` in `--accent-mark`, or a `Spinner` while loading |
 | Text | The title in `text-ui` 500, at most two lines; the subject under it in `text-ui-sm` `text-muted`, one line; 2px apart |
 | Actions | At most two Small (28px) `secondary` buttons at the trailing end, centred on the text; two stack, 6px apart. They keep their size up to 40% of the toast, then truncate |
-| Close | A 22px ghost icon button labelled Dismiss, a 12px `X` in `--icon-faint`, inset 8px from the top right; it shows on hover and focus, and always on a sticky toast |
+| Close | A 22px ghost icon button labelled Dismiss, a 12px `X` in `--icon-faint`, inset 8px from the top right; it shows on hover and focus, and always on a failed or sticky toast and on a touch screen |
 | Countdown | A 1px line of `--text` at 16%, 14px in from each side, along the bottom, running down over the toast's 5 seconds ([tokens.md](tokens.md#component-values)) |
 
 - A failed toast names what failed, then the real error after a colon in the server's words, machine text in
@@ -182,6 +185,7 @@ without blocking. It names the session it is about. Something you must act on la
   `shadow-overlay-failed`, whose tone ring replaces the neutral one; no countdown. An error longer than the title's two
   lines shows its first line there and the whole text in a [code well](#icon-tiles-and-wells) that folds open under
   the subject. A failure offers Retry.
+- A warning toast (`toast.warning`) takes a `--state-warning` wash and `shadow-overlay-warning` the same way.
 - Retry turns the toast into a loading toast in place; its result then replaces it. A loading toast stays until its
   result replaces it. A long job shows 4px step segments and "Packaging / step 5 of 6".
 - Up to four show, the newest nearest the corner. At rest the stack is folded: only the newest shows whole, and up to
@@ -203,11 +207,12 @@ problem is.
 - Row: at least 46px, padding 9px 9px 9px 10px, 11px gap. A 28px [icon tile](#icon-tiles-and-wells) in
   `bg-<tone>-soft`, its 14px icon in the tone, at the top, so it stays beside the first line when the text wraps; the
   sentence in `text-ui` 500, then the detail in `text-ui-sm` `text-muted` on the same line, wrapping under it when
-  narrow; at the trailing end one Small `secondary` button, and Dismiss where it can go away. The buttons drop under
-  the text, at the trailing end, when the text would get narrower than 256px.
-- A notice that is one block of text, such as a raw error, has no sentence above it: the block is `text-ui` at 400. A banner's one button is `secondary` even when it is Update now
-  ([controls.md](controls.md#one-main-action-per-view)); a second choice such as Continue anyway is a `quiet` text
-  button.
+  narrow: one flow, never two columns; a detail that is its own paragraph, a list or a command starts under the
+  sentence. At the trailing end one Small `secondary` button, and Dismiss where it can go away. The buttons drop under
+  the text, at the trailing end, when the text would get narrower than 192px. A banner's one button is `secondary`
+  even when it is Update now ([controls.md](controls.md#one-main-action-per-view)); a second choice such as Continue
+  anyway is a `quiet` text button.
+- A notice that is one block of text, such as a raw error, has no sentence above it: the block is `text-ui` at 400.
 - A fold under the row holds the raw error in a [code well](#icon-tiles-and-wells), indented 48px to the text.
 - A grouped notice covers one problem in several things ("2 agents need you to sign in again"). Under its row sits one
   sub-row per thing, indented 48px to the text and 4px apart: a 34px [well](#icon-tiles-and-wells) with the thing's
