@@ -494,6 +494,30 @@ func TestStateCaptureRequiresStoppedGuest(t *testing.T) {
 	}
 }
 
+func TestStoppedVisitWithoutStateDisk(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	rt := &Runtime{vms: h.engine}
+	id := runtime.ID(idPrefix + "run-a")
+	var visits []uint64
+	visit := func(disk *os.File, wake uint64, _ bool) error {
+		if disk != nil {
+			t.Fatalf("visited a state disk %s", disk.Name())
+		}
+		visits = append(visits, wake)
+		return nil
+	}
+	if err := rt.WithStoppedState(t.Context(), id, visit); err != nil || len(visits) != 0 {
+		t.Fatalf("running guest: visits %v, err %v", visits, err)
+	}
+	if err := h.engine.save(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.WithStoppedState(t.Context(), id, visit); err != nil || len(visits) != 1 || visits[0] != 1 {
+		t.Fatalf("saved guest: visits %v, err %v", visits, err)
+	}
+}
+
 func TestLiveStateCloneLeavesNoFile(t *testing.T) {
 	h := newHarness(t)
 	dir := t.TempDir()

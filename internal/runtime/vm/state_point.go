@@ -12,8 +12,10 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// WithStoppedState excludes a cold boot or restore until a local state
-// disk saved without a reflink has been read in full.
+// WithStoppedState excludes a cold boot or restore until visit returns,
+// so a local state disk saved without a reflink, and the stopped VM's
+// checkout disks, are read as they were at wake. A nil file means the VM
+// has no state disk.
 func (r *Runtime) WithStoppedState(ctx context.Context, id runtime.ID, visit func(*os.File, uint64, bool) error) error {
 	key, ok := vmKey(id)
 	if !ok {
@@ -28,7 +30,7 @@ func (r *Runtime) WithStoppedState(ctx context.Context, id runtime.ID, visit fun
 	}
 	defer unlock()
 	rec, err := r.vms.load(key)
-	if err != nil || rec.State.Path == "" {
+	if err != nil {
 		return err
 	}
 	up, err := r.vms.running(ctx, key)
@@ -36,7 +38,13 @@ func (r *Runtime) WithStoppedState(ctx context.Context, id runtime.ID, visit fun
 		return err
 	}
 	if up || !rec.Exited || rec.WakeCount == 0 {
+		if rec.State.Path == "" {
+			return nil
+		}
 		return errors.New("vm runtime: state disk is not ready to capture")
+	}
+	if rec.State.Path == "" {
+		return visit(nil, rec.WakeCount, rec.CacheSynced)
 	}
 	return visitState(rec, visit)
 }

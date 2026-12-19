@@ -1120,6 +1120,12 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		return nil, err
 	}
 	runtime.Step(ctx, "plan")
+	if s.captures != nil {
+		// A new VM counts its wakes from the start again.
+		if err = s.captures.ForgetCapture(ctx, run.ID, false); err != nil {
+			return nil, fmt.Errorf("forget the previous sandbox's captured work: %w", err)
+		}
+	}
 	if err = s.spareVMBegins(ctx, entry); err != nil {
 		return nil, fmt.Errorf("create container: %w", err)
 	}
@@ -1154,6 +1160,12 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	}
 	if killed {
 		return nil, s.failContainer(ctx, entry, cid, "create container", errKillRequested)
+	}
+	if s.captures != nil {
+		// What the last release kept is older than this sandbox's work.
+		if err = s.captures.ForgetCapture(ctx, run.ID, true); err != nil {
+			return nil, s.failContainer(ctx, entry, cid, "forget the work the last release kept", err)
+		}
 	}
 	if confiner := s.confiner(); confiner != nil {
 		// Before the agent starts: the proxy and the endpoint read this row.

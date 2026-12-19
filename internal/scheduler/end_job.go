@@ -60,6 +60,9 @@ type endIntent struct {
 	// Timed marks a timed release (timed_release.go).
 	Timed *timedIntent `json:"timed,omitempty"`
 	Park  *parkRequest `json:"park,omitempty"`
+	// Captured marks a timed release made from captured work
+	// (captured_release.go).
+	Captured *capturedRelease `json:"captured,omitempty"`
 }
 
 // errEnding answers a call that would start, wake or change a sandbox, or
@@ -323,9 +326,23 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	freeVM, saved := func() {}, true
 	defer func() { freeVM() }()
 	if intent.Step == protocol.SandboxStepSave {
-		var stopped bool
-		if freeVM, saved, stopped = s.saveForEnd(ctx, entry, &intent, cid, asleep, spare); stopped {
-			return
+		var stopped, captured bool
+		switch {
+		case intent.Captured != nil && intent.Published != "":
+			captured = true
+		case intent.Captured != nil || asleep && !spare:
+			captured, saved = s.releaseCaptured(ctx, entry, &intent, cid)
+		}
+		if captured && intent.Timed == nil {
+			// As saveForEnd lets a verified carry drop the images it replaced.
+			if err := s.proveCaptured(ctx, entry.runID, *intent.Captured); err != nil {
+				slog.Info("scheduler: keep the parked checkout images", "run", entry.runID, "error", err)
+			}
+		}
+		if !captured {
+			if freeVM, saved, stopped = s.saveForEnd(ctx, entry, &intent, cid, asleep, spare); stopped {
+				return
+			}
 		}
 		if intent.Timed == nil {
 			s.updateEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })

@@ -648,9 +648,14 @@ func (s *Scheduler) proveTimed(ctx context.Context, entry *supervised, t timedIn
 	wait := timedRetry
 	hold := check()
 	if hold == "" {
-		proof := s.cfg.WorkProof
+		proof, captured := s.cfg.WorkProof, entry.end.Captured
 		s.mu.Unlock()
-		err := proof.Prove(ctx, entry.runID, cid)
+		var err error
+		if captured != nil {
+			err = s.proveCaptured(ctx, entry.runID, *captured)
+		} else {
+			err = proof.Prove(ctx, entry.runID, cid)
+		}
 		// The check that recorded this release asked before it, and a
 		// restart or a change of the settings may lie between.
 		returns := s.returnStill(ctx, entry.runID)
