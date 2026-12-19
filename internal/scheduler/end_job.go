@@ -232,6 +232,29 @@ func (s *Scheduler) updateEndLocked(entry *supervised, change func(*endIntent)) 
 	}
 }
 
+// persistEnd is updateEnd for a change that must be on disk before the
+// end goes on.
+func (s *Scheduler) persistEnd(entry *supervised, change func(*endIntent)) error {
+	s.mu.Lock()
+	err := s.persistEndLocked(entry, change)
+	s.mu.Unlock()
+	s.publishSleep(entry)
+	return err
+}
+
+func (s *Scheduler) persistEndLocked(entry *supervised, change func(*endIntent)) error {
+	if s.runs[entry.runID] != entry || entry.end == nil {
+		return errors.New("scheduler: the end is no longer recorded")
+	}
+	next := *entry.end
+	change(&next)
+	entry.end = &next
+	if err := s.writeSidecar(entry.sidecar()); err != nil {
+		return err
+	}
+	return fsyncDir(s.cfg.StateDir)
+}
+
 // endJob ends entry's session under its lifecycle lock, held for the whole
 // length: it stops the agent, saves the work, writes the status, removes
 // the sandbox and asks rule 5 for the checkout, then removes the record. A
@@ -326,28 +349,27 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	freeVM, saved := func() {}, true
 	defer func() { freeVM() }()
 	if intent.Step == protocol.SandboxStepSave {
-		var stopped, captured bool
-		switch {
-		case intent.Captured != nil && intent.Published != "":
-			captured = true
-		case intent.Captured != nil || asleep && !spare:
-			captured = s.releaseCaptured(ctx, entry, &intent, cid)
-		}
-		if captured && intent.Timed == nil {
-			// As saveForEnd lets a verified carry drop the images it replaced.
-			if err := s.proveCaptured(ctx, entry.runID, *intent.Captured); err != nil {
-				slog.Info("scheduler: keep the parked checkout images", "run", entry.runID, "error", err)
-			}
-		}
+		var stopped bool
+		captured := (intent.Captured != nil || asleep && !spare) && s.releaseCaptured(ctx, entry, &intent, cid)
 		if !captured {
 			if freeVM, saved, stopped = s.saveForEnd(ctx, entry, &intent, cid, asleep, spare); stopped {
 				return
 			}
 		}
-		if intent.Timed == nil {
+		switch {
+		case intent.Timed != nil:
+		case captured:
+			// The publish may move branches: past it the VM never boots.
+			if err := s.persistEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove }); err != nil {
+				s.retryEnd(entry, fmt.Errorf("record the removal: %w", err))
+				return
+			}
+		default:
 			s.updateEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
 		}
 	}
+	// A captured release recorded past its last check is not taken back.
+	committed := intent.Captured != nil && intent.Step == protocol.SandboxStepRemove
 	removedBeforeRestart := false
 	if intent.Timed != nil && intent.Step == protocol.SandboxStepRemove {
 		// A crash can leave only the release record to finish. A missing
@@ -388,7 +410,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			}
 		}
 	}
-	if intent.Timed != nil && !removedBeforeRestart && intent.Park == nil {
+	if intent.Timed != nil && !removedBeforeRestart && intent.Park == nil && !committed {
 		var proven bool
 		if proven, startAfter = s.proveTimed(ctx, entry, *intent.Timed, cid, saved); !proven {
 			// A close can take over this job while the proof runs.
@@ -399,9 +421,14 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 				s.putBackTaken(ctx, entry, cid, wasFinal)
 				return
 			}
-			releasing = false
-			s.updateEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
+			// Nothing captured was published: the close goes on as one
+			// with no capture, whose checkout rule keeps unsaved work.
+			releasing, intent.Captured = false, nil
+			s.updateEnd(entry, func(i *endIntent) { i.Step, i.Captured = protocol.SandboxStepRemove, nil })
 		}
+	}
+	if intent.Captured != nil && intent.Published == "" && !s.publishCaptured(ctx, entry, &intent, cid) {
+		return
 	}
 	if !s.writeEnd(ctx, entry) {
 		return

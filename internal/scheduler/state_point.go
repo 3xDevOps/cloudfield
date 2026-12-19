@@ -101,7 +101,16 @@ func (s *Scheduler) destroyWithState(ctx context.Context, run domain.RunID, cid 
 				// Retrying the same stopped disk must not evict the previous recovery point.
 				at = req.At
 			case captured != nil:
+				// Record the stopped disk again as the point it already
+				// has: a reclaim can record one later than the capture's.
+				_, head, headErr := s.checkCaptured(ctx, r, *captured)
+				if headErr != nil {
+					return headErr
+				}
 				at = captured.At
+				if !head.At.IsZero() {
+					at = head.At
+				}
 			}
 			if point, err = s.saveStatePoint(ctx, r, at, disk, wake, clean); err != nil {
 				return err

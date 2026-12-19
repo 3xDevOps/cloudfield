@@ -9,12 +9,14 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -241,6 +243,7 @@ func (f *capturedFixture) scheduler(t *testing.T) (*Scheduler, *supervised) {
 		cfg: Config{
 			Runtime: f.vm, Git: f.git, Bus: bus, StateDir: f.data,
 			StateObjects: f.objects, StatePoints: f.db, Store: pointRunStore{Store: f.db, run: f.run},
+			Now: time.Now,
 		},
 		capture: f.git, captures: f.db, images: f.git, parks: f.db,
 		runs: map[domain.RunID]*supervised{f.run.ID: entry},
@@ -264,8 +267,11 @@ func TestACapturedReleaseRemovesTheStoppedSandboxWithoutABoot(t *testing.T) {
 	s, entry = f.scheduler(t)
 	intent := *entry.end
 	ok := s.releaseCaptured(ctx, entry, &intent, "vm")
-	if !ok || f.vm.boots != 0 || intent.Captured == nil || intent.Published == "" {
-		t.Fatalf("captured release: ok %t, boots %d, intent %+v", ok, f.vm.boots, intent)
+	if !ok || f.vm.boots != 0 || intent.Captured == nil || intent.Published != "" || len(f.git.published) != 0 {
+		t.Fatalf("captured release chosen: ok %t, boots %d, intent %+v, published %d", ok, f.vm.boots, intent, len(f.git.published))
+	}
+	if !s.publishCaptured(ctx, entry, &intent, "vm") || intent.Published == "" || entry.end.Published != intent.Published {
+		t.Fatalf("captured release published: %+v", intent)
 	}
 	if len(f.git.published) != 1 || len(f.git.published[0]) != 4 ||
 		slices.ContainsFunc(f.git.published[0], func(r artifact.Receipt) bool { return r.Kind == "state" }) {
@@ -406,16 +412,6 @@ func TestACapturedReleaseRefusesStaleOrIncompleteWork(t *testing.T) {
 			t.Fatal("released a remote sandbox from local captured work")
 		}
 	})
-	t.Run("a failed publish of any checkout", func(t *testing.T) {
-		f := newCapturedFixture(t)
-		f.git.failPublic = true
-		s, entry := f.scheduler(t)
-		f.sleep(t, s, entry)
-		intent := *entry.end
-		if ok := s.releaseCaptured(ctx, entry, &intent, "vm"); ok || intent.Captured != nil || entry.end.Captured != nil {
-			t.Fatal("a release went on from work whose publish failed")
-		}
-	})
 }
 
 // TestStagingLeavesNoSessionFrozenAndNoStaleWork stages Git work only
@@ -482,4 +478,156 @@ func TestStagingLeavesNoSessionFrozenAndNoStaleWork(t *testing.T) {
 			t.Fatal("captured work of a VM its guest could no longer answer for")
 		}
 	})
+}
+
+// TestAReclaimAfterTheCaptureKeepsTheCapturedRelease stops a saved VM for
+// disk space after its work was captured, which records its state disk
+// again on the same wake, later: the release still removes the VM and
+// leaves a recovery point of that disk.
+func TestAReclaimAfterTheCaptureKeepsTheCapturedRelease(t *testing.T) {
+	ctx := t.Context()
+	f := newCapturedFixture(t)
+	s, entry := f.scheduler(t)
+	f.writeState(t, s, "state at wake 4")
+	if !f.sleep(t, s, entry) {
+		t.Fatal("nothing staged")
+	}
+	time.Sleep(time.Millisecond)
+	if err := s.captureStoppedState(ctx, f.run.ID, "vm", nil); err != nil {
+		t.Fatal(err)
+	}
+	reclaimed, err := f.db.StatePoints(ctx, f.run.ID)
+	if err != nil || len(reclaimed) != 2 || reclaimed[0].Wake != 4 || !reclaimed[0].At.After(reclaimed[1].At) {
+		t.Fatalf("state points after the reclaim: %+v, %v", reclaimed, err)
+	}
+	f.reopen(t)
+	s, entry = f.scheduler(t)
+	intent := *entry.end
+	if !s.releaseCaptured(ctx, entry, &intent, "vm") || intent.Captured == nil {
+		t.Fatal("captured work refused after a reclaim on its wake")
+	}
+	if !s.publishCaptured(ctx, entry, &intent, "vm") {
+		t.Fatal("captured work not published after a reclaim on its wake")
+	}
+	if err = s.destroyWithState(ctx, f.run.ID, "vm"); err != nil || !f.vm.removed {
+		t.Fatalf("removal after a reclaim: removed %t, %v", f.vm.removed, err)
+	}
+	points, err := f.db.StatePoints(ctx, f.run.ID)
+	if err != nil || len(points) == 0 || points[0].Wake != 4 || points[0].Disk != reclaimed[0].Disk {
+		t.Fatalf("state points after the removal: %+v, %v", points, err)
+	}
+	if err = f.objects.CheckState(ctx, points[0]); err != nil {
+		t.Fatalf("recovery point of the removed VM: %v", err)
+	}
+	if err = f.db.ReleaseCapture(ctx, f.run.ID, f.run.VMGeneration, 4, checkoutKeys(&f.run)); err != nil {
+		t.Fatal(err)
+	}
+	if f.vm.boots != 0 {
+		t.Fatalf("booted %d times", f.vm.boots)
+	}
+}
+
+// timed makes the release of entry a timed one whose checks pass, and
+// returns what its check saw.
+func timed(s *Scheduler, entry *supervised) timedIntent {
+	asleep := time.Now().Add(-2 * time.Hour)
+	s.cfg.Now = time.Now
+	s.cfg.WorkProof, s.cfg.ReturnProof = &proofs{}, &proofs{}
+	entry.asleepSince = asleep
+	seen := timedIntent{Rule: timedFinished, Sandbox: sandboxInstance(entry), Asleep: asleep, Base: time.Now().Add(-time.Hour)}
+	entry.end.Timed = &seen
+	return seen
+}
+
+// TestATimedCapturedReleasePublishesOnlyPastItsLastCheck moves no branch
+// before the last check of a timed release has passed and its removal is
+// recorded: a release taken back there leaves the branch where the
+// sandbox's HEAD is.
+func TestATimedCapturedReleasePublishesOnlyPastItsLastCheck(t *testing.T) {
+	ctx := t.Context()
+	t.Run("taken back", func(t *testing.T) {
+		f := newCapturedFixture(t)
+		s, entry := f.scheduler(t)
+		f.sleep(t, s, entry)
+		seen := timed(s, entry)
+		intent := *entry.end
+		if !s.releaseCaptured(ctx, entry, &intent, "vm") {
+			t.Fatal("captured work refused")
+		}
+		entry.end.StartAfter = true
+		if ok, _ := s.proveTimed(ctx, entry, seen, "vm", true); ok || entry.end != nil {
+			t.Fatalf("a release a person took back went on: %t", ok)
+		}
+		if len(f.git.published) != 0 || f.vm.boots != 0 {
+			t.Fatalf("published %d times, booted %d, for a release taken back", len(f.git.published), f.vm.boots)
+		}
+	})
+	t.Run("checked", func(t *testing.T) {
+		f := newCapturedFixture(t)
+		s, entry := f.scheduler(t)
+		f.sleep(t, s, entry)
+		seen := timed(s, entry)
+		intent := *entry.end
+		if !s.releaseCaptured(ctx, entry, &intent, "vm") {
+			t.Fatal("captured work refused")
+		}
+		if ok, _ := s.proveTimed(ctx, entry, seen, "vm", true); !ok {
+			t.Fatal("the checks of a timed captured release failed")
+		}
+		sc, err := s.readSidecar(f.run.ID)
+		if err != nil || sc.Ending == nil || sc.Ending.Step != protocol.SandboxStepRemove || sc.Ending.Captured == nil {
+			t.Fatalf("recorded end %+v, %v; want its removal recorded with its capture", sc.Ending, err)
+		}
+		if len(f.git.published) != 0 {
+			t.Fatal("published before the release passed its last check")
+		}
+		// A restart past that point publishes and removes, with no check
+		// left to take it back.
+		f.reopen(t)
+		s, entry = f.scheduler(t)
+		entry.end = sc.Ending
+		intent = *entry.end
+		if !s.publishCaptured(ctx, entry, &intent, "vm") || len(f.git.published) != 1 {
+			t.Fatalf("publish after the recorded removal: %d", len(f.git.published))
+		}
+		if err = s.destroyWithState(ctx, f.run.ID, "vm"); err != nil || !f.vm.removed || f.vm.boots != 0 {
+			t.Fatalf("removal: removed %t, booted %d, %v", f.vm.removed, f.vm.boots, err)
+		}
+	})
+}
+
+// TestAFailedCapturedPublishKeepsTheSandboxAsleep keeps a release whose
+// publish of any checkout failed on its captured work: it never boots the
+// VM, whose HEAD may lag a branch the publish moved.
+func TestAFailedCapturedPublishKeepsTheSandboxAsleep(t *testing.T) {
+	ctx := t.Context()
+	f := newCapturedFixture(t)
+	f.git.failPublic = true
+	s, entry := f.scheduler(t)
+	f.sleep(t, s, entry)
+	intent := *entry.end
+	if !s.releaseCaptured(ctx, entry, &intent, "vm") || intent.Captured == nil || entry.end.Captured == nil {
+		t.Fatal("captured work refused before any publish")
+	}
+	if f.vm.boots != 0 || f.vm.removed {
+		t.Fatalf("booted %d times, removed %t", f.vm.boots, f.vm.removed)
+	}
+	if s.publishCaptured(ctx, entry, &intent, "vm") || intent.Published != "" || entry.end.Captured == nil || entry.end.RetryAt.IsZero() {
+		t.Fatalf("a failed publish went on: %+v", entry.end)
+	}
+	// The next try publishes the same receipts, from the same stopped VM.
+	f.reopen(t)
+	f.git.failPublic = false
+	s, retried := f.scheduler(t)
+	retried.end = entry.end
+	intent = *retried.end
+	if !s.publishCaptured(ctx, retried, &intent, "vm") || intent.Published == "" {
+		t.Fatal("the publish was not tried again")
+	}
+	if len(f.git.published) != 2 || !slices.Equal(f.git.published[0], f.git.published[1]) {
+		t.Fatalf("published %+v; want the same receipts twice", f.git.published)
+	}
+	if err := s.destroyWithState(ctx, f.run.ID, "vm"); err != nil || !f.vm.removed || f.vm.boots != 0 {
+		t.Fatalf("removal: removed %t, booted %d, %v", f.vm.removed, f.vm.boots, err)
+	}
 }
