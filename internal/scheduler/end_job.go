@@ -341,6 +341,11 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		if !s.endHelperSandbox(ctx, entry, &intent) {
 			return
 		}
+		if releasing {
+			if released, startAfter = s.releaseDone(ctx, entry, nil, false, conns); released {
+				return
+			}
+		}
 		if !s.writeEnd(ctx, entry) {
 			return
 		}

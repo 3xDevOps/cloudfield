@@ -130,9 +130,14 @@ func (s *Scheduler) endHelperSandbox(ctx context.Context, entry *supervised, int
 	if intent.Step == protocol.SandboxStepSave {
 		commit = intent.Prefix + taskLine(entry.task)
 	}
-	ended, up, err := s.endHelperWhere(ctx, entry.runID, commit, false, intent.unsavedSpent(entry.runID))
+	// A cleanup removes the tree of a subsession that stays open: it never
+	// leaves work behind, so it counts no tries.
+	cleanup := intent.Kind == endKindReleasing
+	ended, up, err := s.endHelperWhere(ctx, entry.runID, commit, false, !cleanup && intent.unsavedSpent(entry.runID), cleanup)
 	if err != nil {
-		s.countUnsaved(entry, entry.runID, err)
+		if !cleanup {
+			s.countUnsaved(entry, entry.runID, err)
+		}
 		s.retryEnd(entry, fmt.Errorf("end the subsession beside session %s: %w", entry.helper.host, err))
 		return false
 	}
