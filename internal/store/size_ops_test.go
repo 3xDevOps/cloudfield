@@ -497,3 +497,49 @@ func TestARemovalAfterAChangeBackToTheLaunchSizeReturnsNothing(t *testing.T) {
 		}
 	}
 }
+
+// A VM never stops for a size change under a helper: an operation does not
+// go past pending while its session shares its VM, and a helper takes no
+// place in a VM whose operation is past pending.
+func TestASizeChangeAndAHelperNeverShareAVM(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := t.Context()
+	runs := helperSlotRuns(t, db, 3)
+	host, helper, later := runs[0], runs[1], runs[2]
+	at := time.Unix(100, 0).UTC()
+	hostRun, err := db.GetRun(ctx, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := &SizeOp{RunID: host, WorkspaceID: hostRun.WorkspaceID, FromSize: "base", ToSize: "mem-32", FromMemory: 16 << 30, ToMemory: 32 << 30, ByAgent: true, Reason: "r", CreatedAt: at}
+	if err = db.CreateSizeOp(ctx, op); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.PlaceHelper(ctx, helper, host, 0, "a", 4, at); err != nil {
+		t.Fatalf("a helper beside a session whose size change only waits: %v", err)
+	}
+	if _, err := db.AdvanceSizeOp(ctx, op.ID, SizeOpPending, SizeOpStopping, "", at); !errors.Is(err, ErrSharedVM) {
+		t.Fatalf("the stop of a VM that holds a helper: %v, want ErrSharedVM", err)
+	}
+	if got, err := db.OpenSizeOp(ctx, host); err != nil || got.State != SizeOpPending {
+		t.Fatalf("the refused operation = %+v, %v; want it still pending", got, err)
+	}
+	if err := db.MoveHelperSlot(ctx, helper, "a", HelperRemoved, at, HelperStarting); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range [][2]SizeOpState{{SizeOpPending, SizeOpStopping}, {SizeOpStopping, SizeOpStarting}, {SizeOpStarting, SizeOpReverting}} {
+		if _, err := db.AdvanceSizeOp(ctx, op.ID, step[0], step[1], "", at); err != nil {
+			t.Fatalf("%s to %s once the helper is removed: %v", step[0], step[1], err)
+		}
+		if _, err := db.PlaceHelper(ctx, later, host, 0, "a", 4, at); !errors.Is(err, ErrConflict) {
+			t.Fatalf("a helper in a VM whose size change is %s: %v, want ErrConflict", step[1], err)
+		}
+	}
+	if _, err := db.AdvanceSizeOp(ctx, op.ID, SizeOpReverting, SizeOpUndone, "", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.PlaceHelper(ctx, later, host, 0, "a", 4, at); err != nil {
+		t.Fatalf("a helper once the size change ended: %v", err)
+	}
+}

@@ -258,6 +258,14 @@ func (s *Scheduler) restartAtSize(ctx context.Context, entry *supervised, op *st
 	if _, err = s.cfg.Store.AdvanceSizeOp(ctx, op.ID, store.SizeOpPending, store.SizeOpStopping, "", now); err == nil {
 		err = s.markAsleep(entry, now)
 	}
+	if errors.Is(err, store.ErrSharedVM) {
+		// A subsession took a place in the VM since the ask was judged.
+		s.endSleep(entry, false)
+		entry.lifecycleMu.Unlock()
+		keepClaim()
+		s.dropSize(ctx, op, SizeRunning+": "+sizeSharedVM, false)
+		return true
+	}
 	if err != nil {
 		s.endSleep(entry, false)
 		entry.lifecycleMu.Unlock()

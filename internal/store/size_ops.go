@@ -238,8 +238,25 @@ func (d *DB) AdvanceSizeOp(ctx context.Context, id string, from, to SizeOpState,
 	if to.Ended() {
 		ended = &stamp
 	}
-	op, err := scanSizeOp(d.db.QueryRowContext(ctx, `UPDATE run_size_ops SET state = ?, detail = ?, updated_at = ?, ended_at = ?
-		WHERE id = ? AND state = ? RETURNING `+sizeOpCols, to, detail, stamp, ended, id, from))
+	var op *SizeOp
+	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		if to == SizeOpStopping {
+			// PlaceHelper refuses a VM whose operation is past pending, so
+			// a VM is never stopped under a helper.
+			var run domain.RunID
+			txErr := tx.QueryRowContext(ctx, `SELECT run_id FROM run_size_ops WHERE id = ?`, id).Scan(&run)
+			if txErr == nil {
+				txErr = refuseSharedVM(ctx, tx, run)
+			}
+			if txErr != nil && !errors.Is(txErr, sql.ErrNoRows) {
+				return txErr
+			}
+		}
+		var scanErr error
+		op, scanErr = scanSizeOp(tx.QueryRowContext(ctx, `UPDATE run_size_ops SET state = ?, detail = ?, updated_at = ?, ended_at = ?
+			WHERE id = ? AND state = ? RETURNING `+sizeOpCols, to, detail, stamp, ended, id, from))
+		return scanErr
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("store: size operation %s is not %s: %w", id, from, ErrConflict)
 	}

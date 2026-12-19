@@ -1506,7 +1506,7 @@ itself:
 | `too_soon` | The session changed size less than 10 minutes ago and no process was killed for memory since, another change is accepted, or a person answered **Not now** in the last 30 minutes. `until` says when to ask again. |
 | `setup_running` | The setup script still runs. |
 | `cannot_resume` | The agent's conversation would not come back after the restart. |
-| `running` | The session waits on a terminal whose command still runs ([Waiting on a terminal's exit](watches.md#waiting-on-a-terminals-exit)). |
+| `running` | The session waits on a terminal whose command still runs ([Waiting on a terminal's exit](watches.md#waiting-on-a-terminals-exit)), or a subsession runs in the session's VM. A restart would stop it. |
 
 After `accepted`:
 

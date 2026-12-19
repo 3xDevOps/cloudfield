@@ -107,6 +107,16 @@ func (d *DB) PlaceHelper(ctx context.Context, run, host domain.RunID, generation
 	if crossed {
 		return nil, fmt.Errorf("store: place helper %s in the VM of %s: %w", run, host, ErrConflict)
 	}
+	// A restart of the host's VM at another size is refused once a helper
+	// has a place (AdvanceSizeOp); one under way refuses the place.
+	var resizing bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM run_size_ops WHERE run_id = ? AND state IN (?, ?, ?))`,
+		host, SizeOpStopping, SizeOpStarting, SizeOpReverting).Scan(&resizing); err != nil {
+		return nil, fmt.Errorf("store: place helper %s: %w", run, err)
+	}
+	if resizing {
+		return nil, fmt.Errorf("store: place helper %s in the VM of %s, which restarts at another size: %w", run, host, ErrConflict)
+	}
 	// A transfer of the host commits before this or is refused after it.
 	var owned bool
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible_runs r JOIN visible_runs h ON h.member_id = r.member_id WHERE r.id = ? AND h.id = ?)`, run, host).Scan(&owned); err != nil {

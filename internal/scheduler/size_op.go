@@ -46,6 +46,7 @@ type sizeAsk struct {
 	asked        int
 	agentLine    string
 	terminalWait bool
+	sharedVM     bool
 	setupRunning bool
 	cannotResume string
 	recent       []*store.SizeOp
@@ -57,6 +58,8 @@ type sizeAsk struct {
 	hold func(int64) int64
 	room string
 }
+
+const sizeSharedVM = "the session shares its VM with a subsession; a restart would stop it; ask again after the subsession has ended"
 
 // sizeVerdict is the answer to a sizeAsk. Until is when a too_soon ends.
 type sizeVerdict struct {
@@ -111,6 +114,8 @@ func judgeSize(a sizeAsk) (sizeVerdict, error) {
 		return sizeVerdict{Outcome: SizeAlready, Detail: "the session has the size " + a.want}, nil
 	case a.terminalWait:
 		return sizeVerdict{Outcome: SizeRunning, Detail: "the session waits on a terminal whose command still runs; a restart would stop it"}, nil
+	case a.sharedVM:
+		return sizeVerdict{Outcome: SizeRunning, Detail: sizeSharedVM}, nil
 	case a.setupRunning:
 		return sizeVerdict{Outcome: SizeSetupRunning, Detail: "the setup script still runs; ask again when it ends"}, nil
 	case a.byAgent && a.cannotResume != "":

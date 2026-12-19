@@ -153,6 +153,11 @@ func (s *Scheduler) readSizeFacts(ctx context.Context, run domain.RunID, asker d
 		f.from, f.to = sizes[i], sizes[j]
 	}
 	f.ask.terminalWait = s.terminalWaitLive(ctx, run)
+	if s.cfg.HelperSlots != nil {
+		if f.ask.sharedVM, err = s.cfg.HelperSlots.SharesVM(ctx, run); err != nil {
+			return nil, err
+		}
+	}
 	switch {
 	case enhanced && !s.resumes(row.Harness):
 		f.ask.cannotResume = "this agent's conversation is not known to come back after its sandbox restarts"
