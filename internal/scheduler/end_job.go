@@ -279,7 +279,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	// A hold that is live now: the disk guard's or an operator's.
 	held := entry.diskHeld || s.heldLocked(entry.runID) != nil
 	s.mu.Unlock()
-	if shares && !down && !(paused && held) && cid != "" && intent.Failures+intent.Unsaved > 0 {
+	if shares && !down && (!paused || !held) && cid != "" && intent.Failures+intent.Unsaved > 0 {
 		// A VM that stopped while this end waited for its next try left
 		// no exit on record: the run was the end's by then. A stop the
 		// runtime confirms sends the end through the boot, as the end of
