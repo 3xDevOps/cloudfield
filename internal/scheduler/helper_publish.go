@@ -45,11 +45,23 @@ var errHelperTaken = errors.New("the subsession is ending or has ended")
 func (s *Scheduler) PublishHelper(ctx context.Context, run domain.RunID) (bool, error) {
 	s.mu.Lock()
 	entry := s.runs[run]
+	beside := entry != nil && entry.helper != nil
 	s.mu.Unlock()
-	if entry == nil || entry.helper == nil {
+	if !beside {
 		return false, nil
 	}
-	return true, s.publishHelper(ctx, entry, "", "")
+	err := s.publishHelper(ctx, entry, "", "")
+	if errors.Is(err, errHelperTaken) {
+		// A cleanup that removed its tree while this waited published its
+		// work and left a session with no sandbox.
+		s.mu.Lock()
+		beside = s.runs[run] != entry || entry.helper != nil
+		s.mu.Unlock()
+		if !beside {
+			return false, nil
+		}
+	}
+	return true, err
 }
 
 // publishReportedHelper publishes what entry's helper holds when its
@@ -116,14 +128,22 @@ func (s *Scheduler) publishHelper(ctx context.Context, entry *supervised, report
 	defer entry.lifecycleMu.Unlock()
 	// An end may have taken the helper while this waited.
 	slot, err := slots.GetHelperSlot(ctx, entry.runID)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) || err == nil && slot.Incarnation != was.Incarnation {
 		return errHelperTaken
 	}
 	if err != nil {
 		return err
 	}
+	return s.publishHelperLocked(ctx, entry, host, slot, report, commit, thawed)
+}
+
+// publishHelperLocked is publishHelper for a caller that holds the
+// lifecycle lock of host, the session, and then entry's, and read slot
+// under them. thawed lets the session's lock go, once.
+func (s *Scheduler) publishHelperLocked(ctx context.Context, entry, host *supervised, slot *store.HelperSlot, report, commit string, thawed func()) error {
+	hr, slots := s.cfg.Helpers, s.cfg.HelperSlots
 	s.mu.Lock()
-	taken := slot.State != store.HelperPlaced || slot.Incarnation != was.Incarnation ||
+	taken := slot.State != store.HelperPlaced ||
 		s.runs[entry.runID] != entry || entry.helper == nil || entry.endingLocked() || entry.status.Terminal()
 	paused := host.paused
 	var hostVM runtime.ID

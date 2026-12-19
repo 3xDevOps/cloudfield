@@ -395,6 +395,33 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		if !s.endHelperSandbox(ctx, entry, &intent) {
 			return
 		}
+		if releasing {
+			// The agent kept its conversation in the helper's home, which
+			// was copied into the session's: the next sandbox, the
+			// subsession's own, starts a new one.
+			run, err := s.cfg.Store.GetRun(ctx, entry.runID)
+			if err != nil {
+				s.retryEnd(entry, fmt.Errorf("read the subsession whose tree was removed: %w", err))
+				return
+			}
+			s.mu.Lock()
+			session := cmp.Or(run.HarnessSessionID, entry.agentSessionID)
+			s.mu.Unlock()
+			if session != "" {
+				if err = s.forgetLost(ctx, entry, run, session, fmt.Sprintf(helperCleanedConversation, entry.helper.host)); err != nil {
+					s.retryEnd(entry, err)
+					return
+				}
+			}
+			// The next sandbox, the subsession's own, starts from the
+			// published branch.
+			if err = s.cfg.Git.DiscardRunCheckout(ctx, entry.runID); err != nil {
+				slog.Warn("scheduler: remove the checkout record of a subsession whose tree was removed", "run", entry.runID, "error", err)
+			}
+			if released, startAfter = s.releaseDone(ctx, entry, nil, releaseResult{began: began, conns: conns, removed: true, saved: true}); released {
+				return
+			}
+		}
 		if !s.writeEnd(ctx, entry) {
 			return
 		}

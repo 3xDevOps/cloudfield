@@ -52,15 +52,18 @@ func (s *Scheduler) wentWithSandbox(run *domain.Run, profile harness.Profile) bo
 	return run.Permission == domain.PermissionIsolated && (len(profile.ConversationFiles) > 0 || len(profile.VMState) == 0 || !s.sessionVMs())
 }
 
-// forgetLost clears the conversation old that entry records once it went
-// with the session's sandbox. The timeline holds the id from the moment the
-// record no longer does.
-func (s *Scheduler) forgetLost(ctx context.Context, entry *supervised, run *domain.Run, old string) error {
+// lostWithSandbox is why an Isolated session's conversation does not
+// outlive its sandbox.
+const lostWithSandbox = "it was kept in this Isolated session's own copy of the home, which went with its sandbox"
+
+// forgetLost clears the conversation old that entry records once its next
+// sandbox cannot go on with it, and notes why. The timeline holds the id
+// from the moment the record no longer does.
+func (s *Scheduler) forgetLost(ctx context.Context, entry *supervised, run *domain.Run, old, why string) error {
 	if err := s.cfg.Store.SetRunAgentSession(ctx, run.ID, ""); err != nil {
 		return fmt.Errorf("clear the recorded conversation: %w", err)
 	}
-	s.publishAgentNote(ctx, run.WorkspaceID, run.ID, "",
-		"conversation "+old+" is gone: it was kept in this Isolated session's own copy of the home, which went with its sandbox")
+	s.publishAgentNote(ctx, run.WorkspaceID, run.ID, "", "conversation "+old+" is gone: "+why)
 	if err := s.acp.persist(entry, func() { entry.agentSessionID, entry.conversationLeft = "", true }); err != nil {
 		return fmt.Errorf("clear the recorded conversation: %w", err)
 	}
@@ -84,7 +87,7 @@ func (s *Scheduler) terminalBoot(ctx context.Context, entry *supervised, run *do
 	lost := rebuilt && s.wentWithSandbox(run, profile)
 	returns, why := conversationReturns(profile, run.Harness, session, lost)
 	if lost && session != "" {
-		if err = s.forgetLost(ctx, entry, run, session); err != nil {
+		if err = s.forgetLost(ctx, entry, run, session, lostWithSandbox); err != nil {
 			return nil, nil, "", err
 		}
 		session = ""

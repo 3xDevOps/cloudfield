@@ -443,6 +443,12 @@ func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domai
 		return false, false
 	}
 	intent, withdrawn, member := *entry.end, entry.withdrawn, entry.memberID
+	var beside domain.RunID
+	if entry.helper != nil {
+		// A subsession whose tree a cleanup removed is a session like any
+		// other from here: its next sandbox is its own.
+		beside, entry.helper = entry.helper.host, nil
+	}
 	// The freeze was the release's; a person's pause stays.
 	entry.end, entry.finalizing, entry.paused, entry.diskHeld = nil, false, false, false
 	var why error
@@ -464,6 +470,9 @@ func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domai
 
 	note := fmt.Sprintf(releasedIdleNote, intent.LastUsed.UTC().Format("2006-01-02 15:04 MST"))
 	switch {
+	case beside != "":
+		s.publishAgentNote(ctx, entry.workspaceID, entry.runID, "", fmt.Sprintf(helperCleanedNote, beside, intent.Reason))
+		return true, intent.StartAfter
 	case intent.Disk:
 		note = fmt.Sprintf(releasedDiskNote, intent.Reason)
 	case intent.Actor != "":
