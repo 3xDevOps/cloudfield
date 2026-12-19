@@ -2331,8 +2331,11 @@ never destroy a sandbox by the helper's ID.
 The run's branch in the workspace's repository moves only by a publish
 from the parent's checkout: the run has no checkout of its own
 (`gitengine.Engine.PublishHelperBranch` copies the parked commit from the
-parent's VM and moves the branch as a session's publish does). Three
-things publish it:
+parent's VM and moves the branch as a session's publish does). It asks the
+guest for the checkout's `Head` first and ignores the answer: the guest
+packs from its checked copy of the checkout's objects, which that read
+brings up to date, and a park moves a ref that is not HEAD, so no snapshot
+did. Three things publish it:
 
 - A report of success or failure by a subsession that stays open
   (`FinishReported`). `publishHelper` commits what the tree holds, makes
@@ -2362,8 +2365,11 @@ things publish it:
 A publish takes the session's lifecycle lock and then the helper's, the
 order of the session's end, and reads the row and the run again under
 them: a helper that an end took meanwhile is left to that end. A pause of
-the session, which would freeze the helper under the publish, waits for
-it, and a publish beside a paused session fails and holds nothing still.
+the session, which would freeze the helper under the publish, waits until
+the helper is thawed, and a publish beside a paused session fails and
+holds nothing still. The session's lock is let go after the thaw: the
+copy of the commit into the workspace's repository runs under the
+helper's lock alone.
 Finding the guest has the limit an end gives it. From the quiesce on the
 calls no longer end with their caller, so a fetch whose client went away
 still thaws the helper.
