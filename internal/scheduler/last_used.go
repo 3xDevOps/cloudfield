@@ -23,6 +23,7 @@ func (s *Scheduler) NoteUse(run domain.RunID) {
 	defer s.mu.Unlock()
 	if e := s.runs[run]; e != nil {
 		noteUseLocked(e, time.Now().UTC())
+		s.keepTimedLocked(e)
 	}
 }
 
@@ -109,6 +110,7 @@ func (s *Scheduler) flushLastUsed(ctx context.Context) {
 	moved := make(map[domain.RunID]time.Time)
 	s.mu.Lock()
 	for id, e := range s.runs {
+		s.flushTimedLocked(e)
 		if e.lastUsed.After(e.lastUsedSaved) {
 			moved[id] = e.lastUsed
 		}

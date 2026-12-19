@@ -65,6 +65,8 @@ type endIntent struct {
 	// KeepPlace ends a subsession beside its session without ending its
 	// helper: the place and the tree stay for that session's end.
 	KeepPlace bool `json:"keep_place,omitempty"`
+	// Timed marks a timed release (timed_release.go).
+	Timed *timedIntent `json:"timed,omitempty"`
 }
 
 // errEnding answers a call that would start, wake or change a sandbox, or
@@ -126,6 +128,7 @@ func (s *Scheduler) startEnd(entry *supervised, intent endIntent, check func() e
 	}
 	if releasing {
 		next := *recorded
+		next.Timed = nil
 		next.Kind, next.Outcome, next.Reason, next.Actor, next.Cause = endKindEnding, intent.Outcome, intent.Reason, intent.Actor, intent.Cause
 		next.Note, next.Accept, next.Prefix, next.StartAfter = intent.Note, intent.Accept, intent.Prefix, false
 		intent = next
@@ -207,6 +210,12 @@ func (s *Scheduler) endWaitsLocked(entry *supervised) error {
 // updateEnd changes entry's recorded end and publishes the sandbox state.
 func (s *Scheduler) updateEnd(entry *supervised, change func(*endIntent)) {
 	s.mu.Lock()
+	s.updateEndLocked(entry, change)
+	s.mu.Unlock()
+	s.publishSleep(entry)
+}
+
+func (s *Scheduler) updateEndLocked(entry *supervised, change func(*endIntent)) {
 	if s.runs[entry.runID] == entry && entry.end != nil {
 		next := *entry.end
 		change(&next)
@@ -215,8 +224,6 @@ func (s *Scheduler) updateEnd(entry *supervised, change func(*endIntent)) {
 			slog.Warn("scheduler: record how far the end got", "run", entry.runID, "error", err)
 		}
 	}
-	s.mu.Unlock()
-	s.publishSleep(entry)
 }
 
 // endJob ends entry's session under its lifecycle lock, held for the whole
@@ -266,6 +273,9 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		return
 	}
 	intent := *entry.end
+	if intent.Timed == nil {
+		s.timedOffLocked(entry)
+	}
 	releasing := intent.Kind == endKindReleasing
 	cid, asleep := entry.containerID, !entry.asleepSince.IsZero()
 	frozen := entry.paused || entry.exitObserved
@@ -327,7 +337,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	if releasing {
 		withdrew = s.withdrawRequests(ctx, entry)
 	}
-	s.stopForEnd(ctx, entry, cid, asleep || frozen, spare)
+	wasFinal := s.stopForEnd(ctx, entry, cid, asleep || frozen, spare)
 	if withdrew != "" && enhanced {
 		notice := withdrawnNoticeNote
 		if intent.Disk {
@@ -357,7 +367,37 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		if freeVM, saved, stopped = s.saveForEnd(ctx, entry, &intent, cid, asleep, spare, down); stopped {
 			return
 		}
-		s.updateEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
+		if intent.Timed == nil {
+			s.updateEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
+		}
+	}
+	removedBeforeRestart := false
+	if intent.Timed != nil && intent.Step == protocol.SandboxStepRemove {
+		// A crash can leave only the release record to finish. A missing
+		// VM cannot supply a second proof of the work already verified.
+		_, err := s.cfg.Runtime.Inspect(ctx, cid)
+		switch {
+		case errors.Is(err, runtime.ErrNotFound):
+			removedBeforeRestart = true
+		case err != nil:
+			s.retryEnd(entry, fmt.Errorf("check the sandbox after removal: %w", err))
+			return
+		}
+	}
+	if intent.Timed != nil && !removedBeforeRestart {
+		var proven bool
+		if proven, startAfter = s.proveTimed(ctx, entry, *intent.Timed, cid, saved); !proven {
+			// A close can take over this job while the proof runs.
+			s.mu.Lock()
+			ending := s.runs[entry.runID] == entry && entry.end != nil && entry.end.Kind == endKindEnding
+			s.mu.Unlock()
+			if !ending {
+				s.putBackTaken(ctx, entry, cid, wasFinal)
+				return
+			}
+			releasing = false
+			s.updateEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
+		}
 	}
 	// What no boot saved goes with the VM.
 	if down && !spare && !s.endHelpersOf(ctx, entry, &intent, true) {
@@ -370,7 +410,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	if !s.releasing(entry) {
 		s.captureEndEvidence(ctx, entry, evidenceKey, saved)
 	}
-	if !s.removeSandbox(ctx, entry, cid) {
+	if !removedBeforeRestart && !s.removeSandbox(ctx, entry, cid) {
 		return
 	}
 	freeVM()
@@ -387,6 +427,9 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		}
 		if releasing {
 			if released, startAfter = s.releaseDone(ctx, entry, r, !removed || !saved, conns); released {
+				if t := intent.Timed; t != nil {
+					s.logTimed("done", entry.runID, t.Rule, t.Due)
+				}
 				return
 			}
 			// The end written onto the release after its status step.
@@ -419,8 +462,9 @@ func (s *Scheduler) holdForEnd(ctx context.Context, run domain.RunID) (context.C
 // end saves them. A spare's sandbox ends first, without a word from its
 // guest, whose vCPUs are stopped while it waits: nothing of it is kept. A
 // release keeps the messages held for the session, and a terminal
-// session's record that its agent is not running.
-func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runtime.ID, still, spare bool) {
+// session's record that its agent is not running. It returns whether the
+// branch's name was final before.
+func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runtime.ID, still, spare bool) (wasFinal bool) {
 	run := entry.runID
 	if spare {
 		if ender, ok := s.cfg.Runtime.(runtime.EndRuntime); ok && cid != "" {
@@ -434,7 +478,7 @@ func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runti
 	// none starts after it: it runs git in the sandbox frozen below and
 	// starts again the watch stopped below.
 	entry.branchMu.Lock()
-	entry.branchFinal = true
+	wasFinal, entry.branchFinal = entry.branchFinal, true
 	entry.branchMu.Unlock()
 	s.cfg.Git.StopDiffWatch(run)
 	// A sandbox that stands still runs nothing to stop, and the guest of a
@@ -470,6 +514,7 @@ func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runti
 		return
 	}
 	s.setPaused(entry, true)
+	return wasFinal
 }
 
 // saveForEnd commits and publishes entry's work and records what a commit
@@ -534,6 +579,9 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 		res := s.finalCommitPublish(ctx, run, msg)
 		if errors.Is(res.commitErr, guest.ErrVMNotRunning) && canBoot && boot() {
 			res = s.finalCommitPublish(ctx, run, msg)
+		}
+		if intent.Timed != nil && (res.commitErr != nil || res.publishErr != nil) {
+			return freeVM, false, false
 		}
 		intent.Published = res.published
 		s.mu.Lock()

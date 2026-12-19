@@ -1245,6 +1245,11 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 	}
 	failingSince, unusable := s.guestUnusable(entry)
 	if !unusable && (agentClosed || probeErr != nil || busy) {
+		if s.timedOn() && (probeErr != nil || busy) {
+			s.mu.Lock()
+			s.noteWorkLocked(entry, time.Now().UTC())
+			s.mu.Unlock()
+		}
 		s.endSleep(entry, false)
 		if probeErr != nil {
 			slog.Warn("scheduler: keep a session awake whose work could not be read", "run", run, "error", probeErr)
@@ -1306,6 +1311,7 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 // that restarts from here on recovers the run asleep rather than finishing
 // it on the container's exit.
 func (s *Scheduler) markAsleep(entry *supervised, since time.Time) error {
+	s.sampleSleepingWork(entry)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry.asleepSince = since

@@ -1391,6 +1391,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 			(shownWait == "" || !strings.HasPrefix(r.Reason, waitBrokenReasonPrefix) && !behindShown && r.Reason != turnEndedReason && !parkedOnStop(r))) {
 		sc.IdleShown = false
 	}
+	timed := seedTimed(s.timedOn(), r, sc, time.Now().UTC(), s.cfg.PollInterval)
 	var asleepSince, lastUsedSaved time.Time
 	if sc.AsleepSince != nil {
 		asleepSince = *sc.AsleepSince
@@ -1541,7 +1542,8 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		endedBefore:   sc.EndedBefore,
 		end:           sc.Ending,
 		finalizing:    sc.Ending != nil,
-		lastUsed:      seedLastUsed(r, sc),
+		lastUsed:      latest(seedLastUsed(r, sc), timed.Used),
+		timed:         timed,
 		lastUsedSaved: lastUsedSaved,
 		withdrawn:     sc.Withdrawn,
 		diskAdopted:   true,
