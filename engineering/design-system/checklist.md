@@ -144,7 +144,8 @@ In both themes it checks these contrast pairs: `--text` and `--text-muted` on ev
 `--text-recede` and `--text-unread` on `--chrome` and `--hover-chrome`; `--icon-faint` on `--chrome` and `--canvas`;
 `--accent-text` on `--canvas` and `--chrome`; each state colour, the warning and the diff colours as text on `--canvas`;
 each state colour, the warning and the accent on its own soft fill; `--accent-mark`, `--control-border`, `--focus-ring`,
-the agent tints and the chart series at 3:1 on the surfaces they sit on; `--text` on a lane bar, on the sticky note and
+the agent tints, the chart series and a focused field's ring at 3:1 on the surfaces they sit on; `--text-muted` and
+`--state-failed` on a neutral Trace span over `--chrome`; `--text` on a lane bar, on the sticky note and
 over the control bar's dots. A selected row stands apart from one under the pointer (1.05:1) on `--canvas` and
 `--chrome`. Member colours are data and are not checked. No agent tint may equal a state, accent or action colour, and no series a line chart uses (1 to 5
 and 8) the action colour. A rule may list files that predate it; it fails when a listed file complies, so lists shrink.

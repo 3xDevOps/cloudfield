@@ -341,7 +341,8 @@ The Trace view draws a session's turns, tool calls and subagents as bars on one 
   `--accent-mark`; a finished session or subsession `--state-done`; failed `--state-failed`; waiting on a person
   `--state-needs-you`; stopped `--state-paused`; a turn or group `--text` at 7% with its edge at 14%.
 - Segments inside a bar are 6px tall: model time in `--text` at 22%, tool calls in the accent. The session's own row
-  draws its state history: each state's span in its soft fill; idle, ended and other neutral spans in `--text` at 12%.
+  draws its state history: each state's span in its soft fill; idle, ended and other neutral spans in `--text` at
+  `--tone-soft`.
 - The duration sits after the bar, or inside its end when there is no room. "Slowest" is a neutral chip, not a warning.
 - Idle stretches are drawn short with an "idle 10m" label in the axis; history not loaded is hatched; the now line is
   1px of `--state-working` at 70%.

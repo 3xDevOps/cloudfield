@@ -251,6 +251,17 @@ describe.each([
     expect(contrast(colours.text, note)).toBeGreaterThanOrEqual(4.5)
     expect(contrast(over(colours['accent-mark'], colours.text, name), note)).toBeGreaterThanOrEqual(4.5)
   })
+  const share = (token: string) => Number(themeBlock(selector).match(new RegExp(`--${token}:\\s*(\\d+)%;`))?.[1]) / 100
+  it.each(['canvas', 'chrome', 'raised', 'soft'])('a focused field ring on %s', (bg) => {
+    expect(css).toMatch(/--shadow-field-focus:[^;]*var\(--text\) var\(--field-focus-ring\)/)
+    expect(contrast(over(colours.text, colours[bg], share('field-focus-ring')), colours[bg])).toBeGreaterThanOrEqual(3)
+  })
+  it.each(['text-muted', 'state-failed'])('%s on a neutral Trace span over chrome', (fg) => {
+    const trace = sources.find((source) => source.file === 'routes/run/trace-row.tsx')?.text ?? ''
+    const fills = [...trace.matchAll(/\bbg-text\/(?:\(--([\w-]+)\)|(\d+))/g)].map(([, token, n]) => (token ? share(token) : Number(n) / 100))
+    expect(fills.length).toBeGreaterThan(0)
+    for (const fill of fills) expect(contrast(colours[fg], over(colours.text, colours.chrome, fill))).toBeGreaterThanOrEqual(4.5)
+  })
   it.each([...states, 'accent-text', 'text-muted'])('text on a %s lane bar', (fill) => {
     const tint = Number(themeBlock(selector).match(/--lane-tint:\s*(\d+)%;/)?.[1]) / 100
     expect(tint).toBeGreaterThan(0)

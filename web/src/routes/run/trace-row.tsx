@@ -129,7 +129,7 @@ function Bar({ span, axis }: { span: Span; axis: Axis }) {
         <span
           key={i}
           aria-hidden
-          className={cn('absolute inset-y-px rounded-[2px]', laneClass[segment.tone] ?? 'bg-text/12')}
+          className={cn('absolute inset-y-px rounded-[2px]', laneClass[segment.tone] ?? 'bg-text/(--tone-soft)')}
           style={placed(axis, segment.from, segment.to)}
         />
       ))}
@@ -147,8 +147,8 @@ function Bar({ span, axis }: { span: Span; axis: Axis }) {
 
 const laneClass: Partial<Record<Tone, string>> = {
   working: 'bg-state-working-soft',
-  waiting: 'bg-text/12',
-  ended: 'bg-text/12',
+  waiting: 'bg-text/(--tone-soft)',
+  ended: 'bg-text/(--tone-soft)',
   'needs-you': 'bg-state-needs-you-soft',
   review: 'bg-accent-soft',
   failed: 'bg-state-failed-soft',

@@ -117,13 +117,13 @@ nearest. Diffs and lanes keep their own steps below; other tints off the scale a
 | Token | Value | For |
 | --- | --- | --- |
 | `--tone-wash` | 6% (light 4%) | The wash over a whole callout, toast or comment card; a hunk gap. |
-| `--tone-soft` | 12% (light 8%) | The soft fill of a state or the accent: `bg-state-failed-soft`, `bg-accent-soft`. Badges, counts, tags, icon tiles, the destructive button, picked diff lines, chart areas. |
+| `--tone-soft` | 12% (light 8%) | The soft fill of a state or the accent: `bg-state-failed-soft`, `bg-accent-soft`. Badges, counts, tags, icon tiles, the destructive button, picked diff lines, chart areas. `--text` at this step is a neutral Trace span (`bg-text/(--tone-soft)`). |
 | `--tone-ring` | 20% (light 13%) | A 1px ring of the tone round a callout, toast or comment card; a Trace bar's fill. |
 | `--tone-strong` | 33% (light 22%) | The ring of a moment card; a lane span's ring; a failed Trace bar. |
 | `--diff-bg` | 10% (light 8%) | `bg-diff-add-bg` and `bg-diff-del-bg`, the full-row tint of a changed line; text is `text-diff-add` and `text-diff-del`. |
 | `--diff-intraline` | 24% (light 19%) | The changed words inside a changed line. |
 | `--lane-tint` | 26% (light 16%) | A lane's fill on Home. |
-| `--field-focus-ring` | 45% (light 55%) | The ring of a focused field, `--text` at this strength in `shadow-field-focus`, so it holds 3:1 on `--canvas` and `--raised` in both themes; `design-system.test.ts` checks it. With its component. |
+| `--field-focus-ring` | 45% (light 60%) | The ring of a focused field, `--text` at this strength in `shadow-field-focus`, so it holds 3:1 on `--canvas`, `--chrome`, `--raised` and `--soft` in both themes; `design-system.test.ts` checks it. |
 
 ### Charts, agents and members
 
@@ -229,7 +229,7 @@ gets its edge back as a forced-colors outline or a transparent 1px border
 | `shadow-keycap` | lit, `inset 0 0 0 1px` and `inset 0 -2px 0`, both `currentColor` at 24% | Keyboard keys. `currentColor` keeps a keycap right on the primary button. |
 | `shadow-field` | sunk, `0 0 0 1px var(--seam)` | A field, select or time field at rest. |
 | `shadow-field-hover` | sunk, `0 0 0 1px` `--text` at 17% | The same under the pointer. |
-| `shadow-field-focus` | sunk, `0 0 0 1px` `--text` at 45% | The same focused or open: 3:1 on `--canvas` and `--raised`. |
+| `shadow-field-focus` | sunk, `0 0 0 1px` `--text` at `--field-focus-ring` | The same focused or open: 3:1 on `--canvas`, `--chrome`, `--raised` and `--soft`. |
 | `shadow-field-invalid` | sunk, `0 0 0 1px var(--state-failed)` | The same when its value is refused. |
 | `shadow-overlay` | lit, `0 0 0 1px` `--text` at 9%, then `--overlay-drop`: `0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px -8px rgb(0 0 0 / 55%)` | Menus, popovers, hover cards, tooltips, toasts. `--overlay-drop` is its drop alone, which the tone shadows below and a floating notice reuse; `--overlay-drop` comes with its component. |
 | `shadow-overlay-failed`, `shadow-overlay-warning` | `shadow-overlay` with its ring replaced by `0 0 0 1px` of `--state-failed` or `--state-warning` at `--tone-ring` (20%) | A failed or warning toast. The tone ring replaces the neutral ring; there is never a second ring. |

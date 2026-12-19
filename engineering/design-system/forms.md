@@ -35,7 +35,7 @@ A form is a stack of rows, each a label, its control and at most one hint line.
 | --- | --- |
 | Rest | `shadow-field`: the sunk shade and a `--seam` ring. |
 | Hover | `shadow-field-hover`. |
-| Focused or open | `shadow-field-focus`: a 1px `--text` ring at 45%, 3:1 on its surface, plus the caret. A text field shows keyboard focus this way, never with the sky outline; it is the one exception to the focus ring ([foundations.md](foundations.md#surfaces)). |
+| Focused or open | `shadow-field-focus`: a 1px `--text` ring at `--field-focus-ring`, 3:1 on its surface, plus the caret. A text field shows keyboard focus this way, never with the sky outline; it is the one exception to the focus ring ([foundations.md](foundations.md#surfaces)). |
 | Invalid | `shadow-field-invalid` (`--state-failed` ring), `aria-invalid`, the error line. |
 | Disabled | Fades to `--opacity-muted`; no hover. |
 | Read-only | No clear button; a copy button when the value is worth copying, such as a session ID. |

@@ -357,6 +357,7 @@ div.xterm .xterm-viewport {
   --tone-ring: 13%;
   --tone-strong: 22%;
   --lane-tint: 16%;
+  --field-focus-ring: 60%;
 
   /* Forced-colors mode drops shadows, so a surface edged by one also carries a
      transparent border, which that mode paints. */
@@ -431,6 +432,7 @@ div.xterm .xterm-viewport {
   --tone-ring: 20%;
   --tone-strong: 33%;
   --lane-tint: 26%;
+  --field-focus-ring: 45%;
 
   --lit-shadow: inset 0 1px 0 rgb(205 214 244 / 0.06);
   --sunk-shadow: inset 0 1px 0 rgb(0 0 0 / 0.42), inset 0 3px 6px -2px rgb(0 0 0 / 0.32);
@@ -562,7 +564,7 @@ div.xterm .xterm-viewport {
   --shadow-keycap: var(--lit-shadow), inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent), inset 0 -2px 0 color-mix(in srgb, currentColor 24%, transparent);
   --shadow-field: var(--sunk-shadow), 0 0 0 1px var(--seam);
   --shadow-field-hover: var(--sunk-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 17%, transparent);
-  --shadow-field-focus: var(--sunk-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 45%, transparent);
+  --shadow-field-focus: var(--sunk-shadow), 0 0 0 1px color-mix(in srgb, var(--text) var(--field-focus-ring), transparent);
   --shadow-field-invalid: var(--sunk-shadow), 0 0 0 1px var(--state-failed);
   --shadow-overlay: var(--overlay-shadow);
   --shadow-overlay-failed: var(--overlay-failed-shadow);
