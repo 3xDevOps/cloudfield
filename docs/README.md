@@ -39,7 +39,9 @@ iterating quickly. Some reference sections describe those newer builds.
    to hear when the session needs you.
 4. Inspect the diff in **Changes**. Open **Files** to read the checkout.
    In **Browser**, open the address your app printed. Here `localhost`
-   reaches the session's app on the server.
+   reaches the session's app on the server. Each opens as a panel beside
+   the chat; open several at once, drag a panel by its header to place
+   it, or pick an arrangement from **Layout**.
 5. [Review and publish](quickstart.md#8-review-and-publish-the-result).
    Confirm what you want to keep before closing the session.
 

@@ -45,6 +45,8 @@ export interface BenchPanel {
   arrow?: { tile: string; where: string }
   /** The panel's view is the one this tile shows in its chat card: its chip stays pressed and does nothing. */
   own?: boolean
+  /** The shortcut that opens and closes it, for its chip's tooltip. */
+  keys?: string
 }
 
 export interface BenchConfig {

@@ -13,9 +13,11 @@ describe('workbench layout', () => {
     expect(open(two, 'details', 1000, mins).columns).toEqual([['browser', 'terminal', 'details']])
   })
 
-  it('starts Details and Files at 30% of the width and the others at half', () => {
+  it('starts Details and Files at 30% of the width and the others at half, and widens for a panel that starts wider', () => {
     expect(open(empty, 'details', 1440, mins).side).toBe(0.3)
     expect(open(empty, 'browser', 1440, mins).side).toBe(0.5)
+    expect(open(open(empty, 'details', 1440, mins), 'changes', 1440, mins).side).toBe(0.5)
+    expect(open(open(empty, 'browser', 1440, mins), 'files', 1440, mins).side).toBe(0.5)
   })
 
   it('keeps the chat at its minimum and stacks columns that do not fit beside it', () => {

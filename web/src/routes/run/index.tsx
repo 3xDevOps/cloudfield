@@ -12,7 +12,7 @@ import { BenchArea, useWorkbench, type BenchPanel } from '@/components/workbench
 import { Info } from '@/components/icons'
 import { minReadableWidth, useIsMobile } from '@/lib/breakpoints'
 import { useElementSize } from '@/lib/hooks'
-import { useKeybindings } from '@/lib/keybindings'
+import { shortcutLabel, useKeybindings } from '@/lib/keybindings'
 import { redirectRoute } from '@/lib/url-state'
 import { cn } from '@/lib/utils'
 import { BrowserView } from '@/routes/browser'
@@ -261,7 +261,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   }, [mobile, navigate, run.id])
 
   const benchPanels: BenchPanel[] = mobile ? [] : panelOrder.flatMap((id): BenchPanel[] => {
-    if (id === 'details') return [{ id, label: 'Details', Icon: Info, minWidth: panelMinWidth[id], name: 'Session details', aside: 'run-details' }]
+    if (id === 'details') return [{ id, label: 'Details', Icon: Info, minWidth: panelMinWidth[id], name: 'Session details', aside: 'run-details', keys: shortcutLabel('run-details') }]
     if (!views.includes(id) || !isPanelView(run, id)) return []
     return [{
       id,

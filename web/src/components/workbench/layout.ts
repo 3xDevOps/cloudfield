@@ -170,14 +170,19 @@ export function without(layout: BenchLayout, id: string): BenchLayout {
   return { ...layout, columns: kept.filter((column) => column.length), split: layout.split.filter((_, index) => kept[index].length) }
 }
 
-/** `id` under the last panel of the last column, or in a column of its own once that column holds two and there is room. */
+/**
+ * `id` under the last panel of the last column, or in a column of its own once that column holds two and there is room. The
+ * panels take at least the share of the width `id` starts with.
+ */
 export function open(layout: BenchLayout, id: string, width: number, mins: Record<string, number>): BenchLayout {
-  if (!layout.columns.length) return { ...layout, columns: [[id]], split: [1], side: START[id] ?? 0.5 }
+  const side = START[id] ?? 0.5
+  if (!layout.columns.length) return { ...layout, columns: [[id]], split: [1], side }
   const last = layout.columns.at(-1)!
-  const beside = { ...layout, columns: [...layout.columns, [id]], split: [...layout.split, avg(layout.split)] }
+  const beside = { ...layout, side: Math.max(layout.side, side), columns: [...layout.columns, [id]], split: [...layout.split, avg(layout.split)] }
   if (last.length >= 2 && fits(beside, width, mins)) return beside
   return {
     ...layout,
+    side: Math.max(layout.side, side),
     columns: layout.columns.map((column) => (column === last ? [...column, id] : column)),
     rows: { ...layout.rows, [id]: avg(last.map((item) => layout.rows[item] ?? 1)) },
   }

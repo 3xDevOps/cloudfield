@@ -21,8 +21,10 @@ right:
    on the tile that carries the session's controls.
 6. A 1px by 18px `--seam` rule, the [panel bar](#panels) and **Layout**, on every tile.
 
-**Show sidebar** sits in the tile strip above the toolbar while the sidebar is hidden. The toolbar gives way in the
-order in [layout.md](layout.md#toolbar); the panel bar never folds, its chips drop their words instead.
+**Show sidebar** sits in the tile strip above the toolbar while the sidebar is hidden. When the toolbar runs short it gives
+way in this order: the parent crumb and the word "Layout" drop, the branch shortens to 112px, the state badge and the
+people drop their words, then the chips drop theirs; only then do Side questions and the pull request move into the
+session menu. The panel bar never folds and never leaves the toolbar.
 
 ## The chat card
 
@@ -51,7 +53,7 @@ Five panels, in this fixed order: **Details**, **Changes** (with its file count)
 - Someone who never arranged panels gets the chat with Details open. **Build** (Browser above Terminal) is one click in
   the Layout menu.
 - The first panel opens alone beside the chat. The panel side starts at 30% of the width for Details and Files, half for
-  the others.
+  the others. A panel that joins widens the panel side to its own starting share when the side is narrower.
 - Each next panel goes under the last panel of the last column. Once that column holds two and the window has room, the
   next one starts a column to its right. So Browser, then Terminal, gives Browser above Terminal in two clicks.
 - **Move** opens a menu: **Move up**, **Move down**, **Put beside Browser**, **Put below Changes** (named after the real

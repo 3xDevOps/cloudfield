@@ -35,7 +35,7 @@ function LayoutMenu({ bench }: { bench: Bench }) {
       <MenuTrigger asChild>
         <Button variant="ghost" size="sm" hint="Layout presets" className="ml-1.5 gap-1.75 px-1.75 aria-expanded:bg-hover aria-expanded:text-text">
           <Pictogram layout={layout} />
-          <span className="@max-[1000px]/views:sr-only">Layout</span>
+          <span data-fold="layout" className="@max-[1000px]/views:sr-only">Layout</span>
           <ChevronDown aria-hidden className="size-3" />
         </Button>
       </MenuTrigger>
@@ -104,7 +104,7 @@ export function PanelBar({ bench, onArrow }: { bench: Bench; onArrow: (tile: str
           const tip = panel.own ? `${panel.label} is this tile's main view`
             : panel.arrow ? `${panel.label}\n${panel.arrow.where}`
             : big ? (on ? 'Back to layout / Esc' : `Show ${panel.label}`)
-            : `${on ? 'Close' : 'Open'} ${panel.label}`
+            : `${on ? 'Close' : 'Open'} ${panel.label}${panel.keys ? ` / ${panel.keys}` : ''}`
           return (
             <Button
               key={panel.id}
@@ -126,8 +126,8 @@ export function PanelBar({ bench, onArrow }: { bench: Bench; onArrow: (tile: str
               className="relative min-w-0 touch-none rounded-chip pr-2.25 pl-2 font-normal aria-pressed:bg-raised aria-pressed:text-text aria-pressed:shadow-thumb aria-pressed:[&>svg]:text-text @max-[760px]/views:px-1.75"
             >
               <panel.Icon aria-hidden />
-              <span className="min-w-0 truncate @max-[760px]/views:hidden">{panel.label}</span>
-              {panel.count !== undefined && <span className="text-ui-sm text-icon-faint tabular-nums @max-[760px]/views:hidden">{panel.count}</span>}
+              <span data-fold="chips" className="min-w-0 truncate @max-[760px]/views:hidden">{panel.label}</span>
+              {panel.count !== undefined && <span data-fold="chips" className="text-ui-sm text-icon-faint tabular-nums @max-[760px]/views:hidden">{panel.count}</span>}
               {panel.arrow && <ArrowUpRight aria-hidden className="absolute top-0.5 right-0.5 size-2.5 text-muted" />}
             </Button>
           )

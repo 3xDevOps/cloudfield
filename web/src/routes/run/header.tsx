@@ -357,7 +357,7 @@ export function ChatHead({ views, covering, elsewhere, uncover, arrows, onArrow 
   )
 }
 
-type FoldPart = 'pile' | 'text' | 'words' | 'name' | 'count' | 'side' | 'pullRequest' | 'account'
+type FoldPart = 'crumb' | 'branch' | 'pile' | 'text' | 'words' | 'name' | 'count' | 'chips' | 'side' | 'pullRequest' | 'account'
 
 /** The multiplayer controls' parts, in the order they fold. */
 const controlParts: FoldPart[] = ['pile', 'words', 'name', 'count']
@@ -507,31 +507,17 @@ export function RunHeader({
   const detached = checkout === 'HEAD'
   const branchName = detached ? 'Detached HEAD' : checkout
   const prefix = mobile ? '' : branchName.slice(0, Math.min(branchName.indexOf('/') + 1, 12))
-  const branch = controls && checkout && (
-    <Button
-      variant="ghost"
-      size="sm"
-      aria-label={`Branch details: ${branchName}`}
-      hint={`${branchName}${base ? ` · Base: ${base}` : ''} · Show branch details`}
-      onClick={() => nav.reveal('details-branches')}
-      className={mobile ? 'relative mr-1 max-w-[35vw] self-center border border-seam coarse:h-9 coarse:px-2 coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2' : 'min-w-0 max-w-[min(30cqw,26rem)] shrink @max-[860px]/views:max-w-28 @max-[660px]/views:px-1.5'}
-    >
-      {detached ? <GitCommitHorizontal aria-hidden /> : <GitBranch aria-hidden />}
-      <span className="flex min-w-0 font-code @max-[660px]/views:hidden">
-        {prefix && <span className="shrink-0">{prefix}</span>}
-        <span className="min-w-0 truncate [direction:rtl]"><span dir="ltr">{branchName.slice(prefix.length)}</span></span>
-      </span>
-    </Button>
-  )
   const presence = controls && run.mode === 'acp' && shared
-  // The viewer's own login gives way first, then the watchers, the words, the multiplayer controls' words a step at a time,
-  // the Side questions toggle, the pull request, and last whose account pays when it is someone else's or billed per use.
-  // Where the row draws no account line, its part frees nothing. The panel bar drops its words instead of folding.
+  // The viewer's own login gives way first, then the parent crumb, the branch's length, the watchers, the words, the
+  // multiplayer controls' words a step at a time, the panel bar's words, the Side questions toggle, the pull request, and
+  // last whose account pays when it is someone else's or billed per use. Where the row draws no account line, its part
+  // frees nothing.
   const ownLogin = squeeze && !run.account_login_per_use && accountOwner === null
-  const order: FoldPart[] = ['pile', 'text', 'words', 'name', 'count', 'side', 'pullRequest']
+  const order: FoldPart[] = ['crumb', 'branch', 'pile', 'text', 'words', 'name', 'count', 'chips', 'side', 'pullRequest']
   const sequence: FoldPart[] = ownLogin ? ['account', ...order] : [...order, 'account']
   const parts = sequence.filter((part) =>
-    part === 'pullRequest' ? pullRequestShown : part === 'account' ? squeeze : part === 'side' ? sideQuestions !== undefined : part === 'text' || presence)
+    part === 'crumb' ? Boolean(workspace) : part === 'branch' ? Boolean(controls && checkout) : part === 'chips' ? Boolean(bar)
+    : part === 'pullRequest' ? pullRequestShown : part === 'account' ? squeeze : part === 'side' ? sideQuestions !== undefined : part === 'text' || presence)
   const fold = useRowFold(
     header,
     row.width,
@@ -540,6 +526,22 @@ export function RunHeader({
     parts,
     // A Side questions toggle that folds hands the keyboard to More, where it went.
     (lost) => lost.matches(`[aria-controls="${sideQuestionsID}"]`) && header!.querySelector<HTMLElement>('[aria-label=More]')?.focus(),
+  )
+  const branch = controls && checkout && (
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-label={`Branch details: ${branchName}`}
+      hint={`${branchName}${base ? ` · Base: ${base}` : ''} · Show branch details`}
+      onClick={() => nav.reveal('details-branches')}
+      className={mobile ? 'relative mr-1 max-w-[35vw] self-center border border-seam coarse:h-9 coarse:px-2 coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2' : cn('min-w-0 max-w-[min(30cqw,26rem)] shrink @max-[860px]/views:max-w-28 @max-[660px]/views:px-1.5', fold.branch && 'max-w-28')}
+    >
+      {detached ? <GitCommitHorizontal aria-hidden /> : <GitBranch aria-hidden />}
+      <span className="flex min-w-0 font-code @max-[660px]/views:hidden">
+        {prefix && <span className="shrink-0">{prefix}</span>}
+        <span className="min-w-0 truncate [direction:rtl]"><span dir="ltr">{branchName.slice(prefix.length)}</span></span>
+      </span>
+    </Button>
   )
   const pullRequestFolded = pullRequestShown && fold.pullRequest !== undefined
   const sideFolded = sideQuestions !== undefined && fold.side !== undefined
@@ -602,12 +604,13 @@ export function RunHeader({
       <header
         ref={headerRef}
         data-slot="pane-header"
-        className={cn('@container/views relative flex h-(--toolbar-height) shrink-0 items-center gap-1.5 pr-2 pl-2.5', fold.text && '[&_[data-fold=text]]:sr-only [&_[data-slot=state-badge]]:gap-0 [&_[data-slot=state-badge]]:px-0.75')}
+        className={cn('@container/views relative flex h-(--toolbar-height) shrink-0 items-center gap-1.5 pr-2 pl-2.5', fold.text && '[&_[data-fold=text]]:sr-only [&_[data-slot=state-badge]]:gap-0 [&_[data-slot=state-badge]]:px-0.75',
+          fold.crumb && '[&_[data-fold=crumb]]:hidden [&_[data-fold=layout]]:sr-only', fold.chips && '[&_[data-fold=chips]]:hidden')}
       >
         {/* The title keeps its room as the row narrows: the parent crumb drops first, and the title truncates last. */}
         <div className="flex max-w-[40cqw] min-w-0 shrink-0 items-center gap-px">
           {workspace && (
-            <span className="flex min-w-0 shrink items-center gap-px @max-[1000px]/views:hidden">
+            <span data-fold="crumb" className="flex shrink-0 items-center gap-px @max-[1000px]/views:hidden">
               <Button
                 variant="ghost"
                 size="sm"
