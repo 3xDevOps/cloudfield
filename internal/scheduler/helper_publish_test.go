@@ -742,6 +742,68 @@ func TestAReportsPublishThatFailsBesideASessionPausedAfterTheThawHoldsNothing(t 
 	}
 }
 
+// A publish of a subsession whose earlier publish is still being received
+// gives up at its limit, so the session's lifecycle lock it holds is free
+// again: a pause of the session goes through while the first receives.
+func TestASecondPublishGivesUpWhileAnEarlierOneIsStillReceived(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, child := withHelper(t)
+	vms.guest.mu.Lock()
+	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
+	vms.guest.mu.Unlock()
+	receiving, release := make(chan struct{}), make(chan struct{})
+	held := sync.OnceFunc(func() {
+		close(receiving)
+		<-release
+	})
+	e.git.mu.Lock()
+	e.git.onHelperPublish = func(domain.RunID, domain.RunID) { held() }
+	e.git.mu.Unlock()
+	ctx := context.WithoutCancel(t.Context())
+	first, second, paused := make(chan error, 1), make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := e.sched.PublishHelper(ctx, child.ID)
+		first <- err
+	}()
+	<-receiving
+	go func() {
+		_, err := e.sched.PublishHelper(ctx, child.ID)
+		second <- err
+	}()
+	waitFor(t, "the second publish to hold the session's lock", func() bool {
+		host := e.entry(parent.ID)
+		if host.lifecycleMu.TryLock() {
+			host.lifecycleMu.Unlock()
+			return false
+		}
+		return true
+	})
+	go func() { paused <- e.sched.Pause(ctx, parent.ID, e.member.ID) }()
+	limit := time.After(defaultHelperLimits.Reach + waitTimeout)
+	select {
+	case err := <-second:
+		if err == nil || !strings.Contains(err.Error(), "still being received") {
+			t.Fatalf("the second publish = %v, want it to say an earlier one is still being received", err)
+		}
+	case <-limit:
+		close(release)
+		t.Fatal("the second publish waits for the first one's receive")
+	}
+	select {
+	case err := <-paused:
+		if err != nil {
+			t.Fatalf("the pause: %v", err)
+		}
+	case <-limit:
+		close(release)
+		t.Fatal("the pause waits for the first publish's receive")
+	}
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatalf("the first publish: %v", err)
+	}
+}
+
 // A publish beside a paused session says so and holds nothing still.
 func TestAPublishBesideAPausedSessionHoldsNothingStill(t *testing.T) {
 	t.Parallel()

@@ -98,8 +98,16 @@ func (s *Scheduler) publishHelper(ctx context.Context, entry *supervised, report
 	}
 	thawed := sync.OnceFunc(host.lifecycleMu.Unlock)
 	defer thawed()
-	if err = entry.lockLifecycle(ctx); err != nil {
-		return err
+	// An earlier publish keeps the helper's lock until the workspace's
+	// repository has its commit, and this one holds the session's.
+	wait, cancel := context.WithTimeout(ctx, defaultHelperLimits.Reach)
+	err = entry.lifecycleMu.LockContext(wait)
+	cancel()
+	if err != nil && ctx.Err() == nil {
+		return fmt.Errorf("another operation on subsession %s, as an earlier publish whose commit is still being received, did not finish in %s: ask again", entry.runID, defaultHelperLimits.Reach)
+	}
+	if err != nil {
+		return fmt.Errorf("wait for another operation on subsession %s to finish: %w", entry.runID, err)
 	}
 	defer entry.lifecycleMu.Unlock()
 	// An end may have taken the helper while this waited.

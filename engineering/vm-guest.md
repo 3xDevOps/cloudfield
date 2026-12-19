@@ -2378,7 +2378,10 @@ the session, which would freeze the helper under the publish, waits until
 the helper is thawed, and a publish beside a paused session fails and
 holds nothing still. The session's lock is let go after the thaw: the
 copy of the commit into the workspace's repository runs under the
-helper's lock alone.
+helper's lock alone. A second publish of the same subsession holds the
+session's lock while it waits for the helper's, so it waits 30 seconds
+at most: then it fails, saying that another operation on the subsession,
+as an earlier publish still being received, has not finished.
 Finding the guest has the limit an end gives it. What takes the session's
 lifecycle lock waits until the thaw: a pause, a resume, an operator's
 hold, a switch of mode or account, a new conversation and the session's
