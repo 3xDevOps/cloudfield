@@ -17,10 +17,13 @@ func (p *Policy) WithProvisioning(path, dataDir string, now time.Time) (*Policy,
 		return p, nil
 	}
 	f, err := provision.Read(path)
+	// Only a missing file can be treated as a retired first-owner file.
+	// An unreadable file may contain the first limits document.
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	cache := filepath.Join(dataDir, "limits.last")
 	if f.LimitsDocument == "" {
-		// Until a team uses signed limits, the edge reports a missing
-		// or unreadable first-owner file when it connects.
 		if _, statErr := os.Stat(cache); errors.Is(statErr, os.ErrNotExist) {
 			return p, nil
 		} else if statErr != nil {

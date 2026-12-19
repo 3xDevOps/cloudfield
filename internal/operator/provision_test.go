@@ -28,16 +28,6 @@ func TestProvisionedLimits(t *testing.T) {
 	if p, err := local.WithProvisioning(path, dir, now); err != nil || p != nil {
 		t.Fatalf("missing owner file: %v, %v", p, err)
 	}
-	provisiontest.Write(t, path, f)
-	if err := os.Chmod(path, 0660); err != nil {
-		t.Fatal(err)
-	}
-	if p, err := local.WithProvisioning(path, dir, now); err != nil || p != nil {
-		t.Fatalf("unusable owner file: %v, %v", p, err)
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
 	if p, err := open(); err != nil || p != nil {
 		t.Fatalf("owner only: %v, %v", p, err)
 	}
@@ -58,7 +48,17 @@ func TestProvisionedLimits(t *testing.T) {
 	global := *issuer
 	global.CellID = ""
 	f.KeyCertificates[1] = global.Certificate(t, signer, "limits", 1, now)
-	p, err := open()
+	provisiontest.Write(t, path, f)
+	if err := os.Chmod(path, 0660); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := local.WithProvisioning(path, dir, now); err == nil {
+		t.Fatal("expected a provisioning file mode error")
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := local.WithProvisioning(path, dir, now)
 	if err != nil {
 		t.Fatal(err)
 	}

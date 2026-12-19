@@ -707,8 +707,13 @@ Use current UTC times at most 24 hours apart. To pause compute, append
 `"hold":{"reason_code":"maintenance"}` after `limits`. To resume, issue
 a higher `seq` without the hold. A local compute pause still applies.
 
-Include the first document before starting the server. To replace it,
-increase `seq` and replace the file. The server checks every 10 seconds.
+Include the first document before starting the server. If the configured
+file exists but the server cannot read or parse it, startup stops. Correct
+the reported error and run `sudo systemctl restart aether-server`. After
+the server accepts limits, keep the file and its anchor in place.
+
+To replace the document, increase `seq` and replace the file. The server
+checks every 10 seconds.
 To rotate the limits key, replace its certificate and sign the document
 with the new key. Keep the same `seq` only for an identical payload.
 The server checks the previous document with its original certificate
