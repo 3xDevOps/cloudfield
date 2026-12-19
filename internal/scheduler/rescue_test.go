@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -91,6 +93,7 @@ func rescueScheduler(t *testing.T, f *capturedFixture) (*Scheduler, *supervised,
 	s.cfg.Runtime, s.cfg.Git, s.capture, s.images = vm, git, git, git
 	s.cfg.DefaultStandardImage = "stock"
 	s.superCtx, s.capacityGate = t.Context(), make(chan struct{}, 1)
+	s.cfg.hostMemory = func() (uint64, uint64, error) { return 8 << 30, 6 << 30, nil }
 	return s, entry, vm, git, timed(s, entry)
 }
 
@@ -104,7 +107,7 @@ func TestARescueVMReleasesASandboxWhoseGuestDidNotBoot(t *testing.T) {
 	s, entry, vm, _, seen := rescueScheduler(t, f)
 	f.writeState(t, s)
 	intent := *entry.end
-	captured, park := s.rescueRelease(ctx, entry, &intent, "vm")
+	captured, park, _ := s.rescueRelease(ctx, entry, &intent, "vm")
 	if !captured || park != nil || vm.calls != 1 || vm.image != "stock" {
 		t.Fatalf("rescue: captured %t, park %v, calls %d, image %q", captured, park, vm.calls, vm.image)
 	}
@@ -150,7 +153,7 @@ func TestARescueNeedsItsSettingsAndAStoppedLocalRelease(t *testing.T) {
 			s, entry, vm, git, _ := rescueScheduler(t, f)
 			intent := *entry.end
 			change(s, entry, &intent)
-			if captured, park := s.rescueRelease(t.Context(), entry, &intent, "vm"); captured || park != nil || vm.calls != 0 || git.reads != 0 {
+			if captured, park, _ := s.rescueRelease(t.Context(), entry, &intent, "vm"); captured || park != nil || vm.calls != 0 || git.reads != 0 {
 				t.Fatalf("rescue: captured %t, park %v, calls %d, reads %d", captured, park, vm.calls, git.reads)
 			}
 		})
@@ -191,7 +194,7 @@ func TestARescueThatDoesNotFinishKeepsTheSandbox(t *testing.T) {
 			}
 			change(s, vm, git)
 			intent := *entry.end
-			if captured, park := s.rescueRelease(ctx, entry, &intent, "vm"); captured || park != nil {
+			if captured, park, _ := s.rescueRelease(ctx, entry, &intent, "vm"); captured || park != nil {
 				t.Fatalf("rescue: captured %t, park %v", captured, park)
 			}
 			if intent.Captured != nil || entry.end.Captured != nil {
@@ -218,12 +221,17 @@ func TestARescueThatCannotReadTheCheckoutsParksThemWhole(t *testing.T) {
 			s, entry, _, git, seen := rescueScheduler(t, f)
 			git.unreadable = errors.New("bad superblock")
 			intent := *entry.end
-			captured, park := s.rescueRelease(ctx, entry, &intent, "vm")
+			captured, park, _ := s.rescueRelease(ctx, entry, &intent, "vm")
 			if captured || park == nil || park.wake != 4 {
 				t.Fatalf("rescue: captured %t, park %+v", captured, park)
 			}
 			if ok, _ := s.proveTimed(ctx, entry, seen, "vm", true, park); !ok || entry.end.Park == nil || entry.end.Park.Wake != 4 {
 				t.Fatalf("the park was not recorded: %t, %+v", ok, entry.end)
+			}
+			capture := newSchedulerEvidenceCapture(f.run.WorkspaceID)
+			s.UseEvidence(capture)
+			if err := s.captureFinishEvidence(ctx, f.run.ID, domain.RunMerged, "park"); err != nil || len(capture.reqs) != 0 {
+				t.Errorf("close while parking: evidence requests %d, %v", len(capture.reqs), err)
 			}
 			if ran {
 				f.vm.wake++
@@ -236,6 +244,16 @@ func TestARescueThatCannotReadTheCheckoutsParksThemWhole(t *testing.T) {
 			if err != nil || parked == ran || f.vm.boots != 0 || git.reads != 1 {
 				t.Fatalf("parked %t, boots %d, reads %d, %v", parked, f.vm.boots, git.reads, err)
 			}
+			if !ran {
+				other := *entry.end.Park
+				other.Wake++
+				if err = s.checkParkSelection(ctx, f.run.ID, other); !errors.Is(err, errIncompletePark) {
+					t.Errorf("selected a park at another wake: %v", err)
+				}
+				if err = s.removeCheckoutByRule(ctx, &f.run, "cleanup:park"); err != nil || len(capture.reqs) != 0 || len(f.git.removed) != 2 {
+					t.Errorf("park cleanup: removed %v, evidence requests %d, %v", f.git.removed, len(capture.reqs), err)
+				}
+			}
 		})
 	}
 }
@@ -247,7 +265,7 @@ func TestAPersonsUseTakesBackARescuedRelease(t *testing.T) {
 	f := newCapturedFixture(t)
 	s, entry, _, _, seen := rescueScheduler(t, f)
 	intent := *entry.end
-	if captured, _ := s.rescueRelease(ctx, entry, &intent, "vm"); !captured {
+	if captured, _, _ := s.rescueRelease(ctx, entry, &intent, "vm"); !captured {
 		t.Fatal("rescue refused")
 	}
 	entry.end.StartAfter = true
@@ -256,5 +274,114 @@ func TestAPersonsUseTakesBackARescuedRelease(t *testing.T) {
 	}
 	if len(f.git.published) != 0 || f.vm.removed {
 		t.Fatalf("published %d, removed %t", len(f.git.published), f.vm.removed)
+	}
+}
+
+func TestRescueRoomForOneBoot(t *testing.T) {
+	ctx := t.Context()
+	f := newCapturedFixture(t)
+	s, entry, vm, _, _ := rescueScheduler(t, f)
+	const total = 8 << 30
+	floor := memoryFloor(total)
+	available := floor + 1<<30 - 1
+	s.cfg.hostMemory = func() (uint64, uint64, error) { return total, available, nil }
+	intent := *entry.end
+	if captured, park, _ := s.rescueRelease(ctx, entry, &intent, "vm"); captured || park != nil || vm.calls != 0 {
+		t.Errorf("rescue without room: captured %t, park %v, calls %d", captured, park, vm.calls)
+	}
+	available++
+	if err := s.fitMemory(ctx, available, floor, &memoryClaim{bytes: startupMemoryBytes}); !errors.Is(err, ErrMemoryPressure) {
+		t.Errorf("ordinary start took the rescue reserve: %v", err)
+	}
+	if err := s.fitMemory(ctx, available+startupMemoryBytes, floor, &memoryClaim{bytes: startupMemoryBytes}); err != nil {
+		t.Errorf("ordinary start with room for both: %v", err)
+	}
+	if captured, park, _ := s.rescueRelease(ctx, entry, &intent, "vm"); !captured || park != nil || vm.calls != 1 || s.admittedStarts() != 0 {
+		t.Errorf("rescue at the limit: captured %t, park %v, calls %d, starts %d", captured, park, vm.calls, s.admittedStarts())
+	}
+	s.capture = nil
+	if err := s.fitMemory(ctx, floor+startupMemoryBytes, floor, &memoryClaim{bytes: startupMemoryBytes}); err != nil {
+		t.Errorf("reserved memory with capture off: %v", err)
+	}
+}
+
+func TestRescueRoomAboveTheHostCPUReserve(t *testing.T) {
+	cores := hostCores
+	hostCores = func() (int, bool) { return 3, true }
+	t.Cleanup(func() { hostCores = cores })
+	ctx := t.Context()
+	f := newCapturedFixture(t)
+	s, _, _, _, _ := rescueScheduler(t, f)
+	s.runs = nil
+	s.awake.admitted = map[*domain.AwakeSession]struct{}{}
+	if err := f.db.SetAwakeSettings(ctx, "", domain.AwakeSettings{CPUFloor: 1, HostCPUReserve: 1}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.admitAwake(ctx, domain.StartAsk{Run: "one", Member: f.run.MemberID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.release()
+	ask := domain.StartAsk{Run: "two", Member: f.run.MemberID}
+	var refusal *AwakeRefusal
+	if _, err = s.admitAwake(ctx, ask); !errors.As(err, &refusal) || !refusal.Room || refusal.Reserve != 2 {
+		t.Fatalf("second start with rescue: %v", err)
+	}
+	s.cfg.Runtime = f.vm
+	second, err := s.admitAwake(ctx, ask)
+	if err != nil {
+		t.Fatalf("second start without rescue: %v", err)
+	}
+	second.release()
+}
+
+func (v *rescueVM) Inspect(context.Context, runtime.ID) (runtime.ContainerInfo, error) {
+	if v.removed {
+		return runtime.ContainerInfo{}, runtime.ErrNotFound
+	}
+	return runtime.ContainerInfo{Exited: true}, nil
+}
+
+func TestARescueForAnExplicitRelease(t *testing.T) {
+	for _, failure := range []string{"read", "teardown"} {
+		t.Run(failure, func(t *testing.T) {
+			f := newCapturedFixture(t)
+			f.vm.saved = true
+			vm := &rescueVM{captureVM: f.vm}
+			git := &rescueGit{captureGit: f.git, unreadable: errors.New("cannot read checkout")}
+			if failure == "teardown" {
+				vm.answer = func(err error) error { return errors.Join(err, errors.New("stop failed")) }
+			}
+			e := newTestEnv(t, func(cfg *Config) {
+				f.git.GitEngine, f.vm.Runtime = cfg.Git, cfg.Runtime
+				cfg.Runtime, cfg.Git, cfg.DefaultStandardImage = vm, git, "stock"
+				cfg.StateObjects, cfg.StatePoints = f.objects, f.db
+				cfg.Store = pointRunStore{Store: f.db, run: f.run}
+				cfg.hostMemory = func() (uint64, uint64, error) { return 8 << 30, 6 << 30, nil }
+			})
+			s := e.sched
+			entry := &supervised{
+				runID: f.run.ID, workspaceID: f.run.WorkspaceID, memberID: f.run.MemberID,
+				containerID: "vm", asleepSince: time.Now().Add(-time.Hour), status: domain.RunRunning,
+				end: &endIntent{Kind: endKindReleasing, Actor: f.run.MemberID, Step: protocol.SandboxStepSave},
+			}
+			s.mu.Lock()
+			s.runs[f.run.ID] = entry
+			s.mu.Unlock()
+			s.runEnd(entry)
+			if vm.calls != 1 || vm.boots != 1 {
+				t.Fatalf("boots %d, rescues %d", vm.boots, vm.calls)
+			}
+			if failure == "teardown" {
+				if vm.removed || len(git.removed) > 0 || entry.end == nil || entry.end.RetryAt.IsZero() {
+					t.Fatalf("unconfirmed teardown: VM removed %t, checkouts removed %v, end %+v", vm.removed, git.removed, entry.end)
+				}
+				return
+			}
+			parks, err := f.db.SelectedParks(t.Context(), f.run.ID)
+			if err != nil || len(parks) != 2 || !vm.removed || len(git.removed) != 2 || entry.end != nil {
+				t.Fatalf("parks %d, VM removed %t, checkouts removed %v, end %+v, %v", len(parks), vm.removed, git.removed, entry.end, err)
+			}
+		})
 	}
 }

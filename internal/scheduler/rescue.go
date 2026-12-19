@@ -24,6 +24,14 @@ type checkoutRescue interface {
 	WithCheckoutRescue(ctx context.Context, id runtime.ID, image string, visit func(context.Context, uint64) error) error
 }
 
+func (s *Scheduler) checkoutRescuer() checkoutRescue {
+	if !s.capturing() || s.cfg.DefaultStandardImage == "" {
+		return nil
+	}
+	r, _ := s.cfg.Runtime.(checkoutRescue)
+	return r
+}
+
 // rescueReadError is the failure of a rescue VM to read the checkouts.
 // Each rescue makes its own, which only that rescue's answer can wrap.
 type rescueReadError struct{ error }
@@ -35,31 +43,31 @@ func (e *rescueReadError) Unwrap() error { return e.error }
 // reads its checkouts. Work it reads in full is recorded as the VM's
 // captured work, and the release goes on from it as from any capture: it
 // reports captured. Checkouts the rescue VM could not read are parked
-// whole: it returns the park. Anything else leaves the VM and its
-// checkouts as they are, to the release as the failed boot left it.
-func (s *Scheduler) rescueRelease(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID) (captured bool, park *needsPark) {
-	rescuer, ok := s.cfg.Runtime.(checkoutRescue)
-	image := s.cfg.DefaultStandardImage
-	if !ok || image == "" || intent.Kind != endKindReleasing || cid == "" || !s.capturing() || s.superCtx.Err() != nil {
-		return false, nil
+// whole: it returns the park. A failed attempt requires a retry. A
+// release without rescue support follows the ordinary failed boot path.
+func (s *Scheduler) rescueRelease(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID) (captured bool, park *needsPark, failure error) {
+	rescuer := s.checkoutRescuer()
+	if rescuer == nil || intent.Kind != endKindReleasing || cid == "" {
+		return false, nil, nil
 	}
 	s.mu.Lock()
 	releasing := s.runs[entry.runID] == entry && entry.releasingLocked()
 	s.mu.Unlock()
 	if !releasing {
-		return false, nil
+		return false, nil, nil
 	}
 	r, err := s.cfg.Store.GetRun(ctx, entry.runID)
-	switch {
-	case err != nil:
-	case r.Spare || elsewhere(r) || !s.cfg.Git.IsVMCheckout(r.ID):
-		err = errors.New("scheduler: no local VM checkout to rescue")
-	default:
-		err = s.checkOperatorHold(ctx, r.ID)
-	}
 	if err != nil {
-		slog.Info("scheduler: no rescue of the sandbox's checkouts", "run", entry.runID, "error", err)
-		return false, nil
+		return false, nil, err
+	}
+	if r.Spare || elsewhere(r) || !s.cfg.Git.IsVMCheckout(r.ID) {
+		return false, nil, nil
+	}
+	if err = s.checkOperatorHold(ctx, r.ID); err != nil {
+		return false, nil, err
+	}
+	if err = s.superCtx.Err(); err != nil {
+		return false, nil, err
 	}
 	rescueCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -82,37 +90,37 @@ func (s *Scheduler) rescueRelease(ctx context.Context, entry *supervised, intent
 		staged = &stagedWork{run: r.ID, generation: r.VMGeneration, wake: wake, receipts: receipts}
 		return nil
 	}
-	// A rescue VM starts as a sandbox does: an operator's pause or a
-	// server update refuses it.
+	// Admission already leaves room for the rescue VM. Check that it
+	// still fits and hold the start through teardown without charging twice.
 	err = func() error {
-		admitted, admitErr := s.admitStart(rescueCtx)
+		admitted, admitErr := s.reserveCaptureBoot(rescueCtx, &memoryClaim{op: opBoot, run: r.ID})
 		if admitErr != nil {
 			return admitErr
 		}
 		defer admitted()
-		return rescuer.WithCheckoutRescue(rescueCtx, cid, image, visit)
+		return rescuer.WithCheckoutRescue(rescueCtx, cid, s.cfg.DefaultStandardImage, visit)
 	}()
 	switch {
 	case err == nil && staged != nil && rescueCtx.Err() == nil:
-		if err = s.adoptRescued(ctx, entry, intent, cid, r, staged, at); err == nil {
+		if err = s.adoptRescued(rescueCtx, entry, intent, cid, r, staged, at); err == nil {
 			slog.Info("scheduler: a rescue VM read the sandbox's checkouts", "run", r.ID, "wake", staged.wake)
-			return true, nil
+			return true, nil, nil
 		}
 	case readErr != nil && wrapsOnly(err, readErr) && rescueCtx.Err() == nil &&
 		!errors.Is(readErr, context.Canceled) && !errors.Is(readErr, context.DeadlineExceeded):
 		if park = s.rescuePark(r, readErr.error, read); park != nil {
 			slog.Info("scheduler: a rescue VM could not read the sandbox's checkouts; parking them", "run", r.ID, "error", readErr.error)
-			return false, park
+			return false, park, nil
 		}
 	case err == nil:
 		err = errors.New("scheduler: the rescue did not finish")
 	}
 	slog.Warn("scheduler: the rescue of the sandbox's checkouts did not finish; keeping the sandbox", "run", r.ID, "error", err)
-	return false, nil
+	return false, nil, err
 }
 
 // adoptRescued records staged, the work a rescue VM read of r's stopped
-// VM cid at at, as r's captured work with the state point of the same
+// VM cid, as r's captured work with the state point of the same
 // wake, and makes the release intent one from it. Only the capture just
 // recorded is taken: an earlier one, or a record that failed, keeps the
 // VM.

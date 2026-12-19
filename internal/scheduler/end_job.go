@@ -364,10 +364,18 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			}
 		}
 		if unanswered != nil {
-			if captured, rescuedPark = s.rescueRelease(ctx, entry, &intent, cid); captured || rescuedPark != nil {
+			var rescueErr error
+			captured, rescuedPark, rescueErr = s.rescueRelease(ctx, entry, &intent, cid)
+			switch {
+			case captured || rescuedPark != nil:
 				saved = true
-			} else {
+			case rescueErr == nil:
 				s.noBoot(ctx, entry, unanswered)
+			case intent.Timed == nil:
+				// A timed release is taken back below. An explicit one
+				// must retry before it can remove the source.
+				s.retryEnd(entry, errors.New("scheduler: waiting to recover the stopped sandbox's checkouts"))
+				return
 			}
 		}
 		switch {
@@ -621,7 +629,7 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 			res = s.finalCommitPublish(ctx, run, msg)
 		}
 		if intent.Timed != nil && (res.commitErr != nil || res.publishErr != nil) {
-			return freeVM, false, false, nil
+			return freeVM, false, stopped, unanswered
 		}
 		intent.Published = res.published
 		s.mu.Lock()

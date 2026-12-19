@@ -180,6 +180,9 @@ func (s *Scheduler) checkParkSelection(ctx context.Context, id domain.RunID, req
 		return errIncompletePark
 	}
 	wake := parks[id].Wake
+	if req.Wake != 0 && wake != req.Wake {
+		return errIncompletePark
+	}
 	for _, key := range keys {
 		p := parks[key]
 		if p.Run != id || p.Checkout != key || p.Generation != req.Generation || wake == 0 || p.Wake != wake || !p.At.Equal(req.At) {

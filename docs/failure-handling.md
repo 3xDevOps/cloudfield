@@ -934,6 +934,9 @@ otherwise the error ends `<n> available bytes; reserve <n> bytes plus ...`.
 Memory ceilings (`--run-memory`) are never counted, only what sessions hold
 now.
 
+- With `carry-git-work` and `durable-commits` on together, a VM server
+  keeps another 1 GiB available for a [rescue VM](#a-kept-checkout).
+  This does not raise the threshold for freezing session VMs.
 - A launch takes 512 MiB while it runs, an Enhanced one until its agent has
   started. On a hosted test runner a 2 GiB session VM held 159 MiB of the
   host once booted; what it grows to later is memory the next check sees as
@@ -3495,7 +3498,9 @@ done`, where the error is the boot's refusal or the runtime's removal error.
 While the boot backs off, a delete does not try it again; after a failed
 removal, a delete tries the removal again.
 
-When the VM does not boot, or the host refuses it a sixth time, the end
+For a release, Cloudfield can also try a [rescue VM](#a-kept-checkout)
+if the session VM fails to boot. Otherwise, when the VM does not boot
+or the host refuses it a sixth time, the end
 goes on without the commit. It removes the VM, keeps the checkout disk by
 the rules below, and notes on the timeline `Cloudfield could not boot this
 session's VM before removing it, so it keeps the session's checkout:
@@ -3618,6 +3623,16 @@ disk, it can make the release commit from the saved tree without booting
 the VM. If the branch moved or was deleted, the commit stays in the
 private archive. After **Resume**, use `git for-each-ref refs/carried/`
 to find the saved `HEAD` and staged tree.
+
+If the VM fails to boot for a release, the server can read copies of a
+stopped VM's checkout disks in a rescue VM. It uses the server's standard
+image, without the agent, home directory, network or setup script. Only
+one runs at a time, for up to ten minutes. If it cannot read the work,
+Cloudfield tries to [park the checkouts](#a-parked-checkout) and skips
+the evidence packet. A changed sandbox invalidates the rescue. If the
+server cannot confirm that the rescue VM stopped, an automatic timed
+release is withdrawn. A requested release waits and retries with
+`scheduler: waiting to recover the stopped sandbox's checkouts`.
 
 The server keeps the checkout if the stash log has more than 256 entries,
 or if a linked worktree is inside the checkout and `git-view` is off.

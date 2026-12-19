@@ -350,6 +350,9 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 		return awakeHold{}, err
 	}
 	cores, physical := hostCores()
+	if s.checkoutRescuer() != nil {
+		settings.HostCPUReserve++
+	}
 	g := &s.awake
 	g.mu.Lock()
 	waited := g.waiting[ask.Run]
