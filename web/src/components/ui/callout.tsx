@@ -3,11 +3,9 @@ import type * as React from 'react'
 import { CircleAlert, CircleCheck, CircleX, Info, Pause, TriangleAlert } from '@/components/icons'
 import { IconTile } from '@/components/ui/icon-tile'
 import { Spinner } from '@/components/ui/spinner'
-import { type Tone, toneClasses } from '@/components/ui/status-dot'
+import { type NoticeTone, type Tone, toneClasses } from '@/components/ui/status-dot'
 import { WorkGroup } from '@/components/ui/timeline'
 import { cn } from '@/lib/utils'
-
-type CalloutTone = Tone | 'warning'
 
 type Look = { box: string; tile: string; icon: React.ReactNode }
 
@@ -15,12 +13,13 @@ type Look = { box: string; tile: string; icon: React.ReactNode }
 const failed: Look = { box: 'bg-state-failed/(--tone-wash) ring-state-failed/(--tone-ring)', tile: 'bg-state-failed-soft text-state-failed shadow-none', icon: <CircleX /> }
 const done: Look = { box: 'bg-state-done/(--tone-wash) ring-state-done/(--tone-ring)', tile: 'bg-state-done-soft text-state-done shadow-none', icon: <CircleCheck /> }
 const neutral: Look = { box: 'bg-text/3 ring-seam', tile: '', icon: <Info /> }
-const looks: Record<CalloutTone, Look> = {
+const warning = toneClasses('warning')
+const looks: Record<NoticeTone, Look> = {
   failed,
   interrupted: failed,
   'wait-fault': failed,
   'needs-you': { box: 'bg-state-needs-you/(--tone-wash) ring-state-needs-you/(--tone-ring)', tile: 'bg-state-needs-you-soft text-state-needs-you shadow-none', icon: <CircleAlert /> },
-  warning: { box: 'bg-state-warning/(--tone-wash) ring-state-warning/(--tone-ring)', tile: 'bg-state-warning-soft text-state-warning shadow-none', icon: <TriangleAlert /> },
+  warning: { box: 'bg-state-warning/(--tone-wash) ring-state-warning/(--tone-ring)', tile: `${warning.soft} ${warning.text} shadow-none`, icon: <TriangleAlert /> },
   review: { box: 'bg-accent/(--tone-wash) ring-accent/(--tone-ring)', tile: 'bg-accent-soft text-(--accent-mark) shadow-none', icon: <Info /> },
   working: { box: 'bg-state-working/(--tone-wash) ring-state-working/(--tone-ring)', tile: 'bg-state-working-soft text-state-working shadow-none', icon: <Spinner className="text-current" /> },
   done,
@@ -48,7 +47,7 @@ export function Callout({
   className,
   ...props
 }: Omit<React.ComponentProps<'div'>, 'title'> & {
-  tone: CalloutTone
+  tone: NoticeTone
   title?: React.ReactNode
   actions?: React.ReactNode
   icon?: false

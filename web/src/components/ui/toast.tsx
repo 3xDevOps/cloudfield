@@ -3,6 +3,7 @@ import { Toaster as Sonner } from 'sonner'
 import { CircleCheck, CircleX, Info, TriangleAlert, X } from '@/components/icons'
 import { buttonVariants } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
+import { toneClasses } from '@/components/ui/status-dot'
 import { cn, focusRing, surface } from '@/lib/utils'
 
 const action = cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'max-w-[40%] self-center')
@@ -32,7 +33,7 @@ export function Toaster(props: React.ComponentProps<typeof Sonner>) {
         success: <CircleCheck className="text-state-done" />,
         error: <CircleX className="text-state-failed" />,
         info: <Info className="text-(--accent-mark)" />,
-        warning: <TriangleAlert className="text-state-warning" />,
+        warning: <TriangleAlert className={toneClasses('warning').text} />,
         loading: <Spinner className="size-4" />,
         close: <X className="size-3" />,
       }}

@@ -1,20 +1,17 @@
 import type * as React from 'react'
 import { TriangleAlert } from '@/components/icons'
-import { type Tone, toneClasses } from '@/components/ui/status-dot'
+import { type NoticeTone, toneClasses } from '@/components/ui/status-dot'
 import { cn } from '@/lib/utils'
 
-const own = {
-  neutral: { text: 'text-muted', soft: 'bg-soft' },
-  warning: { text: 'text-state-warning', soft: 'bg-state-warning-soft' },
-}
+const neutral = { text: 'text-muted', soft: 'bg-soft' }
 
 export function Badge({
   tone = 'neutral',
   className,
   children,
   ...props
-}: React.ComponentProps<'span'> & { tone?: Tone | 'warning' }) {
-  const { text, soft } = tone === 'neutral' || tone === 'warning' ? own[tone] : toneClasses(tone)
+}: React.ComponentProps<'span'> & { tone?: NoticeTone }) {
+  const { text, soft } = tone === 'neutral' ? neutral : toneClasses(tone)
   return (
     <span
       data-slot="badge"

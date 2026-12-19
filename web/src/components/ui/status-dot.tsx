@@ -21,7 +21,10 @@ export type Tone =
 /** The twelve status marks, drawn in engineering/design-system/status-marks.md. */
 export type Mark = 'turn' | 'start' | 'ask' | 'stall' | 'wait' | 'pause' | 'sleep' | 'reply' | 'finish' | 'check' | 'merge' | 'cross'
 
-const classes: Record<Tone, { text: string; soft: string }> = {
+/** A notice can also warn, a tone no session state takes. */
+export type NoticeTone = Tone | 'warning'
+
+const classes: Record<NoticeTone, { text: string; soft: string }> = {
   working: { text: 'text-state-working', soft: 'bg-state-working-soft' },
   waiting: { text: 'text-muted', soft: 'bg-chrome' },
   'wait-unknown': { text: 'text-muted', soft: 'bg-chrome' },
@@ -37,9 +40,10 @@ const classes: Record<Tone, { text: string; soft: string }> = {
   closed: { text: 'text-muted', soft: 'bg-chrome' },
   paused: { text: 'text-state-paused', soft: 'bg-state-paused-soft' },
   neutral: { text: 'text-muted', soft: 'bg-chrome' },
+  warning: { text: 'text-state-warning', soft: 'bg-state-warning-soft' },
 }
 
-export function toneClasses(tone: Tone): { text: string; soft: string } {
+export function toneClasses(tone: NoticeTone): { text: string; soft: string } {
   return classes[tone]
 }
 
