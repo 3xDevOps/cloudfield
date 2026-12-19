@@ -28,11 +28,9 @@ import (
 // They list, remove and block, and lift the edge's own refusals. None
 // grants: no command approves a device or admits an account to a server,
 // so the edge's operator has no way to let anyone in that the servers did
-// not. servers provision records the owner an order names, which the
-// operator anchor's keys signed and the edge cannot. The record keeps the
-// order's server id and account, nothing else of it, and the server takes
-// that owner only with an owner statement of its own that names the same
-// server id and account.
+// not. Both provision and provision-install require a signed owner
+// statement. Only the latter also records a receipt. The server takes
+// that owner only with its own statement naming the same id and account.
 // TestOperatorCommandsOnlyRemoveAndBlock holds the list.
 
 func serversUsage() string {
@@ -87,7 +85,16 @@ var accountCommands = map[string]adminCommand{
 }
 
 func servers(args []string, getenv func(string) string, out io.Writer) error {
-	return admin("servers", serversUsage(), args, getenv, out, serverCommands)
+	usage := serversUsage()
+	if getenv(receiptsEnv) == "1" {
+		usage += receiptUsage
+		if len(args) > 0 {
+			if want, ok := receiptCommands[args[0]]; ok {
+				return receiptCommand(args, want, getenv, out)
+			}
+		}
+	}
+	return admin("servers", usage, args, getenv, out, serverCommands)
 }
 
 func accounts(args []string, getenv func(string) string, out io.Writer) error {

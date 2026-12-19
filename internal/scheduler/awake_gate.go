@@ -430,7 +430,7 @@ func (s *Scheduler) checkCPUFloor(ctx context.Context, override domain.RunLimits
 	if err != nil || settings.CPUFloor == 0 {
 		return err
 	}
-	limits, err := s.runLimits(ctx, override)
+	limits, err := s.runLimits(ctx, &domain.Run{Limits: override})
 	// The limit is compared as it reaches the runtime, not rounded to the
 	// floor's thousandths.
 	if err != nil || limits.CPUs >= settings.CPUFloor {

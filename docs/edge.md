@@ -573,7 +573,7 @@ removes it at the edge. `edge status` then shows `owner  none; the server took
 its first owner from owner statement <id>, and a statement is good once`, and
 the server tells the edge it has no owner.
 
-The operator holds three keys, all Ed25519. The anchor is the root key's
+The keys for assigning the first owner use Ed25519. The anchor is the root key's
 public half; the root key signs only key certificates. A key certificate names
 the identity key. The identity key signs owner statements. The edge and the
 server hold public keys only.
@@ -665,7 +665,8 @@ The provisioning file is JSON. A reader ignores members it does not know.
 ```
 
 A signed document is `base64url(JSON) "." base64url(signature)`, unpadded, at
-most 8192 bytes. The signature is Ed25519 over the bytes `cloudfield-<kind>-v1`,
+most 8192 bytes for a certificate or owner statement. The signature is
+Ed25519 over the bytes `cloudfield-<kind>-v1`,
 one zero byte, then the JSON exactly as sent. The JSON has its members in the
 order below and no others, no white space, and times in UTC to the second
 (`2026-12-18T06:00:00Z`). A document in any other form is refused: one with a
@@ -685,6 +686,43 @@ The first-owner check passes over a certificate of purpose `limits`, the key
 that signs limits documents. Such a certificate may leave `cell_id` empty and
 then holds in every cell of its operator. The file may carry a
 `limits_document` member; the first-owner check does not read it.
+
+#### Signed team limits
+
+To set [team limits](install.md#operator-managed-servers) in the same
+file, add a `limits_document` string and a root-signed certificate with
+purpose `limits` and an empty `cell_id`. This key applies across cells.
+Keep the identity certificate for the owner statement.
+
+Sign the document as kind `limits` with the limits key. Its encoded size
+can be up to 64 KiB. The document replaces the operator file's `limits`
+for the same team. Local session settings and boot ceilings still apply.
+Use this field order and omit quantities you do not limit.
+
+```json
+{"version":1,"min_reader":1,"operator":"example-operator","team_id":"tabcdefghijkl","seq":1,"issued_at":"2026-12-18T06:00:00Z","not_after":"2026-12-19T06:00:00Z","limits":{"awake_sessions":2,"vcpus":4,"memory_bytes":8589934592,"disk_bytes":68719476736}}
+```
+
+Use current UTC times at most 24 hours apart. To pause compute, append
+`"hold":{"reason_code":"maintenance"}` after `limits`. To resume, issue
+a higher `seq` without the hold. A local compute pause still applies.
+
+Include the first document before starting the server. If the configured
+file exists but the server cannot read or parse it, startup stops. Correct
+the reported error and run `sudo systemctl restart aether-server`. After
+the server accepts limits, keep the file and its anchor in place.
+
+To replace the document, increase `seq` and replace the file. The server
+checks every 10 seconds.
+To rotate the limits key, replace its certificate and sign the document
+with the new key. Keep the same `seq` only for an identical payload.
+The server checks the previous document with its original certificate
+under the configured anchor, even if it was stopped during rotation.
+Check `signed_seq` on the [operator socket](install.md#operator-managed-servers).
+The server keeps the last accepted limits across restarts and reports
+`stale` after expiry. If `unsupported` is true, upgrade the server to read
+the new document. Existing sessions continue. New starts report
+`operator limits require a newer server`.
 
 ### Checking the connection
 
@@ -2924,6 +2962,10 @@ restore that backup with the new binary or image (older releases have no
 check first, run `docker run --rm -v <data>:/var/lib/aether-edge <old image> schema
 --json` and restore the backup when `supported` is below `compat_floor`.
 
+Schema 6 requires a binary that supports schema 6 or later, even when the
+receipt commands are off. To roll back to an earlier schema, restore the
+pre-upgrade backup. Changes since that backup will be lost.
+
 #### Rolling back below signed control messages
 
 An edge signs its control messages to every server whose `hello` asks for it
@@ -3211,9 +3253,10 @@ edge's binary or image, as `docker exec <container> aether-edge servers list`
 does. `reviewer`, `relay` and `relays list` are the exceptions: none opens
 `edge.db`; `relay` runs on a host of its own and `relays list` reads only the
 metrics listener, as `healthcheck` does. None admits a device or an account
-to a server. Only `servers provision` records an owner, the one a signed order
-names, and the server admits that owner only with an owner statement of its
-own that names the same server id and account.
+to a server. Only `servers provision` and
+[`servers provision-install`](#order-receipts) record an owner. The server
+admits that owner only with a signed statement that names the same server
+id and account.
 
 ```sh
 sudo -u aether-edge aether-edge servers list
@@ -3250,3 +3293,44 @@ aether-edge`). A server id comes from a host key anyone can generate, so blockin
 an id stops that one server, and a blocked person can sign in with another GitHub
 account. Anyone who signs in can claim a server and relay SSH to it. When a server
 or an account misuses the relay, block it.
+
+### Order receipts
+
+To confirm which file the edge installed before a server connects, run
+these local commands as the edge user. They are off by default. Start the
+updated edge once to upgrade its database. Set
+`CLOUDFIELD_EDGE_PROVISION_RECEIPTS=1` for each command that needs them.
+Leave it unset to turn them off.
+
+Before signing, save a fresh random 128-bit installation id as 32 lowercase
+hexadecimal digits. Use it for all three commands. The account must have
+signed in at this edge. Replace `42` with its numeric GitHub id.
+
+```sh
+export CLOUDFIELD_EDGE_PROVISION_RECEIPTS=1
+aether-edge servers provision-check --installation-id "$id" "$server" github:42
+aether-edge servers provision-install --installation-id "$id" --anchor "$anchor" provision.json
+aether-edge servers provision-read --installation-id "$id" "$server"
+```
+
+Check for `{"eligible_absent":true}` before signing. This reserves nothing.
+Install checks again and records the claim and receipt together. Use the
+same file and trusted root public key as for [a server a program
+made](#a-server-a-program-made). The file's anchor must match that key.
+Every identity certificate in the file must remain valid through the
+statement’s expiry.
+
+Install and read print one JSON object. Check `installation_id`, `server_id`,
+`owner` (`type`, `provider`, `subject`), `statement_id`, `issued_at` and
+`not_after` against your order. The times are UTC to the second.
+Compare `provisioning_sha256` with the lowercase SHA-256 digest of the
+exact bytes delivered to the server, including any trailing newline.
+
+If the install reply is lost, use only `provision-read`. Never sign again
+or repeat the install. Keep the server stopped on any mismatch, nonzero
+exit or `aether-edge: order unavailable`. A receipt expires at `not_after`.
+A change of owner, removal, blocking either party or restoring the edge
+database retires it. The edge retains the ids, digest and times to prevent
+reuse. A claim made by `servers provision` has no receipt. A receipt confirms
+the edge record only. Check `cfd-server edge status` after startup to see
+whether the server took the owner.
