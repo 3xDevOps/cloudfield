@@ -41,7 +41,7 @@ func TestASuccessWaitsForASubsessionOpenedAfterIt(t *testing.T) {
 			lead := h.run(h.ada.ID, domain.LaunchACP, "lead")
 			end := func(child domain.RunID) {
 				t.Helper()
-				if _, err := h.svc.HandleAgent(h.ctx, lead.ID, protocol.MethodChildCancel, json.RawMessage(`{"run_id":"`+string(child)+`"}`)); err != nil {
+				if _, err = h.svc.HandleAgent(h.ctx, lead.ID, protocol.MethodChildCancel, json.RawMessage(`{"run_id":"`+string(child)+`"}`)); err != nil {
 					t.Fatalf("cancel %s: %v", child, err)
 				}
 			}
@@ -51,14 +51,14 @@ func TestASuccessWaitsForASubsessionOpenedAfterIt(t *testing.T) {
 				h.settle()
 				end(child)
 			}
-			if _, err := h.db.FinishRunReported(h.ctx, lead.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+			if _, err = h.db.FinishRunReported(h.ctx, lead.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			read := func(db *store.DB) *domain.Run {
 				t.Helper()
-				r, err := db.GetRun(h.ctx, lead.ID)
-				if err != nil {
-					t.Fatal(err)
+				r, getErr := db.GetRun(h.ctx, lead.ID)
+				if getErr != nil {
+					t.Fatal(getErr)
 				}
 				return r
 			}
@@ -134,7 +134,7 @@ func TestAWaitingSuccessIsToldWhenItsSubsessionStopsCountingUnseen(t *testing.T)
 			h.svc.cfg.Bus = bus
 			h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
 			lead := h.run(h.ada.ID, domain.LaunchACP, "lead")
-			if _, err := h.db.FinishRunReported(h.ctx, lead.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+			if _, err = h.db.FinishRunReported(h.ctx, lead.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithCancel(h.ctx)
