@@ -680,9 +680,9 @@ func TestKVMHelperCleanup(t *testing.T) {
 	if got, want := kvmSh(t, vms, own, e.cfg.WorktreeMount, "cat before-cleanup && git rev-parse HEAD && git status --porcelain"), "made\n"+first.Head; got != want {
 		t.Fatalf("the tree in the subsession's own VM holds %q, want %q", got, want)
 	}
-	// The driver holds the session of the agent that was stopped until the
-	// new agent's is open. The stand-in agent gives every conversation the
-	// same id, so the new one is known by its session, not by its id.
+	// The cleanup's stop took the session of the agent it stopped from the
+	// driver. The stand-in agent gives every conversation the same id, so
+	// the new one is known by its session, not by its id.
 	var opened *acphost.Session
 	waitFor(t, "the agent in the subsession's own VM to open a session", func() bool {
 		opened = e.sched.acp.session(child.ID)
@@ -692,12 +692,18 @@ func TestKVMHelperCleanup(t *testing.T) {
 		got, getErr := e.db.GetRun(ctx, child.ID)
 		return getErr == nil && got.HarnessSessionID != ""
 	})
+	// The log keeps the turns of the conversation before.
+	earlier := acphost.LastItem(opened.Log(), acphost.KindTurnEnd).Seq
 	if _, err = e.sched.Inject(ctx, child.ID, e.member.ID, domain.AgentPrompt{Text: "after the cleanup"}, false, nil); err != nil {
 		t.Fatalf("a prompt after the cleanup: %v", err)
 	}
 	waitFor(t, "the turn after the cleanup", func() bool {
 		sess := e.sched.acp.session(child.ID)
-		return sess == opened && acphost.LastItem(sess.Log(), acphost.KindTurnEnd).StopReason == "end_turn"
+		if sess != opened {
+			return false
+		}
+		end := acphost.LastItem(sess.Log(), acphost.KindTurnEnd)
+		return end.Seq > earlier && end.StopReason == "end_turn"
 	})
 }
 
