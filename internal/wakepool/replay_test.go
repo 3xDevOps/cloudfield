@@ -1,61 +1,134 @@
 package wakepool
 
-import (
-	"errors"
-	"testing"
-)
+import "testing"
 
-func TestARequestEndedBeforeTheLastIsRefused(t *testing.T) {
+func TestAnAttemptEndedBeforeTheLastIsRefused(t *testing.T) {
 	p := newPool(t, 2, 1000, sleeper(teamA, "s"))
-	for _, request := range []string{"r1", "r2"} {
-		wantAdmitted(t, acquire(t, p, wake(teamA, "s", request)))
-		if err := p.Awake(hold(teamA, "s", request)); err != nil {
+	for _, attempt := range []uint64{1, 2} {
+		wantAdmitted(t, acquire(t, p, wake(teamA, "s", attempt)))
+		if err := p.Awake(hold(teamA, "s", attempt)); err != nil {
 			t.Fatal(err)
 		}
-		p.Sleep(hold(teamA, "s", request), true)
+		p.Sleep(hold(teamA, "s", attempt), true)
 	}
-	wantErr(t, p, wake(teamA, "s", "r1"), ErrStale)
+	wantErr(t, p, wake(teamA, "s", 1), ErrStale)
 	wantUse(t, p, Use{Sleepers: 1, Headroom: Headroom{Free: 2, Protected: 1}})
 }
 
 func TestAReleasedStartAskedAgainIsRefused(t *testing.T) {
 	p := newPool(t, 2, 0)
-	wantAdmitted(t, acquire(t, p, start(teamA, "new", "r1")))
-	if err := p.Release(hold(teamA, "new", "r1")); err != nil {
+	wantAdmitted(t, acquire(t, p, start(teamA, "new", 1)))
+	if err := p.Release(hold(teamA, "new", 1)); err != nil {
 		t.Fatal(err)
 	}
-	wantErr(t, p, start(teamA, "new", "r1"), ErrStale)
+	wantErr(t, p, start(teamA, "new", 1), ErrStale)
 	wantUse(t, p, Use{Headroom: Headroom{Free: 2}})
 }
 
 func TestACancelledWaitAskedAgainIsRefused(t *testing.T) {
 	p := newPool(t, 1, 0, up(teamA, "busy"))
-	wantWaits(t, acquire(t, p, start(teamB, "new", "r1")), ReasonNoFloor)
-	if err := p.Release(hold(teamB, "new", "r1")); err != nil {
+	wantWaits(t, acquire(t, p, start(teamB, "new", 1)), ReasonNoFloor)
+	if err := p.Release(hold(teamB, "new", 1)); err != nil {
 		t.Fatal(err)
 	}
-	p.Sleep(hold(teamA, "busy", "r0"), false)
-	wantErr(t, p, start(teamB, "new", "r1"), ErrStale)
+	p.Sleep(hold(teamA, "busy", 1), false)
+	wantErr(t, p, start(teamB, "new", 1), ErrStale)
 	wantUse(t, p, Use{Headroom: Headroom{Free: 1}})
 	if left := p.Waiting(); len(left) != 0 {
-		t.Fatalf("%d requests wait", len(left))
+		t.Fatalf("%d attempts wait", len(left))
 	}
 }
 
-func TestAnUnsettledRequestAskedAgainIsNotAdmitted(t *testing.T) {
+func TestAnUnsettledAttemptAskedAgainIsNotAdmitted(t *testing.T) {
 	p, err := New(Settings{CapacityMillicores: 1000, FloorMillicores: 500})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Restore([]Resident{{Hold: hold(teamA, "s", "r1"), State: Uncertain, Resumable: true}}); err != nil {
+	if err := p.Restore([]Resident{{Hold: hold(teamA, "s", 1), State: Uncertain, Resumable: true}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	d, err := p.Acquire(wake(teamA, "s", "r1"))
-	if err != nil && !errors.Is(err, ErrBusy) {
-		t.Fatal(err)
-	}
-	if d.Admitted {
-		t.Fatalf("the unsettled request asked again gave %+v, want it left for the worker to settle", d)
+	for range 2 {
+		if d := acquire(t, p, wake(teamA, "s", 1)); d != (Decision{Unsettled: true}) {
+			t.Fatalf("the unsettled attempt asked again gave %+v, want unsettled only", d)
+		}
 	}
 	wantUse(t, p, Use{Uncertain: 1, Headroom: Headroom{Free: 1}})
+}
+
+// A wake for a later generation fails. The session sleeps at the
+// generation it had, and every attempt up to the failed one has ended.
+func TestAFailedWakeOfALaterGenerationLeavesTheSleeperAsItWas(t *testing.T) {
+	p := newPool(t, 2, 1000, sleeper(teamA, "s"))
+	later := wake(teamA, "s", 1)
+	later.Generation = 3
+	wantAdmitted(t, acquire(t, p, later))
+	if err := p.Release(later.Hold); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, p, later, ErrStale)
+	wantErr(t, p, wake(teamA, "s", 9), ErrStale)
+	p.Drop(later.ID, 3)
+	wantUse(t, p, Use{Sleepers: 1, Headroom: Headroom{Free: 2, Protected: 1}})
+
+	later.Attempt = 2
+	wantAdmitted(t, acquire(t, p, later))
+	if err := p.Release(later.Hold); err != nil {
+		t.Fatal(err)
+	}
+	p.Drop(later.ID, 1)
+	wantUse(t, p, Use{Headroom: Headroom{Free: 2}})
+}
+
+func TestAnAttemptBeforeTheOneThatWaitsOrHoldsIsRefused(t *testing.T) {
+	p := newPool(t, 1, 1000, up(teamA, "busy"), sleeper(teamB, "s"))
+	wantWaits(t, acquire(t, p, wake(teamB, "s", 5)), ReasonNoFloor)
+	wantErr(t, p, wake(teamB, "s", 4), ErrStale)
+	wantErr(t, p, wake(teamB, "s", 6), ErrBusy)
+	if left := p.Waiting(); len(left) != 1 || left[0].Hold != hold(teamB, "s", 5) {
+		t.Fatalf("the attempts that wait are %+v, want attempt 5 only", left)
+	}
+
+	p.Sleep(hold(teamA, "busy", 1), false)
+	wantAdmitted(t, acquire(t, p, wake(teamB, "s", 5)))
+	wantErr(t, p, wake(teamB, "s", 4), ErrStale)
+	wantErr(t, p, wake(teamB, "s", 6), ErrBusy)
+	wantUse(t, p, Use{InFlight: 1})
+}
+
+func TestADroppedSleepersWaitHasEnded(t *testing.T) {
+	p := newPool(t, 1, 1000, up(teamA, "busy"), sleeper(teamB, "s"))
+	wantWaits(t, acquire(t, p, wake(teamB, "s", 2)), ReasonNoFloor)
+	p.Drop(hold(teamB, "s", 0).ID, 1)
+	p.Sleep(hold(teamA, "busy", 1), false)
+	wantErr(t, p, start(teamB, "s", 2), ErrStale)
+	wantAdmitted(t, acquire(t, p, start(teamB, "s", 3)))
+}
+
+func TestRetireForgetsEndedAttemptsOfASessionThatIsGone(t *testing.T) {
+	p := newPool(t, 2, 1000, sleeper(teamA, "s"))
+	wantAdmitted(t, acquire(t, p, start(teamB, "new", 4)))
+	if p.Retire(hold(teamB, "new", 0).ID) {
+		t.Fatal("a session that holds a floor was retired")
+	}
+	if p.Retire(hold(teamA, "s", 0).ID) {
+		t.Fatal("a session that sleeps here was retired")
+	}
+	p.Sleep(hold(teamB, "new", 4), false)
+	wantErr(t, p, start(teamB, "new", 4), ErrStale)
+
+	wantAdmitted(t, acquire(t, p, start(teamA, "other", 1)))
+	wantWaits(t, acquire(t, p, start(teamB, "new", 5)), ReasonHeadroom)
+	if p.Retire(hold(teamB, "new", 0).ID) {
+		t.Fatal("a session with an attempt that waits was retired")
+	}
+	if err := p.Release(hold(teamB, "new", 5)); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, p, start(teamB, "new", 5), ErrStale)
+
+	if !p.Retire(hold(teamB, "new", 0).ID) {
+		t.Fatal("a session that is gone was not retired")
+	}
+	p.Drop(hold(teamA, "s", 0).ID, 1)
+	wantAdmitted(t, acquire(t, p, start(teamB, "new", 1)))
 }

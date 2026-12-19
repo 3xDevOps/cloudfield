@@ -52,19 +52,19 @@ const (
 var (
 	// ErrNotRestored refuses an ask before Restore.
 	ErrNotRestored = errors.New("wakepool: the pool has not been restored")
-	// ErrStale refuses a request that has ended, or one for a generation
-	// the session is past.
-	ErrStale = errors.New("wakepool: the request has ended or its generation has passed")
-	// ErrBusy refuses a request for a session that another request holds
-	// a floor or waits for.
-	ErrBusy = errors.New("wakepool: another request has the session")
+	// ErrStale refuses an attempt that has ended, or one before the
+	// session's latest.
+	ErrStale = errors.New("wakepool: the attempt has ended or a later one was made")
+	// ErrBusy refuses an attempt for a session that an earlier one still
+	// holds a floor or waits for.
+	ErrBusy = errors.New("wakepool: an earlier attempt has the session")
 	// ErrUnknown refuses a wake of a session that does not sleep here.
 	ErrUnknown = errors.New("wakepool: no such session sleeps on this worker")
 	// ErrResident refuses a start of a session that sleeps here.
 	ErrResident = errors.New("wakepool: the session is already on this worker")
-	// ErrNoHold says the request holds no floor: the caller must not run
+	// ErrNoHold says the attempt holds no floor: the caller must not run
 	// the session for it.
-	ErrNoHold = errors.New("wakepool: the request holds no floor")
+	ErrNoHold = errors.New("wakepool: the attempt holds no floor")
 	// ErrAwake refuses to release a session that is awake: Sleep ends it.
 	ErrAwake = errors.New("wakepool: the session is awake")
 )
@@ -104,20 +104,25 @@ type Hold struct {
 	// Generation is the generation of the session's sandbox. It may stay
 	// the same from one wake to the next.
 	Generation uint64
-	// Request is the caller's own name for this one start or wake. The
-	// same request asked again is a retry; the next start or wake of the
-	// session has another.
-	Request string
+	// Attempt numbers the session's starts and wakes within a generation,
+	// upward from 1 and never twice. The same attempt asked again is a
+	// retry; one that has ended, or any before it, is refused.
+	Attempt uint64
 }
 
 func (h Hold) check() error {
 	if err := h.ID.check(); err != nil {
 		return err
 	}
-	if h.Request == "" {
-		return fmt.Errorf("wakepool: session %s of %s has no request", h.ID.Session, h.ID.Team)
+	if h.Attempt == 0 {
+		return fmt.Errorf("wakepool: session %s of %s has attempt 0, want 1 or more", h.ID.Session, h.ID.Team)
 	}
 	return nil
+}
+
+// after orders the attempts of one session: by generation, then attempt.
+func (h Hold) after(o Hold) bool {
+	return h.Generation > o.Generation || h.Generation == o.Generation && h.Attempt > o.Attempt
 }
 
 // State is what the worker found of a session when it restarted.
@@ -139,24 +144,23 @@ const held State = Awake + 1
 
 // Resident is one session on the worker at Restore.
 type Resident struct {
-	// Hold is the session and its generation, with the request that woke
-	// or started it. A Sleeping session's request is the last that held a
-	// floor for it, or empty where the worker kept none.
+	// Hold is the session and its generation, with the attempt that woke
+	// or started it. A Sleeping session has attempt 0.
 	Hold
 	State State
 	// Resumable says an Uncertain session sleeps here again when its
-	// request is released: it was a wake, not a start.
+	// attempt is released: it was a wake, not a start.
 	Resumable bool
 }
 
 type session struct {
-	gen uint64
-	// request holds the floor, or is the last that did where the session
-	// sleeps.
-	request string
+	// gen is the generation the session sleeps at, or that of the attempt
+	// that holds its floor, which is attempt.
+	gen     uint64
+	attempt uint64
 	state   State
 	// resumable says the session sleeps here again, at generation slept,
-	// when the request is released before it is up.
+	// when the attempt is released before it is up.
 	resumable bool
 	slept     uint64
 }
@@ -166,7 +170,7 @@ type waiter struct {
 	kind       Kind
 	unattended bool
 	first      time.Time
-	// seq is the order the requests first came in.
+	// seq is the order the attempts first came in.
 	seq uint64
 }
 
@@ -178,7 +182,10 @@ type Pool struct {
 	restored bool
 	sessions map[ID]*session
 	waiters  map[ID]*waiter
-	seq      uint64
+	// ended is the latest attempt of each session that was released or
+	// slept, whether the session is still here or not, until Retire.
+	ended map[ID]Hold
+	seq   uint64
 }
 
 // New is a pool that refuses every ask until Restore.
@@ -186,7 +193,7 @@ func New(s Settings) (*Pool, error) {
 	if err := s.check(); err != nil {
 		return nil, err
 	}
-	return &Pool{settings: s, sessions: map[ID]*session{}, waiters: map[ID]*waiter{}}, nil
+	return &Pool{settings: s, sessions: map[ID]*session{}, waiters: map[ID]*waiter{}, ended: map[ID]Hold{}}, nil
 }
 
 // Configure puts new figures into force. Nothing held is taken back: with
@@ -201,10 +208,14 @@ func (p *Pool) Configure(s Settings) error {
 	return nil
 }
 
-// Restore tells a new pool every session on the worker, once, before any
-// ask: the sessions awake, those asleep that can wake here, and those
-// whose start or wake the worker's last run left unsettled.
-func (p *Pool) Restore(residents []Resident) error {
+// Restore tells a new pool what is on the worker, once, before any ask.
+// residents is every session awake, asleep and able to wake here, or with
+// a start or wake the worker's last run left unsettled. ended is, for any
+// session whose earlier attempts may still be asked or settled again, the
+// latest attempt it must refuse: the last that ended, or any the caller
+// gave out since. A session that holds a floor refuses everything before
+// its own attempt and needs none.
+func (p *Pool) Restore(residents []Resident, ended []Hold) error {
 	sessions := make(map[ID]*session, len(residents))
 	for _, r := range residents {
 		if err := r.ID.check(); err != nil {
@@ -213,20 +224,33 @@ func (p *Pool) Restore(residents []Resident) error {
 		if r.State < Sleeping || r.State > Awake {
 			return fmt.Errorf("wakepool: session %s of %s has no known state", r.ID.Session, r.ID.Team)
 		}
-		if r.State != Sleeping && r.Request == "" {
-			return fmt.Errorf("wakepool: session %s of %s holds a floor for no request", r.ID.Session, r.ID.Team)
+		if (r.State == Sleeping) != (r.Attempt == 0) {
+			return fmt.Errorf("wakepool: session %s of %s has attempt %d for its state", r.ID.Session, r.ID.Team, r.Attempt)
 		}
 		if sessions[r.ID] != nil {
 			return fmt.Errorf("wakepool: session %s of %s is listed twice", r.ID.Session, r.ID.Team)
 		}
-		sessions[r.ID] = &session{gen: r.Generation, request: r.Request, state: r.State, resumable: r.Resumable, slept: r.Generation}
+		sessions[r.ID] = &session{gen: r.Generation, attempt: r.Attempt, state: r.State, resumable: r.Resumable, slept: r.Generation}
+	}
+	marks := make(map[ID]Hold, len(ended))
+	for _, e := range ended {
+		if err := e.check(); err != nil {
+			return err
+		}
+		if _, ok := marks[e.ID]; ok {
+			return fmt.Errorf("wakepool: session %s of %s has two ended attempts", e.ID.Session, e.ID.Team)
+		}
+		if s := sessions[e.ID]; s != nil && s.state != Sleeping && !(Hold{ID: e.ID, Generation: s.gen, Attempt: s.attempt}).after(e) {
+			return fmt.Errorf("wakepool: session %s of %s holds a floor for an attempt that ended", e.ID.Session, e.ID.Team)
+		}
+		marks[e.ID] = e
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.restored {
 		return errors.New("wakepool: the pool was restored before")
 	}
-	p.sessions, p.restored = sessions, true
+	p.sessions, p.ended, p.restored = sessions, marks, true
 	return nil
 }
 
@@ -242,25 +266,34 @@ type Ask struct {
 	Now time.Time
 }
 
-// Decision is the answer to an ask.
+// Decision is the answer to an ask. The attempt may run only where
+// Admitted is set.
 type Decision struct {
-	// Admitted says the request holds a floor.
+	// Admitted says the attempt holds a floor.
 	Admitted bool
-	// Reason says why not.
+	// Again says it held that floor before this ask: the ask is a retry
+	// of one admitted earlier, not new work to launch.
+	Again bool
+	// Unsettled says the attempt holds a floor from before a restart and
+	// the worker has not said what became of it. It is not admitted: the
+	// worker finds out and calls Awake, Release or Sleep, and the floor
+	// stays held until then.
+	Unsettled bool
+	// Reason says why an attempt that holds no floor waits.
 	Reason Reason
 	// Measured is set on the one answer that admitted a wake. Wait is then
 	// how long the wake waited for its floor, from its first ask to this
 	// one and 0 where the first ask was admitted: the caller counts it
-	// with Week.Add. Later answers to the same request have neither.
+	// with Week.Add. No other answer to the attempt has either.
 	Measured bool
 	Wait     time.Duration
 }
 
 // Acquire asks for a floor: a start gets one that the wake headroom does
-// not keep, a wake any that is free. A request that is not admitted holds
+// not keep, a wake any that is free. An attempt that is not admitted holds
 // nothing and waits, from this first ask, until it is admitted or
 // released; its queue asks again, and the pool admits whichever fitting
-// request asks, in no order of its own.
+// attempt asks, in no order of its own.
 //
 // The pool counts floors only. The caller checks its team's own limits,
 // such as the team's ceiling and its memory, before it asks, with TeamUse
@@ -282,6 +315,21 @@ func (p *Pool) Acquire(a Ask) (Decision, error) {
 		return Decision{}, ErrNotRestored
 	}
 	s := p.sessions[a.ID]
+	if s != nil && s.state != Sleeping {
+		live := Hold{ID: a.ID, Generation: s.gen, Attempt: s.attempt}
+		switch {
+		case live.after(a.Hold):
+			return Decision{}, ErrStale
+		case a.Hold.after(live):
+			return Decision{}, ErrBusy
+		case s.state == Uncertain:
+			return Decision{Unsettled: true}, nil
+		}
+		return Decision{Admitted: true, Again: true}, nil
+	}
+	if last, ok := p.ended[a.ID]; ok && !a.Hold.after(last) {
+		return Decision{}, ErrStale
+	}
 	slept := a.Generation
 	switch {
 	case s == nil && a.Kind == Wake:
@@ -289,25 +337,21 @@ func (p *Pool) Acquire(a Ask) (Decision, error) {
 	case s == nil:
 	case a.Generation < s.gen:
 		return Decision{}, ErrStale
-	case s.state != Sleeping && (a.Request != s.request || a.Generation != s.gen):
-		return Decision{}, ErrBusy
-	case s.state != Sleeping:
-		return Decision{Admitted: true}, nil
 	case a.Kind == Start:
 		return Decision{}, ErrResident
-	case a.Request == s.request:
-		return Decision{}, ErrStale
 	default:
 		slept = s.gen
 	}
 	w := p.waiters[a.ID]
-	if w != nil && w.hold != a.Hold {
-		return Decision{}, ErrBusy
-	}
-	if w == nil {
+	switch {
+	case w == nil:
 		p.seq++
 		w = &waiter{hold: a.Hold, kind: a.Kind, first: a.Now, seq: p.seq}
 		p.waiters[a.ID] = w
+	case w.hold.after(a.Hold):
+		return Decision{}, ErrStale
+	case a.Hold.after(w.hold):
+		return Decision{}, ErrBusy
 	}
 	w.unattended = a.Unattended
 	h, err := p.settings.budget(p.tally("")).Headroom()
@@ -318,7 +362,7 @@ func (p *Pool) Acquire(a Ask) (Decision, error) {
 		return Decision{Reason: reason}, nil
 	}
 	delete(p.waiters, a.ID)
-	p.sessions[a.ID] = &session{gen: a.Generation, request: a.Request, state: held, resumable: a.Kind == Wake, slept: slept}
+	p.sessions[a.ID] = &session{gen: a.Generation, attempt: a.Attempt, state: held, resumable: a.Kind == Wake, slept: slept}
 	if a.Kind == Start {
 		return Decision{Admitted: true}, nil
 	}
@@ -328,7 +372,7 @@ func (p *Pool) Acquire(a Ask) (Decision, error) {
 // holding is the session h holds a floor for, or nil. Caller holds p.mu.
 func (p *Pool) holding(h Hold) *session {
 	s := p.sessions[h.ID]
-	if s == nil || s.state == Sleeping || s.gen != h.Generation || s.request != h.Request {
+	if s == nil || s.state == Sleeping || s.gen != h.Generation || s.attempt != h.Attempt {
 		return nil
 	}
 	return s
@@ -349,55 +393,80 @@ func (p *Pool) Awake(h Hold) error {
 }
 
 // Release gives up h: its wait, or its floor where it was admitted and
-// the session is not up. A wake's session sleeps here again and a start's
-// is forgotten. A second release, and one of a request that has ended,
-// change nothing.
+// the session is not up. A wake's session sleeps here again, as it slept
+// before, and a start's is forgotten. The attempt has ended: a second
+// release changes nothing and an ask for it is refused.
 func (p *Pool) Release(h Hold) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if w := p.waiters[h.ID]; w != nil && w.hold == h {
 		delete(p.waiters, h.ID)
+		p.ended[h.ID] = h
 		return nil
 	}
 	s := p.holding(h)
 	switch {
 	case s == nil:
+		return nil
 	case s.state == Awake:
 		return ErrAwake
 	case s.resumable:
-		s.gen, s.state = s.slept, Sleeping
+		s.gen, s.attempt, s.state = s.slept, 0, Sleeping
 	default:
 		delete(p.sessions, h.ID)
 	}
+	p.ended[h.ID] = h
 	return nil
 }
 
 // Sleep ends the floor h holds. With resumable the session sleeps here
-// and counts toward the wake headroom; without, the worker forgets it. A
-// second call, and one for a request that has ended, change nothing.
+// and counts toward the wake headroom; without, the worker forgets it.
+// The attempt has ended: a second call changes nothing.
 func (p *Pool) Sleep(h Hold, resumable bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.holding(h)
 	switch {
 	case s == nil:
+		return
 	case resumable:
-		s.state = Sleeping
+		s.attempt, s.state = 0, Sleeping
 	default:
 		delete(p.sessions, h.ID)
 	}
+	p.ended[h.ID] = h
 }
 
 // Drop forgets a session that sleeps at that generation and can no longer
-// wake here, and the wake that waits for it. For any other generation,
-// and for a session that holds a floor, it changes nothing.
+// wake here, and ends the wake that waits for it. For any other
+// generation, and for a session that holds a floor, it changes nothing.
 func (p *Pool) Drop(id ID, generation uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if s := p.sessions[id]; s != nil && s.state == Sleeping && s.gen == generation {
-		delete(p.sessions, id)
-		delete(p.waiters, id)
+	if s := p.sessions[id]; s == nil || s.state != Sleeping || s.gen != generation {
+		return
 	}
+	delete(p.sessions, id)
+	if w := p.waiters[id]; w != nil {
+		delete(p.waiters, id)
+		p.ended[id] = w.hold
+	}
+}
+
+// Retire forgets which attempts of a session have ended, and reports
+// whether it did: not while the session is on the worker or an attempt
+// waits for it. The caller retires a session only when no ask and no
+// settlement for an attempt it gave out can still arrive, as when the
+// session is deleted and its queue holds nothing for it. Until then the
+// caller keeps the session's latest attempt and gives it to Restore.
+func (p *Pool) Retire(id ID) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.sessions[id] != nil || p.waiters[id] != nil {
+		return false
+	}
+	delete(p.ended, id)
+	return true
 }
 
 // Use is what the worker's floors are held by.
@@ -434,7 +503,7 @@ func (p *Pool) TeamUse(team teamkey.Key) TeamUse {
 	return TeamUse{Awake: t.awake, InFlight: t.held + t.uncertain}
 }
 
-// Waiting is one request that waits.
+// Waiting is one attempt that waits.
 type Waiting struct {
 	Hold
 	Kind       Kind
@@ -443,7 +512,7 @@ type Waiting struct {
 	Since time.Time
 }
 
-// Waiting lists the requests that wait, people's before unattended ones
+// Waiting lists the attempts that wait, people's before unattended ones
 // and each in the order it first came. It is a hint for which queues to
 // prompt first when a floor comes free: the queues keep their own order.
 func (p *Pool) Waiting() []Waiting {

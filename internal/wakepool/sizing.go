@@ -11,10 +11,10 @@
 // The worker calls Restore once with what is on it, then Acquire before
 // every start and wake, Awake when the sandbox is up, Release when the
 // attempt failed or its wait was cancelled, and Sleep when the session
-// stops being awake. Each start and wake has its own request name, and
-// only a call that names it settles its floor. A request that is not
+// stops being awake. Each start and wake has its own attempt number, and
+// only a call that names it settles its floor. An attempt that is not
 // admitted waits in its team's queue, which asks again and keeps its own
-// order; Waiting lists such requests so the worker can prompt their
+// order; Waiting lists such attempts so the worker can prompt their
 // queues when a floor comes free. The pool keeps nothing on disk and
 // starts no timer.
 package wakepool
