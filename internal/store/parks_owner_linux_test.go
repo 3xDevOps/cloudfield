@@ -14,7 +14,7 @@ import (
 // A discard removes the selected parks only when it names exactly the set
 // the server holds: a stale manifest, a part of the set and an added
 // checkout each remove nothing.
-func TestForgetSelectedParksTakesOnlyTheExactSet(t *testing.T) {
+func TestForgetShownParksTakesOnlyTheExactSet(t *testing.T) {
 	ctx := t.Context()
 	db := openTestDB(t)
 	db.db.SetMaxOpenConns(1)
@@ -47,44 +47,43 @@ func TestForgetSelectedParksTakesOnlyTheExactSet(t *testing.T) {
 		}
 		return receipts
 	}
-	shown := func(receipts []artifact.Receipt) map[domain.RunID]artifact.Digest {
-		set := make(map[domain.RunID]artifact.Digest)
+	shown := func(receipts []artifact.Receipt) map[ParkImage]bool {
+		set := make(map[ParkImage]bool)
 		for _, r := range receipts {
-			set[r.Checkout] = r.Manifest
+			set[ParkImage{r.Checkout, r.Manifest}] = true
 		}
 		return set
 	}
 	at := time.Now().UTC()
-	old := shown(park(at))
-	current := shown(park(at.Add(time.Hour)))
+	oldReceipts := park(at)
+	old := shown(oldReceipts)
+	currentReceipts := park(at.Add(time.Hour))
+	current := shown(currentReceipts)
 
-	part := map[domain.RunID]artifact.Digest{keys[0]: current[keys[0]]}
-	more := shown(nil)
-	for key, manifest := range current {
-		more[key] = manifest
-	}
-	more["another"] = current[keys[0]]
-	for name, set := range map[string]map[domain.RunID]artifact.Digest{"an earlier park": old, "part of the set": part, "an added checkout": more, "nothing": {}} {
-		if err = db.ForgetSelectedParks(ctx, run.ID, set); !errors.Is(err, ErrConflict) {
+	part := shown(currentReceipts[:1])
+	more := shown(currentReceipts)
+	more[ParkImage{"another", currentReceipts[0].Manifest}] = true
+	for name, set := range map[string]map[ParkImage]bool{"an earlier park": old, "part of the set": part, "an added checkout": more, "nothing": {}} {
+		if err = db.ForgetShownParks(ctx, run.ID, set); !errors.Is(err, ErrConflict) {
 			t.Fatalf("discard of %s: %v, want a conflict", name, err)
 		}
 	}
-	if err = db.ForgetSelectedParks(ctx, "another", current); !errors.Is(err, ErrConflict) {
+	if err = db.ForgetShownParks(ctx, "another", current); !errors.Is(err, ErrConflict) {
 		t.Fatalf("discard through another session: %v, want a conflict", err)
 	}
-	if selected, readErr := db.SelectedParks(ctx, run.ID); readErr != nil || len(selected) != 2 || selected[keys[0]].Manifest != current[keys[0]] {
+	if selected, readErr := db.SelectedParks(ctx, run.ID); readErr != nil || len(selected) != 2 || selected[keys[0]].Manifest != currentReceipts[0].Manifest {
 		t.Fatalf("after the refused discards: %+v, %v", selected, readErr)
 	}
-	if err = db.ForgetSelectedParks(ctx, run.ID, current); err != nil {
+	if err = db.ForgetShownParks(ctx, run.ID, current); err != nil {
 		t.Fatal(err)
 	}
 	if selected, readErr := db.SelectedParks(ctx, run.ID); readErr != nil || len(selected) != 0 {
 		t.Fatalf("after the discard: %+v, %v", selected, readErr)
 	}
-	if _, err = db.ParkedCheckout(ctx, run.ID, keys[0], old[keys[0]]); err != nil {
+	if _, err = db.ParkedCheckout(ctx, run.ID, keys[0], oldReceipts[0].Manifest); err != nil {
 		t.Fatalf("the discard removed an earlier park it was not shown: %v", err)
 	}
-	if err = db.ForgetSelectedParks(ctx, run.ID, current); !errors.Is(err, ErrConflict) {
+	if err = db.ForgetShownParks(ctx, run.ID, current); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a second discard: %v, want a conflict", err)
 	}
 }

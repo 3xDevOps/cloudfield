@@ -1,7 +1,6 @@
 package store
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 
@@ -9,38 +8,39 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// ForgetSelectedParks drops run's selected parks only when they are exactly
-// shown, the set its member acted on, so a discard made from an old view
-// removes nothing of a later park. ErrConflict otherwise.
-func (d *DB) ForgetSelectedParks(ctx context.Context, run domain.RunID, shown map[domain.RunID]artifact.Digest) error {
+// ParkImage names one parked image: a checkout can have a selected image
+// and older ones no reader could open.
+type ParkImage struct {
+	Checkout domain.RunID
+	Manifest artifact.Digest
+}
+
+// ForgetShownParks drops the images ShownParks lists for run only when
+// they are exactly shown, the set its member acted on, so a discard made
+// from an old view removes nothing of a later park. ErrConflict otherwise.
+func (d *DB) ForgetShownParks(ctx context.Context, run domain.RunID, shown map[ParkImage]bool) error {
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		if err := requireDurableWriter(ctx, tx); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, "SELECT checkout, manifest FROM parked_checkouts WHERE run_id = ? AND selected = 1", run)
+		parks, err := shownParks(ctx, tx, run)
 		if err != nil {
 			return err
 		}
-		selected := 0
-		for rows.Next() {
-			var key domain.RunID
-			var manifest []byte
-			if err = rows.Scan(&key, &manifest); err != nil {
-				break
-			}
-			if want, ok := shown[key]; !ok || string(manifest) != string(want[:]) {
-				err = ErrConflict
-				break
-			}
-			selected++
-		}
-		if err = cmp.Or(err, rows.Close(), rows.Err()); err != nil {
-			return err
-		}
-		if selected == 0 || selected != len(shown) {
+		if len(parks) == 0 || len(parks) != len(shown) {
 			return ErrConflict
 		}
-		_, err = tx.ExecContext(ctx, "DELETE FROM parked_checkouts WHERE run_id = ? AND selected = 1", run)
-		return err
+		for _, p := range parks {
+			if !shown[ParkImage{p.Checkout, p.Manifest}] {
+				return ErrConflict
+			}
+		}
+		for _, p := range parks {
+			if _, err = tx.ExecContext(ctx, `DELETE FROM parked_checkouts
+				WHERE run_id = ? AND checkout = ? AND manifest = ?`, run, p.Checkout, p.Manifest[:]); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }

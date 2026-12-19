@@ -203,6 +203,41 @@ func (d *DB) SupersedeParks(ctx context.Context, run domain.RunID, keys []domain
 	})
 }
 
+// ShownParks lists the images run's member may export or discard: the
+// selected set a reopen restores, and every image no reader could open,
+// which no later selection or carry replaces.
+func (d *DB) ShownParks(ctx context.Context, run domain.RunID) ([]artifact.Park, error) {
+	return shownParks(ctx, d.db, run)
+}
+
+func shownParks(ctx context.Context, q queryer, run domain.RunID) ([]artifact.Park, error) {
+	rows, err := q.QueryContext(ctx, "SELECT checkout, manifest, park, selected FROM parked_checkouts WHERE run_id = ?", run)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var parks []artifact.Park
+	for rows.Next() {
+		var key domain.RunID
+		var raw, manifest []byte
+		var selected bool
+		if err = rows.Scan(&key, &manifest, &raw, &selected); err != nil {
+			return nil, err
+		}
+		var p artifact.Park
+		if err = json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		if p.Run != run || p.Checkout != key || !bytes.Equal(p.Manifest[:], manifest) {
+			return nil, errors.New("store: parked checkout does not match its record")
+		}
+		if selected || !p.Readable {
+			parks = append(parks, p)
+		}
+	}
+	return parks, rows.Err()
+}
+
 func (d *DB) SelectedParks(ctx context.Context, run domain.RunID) (map[domain.RunID]artifact.Park, error) {
 	rows, err := d.db.QueryContext(ctx, "SELECT checkout, manifest, park FROM parked_checkouts WHERE run_id = ? AND selected = 1", run)
 	if err != nil {
