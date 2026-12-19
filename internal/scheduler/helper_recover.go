@@ -53,9 +53,22 @@ func (s *Scheduler) recoverHelper(ctx context.Context, r *domain.Run, sc sidecar
 	defer entry.lifecycleMu.Unlock()
 	err := s.attachHelper(ctx, entry, sc)
 	if err == nil {
-		slog.Info("scheduler: recovery: took up the subsession beside its session", "run", r.ID, "session", sc.HelperHost)
+		slog.Info("scheduler: recovery: taking up the subsession beside its session", "run", r.ID, "session", sc.HelperHost)
 		s.startSupervision(entry)
 		s.syncWoken(ctx, entry)
+		s.mu.Lock()
+		report, reason := entry.idleReportID, entry.idleReason
+		s.mu.Unlock()
+		if report != "" && reportedIdleReason(reason) && s.superCtx.Err() == nil {
+			// The last server may have stopped before it published this
+			// report's work. A publish made twice changes nothing.
+			outcome := domain.RunFailed
+			if reason == reportedSuccessReason {
+				outcome = domain.RunCompleted
+			}
+			s.wg.Add(1)
+			go s.publishReportedHelper(entry, report, outcome)
+		}
 		if sc.KillRequested {
 			if err = s.cfg.Runtime.Stop(ctx, cid, s.cfg.StopGrace); err != nil {
 				slog.Warn("scheduler: re-issue persisted kill during recovery", "run", r.ID, "error", err)
@@ -111,9 +124,15 @@ func (s *Scheduler) attachHelper(ctx context.Context, entry *supervised, sc side
 		return fmt.Errorf("session %s, which it runs beside, is not running", slot.Host)
 	}
 	// A publish the last server did not finish left the helper held still.
-	g, err := hr.HelperGuest(ctx, slot.Host)
+	// A guest that does not answer in the time an end gives it holds no
+	// server's start.
+	reach, cancel := context.WithTimeout(ctx, defaultHelperLimits.Reach)
+	g, err := hr.HelperGuest(reach, slot.Host)
+	cancel()
 	if err == nil {
-		err = g.FreezeHelper(ctx, ref, false)
+		thaw, cancel := context.WithTimeout(ctx, defaultHelperLimits.Thaw)
+		err = g.FreezeHelper(thaw, ref, false)
+		cancel()
 	}
 	if err != nil {
 		return fmt.Errorf("let it run on: %w", err)

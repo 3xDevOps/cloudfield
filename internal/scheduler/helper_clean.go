@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -78,8 +79,7 @@ func (s *Scheduler) cleanHelpers(ctx context.Context, now time.Time) {
 		return
 	}
 	type candidate struct {
-		e              *supervised
-		host           domain.RunID
+		e, session     *supervised
 		report         string
 		reported, used time.Time
 	}
@@ -91,24 +91,30 @@ func (s *Scheduler) cleanHelpers(ctx context.Context, now time.Time) {
 			return
 		}
 		if s.cleanableLocked(e, now) {
-			open = append(open, candidate{e, e.helper.host, e.idleReportID, e.idleReportAt, e.lastUsed})
+			open = append(open, candidate{e, s.runs[e.helper.host], e.idleReportID, e.idleReportAt, e.lastUsed})
 		}
 	}
 	s.mu.Unlock()
 	for _, c := range open {
-		delivery, err := s.cfg.Store.ReportDelivery(ctx, c.e.runID, c.host)
+		delivery, err := s.cfg.Store.ReportDelivery(ctx, c.e.runID, c.session.runID)
 		if err != nil {
 			slog.Warn("scheduler: read when a subsession's report was handed over", "run", c.e.runID, "error", err)
 			continue
 		}
 		reason, due := helperCleanDue(delivery, c.reported, c.used, now)
-		if !due || s.agentAtWork(c.e) || !c.e.lifecycleMu.TryLock() {
+		// The session's lock before the subsession's, as a publish and
+		// the session's end take them.
+		if !due || s.agentAtWork(c.e) || !c.session.lifecycleMu.TryLock() {
+			continue
+		}
+		if !c.e.lifecycleMu.TryLock() {
+			c.session.lifecycleMu.Unlock()
 			continue
 		}
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
-			s.cleanHelper(s.superCtx, c.e, c.report, reason, now)
+			s.cleanHelper(s.superCtx, c.e, c.session, c.report, reason, now)
 		}()
 		return
 	}
@@ -117,12 +123,15 @@ func (s *Scheduler) cleanHelpers(ctx context.Context, now time.Time) {
 // cleanHelper publishes what the tree of entry's helper holds, as a report
 // does and with the helper running on, and then records the release that
 // removes the helper. A publish that fails leaves the subsession as it
-// was. The caller holds entry's lifecycle lock, which the release's job
+// was. The caller holds the lifecycle lock of host, the session, which
+// goes once the helper runs on, and then entry's, which the release's job
 // lets go of.
-func (s *Scheduler) cleanHelper(ctx context.Context, entry *supervised, report, reason string, now time.Time) {
-	head, err := s.publishHelperLocked(ctx, entry, commitPrefix(domain.RunRunning)+taskLine(entry.task))
-	if err == nil && head == "" {
-		err = errors.New("the subsession's tree gave no commit to publish")
+func (s *Scheduler) cleanHelper(ctx context.Context, entry, host *supervised, report, reason string, now time.Time) {
+	thawed := sync.OnceFunc(host.lifecycleMu.Unlock)
+	defer thawed()
+	slot, err := s.cfg.HelperSlots.GetHelperSlot(ctx, entry.runID)
+	if err == nil {
+		err = s.publishHelperLocked(ctx, entry, host, slot, report, commitPrefix(domain.RunRunning)+taskLine(entry.task), thawed)
 	}
 	s.mu.Lock()
 	if err != nil {

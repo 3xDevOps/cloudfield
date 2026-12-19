@@ -31,6 +31,10 @@ type fakeHelperGuest struct {
 	parked  guest.Parked
 	// quiesced tells a park or copy that came before a quiesce succeeded.
 	quiesced bool
+	// answered holds each tree parked since the last thaw: the guest
+	// answers every later park of it with that park's answer, whichever
+	// way either was asked.
+	answered map[string]bool
 	started  []guest.HelperSpec
 	// noKeepers is a guest from before helpers had root's directories.
 	noKeepers bool
@@ -47,6 +51,10 @@ func (f *fakeHelperGuest) did(ctx context.Context, call string) error {
 	f.calls = append(f.calls, call)
 	fail, hang := f.fail, f.hang
 	f.mu.Unlock()
+	// No call reaches a guest for a caller that is gone.
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("guest: %s: %w", call, status.FromContextError(err).Err())
+	}
 	if hang != nil && hang(call, made) {
 		<-ctx.Done()
 		return fmt.Errorf("guest: %s: %w", call, status.FromContextError(ctx.Err()).Err())
@@ -83,6 +91,9 @@ func (f *fakeHelperGuest) FreezeHelper(ctx context.Context, _ guest.HelperRef, f
 	// before the next quiesce.
 	f.mu.Lock()
 	f.quiesced = f.quiesced && err != nil
+	if err == nil {
+		f.answered = nil
+	}
 	f.mu.Unlock()
 	return err
 }
@@ -120,9 +131,24 @@ func (f *fakeHelperGuest) Park(ctx context.Context, _ guest.HelperRef, key strin
 	if err := f.needsQuiesce(call); err != nil {
 		return guest.Parked{}, err
 	}
+	f.mu.Lock()
+	answered := f.answered[key]
+	if answered {
+		f.calls = append(f.calls, call)
+	}
+	f.mu.Unlock()
+	if answered {
+		return f.parked, ctx.Err()
+	}
 	if err := f.did(ctx, call); err != nil {
 		return guest.Parked{}, err
 	}
+	f.mu.Lock()
+	if f.answered == nil {
+		f.answered = map[string]bool{}
+	}
+	f.answered[key] = true
+	f.mu.Unlock()
 	return f.parked, nil
 }
 

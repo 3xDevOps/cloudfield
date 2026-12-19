@@ -138,7 +138,7 @@ func TestRecoveryPointsFollowTheSessionDiskLifetime(t *testing.T) {
 		if openErr != nil {
 			t.Fatal(openErr)
 		}
-		err = s.stateCapture(ctx, run)(f, 3, true)
+		_, err = s.saveStatePoint(ctx, run, time.Now().UTC(), f, 3, true)
 		_ = f.Close()
 		if err != nil || carried && len(points.points) != 0 {
 			t.Fatalf("capture carried=%t: %d points, %v", carried, len(points.points), err)

@@ -11,6 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -29,6 +30,7 @@ func (s *Scheduler) HelperPlacement(ctx context.Context, parent *domain.Run, own
 	if !p.Enabled {
 		return placeHelper(p)
 	}
+	p.TeamVM = s.cfg.Helpers.TeamHost(parent.ID)
 	profile, _, err := s.launchProfile(ctx, owner, account.Member, harnessName)
 	if err == nil && profile.LoginBroker {
 		err = fmt.Errorf("%w: %s signs in through the auth broker, whose socket no helper has", errHelperOwnVM, profile.Name)
@@ -108,10 +110,15 @@ func (s *Scheduler) readLeftHelpers(ctx context.Context) ([]*store.HelperSlot, e
 // endLeftStarts ends each place among left, the ones read before recovery
 // installed the sessions, whose start did not finish. The stored row alone
 // says so, whatever became of its run: a server that stops before this ran
-// ends the place at its next start.
+// ends the place at its next start. A place whose start did finish is
+// closed where nothing is left to end it (closeLostPlace).
 func (s *Scheduler) endLeftStarts(ctx context.Context, left []*store.HelperSlot) {
 	for _, was := range left {
 		slot, err := s.cfg.HelperSlots.GetHelperSlot(ctx, was.Run)
+		if err == nil && slot.Incarnation == was.Incarnation && (slot.State == store.HelperPlaced || slot.State == store.HelperEnding) {
+			s.closeLostPlace(ctx, slot)
+			continue
+		}
 		if err == nil && (slot.Incarnation != was.Incarnation || slot.State != store.HelperStarting) {
 			continue
 		}
@@ -122,6 +129,42 @@ func (s *Scheduler) endLeftStarts(ctx context.Context, left []*store.HelperSlot)
 			slog.Warn("scheduler: recovery: end a subsession's place whose start did not finish", "run", was.Run, "session", was.Host, "error", err)
 		}
 	}
+}
+
+// closeLostPlace closes slot's life of a place once recovery took up
+// neither its session nor its subsession and the session has ended: no end
+// is pending that would close it, and the VM the helper was in runs no
+// more, so what the helper had not parked went with it. A place it cannot
+// tell that of stays, as does one whose session's VM the runtime still
+// knows: recovery takes up that session's end, which closes it.
+func (s *Scheduler) closeLostPlace(ctx context.Context, slot *store.HelperSlot) {
+	s.mu.Lock()
+	held := s.runs[slot.Host] != nil || s.runs[slot.Run] != nil
+	s.mu.Unlock()
+	if held {
+		return
+	}
+	host, err := s.cfg.Store.GetRun(ctx, slot.Host)
+	if err == nil && (!host.Status.Terminal() || elsewhere(host)) {
+		return
+	}
+	if err == nil {
+		// An ended session may still have a VM the runtime knows, and the
+		// helper in it.
+		if _, findErr := s.cfg.Runtime.FindByCreationKey(ctx, string(slot.Host)); !errors.Is(findErr, runtime.ErrNotFound) {
+			return
+		}
+	}
+	var ended helperEnded
+	var up bool
+	if err == nil {
+		ended, up, err = s.endHelperWhere(ctx, slot.Run, "", false, false, false)
+	}
+	if err != nil {
+		slog.Warn("scheduler: recovery: close a subsession's place whose session has ended", "run", slot.Run, "session", slot.Host, "error", err)
+		return
+	}
+	s.publishAgentNote(ctx, host.WorkspaceID, slot.Run, "", helperEndNote(slot.Host, ended, up))
 }
 
 // placeBesideLocked refuses to open again a run that still has a place
@@ -204,6 +247,8 @@ type helperPlacing struct {
 	// Carried is whether the parent runs as a carried session, whose home
 	// and network are not an ordinary session's.
 	Carried bool
+	// TeamVM is whether the parent's VM is a team's.
+	TeamVM bool
 	// AgentErr is why the agent's state does not fit a shared VM
 	// (helperStateOf), nil when it does.
 	AgentErr error
@@ -264,6 +309,8 @@ func placeHelper(p helperPlacing) string {
 	switch {
 	case p.Carried:
 		return "the parent runs as a carried session"
+	case p.TeamVM:
+		return "the parent's VM is a team's, and a helper's environment is kept in the VM's record, which holds no value of a team's named variables"
 	case len(parent.Extras) > 0:
 		return "the parent has extra repositories, and a helper gets one tree"
 	case p.AgentErr != nil:

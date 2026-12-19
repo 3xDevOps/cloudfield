@@ -143,6 +143,12 @@ func (e *Engine) VMCheckoutDisk(ctx context.Context, path, target string, uid, g
 	if err = e.cfg.VM.Disks.NewCheckoutDisk(ctx, prepared, vmCheckoutDiskBytes, need, fill, disk); err != nil {
 		return "", guest.Checkout{}, false, fmt.Errorf("gitengine: checkout disk of session %s: %w", key, err)
 	}
+	if flat, ok := e.cfg.VM.Disks.(vmFlatDisks); ok {
+		meta.DiskBase = flat.PreparedDiskID(prepared)
+		if err = e.writeRunMeta(key, meta); err != nil {
+			return "", guest.Checkout{}, false, err
+		}
+	}
 	// Only the base branch's own commit is kept: a session from an older
 	// commit or from its parent session's branch must not take the place of
 	// the disk the next launch needs.
@@ -328,6 +334,21 @@ func (e *Engine) PublishHelperBranch(ctx context.Context, run, host domain.RunID
 	meta, err := e.readRunMeta(run)
 	if err != nil {
 		return "", err
+	}
+	// An end's context has no deadline, and the receive's own limit starts
+	// later: a git service that does not answer holds this for one step.
+	step, cancel := context.WithTimeout(ctx, e.vmRecordStep)
+	defer cancel()
+	g, err := e.vmGit(step, host)
+	if err != nil {
+		return "", err
+	}
+	// The guest packs from its checked copy of the checkout's objects, which
+	// a snapshot or a read of HEAD brings up to date. A park moves a ref
+	// that is not HEAD, so no snapshot followed it: this read does, as the
+	// one before a session's own publish.
+	if _, err = g.Head(step, string(host)); err != nil {
+		return "", vmErr(err)
 	}
 	return e.publishVMHead(ctx, run, host, meta, head)
 }

@@ -220,6 +220,25 @@ func (e *engine) shutDown(ctx context.Context, rec *record, retire bool) error {
 	return nil
 }
 
+// powerOffExited powers key's VM off if it lingers with its main process
+// exited.
+func (e *engine) powerOffExited(ctx context.Context, key string) error {
+	unlock, err := e.lockCtx(ctx, key)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	rec, err := e.load(key)
+	if err != nil {
+		return err
+	}
+	up, err := e.running(ctx, key)
+	if err != nil || !up || !rec.Exited {
+		return err
+	}
+	return e.shutDown(ctx, rec, true)
+}
+
 // endLinger powers the VM off after d unless a new boot started.
 func (e *engine) endLinger(key string, boot int, d time.Duration) {
 	time.AfterFunc(d, func() {
@@ -624,14 +643,20 @@ func (e *engine) destroyWithState(ctx context.Context, key string, visit func(*o
 	if err = e.stopUnit(ctx, key); err != nil {
 		return err
 	}
-	if visit != nil && loadErr == nil && rec.State.Path != "" && rec.Booted {
+	if visit != nil && loadErr == nil && rec.Booted {
 		if rec.WakeCount == 0 {
 			return errors.New("vm runtime: cannot capture a state disk without its wake count")
 		}
-		if up {
+		// A retry after a forced stop finds the unit down but no recorded exit.
+		if up || !rec.Exited {
 			rec.CacheSynced = false
 		}
-		if err = visitState(rec, visit); err != nil {
+		if rec.State.Path == "" {
+			err = visit(nil, rec.WakeCount, rec.CacheSynced)
+		} else {
+			err = visitState(rec, visit)
+		}
+		if err != nil {
 			return fmt.Errorf("vm runtime: capture state before removing VM %s: %w", key, err)
 		}
 	}

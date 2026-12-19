@@ -1166,6 +1166,12 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		return nil, err
 	}
 	runtime.Step(ctx, "plan")
+	if s.captures != nil {
+		// A new VM counts its wakes from the start again.
+		if err = s.captures.ForgetCapture(ctx, run.ID, false); err != nil {
+			return nil, fmt.Errorf("forget the previous sandbox's captured work: %w", err)
+		}
+	}
 	if err = s.spareVMBegins(ctx, entry); err != nil {
 		return nil, fmt.Errorf("create container: %w", err)
 	}
@@ -1244,6 +1250,13 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		return nil, s.failContainer(ctx, entry, cid, "start container", serr)
 	}
 	runtime.Step(ctx, "sandbox")
+	if s.captures != nil {
+		// A failed start or setup rolls back the new checkout. Until
+		// startup succeeds, a parent still fetches the last release.
+		if err = s.captures.ForgetCapture(ctx, run.ID, true); err != nil {
+			return nil, s.failContainer(ctx, entry, cid, "forget the work the last release kept", err)
+		}
+	}
 	s.noteCheckoutReset(ctx, run)
 	if !run.ACP {
 		s.dropLaunchHold(run.ID)

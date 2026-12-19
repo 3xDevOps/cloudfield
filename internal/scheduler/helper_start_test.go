@@ -45,11 +45,24 @@ type fakeHelperVMs struct {
 	down func(domain.RunID) bool
 	// unbounded counts the lookups of a guest made with no deadline.
 	unbounded atomic.Int32
+	// silent is a guest that answers no lookup: one ends at its deadline,
+	// and one without a deadline when its caller goes.
+	silent atomic.Bool
+	// team is a VM that is a team's.
+	team atomic.Bool
 }
+
+func (f *fakeHelperVMs) TeamHost(domain.RunID) bool { return f.team.Load() }
 
 func (f *fakeHelperVMs) HelperGuest(ctx context.Context, host domain.RunID) (HelperGuest, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		f.unbounded.Add(1)
+	}
+	if f.silent.Load() {
+		if _, ok := ctx.Deadline(); !ok {
+			<-ctx.Done()
+		}
+		return nil, status.Error(codes.DeadlineExceeded, "fake vm runtime: the guest did not answer")
 	}
 	if f.down != nil && f.down(host) {
 		return nil, errors.New("fake vm runtime: the VM is not running")
@@ -95,7 +108,11 @@ func (f *fakeHelperVMs) HelperEnvKept(id runtime.ID) (bool, error) {
 	_, kept := f.mains[id]
 	return kept, nil
 }
-func (f *fakeHelperVMs) ForgetHelper(runtime.ID) {}
+func (f *fakeHelperVMs) ForgetHelper(id runtime.ID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.mains, id)
+}
 func (f *fakeHelperVMs) HostFrozen(host domain.RunID) (bool, error) {
 	c := f.rt.byName(string(host))
 	if c == nil {

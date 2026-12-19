@@ -82,6 +82,7 @@ type record struct {
 	TTY          bool            `json:"tty"`
 	SetupScript  string          `json:"setup_script,omitempty"`
 	SecretEnv    []string        `json:"secret_env,omitempty"`
+	Named        *namedValues    `json:"named,omitempty"`
 	NestedDocker bool            `json:"nested_docker,omitempty"`
 	Sudo         bool            `json:"sudo,omitempty"`
 	CPUs         int             `json:"cpus"`
@@ -143,6 +144,9 @@ type record struct {
 	// Frozen means Pause froze the session's processes, which stay frozen
 	// through a save and restore until Resume or the next boot.
 	Frozen bool `json:"frozen,omitempty"`
+	// CaptureMain means the last boot ran captureMain in place of the
+	// VM's command, for a capture: its guest holds nothing of the session.
+	CaptureMain bool `json:"capture_main,omitempty"`
 	// CacheRan means the VM ran on its cache disk since the disk last
 	// became its pool's newest cache. CacheSynced means the disk holds every
 	// write the guest made: the VM powered off cleanly, or was saved after

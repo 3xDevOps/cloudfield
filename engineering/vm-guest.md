@@ -2252,6 +2252,9 @@ its parent. A subsession takes a VM of its own when:
 - its agent is not the parent's, or either of the two is not Enhanced;
 - its permission is not the parent's;
 - the parent runs as a carried session;
+- the parent's VM is a team's. A helper's environment is kept in the VM's
+  record, which holds no value of a team's named variables, and
+  `StartHelperMain` refuses one there;
 - the parent has extra repositories: a helper gets one tree;
 - the agent signs in through the auth broker, or `helperStateOf` finds its
   state does not fit a shared VM;
@@ -2331,8 +2334,16 @@ never destroy a sandbox by the helper's ID.
 The run's branch in the workspace's repository moves only by a publish
 from the parent's checkout: the run has no checkout of its own
 (`gitengine.Engine.PublishHelperBranch` copies the parked commit from the
-parent's VM and moves the branch as a session's publish does). Three
-things publish it:
+parent's VM and moves the branch as a session's publish does). It asks the
+guest for the checkout's `Head` first and ignores the answer: the guest
+packs from its checked copy of the checkout's objects, which that read
+brings up to date, and a park moves a ref that is not HEAD, so no snapshot
+did. That read and the lookup of the git service share one limit, the
+engine's step for a record of a VM's HEAD (30 s): an end's context has
+none, and the receive's own starts later. A checkout whose HEAD names no
+commit, as after `git switch --orphan`, fails that read, so nothing of the
+subsession is published until the session's HEAD has a commit.
+Three things publish it:
 
 - A report of success or failure by a subsession that stays open
   (`FinishReported`). `publishHelper` commits what the tree holds, makes
@@ -2341,22 +2352,70 @@ things publish it:
   it. The row stays `placed` and the subsession runs on. A commit, park
   or publish that fails is noted on the subsession with its error and
   changes nothing of the report. A thaw frees the guest's park markers,
-  so the next report or the end parks again.
+  so the next report or the end parks again. The commit is the reporting
+  turn's: a publish that gets the helper's lock only after the subsession
+  has a later report or a new turn commits nothing and publishes what the
+  branch holds, as a fetch does. It reads that again once it has found
+  the guest, right before the commit. A server that starts makes the publish
+  again for a subsession that holds a report and no turn since, in case
+  the last server stopped before it did.
 - The parent's `child.fetch`, before it fetches the branch. It makes no
   commit: the agent may be at work in the tree. When `Park` without
   discard refuses, because the tree holds files no commit holds, it asks
   for the park with discard, which lands the branch's commit in the
   checkout and changes nothing of the tree. The helper is thawed with
-  those files as they were, and the row records nothing left behind.
+  those files as they were, and the row records nothing left behind. Any
+  other failure of the park, and a park the checkout did not take
+  (`Dropped`, or no head), fails the fetch.
 - Every end that parked a commit, after `RemoveHelper`. A publish that
   fails there holds no end: the note on the run says the commit is in the
   parent's checkout and gives the error.
 
-A helper that does not thaw after a report's park answers no prompt, so
+A publish takes the session's lifecycle lock and then the helper's, the
+order of the session's end, and reads the row and the run again under
+them: a helper that an end took meanwhile is left to that end. A pause of
+the session, which would freeze the helper under the publish, waits until
+the helper is thawed, and a publish beside a paused session fails and
+holds nothing still. The session's lock is let go after the thaw: the
+copy of the commit into the workspace's repository runs under the
+helper's lock alone. A second publish of the same subsession holds the
+session's lock while it waits for the helper's, so it waits 30 seconds
+at most: then it fails, saying that another operation on the subsession,
+as an earlier publish still being received, has not finished.
+Finding the guest has the limit an end gives it. What takes the session's
+lifecycle lock waits until the thaw: a pause, a resume, an operator's
+hold, a switch of mode or account, a new conversation and the session's
+end. A prompt to a session that runs takes neither lock and does not
+wait. So that those wait no longer than they must, a publish asks for the
+quiesce and the park once where an end asks three times; the thaw keeps
+its three tries, as a helper it leaves held still is ended. The park, the
+thaw and the write of the row go on when their caller has gone, so a
+fetch whose client went away still thaws the helper; the write has a
+limit of its own. The quiesce and the receive end with their caller.
+A server that stops waits for a report's publish, so the park ends with
+the server too. A stop that cut the park waits for the thaw alone: 90
+seconds when the guest answers none of the three tries. A stop that comes
+once the park has answered waits for the thaw and then for the write of
+the row, which has 30 seconds of its own. The server that starts thaws a
+helper it finds held still and makes the publish again.
+
+A helper that does not thaw after a publish's park answers no prompt, so
 the subsession is ended as interrupted. That end asks the guest for
 nothing (`endIntent.KeepPlace`): the row stays `placed` and the tree as it
 is, with a note on the run, until the session's end commits and parks it
-or a person deletes the subsession.
+or a person deletes the subsession. The git engine's record of the run,
+which a publish needs, stays until the session's end has published. That
+end holds the subsession as `holdKept` does, from before the row is
+`removed` until it has discarded the record, so a resume in between is
+answered as still ending and builds no checkout the discard would take.
+A publish's park with discard (a fetch, or a report that is not the
+subsession's own turn) whose helper then does not thaw is written on the
+row as an end's is (`left_behind`), for the session's end, whose park the
+guest answers with that park's answer.
+The two ends take the subsession's lifecycle lock one after the other,
+and the one that runs last discards the record: the subsession's own end
+when it finds the row `removed`, the session's end when it finds the
+subsession's end done.
 
 A subsession that has reported and stays open does not keep its place
 for good. The supervisor's poll (`cleanHelpers`) removes its tree 15
@@ -2434,7 +2493,15 @@ A saving end leaves nothing of a helper behind while it has tries left
   that (`left_behind`), and the note on the subsession names the commit
   its branch is at and says what was not kept: the files the tree held
   uncommitted, and the commits its branch did not hold. A later try that
-  finds the helper gone writes the same note from the row.
+  finds the helper gone writes the same note from the row. So does one
+  that parks again with the helper never thawed: until a thaw the guest
+  answers a park with what the earlier park of that quiesce answered,
+  whichever way either was asked. Every thaw an end makes that
+  succeeds, also the one after a quiesce that failed, clears
+  `left_behind` on the row: the tree still holds those files, and the
+  commit that follows takes them. Where that write of the row fails
+  before a commit, the try ends there and the next one thaws and clears
+  again.
 - A row still `starting` is ended without a commit and with discard: no
   subsession worked in its tree.
 
@@ -2491,11 +2558,15 @@ up each helper whose row is `placed` and whose host runs
 (`recoverHelper`): it links the sockets again from the run's record,
 attaches to the main process and reaches the agent's keeper. The guest
 is asked only to thaw the helper, which a publish the last server did not
-finish may have left held still. A helper it cannot
+finish may have left held still; finding the guest and the thaw have the
+limits an end gives them. A helper it cannot
 take up, because the host is paused, asleep or ending, the links fail or
-the keeper does not answer, ends as interrupted by the end above, which
-parks its work and frees the place, and waits while the guest does not
-answer.
+the keeper or the guest does not answer, ends as interrupted by the end
+above, which parks its work and frees the place, and waits while the
+guest does not answer. An end the last server left waiting is taken over
+as it was recorded; the session's end knows it as the end of the helper
+in its VM by the helper's ID, ends the helper under that run's lock and
+makes the waiting end due.
 
 The VM runtime starts no process of a helper whose environment the VM's
 record does not hold (`ErrNoHelperEnv`), so none ever gets the VM's own
@@ -2515,6 +2586,18 @@ It also ends each place it read as live whose row is still `starting`,
 whatever became of its run (`endLeftStarts`), so a server that stopped
 before it ended such a place ends it at its next start. Until every
 session is taken up, an end beside a session that is not there yet waits.
+A run whose record cannot be read and whose row is `placed` or `ending`
+is not such a start: the run ends as interrupted, its helper is held
+still where the guest answers, and the row and the tree stay for the
+session's end, which commits and parks the tree. Where the server took up
+neither that run nor its session and the session has ended, no end is
+left to close the place: `closeLostPlace` closes that life of it once
+every session is taken up, where the runtime knows no VM of the session
+any more, and a note on the subsession says its work went with the
+sandbox. A row it cannot read the session of stays. So does one whose
+session's VM the runtime still knows, as the helper may be in it: the
+same start takes up that session's end, which ends the helper and then
+removes the VM.
 
 A server that starts over a VM that stopped gives its session, where it
 has a row that is not `removed`, the end that boots the VM, with the

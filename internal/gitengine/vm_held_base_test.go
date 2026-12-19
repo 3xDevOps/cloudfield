@@ -28,6 +28,14 @@ type packingGuest struct {
 	checkout string
 }
 
+func (g packingGuest) Head(context.Context, *guestpb.HeadRequest) (*guestpb.HeadReply, error) {
+	out, err := exec.Command("git", "-C", g.checkout, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return nil, err
+	}
+	return &guestpb.HeadReply{Commit: strings.TrimSpace(string(out))}, nil
+}
+
 // Stage stages nothing: it reports the checkout's HEAD and its tree.
 func (g packingGuest) Stage(context.Context, *guestpb.StageRequest) (*guestpb.StageReply, error) {
 	out, err := exec.Command("git", "-C", g.checkout, "rev-parse", "HEAD^{tree}", "HEAD").Output()

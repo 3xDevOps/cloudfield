@@ -2,10 +2,20 @@ package gitengine
 
 import (
 	"context"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
 func TestASubsessionsBranchIsPublishedFromItsSessionsCheckout(t *testing.T) {
@@ -42,5 +52,70 @@ func TestASubsessionsBranchIsPublishedFromItsSessionsCheckout(t *testing.T) {
 	}
 	if at := gitOutput(t, r.repo, "rev-parse", "refs/heads/main"); at != r.base {
 		t.Fatalf("main moved to %s", at)
+	}
+}
+
+// silentHead is a git service that answers no read of a checkout's HEAD.
+type silentHead struct {
+	guestpb.UnimplementedGitServer
+}
+
+func (silentHead) Head(ctx context.Context, _ *guestpb.HeadRequest) (*guestpb.HeadReply, error) {
+	<-ctx.Done()
+	return nil, status.FromContextError(ctx.Err()).Err()
+}
+
+// A publish whose caller has no deadline, as an end's, does not wait on a
+// session's git service that does not answer: finding the service and
+// reading the checkout's HEAD share one limit.
+func TestASubsessionsPublishDoesNotWaitOnAGitServiceThatDoesNotAnswer(t *testing.T) {
+	for name, found := range map[string]bool{"the service is not found": false, "HEAD is not read": true} {
+		t.Run(name, func(t *testing.T) {
+			r := started(t)
+			const sub domain.RunID = "sub1"
+			if err := r.e.writeRunMeta(sub, runMeta{Workspace: "ws", Base: r.base, BaseBranch: "main", Branch: "cloudfield/run-sub1", VM: true}); err != nil {
+				t.Fatal(err)
+			}
+			r.e.vmRecordStep = 100 * time.Millisecond
+			r.e.cfg.VM.Guest = func(ctx context.Context, _ domain.RunID) (*guest.Git, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			if found {
+				sockDir, err := os.MkdirTemp("", "vs")
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+				socket := filepath.Join(sockDir, "vsock.sock")
+				listener, err := net.Listen("unix", socket)
+				if err != nil {
+					t.Fatal(err)
+				}
+				srv := grpc.NewServer()
+				guestpb.RegisterGitServer(srv, silentHead{})
+				go func() { _ = srv.Serve(vsockListener{listener}) }()
+				t.Cleanup(srv.Stop)
+				client, err := guest.DialGit(socket)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = client.Close() })
+				r.e.cfg.VM.Guest = func(context.Context, domain.RunID) (*guest.Git, error) { return client, nil }
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := r.e.PublishHelperBranch(context.Background(), sub, baseRun, r.base)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.DeadlineExceeded) && status.Code(err) != codes.DeadlineExceeded {
+					t.Fatalf("publish = %v, want it to end at its limit", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the publish still waits on the git service")
+			}
+		})
 	}
 }

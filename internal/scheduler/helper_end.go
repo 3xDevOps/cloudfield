@@ -114,15 +114,18 @@ func (e helperEnder) end(ctx context.Context, slot *store.HelperSlot, trees []st
 	}
 	if err := e.call(ctx, e.limits.Quiesce, func(ctx context.Context) error { return e.guest.QuiesceHelper(ctx, ref) }); err != nil {
 		err = fmt.Errorf("%w: %w", errQuiesce, err)
-		thawErr := e.call(ctx, e.limits.Thaw, func(ctx context.Context) error { return e.guest.FreezeHelper(ctx, ref, false) })
+		thawErr, rowErr := e.thaw(ctx, slot, ref)
 		if thawErr == nil && placed {
 			thawErr = e.slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperPlaced, e.now(), store.HelperEnding)
 		}
-		return helperEnded{}, errors.Join(err, thawErr)
+		return helperEnded{}, errors.Join(err, thawErr, rowErr)
 	}
 	var ended helperEnded
 	for i, key := range trees {
 		parked, discarded, err := e.park(ctx, ref, key, discard)
+		// Until a thaw the guest answers a park with what an earlier one
+		// of this quiesce answered, whichever way that one was asked.
+		discarded = discarded || slot.LeftBehind
 		if parkRefused(err) {
 			err = fmt.Errorf("%w: %w", errUnsaved, err)
 		}
@@ -155,6 +158,21 @@ func (e helperEnder) end(ctx context.Context, slot *store.HelperSlot, trees []st
 	}
 	e.unlink(ports)
 	return ended, e.slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, e.now(), store.HelperEnding)
+}
+
+// thaw thaws slot's helper. A thawed helper's tree still holds what a park
+// left behind, and the guest answers the next park anew, so the row stops
+// saying so, also for a later try. rowErr is that write's: the helper runs
+// again whatever it is.
+func (e helperEnder) thaw(ctx context.Context, slot *store.HelperSlot, ref guest.HelperRef) (thawErr, rowErr error) {
+	thawErr = e.call(ctx, e.limits.Thaw, func(ctx context.Context) error { return e.guest.FreezeHelper(ctx, ref, false) })
+	if thawErr != nil || !slot.LeftBehind {
+		return thawErr, nil
+	}
+	if rowErr = e.slots.SetHelperSlotParked(ctx, slot.Run, slot.Incarnation, slot.Head, slot.KeptRef, false, e.now()); rowErr == nil {
+		slot.LeftBehind = false
+	}
+	return nil, rowErr
 }
 
 // parkRefused reports the guest's answer that it does not park a tree as
