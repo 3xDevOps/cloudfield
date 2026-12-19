@@ -212,7 +212,7 @@ describe('Memory as files', () => {
     show([{ ...edit, from_version: 2, patch }])
     await screen.findByRole('heading', { name: 'Memory as files' })
     pickZip({ [edit.path]: 'x' })
-    const row = (await screen.findByRole('dialog')).querySelector<HTMLElement>('[data-push-row="lessons/flaky-ci.md"]')!
+    const row = await previewRow(edit.path)
     expect(await within(row).findByText(/shareable → mine/)).toBeDefined()
     fireEvent.click(within(row).getByRole('button', { name: 'Show header lines' }))
     expect(within(row).getByText('-share: shareable')).toBeDefined()
