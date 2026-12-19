@@ -466,6 +466,13 @@ func TestACommitTheVMStartsNoProcessForSpendsASavingEndsTries(t *testing.T) {
 	rt.mu.Unlock()
 	calls := len(vms.guest.made())
 	_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
+	// Kill answers at its answer time, which can come before the try ends.
+	e.sched.mu.Lock()
+	trying := e.sched.runs[parent.ID].endDone
+	e.sched.mu.Unlock()
+	if trying != nil {
+		<-trying
+	}
 	e.sched.mu.Lock()
 	end := e.sched.runs[parent.ID].end
 	e.sched.mu.Unlock()
