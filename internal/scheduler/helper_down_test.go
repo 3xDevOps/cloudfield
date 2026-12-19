@@ -12,6 +12,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // newHelperVMEnv is newHelperEnv over session VMs whose checkouts are in
@@ -139,7 +141,7 @@ func TestAWaitingEndWhoseVMStoppedBootsItOnItsNextTry(t *testing.T) {
 	vms.guest.mu.Lock()
 	vms.guest.fail = func(call string, made int) error {
 		if call == "park "+tree && made == 0 {
-			return errors.New("guest: the checkout cannot take the branch")
+			return status.Error(codes.FailedPrecondition, "park tree: the tree has uncommitted files")
 		}
 		return nil
 	}

@@ -32,9 +32,10 @@ const endKindEnding = "ending"
 // made. Prefix starts its commit message. Accept is Mark complete's
 // acceptance, written with the status. BootTries counts the boots for its
 // commit that host memory refused, BootError is the last refusal's or
-// failed boot's error. Unsaved counts the tries that could not save the
-// work of a subsession beside the session. Failures counts other failed
-// attempts, RemoveError
+// failed boot's error. Unsaved counts the tries in which the guest refused
+// to save the work of UnsavedOf, a subsession beside the session or the
+// session itself where it is one. Failures counts other failed attempts,
+// RemoveError
 // holds the latest error and RetryAt sets the next try. Left marks the end
 // of a sandbox an earlier server kept for a session that had ended. Disk
 // marks a release at the session's disk limit, which freezes the sandbox
@@ -53,6 +54,7 @@ type endIntent struct {
 	BootTries   int              `json:"boot_tries,omitempty"`
 	BootError   string           `json:"boot_error,omitempty"`
 	Unsaved     int              `json:"unsaved,omitempty"`
+	UnsavedOf   domain.RunID     `json:"unsaved_of,omitempty"`
 	Failures    int              `json:"failures,omitempty"`
 	RemoveError string           `json:"remove_error,omitempty"`
 	RetryAt     time.Time        `json:"retry_at,omitzero"`

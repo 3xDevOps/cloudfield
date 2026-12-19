@@ -340,7 +340,7 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 				defer cancel()
 				code, _, errOut, execErr := s.cfg.Runtime.Exec(bounded, hr.HelperID(slot.Host, ref), []string{"/bin/sh", "-c", helperCommitScript, "commit", commit}, s.cfg.WorktreeMount)
 				if execErr == nil && code != 0 {
-					execErr = fmt.Errorf("git exited %d: %s", code, strings.TrimSpace(errOut))
+					execErr = fmt.Errorf("%w: git exited %d: %s", errUnsaved, code, strings.TrimSpace(errOut))
 				}
 				return execErr
 			}
@@ -361,8 +361,10 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 				// parks a tree that was never cut as empty, and refuses
 				// one that holds uncommitted files.
 			default:
-				if !spent {
-					return helperEnded{}, up, fmt.Errorf("%w: commit it in its tree: %w", errUnsaved, err)
+				// Only git's own refusal spends a try and, with the tries
+				// spent, goes on to the park that leaves files behind.
+				if !errors.Is(err, errUnsaved) || !spent {
+					return helperEnded{}, up, fmt.Errorf("commit it in its tree: %w", err)
 				}
 			}
 		}
@@ -446,12 +448,12 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 				slog.Warn("scheduler: stop the agent of a subsession whose session ends", "run", slot.Run, "error", stopErr)
 			}
 		}
-		ended, up, err := s.endHelperWhere(ctx, slot.Run, commit, lost, cleanupRetry{attempts: intent.Unsaved}.spent())
+		ended, up, err := s.endHelperWhere(ctx, slot.Run, commit, lost, intent.unsavedSpent(slot.Run))
 		if helper != nil {
 			helper.lifecycleMu.Unlock()
 		}
 		if err != nil {
-			s.countUnsaved(entry, err)
+			s.countUnsaved(entry, slot.Run, err)
 			s.retryEnd(entry, fmt.Errorf("end subsession %s, which runs beside the session: %w", slot.Run, err))
 			return false
 		}

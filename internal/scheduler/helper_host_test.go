@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,6 +30,30 @@ func withHelper(t *testing.T) (e *testEnv, rt *acpRuntime, vms *fakeHelperVMs, p
 	e.opened(t, child.ID)
 	waitItems(t, e.sched, child.ID, "the subsession's turn", turnEnded("end_turn", 1))
 	return e, rt, vms, parent, child
+}
+
+// endAgain makes the waiting end of run due, runs it and returns the end
+// as that try left it: nil once the run has ended.
+func (e *testEnv) endAgain(t *testing.T, run domain.RunID) *endIntent {
+	t.Helper()
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	e.sched.mu.Unlock()
+	if entry == nil {
+		t.Fatalf("run %s has no end to run again", run)
+	}
+	e.sched.updateEnd(entry, func(i *endIntent) { i.RetryAt = time.Time{} })
+	e.sched.mu.Lock()
+	done := e.sched.goEndLocked(entry)
+	e.sched.mu.Unlock()
+	<-done
+	e.sched.mu.Lock()
+	defer e.sched.mu.Unlock()
+	if e.sched.runs[run] != entry || entry.end == nil {
+		return nil
+	}
+	end := *entry.end
+	return &end
 }
 
 // A session that ends with a subsession beside it ends the subsession
@@ -93,7 +118,7 @@ func TestASubsessionThatCannotBeParkedHoldsItsSessionsEnd(t *testing.T) {
 	vms.guest.mu.Lock()
 	vms.guest.fail = func(call string, _ int) error {
 		if strings.HasPrefix(call, "park ") {
-			return errors.New("guest: the checkout cannot take the branch")
+			return status.Error(codes.FailedPrecondition, "park tree: the tree has uncommitted files")
 		}
 		return nil
 	}
@@ -223,7 +248,7 @@ func TestASessionsEndDoesNotWaitOnAHelperWhoseStartDidNotFinish(t *testing.T) {
 	vms.guest.mu.Lock()
 	vms.guest.fail = func(call string, _ int) error {
 		if call == "park "+string(child.ID) {
-			return errors.New("guest: the tree has uncommitted files")
+			return status.Error(codes.FailedPrecondition, "park tree: the tree has uncommitted files")
 		}
 		return nil
 	}
@@ -313,7 +338,7 @@ func TestASavingEndLeavesNothingBehindUntilItsTriesAreSpent(t *testing.T) {
 	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
 	vms.guest.fail = func(call string, _ int) error {
 		if call == "park "+tree {
-			return errors.New("guest: the tree has uncommitted files")
+			return status.Error(codes.FailedPrecondition, "park tree: the tree has uncommitted files")
 		}
 		return nil
 	}
@@ -333,12 +358,16 @@ func TestASavingEndLeavesNothingBehindUntilItsTriesAreSpent(t *testing.T) {
 		t.Fatalf("the session's end = %+v, want one that waits for its next try", entry)
 	}
 
+	for try := 2; try <= captureTries; try++ {
+		if end := e.endAgain(t, parent.ID); end == nil || end.Unsaved != try || end.UnsavedOf != child.ID {
+			t.Fatalf("the session's end after try %d = %+v, want it to wait with that many tries counted for the subsession", try, end)
+		}
+	}
+	if got := vms.guest.made(); slices.Contains(got, "park-discard "+tree) {
+		t.Fatalf("guest calls before the tries are spent = %v, want no park that leaves files behind", got)
+	}
 	sub := e.subscribe(t)
-	e.sched.updateEnd(entry, func(i *endIntent) { i.Unsaved, i.RetryAt = captureTries, time.Time{} })
-	e.sched.mu.Lock()
-	done := e.sched.goEndLocked(entry)
-	e.sched.mu.Unlock()
-	<-done
+	e.endAgain(t, parent.ID)
 	if got, want := vms.guest.made(), []string{"park " + tree, "park-discard " + tree, "copy", "remove"}; !slices.Equal(got[len(got)-len(want):], want) {
 		t.Fatalf("guest calls of the end whose tries are spent = %v, want it to end with %v", got, want)
 	}
@@ -354,7 +383,8 @@ func TestASavingEndLeavesNothingBehindUntilItsTriesAreSpent(t *testing.T) {
 }
 
 // A commit that fails in a helper's tree holds a saving end, which tries
-// again, and nothing is left behind.
+// again, and nothing is left behind. Each such try is one of those the
+// end has: once they are spent the tree is parked as it is.
 func TestACommitThatFailsHoldsASavingEnd(t *testing.T) {
 	t.Parallel()
 	e, rt, vms, parent, child := withHelper(t)
@@ -377,8 +407,117 @@ func TestACommitThatFailsHoldsASavingEnd(t *testing.T) {
 	e.sched.mu.Lock()
 	end := e.sched.runs[parent.ID].end
 	e.sched.mu.Unlock()
-	if end == nil || end.Failures != 1 || !strings.Contains(end.RemoveError, "git exited 128") {
-		t.Fatalf("the session's end = %+v, want one that waits for its next try with git's error", end)
+	if end == nil || end.Failures != 1 || end.Unsaved != 1 || !strings.Contains(end.RemoveError, "git exited 128") {
+		t.Fatalf("the session's end = %+v, want one that waits for its next try with git's error, counted", end)
+	}
+	for try := 2; try <= captureTries; try++ {
+		if end = e.endAgain(t, parent.ID); end == nil || end.Unsaved != try {
+			t.Fatalf("the session's end after try %d = %+v, want it to wait with that many tries counted", try, end)
+		}
+	}
+	if got := vms.guest.made()[calls:]; len(got) != 0 {
+		t.Fatalf("guest calls before the tries are spent = %v, want none", got)
+	}
+	e.endAgain(t, parent.ID)
+	if got, want := vms.guest.made()[calls:], []string{"quiesce", "park " + string(child.ID), "copy", "remove"}; !slices.Equal(got, want) {
+		t.Fatalf("guest calls of the end whose tries are spent = %v, want %v", got, want)
+	}
+}
+
+// A try in which the guest was not reached, at the commit or at the park,
+// is not one of those a saving end has: after six of them, the guest's
+// first refusal still holds the end and leaves nothing behind.
+func TestATryThatDidNotReachTheGuestSpendsNoneOfASavingEndsTries(t *testing.T) {
+	t.Parallel()
+	for _, at := range []string{"commit", "park"} {
+		t.Run(at, func(t *testing.T) {
+			t.Parallel()
+			e, rt, vms, parent, child := withHelper(t)
+			tree := string(child.ID)
+			var refuses atomic.Bool
+			unreachable := status.Error(codes.Unavailable, "the guest does not answer")
+			rt.mu.Lock()
+			rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+				if at == "commit" && slices.Contains(argv, helperCommitScript) && !refuses.Load() {
+					return 0, "", unreachable
+				}
+				return 0, "", nil
+			}
+			rt.mu.Unlock()
+			vms.guest.mu.Lock()
+			vms.guest.fail = func(call string, _ int) error {
+				switch {
+				case call != "park "+tree:
+					return nil
+				case refuses.Load():
+					return status.Error(codes.FailedPrecondition, "park tree: the tree has uncommitted files")
+				case at == "park":
+					return unreachable
+				}
+				return nil
+			}
+			vms.guest.mu.Unlock()
+			_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
+			for range captureTries {
+				if end := e.endAgain(t, parent.ID); end == nil || end.Unsaved != 0 {
+					t.Fatalf("the session's end after a try that did not reach the guest = %+v, want it to wait with no try counted", end)
+				}
+			}
+			refuses.Store(true)
+			if end := e.endAgain(t, parent.ID); end == nil || end.Unsaved != 1 {
+				t.Fatalf("the session's end after the guest's first refusal = %+v, want it to wait with one try counted", end)
+			}
+			if got := vms.guest.made(); slices.Contains(got, "park-discard "+tree) {
+				t.Fatalf("guest calls = %v, want no park that leaves files behind", got)
+			}
+		})
+	}
+}
+
+// Each subsession beside a session has its own tries: the first one's,
+// once spent, leave the second's untouched.
+func TestEachSubsessionBesideASessionHasItsOwnTriesToSave(t *testing.T) {
+	t.Parallel()
+	e, _, vms, parent, first := withHelper(t)
+	second, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, second.ID)
+	waitItems(t, e.sched, second.ID, "the second subsession's turn", turnEnded("end_turn", 1))
+	vms.guest.mu.Lock()
+	vms.guest.fail = func(call string, _ int) error {
+		if call == "park "+string(first.ID) || call == "park "+string(second.ID) {
+			return status.Error(codes.FailedPrecondition, "park tree: the tree has uncommitted files")
+		}
+		return nil
+	}
+	vms.guest.mu.Unlock()
+	_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
+	discards := func() (n int) {
+		for _, call := range vms.guest.made() {
+			if strings.HasPrefix(call, "park-discard ") {
+				n++
+			}
+		}
+		return n
+	}
+	var end *endIntent
+	for discards() == 0 {
+		if end = e.endAgain(t, parent.ID); end == nil {
+			t.Fatal("the session ended before both subsessions' tries were spent")
+		}
+	}
+	if discards() != 1 || end.Unsaved != 1 {
+		t.Fatalf("%d trees were parked with files left behind and the end = %+v; want one tree, and one try counted for the other subsession", discards(), end)
+	}
+	for try := 2; try <= captureTries; try++ {
+		if end = e.endAgain(t, parent.ID); end == nil || end.Unsaved != try || discards() != 1 {
+			t.Fatalf("the session's end after try %d for the other subsession = %+v with %d trees left behind; want it to wait", try, end, discards())
+		}
+	}
+	if end = e.endAgain(t, parent.ID); end != nil || discards() != 2 {
+		t.Fatalf("the session's end = %+v with %d trees left behind; want it ended with both", end, discards())
 	}
 }
 
@@ -405,7 +544,7 @@ func TestAFailedThawLeavesNothingBehind(t *testing.T) {
 		case call == "thaw" && n == 0:
 			return errors.New("guest: thaw the helper: deadline exceeded")
 		case call == "park "+tree && n == 0:
-			return errors.New("guest: the tree has uncommitted files")
+			return status.Error(codes.FailedPrecondition, "park tree: the tree has uncommitted files")
 		}
 		return nil
 	}

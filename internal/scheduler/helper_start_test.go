@@ -22,6 +22,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // fakeHelperVMs reaches one fake guest for every session. A helper's main
@@ -373,7 +375,7 @@ func TestASessionsEndLeavesBehindWhatAnEarlierServersSubsessionDidNotCommit(t *t
 	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
 	vms.guest.fail = func(call string, _ int) error {
 		if call == "park "+tree {
-			return errors.New("guest: the tree has uncommitted files")
+			return status.Error(codes.FailedPrecondition, "park tree: the tree has uncommitted files")
 		}
 		return nil
 	}

@@ -77,8 +77,10 @@ type helperEnded struct {
 	NoVM bool
 }
 
-// errUnsaved is an end that stopped because the helper's work could not be
-// saved: its commit failed, or the guest refused to park a tree as it is.
+// errUnsaved is an end that stopped because the guest refused to save the
+// helper's work: git ended the commit with an error, or the guest refused
+// to park a tree as it is. A call that did not reach the guest, or that
+// its limit cut short, is not one: nothing says what the guest holds.
 var errUnsaved = errors.New("the subsession's work is not saved")
 
 // errQuiesce is an end that stopped before anything of the helper was
@@ -114,8 +116,11 @@ func (e helperEnder) end(ctx context.Context, slot *store.HelperSlot, trees []st
 	var ended helperEnded
 	for i, key := range trees {
 		parked, discarded, err := e.park(ctx, ref, key, discard)
+		if parkRefused(err) {
+			err = fmt.Errorf("%w: %w", errUnsaved, err)
+		}
 		if err != nil {
-			return ended, fmt.Errorf("%w: %w", errUnsaved, err)
+			return ended, err
 		}
 		ended.Discarded = ended.Discarded || discarded
 		if parked.Dropped {
@@ -140,15 +145,22 @@ func (e helperEnder) end(ctx context.Context, slot *store.HelperSlot, trees []st
 	return ended, e.slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, e.now(), store.HelperEnding)
 }
 
+// parkRefused reports the guest's answer that it does not park a tree as
+// it is.
+func parkRefused(err error) bool {
+	return status.Code(err) == codes.FailedPrecondition
+}
+
 // park parks one tree, first without discard so that the checkout takes
-// the work wherever it can. It reports a park that needed discard.
+// the work wherever it can. It reports a park that needed discard, which
+// is made only after the guest refused the first.
 func (e helperEnder) park(ctx context.Context, ref guest.HelperRef, key string, discard bool) (guest.Parked, bool, error) {
 	var parked guest.Parked
 	err := e.call(ctx, e.limits.Park, func(ctx context.Context) (err error) {
 		parked, err = e.git.Park(ctx, ref, key, false)
 		return err
 	})
-	if err == nil || !discard || ctx.Err() != nil {
+	if !discard || !parkRefused(err) || ctx.Err() != nil {
 		return parked, false, err
 	}
 	err = e.call(ctx, e.limits.Park, func(ctx context.Context) (err error) {

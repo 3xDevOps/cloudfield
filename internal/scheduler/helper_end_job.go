@@ -72,13 +72,25 @@ func (s *Scheduler) endHelpersBeside(ctx context.Context, entry *supervised, int
 	return s.endHelpersOf(ctx, entry, intent, false)
 }
 
-// countUnsaved counts, on entry's end, a try that could not save a
-// helper's work. Only these spend the tries after which an end leaves
-// uncommitted files behind: a try that waited on anything else does not.
-func (s *Scheduler) countUnsaved(entry *supervised, err error) {
+// countUnsaved counts, on entry's end, a try in which the guest refused to
+// save the work of helper. Only these spend the tries after which an end
+// leaves uncommitted files behind: a try that waited on anything else
+// does not. Each helper has its own tries.
+func (s *Scheduler) countUnsaved(entry *supervised, helper domain.RunID, err error) {
 	if errors.Is(err, errUnsaved) {
-		s.updateEnd(entry, func(i *endIntent) { i.Unsaved++ })
+		s.updateEnd(entry, func(i *endIntent) {
+			if i.UnsavedOf != helper {
+				i.UnsavedOf, i.Unsaved = helper, 0
+			}
+			i.Unsaved++
+		})
 	}
+}
+
+// unsavedSpent reports that the end has spent its tries to save the work
+// of helper.
+func (i *endIntent) unsavedSpent(helper domain.RunID) bool {
+	return i.UnsavedOf == helper && cleanupRetry{attempts: i.Unsaved}.spent()
 }
 
 // helperEndsDue makes the ends of the helpers beside host that wait to try
@@ -109,9 +121,9 @@ func (s *Scheduler) endHelperSandbox(ctx context.Context, entry *supervised, int
 	if intent.Step == protocol.SandboxStepSave {
 		commit = intent.Prefix + taskLine(entry.task)
 	}
-	ended, up, err := s.endHelperWhere(ctx, entry.runID, commit, false, cleanupRetry{attempts: intent.Unsaved}.spent())
+	ended, up, err := s.endHelperWhere(ctx, entry.runID, commit, false, intent.unsavedSpent(entry.runID))
 	if err != nil {
-		s.countUnsaved(entry, err)
+		s.countUnsaved(entry, entry.runID, err)
 		s.retryEnd(entry, fmt.Errorf("end the subsession beside session %s: %w", entry.helper.host, err))
 		return false
 	}
