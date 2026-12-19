@@ -129,6 +129,7 @@ async function phoneShots(browser: Browser, planted: Planted, title: RegExp, but
 test('a parked checkout shows its member the reason, with Resume, Export and Discard', async ({ page, aether, browser }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const planted = await plant(aether, { parked: [parked] }, { state: 'none', released_at: ago(20) })
+  await page.clock.setFixedTime(new Date(Date.parse(parked.at) + 20 * 60_000))
   await show(page, planted)
   const session = page.getByRole('main')
   const summary = box(page).getByRole('button', { name: /Checkout parked.*3\.0 GB kept on the server/ })
