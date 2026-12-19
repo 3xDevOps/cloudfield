@@ -143,9 +143,20 @@ func savedBaseRef(run domain.RunID, base string) string {
 // repository when the session is deleted, unless the session's private
 // archive is there: its packs leave the fork out and go on needing it.
 func (e *Engine) forgetForkPoint(ctx context.Context, key domain.RunID) error {
+	run, _ := domain.ParentRun(key)
 	meta, err := e.readRunMeta(key)
 	if errors.Is(err, ErrRunMetadataNotFound) {
-		return nil
+		// The checkout's removal took its record. Its store, which stays
+		// until now, borrows the workspace repository the archive is beside.
+		store, storeErr := e.snapshotStorePath(key)
+		if storeErr != nil {
+			return storeErr
+		}
+		repo, repoErr := e.borrowedRepo(store)
+		if repoErr != nil || repo == "" {
+			return repoErr
+		}
+		return e.pruneCarries(ctx, savedRepo(repo, run), key)
 	}
 	if err != nil {
 		return err
@@ -157,7 +168,6 @@ func (e *Engine) forgetForkPoint(ctx context.Context, key domain.RunID) error {
 	if err != nil {
 		return err
 	}
-	run, _ := domain.ParentRun(key)
 	archive := savedRepo(repo, run)
 	if _, err = os.Stat(archive); err == nil {
 		return e.pruneCarries(ctx, archive, key)

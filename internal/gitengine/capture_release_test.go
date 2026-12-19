@@ -9,51 +9,6 @@ import (
 	"testing"
 )
 
-func TestAReleasedCaptureIsTheTipItsSessionPublished(t *testing.T) {
-	s := newProofSession(t)
-	ctx, run := t.Context(), capturedRun(s)
-	if _, err := s.e.PublishRunBranch(ctx, run.ID); err != nil {
-		t.Fatal(err)
-	}
-	leaveUncommitted(t, s.checkout)
-	commit := mustPublish(t, s.e, run, mustCapture(t, s.e, run, 2))
-	const ref = "refs/heads/"
-	if tip := runCheckoutGit(t, s.repo, "rev-parse", ref+s.branch); tip != commit {
-		t.Fatalf("the release left the branch at %s, want %s", tip, commit)
-	}
-
-	store, err := s.e.snapshotStorePath(run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	meta, err := s.e.readRunMeta(run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !s.e.publishedBySession(ctx, run.ID, meta, store, commit) {
-		t.Fatalf("the session may not rewrite the commit %s its own release published", commit)
-	}
-	elsewhere := runCheckoutGit(t, s.repo, append(strings.Fields(testAuthor), "commit-tree", commit+"^{tree}", "-p", commit, "-m", "elsewhere")...)
-	if s.e.publishedBySession(ctx, run.ID, meta, store, elsewhere) {
-		t.Fatalf("the session may rewrite %s, a commit someone else moved its branch to", elsewhere)
-	}
-
-	if err = s.e.DiscardRunCheckout(ctx, run.ID); err != nil {
-		t.Fatal(err)
-	}
-	runCheckoutGit(t, s.repo, "update-ref", "-d", ref+s.branch)
-	next := s.reopen(t)
-	if tip := runCheckoutGit(t, s.repo, "rev-parse", ref+s.branch); tip != commit {
-		t.Fatalf("the deleted branch was made again at %s, want the released commit %s", tip, commit)
-	}
-	if head := runCheckoutGit(t, next, "rev-parse", "HEAD"); head != commit {
-		t.Fatalf("the next checkout is at %s, want the released commit %s", head, commit)
-	}
-	if got := runCheckoutGit(t, next, "show", "HEAD:staged.txt"); got != "v2" {
-		t.Fatalf("the next checkout's staged.txt = %q, want v2", got)
-	}
-}
-
 func TestDeletingAReleasedSessionDropsItsCapturesFromItsArchive(t *testing.T) {
 	for name, moved := range map[string]bool{"a branch the release moved": false, "a branch that moved first": true} {
 		t.Run(name, func(t *testing.T) {

@@ -315,37 +315,37 @@ func readCapture(archive string, key domain.RunID, digest string) (m captureMani
 // holds every object of it, and that its carry is of the same capture and
 // HEAD and verifies too.
 func (e *Engine) verifiedCapture(ctx context.Context, key domain.RunID, archive, digest string) (captureManifest, error) {
-	fail := func(err error) (captureManifest, error) {
-		return captureManifest{}, fmt.Errorf("gitengine: verify the capture %s of session %s: %w", digest, key, err)
+	fail := func(err error) error {
+		return fmt.Errorf("gitengine: verify the capture %s of session %s: %w", digest, key, err)
 	}
 	m, err := readCapture(archive, key, digest)
 	if err != nil {
-		return fail(err)
+		return captureManifest{}, fail(err)
 	}
 	pinned, err := e.refTip(ctx, archive, capturePrefix(key)+digest+captureTree)
 	if err != nil {
-		return fail(err)
+		return captureManifest{}, fail(err)
 	}
 	if pinned != m.Tree {
-		return fail(fmt.Errorf("the archive does not hold tree %s under the capture", m.Tree))
+		return captureManifest{}, fail(fmt.Errorf("the archive does not hold tree %s under the capture", m.Tree))
 	}
 	work, err := e.verifiedCarry(ctx, key, archive, m.Carry)
 	if err != nil {
-		return fail(err)
+		return captureManifest{}, fail(err)
 	}
 	if work.Capture == nil || !sameCapture(*work.Capture, m.Capture) || work.Head != m.Head || work.Base != m.Base {
-		return fail(errors.New("its carry is of another capture"))
+		return captureManifest{}, fail(errors.New("its carry is of another capture"))
 	}
 	reader, err := e.archiveReader(ctx, key, archive)
 	if err != nil {
-		return fail(err)
+		return captureManifest{}, fail(err)
 	}
 	defer func() { _ = os.RemoveAll(reader) }()
 	if kind := e.objectType(ctx, reader, m.Tree); kind != "tree" {
-		return fail(fmt.Errorf("%s is a %q, not a tree", m.Tree, kind))
+		return captureManifest{}, fail(fmt.Errorf("%s is a %q, not a tree", m.Tree, kind))
 	}
 	if _, err = e.gitInput(ctx, reader, append(e.gitEnv(), "GIT_NO_REPLACE_OBJECTS=1"), []byte(m.Tree+"\n"), "rev-list", "--objects", "--quiet", "--stdin"); err != nil {
-		return fail(err)
+		return captureManifest{}, fail(err)
 	}
 	return m, nil
 }
@@ -520,17 +520,61 @@ func (e *Engine) publishCapturedCommit(ctx context.Context, c captured, commit s
 	if err != nil {
 		return err
 	}
+	if ref != c.m.Ref {
+		return nil
+	}
+	if tip == commit {
+		// A release that stopped after the move left the record to this one.
+		return e.recordPublished(ctx, c, commit)
+	}
 	// Only the branch and tip the capture read are moved: a branch since
 	// renamed, deleted, rewound or advanced is someone's later choice. The
 	// archive borrows the workspace repository, so it holds both commits.
-	if ref != c.m.Ref || tip == "" || tip != c.m.Tip || tip == commit || !e.isAncestor(ctx, c.archive, tip, commit) {
+	if tip == "" || tip != c.m.Tip || !e.isAncestor(ctx, c.archive, tip, commit) {
 		return nil
 	}
 	bound, err := e.workspaceBound(ctx, c.repo, defaultPublishBound)
 	if err != nil {
 		return err
 	}
-	after, err := e.publishPack(ctx, c.key, c.meta.Workspace, c.repo, c.archive, ref, commit, tip, bound, true, true)
+	// The import is a second copy of the capture, so it holds its share of
+	// the free disk as a publish from a VM's store does.
+	need, err := e.importSize(ctx, c.repo, c.archive, commit)
+	if err != nil {
+		return fmt.Errorf("gitengine: release session %s: size its import: %w", c.key, err)
+	}
+	limit := bound
+	if c.meta.VM {
+		limit = min(bound, maxVMHistoryBytes)
+	}
+	want := min(need, limit)
+	grant, err := e.reserveVMReceive(c.repo, want)
+	if err != nil {
+		return fmt.Errorf("gitengine: release session %s: %w", c.key, err)
+	}
+	defer func() { e.releaseVMReceive(grant) }()
+	if grant < want {
+		return fmt.Errorf("gitengine: release session %s: %w: its import needs about %d bytes, more than the server's free disk leaves", c.key, ErrSnapshotStorageLimit, want)
+	}
+	after, err := e.publishPack(ctx, c.key, c.meta.Workspace, c.repo, c.archive, ref, commit, tip, grant, true, true)
+	if grant < limit && errors.Is(err, errPackTooLarge) {
+		// The pack writes whole an object the archive keeps as a delta.
+		var more int64
+		if more, err = e.reserveVMReceive(c.repo, limit-grant); err != nil {
+			return fmt.Errorf("gitengine: release session %s: %w", c.key, err)
+		}
+		if grant += more; grant < limit {
+			return fmt.Errorf("gitengine: release session %s: %w: its import needs up to %d bytes, more than the server's free disk leaves", c.key, ErrSnapshotStorageLimit, limit)
+		}
+		after, err = e.publishPack(ctx, c.key, c.meta.Workspace, c.repo, c.archive, ref, commit, tip, limit, true, true)
+	}
+	// publishPack names the tip in the repository it packs from. This one is
+	// the archive, which no publish reads and a deleted session would keep.
+	if named, _ := e.refTip(ctx, c.archive, publishingTipRef); named != "" {
+		if _, dropErr := e.git(ctx, c.archive, "update-ref", "-d", publishingTipRef); dropErr != nil {
+			return errors.Join(err, dropErr)
+		}
+	}
 	if err != nil {
 		// A branch that moved under the publish keeps its new tip.
 		if now, tipErr := e.refTip(ctx, c.repo, ref); tipErr == nil && now != tip {
@@ -541,6 +585,31 @@ func (e *Engine) publishCapturedCommit(ctx context.Context, c captured, commit s
 	e.forgetRefusal(c.key)
 	if after != tip {
 		e.publishBranch(ctx, c.key, tip, after)
+	}
+	if after != commit {
+		return nil
+	}
+	return e.recordPublished(ctx, c, commit)
+}
+
+// recordPublished names commit, which c's workspace repository holds, as
+// the tip c's session published, in the session's store: where a later
+// publish and the session's next checkout read it. Only a store that
+// borrows the repository can name the commit, as a VM's does; the store of
+// a checkout on the server's disk reads that checkout until it is removed.
+func (e *Engine) recordPublished(ctx context.Context, c captured, commit string) error {
+	store, err := e.snapshotStorePath(c.key)
+	if err != nil {
+		return err
+	}
+	if borrowed, borrowErr := e.borrowedRepo(store); borrowErr != nil || borrowed == "" {
+		return borrowErr
+	}
+	lock := e.snapshotLock(c.key)
+	lock.Lock()
+	defer lock.Unlock()
+	if _, err = e.git(ctx, store, "update-ref", publishedTipRef, commit); err != nil {
+		return fmt.Errorf("gitengine: record the tip session %s published: %w", c.key, err)
 	}
 	return nil
 }
