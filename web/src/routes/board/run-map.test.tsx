@@ -345,6 +345,11 @@ it('opens a wide family on a phone at 100% with its parent in view', () => {
   expect(root.right).toBeLessThanOrEqual(bounds.right)
 })
 
+it('names the model and workspace on a card, where a touch screen can read them', () => {
+  render(<RunMap cards={[{ ...card({ model: 'opus' }), workspaceName: 'website' }]} scope={workspace.id} agentNames={{}} />)
+  expect(within(screen.getByRole('article')).getByText('opus / website')).toBeDefined()
+})
+
 it('shows the empty message with no runs, including after a filter removes every run', () => {
   const view = render(<RunMap cards={[]} scope={workspace.id} agentNames={{}} />)
   expect(screen.getByText('No sessions in this view.')).toBeDefined()

@@ -249,6 +249,21 @@ describe('board columns', () => {
     expect(cardOf('still going').getByText('+12')).toBeDefined()
   })
 
+  it('keeps every footer fact in sight: none sits in a box that clips what does not fit', () => {
+    seed([working])
+    useStore.getState().noteDiffSnapshot(working.id, {
+      time: '2026-08-14T10:10:00Z',
+      files: [],
+      notCurrent: { since: '2026-08-14T10:10:00Z', error: 'git diff: exit status 128' },
+    })
+    renderBoard()
+
+    const card = screen.getByRole('button', { name: 'still going' }).closest('article')!
+    for (let box = cardOf('still going').getByText('Diff not current').parentElement; box !== card; box = box!.parentElement) {
+      expect(box!.className).not.toMatch(/overflow-hidden|(^|\s)h-(4\.5|6\.5)(\s|$)/)
+    }
+  })
+
   it('shows the file count alone for a snapshot too large to count', () => {
     seed([working])
     useStore.getState().noteDiffSnapshot(working.id, {
@@ -746,6 +761,34 @@ describe('Finished footer', () => {
     expect(screen.queryByText('landed already')).toBeNull()
     fireEvent.click(toggle)
     expect(screen.getByText('landed already')).toBeDefined()
+  })
+
+  it('keeps the folded Finished group’s menu on its head', async () => {
+    atBoardWidth(600)
+    seed([working, merged])
+    renderBoard()
+
+    expect(screen.getByRole('button', { name: 'Finished 1' }).getAttribute('aria-expanded')).toBe('false')
+    await userEvent.click(screen.getByRole('button', { name: 'More finished-session actions' }))
+    expect(await screen.findByRole('menuitem', { name: 'Archive finished sessions…' })).toBeDefined()
+  })
+
+  it('moves the agent, age, owner and change size of a narrow list row under its title', () => {
+    atBoardWidth(600)
+    const bobs = run({ id: 'run_bob', task: 'bob works', member_id: bob.id, account_member_id: bob.id })
+    seed([bobs])
+    useStore.getState().noteDiffSnapshot(bobs.id, {
+      time: '2026-08-14T10:10:00Z',
+      files: [],
+      notCurrent: { since: '2026-08-14T10:10:00Z', error: 'git diff: exit status 128' },
+    })
+    renderBoard()
+
+    const line = screen.getByRole('button', { name: 'bob works' }).closest('h3')!.parentElement!.nextElementSibling as HTMLElement
+    expect(within(line).getByRole('img', { name: 'claude' })).toBeDefined()
+    expect(within(line).getByRole('img', { name: bob.display_name })).toBeDefined()
+    expect(within(line).getByText('Diff not current')).toBeDefined()
+    expect(line.querySelector('time')).not.toBeNull()
   })
 })
 

@@ -40,6 +40,8 @@ export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwne
   const facts = useSessionFacts(card)
   const needsYou = card.group === 'needs-you'
   const owner = card.owner?.display_name ?? run.member_id
+  // Grows from nothing, so it truncates instead of pushing the change size or a control onto the clipped line.
+  const where = [run.model, card.workspaceName].filter(Boolean).join(' / ')
 
   return (
     <Popover open={replying} onOpenChange={setReplying}>
@@ -56,7 +58,7 @@ export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwne
             <StateBadge tone={facts.tone} mark={facts.mark} title={facts.sentence}>{facts.label}</StateBadge>
             <span className="flex h-4.5 min-w-0 flex-1 flex-wrap items-center gap-x-2 overflow-hidden tabular-nums">
               <RelativeTime compact at={facts.since} />
-              {card.workspaceName && <span className="max-w-full truncate">{card.workspaceName}</span>}
+              {where && <span title={where} className="max-w-fit min-w-0 grow basis-0 truncate">{where}</span>}
               <SessionChanges runId={run.id} />
               <CardControls className="empty:hidden">
                 <Slot name="card:meta" run={run} />

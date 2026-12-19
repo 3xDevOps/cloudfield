@@ -129,7 +129,7 @@ export function Column({
       <section aria-label={column.label} className="flex min-w-0 flex-col">
         <div className="flex h-9 shrink-0 items-center gap-0.5 pt-1">
           {heading}
-          {actions && !folded && <div className="flex shrink-0">{actions}</div>}
+          {actions && <div className="flex shrink-0">{actions}</div>}
         </div>
         {!folded && body}
       </section>

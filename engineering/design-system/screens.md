@@ -23,8 +23,9 @@ Every session in the chosen workspace by state, so a person sees what needs them
   Working mark with "3 working / 1 paused" in `text-ui-sm` `text-muted`, the `U` keycap with "next that needs you"
   while single-key shortcuts are on, then the view's own options at the trailing end: on Map the session count, Show
   older, Show archived and the workspace scope; on Lanes the session count, Show archived, Show, Show finished, Legend,
-  the grouping, the workspace scope and the time window. Its controls are 28px tall, so the row keeps its height
-  from view to view. It is Home's own row, not a frame status bar.
+  the grouping, the workspace scope and the time window. Its controls are 28px tall and its selects fit their value,
+  so the row keeps its height from view to view; under 1024px of row the "next that needs you" words and the Lanes
+  session count give way first. It is Home's own row, not a frame status bar.
 - **Board:** columns Needs you, Working, Finished, 12px under the summary row and 8px apart; every column folds. A
   [card](surfaces.md#cards): agent logo and title (two lines at most); what it asks or does, the live step shimmering;
   the [state badge](status-identity.md#state-badge) only where it adds to the column, age, `+a -d`, the owner's avatar
@@ -46,10 +47,12 @@ Every session in the chosen workspace by state, so a person sees what needs them
   title over the badge (where it adds to the group) and what the session does, then the agent's muted logo and name,
   the owner when not yours, `+a -d`, the age, then any overlap count, the action and Resume, all visible at rest; a
   control never sits under the title, where a finger-sized target would cover it. Columns drop as the list
-  narrows: Agent under 768px, Owner under 672px, Changes under 512px. Groups (Needs you, Finished: review, Working,
-  Finished) fold with a chevron; Finished starts folded. Under 648px of page, Board draws this list.
+  narrows: Agent under 1024px, Owner under 768px, Changes and Age under 512px; what a dropped column held (the agent
+  logo, the owner's avatar, `+a -d`, the age) joins the line under the title. Groups (Needs you, Finished: review,
+  Working, Finished) fold with a chevron, their menu still on the folded head; Finished starts folded. Under 648px of
+  page, Board draws this list.
 - **Map** draws owner frames of session trees in a `--chrome` well; each session is the board card at a fixed size,
-  its badge always shown, with its subsessions' fold. Zoom out, the zoom, zoom in and Fit float at the canvas's bottom
+  its badge always shown, the model and workspace after the age (truncated first), with its subsessions' fold. Zoom out, the zoom, zoom in and Fit float at the canvas's bottom
   right. Live updates never move a node or reset the camera. **Lanes** draws one [lane](surfaces.md#lanes) per session
   on a time axis; a status section's head is its column's mark, name and count.
 - **States:** loading shows two card-shaped [skeletons](surfaces.md#loading) per column after 200ms. With nothing

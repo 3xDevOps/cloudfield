@@ -133,10 +133,9 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
           {facts.description && (facts.live ? <Shimmer text={facts.description} className="block truncate pl-5.25 text-ui-sm" /> : (
             <p className={cn('pl-5.25 text-ui-sm break-words', needsYou ? 'line-clamp-2 text-text' : 'truncate text-muted')}>{facts.description}</p>
           ))}
-          <div className="mt-0.5 flex h-6.5 min-w-0 items-center gap-2 pl-5.25 text-ui-sm text-icon-faint">
+          <div className="mt-0.5 flex min-h-6.5 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-5.25 text-ui-sm text-icon-faint">
             {addsToGroup(card, facts.label, repeats) && <StateBadge tone={facts.tone} mark={facts.mark} label={facts.label} title={facts.sentence}>{facts.label}</StateBadge>}
-            {/* Items that do not fit wrap onto the clipped second line, so they drop whole instead of cutting off. */}
-            <span title={facts.sentence} className="flex h-4.5 min-w-0 flex-1 flex-wrap items-center gap-x-2 overflow-hidden tabular-nums">
+            <span title={facts.sentence} className="flex min-w-0 flex-auto flex-wrap items-center gap-x-2 tabular-nums">
               <RelativeTime compact at={facts.since} />
               {card.workspaceName && <span className="max-w-full truncate">{card.workspaceName}</span>}
               {card.childRuns && <ChildRunCounts summary={card.childRuns} />}
@@ -145,8 +144,10 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
                 <Slot name="card:meta" run={run} />
               </CardControls>
             </span>
-            {facts.owner && <Avatar name={facts.owner.name} color={facts.owner.color} size="header" />}
-            <SessionActions card={card} facts={facts} onReply={() => setReplying(run.id, true)} />
+            <span className="ml-auto flex shrink-0 items-center gap-2 empty:hidden">
+              {facts.owner && <Avatar name={facts.owner.name} color={facts.owner.color} size="header" />}
+              <SessionActions card={card} facts={facts} onReply={() => setReplying(run.id, true)} />
+            </span>
           </div>
         </Card>
       </PopoverAnchor>

@@ -33,7 +33,7 @@ export function SummaryRow({ needsYou, merges = [], failed, failedLeft = 0, work
   const singleKeys = useStore((s) => s.singleKeyShortcuts)
   const waiting = needsYou.length + merges.length
   return (
-    <div className="flex min-h-7 shrink-0 flex-wrap items-center gap-x-2 gap-y-2">
+    <div className="@container flex min-h-7 shrink-0 flex-wrap items-center gap-x-2 gap-y-2">
       <Chip kind="needs-you" cards={needsYou} merges={merges} onPick={onPick} />
       <Chip kind="failed" cards={failed} unread={failedLeft} onPick={onPick} />
       {working + paused > 0 && (
@@ -46,7 +46,7 @@ export function SummaryRow({ needsYou, merges = [], failed, failedLeft = 0, work
       {singleKeys && waiting > 0 && (
         <span className="flex h-7 min-w-0 items-center gap-1.5 px-1 text-ui-sm text-icon-faint coarse:hidden">
           <Kbd>{shortcutLabel('next-needs-you')}</Kbd>
-          <span className="truncate">next that needs you</span>
+          <span className="truncate @max-5xl:sr-only">next that needs you</span>
         </span>
       )}
       {children && <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">{children}</div>}
