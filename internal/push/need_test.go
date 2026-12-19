@@ -74,6 +74,8 @@ func TestNeedOf(t *testing.T) {
 		{name: "carried subsession refused at launch, archived", run: parked(domain.ActivityFailed, "provisioning: "+carriedChild, failedStatus, unopened, archived)},
 		{name: "other launch failure", run: parked(domain.ActivityFailed, "provisioning: create checkout: exit status 128", failedStatus, unseen), want: "Failed, review the result"},
 		{name: "paused", run: parked(needsYou, "blocked: need the staging API key"), paused: true},
+		{name: "a size request is its member's alone", run: &domain.Run{Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning, Activity: domain.ActivityWorking},
+			inputs: []domain.RunInputRequest{{ID: "size-szo-1-mem-1", SessionID: domain.SizeSessionID, Kind: "permission", Title: "asks", Body: "These stop:", For: "mem-1"}}},
 		{name: "reported waiting", run: parked(domain.ActivityWaitingAgents, "waiting on 3 workers", enhanced)},
 		{name: "waiting for CI", run: parked(domain.ActivityWaitingCI, "CI on PR 12", enhanced)},
 		{name: "a message behind a turn, stored by an earlier release", run: parked(needsYou, "wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it", enhanced), want: "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it"},

@@ -56,7 +56,13 @@ func (s *Scheduler) tellLimit(ctx context.Context, workspace domain.WorkspaceID,
 
 // tellEpisode writes the notice of ep, which has none. The message's key is
 // the episode's, so a notice whose record failed is found, not sent twice.
+// A vCPU limit's notice is held back while the session waits on a
+// terminal's exit; TellHeldBack and retellLimits write it once that wait is
+// over, in the past tense when the hold is over too.
 func (s *Scheduler) tellEpisode(ctx context.Context, ep store.LimitEpisode) {
+	if ep.Kind == store.LimitCPU && s.terminalWaitLive(ctx, ep.RunID) {
+		return
+	}
 	c, err := s.RequireCoordination()
 	inbox, ok := c.(interface {
 		NotifyQuiet(ctx context.Context, run domain.RunID, body, key string) (string, error)
@@ -67,6 +73,12 @@ func (s *Scheduler) tellEpisode(ctx context.Context, ep store.LimitEpisode) {
 	notice := memoryLimitNotice
 	if ep.Kind == store.LimitCPU {
 		notice = cpuLimitNotice
+		s.held.mu.Lock()
+		hold, held := s.held.runs[ep.RunID]
+		s.held.mu.Unlock()
+		if !held || hold.limit != ep.Limit {
+			notice = cpuLimitEndedNotice
+		}
 	}
 	id, err := inbox.NotifyQuiet(ctx, ep.RunID, notice(ep.Limit, s.RunCLI(ctx, ep.RunID)), fmt.Sprintf("limit:%s:%d", ep.Kind, ep.Limit))
 	if err == nil && id != "" {
@@ -110,6 +122,12 @@ func memoryLimitNotice(limit int64, cli string) string {
 func cpuLimitNotice(limit int64, cli string) string {
 	return "Held: this session's team is at its " + strconv.FormatFloat(float64(limit)/1000, 'f', -1, 64) + " vCPUs, and has been for " +
 		strconv.Itoa(int(cpuHeldBeforeTold.Minutes())) + " minutes. Nothing failed: commands run slower until the team uses less CPU.\n" +
+		"Next: " + cli + " size"
+}
+
+func cpuLimitEndedNotice(limit int64, cli string) string {
+	return "Held: this session's team was at its " + strconv.FormatFloat(float64(limit)/1000, 'f', -1, 64) + " vCPUs for " +
+		strconv.Itoa(int(cpuHeldBeforeTold.Minutes())) + " minutes on end. Nothing failed: commands ran slower until the team used less CPU.\n" +
 		"Next: " + cli + " size"
 }
 

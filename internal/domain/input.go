@@ -15,8 +15,11 @@ type RunInputRequest struct {
 	SessionID string `json:"session_id"`
 	Kind      string `json:"kind"`
 	Title     string `json:"title,omitempty"`
-	// For is the member a carried session's request waits on.
+	// For is the member a carried session's request or a size request
+	// waits on.
 	For MemberID `json:"for,omitempty"`
+	// Body is a size request's plain text under its title.
+	Body string `json:"body,omitempty"`
 }
 
 // A Default run's sudo command waiting for a person is a "permission"
@@ -35,6 +38,14 @@ const (
 const (
 	CarrySessionID     = "cloudfield-carry"
 	CarryRequestPrefix = "carry-"
+)
+
+// A request to allow a session's size change is a "permission" request with
+// SizeSessionID, an ID starting with SizeRequestPrefix, the options
+// SudoAllow and SudoDeny, a Body, and For naming the one member who answers.
+const (
+	SizeSessionID     = "cloudfield-size"
+	SizeRequestPrefix = "size-"
 )
 
 // RunInputUpdate changes only input state, never execution state. Clear closes
@@ -100,6 +111,9 @@ func validateRunInputRequest(request RunInputRequest) error {
 	}
 	if request.SessionID == CarrySessionID || request.For != "" {
 		return fmt.Errorf("input request session_id %q and for belong to Cloudfield's carry requests", CarrySessionID)
+	}
+	if request.SessionID == SizeSessionID || request.Body != "" {
+		return fmt.Errorf("input request session_id %q and body belong to Cloudfield's size requests", SizeSessionID)
 	}
 	switch request.Kind {
 	case "question", "permission", "form", "extension_ui":

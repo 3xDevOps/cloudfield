@@ -171,6 +171,9 @@ type Config struct {
 	// Carry holds carried sessions' lifts and requests; nil, its methods
 	// answer CodeUnavailable.
 	Carry *carry.Service
+	// Sizes takes answers to requests to allow a session's size change;
+	// nil, they answer CodeUnavailable.
+	Sizes SizeRequests
 	// CarryAnswersOn reports whether assistant-carry-answers is on; nil is
 	// off, and the assistant.carry methods answer CodeUnavailable.
 	CarryAnswersOn func(context.Context) bool

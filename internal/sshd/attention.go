@@ -310,6 +310,10 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 		r.conversationErr = s.cfg.Runs.Sleep(run.ID).ConversationError
 		r.opened = s.cfg.Runs.InputOpened(run.ID)
 		for _, in := range r.inputs {
+			if in.SessionID == domain.SizeSessionID {
+				r.carry = append(r.carry, carryRequest{input: in, since: r.opened[in]})
+				continue
+			}
 			if in.SessionID != domain.CarrySessionID || s.cfg.Carry == nil {
 				continue
 			}
@@ -429,7 +433,7 @@ func (r *attentionRun) startAsked(viewer attentionViewer) bool {
 // in this list by id.
 func (r *attentionRun) firstInput(kinds ...string) *domain.RunInputRequest {
 	for i := range r.inputs {
-		if r.inputs[i].SessionID != domain.SudoSessionID && r.inputs[i].SessionID != domain.CarrySessionID &&
+		if r.inputs[i].SessionID != domain.SudoSessionID && r.inputs[i].For == "" &&
 			slices.Contains(kinds, r.inputs[i].Kind) {
 			return &r.inputs[i]
 		}
@@ -452,7 +456,7 @@ func carryItems(r *attentionRun, viewer attentionViewer) []protocol.AttentionIte
 		if c.input.For != viewer.id {
 			continue
 		}
-		request := &protocol.AttentionRequest{ID: c.input.ID, Kind: c.input.Kind, Title: c.input.Title, Options: carryOptions(c.req.Kind), Carry: true, CarryKind: string(c.req.Kind)}
+		request := &protocol.AttentionRequest{ID: c.input.ID, Kind: c.input.Kind, Title: c.input.Title, Body: c.input.Body, Options: carryOptions(c.req.Kind), Carry: true, CarryKind: string(c.req.Kind)}
 		if viewer.person && c.req.Kind == carry.RequestStart {
 			request.CarryQuestion, request.CarryReason, request.CarryFailed = carry.StartParts(c.req, r.run)
 		}

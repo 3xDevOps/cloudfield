@@ -852,4 +852,33 @@ describe("a carried session's requests on Needs you", () => {
     expect(await merge.findByText(refusal)).toBeDefined()
     expect(merge.queryByText('Answered')).toBeNull()
   })
+  it('shows a size request with its body as plain text, whole, above the two answers', async () => {
+    const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue({ status: 'answered' })
+    onTestFinished(() => respond.mockRestore())
+    const title = "This session's agent asks to restart this session's sandbox at another size."
+    const long = `build-${'x'.repeat(200)}, running`
+    const body = [
+      'From base (8 vCPUs, 16 GiB) to mem-32 (8 vCPUs, 32 GiB).',
+      'Their reason, in their words: "<b>bold</b> [link](https://example.test) `code`"',
+      'These stop:',
+      `- Terminal ${long}`,
+      '- Every other process in the sandbox, and files in memory file systems',
+      'Kept: every file on disk, the checkout and the conversation.',
+    ].join('\n')
+    const size = carried('size-szo-1-mem-1', title, 'Allow', 'Not now')
+    size.request!.body = body
+    const cards = await showNeedsYou([size, carried('carry-merge', mergeTitle, 'Merge', 'Not now')])
+    const card = within(cards.getByText(title).closest('li')!)
+    const shown = card.getByText((_, el) => el?.tagName === 'P' && el.textContent === body)
+    expect(shown.className).toContain('whitespace-pre-wrap')
+    expect(shown.className).toContain('break-words')
+    expect(shown.children).toHaveLength(0)
+    expect(card.queryByRole('link')).toBeNull()
+    expect(card.queryByRole('button', { name: 'Show more' })).toBeNull()
+    // A request without a body, as an older server sends it, shows its title alone.
+    expect(cards.getByText(mergeTitle).closest('li')!.querySelector('p.whitespace-pre-wrap')).toBeNull()
+    card.getByRole('button', { name: 'Allow' })
+    fireEvent.click(card.getByRole('button', { name: 'Not now' }))
+    await waitFor(() => expect(respond).toHaveBeenCalledWith('run_c', 'size-szo-1-mem-1', 'deny-once'))
+  })
 })

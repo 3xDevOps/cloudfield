@@ -105,6 +105,9 @@ type RunWaitStore interface {
 	// RunWaitConditionsOf is RunWaitConditions of each of runs, in one
 	// read; a run with none has no entry.
 	RunWaitConditionsOf(ctx context.Context, runs []domain.RunID) (map[domain.RunID][]*RunWait, error)
+	// RunAwaitsTerminal reports whether run has a pending condition on the
+	// exit of one of its terminals.
+	RunAwaitsTerminal(ctx context.Context, run domain.RunID) (bool, error)
 	// PurgeRegisteredRunWaits deletes the conditions of reports never
 	// applied that were registered before cutoff, with those reports'
 	// receipts, so a retry registers them again.
@@ -279,6 +282,15 @@ func (d *DB) RunWaitConditionsOf(ctx context.Context, runs []domain.RunID) (map[
 		out[wait.OwnerRunID] = append(out[wait.OwnerRunID], wait)
 	}
 	return out, nil
+}
+
+func (d *DB) RunAwaitsTerminal(ctx context.Context, run domain.RunID) (bool, error) {
+	var pending bool
+	if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM watches
+		WHERE owner_run_id = ? AND wait_kind = 'terminal_exit' AND wait_state = 'pending')`, run).Scan(&pending); err != nil {
+		return false, fmt.Errorf("store: read terminal waits of %s: %w", run, err)
+	}
+	return pending, nil
 }
 
 func (d *DB) PurgeRegisteredRunWaits(ctx context.Context, cutoff time.Time) error {

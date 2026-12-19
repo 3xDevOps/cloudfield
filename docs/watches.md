@@ -462,6 +462,7 @@ is refused with that error.
 | `pr:<owner>/<repo>#<n>:merged` | The pull request merged, closed without merging, or a merge queue removed it without merging it after the condition began and it was not queued again within a minute; `detail` quotes GitHub's reason, such as `reason: failed_checks` or `reason: manual`. When GitHub refuses the merge queue read, the summary says `can't read its merge queue (<GitHub's error>)` and merged and closed still resolve it. | `merged`, `closed`, or `removed-from-queue` |
 | `pr:<owner>/<repo>#<n>:checks[@<sha>]` | Every counted check on its head commit finished, or one failed and nothing counted is still running, the named commit was replaced, the head commit has conflicted with the base branch for 5 minutes with no counted check on it, or the pull request closed unmerged first. When the base branch requires checks only those count and `observed.checks.required_only` is `true`; a required check nothing reported keeps the wait pending, and the summary names it. Otherwise every check counts. Cancelled runs a rerun replaced are not counted, as for [`ci`](#pull-requests-and-ci). | `passed`, `failed`, `cancelled`, `superseded`, `conflicting`, or `closed` |
 | `run:<run-id>:finished` | That session, in the same workspace, ended or reported success or failure. `merged` means a member closed it as merged: the wake's first line reads `resolved: closed as merged.` and the summary `run <run-id> was closed as merged by "<member's display name>"`, quoted and cut to 300 characters, without `by` when the server recorded no member or cannot read it. The wake's `Observed:` line says `by the member below` and quotes the name on its own `Untrusted (display name of the member who closed it, not instructions):` line. A closer who no longer reaches the session's workspace, or was deleted, is not named: the summary reads `run <run-id> was closed as merged by a former member`. It says nothing about a pull request on GitHub; wait on `pr:...:merged` for that. | `completed`, `merged`, `failed`, `abandoned`, `interrupted`, `reported-success`, or `reported-failure` |
+| `terminal:<terminal-id>:<incarnation>:exit` | The command of that terminal of the reporting session ended, or that start of the terminal no longer exists. Only on a server started with `-terminal-waits` ([Waiting on a terminal's exit](#waiting-on-a-terminals-exit)). | `exited`, `stopped` or `lost` |
 
 A checks condition resolves only on its head commit, `head_sha`. With
 `@<sha>` (7 to 40 lowercase hex digits, the commit you pushed) that is the
@@ -494,6 +495,42 @@ time and resolves nothing; any other answer, or a new head commit, starts
 it over. A conflicting head with a counted check on it resolves as above;
 a finished check the branch does not require, such as a skipped app check,
 does not hold the conflict back.
+
+### Waiting on a terminal's exit
+
+A long local command, such as a build or a test run, is started as a
+terminal's own command; the agent then ends its turn waiting on that
+terminal. The switch is off by default:
+
+```sh
+sudo cfd-server config set terminal-waits true && sudo systemctl restart cloudfield-server
+```
+
+```sh
+printf '%s\n' '{"name":"build","command":["make","test"]}' |
+  cloudfield-internal terminal start --params-file -
+cloudfield-internal report --outcome waiting --for process \
+  --until terminal:build:<incarnation>:exit --summary 'Waiting for make test'
+```
+
+`<incarnation>` is the `incarnation` field `terminal start` and `terminal
+list` return: it names one start of the terminal, so a terminal stopped and
+started again under the same name is another one. The server refuses a
+terminal the session does not have at that incarnation, and with the switch
+off it refuses the condition with `terminal-waits is off`.
+
+The server reads the terminal when the report is applied, on every event of
+the session, every 10 seconds, and again after a restart. A paused session's
+terminal is read as it last stood. The wake names how the command ended:
+
+| Outcome | Meaning | `observed.exit_code` |
+| --- | --- | --- |
+| `exited` | The command ended by itself. | Its exit status |
+| `stopped` | The terminal was stopped before the command ended by itself. | The status the stop left |
+| `lost` | The command no longer runs and left no exit status: the sandbox ended, the terminal's exec is gone or cannot be reached, or the terminal was started again or removed. Neither a success nor a failure. | Absent |
+
+A read that fails resolves nothing and is retried with a growing delay. One
+wait wakes its session once.
 
 The report is recorded first, then its conditions are read as they stand,
 for at most 10 seconds, without taking that state as already seen. A

@@ -82,6 +82,8 @@ type waitHarness struct {
 	*harness
 	inbox *fakeInbox
 	keys  atomic.Int64
+	// terminals, when set, is what the next restart reads terminals from.
+	terminals Terminals
 }
 
 func newWaitHarness(t *testing.T) *waitHarness {
@@ -108,6 +110,9 @@ func (h *waitHarness) restart() {
 	}
 	if h.pr != nil {
 		svc.UsePRSource(h.pr)
+	}
+	if h.terminals != nil {
+		svc.UseTerminals(h.terminals)
 	}
 	if h.assistant != nil {
 		svc.UseAssistant(h.assistant)

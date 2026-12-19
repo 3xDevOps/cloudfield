@@ -2622,7 +2622,10 @@ What a report does depends on the session:
   Nothing re-prompts the agent when a process finishes. For a pull request,
   its checks or another session, add `--until <condition>` (repeatable, at
   most 4; `until` in `aether_report`): `pr:<owner>/<repo>#<n>:merged`,
-  `pr:<owner>/<repo>#<n>:checks[@<head-sha>]` or `run:<run-id>:finished`.
+  `pr:<owner>/<repo>#<n>:checks[@<head-sha>]`, `run:<run-id>:finished` or,
+  on a server started with `-terminal-waits`,
+  `terminal:<terminal-id>:<incarnation>:exit` for a terminal of the session
+  itself ([watches](watches.md#waiting-on-a-terminals-exit)).
   The server parses each strictly, never the summary, and refuses a bad one
   with `CodeInvalidParams` naming it and the grammar. It also refuses
   `--until` with another outcome, a session that is not in this workspace or

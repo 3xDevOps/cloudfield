@@ -204,9 +204,12 @@ type AttentionQuestion struct {
 // run.input.respond. A standard run's request is answered in its terminal
 // and has no Options.
 type AttentionRequest struct {
-	ID      string            `json:"id"`
-	Kind    string            `json:"kind"`
-	Title   string            `json:"title,omitempty"`
+	ID    string `json:"id"`
+	Kind  string `json:"kind"`
+	Title string `json:"title,omitempty"`
+	// Body is plain text under the title, set only on a request to allow a
+	// session's size change.
+	Body    string            `json:"body,omitempty"`
 	Options []AttentionOption `json:"options,omitempty"`
 	// Schema is the form a question's accept option fills, as values.
 	Schema json.RawMessage `json:"schema,omitempty"`

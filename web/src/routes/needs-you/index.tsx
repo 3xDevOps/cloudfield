@@ -573,6 +573,8 @@ function AttentionCard({ item, focus }: { item: AttentionItem; focus?: object })
             {detail && (
               <Clamped className="mt-1.5 max-h-[5lh]"><CodeBlock className="whitespace-pre-wrap">{detail}</CodeBlock></Clamped>
             )}
+            {/* All of it shows: a person allows only what they can read. */}
+            {item.request?.body && <p className="mt-1.5 text-ui-sm break-words whitespace-pre-wrap text-text">{item.request.body}</p>}
           </>
         )}
         footer={(

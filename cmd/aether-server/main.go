@@ -390,6 +390,7 @@ type serveOptions struct {
 	gitView              *bool
 	limitNotices         *bool
 	sleepWaiting         *bool
+	terminalWaits        *bool
 	stallThreshold       *time.Duration
 	firstEventGrace      *time.Duration
 	streamQuietGrace     *time.Duration
@@ -464,6 +465,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
 	o.limitNotices = fs.Bool("limit-notices", false,
 		"tell a session's agent when the session runs into a limit, such as a process killed for memory, and answer cloudfield-internal size")
+	o.terminalWaits = fs.Bool("terminal-waits", false,
+		"let a session's agent end its turn waiting on the exit of one of the session's terminals (report --until terminal:<id>:<incarnation>:exit)")
 	o.stallThreshold = fs.Duration("stall-threshold", 0,
 		"how long a session may go with no output and no file changes before it parks needs-attention (0 = 10m)")
 	o.firstEventGrace = fs.Duration("first-event-grace", 0,
@@ -637,7 +640,8 @@ func serve(args []string) error {
 
 		GitView: *o.gitView,
 
-		LimitNotices: *o.limitNotices,
+		LimitNotices:  *o.limitNotices,
+		TerminalWaits: *o.terminalWaits,
 
 		// The one place a process is granted the right to replace itself
 		// and to ask systemd for a restart. Nothing else supplies it, so
