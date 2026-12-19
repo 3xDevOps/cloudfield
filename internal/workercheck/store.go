@@ -121,6 +121,10 @@ type VMRecord struct {
 	// under.
 	Grant     string    `json:"grant"`
 	Admission Admission `json:"admission"`
+	// EndsAt is the end the create asked for when this generation was
+	// first admitted, in UTC. A repeat does not move it, and a record
+	// stored before it was kept has none.
+	EndsAt time.Time `json:"ends_at,omitzero"`
 }
 
 // Store keeps a State. Save returns only once the state would survive a
