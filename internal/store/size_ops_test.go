@@ -437,3 +437,62 @@ func TestTheUsageLedgerGetsASizeChangeWithItsOperation(t *testing.T) {
 		t.Fatalf("%d clocks after the return, %v; want none: the sandbox holds no memory", clocks, err)
 	}
 }
+
+// A sandbox changed back to the launch size has nothing to return when it
+// is removed: its operations end, and the ledger gets no change, only the
+// end of the time held, with usage recorded or not.
+func TestARemovalAfterAChangeBackToTheLaunchSizeReturnsNothing(t *testing.T) {
+	for _, usage := range []bool{false, true} {
+		db := openTestDB(t)
+		ctx := context.Background()
+		workspace, member := mustCreateWorkspace(t, db), mustCreateMember(t, db)
+		run := mustCreateRun(t, db, workspace.ID, member.ID, domain.RunRunning)
+		at := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+		if usage {
+			if err := db.RecordSizeHeld(ctx, run.ID, "base", at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		up := sizeOpFor(run, at)
+		back := &SizeOp{RunID: run.ID, WorkspaceID: run.WorkspaceID, FromSize: "mem-32", FromMemory: 32 << 30,
+			ToSize: "base", ToMemory: 16 << 30, ByAgent: true, Reason: "the build is over", CreatedAt: at.Add(time.Hour)}
+		for _, op := range []*SizeOp{up, back} {
+			if err := db.CreateSizeOp(ctx, op); err != nil {
+				t.Fatal(err)
+			}
+			for i, step := range [][2]SizeOpState{{SizeOpPending, SizeOpStopping}, {SizeOpStopping, SizeOpStarting}} {
+				if _, err := db.AdvanceSizeOp(ctx, op.ID, step[0], step[1], "", op.CreatedAt.Add(time.Duration(i+1)*time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := db.CompleteSizeOp(ctx, op.ID, usage, op.CreatedAt.Add(time.Minute)); err != nil {
+				t.Fatalf("usage %v: complete %s to %s: %v", usage, op.FromSize, op.ToSize, err)
+			}
+		}
+		returned, err := db.ReturnRunSize(ctx, run.ID, back.ID, true, usage, at.Add(3*time.Hour))
+		if err != nil || returned != nil {
+			t.Fatalf("usage %v: the removal returned %+v, %v; want nothing to return", usage, returned, err)
+		}
+		held, err := db.HeldSizeOps(ctx)
+		if err != nil || len(held) != 0 {
+			t.Fatalf("usage %v: held after the removal = %+v, %v", usage, held, err)
+		}
+		lines, err := db.OwedSizeLines(ctx)
+		if _, owedErr := db.OwedSizeReturn(ctx, run.ID); err != nil || len(lines) != 0 || !errors.Is(owedErr, ErrNotFound) {
+			t.Fatalf("usage %v: owed lines %+v, %v, owed return %v; want none", usage, lines, err, owedErr)
+		}
+		var changes int
+		for _, r := range readSizeUsage(t, db) {
+			if r.Change != nil {
+				changes++
+			}
+		}
+		var clocks int
+		if err = db.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM usage_size").Scan(&clocks); err != nil {
+			t.Fatal(err)
+		}
+		if want := map[bool]int{false: 0, true: 2}[usage]; changes != want || clocks != 0 {
+			t.Fatalf("usage %v: %d changes, %d clocks; want %d changes, the two the operations made, and no clock", usage, changes, clocks, want)
+		}
+	}
+}

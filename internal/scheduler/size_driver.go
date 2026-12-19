@@ -202,6 +202,16 @@ func (s *Scheduler) setSizeClaim(cid runtime.ID, limit int64) {
 	s.sizeClaims[cid] = uint64(limit)
 }
 
+// claimSize makes cid's session count at the size done op gave it. The
+// launch size claims nothing.
+func (s *Scheduler) claimSize(cid runtime.ID, op *store.SizeOp) {
+	if op.ToSize == launchSize {
+		s.setSizeClaim(cid, 0)
+		return
+	}
+	s.setSizeClaim(cid, op.ToMemory)
+}
+
 // restartAtSize stops entry's sandbox and starts it at op's size, once
 // nothing runs in the session, and reports whether op ended. A session that
 // took up work again is left alone for the next look.
@@ -314,7 +324,7 @@ func (s *Scheduler) finishSize(ctx context.Context, entry *supervised, op *store
 			slog.Warn("scheduler: record a finished size change", "run", run, "error", err)
 			return
 		}
-		s.setSizeClaim(cid, op.ToMemory)
+		s.claimSize(cid, op)
 		s.sizeNotice(ctx, op, "done", false, sizeDonePrompt(op, stops))
 		return
 	}
@@ -416,7 +426,7 @@ func (s *Scheduler) recoverSizes(ctx context.Context) {
 			s.returnSize(ctx, op.RunID, "", true)
 			continue
 		}
-		s.setSizeClaim(cid, op.ToMemory)
+		s.claimSize(cid, op)
 	}
 }
 
@@ -472,7 +482,7 @@ func (s *Scheduler) recoverSize(ctx context.Context, op *store.SizeOp) {
 		s.sizeNotice(ctx, moved, "dropped", false,
 			"Dropped: the restart of this session's sandbox at "+op.ToSize+" did not happen: "+detail+". It keeps "+op.FromSize+".")
 	case next == store.SizeOpDone:
-		s.setSizeClaim(cid, op.ToMemory)
+		s.claimSize(cid, op)
 		s.sizeNotice(ctx, moved, "done", false, sizeDonePrompt(moved, nil))
 	case next == store.SizeOpUndone:
 		s.sizeNotice(ctx, moved, "undone", false, sizeUndonePrompt(moved, detail, nil, nil))
@@ -512,11 +522,11 @@ func (s *Scheduler) returnSize(ctx context.Context, run domain.RunID, cid runtim
 		slog.Warn("scheduler: end the size of a session's sandbox", "run", run, "error", err)
 		return false
 	}
+	if cid != "" && (removed || returned != nil) {
+		s.setSizeClaim(cid, 0)
+	}
 	if returned == nil {
 		return false
-	}
-	if cid != "" {
-		s.setSizeClaim(cid, 0)
 	}
 	if !removed {
 		if err = s.settleSizeReturn(ctx, returned, cid); err != nil {

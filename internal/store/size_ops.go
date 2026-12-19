@@ -110,8 +110,9 @@ type SizeOpStore interface {
 	// ReturnRunSize ends the size run's sandbox has, which operation expect
 	// gave, at a stop that keeps its disks or, with removed, at the removal
 	// of the sandbox: the next start is at the launch size. It returns the
-	// operation with the launch memory, or nil when the size stays: one a
-	// person took outlasts a stop. ErrNotFound when run has the launch
+	// operation with the launch memory, or nil when the size stays, as one a
+	// person took outlasts a stop, or when the sandbox was already changed
+	// back to the launch size. ErrNotFound when run has the launch
 	// size already, so a second call ends nothing; ErrConflict when a newer
 	// operation than expect gave the size. With usage it writes the change
 	// back to the launch size to the usage ledger in the same step.
@@ -338,6 +339,13 @@ func (d *DB) ReturnRunSize(ctx context.Context, run domain.RunID, expect string,
 		}
 		if _, txErr = tx.ExecContext(ctx, `UPDATE run_size_ops SET released_at = ? WHERE run_id = ? AND `+heldSizeOp, stamp, run); txErr != nil {
 			return txErr
+		}
+		if held.ToSize == launch {
+			// A change back to the launch size left nothing to return.
+			if !usage {
+				return nil
+			}
+			return recordSizeHeld(ctx, tx, run, "", at)
 		}
 		returned, txErr = scanSizeOp(tx.QueryRowContext(ctx, `UPDATE run_size_ops SET return_memory = ?, return_owed = ?, line_owed = by_agent
 			WHERE id = ? RETURNING `+sizeOpCols, launchMemory, !removed, held.ID))
