@@ -43,7 +43,7 @@ const WatchRow = memo(function WatchRow({ watch, onOpen }: { watch: Watch; onOpe
           {state.label}<span className="text-icon-faint"> / </span>{conditionsText(watch)}
         </StateLine>
         {watch.state === 'error' && watch.error && <span className="break-words text-ui-sm text-state-failed">{watch.error}</span>}
-        <span className="flex min-w-0 flex-wrap text-ui-sm text-muted">
+        <span className="flex min-w-0 flex-wrap gap-x-1 text-ui-sm text-muted">
           {notice
             ? <span className="min-w-0 truncate">Last notice: {notice.title}<span className="text-icon-faint"> / </span><RelativeTime at={notice.created_at} /></span>
             : <span>No notices yet</span>}
@@ -106,7 +106,7 @@ export function WatchesSection({ client }: { client: Api }) {
           ? <p className="text-ui text-muted">No active watches. {hidden === 1 ? 'One watch has' : `${hidden} watches have`} ended; show All to see {hidden === 1 ? 'it' : 'them'}.</p>
           : (
             <EmptyState icon={<Eye />} title="No watches yet" className="py-10">
-              The server keeps checking a session or pull request after you close the dashboard, and notifies you when it changes. Start one with Watch… on either.
+              The server keeps checking a session or pull request after you close the dashboard, and notifies you when it changes. Choose Watch… in a session&apos;s menu or beside its pull request.
             </EmptyState>
           )
       )}

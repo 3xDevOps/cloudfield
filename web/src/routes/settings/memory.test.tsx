@@ -60,7 +60,7 @@ describe('memory in settings', () => {
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['preference.list'], ws: [] } })
     const client = fakeApi({ preferenceList: vi.fn(async () => ({ preferences: [pref()], enabled: true })) })
     render(<SettingsRoute params={{ section: 'memory' }} client={client} />)
-    expect(await screen.findByRole('heading', { name: 'Memory' })).toBeDefined()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Memory' })).toBeDefined()
     expect(await screen.findByText('Prefer table output')).toBeDefined()
   })
 
@@ -78,8 +78,7 @@ describe('memory in settings', () => {
       pref({ last_used_at: '2026-10-27T11:00:00Z' }),
       pref({ id: 'pref-2', text: 'Use pnpm here', workspace_id: workspace.id, source: 'settings', updated_at: '2026-10-26T10:00:00Z' }),
     ])
-    expect(screen.getByText(/Only you can see these\. Teammates, admins, your sessions and connected apps can't\. Server operators can read the server database\./)).toBeDefined()
-    expect(screen.getByText('The assistant uses them when they fit; what you say in a message always wins.')).toBeDefined()
+    expect(within(screen.getByRole('region', { name: 'Add a preference' })).getByText('Only you can see these. Server operators can read the server database.')).toBeDefined()
     const rows = within(await screen.findByRole('list', { name: 'Preferences' })).getAllByRole('listitem')
     expect(rows).toHaveLength(2)
     expect(rows[0]!.textContent).toContain('Prefer table output')

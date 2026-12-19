@@ -214,6 +214,8 @@ describe('settings view', () => {
     expect(within(server).getByText('staging git is not confined: git-view is false')).toBeDefined()
     expect(within(server).getByText('sudo cloudfield-server config set git-view true')).toBeDefined()
     expect(within(server).getByText('sudo systemctl restart aether-server')).toBeDefined()
+    expect(within(server).getByText(/With git-view on, the server starts only as root, outside a container that forbids mounts, on Linux 5\.14 or newer\./)).toBeDefined()
+    expect(within(server).getByText('sudo journalctl -u aether-server')).toBeDefined()
   })
 
   it('re-reads whether the tailnet dashboard serves, since the server keeps retrying it', async () => {
@@ -752,6 +754,30 @@ describe('settings view', () => {
       expect(useStore.getState().route).toEqual({ name: 'settings', params: { section: 'server' } })
       rerender(<SettingsRoute params={{ section: 'server' }} client={fakeApi()} />)
       expect(document.activeElement).toBe(screen.getByRole('heading', { level: 2, name: 'Server' }))
+      expect(screen.getByRole('heading', { level: 1, name: 'Server' })).toBeDefined()
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+      expect(useStore.getState().route).toEqual({ name: 'settings', params: {} })
+    })
+
+    it('shows the / keycap only while the search is empty and single keys are on, so typing brings back the clear button', () => {
+      seed()
+      onTestFinished(() => { useStore.setState({ singleKeyShortcuts: true }) })
+      render(<SettingsRoute params={{}} client={fakeApi()} />)
+      const nav = screen.getByRole('navigation', { name: 'Settings' })
+      expect(nav.querySelector('kbd')?.textContent).toBe('/')
+      fireEvent.change(within(nav).getByRole('searchbox', { name: 'Search settings' }), { target: { value: 'quiet' } })
+      expect(nav.querySelector('kbd')).toBeNull()
+      fireEvent.change(within(nav).getByRole('searchbox', { name: 'Search settings' }), { target: { value: '' } })
+      act(() => useStore.setState({ singleKeyShortcuts: false }))
+      expect(nav.querySelector('kbd')).toBeNull()
+    })
+
+    it('shows each search hit with its page under it', () => {
+      seed()
+      render(<SettingsRoute params={{}} client={fakeApi()} />)
+      fireEvent.change(screen.getByRole('searchbox', { name: 'Search settings' }), { target: { value: 'dark' } })
+      const hit = within(screen.getByRole('group', { name: 'Search results' })).getByRole('button', { name: /^Theme/ })
+      expect([...hit.querySelectorAll('span.block')].map((line) => line.textContent)).toEqual(['Theme', 'General'])
     })
 
     it('finds a setting by keyword and opens it at its control', () => {

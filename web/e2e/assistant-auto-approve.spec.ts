@@ -20,10 +20,11 @@ test('auto-approval is turned on only after the warning and is stored on the ser
   const toggle = page.getByRole('switch', { name: 'Let the assistant act without asking' })
   await expect(toggle).toBeEnabled()
   await expect(toggle).not.toBeChecked()
+  await page.getByRole('region', { name: 'Approvals' }).getByRole('button', { name: 'How it works' }).click()
   const scope = page.getByLabel('What auto-approval covers')
   await expect(scope).toContainText('Launching sessions, messaging and stopping your own sessions, saving your environment')
   await expect(scope).toContainText('Messaging or stopping another member’s session.')
-  await expect(scope).toContainText('The assistant’s own shell and file tools')
+  await expect(scope).toContainText('The Assistant’s own shell and file tools')
   expect(await settings({ suggestion: 'later' })).toEqual({ auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: true, preferences_enabled: true, temporary: false, approval_chosen: true, use_assistant: true })
 
   await toggle.click()

@@ -71,7 +71,6 @@ function MemoryBody({ client }: { client: Api }) {
   const [saving, setSaving] = useState(false)
   const [flash, setFlash] = useState<string | null>(null)
   const skeleton = useDelayed(load.kind === 'loading')
-  const textID = useId()
   const searchID = useId()
 
   useEffect(() => {
@@ -183,11 +182,7 @@ function MemoryBody({ client }: { client: Api }) {
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <div className="flex flex-col gap-1 text-ui text-muted">
-        <p>Only you can see these. Teammates, admins, your sessions and connected apps can&apos;t. Server operators can read the server database.</p>
-        <p>The assistant uses them when they fit; what you say in a message always wins.</p>
-      </div>
+    <div className="flex min-w-0 flex-col gap-8">
       {load.kind === 'failed' && <FailureCallout error={load.error} onRetry={() => setAttempt((n) => n + 1)} />}
       {entry && load.kind === 'ready' && !found && <Callout tone="neutral">That preference no longer exists. It may have been forgotten.</Callout>}
       {assistant && (
@@ -207,25 +202,29 @@ function MemoryBody({ client }: { client: Api }) {
               />
             )}
           >
-            <HowItWorks><p>Applies only while Use the Assistant (Settings &gt; Assistant) is on.</p></HowItWorks>
+            <HowItWorks>
+              <p>The Assistant uses a preference when it fits; what you say in a message always wins.</p>
+              <p>Applies only while Use the Assistant (Settings &gt; Assistant) is on.</p>
+            </HowItWorks>
             {toggleError && <Callout tone="failed" role="alert">{toggleError}</Callout>}
           </SettingRow>
         </SettingsSection>
       )}
-      <section id="preference-list" aria-label="Preferences" className="flex min-w-0 scroll-mt-4 flex-col gap-3">
+      <SettingsSection title="Add a preference" id="preference-list" description="Only you can see these. Server operators can read the server database.">
         <form
-          className="flex min-w-0 flex-col gap-2"
+          className="flex min-w-0 flex-col gap-2.5 py-3 pr-3 pl-3.5"
           onSubmit={(event) => {
             event.preventDefault()
             if (text.trim() && !adding) void add()
           }}
         >
-          <label htmlFor={textID} className="text-ui font-medium text-text">Add a preference</label>
-          <Textarea id={textID} rows={2} value={text} placeholder="Prefer table output" onChange={(event) => setText(event.target.value)} />
+          <Textarea aria-label="Add a preference" rows={2} value={text} placeholder="Prefer table output" onChange={(event) => setText(event.target.value)} />
           <ScopePills label="Applies to" value={scope === 'workspace' && !activeWorkspace ? 'all' : scope} onChange={setScope} />
           {addError && <Callout tone="failed" role="alert">{addError}</Callout>}
           <Button type="submit" size="sm" className="self-start" disabled={adding || text.trim() === ''}>{adding ? 'Adding…' : 'Add'}</Button>
         </form>
+      </SettingsSection>
+      <section aria-label="Preferences" className="flex min-w-0 flex-col gap-3">
         {forgotten && (
           <Callout
             tone="neutral"

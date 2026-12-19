@@ -174,18 +174,20 @@ function ModeRow({ host: h, client, saved }: { host: Host; client: HostsClient; 
   }
   return (
     <SettingRow label="Mode" help={h.mode === 'joined' ? 'Pick one once the fingerprint matches.' : undefined}>
-      <RadioGroup aria-label={`Mode of ${h.name}`} value={h.mode === 'joined' ? '' : h.mode} aria-busy={change.busy} className="sm:grid-cols-3" onValueChange={(v) => choose(v as Chosen)}>
-        {modes.map((m) => (
-          <ChoiceCard
-            key={m}
-            value={m}
-            aria-disabled={change.busy}
-            label={modeLabel[m]}
-            description={modeMeaning[m]}
-            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-muted"
-          />
-        ))}
-      </RadioGroup>
+      <div className="@container">
+        <RadioGroup aria-label={`Mode of ${h.name}`} value={h.mode === 'joined' ? '' : h.mode} aria-busy={change.busy} className="@min-[34rem]:grid-cols-3" onValueChange={(v) => choose(v as Chosen)}>
+          {modes.map((m) => (
+            <ChoiceCard
+              key={m}
+              value={m}
+              aria-disabled={change.busy}
+              label={modeLabel[m]}
+              description={modeMeaning[m]}
+              className="aria-disabled:cursor-not-allowed aria-disabled:opacity-muted"
+            />
+          ))}
+        </RadioGroup>
+      </div>
       {change.error && <p role="alert" className={failure}>{change.error}</p>}
       <Dialog open={asking !== null} onOpenChange={(open) => !open && setAsking(null)}>
         <DialogContent>

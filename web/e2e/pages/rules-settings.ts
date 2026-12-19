@@ -24,7 +24,7 @@ export class RulesSettings {
 
   /** A kept restriction's row, found by the server's sentence. */
   hold(sentence: string): Locator {
-    return this.page.getByRole('listitem').filter({ hasText: 'Restriction kept · Review or lift' }).filter({ hasText: sentence })
+    return this.page.getByRole('listitem').filter({ hasText: 'Restriction kept' }).filter({ hasText: sentence })
   }
 
   /** The rule's On/Off switch, named by its words. */

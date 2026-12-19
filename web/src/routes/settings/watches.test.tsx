@@ -113,7 +113,7 @@ describe('watches in settings', () => {
   it('explains what a watch is when there are none', async () => {
     showSettings([])
     expect(await screen.findByRole('heading', { name: 'No watches yet' })).toBeDefined()
-    expect(screen.getByText(/after you close the dashboard, and notifies you when it changes/)).toBeDefined()
+    expect(screen.getByText(/after you close the dashboard, and notifies you when it changes\. Choose Watch… in a session's menu or beside its pull request\./)).toBeDefined()
   })
 
   it('opens the detail from a row with what the server sees and where each notice went', async () => {

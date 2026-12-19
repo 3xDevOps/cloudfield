@@ -114,13 +114,13 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-2">
+    <div className="@container flex min-w-0 flex-col gap-2">
       <RadioGroup
         ref={pills}
         aria-label="Automatic updates"
         value={status.auto_update_note ? '' : current}
         aria-busy={busy}
-        className="sm:grid-cols-3"
+        className="@min-[34rem]:grid-cols-3"
         onKeyDownCapture={(e) => {
           if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') arrowing.current = true
         }}

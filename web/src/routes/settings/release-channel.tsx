@@ -129,16 +129,18 @@ export function ReleaseChannelSection({ client = api }: { client?: Api } = {}) {
         control={!canSet && <Badge>{label[current]}</Badge>}
       >
         {canSet && (
-          <RadioGroup aria-label="Release channel" value={current} disabled={busy} className="sm:grid-cols-3" onValueChange={(v) => void choose(v as ReleaseChannel)}>
-            {channels.map((c) => (
-              <ChoiceCard
-                key={c}
-                value={c}
-                label={label[c]}
-                description={`${meaning[c]}${publishedAge(c) ? ` Last published ${publishedAge(c)}.` : ''}`}
-              />
-            ))}
-          </RadioGroup>
+          <div className="@container">
+            <RadioGroup aria-label="Release channel" value={current} disabled={busy} className="@min-[34rem]:grid-cols-3" onValueChange={(v) => void choose(v as ReleaseChannel)}>
+              {channels.map((c) => (
+                <ChoiceCard
+                  key={c}
+                  value={c}
+                  label={label[c]}
+                  description={`${meaning[c]}${publishedAge(c) ? ` Last published ${publishedAge(c)}.` : ''}`}
+                />
+              ))}
+            </RadioGroup>
+          </div>
         )}
         {checking && <p role="status" className="flex items-center gap-1.5 text-ui-sm text-muted"><Spinner />Checking {checking}…</p>}
         {kept && (

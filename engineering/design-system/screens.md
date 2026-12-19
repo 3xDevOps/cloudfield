@@ -294,9 +294,10 @@ Who is on the server and what each may do; invitations; workspaces.
 
 Many small choices, grouped by whose they are: You, This computer, Server.
 
-- **Template:** Settings ([layout.md](layout.md#page-templates)). Its own navigation sits inside the main panel beside
-  the content: Search settings (`/`), then the pages in the groups You, This computer and Server. Entries that live on
-  another page (Members, Workspace settings, Session branch prefix) appear only in search and open that page.
+- **Template:** Settings ([layout.md](layout.md#page-templates)). The toolbar reads Settings / the open page, and the
+  Settings crumb goes back to the first page. Its own navigation sits inside the main panel beside the content: Search
+  settings (`/`), then the pages in the groups You, This computer and Server. Entries that live on another page
+  (Members, Workspace settings, Session branch prefix) appear only in search and open that page.
 - **A page:** title and one line, then sections: a heading, an optional scope and line, a card of rows
   ([layout.md](layout.md#page-templates)).
 - **Controls by job:** a setting that applies at once is a [switch](forms.md#switches); one of a few short options is

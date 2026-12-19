@@ -100,12 +100,12 @@ export function PortableSection({ client, onImported }: { client: Api; onImporte
   const sealed = file !== null && signInsIn && file.name.toLowerCase().endsWith('.age')
   return (
     <>
-      <SettingsSection title="Export and import" id="export-import">
+      <SettingsSection title="Export and import" id="export-import" description="One file with your preferences, the team-memory notes you typed and your environment recipe.">
         <SettingRow
-          label="One file with your preferences, the team-memory notes you typed and your environment recipe"
+          label="Not a full copy of your data"
           help={signInsOut
-            ? 'Not a full copy of your data: no sessions, transcripts or other files. Your sign-ins go in a second, encrypted file only when you tick them.'
-            : 'Not a full copy of your data: no sessions, transcripts, other files or sign-ins.'}
+            ? 'No sessions, transcripts or other files. Your sign-ins go in a second, encrypted file only when you tick them.'
+            : 'No sessions, transcripts, other files or sign-ins.'}
           stackControl
           control={(
             <>

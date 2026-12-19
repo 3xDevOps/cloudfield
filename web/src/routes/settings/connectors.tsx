@@ -638,7 +638,7 @@ function Connectors({ client }: { client: Api }) {
           >
             {movable && <Button size="sm" variant="secondary" className="self-start" aria-label={`Move ${label(c)} to the universal URL`} disabled={busy || target !== null} onClick={() => setConfirming({ connector: c, action: 'move' })}>Move to the universal URL</Button>}
             {c.notice?.state === 'retiring' && (
-              <Callout tone="needs-you" title={`This address is retiring${c.notice.date ? ` on ${c.notice.date}` : ''}`}>
+              <Callout tone="warning" title={`This address is retiring${c.notice.date ? ` on ${c.notice.date}` : ''}`}>
                 {c.notice.url
                   ? (
                       <div className="flex min-w-0 flex-col gap-1.5">

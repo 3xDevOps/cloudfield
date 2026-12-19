@@ -4,6 +4,7 @@ import { SearchField } from '@/components/ui/input'
 import { Kbd } from '@/components/ui/kbd'
 import { ListRow } from '@/components/ui/list-row'
 import { SlidingIndicator } from '@/components/ui/sliding-indicator'
+import { shortcutLabel } from '@/lib/keybindings'
 import { type Category, categories, groups, search, type SettingEntry } from '@/routes/settings/registry'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
@@ -19,6 +20,7 @@ export function SettingsNav({ input, shown, visible, current, phone, onSearch }:
   onSearch: (query: string) => void
 }) {
   const navigate = useStore((s) => s.navigate)
+  const singleKeys = useStore((s) => s.singleKeyShortcuts)
   const [query, setInput] = useState('')
   const setQuery = (value: string) => {
     setInput(value)
@@ -58,7 +60,8 @@ export function SettingsNav({ input, shown, visible, current, phone, onSearch }:
               else input.current?.blur()
             }
           }}
-          children={phone ? undefined : <Kbd aria-hidden className="pointer-events-none absolute right-2">/</Kbd>}
+          // Children replace the browser's clear button, so the keycap leaves once there is text to clear.
+          children={!phone && singleKeys && !query ? <Kbd aria-hidden className="pointer-events-none absolute right-2">{shortcutLabel('settings-search')}</Kbd> : undefined}
         />
         {hits && (
           <p role="status" className="px-2 pt-1 text-ui-sm text-muted">
@@ -69,7 +72,10 @@ export function SettingsNav({ input, shown, visible, current, phone, onSearch }:
       {hits ? (
         <div ref={results} aria-label="Search results" role="group" className="flex flex-col gap-px">
           {hits.map((entry) => (
-            <ListRow key={entry.id} className={row} trailing={titles.get(entry.category)} onClick={() => open(entry)}>{entry.label}</ListRow>
+            <ListRow key={entry.id} className={cn(row, 'h-auto coarse:h-auto coarse:min-h-11 [&>button]:py-1.5')} onClick={() => open(entry)}>
+              <span className="block whitespace-normal">{entry.label}</span>
+              <span className="block text-ui-sm text-muted">{titles.get(entry.category)}</span>
+            </ListRow>
           ))}
         </div>
       ) : groups.map((group, index) => {

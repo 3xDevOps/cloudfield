@@ -193,13 +193,14 @@ Pick the template that matches the job, then fill it. Rows, cards and dialogs ar
 - **Inbox.** The queue column has a 1px `--seam` line on its right and narrows to 290px under 1280px of window. The
   focus column centres one item at most 580px wide. A key legend sits at the queue's foot.
 - **Settings.** The nav column sits inside the main panel, beside the content, with a 1px `--seam` line on its right
-  and 12px by 10px of padding. It has a search field named Search settings that ends in the `/` keycap, then groups.
-  A group label ("You", "This computer", "Server") is sentence case, never an eyebrow: `text-ui-sm` `--icon-faint` in
-  a 30px line. Its rows are 30px with a 14px icon and the label in `text-muted`; hover turns the label `--text`; the
-  current row is `bg-selection` with its label `--text` at 500, and that fill glides between rows. While a search has
-  words, the results take the groups' place: each hit's label with the page it belongs to at the trailing end, under
-  a "3 settings" or "No settings match" line. On a phone the nav is the whole page and a page opens with a
-  "Settings" back button above its title.
+  and 12px by 10px of padding. It has a search field named Search settings that ends in the `/` keycap while it is
+  empty and single-key shortcuts are on (typed words bring back the field's clear button), then groups. A group label
+  ("You", "This computer", "Server") is sentence case, never an eyebrow: `text-ui-sm` `--icon-faint` in a 30px line.
+  Its rows are 30px with a 14px icon and the label in `text-muted`; hover turns the label `--text`; the current row is
+  `bg-selection` with its label `--text` at 500, and that fill glides between rows. While a search has words, the
+  results take the groups' place: each hit's label, wrapping, with the page it belongs to under it in `text-ui-sm`
+  `text-muted`, under a "3 settings" or "No settings match" line. On a phone the nav is the whole page and a page
+  opens with a "Settings" back button above its title.
 - **A settings page** has its title in `text-page-title` and one line in `text-ui` `text-muted`, then sections 32px
   apart. A section is a `text-title` heading, an optional scope beside it as a 12px icon and a word in `text-muted`
   (This browser, This device, Admins only; a setting of your own account has none), an optional one-line description,

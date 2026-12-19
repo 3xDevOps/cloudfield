@@ -583,6 +583,7 @@ it('shows where to add a connector at a retiring address again, and leaves the r
   const old: Connector = { ...claude, resource: oldUniversal, notice: notice(`{"state":"retiring","url":"${newUniversal}","date":"2027-03-01"}`) }
   const client = show({ connectorList: vi.fn().mockResolvedValue({ connectors: [old], ...movedEdge }) })
   const callout = (await screen.findByText('This address is retiring on 2027-03-01')).closest('[data-slot=callout]')
+  expect(callout?.getAttribute('data-tone')).toBe('warning')
   expect(callout?.textContent).toContain('Add it again in Claude at this URL and check that it works, then remove the old connector in Claude and select Revoke on this row. Its consent page is where you choose its scopes.')
   expect(callout?.textContent).not.toContain('asks for a code')
   expect(within(callout as HTMLElement).getByText(newUniversal)).toBeTruthy()

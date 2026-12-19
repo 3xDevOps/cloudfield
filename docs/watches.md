@@ -317,8 +317,8 @@ result counts your subscribed devices.
 
 | `level` | Pushed at once | In a digest |
 | --- | --- | --- |
-| `blockers` (**Blockers now, the rest daily**) | What needs you: a session's [Needs you](failure-handling.md#needs-you) push, a watch's `needs_you` notice and an [assistant card](#assistant-cards) | Everything else, daily at `digest.at` (default `09:00`) |
-| `batched` (**Blockers now, the rest every half hour**, the default) | The same | Everything else, on the next half hour in `digest.tz` |
+| `blockers` (**Needs you now, the rest daily**) | What needs you: a session's [Needs you](failure-handling.md#needs-you) push, a watch's `needs_you` notice and an [assistant card](#assistant-cards) | Everything else, daily at `digest.at` (default `09:00`) |
+| `batched` (**Needs you now, the rest every 30 minutes**, the default) | The same | Everything else, on the next half hour in `digest.tz` |
 | `all` (**Everything at once**) | Everything | Nothing |
 
 "Everything else" is a finished, failed or stopped session (a success to

@@ -120,9 +120,7 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
             help="Not confined: the git that stages session checkouts runs without a view, a filesystem that holds only that checkout."
           >
             <p className={cn(verbatim, 'border-state-warning/33 bg-state-warning/6 text-state-warning')}>staging git is not confined: git-view is false</p>
-            <HowItWorks>
-              <p>A view needs the server to run as root, outside a container that forbids mounts, on Linux 5.14 or newer; without those, the server does not start with git-view on. If the server does not start after the restart, <code className="font-code">sudo journalctl -u aether-server</code> shows why and the command that turns git-view back off.</p>
-            </HowItWorks>
+            <p className="text-ui-sm text-muted">With git-view on, the server starts only as root, outside a container that forbids mounts, on Linux 5.14 or newer. If it does not start after the restart, <code className="font-code">sudo journalctl -u aether-server</code> shows why and the command that turns git-view back off.</p>
             <CopyableCommand command="sudo cloudfield-server config set git-view true" wrap />
             <CopyableCommand command="sudo systemctl restart aether-server" wrap />
           </SettingRow>

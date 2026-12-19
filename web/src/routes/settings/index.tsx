@@ -210,7 +210,7 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
   const notice = hydrated && target && !linked && !access.pending && <Callout tone="neutral">That setting is not available here.</Callout>
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <ViewHeader title="Settings" />
+      <ViewHeader title={current?.title ?? 'Settings'} parents={current && [{ label: 'Settings', onClick: () => navigate('settings') }]} />
       <div className="flex min-h-0 flex-1">
         {!(phone && current) && (
           <div className={phone ? 'min-w-0 flex-1 overflow-y-auto' : 'w-59 shrink-0 overflow-y-auto border-r border-seam'}>

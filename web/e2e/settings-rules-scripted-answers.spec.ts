@@ -55,7 +55,7 @@ test("the page sends lift_hold for a scripted kept restriction only after Lift",
   await expect(hold).toBeVisible()
 
   await hold.getByRole('button', { name: /^Lift restriction/ }).click()
-  await confirm.getByRole('button', { name: 'Lift', exact: true }).click()
+  await confirm.getByRole('button', { name: 'Lift restriction', exact: true }).click()
   await expect.poll(() => agent.sent.filter((s) => s.method === 'assistant.memory.rules.lift_hold').map((s) => s.params)).toEqual([{ id: 'rul-agent-hold' }])
   await expect(hold).toHaveCount(0)
 })
