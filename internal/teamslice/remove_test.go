@@ -258,6 +258,85 @@ func TestRemoveTeamLeavesNoEmptyRemovalBehind(t *testing.T) {
 	}
 }
 
+// A removal stopped between making its folder and its first move leaves
+// that folder empty. It is cleared with the team's last receipt, and with
+// a removal that keeps nothing, so the team's folder goes. Nothing that
+// holds anything is touched.
+func TestAnEmptyRemovalFolderDoesNotKeepTheTeamsFolder(t *testing.T) {
+	never := func(string) bool { return false }
+	leftover := func(t *testing.T, dir string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, "quarantine", "LEFTOVER"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone := func(t *testing.T, dir string) {
+		t.Helper()
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("the team's folder is still there: %v, holding %q", err, names(t, dir))
+		}
+	}
+	remove := func(t *testing.T, data string) string {
+		t.Helper()
+		done, err := RemoveTeam(data, teamA, never)
+		if err != nil || len(done.Quarantined) != 1 {
+			t.Fatalf("RemoveTeam = %+v, %v", done, err)
+		}
+		return done.Quarantined[0]
+	}
+
+	t.Run("the last receipt", func(t *testing.T) {
+		data := t.TempDir()
+		dir := plant(t, data, teamA, "s1")
+		leftover(t, dir)
+		if err := DeleteQuarantined(data, teamA, remove(t, data)); err != nil {
+			t.Fatal(err)
+		}
+		gone(t, dir)
+	})
+	t.Run("a removal with every receipt", func(t *testing.T) {
+		data := t.TempDir()
+		dir := plant(t, data, teamA, "s1")
+		leftover(t, dir)
+		if _, err := RemoveTeam(data, teamA, func(string) bool { return true }); err != nil {
+			t.Fatal(err)
+		}
+		gone(t, dir)
+	})
+	t.Run("an earlier removal still held", func(t *testing.T) {
+		data := t.TempDir()
+		dir := plant(t, data, teamA, "s1")
+		first := remove(t, data)
+		plant(t, data, teamA, "s2")
+		leftover(t, dir)
+		if err := DeleteQuarantined(data, teamA, remove(t, data)); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := Quarantined(data, teamA); err != nil || !slices.Equal(got, []string{first}) {
+			t.Fatalf("Quarantined = %q, %v; want %q", got, err, first)
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, "quarantine", filepath.FromSlash(first), "disk.img")); err != nil || string(b) != "s1" {
+			t.Fatalf("the earlier removal's source: %q, %v", b, err)
+		}
+	})
+	t.Run("the team is back", func(t *testing.T) {
+		data := t.TempDir()
+		dir := plant(t, data, teamA, "s1")
+		leftover(t, dir)
+		kept := remove(t, data)
+		plant(t, data, teamA, "s5")
+		if err := DeleteQuarantined(data, teamA, kept); err != nil {
+			t.Fatal(err)
+		}
+		if got := names(t, dir); !slices.Equal(got, []string{"s5"}) {
+			t.Fatalf("the team's folder holds %q", got)
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, "s5", "disk.img")); err != nil || string(b) != "s5" {
+			t.Fatalf("the source of the team that is back: %q, %v", b, err)
+		}
+	})
+}
+
 // A link in a team's folder is removed as a link: what it points at
 // outside the folder stays.
 func TestRemoveTeamDoesNotFollowLinks(t *testing.T) {
