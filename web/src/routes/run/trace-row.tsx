@@ -129,7 +129,7 @@ function Bar({ span, axis }: { span: Span; axis: Axis }) {
         <span
           key={i}
           aria-hidden
-          className={cn('absolute inset-y-px rounded-[2px]', laneClass[segment.tone] ?? 'bg-hover-chrome')}
+          className={cn('absolute inset-y-px rounded-[2px]', laneClass[segment.tone] ?? 'bg-text/(--tone-soft)')}
           style={placed(axis, segment.from, segment.to)}
         />
       ))}
@@ -147,8 +147,8 @@ function Bar({ span, axis }: { span: Span; axis: Axis }) {
 
 const laneClass: Partial<Record<Tone, string>> = {
   working: 'bg-state-working-soft',
-  waiting: 'bg-hover-chrome',
-  ended: 'bg-hover-chrome',
+  waiting: 'bg-text/(--tone-soft)',
+  ended: 'bg-text/(--tone-soft)',
   'needs-you': 'bg-state-needs-you-soft',
   review: 'bg-accent-soft',
   failed: 'bg-state-failed-soft',
@@ -175,7 +175,7 @@ function EndLabel({ span, geometry, slowest, end, text }: { span: Span; geometry
       style={{ left: `calc(${trackX(span.end === null ? null : end)} + ${labelGap}px)`, translate: inside ? `calc(-100% - ${2 * labelGap}px) -50%` : undefined }}
     >
       {text}
-      {slowest && <span className="rounded-chip bg-hover-chrome px-1 text-muted">Slowest</span>}
+      {slowest && <span className="rounded-chip bg-soft px-1 text-muted">Slowest</span>}
     </span>
   )
 }

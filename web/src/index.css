@@ -15,35 +15,35 @@
    never outlines a control nobody tabbed to. */
 @custom-variant focus-visible (&:focus-visible:where([data-tabbing] *, textarea, input:not([type='checkbox'], [type='radio'])));
 
-/* Latin subset only; other scripts fall through to the fallback below. */
+/* Latin subset only; other scripts fall through to the rest of the stack. */
 @font-face {
-  font-family: 'DM Sans Variable';
+  font-family: 'Instrument Sans Variable';
   font-style: normal;
-  font-weight: 100 1000;
+  font-weight: 400 700;
   font-display: swap;
-  src: url('../node_modules/@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2') format('woff2-variations');
+  src: url('../node_modules/@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2') format('woff2-variations');
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-/* Arial (or its metric twin Liberation Sans) scaled to DM Sans's metrics,
-   using the overrides calculated by next/font. */
+/* Arial (or its metric twin Liberation Sans) scaled to Instrument Sans's
+   metrics, using the overrides calculated by next/font. */
 @font-face {
-  font-family: 'DM Sans Fallback';
+  font-family: 'Instrument Sans Fallback';
   src: local('Arial'), local('Liberation Sans');
-  size-adjust: 104.53%;
-  ascent-override: 94.90%;
-  descent-override: 29.66%;
+  size-adjust: 102.74%;
+  ascent-override: 94.42%;
+  descent-override: 24.33%;
   line-gap-override: 0%;
 }
 
-/* Open Sans: `text-title` only. */
+/* Instrument Sans draws these five too small at 13px, so "5.1" reads as "51". */
 @font-face {
-  font-family: 'Open Sans Variable';
+  font-family: 'Cloudfield Punctuation';
   font-style: normal;
-  font-weight: 300 800;
+  font-weight: 100 900;
   font-display: swap;
-  src: url('../node_modules/@fontsource-variable/open-sans/files/open-sans-latin-wght-normal.woff2') format('woff2-variations');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  src: url('../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+002C, U+002E, U+003A, U+003B, U+2026;
 }
 
 /* Terminal font: JetBrainsMono Nerd Font Mono, for xterm alone (it reads the
@@ -97,6 +97,7 @@
    xterm's measuring container. No-op outside Chromium. */
 .xterm {
   text-spacing-trim: space-all;
+  word-spacing: normal;
 }
 
 /* xterm's visible/invisible classes control opacity, not CSS visibility.
@@ -275,12 +276,24 @@ div.xterm .xterm-viewport {
   mask-image: linear-gradient(to left, #000 calc(var(--control-edge) - 4rem), transparent var(--control-edge));
 }
 
-/* Design tokens, v2. docs/styles.md lists each role. The contrast pairs are
-   checked by src/design-system.test.ts, which parses the hex values below. */
+/* Design tokens. engineering/design-system/tokens.md lists each role.
+   src/design-system.test.ts checks the contrast pairs, reading the hex values
+   and the mixes over transparent below. */
 :root {
   color-scheme: light;
 
-  --top-bar-height: 48px;
+  --top-bar-height: 44px;
+  --toolbar-height: 44px;
+  --panel-gap: 8px;
+  --sidebar-width: 258px;
+  --side-panel-width: 340px;
+  --row-height: 30px;
+  --menu-item-height: 32px;
+  --panel-head-height: 34px;
+  --chat-min-width: 380px;
+  --chat-floor-width: 300px;
+  --panel-min-height: 150px;
+  --panel-min-width: 320px;
 
   /* The top safe-area inset, named because more than the top edge itself
      measures from it: an installed iOS app draws its status bar over the
@@ -291,30 +304,32 @@ div.xterm .xterm-viewport {
 
   --canvas: #eff1f5;
   --chrome: #e6e9ef;
+  --soft: #e9ecf1;
   --hover: #e2e5ec;
-  --hover-chrome: #dce0e8;
+  --hover-chrome: color-mix(in srgb, var(--text) 5%, transparent);
   --raised: #eff1f5;
   --seam: rgb(76 79 105 / 0.12);
-  --control-border: #797c8f;
+  --control-border: #75788b;
   --text: #303246;
-  --text-muted: #5c5f77;
-  --text-recede: #5c5f77;
+  --text-muted: #5a5d75;
+  --text-recede: #5a5d75;
   --text-unread: #11111b;
-  --icon-faint: #7c7f93;
-  --accent-fill: #a44007;
+  --icon-faint: #63667c;
+  --accent-fill: #303246;
   --accent-mark: #0375a3;
-  --control-light: #a44007;
+  --control-light: #0375a3;
   --control-dots: 100%;
   --accent-text: #03668e;
   --focus-ring: #0375a3;
   --on-accent: #eff1f5;
-  --selection: #cee6f3;
+  --selection: color-mix(in srgb, var(--text) 9.5%, transparent);
 
   --state-working: #7a33d7;
   --state-needs-you: #a44007;
   --state-failed: #bb0d33;
   --state-done: #2c6e1d;
   --state-paused: #5d5f73;
+  --state-warning: #885712;
   --on-failed: #eff1f5;
   --on-done: #eff1f5;
 
@@ -332,21 +347,29 @@ div.xterm .xterm-viewport {
   --diff-add: #2c6e1d;
   --diff-del: #bb0d33;
   --diff-bg: 8%;
+  --diff-intraline: 19%;
 
-  --agent-claude: #bc6666;
-  --agent-pi: #6577e0;
-  --agent-omp: #168d94;
-  --agent-cursor: #b17117;
+  --agent-claude: #b46262;
+  --agent-pi: #6172d7;
+  --agent-omp: #15878e;
+  --tone-wash: 4%;
   --tone-soft: 8%;
+  --tone-ring: 13%;
+  --tone-strong: 22%;
   --lane-tint: 16%;
+  --field-focus-ring: 60%;
 
-  /* Seam borders stay under every shadow: forced-colors mode drops shadows. */
-  --card-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
-  --card-hover-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 4px 12px -4px rgb(0 0 0 / 0.1);
-  --button-shadow: 0 2px 3px -1px rgb(0 0 0 / 0.09);
-  --button-hover-shadow: 0 2px 4px -1px rgb(0 0 0 / 0.14);
-  --overlay-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px -8px rgb(0 0 0 / 0.16);
-  --dialog-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 12px 32px -8px rgb(0 0 0 / 0.2);
+  /* Forced-colors mode drops shadows, so a surface edged by one also carries a
+     transparent border, which that mode paints. */
+  --lit-shadow: inset 0 1px 0 rgb(255 255 255 / 0.7);
+  --sunk-shadow: inset 0 1px 0 rgb(0 0 0 / 0.06), inset 0 3px 6px -2px rgb(0 0 0 / 0.08);
+  --card-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 7%, transparent), 0 1px 2px rgb(0 0 0 / 0.05);
+  --card-hover-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 6px 16px -8px rgb(0 0 0 / 0.12);
+  --thumb-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.05);
+  --overlay-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px -8px rgb(0 0 0 / 0.16);
+  --overlay-failed-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--state-failed) var(--tone-ring), transparent), 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px -8px rgb(0 0 0 / 0.16);
+  --overlay-warning-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--state-warning) var(--tone-ring), transparent), 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px -8px rgb(0 0 0 / 0.16);
+  --dialog-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.05), 0 12px 32px -8px rgb(0 0 0 / 0.2);
   --scrim: rgb(0 0 0 / 0.56);
   --scrim-strong: rgb(0 0 0 / 0.85);
 }
@@ -356,8 +379,9 @@ div.xterm .xterm-viewport {
 
   --canvas: #181825;
   --chrome: #11111b;
-  --hover: #252536;
-  --hover-chrome: #2a2b3c;
+  --soft: #1f1f2e;
+  --hover: #27283a;
+  --hover-chrome: color-mix(in srgb, var(--text) 5%, transparent);
   --raised: #222233;
   --seam: rgb(205 214 244 / 0.1);
   --control-border: #8c91a8;
@@ -366,20 +390,21 @@ div.xterm .xterm-viewport {
   --text-recede: #9095ad;
   --text-unread: #cdd6f4;
   --icon-faint: #7f849c;
-  --accent-fill: #fab387;
+  --accent-fill: #cdd6f4;
   --accent-mark: #89dceb;
-  --control-light: #fab387;
+  --control-light: #89dceb;
   --control-dots: 70%;
   --accent-text: #89dceb;
   --focus-ring: #89dceb;
   --on-accent: #11111b;
-  --selection: #314351;
+  --selection: color-mix(in srgb, var(--text) 12%, transparent);
 
   --state-working: #cba6f7;
   --state-needs-you: #fab387;
   --state-failed: #f38ba8;
   --state-done: #a6e3a1;
   --state-paused: #9399b2;
+  --state-warning: #f9e2af;
   --on-failed: #11111b;
   --on-done: #11111b;
 
@@ -397,31 +422,42 @@ div.xterm .xterm-viewport {
   --diff-add: #a6e3a1;
   --diff-del: #f38ba8;
   --diff-bg: 10%;
+  --diff-intraline: 24%;
 
   --agent-claude: #f2cdcd;
   --agent-pi: #b4befe;
   --agent-omp: #94e2d5;
-  --agent-cursor: #f9e2af;
+  --tone-wash: 6%;
   --tone-soft: 12%;
+  --tone-ring: 20%;
+  --tone-strong: 33%;
   --lane-tint: 26%;
+  --field-focus-ring: 45%;
 
-  --card-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
-  --card-hover-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 4px 12px -4px rgb(0 0 0 / 0.5);
-  --button-shadow: 0 2px 3.5px -1px rgb(0 0 0 / 0.67);
-  --button-hover-shadow: 0 2px 4px -1px rgb(0 0 0 / 0.75);
-  --overlay-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -8px rgb(0 0 0 / 0.55);
-  --dialog-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 32px -8px rgb(0 0 0 / 0.6);
+  --lit-shadow: inset 0 1px 0 rgb(205 214 244 / 0.06);
+  --sunk-shadow: inset 0 1px 0 rgb(0 0 0 / 0.42), inset 0 3px 6px -2px rgb(0 0 0 / 0.32);
+  --card-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 7%, transparent), 0 1px 2px rgb(0 0 0 / 0.3);
+  --card-hover-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 6px 16px -8px rgb(0 0 0 / 0.6);
+  --thumb-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.3);
+  --overlay-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -8px rgb(0 0 0 / 0.55);
+  --overlay-failed-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--state-failed) var(--tone-ring), transparent), 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -8px rgb(0 0 0 / 0.55);
+  --overlay-warning-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--state-warning) var(--tone-ring), transparent), 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -8px rgb(0 0 0 / 0.55);
+  --dialog-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 32px -8px rgb(0 0 0 / 0.6);
   --scrim: rgb(0 0 0 / 0.56);
   --scrim-strong: rgb(0 0 0 / 0.85);
 }
 
-/* Theme-independent values. `static` emits every one to :root, so plain CSS
-   (`text-title`) can read them too. Motion tokens live in motion.css. */
+/* Theme-independent values. `static` emits every one to :root, so the text
+   size steps below can override them. Motion tokens live in motion.css. */
 @theme static {
   --radius-chip: 5px;
+  --radius-thumb: 6px;
+  --radius-control-sm: 7px;
   --radius-control: 8px;
   --radius-panel: 12px;
+  --radius-card: 14px;
   --radius-composer: 14px;
+  --radius-dialog: 16px;
   --radius-sm: var(--radius-control);
   --radius-md: var(--radius-panel);
   --radius-lg: var(--radius-panel);
@@ -430,10 +466,10 @@ div.xterm .xterm-viewport {
   --radius-3xl: var(--radius-panel);
   --radius-4xl: var(--radius-panel);
 
-  --font-sans: 'DM Sans Variable', 'Aether Symbols', 'Aether Nerd Symbols', 'DM Sans Fallback', system-ui, sans-serif;
-  --font-title: 'Open Sans Variable', 'DM Sans Variable', 'Aether Symbols', 'Aether Nerd Symbols', 'DM Sans Fallback', sans-serif;
+  --font-sans: 'Cloudfield Punctuation', 'Instrument Sans Variable', 'Aether Symbols', 'Aether Nerd Symbols', 'Instrument Sans Fallback', system-ui, sans-serif;
   --font-code: 'Aether Symbols', 'Aether Nerd Symbols', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --font-mono: var(--font-code);
+  --word-spacing: 0.1em;
 
   --text-ui-xs: 11px;
   --text-ui-xs--line-height: 16px;
@@ -443,6 +479,12 @@ div.xterm .xterm-viewport {
   --text-ui--line-height: 20px;
   --text-prose: 14px;
   --text-prose--line-height: 22px;
+  --text-title: 14px;
+  --text-title--line-height: 21px;
+  --text-title--font-weight: 600;
+  --text-page-title: 24px;
+  --text-page-title--line-height: 34px;
+  --text-page-title--font-weight: 600;
   --text-avatar: 10px;
   --text-avatar--line-height: 1;
   --text-stat: 24px;
@@ -453,6 +495,7 @@ div.xterm .xterm-viewport {
 @theme inline {
   --color-canvas: var(--canvas);
   --color-chrome: var(--chrome);
+  --color-soft: var(--soft);
   --color-hover: var(--hover);
   --color-hover-chrome: var(--hover-chrome);
   --color-raised: var(--raised);
@@ -469,6 +512,7 @@ div.xterm .xterm-viewport {
   --color-state-failed: var(--state-failed);
   --color-state-done: var(--state-done);
   --color-state-paused: var(--state-paused);
+  --color-state-warning: var(--state-warning);
   --color-series-1: var(--series-1);
   --color-series-2: var(--series-2);
   --color-series-3: var(--series-3);
@@ -484,6 +528,7 @@ div.xterm .xterm-viewport {
   --color-state-failed-soft: color-mix(in srgb, var(--state-failed) var(--tone-soft), transparent);
   --color-state-done-soft: color-mix(in srgb, var(--state-done) var(--tone-soft), transparent);
   --color-state-paused-soft: color-mix(in srgb, var(--state-paused) var(--tone-soft), transparent);
+  --color-state-warning-soft: color-mix(in srgb, var(--state-warning) var(--tone-soft), transparent);
   --color-accent-soft: color-mix(in srgb, var(--accent-mark) var(--tone-soft), transparent);
   --color-diff-add: var(--diff-add);
   --color-diff-del: var(--diff-del);
@@ -492,15 +537,15 @@ div.xterm .xterm-viewport {
   --color-agent-claude: var(--agent-claude);
   --color-agent-pi: var(--agent-pi);
   --color-agent-omp: var(--agent-omp);
-  --color-agent-cursor: var(--agent-cursor);
 
-  /* `accent` marks what is selected or active as a fill or border, and is the
-     link colour for text. Tailwind reads the property namespace before
-     `--color-*`. `action` is the primary button's own fill. */
+  /* `accent` is sky: progress, info and drop targets as a fill or border, links
+     as text. Tailwind reads the property namespace before `--color-*`. `action`
+     is ink: the primary button and checked controls. */
   --color-accent: var(--accent-mark);
   --color-focus: var(--focus-ring);
   --color-action: var(--accent-fill);
-  --color-action-hover: color-mix(in srgb, var(--accent-fill) 88%, black);
+  --color-action-hover: color-mix(in srgb, var(--accent-fill) 88%, var(--chrome));
+  --color-action-pressed: color-mix(in srgb, var(--accent-fill) 80%, var(--chrome));
   --text-color-accent: var(--accent-text);
   --text-color-muted: var(--text-muted);
   --text-color-recede: var(--text-recede);
@@ -508,25 +553,32 @@ div.xterm .xterm-viewport {
   --color-scrim: var(--scrim);
   --color-scrim-strong: var(--scrim-strong);
 
+  --shadow-lit: var(--lit-shadow);
+  --shadow-sunk: var(--sunk-shadow);
+  --shadow-panel: 0 0 0 1px color-mix(in srgb, var(--text) 6%, transparent);
   --shadow-card: var(--card-shadow);
   --shadow-card-hover: var(--card-hover-shadow);
-  --shadow-button: var(--button-shadow);
-  --shadow-button-hover: var(--button-hover-shadow);
+  --shadow-button: var(--lit-shadow), inset 0 0 0 1px var(--seam);
+  --shadow-thumb: var(--thumb-shadow);
+  /* currentColor keeps a keycap right on a primary button. */
+  --shadow-keycap: var(--lit-shadow), inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent), inset 0 -2px 0 color-mix(in srgb, currentColor 24%, transparent);
+  --shadow-field: var(--sunk-shadow), 0 0 0 1px var(--seam);
+  --shadow-field-hover: var(--sunk-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 17%, transparent);
+  --shadow-field-focus: var(--sunk-shadow), 0 0 0 1px color-mix(in srgb, var(--text) var(--field-focus-ring), transparent);
+  --shadow-field-invalid: var(--sunk-shadow), 0 0 0 1px var(--state-failed);
   --shadow-overlay: var(--overlay-shadow);
+  --shadow-overlay-failed: var(--overlay-failed-shadow);
+  --shadow-overlay-warning: var(--overlay-warning-shadow);
   --shadow-dialog: var(--dialog-shadow);
-  --shadow-field-focus: 0 0 4px color-mix(in srgb, var(--accent-mark) 25%, transparent);
 }
 
-/* Open Sans at 600 for pane, dialog, step and empty-state headings only. */
-@utility text-title {
-  font-family: var(--font-title);
-  font-size: var(--title-size);
-  line-height: 24px;
-  font-weight: 600;
-}
-
-:root {
-  --title-size: 16px;
+/* A group label over a list; the only uppercase text and the only added tracking. */
+@utility text-eyebrow {
+  font-size: 10px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 :root[data-text-size='large'] {
@@ -536,7 +588,8 @@ div.xterm .xterm-viewport {
   --text-ui: 14px;
   --text-prose: 15px;
   --text-prose--line-height: 24px;
-  --title-size: 17px;
+  --text-title: 15px;
+  --text-title--line-height: 22px;
 }
 
 :root[data-text-size='larger'] {
@@ -548,7 +601,8 @@ div.xterm .xterm-viewport {
   --text-ui--line-height: 22px;
   --text-prose: 16px;
   --text-prose--line-height: 26px;
-  --title-size: 18px;
+  --text-title: 16px;
+  --text-title--line-height: 24px;
 }
 
 @layer base {
@@ -569,6 +623,18 @@ div.xterm .xterm-viewport {
     font-feature-settings: normal;
     font-size: var(--text-ui);
     line-height: 1.4;
+    word-spacing: var(--word-spacing);
+  }
+  /* The browser resets word spacing on form controls. */
+  button,
+  input,
+  textarea,
+  select {
+    word-spacing: inherit;
+  }
+  /* Monospace text keeps its columns. */
+  :is(code, pre, samp, .font-code, .font-mono, .cm-editor) {
+    word-spacing: normal;
   }
 }
 

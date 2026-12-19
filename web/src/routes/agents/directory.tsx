@@ -19,8 +19,8 @@ export function Directory({ agents, headline, attention, detail, settingsPanel, 
   const State = attention ? CircleAlert : CircleCheck
   const catalog = more.length > 0 && (
     <section className={cn('px-5 py-6 sm:p-8', !first && 'bg-chrome sm:px-6')}>
-      <h2 ref={gallery} tabIndex={-1} className={cn(focusRing, 'mb-4 flex scroll-mt-5 items-center gap-2 text-[length:calc(var(--title-size)+4px)] font-semibold')}>
-        {title} <span className="text-(length:--title-size) font-normal text-muted">{more.length}</span>
+      <h2 ref={gallery} tabIndex={-1} className={cn(focusRing, 'mb-4 flex scroll-mt-5 items-center gap-2 text-[length:calc(var(--text-title)+4px)] font-semibold')}>
+        {title} <span className="text-(length:--text-title) font-normal text-muted">{more.length}</span>
       </h2>
       {actions.installCli
         ? <p className="mb-3 text-ui text-muted">This gateway cannot install agents. Use the CLI on your computer.</p>
@@ -41,7 +41,7 @@ export function Directory({ agents, headline, attention, detail, settingsPanel, 
                   <State className="size-5 @min-[900px]/agents:size-6" />
                 </span>
                 <div className={cn('flex min-w-0 flex-wrap items-baseline gap-x-4', attention && 'flex-col')}>
-                  <h2 className={cn('text-(length:--title-size) font-semibold @min-[900px]/agents:text-[length:calc(var(--title-size)+4px)]', attention && 'text-[length:calc(var(--title-size)+4px)] @min-[900px]/agents:text-stat')}>{headline}</h2>
+                  <h2 className={cn('text-(length:--text-title) font-semibold @min-[900px]/agents:text-[length:calc(var(--text-title)+4px)]', attention && 'text-[length:calc(var(--text-title)+4px)] @min-[900px]/agents:text-stat')}>{headline}</h2>
                   {!attention && <span className="text-ui-sm text-muted @min-[900px]/agents:text-ui">Available in all workspaces</span>}
                 </div>
                 {more.length > 0 && !detail && (

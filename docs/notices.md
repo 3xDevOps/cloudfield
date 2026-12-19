@@ -92,15 +92,15 @@ The dashboard bundles these fonts under the SIL Open Font License 1.1:
 - KaTeX math fonts, copyright 2009–2010 Design Science, Inc. and 2014–2018
   Khan Academy ([licence](../web/public/fonts/LICENSE-katex.txt)).
 
-- DM Sans for UI text
-  ([`web/public/fonts/LICENSE-dm-sans.txt`](../web/public/fonts/LICENSE-dm-sans.txt)).
+- Instrument Sans for UI text
+  ([`web/public/fonts/LICENSE-instrument-sans.txt`](../web/public/fonts/LICENSE-instrument-sans.txt)).
   Only the Latin variable WOFF2 from the
-  [`@fontsource-variable/dm-sans`](https://github.com/fontsource/font-files/tree/main/fonts/variable/dm-sans)
+  [`@fontsource-variable/instrument-sans`](https://github.com/fontsource/font-files/tree/main/fonts/variable/instrument-sans)
   package is bundled.
-- Open Sans for titles
-  ([`web/public/fonts/LICENSE-open-sans.txt`](../web/public/fonts/LICENSE-open-sans.txt)).
+- Inter for the full stop, comma, colon, semicolon and ellipsis in UI text
+  ([`web/public/fonts/LICENSE-inter.txt`](../web/public/fonts/LICENSE-inter.txt)).
   Only the Latin variable WOFF2 from the
-  [`@fontsource-variable/open-sans`](https://github.com/fontsource/font-files/tree/main/fonts/variable/open-sans)
+  [`@fontsource-variable/inter`](https://github.com/fontsource/font-files/tree/main/fonts/variable/inter)
   package is bundled.
 - `JetBrainsMono NFM`, a Nerd Fonts Mono patch of JetBrains Mono, for xterm
   and the UI's private-use symbol fallback
@@ -161,16 +161,15 @@ Dashboard dependency versions and resolved integrity records are in
 
 ## In the edge binary
 
-`aether-edge` embeds two of the dashboard's fonts for its browser pages, under
-the SIL Open Font License 1.1, with their licence texts in
+`aether-edge` embeds two fonts for its browser pages, under the SIL Open Font
+License 1.1, with their licence texts in
 `internal/edge/service/templates/fonts/`:
 
-- DM Sans, `dm-sans-latin-wght-normal.woff2`, the same file the dashboard
-  bundles from
+- DM Sans, `dm-sans-latin-wght-normal.woff2`, the Latin variable WOFF2 from
   [`@fontsource-variable/dm-sans`](https://github.com/fontsource/font-files/tree/main/fonts/variable/dm-sans)
   ([`LICENSE-dm-sans.txt`](../internal/edge/service/templates/fonts/LICENSE-dm-sans.txt)).
-- Open Sans, `open-sans-latin-wght-normal.woff2`, the same file the
-  dashboard bundles from
+- Open Sans, `open-sans-latin-wght-normal.woff2`, the Latin variable WOFF2
+  from
   [`@fontsource-variable/open-sans`](https://github.com/fontsource/font-files/tree/main/fonts/variable/open-sans)
   ([`LICENSE-open-sans.txt`](../internal/edge/service/templates/fonts/LICENSE-open-sans.txt)).
 

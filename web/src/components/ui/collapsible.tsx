@@ -20,7 +20,7 @@ export function CollapsibleTrigger({
       data-slot="collapsible-trigger"
       className={cn(
         focusRing,
-        'flex min-h-7 w-full cursor-pointer items-center gap-1 rounded-control px-1 text-left text-ui hover:bg-hover-chrome coarse:min-h-11 [&[data-state=open]>svg]:rotate-90',
+        'flex min-h-7 w-full cursor-pointer items-center gap-1 rounded-control px-1 text-left text-ui hover:bg-hover coarse:min-h-11 [&[data-state=open]>svg]:rotate-90',
         className,
       )}
       {...props}

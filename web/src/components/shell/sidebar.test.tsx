@@ -208,6 +208,17 @@ describe('run rows', () => {
     expect(row.getAttribute('aria-current')).toBe('page')
   })
 
+  it('lights a row under the pointer with the frame hover, which stays below the open run’s fill', () => {
+    render(<AppShell />)
+    const row = (name: RegExp) => runList().getByRole('button', { name }).closest('[data-slot=list-row]')!.className
+
+    fireEvent.click(runList().getByRole('button', { name: /^Working · rewrite the checkout flow/ }))
+
+    expect(row(/^Working · rewrite the checkout flow/)).not.toMatch(/hover:bg-/)
+    expect(row(/answer the schema question/)).toContain('hover:bg-hover-chrome')
+    expect(row(/answer the schema question/)).not.toMatch(/hover:bg-hover(?!-chrome)/)
+  })
+
   it('shows how long ago each row last changed and says it in full in its name', () => {
     vi.useFakeTimers({ now: new Date('2026-08-14T10:17:00Z') })
     try {

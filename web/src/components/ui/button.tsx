@@ -18,9 +18,9 @@ const buttonVariants = cva(
     variants: {
       variant: {
         // One filled action per screen: in a session tile that is not the focused one it is drawn as `secondary`.
-        primary: 'bg-action text-on-accent hover:not-aria-disabled:bg-action-hover in-data-tile-rest:border in-data-tile-rest:border-seam in-data-tile-rest:bg-raised in-data-tile-rest:text-text in-data-tile-rest:shadow-button in-data-tile-rest:hover:not-aria-disabled:bg-hover-chrome',
-        secondary: 'border border-seam bg-raised text-text shadow-button hover:not-aria-disabled:bg-hover-chrome hover:not-aria-disabled:shadow-button-hover',
-        ghost: 'text-muted hover:not-aria-disabled:bg-hover-chrome hover:not-aria-disabled:text-text',
+        primary: 'bg-action text-on-accent hover:not-aria-disabled:bg-action-hover in-data-tile-rest:border in-data-tile-rest:border-transparent in-data-tile-rest:bg-soft in-data-tile-rest:text-text in-data-tile-rest:shadow-button in-data-tile-rest:hover:not-aria-disabled:bg-hover',
+        secondary: 'border border-transparent bg-soft text-text shadow-button hover:not-aria-disabled:bg-hover',
+        ghost: 'text-muted hover:not-aria-disabled:bg-hover hover:not-aria-disabled:text-text',
         danger: 'bg-state-failed text-on-failed hover:not-aria-disabled:bg-state-failed/90',
         confirm: 'bg-state-done text-on-done hover:not-aria-disabled:bg-state-done/90',
         link: 'relative text-accent underline-offset-2 hover:not-aria-disabled:underline coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2',

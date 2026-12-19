@@ -331,7 +331,7 @@ export function MainViewTab({ ref, views, covering, elsewhere, uncover, arrows, 
       <TabsList
         look="segmented"
         aria-label="Main view"
-        indicator="rounded-chip border border-seam bg-raised shadow-button"
+        indicator="rounded-chip border border-transparent bg-raised shadow-thumb"
         className="main-view-tab h-auto rounded-none rounded-br-control border-r border-b border-seam bg-canvas pt-1 pb-0.5 coarse:h-auto"
       >
         {views.map((item) => {
@@ -349,7 +349,7 @@ export function MainViewTab({ ref, views, covering, elsewhere, uncover, arrows, 
                 // Radix ignores a press on the selected tab, so the click, which Enter and Space also fire, uncovers.
                 {...(covered && { 'aria-selected': false, 'data-indicator-key': undefined, onClick: () => frees && uncover() })}
                 // Styled from aria-selected: the tooltip's trigger overwrites data-state.
-                className="w-7.5 justify-center px-0 hover:not-aria-selected:bg-hover-chrome aria-selected:text-text coarse:w-11 coarse:after:absolute coarse:after:inset-x-0 coarse:after:-inset-y-0.75 [&_svg]:size-4 [&_svg+svg]:size-2.5"
+                className="w-7.5 justify-center px-0 hover:not-aria-selected:bg-hover aria-selected:text-text coarse:w-11 coarse:after:absolute coarse:after:inset-x-0 coarse:after:-inset-y-0.75 [&_svg]:size-4 [&_svg+svg]:size-2.5"
                 {...arrowHandlers(arrow, onArrow)}
               >
                 <Icon aria-hidden />
@@ -649,7 +649,7 @@ export function RunHeader({
                 label={sideQuestions.unseen ? 'Side questions, new answer' : 'Side questions'}
                 aria-expanded={sideQuestions.open}
                 aria-controls={sideQuestionsID}
-                className={cn(sideQuestions.open && 'bg-hover-chrome text-text')}
+                className={cn(sideQuestions.open && 'bg-hover text-text')}
                 onClick={sideQuestions.onToggle}
               >
                 <MessagesSquare />
@@ -663,7 +663,7 @@ export function RunHeader({
               hint={`Details (${shortcutLabel('run-details')})`}
               aria-expanded={detailsOpen}
               aria-controls="run-details"
-              className={cn(detailsOpen && 'bg-hover-chrome text-text')}
+              className={cn(detailsOpen && 'bg-hover text-text')}
               onClick={(event) => onDetails(event.currentTarget)}
             >
               <PanelRight />

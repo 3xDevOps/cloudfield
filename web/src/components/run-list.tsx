@@ -158,7 +158,7 @@ function Row({
       style={{ borderLeftColor: owner?.color }}
       className={cn(
         focusRing,
-        'grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 border-l-2 border-l-transparent px-3 py-2 text-left transition-colors hover:bg-hover-chrome md:grid-cols-[minmax(0,1fr)_10rem_8rem_7rem] md:items-center',
+        'grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 border-l-2 border-l-transparent px-3 py-2 text-left transition-colors hover:bg-hover md:grid-cols-[minmax(0,1fr)_10rem_8rem_7rem] md:items-center',
         nested && 'pl-[calc(var(--trunk)+--spacing(3.25)+--spacing(3))]',
       )}
     >

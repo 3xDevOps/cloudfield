@@ -95,7 +95,7 @@ export function Tooltip({
             side={side}
             sideOffset={4}
             collisionPadding={8}
-            className="z-50 max-w-xs origin-(--radix-tooltip-content-transform-origin) animate-overlay-in rounded-control border border-seam bg-raised px-2 py-1 text-ui-sm whitespace-pre-line text-text shadow-overlay data-[state=closed]:animate-none motion-reduce:animate-none"
+            className="z-50 max-w-xs origin-(--radix-tooltip-content-transform-origin) animate-overlay-in rounded-control border border-transparent bg-raised px-2 py-1 text-ui-sm whitespace-pre-line text-text shadow-overlay data-[state=closed]:animate-none motion-reduce:animate-none"
           >
             {content}
           </TooltipPrimitive.Content>

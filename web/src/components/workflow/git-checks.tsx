@@ -39,7 +39,7 @@ function Pill({ entry, feedback, target }: { entry: CheckPill; feedback: RunPRFe
     <li className="flex min-w-0 items-center gap-0.5">
       <Tooltip content={tip}>
         {check.url ? (
-          <a className={cn(focusRing, pill, 'hover:bg-hover-chrome')} href={check.url} target="_blank" rel="noreferrer">{body}</a>
+          <a className={cn(focusRing, pill, 'hover:bg-hover')} href={check.url} target="_blank" rel="noreferrer">{body}</a>
         ) : (
           <span tabIndex={0} className={cn(focusRing, pill)}>{body}</span>
         )}

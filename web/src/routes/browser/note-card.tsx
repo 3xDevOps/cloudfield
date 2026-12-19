@@ -32,7 +32,7 @@ export function NoteCard({ runID, note, index, onClose, onCaptures }: {
   }, [editing, note.id])
 
   return (
-    <article aria-label={`Note ${index}: ${title}`} className="flex flex-col gap-2 rounded-panel border border-seam bg-raised px-3 py-2 text-ui text-text shadow-overlay">
+    <article aria-label={`Note ${index}: ${title}`} className="flex flex-col gap-2 rounded-panel border border-transparent bg-raised px-3 py-2 text-ui text-text shadow-overlay">
       <header className="flex min-h-6 min-w-0 items-center gap-2">
         <span className="grid size-5 shrink-0 place-items-center rounded-full bg-accent text-ui-xs font-medium text-on-accent tabular-nums">{index}</span>
         <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate font-medium">

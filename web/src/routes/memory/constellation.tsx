@@ -41,7 +41,7 @@ export function Constellation({ nodes, count, caption, title }: { nodes: Node[];
             strokeOpacity={node.highlight ? 1 : 0.6} strokeWidth={node.highlight ? 2.5 : 1.5} vectorEffect="non-scaling-stroke" />
         })}
       </svg>
-      <div className="absolute top-1/2 left-1/2 flex min-h-16 w-[24%] max-w-36 -translate-1/2 flex-col items-center justify-center gap-0.5 rounded-panel border border-seam bg-canvas px-1.5 py-2 text-center shadow-card ring-2 ring-seam">
+      <div className="absolute top-1/2 left-1/2 flex min-h-16 w-[24%] max-w-36 -translate-1/2 flex-col items-center justify-center gap-0.5 rounded-panel border border-transparent bg-canvas px-1.5 py-2 text-center shadow-card ring-2 ring-seam">
         <Network aria-hidden className="size-4 text-muted" />
         {title && <span className="line-clamp-2 text-ui-sm font-medium wrap-anywhere">{title}</span>}
         <span className="text-ui-sm text-muted tabular-nums">{count.toLocaleString()} {caption}</span>

@@ -26,7 +26,7 @@ type Rule = {
 const rules: Rule[] = [
   {
     name: 'type scale',
-    why: 'Use text-ui-xs, text-ui-sm, text-ui, text-prose or text-title; no other sizes.',
+    why: 'Use the steps in index.css (text-ui-xs, text-ui-sm, text-ui, text-prose, text-title, text-page-title, text-eyebrow); no other sizes.',
     pattern: /\btext-(?:xs|sm|base|lg|xl|[2-9]xl)\b|\btext-\[\d+(?:\.\d+)?(?:px|rem|em)\]/,
     legacy: [],
   },
@@ -82,6 +82,12 @@ const rules: Rule[] = [
     legacy: [],
   },
   {
+    name: 'retired tokens',
+    why: 'These tokens are gone and render nothing: secondary buttons keep their shadow on hover, titles are text-title, swaps blur by --blur-swap, thinking is the Working mark, and the Cursor logo draws in text-text.',
+    pattern: /\bshadow-button-hover\b|--title-size\b|\bfont-title\b|--blur-fade\b|\bduration-270\b|\banimate-thinking\b|\bduration-1200\b|\bagent-cursor\b/,
+    legacy: [],
+  },
+  {
     name: 'no group-has or peer-has',
     why: 'These compile to a :has() that is not the subject, which Chromium re-checks on DOM changes far from it; with one, a sidebar hover card restyled thousands of elements on every swap. Mark the target with a peer before it instead.',
     pattern: /\b(?:group|peer)-has-/,
@@ -89,7 +95,7 @@ const rules: Rule[] = [
   },
   {
     name: 'token names',
-    why: 'These colour names are not tokens and render nothing; use the names in index.css (docs/styles.md).',
+    why: 'These colour names are not tokens and render nothing; use the names in index.css (engineering/design-system/tokens.md).',
     pattern:
       /(?<![\w-])(?:bg|text|border(?:-[trblxy])?|ring|outline|divide|fill|stroke|placeholder)-(?:background|foreground|card|popover|sidebar|primary|secondary|muted-foreground|destructive|input|ring|border|toolbar-hover|field|state-(?:attention|success|warn|waiting|needs-attention|idle))\b/,
     legacy: [],
@@ -132,6 +138,13 @@ function themeColours(selector: string): Record<string, string> {
   return Object.fromEntries([...themeBlock(selector).matchAll(/--([\w-]+):\s*(#[0-9a-f]{6});/gi)].map((m) => [m[1], m[2]]))
 }
 
+/** Fills written as a token over transparent, such as `--selection`, with that token and its share. */
+function themeMixes(selector: string): Record<string, [token: string, share: number]> {
+  return Object.fromEntries(
+    [...themeBlock(selector).matchAll(/--([\w-]+):\s*color-mix\(in srgb, var\(--([\w-]+)\) ([\d.]+)%, transparent\);/g)].map((m) => [m[1], [m[2], Number(m[3]) / 100]]),
+  )
+}
+
 /** `fg` at `alpha` composited over `bg`, as a `color-mix(..., transparent)` fill paints. */
 function over(fg: string, bg: string, alpha: number): string {
   const channel = (hex: string, i: number) => parseInt(hex.slice(i, i + 2), 16)
@@ -152,10 +165,11 @@ function contrast(a: string, b: string): number {
 }
 
 const states = ['state-working', 'state-needs-you', 'state-failed', 'state-done', 'state-paused']
-const agentHues = ['agent-claude', 'agent-pi', 'agent-omp', 'agent-cursor']
+const tones = [...states, 'state-warning']
+const agentHues = ['agent-claude', 'agent-pi', 'agent-omp']
 const pairs: [fg: string, bg: string, min: number][] = [
   ...['text', 'text-muted'].flatMap((fg) =>
-    ['canvas', 'chrome', 'raised', 'hover', 'hover-chrome'].map((bg): [string, string, number] => [fg, bg, 4.5]),
+    ['canvas', 'chrome', 'raised', 'soft', 'hover', 'hover-chrome'].map((bg): [string, string, number] => [fg, bg, 4.5]),
   ),
   ['text', 'selection', 4.5],
   ...['chrome', 'hover-chrome'].flatMap((bg): [string, string, number][] => [['text-recede', bg, 4.5], ['text-unread', bg, 4.5]]),
@@ -167,33 +181,52 @@ const pairs: [fg: string, bg: string, min: number][] = [
   ...['canvas', 'chrome', 'raised'].map((bg): [string, string, number] => ['accent-mark', bg, 3]),
   ['on-failed', 'state-failed', 4.5],
   ['on-done', 'state-done', 4.5],
-  ...[...states, 'diff-add', 'diff-del'].map((fg): [string, string, number] => [fg, 'canvas', 4.5]),
-  ...['canvas', 'raised', 'hover', 'hover-chrome'].map((bg): [string, string, number] => ['control-border', bg, 3]),
-  ...['canvas', 'chrome', 'raised', 'hover', 'hover-chrome', 'selection'].map((bg): [string, string, number] => ['focus-ring', bg, 3]),
-  ['icon-faint', 'canvas', 3],
+  ...[...tones, 'diff-add', 'diff-del'].map((fg): [string, string, number] => [fg, 'canvas', 4.5]),
+  ...['canvas', 'raised', 'soft', 'hover', 'hover-chrome', 'selection'].map((bg): [string, string, number] => ['control-border', bg, 3]),
+  ...['canvas', 'chrome', 'raised', 'soft', 'hover', 'hover-chrome', 'selection'].map((bg): [string, string, number] => ['focus-ring', bg, 3]),
+  ['icon-faint', 'canvas', 4.5],
+  ['icon-faint', 'chrome', 4.5],
   ...agentHues.flatMap((agent) =>
-    ['canvas', 'chrome', 'raised', 'hover', 'hover-chrome', 'selection'].map((bg): [string, string, number] => [agent, bg, 3]),
+    ['canvas', 'chrome', 'raised', 'soft', 'hover', 'hover-chrome', 'selection'].map((bg): [string, string, number] => [agent, bg, 3]),
   ),
   ...[1, 2, 3, 4, 5, 6, 7, 8].map((n): [string, string, number] => [`series-${n}`, 'canvas', 3]),
   ['series-other', 'canvas', 3],
 ]
-const reserved = [...states, 'accent-fill', 'accent-mark', 'accent-text']
+const reserved = [...tones, 'accent-fill', 'accent-mark', 'accent-text']
 
 describe.each([
   ['light', ':root'],
   ['dark', '\\.dark'],
 ])('%s theme contrast', (_, selector) => {
   const colours = themeColours(selector)
+  const mixes = themeMixes(selector)
+  // A mixed fill is measured over both surfaces it lies on.
+  const painted = (token: string): string[] => {
+    const mix = mixes[token]
+    if (!mix) return [colours[token]]
+    return ['chrome', 'canvas'].map((bg) => over(colours[mix[0]], colours[bg], mix[1]))
+  }
   it.each(pairs)('%s on %s', (fg, bg, min) => {
-    expect(colours[fg], `--${fg} is not a hex colour in ${selector}`).toMatch(/^#/)
-    expect(colours[bg], `--${bg} is not a hex colour in ${selector}`).toMatch(/^#/)
-    expect(contrast(colours[fg], colours[bg])).toBeGreaterThanOrEqual(min)
+    for (const token of [fg, bg]) {
+      expect(colours[token] ?? mixes[token], `--${token} is neither a hex colour nor a mix over transparent in ${selector}`).toBeDefined()
+    }
+    for (const fill of painted(bg)) {
+      for (const ink of painted(fg)) expect(contrast(ink, fill)).toBeGreaterThanOrEqual(min)
+    }
   })
-  it.each(agentHues)('%s is no state, accent or primary colour', (agent) => {
+  it('acts in ink: the action colour is the text colour', () => {
+    expect(colours['accent-fill']).toBe(colours.text)
+  })
+  it.each(agentHues)('%s is no state, warning, accent or primary colour', (agent) => {
     expect(reserved.map((token) => colours[token])).not.toContain(colours[agent])
   })
   it.each([1, 2, 3, 4, 5, 8])('series-%i is not the primary colour', (n) => {
     expect(colours[`series-${n}`]).not.toBe(colours['accent-fill'])
+  })
+  it.each(['canvas', 'chrome'])('a selected row stands apart from one under the pointer on %s', (bg) => {
+    const [token, share] = mixes.selection
+    const hover = bg === 'canvas' ? colours.hover : over(colours[mixes['hover-chrome'][0]], colours.chrome, mixes['hover-chrome'][1])
+    expect(contrast(over(colours[token], colours[bg], share), hover)).toBeGreaterThanOrEqual(1.05)
   })
   it('text stands apart from muted text', () => {
     expect(contrast(colours.text, colours['text-muted'])).toBeGreaterThanOrEqual(1.5)
@@ -202,7 +235,7 @@ describe.each([
     expect(contrast(colours['text-unread'], colours['text-recede'])).toBeGreaterThanOrEqual(2)
   })
   it.each(
-    [...states.map((state) => [state, state]), ['accent-text', 'accent-mark']].flatMap(([fg, fill]) =>
+    [...tones.map((tone) => [tone, tone]), ['accent-text', 'accent-mark']].flatMap(([fg, fill]) =>
       ['canvas', 'chrome'].map((bg) => [fg, fill, bg]),
     ),
   )('%s on the soft %s fill over %s', (fg, fill, bg) => {
@@ -217,6 +250,17 @@ describe.each([
     const note = over(colours['accent-mark'], colours.canvas, fill)
     expect(contrast(colours.text, note)).toBeGreaterThanOrEqual(4.5)
     expect(contrast(over(colours['accent-mark'], colours.text, name), note)).toBeGreaterThanOrEqual(4.5)
+  })
+  const share = (token: string) => Number(themeBlock(selector).match(new RegExp(`--${token}:\\s*(\\d+)%;`))?.[1]) / 100
+  it.each(['canvas', 'chrome', 'raised', 'soft'])('a focused field ring on %s', (bg) => {
+    expect(css).toMatch(/--shadow-field-focus:[^;]*var\(--text\) var\(--field-focus-ring\)/)
+    expect(contrast(over(colours.text, colours[bg], share('field-focus-ring')), colours[bg])).toBeGreaterThanOrEqual(3)
+  })
+  it.each(['text-muted', 'state-failed'])('%s on a neutral Trace span over chrome', (fg) => {
+    const trace = sources.find((source) => source.file === 'routes/run/trace-row.tsx')?.text ?? ''
+    const fills = [...trace.matchAll(/\bbg-text\/(?:\(--([\w-]+)\)|(\d+))/g)].map(([, token, n]) => (token ? share(token) : Number(n) / 100))
+    expect(fills.length).toBeGreaterThan(0)
+    for (const fill of fills) expect(contrast(colours[fg], over(colours.text, colours.chrome, fill))).toBeGreaterThanOrEqual(4.5)
   })
   it.each([...states, 'accent-text', 'text-muted'])('text on a %s lane bar', (fill) => {
     const tint = Number(themeBlock(selector).match(/--lane-tint:\s*(\d+)%;/)?.[1]) / 100

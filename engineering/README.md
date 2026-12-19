@@ -19,7 +19,7 @@ under `docs/`. Put new contributor guides here and add them to this index.
   [capture PR screenshots](testing.md#pictures-for-a-pull-request).
 - [Add an agent or an adapter](adapters.md).
 - [Work on the dashboard](dashboard-frontend.md) and
-  [follow the UI conventions](styles.md).
+  [follow the design system](design-system/README.md).
 - [Build the VM helper](vm-guest.md).
 
 ## Shared user and contributor guides

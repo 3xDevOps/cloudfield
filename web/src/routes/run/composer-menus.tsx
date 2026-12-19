@@ -87,7 +87,7 @@ export function SuggestionList({ id, items, active, onPick }: {
           className={cn(
             focusRingInset,
             'flex h-7 min-w-0 cursor-pointer items-center gap-2 rounded-control px-2 text-ui-sm text-text coarse:h-11',
-            index === active && 'bg-hover-chrome',
+            index === active && 'bg-hover',
           )}
         >
           {item.insert.startsWith('@') && (item.folder ? <Folder aria-hidden className="size-3.5 shrink-0 text-muted" /> : <FileText aria-hidden className="size-3.5 shrink-0 text-muted" />)}
@@ -223,7 +223,7 @@ function OptionPill({ option, effort, disabled, onSet }: OptionPillProps) {
   }
   // Keep the trigger focusable so Radix can return focus on close, not after the request.
   const trigger = (
-    <Button variant="ghost" size="sm" className="aria-expanded:bg-hover-chrome aria-expanded:text-text" aria-disabled={(unavailable && !(open && busy)) || undefined} aria-busy={busy || undefined} aria-label={effort ? `${named(option)}, ${named(effort)}` : named(option)}>
+    <Button variant="ghost" size="sm" className="aria-expanded:bg-hover aria-expanded:text-text" aria-disabled={(unavailable && !(open && busy)) || undefined} aria-busy={busy || undefined} aria-label={effort ? `${named(option)}, ${named(effort)}` : named(option)}>
       <TextSwap className={effort ? 'max-w-[min(12rem,24cqw)]' : 'max-w-32'} layerClassName="min-w-0 truncate">{current?.name ?? option.name}</TextSwap>
       {effort && (
         <>

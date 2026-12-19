@@ -18,7 +18,7 @@ function Sha({ of }: { of: string }) {
   return <span className="font-code">{of.slice(0, 7)}</span>
 }
 
-// styles.md: inside a selected row, secondary text uses text-text.
+// engineering/design-system/foundations.md#contrast: inside a selected row, secondary text uses text-text.
 const row = 'data-[selected=true]:[&_.text-muted]:text-text'
 const twoLines = 'flex min-w-0 flex-1 flex-col py-1'
 const detail = 'text-ui-sm text-muted tabular-nums'

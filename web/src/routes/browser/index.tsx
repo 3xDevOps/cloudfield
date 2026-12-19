@@ -875,7 +875,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
           onNotice={(text) => setNotice({ tone: 'info', text })} onCaptures={onCaptures} />
       )}
       {shownNotice && (
-        <div role={shownNotice.tone === 'failed' ? 'alert' : 'status'} className={cn('absolute inset-x-2 top-2 flex items-start gap-2 rounded-panel border border-seam bg-raised px-3 py-1.5 text-ui shadow-overlay', shownNotice.tone === 'failed' ? 'text-state-failed' : 'text-text')}>
+        <div role={shownNotice.tone === 'failed' ? 'alert' : 'status'} className={cn('absolute inset-x-2 top-2 flex items-start gap-2 rounded-panel border border-transparent bg-raised px-3 py-1.5 text-ui shadow-overlay', shownNotice.tone === 'failed' ? 'text-state-failed' : 'text-text')}>
           <span className="min-w-0 flex-1 break-words">{shownNotice.text}</span>
           {notice && <Button variant="ghost" size="icon-sm" label="Dismiss" onClick={() => setNotice(null)}><X /></Button>}
         </div>

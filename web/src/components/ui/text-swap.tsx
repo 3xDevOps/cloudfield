@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils'
 
 type Layer = { id: number; content: React.ReactNode; phase: 'rest' | 'in' | 'out' }
 
-const swapIn: Entrance = { motion: { duration: '--duration-200', easing: '--ease-enter' }, blur: true }
+const swapIn: Entrance = { motion: { duration: '--duration-200', easing: '--ease-glide' }, blur: true }
 const swapOut: Motion = { duration: '--duration-200', easing: '--ease-standard' }
 
 /**

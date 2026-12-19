@@ -31,7 +31,7 @@ function facts(agent: AgentInfo, inSettings: boolean): string {
   return `Installed · ${login}`
 }
 
-export const agentAction = 'bg-accent text-on-accent hover:not-aria-disabled:bg-(--accent-text) hover:not-aria-disabled:text-on-accent hover:not-aria-disabled:shadow-button-hover'
+export const agentAction = 'bg-action text-on-accent hover:not-aria-disabled:bg-action-hover hover:not-aria-disabled:text-on-accent'
 
 export function AgentList({
   agents,
@@ -201,7 +201,7 @@ export function AgentList({
                 <AgentGlyph agent={glyph} colored className="size-8 @min-[27rem]/list:size-9" />
               </span>
               <div className="min-w-0 wrap-anywhere">
-                <h3 className="text-title @min-[27rem]/list:text-[length:calc(var(--title-size)+2px)] @min-[27rem]/list:leading-6.5">{name}</h3>
+                <h3 className="text-title @min-[27rem]/list:text-[length:calc(var(--text-title)+2px)] @min-[27rem]/list:leading-6.5">{name}</h3>
                 <div className={cn('flex items-center gap-1.25 text-ui-sm leading-5 font-medium @min-[27rem]/list:mt-0.5', needsLogin ? 'text-state-needs-you' : 'text-state-done')}>
                   <StateIcon aria-hidden className="size-3.5 shrink-0" />{status}
                 </div>

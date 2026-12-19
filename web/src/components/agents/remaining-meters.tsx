@@ -24,7 +24,7 @@ export function RemainingMeters({ label, windows, now, compact }: { label: strin
               <span className="min-w-0 wrap-anywhere">{window.label}</span>
               <span className="whitespace-nowrap">
                 <span className={cn(
-                  'text-(length:--title-size) font-semibold',
+                  'text-(length:--text-title) font-semibold',
                   !compact && '@min-[25rem]:text-stat @min-[25rem]:font-medium',
                   low ? 'text-state-needs-you' : 'text-text',
                 )}>{percent}%</span> left

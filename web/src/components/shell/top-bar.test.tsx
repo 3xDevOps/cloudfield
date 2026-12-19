@@ -61,3 +61,14 @@ describe('header brand', () => {
     expect(within(navigation).queryByRole('button', { name: 'More navigation' }) === null).toBe(activity)
   })
 })
+
+it('lights a page tab under the pointer with the frame hover and leaves the current one to its fill', () => {
+  layOut(1280, 'default')
+  useStore.setState({ route: { name: 'board', params: {} } })
+  render(<TopBar />)
+  const tab = (name: string) => screen.getByRole('button', { name }).closest('[data-slot=list-row]')!.className
+
+  expect(tab('Home')).not.toMatch(/hover:bg-/)
+  expect(tab('Agents')).toContain('hover:bg-hover-chrome')
+  expect(tab('Agents')).not.toMatch(/hover:bg-hover(?!-chrome)/)
+})

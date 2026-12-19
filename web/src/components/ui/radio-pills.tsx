@@ -22,7 +22,7 @@ export function RadioPills({
       className={cn('relative flex w-max items-center gap-1', className)}
       {...props}
     >
-      <SlidingIndicator activeKey={value} className="rounded-control bg-hover-chrome ring-1 ring-seam ring-inset" />
+      <SlidingIndicator activeKey={value} className="rounded-control bg-selection ring-1 ring-seam ring-inset" />
       {children}
     </RadioGroupPrimitive.Root>
   )

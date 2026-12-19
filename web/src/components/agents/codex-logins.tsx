@@ -41,7 +41,7 @@ export function CodexLogins({ agent, logins, client, onChanged, refusedBy, signi
             <li key={login.id} aria-label={`Login ${login.name}`} className="flex min-w-0 flex-col gap-2 py-3 wrap-anywhere">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-2 @min-[900px]/agents:pointer-fine:min-h-8.5">
-                  <span className="text-(length:--title-size) font-semibold text-text">{login.name}</span>
+                  <span className="text-(length:--text-title) font-semibold text-text">{login.name}</span>
                   <span className="text-ui-sm text-muted">{codexMethod(login)}</span>
                 </div>
                 {caps.hasMethod('agent.login.remove') && (

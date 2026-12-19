@@ -1,0 +1,334 @@
+# Layout
+
+This page says where things go: the app frame, the page templates and page head, widths, the phone layout, overlays,
+and focus. The session page's workbench is on [workbench.md](workbench.md). Sizes are tokens from
+[tokens.md](tokens.md); colours and surfaces are explained in [foundations.md](foundations.md); the controls named here
+are drawn in [controls.md](controls.md).
+
+## The app frame
+
+The frame is the same on every desktop page:
+
+| Part | Size | Surface |
+| --- | --- | --- |
+| Top bar: page tabs, then the Cloudfield mark and window controls | `--top-bar-height` 44px, full width | `--chrome` |
+| Sidebar: workspace, Search, New session, the sessions list, your account | `--sidebar-width` 258px | `--chrome` |
+| Main panel: a 44px toolbar over the page | Fills the rest | `--canvas`, `rounded-panel` (12px), `shadow-panel` |
+| Side panel (any page but a session) or the workbench (a session) | `--side-panel-width` 340px; the workbench sizes itself | `--canvas`, `rounded-panel`, `shadow-panel` |
+
+- Panels sit inset on the frame with `--panel-gap` (8px) to their right, below them and between them. The top bar needs
+  no gap above the panels; the sidebar's own padding is the gap on its side, and an 8px gutter while it is hidden.
+- The frame never scrolls. The sessions list, the page and each panel scroll inside themselves.
+- There is no icon rail and no frame-wide status bar. Home's summary row belongs to Home
+  ([screens.md](screens.md#home)).
+
+## Top bar
+
+Page tabs, in this order: **Home**, **Needs you**, **Agents**, **Environment**, **Files**, **Memory**, **Templates**,
+**Insights**, **Activity**, then the tab of an optional integration while it is connected. Home is the landing page.
+Knowledge is a view inside Memory, and Schedules a view inside Templates, not tabs. Members and Settings sit in the
+sidebar's account row; Workspaces opens from the workspace switcher.
+
+- A new area is a view of the area it belongs to, unless people open it every day and it fits none of the tabs; only
+  then is it a tab, placed before Activity. A tab is never a second name for an area that exists.
+
+- Tabs are page tabs ([controls.md](controls.md#tabs)), 2px apart; the bar has 6px padding on the left, 10px on the
+  right. **Needs you** carries its count ([status-identity.md](status-identity.md#needs-you-count)).
+- When the tabs do not fit, the strip scrolls sideways with no scrollbar and its right end fades out over 14px. No tab
+  moves into a menu. Home is always first.
+- The right end holds the Cloudfield mark (18px) and the release string (`v0.9.1`, `dev`) in `text-ui-xs`
+  `--icon-faint`, cut to 112px with the whole version on hover. The mark is `web/public/cloudfield-mark.svg` (white) in
+  the dark theme and `cloudfield-mark-for-light-backgrounds.svg` (black) in light; its centre dot is the file's centre,
+  so a centred image sits on the tabs' centre line.
+- On Windows and Linux the desktop app adds Minimize, Maximize and Close as 28px icon buttons after a 1px `--seam` line.
+  On macOS the top bar leaves room for the native traffic lights, at the inset the desktop app sets.
+- In the desktop app the top bar is the window's drag region; its tabs and buttons are not.
+- While the sidebar is hidden, **New session** (28px) and **Assistant** sit before the mark, and your account button
+  (your avatar) sits at the bar's right end; it opens the account menu with **Members** and **Settings**. The frame
+  shows each of these once: in the sidebar, or here.
+
+## Sidebar
+
+From top to bottom, inside 10px of side padding:
+
+| Row | Height | Holds |
+| --- | --- | --- |
+| Head | `--toolbar-height` 44px | The workspace switcher, filling the row; **Hide sidebar** (28px icon button, `⌘B`) |
+| Search | `--row-height` 30px, 8px below | Search icon, "Search", `⌘K` keycap at the right. `bg-canvas`, `shadow-thumb`, `--icon-faint` text. Opens the command palette |
+| Actions | 30px, 10px below, 6px gap | **New session**, the one ink button of the frame; **Assistant**, a 30px square on `bg-soft` with `shadow-button` |
+| Sessions | 32px, 6px above | `text-eyebrow` "Sessions" and the owner filter |
+| List | Fills the rest, scrolls without a visible scrollbar | Session groups and rows |
+| Account | 34px, after a 1px `--seam` line and 6px | Your account button; **Members** and **Settings** as 28px icon buttons, `bg-selection` while that page is open |
+
+- **Width.** 258px by default. Drag its right edge between 220 and 420px. The handle is a 9px strip centred on the edge;
+  under the pointer or with focus it shows a 3px `--accent-mark` line. With focus, Left and Right move it 16px. The
+  width glides over `--duration-glide`, except while dragging.
+- **Hide.** `⌘B` or **Hide sidebar** hides it completely. The toolbar then starts with **Show sidebar** (`⌘B`), and New
+  session, Assistant and your account move to the top bar.
+- **Workspace switcher.** A 30px button: the workspace icon ([status-identity.md](status-identity.md)), the name, that
+  workspace's [Needs you count](status-identity.md#needs-you-count), and an up-down chevron. Its menu lists each
+  workspace with its count and a check on the current one, then **All workspaces**, then **Manage workspaces** and
+  **Workspace settings**.
+- **New session** is the ink [split button](controls.md#split-buttons) with **Launch again** as its second half.
+- **Owner filter.** A 24px quiet button in `text-ui-sm`: Everyone, Mine or a first name, with the person's avatar. Its
+  menu lists Everyone and each member, then one line: "Needs you ignores this filter." The Needs you group always shows
+  everything waiting on you.
+
+### Session groups
+
+Groups in order: **Needs you**, **Finished: review**, **Working**, **Finished**. Each state's group, and the rule
+that moves a session into Needs you, are in [status-identity.md](status-identity.md#session-states). Finished lists
+failed and interrupted sessions first, then the rest.
+
+- A group header is a 28px disclosure button in `text-ui-sm` `--icon-faint`, `--text-muted` under the pointer, with its
+  count at the right in tabular figures. The Needs you group's count is the [Needs you
+  count](status-identity.md#needs-you-count), its plain number in `text-state-needs-you`.
+- The chevron shows under the pointer, with focus, and while the group is folded; open, it points down. Groups are 6px
+  apart.
+- A group with no rows is not drawn. **Finished** ends with "Show older (12)", a 26px quiet row.
+- When the owner filter leaves nothing, the list says "No sessions of Bob Tran here." with a **Show everyone** button.
+
+### Session rows
+
+A row is `--row-height` (30px), `rounded-control`, padding 0 6px 0 4px, 8px gaps, rows 1px apart.
+
+- Left to right: the status mark in a 14px box, the title (one line, ellipsis), then quiet meta in `text-ui-sm`
+  `--icon-faint` tabular figures: the subsession count, the age ("14m"), the agent's
+  [logo](status-identity.md#agent-logos), and the owner's avatar at 14px when it is not your session.
+- Under **All workspaces** the title starts with "project / ". The workspace part stops at 45% of the row, so the title
+  always shows.
+- Subsessions list under their parent, indented and joined to it by 1px `--icon-faint` tree lines. The lines stay in
+  the indent, outside every row's hover, selection and focus box.
+- Under the pointer the row fills `bg-hover-chrome` and its title turns `--text`, its weight unchanged. The open
+  session's row is `--text` at weight 500 on `bg-selection`, and that fill glides between rows. Unread titles are weight
+  600; unread and receding titles: [status-identity.md](status-identity.md#presence-and-unread).
+- On hover or focus, the row's common actions replace its meta as 24px icon buttons: **Answer** or **Resume** where
+  [Actions by state](status-identity.md#actions-by-state) gives the row one, then **Open to the side** (`⌘Enter`).
+  Pressing the row itself opens the session. These are the one exception to visible row actions: they are shortcuts
+  for what the open session offers, and the title keeps its room at rest.
+- Right-click, or `⇧F10` with focus, opens the session's menu: only the verbs its state allows, closing verbs last after
+  a divider, destructive ones in `--state-failed`. It opens below the pointer, else above its row, else beside the
+  sidebar, so it never covers its own row. `⇧` with right-click keeps the browser's menu.
+- Hovering or focusing a row opens its hover card, docked flush to the row's right edge with a square corner where they
+  meet ([controls.md](controls.md#hover-cards)).
+
+### Account
+
+The account button is your avatar (22px), your name and an up-down chevron. Its menu opens upward, 264px wide: you
+(avatar, name, "@alice / Live"), **Profile**, **Keyboard shortcuts** (`?`), **Theme** as a Dark / Light / System
+segmented control, **Check for updates…** with the release string; under "Server" each linked server with its
+address and **Link another server**; under "Team" one line, "2 online / $1.37 spent today".
+
+## Toolbar
+
+Every main panel starts with a toolbar: `--toolbar-height` (44px), padding 0 8px 0 10px, 2px gaps. Left to right:
+
+1. **Show sidebar**, only while the sidebar is hidden.
+2. Crumbs: parent crumbs are 28px links in `--icon-faint`, `--text` on `bg-hover-chrome` under the pointer, each at
+   most 160px with an ellipsis and its whole name in a tooltip, then a quiet " / ". The last crumb is the page or
+   session title in `--text` at weight 500.
+3. The state badge, on a session ([status-identity.md](status-identity.md#state-badge)).
+4. A view switch, on a page with several views: a segmented control right after the crumbs. Each page's views are in
+   [screens.md](screens.md).
+5. Space, then the page's actions, then the side panel toggle or the workbench's panel bar.
+
+- **Actions.** A page's own actions live here, as Small (28px) buttons, never in the page body; the actions people use
+  most are visible, rare ones go in one `⋯` menu at the end. A page has at most one ink button of its own; New session
+  is the frame's.
+- The toolbar sits inside the main panel, on its fill. A session's toolbar runs across the work area on the frame
+  instead ([workbench.md](workbench.md#the-session-toolbar)).
+- **When it runs short,** it gives way in this order: parent crumbs drop (the title keeps its room), then labelled
+  controls drop their words and keep their icon, tooltip and pressed state. Buttons never fold into a menu to save
+  space. The title truncates last.
+- Icon buttons are 28px with 15px icons, each with a tooltip ([controls.md](controls.md#tooltips)).
+
+## Main panel and side panel
+
+- The main panel's body does not scroll itself: each page gives its own scroll container (`h-full overflow-auto`,
+  `min-h-0` on flex children). Scrollbars are thin, with a `--seam` thumb on a clear track.
+- The page never scrolls sideways. Code, diffs, terminals and wide tables scroll inside their own surface.
+- **Side panel.** Any page but a session may have one side panel at its right: a 44px strip of 26px tabs over its view.
+  The selected tab is `bg-canvas` with `shadow-thumb`. It starts at `--side-panel-width` (340px) or the width the page
+  sets, and a person drags its left edge between 280 and 640px (16px per arrow key). The toolbar's last button, **Show
+  side panel** / **Hide side panel**, toggles it; it slides shut over `--duration-glide` and keeps its content mounted.
+- A session page has the workbench instead (below).
+
+## Page templates
+
+Pick the template that matches the job, then fill it. Rows, cards and dialogs are drawn per
+[surfaces.md](surfaces.md).
+
+| Template | Use it for | Shape | Pages |
+| --- | --- | --- | --- |
+| List and detail | Browsing items, one open at a time | The list in a centred column; the open item in the side panel | Memory, Templates, Members, Agents |
+| Single list | One list or table with nothing to open beside it | The list in a centred column up to 800px, no side panel | Any new list page; Past questions takes its shape inside Needs you |
+| Inbox | Working through a queue | A 318px queue column, a focus column, the item's context in the side panel | Needs you |
+| Board | Everything at a glance, by state | The full panel width; views in the toolbar's view switch | Home |
+| Settings | Many small choices | A 236px nav column, then a centred 658px column of sections | Settings |
+| Form in a dialog | A short task that returns you to where you were | A dialog over the page ([surfaces.md](surfaces.md#dialogs)) | Hand off, Close session, Forward a port |
+| Dashboard of tiles | Numbers and charts | A centred column up to 1120px, tiles 16px apart; the time range as a segmented control at the toolbar's right | Insights |
+| Full-bleed tool | A terminal, a browser, a diff, a file tree | The tool fills its panel edge to edge; its own toolbar is the 34px panel head; no page padding | Environment, Files, [workbench](workbench.md) panels |
+
+- **List and detail.** Opening an item fills the side panel and marks its row `bg-selection`.
+- **Inbox.** The queue column has a 1px `--seam` line on its right and narrows to 290px under 1280px of window. The
+  focus column centres one item at most 580px wide. A key legend sits at the queue's foot.
+- **Settings.** The nav column sits inside the main panel, beside the content. It has a search field, then groups
+  ("You", "This computer", "Server") of 30px rows with icons; the current row is `bg-selection` and glides. The content
+  column has the page title in `text-page-title` and one quiet line, then sections: a `text-title` heading with an
+  optional scope tag ("This browser"), then a card of rows.
+- Sections on a page stand 32px apart ([foundations.md](foundations.md#spacing)). How each template's top starts is in
+  [Page head](#page-head).
+
+### Page head
+
+| Template | Top of the page |
+| --- | --- |
+| Settings, List and detail, Single list, Dashboard of tiles | The page title 48px below the toolbar, then the controls row |
+| Board | The summary row 12px below the toolbar, the columns 12px below that; no title |
+| Inbox | The queue column's view switch 12px below the toolbar; no title |
+| Full-bleed tool | Nothing: the tool starts at the toolbar |
+
+- **Title.** `text-page-title`, the same words as the toolbar's last crumb. One line under it, 6px below, in `text-ui`
+  `text-muted`, at most 580px, says what the page is for; most pages need none.
+- **Controls row**, 16px under the title or its line: 28px tall, its controls 8px apart. The search field first
+  ([forms.md](forms.md#fields)), then the filters ([controls.md](controls.md#filtering-a-list)), then, at the trailing
+  end, the count while filtering ("3 of 9"). The page's actions stay in the toolbar.
+- **Workspace scope.** A page whose content belongs to one workspace starts its crumbs with the workspace, as Home
+  does; a page about you, the server or every workspace does not.
+
+## Workbench
+
+A session page has the workbench instead of a side panel: its chat and its tools as cards a person opens, splits,
+drags and expands. Its toolbar, chat card and panels are on [workbench.md](workbench.md).
+
+## Widths
+
+The frame must work from 1180 to 1920px wide and beyond, with nothing clipped, overlapping or stretched.
+
+| Window | What happens |
+| --- | --- |
+| 1180px | Every frame part keeps its size. The workbench puts the chat near 380px and stacks columns that do not fit. Toolbars drop words in the give-way order. The Needs you queue narrows to 290px. |
+| 1440px | Every label shows. |
+| 1920px | Capped columns centre in their panel; the workbench has room for a second column. Nothing stretches into long lines. |
+
+Maximum widths of content columns:
+
+| Content | Max width |
+| --- | --- |
+| A session's chat and its composer | 680px, less 56px of side margin when the card is narrower |
+| Settings sections | 658px; 800px for wide pages |
+| A single list or queue page | 800px |
+| The focused item in an inbox | 580px |
+| Agents | 940px |
+| The Memory notes list | 980px |
+| A dashboard of tiles | 1120px |
+| A help line under a heading | 580px |
+
+- Long names truncate with an ellipsis or wrap cleanly. Times, counts and buttons never wrap or get pushed out.
+- Never let a capped column sit to one side of a wide panel with the other half empty: centre it, or give the room to a
+  side panel or the workbench.
+- A centred column keeps symmetric scrollbar gutters, so it does not shift when a scrollbar appears.
+- Menus and popovers stay inside the window and scroll to their last item.
+
+## Phone
+
+Under 768px of window width the app takes its phone layout.
+
+- **Tab bar** along the bottom, solid `--chrome` with no blur: **Needs you**, **Sessions**, **New session**,
+  **Assistant**, **More**. Each tab is at least 56px tall: a 20px icon in a 56 by 30px box over its 11px label
+  (`text-ui-xs`). The current tab is `--text` with a `--hover` pill behind its icon that glides between tabs; the others
+  are `--text-muted`. New session is always an ink tile. The bar hides inside a session and while the keyboard is up.
+- Needs you's [count](status-identity.md#needs-you-count) sits on the top right corner of its icon, over 99
+  reading 99+. A tab with something unread (an Assistant reply, an update under More) shows the 8 by 2px unread stroke
+  there instead ([status-identity.md](status-identity.md#unread)).
+- **Pages** start with a 52px header row (workspace chip, Search, owner filter) over the page title in
+  `text-page-title`.
+- **More** is a bottom sheet: Search, the workspace list with counts, every page as a tile, server pages for admins,
+  then you, your servers and your team.
+- **Sheets** rise from the bottom with a drag handle and close by dragging down or tapping the scrim. A second sheet
+  stacks on top; the first scales back and dims.
+- **A session** has a compact header (back, title, state badge, agent logo and mode, people, menu), then its views as
+  one tab row that scrolls sideways with faded edges: Chat, Changes, Terminal, Trace, Files, Browser, Details. A swipe
+  moves to the next view. The composer is pinned to the bottom. With the keyboard up the header shrinks to one row and
+  the view tabs hide.
+- The workbench does not exist on a phone: each panel is a view. Layout, Move and resize lines are gone.
+- **Tables** become [inset lists](surfaces.md#inset-list) of 56px two-line rows: the first column's name as the
+  title, up to two other columns on the meta line joined by " / ", and the row's first action as a Small button at the
+  trailing end. Every other action is in the sheet that press and hold opens.
+- **Pickers** in a sheet are tiles in two columns: 52px, `rounded-control`, `bg-soft`, the label in `text-ui-sm`
+  `text-muted` over the value in `text-ui` 500. No eyebrow labels.
+- Every control a finger hits is at least 44px (`coarse:h-11`). At 360px every action is still reachable, through the
+  More sheet, a session's menu or a stacked form.
+
+## Overlays
+
+### Command palette
+
+- One palette for the whole app, opened from **Search** in the sidebar, `⌘K` or `⌘⇧P`.
+- It sits 84px from the top of the window, centred, one pane 640px wide (never wider than the window less 32px), over
+  the `--scrim`. `rounded-dialog` (16px), `bg-raised`, `shadow-dialog`.
+- A 50px search row, then grouped results under `text-eyebrow` labels: Suggested, Sessions, Go to, People, Actions,
+  Settings, Workspaces. Opened inside a session, "This session" comes first. Command rows are 36px; session rows 46px
+  with two lines ([controls.md](controls.md#command-items)). The highlighted row takes `bg-hover` at once; Tab jumps to
+  the next group.
+- A footer names its keys as keycaps. Enter runs the row and closes the palette; the first `Esc` clears the text, the
+  next closes it.
+
+### Layers
+
+| Layer | z-index | Holds |
+| --- | --- | --- |
+| The page | none | Panels and their content |
+| In the page | `z-10` to `z-40` | A toolbar over scrolled content, an expanded workbench panel, drop targets |
+| Overlays, in a portal | `z-50` | Menus, selects, popovers, tooltips, hover cards, dialogs, sheets, the palette |
+| Above overlays | `z-[51]` | A menu shown as a phone sheet, a dragged tile |
+
+- One dialog sits above every other dialog and sheet: someone asking for control of your session's terminal.
+- Dialogs, sheets and the palette have a [scrim](foundations.md#scrims) behind them; menus, popovers, hover cards and
+  tooltips have none.
+
+### Escape and focus return
+
+- `Esc` closes or cancels the topmost thing only, one per press. In the workbench: a drag or resize in progress, then an
+  open menu, then the chat over an expanded panel, then the expanded panel.
+- Dialogs, sheets and the palette trap focus while open and return it to the control that opened them.
+- Menus put focus on their first item, move with the arrow keys, answer to typeahead, and return focus to their trigger
+  on `Esc`. Shared primitives keep their props, events, refs and accessibility contracts.
+
+## Focus and keyboard
+
+- **Focus ring.** `focusRing` ([controls.md](controls.md#every-control)) shows only after keyboard navigation
+  (`:focus-visible`), never after a click. Forced-colors mode keeps it.
+- Inside a clipped list (sidebar rows), the ring sits 2px inside the row. Menu items show focus as their `bg-hover`
+  fill.
+- One exception shows the ring on open: in a confirmation that cannot be undone (close, kill or delete a session, free
+  its sandbox, resume a subsession on its own), **Cancel** takes focus with its ring showing (`focusRingShown`), so the
+  safe choice is visible.
+- A text field shows focus on its own ring, not the focus ring ([forms.md](forms.md#fields)). The composer draws it on
+  its whole box ([chat.md](chat.md#the-composer)).
+- **Tab order** follows the page from top to bottom and left to right: top bar, sidebar (switcher, Hide sidebar, Search,
+  New session, Launch again, Assistant, owner filter, groups and rows, account row), toolbar, page, side panel or
+  workbench panels. Never set a positive `tabIndex`.
+
+### Shortcuts
+
+Shortcuts show as keycaps ([controls.md](controls.md#keycaps)) in buttons (`N` in New session, `⌘K` in Search,
+`Esc` in Back to layout) and at the right of menu and palette rows, and as text in tooltips
+([controls.md](controls.md#tooltips)). On Windows and Linux every `⌘` reads Ctrl.
+
+| Keys | Does |
+| --- | --- |
+| `⌘K`, `⌘⇧P` | Command palette |
+| `N` | New session |
+| `⌘B` | Hide or show the sidebar |
+| `⌘Enter` | Open the focused session to the side |
+| `⇧F10` | The focused row's menu |
+| `⌘⇧Space` | Assistant |
+| `⌘.` | Details panel |
+| `U` | The next session that needs you |
+| `?` | Keyboard shortcuts |
+| `G` then a letter | Go to a page |
+| `Esc` | Close or cancel the topmost thing |
+
+Single-key shortcuts work outside text fields and turn off in **Settings > General**. The full list lives in the
+Keyboard shortcuts sheet, generated from the bindings table so it cannot drift.

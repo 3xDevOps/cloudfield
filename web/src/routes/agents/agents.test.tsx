@@ -602,8 +602,8 @@ describe('Claude Code logins', () => {
     await flush()
     expect(claudeRow().textContent).toContain('default login signed out')
     expect(claudeRow().textContent).toContain('2 logins')
-    expect(within(claudeRow()).getByRole('button', { name: 'Run Claude Code' }).className).toContain('bg-accent')
-    expect(within(claudeRow()).getByRole('button', { name: 'Sign in again to Claude Code' }).className).not.toContain('bg-accent')
+    expect(within(claudeRow()).getByRole('button', { name: 'Run Claude Code' }).className).toContain('bg-action')
+    expect(within(claudeRow()).getByRole('button', { name: 'Sign in again to Claude Code' }).className).not.toContain('bg-action')
 
     act(() => useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: ['events'] } }))
     expect(screen.queryByRole('button', { name: agentLabels.addLogin })).toBeNull()
@@ -717,7 +717,7 @@ describe('Claude Code logins', () => {
     expect(claude!.textContent).toContain('OAuth token has expired')
     fireEvent.click(within(claude!).getByRole('button', { name: 'Sign in again to Claude Code' }))
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again' })
-    expect(within(codex!).getByRole('button', { name: 'Sign in to Codex' }).className).toContain('bg-accent')
+    expect(within(codex!).getByRole('button', { name: 'Sign in to Codex' }).className).toContain('bg-action')
     expect(within(codex!).getByText(agentLabels.codexLogin)).toBeDefined()
     // The phone tab bar's New yields to sign-in prompts.
     expect(useStore.getState().headerPrimaries).toBe(1)

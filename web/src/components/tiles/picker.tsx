@@ -88,7 +88,7 @@ export function Picker({ tileId, runId, autoFocus, onPicked, className }: {
           placeholder="Find a session or view"
           value={search}
           onValueChange={setSearch}
-          wrapperClassName="mx-1 h-8 shrink-0 rounded-control border border-control bg-canvas focus-within:border-accent focus-within:shadow-field-focus coarse:h-11"
+          wrapperClassName="mx-1 h-8 shrink-0 rounded-control border border-transparent bg-canvas shadow-field focus-within:shadow-field-focus focus-within:outline-1 focus-within:outline-focus coarse:h-11"
           className="px-0 focus-visible:outline-0 focus-visible:shadow-none"
         />
         <CommandList className="max-h-none flex-1 [mask-image:linear-gradient(to_bottom,black_calc(100%-2rem),transparent)] [&_[cmdk-list-sizer]]:pb-8">

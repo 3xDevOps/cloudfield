@@ -18,7 +18,7 @@ export const FeedEntry = memo(function FeedEntry({ event, runLink = false }: { e
   const navigate = useStore((s) => s.navigate)
 
   return (
-    <li className="group grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 border-b border-seam px-3 py-2 text-ui transition-colors last:border-b-0 hover:bg-hover-chrome">
+    <li className="group grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 border-b border-seam px-3 py-2 text-ui transition-colors last:border-b-0 hover:bg-hover">
       <span
         role="img"
         aria-label={actorName ?? 'system'}

@@ -1987,7 +1987,7 @@ describe('the desktop header row', () => {
     const words = document.querySelectorAll('[data-slot=pane-header] [data-fold=text]').length * 40
     const full = 500 + words + 164 + 118
     expect([wordsFolded(), switchesInRow()]).toEqual([false, true])
-    expect(panelSwitch('Changes').className).not.toContain('bg-raised')
+    expect(panelSwitch('Changes').className).not.toContain('bg-soft')
 
     width = full - 1
     resized()
@@ -2040,7 +2040,7 @@ describe('the desktop header row', () => {
     resized()
     expect([wordsFolded(), pullRequestInRow(), switchesInRow()]).toEqual([false, true, true])
     fireEvent.click(panelSwitch('Changes'))
-    expect(panelSwitch('Changes').className).toContain('bg-raised')
+    expect(panelSwitch('Changes').className).toContain('bg-soft')
   })
 
   it('keeps the keyboard on the Panels menu or a switch as the switches fold and unfold under it', async () => {

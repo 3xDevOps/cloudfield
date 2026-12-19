@@ -54,7 +54,7 @@ export function PanelToggles({ runId, views, main, shown, arrows, onArrow, onTog
     return (
       <Menu onOpenChange={(open) => !open && onArrow(null)}>
         <MenuTrigger asChild>
-          <Button variant="ghost" size="icon" label="Panels" hint="Panels" data-panel="" className="aria-expanded:bg-hover-chrome aria-expanded:text-text">
+          <Button variant="ghost" size="icon" label="Panels" hint="Panels" data-panel="" className="aria-expanded:bg-hover aria-expanded:text-text">
             <PanelsRightBottom aria-hidden />
           </Button>
         </MenuTrigger>

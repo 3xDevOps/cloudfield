@@ -26,6 +26,14 @@ describe('editorHighlight', () => {
 })
 
 describe('EditableDocument', () => {
+  it('paints selected text sky, not with the faint fill of a selected row', () => {
+    render(createElement(EditableDocument, { path: 'notes.txt', document: { content: 'one\n', truncated: false }, canEdit: true, onChange: () => {}, onSave: () => {} }))
+    const sheets = [...document.querySelectorAll('style')].map((style) => style.textContent).join('\n')
+    const rules = [...sheets.matchAll(/[^{}]*\.cm-selectionBackground[^{}]*\{([^}]*)\}/g)].map((m) => m[1]).join('\n')
+    expect(rules).toContain('var(--accent-mark)')
+    expect(rules).not.toContain('var(--selection)')
+  })
+
   it('unmarks the line a search result opened at while text on it is selected, so the selection shows', () => {
     const editor: { view?: EditorView } = {}
     const content = 'first line\nconst total = sum(rows)\nlast line\n'

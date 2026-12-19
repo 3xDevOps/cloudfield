@@ -17,8 +17,8 @@ and no browser token.
 
 The visual contract is a dense developer workbench on neutral surfaces: in
 the dark theme Catppuccin Mocha and in the light one Catppuccin Latte, each
-with a sky accent and a peach primary button: flat panes, compact controls, restrained elevation and short
-token-driven motion. `engineering/styles.md` defines the tokens, type and motion.
+with a sky accent and an ink primary button: flat panes, compact controls, restrained elevation and short
+token-driven motion. The [design system](design-system/README.md) defines the tokens, type and motion.
 
 The gateways and their transport boundaries are documented in
 `docs/local-gateway.md`. The same bundle serves both, gating machine-local
@@ -630,7 +630,7 @@ item is ([Session state](#session-state)).
 Every subsession in the list is indented beneath its parent and joined to it
 by tree connectors: a vertical trunk under the parent's status dot and a
 horizontal wire into each subsession row
-([Styles](styles.md#shell-palette-and-focus)). A subsession that finished
+([Session rows](design-system/layout.md#session-rows)). A subsession that finished
 with nothing left for a person leaves the list: one that reported success
 (**Finished: reported to its parent**) or ended `completed`, `merged` or
 `abandoned`, such as one its parent stopped. Its parent's last nested line
@@ -684,7 +684,7 @@ Its first row, 40px tall, starts with **Home**, **Agents**, **Environment**,
 **Files**, **Memory**, **Templates**, **Insights**, **Activity** and **Linear**
 (once the member saved a Linear key) in `nav` "Main navigation", then,
 while the sidebar is hidden, the **Needs you** and **Assistant** buttons. The
-Cloudfield mark ([Styles](styles.md#type)) and the server's release tag sit
+Cloudfield mark ([Top bar](design-system/layout.md#top-bar)) and the server's release tag sit
 at its right end, before the desktop
 window controls. The tag is the release `server.info`'s `server_version` is
 or descends from (`v0.9.0-beta.2` for `v0.9.0-beta.2-45-g1a2b3c4`), or `dev`
@@ -1416,7 +1416,7 @@ exists: a shell built by an older `cfd gui build` lacks them.
 `App.tsx` mounts `src/components/launch-splash.tsx` over the shell at desktop
 startup. It plays the website's opening, drawn from
 `public/cloudfield-logo-small.svg`, not the workbench's visual language
-([Styles](styles.md#session-state-and-motion)). A `?raw` import inlines the
+([Launch splash](design-system/motion.md#launch-splash)). A `?raw` import inlines the
 file's text into the bundle: Vite does this for Vitest, and the Turbopack rule
 in `next.config.ts` runs `raw-loader.cjs` for `next dev` and `next build`, so
 the splash fetches nothing. If the file cannot be split into the parts that
@@ -2572,7 +2572,7 @@ closes. Clicking a mark or link opens its
 facts, every bundle a merged mark holds;
 a mail link reads the bodies through `coord.messages.list` (the thread, else
 each sender's newest page, since a mark on a folded lane can bundle several
-senders) and shows them with `MessageRow`. [Styles: Lanes](styles.md#lanes)
+senders) and shows them with `MessageRow`. [Lanes](design-system/surfaces.md#lanes)
 has the colour coding.
 
 **Popovers.** Clicking a bar or pressing Enter on a lane opens its popover
@@ -4242,7 +4242,7 @@ Each tile is a `region` named "`<title>`, `<view>`, tile 2 of 3". A polite
 live region announces every split, close, move, maximize, restore and
 keyboard focus change. The keys are in
 [Keyboard and focus](#keyboard-and-focus), the motion in
-[styles.md](styles.md#session-state-and-motion).
+[Workbench motion](design-system/motion.md#workbench).
 
 ### Header
 
@@ -4623,7 +4623,7 @@ close too, so the tile shows the view its tab names; panels that already
 covered the main view stay. A phone has no column: each of these views is a tab of
 its own, and the panels a tab keeps for a desktop are not shown
 ([Phone session](#phone-session)). How the column moves is in
-[styles.md](styles.md#session-state-and-motion).
+[Workbench motion](design-system/motion.md#workbench).
 
 ### Multiplayer controls
 
@@ -6332,7 +6332,7 @@ and the Environment keep native xterm scrollback.
   ([Multiplayer controls](#multiplayer-controls)). Live, acknowledged local
   control reads "You control" with a secondary **Release**, plus `--control-light`
   dots behind the terminal toolbar while input is writable
-  ([styles.md](styles.md)). They
+  ([Control bar](design-system/motion.md#control-bar)). They
   never change layout, and return to neutral during replay or history
   reading and after release, mirroring, disconnect or a refused write. Starting sessions keep their spinner;
   ended sessions show no control and replay their recording, or say **This session
@@ -12002,15 +12002,15 @@ coarse pointer at all and the dock offers collapsed, half and full instead
 
 ## Styleguide
 
-- **Tokens only.** See [styles.md](styles.md) for the palette, interaction
+- **Tokens only.** See [tokens.md](design-system/tokens.md) for the palette, interaction
   tokens, `--state-*` tokens, geometry, radii, fonts and the one inline-colour
   exception for member attributes. Components use semantic token classes rather
   than route-specific colour literals.
 - **Dark, light, system.** Settings > General and explicit palette commands
   set the stored preference; `system` follows `prefers-color-scheme` live.
   There is no additional theme mode or cycling status icon.
-- **Typography and density.** DM Sans at 13px with 12px supporting copy, on
-  the type scale in [styles.md](styles.md#type). JetBrainsMono NFM is the
+- **Typography and density.** Instrument Sans at 13px with 12px supporting copy, on
+  the type scale in [tokens.md](design-system/tokens.md#scale). JetBrainsMono NFM is the
   terminal's alone; code uses the system monospace stack. Use the 28px
   control and row, 24px small control, 44px view header and 32px tile strip and session header row,
   and avoid promotional titles or oversized cards.

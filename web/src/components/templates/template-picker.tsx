@@ -95,7 +95,6 @@ export function TemplatePicker({
                 agentNames={names}
                 selected={phone ? undefined : selected?.name}
                 autoFocus={!phone}
-                raised
                 onSelect={(name) => {
                   setChosen(name)
                   setDetail(true)

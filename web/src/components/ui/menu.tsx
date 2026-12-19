@@ -62,7 +62,7 @@ export function MenuContent({
 const itemClass = cn(
   focusRingInset,
   'relative flex h-7 cursor-default items-center gap-2 rounded-control px-2 text-ui text-text transition-colors duration-100 select-none motion-reduce:transition-none coarse:h-11',
-  'data-[highlighted]:bg-hover-chrome data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+  'data-[highlighted]:bg-hover data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
   '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-3.5 [&_svg]:text-muted',
 )
 
@@ -174,7 +174,7 @@ export function MenuSubTrigger({
   return (
     <MenuPrimitive.SubTrigger
       data-slot="menu-sub-trigger"
-      className={cn(itemClass, 'data-[state=open]:bg-hover-chrome', className)}
+      className={cn(itemClass, 'data-[state=open]:bg-hover', className)}
       {...props}
     >
       {children}

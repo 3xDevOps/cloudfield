@@ -441,7 +441,7 @@ export const TimelineRow = memo(function TimelineRow({ item, ctx }: { item: Flat
   }
 }, (a, b) => a.ctx === b.ctx && sameFields(a.item, b.item))
 
-const rowEnter: Entrance = { motion: { duration: '--duration-360', easing: '--ease-enter' }, rise: 4 }
+const rowEnter: Entrance = { motion: { duration: '--duration-300', easing: '--ease-enter' }, rise: 6 }
 
 /** Rows new since the last list, by key and their place in the burst, and when they were found. */
 interface Arrivals {

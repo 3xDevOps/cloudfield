@@ -15,7 +15,7 @@ export function Card({
       className={cn(
         'group/card relative flex min-w-0 flex-col gap-1 rounded-panel border p-3 shadow-card transition-[background-color,border-color,box-shadow] motion-reduce:transition-none hover:shadow-card-hover',
         raised ? 'bg-raised' : 'hover:bg-hover',
-        selected ? 'border-accent' : 'border-seam',
+        selected ? 'border-accent' : 'border-transparent',
         className,
       )}
       {...props}

@@ -45,7 +45,7 @@ export function RuleMerge({ client, selected, onCancel, onMerged }: { client: Ap
     }
   }
   return (
-    <div role="region" aria-label="Merge judged rules" className="sticky bottom-0 z-10 flex flex-col gap-2 rounded-panel border border-seam bg-chrome p-3 shadow-overlay">
+    <div role="region" aria-label="Merge judged rules" className="sticky bottom-0 z-10 flex flex-col gap-2 rounded-panel border border-transparent bg-chrome p-3 shadow-overlay">
       {editing !== null && (
         <Textarea aria-label="Merged rule" rows={Math.min(8, selected.length + 1)} value={editing} disabled={busy} onChange={(event) => setEditing(event.target.value)} />
       )}

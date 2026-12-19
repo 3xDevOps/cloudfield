@@ -33,7 +33,6 @@ export function TemplateList({
   selected,
   onSelect,
   autoFocus,
-  raised,
   className,
 }: {
   templates: Template[]
@@ -42,8 +41,6 @@ export function TemplateList({
   selected: string | undefined
   onSelect: (name: string) => void
   autoFocus?: boolean
-  /** On a raised surface, such as a popover or dialog, rows hover with the chrome tone. */
-  raised?: boolean
   className?: string
 }) {
   const [query, setQuery] = useState('')
@@ -103,7 +100,7 @@ export function TemplateList({
       </div>
       <span id={scheduledID} hidden>Scheduled</span>
       <div id={listID} role="listbox" aria-label="Templates" className="relative -mx-1 flex min-h-0 flex-col gap-0.5 overflow-y-auto px-1 pb-1">
-        <SlidingIndicator activeKey={visible.some((t) => t.name === selected) ? selected : undefined} className="rounded-control bg-hover-chrome" />
+        <SlidingIndicator activeKey={visible.some((t) => t.name === selected) ? selected : undefined} className="rounded-control bg-selection" />
         {visible.length === 0 && <p className="flex h-8 shrink-0 items-center px-2 text-ui text-muted">No templates match</p>}
         {visible.map((template) => {
           const on = template.name === selected
@@ -126,7 +123,7 @@ export function TemplateList({
               className={cn(
                 focusRingInset,
                 'relative flex h-8 shrink-0 cursor-default items-center gap-2 rounded-control px-2 text-ui outline-none coarse:h-11',
-                !on && cn('transition-colors duration-100 motion-reduce:transition-none', raised ? 'hover:bg-hover-chrome' : 'hover:bg-hover'),
+                !on && 'transition-colors duration-100 hover:bg-hover motion-reduce:transition-none',
               )}
             >
               <AgentGlyph agent={template.harness} />

@@ -54,7 +54,7 @@ function DefaultMode({ agent }: { agent: AgentInfo }) {
   const value = defaultMode(agent, remembered)
   return (
     <Select value={value} onValueChange={(mode) => rememberChoice(agent.name, mode as LaunchMode, undefined, false)}>
-      <SelectTrigger aria-label={`Default mode for ${label(agent)}`} className="h-11 w-auto max-w-full border-0 px-0 shadow-none read-only:cursor-pointer read-only:bg-transparent read-only:hover:bg-hover-chrome coarse:min-h-11 @min-[27rem]/list:h-8.5 @min-[27rem]/list:px-2 @min-[27rem]/list:read-only:bg-chrome @min-[27rem]/list:read-only:text-text">
+      <SelectTrigger aria-label={`Default mode for ${label(agent)}`} className="h-11 w-auto max-w-full border-0 px-0 shadow-none hover:shadow-none read-only:cursor-pointer read-only:bg-transparent read-only:hover:bg-hover coarse:min-h-11 @min-[27rem]/list:h-8.5 @min-[27rem]/list:px-2 @min-[27rem]/list:read-only:bg-chrome @min-[27rem]/list:read-only:text-text">
         {value === 'acp' ? <MessagesSquare className="size-4 text-muted" /> : <SquareTerminal className="size-4 text-muted" />}
         <SelectValue>{modes.find((mode) => mode.value === value)?.label}</SelectValue>
       </SelectTrigger>

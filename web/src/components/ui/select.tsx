@@ -1,7 +1,7 @@
 import { Select as SelectPrimitive } from 'radix-ui'
 import type * as React from 'react'
 import { Check, ChevronDown, ChevronUp } from '@/components/icons'
-import { cn, field, focusRingInset, surface } from '@/lib/utils'
+import { cn, field, focusRing, focusRingInset, surface } from '@/lib/utils'
 
 export function Select({
   onValueChange,
@@ -36,6 +36,7 @@ export function SelectTrigger({
       data-slot="select-trigger"
       className={cn(
         field,
+        focusRing,
         'flex items-center justify-between gap-2 text-left',
         '[&>span]:min-w-0 [&>span]:flex-1 [&>span]:truncate data-[placeholder]:text-muted',
         className,
@@ -113,7 +114,7 @@ export function SelectItem({
       data-slot="select-item"
       className={cn(
         focusRingInset,
-        'relative flex h-7 cursor-default items-center gap-2 rounded-control pr-8 pl-2 text-ui text-text transition-colors duration-100 select-none motion-reduce:transition-none coarse:h-11 data-[highlighted]:bg-hover-chrome data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+        'relative flex h-7 cursor-default items-center gap-2 rounded-control pr-8 pl-2 text-ui text-text transition-colors duration-100 select-none motion-reduce:transition-none coarse:h-11 data-[highlighted]:bg-hover data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
         description !== undefined && 'h-auto min-h-7 py-1 coarse:h-auto coarse:min-h-11',
         className,
       )}
