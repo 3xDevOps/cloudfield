@@ -1014,6 +1014,7 @@ Choose one action and replace `<session>` with the session ID.
 | --- | --- |
 | Close after merging | `cloudfield close <session> --outcome merged` |
 | Finish without a merge | `cloudfield close <session> --outcome completed` |
+| Finish every session of yours in Finished: review ([Mark all complete](failure-handling.md#mark-all-complete)) | `cloudfield close --all-finished` |
 | Abandon the task | `cloudfield close <session> --outcome abandoned` |
 | Hide a finished session | `cloudfield archive <session>` |
 | Stop and delete a session and its records | `cloudfield delete <session>` |

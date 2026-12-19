@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { OwnerFilter } from '@/components/owner-filter'
 import { SysboxNudge } from '@/components/sysbox-nudge'
 import { Callout } from '@/components/ui/callout'
+import { MarkAllComplete } from '@/components/mark-all-complete'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ViewHeader } from '@/components/view-header'
@@ -121,7 +122,9 @@ export function Board() {
     const groups = (
       <>
         <Column column={column('needs-you')} merges={merges} placeholder={placeholder} agentNames={agentNames} listScroll={list} />
-        {listed && review.cards.length > 0 && <Column column={review} placeholder={placeholder} agentNames={agentNames} listScroll={list} />}
+        {listed && review.cards.length > 0 && (
+          <Column column={review} placeholder={placeholder} agentNames={agentNames} listScroll={list} actions={<MarkAllComplete workspaceID={activeWorkspace || undefined} />} />
+        )}
         <Column column={column('working')} placeholder={placeholder} ownerHidden={ownerHidden} agentNames={agentNames} listScroll={list} />
         {(!listed || finished.cards.length > 0 || olderFinished.left > 0 || archivedCount > 0) && <Column
           column={finished}
@@ -133,6 +136,12 @@ export function Board() {
           listScroll={list}
           collapsible={layout === 'list'}
           actions={!showArchived && <FinishedMenu />}
+          subheader={layout === 'board' && !showArchived && review.cards.length > 0 && (
+            <div className="flex h-8 items-center gap-2 pr-0.75 pl-2.25">
+              <h3 className="min-w-0 truncate text-ui-sm font-medium text-muted">{groupLabel.review} · {review.cards.length}</h3>
+              <div className="ml-auto flex"><MarkAllComplete workspaceID={activeWorkspace || undefined} /></div>
+            </div>
+          )}
           footer={
             <FinishedFooter
               archived={archivedCount}

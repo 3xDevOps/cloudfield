@@ -25,6 +25,7 @@ export function Column({
   listScroll,
   collapsible = false,
   actions,
+  subheader,
   footer,
   unread = 0,
   merges = [],
@@ -38,6 +39,8 @@ export function Column({
   listScroll?: RefObject<HTMLElement | null>
   collapsible?: boolean
   actions?: ReactNode
+  /** A sub-header above the first cards, such as Finished: review's at the head of Finished. */
+  subheader?: ReactNode
   footer?: ReactNode
   /** Cards of this column the server has not been asked for: the header counts them, and `footer` reads them. */
   unread?: number
@@ -50,6 +53,7 @@ export function Column({
     ...column.cards.map((card) => ({ key: card.run.id, node: <RunCard card={card} agentName={agentNames[card.run.harness]} /> })),
   ]
   const count = entries.length
+  const listed = subheader ? [{ key: 'subheader', node: subheader }, ...entries] : entries
   const heading = (
     <>
       <span className="truncate">{label}</span>{' '}
@@ -58,7 +62,7 @@ export function Column({
   )
   const body = (
     <>
-      <CardList entries={entries} scrollRef={listScroll ?? ownScroll} />
+      <CardList entries={listed} scrollRef={listScroll ?? ownScroll} />
       {count === 0 && placeholder === 'skeleton' && (
         <div className="flex flex-col gap-1 pb-1">
           <Skeleton className="h-25 rounded-panel bg-raised" />

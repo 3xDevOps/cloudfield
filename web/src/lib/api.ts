@@ -147,6 +147,7 @@ import type {
   RunListParams,
   RunListResult,
   RunCloseCheck,
+  RunReviewFinishedResult,
   RunPatch,
   Schedule,
   ServerEdge,
@@ -987,6 +988,9 @@ export const api = {
     call<{ run: Run }>('run.close', { run_id: runID, outcome }).then((r) => r.run),
   runReview: (runID: string, action: 'complete' | 'later' | 'not-yet') =>
     call<{ run: Run }>('run.review', { run_id: runID, action }).then((r) => r.run),
+  /** Without `close` it checks the caller's sessions in Finished: review; with it, closes those, each checked again first. */
+  runReviewFinished: (params: { workspace_id?: string; close?: string[]; acknowledge?: string[] }) =>
+    call<RunReviewFinishedResult>('run.review_finished', params),
   runHandoff: (runID: string, toMemberID: string) =>
     call<unknown>('run.handoff', { run_id: runID, to_member_id: toMemberID }),
   runRoomList: (params: {

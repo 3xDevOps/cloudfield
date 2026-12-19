@@ -945,7 +945,7 @@ whether or not the session has warnings: `killing session <id> ends it
 abandoned: ...` says what a kill loses and names the pause.
 
 `aether_mark_reviewed` with `all: true` and `action: complete` is
-[Mark all complete](watches.md#mark-all-complete): it completes every one of
+[Mark all complete](failure-handling.md#mark-all-complete): it completes every one of
 your own sessions in Finished: review that has no close warning, and lists
 the rest under `untrusted.warned` with their warnings. To close some of those
 anyway, call it again with `all: true`, `acknowledge: true` and their ids in

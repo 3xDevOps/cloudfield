@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -34,8 +35,11 @@ func (s *Scheduler) Review(ctx context.Context, run domain.RunID, actor domain.M
 
 // ReviewFinished is Review's complete of a run in Finished: review, for
 // Mark all complete: as reportedOnly, but a success put off for later
-// counts as awaiting review too.
+// counts as awaiting review too. It does not wait for a live run's end,
+// which goes on and writes the acceptance, so one call can close many runs
+// inside a caller's time limit.
 func (s *Scheduler) ReviewFinished(ctx context.Context, run domain.RunID, actor domain.MemberID) (*domain.Run, error) {
+	ctx = context.WithValue(ctx, answerKey{}, time.Now())
 	return s.review(ctx, run, actor, protocol.RunReviewComplete, []domain.RunReview{domain.ReviewReady, domain.ReviewLater}, nil)
 }
 

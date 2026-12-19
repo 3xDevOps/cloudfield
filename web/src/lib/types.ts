@@ -269,7 +269,7 @@ interface WaitObserved {
   run_status?: string
 }
 
-export type CloseWarningKind = 'protected' | 'pull_request' | 'unmerged_work' | 'messages' | 'awaited' | 'subsessions'
+export type CloseWarningKind = 'protected' | 'pull_request' | 'unmerged_work' | 'messages' | 'awaited' | 'subsessions' | 'unpublished'
 
 export type CloseOutcome = 'merged' | 'abandoned' | 'completed'
 
@@ -295,6 +295,22 @@ export interface RunCloseCheck {
   /** When the run's status, reason or activity last changed; absent from older servers. */
   idle_since?: string
   error?: { code: number; message: string }
+}
+
+/** One of the caller's sessions in Finished: review, from `run.review_finished`: left out while it has warnings or an error, unless acknowledged. */
+export interface RunReviewFinished {
+  run_id: string
+  workspace_id?: string
+  title?: string
+  warnings: CloseWarning[]
+  error?: { code: number; message: string }
+  closed?: boolean
+}
+
+/** `others` counts the sessions of other members in the group, never included. */
+export interface RunReviewFinishedResult {
+  runs: RunReviewFinished[]
+  others: number
 }
 
 /** One item version, or with `session` one session, a context pack named (`knowledge.delivery`, docs/knowledge.md). */

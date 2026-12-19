@@ -1382,6 +1382,22 @@ state `ending` with the step
 kill of an open session that is ending is refused with `-32002` `the session
 is ending: Cloudfield is saving its work and removing its sandbox`.
 
+`run.review_finished` is [Mark all complete](failure-handling.md#mark-all-complete).
+`{"workspace_id":"..."}`, or `{}` for every workspace you reach, checks:
+it returns `{"runs":[{"run_id":"...","workspace_id":"...","title":"...","warnings":[...]}],"others":N}`,
+one row for each of your own sessions in Finished: review and, in `others`,
+the count of other members' sessions in the group. `warnings` are
+`run.close_check`'s for `completed`, without the session's own
+`pull_request` and `unmerged_work`, plus kind `unpublished` for each branch
+Cloudfield has not published or kept a checkout for; a check that fails is
+the row's `error`. `{"close":["...", ...],"acknowledge":["..."]}`, up to 200
+ids, closes them as `run.review` `complete` does: each is checked again
+first, and one that is not yours, no longer in Finished: review or has a
+warning not in `acknowledge` is not closed and its row carries the `error`;
+a closed one has `"closed":true`. A close does not wait for the session's
+end, which goes on and records the acceptance. The Cloudfield Assistant is
+refused (`-32001`); it marks sessions complete one at a time.
+
 The `push.*` methods manage Web Push for the caller's own browsers
 ([networking.md](networking.md#notifications)). `push.status` accepts an
 optional `{"endpoint":"..."}` and returns

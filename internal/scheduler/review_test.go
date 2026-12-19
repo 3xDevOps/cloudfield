@@ -284,12 +284,12 @@ func TestReviewFinishedCompletesASuccessPutOffForLater(t *testing.T) {
 	if _, err := e.sched.Review(ctx, run.ID, e.member.ID, protocol.RunReviewComplete, true); !errors.Is(err, ErrReviewNotReported) {
 		t.Fatalf("reportedOnly complete of a put-off session = %v, want ErrReviewNotReported", err)
 	}
-	done, err := e.sched.ReviewFinished(ctx, run.ID, e.member.ID)
-	if err != nil {
+	if _, err := e.sched.ReviewFinished(ctx, run.ID, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	if done.Status != domain.RunCompleted || done.Review != domain.ReviewAccepted {
-		t.Fatalf("Mark all complete of a put-off session = %s review %q, want completed and accepted", done.Status, done.Review)
+	// It answers before the end, which writes the acceptance with the status.
+	if done := e.waitStoreStatus(t, run.ID, domain.RunCompleted); done.Review != domain.ReviewAccepted {
+		t.Fatalf("Mark all complete of a put-off session = review %q, want accepted", done.Review)
 	}
 }
 
