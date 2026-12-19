@@ -37,12 +37,14 @@ var errHelperTaken = errors.New("the subsession is ending or has ended")
 // PublishHelper publishes the commits of run where run is a subsession
 // beside its session, which has no checkout the git engine could publish
 // from, and reports whether it is one. It commits nothing: the agent may be
-// at work in the tree.
+// at work in the tree. A subsession whose tree a cleanup removed has no
+// place to publish from, and its branch is published: it is not one.
 func (s *Scheduler) PublishHelper(ctx context.Context, run domain.RunID) (bool, error) {
 	s.mu.Lock()
 	entry := s.runs[run]
+	beside := entry != nil && entry.helper != nil && !entry.gone
 	s.mu.Unlock()
-	if entry == nil || entry.helper == nil {
+	if !beside {
 		return false, nil
 	}
 	return true, s.publishHelper(ctx, entry, "", "")

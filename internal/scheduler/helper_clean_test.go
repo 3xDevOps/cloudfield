@@ -378,6 +378,23 @@ func TestACleanedSubsessionWhoseSessionEndedStartsInASandboxOfItsOwn(t *testing.
 	}
 }
 
+// A parent's fetch asks the scheduler to publish a subsession beside its
+// session. One whose tree was removed has no place: the scheduler answers
+// that it is not beside its session and asks the guest for nothing, so the
+// fetch reads the branch the cleanup published.
+func TestACleanedSubsessionIsNotPublishedFromItsSessionsVM(t *testing.T) {
+	t.Parallel()
+	e, _, vms, _, child := cleanedHelper(t)
+	before, published := len(vms.guest.made()), len(e.helperPublished())
+	beside, err := e.sched.PublishHelper(t.Context(), child.ID)
+	if beside || err != nil {
+		t.Fatalf("publish of a cleaned subsession = beside %v, %v; want not beside", beside, err)
+	}
+	if got := vms.guest.made()[before:]; len(got) != 0 || len(e.helperPublished()) != published {
+		t.Fatalf("guest calls %v and %d publishes, want none", got, len(e.helperPublished())-published)
+	}
+}
+
 // A server that starts takes up a subsession whose tree was removed as an
 // open session with no sandbox that is still its session's subsession:
 // its next message places it beside that session again.
