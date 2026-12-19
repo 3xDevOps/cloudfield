@@ -76,12 +76,9 @@ func (e *Engine) saveBranches(ctx context.Context, key domain.RunID, meta runMet
 	if len(tips) == 0 {
 		return nil
 	}
-	bound, err := e.workspaceBound(ctx, repo, defaultPublishBound)
+	bound, err := e.carryBound(ctx, repo, meta)
 	if err != nil {
 		return err
-	}
-	if meta.VM {
-		bound = min(bound, maxVMHistoryBytes)
 	}
 	lock := e.repoLock(meta.Workspace)
 	lock.RLock()
@@ -147,7 +144,7 @@ func (e *Engine) forgetForkPoint(ctx context.Context, key domain.RunID) error {
 	run, _ := domain.ParentRun(key)
 	archive := savedRepo(repo, run)
 	if _, err = os.Stat(archive); err == nil {
-		return e.pruneCarries(ctx, archive, key, "")
+		return e.pruneCarries(ctx, archive, key)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
