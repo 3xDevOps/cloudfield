@@ -275,3 +275,58 @@ func TestAStartOfAVMWithAnotherEndStartsNothing(t *testing.T) {
 		}
 	}
 }
+
+// A VM whose end has come is not started, though everything else lets it
+// start: its controller's link is live, the checks and the machine keep
+// the same end for it, it has never started and the machine may start a
+// VM. The same VM with an end still to come is started.
+func TestAStartAtTheVMsEndStartsNothing(t *testing.T) {
+	for name, c := range map[string]struct {
+		until  time.Duration
+		starts bool
+	}{
+		"an end that has come": {until: -time.Second},
+		"an end still to come": {until: 30 * time.Minute, starts: true},
+	} {
+		h, _ := madeHouse(t)
+		end := time.Now().Add(c.until).UTC()
+		h.reopenOver(func(record *workercheck.VMRecord) {
+			if record.Team == teamA && record.Session == "run-8" {
+				record.EndsAt = end
+			}
+		})
+		ctx, l := h.on(teamA, firstOfA)
+		record, ok := h.record(l, "run-8")
+		if !ok || record.Generation != 1 || record.EndsAt.IsZero() || !record.EndsAt.Equal(end) {
+			t.Fatalf("%s: the checks' record of the VM: %+v, kept %t", name, record, ok)
+		}
+		h.engine.mu.Lock()
+		for i := range h.engine.vms {
+			if h.engine.vms[i].Key == teamA+"-run-8" {
+				h.engine.vms[i].EndsAt = record.EndsAt
+			}
+		}
+		h.engine.mu.Unlock()
+		made, err := h.engine.State(ctx, teamA+"-run-8")
+		if err != nil || !made.EndsAt.Equal(record.EndsAt) || made.Booted || made.Boots != 0 || made.Partial {
+			t.Fatalf("%s: the machine's VM: %+v, %v", name, made, err)
+		}
+		if err = h.s.MayStart(l.Team); err != nil {
+			t.Fatalf("%s: the machine may start no VM: %v", name, err)
+		}
+		reply, err := h.service.Call(ctx, &hostpb.CallRequest{OpId: "op-boot", RunId: "run-8", Generation: 1, Seq: 3, Op: "boot"})
+		if err != nil {
+			t.Fatalf("%s: the start: %v", name, err)
+		}
+		want := []string{"create " + teamA + "-run-8"}
+		if c.starts {
+			want = append(want, "start "+teamA+"-run-8")
+		}
+		if started := reply.GetStatus() == hostcall.StatusDone; started != c.starts || !c.starts && reply.GetStatus() != hostcall.StatusRefused || reply.GetRepeat() {
+			t.Errorf("%s: the start: %v", name, reply)
+		}
+		if got := h.did(); !slices.Equal(got, want) {
+			t.Errorf("%s: the machine's VMs were asked %v, want %v", name, got, want)
+		}
+	}
+}
