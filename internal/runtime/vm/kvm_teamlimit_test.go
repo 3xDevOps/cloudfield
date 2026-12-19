@@ -23,6 +23,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/teamlimit"
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // teamLimitEnv turns the team limit measurements on. They need a machine of
@@ -128,7 +129,7 @@ func (b *teamBench) vm(t *testing.T, key string, cpus float64, memory int64) {
 		Env: map[string]string{"AETHER_RUN_ID": key}, CPULimit: cpus, MemoryLimitBytes: memory,
 		Mounts: []runtime.Mount{{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true}},
 	}
-	if _, err = b.e.create(t.Context(), key, spec, options{}); err != nil {
+	if _, err = b.e.create(t.Context(), key, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	if err = b.e.start(t.Context(), key); err != nil {
