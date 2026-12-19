@@ -528,13 +528,18 @@ func TestARestartLeavesAPlacedSubsessionWhoseRecordCannotBeRead(t *testing.T) {
 // its session ends both runs with no end pending. Where the runtime knows
 // no VM of the session any more, the place is closed then, with a note on
 // the subsession, and the subsession can be opened again. Where it still
-// knows one, the place stays for the session's end, which the same start
-// takes up.
+// knows one, or cannot say, the place stays for the session's end, which
+// the same start takes up.
 func TestARestartClosesThePlaceOfASubsessionWhoseSessionEndedWithNoRecord(t *testing.T) {
 	t.Parallel()
-	for name, gone := range map[string]bool{"the session's VM is gone": true, "the runtime still knows the session's VM": false} {
+	for name, tc := range map[string]struct{ gone, unknown bool }{
+		"the session's VM is gone":                 {gone: true},
+		"the runtime still knows the session's VM": {},
+		"the runtime does not say":                 {unknown: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			gone := tc.gone
 			e, rt, vms, parent, child := withHelper(t)
 			sub := e.subscribe(t)
 			if err := e.sched.Close(); err != nil {
@@ -558,6 +563,17 @@ func TestARestartClosesThePlaceOfASubsessionWhoseSessionEndedWithNoRecord(t *tes
 				}
 			}
 
+			if tc.unknown {
+				// Recovery finds the VM and ends the session; the lookups
+				// after that fail.
+				rt.mu.Lock()
+				rt.findFails = func(key string) bool {
+					host, err := e.db.GetRun(t.Context(), domain.RunID(key))
+					return err == nil && host.Status.Terminal()
+				}
+				rt.mu.Unlock()
+			}
+
 			next := e.startNextACP(t)
 			for _, run := range []domain.RunID{parent.ID, child.ID} {
 				if got, err := e.db.GetRun(t.Context(), run); err != nil || !got.Status.Terminal() {
@@ -570,6 +586,9 @@ func TestARestartClosesThePlaceOfASubsessionWhoseSessionEndedWithNoRecord(t *tes
 			if !gone {
 				if slot := e.slot(t, child.ID); slot.State != store.HelperPlaced || err == nil {
 					t.Fatalf("slot after the restart = %s, opening the subsession again = %v; want the place kept and the opening refused", slot.State, err)
+				}
+				if tc.unknown {
+					return
 				}
 				// The same start took up the ended session's end, which ends
 				// the helper beside it once the VM answers.

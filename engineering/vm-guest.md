@@ -2408,9 +2408,10 @@ which a publish needs, stays until the session's end has published. That
 end holds the subsession as `holdKept` does, from before the row is
 `removed` until it has discarded the record, so a resume in between is
 answered as still ending and builds no checkout the discard would take.
-A fetch's park with discard whose helper then does not thaw is written
-on the row as an end's is (`left_behind`), for the session's end, whose
-park the guest answers with that park's answer.
+A publish's park with discard (a fetch, or a report that is not the
+subsession's own turn) whose helper then does not thaw is written on the
+row as an end's is (`left_behind`), for the session's end, whose park the
+guest answers with that park's answer.
 The two ends take the subsession's lifecycle lock one after the other,
 and the one that runs last discards the record: the subsession's own end
 when it finds the row `removed`, the session's end when it finds the

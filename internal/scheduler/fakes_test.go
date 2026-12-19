@@ -48,6 +48,7 @@ type fakeRuntime struct {
 	stopErr    error
 	destroyErr error
 	findErr    error
+	findFails  func(key string) bool
 	waitCalls  int
 	startErr   error
 	waitErr    error
@@ -628,6 +629,9 @@ func (r *fakeRuntime) FindByCreationKey(ctx context.Context, key string) (runtim
 	defer r.mu.Unlock()
 	if r.findErr != nil {
 		return "", r.findErr
+	}
+	if r.findFails != nil && r.findFails(key) {
+		return "", errors.New("runtime API unavailable")
 	}
 	for id, c := range r.containers {
 		if c.spec.CreationKey != "" && c.spec.CreationKey == key {
