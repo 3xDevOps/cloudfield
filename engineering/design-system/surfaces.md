@@ -358,8 +358,9 @@ Home's Lanes view draws one lane per session on a time axis. The chart rules abo
   ends. A span is its state's colour at `--lane-tint` (26%) with a 1px ring of it at `--tone-strong`; its text is
   `text-ui-xs` 500, inside a bar 100px or wider and beside it otherwise.
 - Spans take their state colour; Finished: review takes `--accent-mark`. A live working bar ends in a 2px cap at its now
-  edge. Needs you is hatched, and a live one ends in a "Needs you" pill (`rounded-full`, `bg-canvas`). Starting is
-  hollow with a dashed `--seam` edge; history not loaded is hollow with a dotted `--icon-faint` edge.
+  edge. Needs you is hatched, and a live one ends in a "Needs you" pill (`rounded-full`, `bg-canvas`) led by the
+  Needs you mark. Starting is hollow with a dashed `--seam` edge; history not loaded is hollow with a dotted
+  `--icon-faint` edge.
 - A bar that starts before the window fades in over its first 28px through a mask, not a colour.
 - The axis is 32px with tabular labels over dashed `--seam` gridlines; the now line is 1px of `--text-muted` under a
   "now" chip. Hover `bg-hover`; selected `bg-selection`; keyboard focus an inset ring.

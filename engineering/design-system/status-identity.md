@@ -137,8 +137,8 @@ start line, Needs you's question mark nods. Every other mark is still, Running's
 
 - A live mark moves wherever it shows: rows, cards, badges, the session toolbar, the palette.
 - A mark in a record of what happened (an Activity entry, a past step in Chat) is still, whatever its state.
-- Something shown in the working colour that is not work going on now, such as an open pull request or **Open
-  session** on a Linear issue, takes the Turning arrows still (`still`).
+- Something shown in the working colour that is not work going on now, such as an open pull request, a watch that
+  watches or **Open session** on a Linear issue, takes the Turning arrows still (`still`).
 - Motion, timing and cost: [status-marks.md](status-marks.md#motion). Under reduced motion every mark rests.
 
 ## State badge
@@ -163,6 +163,8 @@ There is one size. The badge has no hover, pressed or focus look: it is never a 
   does.
 - In a row the badge keeps its width and the title truncates first. In a column narrower than the badge, the badge
   takes the column's width and its word ends in an ellipsis; the mark stays.
+- When the session toolbar drops words to fit, the badge drops its word too and closes to an 18px circle round the
+  mark; the word stays in its accessible name.
 
 | Surface | Shows |
 | --- | --- |
@@ -215,8 +217,9 @@ field.
 - Other status indicators (a check running or failed, a page that polls) use the same marks, never a dot: running work
   takes the Turning arrows, a failure the Cross, a passed check or a reachable server the Check in a ring, a server the
   edge cannot see Zz, a queued step the Hourglass, a merged pull request the Joining streams.
-- Something with no state of its own (a plain event, a step not started) shows no mark. On a step rail it keeps the
-  rail's 4px node so the rail does not break.
+- Something with no state of its own (a plain event, a step not started) shows no mark. In a row, grid or indent it
+  keeps the mark's empty box, so columns and indents hold and its label is still read out. Where the box would stand
+  alone, as in a button, there is no box and the words stay in sight. On a step rail it keeps the rail's 4px node.
 - The mark is 12px in an 18px badge and 14px in a 30px row or a 26px button, so it starts on a whole pixel. Other
   sizes and their strokes: [status-marks.md](status-marks.md#sizes). Never set a stroke width on a mark.
 - A mark holds 3:1 against every surface it sits on, hover and selection fills included
