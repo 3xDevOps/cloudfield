@@ -116,7 +116,15 @@ describe('ParkedCheckouts', () => {
     const older = { ...parked, readable: false }
     const newer = { ...parked, manifest: 'c5'.repeat(32), sha256: '6f'.repeat(32) }
     show({ parked: [older, newer] })
-    fireEvent.click(await screen.findByRole('button', { name: /2 checkouts parked/ }))
+    // Two images of one checkout are one parked checkout, and every line that says where Resume starts agrees.
+    fireEvent.click(await screen.findByRole('button', { name: /Checkout parked.*2 images, 6\.0 GB kept on the server/ }))
+    expect(screen.getByTestId('hint').textContent).toBe('The session has no sandbox. Resume starts a new one from the parked checkout.')
+    expect(screen.getByTestId('ended').textContent).toBe('This session has finished. Resume starts a new sandbox from the parked checkout; running processes and installed packages do not come back.')
+    expect(screen.getByTestId('terminal').textContent).toContain('Resume starts a new one from the parked checkout.')
+    fireEvent.click(screen.getByRole('button', { name: 'Discard…' }))
+    expect(screen.getByRole('alertdialog').textContent).toContain('Discard the parked checkout?')
+    expect(screen.getByRole('alertdialog').textContent).toContain('This deletes the 2 disk images, 6.0 GB in all,')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(said()).toContain('Resume starts a new sandbox from the parked checkout, without an image the server could not read. Export downloads')
     expect(said()).toContain('The server keeps an image it could not read until you discard it or delete the session. Saving the resumed sandbox\'s work removes the other image.')
     expect(said()).not.toContain('work is saved, or')
@@ -127,7 +135,9 @@ describe('ParkedCheckouts', () => {
     const docs = { ...parked, checkout: 'run_1-docs', repo: 'docs', manifest: 'b4'.repeat(32), readable: false }
     const site = { ...parked, checkout: 'run_1-site', repo: 'site', manifest: 'd6'.repeat(32) }
     show({ parked: [parked, docs, site] })
-    fireEvent.click(await screen.findByRole('button', { name: /3 checkouts parked/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /3 checkouts parked.*9\.0 GB kept on the server/ }))
+    expect(screen.getByTestId('hint').textContent).toBe('The session has no sandbox. Resume starts a new one from the images the server could read.')
+    expect(screen.getByTestId('ended').textContent).toBe('This session has finished. Resume starts a new sandbox from the images the server could read; running processes and installed packages do not come back.')
     expect(said()).toContain('Resume starts a new sandbox from the images the server could read, and from the session\'s branch for a checkout it could not read. Export downloads')
     expect(said()).toContain('The server keeps an image it could not read until you discard it or delete the session. Saving the resumed sandbox\'s work removes the other images.')
   })
@@ -200,7 +210,7 @@ describe('ParkedCheckouts', () => {
     const older = { ...parked, readable: false }
     const newer = { ...parked, manifest: 'c5'.repeat(32), sha256: '6f'.repeat(32) }
     show({ parked: [older, newer] })
-    fireEvent.click(await screen.findByRole('button', { name: /2 checkouts parked/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /Checkout parked/ }))
     // Without a clipboard, Copy shows the whole digest of its own row.
     fireEvent.click(screen.getAllByRole('button', { name: 'Copy SHA-256' })[1]!)
     await waitFor(() => expect(screen.getByTitle(newer.sha256).className).not.toContain('truncate'))

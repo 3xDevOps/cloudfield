@@ -182,7 +182,8 @@ test('an image the server could not read stays beside a later one it could', asy
   const resume = 'Resume starts a new sandbox from the parked checkout, without an image the server could not read.'
   const keptUnread = `${ownerOnly} The server keeps an image it could not read until you discard it or delete the session. Saving the resumed sandbox's work removes the other image.`
   await show(page, planted)
-  await box(page).getByRole('button', { name: /2 checkouts parked/ }).click()
+  await box(page).getByRole('button', { name: /Checkout parked.*2 images, 6\.0 GB kept on the server/ }).click()
+  await expect(page.getByRole('main').getByText(/from the session's branch/)).toHaveCount(0)
   await expect(box(page)).toContainText('The server could not read this image.')
   await expect(box(page)).toContainText(resume)
   await expect(box(page)).toContainText(keptUnread)
@@ -192,7 +193,7 @@ test('an image the server could not read stays beside a later one it could', asy
   try {
     const small = await phone.newPage()
     await show(small, planted)
-    await box(small).getByRole('button', { name: /2 checkouts parked/ }).tap()
+    await box(small).getByRole('button', { name: /Checkout parked/ }).tap()
     await expect(box(small)).toContainText(resume)
     await expect(box(small).getByText(keptUnread)).toBeInViewport({ ratio: 1 })
     await small.screenshot({ path: testInfo.outputPath('parked-checkouts-unread-390.png'), animations: 'disabled' })
