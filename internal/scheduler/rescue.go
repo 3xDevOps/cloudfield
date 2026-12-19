@@ -68,7 +68,7 @@ func (s *Scheduler) rescueRelease(ctx context.Context, entry *supervised, intent
 	var at time.Time
 	var read uint64
 	var readErr *rescueReadError
-	err = rescuer.WithCheckoutRescue(rescueCtx, cid, image, func(vctx context.Context, wake uint64) error {
+	visit := func(vctx context.Context, wake uint64) error {
 		if wake == 0 {
 			return errors.New("scheduler: the rescue named no wake of the stopped sandbox")
 		}
@@ -81,7 +81,17 @@ func (s *Scheduler) rescueRelease(ctx context.Context, entry *supervised, intent
 		}
 		staged = &stagedWork{run: r.ID, generation: r.VMGeneration, wake: wake, receipts: receipts}
 		return nil
-	})
+	}
+	// A rescue VM starts as a sandbox does: an operator's pause or a
+	// server update refuses it.
+	err = func() error {
+		admitted, admitErr := s.admitStart(rescueCtx)
+		if admitErr != nil {
+			return admitErr
+		}
+		defer admitted()
+		return rescuer.WithCheckoutRescue(rescueCtx, cid, image, visit)
+	}()
 	switch {
 	case err == nil && staged != nil && rescueCtx.Err() == nil:
 		if err = s.adoptRescued(ctx, entry, intent, cid, r, staged, at); err == nil {

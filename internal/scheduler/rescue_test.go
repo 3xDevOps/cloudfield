@@ -90,7 +90,7 @@ func rescueScheduler(t *testing.T, f *capturedFixture) (*Scheduler, *supervised,
 	git := &rescueGit{captureGit: f.git}
 	s.cfg.Runtime, s.cfg.Git, s.capture, s.images = vm, git, git, git
 	s.cfg.DefaultStandardImage = "stock"
-	s.superCtx = t.Context()
+	s.superCtx, s.capacityGate = t.Context(), make(chan struct{}, 1)
 	return s, entry, vm, git, timed(s, entry)
 }
 
@@ -163,7 +163,8 @@ func TestARescueNeedsItsSettingsAndAStoppedLocalRelease(t *testing.T) {
 // capture could not be recorded: no earlier capture stands in.
 func TestARescueThatDoesNotFinishKeepsTheSandbox(t *testing.T) {
 	cases := map[string]func(*Scheduler, *rescueVM, *rescueGit){
-		"no lane": func(_ *Scheduler, v *rescueVM, _ *rescueGit) { v.lane = errors.New("the rescue lane is busy") },
+		"no lane":  func(_ *Scheduler, v *rescueVM, _ *rescueGit) { v.lane = errors.New("the rescue lane is busy") },
+		"updating": func(s *Scheduler, _ *rescueVM, _ *rescueGit) { s.startsClosed = true },
 		"teardown": func(_ *Scheduler, v *rescueVM, _ *rescueGit) {
 			v.answer = func(error) error { return errors.New("teardown failed") }
 		},
