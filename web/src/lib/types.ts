@@ -512,6 +512,8 @@ export interface Run {
   child_purpose?: string
   /** A detached child keeps its lineage but no longer counts toward its parent. */
   detached?: boolean
+  /** Attached subsessions not ended yet: queued, starting or live in any state. A reported success waits for them before it reads Finished: review. */
+  open_subsessions?: number
   /** The run's own child-run setting; absent follows the owner's. */
   children?: RunChildrenSetting
   task: string

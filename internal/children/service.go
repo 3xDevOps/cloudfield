@@ -213,10 +213,12 @@ func (s *Service) Start(ctx context.Context) error {
 				return
 			case <-ticker.C:
 			case <-s.kick:
-			case _, ok := <-statuses:
+			case ev, ok := <-statuses:
 				if !ok {
 					statuses = nil
+					continue
 				}
+				s.statusMoved(runCtx, ev)
 			}
 		}
 	}()
@@ -367,6 +369,24 @@ func rpcErr(method string, err error) *protocol.Error {
 	return &protocol.Error{Code: code, Message: method + ": " + err.Error()}
 }
 
+// statusMoved tells subscribers an attached child's parent has one
+// subsession more or fewer open, when the child's run starts, ends or is
+// resumed.
+func (s *Service) statusMoved(ctx context.Context, ev events.Event) {
+	p, ok := ev.Payload.(events.RunStatusPayload)
+	if !ok || p.From != "" && p.From.Terminal() == p.To.Terminal() {
+		return
+	}
+	parent, err := s.ReportRecipient(ctx, ev.RunID)
+	if err != nil {
+		slog.Warn("subsessions: read the parent of a session whose status moved", "run", ev.RunID, "error", err)
+		return
+	}
+	if parent != "" {
+		s.publish(ctx, parent, "")
+	}
+}
+
 // publish tells subscribers a run's child-run fields changed.
 func (s *Service) publish(ctx context.Context, run domain.RunID, actor domain.MemberID) {
 	if s.cfg.Bus == nil {
@@ -379,7 +399,7 @@ func (s *Service) publish(ctx context.Context, run domain.RunID, actor domain.Me
 	}
 	if _, err := s.cfg.Bus.Publish(ctx, events.Event{
 		WorkspaceID: r.WorkspaceID, RunID: r.ID, ActorID: actor,
-		Payload: events.RunChildrenPayload{Children: r.Children, Detached: r.Detached},
+		Payload: events.RunChildrenPayload{Children: r.Children, Detached: r.Detached, OpenSubsessions: r.OpenSubsessions},
 	}); err != nil {
 		slog.Warn("subsessions: publish run.children", "run", run, "error", err)
 	}

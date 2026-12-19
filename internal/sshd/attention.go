@@ -688,13 +688,12 @@ var attentionRows = []attentionRow{
 		background: true,
 		completed:  true,
 		holds: func(r *attentionRun, _ attentionViewer) bool {
-			return !r.run.OutcomeHeld() && r.run.Review == domain.ReviewReady &&
-				(r.run.Status == domain.RunCompleted || r.live() && r.run.Activity == domain.ActivityFinished)
+			return r.run.Review == domain.ReviewReady && r.run.AwaitsReview(false)
 		},
 		resolvers: owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Finished: review the result"
-			if at := since(r.run.ReviewChangedAt); at != "" {
+			if at := since(r.run.ReviewSince()); at != "" {
 				item.Since = at
 			}
 		},

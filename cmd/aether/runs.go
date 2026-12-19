@@ -574,7 +574,7 @@ func domainRun(r protocol.Run) *domain.Run {
 	return &domain.Run{
 		Status: domain.RunStatus(r.Status), Activity: domain.RunActivity(r.Activity), Reason: r.Reason,
 		OutcomeUnseen: r.OutcomeUnseen, Review: domain.RunReview(r.Review),
-		ParentRunID: domain.RunID(r.ParentRunID), Detached: r.Detached,
+		ParentRunID: domain.RunID(r.ParentRunID), Detached: r.Detached, OpenSubsessions: r.OpenSubsessions,
 	}
 }
 
@@ -704,11 +704,17 @@ const agentNotRunning = "Agent not running"
 
 // displayStatus is the dashboard's label for a live run's state, else for
 // its status. A reported success awaiting review (domain.Run.AwaitsReview)
-// is Finished: review, live or completed; a subsession's, which is for its
-// parent agent only, is Finished: reported to its parent. A live Standard
-// run whose terminal runs a shell is Agent not running.
+// is Finished: review, live or completed, once no subsession of it is
+// open; a subsession's, which is for its parent agent only, is Finished:
+// reported to its parent. A live Standard run whose terminal runs a shell
+// is Agent not running.
 func displayStatus(r protocol.Run) string {
 	switch run := domainRun(r); {
+	case run.WaitsForSubsessions(false):
+		if run.OpenSubsessions == 1 {
+			return "Waiting for 1 subsession"
+		}
+		return fmt.Sprintf("Waiting for %d subsessions", run.OpenSubsessions)
 	case run.AwaitsReview(false):
 		return "Finished: review"
 	case run.OutcomeHeld() && (run.Review == domain.ReviewReady || run.Review == domain.ReviewLater):

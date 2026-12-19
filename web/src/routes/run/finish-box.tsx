@@ -10,7 +10,7 @@ import { api } from '@/lib/api'
 import { closeBusyText, closeChangedText, closeState, closeWarned, readCloseCheck } from '@/lib/close-check'
 import { canResumeEnded, closeCommand, completable, endWaits, runCommands, useCommandRunner, type Command } from '@/lib/commands'
 import { handOverFocus } from '@/lib/hooks'
-import { awaitsCompletion, keptCheckout, memberName, outcomeHeld } from '@/lib/needs-you'
+import { awaitsCompletion, keptCheckout, memberName, outcomeHeld, waitsForSubsessions } from '@/lib/needs-you'
 import { useCanResume } from '@/lib/resume'
 import { plainReason } from '@/lib/reasons'
 import { closedWork, finishedReason, notFinishedYet, runLabel } from '@/lib/status'
@@ -66,6 +66,7 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
       </div>
     )
   }
+  if (waitsForSubsessions(run)) return <WaitsForSubsessions run={run} close={find('close')} className={className} />
   if (!completable(run)) return null
   const owner = memberName(run.member_id, { members, mergedInto })
   const own = run.member_id === self.id
@@ -93,6 +94,28 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
       stale={stale}
       className={className}
     />
+  )
+}
+
+/** A reported success that reads Finished: review only once its open subsessions end: each to open, and the close that ends them with it. */
+function WaitsForSubsessions({ run, close, className }: { run: RunRecord; close?: Command; className?: string }) {
+  const navigate = useStore((s) => s.navigate)
+  // A string, so the box renders again only when the subsessions shown change.
+  const listed = useStore((s) => JSON.stringify(unfinishedChildren(s.runs, run).map((child) => [child.id, runLabel(child)])))
+  const children = JSON.parse(listed) as [string, string][]
+  const perform = useCommandRunner()
+  const open = run.open_subsessions ?? 0
+  return (
+    <div className={className}>
+      <p role="region" aria-label="Finish" className={cn(quietLine, 'flex flex-wrap items-center gap-x-2 gap-y-1')}>
+        <span>Reported success · {open === 1 ? '1 open subsession' : `${open} open subsessions`}{children.length > 0 ? ':' : ''}</span>
+        {children.map(([id, label]) => (
+          <Button key={id} variant="link" className="h-auto p-0 text-ui-sm" onClick={() => navigate('run', { runId: id })}>{label}</Button>
+        ))}
+        <span>Finished: review once {open === 1 ? 'it ends' : 'they end'}.</span>
+        {close && <Button size="sm" variant="secondary" disabled={close.disabled} onClick={() => void perform(close)}>{close.label}</Button>}
+      </p>
+    </div>
   )
 }
 

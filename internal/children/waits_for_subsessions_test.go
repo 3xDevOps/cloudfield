@@ -1,0 +1,118 @@
+package children
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// A subsession started, or resumed, after its lead's success report keeps
+// the lead out of Finished: review until it ends; then the lead is back in
+// it as a standing of its own, announced once, on any server over the
+// store.
+func TestASuccessWaitsForASubsessionOpenedAfterIt(t *testing.T) {
+	for _, resumed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("resumed %v", resumed), func(t *testing.T) {
+			var path string
+			h := newHarnessUsing(t, func(p string) (*store.DB, error) {
+				path = p
+				return store.Open(p)
+			})
+			second, err := store.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = second.Close() })
+			bus, err := events.NewInProc(h.ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.svc.cfg.Bus = bus
+			h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+			lead := h.run(h.ada.ID, domain.LaunchACP, "lead")
+			end := func(child domain.RunID) {
+				t.Helper()
+				if _, err := h.svc.HandleAgent(h.ctx, lead.ID, protocol.MethodChildCancel, json.RawMessage(`{"run_id":"`+string(child)+`"}`)); err != nil {
+					t.Fatalf("cancel %s: %v", child, err)
+				}
+			}
+			var child domain.RunID
+			if resumed {
+				child = domain.RunID(h.mustStart(lead.ID, protocol.ChildStartParams{Harness: "codex", Task: "review"}).RunID)
+				h.settle()
+				end(child)
+			}
+			if _, err := h.db.FinishRunReported(h.ctx, lead.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			read := func(db *store.DB) *domain.Run {
+				t.Helper()
+				r, err := db.GetRun(h.ctx, lead.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return r
+			}
+			reported := read(h.db)
+			if !reported.AwaitsReview(false) || reported.Review != domain.ReviewReady {
+				t.Fatalf("lead after its success = review %q, open %d; want Finished: review", reported.Review, reported.OpenSubsessions)
+			}
+			ctx, cancel := context.WithCancel(h.ctx)
+			t.Cleanup(cancel)
+			sub, err := bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeRunChildren}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			told := func(want int) {
+				t.Helper()
+				for timeout := time.After(5 * time.Second); ; {
+					select {
+					case ev := <-sub.Events():
+						if p, ok := ev.Payload.(events.RunChildrenPayload); ok && ev.RunID == lead.ID && p.OpenSubsessions == want {
+							return
+						}
+					case <-timeout:
+						t.Fatalf("no run.children event for the lead with %d open", want)
+					}
+				}
+			}
+			if resumed {
+				if _, err := h.db.UpdateRunStatus(h.ctx, child, domain.RunRunning, "", domain.ActivityWorking, nil, nil); err != nil {
+					t.Fatal(err)
+				}
+				h.svc.statusMoved(h.ctx, events.Event{RunID: child, Payload: events.RunStatusPayload{From: domain.RunCompleted, To: domain.RunRunning}})
+			} else {
+				child = domain.RunID(h.mustStart(lead.ID, protocol.ChildStartParams{Harness: "codex", Task: "late"}).RunID)
+				h.settle()
+			}
+			told(1)
+			for _, db := range []*store.DB{h.db, second} {
+				r := read(db)
+				if r.AwaitsReview(false) || !r.WaitsForSubsessions(false) || r.OpenSubsessions != 1 || r.Review != domain.ReviewReady {
+					t.Fatalf("lead with an open subsession = awaits review %v, open %d, review %q; want it waiting for 1 subsession, its review kept",
+						r.AwaitsReview(false), r.OpenSubsessions, r.Review)
+				}
+			}
+			end(child)
+			h.svc.statusMoved(h.ctx, events.Event{RunID: child, Payload: events.RunStatusPayload{From: domain.RunRunning, To: domain.RunCompleted}})
+			told(0)
+			back := read(h.db)
+			if !back.AwaitsReview(false) || back.OpenSubsessions != 0 {
+				t.Fatalf("lead once its subsession ended = open %d; want Finished: review", back.OpenSubsessions)
+			}
+			if back.NeedKey() == reported.NeedKey() {
+				t.Fatalf("need key back in Finished: review = %q, the same as the first; want a standing of its own, announced again", back.NeedKey())
+			}
+			if again := read(second); again.NeedKey() != back.NeedKey() || !again.AwaitsReview(false) {
+				t.Fatalf("second server's need key = %q, awaits review %v; want %q and Finished: review", again.NeedKey(), again.AwaitsReview(false), back.NeedKey())
+			}
+		})
+	}
+}

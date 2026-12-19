@@ -310,13 +310,33 @@ func (r *Run) NeedsAttention(paused bool) bool {
 
 // AwaitsReview is the one rule for Finished: review the result: a success
 // its agent reported that the owner has not marked complete, on a live
-// finished run or a completed one. It asks nothing of anyone, so it is never
-// NeedsAttention. A paused run, or a subsession (OutcomeHeld), never does.
+// finished run or a completed one, with no open subsession. It asks nothing
+// of anyone, so it is never NeedsAttention. A paused run, or a subsession
+// (OutcomeHeld), never does.
 func (r *Run) AwaitsReview(paused bool) bool {
+	return r.OpenSubsessions == 0 && r.reportedForReview(paused)
+}
+
+// WaitsForSubsessions reports whether a success that would be AwaitsReview
+// waits for its open subsessions to end first.
+func (r *Run) WaitsForSubsessions(paused bool) bool {
+	return r.OpenSubsessions > 0 && r.reportedForReview(paused)
+}
+
+func (r *Run) reportedForReview(paused bool) bool {
 	if paused || r.OutcomeHeld() || r.Review != ReviewReady && r.Review != ReviewLater {
 		return false
 	}
 	return r.Status == RunCompleted || r.Status.Live() && r.Activity == ActivityFinished
+}
+
+// ReviewSince is when the run's success last became one to review: when
+// it was reported, or when its last open subsession ended after that.
+func (r *Run) ReviewSince() *time.Time {
+	if r.ReviewChangedAt != nil && r.SubsessionsEndedAt != nil && r.SubsessionsEndedAt.After(*r.ReviewChangedAt) {
+		return r.SubsessionsEndedAt
+	}
+	return r.ReviewChangedAt
 }
 
 // OutcomeHeld reports whether the run's reported outcome is for its parent
@@ -330,14 +350,15 @@ func (r *Run) OutcomeHeld() bool {
 // NeedKey identifies the standing the run is in: its status, state and
 // reason, and when it entered them. Opening the run keeps it, so a need is
 // announced once. Each success ready for review is its own standing, so one
-// reported again after a later is announced again.
+// reported again after a later, or back once its last open subsession
+// ended, is announced again.
 func (r *Run) NeedKey() string {
 	changed := ""
 	if r.StatusChangedAt != nil {
 		changed = strconv.FormatInt(r.StatusChangedAt.UnixNano(), 10)
 	}
-	if r.Review == ReviewReady && r.ReviewChangedAt != nil {
-		changed += "|" + strconv.FormatInt(r.ReviewChangedAt.UnixNano(), 10)
+	if at := r.ReviewSince(); r.Review == ReviewReady && at != nil {
+		changed += "|" + strconv.FormatInt(at.UnixNano(), 10)
 	}
 	return string(r.Status) + "|" + string(r.Activity) + "|" + r.Reason + "|" + changed
 }
@@ -1191,6 +1212,11 @@ type Run struct {
 	RootRunID    RunID
 	ChildPurpose string
 	Detached     bool
+	// OpenSubsessions counts the run's attached subsessions that have not
+	// ended, and SubsessionsEndedAt is the latest end of one; both are read
+	// with the run, never stored.
+	OpenSubsessions    int
+	SubsessionsEndedAt *time.Time
 	// Children is the run's own child-run setting, ChildrenOn or
 	// ChildrenOff, or "" to follow the owner's. It counts only while
 	// ChildrenSetBy still owns the run.

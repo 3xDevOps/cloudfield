@@ -470,7 +470,7 @@ func runFinish(run *domain.Run, prev string) (key, body string, ok bool) {
 			return "completed|" + changedAt(run), "Completed", true
 		}
 	}
-	if run.Status != domain.RunCompleted && (!run.Status.Live() || run.Activity != domain.ActivityFinished) {
+	if run.Status != domain.RunCompleted && (!run.Status.Live() || run.Activity != domain.ActivityFinished) || run.OpenSubsessions > 0 {
 		return "", "", false
 	}
 	key = "reported|"

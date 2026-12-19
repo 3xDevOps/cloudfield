@@ -199,6 +199,9 @@ type Run struct {
 	RootRunID    string `json:"root_run_id,omitempty"`
 	ChildPurpose string `json:"child_purpose,omitempty"`
 	Detached     bool   `json:"detached,omitempty"`
+	// OpenSubsessions is domain.Run.OpenSubsessions: a reported success
+	// waits for them before it reads Finished: review.
+	OpenSubsessions int `json:"open_subsessions,omitempty"`
 	// Children is the run's own child-run setting: "", "on" or "off".
 	Children string `json:"children,omitempty"`
 	// LinearIssue is the identifier, such as ENG-123, of the Linear issue
@@ -438,6 +441,7 @@ func RunFromDomain(r *domain.Run) Run {
 		RootRunID:           string(r.RootRunID),
 		ChildPurpose:        r.ChildPurpose,
 		Detached:            r.Detached,
+		OpenSubsessions:     r.OpenSubsessions,
 		Children:            r.Children,
 		LinearIssue:         linearIssue(r.LinearIssueURL),
 		LinearIssueURL:      r.LinearIssueURL,

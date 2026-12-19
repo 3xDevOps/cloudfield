@@ -378,7 +378,7 @@ func (s *Service) retryLater(ctx context.Context, id string, failure error) erro
 
 var watchedTypes = []events.Type{
 	events.TypeRunStatus, events.TypeRunInput, events.TypeRunOutcomeSeen, events.TypeRunReview,
-	events.TypeRunArchived, events.TypeRunPR, events.TypeTimeline,
+	events.TypeRunArchived, events.TypeRunPR, events.TypeTimeline, events.TypeRunChildren,
 }
 
 // consume follows the bus from the cursor, and from it again whenever the

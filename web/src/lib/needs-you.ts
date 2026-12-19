@@ -146,8 +146,17 @@ export function awaitingReview(run: Pick<Run, 'status' | 'outcome_unseen' | 'sta
     (run.status === 'completed' || run.status === 'failed' || run.state === 'finished' || run.state === 'failed')
 }
 
-/** A reported success the owner has not answered, or put off for later. */
-export function awaitsCompletion(run: Pick<Run, 'status' | 'state' | 'review'>): boolean {
+/** A reported success the owner has not answered, or put off for later, with no open subsession. Mirrors domain.Run.AwaitsReview. */
+export function awaitsCompletion(run: Pick<Run, 'status' | 'state' | 'review' | 'open_subsessions'>): boolean {
+  return !run.open_subsessions && reportedForReview(run)
+}
+
+/** A reported success that waits for its open subsessions to end before it reads Finished: review. Mirrors domain.Run.WaitsForSubsessions. */
+export function waitsForSubsessions(run: Pick<Run, 'status' | 'state' | 'review' | 'open_subsessions'>): boolean {
+  return Boolean(run.open_subsessions) && reportedForReview(run)
+}
+
+function reportedForReview(run: Pick<Run, 'status' | 'state' | 'review'>): boolean {
   return (run.review === 'ready' || run.review === 'later') &&
     (run.status === 'completed' || (isLive(run) && run.state === 'finished'))
 }

@@ -7,6 +7,7 @@ import {
   needsYou,
   outcomeHeld,
   waitingOn,
+  waitsForSubsessions,
   type NeedsYouCondition,
   type StateContext,
 } from '@/lib/needs-you'
@@ -116,6 +117,11 @@ const stateNext: Partial<Record<PresentationState, string>> = {
   'not-running': 'A message waits until the agent starts again.',
 }
 
+/** The words for a reported success that waits for its open subsessions. */
+export function subsessionsWaited(open: number): string {
+  return open === 1 ? 'Waiting for 1 subsession' : `Waiting for ${open} subsessions`
+}
+
 function liveState(run: RunRecord, ctx: StateContext): Omit<RunPresentation, 'needsYou'> {
   if (run.status === 'queued') return { state: 'working', reason: 'Queued' }
   if (run.status === 'provisioning') return { state: 'working', reason: 'Starting' }
@@ -194,6 +200,9 @@ function presentation(run: RunRecord, ctx: StateContext, surface?: 'header'): Ru
   if (condition && !(surface === 'header' && condition.id === 'checkout-kept')) {
     const state = condition.state(run)
     return { state, reason: condition.reason(run, ctx), next: stateNext[state], needsYou: condition }
+  }
+  if (waitsForSubsessions(run) && !isPaused(run, ctx)) {
+    return { state: 'waiting-agents', reason: subsessionsWaited(run.open_subsessions!), next: 'It reported success, and reads Finished: review once they end.' }
   }
   if (awaitsCompletion(run) && !isPaused(run, ctx)) {
     if (outcomeHeld(run)) return { state: 'reported', reason: stateLabel.reported }

@@ -229,6 +229,17 @@ describe('run presentation', () => {
     expect(groupLabel.review).toBe('Finished: review')
   })
 
+  it('reads a reported success with an open subsession as waiting for it, and Finished: review once none is open', () => {
+    const reported = { status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' } as const
+    const waiting = shown({ ...reported, open_subsessions: 2 })
+    expect(waiting).toEqual({ state: 'waiting-agents', reason: 'Waiting for 2 subsessions', next: 'It reported success, and reads Finished: review once they end.' })
+    expect(stateWords(waiting).label).toBe('Waiting for 2 subsessions')
+    expect(groupOf(waiting)).toBe('working')
+    expect(shown({ ...reported, open_subsessions: 1 }).reason).toBe('Waiting for 1 subsession')
+    expect(shown({ status: 'completed', review: 'later', open_subsessions: 1 }).state).toBe('waiting-agents')
+    expect(shown({ ...reported, open_subsessions: 0 }).state).toBe('ready')
+  })
+
   it.each(['ready', 'later'] as const)('keeps a %s review visible alongside a kept checkout', (review) => {
     const kept = { branch: 'preview', outcome: 'checkout-kept', kept: true, head: '', size: 0, bound: 0, whole: true, note: '', error: 'a stash holds work' } as const
     const session = toRecord(run({ status: 'completed', review, publish_refusals: [kept] }))

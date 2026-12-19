@@ -2459,10 +2459,12 @@ subsessions are open: <id> (still working), <id>. ...`. Collect each with
 `subsession fetch --run-id <id>`, then end it with
 `subsession cancel --run-id <id>`, or report another outcome (`waiting`,
 `answered`, `needs-input`, `blocked` or `failure`); none of those is refused.
-Cloudfield never ends a subsession because its parent reported. The
-refusal covers only the report itself: a subsession started, or resumed by a
-person, after the success report can still be open under a session in
-Finished: review.
+Cloudfield never ends a subsession because its parent reported. A
+subsession started, or resumed by a person, after the success report keeps
+the parent out of Finished: review: it shows `Waiting for 1 subsession`
+(`Waiting for 2 subsessions`) until the last open one ends, then returns to
+Finished: review and is announced again, once. Its success report and review
+stay as recorded ([failure-handling.md](failure-handling.md#needs-you)).
 
 A subsession its parent cancels ends `completed` with the
 reason `stopped by parent session <id>`, and its page says who stopped it. When a
