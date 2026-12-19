@@ -324,7 +324,7 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 				if err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperPlaced, ender.now(), store.HelperEnding); err != nil {
 					return helperEnded{}, up, err
 				}
-				slot.State = store.HelperPlaced
+				slot.State, slot.LeftBehind = store.HelperPlaced, false
 			}
 		}
 		if commits {
@@ -334,6 +334,9 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 			// takes no process: one frozen, as under a pause, which a thaw
 			// ends, or one whose tree was never cut.
 			if status.Code(err) == codes.FailedPrecondition && thaw() == nil {
+				// A thawed helper's tree still holds what a park left
+				// behind, and the guest answers the next park anew.
+				slot.LeftBehind = false
 				err = commitIn()
 			}
 			switch status.Code(err) {

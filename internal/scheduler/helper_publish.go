@@ -183,18 +183,26 @@ func (s *Scheduler) publishHelper(ctx context.Context, entry *supervised, report
 	// A caller that goes away leaves no helper held still.
 	held := context.WithoutCancel(ctx)
 	var parked guest.Parked
+	var discarded bool
 	if err == nil {
 		// A stop of the server waits for this, so it ends the park. The
 		// thaw goes on: the next server publishes the report again.
 		parking, stop := context.WithCancel(held)
 		ended := context.AfterFunc(s.superCtx, stop)
-		parked, _, err = once.park(parking, ref, string(slot.Run), commit == "")
+		parked, discarded, err = once.park(parking, ref, string(slot.Run), commit == "")
 		ended()
 		stop()
 	}
 	if thawErr := ender.call(held, ender.limits.Thaw, func(ctx context.Context) error { return g.FreezeHelper(ctx, ref, false) }); thawErr != nil {
 		// A helper left held still answers no prompt, so its subsession
-		// ends. Its place and tree stay for its session's end.
+		// ends. Its place and tree stay for its session's end, whose park
+		// the guest answers as it answered this one: the row says what
+		// this one left behind.
+		if discarded {
+			record, cancel := context.WithTimeout(held, ender.limits.Reach)
+			err = errors.Join(err, slots.SetHelperSlotParked(record, slot.Run, slot.Incarnation, parked.Head, parked.Kept, true, ender.now()))
+			cancel()
+		}
 		_, endErr := s.startEnd(entry, endIntent{Outcome: domain.RunInterrupted, Reason: "the subsession was held still to publish its work and did not start again", Prefix: commitPrefix(domain.RunInterrupted), KeepPlace: true}, nil)
 		return errors.Join(err, fmt.Errorf("let the subsession run on: %w", errors.Join(thawErr, endErr)))
 	}
