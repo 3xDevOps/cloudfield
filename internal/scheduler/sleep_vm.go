@@ -12,7 +12,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -134,9 +133,8 @@ func (s *Scheduler) entrySaver(entry *supervised) (runtime.SaveRuntime, bool) {
 // reattaches them. A save that fails reattaches them at once, and the run
 // stays awake until it is idle again; a VM nothing could reattach to, or a
 // server shutting down, stays running and marked asleep, and the wake or
-// the next server's recovery takes it up. A VM whose saved memory would
-// take its sandbox past its disk limit is stopped instead. Caller holds
-// entry.lifecycleMu, set sleeping and marked the run asleep.
+// the next server's recovery takes it up. Caller holds entry.lifecycleMu,
+// set sleeping and marked the run asleep.
 func (s *Scheduler) saveLive(ctx context.Context, entry *supervised, saver runtime.SaveRuntime) error {
 	// The agent may have started a turn of its own since the sweep looked;
 	// once detached, nothing here would see it.
@@ -148,12 +146,7 @@ func (s *Scheduler) saveLive(ctx context.Context, entry *supervised, saver runti
 	s.mu.Lock()
 	cid := entry.containerID
 	s.mu.Unlock()
-	memory := s.vmMemoryUse(ctx)[cid]
-	if s.saveOverLimit(entry, memory) {
-		defer s.endSleep(entry, true)
-		return s.stopOverLimit(ctx, entry)
-	}
-	release, err := s.bookSave(memory)
+	release, err := s.bookSave(s.vmMemoryUse(ctx)[cid])
 	if err != nil {
 		s.mu.Lock()
 		stampSaveLocked(entry, err)
@@ -162,20 +155,6 @@ func (s *Scheduler) saveLive(ctx context.Context, entry *supervised, saver runti
 	}
 	release()
 	return s.saveMarked(ctx, entry, saver, false)
-}
-
-const stoppedOverLimitNote = "Stopped this idle session's VM instead of saving its memory to disk, which would take its sandbox past its disk limit of %s: the processes it ran have stopped, and it starts again from its disk when it next wakes"
-
-// stopOverLimit stops entry's VM instead of saving it, as its saved memory
-// would take the sandbox past its disk limit. Caller holds
-// entry.lifecycleMu and marked the run asleep.
-func (s *Scheduler) stopOverLimit(ctx context.Context, entry *supervised) error {
-	began := time.Now()
-	if err := s.stopVMKeepingDisks(ctx, entry, "whose save would pass its disk limit", fmt.Sprintf(stoppedOverLimitNote, protocol.DiskSize(s.diskLimit()))); err != nil {
-		return err
-	}
-	logDiskAction(entry.runID, "stop", true, began)
-	return nil
 }
 
 // stopVMKeepingDisks stops entry's VM, keeping its disks, lets go of what this

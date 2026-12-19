@@ -213,7 +213,7 @@ func (s *Scheduler) cleanHelper(ctx context.Context, entry, host *supervised, re
 		slog.Debug(helperKeptLog, "run", entry.runID, "reason", hold)
 		return
 	}
-	done, err := s.recordReleaseLocked(entry, endIntent{Reason: reason, LastUsed: entry.lastUsed}, s.runJob)
+	done, err := s.recordReleaseLocked(entry, endIntent{Reason: reason, LastUsed: entry.lastUsed})
 	if done == nil {
 		entry.lifecycleMu.Unlock()
 	}

@@ -37,9 +37,7 @@ const endKindEnding = "ending"
 // session itself where it is one. Failures counts other failed attempts,
 // RemoveError
 // holds the latest error and RetryAt sets the next try. Left marks the end
-// of a sandbox an earlier server kept for a session that had ended. Disk
-// marks a release at the session's disk limit, which freezes the sandbox
-// first and leaves the session for a person to resume.
+// of a sandbox an earlier server kept for a session that had ended.
 type endIntent struct {
 	Kind        string           `json:"kind"`
 	Outcome     domain.RunStatus `json:"outcome"`
@@ -61,7 +59,6 @@ type endIntent struct {
 	Left        bool             `json:"left,omitempty"`
 	StartAfter  bool             `json:"start_after,omitempty"`
 	LastUsed    time.Time        `json:"last_used,omitzero"`
-	Disk        bool             `json:"disk,omitempty"`
 	// KeepPlace ends a subsession beside its session without ending its
 	// helper: the place and the tree stay for that session's end.
 	KeepPlace bool `json:"keep_place,omitempty"`
@@ -320,7 +317,6 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		s.timedOffLocked(entry)
 	}
 	releasing := intent.Kind == endKindReleasing
-	diskEnd := intent.Disk && !entry.launchMode.Interactive()
 	cid, asleep := entry.containerID, !entry.asleepSince.IsZero()
 	frozen := entry.paused || entry.exitObserved
 	spare, gone, conns, enhanced := entry.spare != nil, entry.gone, entry.conns, entry.acp
@@ -350,16 +346,10 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			down, frozen = true, true
 		}
 	}
-	if !helper && !spare && !down && !s.endHelpersBeside(ctx, entry, &intent, cid, paused, held) {
-		return
-	}
-	if intent.Disk && cid != "" && !asleep && !frozen && !helper {
-		// Nothing writes to a sandbox at its disk limit while its agent stops.
-		if err := s.cfg.Runtime.Pause(ctx, cid); err != nil {
-			slog.Warn("scheduler: freeze a sandbox at its disk limit", "run", entry.runID, "error", err)
-		} else {
-			s.setPaused(entry, true)
-			frozen = true
+	if !helper && !spare && !down {
+		s.liftDiskBudget(ctx, entry.runID, cid)
+		if !s.endHelpersBeside(ctx, entry, &intent, cid, paused, held) {
+			return
 		}
 	}
 	if cid == "" && !gone {
@@ -383,11 +373,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	}
 	wasFinal := s.stopForEnd(ctx, entry, cid, asleep || frozen, spare)
 	if withdrew != "" && enhanced {
-		notice := withdrawnNoticeNote
-		if intent.Disk {
-			notice = withdrawnDiskNote
-		}
-		s.acp.switchNotice(entry.runID, "info", "Request withdrawn", fmt.Sprintf(notice, withdrew))
+		s.acp.switchNotice(entry.runID, "info", "Request withdrawn", fmt.Sprintf(withdrawnNoticeNote, withdrew))
 	}
 	freeVM, saved := func() {}, true
 	defer func() { freeVM() }()
@@ -579,9 +565,6 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			}
 			s.acp.ended(entry.runID)
 		}
-		if diskEnd {
-			logDiskAction(entry.runID, "end", !removed, began)
-		}
 	}
 	s.dropRecord(ctx, entry)
 }
@@ -696,6 +679,8 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 		switch {
 		case err == nil:
 			freeVM, booted = release, true
+			// A VM restored from its saved memory holds the budget it slept with.
+			s.liftDiskBudget(ctx, run, cid)
 		case errors.Is(err, errEndWaits) || s.superCtx.Err() != nil:
 			stopped = true
 		case intent.Kind == endKindReleasing && errors.As(err, new(*captureBootFailure)):

@@ -549,9 +549,8 @@ func (s *Service) noticeIdle(ctx context.Context) error {
 // an error with nothing it reported saying so: its agent is not running or
 // its sandbox did not start, a turn failed or was cut short, a Standard
 // agent's usage limit Aether did not act on included, its wait's wake was
-// never delivered, its sandbox was removed at its disk limit, or its VM was
-// stopped. A reason is read only in an activity that does not show the
-// agent's own summary (domain.Run.ParkedOn).
+// never delivered, or its VM was stopped. A reason is read only in an
+// activity that does not show the agent's own summary (domain.Run.ParkedOn).
 func stopped(activity domain.RunActivity, reason string) bool {
 	if !activity.ShowsSummary() && (strings.HasPrefix(reason, domain.AgentNotRunningReasonPrefix) || strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix)) {
 		return true
@@ -564,7 +563,7 @@ func stopped(activity domain.RunActivity, reason string) bool {
 	case domain.ActivityNeedsYou:
 		return reason == domain.InterruptedReason || strings.HasPrefix(reason, domain.StoppedShortReasonPrefix) ||
 			strings.HasPrefix(reason, domain.UsageLimitReasonPrefix) || strings.HasPrefix(reason, domain.WaitBrokenReasonPrefix) || behindTurn(reason) ||
-			strings.HasPrefix(reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix) || agentstatus.IsUsageLimitMessage(reason)
+			strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix) || agentstatus.IsUsageLimitMessage(reason)
 	}
 	return false
 }
@@ -591,7 +590,6 @@ const (
 	stopAgentNotRunning   = "agent-not-running"
 	stopSandboxNotStarted = "sandbox-not-started"
 	stopVMStopped         = "vm-stopped"
-	stopDiskLimit         = "disk-limit"
 	stopDisconnected      = "disconnected"
 	stopError             = "error"
 )
@@ -609,8 +607,6 @@ func stopKind(r *domain.Run) string {
 		return stopSandboxNotStarted
 	case r.ParkedOn(domain.GuestStoppedReasonPrefix):
 		return stopVMStopped
-	case strings.HasPrefix(r.Reason, domain.DiskLimitReasonPrefix):
-		return stopDiskLimit
 	case r.Activity == domain.ActivityDisconnected:
 		return stopDisconnected
 	}
@@ -654,9 +650,6 @@ func (s *Service) noticeStopped(ctx context.Context) error {
 			return fmt.Sprintf("Subsession %s (%s) stopped: its VM could not start a program, so Cloudfield stopped the VM and kept its disks. It will not report until it starts again.", id, c.Child.Purpose) +
 				"\nA message to it starts it again from its disk: " + cli + " send --to " + id + " --body <text>." +
 				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can also start it with Resume on its page, or cloudfield resume " + id + "." + cancel
-		case stopDiskLimit:
-			return fmt.Sprintf("Subsession %s (%s) reached its disk limit: Cloudfield committed its work to its branch and removed its sandbox.", id, c.Child.Purpose) +
-				"\nMessages do not start it again; they wait unread until a person resumes it." + cancel
 		}
 		msg := fmt.Sprintf("Subsession %s (%s) stopped (%s) and does not continue on its own.", id, c.Child.Purpose, c.Run.Activity)
 		if c.Run.Activity == domain.ActivityDisconnected {

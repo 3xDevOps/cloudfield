@@ -1127,10 +1127,9 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 	// A shell takes no message, and none wakes the sandbox it runs in. A
 	// session with no sandbox keeps one for the agent its next sandbox
 	// starts; the sender's call starts that sandbox, not the message. A
-	// release starts one once it is done; at the disk limit only a Resume
-	// does.
+	// release starts one once it is done.
 	if live && (entry.gone || entry.shellLocked() || entry.releasingLocked()) {
-		if entry.releasingLocked() && !entry.end.Disk {
+		if entry.releasingLocked() {
 			if err := s.recordStartAfterLocked(entry, false); err != nil {
 				s.mu.Unlock()
 				return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)

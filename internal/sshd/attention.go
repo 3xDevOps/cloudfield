@@ -673,8 +673,6 @@ var attentionRows = []attentionRow{
 				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warning + " · reply to continue"
 			case strings.HasPrefix(reason, waitBrokenPrefix):
 				item.Reason = "Wait broken: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warning + " · reply to continue"
-			case strings.HasPrefix(reason, domain.DiskLimitReasonPrefix):
-				item.Reason, item.ReleasedFor = plainReason(reason)+warning, protocol.ReleasedForDisk
 			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix), strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix),
 				strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix):
 				item.Reason = plainReason(reason) + warning

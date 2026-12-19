@@ -238,7 +238,7 @@ type Config struct {
 	RunMemoryBytes int64
 	RunPidsLimit   int64
 	// RunDiskBytes bounds what one session's sandbox takes of the server's
-	// disk, saved memory included: zero selects 32 GiB, and a negative value
+	// disk, saved memory left out: zero selects 32 GiB, and a negative value
 	// measures every sandbox without a bound.
 	RunDiskBytes int64
 	// SessionDisks reads what each session's container takes of the disk,
@@ -443,11 +443,13 @@ type Scheduler struct {
 	// vmDiskMu serializes the disk guard's checks. vmDiskBase is each VM's
 	// disk use when the filesystem first fell below the reserve, held while
 	// vmDiskLow until it recovers. vmDiskErr is the last measure's error,
-	// logged once until it changes.
-	vmDiskMu   sync.Mutex
-	vmDiskLow  bool
-	vmDiskBase map[runtime.ID]int64
-	vmDiskErr  string
+	// logged once until it changes. diskBudgetMu orders the guard's disk
+	// budgets before an end's lift of one.
+	vmDiskMu     sync.Mutex
+	vmDiskLow    bool
+	vmDiskBase   map[runtime.ID]int64
+	vmDiskErr    string
+	diskBudgetMu sync.Mutex
 
 	// vmMemoryMu serializes the memory guard's checks. vmMemoryLow holds
 	// from the host falling short of memory until it has its stop level
@@ -1104,20 +1106,18 @@ type supervised struct {
 	// release withdrew, until a new sandbox's line says it.
 	releaseDue string
 	withdrawn  string
-	// disk is the disk guard's last measure of the sandbox. diskAdopted
-	// marks a sandbox this server did not start, which its first measure
-	// over the limit marks diskAtSleep: released at its next sleep, not
-	// at once. diskNoticed is set once the session was told it nears the
-	// limit, and diskAllowance is the size of a sandbox already over the
-	// limit at its first measure after its start, which it may keep.
-	// releasedFor is protocol.ReleasedForDisk once a release at the limit
-	// left the session with no sandbox, until a new one starts.
+	// disk is the disk guard's last measure of the sandbox. diskNoticed is
+	// set once the session was told it nears the limit, and diskFull once
+	// it was told its sandbox reached its bound, until it is under 80
+	// percent again. diskAllowance is the size of a sandbox already over
+	// the limit at its first measure after its start, which it may keep.
+	// diskBudgetErr is why the sandbox did not take the last disk budget
+	// the guard told it, empty once one landed.
 	disk          diskMeasure
-	diskAdopted   bool
 	diskNoticed   bool
+	diskFull      bool
 	diskAllowance int64
-	diskAtSleep   bool
-	releasedFor   string
+	diskBudgetErr string
 	// browserLeft marks a browser companion a sleep could not remove,
 	// which the next Browser call removes before it acts.
 	browserLeft bool

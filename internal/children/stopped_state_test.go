@@ -67,7 +67,7 @@ func TestParentIsToldOnceWhenASubsessionsVMWasStopped(t *testing.T) {
 // still unfinished, and its parent is told nothing.
 func TestASummaryThatReadsLikeAStopIsNoStop(t *testing.T) {
 	for _, prefix := range []string{domain.AgentNotRunningReasonPrefix, domain.SandboxNotStartedReasonPrefix, domain.GuestStoppedReasonPrefix,
-		domain.BehindTurnReasonPrefix, domain.WaitBrokenReasonPrefix, domain.DiskLimitReasonPrefix} {
+		domain.BehindTurnReasonPrefix, domain.WaitBrokenReasonPrefix} {
 		t.Run(prefix, func(t *testing.T) {
 			h := newHarness(t)
 			parent := h.run(h.ada.ID, domain.LaunchACP, "parent")

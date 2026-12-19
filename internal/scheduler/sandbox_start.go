@@ -133,9 +133,6 @@ func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
 		state.State, state.Step, state.Error = protocol.SandboxEnding, end.Step, ""
 		if end.Kind == endKindReleasing {
 			state.State = protocol.SandboxReleasing
-			if end.Disk {
-				state.ReleasedFor = protocol.ReleasedForDisk
-			}
 		}
 		if entry.endDone != nil {
 			break
@@ -150,7 +147,7 @@ func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
 			state.Error, state.RetryAt = failed, end.RetryAt.UTC().Format(time.RFC3339)
 		}
 	case entry.gone:
-		state.State, state.ReleasedFor = protocol.SandboxNone, entry.releasedFor
+		state.State = protocol.SandboxNone
 		if !entry.releasedAt.IsZero() {
 			at := entry.releasedAt.UTC().Format(time.RFC3339Nano)
 			state.ReleasedAt = &at
@@ -304,8 +301,6 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 		refused = fmt.Errorf("%w: %s", ErrInvalidTransition, entry.sharedVMRefusalLocked("start a new sandbox"))
 	case entry.personPaused && ctx.Value(resuming{}) == nil:
 		refused = fmt.Errorf("%w: the session is paused; resume it to start its sandbox", ErrInvalidTransition)
-	case entry.releasedFor == protocol.ReleasedForDisk && ctx.Value(resuming{}) == nil:
-		refused = fmt.Errorf("%w: "+diskRemovedRefusal, ErrNoLiveEnvironment, entry.startErr)
 	case domain.CarriedRefusal(entry.startErr) && ctx.Value(unattendedWake{}) != nil:
 		refused = errors.New("The session's sandbox did not start, and Cloudfield will not try again on its own. Resume the session to try again.") //nolint:staticcheck // ST1005: a person reads it as written
 	case entry.startErr != "" && entry.returnWaits == nil && ctx.Value(unattendedWake{}) != nil:
@@ -325,7 +320,7 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 	}
 	entry.starting, entry.startErr = &intent, ""
 	entry.paused, entry.personPaused = false, false
-	entry.disk, entry.diskAdopted, entry.diskNoticed, entry.diskAllowance, entry.diskAtSleep, entry.releasedFor = diskMeasure{}, false, false, 0, false, ""
+	entry.disk, entry.diskNoticed, entry.diskFull, entry.diskAllowance = diskMeasure{}, false, false, 0
 	buildCtx, stop := context.WithCancelCause(runtime.WithParts(runtime.WithSteps(s.superCtx)))
 	if ctx.Value(shellWake{}) != nil {
 		buildCtx = context.WithValue(buildCtx, shellWake{}, true)

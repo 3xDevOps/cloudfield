@@ -295,7 +295,7 @@ func listRuns(ctx context.Context, c calls, in connectorListRunsInput) (string, 
 		// A session's own row is its priority need; its questions only
 		// stand for it when it has none.
 		if _, set := waiting[it.RunID]; it.Kind != protocol.AttentionKindReady && (it.Kind != protocol.AttentionKindAsk || !set) {
-			waiting[it.RunID] = attentionLabel(it)
+			waiting[it.RunID] = attentionLabel(it.Kind)
 		}
 	}
 	people, err := memberNames(ctx, c)
@@ -529,19 +529,14 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 		}
 	}
 	if sb := r.Sandbox; sb != nil && (sb.State == protocol.SandboxNone || sb.State == protocol.SandboxStarting || sb.State == protocol.SandboxEnding || sb.State == protocol.SandboxReleasing) {
-		out["sandbox"] = map[string]any{"state": sb.State, "step": sb.Step, "released_at": sb.ReleasedAt, "released_for": sb.ReleasedFor}
+		out["sandbox"] = map[string]any{"state": sb.State, "step": sb.Step, "released_at": sb.ReleasedAt}
 		switch {
 		case sb.State == protocol.SandboxStarting:
 			summary += fmt.Sprintf(" Its sandbox is starting (%s).", sb.Step)
 		case sb.State == protocol.SandboxEnding:
 			summary += fmt.Sprintf(" Cloudfield is saving its work and removing its sandbox (%s).", sb.Step)
-		case sb.State == protocol.SandboxReleasing && sb.ReleasedFor == protocol.ReleasedForDisk:
-			summary += fmt.Sprintf(" Cloudfield is saving its work and removing its sandbox at its disk limit (%s); the session stays open, messages wait, and none starts until a person resumes it, as aether_resume_session does.", sb.Step)
 		case sb.State == protocol.SandboxReleasing:
 			summary += fmt.Sprintf(" Cloudfield is saving its work and removing its sandbox (%s); the session stays open, and aether_resume_session or a message starts a new sandbox.", sb.Step)
-		case sb.ReleasedFor == protocol.ReleasedForDisk:
-			untrusted["sandbox_error"] = clip(sb.Error, maxReport)
-			summary += " It has no sandbox: Cloudfield saved its work and removed it at its disk limit (untrusted.sandbox_error); messages wait, and none starts until a person resumes it, as aether_resume_session does."
 		case sb.Error != "":
 			untrusted["sandbox_error"] = clip(sb.Error, maxReport)
 			summary += " It has no sandbox: the last start failed (untrusted.sandbox_error), and none starts until a person resumes it, as aether_resume_session does."
@@ -554,13 +549,13 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 		out["disk"] = d
 		summary += " Its sandbox takes " + protocol.DiskSize(d.Bytes) + " of disk"
 		switch {
-		case d.LimitBytes == 0:
+		case d.BoundBytes == 0:
+		case d.Bytes >= d.BoundBytes:
+			summary += fmt.Sprintf(", at its %s disk limit: writes in it fail with \"No space left on device\" until files are deleted; nothing is removed", protocol.DiskSize(d.BoundBytes))
 		case d.AllowanceBytes > 0:
-			summary += fmt.Sprintf(", over its %s limit: it started over it, so Cloudfield saves its work and removes the sandbox only if it grows past %s", protocol.DiskSize(d.LimitBytes), protocol.DiskSize(d.AllowanceBytes))
-		case d.Bytes >= d.LimitBytes && sb.State != protocol.SandboxEnding && sb.State != protocol.SandboxReleasing:
-			summary += fmt.Sprintf(", over its %s limit: Cloudfield saves its work and removes the sandbox when the session next sleeps or once it grows", protocol.DiskSize(d.LimitBytes))
+			summary += fmt.Sprintf(", over its %s limit: it started at %s, which it may keep, and writes fail once it grows past %s", protocol.DiskSize(d.LimitBytes), protocol.DiskSize(d.AllowanceBytes), protocol.DiskSize(d.BoundBytes))
 		default:
-			summary += fmt.Sprintf(", of a %s limit at which Cloudfield saves its work and removes the sandbox", protocol.DiskSize(d.LimitBytes))
+			summary += fmt.Sprintf(", of a %s limit at which writes in it fail; nothing is removed", protocol.DiskSize(d.LimitBytes))
 		}
 		summary += "."
 	}
@@ -610,7 +605,7 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 				}
 				out["needs_you"] = row
 			}
-			summary += " " + attentionLabel(it) + "."
+			summary += " " + attentionLabel(it.Kind) + "."
 		}
 	}
 	if len(questions) > 0 {

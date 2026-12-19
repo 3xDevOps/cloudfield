@@ -370,8 +370,8 @@ func (s *Scheduler) timedFactsLocked(e *supervised, r timedRead) timedFacts {
 		f.base = time.Time{}
 	}
 	switch {
-	case e.diskAtSleep || e.diskHeld:
-		f.latch = "the sandbox is at its disk limit, after which only a person's Resume starts the next one"
+	case e.diskHeld:
+		f.latch = "the server paused the session while it was low on disk"
 	case e.wakeErr != nil:
 		f.latch = "the sandbox's last wake failed"
 	}

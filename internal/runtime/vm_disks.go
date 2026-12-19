@@ -23,11 +23,12 @@ type DiskParts struct {
 }
 
 func (p DiskParts) Total() int64 {
-	return p.Own() + p.Base
+	return p.Own() + p.Memory + p.Base
 }
 
-// Own leaves out Base, which grows when another container or a kept disk
-// lets go of it, not by anything this container writes.
+// Own is what the container's own writes take. It leaves out Memory, which
+// exists only while it sleeps and is bounded by its memory, and Base, which
+// grows when another container or a kept disk lets go of it.
 func (p DiskParts) Own() int64 {
-	return p.Root + p.Data + p.Cache + p.State + p.Checkouts + p.Memory
+	return p.Root + p.Data + p.Cache + p.State + p.Checkouts
 }

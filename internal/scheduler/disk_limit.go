@@ -10,15 +10,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// cacheTrimKeep is what the trim at the notice leaves of a VM's build
-// cache: a quarter of its cache disk.
+// cacheTrimKeep is what the trim at a notice leaves of a VM's build cache:
+// a quarter of its cache disk.
 const cacheTrimKeep = 8 << 30
 
 // diskShownStep is how far a sandbox's size moves before the sleep event
@@ -26,16 +25,9 @@ const cacheTrimKeep = 8 << 30
 const diskShownStep = 1 << 30
 
 const (
-	diskNearNote      = "This session's sandbox holds %s of its %s disk limit: %s. At the limit Cloudfield commits the work to the branch and removes the sandbox, with /tmp, the build cache and installed packages, and the session waits for a person to resume it. Delete what the work no longer needs to stay under the limit."
-	diskOverNote      = "This session's sandbox holds %s, over its %s disk limit: %s. When the session next sleeps, or once the sandbox grows, Cloudfield commits the work to the branch and removes the sandbox, with /tmp, the build cache and installed packages, and the session waits for a person to resume it. Delete what the work no longer needs to keep the sandbox."
-	diskAllowedNote   = "This session's sandbox started at %s, over its %s disk limit: %s. It may keep that size; if it grows, Cloudfield commits the work to the branch and removes the sandbox, and the session waits for a person to resume it."
-	diskReachedReason = "%s of %s"
-	// diskUncountedReason releases a sandbox whose files the gauge stopped
-	// counting at disk.SessionEntries or disk.SessionDepth.
-	diskUncountedReason = "more than %d files and folders under /tmp and the checkouts, or folders nested more than %d deep, too many to measure"
-	// diskRemovedRefusal answers a start of a session whose sandbox was
-	// removed at its disk limit, with what it held.
-	diskRemovedRefusal = "the session's sandbox was removed at its disk limit (%s); only a person's Resume starts a new one"
+	diskNearNote    = "This session's sandbox holds %s of its %s disk limit: %s. At the limit writes fail with \"No space left on device\" until files are deleted; nothing is removed. df -h shows what is left."
+	diskFullNote    = "This session's sandbox is at its %s disk limit: %s. Writes fail with \"No space left on device\" until files are deleted. Nothing was stopped or removed."
+	diskAllowedNote = "This session's sandbox started at %s, over its %s disk limit: %s. It may keep that size; writes fail once it grows."
 )
 
 // diskMeasure is the guard's last counted measure of a sandbox: its parts,
@@ -54,27 +46,8 @@ type diskMeasure struct {
 // when there is no limit.
 func (s *Scheduler) diskLimit() int64 { return max(s.cfg.RunDiskBytes, 0) }
 
-// lastDiskUse is the guard's last measure of entry's sandbox, false when
-// there is none.
-func (s *Scheduler) lastDiskUse(entry *supervised) (runtime.DiskParts, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return entry.disk.parts, !entry.disk.at.IsZero()
-}
-
-// saveOverLimit reports whether saving memory bytes of entry's VM would take
-// its sandbox to the size at which the guard releases it.
-func (s *Scheduler) saveOverLimit(entry *supervised, memory uint64) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	bound := s.diskBoundLocked(entry)
-	p := entry.disk.parts
-	return bound > 0 && !entry.disk.at.IsZero() && p.Own()-p.Memory+int64(memory) >= bound
-}
-
-// diskBoundLocked is the size at which the guard releases e's sandbox at
-// once: past its allowance, or the limit; zero with no limit. The caller
-// holds s.mu.
+// diskBoundLocked is the size at which e's sandbox's writes fail: past its
+// allowance, or the limit; zero with no limit. The caller holds s.mu.
 func (s *Scheduler) diskBoundLocked(e *supervised) int64 {
 	if s.diskLimit() > 0 && e.diskAllowance > 0 {
 		return e.diskAllowance + vmDiskGrowth
@@ -83,19 +56,14 @@ func (s *Scheduler) diskBoundLocked(e *supervised) int64 {
 }
 
 // sandboxDiskLocked is e's sandbox size as the wire reports it, nil before
-// its first measure. A sandbox released at its next sleep reports no
-// allowance. The caller holds s.mu.
+// its first measure. The caller holds s.mu.
 func (s *Scheduler) sandboxDiskLocked(e *supervised) *protocol.RunDisk {
 	if e.disk.at.IsZero() {
 		return nil
 	}
 	p := e.disk.parts
-	var allowance int64
-	if !e.diskAtSleep {
-		allowance = e.diskAllowance
-	}
 	return &protocol.RunDisk{
-		Bytes: p.Own(), LimitBytes: s.diskLimit(), AllowanceBytes: allowance, MeasuredAt: e.disk.at.UTC().Format(time.RFC3339),
+		Bytes: p.Own(), LimitBytes: s.diskLimit(), AllowanceBytes: e.diskAllowance, BoundBytes: s.diskBoundLocked(e), MeasuredAt: e.disk.at.UTC().Format(time.RFC3339),
 		Parts: protocol.RunDiskParts{Root: p.Root, Data: p.Data, Cache: p.Cache, State: p.State, Checkouts: p.Checkouts, Memory: p.Memory, Base: p.Base},
 	}
 }
@@ -125,13 +93,15 @@ func (s *Scheduler) sandboxDisks(ctx context.Context, now time.Time) (map[domain
 	return sizes, now, nil
 }
 
-// limitDisks measures every session's sandbox and holds it to the disk
-// limit. A sandbox nearing the limit is told once while it is awake. One
-// past it is released at once, but never at its first measure after its
-// start or this server's: it then keeps the size it has, or an allowance
-// it had before, and one this server did not start is also released at
-// its next sleep. A sandbox a change is under way in is left for the next
-// check. The caller holds vmDiskMu.
+// limitDisks measures every session's sandbox and holds it to its disk
+// limit: each awake one the runtime can fail writes in is told its bound
+// and what it holds, and its writes fail at the bound. Nothing is ever
+// stopped or removed for its size. A sandbox over the limit at its first
+// measure after its start or this server's keeps that size, or an
+// allowance it had before, as its allowance. A session is told once while
+// awake that its sandbox nears the limit, and once each time it reaches its
+// bound from under 80 percent. A sandbox a change is under way in is left
+// for the next check. The caller holds vmDiskMu.
 func (s *Scheduler) limitDisks(ctx context.Context) {
 	now := time.Now().UTC()
 	sizes, at, err := s.sandboxDisks(ctx, now)
@@ -143,12 +113,19 @@ func (s *Scheduler) limitDisks(ctx context.Context) {
 		return
 	}
 	s.vmDiskErr = ""
+	budgets, enforced := s.cfg.Runtime.(runtime.DiskBudgetRuntime)
 	type judged struct {
 		e              *supervised
-		notice, reason string
-		shown          bool
+		cid            runtime.ID
+		notice, action string
+		shown, push    bool
+		bound, used    int64
 	}
 	var acts []judged
+	// An end lifts its sandbox's budget under diskBudgetMu once it is
+	// recorded, which this check then sees: no budget it read before lands
+	// after the lift.
+	s.diskBudgetMu.Lock()
 	s.mu.Lock()
 	for _, e := range s.runs {
 		if e.containerID == "" || e.gone || e.spare != nil || !e.status.Live() || e.changeHoldLocked() != "" {
@@ -161,36 +138,75 @@ func (s *Scheduler) limitDisks(ctx context.Context) {
 		if !measured || at.Before(e.disk.since) {
 			continue
 		}
-		notice, release, shown := s.judgeDiskLocked(e, p, at)
-		if notice != "" || release != "" || shown {
-			acts = append(acts, judged{e, notice, release, shown})
+		notice, action, shown := s.judgeDiskLocked(e, p, at, enforced)
+		push := enforced && e.asleepSince.IsZero() && !e.paused
+		if notice != "" || shown || push {
+			acts = append(acts, judged{e, e.containerID, notice, action, shown, push, s.diskBoundLocked(e), p.Own()})
 		}
 	}
 	s.mu.Unlock()
 	for _, a := range acts {
-		if a.reason != "" {
-			s.releaseForDisk(a.e, a.reason)
-			continue
+		if a.push {
+			s.pushDiskBudget(ctx, budgets, a.e, a.cid, a.bound, a.used)
 		}
+	}
+	s.diskBudgetMu.Unlock()
+	for _, a := range acts {
 		if a.shown {
 			s.publishSleepAgent(a.e, "", true)
 		}
 		if a.notice != "" {
-			s.noticeDisk(ctx, a.e, a.notice)
+			s.noticeDisk(ctx, a.e, a.notice, a.action)
 		}
 	}
 }
 
+// pushDiskBudget tells e's sandbox cid its bound and what it holds. Its
+// error is logged once until it changes: a guest too old to enforce one
+// stays so until a boot runs the server's. The caller holds diskBudgetMu.
+func (s *Scheduler) pushDiskBudget(ctx context.Context, budgets runtime.DiskBudgetRuntime, e *supervised, cid runtime.ID, bound, used int64) {
+	err := budgets.SetDiskBudget(ctx, cid, bound, used)
+	var failed string
+	if err != nil {
+		failed = err.Error()
+	}
+	s.mu.Lock()
+	changed := failed != e.diskBudgetErr
+	e.diskBudgetErr = failed
+	s.mu.Unlock()
+	switch {
+	case !changed || err == nil:
+	case errors.Is(err, runtime.ErrDiskBudgetUnsupported):
+		slog.Info("scheduler: disk guard: this sandbox's guest predates disk budgets; its writes do not fail at its limit until it next boots", "run", e.runID, "sandbox", cid)
+	default:
+		slog.Warn("scheduler: disk guard: tell a sandbox its disk budget", "run", e.runID, "sandbox", cid, "error", err)
+	}
+}
+
+// liftDiskBudget lifts the disk budget of run's sandbox cid, whose guest
+// holds its checkouts, so the end's own commit is not refused at the limit.
+// The caller recorded the end.
+func (s *Scheduler) liftDiskBudget(ctx context.Context, run domain.RunID, cid runtime.ID) {
+	budgets, ok := s.cfg.Runtime.(runtime.DiskBudgetRuntime)
+	if !ok || cid == "" || !s.cfg.Git.IsVMCheckout(run) {
+		return
+	}
+	s.diskBudgetMu.Lock()
+	defer s.diskBudgetMu.Unlock()
+	if err := budgets.SetDiskBudget(ctx, cid, 0, 0); err != nil && !errors.Is(err, runtime.ErrDiskBudgetUnsupported) {
+		slog.Warn("scheduler: lift the disk budget of a sandbox for its end's commit", "run", run, "error", err)
+	}
+}
+
 // judgeDiskLocked records p, read at at, as e's measure and returns the
-// notice e's session is owed, the reason its sandbox is released now, and
-// whether the sleep event should carry the new size. A sandbox over the
-// limit at its first measure keeps that size as its allowance, or the
-// larger one it kept across a restart, and one this server did not start
-// is also released at its next sleep; either is released at once once it
-// grows past its allowance. One whose files were too many to count is
-// released at any measure but its first. Setting a mark owes the session
-// the notice again. The caller holds s.mu.
-func (s *Scheduler) judgeDiskLocked(e *supervised, p runtime.DiskParts, at time.Time) (notice, release string, shown bool) {
+// notice e's session is owed, with its log action, and whether the sleep
+// event should carry the new size. A sandbox over the limit at its first
+// measure keeps that size as its allowance, or the larger one it kept
+// across a restart, which owes the session the notice again. With enforced,
+// the runtime fails writes at the bound, which the session is told it
+// reached once the sandbox took its last budget. One whose files were too
+// many to count is not judged. The caller holds s.mu.
+func (s *Scheduler) judgeDiskLocked(e *supervised, p runtime.DiskParts, at time.Time, enforced bool) (notice, action string, shown bool) {
 	first := e.disk.at.IsZero()
 	limit, total := s.diskLimit(), p.Own()
 	near := limit - limit/5
@@ -210,46 +226,42 @@ func (s *Scheduler) judgeDiskLocked(e *supervised, p runtime.DiskParts, at time.
 		e.disk.shown, e.disk.shownBase = total, p.Base
 	}
 	if limit <= 0 {
-		e.diskAllowance, e.diskAtSleep = 0, false
+		e.diskAllowance, e.diskFull = 0, false
 		return "", "", shown
 	}
-	if p.Uncounted && !first {
-		return "", fmt.Sprintf(diskUncountedReason, disk.SessionEntries, disk.SessionDepth), shown
+	if p.Uncounted {
+		return "", "", shown
 	}
-	reached := fmt.Sprintf(diskReachedReason, protocol.DiskSize(total), protocol.DiskSize(limit))
-	allowance, atSleep := e.diskAllowance, e.diskAtSleep
+	allowance, noticed, full := e.diskAllowance, e.diskNoticed, e.diskFull
 	switch {
 	case total < limit:
-		e.diskAllowance, e.diskAtSleep = 0, false
+		e.diskAllowance = 0
 	case e.diskAllowance > 0 && first:
 		e.diskAllowance = max(e.diskAllowance, total)
-	case e.diskAllowance > 0:
-		if total >= s.diskBoundLocked(e) {
-			return "", reached, shown
-		}
 	case first:
-		e.diskAllowance, e.diskAtSleep, e.diskNoticed = total, e.diskAdopted, false
-	default:
-		return "", reached, shown
+		e.diskAllowance, e.diskNoticed = total, false
 	}
-	changed := allowance != e.diskAllowance || atSleep != e.diskAtSleep
-	if !e.diskNoticed && total >= near && e.asleepSince.IsZero() {
-		e.diskNoticed, changed = true, true
-		text := diskNearNote
-		switch {
-		case e.diskAtSleep:
-			text = diskOverNote
-		case e.diskAllowance > 0:
-			text = diskAllowedNote
+	bound, awake := s.diskBoundLocked(e), e.asleepSince.IsZero()
+	switch {
+	case total < near:
+		e.diskFull = false
+	case !awake:
+	case enforced && e.diskBudgetErr == "" && !e.diskFull && total >= bound:
+		e.diskFull, e.diskNoticed = true, true
+		notice, action = fmt.Sprintf(diskFullNote, protocol.DiskSize(bound), diskPartsText(p)), "full"
+	case !e.diskNoticed:
+		e.diskNoticed, action = true, "notice"
+		notice = fmt.Sprintf(diskNearNote, protocol.DiskSize(total), protocol.DiskSize(limit), diskPartsText(p))
+		if e.diskAllowance > 0 {
+			notice = fmt.Sprintf(diskAllowedNote, protocol.DiskSize(total), protocol.DiskSize(limit), diskPartsText(p))
 		}
-		notice = fmt.Sprintf(text, protocol.DiskSize(total), protocol.DiskSize(limit), diskPartsText(p))
 	}
-	if changed {
+	if allowance != e.diskAllowance || noticed != e.diskNoticed || full != e.diskFull {
 		if err := s.writeSidecar(e.sidecar()); err != nil {
 			slog.Warn("scheduler: disk guard: record what it decided", "run", e.runID, "error", err)
 		}
 	}
-	return notice, "", shown
+	return notice, action, shown
 }
 
 // diskPartsText names the three largest parts of p that count toward its
@@ -272,18 +284,17 @@ func diskPartsText(p runtime.DiskParts) string {
 	return strings.Join(named, ", ")
 }
 
-func logDiskAction(run domain.RunID, action string, kept bool, began time.Time) {
-	slog.Info("scheduler: disk limit action", "run", run, "action", action, "cause", "disk_limit", "kept", kept, "duration_ms", time.Since(began).Milliseconds())
+func logDiskAction(run domain.RunID, action string) {
+	slog.Info("scheduler: disk limit action", "run", run, "action", action)
 }
 
 // noticeDisk tells entry's session, on its timeline and in its agent's
-// inbox, that its sandbox nears or passed its disk limit, and trims the
+// inbox, that its sandbox nears or reached its disk limit, and trims the
 // build cache of its VM, off the guard's check. With conflict coordination
 // off, the agent is not told.
-func (s *Scheduler) noticeDisk(ctx context.Context, entry *supervised, notice string) {
-	began := time.Now()
+func (s *Scheduler) noticeDisk(ctx context.Context, entry *supervised, notice, action string) {
 	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, notice)
-	logDiskAction(entry.runID, "notice", true, began)
+	logDiskAction(entry.runID, action)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cid := entry.containerID
@@ -300,7 +311,7 @@ func (s *Scheduler) noticeDisk(ctx context.Context, entry *supervised, notice st
 		if err == nil && ok {
 			key := "disk-limit:" + string(entry.runID) + ":" + time.Now().UTC().Format(time.RFC3339Nano)
 			if _, err = inbox.NotifyRun(s.superCtx, entry.runID, entry.runID, "", notice, "", key); err != nil && !errors.Is(err, context.Canceled) {
-				slog.Warn("scheduler: disk guard: tell a session's agent its sandbox nears its disk limit", "run", entry.runID, "error", err)
+				slog.Warn("scheduler: disk guard: tell a session's agent about its sandbox's disk limit", "run", entry.runID, "error", err)
 			}
 		}
 		if trimmer, ok := s.cfg.Runtime.(runtime.CacheTrimRuntime); ok && cid != "" {

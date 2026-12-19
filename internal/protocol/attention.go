@@ -113,9 +113,7 @@ const AttentionDefaultedFor = 24 * time.Hour
 // field matching Kind carries what answering needs: Request for permission
 // and question, Message for room-question and
 // queued-message, Question for ask. Stalled names the fact behind a stalled session's item
-// (domain.Stall). ReleasedFor, on a needs-input item, names a removal of
-// the session's sandbox that only a person's Resume answers:
-// ReleasedForDisk.
+// (domain.Stall).
 type AttentionItem struct {
 	Kind        string             `json:"kind"`
 	RunID       string             `json:"run_id"`
@@ -125,7 +123,6 @@ type AttentionItem struct {
 	Reason      string             `json:"reason"`
 	Since       string             `json:"since,omitempty"`
 	Stalled     string             `json:"stalled,omitempty"`
-	ReleasedFor string             `json:"released_for,omitempty"`
 	Request     *AttentionRequest  `json:"request,omitempty"`
 	Message     *AttentionMessage  `json:"message,omitempty"`
 	Question    *AttentionQuestion `json:"question,omitempty"`

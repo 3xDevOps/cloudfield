@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,7 +16,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -542,13 +540,14 @@ func TestTheMemoryBrakeLeavesAHaltedVMThawedAfterARestart(t *testing.T) {
 	}
 }
 
-// A VM whose saved memory would take its sandbox past the disk limit is
-// stopped instead of saved, at its sleep or after its halt, says so, and
-// its next wake starts it from its disks.
-func TestASaveThatWouldPassTheLimitIsAStop(t *testing.T) {
+// Saved memory does not count toward the disk limit: a VM whose memory
+// would take its sandbox past the limit is saved, at its sleep or after its
+// halt, as any other.
+func TestASaveThatWouldPassTheLimitIsASave(t *testing.T) {
+	t.Parallel()
 	for _, halts := range []bool{false, true} {
 		t.Run(map[bool]string{false: "at its sleep", true: "after its halt"}[halts], func(t *testing.T) {
-			logs := captureLog(t)
+			t.Parallel()
 			sizes := &diskSizes{sizes: map[domain.RunID]runtime.DiskParts{}}
 			e, mr := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
 				if halts {
@@ -559,34 +558,16 @@ func TestASaveThatWouldPassTheLimitIsAStop(t *testing.T) {
 				cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, 100*time.Millisecond
 				cfg.RunDiskBytes, cfg.SessionDisks = 10*gib, sizes.read
 			})
-			sub := e.subscribe(t)
 			cid := e.launchVM(t, mr, "say pong", 2<<30)
 			run := e.runOf(t, cid)
 			sizes.set(run, 9*gib)
 			e.sched.guardVMDisks(t.Context())
 
-			waitFor(t, "the VM stopped instead of saved", func() bool {
+			waitFor(t, "the VM saved", func() bool {
 				e.sched.sleepIdle(t.Context())
-				state := e.sched.Sleep(run)
-				return state.AsleepSince != nil && !state.Saved && containerState(e.container(t, run)) == "stopped"
+				return e.sched.Sleep(run).Saved && mr.isSaved(cid)
 			})
-			if mr.saveCount() != 0 || mr.isSaved(cid) {
-				t.Fatalf("%d saves, saved %v; want the VM stopped, not saved", mr.saveCount(), mr.isSaved(cid))
-			}
-			for {
-				msg := waitTimelineEvent(t, sub, run, events.TimelineNote).Payload.(events.TimelinePayload).Message
-				if strings.HasPrefix(msg, "Stopped this idle session's VM") {
-					if !strings.Contains(msg, "disk limit of 10.0 GB") {
-						t.Fatalf("the stop's note %q does not name the limit", msg)
-					}
-					break
-				}
-			}
-			checkActionLog(t, logs, run, "scheduler: disk limit action", "action=stop", "kept=true")
-			e.prompt(t, e.sched, run, "after the stop")
-			if n := len(mr.all()); n != 2 {
-				t.Fatalf("agents after the wake = %d, want a second one started from the disks", n)
-			}
+			e.prompt(t, e.sched, run, "after the save")
 			waitItems(t, e.sched, run, "a turn after the wake", turnEnded("end_turn", 2))
 		})
 	}
