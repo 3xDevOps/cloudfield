@@ -48,10 +48,20 @@ var migrated = sync.OnceValues(func() ([]byte, error) {
 // Open is store.Open for tests. A database that does not exist yet starts
 // as a copy of a fully migrated one; an existing file is opened as is.
 func Open(path string) (*store.DB, error) {
+	return open(path, store.Open)
+}
+
+// OpenDurable starts from the same migrated copy as Open and syncs the WAL
+// at each commit, as store.OpenDurable does.
+func OpenDurable(path string) (*store.DB, error) {
+	return open(path, store.OpenDurable)
+}
+
+func open(path string, opener func(string) (*store.DB, error)) (*store.DB, error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	switch {
 	case errors.Is(err, fs.ErrExist):
-		return store.Open(path)
+		return opener(path)
 	case err != nil:
 		return nil, fmt.Errorf("storetest: create %s: %w", path, err)
 	}
@@ -63,7 +73,7 @@ func Open(path string) (*store.DB, error) {
 		_ = os.Remove(path)
 		return nil, fmt.Errorf("storetest: write %s: %w", path, joined)
 	}
-	return store.Open(path)
+	return opener(path)
 }
 
 // DeviceLabel labels the device GitHubMember approves.
