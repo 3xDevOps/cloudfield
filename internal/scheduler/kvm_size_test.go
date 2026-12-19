@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/sysstats"
 )
 
 // TestKVMASizeChangeRestartsTheVMOnItsDisks has the agent's session take
@@ -29,6 +30,9 @@ func TestKVMASizeChangeRestartsTheVMOnItsDisks(t *testing.T) {
 		cfg.Sizes, cfg.AgentSizeLine = sizes, "mem-2"
 		// The mock agent restores its conversation in a new process.
 		cfg.sleepAnyAgent = true
+		// The tests' /proc stand-in has no meminfo; the restart is
+		// admitted against this host's memory.
+		cfg.hostMemory = func() (total, available uint64, err error) { return sysstats.HostMemory("/proc") }
 	})
 	ctx := t.Context()
 	limits, ok := e.cfg.Runtime.(runtime.MemoryLimitRuntime)
