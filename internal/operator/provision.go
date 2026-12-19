@@ -23,10 +23,10 @@ func (p *Policy) WithProvisioning(path, dataDir string, now time.Time) (*Policy,
 	}
 	cache := filepath.Join(dataDir, "limits.last")
 	if f.LimitsDocument == "" {
-		if _, err := os.Stat(cache); errors.Is(err, os.ErrNotExist) {
+		if _, statErr := os.Stat(cache); errors.Is(statErr, os.ErrNotExist) {
 			return p, nil
-		} else if err != nil {
-			return nil, err
+		} else if statErr != nil {
+			return nil, statErr
 		}
 	}
 	if f.Version != 1 {
