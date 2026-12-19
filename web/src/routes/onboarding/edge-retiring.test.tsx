@@ -76,7 +76,8 @@ function noticeCallout(): Element | undefined {
 function noticeText(): string | null {
   const callout = noticeCallout()
   if (!callout) return null
-  const [title, said] = callout.querySelectorAll('p')
+  const title = callout.querySelector('[data-slot="callout-title"]')!
+  const said = callout.querySelector('p')!
   return `${title.textContent} / ${said.textContent}`
 }
 

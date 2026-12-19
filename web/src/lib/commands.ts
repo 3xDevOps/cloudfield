@@ -83,7 +83,7 @@ export interface Command {
   disabled?: boolean
   /** Set on irreversible verbs; every surface confirms before running them. */
   /** `stopsChildren` marks a verb that also stops the run's unfinished child runs. */
-  /** `danger`: the action loses something, so it and its menu item draw in the failed colour. */
+  /** `danger`: the action loses something, so it draws in the failed colour; so does its menu item, except Free sandbox's. */
   confirm?: { title: string; body: string; action: string; stopsChildren?: boolean; danger?: true }
   /** The state the verb's success certainly sets; the runner shows it before the server answers. */
   predict?: () => Prediction
@@ -467,6 +467,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
         body: `Cloudfield commits this session's work to ${run.branch}, then removes its sandbox. Lost: running processes, installed packages and files git ignores. ` +
           'The session stays open; a message or Resume starts a new sandbox on that branch.',
         action: 'Free sandbox',
+        danger: true,
       },
       perform: (d) => d.api.runRelease(id),
     })

@@ -1,5 +1,5 @@
 import { toast } from 'sonner'
-import { ArrowUpCircle, ChevronsUpDown, Keyboard, Plus, User } from '@/components/icons'
+import { ArrowUpCircle, ChevronsUpDown, Keyboard, Plus, Server, User } from '@/components/icons'
 import { useConnectionPresence, useConnectionWord } from '@/components/shell/connection'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -140,7 +140,7 @@ export function SidebarFooter({ client = api }: { client?: Api }) {
               <MenuLabel>Server</MenuLabel>
               <MenuRadioGroup value={active?.name} onValueChange={switchTo}>
                 {servers.map((server) => (
-                  <MenuRadioItem key={server.name} value={server.name} description={server.addr || undefined}>{server.label}</MenuRadioItem>
+                  <MenuRadioItem key={server.name} value={server.name} description={server.addr || undefined} icon={<Server />}>{server.label}</MenuRadioItem>
                 ))}
               </MenuRadioGroup>
               {caps.hasLocal('edge.link') && (

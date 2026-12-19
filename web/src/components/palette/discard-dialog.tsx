@@ -102,7 +102,7 @@ export function DiscardDialog() {
           )}
           {error && <p role="alert" className="break-words text-state-failed">{error}</p>}
         </div>
-        <AlertDialogFooter>
+        <AlertDialogFooter escapeHint={!busy}>
           {/* Radix AlertDialog focuses Cancel when the confirmation opens. */}
           <AlertDialogCancel className={focusRingShown} disabled={busy}>Cancel</AlertDialogCancel>
           <AlertDialogAction

@@ -16,7 +16,7 @@ const toast = cn(
   'data-[type=error]:bg-[color-mix(in_srgb,var(--state-failed)_var(--tone-wash),var(--raised))] data-[type=error]:shadow-overlay-failed!',
   'data-[type=warning]:bg-[color-mix(in_srgb,var(--state-warning)_var(--tone-wash),var(--raised))] data-[type=warning]:shadow-overlay-warning!',
   // Arrives sliding 12px in from the right; the stack's own moves glide.
-  '[transition:transform_var(--duration-glide)_var(--ease-glide),height_var(--duration-glide)_var(--ease-glide),opacity_var(--duration-250)_var(--ease-enter),translate_var(--duration-250)_var(--ease-enter)]! data-[mounted=false]:translate-x-(--slide-toast) data-[mounted=true]:translate-x-0 data-[mounted=false]:[--y:translateY(0)]! motion-reduce:transition-none!',
+  '[transition:transform_var(--duration-glide)_var(--ease-glide),height_var(--duration-glide)_var(--ease-glide),opacity_var(--duration-250)_var(--ease-enter),translate_var(--duration-250)_var(--ease-enter)]! data-[mounted=false]:translate-x-(--slide-toast) data-[mounted=true]:translate-x-0 data-[mounted=false]:[--y:translateY(0)]! data-[swiping=true]:transition-none! motion-reduce:transition-none!',
   // Folded, the toasts behind the newest peek 10px each at 0.97 and 0.95, their content hidden; a fourth waits unseen.
   'data-[expanded=false]:data-[front=false]:*:opacity-0 data-[expanded=false]:data-[index=1]:[--scale:(-1*var(--scale-press))]! data-[expanded=false]:data-[index=2]:[--scale:(-1*var(--scale-enter))]! data-[expanded=false]:data-[index=3]:opacity-0! data-[expanded=false]:data-[index=3]:pointer-events-none',
 )

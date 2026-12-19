@@ -41,14 +41,24 @@ export function AlertDialogHeader({ className, ...props }: React.ComponentProps<
   return <div data-slot="alert-dialog-header" className={cn(dialogHeaderClass, 'pr-0', className)} {...props} />
 }
 
-/** An alert has no close button, so its footer says that Escape is the way out without acting. */
-export function AlertDialogFooter({ className, children, ...props }: React.ComponentProps<'div'>) {
+/**
+ * An alert has no close button, so its footer says that Escape is the way out without acting. `escapeHint={false}`
+ * where Escape does not keep it: the alert ignores Escape, or the action is already under way.
+ */
+export function AlertDialogFooter({
+  className,
+  escapeHint = true,
+  children,
+  ...props
+}: React.ComponentProps<'div'> & { escapeHint?: boolean }) {
   return (
     <div data-slot="alert-dialog-footer" className={cn(dialogFooterClass, className)} {...props}>
-      <span aria-hidden className="mr-auto flex items-center gap-1 text-ui-sm text-muted max-md:hidden coarse:hidden">
-        <Kbd>Esc</Kbd>
-        keeps it
-      </span>
+      {escapeHint && (
+        <span aria-hidden data-slot="escape-hint" className="mr-auto flex min-w-0 shrink items-center gap-1 overflow-hidden text-ui-sm whitespace-nowrap text-muted max-md:hidden coarse:hidden">
+          <Kbd>Esc</Kbd>
+          keeps it
+        </span>
+      )}
       {children}
     </div>
   )

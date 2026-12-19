@@ -304,7 +304,7 @@ describe('invitations', () => {
     invite(dialog, 'octocat')
 
     const reopened = within(await screen.findByRole('dialog', { name: 'Invite a member' }))
-    expect((await reopened.findByRole('alert')).textContent).toBe(`${heading}${directoryFull}`)
+    expect((await reopened.findByRole('alert')).textContent).toBe(`${heading} ${directoryFull}`)
     expect((reopened.getByLabelText('GitHub username') as HTMLInputElement).value).toBe('octocat')
     expect(screen.queryByRole('region', { name: 'Invitations' })).toBeNull()
     expect(client.memberInvitationCreate).toHaveBeenCalledWith({ login: 'octocat', role: 'collaborator' })
@@ -381,7 +381,7 @@ describe('invitations', () => {
     await act(async () => refuse(new ApiError(200, 'member.invitation.create: octocat is already a member', -32003)))
 
     const reopened = within(await screen.findByRole('dialog', { name: 'Invite a member' }))
-    expect(reopened.getByRole('alert').textContent).toBe(`${heading}octocat is already a member`)
+    expect(reopened.getByRole('alert').textContent).toBe(`${heading} octocat is already a member`)
     expect((reopened.getByLabelText('GitHub username') as HTMLInputElement).value).toBe('octocat')
     expect(screen.queryByRole('region', { name: 'Invitations' })).toBeNull()
   })
@@ -394,7 +394,7 @@ describe('invitations', () => {
     invite(dialog, 'octocat')
 
     const reopened = within(await screen.findByRole('dialog', { name: 'Invite a member' }))
-    expect((await reopened.findByRole('alert')).textContent).toBe(`${heading}Failed to fetch The invitation may have been created; check Invitations before you invite again.`)
+    expect((await reopened.findByRole('alert')).textContent).toBe(`${heading} Failed to fetch The invitation may have been created; check Invitations before you invite again.`)
     expect((reopened.getByLabelText('GitHub username') as HTMLInputElement).value).toBe('octocat')
     expect(client.memberInvitationList).toHaveBeenCalledTimes(2)
     expect(screen.queryByRole('region', { name: 'Invitations' })).toBeNull()
@@ -412,7 +412,7 @@ describe('invitations', () => {
     invite(dialog, 'octocat')
 
     expect((await dialog.findByRole('alert')).textContent).toBe(
-      `${heading}Failed to fetch The server created the invitation, but its link came only in the answer that was lost; revoke it and invite again.`,
+      `${heading} Failed to fetch The server created the invitation, but its link came only in the answer that was lost; revoke it and invite again.`,
     )
     expect((await section()).getByRole('button', { name: 'Revoke invitation for @octocat', hidden: true })).toBeDefined()
   })
@@ -505,7 +505,7 @@ describe('invitations', () => {
 
     fireEvent.click(await (await section()).findByRole('button', { name: 'Copy link for @octocat' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Invite a member' }))
-    expect((await dialog.findByRole('alert')).textContent).toBe(`${heading}${directoryFull}`)
+    expect((await dialog.findByRole('alert')).textContent).toBe(`${heading} ${directoryFull}`)
     expect(dialog.getByText(/^@octocat already has an invitation/)).toBeDefined()
     fireEvent.click(dialog.getByRole('button', { name: 'Copy a new link' }))
 

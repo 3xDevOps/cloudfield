@@ -217,7 +217,7 @@ export function RemoveLogin({ login, client, onChanged, onClose, agent = loginAg
             )}
           </Callout>
         )}
-        <AlertDialogFooter>
+        <AlertDialogFooter escapeHint={!busy}>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
           {error === null && <AlertDialogAction
             variant="danger"

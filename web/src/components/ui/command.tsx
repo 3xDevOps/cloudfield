@@ -124,12 +124,13 @@ function CommandList({
 }
 
 function CommandEmpty({
+  className,
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.Empty>) {
   return (
     <CommandPrimitive.Empty
       data-slot="command-empty"
-      className="py-4 text-center text-ui text-muted"
+      className={cn('py-4 text-center text-ui text-muted', className)}
       {...props}
     />
   )
@@ -176,6 +177,8 @@ function CommandItem({
         // The menu item's anatomy in a 36px row; the highlight moves at once, never gliding.
         'relative flex min-h-9 cursor-default items-center gap-2.25 rounded-control px-2.25 py-0 text-ui text-muted outline-hidden select-none coarse:min-h-11',
         'data-[selected=true]:bg-hover data-[selected=true]:text-text data-[selected=true]:[&_svg:not([class*="text-"])]:text-text',
+        // Focus stays in the search field, and forced colours repaint the fill, so an outline marks the item Enter picks.
+        'forced-colors:data-[selected=true]:outline-2 forced-colors:data-[selected=true]:-outline-offset-2 forced-colors:data-[selected=true]:outline-solid',
         'data-[disabled=true]:pointer-events-none data-[disabled=true]:text-icon-faint data-[disabled=true]:[&_svg]:opacity-50',
         '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-3.75 [&_svg:not([class*="text-"])]:text-icon-faint',
         className,

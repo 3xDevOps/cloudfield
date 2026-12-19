@@ -15,6 +15,9 @@ export function MenuTrigger(props: React.ComponentProps<typeof MenuPrimitive.Tri
 
 const sheetAbove = 6
 
+// Radix puts `outline: none` inline on a menu, so the surface's forced-colours edge needs `!` to show.
+const forcedEdge = 'forced-colors:outline-1! forced-colors:outline-solid!'
+
 export function MenuContent({
   className,
   sideOffset = 6,
@@ -43,6 +46,7 @@ export function MenuContent({
           collisionPadding={8}
           className={cn(
             surface,
+            forcedEdge,
             'z-50 min-w-45 overflow-x-hidden overflow-y-auto p-1 outline-none motion-reduce:animate-none',
             sheet
               // The scrim's portal mounts once the items are counted, after this one, so the sheet sits a layer above it.
@@ -63,6 +67,8 @@ export function MenuContent({
 const itemClass = cn(
   'relative flex h-(--menu-item-height) cursor-default items-center gap-2.25 rounded-control px-2.25 text-ui text-muted outline-none select-none coarse:h-11',
   'data-[highlighted]:bg-hover data-[highlighted]:text-text data-[highlighted]:[&_svg:not([class*="text-"])]:text-text',
+  // Forced colours repaint the fill, so an outline marks the item Enter picks.
+  'forced-colors:data-[highlighted]:outline-2 forced-colors:data-[highlighted]:-outline-offset-2 forced-colors:data-[highlighted]:outline-solid',
   'data-[disabled]:pointer-events-none data-[disabled]:text-icon-faint data-[disabled]:[&_svg]:opacity-50',
   '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-3.75 [&_svg:not([class*="text-"])]:text-icon-faint',
 )
@@ -156,14 +162,16 @@ export function MenuRadioItem({
   className,
   children,
   description,
+  icon,
   ...props
-}: React.ComponentProps<typeof MenuPrimitive.RadioItem> & { description?: React.ReactNode }) {
+}: React.ComponentProps<typeof MenuPrimitive.RadioItem> & { description?: React.ReactNode; icon?: React.ReactNode }) {
   return (
     <MenuPrimitive.RadioItem
       data-slot="menu-radio-item"
       className={cn(itemClass, checkedClass, description !== undefined && describedClass, className)}
       {...props}
     >
+      {icon}
       {description === undefined ? children : <Described description={description}>{children}</Described>}
       <ItemCheck />
     </MenuPrimitive.RadioItem>
@@ -199,7 +207,7 @@ export function MenuSubContent({ className, ...props }: React.ComponentProps<typ
         // From the trigger's edge, which sits inside the menu's 4px padding.
         sideOffset={9}
         collisionPadding={8}
-        className={cn(surface, 'z-50 min-w-45 origin-(--radix-dropdown-menu-content-transform-origin) p-1 outline-none animate-overlay-in motion-reduce:animate-none', className)}
+        className={cn(surface, forcedEdge, 'z-50 min-w-45 origin-(--radix-dropdown-menu-content-transform-origin) p-1 outline-none animate-overlay-in motion-reduce:animate-none', className)}
         {...props}
       />
     </MenuPrimitive.Portal>

@@ -75,7 +75,7 @@ export function ResumeChoice() {
   }
   return (
     <AlertDialog open onOpenChange={(open) => !open && close()}>
-      <AlertDialogContent {...returnFocus}>
+      <AlertDialogContent {...returnFocus} size="md">
         <AlertDialogHeader>
           <AlertDialogTitle>Resume this subsession?</AlertDialogTitle>
           <AlertDialogDescription className="whitespace-pre-line">{choice.alone.confirm?.body}</AlertDialogDescription>

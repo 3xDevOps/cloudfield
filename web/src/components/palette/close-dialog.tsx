@@ -80,7 +80,7 @@ export function CloseDialog() {
           {!check && <p className="text-ui-sm text-muted">Checking what closing affects…</p>}
           {check && run && <CloseWarnings check={check} run={run} onLeave={close} />}
         </div>
-        <DialogFooter className="flex-col border-t px-3 py-3 sm:flex-row sm:flex-wrap sm:px-4">
+        <DialogFooter className="flex-col border-t px-3 py-3 sm:px-4 md:flex-row md:flex-wrap">
           <Button ref={cancel} variant="secondary" className={focusRingShown} onClick={close}>
             Cancel
           </Button>

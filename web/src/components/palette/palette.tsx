@@ -231,7 +231,7 @@ export function PaletteBody({
         placeholder="Search commands, sessions, people, workspaces…"
       />
       <CommandList browseOrder={browseOrder} className="min-h-0 px-1 pb-1">
-        <CommandEmpty className="py-4">No commands, sessions, people, or workspaces match.</CommandEmpty>
+        <CommandEmpty>No commands, sessions, people, or workspaces match.</CommandEmpty>
 
         <CommandGroup heading="Navigate">
           {navigationCommands.map(item)}

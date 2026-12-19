@@ -95,7 +95,7 @@ function OverviewCard({ mode, note }: { mode: SetupMode; note: string }) {
 export function ModeOverview() {
   return (
     <div className="@container min-w-0">
-      <ul aria-label="Standard and Enhanced" className="grid min-w-0 gap-3 @min-[640px]:grid-cols-2">
+      <ul aria-label="Standard and Enhanced" className="grid min-w-0 gap-3 @xl:grid-cols-2">
         <OverviewCard mode="tui" note="Works with every agent." />
         <OverviewCard mode="acp" note="Works with agents that speak the Agent Client Protocol, natively or through an adapter. The agent list says which do." />
       </ul>

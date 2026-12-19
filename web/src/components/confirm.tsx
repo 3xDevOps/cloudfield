@@ -82,6 +82,7 @@ export function Confirm({
     <AlertDialog open onOpenChange={() => (!busy || late) && close()}>
       <AlertDialogContent
         {...returnFocus}
+        size={secondary ? 'md' : undefined}
         onCloseAutoFocus={(event) => {
           if (!confirmed.current || !focusAfter) return returnFocus.onCloseAutoFocus(event)
           event.preventDefault()
@@ -94,7 +95,7 @@ export function Confirm({
         </AlertDialogHeader>
         {children}
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
-        <AlertDialogFooter>
+        <AlertDialogFooter escapeHint={!busy}>
           {secondary}
           <AlertDialogCancel ref={cancel} className={focusRingShown} disabled={busy && !late}>{late || !action ? 'Close' : 'Cancel'}</AlertDialogCancel>
           {action && (

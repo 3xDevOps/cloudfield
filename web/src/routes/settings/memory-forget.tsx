@@ -107,7 +107,7 @@ export function ForgetDialog({ target, onClose, onCancel }: { target: ForgetTarg
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
-        <AlertDialogFooter className={cn(stickyFooterClass, 'max-sm:flex-col max-md:[&>button]:h-11')}>
+        <AlertDialogFooter escapeHint={!busy} className={cn(stickyFooterClass, 'max-sm:flex-col max-md:[&>button]:h-11')}>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
           <AlertDialogAction
             variant="danger"

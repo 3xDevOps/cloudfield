@@ -154,7 +154,7 @@ describe('the first screen, signed out', () => {
     expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
     await vi.advanceTimersByTimeAsync(2000)
 
-    expect((await screen.findByRole('alert')).textContent).toBe('Sign-in did not finish.Sign-in was replaced by another window. Try again.')
+    expect((await screen.findByRole('alert')).textContent).toBe('Sign-in did not finish. Sign-in was replaced by another window. Try again.')
     expect((screen.getByRole('button', { name: 'Sign in again' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
@@ -202,7 +202,7 @@ describe('the first screen, signed out', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }))
 
-    expect((await screen.findByRole('alert')).textContent).toBe(`Sign-in did not finish.${text}`)
+    expect((await screen.findByRole('alert')).textContent).toBe(`Sign-in did not finish. ${text}`)
     expect(screen.getByRole('button', { name: 'Sign in again' })).toBeDefined()
   })
 
@@ -212,7 +212,7 @@ describe('the first screen, signed out', () => {
     const client = fakeApi({ localEdgeStatus: vi.fn(async () => ({ edges: [], login: { ...pending, state: 'failed' as const, error: text } })) })
     render(<SignInScreen client={client} />)
 
-    expect((await screen.findByRole('alert')).textContent).toBe(`Sign-in did not finish.${text}`)
+    expect((await screen.findByRole('alert')).textContent).toBe(`Sign-in did not finish. ${text}`)
     expect(screen.getByText(text).className).toBe('text-muted')
     expect(screen.getByRole('button', { name: 'Sign in again' })).toBeDefined()
   })
@@ -580,7 +580,7 @@ describe('a link handed over by the OS', () => {
     fireEvent.click(await screen.findByRole('button', { name: `Join ${serverID}` }))
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Sign in to Cloudfield' })).toBeDefined()
-    expect(screen.getByRole('alert').textContent).toBe(`Signed out.${text}`)
+    expect(screen.getByRole('alert').textContent).toBe(`Signed out. ${text}`)
     expect(screen.getByRole('button', { name: 'Sign in again' })).toBeDefined()
   })
 

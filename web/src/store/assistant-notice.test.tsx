@@ -75,7 +75,8 @@ describe('assistant.notice', () => {
     const toast = (await screen.findByText('Your sign-ins were exported')).closest<HTMLElement>('[data-sonner-toast]')!
     expect(within(toast).getByText('At 2026-10-15 12:00 UTC.')).toBeTruthy()
     expect(within(toast).queryByRole('button', { name: 'Open session' })).toBeNull()
-    expect(toast.querySelector('[data-close-button]')).toBeTruthy()
+    // It never times out, so its Dismiss shows at rest rather than on hover only.
+    expect(toast.querySelector('[data-close-button]')!.className).toContain('opacity-100!')
     expect(useStore.getState().assistantNotices).toBe(0)
     expect(warning).toHaveBeenCalledWith('Your sign-ins were exported', expect.objectContaining({ duration: Infinity, closeButton: true }))
     await userEvent.click(within(toast).getByRole('button', { name: 'Open Agents' }))

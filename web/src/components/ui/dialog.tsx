@@ -76,7 +76,8 @@ function DialogContent({
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close asChild>
-            <Button variant="ghost" size="icon-sm" label="Close" className="absolute top-3.5 right-3.5 size-6.5 rounded-control">
+            {/* On touch the button grows to 44px; the smaller inset keeps its centre level with the title. */}
+            <Button variant="ghost" size="icon-sm" label="Close" className="absolute top-3.5 right-3.5 size-6.5 rounded-control coarse:top-1.25 coarse:right-1.25">
               <X />
             </Button>
           </DialogPrimitive.Close>

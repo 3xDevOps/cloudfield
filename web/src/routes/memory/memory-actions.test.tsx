@@ -308,7 +308,7 @@ describe('memory page writes', () => {
     const dialog = await screen.findByRole('dialog', { name: agentNote.title })
     fireEvent.click(await within(dialog).findByRole('button', { name: 'Pin' }))
     const status = await within(dialog).findByRole('status')
-    expect(status.textContent).toBe(`Pinned${said}`)
+    expect(status.textContent).toBe(`Pinned ${said}`)
     expect(within(dialog).getByRole('button', { name: 'Unpin' })).toBeDefined()
   })
 

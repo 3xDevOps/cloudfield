@@ -61,12 +61,15 @@ export function Callout({
       className={cn('flex min-h-11.5 items-start gap-2.75 rounded-card py-2.25 pr-2.25 pl-2.5 text-ui text-text shadow-lit ring-1 ring-inset forced-colors:outline-1 forced-colors:outline-solid', looks[tone].box, className)}
       {...props}
     >
-      {tile && <IconTile aria-hidden className={cn('[&_svg]:size-3.5', looks[tone].tile)}>{looks[tone].icon}</IconTile>}
+      {/* On touch a Small button is 44px tall, so the tile and the first line move down to its centre. */}
+      {tile && <IconTile aria-hidden className={cn('[&_svg]:size-3.5', looks[tone].tile, actions && 'coarse:mt-2')}>{looks[tone].icon}</IconTile>}
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
         {(title || children) && (
-          <div className={cn('flex min-w-0 flex-[1_1_12rem] flex-wrap items-baseline gap-x-2', tile && 'py-1')}>
-            {title && <p className="min-w-0 font-medium break-words">{title}</p>}
-            {children && <div className={cn('min-w-[min(100%,12rem)] flex-1 break-words', title && 'text-ui-sm text-muted')}>{children}</div>}
+          // One flow: the detail follows the sentence and wraps under it; block content starts its own line.
+          <div className={cn('min-w-0 flex-[1_1_12rem] break-words', tile && 'py-1', tile && actions && 'coarse:py-3')}>
+            {title && <span data-slot="callout-title" className="font-medium">{title}</span>}
+            {title && children && ' '}
+            {children && (title ? <span className="text-ui-sm text-muted">{children}</span> : children)}
           </div>
         )}
         {actions && <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}

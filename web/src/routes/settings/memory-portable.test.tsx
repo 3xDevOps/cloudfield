@@ -653,7 +653,7 @@ describe('import', () => {
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 1 item' }))
     const done = await screen.findByRole('dialog', { name: 'Imported' })
     await userEvent.click(within(done).getByRole('button', { name: 'Pin for me' }))
-    expect((await within(done).findByRole('status')).textContent).toBe(`Pinned${said}`)
+    expect((await within(done).findByRole('status')).textContent).toBe(`Pinned ${said}`)
     expect(within(done).getByText('Pinned for you')).toBeDefined()
     expect(within(done).queryByRole('alert')).toBeNull()
   })

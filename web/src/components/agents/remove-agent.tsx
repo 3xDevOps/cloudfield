@@ -55,7 +55,7 @@ export function RemoveAgent({ agent, client, onRemoved, focusAfterRemoval, onClo
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error !== null && <Callout tone="failed" role="alert">{error}</Callout>}
-        <AlertDialogFooter>
+        <AlertDialogFooter escapeHint={!busy}>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
           <AlertDialogAction
             variant="danger"

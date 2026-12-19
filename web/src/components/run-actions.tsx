@@ -112,7 +112,7 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
   const item = (command: Command) => (
     <MenuItem
       key={command.id}
-      tone={command.confirm?.danger && 'danger'}
+      tone={command.confirm?.danger && command.id !== 'release' ? 'danger' : undefined}
       disabled={running !== null || command.disabled}
       onSelect={() => {
         if (inFlight.current || command.disabled) return

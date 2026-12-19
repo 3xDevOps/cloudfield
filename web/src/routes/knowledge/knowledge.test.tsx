@@ -210,7 +210,7 @@ describe('knowledge page, Rules tab', () => {
     expect((box as HTMLTextAreaElement).value).toBe(longRule.body)
     fireEvent.change(box, { target: { value: 'Run make lint first.' } })
     fireEvent.click(rule.getByRole('button', { name: 'Save' }))
-    expect((await rule.findByRole('alert')).textContent).toBe(`Refused${refusal}`)
+    expect((await rule.findByRole('alert')).textContent).toBe(`Refused ${refusal}`)
     expect(knowledgeWrite).toHaveBeenCalledWith({ workspace_id: on.id, type: 'rule', id: longRule.id, expected_version: 3, text: 'Run make lint first.' })
     expect((box as HTMLTextAreaElement).value).toBe('Run make lint first.')
 

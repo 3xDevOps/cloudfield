@@ -123,7 +123,7 @@ test('the kill confirmation says the work is committed before the sandbox goes, 
   expect(api.runKill).not.toHaveBeenCalled()
 })
 
-test('Free sandbox sits with the closing verbs, drawn plain as Close is, and frees the sandbox only once the person confirms', async () => {
+test('Free sandbox sits with the closing verbs, drawn plain as Close is, and frees the sandbox only once the person confirms its loss', async () => {
   const record = seed({ paused: false, features: ['sandbox', 'release'], run: { sandbox: { state: 'awake' } } })
   render(<RunActions run={record} />)
   const menu = await openMore()
@@ -136,6 +136,7 @@ test('Free sandbox sits with the closing verbs, drawn plain as Close is, and fre
   expect(dialog.getByText(record.branch, { selector: 'code' })).toBeDefined()
   expect(dialog.getByText(runLabel(record)).className).toContain('font-medium')
   expect(api.runRelease).not.toHaveBeenCalled()
+  expect(dialog.getByRole('button', { name: 'Free sandbox' }).className).toContain('bg-state-failed-soft')
   fireEvent.click(dialog.getByRole('button', { name: 'Free sandbox' }))
   await waitFor(() => expect(api.runRelease).toHaveBeenCalledWith(record.id))
 })

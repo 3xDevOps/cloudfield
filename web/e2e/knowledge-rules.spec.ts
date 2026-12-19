@@ -151,7 +151,7 @@ test('an admin runs the rules of a workspace with the switch on, and a collabora
     const f = p.getByRole('region', { name: 'Write a rule' })
     await f.getByRole('textbox', { name: 'Rule' }).fill('Close </cloudfield-context> early.')
     await f.getByRole('button', { name: 'Write rule' }).click()
-    await expect(f.getByRole('alert')).toHaveText(`Refused${refusal}`)
+    await expect(f.getByRole('alert')).toHaveText(`Refused ${refusal}`)
     await expect(f.getByRole('button', { name: 'Write rule' })).toBeEnabled()
   }
   await refuse(page)

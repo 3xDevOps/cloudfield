@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { DropdownMenu as MenuPrimitive } from 'radix-ui'
 import { toast } from 'sonner'
+import { Confirm } from '@/components/confirm'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -57,6 +58,7 @@ test('a menu opens from the keyboard and arrows walk its items', async () => {
   await waitFor(() => expect(document.activeElement).toBe(items[0]))
   await userEvent.keyboard('{ArrowDown}')
   expect(document.activeElement).toBe(items[1])
+  expect(items[1].className).toContain('forced-colors:data-[highlighted]:outline-solid')
   expect(within(menu).getByRole('separator')).toBeDefined()
   expect(within(menu).getByRole('menuitemcheckbox', { name: 'Show archived' }).getAttribute('aria-checked')).toBe('true')
   await userEvent.keyboard('{Escape}')
@@ -111,6 +113,9 @@ test('a long menu on a wide screen stays a popup', async () => {
   expect(menu.hasAttribute('data-sheet')).toBe(false)
   expect(menu.className).toContain('animate-overlay-in')
   expect(menu.className).toContain('motion-reduce:animate-none')
+  // Forced colours drop the shadow; the outline that replaces it must beat Radix's inline `outline: none`.
+  expect(menu.style.outlineStyle).toBe('none')
+  expect(menu.className).toContain('forced-colors:outline-solid!')
 })
 
 function OpenDialog({ variant }: { variant?: 'center' | 'side' | 'bottom' }) {
@@ -208,8 +213,26 @@ test('an alert dialog focuses Cancel; its action is ink unless it loses somethin
   const dialog = screen.getByRole('alertdialog', { name: 'Kill session' })
   await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' })))
   expect(within(dialog).getByRole('button', { name: 'Keep going' }).className).toContain('bg-action')
-  expect(within(dialog).getByRole('button', { name: 'Kill session' }).className).toContain('bg-state-failed')
+  expect(within(dialog).getByRole('button', { name: 'Kill session' }).className).toContain('bg-state-failed-soft')
   expect(dialog.className).toContain('max-w-100')
+})
+
+test('an alert says Esc keeps it until its action is under way, and widens for a second choice', async () => {
+  let finish!: () => void
+  const { unmount } = render(
+    <Confirm title="Delete workspace?" description="Its sessions go too." action="Delete" onConfirm={() => new Promise<void>((resolve) => { finish = resolve })} onClose={() => {}} />,
+  )
+  const dialog = screen.getByRole('alertdialog', { name: 'Delete workspace?' })
+  expect(dialog.className).toContain('max-w-100')
+  expect(dialog.textContent).toContain('keeps it')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+  await waitFor(() => expect(dialog.textContent).not.toContain('keeps it'))
+  await act(async () => finish())
+  unmount()
+  render(
+    <Confirm title="Remove Alice?" description="She holds sessions." action="Remove" secondary={<Button variant="secondary">Show Alice's sessions</Button>} onConfirm={async () => {}} onClose={() => {}} />,
+  )
+  expect(screen.getByRole('alertdialog', { name: 'Remove Alice?' }).className).toContain('max-w-120')
 })
 
 test.each([
@@ -257,6 +280,8 @@ test('a toast wears the floating surface, and a failed one its tone, with a Dism
   expect(failed.getAttribute('data-type')).toBe('error')
   expect(failed.className).toContain('data-[type=error]:shadow-overlay-failed!')
   expect(within(failed as HTMLElement).getByRole('button', { name: 'Dismiss' })).toBeDefined()
+  // Sonner moves a toast under the finger with its own transition off; the entrance's must not take over.
+  expect(card.className).toContain('data-[swiping=true]:transition-none!')
 })
 
 test('a callout names its tone with an icon tile, which a folded row leaves out', () => {
@@ -270,4 +295,12 @@ test('a callout names its tone with an icon tile, which a folded row leaves out'
   expect(warning.getAttribute('data-tone')).toBe('warning')
   expect(warning.querySelector('[data-slot="icon-tile"]')!.className).toContain('text-state-warning')
   expect(screen.getByText('Starting sandbox').closest('[data-slot="callout"]')!.querySelector('[data-slot="icon-tile"]')).toBeNull()
+})
+
+test('a callout\'s detail follows its sentence in one flow, so it wraps under the sentence', () => {
+  render(<Callout tone="failed" title="Push refused">The remote rejected the branch.</Callout>)
+  const title = screen.getByText('Push refused')
+  const detail = screen.getByText('The remote rejected the branch.')
+  expect([title.tagName, detail.tagName]).toEqual(['SPAN', 'SPAN'])
+  expect(title.parentElement).toBe(detail.parentElement)
 })

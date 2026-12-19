@@ -61,7 +61,7 @@ test('a pin and a removal whose Activity event failed say so beside the action',
   await page.getByRole('list', { name: 'Notes' }).getByRole('button', { name: title }).click()
   const dialog = page.getByRole('dialog', { name: title })
   await dialog.getByRole('button', { name: 'Pin', exact: true }).click()
-  await expect(dialog.getByRole('status')).toHaveText(`PinnedActivity may not show that ${item.id} was pinned: bus down`)
+  await expect(dialog.getByRole('status')).toHaveText(`Pinned Activity may not show that ${item.id} was pinned: bus down`)
   await expect(dialog.getByRole('button', { name: 'Unpin' })).toBeVisible()
   await page.screenshot({ path: test.info().outputPath('pin-warning.png') })
 

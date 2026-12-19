@@ -180,7 +180,7 @@ function OpenInStandard({ run, switchable, nav, codexLogin }: { run: RunRecord; 
         Open in Standard
       </Button>
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
-        <AlertDialogContent>
+        <AlertDialogContent size="md">
           <AlertDialogHeader>
             <AlertDialogTitle>Start a Standard session instead?</AlertDialogTitle>
             <AlertDialogDescription>

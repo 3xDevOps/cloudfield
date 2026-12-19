@@ -196,7 +196,7 @@ describe('members page', () => {
     render(<MembersRoute params={{}} client={client} />)
 
     const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toBe('Could not read the sign-ins of Bobmember.identity.list: database is locked')
+    expect(alert.textContent).toBe('Could not read the sign-ins of Bob member.identity.list: database is locked')
     expect(screen.getAllByRole('alert')).toHaveLength(1)
   })
 

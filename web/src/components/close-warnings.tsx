@@ -239,7 +239,7 @@ export function CloseConfirmation() {
         <div className="-mx-4 border-y px-3 py-3 empty:hidden sm:px-4">
           <CloseWarnings check={pending.check} run={run} onLeave={dismiss} className={warningScroll} />
         </div>
-        <AlertDialogFooter className="flex-col sm:flex-row">
+        <AlertDialogFooter className="flex-col md:flex-row">
           {/* Radix AlertDialog focuses Cancel when the confirmation opens. */}
           <AlertDialogCancel className={focusRingShown}>Cancel</AlertDialogCancel>
           <AlertDialogAction

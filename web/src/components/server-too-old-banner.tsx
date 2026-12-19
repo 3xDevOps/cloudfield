@@ -21,6 +21,7 @@ export function ServerTooOldBanner({
     <Callout
       tone="needs-you"
       role="status"
+      aria-label="This server is older than this app"
       title="This server is older than this app"
       // It floats, so the wash lies over the raised fill and the notice casts the floating drop.
       className="fixed inset-x-3 bottom-[calc(12px+env(safe-area-inset-bottom))] z-40 mx-auto max-w-[720px] bg-[color-mix(in_srgb,var(--state-needs-you)_var(--tone-wash),var(--raised))] shadow-[var(--lit-shadow),var(--overlay-drop)]"
@@ -30,9 +31,9 @@ export function ServerTooOldBanner({
         </Button>
       )}
     >
-      <div className="flex flex-col gap-2">
-        <p>{client} app · {server} server. Newer screens may fail against it. A server admin updates it with:</p>
-        <CopyableCommand command="cloudfield server update" />
+      {client} app / {server} server. Newer screens may fail against it. A server admin updates it with:
+      <div className="mt-2">
+        <CopyableCommand command="cloudfield server update" wrap />
       </div>
     </Callout>
   )
