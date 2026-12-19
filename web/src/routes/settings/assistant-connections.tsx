@@ -9,7 +9,7 @@ import {
   ConnectionError, connectionMessage, openConnections,
 } from '@/lib/connection'
 import { insecurePage, useGatewayBinding } from '@/lib/gateway-binding'
-import { field } from '@/lib/utils'
+import { cn, field, focusRing } from '@/lib/utils'
 import { useStore } from '@/store'
 import { ConnectionEditor } from './connection-editor'
 import { ConnectionSignIn } from './connection-signin'
@@ -292,7 +292,7 @@ function ToolDecision({ tool, admin, page, row, focused, choose, refresh, confli
       {tool.expires_at && <p>Shared until {new Date(tool.expires_at).toLocaleString()}.</p>}
       <div ref={decision} className="flex flex-wrap items-end gap-2">
         {admin ? <>
-          <label>Classification<select className={field} value={classification} onChange={(e) => setClassification(e.target.value)}>
+          <label>Classification<select className={cn(field, focusRing)} value={classification} onChange={(e) => setClassification(e.target.value)}>
             <option value="write">Write</option><option value="read">Read</option>
           </select></label>
           <Button size="sm" variant="secondary" disabled={busy || (tool.reviewed && !tool.request_id && classification === tool.class)} onClick={() => save('review')}>Save review</Button>

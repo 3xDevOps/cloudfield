@@ -25,6 +25,17 @@
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
+/* Arial (or its metric twin Liberation Sans) scaled to Instrument Sans's
+   metrics, using the overrides calculated by next/font. */
+@font-face {
+  font-family: 'Instrument Sans Fallback';
+  src: local('Arial'), local('Liberation Sans');
+  size-adjust: 102.74%;
+  ascent-override: 94.42%;
+  descent-override: 24.33%;
+  line-gap-override: 0%;
+}
+
 /* Instrument Sans draws these five too small at 13px, so "5.1" reads as "51". */
 @font-face {
   font-family: 'Cloudfield Punctuation';
@@ -306,18 +317,19 @@ div.xterm .xterm-viewport {
   --icon-faint: #63667c;
   --accent-fill: #303246;
   --accent-mark: #0375a3;
-  --control-light: #a44007;
+  --control-light: #0375a3;
   --control-dots: 100%;
   --accent-text: #03668e;
   --focus-ring: #0375a3;
   --on-accent: #eff1f5;
-  --selection: color-mix(in srgb, var(--text) 8.5%, transparent);
+  --selection: color-mix(in srgb, var(--text) 9.5%, transparent);
 
   --state-working: #7a33d7;
   --state-needs-you: #a44007;
   --state-failed: #bb0d33;
   --state-done: #2c6e1d;
   --state-paused: #5d5f73;
+  --state-warning: #885712;
   --on-failed: #eff1f5;
   --on-done: #eff1f5;
 
@@ -335,12 +347,15 @@ div.xterm .xterm-viewport {
   --diff-add: #2c6e1d;
   --diff-del: #bb0d33;
   --diff-bg: 8%;
+  --diff-intraline: 19%;
 
   --agent-claude: #b46262;
   --agent-pi: #6172d7;
   --agent-omp: #15878e;
-  --agent-cursor: #aa6d16;
+  --tone-wash: 4%;
   --tone-soft: 8%;
+  --tone-ring: 13%;
+  --tone-strong: 22%;
   --lane-tint: 16%;
 
   /* Forced-colors mode drops shadows, so a surface edged by one also carries a
@@ -351,6 +366,8 @@ div.xterm .xterm-viewport {
   --card-hover-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 6px 16px -8px rgb(0 0 0 / 0.12);
   --thumb-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.05);
   --overlay-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px -8px rgb(0 0 0 / 0.16);
+  --overlay-failed-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--state-failed) var(--tone-ring), transparent), 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px -8px rgb(0 0 0 / 0.16);
+  --overlay-warning-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--state-warning) var(--tone-ring), transparent), 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px -8px rgb(0 0 0 / 0.16);
   --dialog-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.05), 0 12px 32px -8px rgb(0 0 0 / 0.2);
   --scrim: rgb(0 0 0 / 0.56);
   --scrim-strong: rgb(0 0 0 / 0.85);
@@ -374,18 +391,19 @@ div.xterm .xterm-viewport {
   --icon-faint: #7f849c;
   --accent-fill: #cdd6f4;
   --accent-mark: #89dceb;
-  --control-light: #fab387;
+  --control-light: #89dceb;
   --control-dots: 70%;
   --accent-text: #89dceb;
   --focus-ring: #89dceb;
   --on-accent: #11111b;
-  --selection: color-mix(in srgb, var(--text) 8.5%, transparent);
+  --selection: color-mix(in srgb, var(--text) 12%, transparent);
 
   --state-working: #cba6f7;
   --state-needs-you: #fab387;
   --state-failed: #f38ba8;
   --state-done: #a6e3a1;
   --state-paused: #9399b2;
+  --state-warning: #f9e2af;
   --on-failed: #11111b;
   --on-done: #11111b;
 
@@ -403,12 +421,15 @@ div.xterm .xterm-viewport {
   --diff-add: #a6e3a1;
   --diff-del: #f38ba8;
   --diff-bg: 10%;
+  --diff-intraline: 24%;
 
   --agent-claude: #f2cdcd;
   --agent-pi: #b4befe;
   --agent-omp: #94e2d5;
-  --agent-cursor: #f9e2af;
+  --tone-wash: 6%;
   --tone-soft: 12%;
+  --tone-ring: 20%;
+  --tone-strong: 33%;
   --lane-tint: 26%;
 
   --lit-shadow: inset 0 1px 0 rgb(205 214 244 / 0.06);
@@ -417,6 +438,8 @@ div.xterm .xterm-viewport {
   --card-hover-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 6px 16px -8px rgb(0 0 0 / 0.6);
   --thumb-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.3);
   --overlay-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -8px rgb(0 0 0 / 0.55);
+  --overlay-failed-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--state-failed) var(--tone-ring), transparent), 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -8px rgb(0 0 0 / 0.55);
+  --overlay-warning-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--state-warning) var(--tone-ring), transparent), 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -8px rgb(0 0 0 / 0.55);
   --dialog-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 32px -8px rgb(0 0 0 / 0.6);
   --scrim: rgb(0 0 0 / 0.56);
   --scrim-strong: rgb(0 0 0 / 0.85);
@@ -441,7 +464,7 @@ div.xterm .xterm-viewport {
   --radius-3xl: var(--radius-panel);
   --radius-4xl: var(--radius-panel);
 
-  --font-sans: 'Cloudfield Punctuation', 'Instrument Sans Variable', 'Aether Symbols', 'Aether Nerd Symbols', system-ui, sans-serif;
+  --font-sans: 'Cloudfield Punctuation', 'Instrument Sans Variable', 'Aether Symbols', 'Aether Nerd Symbols', 'Instrument Sans Fallback', system-ui, sans-serif;
   --font-code: 'Aether Symbols', 'Aether Nerd Symbols', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --font-mono: var(--font-code);
   --word-spacing: 0.1em;
@@ -452,7 +475,7 @@ div.xterm .xterm-viewport {
   --text-ui-sm--line-height: 16px;
   --text-ui: 13px;
   --text-ui--line-height: 20px;
-  --text-prose: 13.5px;
+  --text-prose: 14px;
   --text-prose--line-height: 22px;
   --text-title: 14px;
   --text-title--line-height: 21px;
@@ -487,6 +510,7 @@ div.xterm .xterm-viewport {
   --color-state-failed: var(--state-failed);
   --color-state-done: var(--state-done);
   --color-state-paused: var(--state-paused);
+  --color-state-warning: var(--state-warning);
   --color-series-1: var(--series-1);
   --color-series-2: var(--series-2);
   --color-series-3: var(--series-3);
@@ -502,6 +526,7 @@ div.xterm .xterm-viewport {
   --color-state-failed-soft: color-mix(in srgb, var(--state-failed) var(--tone-soft), transparent);
   --color-state-done-soft: color-mix(in srgb, var(--state-done) var(--tone-soft), transparent);
   --color-state-paused-soft: color-mix(in srgb, var(--state-paused) var(--tone-soft), transparent);
+  --color-state-warning-soft: color-mix(in srgb, var(--state-warning) var(--tone-soft), transparent);
   --color-accent-soft: color-mix(in srgb, var(--accent-mark) var(--tone-soft), transparent);
   --color-diff-add: var(--diff-add);
   --color-diff-del: var(--diff-del);
@@ -510,7 +535,6 @@ div.xterm .xterm-viewport {
   --color-agent-claude: var(--agent-claude);
   --color-agent-pi: var(--agent-pi);
   --color-agent-omp: var(--agent-omp);
-  --color-agent-cursor: var(--agent-cursor);
 
   /* `accent` is sky: progress, info and drop targets as a fill or border, links
      as text. Tailwind reads the property namespace before `--color-*`. `action`
@@ -538,9 +562,11 @@ div.xterm .xterm-viewport {
   --shadow-keycap: var(--lit-shadow), inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent), inset 0 -2px 0 color-mix(in srgb, currentColor 24%, transparent);
   --shadow-field: var(--sunk-shadow), 0 0 0 1px var(--seam);
   --shadow-field-hover: var(--sunk-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 17%, transparent);
-  --shadow-field-focus: var(--sunk-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 33%, transparent);
+  --shadow-field-focus: var(--sunk-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 45%, transparent);
   --shadow-field-invalid: var(--sunk-shadow), 0 0 0 1px var(--state-failed);
   --shadow-overlay: var(--overlay-shadow);
+  --shadow-overlay-failed: var(--overlay-failed-shadow);
+  --shadow-overlay-warning: var(--overlay-warning-shadow);
   --shadow-dialog: var(--dialog-shadow);
 }
 
@@ -558,7 +584,7 @@ div.xterm .xterm-viewport {
   --text-ui-sm: 13px;
   --text-ui-sm--line-height: 18px;
   --text-ui: 14px;
-  --text-prose: 14.5px;
+  --text-prose: 15px;
   --text-prose--line-height: 24px;
   --text-title: 15px;
   --text-title--line-height: 22px;
@@ -571,7 +597,7 @@ div.xterm .xterm-viewport {
   --text-ui-sm--line-height: 20px;
   --text-ui: 15px;
   --text-ui--line-height: 22px;
-  --text-prose: 15.5px;
+  --text-prose: 16px;
   --text-prose--line-height: 26px;
   --text-title: 16px;
   --text-title--line-height: 24px;

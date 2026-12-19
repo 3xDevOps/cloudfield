@@ -2,33 +2,22 @@ package edge
 
 import (
 	"bytes"
-	"errors"
-	"io/fs"
 	"net/http"
 	"os"
 	"testing"
 )
 
-// TestAssetCopiesMatchTheirSources checks that the fonts, licences, logo and
-// icons the edge embeds are the dashboard's own files, unchanged.
+// TestAssetCopiesMatchTheirSources checks that the logo and icons the edge
+// embeds are the dashboard's own files, unchanged.
 func TestAssetCopiesMatchTheirSources(t *testing.T) {
 	for copied, source := range map[string]string{
-		"templates/fonts/LICENSE-open-sans.txt":             "../../../web/public/fonts/LICENSE-open-sans.txt",
-		"templates/fonts/open-sans-latin-wght-normal.woff2": "../../../web/node_modules/@fontsource-variable/open-sans/files/open-sans-latin-wght-normal.woff2",
-		"templates/fonts/LICENSE-dm-sans.txt":               "../../../web/public/fonts/LICENSE-dm-sans.txt",
-		"templates/fonts/dm-sans-latin-wght-normal.woff2":   "../../../web/node_modules/@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2",
-		"templates/images/cloudfield-logo-small.svg":        "../../../web/public/cloudfield-logo-small.svg",
-		"templates/images/cloudfield-mark.svg":              "../../../web/public/cloudfield-mark.svg",
-		"templates/images/cloudfield-favicon.svg":           "../../../web/public/cloudfield-favicon.svg",
-		"templates/images/favicon-32.png":                   "../../../web/public/icons/favicon-32.png",
-		"templates/images/apple-touch-icon.png":             "../../../web/public/icons/apple-touch-icon.png",
+		"templates/images/cloudfield-logo-small.svg": "../../../web/public/cloudfield-logo-small.svg",
+		"templates/images/cloudfield-mark.svg":       "../../../web/public/cloudfield-mark.svg",
+		"templates/images/cloudfield-favicon.svg":    "../../../web/public/cloudfield-favicon.svg",
+		"templates/images/favicon-32.png":            "../../../web/public/icons/favicon-32.png",
+		"templates/images/apple-touch-icon.png":      "../../../web/public/icons/apple-touch-icon.png",
 	} {
 		want, err := os.ReadFile(source)
-		if errors.Is(err, fs.ErrNotExist) {
-			// web/node_modules exists only after bun install.
-			t.Logf("%s: no %s to compare with", copied, source)
-			continue
-		}
 		if err != nil {
 			t.Fatal(err)
 		}

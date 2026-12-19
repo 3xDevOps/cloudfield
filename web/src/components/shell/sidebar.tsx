@@ -290,18 +290,22 @@ function NavRows({ surfaces: list }: { surfaces: ReturnType<typeof surfaces> }) 
   const navigate = useStore((s) => s.navigate)
   return (
     <ul>
-      {list.map(({ name, label, Icon, tabs }) => (
-        <li key={name}>
-          <ListRow
-            selected={current === name || tabs?.includes(current)}
-            aria-current={current === name || tabs?.includes(current) ? 'page' : undefined}
-            leading={<Icon />}
-            onClick={() => navigate(name)}
-          >
-            {label}
-          </ListRow>
-        </li>
-      ))}
+      {list.map(({ name, label, Icon, tabs }) => {
+        const selected = current === name || !!tabs?.includes(current)
+        return (
+          <li key={name}>
+            <ListRow
+              selected={selected}
+              className={selected ? undefined : 'hover:bg-hover-chrome'}
+              aria-current={selected ? 'page' : undefined}
+              leading={<Icon />}
+              onClick={() => navigate(name)}
+            >
+              {label}
+            </ListRow>
+          </li>
+        )
+      })}
     </ul>
   )
 }

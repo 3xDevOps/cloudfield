@@ -27,7 +27,7 @@ const agents: Record<string, { icon: LucideIcon; colour: string } | { icon: Luci
   antigravity: { icon: Antigravity, image: '/agents/antigravity-icon__full-color.svg' },
   copilot: { icon: GitHub, colour: 'text-text' },
   gemini: { icon: Gemini, image: '/agents/gemini-cli-icon_full-color.svg' },
-  cursor: { icon: Cursor, colour: 'text-agent-cursor' },
+  cursor: { icon: Cursor, colour: 'text-text' },
   custom: { icon: Wrench, colour: 'text-muted' },
 }
 

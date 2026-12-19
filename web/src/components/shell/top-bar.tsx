@@ -140,7 +140,7 @@ function HeaderNavigation() {
             <li key={name} data-indicator-key={name} aria-hidden={hidden || undefined} inert={hidden} className={cn('w-max shrink-0', hidden && 'invisible absolute')}>
               <ListRow
                 selected={selected}
-                className="bg-transparent"
+                className={cn('bg-transparent', !selected && 'hover:bg-hover-chrome')}
                 aria-current={selected ? 'page' : undefined}
                 leading={<Icon />}
                 onClick={() => navigate(name)}

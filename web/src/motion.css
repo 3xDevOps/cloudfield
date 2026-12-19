@@ -31,7 +31,6 @@
   --duration-500: 500ms;
   --duration-900: 900ms;
   --duration-1000: 1000ms;
-  --duration-1200: 1200ms;
   --duration-1400: 1400ms;
   --duration-1600: 1600ms;
   --duration-instant: 0ms;
@@ -76,7 +75,6 @@
   --animate-collapsible-down: collapsible-down var(--duration-expand) var(--ease-enter);
   --animate-collapsible-up: collapsible-up var(--duration-200) var(--ease-standard);
   --animate-entrance: entrance var(--duration-300) var(--ease-enter) backwards;
-  --animate-thinking: thinking var(--duration-1200) var(--ease-linear) infinite;
   --animate-skeleton-sweep: skeleton-sweep var(--duration-pulse) var(--ease-linear) infinite;
   --animate-progress-sweep: progress-sweep var(--duration-1400) var(--ease-in-out) infinite;
   --animate-pop-in: pop-in var(--duration-250) var(--ease-pop) backwards;
@@ -183,17 +181,6 @@
     from {
       opacity: 0;
       transform: translateY(var(--rise-entrance));
-    }
-  }
-  /* One dot; the caller delays each of three by --duration-200 more. */
-  @keyframes thinking {
-    0%,
-    55%,
-    100% {
-      opacity: 0.3;
-    }
-    20% {
-      opacity: 1;
     }
   }
   @keyframes skeleton-sweep {

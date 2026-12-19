@@ -1,7 +1,7 @@
 import { Popover as PopoverPrimitive } from 'radix-ui'
 import type * as React from 'react'
 import { ChevronDown } from '@/components/icons'
-import { cn, field, surface } from '@/lib/utils'
+import { cn, field, focusRing, surface } from '@/lib/utils'
 
 function Popover(props: React.ComponentProps<typeof PopoverPrimitive.Root>) {
   return <PopoverPrimitive.Root data-slot="popover" {...props} />
@@ -19,7 +19,7 @@ function PopoverFieldTrigger({ className, children, ...props }: React.ComponentP
         type="button"
         role="combobox"
         data-slot="popover-field-trigger"
-        className={cn(field, 'flex items-center justify-between gap-2 text-left', className)}
+        className={cn(field, focusRing, 'flex items-center justify-between gap-2 text-left', className)}
         {...props}
       >
         {children}

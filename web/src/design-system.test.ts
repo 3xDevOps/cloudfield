@@ -83,8 +83,8 @@ const rules: Rule[] = [
   },
   {
     name: 'retired tokens',
-    why: 'These tokens are gone and render nothing: secondary buttons keep their shadow on hover, titles are text-title, and swaps blur by --blur-swap.',
-    pattern: /\bshadow-button-hover\b|--title-size\b|\bfont-title\b|--blur-fade\b|\bduration-270\b/,
+    why: 'These tokens are gone and render nothing: secondary buttons keep their shadow on hover, titles are text-title, swaps blur by --blur-swap, thinking is the Working mark, and the Cursor logo draws in text-text.',
+    pattern: /\bshadow-button-hover\b|--title-size\b|\bfont-title\b|--blur-fade\b|\bduration-270\b|\banimate-thinking\b|\bduration-1200\b|\bagent-cursor\b/,
     legacy: [],
   },
   {
@@ -165,7 +165,8 @@ function contrast(a: string, b: string): number {
 }
 
 const states = ['state-working', 'state-needs-you', 'state-failed', 'state-done', 'state-paused']
-const agentHues = ['agent-claude', 'agent-pi', 'agent-omp', 'agent-cursor']
+const tones = [...states, 'state-warning']
+const agentHues = ['agent-claude', 'agent-pi', 'agent-omp']
 const pairs: [fg: string, bg: string, min: number][] = [
   ...['text', 'text-muted'].flatMap((fg) =>
     ['canvas', 'chrome', 'raised', 'soft', 'hover', 'hover-chrome'].map((bg): [string, string, number] => [fg, bg, 4.5]),
@@ -180,7 +181,7 @@ const pairs: [fg: string, bg: string, min: number][] = [
   ...['canvas', 'chrome', 'raised'].map((bg): [string, string, number] => ['accent-mark', bg, 3]),
   ['on-failed', 'state-failed', 4.5],
   ['on-done', 'state-done', 4.5],
-  ...[...states, 'diff-add', 'diff-del'].map((fg): [string, string, number] => [fg, 'canvas', 4.5]),
+  ...[...tones, 'diff-add', 'diff-del'].map((fg): [string, string, number] => [fg, 'canvas', 4.5]),
   ...['canvas', 'raised', 'soft', 'hover', 'hover-chrome', 'selection'].map((bg): [string, string, number] => ['control-border', bg, 3]),
   ...['canvas', 'chrome', 'raised', 'soft', 'hover', 'hover-chrome', 'selection'].map((bg): [string, string, number] => ['focus-ring', bg, 3]),
   ['icon-faint', 'canvas', 4.5],
@@ -191,7 +192,7 @@ const pairs: [fg: string, bg: string, min: number][] = [
   ...[1, 2, 3, 4, 5, 6, 7, 8].map((n): [string, string, number] => [`series-${n}`, 'canvas', 3]),
   ['series-other', 'canvas', 3],
 ]
-const reserved = [...states, 'accent-fill', 'accent-mark', 'accent-text']
+const reserved = [...tones, 'accent-fill', 'accent-mark', 'accent-text']
 
 describe.each([
   ['light', ':root'],
@@ -216,11 +217,16 @@ describe.each([
   it('acts in ink: the action colour is the text colour', () => {
     expect(colours['accent-fill']).toBe(colours.text)
   })
-  it.each(agentHues)('%s is no state, accent or primary colour', (agent) => {
+  it.each(agentHues)('%s is no state, warning, accent or primary colour', (agent) => {
     expect(reserved.map((token) => colours[token])).not.toContain(colours[agent])
   })
   it.each([1, 2, 3, 4, 5, 8])('series-%i is not the primary colour', (n) => {
     expect(colours[`series-${n}`]).not.toBe(colours['accent-fill'])
+  })
+  it.each(['canvas', 'chrome'])('a selected row stands apart from one under the pointer on %s', (bg) => {
+    const [token, share] = mixes.selection
+    const hover = bg === 'canvas' ? colours.hover : over(colours[mixes['hover-chrome'][0]], colours.chrome, mixes['hover-chrome'][1])
+    expect(contrast(over(colours[token], colours[bg], share), hover)).toBeGreaterThanOrEqual(1.05)
   })
   it('text stands apart from muted text', () => {
     expect(contrast(colours.text, colours['text-muted'])).toBeGreaterThanOrEqual(1.5)
@@ -229,7 +235,7 @@ describe.each([
     expect(contrast(colours['text-unread'], colours['text-recede'])).toBeGreaterThanOrEqual(2)
   })
   it.each(
-    [...states.map((state) => [state, state]), ['accent-text', 'accent-mark']].flatMap(([fg, fill]) =>
+    [...tones.map((tone) => [tone, tone]), ['accent-text', 'accent-mark']].flatMap(([fg, fill]) =>
       ['canvas', 'chrome'].map((bg) => [fg, fill, bg]),
     ),
   )('%s on the soft %s fill over %s', (fg, fill, bg) => {

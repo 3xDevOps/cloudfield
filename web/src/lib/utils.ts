@@ -8,7 +8,7 @@ const twMerge = extendTailwindMerge({
   extend: {
     theme: {
       radius: ['chip', 'thumb', 'control-sm', 'control', 'panel', 'card', 'composer', 'dialog'],
-      shadow: ['lit', 'sunk', 'panel', 'card', 'card-hover', 'button', 'thumb', 'keycap', 'field', 'field-hover', 'field-focus', 'field-invalid', 'overlay', 'dialog'],
+      shadow: ['lit', 'sunk', 'panel', 'card', 'card-hover', 'button', 'thumb', 'keycap', 'field', 'field-hover', 'field-focus', 'field-invalid', 'overlay', 'overlay-failed', 'overlay-warning', 'dialog'],
       ease: ['hover', 'standard', 'enter', 'glide', 'press', 'pop', 'sheet', 'pulse'],
       animate: [
         'overlay-in',
@@ -26,7 +26,6 @@ const twMerge = extendTailwindMerge({
         'collapsible-down',
         'collapsible-up',
         'entrance',
-        'thinking',
         'skeleton-sweep',
         'progress-sweep',
         'pop-in',
@@ -61,14 +60,14 @@ export const chevronTurn = 'transition-transform duration-200 ease-standard moti
 
 export const surface = 'rounded-panel border border-transparent bg-raised text-text shadow-overlay'
 
-/** The sky outline lies on the field's ring, so keyboard focus still shows at 3:1. */
-export const fieldFocus =
-  'focus-visible:outline-1 focus-visible:outline-offset-0 focus-visible:outline-focus focus-visible:shadow-field-focus focus-visible:transition-none'
+/** A text field shows focus by its ring and the caret, never the sky outline; forced colours paint the hidden one. */
+export const fieldFocus = 'focus-visible:outline-hidden focus-visible:shadow-field-focus focus-visible:transition-none'
 
-/** Composed by `Input`, `Textarea`, `SelectTrigger` and `PopoverFieldTrigger`; only the sidebar's Search bar wears it by hand. */
+/** Composed by `Input`, `Textarea`, `SelectTrigger` and `PopoverFieldTrigger`; only the sidebar's Search bar wears it by hand.
+ * A text field adds `fieldFocus`; anything else adds `focusRing`. */
 export const field = cn(
-  fieldFocus,
   'h-7 w-full rounded-control border border-transparent bg-canvas px-2 py-0 text-ui text-text shadow-field hover:shadow-field-hover coarse:h-11',
+  'focus-visible:shadow-field-focus focus-visible:transition-none',
   'placeholder:text-muted aria-[invalid=true]:shadow-field-invalid',
   'disabled:cursor-not-allowed disabled:opacity-50',
   'read-only:cursor-default read-only:bg-chrome read-only:text-muted',

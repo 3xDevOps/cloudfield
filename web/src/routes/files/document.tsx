@@ -63,7 +63,10 @@ export const editorTheme = EditorView.theme({
   '.cm-lineNumbers .cm-gutterElement': { paddingRight: '8px' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--text)' },
   '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--hover) 60%, transparent)' },
-  '.cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--selection)' },
+  // Selected text is sky, as in the terminal; --selection is the fill of a selected row, too faint to show a range.
+  '.cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
+    backgroundColor: 'color-mix(in srgb, var(--accent-mark) var(--tone-ring), transparent)',
+  },
   '.cm-line.cm-marked-line': { backgroundColor: 'var(--selection)' },
   '.cm-panels': { backgroundColor: 'var(--chrome)', color: 'var(--text)', borderColor: 'var(--seam)' },
   '@media (pointer: coarse)': {
