@@ -133,8 +133,8 @@ func rescuedGit(ctx context.Context, run string) (*guest.Git, bool) {
 // the rescue's time is up and the next server start removes.
 //
 // One rescue runs on a machine at a time, and has the rescue kind's
-// lifetime from its turn to the removal of its VM. Nothing of id is
-// stopped, changed or removed.
+// lifetime from its turn to the removal of its VM. A failed capture boot
+// is recorded as exited once its unit is gone.
 //
 // The result is nil or the visit's own error only when the visit ran to
 // its end in a rescue VM that lasted and was then removed in time.
@@ -251,7 +251,7 @@ func (e *engine) rescuable(ctx context.Context, key string) (*record, error) {
 		return ineligible("runs")
 	case rec.Saved:
 		return ineligible("is saved, and its memory may hold writes its disks do not")
-	case rec.Key != key || !rec.Exited || rec.WakeCount == 0:
+	case rec.Key != key || rec.WakeCount == 0 || !rec.Exited && !(rec.Booted && rec.CaptureMain):
 		return unproven("its record names no stop of it", nil)
 	}
 	// A unit still deactivating reads as inactive while its processes hold
@@ -270,6 +270,15 @@ func (e *engine) rescuable(ctx context.Context, key string) (*record, error) {
 			return unproven(fmt.Sprintf("the checkout disk at %s", c.Target), err)
 		}
 		keys[c.Checkout.Key], paths[c.Disk.Path] = true, true
+	}
+	// A failed capture boot reserves a wake before launch but cannot
+	// report Main's exit. Only settle it after proving the unit is gone.
+	if !rec.Exited {
+		rec.Exited, rec.ExitCode, rec.ExitedAt, rec.CacheSynced = true, lostExitCode, time.Now(), false
+		e.forgetHelper(key)
+		if err = e.store(rec); err != nil {
+			return unproven("record the failed capture boot", err)
+		}
 	}
 	return rec, nil
 }

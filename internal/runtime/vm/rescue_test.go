@@ -699,3 +699,34 @@ func TestCheckoutRescueRemovesOnlyARescueVM(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckoutRescueAfterACaptureBootLeftNoGuest(t *testing.T) {
+	h := newRescueHarness(t)
+	h.stopSource()
+	// startLocked reserves the wake before launch. Its failure stops
+	// the unit without an exit from the placeholder process.
+	h.edit(func(rec *record) {
+		rec.CaptureMain, rec.Exited = true, false
+		rec.WakeCount++
+	})
+	var read uint64
+	err := h.rescue(t.Context(), func(_ context.Context, wake uint64) error {
+		read = wake
+		return nil
+	})
+	if err != nil || read == 0 {
+		t.Fatalf("rescue of failed capture boot: wake %d, %v", read, err)
+	}
+	var stopped uint64
+	err = h.rt.WithStoppedState(t.Context(), "vm-run-a", func(_ *os.File, wake uint64, clean bool) error {
+		if clean {
+			t.Error("failed boot marked clean")
+		}
+		stopped = wake
+		return nil
+	})
+	if err != nil || stopped != read {
+		t.Fatalf("stopped at %d, read at %d, %v", stopped, read, err)
+	}
+	h.noRescueLeft()
+}
