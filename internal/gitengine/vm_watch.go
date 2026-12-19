@@ -844,6 +844,9 @@ func (e *Engine) publishReservedPack(ctx context.Context, run domain.RunID, meta
 		}
 		after, err = e.publishPack(ctx, run, meta.Workspace, repo, store, ref, head, have, limit, forward, kind)
 	}
+	if kind == packFromCapture && errors.Is(err, errPackTooLarge) {
+		return "", fmt.Errorf("%w of %d bytes: %w", ErrCapturePublishBound, limit, err)
+	}
 	if limit < bound && errors.Is(err, errPackTooLarge) {
 		return "", fmt.Errorf("gitengine: publish session branch %s: %w: its new commits are over the %d bytes one copy from a VM may write: %v", run, ErrSnapshotStorageLimit, limit, err)
 	}
