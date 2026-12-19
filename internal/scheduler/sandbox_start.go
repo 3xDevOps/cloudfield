@@ -362,6 +362,7 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 			result = "failed"
 		}
 	}
+	cpu := cpuAttrs(timed, build.cpu)
 	stop(nil)
 	s.mu.Lock()
 	entry.waking, entry.wakingSince, entry.startStop = nil, time.Time{}, nil
@@ -374,7 +375,7 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 	} else if err != nil {
 		attrs = append(attrs, "error", err)
 	}
-	runtime.LogSteps(timed, "scheduler: sandbox build steps", attrs...)
+	runtime.LogSteps(timed, "scheduler: sandbox build steps", append(attrs, cpu...)...)
 	if err != nil {
 		return fmt.Errorf("start the session's sandbox: %w", err)
 	}

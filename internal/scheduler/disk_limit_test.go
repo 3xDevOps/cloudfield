@@ -132,7 +132,7 @@ func releaseAtLimit(t *testing.T, e *testEnv, sizes *diskSizes, run domain.RunID
 }
 
 func TestTheAgentIsWarnedOnceAtEightyPercent(t *testing.T) {
-	t.Parallel()
+	logs := captureLog(t)
 	e, sizes, rt, c := diskEnv(t)
 	sub := e.subscribe(t)
 	run := e.idleSession(t)
@@ -154,6 +154,7 @@ func TestTheAgentIsWarnedOnceAtEightyPercent(t *testing.T) {
 	waitFor(t, "the agent's notice and the cache trim", func() bool {
 		return len(c.noticesOf(run.ID)) == 1 && len(rt.trimsOf(cid)) == 1
 	})
+	checkActionLog(t, logs, run.ID, "scheduler: disk limit action", "action=notice", "kept=true")
 	if told, trims := c.noticesOf(run.ID), rt.trimsOf(cid); told[0] != got[0] || trims[0] != cacheTrimKeep {
 		t.Fatalf("agent told %q, trims %v; want the note's text and one trim to %d", told, trims, int64(cacheTrimKeep))
 	}
@@ -166,7 +167,7 @@ func TestTheAgentIsWarnedOnceAtEightyPercent(t *testing.T) {
 }
 
 func TestASessionAtItsLimitIsSavedAndReleased(t *testing.T) {
-	t.Parallel()
+	logs := captureLog(t)
 	e, sizes, _, _ := diskEnv(t)
 	ctx := t.Context()
 	sub := e.subscribe(t)
@@ -184,6 +185,7 @@ func TestASessionAtItsLimitIsSavedAndReleased(t *testing.T) {
 	e.git.mu.Unlock()
 
 	releaseAtLimit(t, e, sizes, run.ID)
+	checkActionLog(t, logs, run.ID, "scheduler: sandbox release done", "cause=disk_limit", "kept=false")
 	row, err := e.db.GetRun(ctx, run.ID)
 	commits := e.git.commitsFor(run.ID)
 	if err != nil || row.Status != domain.RunNeedsAttention || !strings.HasPrefix(row.Reason, domain.DiskLimitReasonPrefix) || row.Activity != domain.ActivityNeedsYou ||
@@ -548,11 +550,41 @@ func TestAQuestionShownAfterADiskLimitResumeIsClearedByTheAnswer(t *testing.T) {
 	}
 }
 
+func TestCloseDuringADiskReleaseDoesNotLogABackgroundEnd(t *testing.T) {
+	logs := captureLog(t)
+	e, sizes, _, _ := diskEnv(t)
+	ctx := t.Context()
+	run := e.idleSession(t)
+	saving, release := e.holdCommits()
+	release = sync.OnceFunc(release)
+	t.Cleanup(release)
+	sizes.set(run.ID, 5*gib)
+	e.sched.guardVMDisks(ctx)
+	sizes.set(run.ID, 10*gib+1)
+	e.sched.guardVMDisks(ctx)
+	<-saving
+	ended := make(chan error, 1)
+	go func() { ended <- e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged) }()
+	waitFor(t, "the close to join the release", func() bool {
+		return e.sched.Sandbox(run.ID).State == protocol.SandboxEnding
+	})
+	release()
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	e.waitEnded(t, run.ID)
+	for _, line := range logs.of("scheduler: disk limit action", run.ID) {
+		if strings.Contains(line, " action=end ") {
+			t.Fatalf("a person's close logged as a disk guard end: %s", line)
+		}
+	}
+}
+
 // A Background session, which no release leaves open with no sandbox, ends
 // at its disk limit with its work saved, and Resume reopens it as a
 // Standard session.
 func TestABackgroundSessionAtItsDiskLimitEnds(t *testing.T) {
-	t.Parallel()
+	logs := captureLog(t)
 	e, sizes, _, _ := diskEnv(t)
 	ctx := t.Context()
 	run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "build it all", "fake", domain.LaunchHeadless)
@@ -569,6 +601,7 @@ func TestABackgroundSessionAtItsDiskLimitEnds(t *testing.T) {
 		t.Fatalf("ended row %+v, commits %q; want it ended at its disk limit with its work committed", ended, commits)
 	}
 	waitFor(t, "the ended session's sandbox removed", func() bool { return e.entryOf(run.ID) == nil && e.rt.byName(string(run.ID)) == nil })
+	checkActionLog(t, logs, run.ID, "scheduler: disk limit action", "action=end", "kept=false")
 	reopened, err := e.sched.ResumeSession(ctx, run.ID, e.member.ID, ResumeOptions{})
 	if err != nil || reopened.Mode != domain.LaunchTUI {
 		t.Fatalf("ResumeSession = %+v, %v; want it reopened as a Standard session", reopened, err)

@@ -284,6 +284,7 @@ func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
 // written onto it; an end recorded once it left the session with no
 // sandbox runs as the job stops.
 func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
+	began := time.Now()
 	var released, startAfter bool
 	defer func() {
 		s.mu.Lock()
@@ -319,6 +320,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		s.timedOffLocked(entry)
 	}
 	releasing := intent.Kind == endKindReleasing
+	diskEnd := intent.Disk && !entry.launchMode.Interactive()
 	cid, asleep := entry.containerID, !entry.asleepSince.IsZero()
 	frozen := entry.paused || entry.exitObserved
 	spare, gone, conns, enhanced := entry.spare != nil, entry.gone, entry.conns, entry.acp
@@ -540,10 +542,8 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			s.publishAgentNote(ctx, entry.workspaceID, entry.runID, "", leftNote+fmt.Sprintf(said, r.Branch))
 		}
 		if releasing {
-			if released, startAfter = s.releaseDone(ctx, entry, r, !removed || !saved, conns); released {
-				if t := intent.Timed; t != nil {
-					s.logTimed("done", entry.runID, t.Rule, t.Due)
-				}
+			result := releaseResult{began: began, conns: conns, removed: removed, saved: saved}
+			if released, startAfter = s.releaseDone(ctx, entry, r, result); released {
 				return
 			}
 			// The end written onto the release after its status step.
@@ -551,6 +551,9 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 				return
 			}
 			s.acp.ended(entry.runID)
+		}
+		if diskEnd {
+			logDiskAction(entry.runID, "end", !removed, began)
 		}
 	}
 	s.dropRecord(ctx, entry)

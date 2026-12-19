@@ -775,6 +775,24 @@ func TestIdleReleaseWhileAnEndRetries(t *testing.T) {
 	}
 }
 
+func TestTimedReleaseLogsAParkRecordedDuringProof(t *testing.T) {
+	logs := captureLog(t)
+	e := releaseEnv(t)
+	run := e.idleSession(t)
+	s := e.sched
+	s.mu.Lock()
+	entry := s.runs[run.ID]
+	entry.end = &endIntent{
+		Kind: endKindReleasing, Step: protocol.SandboxStepRemove,
+		Timed: &timedIntent{Rule: timedFinished}, Park: &parkRequest{At: time.Now().UTC()},
+	}
+	s.mu.Unlock()
+	if done, _ := s.releaseDone(t.Context(), entry, run, releaseResult{began: time.Now(), removed: true, saved: true}); !done {
+		t.Fatal("release did not complete")
+	}
+	checkActionLog(t, logs, run.ID, "scheduler: timed release done", "rule=finished", "kept=true")
+}
+
 func TestParkedReleaseReportsItsProgress(t *testing.T) {
 	t.Parallel()
 	e := releaseEnv(t)
@@ -798,7 +816,7 @@ func TestParkedReleaseReportsItsProgress(t *testing.T) {
 	if state.State != protocol.SandboxReleasing || state.RetryAt != retry.Format(time.RFC3339) || state.Error == "" || strings.Contains(state.Error, detail) {
 		t.Errorf("release progress: %+v", state)
 	}
-	if done, _ := s.releaseDone(t.Context(), entry, run, false, 0); !done {
+	if done, _ := s.releaseDone(t.Context(), entry, run, releaseResult{began: time.Now(), removed: true, saved: true}); !done {
 		t.Fatal("release did not complete")
 	}
 	msg := releasedNote(t, sub, run.ID).Payload.(events.TimelinePayload).Message
@@ -820,7 +838,7 @@ func TestCapturedReleaseReportsTheSessionStaysOpen(t *testing.T) {
 		Captured: &capturedRelease{Wake: 1},
 	}
 	s.mu.Unlock()
-	if done, _ := s.releaseDone(t.Context(), entry, run, false, 0); !done {
+	if done, _ := s.releaseDone(t.Context(), entry, run, releaseResult{began: time.Now(), removed: true, saved: true}); !done {
 		t.Fatal("release did not complete")
 	}
 	msg := releasedNote(t, sub, run.ID).Payload.(events.TimelinePayload).Message

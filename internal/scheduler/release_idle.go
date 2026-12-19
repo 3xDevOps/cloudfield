@@ -421,12 +421,18 @@ func (s *Scheduler) withdrawRequests(ctx context.Context, entry *supervised) str
 	return text
 }
 
+type releaseResult struct {
+	began   time.Time
+	conns   int
+	removed bool
+	saved   bool
+}
+
 // releaseDone leaves entry's session open with no sandbox once its release
 // removed the sandbox, says so on the timeline, and reports whether entry's
 // intent was still a release, and whether a person asked for a new sandbox
-// while it ran. r is the session's row, kept whether its checkout is kept,
-// and conns its open connections when the release began.
-func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domain.Run, kept bool, conns int) (released, startAfter bool) {
+// while it ran.
+func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domain.Run, result releaseResult) (released, startAfter bool) {
 	s.mu.Lock()
 	if s.runs[entry.runID] != entry {
 		s.mu.Unlock()
@@ -469,12 +475,12 @@ func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domai
 		note += "The session stays open."
 	} else if r != nil {
 		said := releasedSavedNote
-		if kept {
+		if !result.removed || !result.saved {
 			said = releasedKeptNote
 		}
 		note += fmt.Sprintf(said, r.Branch)
 	}
-	if conns > 0 {
+	if result.conns > 0 {
 		note += releasedConnsNote
 	}
 	if withdrawn != "" {
@@ -485,7 +491,26 @@ func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domai
 		resume = releasedLimitNote
 	}
 	s.publishAgentNote(ctx, entry.workspaceID, entry.runID, intent.Actor, note+resume)
+	s.logRelease(entry.runID, intent, !result.removed || intent.Park != nil, result.began)
 	return true, intent.StartAfter
+}
+
+func (s *Scheduler) logRelease(run domain.RunID, intent endIntent, kept bool, began time.Time) {
+	duration := time.Since(began).Milliseconds()
+	if t := intent.Timed; t != nil {
+		s.logTimed("done", run, t.Rule, t.Due, "kept", kept, "duration_ms", duration)
+		return
+	}
+	cause := "idle"
+	switch {
+	case intent.Disk:
+		cause = "disk_limit"
+	case intent.Actor != "":
+		cause = "requested"
+	case intent.Reason != "":
+		cause = "low_disk"
+	}
+	slog.Info("scheduler: sandbox release done", "run", run, "cause", cause, "kept", kept, "duration_ms", duration)
 }
 
 // startAfterRelease builds a new sandbox for entry's session, as a person's
