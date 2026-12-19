@@ -180,6 +180,15 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 	case stage.Head != meta.StagedHead:
 		listed.Staged = ""
 	}
+	archive := savedRepo(repo, vmOf(key))
+	dir := captureDir(archive, key)
+	// A capture that failed left pins no later one would drop.
+	if err = errors.Join(
+		e.pruneUnissued(ctx, archive, carryPrefix(key), carryDir(archive, key)),
+		e.pruneUnissued(ctx, archive, capturePrefix(key), dir),
+	); err != nil {
+		return nil, err
+	}
 	work, carry, err := e.carryCheckout(ctx, key, listed, repo, &c)
 	if err != nil {
 		return nil, err
@@ -187,7 +196,6 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 	if work.Head.ID != stage.Head {
 		return nil, errCaptureChanged
 	}
-	archive := savedRepo(repo, vmOf(key))
 	lock := e.repoLock(ws)
 	lock.RLock()
 	defer lock.RUnlock()
@@ -195,8 +203,16 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 	if err != nil {
 		return nil, err
 	}
+	// The capture before this one, when it is of the same files, already
+	// put them here.
+	var kept string
+	if latest, readErr := os.ReadFile(filepath.Join(dir, carryLatest)); readErr == nil {
+		if kept, err = e.refTip(ctx, archive, capturePrefix(key)+string(latest)+captureTree); err != nil {
+			return nil, err
+		}
+	}
 	var packed int64
-	if stage.Tree != headTree {
+	if stage.Tree != headTree && stage.Tree != kept {
 		bound, boundErr := e.carryBound(ctx, repo, meta)
 		if boundErr != nil {
 			return nil, boundErr
@@ -217,7 +233,6 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 	if _, err = e.git(ctx, archive, "update-ref", capturePrefix(key)+digest+captureTree, stage.Tree); err != nil {
 		return nil, err
 	}
-	dir := captureDir(archive, key)
 	if err = os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -225,6 +240,9 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 		return nil, err
 	}
 	if _, err = e.verifiedCapture(ctx, key, archive, digest); err != nil {
+		return nil, err
+	}
+	if err = e.syncUnder(archive, pinsPath(archive, capturePrefix(key)+digest), dir); err != nil {
 		return nil, err
 	}
 	// The pack can take long. Processes that ran meanwhile leave no proof.
@@ -235,10 +253,18 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 	if again != stage {
 		return nil, errCaptureChanged
 	}
+	// Both are on disk and verified. The carry goes first: between the two
+	// the earlier capture is refused as stale, never published half new.
+	if err = writeDurable(filepath.Join(carryDir(archive, key), carryLatest), []byte(carry.Digest)); err != nil {
+		return nil, err
+	}
 	if err = writeDurable(filepath.Join(dir, carryLatest), []byte(digest)); err != nil {
 		return nil, err
 	}
-	if err = e.pruneArchive(ctx, archive, capturePrefix(key), dir, digest); err != nil {
+	if err = errors.Join(
+		e.pruneArchive(ctx, archive, carryPrefix(key), carryDir(archive, key), carry.Digest),
+		e.pruneArchive(ctx, archive, capturePrefix(key), dir, digest),
+	); err != nil {
 		return nil, err
 	}
 	carried, err := receiptDigest(carry.Digest)
@@ -458,8 +484,16 @@ func (e *Engine) capturedCommit(ctx context.Context, c captured, message string,
 			}
 		}
 	}
-	_, err = e.git(ctx, c.archive, "update-ref", carryPrefix(c.key)+c.m.Carry+carryFinal, commit)
-	return commit, err
+	final := carryPrefix(c.key) + c.m.Carry + carryFinal
+	if _, err = e.git(ctx, c.archive, "update-ref", final, commit); err != nil {
+		return "", err
+	}
+	settled := []string{pinsPath(c.archive, ref), pinsPath(c.archive, final)}
+	// The captured HEAD is in a pack; a commit made here is a loose object.
+	if loose := filepath.Join(c.archive, "objects", commit[:2], commit[2:]); commit != c.m.Head.ID {
+		settled = append(settled, loose)
+	}
+	return commit, e.syncUnder(c.archive, settled...)
 }
 
 // publishCapturedCommit moves c's branch from the tip it reads to commit
