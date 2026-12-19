@@ -195,6 +195,8 @@ func (s *Scheduler) switchableLocked(entry *supervised, mode domain.LaunchMode) 
 		return fmt.Errorf("%w: the session's sandbox is not live", ErrInvalidTransition)
 	case entry.status != domain.RunRunning && entry.status != domain.RunNeedsAttention:
 		return fmt.Errorf("%w: the session is %s", ErrInvalidTransition, entry.status)
+	case entry.sharedVMRefusalLocked("switch modes") != "":
+		return fmt.Errorf("%w: %s", ErrInvalidTransition, entry.sharedVMRefusalLocked("switch modes"))
 	case entry.paused:
 		return fmt.Errorf("%w: the session is paused; resume it first", ErrInvalidTransition)
 	case !entry.launchMode.Interactive():

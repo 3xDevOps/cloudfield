@@ -119,10 +119,13 @@ type engine struct {
 	// its context (lockCtx).
 	locks   map[string]chan struct{}
 	helpers map[string]helper
-	gits    map[string]*guest.Git
-	booting map[string]bool
-	fresh   map[string]bool
-	capture map[string]bool
+	// helperEnv is the environment of each session helper's main process,
+	// by its runtime ID, which every later process of the helper gets too.
+	helperEnv map[runtime.ID][]string
+	gits      map[string]*guest.Git
+	booting   map[string]bool
+	fresh     map[string]bool
+	capture   map[string]bool
 	// captured holds each VM from BootForCapture until EndCapture.
 	captured map[string]bool
 	events   map[string]runtime.MemoryEvents
@@ -155,7 +158,7 @@ type engine struct {
 func newEngine(cfg Config, u units, dial func(string) (helper, error)) *engine {
 	return &engine{
 		cfg: cfg, root: filepath.Join(cfg.DataDir, "vm"), units: u, dial: dial, dialGit: guest.DialGit, run: runCommand,
-		locks: map[string]chan struct{}{}, helpers: map[string]helper{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
+		locks: map[string]chan struct{}{}, helpers: map[string]helper{}, helperEnv: map[runtime.ID][]string{}, gits: map[string]*guest.Git{}, booting: map[string]bool{},
 		fresh: map[string]bool{}, capture: map[string]bool{}, captured: map[string]bool{}, events: map[string]runtime.MemoryEvents{}, relays: map[string]*relay{}, helperRelays: map[string]map[uint32]*helperRelay{}, reserved: map[int]bool{},
 		frozenAt: map[string]time.Time{}, hostHasID: hostHasID,
 		startPriority: map[string]*time.Timer{}, startPriorityLimit: startPriorityLimit, controlWait: devexec.StartupTimeout,
@@ -602,10 +605,11 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	for i, d := range rec.ProgramDisks {
 		programs[i] = guest.Mount{Volume: guest.VolumeProgram, Source: strconv.Itoa(i), Target: d.Target, ReadOnly: true}
 	}
+	rec.Helpers = (e.cfg.Helpers || rec.Helpers) && rec.session()
 	cfg := guest.Config{
 		Hostname: rec.Key, Mounts: slices.Concat(p.mounts, programs), Checkouts: checkouts, Sockets: p.sockets, Serves: rec.Serves, Loopbacks: p.loopbacks,
 		MemoryLimit: uint64(rec.MemoryMiB) << 20, Swap: uint64(swapBytes(rec.MemoryMiB, rec.NoSwap)), Bare: rec.Kind == vmkind.Bare,
-		Helpers: e.cfg.Helpers && rec.session(),
+		Helpers: rec.Helpers,
 	}
 	if rec.Browser.Path != "" {
 		cfg.Serves = append(cfg.Serves, guest.Socket{Port: guest.BrowserPort, Path: guest.BrowserSocket})

@@ -17,7 +17,7 @@ repository and its sessions. [Concepts](README.md#concepts) has the full glossar
 Do not open a public issue for a security problem. Follow
 [Security](../CONTRIBUTING.md#security) in CONTRIBUTING.md, and leave live
 credentials out of the report.
-Email <hugo@cloudfield.ai> and <team@cloudfield.ai> instead.
+Email <team@cloudfield.ai> instead.
 
 ## At a glance
 

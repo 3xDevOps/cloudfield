@@ -47,7 +47,7 @@ relevant lines.
   Include only the relevant, redacted lines. Leave out tokens, login
   files, credentials and invitation links.
 - **[Security reports](security.md#report-a-vulnerability)** - Do not open a public issue.
-  Email <hugo@cloudfield.ai> and <team@cloudfield.ai> instead.
+  Email <team@cloudfield.ai> instead.
 - **Other bugs** - Open a [GitHub issue](https://github.com/3xDevOps/cloudfield/issues).
   Describe how to reproduce the bug, what you expected and what happened.
   Keep private diagnostics out of the issue.
