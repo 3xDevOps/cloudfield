@@ -93,6 +93,9 @@ func (s *Scheduler) destroyWithState(ctx context.Context, run domain.RunID, cid 
 		if elsewhere(r) {
 			return errors.New("scheduler: cannot capture local state for a session on another machine")
 		}
+		if captured != nil && (wake != captured.Wake || r.VMGeneration != captured.Generation) {
+			return errors.New("scheduler: the sandbox ran since its work was captured")
+		}
 		var point artifact.Point
 		if disk != nil {
 			at := time.Now().UTC()
@@ -117,7 +120,11 @@ func (s *Scheduler) destroyWithState(ctx context.Context, run domain.RunID, cid 
 			}
 		}
 		if captured != nil {
-			return s.capturedRemoval(ctx, r, *captured, wake, point.Disk)
+			// Captured work no publish could take is parked whole,
+			// still under the capture's checks.
+			if err = s.capturedRemoval(ctx, r, *captured, wake, point.Disk); err != nil || req == nil {
+				return err
+			}
 		}
 		if req != nil {
 			return s.parkCheckouts(ctx, r, *req, wake, clean)
