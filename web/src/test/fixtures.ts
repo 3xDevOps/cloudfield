@@ -808,6 +808,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     workspaceAccessRevoke: vi.fn(async () => ({})),
     workspaceOwnerSet: vi.fn(async () => ({})),
     workspaceSettings: vi.fn(async () => workspace),
+    workspaceOrigin: vi.fn<Api['workspaceOrigin']>(async () => needsOverride('workspaceOrigin')),
     workspaceEnvironment: vi.fn(async () => ({ workspace_id: workspace.id, setup_script: '', variables: [], egress: false, egress_hosts: [] })),
     workspaceEnvironmentSet: vi.fn(async () => needsOverride('workspaceEnvironmentSet')),
     workspaceMirrorStatus: vi.fn(async () => ({ enabled: false })),

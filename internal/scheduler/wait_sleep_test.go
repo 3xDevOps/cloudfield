@@ -355,13 +355,18 @@ func TestAReleaseQuotesTheRequestOfASessionSavedWithOne(t *testing.T) {
 	e, hr := newWaitEnv(t, time.Hour, true)
 	run, _, _ := e.launchAsking(t, hr)
 	e.sleepRun(t, run)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	e.sched.mu.Unlock()
+	// Sleep publishes the asleep state before it releases the lock saveCandidate tries.
+	if err := entry.lockLifecycle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	entry.lifecycleMu.Unlock()
 	candidates := e.sched.memoryCandidates(t.Context())
 	if len(candidates) != 1 || !e.sched.saveCandidate(t.Context(), candidates[0], false) {
 		t.Fatalf("the guard did not save the waiting session: %+v", candidates)
 	}
-	e.sched.mu.Lock()
-	entry := e.sched.runs[run]
-	e.sched.mu.Unlock()
 	if text := e.sched.withdrawRequests(t.Context(), entry); text != "rm -rf build" {
 		t.Fatalf("the release withdrew the request as %q, want its own text", text)
 	}

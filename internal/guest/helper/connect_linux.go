@@ -107,13 +107,16 @@ func (p *process) hangUp() {
 }
 
 // shutdownWrite closes the write side of a connection whose read side stays
-// open.
+// open. Control fails only on a socket the pump already closed, once the
+// connection's read ended: no write side is left to close.
 func shutdownWrite(socket *os.File) error {
 	raw, err := socket.SyscallConn()
 	if err != nil {
 		return err
 	}
 	var shutErr error
-	err = raw.Control(func(fd uintptr) { shutErr = unix.Shutdown(int(fd), unix.SHUT_WR) })
-	return errors.Join(err, shutErr)
+	if raw.Control(func(fd uintptr) { shutErr = unix.Shutdown(int(fd), unix.SHUT_WR) }) != nil {
+		return nil
+	}
+	return shutErr
 }

@@ -188,14 +188,16 @@ Cloudfield saves the GitHub connection in your [home](environment-home.md)
 on the server. Sessions you launch use it to push, and the server uses
 it for later fetches. If the fetch fails, the workspace still exists:
 click **Retry fetch**, or **Source settings** to reconnect. **Settings → GitHub
-→ Add repository** adds another repository later.
+→ Add repository** adds another repository later. To connect one to an existing
+workspace, use **Workspace settings → Repository → Choose from GitHub**
+([connect a source](teams.md#source-mirror)).
 
 ### Other sources
 
 | Source | In **Add a workspace** |
 | --- | --- |
 | Public Git URL | **From a Git URL → Import repository**, then **Public HTTPS**. |
-| Private Git URL | Same form with **Read-only deploy key**. Install the public key it shows at the Git host, then **Verify** and **Adopt candidate**. |
+| Private Git URL | Same form with **Read-only deploy key**. Install the public key at the Git host, then **Continue to workspace settings → Fetch branch → Use this commit**. |
 | A clone on your computer | **From a local clone → Create from local clone**, then push the base branch. Needs the desktop app or `cloudfield gui` on that computer. Or [from the CLI](#from-the-cli). |
 
 **Developer nightly.** Linking a local clone adds the remote. Choose **Push now**
@@ -570,7 +572,7 @@ Do not stop a server that other people are using.
 | `device "<label>", signed in as <account>, is waiting for approval: this server is older ...` | The server runs a release that still approves each device. Its admin updates it, or runs the command the message prints on the server. |
 | `ssh: unable to authenticate, attempted methods [none], no supported methods remain`, then `a link by address signs in with your tailnet login alone; ...` | A link by address signs in by tailnet login only, and the server did not get one: this computer is off the server's tailnet, or the server has tailnet sign-in off. Sign in through the edge instead: `cfd login`, then `cfd servers` ([teams.md](teams.md#join-the-server)). |
 | `this server signs people in with GitHub, not SSH keys or invite codes: ...` | A client from before GitHub sign-in offered an SSH key or invite code. Update it, run `cfd login`, then `cfd servers` ([teams.md](teams.md#join-the-server)). A member who signed in by SSH key before asks a super admin to link them a GitHub account ([teams.md](teams.md#link-or-merge-sign-ins)). |
-| `gitengine: mirror no-candidate for branch "<branch>": revision <sha> is waiting for an admin to adopt it; ...`, or **The server's copy is pending** in the dashboard | The mirror's current revision was never adopted. Check that `<sha>` is the upstream commit you expect, then an admin runs the `cloudfield workspace mirror adopt` command the error ends with, or, on the workspace's **Repository** page, opens **Advanced → Review source mirror** and clicks **Adopt candidate**. |
+| `gitengine: mirror no-candidate for branch "<branch>": revision <sha> is waiting for an admin to adopt it; ...`, or **Review required** in the dashboard | A workspace admin must check the commit against the upstream branch. Open **Workspace settings → Repository → Review commit** and click **Use this commit**, or run the `cloudfield workspace mirror adopt` command at the end of the error. |
 | `gitengine: workspace branch "main" has no commit` | A local-only workspace has no base yet. Push one: `git push aether main`. |
 | `workspace "myproject" not found` or `--workspace is required when more than one workspace exists` | Pass a name that `cfd workspace list` prints. |
 | `[cloudfield] the agent exited with code 127. This terminal is now a shell in /workspace. ...` in a Standard session | The agent is not installed in your environment; set it up as in step 5. The session stays open in a shell. Any other code is the agent's own exit status. |

@@ -86,7 +86,7 @@ export function ImportRepositoryDialog({ client, onClose, onImported }: { client
 
   return <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
     <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-[min(640px,calc(100%-2rem))] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
-      <DialogHeader><DialogTitle>Import repository</DialogTitle><DialogDescription>Create a workspace from a server-fetched source. No local clone is needed. Fetching is not approval: adopt the observed candidate explicitly.</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>Import repository</DialogTitle><DialogDescription>Create a workspace from a Git URL, then review the commit for new sessions. No local clone needed.</DialogDescription></DialogHeader>
       <form id="import-repository" className="min-h-0 space-y-3 overflow-y-auto px-1" onSubmit={(event) => { event.preventDefault(); void submit() }}>
         <fieldset disabled={busy || !!result?.created || uncertain} className="space-y-3">
           <Label className="block space-y-1">Workspace name<Input value={name} onChange={(event) => setName(event.target.value)} required /></Label>
@@ -96,7 +96,7 @@ export function ImportRepositoryDialog({ client, onClose, onImported }: { client
           <p className="text-ui-sm text-muted">Use credential-free URLs. Origin is a separate checkout push destination, never inferred from the read-only source. Publishing requires your own native Git/gh credentials and upstream permission; a deploy key here grants read access only. Use a writable fork or leave Origin blank.</p>
           <Label className="block space-y-1">Source authentication<select className="h-9 w-full rounded border bg-canvas px-2" value={auth} onChange={(event) => setAuth(event.target.value as WorkspaceMirrorAuth)}><option value="public">Public HTTPS</option><option value="deploy-key">Read-only deploy key</option></select></Label>
           {auth === 'deploy-key' && <>
-            <p className="text-ui-sm text-muted">Use GitHub HTTPS or a generic ssh:// source. Import generates a public deploy key without fetching. A repository administrator must install it read-only at the source, then Verify / Refresh on the workspace settings page and explicitly adopt the candidate. Generic SSH requires known_hosts verified with the host administrator, not a blindly trusted scan. Do not reconfigure after installing the key: reconfiguration rotates it.</p>
+            <p className="text-ui-sm text-muted">Use GitHub HTTPS or a generic ssh:// source. Import generates a public deploy key without fetching. A repository administrator must install it read-only at the source, then choose Fetch branch and review the commit. Generic SSH requires known_hosts verified with the host administrator, not a blindly trusted scan. Do not reconfigure after installing the key: reconfiguration rotates it.</p>
             <Label className="block space-y-1">Pinned known_hosts (required for generic SSH)<Textarea value={knownHosts} onChange={(event) => setKnownHosts(event.target.value)} className="font-code text-ui-sm" /></Label>
           </>}
         </fieldset>
@@ -111,7 +111,7 @@ export function ImportRepositoryDialog({ client, onClose, onImported }: { client
           <p className="break-all">Accepted base: <code>{result.mirror.accepted_commit || 'None - adoption required before launch'}</code></p>
           {result.mirror.public_key && <><p>Install this read-only deploy key at the source, then continue to the workspace settings page to verify it:</p><pre className="overflow-auto whitespace-pre-wrap break-all">{result.mirror.public_key}</pre></>}
           {result.error && <p role="alert" className="whitespace-pre-wrap break-words text-state-failed">{result.error}</p>}
-          {result.created && <p>The workspace is retained even if fetch failed. Continue on this workspace's settings page to repair or refresh the source and explicitly adopt the reviewed generation; do not import again.</p>}
+          {result.created && <p>Continue to review the commit or retry a failed fetch. The workspace already exists; do not import again.</p>}
         </section>}
       </form>
       <DialogFooter className="border-t pt-3">

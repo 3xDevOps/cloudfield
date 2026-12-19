@@ -1135,6 +1135,8 @@ export const api = {
     call<{ workspace: Workspace }>('workspace.add', params).then(
       (r) => r.workspace,
     ),
+  workspaceOrigin: (workspaceID: string, origin: string) =>
+    call<{ workspace: Workspace }>('workspace.origin', { workspace_id: workspaceID, origin }).then((r) => r.workspace),
   workspaceBranches: (workspaceID: string, query?: string, page?: number) =>
     call<WorkspaceBranches>('workspace.branches', { workspace_id: workspaceID, query, page }),
   workspaceListFull: () =>
