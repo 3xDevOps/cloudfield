@@ -185,7 +185,8 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 	}
 
 	// call makes one call on g's VM, through the machine's own service
-	// where direct is set: a controller is given no boot.
+	// where direct is set: a controller is given the first boot of a VM
+	// and no other.
 	call := func(g *kvmGuest, direct bool, id, op string, seq int64) *hostpb.CallReply {
 		t.Helper()
 		req := &hostpb.CallRequest{OpId: id, RunId: kvmRun, Generation: 1, Seq: seq, Op: op}
@@ -232,8 +233,8 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 		if v := state(g); v.Booted || v.Boots != 0 {
 			t.Fatalf("%s: a VM that was made and not started: booted %t, %d boots", team, v.Booted, v.Boots)
 		}
-		if reply = call(g, true, "op-boot", "boot", 3); reply.GetStatus() != hostcall.StatusDone || reply.GetRepeat() {
-			t.Fatalf("%s: the boot: status %q, repeat %t", team, reply.GetStatus(), reply.GetRepeat())
+		if reply = call(g, false, "op-boot", "boot", 3); reply.GetStatus() != hostcall.StatusDone || reply.GetRepeat() {
+			t.Fatalf("%s: the boot: status %q, repeat %t, %q", team, reply.GetStatus(), reply.GetRepeat(), reply.GetError())
 		}
 	}
 	ids := map[*kvmGuest]string{}
@@ -260,7 +261,7 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 	if err != nil || reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() || carries(reply) {
 		t.Fatalf("the create asked again: status %q, repeat %t, %v", reply.GetStatus(), reply.GetRepeat(), err)
 	}
-	if reply = call(first, true, "op-boot", "boot", 3); reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() {
+	if reply = call(first, false, "op-boot", "boot", 3); reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() {
 		t.Fatalf("the boot asked again: status %q, repeat %t", reply.GetStatus(), reply.GetRepeat())
 	}
 	if _, now := first.boots(1); now != ids[first] || state(first).Boots != 1 {
@@ -277,7 +278,10 @@ func TestKVMAStatementCreatesAVMThatBootsAgain(t *testing.T) {
 	if _, now := second.boots(1); now != ids[second] {
 		t.Fatal("the other team's guest did not run on through the stop")
 	}
-	if reply = call(first, true, "op-boot-again", "boot", 5); reply.GetStatus() != hostcall.StatusDone || reply.GetRepeat() {
+	if reply = call(first, false, "op-boot-second", "boot", 5); reply.GetStatus() != hostcall.StatusRefused || state(first).Boots != 1 {
+		t.Fatalf("a controller's boot of a VM that has started: status %q, %d boots", reply.GetStatus(), state(first).Boots)
+	}
+	if reply = call(first, true, "op-boot-again", "boot", 6); reply.GetStatus() != hostcall.StatusDone || reply.GetRepeat() {
 		t.Fatalf("the second boot: status %q, repeat %t", reply.GetStatus(), reply.GetRepeat())
 	}
 	written, now := first.boots(2)

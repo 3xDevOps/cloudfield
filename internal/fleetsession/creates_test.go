@@ -37,7 +37,13 @@ func newCreateHouse(t *testing.T) *house {
 // reopen stops the machine's agent and starts it again, ready for starts.
 func (h *house) reopen() {
 	h.t.Helper()
-	h.restart(func(*workercheck.VMRecord) {})
+	h.reopenOver(func(*workercheck.VMRecord) {})
+}
+
+// reopenOver is reopen over the checks' records as edit leaves them.
+func (h *house) reopenOver(edit func(record *workercheck.VMRecord)) {
+	h.t.Helper()
+	h.restart(edit)
 	if err := h.settings(h.s, 2); err != nil {
 		h.t.Fatal(err)
 	}

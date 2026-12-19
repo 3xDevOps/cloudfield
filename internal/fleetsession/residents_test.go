@@ -67,7 +67,19 @@ func (e *engine) Create(_ context.Context, spec runtime.Spec) error {
 	e.vms = append(e.vms, vm.VM{Key: spec.CreationKey})
 	return nil
 }
-func (e *engine) Start(_ context.Context, key string) error { return e.did("start", key) }
+func (e *engine) Start(_ context.Context, key string) error {
+	if err := e.did("start", key); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i := range e.vms {
+		if e.vms[i].Key == key {
+			e.vms[i].Booted, e.vms[i].Boots = true, e.vms[i].Boots+1
+		}
+	}
+	return nil
+}
 func (e *engine) Stop(_ context.Context, key string, _ time.Duration) error {
 	return e.did("stop", key)
 }
