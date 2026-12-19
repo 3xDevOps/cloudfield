@@ -1,0 +1,186 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+)
+
+// checkoutRescue optionally reads the checkout disks of a stopped VM
+// whose own guest does not answer. WithCheckoutRescue copies them into an
+// offline scratch VM of image, which runs no session process, and calls
+// visit with a context whose guest Git is that VM's, for this run only,
+// and the stopped VM's wake, which the rescue leaves as it is and holds
+// stopped. It answers nil, or visit's own error, only once the scratch VM
+// is gone; any other error says nothing of what visit read.
+type checkoutRescue interface {
+	WithCheckoutRescue(ctx context.Context, id runtime.ID, image string, visit func(context.Context, uint64) error) error
+}
+
+// rescueReadError is the failure of a rescue VM to read the checkouts.
+// Each rescue makes its own, which only that rescue's answer can wrap.
+type rescueReadError struct{ error }
+
+func (e *rescueReadError) Unwrap() error { return e.error }
+
+// rescueRelease is the save of the release intent of entry's stopped VM
+// cid when the VM failed to boot for it: a rescue VM of the stock image
+// reads its checkouts. Work it reads in full is recorded as the VM's
+// captured work, and the release goes on from it as from any capture: it
+// reports captured. Checkouts the rescue VM could not read are parked
+// whole: it returns the park. Anything else leaves the VM and its
+// checkouts as they are, to the release as the failed boot left it.
+func (s *Scheduler) rescueRelease(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID) (captured bool, park *needsPark) {
+	rescuer, ok := s.cfg.Runtime.(checkoutRescue)
+	image := s.cfg.DefaultStandardImage
+	if !ok || image == "" || intent.Kind != endKindReleasing || cid == "" || !s.capturing() || s.superCtx.Err() != nil {
+		return false, nil
+	}
+	s.mu.Lock()
+	releasing := s.runs[entry.runID] == entry && entry.releasingLocked()
+	s.mu.Unlock()
+	if !releasing {
+		return false, nil
+	}
+	r, err := s.cfg.Store.GetRun(ctx, entry.runID)
+	switch {
+	case err != nil:
+	case r.Spare || elsewhere(r) || !s.cfg.Git.IsVMCheckout(r.ID):
+		err = errors.New("scheduler: no local VM checkout to rescue")
+	default:
+		err = s.checkOperatorHold(ctx, r.ID)
+	}
+	if err != nil {
+		slog.Info("scheduler: no rescue of the sandbox's checkouts", "run", entry.runID, "error", err)
+		return false, nil
+	}
+	rescueCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(s.superCtx, cancel)()
+	var staged *stagedWork
+	var at time.Time
+	var read uint64
+	var readErr *rescueReadError
+	err = rescuer.WithCheckoutRescue(rescueCtx, cid, image, func(vctx context.Context, wake uint64) error {
+		if wake == 0 {
+			return errors.New("scheduler: the rescue named no wake of the stopped sandbox")
+		}
+		read, at = wake, s.cfg.Now().UTC()
+		c := artifact.Capture{Run: r.ID, Generation: r.VMGeneration, Wake: wake, At: at}
+		receipts, captureErr := s.capture.CaptureWork(vctx, r, c)
+		if captureErr != nil {
+			readErr = &rescueReadError{captureErr}
+			return readErr
+		}
+		staged = &stagedWork{run: r.ID, generation: r.VMGeneration, wake: wake, receipts: receipts}
+		return nil
+	})
+	switch {
+	case err == nil && staged != nil && rescueCtx.Err() == nil:
+		if err = s.adoptRescued(ctx, entry, intent, cid, r, staged, at); err == nil {
+			slog.Info("scheduler: a rescue VM read the sandbox's checkouts", "run", r.ID, "wake", staged.wake)
+			return true, nil
+		}
+	case readErr != nil && wrapsOnly(err, readErr) && rescueCtx.Err() == nil &&
+		!errors.Is(readErr, context.Canceled) && !errors.Is(readErr, context.DeadlineExceeded):
+		if park = s.rescuePark(r, readErr.error, read); park != nil {
+			slog.Info("scheduler: a rescue VM could not read the sandbox's checkouts; parking them", "run", r.ID, "error", readErr.error)
+			return false, park
+		}
+	case err == nil:
+		err = errors.New("scheduler: the rescue did not finish")
+	}
+	slog.Warn("scheduler: the rescue of the sandbox's checkouts did not finish; keeping the sandbox", "run", r.ID, "error", err)
+	return false, nil
+}
+
+// adoptRescued records staged, the work a rescue VM read of r's stopped
+// VM cid at at, as r's captured work with the state point of the same
+// wake, and makes the release intent one from it. Only the capture just
+// recorded is taken: an earlier one, or a record that failed, keeps the
+// VM.
+func (s *Scheduler) adoptRescued(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID, r *domain.Run, staged *stagedWork, at time.Time) error {
+	vm, ok := s.cfg.Runtime.(stoppedState)
+	if !ok {
+		return errors.New("scheduler: runtime cannot read a stopped sandbox")
+	}
+	visited := false
+	err := vm.WithStoppedState(ctx, cid, func(disk *os.File, wake uint64, clean bool) error {
+		visited = true
+		if wake != staged.wake {
+			return errors.New("scheduler: the sandbox ran since the rescue read it")
+		}
+		var point artifact.Point
+		if disk != nil {
+			var pointErr error
+			if point, pointErr = s.saveStatePoint(ctx, r, s.cfg.Now().UTC(), disk, wake, clean); pointErr != nil {
+				return pointErr
+			}
+		}
+		return s.acceptStaged(ctx, r, staged, point, wake)
+	})
+	if err == nil && !visited {
+		err = errors.New("scheduler: the sandbox is not stopped")
+	}
+	if err != nil {
+		return fmt.Errorf("record the rescued work: %w", err)
+	}
+	if !s.releaseCaptured(ctx, entry, intent, cid) {
+		return errors.New("scheduler: the rescued work is not usable")
+	}
+	receipts, err := s.captures.CapturedWork(ctx, r.ID)
+	fresh := err == nil && intent.Captured.Wake == staged.wake && intent.Captured.Generation == staged.generation
+	git := 0
+	for _, receipt := range receipts {
+		if receipt.Kind == "state" {
+			continue
+		}
+		git++
+		fresh = fresh && receipt.Wake == staged.wake && receipt.At.Equal(at)
+	}
+	if fresh && git == len(staged.receipts) && git > 0 {
+		return nil
+	}
+	intent.Captured = nil
+	s.updateEnd(entry, func(i *endIntent) { i.Captured = nil })
+	return errors.Join(errors.New("scheduler: the stored capture is not the one the rescue read"), err)
+}
+
+// rescuePark is the park of every checkout of r's VM stopped at wake,
+// whose work no guest could read for cause, when each checkout can be
+// kept as an image.
+func (s *Scheduler) rescuePark(r *domain.Run, cause error, wake uint64) *needsPark {
+	check, ok := s.images.(parkPreflight)
+	if !ok || s.parks == nil {
+		return nil
+	}
+	for _, key := range checkoutKeys(r) {
+		if err := check.CanFlattenVMCheckout(key); err != nil {
+			slog.Info("scheduler: the rescued checkouts cannot be kept as images", "run", r.ID, "checkout", key, "error", err)
+			return nil
+		}
+	}
+	return &needsPark{error: cause, generation: r.VMGeneration, wake: wake}
+}
+
+// wrapsOnly reports whether err is target, wrapped by nothing but single
+// errors: a joined error says more went wrong than target.
+func wrapsOnly(err, target error) bool {
+	for err != nil {
+		if err == target {
+			return true
+		}
+		if _, joined := err.(interface{ Unwrap() []error }); joined {
+			return false
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
+}

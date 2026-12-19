@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -15,9 +16,20 @@ type releaseVerifier interface {
 	VerifyReleaseWork(context.Context, *domain.Run) error
 }
 
+// needsPark asks for a park of a session's checkouts at generation, and
+// at wake when a rescue VM read them.
 type needsPark struct {
 	error
 	generation int64
+	wake       uint64
+}
+
+// request is the park need asks for, made at at.
+func (need *needsPark) request(at time.Time) *parkRequest {
+	return &parkRequest{
+		Generation: need.generation, Wake: need.wake, At: at.UTC(),
+		Reason: publicRunStatusReason(gitengine.ReasonText(need.error)),
+	}
 }
 
 type releaseWork struct {

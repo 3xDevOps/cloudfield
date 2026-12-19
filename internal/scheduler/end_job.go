@@ -353,16 +353,33 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	}
 	freeVM, saved := func() {}, true
 	defer func() { freeVM() }()
+	var rescuedPark *needsPark
 	if intent.Step == protocol.SandboxStepSave {
 		var stopped bool
+		var unanswered error
 		captured := (intent.Captured != nil || asleep && !spare) && s.releaseCaptured(ctx, entry, &intent, cid)
 		if !captured {
-			if freeVM, saved, stopped = s.saveForEnd(ctx, entry, &intent, cid, asleep, spare); stopped {
+			if freeVM, saved, stopped, unanswered = s.saveForEnd(ctx, entry, &intent, cid, asleep, spare); stopped {
 				return
+			}
+		}
+		if unanswered != nil {
+			if captured, rescuedPark = s.rescueRelease(ctx, entry, &intent, cid); captured || rescuedPark != nil {
+				saved = true
+			} else {
+				s.noBoot(ctx, entry, unanswered)
 			}
 		}
 		switch {
 		case intent.Timed != nil:
+		case rescuedPark != nil:
+			// The park, like a publish, follows only a removal on disk.
+			req := rescuedPark.request(s.cfg.Now())
+			if err := s.persistEnd(entry, func(i *endIntent) { i.Park, i.Step = req, protocol.SandboxStepRemove }); err != nil {
+				s.retryEnd(entry, fmt.Errorf("record the park: %w", err))
+				return
+			}
+			intent.Park, intent.Step = req, protocol.SandboxStepRemove
 		case captured:
 			// The publish may move branches: past it the VM never boots.
 			if err := s.persistEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove }); err != nil {
@@ -417,7 +434,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	}
 	if intent.Timed != nil && !removedBeforeRestart && intent.Park == nil && !committed {
 		var proven bool
-		if proven, startAfter = s.proveTimed(ctx, entry, *intent.Timed, cid, saved); !proven {
+		if proven, startAfter = s.proveTimed(ctx, entry, *intent.Timed, cid, saved, rescuedPark); !proven {
 			// A close can take over this job while the proof runs.
 			s.mu.Lock()
 			ending := s.runs[entry.runID] == entry && entry.end != nil && entry.end.Kind == endKindEnding
@@ -553,11 +570,13 @@ func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runti
 // cannot carry, booting a VM that does not run for it. freeVM lets go of
 // that boot once the VM is removed. saved is false when the VM did not
 // boot: the no-boot exit, which keeps the checkout. stopped is set when the
-// boot waits for host memory or the server stopped.
-func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID, asleep, spare bool) (freeVM func(), saved, stopped bool) {
+// boot waits for host memory or the server stopped. unanswered is the
+// failure of a released VM to boot, which the caller notes once no
+// rescue VM saved the work (rescueRelease).
+func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID, asleep, spare bool) (freeVM func(), saved, stopped bool, unanswered error) {
 	freeVM, saved = func() {}, true
 	if spare {
-		return freeVM, saved, false
+		return freeVM, saved, false, nil
 	}
 	run := entry.runID
 	vmCheckout := s.cfg.Git.IsVMCheckout(run)
@@ -583,6 +602,8 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 			freeVM, booted = release, true
 		case errors.Is(err, errEndWaits) || s.superCtx.Err() != nil:
 			stopped = true
+		case intent.Kind == endKindReleasing && errors.As(err, new(*captureBootFailure)):
+			saved, unanswered = false, err
 		default:
 			saved = false
 			s.noBoot(ctx, entry, err)
@@ -600,7 +621,7 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 			res = s.finalCommitPublish(ctx, run, msg)
 		}
 		if intent.Timed != nil && (res.commitErr != nil || res.publishErr != nil) {
-			return freeVM, false, false
+			return freeVM, false, false, nil
 		}
 		intent.Published = res.published
 		s.mu.Lock()
@@ -611,7 +632,7 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 		s.updateEnd(entry, func(i *endIntent) { i.Published = res.published })
 	}
 	if stopped {
-		return freeVM, saved, true
+		return freeVM, saved, true, unanswered
 	}
 	err := s.checkUncarried(ctx, run)
 	if errors.Is(err, guest.ErrVMNotRunning) && canBoot && boot() {
@@ -644,7 +665,7 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 			slog.Info("scheduler: keep the parked checkout images", "run", run, "error", err)
 		}
 	}
-	return freeVM, saved, stopped
+	return freeVM, saved, stopped, unanswered
 }
 
 var errBootHeld = errors.New("scheduler: capture boot on hold")

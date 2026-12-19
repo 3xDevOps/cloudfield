@@ -40,10 +40,13 @@ type checkoutParks interface {
 	UnselectParks(context.Context, domain.RunID, []domain.RunID) error
 }
 
+// Wake, when set, is the wake a rescue VM read the stopped VM at: the
+// park takes the checkouts only of the VM still stopped at it.
 type parkRequest struct {
 	Reason     string    `json:"reason,omitempty"`
 	Generation int64     `json:"generation"`
 	At         time.Time `json:"at"`
+	Wake       uint64    `json:"wake,omitempty"`
 }
 
 func checkoutKeys(r *domain.Run) []domain.RunID {
@@ -57,7 +60,7 @@ func checkoutKeys(r *domain.Run) []domain.RunID {
 // The runtime keeps the VM stopped until all receipts are durable.
 // At comes from the recorded intent so retries produce the same manifests.
 func (s *Scheduler) parkCheckouts(ctx context.Context, r *domain.Run, req parkRequest, wake uint64, clean bool) error {
-	if s.images == nil || s.parks == nil || r.VMGeneration != req.Generation || elsewhere(r) || wake == 0 {
+	if s.images == nil || s.parks == nil || r.VMGeneration != req.Generation || elsewhere(r) || wake == 0 || req.Wake != 0 && wake != req.Wake {
 		return errors.New("scheduler: cannot park the recorded sandbox")
 	}
 	keys := checkoutKeys(r)

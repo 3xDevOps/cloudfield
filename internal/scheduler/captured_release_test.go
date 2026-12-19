@@ -602,7 +602,7 @@ func TestATimedCapturedReleasePublishesOnlyPastItsLastCheck(t *testing.T) {
 			t.Fatal("captured work refused")
 		}
 		entry.end.StartAfter = true
-		if ok, _ := s.proveTimed(ctx, entry, seen, "vm", true); ok || entry.end != nil {
+		if ok, _ := s.proveTimed(ctx, entry, seen, "vm", true, nil); ok || entry.end != nil {
 			t.Fatalf("a release a person took back went on: %t", ok)
 		}
 		if len(f.git.published) != 0 || f.vm.boots != 0 {
@@ -618,7 +618,7 @@ func TestATimedCapturedReleasePublishesOnlyPastItsLastCheck(t *testing.T) {
 		if !s.releaseCaptured(ctx, entry, &intent, "vm") {
 			t.Fatal("captured work refused")
 		}
-		if ok, _ := s.proveTimed(ctx, entry, seen, "vm", true); !ok {
+		if ok, _ := s.proveTimed(ctx, entry, seen, "vm", true, nil); !ok {
 			t.Fatal("the checks of a timed captured release failed")
 		}
 		sc, err := s.readSidecar(f.run.ID)

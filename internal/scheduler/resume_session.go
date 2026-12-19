@@ -345,7 +345,7 @@ func (s *Scheduler) saveEarlierWork(entry *supervised, saving chan struct{}) boo
 	defer func() { freeVM() }()
 	if intent.Step == protocol.SandboxStepSave {
 		var stopped bool
-		if freeVM, _, stopped = s.saveForEnd(ctx, entry, &intent, cid, asleep, false); stopped {
+		if freeVM, _, stopped, _ = s.saveForEnd(ctx, entry, &intent, cid, asleep, false); stopped {
 			if s.superCtx.Err() == nil {
 				s.mu.Lock()
 				why := entry.end.BootError
