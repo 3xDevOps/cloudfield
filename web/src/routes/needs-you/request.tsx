@@ -389,15 +389,14 @@ function Reply({ item, onError, later, refused = false, onOpen, extra, note }: A
       setSending(false)
     }
   }
-  if (refused && !body) {
-    return (
-      <RequestActions extras={note}>
-        {extra}
-        <RequestAction label="Open" onClick={onOpen} />
-        {later}
-      </RequestActions>
-    )
-  }
+  const actions = (refused || later) && (
+    <RequestActions extras={note}>
+      {extra}
+      {refused && <RequestAction label="Open" onClick={onOpen} />}
+      {later}
+    </RequestActions>
+  )
+  if (refused && !body) return actions
   return (
     <form
       ref={form}
@@ -426,12 +425,7 @@ function Reply({ item, onError, later, refused = false, onOpen, extra, note }: A
         <RequestAction type="submit" label={sending ? (late ? stillWaiting : 'Sending…') : 'Send'} variant="secondary" className="h-10 coarse:h-11" disabled={refused || sending || !body.trim()} />
       </div>
       {refused && <p role="status" className="text-ui-sm text-muted">{noLongerAnswers}</p>}
-      {(refused || later) && (
-        <div className="flex min-w-0 items-center gap-2">
-          {refused && <RequestAction label="Open" onClick={onOpen} />}
-          {later}
-        </div>
-      )}
+      {actions}
     </form>
   )
 }

@@ -93,7 +93,7 @@ function Entry({ item, today }: { item: QuestionHistoryItem; today: boolean }) {
       <AgentGlyph agent={item.harness} className="mt-0.75 size-3.5" />
       <div className="flex min-w-0 flex-1 flex-col gap-1 text-ui-sm">
         <div className="flex min-w-0 items-start gap-2">
-          <Button variant="quiet" onClick={open} className="min-w-0 text-left font-medium whitespace-normal text-text">
+          <Button variant="quiet" onClick={open} className="min-w-0 shrink text-left font-medium whitespace-normal text-text">
             <span className="line-clamp-1">{item.title}</span>
           </Button>
           {today ? <RelativeTime at={item.closed_at} compact className="ml-auto shrink-0 text-muted tabular-nums" /> : (
@@ -259,7 +259,7 @@ export function History() {
           {days.map(({ day, items }) => (
             <section key={day} className="border-seam not-first:border-t">
               <h2 className="flex h-9 items-center px-3.5 text-eyebrow text-icon-faint">{day}</h2>
-              <ul className="divide-y divide-seam">{items.map((item) => <Entry key={item.question.id} item={item} today={day === 'Today'} />)}</ul>
+              <ul>{items.map((item) => <Entry key={item.question.id} item={item} today={day === 'Today'} />)}</ul>
             </section>
           ))}
         </div>

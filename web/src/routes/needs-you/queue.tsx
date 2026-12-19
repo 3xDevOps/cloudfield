@@ -18,7 +18,7 @@ export function useQueued(key: string) {
     held,
     item: queue ? { 'data-queue-key': key, onFocus: () => queue.onCurrent(key) } : {},
     later: queue && (
-      <Button variant="ghost" size="sm" className="ml-auto" aria-keyshortcuts={held ? 'Escape' : undefined} onClick={() => queue.onLater(key)}>
+      <Button variant="ghost" size="sm" className="ml-auto max-md:flex-none!" aria-keyshortcuts={held ? 'Escape' : undefined} onClick={() => queue.onLater(key)}>
         Later
         {held && <Kbd aria-hidden className="coarse:hidden">Esc</Kbd>}
       </Button>

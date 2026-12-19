@@ -17,6 +17,7 @@ import { useSecondsUntil } from '@/lib/hooks'
 import { clockTime, message } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import type { AttentionItem, AttentionQuestion } from '@/lib/types'
+import { cn } from '@/lib/utils'
 import { refreshAttention } from '@/routes/needs-you/attention'
 import { Held, Outcome, useQueued } from '@/routes/needs-you/queue'
 import { runRoute } from '@/routes/run/views'
@@ -160,10 +161,23 @@ function Flags({ question: q }: { question: AttentionQuestion }) {
   )
 }
 
-/** What the person sees of a question besides its options: the Assistant's view when it picks none, what it went ahead with, and what an ended session does with an answer. */
-function Facts({ question: q, wentAhead }: { question: AttentionQuestion; wentAhead: boolean }) {
+/**
+ * What the person sees of a question besides its options: the Assistant's view when it picks none, what it went ahead
+ * with, and what an ended session does with an answer. Without option `rows`, the pick, the Assistant's pick and the
+ * default their tags would carry are lines here.
+ */
+function Facts({ question: q, wentAhead, rows }: { question: AttentionQuestion; wentAhead: boolean; rows: boolean }) {
+  const mine = recommended(q, q.recommends)
   const lines = [
-    recommended(q, q.recommends) === 'none' && <><AssistantMark />Your Assistant recommends none of the options</>,
+    !rows && q.pick && <span>Its pick: <span className="text-text">{optionLabel(q, q.pick)}</span>{q.reason && ` / ${q.reason}`}</span>,
+    mine === 'none' && <><AssistantMark />Your Assistant recommends none of the options</>,
+    !rows && mine && mine !== 'none' && <><AssistantMark /><span>Your Assistant recommends: <span className="text-text">{mine.label}</span></span></>,
+    !rows && q.default && !wentAhead && (
+      <span>
+        Default: <span className="text-text">{optionLabel(q, q.default)}</span>
+        {q.deadline && <>, taken at {clockTime(q.deadline)} (<RelativeTime at={q.deadline} />) if nobody answers</>}
+      </span>
+    ),
     q.default && wentAhead && <span>Went ahead with: <span className="text-text">{optionLabel(q, q.default)}</span></span>,
     q.ended && !wentAhead && (q.to_parent ? 'The session ended: your answer goes to its parent session.' : 'The session ended: nothing reads an answer now. Launch a follow-up session with your answer, or dismiss the question.'),
     q.ended && wentAhead && 'The session ended, so it takes no other answer now.',
@@ -319,7 +333,7 @@ export function AskCard({ item, wentAhead = false, focused = false, onAnswerAgai
   const actions = (
     <>
       {wentAhead && !again && !done && !holder && q.answers && <RequestAction label="Send a different answer" onClick={() => (onAnswerAgain ? onAnswerAgain() : setAgain(true))} />}
-      <RequestAction label="Open session" variant="quiet" onClick={open} />
+      <RequestAction label="Open session" variant="quiet" className="max-md:flex-none!" onClick={open} />
       {queued.later}
     </>
   )
@@ -344,9 +358,9 @@ export function AskCard({ item, wentAhead = false, focused = false, onAnswerAgai
         badge={wentAhead ? <Badge>Went ahead</Badge> : <StateBadge tone="needs-you">Question</StateBadge>}
         description={(
           <>
-            <span>{item.reason}</span>
-            <Clamped className="mt-1.5 max-h-[8lh]"><p className="text-ui break-words whitespace-pre-wrap text-text">{q.text}</p></Clamped>
-            <Facts question={q} wentAhead={wentAhead} />
+            {!wentAhead && <span>{item.reason}</span>}
+            <Clamped className={cn('max-h-[8lh]', !wentAhead && 'mt-1.5')}><p className="text-ui break-words whitespace-pre-wrap text-text">{q.text}</p></Clamped>
+            <Facts question={q} wentAhead={wentAhead} rows={answers} />
           </>
         )}
         footer={(

@@ -273,6 +273,11 @@ describe('Needs you cards', () => {
     expect(card.getByRole('textbox')).toHaveProperty('value', 'carry on')
     expect(card.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true)
     expect(card.getByText('A message no longer answers what this session needs. Open it instead.')).toBeDefined()
+
+    const behind = 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.'
+    act(() => useAttention.setState({ items: [{ ...base, kind: 'needs-input', run_id: 'run_q', title: 'read the report', stalled: 'message-behind-turn', reason: behind }] }))
+    expect(await card.findByRole('button', { name: 'Interrupt', description: 'Interrupting the turn also stops the subagents it started.' })).toBeDefined()
+    expect(card.getByRole('textbox')).toHaveProperty('value', 'carry on')
   })
 
   it('reviews a permission in Chat and keeps the chosen tab', async () => {
@@ -449,12 +454,25 @@ describe('Needs you keys', () => {
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(order(cards)).toEqual(['run_b', 'run_c', 'run_a'])
     expect(held(cards)).toBe(0)
+    expect(document.activeElement).toBe(cards.getAllByRole('listitem')[0])
     expect(respond).not.toHaveBeenCalled()
     fireEvent.keyDown(window, { key: '2' })
     await waitFor(() => expect(respond).toHaveBeenCalledWith('run_b', 'req_run_b', 'deny'))
     expect(respond).toHaveBeenCalledOnce()
     fireEvent.click(within(cards.getAllByRole('listitem')[1]!).getByRole('button', { name: /^Later/ }))
     expect(order(cards)).toEqual(['run_b', 'run_a', 'run_c'])
+  })
+
+  it('answers no request out of sight: a digit on Past questions sends nothing', async () => {
+    const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue({ status: 'answered' })
+    const history = vi.spyOn(api, 'questionHistory').mockResolvedValue({ items: [] })
+    onTestFinished(() => [respond, history].forEach((spy) => spy.mockRestore()))
+    const cards = await showNeedsYou([ask('run_a'), ask('run_b')])
+    act(() => useStore.getState().navigate('needs-you', { tab: 'history' }))
+    await screen.findByText('No past questions yet')
+    fireEvent.keyDown(window, { key: '1' })
+    expect(held(cards)).toBe(-1)
+    expect(respond).not.toHaveBeenCalled()
   })
 })
 

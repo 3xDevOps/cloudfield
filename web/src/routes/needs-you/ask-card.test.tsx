@@ -142,13 +142,16 @@ describe('a session\'s question in Needs you', () => {
     expect(shown?.textContent).toContain(uncertain)
   })
 
-  it('offers no answer while another member controls the session', async () => {
-    const { cards } = await showNeedsYou([ask('run_a', question({}))])
+  it('offers no answer while another member controls the session, and still says its pick, the Assistant\'s and the default', async () => {
+    const { cards } = await showNeedsYou([ask('run_a', question({ recommends: 'wait' }))])
     useStore.getState().upsertRun(run({ id: 'run_a', controller_member_id: bob.id }))
     const card = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))
     expect(await card.findByText(/controls this session, so the question is theirs to answer/)).toBeDefined()
     expect(card.queryByRole('button', { name: 'Answer: Merge now' })).toBeNull()
     expect(card.getByRole('button', { name: 'Open session' })).toBeDefined()
+    expect(card.getByText(/^Its pick:/).textContent).toBe('Its pick: Merge now / checks are green')
+    expect(card.getByText(/^Your Assistant recommends:/).textContent).toBe('Your Assistant recommends: Wait for the review')
+    expect(card.getByText(/^Default:/).textContent).toMatch(/^Default: Wait for the review, taken at .+ if nobody answers$/)
   })
 
   it('launches a follow-up with the answer, or dismisses, a question nothing reads since its session ended', async () => {
@@ -260,6 +263,8 @@ describe('went ahead on their default', () => {
     expect(live.queryByRole('button', { name: 'Send a different answer' })).toBeNull()
     const card = within(section.getByRole('group', { name: 'session run_d: Merge #12 now?' }))
     expect(card.getByText(/Went ahead with:/)).toBeDefined()
+    expect(card.queryByText(/Went ahead on its default/)).toBeNull()
+    expect(card.getByText(/^Its pick:/).textContent).toBe('Its pick: Merge now / checks are green')
     expect(card.queryByRole('button', { name: 'Answer: Merge now' })).toBeNull()
     fireEvent.click(card.getByRole('button', { name: 'Send a different answer' }))
     expect(card.queryByRole('button', { name: 'Answer: Wait for the review' })).toBeNull()

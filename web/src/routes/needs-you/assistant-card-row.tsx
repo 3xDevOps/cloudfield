@@ -22,7 +22,7 @@ export function AssistantCardRow({ item, card }: { item: AttentionItem; card: No
         className={listedRequest(queued.held)}
         avatar={<IconTile aria-hidden className="size-8"><Sparkles className="size-4" /></IconTile>}
         title={item.title}
-        source={<span className="min-w-0 truncate">The Assistant asks for your approval / expires <RelativeTime at={card.expires_at} /></span>}
+        source={<span className="min-w-0">The Assistant asks for your approval / expires <RelativeTime at={card.expires_at} /></span>}
         badge={<StateBadge tone="needs-you">Approval</StateBadge>}
         description={(
           <>

@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { IconTile } from '@/components/ui/icon-tile'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { listedRequest, RequestCard } from '@/components/ui/request-card'
+import { StateBadge } from '@/components/ui/status-dot'
 import { clockTime } from '@/lib/format'
 import type { AttentionItem, QuestionPicture } from '@/lib/types'
 import { onWorkspaceLost } from '@/routes/needs-you/ask-card'
@@ -187,8 +188,13 @@ export function DecisionGroupCard({ group, onOpen, onward }: {
         className={listedRequest(queued.held)}
         avatar={<IconTile aria-hidden className="size-8"><AgentGlyph agent={group.item.harness} colored className="size-4" /></IconTile>}
         title={group.name ?? group.item.title}
-        source={[group.name && group.item.title, workspace, tally].filter(Boolean).join(' / ')}
-        meta={group.item.since && <RelativeTime at={group.item.since} compact />}
+        source={(
+          <span className="min-w-0 break-words">
+            {group.item.since && <><RelativeTime at={group.item.since} />{' / '}</>}
+            {[group.name && group.item.title, workspace, tally].filter(Boolean).join(' / ')}
+          </span>
+        )}
+        badge={waiting.length > 0 ? <StateBadge tone="needs-you">Question</StateBadge> : undefined}
         footer={(
           <div className="flex flex-col border-t border-seam">
             {destinations.size === 1 && (

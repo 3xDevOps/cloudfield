@@ -104,7 +104,8 @@ expanded where the request is what the view is about (Home's preview panel, the 
   (`listedRequest`). The head names the session; the state badge at its trailing end names what is asked. The footer has
   no band of its own: it sits under the text, 44px in (`listedFooter`); on a phone the text and footer run the card's
   full width. A question ends with a field "Or answer in words…", then Open session and Later, whose `Esc` keycap shows
-  on the card in hand.
+  on the card in hand. On a phone the footer's bordered actions share its width; Open session and Later keep their own,
+  at its leading and trailing edges.
 - A question lists its options as those rows; the agent's own pick is tagged; the last row takes your own words.
   Decline sits in the footer. A form lays out its fields as in [forms.md](forms.md#form-layout); its Accept stays off
   until every required field is set.

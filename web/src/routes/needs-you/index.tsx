@@ -139,25 +139,29 @@ function useQueue(keys: string[], live: boolean) {
   const ordered = [...keys.filter((key) => !later.includes(key)), ...later.filter((key) => keys.includes(key))]
   const current = pick && ordered.includes(pick.key) ? pick.key : ordered[Math.min(pick?.index ?? 0, ordered.length - 1)]
   const hold = (key: string) => setPick({ key, index: ordered.indexOf(key) })
+  const card = (key: string) => [...list.current?.querySelectorAll<HTMLElement>('[data-queue-key]') ?? []].find((element) => element.dataset.queueKey === key)
   const show = (key: string | undefined) => {
     if (key === undefined) return
     hold(key)
-    const item = [...list.current?.querySelectorAll<HTMLElement>('[data-queue-key]') ?? []].find((element) => element.dataset.queueKey === key)
+    const item = card(key)
     item?.focus({ preventScroll: true })
     item?.scrollIntoView?.({ block: 'nearest' })
   }
   const move = (step: number) => show(ordered[Math.min(Math.max(ordered.indexOf(current ?? '') + step, 0), ordered.length - 1)])
   const putOff = (key: string) => {
-    const next = ordered.filter((other) => other !== key)
+    const rest = ordered.filter((other) => other !== key)
+    const next = rest[ordered.indexOf(key)] ?? rest[0] ?? key
     setLater((all) => [...all.filter((other) => other !== key), key])
-    setPick({ key: next[ordered.indexOf(key)] ?? next[0] ?? key, index: ordered.indexOf(key) })
+    if (card(key)?.contains(document.activeElement)) show(next)
+    setPick({ key: next, index: ordered.indexOf(key) })
   }
   useKeybindings('needs-you', live && current !== undefined ? {
     'needs-you-next': () => move(1),
     'needs-you-previous': () => move(-1),
     'needs-you-later': () => putOff(current),
   } : {})
-  return { ordered, list, queue: { current, onCurrent: hold, onLater: putOff } }
+  // Hidden under Past questions or an open decision, no card holds the keys, so a digit never answers one out of sight.
+  return { ordered, list, queue: { current: live ? current : undefined, onCurrent: hold, onLater: putOff } }
 }
 
 function NeedsYou() {
@@ -353,7 +357,8 @@ function NeedsYou() {
         opened && cn('[&_[data-actions]]:bg-canvas [&_[data-actions]]:shadow-[0_-2rem_1.5rem_-0.5rem_var(--color-canvas)]', pinnedActions, '[&_[data-actions]]:-bottom-6 [&_[data-actions]]:pb-9'),
       )}
     >
-      <div className={cn(column, 'flex flex-col gap-3 pt-3')}>
+      {/* An open decision takes the panel's width: its options sit beside the pictures from 48rem. */}
+      <div className={cn(column, opened && 'max-w-none', 'flex flex-col gap-3 pt-3')}>
         {top}
         {body}
       </div>
