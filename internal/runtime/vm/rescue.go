@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -61,16 +63,33 @@ var (
 	ErrRescueFailed = errors.New("vm runtime: the rescue VM failed")
 )
 
-// UnreadableCheckoutError reports checkout disks that a rescue VM, booted
-// and removed in full, could not serve: its guest found each of them and
-// could not mount its filesystem. Wake is the stopped VM's wake count,
+// RescueImageError is ErrRescueImage with the image the machine lacks.
+type RescueImageError struct {
+	Image string
+	Err   error
+}
+
+// RescueImageMissing lets a package that does not import this one read the
+// error through an interface.
+func (e *RescueImageError) RescueImageMissing() string { return e.Image }
+
+func (e *RescueImageError) Error() string { return fmt.Sprintf("%v: %v", ErrRescueImage, e.Err) }
+
+func (e *RescueImageError) Unwrap() []error { return []error{ErrRescueImage, e.Err} }
+
+// UnreadableCheckoutError reports checkouts that a rescue VM, booted and
+// removed in full, could not serve. Wake is the stopped VM's wake count,
 // which the rescue left as it was.
 type UnreadableCheckoutError struct {
 	Wake uint64
-	// Keys are the checkouts of those disks, each one of the stopped VM's
-	// record. The VM's other checkout disks mounted.
+	// Keys are the checkouts whose disks the guest found and could not
+	// mount, each one of the stopped VM's record; the VM's other checkout
+	// disks mounted. With no key, every disk mounted and the checkouts on
+	// them were still not read: the guest's git service refused to set them
+	// up, or the rescue's time ended under the visit, which Err then says
+	// with context.DeadlineExceeded.
 	Keys []string
-	// Err is what the guest said.
+	// Err is what the guest said, or how the visit ended.
 	Err error
 }
 
@@ -88,8 +107,8 @@ func (e *UnreadableCheckoutError) Unwrap() error { return e.Err }
 
 // rescueKind is the rescue VM's row: its name, the one such VM a machine
 // has, and its lifetime, which a rescue has from its turn to the removal
-// of its VM.
-func rescueKind() vmkind.Entry {
+// of its VM. Tests shorten the lifetime.
+var rescueKind = func() vmkind.Entry {
 	k, _ := vmkind.Of(vmkind.Rescue)
 	return k
 }
@@ -188,8 +207,9 @@ func (r *Runtime) CheckReleaseGuest(ctx context.Context, id runtime.ID) error {
 //
 // The result is nil or the visit's own error only when the visit ran to
 // its end in a rescue VM that lasted and was then removed in time.
-// Otherwise it is an *UnreadableCheckoutError or wraps one of the
-// ErrRescue errors.
+// Otherwise it is an *UnreadableCheckoutError or a *RescueImageError,
+// itself and unwrapped, or wraps one of the ErrRescue errors. It is an
+// *UnreadableCheckoutError only once the rescue VM is removed.
 func (r *Runtime) WithCheckoutRescue(ctx context.Context, id runtime.ID, image string, visit func(ctx context.Context, wake uint64) error) error {
 	key, ok := vmKey(id)
 	if !ok {
@@ -226,7 +246,7 @@ func (e *engine) rescue(ctx context.Context, key, image string, visit func(conte
 	}
 	base, err := e.cfg.Images.LookupBase(image)
 	if errors.Is(err, runtime.ErrNotFound) {
-		return fmt.Errorf("%w: %w", ErrRescueImage, err)
+		return &RescueImageError{Image: image, Err: err}
 	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrRescueFailed, err)
@@ -235,7 +255,7 @@ func (e *engine) rescue(ctx context.Context, key, image string, visit func(conte
 		return fmt.Errorf("%w: remove the last rescue VM: %w", ErrRescueFailed, err)
 	}
 
-	visited, lasted := false, false
+	visited, lasted, timedOut := false, false, false
 	var visitErr error
 	rec, pins, err := e.newRescue(work, kind, end, image, base, src)
 	if err != nil {
@@ -251,6 +271,9 @@ func (e *engine) rescue(ctx context.Context, key, image string, visit func(conte
 		up, stop, _ := e.whileUp(work, rec.Key)
 		visitErr = visit(context.WithValue(up, rescueGitKey{}, bound), src.WakeCount)
 		visited, lasted = true, up.Err() == nil
+		// Only the rescue's own time counts: a caller that gave up, or a
+		// rescue VM that stopped first, says nothing of the checkouts.
+		timedOut = errors.Is(context.Cause(up), context.DeadlineExceeded) && ctx.Err() == nil
 		stop()
 		bound.open.Store(false)
 	}
@@ -265,6 +288,8 @@ func (e *engine) rescue(ctx context.Context, key, image string, visit func(conte
 		return fmt.Errorf("%w: remove the rescue VM: %w (before that: %v)", ErrRescueFailed, endErr, err)
 	case err != nil:
 		return err
+	case timedOut:
+		return &UnreadableCheckoutError{Wake: src.WakeCount, Err: fmt.Errorf("the rescue's time ended under the visit: %w (the visit ended: %v)", context.DeadlineExceeded, visitErr)}
 	case !lasted:
 		return fmt.Errorf("%w: it stopped, or the rescue's time ended, under the visit (the visit ended: %v)", ErrRescueFailed, visitErr)
 	}
@@ -350,7 +375,15 @@ func (e *engine) endRescue(ctx context.Context) error {
 	case rec.Kind != vmkind.Rescue:
 		return fmt.Errorf("vm runtime: VM %s is not a rescue VM: its record says %q", name, rec.Kind)
 	}
-	return e.destroy(ctx, name)
+	if err = e.destroy(ctx, name); err != nil {
+		return err
+	}
+	// destroy leaves a rescue VM's record, so that one cut short before the
+	// folder was gone is finished here by the next.
+	if err = os.Remove(e.recordPath(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("vm runtime: remove VM %s: %w", name, err)
+	}
+	return nil
 }
 
 // newRescue makes the rescue VM for src, to end at end: its record first,
@@ -447,8 +480,9 @@ var cloneDisk = func(src, dst string) (err error) {
 // rec's checkouts. It is no boot of a session: nothing is asked of the
 // server's record of the checkouts, and the guest starts no process. A
 // guest that came up and said which checkout disks it cannot mount is an
-// *UnreadableCheckoutError with wake; every other failure is
-// ErrRescueFailed.
+// *UnreadableCheckoutError with wake and their keys, and one whose git
+// service refused to set the mounted checkouts up is one with no key;
+// every other failure is ErrRescueFailed.
 func (e *engine) bootRescue(ctx context.Context, rec *record, pins []string, wake uint64) (*guest.Git, error) {
 	failed := func(err error) error {
 		return fmt.Errorf("%w: %w", ErrRescueFailed, err)
@@ -493,6 +527,11 @@ func (e *engine) bootRescue(ctx context.Context, rec *record, pins []string, wak
 	setupCtx, cancel := context.WithTimeout(ctx, BootTimeout)
 	defer cancel()
 	if _, err = g.Setup(setupCtx, checkouts); err != nil {
+		// The guest's own answer: a call that timed out or did not arrive
+		// has another code.
+		if status.Code(err) == codes.FailedPrecondition {
+			return nil, &UnreadableCheckoutError{Wake: wake, Err: err}
+		}
 		return nil, failed(fmt.Errorf("set up the copies of the checkouts: %w%s", err, e.logTail(rec.Key)))
 	}
 	return g, nil
