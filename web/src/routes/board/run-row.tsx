@@ -1,0 +1,115 @@
+import { memo, useRef } from 'react'
+import { ProtectedMark } from '@/components/protected-mark'
+import { Slot } from '@/components/slots'
+import { Avatar } from '@/components/ui/avatar'
+import { CardControls, CardTitle } from '@/components/ui/card'
+import { Popover, PopoverAnchor } from '@/components/ui/popover'
+import { RelativeTime } from '@/components/ui/relative-time'
+import { Shimmer } from '@/components/ui/shimmer'
+import { StateBadge, StatusMark } from '@/components/ui/status-dot'
+import { cn } from '@/lib/utils'
+import { ReplyComposer, setReplying, useReply } from '@/routes/board/card-action'
+import { addsToGroup, ChildRunCounts, SessionActions, SessionAgent, SessionChanges, useSessionFacts } from '@/routes/board/run-card'
+import type { BoardCard } from '@/routes/board/selectors'
+import { useStore } from '@/store'
+
+/**
+ * Columns of a list row: the agent drops under 768px of list, the owner under 672px, the changes under 512px. The
+ * header row shares them. The last holds the plugins' controls, such as an overlap count, then the action and Resume.
+ */
+export const listColumns = {
+  agent: 'w-34 @max-3xl:hidden',
+  owner: 'w-30 @max-2xl:hidden',
+  changes: 'w-22 justify-end text-right @max-lg:hidden',
+  age: 'w-10 justify-end text-right',
+  actions: 'w-48 justify-end @max-lg:w-auto',
+}
+
+/** The list's column names, over its first group. */
+export function ListHeader() {
+  return (
+    <div aria-hidden className="flex h-9 items-center gap-3 border-b border-seam pr-2 pl-2.5 text-ui-sm text-icon-faint @max-lg:hidden">
+      <span className="min-w-0 flex-1 truncate pl-6.5">Session</span>
+      <span className={cn('truncate', listColumns.agent)}>Agent</span>
+      <span className={cn('truncate', listColumns.owner)}>Owner</span>
+      <span className={cn('flex truncate', listColumns.changes)}>Changes</span>
+      <span className={cn('flex truncate', listColumns.age)}>Age</span>
+      <span className={listColumns.actions} />
+    </div>
+  )
+}
+
+/** A session as a two-line row of the list: what the board card says, in columns. */
+export const RunRow = memo(function RunRow({ card, agentName }: { card: BoardCard; agentName?: string }) {
+  const { run } = card
+  const navigate = useStore((s) => s.navigate)
+  const replying = useReply((s) => s.reply?.runId === run.id)
+  const rowRef = useRef<HTMLElement>(null)
+  const facts = useSessionFacts(card)
+  const needsYou = card.group === 'needs-you'
+
+  return (
+    <Popover open={replying} onOpenChange={(open) => setReplying(run.id, open)}>
+      <PopoverAnchor asChild>
+        <article
+          ref={rowRef}
+          data-run-id={run.id}
+          data-selected={replying || undefined}
+          className={cn(
+            'group/card relative flex min-h-13 min-w-0 items-center gap-3 rounded-control py-2 pr-2 pl-2.5 transition-colors motion-reduce:transition-none coarse:min-h-15.5',
+            replying ? 'bg-selection' : 'hover:bg-hover',
+          )}
+        >
+          <StatusMark tone={facts.tone} mark={facts.mark} label={facts.label} className="self-center" />
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <CardTitle onOpen={() => navigate('run', { runId: run.id })} className="line-clamp-1 after:rounded-control">{facts.title}</CardTitle>
+              {run.protected && <ProtectedMark />}
+            </div>
+            <div title={facts.sentence} className="flex h-4.5 min-w-0 items-center gap-2 text-ui-sm">
+              {addsToGroup(card, facts.label) && <StateBadge tone={facts.tone} mark={facts.mark}>{facts.label}</StateBadge>}
+              {facts.description && (facts.live ? <Shimmer text={facts.description} className="block min-w-0 truncate" /> : (
+                <span className={cn('min-w-0 truncate', needsYou ? 'text-text' : 'text-muted')}>{facts.description}</span>
+              ))}
+              {card.workspaceName && <span className="max-w-1/3 shrink-0 truncate text-muted">{card.workspaceName}</span>}
+              {card.childRuns && <span className="shrink-0 text-muted"><ChildRunCounts summary={card.childRuns} /></span>}
+            </div>
+          </div>
+          <span className={cn('flex min-w-0 items-center gap-1.5 text-ui-sm text-muted', listColumns.agent)}>
+            <SessionAgent card={card} agentName={agentName} />
+            <span className="truncate" aria-hidden>{agentName ?? run.harness}</span>
+          </span>
+          <span className={cn('flex min-w-0 items-center gap-1.5 text-ui-sm text-muted', listColumns.owner)}>
+            {facts.owner && (
+              <>
+                <Avatar name={facts.owner.name} color={facts.owner.color} />
+                <span className="truncate" aria-hidden>{facts.owner.name}</span>
+              </>
+            )}
+          </span>
+          <span className={cn('flex text-ui-sm text-muted', listColumns.changes)}>
+            <SessionChanges runId={run.id} className="truncate" />
+          </span>
+          <span className={cn('flex text-ui-sm text-muted tabular-nums', listColumns.age)}>
+            <RelativeTime compact at={facts.since} />
+          </span>
+          <span className={cn('flex items-center gap-2', listColumns.actions)}>
+            {/* Beside the action, not under the title, where its finger-sized target would cover the title. */}
+            <CardControls className="shrink-0 text-ui-sm empty:hidden">
+              <Slot name="card:meta" run={run} />
+            </CardControls>
+            <SessionActions card={card} facts={facts} onReply={() => setReplying(run.id, true)} />
+          </span>
+        </article>
+      </PopoverAnchor>
+      {replying && (
+        <ReplyComposer
+          card={card}
+          title={facts.title}
+          onDone={() => setReplying(run.id, false)}
+          returnFocus={() => rowRef.current?.querySelector<HTMLElement>('[data-card-open]')?.focus()}
+        />
+      )}
+    </Popover>
+  )
+})

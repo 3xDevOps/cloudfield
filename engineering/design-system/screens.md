@@ -18,28 +18,45 @@ Every session in the chosen workspace by state, so a person sees what needs them
 - **Template:** Board ([layout.md](layout.md#page-templates)); Home is the landing page. Toolbar: the workspace switcher
   as first crumb, the view switch (Board, List, Map, Lanes), the owner filter.
 - **Summary row**, 12px under the toolbar and shared by every view: the Needs you and failed counts as
-  [filter chips](controls.md#filter-chips) with a chevron ("4 need you", "1 failed") that open what they count,
-  "3 working / 1 paused" in `text-ui-sm` `text-muted`, the `U` keycap with "next that needs you", then the view's own
-  options at the trailing end. It is Home's own row, not a frame status bar.
+  [filter chips](controls.md#filter-chips) with a chevron ("4 need you", "1 failed") that list what they count, merge
+  proposals among what needs you; picking one opens it where it is answered, or on Map brings it into view. Then the
+  Working mark with "3 working / 1 paused" in `text-ui-sm` `text-muted`, the `U` keycap with "next that needs you"
+  while single-key shortcuts are on, then the view's own options at the trailing end: on Map the session count, Show
+  older, Show archived and the workspace scope; on Lanes the session count, Show archived, Show, Show finished, Legend,
+  the grouping, the workspace scope and the time window. It is Home's own row, not a frame status bar.
 - **Board:** columns Needs you, Working, Finished, 12px under the summary row and 8px apart; every column folds. A
   [card](surfaces.md#cards): agent logo and title (two lines at most); what it asks or does, the live step shimmering;
   the [state badge](status-identity.md#state-badge) only where it adds to the column, age, `+a -d`, the owner's avatar
   when not yours, and one visible action.
 - **A column** is a well of `--chrome` inside the main panel ([foundations.md](foundations.md#surfaces)): 18px radius
   (the card's 14px plus its 4px inset), padding 3px 4px 4px, a 1px inner ring of `--text` at 3%; its cards sit 6px
-  apart. A 34px head holds a 28px fold button with the column's status mark, its name as a `text-eyebrow` in
-  `text-muted` and its count (the Needs you count in peach), then a `⋯` menu on Finished. Finished holds sub-groups
-  under `text-ui-xs` `--icon-faint` labels with counts: Failed (failed and interrupted), To review (Finished: review),
-  Done (the rest). Its foot holds 26px `quiet` buttons: "Show older (12)" and "Show archived (4)". A folded column is 42px
-  wide, its name running down it. An empty column says what lands there, with no button.
-- **The action** is the card's one action from [Actions by state](status-identity.md#actions-by-state). Only Answer and
-  Reply act inside Home; the side panel's preview answers the [request card](chat.md#request-cards) in place, in its
-  expanded layout.
-- **List** is grouped two-line rows, actions visible at rest. **Map** draws owner frames of session trees; live updates
-  never move a node or reset the camera. **Lanes** draws one [lane](surfaces.md#lanes) per session on a time axis.
-- **States:** While you were away tops the board only when something happened since the last visit, one row and one
-  action per event; Got it folds it. First run shows one start, a setup check and three suggested tasks, without view
-  switch or owner filter. Offline is one [banner](surfaces.md#banners-and-callouts) with the real error.
+  apart. A 34px head holds a 28px fold button with the column's status mark (still), its name as a `text-eyebrow` in
+  `text-muted` and its count (the Needs you count in peach, absent at zero), then a `⋯` menu on Finished (Archive
+  finished sessions…). Finished holds sub-groups under `text-ui-xs` `--icon-faint` labels with counts: Failed (failed and
+  interrupted), To review (Finished: review), Done (the rest); a card's badge never repeats its sub-group. Its foot holds
+  26px quiet buttons: "Show older (12)" and "Show archived (4)", which turns Finished into Archived until "Back to
+  Finished". A folded column is 42px wide, its name running down it. An empty column says what lands there ("Nothing
+  needs you", "Finished sessions show here"), with no button.
+- **The action** is the card's one action from [Actions by state](status-identity.md#actions-by-state): `primary` on a
+  card in the Needs you column, `secondary` elsewhere, with Resume beside it where the session can resume. Reply opens
+  a reply popover on the card (the message, Send, `⌘Enter`); every other action opens the session where it is answered,
+  a question in Needs you. `R` replies and `O` opens on a focused card.
+- **List** is grouped two-line rows under a header row (Session, Agent, Owner, Changes, Age): the status mark, the
+  title over the badge (where it adds to the group) and what the session does, then the agent's muted logo and name,
+  the owner when not yours, `+a -d`, the age, then any overlap count, the action and Resume, all visible at rest; a
+  control never sits under the title, where a finger-sized target would cover it. Columns drop as the list
+  narrows: Agent under 768px, Owner under 672px, Changes under 512px. Groups (Needs you, Finished: review, Working,
+  Finished) fold with a chevron; Finished starts folded. Under 648px of page, Board draws this list.
+- **Map** draws owner frames of session trees in a `--chrome` well; each session is the board card at a fixed size,
+  its badge always shown, with its subsessions' fold. Zoom out, the zoom, zoom in and Fit float at the canvas's bottom
+  right. Live updates never move a node or reset the camera. **Lanes** draws one [lane](surfaces.md#lanes) per session
+  on a time axis; a status section's head is its column's mark, name and count.
+- **States:** loading shows two card-shaped [skeletons](surfaces.md#loading) per column after 200ms. With nothing
+  loaded and the server out of reach, one callout names the real error. A workspace with no sessions shows one framed
+  [empty state](surfaces.md#empty-states) with the one step that fills it (ask for access, add your repository, push
+  the base branch, set up an agent, start your first session) and Ask Cloudfield, without view switch or owner filter.
+  When the owner filter hides every session, the same framed state says whose sessions show and offers Show everyone's
+  sessions.
 
 ## Needs you
 

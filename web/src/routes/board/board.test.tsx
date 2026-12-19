@@ -176,10 +176,11 @@ describe('board columns', () => {
     const merge = cardOf('landed already')
 
     expect(merge.getByText('Merged')).toBeDefined()
-    expect(merge.getByRole('img', { name: 'Alice' })).toBeDefined()
-    await waitFor(() => expect(merge.getByText('Claude Code')).toBeDefined())
+    // The viewer's own session names no owner; the agent is its logo, named.
+    expect(merge.queryByRole('img', { name: 'Alice' })).toBeNull()
+    await waitFor(() => expect(merge.getByRole('img', { name: 'Claude Code' })).toBeDefined())
     expect(merge.queryByText(/Details|Protected|tui/)).toBeNull()
-    expect(merge.getAllByRole('button')).toHaveLength(1)
+    expect(merge.getAllByRole('button').map((button) => button.textContent)).toEqual(['landed already', 'Open'])
     expect(merge.getByRole('img', { name: 'Merged' }).closest('article')!.querySelector('p')).toBeNull()
   })
 
@@ -191,7 +192,7 @@ describe('board columns', () => {
     expect(column('Finished').getByText('wrapping up')).toBeDefined()
     expect(card.getByText('Closing')).toBeDefined()
     expect(card.getByText('Saving work')).toBeDefined()
-    expect(card.getAllByRole('button')).toHaveLength(1)
+    expect(card.getAllByRole('button').map((button) => button.textContent)).toEqual(['wrapping up', 'Open'])
   })
 
   it('adds the diff counts once a snapshot names them', () => {
@@ -594,10 +595,17 @@ describe('Needs you actions', () => {
     expect(api.assistantPrompt).not.toHaveBeenCalled()
   })
 
-  it('offers no action on Working and Finished cards', () => {
-    seed([working, merged])
+  it('offers Open as the one quiet action on Working and Finished cards, and Review on one to review', () => {
+    seed([working, merged, run({ id: 'run_ready', task: 'ready to look at', status: 'needs-attention', state: 'finished', review: 'ready' })])
     renderBoard()
-    expect(screen.queryByRole('button', { name: /^(Approve|Reply|Open)$/ })).toBeNull()
+    for (const task of ['still going', 'landed already']) {
+      const open = cardOf(task).getByRole('button', { name: 'Open' })
+      expect(open.className).toContain('bg-soft')
+      fireEvent.click(open)
+      expect(useStore.getState().route.name).toBe('run')
+    }
+    expect(cardOf('ready to look at').getByRole('button', { name: 'Review' }).className).toContain('bg-soft')
+    expect(screen.queryByRole('button', { name: /^(Approve|Reply)$/ })).toBeNull()
   })
 })
 
@@ -674,7 +682,7 @@ describe('Finished footer', () => {
     expect(await column('Finished').findByText('landed last month')).toBeDefined()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Show older (6)' })).toBeDefined())
 
-    fireEvent.click(screen.getByRole('button', { name: 'Archived (4)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show archived (4)' }))
     expect(api.runList).toHaveBeenLastCalledWith({ workspace_id: workspace.id, archived: true, top_level: true, ancestors: true })
     expect(await screen.findByText('filed last year')).toBeDefined()
     expect(screen.getByRole('button', { name: 'Show older (3)' })).toBeDefined()
@@ -690,7 +698,7 @@ describe('Finished footer', () => {
     renderBoard()
 
     expect(column('Finished').queryByText('already archived')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Archived (1)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show archived (1)' }))
     expect(cardOf('already archived').getByRole('button', { name: 'already archived' })).toBeDefined()
     expect(column('Finished').queryByText('landed already')).toBeNull()
 
@@ -711,7 +719,7 @@ describe('Finished footer', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Archive finished sessions…' }))
     const dialog = within(await screen.findByRole('dialog'))
     expect(await dialog.findByRole('link', { name: 'acme/shop#42' })).toBeDefined()
-    expect(within(dialog.getByRole('list', { name: 'Sessions to archive' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual([expect.stringMatching(/^landed alreadyMerged · /)])
+    expect(within(dialog.getByRole('list', { name: 'Sessions to archive' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual([expect.stringMatching(/^landed alreadyMerged \/ /)])
     fireEvent.click(dialog.getByRole('button', { name: 'Archive 1' }))
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Archived 1 session'))
@@ -740,11 +748,73 @@ describe('Finished footer', () => {
   })
 })
 
+describe('summary row and columns', () => {
+  const paused = run({ id: 'run_paused', task: 'on hold', status: 'running' })
+
+  it('counts what needs you, what failed, what works and what is paused, and opens a session from a count', async () => {
+    seed([stopped, working, paused, failed, merged])
+    useStore.setState({ pausedRuns: { [paused.id]: true } })
+    renderBoard()
+
+    expect(screen.getByText('1 working')).toBeDefined()
+    expect(screen.getByText('1 paused')).toBeDefined()
+    expect(screen.getByText('next that needs you')).toBeDefined()
+    await userEvent.click(screen.getByRole('button', { name: '1 failed' }))
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Sessions that failed' })).getByRole('button', { name: /broke/ }))
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: failed.id } })
+
+    onTestFinished(() => useStore.setState({ singleKeyShortcuts: true }))
+    act(() => useStore.setState({ singleKeyShortcuts: false }))
+    expect(screen.queryByText('next that needs you')).toBeNull()
+  })
+
+  it('lists a merge proposal under the needs you count, and leaves the count out when nothing needs you', async () => {
+    seed([working])
+    renderBoard()
+    expect(screen.queryByRole('button', { name: /need/ })).toBeNull()
+
+    act(() => useStore.setState({ mergeProposals: [proposal] }))
+    await userEvent.click(screen.getByRole('button', { name: '1 needs you' }))
+    expect(within(await screen.findByRole('dialog', { name: 'Sessions that need you' })).getByRole('button', { name: /Bob proposes merging their sign-ins/ })).toBeDefined()
+  })
+
+  it('folds a column to its head and opens it again', async () => {
+    seed([working])
+    renderBoard()
+    const head = screen.getByRole('button', { name: 'Working 1' })
+    await userEvent.click(head)
+    expect(head.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('still going')).toBeNull()
+    await userEvent.click(head)
+    expect(column('Working').getByText('still going')).toBeDefined()
+  })
+
+  it('splits Finished into Failed, To review and Done, each badge naming only what its group does not', () => {
+    const ready = run({ id: 'run_ready', task: 'ready to look at', status: 'needs-attention', state: 'finished', review: 'ready' })
+    seed([failed, ready, merged, run({ ...merged, id: 'run_done', task: 'all done', status: 'completed' })])
+    renderBoard()
+
+    expect(column('Finished').getAllByText(/^(Failed|To review|Done)$/).map((label) => label.textContent)).toEqual(['Failed', 'To review', 'Done'])
+    expect(cardOf('broke').queryByText('Failed')).toBeNull()
+    expect(cardOf('ready to look at').queryByText('Finished: review')).toBeNull()
+    expect(cardOf('all done').queryByText('Completed')).toBeNull()
+    expect(cardOf('landed already').getByText('Merged')).toBeDefined()
+  })
+
+  it('says what lands in an empty column', () => {
+    seed([working])
+    renderBoard()
+    expect(column('Needs you').getByText('Nothing needs you')).toBeDefined()
+    expect(column('Finished').getByText('Finished sessions show here')).toBeDefined()
+  })
+})
+
 describe('layouts', () => {
   it('offers List beside Board when the columns fit, and remembers it for the workspace', async () => {
     seed([working, merged])
     renderBoard()
-    expect(screen.queryByRole('button', { name: 'Finished 1' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Finished 1' }).getAttribute('aria-expanded')).toBe('true')
+    expect(cardOf('landed already')).toBeDefined()
 
     await userEvent.click(screen.getByRole('tab', { name: 'List' }))
     expect(useStore.getState().boardViews).toEqual({ [workspace.id]: 'list' })
@@ -768,7 +838,7 @@ describe('layouts', () => {
     const resize = sizedViewport(600, 100)
     let groupTop = 0
     const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      const group = this.parentElement?.getAttribute('aria-label') === 'Working' && this.firstElementChild?.tagName === 'UL'
+      const group = this.closest('section')?.getAttribute('aria-label') === 'Working' && this.firstElementChild?.tagName === 'UL'
       const top = group ? groupTop - this.closest('.overflow-y-auto')!.scrollTop : 0
       return { left: 0, top, width: 800, height: 100, right: 800, bottom: top + 100, x: 0, y: top, toJSON: () => ({}) }
     })
@@ -800,6 +870,9 @@ describe('empty board', () => {
     useStore.setState({ workspaces: {}, activeWorkspace: '' })
     renderBoard()
 
+    // The first run offers its one way in, with no views to switch and nobody's sessions to filter.
+    expect(screen.queryByRole('tablist', { name: 'Board view' })).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Session owner' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Add your repository' }))
     expect(useStore.getState().route.name).toBe('onboarding')
     expect(useStore.getState().onboardingStep).toBe('Repository')
@@ -813,7 +886,7 @@ describe('empty board', () => {
     renderBoard()
 
     expect(screen.getByRole('heading', { name: 'Ask for workspace access' })).toBeDefined()
-    expect(screen.getByText('A workspace is a repository and the branch your sessions start from. Ask the workspace owner or a super admin for access.')).toBeDefined()
+    expect(screen.getByText('Ask the workspace owner or a super admin for access.')).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Add your repository' })).toBeNull()
     await waitFor(() => expect(api.agentList).toHaveBeenCalled())
     expect(screen.queryByRole('button', { name: 'Set up an agent' })).toBeNull()
@@ -850,7 +923,7 @@ describe('empty board', () => {
     seed([])
     vi.mocked(api.workspaceMirrorStatus).mockResolvedValueOnce({ enabled: true, status: 'ready', branch: 'trunk', accepted_commit: 'a'.repeat(40) })
     renderBoard()
-    expect(await screen.findByRole('heading', { name: 'No sessions yet' })).toBeDefined()
+    expect(await screen.findByRole('heading', { name: 'Start your first session' })).toBeDefined()
     expect(api.filesTree).not.toHaveBeenCalled()
   })
 
@@ -889,7 +962,7 @@ describe('empty board', () => {
     expect(screen.getByRole('button', { name: 'Push your base branch' })).toBeDefined()
     expect(screen.getByText(/workspace has no repository yet/)).toBeDefined()
     await act(async () => recheck.resolve({ enabled: false }))
-    expect(await screen.findByRole('heading', { name: 'No sessions yet' })).toBeDefined()
+    expect(await screen.findByRole('heading', { name: 'Start your first session' })).toBeDefined()
   })
 
   it('shows any other base-branch check failure as an error', async () => {
@@ -950,7 +1023,7 @@ describe('empty board', () => {
     seed([])
     renderBoard()
 
-    expect(await screen.findByText('A session is one agent working on its own branch in its own sandbox, a container or virtual machine on the server.')).toBeDefined()
+    expect(await screen.findByText('A session is one agent on its own branch, in its own sandbox.')).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'New session' }))
     expect(useStore.getState().paletteDialog).toBe('launch')
   })
@@ -960,7 +1033,7 @@ describe('empty board', () => {
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.list', 'files.tree', 'agent.list'], ws: [] } })
     renderBoard()
 
-    expect(await screen.findByRole('heading', { name: 'No sessions yet' })).toBeDefined()
+    expect(await screen.findByRole('heading', { name: 'Start your first session' })).toBeDefined()
     expect(screen.queryByRole('button', { name: 'New session' })).toBeNull()
   })
 
@@ -990,7 +1063,7 @@ describe('map view', () => {
     seed([working, merged, archivedMerged, run({ id: 'other', task: 'other workspace', workspace_id: otherWorkspace.id })])
     renderBoard()
     await userEvent.click(screen.getByRole('tab', { name: 'Map' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Archived (1)' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Show archived (1)' }))
     expect(screen.getByRole('button', { name: working.task })).toBeDefined()
     expect(screen.getByRole('button', { name: archivedMerged.task })).toBeDefined()
     expect(screen.queryByRole('button', { name: merged.task })).toBeNull()
@@ -1065,8 +1138,8 @@ describe('lanes view', () => {
     await userEvent.keyboard('{Enter}')
     const dialog = await screen.findByRole('dialog', { name: /^waiting on you/ })
     expect(within(dialog).getByRole('button', { name: 'Reply' })).toBeDefined()
-    expect(within(dialog).getByText('Claude Code · Needs you', { exact: true })).toBeDefined()
-    expect(within(dialog).getByText(/^Created .+ · \S+ old$/)).toBeDefined()
+    expect(within(dialog).getByText('Claude Code / Needs you', { exact: true })).toBeDefined()
+    expect(within(dialog).getByText(/^Created .+ \/ \S+ old$/)).toBeDefined()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Open session' }))
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: stopped.id } })
   })
@@ -1080,7 +1153,7 @@ describe('lanes view', () => {
     vi.mocked(api.workspaceTimeline).mockResolvedValueOnce({ events: [sent], next_seq: 0, more: false })
     const tree = await openLanes()
     await waitFor(() => expect(document.querySelectorAll('[data-lane-mail] [data-mail]')).toHaveLength(2))
-    expect(document.querySelector('[data-lane-mail] [data-mail="sent"] title')?.textContent).toMatch(/^Message from still going to waiting on you · .* · 1 not acknowledged$/)
+    expect(document.querySelector('[data-lane-mail] [data-mail="sent"] title')?.textContent).toMatch(/^Message from still going to waiting on you \/ .* \/ 1 not acknowledged$/)
     expect(document.querySelectorAll('[data-lane-hairlines] [data-hairline]')).toHaveLength(1)
     expect(document.querySelector('[data-lane-hairlines]')?.getAttribute('class')).toContain('text-series-5/45')
     expect(document.querySelectorAll('[data-lane-edges] [data-edge="message"]')).toHaveLength(0)
@@ -1099,7 +1172,7 @@ describe('lanes view', () => {
     const dialog = await screen.findByRole('dialog', { name: /^still going/ })
     const messages = within(dialog).getByRole('region', { name: 'Messages' })
     expect(within(messages).getByText('Messages with 1 session')).toBeDefined()
-    expect(within(messages).getByRole('button', { name: /^→ Agent message · .* · not acknowledged$/ })).toBeDefined()
+    expect(within(messages).getByRole('button', { name: /^→ Agent message \/ .* \/ not acknowledged$/ })).toBeDefined()
     await userEvent.click(within(messages).getByRole('button', { name: 'waiting on you' }))
     await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toMatch(/^waiting on you.*received 1 from still going/))
   })
@@ -1421,10 +1494,10 @@ describe('lanes view', () => {
     expect(history.floor).toBe(Date.parse(mail(1002).time))
   })
 
-  it('says when nothing is in scope', async () => {
+  it('says when nothing is in scope', () => {
     seed([])
+    useStore.setState({ boardViews: { [workspace.id]: 'lanes' } })
     renderBoard()
-    await userEvent.click(screen.getByRole('tab', { name: 'Lanes' }))
     expect(screen.getByText('No sessions in this view.')).toBeDefined()
   })
 

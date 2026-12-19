@@ -1,22 +1,19 @@
 import { dequal } from 'dequal'
-import { memo, useMemo, useRef, useState } from 'react'
-import { ChevronDown } from '@/components/icons'
+import { memo, useRef, useState } from 'react'
+import { ChevronRight } from '@/components/icons'
 import { Slot } from '@/components/slots'
-import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Card, CardControls, CardTitle } from '@/components/ui/card'
 import { Popover, PopoverAnchor } from '@/components/ui/popover'
 import { RelativeTime } from '@/components/ui/relative-time'
+import { Shimmer } from '@/components/ui/shimmer'
 import { StateBadge, StatusMark } from '@/components/ui/status-dot'
-import { useCanResume } from '@/lib/resume'
-import { markOf, runLabel, stateName, stateTitle, stateWords, toneOf } from '@/lib/status'
-import { useClock } from '@/lib/clock'
 import { cn } from '@/lib/utils'
-import { CardActionButton, cardAction, ReplyComposer, ResumeButton } from '@/routes/board/card-action'
+import { ReplyComposer } from '@/routes/board/card-action'
+import { SessionActions, SessionAgent, SessionChanges, useSessionFacts } from '@/routes/board/run-card'
 import type { MapCard } from '@/routes/board/selectors'
 import { useStore } from '@/store'
-import { diffTotals, notCurrentLine } from '@/store/diff'
 
 interface FoldProps {
   unitKey: string
@@ -29,6 +26,7 @@ interface FoldProps {
   onFold: (unitKey: string, fold: boolean) => void
 }
 
+/** A session on the Map: the board card in a fixed box, with its state always named and its subsessions' fold. */
 export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwner, fold }: {
   card: MapCard
   agentName?: string
@@ -37,72 +35,38 @@ export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwne
 }) {
   const { run } = card
   const navigate = useStore((s) => s.navigate)
-  const snapshot = useStore((s) => s.diffs[run.id]?.snapshots[0])
-  const totals = useMemo(() => diffTotals(snapshot?.files), [snapshot])
   const [replying, setReplying] = useState(false)
   const cardRef = useRef<HTMLElement>(null)
-  const resumes = useCanResume(run)
-  const action = cardAction(card, resumes)
+  const facts = useSessionFacts(card)
   const needsYou = card.group === 'needs-you'
-  const label = runLabel(run)
-  const since = needsYou ? card.waitingSince : run.stateChangedAt
-  const now = useClock()
   const owner = card.owner?.display_name ?? run.member_id
 
   return (
     <Popover open={replying} onOpenChange={setReplying}>
       <PopoverAnchor asChild>
-        <Card ref={cardRef} data-run-id={run.id} selected={replying} className="h-full gap-0 bg-canvas p-2.5">
+        <Card ref={cardRef} data-run-id={run.id} selected={replying} className="h-full">
           <div className="flex min-w-0 items-start gap-2">
-            <span className="mt-0.5 flex size-5.5 shrink-0 items-center justify-center rounded-chip border border-seam bg-chrome">
-              <AgentGlyph agent={run.harness} />
-            </span>
-            <div className="min-w-0 flex-1">
-              <CardTitle className="line-clamp-1 break-all" onOpen={() => navigate('run', { runId: run.id })}>{label}</CardTitle>
-              <p className="truncate text-ui-xs text-muted">
-                {[agentName ?? run.harness, run.model, card.workspaceName].filter(Boolean).join(' · ')}
-              </p>
-            </div>
-            <StateBadge tone={toneOf(card)} mark={markOf(card)} title={stateTitle(card, since, now)} className="mt-0.5">
-              {stateName(card)}
-            </StateBadge>
+            <SessionAgent card={card} agentName={agentName} colored className="h-5" />
+            <CardTitle onOpen={() => navigate('run', { runId: run.id })}>{facts.title}</CardTitle>
           </div>
-          <p className={cn('mt-1.5 line-clamp-2 text-ui-sm break-words', needsYou ? 'text-text' : 'text-muted')}>
-            {stateWords(card, undefined, now).detail ?? card.reason}
-          </p>
-          <div className="mt-auto flex min-h-6 min-w-0 items-center gap-1.5 text-ui-sm text-muted">
-            <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-clip">
-              {showOwner && <Avatar name={owner} color={card.owner?.color} />}
-              {snapshot?.notCurrent ? (
-                <span className="shrink-0 text-state-failed" title={notCurrentLine(snapshot.notCurrent, now)}>Diff not current</span>
-              ) : snapshot?.truncated ? (
-                <span className="shrink-0 tabular-nums">{snapshot.files.length} files</span>
-              ) : (
-                totals && (
-                  <span className="shrink-0 tabular-nums">
-                    <span className="text-diff-add">+{totals.additions}</span>{' '}
-                    <span className="text-diff-del">−{totals.deletions}</span>
-                  </span>
-                )
-              )}
-              <RelativeTime compact at={since} className="shrink-0 tabular-nums" />
+          {facts.description && (facts.live ? <Shimmer text={facts.description} className="block truncate pl-5.25 text-ui-sm" /> : (
+            <p className={cn('truncate pl-5.25 text-ui-sm', needsYou ? 'text-text' : 'text-muted')}>{facts.description}</p>
+          ))}
+          <div className="mt-auto flex h-6.5 min-w-0 items-center gap-2 text-ui-sm text-icon-faint">
+            <StateBadge tone={facts.tone} mark={facts.mark} title={facts.sentence}>{facts.label}</StateBadge>
+            <span className="flex h-4.5 min-w-0 flex-1 flex-wrap items-center gap-x-2 overflow-hidden tabular-nums">
+              <RelativeTime compact at={facts.since} />
+              {card.workspaceName && <span className="max-w-full truncate">{card.workspaceName}</span>}
+              <SessionChanges runId={run.id} />
               <CardControls className="empty:hidden">
                 <Slot name="card:meta" run={run} />
               </CardControls>
             </span>
-            {action && (
-              <CardControls className="invisible shrink-0 group-focus-within/card:visible group-hover/card:visible coarse:visible">
-                <CardActionButton card={card} action={action} onReply={() => setReplying(true)} />
-              </CardControls>
-            )}
-            {resumes && (
-              <CardControls className="shrink-0">
-                <ResumeButton run={run} />
-              </CardControls>
-            )}
+            {showOwner && <Avatar name={owner} color={card.owner?.color} size="header" />}
+            <SessionActions card={card} facts={facts} onReply={() => setReplying(true)} />
             {fold && (
               <CardControls className="shrink-0">
-                <FoldButton label={label} {...fold} />
+                <FoldButton label={facts.title} {...fold} />
               </CardControls>
             )}
           </div>
@@ -111,7 +75,7 @@ export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwne
       {replying && (
         <ReplyComposer
           card={card}
-          title={label}
+          title={facts.title}
           onDone={() => setReplying(false)}
           returnFocus={() => cardRef.current?.querySelector<HTMLElement>('[data-card-open]')?.focus()}
         />
@@ -125,18 +89,18 @@ function FoldButton({ label, unitKey, childRuns, partial, hidden, hiddenNeedsYou
   return (
     <Button
       variant="ghost"
-      size="sm"
+      size="card"
       data-map-fold
       aria-expanded={!folded}
       aria-controls={controls}
       aria-label={folded ? `Expand the subsessions of ${label}, ${hidden} hidden` : `Collapse the subsessions of ${label}`}
-      className={cn('gap-1 px-1.5 tabular-nums', hiddenNeedsYou > 0 && 'text-state-needs-you')}
+      className={cn('gap-1 px-1.5 font-normal text-muted tabular-nums', hiddenNeedsYou > 0 && 'text-state-needs-you')}
       onClick={() => onFold(unitKey, !folded)}
     >
-      {hiddenNeedsYou > 0 && <StatusMark tone="needs-you" />}
+      {hiddenNeedsYou > 0 && <StatusMark tone="needs-you" size={12} />}
       {folded ? `+${hidden}` : partial ? `${childRuns} shown` : childRuns}
-      {hiddenNeedsYou > 0 && ` · ${hiddenNeedsYou} need you`}
-      <ChevronDown aria-hidden className={cn('size-3 transition-transform duration-100 motion-reduce:transition-none', folded && '-rotate-90')} />
+      {hiddenNeedsYou > 0 && <>{' '}<span className="text-icon-faint">/</span>{` ${hiddenNeedsYou} need you`}</>}
+      <ChevronRight aria-hidden className={cn('size-3 transition-transform duration-200 ease-standard motion-reduce:transition-none', !folded && 'rotate-90')} />
     </Button>
   )
 }

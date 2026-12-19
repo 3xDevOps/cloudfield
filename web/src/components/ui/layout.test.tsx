@@ -69,16 +69,20 @@ describe('StatTile', () => {
 })
 
 describe('EmptyState', () => {
-  it('draws its icon in a framed tile above the title', () => {
-    render(<EmptyState icon={<Bot />} title="No agents" action={<button type="button">Add</button>}>Nothing here.</EmptyState>)
-    const tile = document.querySelector('[data-slot="icon-tile"]')!
-    expect(tile.querySelector('svg')).not.toBeNull()
-    expect(tile.nextElementSibling!.textContent).toBe('No agents')
+  it('draws its icon in a circle above the title', () => {
+    render(<EmptyState icon={<Bot />} title="No agents" action={<button type="button">Add</button>}>Agents you install show here.</EmptyState>)
+    const circle = document.querySelector('[data-slot="empty-state-icon"]')!
+    expect(circle.className).toContain('rounded-full')
+    expect(circle.querySelector('svg')).not.toBeNull()
+    expect(circle.nextElementSibling!.textContent).toBe('No agents')
   })
 
-  it('draws no tile without an icon', () => {
+  it('draws no circle without an icon, and frames itself only on a page', () => {
     render(<EmptyState title="Nothing" />)
-    expect(document.querySelector('[data-slot="icon-tile"]')).toBeNull()
+    expect(document.querySelector('[data-slot="empty-state-icon"]')).toBeNull()
+    expect(document.querySelector('[data-slot="empty-state"]')!.className).not.toContain('rounded-card')
+    render(<EmptyState framed title="Framed" />)
+    expect(document.querySelectorAll('[data-slot="empty-state"]')[1].className).toContain('rounded-card')
   })
 })
 

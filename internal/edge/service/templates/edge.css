@@ -36,6 +36,7 @@
   --radius-chip: 5px;
   --radius-control: 8px;
   --radius-panel: 12px;
+  --radius-card: 14px;
 
   --duration-hover: 150ms;
   --ease-hover: ease;
@@ -387,12 +388,13 @@ form.confirm button { height: var(--control-lg); }
 .empty {
   padding: 48px 24px;
   border: 1px solid var(--seam);
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--text) 3%, transparent);
   text-align: center;
 }
 .empty h1, .empty h2 { font-size: var(--text-title); line-height: 24px; }
-.empty p { max-width: 384px; margin: 6px auto 0; color: var(--text-muted); }
-.empty .button { margin-top: 16px; }
+.empty p { max-width: 300px; margin: 6px auto 0; color: var(--text-muted); text-wrap: balance; }
+.empty .button { margin-top: 18px; }
 
 .tile {
   display: grid;

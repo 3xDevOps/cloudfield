@@ -11,17 +11,19 @@ import { clearDonePlan } from '@/lib/commands'
 import { idleArchivePlan } from '@/lib/idle-archive'
 import { useDelayed } from '@/lib/hooks'
 import { useKeybindings } from '@/lib/keybindings'
-import { groupLabel } from '@/lib/status'
+import { endedBadly, groupLabel } from '@/lib/status'
 import { BoardMap } from '@/routes/board/board-map'
+import { openCard } from '@/routes/board/card-action'
 import { Column, type Placeholder } from '@/routes/board/column'
 import { useCardGlide, useMoveGlide } from '@/routes/board/glide'
 import { BoardLanes } from '@/routes/board/lanes/board-lanes'
-import { MergeProposalCard } from '@/routes/board/merge-card'
+import { ListHeader } from '@/routes/board/run-row'
+import { quietToggle, SummaryRow } from '@/routes/board/summary'
 import { ProposalsReadError, useOpenProposals } from '@/routes/members/sign-ins'
 import { agentDisplayNames, useAgentList } from '@/routes/agents/use-agents'
 import { EmptyBoard } from '@/routes/board/empty-board'
 import { registerRoute } from '@/routes/registry'
-import { finishedRuns, useBoard, workspaceRuns, type BoardColumn } from '@/routes/board/selectors'
+import { finishedRuns, useBoard, workspaceRuns, type BoardCard, type BoardColumn } from '@/routes/board/selectors'
 import { useStore } from '@/store'
 import { useCapability, useOwnerFilter, useSelf, useStateContext } from '@/store/hooks'
 import { useOlderRuns } from '@/store/run-history'
@@ -90,21 +92,39 @@ export function Board() {
     setView(activeWorkspace, next)
   }
 
+  const navigate = useStore((s) => s.navigate)
+  const pick = (card: BoardCard) => (card.group === 'needs-you' ? openCard(card, navigate) : navigate('run', { runId: card.run.id }))
+  const working = column('working').cards
+  const paused = working.filter((card) => card.state === 'paused').length
+  const summary = (
+    <SummaryRow
+      needsYou={column('needs-you').cards}
+      merges={merges}
+      failed={column('finished').cards.filter((card) => endedBadly(card.state))}
+      failedLeft={olderFinished.failed}
+      working={working.length - paused}
+      paused={paused}
+      onPick={pick}
+    />
+  )
+  const notices = (
+    <div className="flex shrink-0 flex-col gap-2 empty:hidden">
+      {mergeError && <ProposalsReadError />}
+      <SysboxNudge />
+    </div>
+  )
+  // The first run shows its one way in, with no views to switch between and nobody's sessions to filter.
+  const firstRun = cardsLaidOut && hydrated && total === 0 && !hiddenByOwner
+
   let body: ReactNode
   if (layout === 'map' || layout === 'lanes') {
-    body = (
-      <>
-        {merges.length > 0 && (
-          <div aria-label="Merge proposals waiting for you" role="region" className="grid max-h-[40%] shrink-0 grid-cols-1 gap-2 overflow-y-auto border-b border-seam p-4 md:grid-cols-2 xl:grid-cols-3">
-            {merges.map((proposal) => <MergeProposalCard key={proposal.id} proposal={proposal} />)}
-          </div>
-        )}
-        {layout === 'map' ? <BoardMap agentNames={agentNames} /> : <BoardLanes agentNames={agentNames} />}
-      </>
-    )
+    body = layout === 'map'
+      ? <BoardMap agentNames={agentNames} merges={merges} notices={notices} />
+      : <BoardLanes agentNames={agentNames} merges={merges} notices={notices} />
   } else if (unreachable && total === 0) {
     body = (
-      <div className="p-4">
+      <div className="flex flex-col gap-3 px-4 pt-3">
+        {notices}
         <Callout role="alert" tone="failed" title="Cannot reach the server">
           {dead ? error : 'Retrying.'}
         </Callout>
@@ -112,7 +132,8 @@ export function Board() {
     )
   } else if (hydrated && total === 0) {
     body = (
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pt-3 pb-4">
+        {notices}
         <EmptyBoard agents={agentsError === null ? agents : 'unknown'} hiddenByOwner={hiddenByOwner} />
       </div>
     )
@@ -126,12 +147,13 @@ export function Board() {
         {(!listed || finished.cards.length > 0 || olderFinished.left > 0 || archivedCount > 0) && <Column
           column={finished}
           label={showArchived ? 'Archived' : undefined}
+          archived={showArchived}
           unread={(showArchived ? olderArchived : olderFinished).left}
           placeholder={placeholder}
           ownerHidden={ownerHidden}
           agentNames={agentNames}
           listScroll={list}
-          collapsible={layout === 'list'}
+          startsFolded={layout === 'list'}
           actions={!showArchived && <FinishedMenu />}
           footer={
             <FinishedFooter
@@ -145,10 +167,21 @@ export function Board() {
       </>
     )
     body = layout === 'board' ? (
-      <div className="flex min-h-0 flex-1 items-start gap-2 p-4">{groups}</div>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pt-3 pb-4">
+        {summary}
+        {notices}
+        <div className="flex min-h-0 flex-1 items-start gap-2">{groups}</div>
+      </div>
     ) : (
-      <div ref={listScroll} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4">
-        <div className="flex flex-col gap-2">{groups}</div>
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex shrink-0 flex-col gap-3 px-4 pt-3">
+          {summary}
+          {notices}
+        </div>
+        <div ref={listScroll} className="@container min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pt-1 pb-4">
+          <ListHeader />
+          <div className="flex flex-col gap-1">{groups}</div>
+        </div>
       </div>
     )
   }
@@ -157,14 +190,14 @@ export function Board() {
     <Tabs value={tab} onValueChange={choose} asChild>
       <div ref={areaRef} className="flex h-full min-w-0 flex-col">
         {/* A phone's header has room for the owner's avatar beside the view tabs, not their name. */}
-        <ViewHeader title="Home" titleAdornment={
+        <ViewHeader title="Home" titleAdornment={!firstRun && (
           <TabsList look="segmented" aria-label="Board view">
             <TabsTrigger value="board"><Columns3 />Board</TabsTrigger>
             {fits && <TabsTrigger value="list"><List />List</TabsTrigger>}
             <TabsTrigger value="map"><Network />Map</TabsTrigger>
             <TabsTrigger value="lanes"><ChartGantt />Lanes</TabsTrigger>
           </TabsList>
-        } actions={<OwnerFilter className="md:w-40 max-md:[&_[data-slot=owner-name]]:sr-only" />} />
+        )} actions={!firstRun && <OwnerFilter className="md:w-40 max-md:[&_[data-slot=owner-name]]:sr-only" />} />
         <TabsContent
           key={tab}
           value={tab}
@@ -174,8 +207,6 @@ export function Board() {
             if (!(event.relatedTarget instanceof Element && event.currentTarget.contains(event.relatedTarget))) setFocusedCard(null)
           }}
         >
-          {mergeError && <div className="shrink-0 px-4 pt-4"><ProposalsReadError /></div>}
-          <div className="shrink-0 px-4 pt-4 empty:hidden"><SysboxNudge /></div>
           {body}
           {focusedCard?.isConnected && <CardKeys card={focusedCard} />}
         </TabsContent>
@@ -228,15 +259,15 @@ function FinishedFooter({
   const toggle = archived > 0 || showingArchived
   if (!toggle && older.left === 0) return null
   return (
-    <div className="flex h-8 items-center gap-3 px-3">
+    <div className="flex items-center gap-0.5 pt-0.5">
       {older.left > 0 && (
-        <Button variant="link" size="sm" disabled={older.reading} onClick={older.more}>
+        <Button variant="ghost" size="card" className={quietToggle} busy={older.reading} onClick={older.more}>
           Show older ({older.left})
         </Button>
       )}
       {toggle && (
-        <Button variant="link" size="sm" aria-pressed={showingArchived} onClick={onToggleArchived}>
-          {showingArchived ? 'Back to Finished' : `Archived (${archived})`}
+        <Button variant="ghost" size="card" className={quietToggle} aria-pressed={showingArchived} onClick={onToggleArchived}>
+          {showingArchived ? 'Back to Finished' : `Show archived (${archived})`}
         </Button>
       )}
     </div>

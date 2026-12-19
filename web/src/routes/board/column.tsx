@@ -1,20 +1,40 @@
-import { useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useId, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { ChevronRight } from '@/components/icons'
 import { OwnerHiddenLine } from '@/components/owner-filter'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Button } from '@/components/ui/button'
 import { CountBadge } from '@/components/ui/count-badge'
 import { Skeleton } from '@/components/ui/skeleton'
+import { StatusMark, type Mark, type Tone } from '@/components/ui/status-dot'
+import { endedBadly, stateLabel } from '@/lib/status'
 import type { MergeProposal } from '@/lib/types'
+import { cn, focusRingInset } from '@/lib/utils'
 import { CardList, type CardEntry } from '@/routes/board/card-list'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { RunCard } from '@/routes/board/run-card'
-import type { BoardColumn } from '@/routes/board/selectors'
+import { RunRow } from '@/routes/board/run-row'
+import type { BoardCard, BoardColumn } from '@/routes/board/selectors'
 
 export type Placeholder = 'skeleton' | 'empty' | 'none'
 
+const heads: Record<BoardColumn['key'], { tone: Tone; mark: Mark; empty: string }> = {
+  'needs-you': { tone: 'needs-you', mark: 'ask', empty: 'Nothing needs you' },
+  working: { tone: 'working', mark: 'turn', empty: 'Running sessions show here' },
+  review: { tone: 'review', mark: 'finish', empty: 'Sessions to review show here' },
+  finished: { tone: 'done', mark: 'finish', empty: 'Finished sessions show here' },
+}
+
+/** Finished on the board, split so failures come first and the sessions to review before the rest. */
+function finishedGroups(cards: BoardCard[]): { label: string; repeats: string; cards: BoardCard[] }[] {
+  return [
+    { label: 'Failed', repeats: stateLabel.failed, cards: cards.filter((card) => card.group !== 'review' && endedBadly(card.state)) },
+    { label: 'To review', repeats: stateLabel.ready, cards: cards.filter((card) => card.group === 'review') },
+    { label: 'Done', repeats: stateLabel.completed, cards: cards.filter((card) => card.group !== 'review' && !endedBadly(card.state)) },
+  ].filter((group) => group.cards.length > 0)
+}
+
 /**
- * One status group in a `bg-chrome` well. On the board it is a column that
- * scrolls under its fixed header; in the list it is a full-width section of
- * the list's own scroll, which `listScroll` names.
+ * One status group. On the board it is a column, a `bg-chrome` well whose cards scroll under its head and which folds
+ * to a narrow strip. In the list it is a section of two-line rows in the list's own scroll, which `listScroll` names.
  */
 export function Column({
   column,
@@ -23,7 +43,8 @@ export function Column({
   ownerHidden,
   agentNames,
   listScroll,
-  collapsible = false,
+  startsFolded = false,
+  archived = false,
   actions,
   footer,
   unread = 0,
@@ -36,75 +57,135 @@ export function Column({
   ownerHidden?: boolean
   agentNames: Record<string, string>
   listScroll?: RefObject<HTMLElement | null>
-  collapsible?: boolean
+  startsFolded?: boolean
+  /** Finished shows the archived sessions instead. */
+  archived?: boolean
   actions?: ReactNode
   footer?: ReactNode
-  /** Cards of this column the server has not been asked for: the header counts them, and `footer` reads them. */
+  /** Cards of this column the server has not been asked for: the head counts them, and `footer` reads them. */
   unread?: number
   merges?: MergeProposal[]
 }) {
-  const [open, setOpen] = useState(!collapsible)
+  const [folded, setFolded] = useState(startsFolded)
+  // Rows fade in when a person opens the group, never on the page's first render.
+  const [opened, setOpened] = useState(false)
   const ownScroll = useRef<HTMLDivElement>(null)
+  const bodyId = useId()
+  const list = Boolean(listScroll)
+  const card = (entry: BoardCard, repeats?: string) => list
+    ? <RunRow card={entry} agentName={agentNames[entry.run.harness]} />
+    : <RunCard card={entry} agentName={agentNames[entry.run.harness]} repeats={repeats} />
+  const runs: CardEntry[] = !list && column.key === 'finished' && !archived
+    ? finishedGroups(column.cards).flatMap((group) => [
+      { key: `label:${group.label}`, node: <p className="flex h-5 items-center gap-1.5 px-2 text-ui-xs text-icon-faint"><span>{group.label}</span><span className="tabular-nums">{group.cards.length}</span></p> },
+      ...group.cards.map((entry) => ({ key: entry.run.id, node: card(entry, group.repeats) })),
+    ])
+    : column.cards.map((entry) => ({ key: entry.run.id, node: card(entry) }))
   const entries: CardEntry[] = [
     ...merges.map((proposal) => ({ key: `merge:${proposal.id}`, node: <MergeProposalCard proposal={proposal} /> })),
-    ...column.cards.map((card) => ({ key: card.run.id, node: <RunCard card={card} agentName={agentNames[card.run.harness]} /> })),
+    ...runs,
   ]
-  const count = entries.length
-  const heading = (
-    <>
-      <span className="truncate">{label}</span>{' '}
-      {column.key === 'needs-you' ? count + unread > 0 && <CountBadge tone="needs-you">{count + unread}</CountBadge> : <CountBadge>{count + unread}</CountBadge>}
-    </>
-  )
+  const count = column.cards.length + merges.length + unread
+  const head = heads[column.key]
+  const empty = count === 0 && placeholder === 'empty'
+
   const body = (
-    <>
-      <CardList entries={entries} scrollRef={listScroll ?? ownScroll} />
-      {count === 0 && placeholder === 'skeleton' && (
-        <div className="flex flex-col gap-1 pb-1">
-          <Skeleton className="h-25 rounded-panel bg-raised" />
-          <Skeleton className="h-25 rounded-panel bg-raised" />
-        </div>
-      )}
-      {count + unread === 0 && placeholder === 'empty' && (ownerHidden ? <OwnerHiddenLine className="px-3 pb-3" /> : <p className="px-3 pb-3 text-ui text-muted">Nothing here.</p>)}
+    <div id={bodyId} className={cn('flex min-w-0 flex-col', opened && 'motion-safe:animate-fade-in')}>
+      <CardList entries={entries} scrollRef={listScroll ?? ownScroll} rows={list} />
+      {count === 0 && placeholder === 'skeleton' && (list ? <RowSkeletons /> : <CardSkeletons />)}
+      {empty && (ownerHidden
+        ? <OwnerHiddenLine className={cn(list ? 'px-2.5 py-2' : 'grid min-h-18 place-items-center rounded-card px-3 text-center ring-1 ring-text/4 ring-inset')} />
+        : <p className={cn('text-ui-sm text-icon-faint', list ? 'px-2.5 py-2' : 'grid min-h-18 place-items-center rounded-card px-3 text-center ring-1 ring-text/4 ring-inset')}>{archived ? 'Archived sessions show here' : head.empty}</p>)}
       {footer}
-    </>
-  )
-  const header = (title: ReactNode) => (
-    <div className="flex h-9 shrink-0 items-center gap-2 pr-1.5 pl-3">
-      {title}
-      {actions && <div className="ml-auto flex">{actions}</div>}
     </div>
   )
-  const well = 'flex min-w-0 flex-col rounded-composer bg-chrome px-0.75'
+  const heading = (
+    <h2 className="min-w-0 flex-1">
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-expanded={!folded}
+        aria-controls={bodyId}
+        onClick={() => {
+          setOpened(folded)
+          setFolded(!folded)
+        }}
+        className={cn(
+          focusRingInset,
+          'w-full justify-start gap-1.75 px-1 font-normal hover:not-aria-disabled:bg-hover-chrome',
+          !list && folded && 'h-auto w-8 flex-col gap-2.5 py-2',
+        )}
+      >
+        {list && <ChevronRight aria-hidden className={cn('size-3.5 text-icon-faint transition-transform duration-200 ease-standard motion-reduce:transition-none', !folded && 'rotate-90')} />}
+        <StatusMark tone={head.tone} mark={head.mark} still />
+        <span className={cn('truncate text-eyebrow text-muted', !list && folded && '[writing-mode:vertical-rl]')}>{label}</span>{' '}
+        {column.key === 'needs-you' ? count > 0 && <CountBadge tone="needs-you">{count}</CountBadge> : <CountBadge>{count}</CountBadge>}
+      </Button>
+    </h2>
+  )
 
-  if (listScroll) {
-    if (!collapsible) {
-      return (
-        <section aria-label={column.label} className={well}>
-          {header(<h2 className="flex min-w-0 items-center gap-1.5 text-ui font-medium text-text">{heading}</h2>)}
-          {body}
-        </section>
-      )
-    }
+  if (list) {
     return (
-      <Collapsible asChild open={open} onOpenChange={setOpen}>
-        <section aria-label={column.label} className={well}>
-          {header(
-            <h2 className="-ml-2.25 min-w-0 flex-1 text-ui font-medium text-text">
-              <CollapsibleTrigger className="gap-1.5 font-medium">{heading}</CollapsibleTrigger>
-            </h2>,
-          )}
-          <CollapsibleContent>{body}</CollapsibleContent>
-        </section>
-      </Collapsible>
+      <section aria-label={column.label} className="flex min-w-0 flex-col">
+        <div className="flex h-9 shrink-0 items-center gap-0.5 pt-1">
+          {heading}
+          {actions && !folded && <div className="flex shrink-0">{actions}</div>}
+        </div>
+        {!folded && body}
+      </section>
     )
   }
   return (
-    <section aria-label={column.label} className={`${well} max-h-full min-h-0 flex-1 basis-0 overflow-hidden pb-0.75`}>
-      {header(<h2 className="flex min-w-0 items-center gap-1.5 text-ui font-medium text-text">{heading}</h2>)}
-      <div ref={ownScroll} className="-mx-0.75 min-h-0 overflow-x-hidden overflow-y-auto px-0.75">
-        {body}
+    <section
+      aria-label={column.label}
+      className={cn(
+        'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[calc(var(--radius-card)+--spacing(1))] border border-transparent bg-chrome px-0.75 pt-0.5 pb-0.75 ring-1 ring-text/3 ring-inset',
+        folded ? 'w-10.5 flex-none items-center self-stretch' : 'max-h-full flex-1 basis-0',
+      )}
+    >
+      <div className={cn('flex shrink-0 items-center gap-0.5 pl-0.5', folded ? 'flex-col py-0.5' : 'h-8.5')}>
+        {heading}
+        {actions && !folded && <div className="flex shrink-0">{actions}</div>}
       </div>
+      {!folded && (
+        <div ref={ownScroll} className="-mx-0.75 min-h-0 overflow-x-hidden overflow-y-auto px-0.75">
+          {body}
+        </div>
+      )}
     </section>
+  )
+}
+
+function CardSkeletons() {
+  return (
+    <div aria-hidden className="flex flex-col gap-1.5 pb-1.5">
+      {[0, 1].map((index) => (
+        <div key={index} className="flex flex-col gap-2.5 rounded-card bg-canvas px-3.5 pt-3.5 pb-2.5 shadow-card">
+          <Skeleton className="h-2.5 w-3/5 rounded-full" />
+          <Skeleton className="h-2.5 w-2/5 rounded-full" />
+          <div className="flex items-center justify-between">
+            <Skeleton className="h-2.5 w-6 rounded-full" />
+            <Skeleton className="h-6.5 w-14 rounded-control" />
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function RowSkeletons() {
+  return (
+    <div aria-hidden className="flex flex-col">
+      {[0, 1, 2].map((index) => (
+        <div key={index} className="flex h-13 items-center gap-3 px-2.5">
+          <Skeleton className="size-3.5 rounded-full" />
+          <div className="flex flex-1 flex-col gap-2">
+            <Skeleton className="h-2.5 w-3/5 rounded-full" />
+            <Skeleton className="h-2.5 w-2/5 rounded-full" />
+          </div>
+          <Skeleton className="h-2.5 w-6 rounded-full" />
+        </div>
+      ))}
+    </div>
   )
 }

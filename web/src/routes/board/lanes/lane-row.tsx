@@ -4,10 +4,10 @@ import { ProtectedMark } from '@/components/protected-mark'
 import { modeLabel } from '@/components/launch/modes'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { CountBadge } from '@/components/ui/count-badge'
 import { Shimmer } from '@/components/ui/shimmer'
-import { StatusMark, toneClasses, type Tone } from '@/components/ui/status-dot'
+import { StatusMark, toneClasses, type Mark, type Tone } from '@/components/ui/status-dot'
 import { compactAge, elapsed } from '@/lib/format'
 import { markOf, stateLabel, stateTone, stateWords } from '@/lib/status'
 import { cn, focusRingInset } from '@/lib/utils'
@@ -16,6 +16,7 @@ import { xOf, type TimeWindow } from '@/routes/board/lanes/axis'
 import { MailChip } from '@/routes/board/lanes/mail-marks'
 import type { Lane, LaneMetrics, RunLane } from '@/routes/board/lanes/model'
 import { segmentTone, type Segment, type Stretch } from '@/routes/board/lanes/segments'
+import { useStore } from '@/store'
 import { agentTone } from '@/routes/run/subagent-cards'
 import type { PresentationState } from '@/lib/status'
 
@@ -114,12 +115,13 @@ function Strip({ strip, g, height }: { strip: Stretch[]; g: LaneGeometry; height
   })
 }
 
+/** What the bar says beside its mark: the outcome, what is asked, or what the agent does now. */
 function barText(lane: RunLane): string {
   const { card } = lane
   if (lane.outcome) return stateLabel[card.state]
   if (card.group === 'needs-you') return card.reason
   const words = stateWords(card)
-  return [words.label, words.detail].filter(Boolean).join(' · ')
+  return words.detail ?? words.label
 }
 
 function RunBar({ lane, g, now }: { lane: RunLane; g: LaneGeometry; now: number }) {
@@ -172,14 +174,7 @@ const laneResume = (runID: string) => <HeldResume runID={runID} variant="link" t
 function RunLabel({ lane, agentName, compact, now, mail }: { lane: RunLane; agentName?: string; compact: boolean; now: number; mail?: string }) {
   const { card } = lane
   const state = card.group === 'needs-you' && !card.needsYou ? 'needs-you' : card.state
-  const owner = (
-    <span
-      aria-hidden
-      data-slot="owner-mark"
-      style={{ backgroundColor: card.owner?.color }}
-      className="h-1.75 w-1.5 shrink-0 bg-icon-faint [clip-path:polygon(0_0,100%_50%,0_100%)]"
-    />
-  )
+  const mine = useStore((s) => s.info?.member.id === card.run.member_id)
   if (compact) {
     return (
       <span className="flex min-w-0 flex-1 flex-col justify-center">
@@ -189,7 +184,7 @@ function RunLabel({ lane, agentName, compact, now, mail }: { lane: RunLane; agen
           {card.run.protected && <ProtectedMark />}
         </span>
         <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
-          <AgentGlyph agent={card.run.harness} />
+          <AgentGlyph agent={card.run.harness} className="size-3.25" />
           <span className="tabular-nums">{compactAge(card.run.created_at, now)}</span>
           <span className="ml-auto shrink-0">{laneResume(card.run.id)}</span>
         </span>
@@ -197,27 +192,36 @@ function RunLabel({ lane, agentName, compact, now, mail }: { lane: RunLane; agen
     )
   }
   return (
-    <span className="flex min-w-0 flex-1 flex-col justify-center">
-      <span className="flex min-w-0 items-center gap-1.5">
-        <StatusMark tone={stateTone[state]} mark={markOf(card)} />
-        {owner}
-        <span className={cn('min-w-0 truncate text-ui leading-4 font-medium', lane.outcome && 'text-muted')}>{lane.title}</span>
-        {card.run.protected && <ProtectedMark />}
-        {card.group === 'needs-you' && <Badge tone="needs-you">Needs you</Badge>}
-        {card.group === 'review' && <Badge tone="review">{stateLabel.ready}</Badge>}
-      </span>
-      <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
-        <AgentGlyph agent={card.run.harness} />
-        <span className="min-w-0 truncate">{`${agentName ?? card.run.harness} · ${modeLabel(card.run.mode)}`}</span>
-        {card.workspaceName && <span className="min-w-0 truncate">· {card.workspaceName}</span>}
-        <span className="ml-auto flex shrink-0 items-center gap-1.5">
-          {mail && <MailChip text={mail} />}
-          <span className="tabular-nums">{compactAge(card.run.created_at, now)}</span>
-          {laneResume(card.run.id)}
+    <span className="flex min-w-0 flex-1 items-center gap-2">
+      <StatusMark tone={stateTone[state]} mark={markOf(card)} />
+      <span className="flex min-w-0 flex-1 flex-col justify-center gap-px">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className={cn('min-w-0 truncate text-ui leading-4 font-medium', lane.outcome && 'text-muted')}>{lane.title}</span>
+          {card.run.protected && <ProtectedMark />}
+        </span>
+        <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
+          <AgentGlyph agent={card.run.harness} className="size-3.25" />
+          <span className="min-w-0 truncate">{agentName ?? card.run.harness} <span className="text-icon-faint">/</span> {modeLabel(card.run.mode)}</span>
+          {card.workspaceName && <span className="min-w-0 truncate">{card.workspaceName}</span>}
+          <span className="ml-auto flex shrink-0 items-center gap-1.5">
+            {mail && <MailChip text={mail} />}
+            <span className="tabular-nums">{compactAge(card.run.created_at, now)}</span>
+            {laneResume(card.run.id)}
+          </span>
         </span>
       </span>
+      {!mine && <Avatar name={card.owner?.display_name ?? card.run.member_id} color={card.owner?.color} />}
     </span>
   )
+}
+
+/** A status section's mark, so a section reads like its board column. */
+const sectionMarks: Record<string, { tone: Tone; mark: Mark }> = {
+  'needs-you': { tone: 'needs-you', mark: 'ask' },
+  working: { tone: 'working', mark: 'turn' },
+  review: { tone: 'review', mark: 'finish' },
+  finished: { tone: 'done', mark: 'finish' },
+  archived: { tone: 'done', mark: 'finish' },
 }
 
 interface LaneRowProps {
@@ -249,16 +253,18 @@ export const LaneRow = memo(function LaneRow({ lane, top, height, g, now, tree, 
     case 'section': {
       const before = lane.before > 0 && (
         <>
-          <span className="min-w-0 truncate">{g.compact && '· '}{lane.before}{lane.beforeAtLeast && '+'} ended before this window</span>
+          <span className="min-w-0 truncate">{g.compact && <span className="text-icon-faint">/ </span>}{lane.before}{lane.beforeAtLeast && '+'} ended before this window</span>
           {widen && <Button variant="link" size="sm" tabIndex={-1} className="min-h-6 shrink-0" onClick={(event) => { event.stopPropagation(); onWiden() }}>Show {widen}</Button>}
         </>
       )
+      const head = sectionMarks[lane.key.split(':').at(-1)!]
       label = (
-        <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
+        <span className="flex min-w-0 items-center gap-1.75 text-ui-sm text-muted">
           <Chevron open={lane.open} />
           {lane.member && <Avatar name={lane.member.display_name} color={lane.member.color} />}
-          <span className="min-w-0 truncate">{lane.label}</span>
-          <span className="tabular-nums">{lane.count}</span>
+          {!lane.member && head && <StatusMark tone={head.tone} mark={head.mark} still />}
+          <span className={cn('min-w-0 truncate', !lane.member && 'text-eyebrow')}>{lane.label}</span>
+          <CountBadge tone={lane.key === 'section:needs-you' ? 'needs-you' : undefined}>{lane.count}</CountBadge>
           {g.compact && before}
         </span>
       )

@@ -76,7 +76,7 @@ export function EdgeNoticeCard({ need }: { need: EdgeNeed }) {
   const navigate = useStore((s) => s.navigate)
   const tone = need.state === 'retired' ? 'failed' : 'needs-you'
   return (
-    <Card raised className="@container" data-edge-notice={need.edgeURL}>
+    <Card className="@container" data-edge-notice={need.edgeURL}>
       <div className="flex items-start gap-3">
         <Globe aria-hidden className={cn('mt-0.75 size-3.5 shrink-0', tone === 'failed' ? 'text-state-failed' : 'text-state-needs-you')} />
         <h3 className="min-w-0 text-ui font-medium break-words text-text">{need.reason}</h3>

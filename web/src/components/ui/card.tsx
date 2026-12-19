@@ -1,21 +1,19 @@
 import type * as React from 'react'
 import { cn } from '@/lib/utils'
 
-/** `raised` is for a card on a `bg-chrome` well, such as a Board column. */
+/** `selected` while the card's own popover or preview is open. The transparent border is its edge in forced colours. */
 export function Card({
   selected = false,
-  raised = false,
   className,
   ...props
-}: React.ComponentProps<'article'> & { selected?: boolean; raised?: boolean }) {
+}: React.ComponentProps<'article'> & { selected?: boolean }) {
   return (
     <article
       data-slot="card"
       data-selected={selected || undefined}
       className={cn(
-        'group/card relative flex min-w-0 flex-col gap-1 rounded-panel border p-3 shadow-card transition-[background-color,border-color,box-shadow] motion-reduce:transition-none hover:shadow-card-hover',
-        raised ? 'bg-raised' : 'hover:bg-hover',
-        selected ? 'border-accent' : 'border-transparent',
+        'group/card relative flex min-w-0 flex-col gap-1 rounded-card border border-transparent pt-3 pr-3 pb-2.5 pl-3.5 shadow-card transition-[background-color,box-shadow] motion-reduce:transition-none hover:shadow-card-hover',
+        selected ? 'bg-selection' : 'bg-canvas',
         className,
       )}
       {...props}
@@ -43,7 +41,7 @@ export function CardTitle({
         data-card-open
         aria-label={label}
         onClick={onOpen}
-        className={cn('line-clamp-2 cursor-pointer text-left break-words outline-none after:absolute after:inset-0 after:rounded-panel focus-visible:after:outline-2 focus-visible:after:-outline-offset-1 focus-visible:after:outline-focus', className)}
+        className={cn('line-clamp-2 cursor-pointer text-left break-words outline-none after:absolute after:inset-0 after:rounded-card focus-visible:after:outline-2 focus-visible:after:-outline-offset-1 focus-visible:after:outline-focus', className)}
       >
         {children}
       </button>

@@ -246,7 +246,7 @@ function childCounts(members: RunLane[]): string {
     counts.working > 0 && `${counts.working} working`,
     counts.done > 0 && `${counts.done} finished`,
     counts.failed > 0 && `${counts.failed} failed`,
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' / ')
 }
 
 function agentLanes(run: RunLane, load: AgentLoad, now: number): Lane[] {
@@ -276,7 +276,7 @@ function agentLanes(run: RunLane, load: AgentLoad, now: number): Lane[] {
       end: parse(agent.settledAt) ?? (state === 'running' ? now : parse(agent.turnEndedAt) ?? now),
     })
     if (depth === agentDepth && agent.children.length > 0) {
-      out.push({ kind: 'note', key: `${key}:nested`, level: run.level + depth + 1, parentKey: key, runID, text: `Nested tree · ${count(id)} agents`, retry: false })
+      out.push({ kind: 'note', key: `${key}:nested`, level: run.level + depth + 1, parentKey: key, runID, text: `Nested tree / ${count(id)} agents`, retry: false })
       return
     }
     for (const child of agent.children) walk(child, depth + 1, key)
@@ -292,7 +292,7 @@ function summaryOf(members: RunLane[], label: string, least: number): Pick<Summa
   // Counted apart, as a family header counts its subsessions.
   const rest = members.length - failed
   return {
-    label: [rest > 0 && `${rest} ${label}`, failed > 0 && `${failed} failed`].filter(Boolean).join(' · '),
+    label: [rest > 0 && `${rest} ${label}`, failed > 0 && `${failed} failed`].filter(Boolean).join(' / '),
     strip: strongest(members.map((lane) => ({ start: lane.start, end: Math.max(lane.end, lane.start + least), tone: lane.outcome ? segmentTone('running', lane.outcome) as Tone : stateTone[lane.card.state] })), outcomeRank),
   }
 }
@@ -393,7 +393,7 @@ export function buildLanes(input: LanesInput): LanesModel {
       level,
       parentKey,
       title: parent.title,
-      detail: [`${children.length} ${children.length === 1 ? 'subsession' : 'subsessions'}`, childCounts(children)].join(' · '),
+      detail: [`${children.length} ${children.length === 1 ? 'subsession' : 'subsessions'}`, childCounts(children)].join(' / '),
       open: familyOpen,
       parentID: parent.card.run.id,
       strip: strongest(children.flatMap((lane) => tonesOf(lane, least)), familyRank),

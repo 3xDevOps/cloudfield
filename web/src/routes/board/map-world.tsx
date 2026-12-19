@@ -31,7 +31,7 @@ export const MapWorld = memo(function MapWorld({ layout, agentNames, ghosts, onF
           key={section.key}
           aria-label={section.kind === 'visiting' ? section.label : `${section.label}'s sessions`}
           data-glide-key={`s:${section.key}`}
-          className={cn('absolute', section.framed && 'rounded-panel border border-seam')}
+          className={cn('absolute', section.framed && 'rounded-[calc(var(--radius-card)+--spacing(1))] bg-text/2 ring-1 ring-text/4 ring-inset')}
           style={{ left: section.x, top: section.y, width: section.width, height: section.height }}
         >
           {section.framed && <SectionHeader section={section} />}

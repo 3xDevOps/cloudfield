@@ -84,7 +84,7 @@ export function ClearDoneConfirm({
             {n === 0 && !checking && kept.length === 0 && unchecked.length === 0 && rows.length === 0
               ? 'Archive acts on completed, merged, abandoned, failed and interrupted sessions you may act on, and on live ones idle and done for over a day.'
               : 'Moves them to Archived, where you can restore them.'}
-            {closing > 0 && ' Checked idle sessions are closed with the outcome shown — their agents stop — then archived.'}
+            {closing > 0 && ' Checked idle sessions are closed with the outcome shown, which stops their agents, then archived.'}
           </DialogDescription>
         </DialogHeader>
         {/* Only the body scrolls, so the buttons stay in view on a phone sheet. */}
@@ -109,7 +109,7 @@ export function ClearDoneConfirm({
                     <li key={run.id} className="flex min-w-0 shrink-0 items-baseline gap-2 px-3 py-1.5">
                       <span className="min-w-0 truncate text-ui">{runLabel(run)}</span>
                       <span className="ml-auto min-w-0 max-w-[50%] truncate text-ui-sm text-muted" title={finishedReason(run)}>
-                      {finishedReason(run)} · {compactAge(run.finished_at ?? run.stateChangedAt)}
+                      {finishedReason(run)} / {compactAge(run.finished_at ?? run.stateChangedAt)}
                     </span>
                     </li>
                   ))}
@@ -128,7 +128,7 @@ export function ClearDoneConfirm({
               <section className="flex flex-col gap-1.5">
                 <SectionLabel as="h3" className="flex items-center gap-1.5">
                   Kept <CountBadge>{kept.length}</CountBadge>
-                  <span className="font-normal">— completed, still holding work</span>
+                  <span className="font-normal">/ completed, still holding work</span>
                 </SectionLabel>
                 <InsetList tabIndex={0} aria-label="Sessions kept" className="max-h-56 overflow-y-auto">
                   {kept.map((run) => (
@@ -209,7 +209,7 @@ function IdleSection({ rows, selected, running, onSelect, onLeave }: {
         />
         <SectionLabel as="h3" className="flex items-center gap-1.5" title="Live sessions whose agent replied or ended its turn over a day ago, with nothing left to do">
           Idle <CountBadge>{`${checked} of ${rows.length}`}</CountBadge>
-          <span className="font-normal">· closed, then archived</span>
+          <span className="font-normal">/ closed, then archived</span>
         </SectionLabel>
       </div>
       <InsetList
@@ -228,7 +228,7 @@ function IdleSection({ rows, selected, running, onSelect, onLeave }: {
                 <label htmlFor={id} className="truncate text-ui">{runLabel(row.run)}</label>
                 <span className="text-ui-sm">
                   <span className="text-text">Closes as {row.outcome}</span>
-                  <span className="text-muted"> · {row.reason}</span>
+                  <span className="text-muted"> / {row.reason}</span>
                 </span>
                 {(row.check.error || row.check.warnings.length > 0) && <CloseWarningLines check={row.check} run={row.run} onLeave={onLeave} />}
                 {row.outcomeUnknown && (

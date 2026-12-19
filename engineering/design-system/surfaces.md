@@ -20,16 +20,20 @@ diff.
 
 - `rounded-card` (14px), `bg-canvas`, `shadow-card`: it sits on a panel of the same fill and reads by its ring and lit
   top edge. Padding 12px, 14px leading, 10px at the foot; 4px between lines.
-- Title: `text-ui` 500 after a 13px agent logo or icon; two lines at most, then an ellipsis. Body: one `text-ui-sm` line
-  in `text-muted`, what the object is doing now.
+- Title: `text-ui` 500 after a 13px agent logo or icon, 8px apart; two lines at most, then an ellipsis. A session's logo
+  is in colour, named, and its tooltip says agent, mode and model. Body: one `text-ui-sm` line in `text-muted`, what
+  the object is doing now, shimmering while it is live; a request waiting on you is up to two lines in `--text`. Body
+  and footer start under the title, past the logo.
 - Footer, 6px below, in `text-ui-sm` `text-icon-faint` with `tabular-nums` and 8px gaps: the state badge only when the
-  column does not already say it, the age, the change size (`+a -d`, a zero count hidden), the owner's 20px avatar, then
-  the one action as a card-size button ([controls.md](controls.md#buttons)) at the trailing end. Its fill follows
-  [One main action per view](controls.md#one-main-action-per-view).
+  column does not already say it, the age, the change size (`+a -d`, a zero count hidden), the owner's 20px avatar when
+  it is not yours, then the one action as a card-size button ([controls.md](controls.md#buttons)) at the trailing end.
+  Its fill follows [One main action per view](controls.md#one-main-action-per-view). Meta that does not fit drops whole
+  to a clipped second line, never cut mid-word; the badge, avatar and action keep their size.
 - The whole card is one focus stop and opens its object; the action button is the only other target. Name the one action
   the object needs ([status-identity.md](status-identity.md#actions-by-state)); the rest goes in its hover card or menu.
-- Hover, when the card opens something: `shadow-card-hover`. Selected, while its preview is open: `bg-selection` over
-  the whole card, never a ring.
+- Hover, when the card opens something: `shadow-card-hover`. Selected, while its popover is open (a reply to its
+  agent): `bg-selection` over the whole card, never a ring. A transparent 1px border keeps its edge in forced colours.
+- Loading: a card-shaped [skeleton](#loading) of two text bars, an age bar and a button box.
 
 ## Rows and lists
 

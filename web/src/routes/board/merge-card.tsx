@@ -1,29 +1,27 @@
 import { Users } from '@/components/icons'
+import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { StatusMark } from '@/components/ui/status-dot'
 import { reopen } from '@/components/failure'
 import { memberName } from '@/lib/member-name'
 import type { MergeProposal } from '@/lib/types'
-import { cn } from '@/lib/utils'
-import { wideIndent } from '@/routes/board/run-card'
 import { useStore } from '@/store'
 
 export function MergeProposalCard({ proposal }: { proposal: MergeProposal }) {
   const proposer = useStore((s) => proposal.plan?.proposer.display_name ?? memberName(s, proposal.proposer_id))
+  const color = useStore((s) => s.members[proposal.proposer_id]?.color)
   return (
-    <Card data-merge-proposal-id={proposal.id} raised className="@container">
-      <div className="flex items-start gap-3">
-        <Users aria-hidden className="mt-0.75 size-3.5 shrink-0 text-state-needs-you" />
-        <h3 className="min-w-0 text-ui font-medium break-words text-text">{proposer} proposes merging their sign-ins into your member</h3>
+    <Card data-merge-proposal-id={proposal.id}>
+      <div className="flex items-start gap-2">
+        <span className="flex h-5 shrink-0 items-center"><Users aria-hidden className="size-3.25 text-state-needs-you" /></span>
+        <h3 className="line-clamp-2 min-w-0 text-ui font-medium break-words text-text">{proposer} proposes merging their sign-ins into your member</h3>
       </div>
-      <p className={cn('mt-0.5 text-ui-sm text-muted', wideIndent)}>
+      <p className="line-clamp-2 pl-5.25 text-ui-sm break-words text-text">
         {proposal.refusal ?? 'Review the settings they chose to keep, then accept or cancel.'}
       </p>
-      <div className={cn('mt-2 flex min-w-0 items-center gap-1.5 text-ui-sm text-muted', wideIndent)}>
-        <StatusMark tone="needs-you" label="Needs you" />
-        <span className="min-w-0 flex-1 truncate">Needs you</span>
-        <Button variant="secondary" size="sm" onClick={() => reopen('sign-ins', null)}>Review</Button>
+      <div className="mt-0.5 flex h-6.5 min-w-0 items-center justify-end gap-2 pl-5.25">
+        <Avatar name={proposer} color={color} size="header" />
+        <Button size="card" onClick={() => reopen('sign-ins', null)}>Review</Button>
       </div>
     </Card>
   )
