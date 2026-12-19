@@ -18,6 +18,8 @@ The frame is the same on every desktop page:
 
 - Panels sit inset on the frame with `--panel-gap` (8px) to their right, below them and between them. The top bar needs
   no gap above the panels; the sidebar's own padding is the gap on its side, and an 8px gutter while it is hidden.
+- A banner for the whole app (saved state while it refreshes, an agent signed out) sits under the top bar, 8px in from
+  each side, with an 8px gap below it before the panels.
 - The frame never scrolls. The sessions list, the page and each panel scroll inside themselves.
 - There is no icon rail and no frame-wide status bar. Home's summary row belongs to Home
   ([screens.md](screens.md#home)).
@@ -34,8 +36,9 @@ sidebar's account row; Workspaces opens from the workspace switcher.
 
 - Tabs are page tabs ([controls.md](controls.md#tabs)), 2px apart; the bar has 6px padding on the left, 10px on the
   right. **Needs you** carries its count ([status-identity.md](status-identity.md#needs-you-count)).
-- When the tabs do not fit, the strip scrolls sideways with no scrollbar and its right end fades out over 14px. No tab
-  moves into a menu. Home is always first.
+- When the tabs do not fit, the strip scrolls sideways with no scrollbar and fades whichever end hides tabs, over
+  22px (`FadeStrip`). A mouse's upright wheel scrolls it too. The current page's tab, and a tab that takes keyboard
+  focus, scroll into view. No tab moves into a menu. Home is always first.
 - The right end holds the Cloudfield mark (18px) and the release string (`v0.9.1`, `dev`) in `text-ui-xs`
   `--icon-faint`, cut to 112px with the whole version on hover. The mark is `web/public/cloudfield-mark.svg` (white) in
   the dark theme and `cloudfield-mark-for-light-backgrounds.svg` (black) in light; its centre dot is the file's centre,
@@ -43,9 +46,10 @@ sidebar's account row; Workspaces opens from the workspace switcher.
 - On Windows and Linux the desktop app adds Minimize, Maximize and Close as 28px icon buttons after a 1px `--seam` line.
   On macOS the top bar leaves room for the native traffic lights, at the inset the desktop app sets.
 - In the desktop app the top bar is the window's drag region; its tabs and buttons are not.
-- While the sidebar is hidden, **New session** (28px) and **Assistant** sit before the mark, and your account button
-  (your avatar) sits at the bar's right end; it opens the account menu with **Members** and **Settings**. The frame
-  shows each of these once: in the sidebar, or here.
+- While the sidebar is hidden, **New session** (28px, its **Launch again** half naming what it launches in its tooltip)
+  and **Assistant** sit before the mark, and your account button (your avatar, 28px) sits after the mark, before any
+  window controls; its menu adds **Members** and **Settings**. The frame shows each of these once: in the sidebar, or
+  here.
 
 ## Sidebar
 
@@ -56,8 +60,10 @@ From top to bottom, inside 10px of side padding:
 | Head | `--toolbar-height` 44px | The workspace switcher, filling the row; **Hide sidebar** (28px icon button, `⌘B`) |
 | Search | `--row-height` 30px, 8px below | Search icon, "Search", `⌘K` keycap at the right. `bg-canvas`, `shadow-thumb`, `--icon-faint` text. Opens the command palette |
 | Actions | 30px, 10px below, 6px gap | **New session**, the one ink button of the frame; **Assistant**, a 30px square on `bg-soft` with `shadow-button` |
+| Waiting launches | Only while a launch of yours waits for room | Each launch's task over its state line, after an hourglass, or a crossed circle in `--state-failed` once it ended |
 | Sessions | 32px, 6px above | `text-eyebrow` "Sessions" and the owner filter |
 | List | Fills the rest, scrolls without a visible scrollbar | Session groups and rows |
+| Update line | Only while an update needs attention | The short sentence in `text-ui-sm` `--text-muted` and its action: "Server update available / Update" |
 | Account | 34px, after a 1px `--seam` line and 6px | Your account button; **Members** and **Settings** as 28px icon buttons, `bg-selection` while that page is open |
 
 - **Width.** 258px by default. Drag its right edge between 220 and 420px. The handle is a 9px strip centred on the edge;
@@ -101,10 +107,19 @@ A row is `--row-height` (30px), `rounded-control`, padding 0 6px 0 4px, 8px gaps
   centre of the parent's status mark, and a line from it to each child, level with the child's mark. The lines stay in
   the indent, outside every row's hover, selection and focus box.
 - Under the pointer the row fills `bg-hover-chrome` and its title turns `--text`, its weight unchanged. The open
-  session's row is `--text` at weight 500 on `bg-selection`, and that fill glides between rows. Unread titles are weight
-  600; unread and receding titles: [status-identity.md](status-identity.md#presence-and-unread).
-- On hover or focus, the row's common actions replace its meta as 24px icon buttons: **Answer** or **Resume** where
-  [Actions by state](status-identity.md#actions-by-state) gives the row one, then **Open to the side** (`⌘Enter`).
+  session's row is `--text` at weight 500 on `bg-selection`, and that fill glides between rows. A session open in a
+  split beside it also sits on `bg-selection`, at its usual weight. Unread titles are weight 600; unread and receding
+  titles: [status-identity.md](status-identity.md#presence-and-unread). On a selection fill the meta is `--text-muted`;
+  on a receding row it is `--text-recede`.
+- A parent row's status mark is also its fold button ("Collapse 2 subsessions"): under the pointer or with focus the
+  mark gives way to a chevron that points down while the subsessions show.
+- The people on a session are not drawn in its row. Its accessible name, its hover card and the session toolbar say
+  who controls it and who is viewing it.
+- On hover or focus, the row's common actions replace its meta as 24px icon buttons (on a coarse pointer, at rest):
+  **Answer** (named after what it does: Reply, Review, Answer; a speech bubble when it replies, an up-right arrow when
+  it opens the session, never a glyph a status mark uses) or **Resume** (its tooltip adds "No sandbox since 14:02" when
+  the sandbox is gone) where [Actions by state](status-identity.md#actions-by-state) gives the row one, then **Open to
+  the side** (`⌘Enter`). Touch has no tooltips, so on a coarse pointer Answer is a Small button with its word.
   Pressing the row itself opens the session. These are the one exception to visible row actions: they are shortcuts
   for what the open session offers, and the title keeps its room at rest.
 - Right-click, or `⇧F10` with focus, opens the session's menu: only the verbs its state allows, closing verbs last after
@@ -115,10 +130,12 @@ A row is `--row-height` (30px), `rounded-control`, padding 0 6px 0 4px, 8px gaps
 
 ### Account
 
-The account button is your avatar (22px), your name and an up-down chevron. Its menu opens upward, 264px wide: you
-(avatar, name, "@alice / Live"), **Profile**, **Keyboard shortcuts** (`?`), **Theme** as a Dark / Light / System
-segmented control, **Check for updates…** with the release string; under "Server" each linked server with its
-address and **Link another server**; under "Team" one line, "2 online / $1.37 spent today".
+The account button is your avatar (22px), your name, the server in use in `text-ui-sm` `--text-muted` where the app
+can switch servers (it truncates before your name), and an up-down chevron. Its menu opens upward, 264px wide: you
+(avatar, name, "lab / Live"), **Profile**, **Keyboard shortcuts** (`?`), **Theme** as a submenu of Dark / Light /
+System (its choices inline on a phone), **Check for updates…** on one line with the release string at its end, which
+truncates first; under "Server" each linked server with its address and **Link another server**; under "Team" one
+line, "2 online / $1.37 spent today".
 
 ## Toolbar
 
@@ -127,7 +144,9 @@ Every main panel starts with a toolbar: `--toolbar-height` (44px), padding 0 8px
 1. **Show sidebar**, only while the sidebar is hidden.
 2. Crumbs: parent crumbs are 28px links in `--icon-faint`, `--text` on `bg-hover-chrome` under the pointer, each at
    most 160px with an ellipsis and its whole name in a tooltip, then a quiet " / ". The last crumb is the page or
-   session title in `--text` at weight 500.
+   session title in `--text` at weight 500, and the page's `h1`. A parent crumb that drops out of sight leaves the tab
+   order too. A page's one quiet line (a scope such as "Workspace settings", or a connection problem) follows the
+   title in `text-ui-sm` `--icon-faint` and truncates before it.
 3. The state badge, on a session ([status-identity.md](status-identity.md#state-badge)).
 4. A view switch, on a page with several views: a segmented control right after the crumbs. Each page's views are in
    [screens.md](screens.md).
@@ -244,8 +263,9 @@ Under 768px of window width the app takes its phone layout.
   there instead ([status-identity.md](status-identity.md#unread)).
 - **Pages** start with a 52px header row (workspace chip, Search, owner filter) over the page title in
   `text-page-title`.
-- **More** is a bottom sheet: Search, the workspace list with counts, every page as a tile, server pages for admins,
-  then you, your servers and your team.
+- **More** is a bottom sheet: the workspace switcher with its counts, Search, every page as a 52px tile in two columns
+  (`bg-soft` with `shadow-button`, the current page `bg-selection`), server pages for admins among them, the update
+  line, then your account button, whose menu holds your servers and your team.
 - **Sheets** rise from the bottom with a drag handle and close by dragging down or tapping the scrim. A second sheet
   stacks on top; the first scales back and dims.
 - **A session** has a compact header (back, title, state badge, agent logo and mode, people, menu), then its views as

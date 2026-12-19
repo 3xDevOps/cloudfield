@@ -43,7 +43,8 @@ diff.
   500 ([foundations.md](foundations.md#surfaces)). Actions follow [Row actions](controls.md#row-actions). A long label
   truncates; meta, counts and buttons never shrink or wrap.
 - A scrolling list fades the edge that hides content with a mask (`FadeStrip`), never a coloured overlay: 16px at the
-  top and 12px at the bottom of the chat, 22px on a sideways strip. The fade goes once the end is reached.
+  top and 12px at the bottom of the chat, 22px on a sideways strip. The fade goes once the end is reached. A mouse's
+  upright wheel scrolls a sideways strip until it reaches an end, then scrolls the page.
 
 ### Folds
 

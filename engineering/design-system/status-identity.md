@@ -348,7 +348,8 @@ organisation in the origin URL) when the server has it, else a letter tile.
 - A picture fills it (`object-fit: cover`), with a 1px inner edge at `--text` 12% so a dark or light picture keeps
   its outline.
 - **Letter tile.** A local clone, another Git host, or an owner picture that did not load shows the workspace name's
-  first letter, upper case, at 58% of the tile and weight 600, in `--accent-text` on `--accent-mark` at 16%.
+  first letter, upper case, in the type step nearest 58% of the tile (`text-avatar` on the 18px tile) and weight 600,
+  in `--accent-text` on `--accent-mark` at 16%.
 - **All workspaces** uses the same tile with lucide `LayoutGrid` at 62% of it.
 - Two workspaces with one owner share an icon. Their names tell them apart, so the icon never stands without the name;
   it is `aria-hidden`.
