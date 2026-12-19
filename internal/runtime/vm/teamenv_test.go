@@ -216,6 +216,46 @@ func TestAHelperInATeamsVMGetsNamedValuesNoRecordHolds(t *testing.T) {
 	}
 }
 
+// A team's VM whose data disk no longer holds the values written when it
+// was made starts no process in a helper: the error is
+// runtime.ErrValuesChanged, names no value, and the guest is not asked.
+func TestAHelperGetsNoProcessOnceItsVMsValuesChanged(t *testing.T) {
+	h := newTeamHarness(t)
+	const key = teamA + "-run-a"
+	spec := sessionSpec(key)
+	spec.SecretEnv = []string{"TOKEN"}
+	h.createStarted(key, spec)
+	r := &Runtime{vms: h.engine}
+	id := HelperID(key, guest.HelperRef{Run: "run-b", Incarnation: "life"})
+	if err := r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"TOKEN=s3cret"}, Cols: 80, Rows: 24}, []string{"TOKEN"}); err != nil {
+		t.Fatal(err)
+	}
+	rec := mustLoad(t, h.engine, key)
+	written, err := os.ReadFile(rec.Data.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		disk []byte
+	}{
+		{"another value of the same length", bytes.Replace(written, []byte("s3cret"), []byte("0ther!"), 1)},
+		{"a disk cut where the values were", written[:rec.Named.Offset]},
+	} {
+		if err = os.WriteFile(rec.Data.Path, c.disk, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		spawned := len(h.guest(key).spawned())
+		_, _, _, err = r.Exec(t.Context(), id, []string{"true"}, "")
+		if !errors.Is(err, runtime.ErrValuesChanged) || strings.Contains(err.Error(), "3cret") || strings.Contains(err.Error(), "0ther") {
+			t.Errorf("%s: exec in the helper = %v; want runtime.ErrValuesChanged and no value", c.name, err)
+		}
+		if got := len(h.guest(key).spawned()) - spawned; got != 0 {
+			t.Errorf("%s: the guest was asked to start %d processes, want none", c.name, got)
+		}
+	}
+}
+
 // The record of a VM of no team keeps a helper's environment whole, as
 // before.
 func TestAHelpersEnvironmentIsKeptWholeInAVMOfNoTeam(t *testing.T) {

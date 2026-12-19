@@ -2558,6 +2558,12 @@ against the proxy the VM runs with, and the subsession takes a VM of its
 own although the start would agree. A secret changed between the
 placement and the start fails that start.
 
+A team's VM whose data disk no longer holds its values as written starts
+no process (`runtime.ErrValuesChanged`), so no commit runs in a helper
+beside its session. A saving end counts that as a try git refused: with
+the tries spent the helper ends with its uncommitted files left behind
+and named.
+
 A server that starts takes up the sessions first and reads, from the rows
 that are not `removed`, which runs are helpers beside each. It then takes
 up each helper whose row is `placed` and whose host runs
