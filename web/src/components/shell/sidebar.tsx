@@ -207,6 +207,7 @@ function SidebarContent({ onHide }: { onHide: () => void }) {
   const blocked = useStore((s) => launchBlocked(s.linkStatus))
   const togglePalette = useStore((s) => s.togglePalette)
   const openDialog = useStore((s) => s.openPaletteDialog)
+  const singleKeys = useStore((s) => s.singleKeyShortcuts)
   const lower = surfaces(cap).filter((surface) => surface.place === 'admin')
 
   return (
@@ -228,7 +229,7 @@ function SidebarContent({ onHide }: { onHide: () => void }) {
         {canLaunch({ cap, role }) && (
           <SplitNewRun
             blocked={blocked ?? null}
-            shortcut={shortcutLabel('launch')}
+            shortcut={singleKeys ? shortcutLabel('launch') : undefined}
             onOpen={() => openDialog('launch')}
           />
         )}

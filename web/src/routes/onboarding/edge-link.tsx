@@ -271,7 +271,7 @@ function SignInBody({ signIn: { phase, error, revoked, starting, signIn }, prima
           {starting ? 'Signing in…' : error ? 'Sign in again' : 'Sign in with GitHub'}
         </Button>
       ) : (
-        <div className="h-9" />
+        <div className="h-9.25" />
       )}
     </div>
   )

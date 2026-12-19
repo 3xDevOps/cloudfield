@@ -13,7 +13,7 @@ const half = 'h-(--row-height) pointer-fine:active:not-aria-disabled:scale-100 c
 
 export function SplitNewRun({ blocked, shortcut, onOpen }: {
   blocked: string | null
-  shortcut: string
+  shortcut?: string
   onOpen: () => void
 }) {
   const { last, saved } = useLastLaunch()
@@ -55,14 +55,14 @@ export function SplitNewRun({ blocked, shortcut, onOpen }: {
   return (
     <div role="group" aria-label="New session" className="flex min-w-0 flex-1 items-center gap-px">
       <Button
-        hint={blocked ?? `New session / ${shortcut}`}
+        hint={blocked ?? (shortcut ? `New session / ${shortcut}` : 'New session')}
         aria-disabled={blocked ? true : undefined}
         onClick={() => !blocked && onOpen()}
         className={cn(half, 'min-w-0 flex-1 justify-start gap-1.5 px-2.5', last && 'rounded-r-xs')}
       >
         <Plus className="size-3.75" />
         <span className="truncate">New session</span>
-        <Kbd aria-hidden className="ml-auto coarse:hidden">{shortcut}</Kbd>
+        {shortcut && <Kbd aria-hidden className="ml-auto coarse:hidden">{shortcut}</Kbd>}
       </Button>
       {last && (
         <>

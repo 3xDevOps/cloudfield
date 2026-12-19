@@ -216,7 +216,7 @@ function ToolDecision({ item, allow, deny, onReview, onError, onAnswered }: {
       {locked && busy === null && (
         <p className="text-ui-sm text-muted">
           The answer may have gone through, and the list could not be read again.{' '}
-     <Button size="sm" variant="link" onClick={() => void unlock()}>Read again</Button>
+          <Button size="sm" variant="link" onClick={() => void unlock()}>Read again</Button>
         </p>
       )}
       {offer && (

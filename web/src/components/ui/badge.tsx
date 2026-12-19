@@ -8,7 +8,6 @@ const own = {
   warning: { text: 'text-state-warning', soft: 'bg-state-warning-soft' },
 }
 
-/** A tag: a short fixed label on a row or card. A warning tag leads with its triangle. */
 export function Badge({
   tone = 'neutral',
   className,

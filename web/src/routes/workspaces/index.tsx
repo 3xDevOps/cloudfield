@@ -135,7 +135,6 @@ export function WorkspacesRoute({ client = api }: RouteProps & { client?: Api })
                       <span className="flex max-w-full min-w-0 items-center gap-2">
                         <Button
                           variant="link"
-                          size="sm"
                           aria-label={`Open ${workspace.name}`}
                           className="min-w-0 max-w-full shrink justify-start truncate font-medium"
                           onClick={() => open(workspace)}

@@ -110,6 +110,19 @@ test('the variants paint the tokens the design system names', () => {
   expect(danger).toContain('text-state-failed')
 })
 
+test('a small link or text button matches the 12px line it sits in', () => {
+  render(
+    <>
+      <Button variant="link" size="sm">Read again</Button>
+      <Button variant="quiet" size="sm">Retry</Button>
+      <Button variant="link">Keep or remove</Button>
+    </>,
+  )
+  expect(screen.getByRole('button', { name: 'Read again' }).className).toContain('text-ui-sm')
+  expect(screen.getByRole('button', { name: 'Retry' }).className).toContain('text-ui-sm')
+  expect(screen.getByRole('button', { name: 'Keep or remove' }).className).not.toContain('text-ui-sm')
+})
+
 test('a busy button keeps its label, puts a spinner in its icon\'s place and ignores clicks', () => {
   const onClick = vi.fn()
   render(

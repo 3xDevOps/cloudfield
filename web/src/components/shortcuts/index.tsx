@@ -97,14 +97,13 @@ const localGroups = (assistant: boolean): { name: string; entries: [string, stri
   },
 ]
 
-/** A chord is one cap; a sequence is one cap per press, with "then" between. */
 function ShortcutKeys({ value }: { value: string }) {
   return (
     <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1 pt-px text-ui-xs text-muted" aria-label={value}>
       {value.split(' then ').map((press, index) => (
         <Fragment key={`${press}-${index}`}>
-          {index > 0 && <span aria-hidden>then</span>}
-          <Kbd aria-hidden>{press}</Kbd>
+          {index > 0 && <span>then</span>}
+          <Kbd>{press}</Kbd>
         </Fragment>
       ))}
     </span>

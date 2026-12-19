@@ -67,7 +67,7 @@ function Target({ wait, repoName, name }: { wait: WaitCondition; repoName?: stri
   return (
     <span className="line-clamp-2 min-w-0 break-words">
       {wait.run_id
-        ? <Button variant="link" size="sm" className="inline text-left whitespace-normal" onClick={() => navigate('run', { runId: wait.run_id! })}>{name}</Button>
+        ? <Button variant="link" className="inline text-left whitespace-normal" onClick={() => navigate('run', { runId: wait.run_id! })}>{name}</Button>
         : <Code>{name}</Code>}
     </span>
   )

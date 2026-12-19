@@ -41,9 +41,9 @@ const buttonVariants = cva(
     },
     compoundVariants: [
       { variant: ['link', 'quiet'], className: 'h-auto gap-1 px-0 coarse:h-auto coarse:px-0' },
+      { variant: ['link', 'quiet'], size: 'sm', className: 'text-ui-sm' },
       // Only a fine pointer presses in: a finger covers the control it taps, so touch darkens it instead.
       { variant: ['primary', 'secondary', 'ghost', 'danger'], className: 'pointer-fine:active:not-aria-disabled:scale-press coarse:active:not-aria-disabled:brightness-[0.96]' },
-      // A ghost button's icon beside words rests fainter than the words; an icon on its own rests muted.
       { variant: 'ghost', size: ['lg', 'md', 'sm', 'card', 'header'], className: "[&>svg:not([class*='text-'])]:text-icon-faint hover:not-aria-disabled:[&>svg:not([class*='text-'])]:text-current" },
       { variant: ['secondary', 'ghost'], size: ['icon', 'icon-sm'], className: 'text-muted hover:not-aria-disabled:text-text aria-pressed:bg-selection aria-pressed:text-text aria-[current=page]:bg-selection aria-[current=page]:text-text' },
     ],
