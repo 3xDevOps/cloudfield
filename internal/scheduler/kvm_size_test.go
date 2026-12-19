@@ -25,7 +25,11 @@ func TestKVMASizeChangeRestartsTheVMOnItsDisks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, run, cid := kvmEnhancedSession(t, func(cfg *Config) { cfg.Sizes, cfg.AgentSizeLine = sizes, "mem-2" })
+	e, run, cid := kvmEnhancedSession(t, func(cfg *Config) {
+		cfg.Sizes, cfg.AgentSizeLine = sizes, "mem-2"
+		// The mock agent restores its conversation in a new process.
+		cfg.sleepAnyAgent = true
+	})
 	ctx := t.Context()
 	limits, ok := e.cfg.Runtime.(runtime.MemoryLimitRuntime)
 	if !ok {
@@ -101,6 +105,10 @@ func TestKVMASizeChangeRestartsTheVMOnItsDisks(t *testing.T) {
 	if op.State != store.SizeOpDone {
 		t.Fatalf("the operation ended as %+v, want done", op)
 	}
+	if said := ask(read); !strings.Contains(said, mark+"-checkout") || !strings.Contains(said, mark+"-home") {
+		t.Fatalf("the files after the restart read %q, want both as written", said)
+	}
+	answered := time.Since(asked)
 	if limit, limitErr := limits.MemoryLimit(ctx, cid); limitErr != nil || limit != 2<<30 {
 		t.Fatalf("the VM's memory limit = %d, %v; want 2 GiB", limit, limitErr)
 	}
@@ -112,10 +120,6 @@ func TestKVMASizeChangeRestartsTheVMOnItsDisks(t *testing.T) {
 	if again, againErr := e.sched.SetRunSize(ctx, run.ID, "", launchSize, "done with it"); againErr != nil || again.Outcome != SizeTooSoon || again.Until == "" {
 		t.Fatalf("an ask right after the change = %+v, %v; want too_soon with when to ask again", again, againErr)
 	}
-	if said := ask(read); !strings.Contains(said, mark+"-checkout") || !strings.Contains(said, mark+"-home") {
-		t.Fatalf("the files after the restart read %q, want both as written", said)
-	}
-	answered := time.Since(asked)
 	if now := e.sched.acp.session(run.ID).SessionID(); now != conversation {
 		t.Fatalf("the agent runs conversation %s after the restart, not %s", now, conversation)
 	}
