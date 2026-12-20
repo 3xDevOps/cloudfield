@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -36,8 +37,8 @@ var commandSeq atomic.Uint64
 // commandCgroup makes exec-<n> in the slot's cgroup, beside procs and
 // agent: the slot's freeze, limits, counters and removal cover it. It and
 // its files are root's, so only a process that moves itself out, to procs,
-// leaves it. The kill and the count go through the directory that was
-// made, by its descriptor.
+// leaves it. Its files are read and written through the directory that
+// was made, by its descriptor.
 func commandCgroup(s *slot) (*commandGroup, error) {
 	path := filepath.Join(s.cgroup, "exec-"+strconv.FormatUint(commandSeq.Add(1), 10))
 	if err := os.Mkdir(path, 0o755); err != nil {
@@ -51,8 +52,46 @@ func commandCgroup(s *slot) (*commandGroup, error) {
 	// another directory's by now.
 	var mu sync.Mutex
 	removed := false
+	read := func(name string) (string, error) {
+		fd, openErr := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		if openErr != nil {
+			return "", openErr
+		}
+		f := os.NewFile(uintptr(fd), name)
+		data, readErr := io.ReadAll(f)
+		return string(data), errors.Join(readErr, f.Close())
+	}
 	return &commandGroup{
 		owner: s, dir: dir,
+		ask: func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			if removed {
+				return false
+			}
+			events, eventsErr := read("cgroup.events")
+			listed, listErr := read("cgroup.procs")
+			if eventsErr != nil || listErr != nil || slices.Contains(strings.Split(events, "\n"), "frozen 1") {
+				return false
+			}
+			for _, member := range strings.Fields(listed) {
+				pid, _ := strconv.Atoi(member)
+				fd, fdErr := unix.PidfdOpen(pid, 0)
+				if fdErr != nil {
+					continue
+				}
+				// The descriptor is the process that had the PID when it
+				// was opened. The cgroup lists the PID after that only if
+				// that process is in it: one that took the PID of a member
+				// that ended is in another cgroup and not listed, and if
+				// it ended too the signal goes to nothing.
+				if still, _ := read("cgroup.procs"); slices.Contains(strings.Fields(still), member) {
+					_ = unix.PidfdSendSignal(fd, unix.SIGTERM, nil, 0)
+				}
+				_ = unix.Close(fd)
+			}
+			return true
+		},
 		kill: func() error {
 			mu.Lock()
 			defer mu.Unlock()
@@ -72,14 +111,8 @@ func commandCgroup(s *slot) (*commandGroup, error) {
 			if removed {
 				return false, nil
 			}
-			fd, openErr := unix.Openat(int(dir.Fd()), "cgroup.events", unix.O_RDONLY|unix.O_CLOEXEC, 0)
-			if openErr != nil {
-				return false, openErr
-			}
-			events := make([]byte, 256)
-			n, readErr := unix.Read(fd, events)
-			_ = unix.Close(fd)
-			return !slices.Contains(strings.Split(string(events[:max(n, 0)]), "\n"), "populated 0"), readErr
+			events, readErr := read("cgroup.events")
+			return !slices.Contains(strings.Split(events, "\n"), "populated 0"), readErr
 		},
 		remove: func() error {
 			mu.Lock()

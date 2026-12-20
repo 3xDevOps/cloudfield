@@ -117,3 +117,48 @@ func TestKVMHelperCommandStop(t *testing.T) {
 		}
 	}
 }
+
+// TestKVMHelperStopFreesGitLock cuts short the scheduler's own commit in a
+// real helper while its git holds the index's lock: git takes the lock
+// before it runs a file's clean filter, and the filter here waits on a
+// FIFO nobody writes. The stop asks git to end, so the lock is gone when
+// the commit's call returns, the next commit succeeds, and the helper's
+// end parks a commit with the file.
+func TestKVMHelperStopFreesGitLock(t *testing.T) {
+	e, vms, _, child, cid, hid := kvmHelperPair(t)
+	tree := e.cfg.WorktreeMount
+	kvmSh(t, vms, hid, tree, `mkfifo /tmp/held && git config filter.held.clean 'cat /tmp/held >/dev/null; cat' && echo '*.held filter=held' > .gitattributes && echo kept > work.held`)
+	const lock = `test -e "$(git rev-parse --git-dir)/index.lock" && echo locked || echo free`
+	ctx, stopWaiting := context.WithCancel(t.Context())
+	defer stopWaiting()
+	done := make(chan error, 1)
+	go func() { done <- e.sched.commitInHelper(ctx, hid, "cut short") }()
+	for deadline := time.Now().Add(30 * time.Second); kvmSh(t, vms, hid, tree, lock) != "locked"; time.Sleep(200 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the commit never held the index's lock")
+		}
+	}
+	stopWaiting()
+	err := <-done
+	t.Logf("the commit whose caller stopped waiting: %v", err)
+	if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "not confirmed stopped") {
+		t.Errorf("the commit whose caller stopped waiting = %v, want the caller's own reason and a confirmed stop", err)
+	}
+	if state := kvmSh(t, vms, hid, tree, lock); state != "free" {
+		t.Fatalf("the index after the stop is %s, want its lock removed", state)
+	}
+	kvmSh(t, vms, hid, tree, `git config filter.held.clean cat`)
+	if err = e.sched.commitInHelper(t.Context(), hid, "second try"); err != nil {
+		t.Fatalf("the commit after the one that was cut short: %v", err)
+	}
+	if err = e.sched.Kill(t.Context(), child.ID, e.member.ID); err != nil {
+		t.Fatalf("end the subsession: %v", err)
+	}
+	slot := kvmSlot(t, e, child.ID)
+	if slot.State != store.HelperRemoved || slot.Head == "" {
+		t.Fatalf("slot after the end = %+v, want removed with the commit its park left", slot)
+	}
+	if kept := kvmSh(t, vms, cid, tree, "git -c safe.directory='*' show "+slot.Head+":work.held"); kept != "kept" {
+		t.Errorf("the parked commit holds %q for the file, want it as written", kept)
+	}
+}

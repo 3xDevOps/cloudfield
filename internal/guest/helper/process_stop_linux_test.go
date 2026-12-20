@@ -32,6 +32,12 @@ func pidGroup(owner *slot, file string) *commandGroup {
 	}
 	return &commandGroup{
 		owner: owner,
+		ask: func() bool {
+			if pid := leader(); pid > 0 {
+				_ = unix.Kill(-pid, unix.SIGTERM)
+			}
+			return true
+		},
 		kill: func() error {
 			if pid := leader(); pid > 0 {
 				if err := unix.Kill(-pid, unix.SIGKILL); !errors.Is(err, unix.ESRCH) {
@@ -120,18 +126,23 @@ func stillRuns(t *testing.T, p *process, what string) {
 }
 
 // A stop ends the command's shell, the child it started and that child's
-// child, and returns once none is left; another command of the same helper
-// runs on.
+// child, which do not end when asked, by a kill after the limit for the
+// question, and returns once none is left; another command of the same
+// helper runs on.
 func TestAStopEndsEveryProcessOfItsCommand(t *testing.T) {
+	limit := commandAsked
+	commandAsked = 300 * time.Millisecond
+	t.Cleanup(func() { commandAsked = limit })
 	owner := &slot{}
-	p, dir := startCommand(t, "tree", owner, "(sleep 60 & echo $! > grandchild; wait) & echo $! > child; wait")
+	p, dir := startCommand(t, "tree", owner, "trap '' TERM; (sleep 60 & echo $! > grandchild; wait) & echo $! > child; wait")
 	beside, _ := startCommand(t, "beside", owner, "sleep 60")
 	pids := written(t, dir, "pid", "child", "grandchild")
+	began := time.Now()
 	if err := testProcs.stop(t.Context(), owner, p.id); err != nil {
 		t.Fatalf("stop: %v", err)
 	}
-	if !p.exited() || p.code != 128+int(syscall.SIGKILL) {
-		t.Fatalf("the command after its stop: exited %v, code %d", p.exited(), p.code)
+	if !p.exited() || p.code != 128+int(syscall.SIGKILL) || time.Since(began) < commandAsked {
+		t.Fatalf("the command after its stop: exited %v, code %d, after %s; want it killed once the limit for the question passed", p.exited(), p.code, time.Since(began))
 	}
 	for i, name := range []string{"shell", "child", "grandchild"} {
 		if unix.Kill(pids[i], 0) == nil && runs(pids[i]) {
@@ -200,95 +211,65 @@ func TestASpawnWhoseCallerLeftStartsNothing(t *testing.T) {
 	}
 }
 
-// heldCommand starts a command of owner whose start is held (slowStart),
-// in group, and returns its working directory, the spawn's result and the
-// PID of its child once that is held.
-func heldCommand(t *testing.T, owner *slot, group func(dir string) *commandGroup) (id, dir string, pid int, spawned chan error) {
-	t.Helper()
+// A stop during a spawn, after the fork and before the program runs, ends
+// the child: the spawn fails and nothing of the program runs. The start is
+// held as slowStart holds one.
+func TestAStopDuringASpawnEndsIt(t *testing.T) {
 	startReaper.Do(func() { go reapForever(testProcs) })
-	id, dir = commandID(t, "held"), t.TempDir()
+	owner, id, dir := &slot{}, commandID(t, "held"), t.TempDir()
 	if err := unix.Mkfifo(filepath.Join(dir, startGate), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	spawned = make(chan error, 1)
+	spawned := make(chan error, 1)
 	go func() {
 		_, err := testProcs.spawn(spawnSpec{
-			ProcessSpec: guest.ProcessSpec{ID: id, User: self, Dir: dir, Argv: []string{"sleep", "60"}, Env: []string{"PATH=" + os.Getenv("PATH")}},
-			owner:       owner, group: group(dir),
+			ProcessSpec: guest.ProcessSpec{ID: id, User: self, Dir: dir, Argv: []string{"touch", "ran"}, Env: []string{"PATH=" + os.Getenv("PATH")}},
+			owner:       owner, group: pidGroup(owner, filepath.Join(dir, startHeld)),
 		})
 		spawned <- err
 	}()
-	pid = written(t, dir, startHeld)[0]
+	pid := written(t, dir, startHeld)[0]
 	t.Cleanup(func() { _ = unix.Kill(-pid, unix.SIGKILL) })
-	return id, dir, pid, spawned
-}
-
-// A stop during a spawn, after the fork and before the program runs, ends
-// the child: the spawn fails and nothing of the program runs.
-func TestAStopDuringASpawnEndsIt(t *testing.T) {
-	owner := &slot{}
-	id, _, pid, spawned := heldCommand(t, owner, func(dir string) *commandGroup { return pidGroup(owner, filepath.Join(dir, startHeld)) })
 	if err := testProcs.stop(t.Context(), owner, id); err != nil {
 		t.Fatalf("stop: %v", err)
 	}
 	if err := <-spawned; err == nil {
 		t.Fatal("the spawn that was stopped before its program ran succeeded")
 	}
-	if runs(pid) {
-		t.Fatalf("the child of the stopped spawn, PID %d, still runs", pid)
+	if _, err := os.Stat(filepath.Join(dir, "ran")); err == nil || runs(pid) {
+		t.Fatalf("the program of the stopped spawn ran (%v) or its child, PID %d, still runs", err, pid)
 	}
 }
 
-// A stop whose kill found the command's cgroup still empty, as one that
-// lands before the child entered it, is made good by the spawn: it kills
-// the cgroup again once the child is in it.
-func TestAStopBeforeTheChildEnteredItsCgroupStillEndsIt(t *testing.T) {
+// A stop asks before it kills: a command that ends when asked does so its
+// own way, as a git that removes its lock files, and is not killed.
+func TestAStopAsksACommandToEndFirst(t *testing.T) {
 	owner := &slot{}
-	var entered atomic.Bool
-	id, dir, pid, spawned := heldCommand(t, owner, func(dir string) *commandGroup {
-		g := pidGroup(owner, filepath.Join(dir, startHeld))
-		kill, populated := g.kill, g.populated
-		g.kill = func() error {
-			if !entered.Load() {
-				return nil
-			}
-			return kill()
-		}
-		g.populated = func() (bool, error) {
-			if !entered.Load() {
-				return false, nil
-			}
-			return populated()
-		}
-		return g
-	})
-	stopped := make(chan error, 1)
-	go func() { stopped <- testProcs.stop(t.Context(), owner, id) }()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		testProcs.mu.Lock()
-		marked := testProcs.byID[id].stopped
-		testProcs.mu.Unlock()
-		if marked {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the stop never marked the command")
-		}
-	}
-	entered.Store(true)
-	gate, err := os.OpenFile(filepath.Join(dir, startGate), os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = gate.Close() }()
-	if err = <-spawned; err != nil {
-		t.Fatalf("the spawn whose start went on: %v", err)
-	}
-	if err = <-stopped; err != nil {
+	p, dir := startCommand(t, "asked", owner, "trap 'echo 1 > asked; exit 0' TERM; echo 1 > ready; sleep 60 & wait")
+	written(t, dir, "ready")
+	if err := testProcs.stop(t.Context(), owner, p.id); err != nil {
 		t.Fatalf("stop: %v", err)
 	}
-	if runs(pid) {
-		t.Fatalf("the command, PID %d, runs after a stop that came before it entered its cgroup", pid)
+	if _, err := os.Stat(filepath.Join(dir, "asked")); err != nil || p.code != 0 {
+		t.Fatalf("the command that ends when asked: its marker %v, exit code %d; want it to end its own way", err, p.code)
+	}
+}
+
+// A command in a frozen cgroup, which would not act on the question, is
+// killed at once.
+func TestAFrozenCommandIsNotAskedFirst(t *testing.T) {
+	limit := commandAsked
+	commandAsked = time.Minute
+	t.Cleanup(func() { commandAsked = limit })
+	owner := &slot{}
+	p, dir := startCommand(t, "frozen", owner, "trap 'echo 1 > asked; exit 0' TERM; sleep 60 & wait")
+	p.group.ask = func() bool { return false }
+	began := time.Now()
+	if err := testProcs.stop(t.Context(), owner, p.id); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "asked")); err == nil || p.code != 128+int(syscall.SIGKILL) || time.Since(began) > 10*time.Second {
+		t.Fatalf("the command that was not asked: its marker %v, exit code %d, after %s; want it killed at once", err, p.code, time.Since(began))
 	}
 }
 
@@ -349,7 +330,7 @@ func TestAStopThatCannotConfirmSaysSo(t *testing.T) {
 	t.Cleanup(func() { commandStopped = limit })
 	owner := &slot{}
 	p, _ := startCommand(t, "stuck", owner, "sleep 60")
-	p.group.kill = func() error { return nil }
+	p.group.ask, p.group.kill = func() bool { return false }, func() error { return nil }
 	began := time.Now()
 	err := testProcs.stop(t.Context(), owner, p.id)
 	if !errors.Is(err, os.ErrDeadlineExceeded) || status.Code(rpcError(err)) != codes.DeadlineExceeded {
