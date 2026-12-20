@@ -232,8 +232,9 @@ describe('run presentation', () => {
   it('reads a reported success with an open subsession as waiting for it, and Finished: review once none is open', () => {
     const reported = { status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' } as const
     const waiting = shown({ ...reported, open_subsessions: 2 })
-    expect(waiting).toEqual({ state: 'waiting-agents', reason: 'Waiting for 2 subsessions', next: 'It reported success, and reads Finished: review once they end.' })
+    expect(waiting).toEqual({ state: 'waiting-agents', reason: 'Waiting for 2 subsessions', next: 'It reported success with subsessions still open.' })
     expect(stateWords(waiting).label).toBe('Waiting for 2 subsessions')
+    expect(headerStateName(toRecord(run({ ...reported, open_subsessions: 2 })), waiting)).toBe('Waiting for 2 subsessions')
     expect(groupOf(waiting)).toBe('working')
     expect(shown({ ...reported, open_subsessions: 1 }).reason).toBe('Waiting for 1 subsession')
     expect(shown({ status: 'completed', review: 'later', open_subsessions: 1 }).state).toBe('waiting-agents')

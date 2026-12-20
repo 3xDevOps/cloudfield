@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { toast } from 'sonner'
 import { byRisk, CloseWarningLines } from '@/components/close-warnings'
 import { ChevronRight } from '@/components/icons'
@@ -13,14 +14,14 @@ import { handOverFocus } from '@/lib/hooks'
 import { awaitsCompletion, keptCheckout, memberName, outcomeHeld, waitsForSubsessions } from '@/lib/needs-you'
 import { useCanResume } from '@/lib/resume'
 import { plainReason } from '@/lib/reasons'
-import { closedWork, finishedReason, notFinishedYet, runLabel } from '@/lib/status'
+import { closedWork, finishedReason, notFinishedYet, runLabel, stateWords } from '@/lib/status'
 import type { CloseWarning, CloseWarningKind, RunCloseCheck } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { ResumeButton } from '@/routes/board/card-action'
 import { summarizePR, usePullRequest } from '@/routes/diff/publish-pr'
 import { sameIdentity, useStore, type RootState } from '@/store'
 import { unfinishedChildren } from '@/store/children'
-import { useCapability, useSelf, useStale } from '@/store/hooks'
+import { useCapability, useRunPresentation, useSelf, useStale } from '@/store/hooks'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import type { TimelinePayload } from '@/store/sessions'
 
@@ -97,26 +98,46 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
   )
 }
 
-/** A reported success that reads Finished: review only once its open subsessions end: each to open, and the close that ends them with it. */
+/** A reported success that reads Finished: review only once its open subsessions end: each with its state, to open, and the close that ends them with it. */
 function WaitsForSubsessions({ run, close, className }: { run: RunRecord; close?: Command; className?: string }) {
-  const navigate = useStore((s) => s.navigate)
-  // A string, so the box renders again only when the subsessions shown change.
-  const listed = useStore((s) => JSON.stringify(unfinishedChildren(s.runs, run).map((child) => [child.id, runLabel(child)])))
-  const children = JSON.parse(listed) as [string, string][]
+  const children = useStore(useShallow((s) => unfinishedChildren(s.runs, run)))
   const perform = useCommandRunner()
   const open = run.open_subsessions ?? 0
   return (
     <div className={className}>
-      <p role="region" aria-label="Finish" className={cn(quietLine, 'flex flex-wrap items-center gap-x-2 gap-y-1')}>
-        <span>Reported success · {open === 1 ? '1 open subsession' : `${open} open subsessions`}{children.length > 0 ? ':' : ''}</span>
-        {children.map(([id, label]) => (
-          <Button key={id} variant="link" className="h-auto p-0 text-ui-sm" onClick={() => navigate('run', { runId: id })}>{label}</Button>
-        ))}
-        {children.length > 0 && open > children.length && <span>and {open - children.length} more</span>}
-        <span>Finished: review once {open === 1 ? 'it ends' : 'they end'}.</span>
-        {close && <Button size="sm" variant="secondary" disabled={close.disabled} onClick={() => void perform(close)}>{close.label}</Button>}
-      </p>
+      <section aria-label="Finish" className="flex min-w-0 flex-col gap-1 rounded-control border border-seam bg-chrome px-2 py-1 text-ui-sm text-muted coarse:pt-2.5 coarse:pb-3">
+        <p><span className="font-medium text-text">Reported success</span> · {open === 1 ? '1 subsession still open' : `${open} subsessions still open`}{children.length > 0 ? ':' : '.'}</p>
+        {children.length > 0 && (
+          <ul className="flex flex-col">
+            {children.map((child) => <OpenSubsession key={child.id} child={child} />)}
+            {open > children.length && <li className="py-0.5">and {open - children.length} more</li>}
+          </ul>
+        )}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <p className="min-w-48 flex-1">
+            End each from its page, or close this session with them.{' '}
+            {isTerminal(run.status)
+              ? 'It reads Finished: review once the last one ends.'
+              : 'Ending one that never reported wakes this session’s agent; otherwise it reads Finished: review once the last one ends.'}
+          </p>
+          {close && <Button size="sm" variant="secondary" disabled={close.disabled} onClick={() => void perform(close)}>{close.label}</Button>}
+        </div>
+      </section>
     </div>
+  )
+}
+
+/** One open subsession: its title, to open it, and its state as its own row reads it. */
+function OpenSubsession({ child }: { child: RunRecord }) {
+  const navigate = useStore((s) => s.navigate)
+  const words = stateWords(useRunPresentation(child))
+  const state = [words.label, words.detail].filter(Boolean).join(' · ')
+  return (
+    <li className="flex min-w-0">
+      <Button variant="link" className="min-w-0 shrink justify-start py-0.5 text-ui-sm font-normal coarse:min-h-11" title={`${runLabel(child)} · ${state}`} onClick={() => navigate('run', { runId: child.id })}>
+        <span className="min-w-0 truncate">{runLabel(child)} · <span className="text-muted">{state}</span></span>
+      </Button>
+    </li>
   )
 }
 

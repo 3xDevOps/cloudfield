@@ -114,6 +114,32 @@ describe('the header state of a session whose conversation the agent did not res
   })
 })
 
+describe('the header state of a reported success with open subsessions', () => {
+  const record = runRecords(run({ id: 'run_1', status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready', open_subsessions: 2 })).run_1!
+
+  it('names the wait once, as the board and the sidebar do', () => {
+    render(<StateLine run={record} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
+    expect(screen.getByRole('status').textContent).toBe('Waiting for 2 subsessions')
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).not.toContain('Waiting for')
+    expect(document.body.textContent).not.toContain('Waiting for agents')
+  })
+
+  it('names it on the session tree chip that stands in for the state', () => {
+    render(<WorkflowChip run={record} open={false} onToggle={vi.fn()} />)
+    expect(screen.getByRole('button', { name: 'Session tree: Waiting for 2 subsessions' })).toBeDefined()
+  })
+
+  it('names it on a phone', () => {
+    const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }
+    render(
+      <Tabs value="session">
+        <PhoneRunHeader run={record} view="session" views={['session', 'changes']} nav={nav} agentName="Claude Code" keyboard={false} primary={null} detailsOpen={false} onDetails={vi.fn()} onWorkflow={vi.fn()} extra={[]} pullRequest={null} />
+      </Tabs>,
+    )
+    expect(screen.getByRole('status').textContent).toBe('Waiting for 2 subsessions')
+  })
+})
+
 describe('the header state of an open session with no sandbox', () => {
   const open = { id: 'run_1', status: 'needs-attention', state: 'waiting' } as const
   const released = '2026-08-14T09:30:00Z'

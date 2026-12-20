@@ -390,17 +390,26 @@ describe('FinishBox', () => {
   it('shows a completed success with an open subsession as waiting for it, without Archive', () => {
     seed({ status: 'completed', state: '', finished_at: '2026-08-14T10:20:00Z', open_subsessions: 1 })
     render(<Box />)
-    expect(box()?.textContent).toContain('Reported success · 1 open subsession')
+    expect(box()?.textContent).toContain('Reported success · 1 subsession still open.')
+    expect(box()?.textContent).toContain('End each from its page, or close this session with them. It reads Finished: review once the last one ends.')
     expect(screen.getByRole('button', { name: 'Close session…' })).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Mark complete' })).toBeNull()
   })
 
-  it('names the open subsessions it has and counts the rest', () => {
-    seed({ open_subsessions: 2 }, [run({ id: 'run_2', parent_run_id: 'run_1', title: 'Review the parser', status: 'running', state: 'working' })])
+  it('lists each open subsession it has with its own state, in a row of its own, and counts the rest', () => {
+    seed({ open_subsessions: 3 }, [
+      run({ id: 'run_2', parent_run_id: 'run_1', title: 'Review the parser', status: 'queued', started_at: null }),
+      run({ id: 'run_3', parent_run_id: 'run_1', title: 'Rewrite the cart reducer', status: 'needs-attention', state: 'ended', reason: 'turn ended without a report' }),
+    ])
     render(<Box />)
-    expect(screen.getByRole('button', { name: 'Review the parser' })).toBeDefined()
-    expect(box()?.textContent).toContain('and 1 more')
+    expect(box()?.textContent).toContain('Reported success · 3 subsessions still open:')
+    const rows = within(box()!).getAllByRole('listitem')
+    expect(rows.map((row) => row.textContent)).toEqual(['Review the parser · Working · Queued', expect.stringMatching(/^Rewrite the cart reducer · Turn ended/), 'and 1 more'])
+    expect(within(rows[0]!).getByRole('button').className).toContain('coarse:min-h-11')
+    expect(box()?.textContent).toContain('Ending one that never reported wakes this session’s agent; otherwise it reads Finished: review once the last one ends.')
+    fireEvent.click(within(rows[1]!).getByRole('button'))
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_3' } })
   })
 
   it('withdraws the review on Not yet, then opens Chat with the composer focused', async () => {

@@ -2463,7 +2463,8 @@ Cloudfield never ends a subsession because its parent reported. A
 subsession started, or resumed by a person, after the success report keeps
 the parent out of Finished: review: it shows `Waiting for 1 subsession`
 (`Waiting for 2 subsessions`) until the last open one ends, then returns to
-Finished: review and is announced again, once. Its success report and review
+Finished: review and is announced again, once, unless a subsession that
+ended without ever reporting woke the parent's agent first. Its success report and review
 stay as recorded ([failure-handling.md](failure-handling.md#needs-you)).
 
 A subsession its parent cancels ends `completed` with the

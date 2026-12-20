@@ -482,15 +482,22 @@ A reported success with an open attached subsession (queued, starting, or
 live in any state, including one that reported) is not Finished: review
 yet. The dashboard and `cfd sessions` show `Waiting for 1 subsession`
 (`Waiting for 2 subsessions`), `attention.list` leaves it out, and nothing
-is announced. Its run page names each open subsession and offers
-**Close session…**, whose confirmation lists those that close with it. When
-the last one ends, the session is back in Finished: review and is announced
-once more. A detached subsession never counts. When the last one stops
-counting without ending, because it was handed to another member, cancelled
-or refused before it started, or deleted, the session returns to Finished:
-review without that second announcement. A [watch](watches.md) that already
-fired on the session's success does not fire again on its return; the
-dashboard and the owner's notification show it.
+is announced. Its run page lists each open subsession with its state and
+offers **Close session…**, whose confirmation lists those that close with
+it. A started subsession that ends without ever reporting, however it ends
+(its parent's `subsession cancel`, a person closing it, or its agent
+exiting), sends a live parent the notice `Subsession <id> (<purpose>) ended
+<status> without a final report`, which wakes the parent's agent: the
+session works again and is out of review until it reports again. One that
+reported before it ended sends nothing, and an ended parent is never woken.
+Otherwise, when the last one ends, the session is back in Finished: review
+and is announced once more. A detached subsession never counts. When the
+last one stops counting without ending, because it was handed to another
+member, cancelled or refused before it started, or deleted, the session
+returns to Finished: review without that second announcement. A
+[watch](watches.md) that already fired on the session's success does not
+fire again on its return; the dashboard and the owner's notification show
+it.
 
 Only a top-level session can be Needs you or Finished: review, but for an
 ended subsession whose parent has ended too. An attached
