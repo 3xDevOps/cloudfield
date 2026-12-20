@@ -18,7 +18,9 @@ import remarkMath from 'remark-math-extended'
 import type {} from 'remark-parse'
 import type { Processor } from 'unified'
 import { ChatImage, chatUrlTransform, LinkedImage } from '@/components/ui/chat-image'
-import { Code, CodeBlock } from '@/components/ui/code'
+import { FileCode } from '@/components/icons'
+import { Code, CodeBlock, codeWell } from '@/components/ui/code'
+import { CopyButton } from '@/components/ui/copy-button'
 import { Diagram, Equation } from '@/components/ui/rich-blocks'
 import { playEntrance, type Entrance } from '@/lib/motion'
 import { routeFromQuery } from '@/lib/url-state'
@@ -192,10 +194,31 @@ const CodeElement: Components['code'] = ({ className, children, node }) => {
         : <Equation key={code} tex={code} source={code} display lang={kind} />
     }
   }
+  return <CodeFigure code={code} lang={lang} plain={plain} />
+}
+
+/** A fenced block: a head with its language and Copy, then the lines beside their numbers. */
+function CodeFigure({ code, lang, plain }: { code: string; lang?: string; plain: boolean }) {
+  const body = useRef<HTMLElement>(null)
+  const lines = code.split('\n').length
   return (
-    <CodeBlock data-lang={lang}>
-      <code>{plain ? code : <Highlighted code={code} lang={lang ?? ''} />}</code>
-    </CodeBlock>
+    <figure data-slot="code-figure" className={cn(codeWell, 'overflow-hidden rounded-panel')}>
+      <figcaption className="flex h-9 min-w-0 items-center gap-2 border-b border-seam pr-1 pl-3 text-ui-sm text-muted">
+        <FileCode aria-hidden className="size-3.5 shrink-0" />
+        <span className="min-w-0 flex-1 truncate font-code">{lang}</span>
+        <CopyButton text={code} label="Copy the code" source={body} />
+      </figcaption>
+      <div className="flex overflow-x-auto py-2 font-code text-ui-sm leading-5">
+        {lines > 1 && (
+          <span aria-hidden className="sticky left-0 w-8.5 shrink-0 bg-soft text-right whitespace-pre text-muted select-none">
+            {Array.from({ length: lines }, (_, line) => line + 1).join('\n')}
+          </span>
+        )}
+        <pre className="flex-1 pr-3 pl-4 whitespace-pre text-text">
+          <code ref={body} data-lang={lang}>{plain ? code : <Highlighted code={code} lang={lang ?? ''} />}</code>
+        </pre>
+      </div>
+    </figure>
   )
 }
 

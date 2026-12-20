@@ -390,6 +390,8 @@ change that first builds the component; nothing else repeats it.
 | Compact switch, Trace bars | 4px radius |
 | Home board column | 18px radius, the card's 14px plus its 4px inset ([screens.md](screens.md#home)) |
 | Diff intraline words; in-panel tab bar | 3px radius; 2px radius |
+| Streaming caret | 7 by 14px, 2px radius ([chat.md](chat.md#messages)) |
+| Person's message bubble | 16px corners (`rounded-dialog`), 5px at the trailing foot (`rounded-chip`); a teammate's ring 1.5px at 80% |
 | Control bar | Pour 720ms, lost 540ms, drain 1440ms, request fill 3s ([motion.md](motion.md#control-bar)) |
 | Tooltip | Opens after 250ms; at once within 300ms of another closing |
 | Toast | Stays 5s, then leaves, unless it is sticky or loading ([surfaces.md](surfaces.md#toasts)) |

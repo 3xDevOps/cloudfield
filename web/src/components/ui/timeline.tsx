@@ -15,10 +15,12 @@ import {
   Trash2,
   type LucideIcon,
 } from '@/components/icons'
+import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Shimmer } from '@/components/ui/shimmer'
 import { type Tone, StatusMark } from '@/components/ui/status-dot'
+import { clockTime } from '@/lib/format'
 import { prefersReducedMotion, useElementSize } from '@/lib/hooks'
-import { cn, focusRingInset } from '@/lib/utils'
+import { cn, focusRing, focusRingInset } from '@/lib/utils'
 
 const collapsedLines = 8
 
@@ -51,15 +53,18 @@ export function ClampedBody({ children, className }: { children: React.ReactNode
   )
 }
 
-const bubbleRadius = 14
+// The bubble's corners: rounded-dialog, and rounded-chip at the trailing foot.
+const bubbleRadius = 16
+const footRadius = 5
 const borderWidth = 1.5
 
 function bubbleOutline(width: number, height: number): string {
   const inset = borderWidth / 2
   const r = Math.min(bubbleRadius, width / 2, height / 2) - inset
+  const f = Math.min(footRadius, width / 2, height / 2) - inset
   const [left, top, right, bottom] = [inset, inset, width - inset, height - inset]
-  const arc = (x: number, y: number) => `A${r} ${r} 0 0 1 ${x} ${y}`
-  return `M${width / 2} ${top}H${right - r}${arc(right, top + r)}V${bottom - r}${arc(right - r, bottom)}H${left + r}${arc(left, bottom - r)}V${top + r}${arc(left + r, top)}Z`
+  const arc = (radius: number, x: number, y: number) => `A${radius} ${radius} 0 0 1 ${x} ${y}`
+  return `M${width / 2} ${top}H${right - r}${arc(r, right, top + r)}V${bottom - f}${arc(f, right - f, bottom)}H${left + r}${arc(r, left, bottom - r)}V${top + r}${arc(r, left + r, top)}Z`
 }
 
 /** Given `from` and `until`, the border empties clockwise from the top as that time runs out. */
@@ -116,40 +121,64 @@ export function MessageRow({
   actions?: React.ReactNode
 }) {
   return (
-    <div data-slot="message-row" className="group/message ml-auto flex w-fit max-w-[85%] min-w-0 flex-col items-end gap-1">
-      <div className="relative max-w-full min-w-0 rounded-composer bg-chrome px-3.5 py-2">
-        <ClampedBody>{children}</ClampedBody>
-        {attachments}
-        {border && <BubbleBorder {...border} />}
-      </div>
+    <div data-slot="message-row" className="group/message ml-auto flex w-fit max-w-[82%] min-w-0 flex-col items-end gap-1.5">
+      {children && (
+        <div className="relative max-w-full min-w-0 rounded-dialog rounded-br-chip bg-hover px-3.25 py-2">
+          <ClampedBody>{children}</ClampedBody>
+          {border && <BubbleBorder {...border} />}
+        </div>
+      )}
+      {attachments}
       {(copy || author || meta) && (
-        <div className="flex max-w-full min-w-0 items-center gap-1.5 px-1 text-ui-sm text-muted tabular-nums">
+        <div className="flex max-w-full min-w-0 items-center gap-1 text-ui-sm text-icon-faint tabular-nums">
           {copy && <span className={onMessageHover}>{copy}</span>}
-          {author && <span className="min-w-0 truncate">{author}</span>}
+          {author && <span className="min-w-0 truncate text-muted">{author}</span>}
           {meta}
         </div>
       )}
-      {status && <p className="max-w-full px-1 text-right text-ui-sm text-muted tabular-nums">{status}</p>}
-      {actions && <div className="flex max-w-full min-w-0 flex-wrap items-center justify-end gap-2 px-1">{actions}</div>}
+      {status && <p className="max-w-full text-right text-ui-sm text-icon-faint tabular-nums">{status}</p>}
+      {actions && <div className="flex max-w-full min-w-0 flex-wrap items-center justify-end gap-2">{actions}</div>}
     </div>
   )
 }
 
 const onMessageHover = 'opacity-0 transition-opacity duration-100 group-focus-within/message:opacity-100 group-hover/message:opacity-100 coarse:opacity-100 motion-reduce:transition-none'
 
-const onHover = 'opacity-0 transition-opacity duration-100 group-focus-within/assistant:opacity-100 group-hover/assistant:opacity-100 coarse:opacity-100 motion-reduce:transition-none'
+/** An agent's turn opens with its logo, its name and the time it started. */
+export function TurnAuthor({ agent, name, at }: { agent: string; name: string; at: string }) {
+  return (
+    <div data-slot="turn-author" className="flex h-5 min-w-0 items-center gap-1.75 text-ui-sm text-icon-faint">
+      <AgentGlyph agent={agent} colored />
+      <span className="min-w-0 truncate text-ui font-medium text-text">{name}</span>
+      <time dateTime={at} className="shrink-0 tabular-nums">{clockTime(at)}</time>
+    </div>
+  )
+}
 
+/** The row that closes a turn: how it ended and when, over a seam, with the turn's actions at the trailing end. */
+export function TurnOutcome({ tone, text, at, actions }: { tone: Tone; text: string; at: string; actions?: React.ReactNode }) {
+  return (
+    <div data-slot="turn-outcome" className="flex min-h-7.5 min-w-0 items-start gap-1.75 border-b border-seam pb-0.5 text-ui-sm text-muted tabular-nums">
+      <span className="flex h-7 shrink-0 items-center"><StatusMark tone={tone} still /></span>
+      <span className="min-w-0 py-1 leading-5 break-words">
+        <span>{text}</span>
+        <span aria-hidden className="mx-1.75 text-icon-faint">/</span>
+        <time dateTime={at} className="whitespace-nowrap text-icon-faint">{clockTime(at)}</time>
+      </span>
+      {actions && <span className="ml-auto flex h-7 shrink-0 items-center gap-0.5">{actions}</span>}
+    </div>
+  )
+}
+
+const onHover = 'opacity-0 transition-opacity duration-hover group-focus-within/assistant:opacity-100 group-hover/assistant:opacity-100 coarse:opacity-100 motion-reduce:transition-none'
+
+/** An agent's prose. While it streams, a caret in the working colour ends it; `actions` show on hover and focus. */
 export function AssistantRow({ outcome, actions, streaming = false, children }: { outcome?: React.ReactNode; actions?: React.ReactNode; streaming?: boolean; children: React.ReactNode }) {
   return (
-    <div data-slot="assistant-row" className="group/assistant flex flex-col gap-1 pl-6">
+    <div data-slot="assistant-row" data-streaming={streaming || undefined} className="group/assistant flex flex-col gap-1">
       {children}
-      {streaming && <StatusMark tone="working" className="mt-1" />}
-      {(outcome || actions) && (
-        <div className="flex h-6 items-center gap-2 text-ui-sm text-muted tabular-nums coarse:h-11">
-          {outcome}
-          {actions && <span className={cn('flex items-center gap-2', onHover)}>{actions}</span>}
-        </div>
-      )}
+      {outcome && <div className="mt-1.5">{outcome}</div>}
+      {actions && <div className={cn('flex h-6 items-center gap-2 text-ui-sm text-icon-faint tabular-nums coarse:h-11', onHover)}>{actions}</div>}
     </div>
   )
 }
@@ -250,13 +279,16 @@ export function AgentCard({
       aria-expanded={expanded}
       onClick={onOpen}
       // Chromium 130, in the desktop app's Electron 33, gives a button align-items: flex-start: each line would take its text's width and never truncate.
-      className={cn(focusRingInset, 'flex w-full min-w-0 flex-col items-stretch gap-0.5 rounded-control px-2 py-1 text-left text-ui-sm hover:bg-hover coarse:min-h-11', current && 'bg-selection')}
+      className={cn(focusRing, 'flex min-h-12 w-full min-w-0 flex-col items-stretch justify-center gap-0.5 rounded-card bg-canvas px-3 py-1.5 text-left text-ui-sm shadow-card transition-shadow duration-hover ease-hover hover:shadow-card-hover motion-reduce:transition-none coarse:min-h-14', current && 'bg-selection')}
     >
       <span className="flex min-w-0 items-center gap-2">
         {dot}
-        <span className="min-w-0 truncate text-text">{label}</span>
+        <span className="min-w-0 truncate text-ui font-medium text-text">{label}</span>
         {type && <span className="hidden shrink-0 text-muted sm:inline">{type}</span>}
-        {meta && <span className="ml-auto flex shrink-0 items-center gap-2 text-muted tabular-nums">{meta}</span>}
+        <span className="ml-auto flex shrink-0 items-center gap-2 text-muted tabular-nums">
+          {meta}
+          {expanded === undefined && <span className="text-text">Open</span>}
+        </span>
       </span>
       <span id={progressID} className="min-w-0 truncate pl-5.5 text-muted">{progress}</span>
     </button>
@@ -283,9 +315,9 @@ export function AgentEntry({ dot, label, state, current, onOpen }: { dot: React.
 export function LiveActivityRow({ tone, children }: { tone: Tone; children: string }) {
   const working = tone === 'working'
   return (
-    <div data-slot="live-row" data-tone={tone} className="flex h-7 min-w-0 items-center text-ui-sm">
-      <span className="flex w-6 shrink-0 justify-center"><StatusMark tone={tone} /></span>
-      {working ? <Shimmer text={children} className="min-w-0 truncate" /> : <span className={cn('min-w-0 truncate', tone === 'needs-you' ? 'text-text' : 'text-muted')}>{children}</span>}
+    <div data-slot="live-row" data-tone={tone} className="flex h-7 min-w-0 items-center gap-2 text-ui-sm">
+      <StatusMark tone={tone} />
+      {working ? <Shimmer text={children} className="min-w-0 truncate" /> : <span className={cn('min-w-0 truncate', tone === 'needs-you' ? 'font-medium text-state-needs-you' : 'text-muted')}>{children}</span>}
     </div>
   )
 }
@@ -308,12 +340,12 @@ export function EventRow({
 }) {
   return (
     <div data-slot="event-row" className="flex min-w-0 flex-col text-ui-sm text-muted">
-      <div className="flex min-h-7 min-w-0 items-center">
-        <span className="flex w-6 shrink-0 justify-center"><StatusMark tone={tone} still={still} /></span>
+      <div className="flex min-h-7 min-w-0 items-center gap-2">
+        <StatusMark tone={tone} still={still} />
         <span className={cn('min-w-0 flex-1 break-words', tone !== 'neutral' && 'text-text')}>{children}</span>
-        {trailing !== undefined && <span className="shrink-0 pl-2 tabular-nums">{trailing}</span>}
+        {trailing !== undefined && <span className="shrink-0 pl-2 text-icon-faint tabular-nums">{trailing}</span>}
       </div>
-      {detail && <div className={cn('pl-6 break-words', !full && 'line-clamp-4 max-h-[4lh]', typeof detail === 'string' && 'whitespace-pre-wrap')}>{detail}</div>}
+      {detail && <div className={cn('pl-5.5 break-words', !full && 'line-clamp-4 max-h-[4lh]', typeof detail === 'string' && 'whitespace-pre-wrap')}>{detail}</div>}
     </div>
   )
 }

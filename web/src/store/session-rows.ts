@@ -58,6 +58,8 @@ export type SessionRow =
       running: number
       plan?: { done: number; total: number }
       agents: string[]
+      /** From its start to the end of its last step, once that is a second or more. */
+      took?: number
       /** The last segment of a turn still open. */
       current: boolean
       live?: LiveActivity
@@ -196,7 +198,7 @@ function seconds(ms: number): string {
 type Slot =
   | { kind: 'step'; step: Step }
   | { kind: 'reset'; id: string; at: string }
-  | { kind: 'message'; id: string; role: string; first: SessionItem; text: string; pictures?: ReplyImage[]; images: MessageImageRef[]; files: string[]; complete: boolean }
+  | { kind: 'message'; id: string; role: string; first: SessionItem; last: SessionItem; text: string; pictures?: ReplyImage[]; images: MessageImageRef[]; files: string[]; complete: boolean }
   | { kind: 'tool'; id: string }
   | { kind: 'agent'; id: string }
 
@@ -262,12 +264,13 @@ export function turnRows(turn: Turn): SessionRow[] {
         const key = `${item.kind}:${turn.turn}:${m.message_id}`
         let slot = messages.get(key)
         if (!slot) {
-          slot = { kind: 'message', id: key, role: item.kind === 'thought' ? 'thought' : m.role, first: item, text: '', images: [], files: [], complete: false }
+          slot = { kind: 'message', id: key, role: item.kind === 'thought' ? 'thought' : m.role, first: item, last: item, text: '', images: [], files: [], complete: false }
           messages.set(key, slot)
           slots.push(slot)
           if (slot.role === 'user') plan = null
         }
         slot.text += m.text
+        slot.last = item
         slot.complete ||= Boolean(m.complete)
         if (slot.role === 'user') {
           appendImages(slot.images, imageRefs(item))
@@ -386,7 +389,8 @@ export function turnRows(turn: Turn): SessionRow[] {
       if (wake) boundary({ kind: 'event', id: slot.id, at, text: wake })
       else boundary({ kind: 'user', id: slot.id, at, body: slot.text, ...(slot.images.length ? { images: slot.images } : {}), ...(slot.files.length ? { files: slot.files } : {}) })
     } else if (slot.role === 'thought') {
-      step({ kind: 'thought', id: slot.id, at, text: slot.text, streaming: !slot.complete && !ended })
+      const thought = Date.parse(slot.last.time) - Date.parse(at)
+      step({ kind: 'thought', id: slot.id, at, text: slot.text, streaming: !slot.complete && !ended, ...(thought >= 1000 ? { durationMs: thought } : {}) })
     } else if (slot.pictures || slot.text.trim()) {
       step({ kind: 'narration', id: slot.id, at, text: slot.text, pictures: slot.pictures, streaming: !slot.complete && !ended })
     }

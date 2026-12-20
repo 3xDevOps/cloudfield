@@ -10,6 +10,20 @@ const kinds = (turn: Turn) => turnRows(turn).map((row) => row.kind)
 const entries = (rows: SessionRow[]) => rows.flatMap((row) => (row.kind === 'steps' ? row.steps.flatMap((step) => (step.kind === 'tool' ? [step.entry] : step.kind === 'lookup' ? step.entries : [])) : []))
 
 describe('session rows from the item log', () => {
+  it('times a thought, and a block of work from its start to the end of its last step', () => {
+    const rows = turnRows(turnOf([
+      item('turn_start', 1),
+      say(1, 'user', 'go'),
+      item('thought', 1, { message: { role: 'assistant', message_id: 't', text: 'read ' } }),
+      item('thought', 1, { message: { role: 'assistant', message_id: 't', text: 'first', complete: true } }),
+      tool(1, 'x', 'execute', 'make', 'in_progress'),
+      tool(1, 'x', 'execute', 'make', 'completed'),
+      say(1, 'assistant', 'Built.'),
+      item('turn_end', 1, { stop_reason: 'end_turn' }),
+    ]))
+    expect(rows[1]).toMatchObject({ kind: 'steps', took: 4000, steps: [{ kind: 'thought', durationMs: 1000 }, { kind: 'tool', entry: { durationMs: 1000 } }] })
+  })
+
   it('builds one turn: the person, one block of steps, and the answer with the outcome under it', () => {
     const rows = turnRows(turnOf([
       item('turn_start', 1),

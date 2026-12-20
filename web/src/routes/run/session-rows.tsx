@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { ScreenStep } from '@/components/assistant/screens/screen-step'
 import { MessageRow as AgentMessage } from '@/components/messages/message-row'
@@ -7,12 +7,14 @@ import { DecisionButtons, type DecisionAnswers } from '@/components/decision-but
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { ChatImage } from '@/components/ui/chat-image'
+import { codeWell } from '@/components/ui/code'
 import { CopyButton } from '@/components/ui/copy-button'
 import { LinkedText, Markdown } from '@/components/ui/markdown'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter, StaleReason } from '@/components/ui/request-choice'
-import { AssistantRow, EventRow, LiveActivityRow, MessageRow } from '@/components/ui/timeline'
+import { ChartGantt, Info } from '@/components/icons'
+import { AssistantRow, EventRow, LiveActivityRow, MessageRow, TurnAuthor, TurnOutcome } from '@/components/ui/timeline'
 import { SenderLine, SenderName } from '@/components/via-mark'
 import { api } from '@/lib/api'
 import { clockTime, errorSentence } from '@/lib/format'
@@ -23,6 +25,7 @@ import { allowed } from '@/lib/permissions'
 import type { RoomMessage } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { inputHint } from '@/lib/run-requests'
+import { RunAgentContext } from '@/routes/run/agent-context'
 import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
 import { restoreDraft } from '@/routes/run/composer-state'
 import type { RunNavigation } from '@/routes/run/header'
@@ -30,6 +33,7 @@ import { NoteMessage } from '@/routes/run/note-thread'
 import type { RunRoom } from '@/routes/run/room'
 import { DeliveryCountdown, mailWakeAnswers, requestCardID } from '@/routes/run/requests'
 import { hasDetail, MoreSteps, StepDetail, StepsBlockHeader, StepView } from '@/routes/run/session-steps'
+import { isReportReminder } from '@/routes/run/stall-recovery'
 import { SubagentGroup } from '@/routes/run/subagent-cards'
 import { sameIdentity, useStore } from '@/store'
 import { agentMailVia, assistantVia } from '@/store/collaboration'
@@ -42,12 +46,14 @@ import { agentQueued } from '@/store/sessions'
 import type { Step, StepsRow, WorkItem } from '@/store/session-steps'
 
 export type FlatRow =
-  | { kind: 'row'; key: string; row: SessionRow; open: boolean }
-  | { kind: 'step'; key: string; step: Step; first: boolean; last: boolean; live: boolean }
-  | { kind: 'detail'; key: string; entry: WorkItem; last: boolean }
+  /** `author` marks the agent row that opens a turn, which names the agent. */
+  | { kind: 'row'; key: string; row: SessionRow; open: boolean; author?: true }
+  | { kind: 'step'; key: string; step: Step; live: boolean }
+  | { kind: 'detail'; key: string; entry: WorkItem }
   | { kind: 'more'; key: string; hidden: number; open: boolean }
 
-export const sessionColumn = 'mx-auto w-full max-w-[736px] px-4'
+/** The chat's column: 680px of text, 28px clear of each side, 14px when its card is under 560px. */
+export const sessionColumn = 'mx-auto w-full max-w-[736px] px-7 @max-[560px]/chat:px-3.5'
 
 /** Whether a block with no choice of the viewer's is open. */
 export type OpenPolicy = (row: StepsRow) => boolean
@@ -60,15 +66,22 @@ const foldTail = 30
 
 const foldAt = (row: StepsRow): number => (row.steps.length > foldOver ? row.steps.length - foldTail : 0)
 
+/** A turn ends at a person's message, at its outcome, or at a reply that carries the outcome. */
+const endsTurn = (row: SessionRow) => row.kind === 'user' || row.kind === 'finished' || (row.kind === 'assistant' && row.outcome !== undefined)
+
 export function flattenRows(rows: SessionRow[], expanded: Record<string, boolean> | undefined, policy: OpenPolicy = openWhileCurrent, tailAt = foldAt): FlatRow[] {
   const out: FlatRow[] = []
+  let turnStart = true
   for (const row of rows) {
+    const author = turnStart && (row.kind === 'steps' || row.kind === 'assistant') ? { author: true as const } : {}
+    if (author.author) turnStart = false
+    if (endsTurn(row)) turnStart = true
     if (row.kind !== 'steps') {
-      out.push({ kind: 'row', key: row.id, row, open: false })
+      out.push({ kind: 'row', key: row.id, row, open: false, ...author })
       continue
     }
     const open = expanded?.[row.id] ?? policy(row)
-    out.push({ kind: 'row', key: row.id, row, open })
+    out.push({ kind: 'row', key: row.id, row, open, ...author })
     if (!open) continue
     const live = row.live !== undefined
     const moreKey = `${row.id}/more`
@@ -78,10 +91,9 @@ export function flattenRows(rows: SessionRow[], expanded: Record<string, boolean
     row.steps.forEach((step, index) => {
       if (fold && index === foldHead) out.push({ kind: 'more', key: moreKey, hidden: tail - foldHead, open: all })
       if (fold && !all && index >= foldHead && index < tail) return
-      const last = index === row.steps.length - 1
       const key = `${row.id}/${step.id}`
-      out.push({ kind: 'step', key, step, first: index === 0, last, live })
-      if (step.kind === 'tool' && expanded?.[step.id] && hasDetail(step.entry)) out.push({ kind: 'detail', key: `${key}/detail`, entry: step.entry, last })
+      out.push({ kind: 'step', key, step, live })
+      if (step.kind === 'tool' && expanded?.[step.id] && hasDetail(step.entry)) out.push({ kind: 'detail', key: `${key}/detail`, entry: step.entry })
     })
   }
   return out
@@ -119,19 +131,17 @@ export function useFlatRows(rows: SessionRow[], expanded: Record<string, boolean
   }, [rows, expanded, following, focused, policy])
 }
 
+/** 24px between turns, 10px between the blocks of one. */
 export function rowGap(flat: FlatRow): string {
   if (flat.kind !== 'row') return 'pt-0'
+  if (flat.author) return 'pt-6'
   switch (flat.row.kind) {
     case 'user':
-      return flat.row.via === agentMailVia ? 'pt-2' : 'pt-6'
+      return flat.row.via === agentMailVia ? 'pt-2.5' : 'pt-6'
     case 'note':
       return 'pt-4'
-    case 'steps':
-    case 'assistant':
-    case 'agent-message':
-      return 'pt-3'
     default:
-      return 'pt-2'
+      return 'pt-2.5'
   }
 }
 
@@ -148,6 +158,9 @@ export interface RowContext {
   deliverNow?: (message: RoomMessage) => Promise<void>
   /** Withdraws the viewer's message the server holds for the agent and puts it back in the message box. */
   takeBack?: (message: RoomMessage) => Promise<void>
+  /** The agent that writes the turns, named where each turn opens. */
+  author?: { agent: string; name: string }
+  openTrace?: () => void
 }
 
 const leftQueued = 'The server left it queued.'
@@ -189,6 +202,7 @@ export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavi
   const control = useImplicitControl(run, agent)
   const delivers = Boolean(room) && maySteer && control.canAct
   const takes = useCapability().hasMethod('run.room.take_back') && Boolean(room)
+  const agentName = useContext(RunAgentContext)?.agentName
   const latest = useRef({ agent, nav, room })
   latest.current = { agent, nav, room }
   const steer = !room ? undefined
@@ -211,13 +225,15 @@ export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavi
         : undefined,
     deliverNow: delivers ? (m) => deliverQueued(run.id, m) : undefined,
     takeBack: takes ? (m) => takeBack(run.id, m, () => latest.current.nav.focusComposer()) : undefined,
-  }), [run.id, run.task, run.member_id, agent.hasAgentTerminal, steer, delivers, takes])
+    author: agentName ? { agent: run.harness, name: agentName } : undefined,
+    openTrace: run.acp ? () => latest.current.nav.go('trace') : undefined,
+  }), [run.id, run.task, run.member_id, run.harness, run.acp, agentName, agent.hasAgentTerminal, steer, delivers, takes])
 }
 
 function MailRow({ messageID, runID }: { messageID: string; runID: string }) {
   const m = useStore((s) => s.runMessages[messageID])
   if (!m) return null
-  return <div className="pl-6"><AgentMessage message={m} flush label={(id) => (id === runID ? 'This session' : undefined)} /></div>
+  return <AgentMessage message={m} flush label={(id) => (id === runID ? 'This session' : undefined)} />
 }
 
 function SteerDecision({ steer, id, answers }: { steer: NonNullable<RowContext['steer']>; id: string; answers?: DecisionAnswers }) {
@@ -243,7 +259,7 @@ function MailWakeRow({ row, ctx }: { row: Extract<SessionRow, { kind: 'user' }>;
         </>
       ) : row.failure}
     >
-      Agent mail · {waiting ? <DeliveryCountdown deliverAfter={row.deliverAfter} mail /> : row.delivery === 'Denied' ? 'Dismissed' : row.delivery}
+      Agent mail / {waiting ? <DeliveryCountdown deliverAfter={row.deliverAfter} mail /> : row.delivery === 'Denied' ? 'Dismissed' : row.delivery}
     </EventRow>
   )
 }
@@ -257,7 +273,7 @@ function HeldAction({ label, busyLabel, title, act }: { label: string; busyLabel
   }
   return (
     <RequestActions>
-      <RequestAction label={busy ? (late ? stillWaiting : busyLabel) : label} title={title} className="min-w-52" disabled={busy} onClick={press} />
+      <RequestAction label={busy ? (late ? stillWaiting : busyLabel) : label} title={title} disabled={busy} onClick={press} />
     </RequestActions>
   )
 }
@@ -308,13 +324,13 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
       copy={<CopyButton text={body} label="Copy the message" source={text} />}
       meta={
         <>
-          {author && <span aria-hidden>·</span>}
+          {author && <span aria-hidden>/</span>}
           {row.delivery && (
             <>
               <span className={cn('shrink-0', (row.delivery === 'Not sent' || row.delivery === 'Denied' || refused) && 'text-state-failed')}>
                 {row.delivery === 'Queued' && row.deliverAfter ? <DeliveryCountdown deliverAfter={row.deliverAfter} /> : row.delivery}
               </span>
-              <span aria-hidden>·</span>
+              {row.delivery !== 'Sent' && <span aria-hidden>/</span>}
             </>
           )}
           <span className="shrink-0 whitespace-nowrap"><RelativeTime at={row.at} /></span>
@@ -322,30 +338,71 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
       }
       status={row.behindTurnSince ? `Queued behind a turn running since ${clockTime(row.behindTurnSince)}` : heldForAgent && 'Sends when the agent runs again'}
     >
-      <span ref={text}>{body}</span>
-      {row.failure && <span className="mt-1 block text-ui-sm text-muted">{row.failure}</span>}
+      {(body || row.failure) && (
+        <>
+          <span ref={text}>{body}</span>
+          {row.failure && <span className="mt-1 block text-ui-sm text-muted">{row.failure}</span>}
+        </>
+      )}
     </MessageRow>
   )
 }
 
-function AnswerRow({ row }: { row: Extract<SessionRow, { kind: 'assistant' }> }) {
+/** Cloudfield's own prompt to the agent, not the person's: a quiet note whose text opens in a well. */
+function ReminderNote({ row, runID }: { row: Extract<SessionRow, { kind: 'user' }>; runID: string }) {
+  const open = useStore((s) => s.expandedRows[runID]?.[row.id] ?? false)
+  return (
+    <div className="flex flex-col gap-1">
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-expanded={open}
+        onClick={() => useStore.getState().setSessionRow(runID, row.id, !open)}
+        className="-ml-2.25 max-w-[calc(100%+9px)] min-w-0 shrink self-start text-ui-sm font-normal text-icon-faint"
+      >
+        <Info aria-hidden />
+        <span className="min-w-0 truncate">Cloudfield reminded the agent to report its state</span>
+        <span className="font-medium text-muted">{open ? 'Hide' : 'Show'}</span>
+      </Button>
+      {open && <p className={cn(codeWell, 'px-3 py-2 text-ui-sm break-words whitespace-pre-wrap text-muted')}>{row.body}</p>}
+    </div>
+  )
+}
+
+function OpenInTrace({ open }: { open: () => void }) {
+  return (
+    <Button variant="ghost" size="card" onClick={open}>
+      <ChartGantt />
+      <span className="@max-[460px]/chat:sr-only">Open in Trace</span>
+    </Button>
+  )
+}
+
+function AnswerRow({ row, ctx }: { row: Extract<SessionRow, { kind: 'assistant' }>; ctx: RowContext }) {
   const body = useRef<HTMLDivElement>(null)
   return (
     <AssistantRow
       streaming={row.streaming}
-      outcome={row.outcome && <span>{row.outcome.text}</span>}
-      actions={!row.streaming && (
+      outcome={row.outcome && (
+        <TurnOutcome
+          tone={row.outcome.tone}
+          text={row.outcome.text}
+          at={row.outcome.at}
+          actions={<>{row.text && <CopyButton text={row.text} variant="ghost" size="card" source={body}>Copy</CopyButton>}{ctx.openTrace && <OpenInTrace open={ctx.openTrace} />}</>}
+        />
+      )}
+      actions={!row.streaming && !row.outcome && (
         <>
           <RelativeTime at={row.at} />
           {row.text && <CopyButton text={row.text} label="Copy the reply" source={body} />}
         </>
       )}
     >
-      <div ref={body} className="space-y-2">
+      <div ref={body} className="space-y-2.5">
         {row.pictures?.map(({ offset, uri, error }, i, pictures) => {
           const text = row.text.slice(pictures[i - 1]?.offset ?? 0, offset)
           return (
-            <div key={i} className="space-y-2">
+            <div key={i} className="space-y-2.5">
               {text && <Markdown text={text} />}
               {error ? <span className="text-ui-sm text-muted">Image unavailable: {error}</span> : <ChatImage src={uri} alt="Agent image" />}
             </div>
@@ -357,28 +414,41 @@ function AnswerRow({ row }: { row: Extract<SessionRow, { kind: 'assistant' }> })
   )
 }
 
-function Row({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowContext }) {
+/** An agent row that opens a turn carries the agent's name above it. */
+function Row({ row, open, author, ctx }: { row: SessionRow; open: boolean; author?: true; ctx: RowContext }) {
+  const body = <RowBody row={row} open={open} ctx={ctx} />
+  if (!author || !ctx.author) return body
+  return (
+    <div className="flex flex-col gap-2.5">
+      <TurnAuthor agent={ctx.author.agent} name={ctx.author.name} at={row.at} />
+      {body}
+    </div>
+  )
+}
+
+function RowBody({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowContext }) {
   const members = useStore((s) => s.members)
   const mergedInto = useStore((s) => s.mergedInto)
   const name = (id: string) => memberName({ members, mergedInto }, id)
   switch (row.kind) {
     case 'user':
-      return row.via === agentMailVia ? <MailWakeRow row={row} ctx={ctx} /> : <UserRow row={row} ctx={ctx} name={name} />
+      if (row.via === agentMailVia) return <MailWakeRow row={row} ctx={ctx} />
+      return isReportReminder(row.body) ? <ReminderNote row={row} runID={ctx.runID} /> : <UserRow row={row} ctx={ctx} name={name} />
     case 'note':
       return (
         <NoteMessage authorID={row.authorID} authorName={row.authorName} via={row.via} question={row.question} at={row.at} body={row.body} status={row.pending ? 'Sending…' : undefined} />
       )
     case 'assistant':
-      return <AnswerRow row={row} />
+      return <AnswerRow row={row} ctx={ctx} />
     case 'steps':
       return <StepsBlockHeader row={row} open={open} runID={ctx.runID} />
     case 'subagents':
-      return <div className="pl-6"><SubagentGroup runID={ctx.runID} rowID={row.id} ids={row.ids} /></div>
+      return <SubagentGroup runID={ctx.runID} rowID={row.id} ids={row.ids} />
     case 'live':
       return <LiveActivityRow tone={row.tone}>{row.label}</LiveActivityRow>
     case 'terminal-note':
       return (
-        <p className="flex min-h-6 items-center gap-1 pl-6 text-ui-sm text-muted">
+        <p className="flex min-h-7 items-center gap-1 text-ui-sm text-muted">
           Live detail is in the Terminal.
           {ctx.hasAgentTerminal && <Button variant="link" size="sm" onClick={ctx.openTerminal}>Open terminal</Button>}
         </p>
@@ -388,7 +458,7 @@ function Row({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowConte
       if (row.reply) {
         return (
           <EventRow trailing={<RelativeTime at={row.at} />}>
-            {title}: {row.body} · <SenderName via={row.reply.via}>{name(row.reply.authorID)}</SenderName> replied: {row.reply.body}
+            {title}: {row.body} / <SenderName via={row.reply.via}>{name(row.reply.authorID)}</SenderName> replied: {row.reply.body}
           </EventRow>
         )
       }
@@ -412,7 +482,7 @@ function Row({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowConte
     case 'event':
       return <EventRow tone={row.tone} still full={row.full} detail={row.detail && <span className="whitespace-pre-wrap">{row.plain ? row.detail : <LinkedText text={row.detail} />}</span>} trailing={<RelativeTime at={row.at} />}>{row.text}</EventRow>
     case 'finished':
-      return <EventRow tone={row.tone} trailing={<RelativeTime at={row.at} />}>{row.text}</EventRow>
+      return <TurnOutcome tone={row.tone} text={row.text} at={row.at} actions={ctx.openTrace && <OpenInTrace open={ctx.openTrace} />} />
     case 'agent-message':
       return <MailRow messageID={row.messageID} runID={ctx.runID} />
     case 'screen':
@@ -431,11 +501,11 @@ function sameFields(a: FlatRow, b: FlatRow): boolean {
 export const TimelineRow = memo(function TimelineRow({ item, ctx }: { item: FlatRow; ctx: RowContext }) {
   switch (item.kind) {
     case 'row':
-      return <Row row={item.row} open={item.open} ctx={ctx} />
+      return <Row row={item.row} open={item.open} author={item.author} ctx={ctx} />
     case 'step':
-      return <StepView step={item.step} first={item.first} last={item.last} live={item.live} runID={ctx.runID} />
+      return <StepView step={item.step} live={item.live} runID={ctx.runID} />
     case 'detail':
-      return <StepDetail entry={item.entry} last={item.last} runID={ctx.runID} />
+      return <StepDetail entry={item.entry} runID={ctx.runID} />
     case 'more':
       return <MoreSteps id={item.key} hidden={item.hidden} open={item.open} runID={ctx.runID} />
   }

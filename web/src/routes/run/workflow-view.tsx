@@ -114,7 +114,7 @@ export function WorkflowView({ runID, agentID, workflow, live, loading, script, 
   ]
   const old = !live && !loading && !workflow
   const list = (items: WorkflowAgent[]) => (
-    <ul className="flex flex-col">
+    <ul className="flex flex-col gap-1.5">
       {items.map((row) => <AgentRow key={row.index} runID={runID} foldKey={`wf:${agentID}:${row.index}`} row={row} live={live} />)}
     </ul>
   )
