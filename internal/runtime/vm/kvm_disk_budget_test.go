@@ -233,7 +233,7 @@ func copyAtTheLimit(t *testing.T, r *Runtime, id runtime.ID, key string, sh func
 	time.Sleep(3 * time.Second)
 	// A fill may leave no room even for the folder, which is the state
 	// wanted too.
-	sh("mkdir -p small 2>/dev/null; i=0; while : 2>/dev/null > small/$i; do i=$((i+1)); done; echo $i")
+	sh("mkdir -p small 2>/dev/null; i=0; while touch small/$i 2>/dev/null; do i=$((i+1)); done; echo $i")
 	if _, err := r.AddCopy(t.Context(), id, "full", ""); err == nil || !strings.Contains(err.Error(), "no space left on device") {
 		t.Errorf("a copy at the limit: %v; want no space left on device", err)
 	}
