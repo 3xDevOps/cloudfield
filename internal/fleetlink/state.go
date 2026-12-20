@@ -85,8 +85,10 @@ type Status struct {
 	VMs          int       `json:"vms"`
 	// OrderID is the drain order being served.
 	OrderID string `json:"order_id,omitempty"`
-	// Accepted says the fleet service took the report of this state.
-	Accepted bool `json:"accepted"`
+	// Accepted says the fleet service took the report of this state, and
+	// AcceptedAt is when it last took one, this or an earlier one.
+	Accepted   bool      `json:"accepted"`
+	AcceptedAt time.Time `json:"accepted_at,omitzero"`
 	// Error is the fleet service's refusal or the network's error for the
 	// last report.
 	Error string `json:"error,omitempty"`
@@ -117,6 +119,26 @@ type Drain struct {
 	OrderID string `json:"order_id,omitempty"`
 	// Deadline is the order's: when what remains is stopped.
 	Deadline time.Time `json:"deadline,omitzero"`
+}
+
+// LockJoin takes the lock under which a join, of a fleet or of a server,
+// checks what the machine has joined and writes its registration: two
+// joins of one data directory never both go through. It does not wait
+// for a join that holds it, which can take minutes.
+func LockJoin(dataDir string) (unlock func(), err error) {
+	path := filepath.Join(dataDir, "host", "join.lock")
+	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("another join of this machine is running and holds %s: %w", path, err)
+	}
+	return func() { _ = f.Close() }, nil
 }
 
 // ReadDrain returns the machine's drain mark, or nil when it is not
@@ -174,8 +196,9 @@ func StartDrain(dataDir string, d Drain) (*Drain, error) {
 }
 
 // orderDrain marks the machine as draining by an order. A drain a person
-// started on the machine becomes the order's, with the start it had; a
-// drain another order started is kept. It says whether the mark changed.
+// started on the machine becomes the order's, with the start it had. A
+// drain another order started is kept and d is refused: a machine serves
+// one order. It says whether the mark changed.
 func orderDrain(dataDir string, d Drain) (bool, error) {
 	unlock, err := lockDrain(dataDir)
 	if err != nil {
@@ -186,10 +209,13 @@ func orderDrain(dataDir string, d Drain) (bool, error) {
 	switch {
 	case err != nil:
 		return false, err
-	case have != nil && have.OrderID != "":
-		return false, nil
-	case have != nil:
+	case have == nil:
+	case have.OrderID == "":
 		d.Since = have.Since
+	case have.OrderID == d.OrderID:
+		return false, nil
+	default:
+		return false, fmt.Errorf("this machine serves drain order %q and takes no other: drain order %q is not applied", have.OrderID, d.OrderID)
 	}
 	return true, writeJSON(drainPath(dataDir), d)
 }

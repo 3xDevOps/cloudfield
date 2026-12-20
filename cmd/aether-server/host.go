@@ -267,10 +267,8 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 	if err := hostlink.RefuseServerDataDir(dataDir); err != nil {
 		return err
 	}
-	if joined, err := fleetlink.ReadJoined(dataDir); err == nil {
-		return fmt.Errorf("this machine is worker %s of the fleet at %s and cannot also be a host of one Cloudfield server: use another machine", joined.WorkerID, joined.URL)
-	} else if !errors.Is(err, fleetlink.ErrNotJoined) {
-		return fmt.Errorf("cannot tell whether this machine is a worker of a fleet, so it does not join a server: %w", err)
+	if err := refuseFleetWorker(dataDir); err != nil {
+		return err
 	}
 	if !noService && os.Geteuid() != 0 {
 		return fmt.Errorf("installing %s.service needs root: run it with sudo, or add --no-service and run `%s host serve` yourself", serversetup.HostServiceName, selfupdate.ServerCommand())
@@ -310,6 +308,16 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 			return errors.New("not joined")
 		}
 	}
+	unlock, err := fleetlink.LockJoin(dataDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	// Looked at again under the lock: a fleet join may have ended while
+	// the code was read.
+	if err = refuseFleetWorker(dataDir); err != nil {
+		return err
+	}
 	joined, err := hostlink.Join(ctx, dataDir, addr, code, bareVMs)
 	if err != nil {
 		return err
@@ -331,6 +339,18 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 		return fmt.Errorf("joined, but %w", err)
 	}
 	_, _ = fmt.Fprintf(w, "this machine's key: %s\nkeep it: a super admin compares it with the key the server holds for this host before turning this machine on\n", joined.Fingerprint)
+	return nil
+}
+
+// refuseFleetWorker is nil on a machine that joined no fleet.
+func refuseFleetWorker(dataDir string) error {
+	joined, err := fleetlink.ReadJoined(dataDir)
+	if err == nil {
+		return fmt.Errorf("this machine is worker %s of the fleet at %s and cannot also be a host of one Cloudfield server: use another machine", joined.WorkerID, joined.URL)
+	}
+	if !errors.Is(err, fleetlink.ErrNotJoined) {
+		return fmt.Errorf("cannot tell whether this machine is a worker of a fleet, so it does not join a server: %w", err)
+	}
 	return nil
 }
 

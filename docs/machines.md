@@ -374,7 +374,10 @@ this release a worker joins, tests itself, reports and drains; it runs no
 session VM yet.
 
 A machine joins one server or one fleet, never both; each join refuses a
-data directory the other wrote.
+data directory the other wrote. One join of a data directory runs at a
+time: a second is refused with `another join of this machine is running
+and holds <data-dir>/host/join.lock`. A machine joins a fleet once, and a
+data directory that holds a drain a fleet ordered joins none.
 
 1. Write the service's address and key to a file, such as
    `/etc/cloudfield/fleet.json`:
@@ -431,7 +434,13 @@ data directory the other wrote.
    ```
 
    It exits 0 when the service took a report within the last minute, and
-   3 when not.
+   3 when not. After a report the service did not take it prints why, and
+   when the service last took one:
+
+   ```text
+   the fleet service did not take the last report: <error>
+   the fleet service last took a report at 2026-12-18 09:00:00 UTC
+   ```
 
 ### What a worker reports
 
@@ -480,8 +489,10 @@ status` prints why:
 the fleet service took the last report, and this machine did not apply its reply: <error>
 ```
 
-A report the service denies is retried 5 minutes later; one it could not
-take is retried at the next interval.
+A report the service denies is retried 5 minutes later, whatever changes
+on the machine meanwhile; one it could not take is retried at the next
+interval. A reply the worker cannot decode counts as a report the service
+took and a reply that was not applied.
 
 ### A drain the service orders
 
@@ -495,7 +506,8 @@ this release cannot check that each VM's work was received elsewhere
 before the VM left. It destroys nothing itself and never removes itself
 from the pool. An order past its
 dates starts no drain; the order a worker already serves can be sent
-again at any time and changes nothing.
+again at any time and changes nothing. A worker serves one order: another
+one is refused while the first stands, and its reply is not applied.
 
 `host drain` starts the same drain on the machine. `host drain --cancel`
 ends only a drain started there that no order has taken over: for an

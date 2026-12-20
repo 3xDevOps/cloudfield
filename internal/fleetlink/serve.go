@@ -76,6 +76,8 @@ type worker struct {
 	rtt       time.Duration
 	rttPassed time.Time
 	denied    bool
+	// acceptedAt is when the fleet service last took a report.
+	acceptedAt time.Time
 	// denyListOwed is true while Options.ApplyDenyList has not taken the
 	// deny list this worker holds.
 	denyListOwed bool
@@ -110,6 +112,9 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 		return err
 	}
 	w := &worker{dataDir: dataDir, joined: joined, key: key, client: client, opts: opts}
+	if last, statusErr := ReadStatus(dataDir); statusErr == nil {
+		w.acceptedAt = last.AcceptedAt
+	}
 	w.denyListOwed = opts.ApplyDenyList != nil && joined.DenyListEnvelope != ""
 	if err = w.applyDenyList(ctx, time.Now()); err != nil {
 		slog.Warn("fleet deny list: not applied at start", "error", err)
@@ -121,7 +126,9 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 			return err
 		}
 		next := w.assess(ctx)
-		if !drainStarted && next.State == state.State && next.Reason == state.Reason && next.OrderID == state.OrderID {
+		// A denied worker waits before it reports anything, a change of
+		// state included.
+		if w.denied || (!drainStarted && next.State == state.State && next.Reason == state.Reason && next.OrderID == state.OrderID) {
 			wait := reportInterval
 			if w.denied {
 				wait = deniedInterval
@@ -201,7 +208,8 @@ func (w *worker) assess(ctx context.Context) Status {
 // report sends s and applies the reply. It says whether the reply started
 // a drain, which is then reported at once. Only a failure to
 // write this machine's own files is an error: a service that refuses or
-// cannot be reached is tried again.
+// cannot be reached is tried again. A reply that does not decode is a
+// report the service took and a reply this machine did not apply.
 func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err error) {
 	j := w.joined
 	// The sequence is written before it is used, so a restart never signs
@@ -248,16 +256,24 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	}
 	var reply fleet.ReportReply
 	postErr := j.post(ctx, w.client, fleet.ReportPath, fleet.ReportRequest{WorkerID: j.WorkerID, Report: token}, &reply)
-	s.Accepted, s.Error, s.Unapplied, s.UpdatedAt = postErr == nil, "", "", time.Now().UTC()
+	var undecoded unread
+	taken, sent := postErr == nil || errors.As(postErr, &undecoded), time.Now().UTC()
+	if taken {
+		w.acceptedAt = sent
+	}
+	s.Accepted, s.AcceptedAt, s.Error, s.Unapplied, s.UpdatedAt = taken, w.acceptedAt, "", "", sent
 	w.denied = false
-	if postErr != nil {
+	if !taken {
 		var refusal *Refusal
 		w.denied = errors.As(postErr, &refusal) && refusal.Status == http.StatusForbidden
 		s.Error = postErr.Error()
 		slog.Warn("fleet report", "state", s.State, "error", postErr)
 		return false, writeJSON(statusPath(w.dataDir), s)
 	}
-	drainStarted, applyErr := w.apply(ctx, reply, time.Now())
+	applyErr := postErr
+	if postErr == nil {
+		drainStarted, applyErr = w.apply(ctx, reply, time.Now())
+	}
 	if applyErr != nil {
 		s.Unapplied = applyErr.Error()
 		slog.Warn("fleet report: the reply was not applied", "error", applyErr)

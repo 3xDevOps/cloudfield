@@ -75,15 +75,38 @@ var (
 // answer this machine cannot accept is not retried with it. A join the
 // service did not answer, or answered that it cannot take now, is sent
 // again with the same key and credential, which the service answers as it
-// did the first time; any other refusal ends the join.
+// did the first time; any other refusal ends the join. One join of dataDir
+// runs at a time, and none beside a server's link or a drain a fleet
+// ordered for an earlier registration.
 func Join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now time.Time) (*Joined, error) {
 	if err := hostlink.RefuseServerDataDir(dataDir); err != nil {
 		return nil, err
 	}
-	if have, err := ReadJoined(dataDir); err == nil {
-		return nil, fmt.Errorf("this machine already joined the fleet at %s as worker %s; to join again, remove %s", have.URL, have.WorkerID, joinedPath(dataDir))
-	} else if !errors.Is(err, ErrNotJoined) {
+	unlock, err := LockJoin(dataDir)
+	if err != nil {
 		return nil, err
+	}
+	defer unlock()
+	if _, err = hostlink.ReadLink(dataDir); err == nil {
+		return nil, fmt.Errorf("this machine is a host of one Cloudfield server (%s) and cannot also join a fleet: use another machine", hostlink.LinkPath(dataDir))
+	} else if !errors.Is(err, hostlink.ErrNotJoined) {
+		return nil, fmt.Errorf("cannot tell whether this machine is a host of a Cloudfield server, so it does not join a fleet: %w", err)
+	}
+	have, err := ReadJoined(dataDir)
+	if err == nil {
+		return nil, fmt.Errorf("this machine already joined the fleet at %s as worker %s", have.URL, have.WorkerID)
+	}
+	if !errors.Is(err, ErrNotJoined) {
+		return nil, err
+	}
+	// The mark is kept: it may stand for work the machine still holds. A
+	// new registration would report it under an order it was never sent.
+	mark, err := ReadDrain(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("cannot tell whether an earlier registration of this machine left a drain, so it does not join a fleet: %w", err)
+	}
+	if mark != nil && mark.OrderID != "" {
+		return nil, fmt.Errorf("%s holds a drain that a fleet ordered (order %q) for an earlier registration of this machine: it joins no fleet from this data directory", drainPath(dataDir), mark.OrderID)
 	}
 	hasToken, hasIdentity := cred.Token != "", len(cred.IdentityDocument) > 0 || len(cred.IdentitySignature) > 0
 	if hasToken == hasIdentity || (hasIdentity && (len(cred.IdentityDocument) == 0 || len(cred.IdentitySignature) == 0)) {
@@ -105,6 +128,9 @@ func Join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now 
 		req.IdentitySignature = base64.RawURLEncoding.EncodeToString(cred.IdentitySignature)
 		credential = sha256.Sum256(cred.IdentityDocument)
 	}
+	spent := func(err error) error {
+		return fmt.Errorf("the fleet service at %s answered the join, so the token or identity is spent, but this machine cannot accept the answer: %w", e.URL, err)
+	}
 	var reply fleet.JoinReply
 	for first, started := now, time.Now(); ; {
 		// The proof is dated for each try, so a late one is not too old.
@@ -114,6 +140,10 @@ func Join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now 
 		}
 		if err = e.post(ctx, client, fleet.JoinPath, req, &reply); err == nil {
 			break
+		}
+		var undecoded unread
+		if errors.As(err, &undecoded) {
+			return nil, spent(err)
 		}
 		var refusal *Refusal
 		var lost unanswered
@@ -132,9 +162,6 @@ func Join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now 
 		}
 	}
 	j := &Joined{Endpoint: e, WorkerID: reply.WorkerID, trust: trust{Anchor: reply.OperatorAnchor}, MachineCertificate: reply.MachineCertificate, Settings: reply.Settings}
-	spent := func(err error) error {
-		return fmt.Errorf("the fleet service at %s answered the join, so the token or identity is spent, but this machine cannot accept the answer: %w", e.URL, err)
-	}
 	if !workerIDPattern.MatchString(reply.WorkerID) {
 		return nil, spent(fmt.Errorf("worker id %q is not 1 to 63 lowercase letters, digits and dashes", reply.WorkerID))
 	}

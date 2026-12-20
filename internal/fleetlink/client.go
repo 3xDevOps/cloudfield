@@ -104,9 +104,15 @@ type unanswered struct{ error }
 
 func (u unanswered) Unwrap() error { return u.error }
 
+// unread is a 200 that arrived whole and does not decode: the fleet
+// service carried the call out, and this machine has none of its answer.
+type unread struct{ error }
+
+func (u unread) Unwrap() error { return u.error }
+
 // post sends req to path and decodes a 200 into reply. Any other status is
 // a *Refusal, also when its body was cut short. No answer, or a 200 cut
-// short, is unanswered.
+// short, is unanswered; a whole 200 that does not decode is unread.
 func (e Endpoint) post(ctx context.Context, client *http.Client, path string, req, reply any) error {
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -146,7 +152,7 @@ func (e Endpoint) post(ctx context.Context, client *http.Client, path string, re
 		return refusal
 	}
 	if err := json.Unmarshal(raw, reply); err != nil {
-		return fmt.Errorf("decode the fleet service's reply: %w", err)
+		return unread{fmt.Errorf("decode the fleet service's reply: %w", err)}
 	}
 	return nil
 }

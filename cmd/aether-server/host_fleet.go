@@ -260,7 +260,14 @@ func hostSelfTest(ctx context.Context, w io.Writer, m fleetlink.Machine, profile
 // hostDrain marks this machine as draining.
 func hostDrain(w io.Writer, dataDir string, now time.Time) error {
 	_, fleetErr := fleetlink.ReadJoined(dataDir)
-	if _, linkErr := hostlink.ReadLink(dataDir); linkErr != nil && fleetErr != nil {
+	_, linkErr := hostlink.ReadLink(dataDir)
+	switch {
+	case fleetErr == nil || linkErr == nil:
+	case !errors.Is(fleetErr, fleetlink.ErrNotJoined):
+		return fmt.Errorf("cannot tell what this machine joined, so it is not marked as draining: %w", fleetErr)
+	case !errors.Is(linkErr, hostlink.ErrNotJoined):
+		return fmt.Errorf("cannot tell what this machine joined, so it is not marked as draining: %w", linkErr)
+	default:
 		return fmt.Errorf("this machine has joined neither a Cloudfield server nor a fleet under %s: nothing to drain", dataDir)
 	}
 	mark, err := fleetlink.StartDrain(dataDir, fleetlink.Drain{Since: now.UTC().Truncate(time.Second)})
@@ -338,11 +345,14 @@ func fleetStatus(w io.Writer, dataDir string, joined *fleetlink.Joined, now time
 	}
 	if st.Error != "" {
 		_, _ = fmt.Fprintf(w, "the fleet service did not take the last report: %s\n", st.Error)
+		if !st.AcceptedAt.IsZero() {
+			_, _ = fmt.Fprintf(w, "the fleet service last took a report at %s\n", st.AcceptedAt.Local().Format("2006-01-02 15:04:05 MST"))
+		}
 	}
 	if st.Unapplied != "" {
 		_, _ = fmt.Fprintf(w, "the fleet service took the last report, and this machine did not apply its reply: %s\n", st.Unapplied)
 	}
-	if !st.Accepted || now.Sub(st.UpdatedAt) > time.Minute {
+	if st.AcceptedAt.IsZero() || now.Sub(st.AcceptedAt) > time.Minute {
 		return errFleetNotReporting
 	}
 	return nil
