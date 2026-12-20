@@ -126,7 +126,8 @@ export type LineVerdict = { kind: 'bases' } | { kind: 'added' } | { kind: 'lines
 
 /**
  * Whether the sessions changing `file` touch the same lines of their base: read
- * once a file is open, one `files.diff` per session. Sessions on different bases
+ * once a file is open and again after each new snapshot of its sessions, one
+ * `files.diff` per session. Sessions on different bases
  * get no line numbers, since those do not line up; a patch with no lines to compare,
  * such as a binary file's, leaves the verdict out.
  */
@@ -135,6 +136,8 @@ export function useLineVerdict(file: SharedFile, sessions: RunRecord[]): LineVer
   const bases = sessions.map((run) => sameBase(sessions[0], run))
   const added = sessions.length > 1 && sessions.every((run) => file.edits[run.id]?.status === 'added')
   const key = `${file.path}\n${sessions.map((run) => `${run.id}:${run.base_commit ?? ''}`).join(' ')}`
+  // Outside the key, so the last verdict stays up while a new snapshot's lines are read.
+  const revisions = useStore((s) => sessions.map((run) => s.diffs[run.id]?.revision).join(' '))
   const lined = sessions.length > 1 && !added && bases.every((same) => same === true)
   useEffect(() => {
     if (!lined) return
@@ -149,7 +152,7 @@ export function useLineVerdict(file: SharedFile, sessions: RunRecord[]): LineVer
     return () => {
       current = false
     }
-  }, [key, lined])
+  }, [key, lined, revisions])
   if (bases.some((same) => same === false)) return { kind: 'bases' }
   if (added) return { kind: 'added' }
   return lined && verdict?.key === key ? verdict.value ?? undefined : undefined

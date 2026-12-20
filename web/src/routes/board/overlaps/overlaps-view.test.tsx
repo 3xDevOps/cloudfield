@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { api } from '@/lib/api'
 import type { GatewayCapabilities, Run, RunDiffPayload } from '@/lib/types'
 import { Board } from '@/routes/board'
@@ -89,6 +89,18 @@ it('names the base lines both sessions change', async () => {
   vi.mocked(api.filesDiff).mockResolvedValue({ patch: 'diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -14,1 +14,1 @@\n-a\n+b\n', truncated: false })
   render(<Board />)
   fireEvent.click(screen.getByRole('button', { name: /^src\/api\/router\.ts/ }))
+  expect(await screen.findByText('Both change line 14 of main. Agree on it first.')).toBeDefined()
+})
+
+it('reads the lines again when a session takes a new snapshot', async () => {
+  seed([mine, theirs])
+  const patch = (line: number) => ({ patch: `diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -${line},1 +${line},1 @@\n-a\n+b\n`, truncated: false })
+  vi.mocked(api.filesDiff).mockImplementation(async (runID) => patch(runID === 'run_mine' ? 14 : 40))
+  render(<Board />)
+  fireEvent.click(screen.getByRole('button', { name: /^src\/api\/router\.ts/ }))
+  expect(await screen.findByText('They change different lines of main, which usually merges cleanly.')).toBeDefined()
+  vi.mocked(api.filesDiff).mockResolvedValue(patch(14))
+  act(() => useStore.getState().noteDiffSnapshot('run_theirs', diffSnapshot('2026-08-14T10:05:00Z', changes(['src/api/router.ts', 4, 1]))))
   expect(await screen.findByText('Both change line 14 of main. Agree on it first.')).toBeDefined()
 })
 
