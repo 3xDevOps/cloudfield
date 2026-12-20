@@ -365,10 +365,11 @@ func TestTwoRefreshesAtOnce(t *testing.T) {
 	}
 }
 
-// A workspace's icon owner is set before Workspace returns, and its
-// picture arrives in the background; every member who reaches a
-// workspace hears of each new icon, and of an owner's changed picture in
-// each of that owner's workspaces.
+// A workspace's icon changes in the background, only after GitHub
+// answered about its owner, even when the server has the owner's picture
+// for another workspace; every member who reaches a workspace hears of
+// each new icon, and of an owner's changed picture in each of that
+// owner's workspaces.
 func TestWorkspaceIconsAreAnnounced(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -410,11 +411,17 @@ func TestWorkspaceIconsAreAnnounced(t *testing.T) {
 	if err = e.svc.Workspace(ctx, site.ID); err != nil {
 		t.Fatal(err)
 	}
-	if w, gerr := e.db.GetWorkspace(ctx, site.ID); gerr != nil || w.Icon != hash(octo)[:12] {
-		t.Fatalf("site as Workspace returns = %+v %v, want the owner's picture it has", w, gerr)
-	}
 	if got := icons(1); got[site.ID] != hash(octo)[:12] {
 		t.Fatalf("site's icon = %v, want %s", got, hash(octo)[:12])
+	}
+	asked := 0
+	for _, r := range e.forge.Requests() {
+		if r.Path == "/users/octocat" {
+			asked++
+		}
+	}
+	if asked != 2 {
+		t.Fatalf("GitHub was asked about octocat %d times before site's icon changed, want once for each workspace", asked)
 	}
 
 	p, err := e.db.OwnerPicture(ctx, "octocat")

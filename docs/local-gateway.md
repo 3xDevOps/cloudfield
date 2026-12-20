@@ -1320,9 +1320,11 @@ failure, or a refresh within the minute, is `-32004` with its reason. A
 picture that changed publishes `member.changed`, with `picture`, under the
 workspace id `server`. An icon that changed publishes `workspace.icon.changed`,
 `{"icon":"..."}` with `icon` absent for none, under the workspace's id.
-`workspace.origin`, `workspace.import` and `workspace.mirror.configure` set
-the icon before they answer, so a workspace in their answer carries it when
-the server already has the owner's picture.
+After `workspace.origin`, `workspace.import` or `workspace.mirror.configure`
+names a GitHub owner, the server asks GitHub about the owner before it sets
+the icon, even when it already has the owner's picture, so the new icon
+arrives as `workspace.icon.changed`, not in their answer. One that names no
+GitHub owner clears the icon before it answers.
 `server.info` lists `member-pictures` in `features` when the server fetches
 pictures.
 

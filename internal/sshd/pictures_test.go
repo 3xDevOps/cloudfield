@@ -126,19 +126,28 @@ func TestPictureRoutesAnswerOnlyWhatTheCallerSees(t *testing.T) {
 	}
 }
 
-// offline is a network that answers nothing.
-type offline struct{}
+// held is a GitHub that answers nothing until it is closed.
+type held chan struct{}
 
-func (offline) RoundTrip(*http.Request) (*http.Response, error) { return nil, errors.New("offline") }
+func (h held) RoundTrip(r *http.Request) (*http.Response, error) {
+	select {
+	case <-h:
+	case <-r.Context().Done():
+	}
+	return nil, errors.New("offline")
+}
 
-// Setting a workspace's origin answers with the icon of its new GitHub
-// owner, or with none once it names no owner, and every member who
-// reaches the workspace hears of each change.
-func TestWorkspaceOriginAnswersWithItsNewIcon(t *testing.T) {
+// Setting a workspace's origin answers before GitHub is asked about its
+// new owner, so with no icon even when the server has the owner's picture
+// for another workspace; the icon follows once GitHub was asked, or at
+// once when the origin names no owner, and every member who reaches the
+// workspace hears of each change.
+func TestWorkspaceOriginAnswersBeforeItsNewIcon(t *testing.T) {
 	t.Parallel()
+	github := make(held)
 	var svc *pictures.Service
 	e := newScopedTestEnv(t, func(c *Config) {
-		svc = pictures.New(c.Store.(*store.DB), c.Bus, offline{})
+		svc = pictures.New(c.Store.(*store.DB), c.Bus, github)
 		c.Services.Pictures = svc
 	})
 	t.Cleanup(func() { _ = svc.Close() })
@@ -156,8 +165,11 @@ func TestWorkspaceOriginAnswersWithItsNewIcon(t *testing.T) {
 		params, _ := json.Marshal(protocol.WorkspaceOriginParams{WorkspaceID: string(e.ws.ID), Origin: c.origin})
 		raw, perr := e.srv.Local(e.member.ID).Call(ctx, protocol.MethodWorkspaceOrigin, params)
 		var out protocol.WorkspaceOriginResult
-		if perr != nil || json.Unmarshal(raw, &out) != nil || out.Workspace.Icon != c.icon {
-			t.Fatalf("origin %q answered %s %v, want icon %q", c.origin, raw, perr, c.icon)
+		if perr != nil || json.Unmarshal(raw, &out) != nil || out.Workspace.Icon != "" {
+			t.Fatalf("origin %q answered %s %v, want no icon yet", c.origin, raw, perr)
+		}
+		if c.icon != "" {
+			close(github)
 		}
 		select {
 		case ev := <-sub.Events():
@@ -170,13 +182,14 @@ func TestWorkspaceOriginAnswersWithItsNewIcon(t *testing.T) {
 	}
 }
 
-// Importing a workspace from a GitHub repository answers with its owner's
-// icon when the server already has the owner's picture.
-func TestWorkspaceImportAnswersWithItsIcon(t *testing.T) {
+// Importing a workspace from a GitHub repository answers before GitHub is
+// asked about its owner, so with no icon even when the server has the
+// owner's picture for another workspace.
+func TestWorkspaceImportAnswersBeforeItsIcon(t *testing.T) {
 	t.Parallel()
 	var svc *pictures.Service
 	e, _, _, _ := workspaceImportEnv(t, true, func(c *Config, _ *mirrorservice.Config) {
-		svc = pictures.New(c.Store.(pictures.Store), c.Bus, offline{})
+		svc = pictures.New(c.Store.(pictures.Store), c.Bus, make(held))
 		c.Services.Pictures = svc
 	})
 	t.Cleanup(func() { _ = svc.Close() })
@@ -188,8 +201,8 @@ func TestWorkspaceImportAnswersWithItsIcon(t *testing.T) {
 	if err := controlClient(t, e).Call(protocol.MethodWorkspaceImport, workspaceImportParams("iconed"), &imported); err != nil {
 		t.Fatal(err)
 	}
-	if imported.Workspace.Icon != "bbbbbbbbbbbb" {
-		t.Fatalf("import answered %+v, want icon bbbbbbbbbbbb", imported.Workspace)
+	if imported.Workspace.Icon != "" {
+		t.Fatalf("import answered %+v, want no icon before GitHub answers", imported.Workspace)
 	}
 }
 

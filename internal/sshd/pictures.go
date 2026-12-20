@@ -14,8 +14,8 @@ import (
 
 // PictureService fetches GitHub pictures: a member's after they sign in on
 // a new device, a workspace owner's after the workspace's repository is
-// set, and a member's on their request. Workspace sets the workspace's
-// icon before it returns.
+// set, and a member's on their request. Workspace sets the icon of a
+// workspace with a GitHub owner only after it asked GitHub about the owner.
 type PictureService interface {
 	Member(member domain.MemberID)
 	Workspace(ctx context.Context, id domain.WorkspaceID) error

@@ -150,21 +150,38 @@ func (s *Service) Member(member domain.MemberID) {
 	})
 }
 
-// Workspace makes the picture of workspace id's GitHub owner its icon at
-// once, and asks GitHub for that picture in the background unless GitHub
-// answered about it in the last day.
+// Workspace makes the picture of workspace id's GitHub owner its icon. A
+// workspace with no GitHub owner loses its icon at once. Otherwise GitHub
+// is asked about the owner first, in the background, even when the server
+// has the owner's picture for another workspace, so neither the caller's
+// answer nor when the icon changes tells them what other workspaces use.
 func (s *Service) Workspace(ctx context.Context, id domain.WorkspaceID) error {
-	w, err := s.store.GetWorkspace(ctx, id)
+	ownerNow := func(ctx context.Context) (string, error) {
+		w, err := s.store.GetWorkspace(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		return s.ownerOf(ctx, w)
+	}
+	owner, err := ownerNow(ctx)
 	if err != nil {
 		return err
 	}
-	owner, err := s.iconOwner(ctx, w)
-	if err != nil || owner == "" {
-		return err
+	if owner == "" {
+		return s.setIconOwner(ctx, id, "")
 	}
 	s.background(func(ctx context.Context) {
-		if ferr := s.owner(ctx, owner); ferr != nil {
-			slog.Warn("pictures: fetch a workspace's icon", "workspace", id, "error", ferr)
+		ferr := s.owner(ctx, owner, true)
+		var now string
+		if ferr == nil {
+			now, ferr = ownerNow(ctx)
+		}
+		// A later change of the workspace's repository sets its own icon.
+		if ferr == nil && now == owner {
+			ferr = s.setIconOwner(ctx, id, owner)
+		}
+		if ferr != nil {
+			slog.Warn("pictures: set a workspace's icon", "workspace", id, "error", ferr)
 		}
 	})
 	return nil
@@ -221,7 +238,10 @@ func fresh(p *store.Picture, err error) bool { return err == nil && time.Since(p
 func (s *Service) workspaces(ctx context.Context, list []*domain.Workspace) error {
 	owners := map[string]bool{}
 	for _, w := range list {
-		owner, err := s.iconOwner(ctx, w)
+		owner, err := s.ownerOf(ctx, w)
+		if err == nil {
+			err = s.setIconOwner(ctx, w.ID, owner)
+		}
 		if err != nil {
 			return err
 		}
@@ -230,25 +250,20 @@ func (s *Service) workspaces(ctx context.Context, list []*domain.Workspace) erro
 		}
 	}
 	for _, owner := range slices.Sorted(maps.Keys(owners)) {
-		if err := s.owner(ctx, owner); err != nil {
+		if err := s.owner(ctx, owner, false); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// iconOwner makes the picture of w's GitHub owner its icon and returns
-// that owner.
-func (s *Service) iconOwner(ctx context.Context, w *domain.Workspace) (string, error) {
-	owner, err := s.ownerOf(ctx, w)
-	if err != nil {
-		return "", err
-	}
-	changed, err := s.store.SetWorkspaceIconOwner(ctx, w.ID, owner)
+// setIconOwner makes the picture of owner workspace id's icon.
+func (s *Service) setIconOwner(ctx context.Context, id domain.WorkspaceID, owner string) error {
+	changed, err := s.store.SetWorkspaceIconOwner(ctx, id, owner)
 	if changed != nil {
 		s.publishIcon(ctx, changed)
 	}
-	return owner, err
+	return err
 }
 
 // publishIcon tells every member who reaches w its new icon. The icon is
@@ -316,13 +331,13 @@ func (s *Service) member(ctx context.Context, member domain.MemberID) (failed, e
 	return failed, nil
 }
 
-// owner asks GitHub for the picture of the account login unless GitHub
-// answered about it in the last day, stores the answer and tells every
-// member who reaches a workspace whose icon changed. GitHub's failure is
-// recorded with it, not returned.
-func (s *Service) owner(ctx context.Context, login string) error {
+// owner asks GitHub for the picture of the account login, unless ask is
+// false and GitHub answered about it in the last day, stores the answer
+// and tells every member who reaches a workspace whose icon changed.
+// GitHub's failure is recorded with it, not returned.
+func (s *Service) owner(ctx context.Context, login string, ask bool) error {
 	p, err := s.store.OwnerPicture(ctx, login)
-	if fresh(p, err) {
+	if !ask && fresh(p, err) {
 		return nil
 	}
 	if errors.Is(err, store.ErrNotFound) {
