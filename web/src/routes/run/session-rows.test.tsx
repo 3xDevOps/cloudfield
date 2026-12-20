@@ -151,6 +151,14 @@ describe('a message the server holds for the agent', () => {
     expect(screen.getByRole('button', { name: 'Take back' })).toHaveProperty('disabled', false)
   })
 
+  it('keeps a message of yours that starts like the report reminder, with its Take back', () => {
+    const body = 'Report your state with aether-internal report before you finish.'
+    seed({ ...held, body })
+    render(<Held row={{ ...row, body }} />)
+    expect(screen.getByText(body)).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Take back' })).toBeDefined()
+  })
+
   it.each([
     ['a teammate’s message', { ...held, actor_id: bob.id }, { ...row, authorID: bob.id }],
     ['a message queued behind a turn, with no cause', { ...held, cause: undefined }, { ...row, cause: undefined, delivery: 'Queued' as const }],
