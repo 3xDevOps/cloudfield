@@ -622,6 +622,8 @@ func TestASessionShowsItsSandboxSize(t *testing.T) {
 		{measured(25<<29, 0, 0, 0), "\ndisk       12.5 GB, no limit (data disk with /tmp 11.5 GB, checkouts 1.0 GB) at " + at + "\n"},
 		{measured(40<<30, 32<<30, 40<<30, 40<<30+64<<20), "\ndisk       40.0 GB of a 32.0 GB limit; it started over it, at 40.0 GB, which it may keep, and writes fail once it grows ("},
 		{measured(32<<30, 32<<30, 0, 32<<30), "\ndisk       32.0 GB of a 32.0 GB limit; at its limit, so writes in it fail until files are deleted ("},
+		// A container's writes do not fail at its limit, so it has no bound.
+		{measured(33<<30, 32<<30, 0, 0), "\ndisk       33.0 GB of a 32.0 GB limit ("},
 		{&protocol.RunSandbox{State: protocol.SandboxAwake, Disk: &protocol.RunDisk{Bytes: 1 << 30, MeasuredAt: at}}, "\ndisk       1.0 GB, no limit at " + at + "\n"},
 	} {
 		buf.Reset()

@@ -2944,7 +2944,9 @@ sleeping one at its next wake), Cloudfield:
 - notes on the timeline `This session's sandbox holds <size> of its <limit>
   disk limit: <its three largest parts>. At the limit writes fail with "No
   space left on device" until files are deleted; nothing is removed. df -h
-  shows what is left.`;
+  shows what is left.`, or in a container, whose writes do not fail, `This
+  session's sandbox holds <size> of its <limit> disk limit: <its three
+  largest parts>. Delete what the work no longer needs.`;
 - sends the agent the same text as mail from its own session, except with
   `--conflict-coordination=false`;
 - in a VM, has the guest delete the least recently used Go build cache
@@ -2969,7 +2971,7 @@ sudo cfd-server config set run-disk 68719476736
 sudo systemctl restart cloudfield-server
 ```
 
-**A sandbox that starts over the limit**, such as one a **Resume** builds
+**A VM sandbox that starts over the limit**, such as one a **Resume** builds
 around a large kept checkout, may keep the size of its first measure: the
 timeline notes `This session's sandbox started at <size>, over its <limit>
 disk limit: <its three largest parts>. It may keep that size; writes fail

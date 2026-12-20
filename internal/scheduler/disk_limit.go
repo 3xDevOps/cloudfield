@@ -26,6 +26,7 @@ const diskShownStep = 1 << 30
 
 const (
 	diskNearNote    = "This session's sandbox holds %s of its %s disk limit: %s. At the limit writes fail with \"No space left on device\" until files are deleted; nothing is removed. df -h shows what is left."
+	diskSizeNote    = "This session's sandbox holds %s of its %s disk limit: %s. Delete what the work no longer needs."
 	diskFullNote    = "This session's sandbox is at its %s disk limit: %s. Writes fail with \"No space left on device\" until files are deleted. Nothing was stopped or removed."
 	diskAllowedNote = "This session's sandbox started at %s, over its %s disk limit: %s. It may keep that size; writes fail once it grows."
 )
@@ -56,14 +57,19 @@ func (s *Scheduler) diskBoundLocked(e *supervised) int64 {
 }
 
 // sandboxDiskLocked is e's sandbox size as the wire reports it, nil before
-// its first measure. The caller holds s.mu.
+// its first measure, with its bound only where the runtime fails writes at
+// it. The caller holds s.mu.
 func (s *Scheduler) sandboxDiskLocked(e *supervised) *protocol.RunDisk {
 	if e.disk.at.IsZero() {
 		return nil
 	}
 	p := e.disk.parts
+	var bound int64
+	if _, enforced := s.cfg.Runtime.(runtime.DiskBudgetRuntime); enforced {
+		bound = s.diskBoundLocked(e)
+	}
 	return &protocol.RunDisk{
-		Bytes: p.Own(), LimitBytes: s.diskLimit(), AllowanceBytes: e.diskAllowance, BoundBytes: s.diskBoundLocked(e), MeasuredAt: e.disk.at.UTC().Format(time.RFC3339),
+		Bytes: p.Own(), LimitBytes: s.diskLimit(), AllowanceBytes: e.diskAllowance, BoundBytes: bound, MeasuredAt: e.disk.at.UTC().Format(time.RFC3339),
 		Parts: protocol.RunDiskParts{Root: p.Root, Data: p.Data, Cache: p.Cache, State: p.State, Checkouts: p.Checkouts, Memory: p.Memory, Base: p.Base},
 	}
 }
@@ -200,12 +206,13 @@ func (s *Scheduler) liftDiskBudget(ctx context.Context, run domain.RunID, cid ru
 
 // judgeDiskLocked records p, read at at, as e's measure and returns the
 // notice e's session is owed, with its log action, and whether the sleep
-// event should carry the new size. A sandbox this server started, over the
-// limit at its first measure, keeps that size as its allowance, which owes
-// the session the notice again; an adopted one gets none. With enforced,
-// the runtime fails writes at the bound, which the session is told it
-// reached once the sandbox took its last budget. One whose files were too
-// many to count is not judged. The caller holds s.mu.
+// event should carry the new size. With enforced, the runtime fails writes
+// at the bound, which the session is told it reached once the sandbox took
+// its last budget; a sandbox this server started, over the limit at its
+// first measure, keeps that size as its allowance, which owes the session
+// the notice again, and an adopted one gets none. Without, the session is
+// only told what its sandbox holds. One whose files were too many to count
+// is not judged. The caller holds s.mu.
 func (s *Scheduler) judgeDiskLocked(e *supervised, p runtime.DiskParts, at time.Time, enforced bool) (notice, action string, shown bool) {
 	first := e.disk.at.IsZero()
 	limit, total := s.diskLimit(), p.Own()
@@ -236,7 +243,7 @@ func (s *Scheduler) judgeDiskLocked(e *supervised, p runtime.DiskParts, at time.
 	switch {
 	case total < limit:
 		e.diskAllowance = 0
-	case first && !e.diskAdopted:
+	case first && !e.diskAdopted && enforced:
 		e.diskAllowance, e.diskNoticed = total, false
 	}
 	bound, awake := s.diskBoundLocked(e), e.asleepSince.IsZero()
@@ -249,10 +256,14 @@ func (s *Scheduler) judgeDiskLocked(e *supervised, p runtime.DiskParts, at time.
 		notice, action = fmt.Sprintf(diskFullNote, protocol.DiskSize(bound), diskPartsText(p)), "full"
 	case !e.diskNoticed:
 		e.diskNoticed, action = true, "notice"
-		notice = fmt.Sprintf(diskNearNote, protocol.DiskSize(total), protocol.DiskSize(limit), diskPartsText(p))
-		if e.diskAllowance > 0 {
-			notice = fmt.Sprintf(diskAllowedNote, protocol.DiskSize(total), protocol.DiskSize(limit), diskPartsText(p))
+		text := diskNearNote
+		switch {
+		case !enforced:
+			text = diskSizeNote
+		case e.diskAllowance > 0:
+			text = diskAllowedNote
 		}
+		notice = fmt.Sprintf(text, protocol.DiskSize(total), protocol.DiskSize(limit), diskPartsText(p))
 	}
 	if allowance != e.diskAllowance || noticed != e.diskNoticed || full != e.diskFull {
 		if err := s.writeSidecar(e.sidecar()); err != nil {
@@ -271,7 +282,7 @@ func diskPartsText(p runtime.DiskParts) string {
 	}
 	parts := []part{
 		{"root disk", p.Root}, {"data disk with /tmp", p.Data}, {"build cache", p.Cache}, {"agent state", p.State},
-		{"checkouts", p.Checkouts}, {"saved memory", p.Memory},
+		{"checkouts", p.Checkouts},
 	}
 	parts = slices.DeleteFunc(parts, func(x part) bool { return x.n <= 0 })
 	slices.SortStableFunc(parts, func(a, b part) int { return cmp.Compare(b.n, a.n) })

@@ -381,24 +381,55 @@ func TestASandboxWithAnOldGuestIsLoggedOnceAndKept(t *testing.T) {
 }
 
 // Saved memory does not count toward the limit: it is shown as a part, and
-// is not in the size the guard judges or tells the sandbox.
+// is not in the size the guard judges, tells the sandbox or names in a
+// notice.
 func TestSavedMemoryDoesNotCountTowardTheLimit(t *testing.T) {
 	t.Parallel()
 	e, sizes, rt, _ := diskEnv(t)
 	sub := e.subscribe(t)
 	run := e.idleSession(t)
 	sizes.mu.Lock()
-	sizes.sizes[run.ID] = runtime.DiskParts{Data: 7 * gib, Memory: 4 * gib}
+	sizes.sizes[run.ID] = runtime.DiskParts{Data: 8*gib + gib/2, Memory: 4 * gib}
 	sizes.mu.Unlock()
 	e.sched.guardVMDisks(t.Context())
-	if d := e.sched.Sandbox(run.ID).Disk; d == nil || d.Bytes != 7*gib || d.Parts.Memory != 4*gib {
-		t.Fatalf("sandbox disk = %+v; want 7 GiB counted and the saved memory shown apart", d)
+	if d := e.sched.Sandbox(run.ID).Disk; d == nil || d.Bytes != 8*gib+gib/2 || d.Parts.Memory != 4*gib {
+		t.Fatalf("sandbox disk = %+v; want 8.5 GiB counted and the saved memory shown apart", d)
 	}
-	if got := rt.budgetsOf(e.cid(t, run.ID)); !slices.Equal(got, []budget{{10 * gib, 7 * gib}}) {
+	if got := rt.budgetsOf(e.cid(t, run.ID)); !slices.Equal(got, []budget{{10 * gib, 8*gib + gib/2}}) {
 		t.Fatalf("budgets = %v; want the saved memory left out", got)
 	}
-	if got := diskNotes(t, e, sub, run.ID); len(got) != 0 {
-		t.Fatalf("notes = %q; want none", got)
+	if got := diskNotes(t, e, sub, run.ID); len(got) != 1 || !strings.HasPrefix(got[0], "This session's sandbox holds 8.5 GB of its 10.0 GB disk limit: data disk with /tmp 8.5 GB. ") {
+		t.Fatalf("notes = %q; want the one at 80%% naming only the parts that count", got)
+	}
+}
+
+// A container's writes do not fail at its limit: its session is told only
+// what its sandbox holds, once, and its sandbox gets no allowance and shows
+// no bound.
+func TestAContainerIsOnlyToldWhatItsSandboxHolds(t *testing.T) {
+	t.Parallel()
+	sizes := &diskSizes{sizes: map[domain.RunID]runtime.DiskParts{}}
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.ServerBinary = fakeServerBinary(t, "#!/bin/sh\necho aether\n")
+		cfg.RunDiskBytes = 10 * gib
+		cfg.SessionDisks = sizes.read
+	})
+	grew, started := e.idleSession(t), e.idleSession(t)
+	subs := map[domain.RunID]events.Subscription{grew.ID: e.subscribe(t), started.ID: e.subscribe(t)}
+	sizes.set(grew.ID, 5*gib)
+	sizes.set(started.ID, 12*gib)
+	e.sched.guardVMDisks(t.Context())
+	sizes.set(grew.ID, 11*gib)
+	e.sched.guardVMDisks(t.Context())
+	e.sched.guardVMDisks(t.Context())
+	for run, size := range map[domain.RunID]string{grew.ID: "11.0", started.ID: "12.0"} {
+		want := "This session's sandbox holds " + size + " GB of its 10.0 GB disk limit: data disk with /tmp " + size + " GB. Delete what the work no longer needs."
+		if got := diskNotes(t, e, subs[run], run); len(got) != 1 || got[0] != want {
+			t.Fatalf("notes = %q; want only %q", got, want)
+		}
+		if d := e.sched.Sandbox(run).Disk; d == nil || d.LimitBytes != 10*gib || d.AllowanceBytes != 0 || d.BoundBytes != 0 {
+			t.Fatalf("sandbox disk = %+v; want the limit, and no allowance or bound", d)
+		}
 	}
 }
 

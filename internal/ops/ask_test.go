@@ -310,6 +310,11 @@ func TestSessionSaysWhereItsSandboxIs(t *testing.T) {
 	if !strings.Contains(text, `Its sandbox takes 32.0 GB of disk, at its 32.0 GB disk limit: writes in it fail with "No space left on device" until files are deleted; nothing is removed.`) {
 		t.Fatalf("a sandbox at its limit = %q, want its writes to fail and nothing removed", text)
 	}
+	// A container's writes do not fail at its limit, so it has no bound.
+	text, _ = get(&protocol.RunSandbox{State: protocol.SandboxAwake, Disk: &protocol.RunDisk{Bytes: 33 << 30, LimitBytes: 32 << 30}})
+	if !strings.Contains(text, "Its sandbox takes 33.0 GB of disk, of a 32.0 GB limit.") || strings.Contains(text, "writes") {
+		t.Fatalf("a container over its limit = %q, want its size and limit and no word of failing writes", text)
+	}
 }
 
 // A session whose agent did not restore its conversation says so in

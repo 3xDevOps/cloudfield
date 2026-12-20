@@ -549,7 +549,9 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 		out["disk"] = d
 		summary += " Its sandbox takes " + protocol.DiskSize(d.Bytes) + " of disk"
 		switch {
+		case d.LimitBytes == 0:
 		case d.BoundBytes == 0:
+			summary += fmt.Sprintf(", of a %s limit", protocol.DiskSize(d.LimitBytes))
 		case d.Bytes >= d.BoundBytes:
 			summary += fmt.Sprintf(", at its %s disk limit: writes in it fail with \"No space left on device\" until files are deleted; nothing is removed", protocol.DiskSize(d.BoundBytes))
 		case d.AllowanceBytes > 0:

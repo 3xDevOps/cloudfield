@@ -832,11 +832,11 @@ or that the last start failed, with the error under
 `untrusted.sandbox_error`; nothing starts another until a person resumes
 the session, which `aether_resume_session` does
 ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
-For a measured sandbox it gives the size and the limit at which its writes
-fail, that writes fail with `No space left on device` once it is at that
-limit, and for one that started over the limit the size it may keep;
-`disk` holds the measure's parts and time, and `disk.bound_bytes` the size
-at which writes fail
+For a measured sandbox it gives the size and the limit; for a VM, at which
+its writes fail, that they fail with `No space left on device` once it is
+at that limit, and for one that started over the limit the size it may
+keep. `disk` holds the measure's parts and time, and for a VM
+`disk.bound_bytes` the size at which writes fail
 ([Disk limit per session](failure-handling.md#disk-limit-per-session)).
 
 ### Progress evidence
