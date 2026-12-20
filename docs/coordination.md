@@ -2410,7 +2410,20 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   more than 24 hours after the subsession was asked for is final: it is
   `refused` with that refusal.
 - `subsession cancel` stops a subsession or drops it from the queue; a subsession still
-  starting answers `-32002`, so cancel again a few seconds later. A handoff of
+  starting answers `-32002`, so cancel again a few seconds later. Once its
+  session exists but has not finished starting, the stop is recorded and
+  answers `-32002` `session <id> is still starting or finishing: its stop is
+  recorded and ends it once that step is done; list it again for its end
+  time`. Otherwise it answers once the subsession's end is recorded, with
+  `ended_at` set. An end that is still saving the subsession's work after
+  about 20 seconds answers `-32002` `session <id> is still ending: Cloudfield
+  is saving its work and removing its sandbox; list it again for its end
+  time`; one whose step failed answers `-32002` `session <id> did not finish
+  ending: <error>; Cloudfield tries again from <time>`. Either way the end
+  goes on. A cancel while a person's resume of the subsession is still saving
+  its earlier work answers `-32002` `session <id> is resuming and still saving
+  its earlier work; cancel it again in a few seconds`; once that step is done,
+  the cancel stops the reopened subsession. A handoff of
   either session to another member detaches the subsession from its parent: the parent
   can no longer cancel or fetch it. `subsession fetch` copies the subsession's
   commit into the parent's checkout at `refs/remotes/children/<run-id>`.
@@ -2463,8 +2476,22 @@ waits. It lists as `held` in `last_sent` and as the receipt's
 
 While a parked parent has unfinished subsessions (queued, starting, working,
 waiting or needing input), it is `waiting-agents` with the reason `waiting
-for 2 subsessions`. Its `success` report is refused with `-32002` until it
-cancels them. A subsession its parent cancels ends `completed` with the
+for 2 subsessions`.
+
+**A `success` report is refused while a subsession is open.** Open means
+queued, starting, or live in any state, including one that reported,
+answered, waits or is parked. The refusal is `-32002` and names each one,
+marking those still working: `coord.report: success is refused while
+subsessions are open: <id> (still working), <id>. ...`. Collect each with
+`subsession fetch --run-id <id>`, then end it with
+`subsession cancel --run-id <id>`, or report another outcome (`waiting`,
+`answered`, `needs-input`, `blocked` or `failure`); none of those is refused.
+Cloudfield never ends a subsession because its parent reported. The
+refusal covers only the report itself: a subsession started, or resumed by a
+person, after the success report can still be open under a session in
+Finished: review.
+
+A subsession its parent cancels ends `completed` with the
 reason `stopped by parent session <id>`, and its page says who stopped it. When a
 person closes a parent (merged, abandoned, or completed and accepted), the
 server closes its subsessions the same way: finished ones are relabeled, working

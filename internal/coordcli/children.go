@@ -184,12 +184,15 @@ Steps:
 4. Keep working on your part. Its report arrives in your inbox. When only
    subsessions remain, wait for them the way your role card says for this
    session: report waiting --for agents where mail wakes you, otherwise
-   aether-internal inbox --wait 30 inside your turn. A success report is refused
-   while one is unfinished. One idle or waiting for over an hour, or stopped
+   aether-internal inbox --wait 30 inside your turn.
+   One idle or waiting for over an hour, or stopped
    on an error for a minute, is reported to your inbox: check it, then wake it
    with send --to <subsession> or stop it with subsession cancel.
 5. aether-internal subsession fetch --run-id <id>, then merge or cherry-pick
-   refs/remotes/children/<id> and verify before you report success.
+   refs/remotes/children/<id> and verify, then end it with
+   aether-internal subsession cancel --run-id <id>. A success report is refused
+   while any subsession is open, even one that reported; other outcomes are not.
+   Nothing refuses a subsession you start after your success: end it too.
 Accounts: a subsession of this session's agent starts on this session's
 account; any other agent starts on your session owner's own sign-in.
 --account picks the owner's account or one a teammate shared with the owner,

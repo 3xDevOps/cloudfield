@@ -33,6 +33,7 @@ type Runs interface {
 	// checkout to publish from.
 	PublishHelper(ctx context.Context, run domain.RunID) (bool, error)
 	StopForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error
+	SettleForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error
 	// CloseForParent closes a child as its closed parent's outcome, a
 	// completed one accepted; attached is asked where the close commits,
 	// and its error refuses it.

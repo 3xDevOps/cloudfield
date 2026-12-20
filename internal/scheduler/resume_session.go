@@ -370,6 +370,7 @@ func (s *Scheduler) saveEarlierWork(entry *supervised, saving chan struct{}) boo
 	}
 	if cid != "" {
 		if err := s.destroyDevelopmentContainer(ctx, run, cid); err != nil {
+			s.retryEnd(entry, fmt.Errorf("remove the sandbox: %w", err))
 			s.endResumeAsBefore(ctx, entry, err)
 			return false
 		}
