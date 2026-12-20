@@ -172,11 +172,13 @@ type GuestClient interface {
 	RemoveHelper(ctx context.Context, in *RemoveHelperRequest, opts ...grpc.CallOption) (*RemoveHelperReply, error)
 	HelperStats(ctx context.Context, in *HelperStatsRequest, opts ...grpc.CallOption) (*HelperStatsReply, error)
 	// StopHelperProcess ends every process of a helper's process that was
-	// spawned with own_group, and answers once none is left. An ID the guest
-	// holds no record of is kept as exited, so a Spawn with it that comes
-	// later starts nothing. FAILED_PRECONDITION reports a ref the guest does
-	// not hold and a process without a cgroup of its own or of another
-	// helper; DEADLINE_EXCEEDED processes that did not end in time.
+	// spawned with own_group, first by SIGTERM and then by a kill, and
+	// answers once none is left. An ID the guest holds no record of is kept
+	// as exited, so a Spawn with it that comes later starts nothing.
+	// NOT_FOUND reports a run the guest does not hold; FAILED_PRECONDITION
+	// another generation or incarnation of it and a process without a
+	// cgroup of its own or of another helper; DEADLINE_EXCEEDED processes
+	// that did not end in time after the kill.
 	StopHelperProcess(ctx context.Context, in *StopHelperProcessRequest, opts ...grpc.CallOption) (*StopHelperProcessReply, error)
 }
 
@@ -626,11 +628,13 @@ type GuestServer interface {
 	RemoveHelper(context.Context, *RemoveHelperRequest) (*RemoveHelperReply, error)
 	HelperStats(context.Context, *HelperStatsRequest) (*HelperStatsReply, error)
 	// StopHelperProcess ends every process of a helper's process that was
-	// spawned with own_group, and answers once none is left. An ID the guest
-	// holds no record of is kept as exited, so a Spawn with it that comes
-	// later starts nothing. FAILED_PRECONDITION reports a ref the guest does
-	// not hold and a process without a cgroup of its own or of another
-	// helper; DEADLINE_EXCEEDED processes that did not end in time.
+	// spawned with own_group, first by SIGTERM and then by a kill, and
+	// answers once none is left. An ID the guest holds no record of is kept
+	// as exited, so a Spawn with it that comes later starts nothing.
+	// NOT_FOUND reports a run the guest does not hold; FAILED_PRECONDITION
+	// another generation or incarnation of it and a process without a
+	// cgroup of its own or of another helper; DEADLINE_EXCEEDED processes
+	// that did not end in time after the kill.
 	StopHelperProcess(context.Context, *StopHelperProcessRequest) (*StopHelperProcessReply, error)
 	mustEmbedUnimplementedGuestServer()
 }
