@@ -204,8 +204,9 @@ const (
 	WaitBrokenReasonPrefix   = "wait broken: "
 )
 
-// DiskLimitReasonPrefix starts the reason of a session whose sandbox was
-// removed at its disk limit: only a person starts a new one.
+// DiskLimitReasonPrefix starts the reason of a session a person must act on
+// for its disk limit: its sandbox grew far past it and was paused, or an
+// older server removed it at the limit.
 const DiskLimitReasonPrefix = "disk limit: "
 
 // AgentNotRunningReasonPrefix starts the reason of a Standard session whose
@@ -310,13 +311,40 @@ func (r *Run) NeedsAttention(paused bool) bool {
 
 // AwaitsReview is the one rule for Finished: review the result: a success
 // its agent reported that the owner has not marked complete, on a live
-// finished run or a completed one. It asks nothing of anyone, so it is never
-// NeedsAttention. A paused run, or a subsession (OutcomeHeld), never does.
+// finished run or a completed one, with no open subsession. It asks nothing
+// of anyone, so it is never NeedsAttention. A paused run, or a subsession
+// (OutcomeHeld), never does.
 func (r *Run) AwaitsReview(paused bool) bool {
+	return r.OpenSubsessions == 0 && r.reportedForReview(paused)
+}
+
+// WaitsForSubsessions reports whether a success that would be AwaitsReview
+// waits for its open subsessions to end first.
+func (r *Run) WaitsForSubsessions(paused bool) bool {
+	return r.OpenSubsessions > 0 && r.reportedForReview(paused)
+}
+
+func (r *Run) reportedForReview(paused bool) bool {
 	if paused || r.OutcomeHeld() || r.Review != ReviewReady && r.Review != ReviewLater {
 		return false
 	}
 	return r.Status == RunCompleted || r.Status.Live() && r.Activity == ActivityFinished
+}
+
+// SuccessStands reports whether the run is live and rests on a success
+// its agent reported that awaits review, whether or not it waits for
+// subsessions.
+func (r *Run) SuccessStands() bool {
+	return r.Status.Live() && r.reportedForReview(false)
+}
+
+// ReviewSince is when the run's success last became one to review: when
+// it was reported, or when its last open subsession ended after that.
+func (r *Run) ReviewSince() *time.Time {
+	if r.ReviewChangedAt != nil && r.SubsessionsEndedAt != nil && r.SubsessionsEndedAt.After(*r.ReviewChangedAt) {
+		return r.SubsessionsEndedAt
+	}
+	return r.ReviewChangedAt
 }
 
 // OutcomeHeld reports whether the run's reported outcome is for its parent
@@ -330,14 +358,15 @@ func (r *Run) OutcomeHeld() bool {
 // NeedKey identifies the standing the run is in: its status, state and
 // reason, and when it entered them. Opening the run keeps it, so a need is
 // announced once. Each success ready for review is its own standing, so one
-// reported again after a later is announced again.
+// reported again after a later, or back once its last open subsession
+// ended, is announced again.
 func (r *Run) NeedKey() string {
 	changed := ""
 	if r.StatusChangedAt != nil {
 		changed = strconv.FormatInt(r.StatusChangedAt.UnixNano(), 10)
 	}
-	if r.Review == ReviewReady && r.ReviewChangedAt != nil {
-		changed += "|" + strconv.FormatInt(r.ReviewChangedAt.UnixNano(), 10)
+	if at := r.ReviewSince(); r.Review == ReviewReady && at != nil {
+		changed += "|" + strconv.FormatInt(at.UnixNano(), 10)
 	}
 	return string(r.Status) + "|" + string(r.Activity) + "|" + r.Reason + "|" + changed
 }
@@ -460,6 +489,10 @@ func ValidEffort(effort string) error {
 	return fmt.Errorf("effort %q must be a single argument: no whitespace or control characters, not starting with \"-\", at most 32 bytes", effort)
 }
 
+// HelpersOff is why a subsession takes a VM of its own on a server that
+// runs none beside its session: the one reason such a server does not log.
+const HelpersOff = "helpers beside a session are off on this server"
+
 // LaunchOptions carries launch controls that are not part of the strict
 // Launch seam. Model is the run's agent model and Effort its effort or
 // thinking level; empty keeps the agent's default. CachedBase pins a retry to the exact accepted mirror commit
@@ -495,6 +528,9 @@ type LaunchOptions struct {
 	ReservedRunID RunID
 	// PromptParent supplies the attached parent whose prompt choice a child inherits at launch.
 	PromptParent RunID
+	// HelperHost, when set, is the session beside which the launch runs, as
+	// a helper in that session's VM, instead of in a VM of its own.
+	HelperHost RunID
 	// Retry marks a launch tried again unasked after the server had no
 	// room for it: it reclaims no disk, and its refusals are counted apart
 	// from first attempts.
@@ -1184,6 +1220,11 @@ type Run struct {
 	RootRunID    RunID
 	ChildPurpose string
 	Detached     bool
+	// OpenSubsessions counts the run's attached subsessions that have not
+	// ended, and SubsessionsEndedAt is the latest end of one; both are read
+	// with the run, never stored.
+	OpenSubsessions    int
+	SubsessionsEndedAt *time.Time
 	// Children is the run's own child-run setting, ChildrenOn or
 	// ChildrenOff, or "" to follow the owner's. It counts only while
 	// ChildrenSetBy still owns the run.

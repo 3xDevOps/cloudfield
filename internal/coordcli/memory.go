@@ -20,6 +20,15 @@ var memoryUsages = map[string]string{
 
 Team memory holds short, attributed notes that every session in this workspace
 can search and write. ` + coordhooks.MemoryRule + `
+Search it before debugging a failure or re-deciding a convention:
+  aether-internal memory search <words>
+  aether-internal memory search --file <path>
+After solving a non-obvious failure, record a gotcha; when choosing between
+approaches, record the decision and why:
+  aether-internal memory add --kind gotcha --file <path> "<symptom, cause, fix>"
+  aether-internal memory add --kind decision "<choice and why>"
+A note reaches new sessions only after a member pins it. Promote a stable
+convention into AGENTS.md or CLAUDE.md through a pull request.
 
 Commands:
   add     record a decision, convention, gotcha or preference
@@ -59,33 +68,6 @@ Print this session's team memory brief exactly as the server builds it now: pinn
 notes and recently finished sessions. Prints nothing when there is nothing to
 brief.
 `,
-}
-
-const memorySkill = `Team memory:
-` + coordhooks.MemoryRule + `
-Search it before debugging a failure or re-deciding a convention:
-  aether-internal memory search <words>
-  aether-internal memory search --file <path>
-`
-
-const memoryAddSkill = `After solving a non-obvious failure, record a gotcha; when choosing between
-approaches, record the decision and why:
-  aether-internal memory add --kind gotcha --file <path> "<symptom, cause, fix>"
-  aether-internal memory add --kind decision "<choice and why>"
-A note reaches new sessions only after a member pins it. Promote a stable
-convention into AGENTS.md or CLAUDE.md through a pull request.
-`
-
-func writeMemorySkill(out io.Writer, status *protocol.CoordStatusResult) error {
-	if !hasSkillCapability(status, protocol.MethodMemorySearch) {
-		return nil
-	}
-	text := memorySkill
-	if hasSkillCapability(status, protocol.MethodMemoryAdd) {
-		text += memoryAddSkill
-	}
-	_, err := io.WriteString(out, text+"  aether-internal memory --help\n")
-	return err
 }
 
 func memoryCommand(ctx context.Context, cfg Config, args []string) (int, error) {

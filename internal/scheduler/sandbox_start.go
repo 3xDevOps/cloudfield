@@ -133,9 +133,6 @@ func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
 		state.State, state.Step, state.Error = protocol.SandboxEnding, end.Step, ""
 		if end.Kind == endKindReleasing {
 			state.State = protocol.SandboxReleasing
-			if end.Disk {
-				state.ReleasedFor = protocol.ReleasedForDisk
-			}
 		}
 		if entry.endDone != nil {
 			break
@@ -150,7 +147,7 @@ func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
 			state.Error, state.RetryAt = failed, end.RetryAt.UTC().Format(time.RFC3339)
 		}
 	case entry.gone:
-		state.State, state.ReleasedFor = protocol.SandboxNone, entry.releasedFor
+		state.State = protocol.SandboxNone
 		if !entry.releasedAt.IsZero() {
 			at := entry.releasedAt.UTC().Format(time.RFC3339Nano)
 			state.ReleasedAt = &at
@@ -300,10 +297,10 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 		refused = entry.endingErrLocked()
 	case entry.status.Terminal() || entry.finalizing || entry.killRequested || entry.ending > 0:
 		refused = fmt.Errorf("%w: the session is ending", ErrNoLiveEnvironment)
+	case entry.sharedVMRefusalLocked("start a new sandbox") != "":
+		refused = fmt.Errorf("%w: %s", ErrInvalidTransition, entry.sharedVMRefusalLocked("start a new sandbox"))
 	case entry.personPaused && ctx.Value(resuming{}) == nil:
 		refused = fmt.Errorf("%w: the session is paused; resume it to start its sandbox", ErrInvalidTransition)
-	case entry.releasedFor == protocol.ReleasedForDisk && ctx.Value(resuming{}) == nil:
-		refused = fmt.Errorf("%w: "+diskRemovedRefusal, ErrNoLiveEnvironment, entry.startErr)
 	case domain.CarriedRefusal(entry.startErr) && ctx.Value(unattendedWake{}) != nil:
 		refused = errors.New("The session's sandbox did not start, and Cloudfield will not try again on its own. Resume the session to try again.") //nolint:staticcheck // ST1005: a person reads it as written
 	case entry.startErr != "" && entry.returnWaits == nil && ctx.Value(unattendedWake{}) != nil:
@@ -323,7 +320,8 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 	}
 	entry.starting, entry.startErr = &intent, ""
 	entry.paused, entry.personPaused = false, false
-	entry.disk, entry.diskAdopted, entry.diskNoticed, entry.diskAllowance, entry.diskAtSleep, entry.releasedFor = diskMeasure{}, false, false, 0, false, ""
+	entry.disk, entry.diskAdopted, entry.diskNoticed, entry.diskFull, entry.diskAllowance = diskMeasure{}, false, false, false, 0
+	entry.diskTold, entry.diskEnforced = false, false
 	buildCtx, stop := context.WithCancelCause(runtime.WithParts(runtime.WithSteps(s.superCtx)))
 	if ctx.Value(shellWake{}) != nil {
 		buildCtx = context.WithValue(buildCtx, shellWake{}, true)
@@ -360,6 +358,7 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 			result = "failed"
 		}
 	}
+	cpu := cpuAttrs(timed, build.cpu)
 	stop(nil)
 	s.mu.Lock()
 	entry.waking, entry.wakingSince, entry.startStop = nil, time.Time{}, nil
@@ -372,7 +371,7 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 	} else if err != nil {
 		attrs = append(attrs, "error", err)
 	}
-	runtime.LogSteps(timed, "scheduler: sandbox build steps", attrs...)
+	runtime.LogSteps(timed, "scheduler: sandbox build steps", append(attrs, cpu...)...)
 	if err != nil {
 		return fmt.Errorf("start the session's sandbox: %w", err)
 	}
@@ -666,6 +665,9 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		}
 	}
 	s.mu.Unlock()
+	// The sandbox whose home has the conversation's files is recorded: a
+	// start that failed before this leaves them for the next.
+	s.dropKeptConversation(run.ID)
 	s.noteUsage("rebuilt")
 	if line != "" {
 		s.publishAgentNote(ctx, run.WorkspaceID, run.ID, "", line)

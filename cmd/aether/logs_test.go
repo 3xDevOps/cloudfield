@@ -56,6 +56,27 @@ func TestLogsPrintsAnEnhancedSessionAsLines(t *testing.T) {
 	}
 }
 
+func TestConsoleTailCountsPartialLinesAndNeutralizesTerminalControls(t *testing.T) {
+	for _, ending := range []string{"", "\r\n"} {
+		c := fakeControlMethods(t, map[string]*fakeReply{
+			protocol.MethodRunConsole: {result: protocol.RunConsoleResult{Text: "old\r\n\x1b]52;clipboard\a\r\nlast\u009bline" + ending}},
+		})
+		var out bytes.Buffer
+		if err := printConsole(c, &out, "r1", 2); err != nil {
+			t.Fatal(err)
+		}
+		if got := out.String(); got != " ]52;clipboard \nlast line\n" {
+			t.Fatalf("console with ending %q = %q", ending, got)
+		}
+	}
+}
+
+func TestCannotFollowSavedConsole(t *testing.T) {
+	if err := runLogs([]string{"r1", "--follow", "--console"}); err == nil || !strings.Contains(err.Error(), "--console") || !strings.Contains(err.Error(), "--follow") {
+		t.Fatalf("logs --follow --console = %v", err)
+	}
+}
+
 func TestLogsPrintsTerminalHistoryOldestFirst(t *testing.T) {
 	c := fakeControlMethods(t, map[string]*fakeReply{
 		protocol.MethodTerminalHistory: {result: protocol.TerminalHistoryResult{Lines: []protocol.TerminalHistoryLine{{Text: "$ go test"}, {Text: "ok"}}, TruncatedBefore: true}},

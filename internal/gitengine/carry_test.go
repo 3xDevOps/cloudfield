@@ -477,3 +477,21 @@ func TestOnlyTheCurrentCarryLastsUntilSessionDeletion(t *testing.T) {
 		t.Fatalf("carry after deletion: %v, %s", err, pins())
 	}
 }
+
+func TestCarriedWorkFollowsTheWorkspaceRepository(t *testing.T) {
+	s := newCarriedSession(t)
+	if err := endCheckout(t, s.e, t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	restored := filepath.Join(t.TempDir(), "repos")
+	if err := os.Rename(s.e.cfg.ReposDir, restored); err != nil {
+		t.Fatal(err)
+	}
+	s.e.cfg.ReposDir = restored
+	checkout := s.reopen(t)
+	for ref, want := range map[string]string{"stash@{0}": s.stashNew, "stash@{1}": s.stashOld, "refs/tags/annotated": s.annotated, "refs/custom/thing": s.base} {
+		if got := runCheckoutGit(t, checkout, "rev-parse", ref); got != want {
+			t.Errorf("%s after moving the repository = %s, want %s", ref, got, want)
+		}
+	}
+}

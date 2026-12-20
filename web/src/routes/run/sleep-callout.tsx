@@ -158,32 +158,6 @@ function NoSandbox({ run, typing, parks }: { run: RunRecord; typing: boolean; pa
   )
 }
 
-/** A sandbox Cloudfield removed at its disk limit: how far it grew, where the work went, and Resume, which only a person's press starts. */
-function DiskLimitRow({ run, reached, opensUp }: { run: RunRecord; reached: string; opensUp: boolean }) {
-  const { action } = useResumeAction(run)
-  const kept = keptCheckout(run)
-  return (
-    <CalloutRow
-      tone="needs-you"
-      title="Sandbox removed at its disk limit"
-      inline={reached}
-      opensUp={opensUp}
-      actions={!kept && action && (
-        <Button size="sm" variant="secondary" disabled={action.disabled} hint="Starts a new sandbox on the session's branch" onClick={action.act}>
-          {action.label}
-        </Button>
-      )}
-    >
-      <p className="break-words">The sandbox held {reached}.</p>
-      <p className="mt-1 text-muted">
-        Cloudfield saved the work{!run.publish_refusals?.length && <> to <Code>{run.branch}</Code></>} and removed the sandbox, with its /tmp, build cache and installed packages.
-        The session stays open, and a message waits until a person resumes it.
-        {!kept && (action ? ' Resume starts a new sandbox on the branch.' : ' A member who may steer the session can resume it.')}
-      </p>
-    </CalloutRow>
-  )
-}
-
 /** The real error of a sandbox start that failed or was refused, Retry, and Close session when a resume reopened the session. */
 function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; failure: string; maySteer: boolean; opensUp: boolean }) {
   const [busy, setBusy] = useState(false)
@@ -272,7 +246,6 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
   if (isTerminal(run.status)) return null
   if (run.sandbox?.state === 'starting') return <StartingLine run={run} />
   if (run.sandbox?.state === 'none') {
-    if (run.sandbox.released_for === 'disk') return <DiskLimitRow run={run} reached={run.sandbox.error!} opensUp={opensUp} />
     if (run.sandbox.error) return <StartFailed run={run} failure={run.sandbox.error} maySteer={maySteer} opensUp={opensUp} />
     // Beside a message box the box offers Resume and says why.
     return noComposer && !keptCheckout(run) ? <NoSandbox run={run} parks={parks} typing={maySteer && typingWakes(run, paused, true) !== undefined} /> : null

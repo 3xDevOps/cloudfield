@@ -86,13 +86,10 @@ func (s *Scheduler) ResolveLiveRun(ctx context.Context, id domain.RunID, allowPa
 		return live, nil
 	}
 	if e.noSandbox() && !e.killRequested && !e.finalizing {
-		starting, disk, held := e.starting != nil, e.releasedFor == protocol.ReleasedForDisk, e.startErr
+		starting := e.starting != nil
 		s.mu.Unlock()
-		switch {
-		case starting:
+		if starting {
 			return live, errSandboxStartingLive
-		case disk:
-			return live, fmt.Errorf("%w: "+diskRemovedRefusal, ErrNoLiveEnvironment, held)
 		}
 		return live, errSandboxNotLive
 	}
@@ -167,15 +164,13 @@ func (s *Scheduler) startingSandbox(ctx context.Context, run domain.RunID) error
 		s.mu.Unlock()
 		return nil
 	}
-	building, paused, failed, disk := entry.starting != nil, entry.personPaused, entry.startErr, entry.releasedFor == protocol.ReleasedForDisk
+	building, paused, failed := entry.starting != nil, entry.personPaused, entry.startErr
 	s.mu.Unlock()
 	switch {
 	case building:
 		return errSandboxStartingLive
 	case paused:
 		return ErrRunPaused
-	case disk:
-		return fmt.Errorf("%w: "+diskRemovedRefusal, ErrNoLiveEnvironment, failed)
 	case failed != "":
 		return fmt.Errorf("%w: the session's sandbox did not start; resume the session to try again: %s", ErrNoLiveEnvironment, failed)
 	}

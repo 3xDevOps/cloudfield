@@ -325,10 +325,8 @@ export function turnRows(turn: Turn): SessionRow[] {
             text: item.notice.title,
             detail: item.notice.description,
             tone: item.notice.severity === 'error' ? 'failed' : item.notice.severity === 'warning' ? 'needs-you' : 'neutral',
-            // Codex writes the questions it lists (internal/acphost/conn.go
-            // elicitation): the reason before them must not be cut off or
-            // folded into later work, and the questions are not links.
-            ...(dismissedQuestions.test(item.notice.title) ? { full: true as const, plain: true as const } : {}),
+            // Keep quoted questions and interruption errors whole, outside later work and without turning agent text into links.
+            ...(plainNotice.test(item.notice.title) ? { full: true as const, plain: true as const } : {}),
           } })
         }
         break
@@ -429,7 +427,7 @@ export function latestScreens(rows: SessionRow[]): SessionRow[] {
 
 const frozen = new WeakMap<Turn, SessionRow[]>()
 
-const dismissedQuestions = /^Codex questions? dismissed$/
+const plainNotice = /^(Codex questions? dismissed|Turn interrupted|Enhanced agent exited|Agent connection lost|Agent killed|Agent exited|Agent restarted|Sandbox stopped)$/
 
 export function rowsOfTurn(turn: Turn): SessionRow[] {
   if (!turn.closed) return turnRows(turn)

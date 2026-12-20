@@ -359,3 +359,81 @@ func TestDirectoryStoresJoinBySignIn(t *testing.T) {
 		t.Fatal("the push that marks the invitation was not stored")
 	}
 }
+
+// The owner a server that takes its first owner from a statement is told
+// is the owner of a record a signed order made, read with its account in
+// one statement. A record a claim made names none, a claim never becomes
+// the owner of an order's record, and a deleted owner's row id, which the
+// next sign-in takes, names nobody.
+func TestProvisionedOwner(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	alice := owner()
+	bob := edgeproto.Account{Provider: edgeproto.ProviderGitHub, Subject: "2", Login: "Bob", Email: "bob@example.test"}
+
+	claim(t, s, serverA, "alpha", alice)
+	if got, err := s.ProvisionedOwner(ctx, serverA); err != nil || got != nil {
+		t.Fatalf("provisioned owner of a claimed server = %+v, %v; want none", got, err)
+	}
+	if err := s.ProvisionServer(ctx, serverA, edgeproto.AccountPrincipal(alice), testNow); !errors.Is(err, ErrHasOwner) {
+		t.Fatalf("order for a server its own account claimed: %v, want ErrHasOwner", err)
+	}
+	if got, err := s.ProvisionedOwner(ctx, serverB); err != nil || got != nil {
+		t.Fatalf("provisioned owner of an unknown server = %+v, %v; want none", got, err)
+	}
+
+	if err := s.ProvisionServer(ctx, serverB, edgeproto.AccountPrincipal(alice), testNow); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ProvisionedOwner(ctx, serverB)
+	if err != nil || got == nil || got.Provider != alice.Provider || got.Subject != alice.Subject || got.Login != alice.Login || got.Email != alice.Email {
+		t.Fatalf("provisioned owner = %+v, %v; want %+v", got, err, alice)
+	}
+
+	if err = s.BlockAccount(ctx, alice.Provider, alice.Subject, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.ProvisionedOwner(ctx, serverB); err != nil || got != nil {
+		t.Fatalf("provisioned owner while its account is blocked = %+v, %v; want none", got, err)
+	}
+	if err = s.UnblockAccount(ctx, alice.Provider, alice.Subject); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.ProvisionedOwner(ctx, serverB); err != nil || got == nil || got.Subject != alice.Subject {
+		t.Fatalf("provisioned owner after the block was lifted = %+v, %v; want %+v", got, err, alice)
+	}
+
+	var aliceRow int64
+	if err = s.db.QueryRowContext(ctx, `SELECT owner_account_id FROM servers WHERE id = ?`, serverB).Scan(&aliceRow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.DeleteAccount(ctx, alice.Provider, alice.Subject, func() time.Time { return testNow }); err != nil {
+		t.Fatal(err)
+	}
+	bobRow, err := s.SignIn(ctx, bob, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bobRow != aliceRow {
+		t.Fatalf("the next sign-in took row %d, not the deleted owner's %d: the test no longer covers a reused row", bobRow, aliceRow)
+	}
+	if got, err = s.ProvisionedOwner(ctx, serverB); err != nil || got != nil {
+		t.Fatalf("provisioned owner after its account was deleted = %+v, %v; want none", got, err)
+	}
+
+	if err = s.DropOwner(ctx, serverA); err != nil {
+		t.Fatal(err)
+	}
+	if closed, cerr := s.ServerOwned(ctx, serverA); cerr != nil || closed {
+		t.Fatalf("a claimed server without an owner is closed to a claim: %v, %v", closed, cerr)
+	}
+	if closed, cerr := s.ServerOwned(ctx, serverB); cerr != nil || !closed {
+		t.Fatalf("an order's record without an owner is open to a claim: %v, %v", closed, cerr)
+	}
+	if err = s.RecordClaim(ctx, serverB, "beta", edgeproto.PolicyAccount, edgeproto.AccountPrincipal(bob), testEnrollment, testNow, false); !errors.Is(err, ErrHasOwner) {
+		t.Fatalf("claim of an order's ownerless record: %v, want ErrHasOwner", err)
+	}
+	if got, err = s.ProvisionedOwner(ctx, serverB); err != nil || got != nil {
+		t.Fatalf("provisioned owner after a refused claim = %+v, %v; want none", got, err)
+	}
+}

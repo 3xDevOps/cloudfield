@@ -30,6 +30,9 @@ func (s *service) boot(req *guestpb.BootRequest) (*guestpb.BootReply, error) {
 	if err := checkSpec(main); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "main process: %v", err)
 	}
+	if s.budget != nil {
+		s.budget.setAgent(main.User)
+	}
 	// The session starts with its swap on: until then a process that filled
 	// the session's memory would be killed where it would have been paged
 	// out.

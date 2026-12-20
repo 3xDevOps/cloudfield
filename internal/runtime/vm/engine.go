@@ -406,8 +406,12 @@ func guestMiB(limitMiB int64) int64 {
 	return limitMiB + limitMiB/32 + guestOverheadMiB
 }
 
-// unitMemoryMiB is the MemoryMax of rec's unit.
+// unitMemoryMiB is the MemoryMax of rec's unit. The rescue VM's is fixed:
+// its unit runs no file service.
 func unitMemoryMiB(rec *record) int64 {
+	if rec.Kind == vmkind.Rescue {
+		return rescueUnitMiB
+	}
 	return guestMiB(rec.MemoryMiB) + unitOverheadMiB
 }
 
@@ -529,7 +533,7 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 		}
 	}
 	runtime.Step(ctx, "network")
-	rec.Booted, rec.Exited, rec.Frozen = true, false, false
+	rec.Booted, rec.Exited, rec.Frozen, rec.Lost = true, false, false, false
 	rec.CaptureMain = e.flag(e.capture, key)
 	rec.CacheRan, rec.CacheSynced = rec.Cache.Path != "", false
 	rec.Boots++
@@ -557,6 +561,20 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 	}
 	e.setFlag(e.fresh, key, true)
 	return nil
+}
+
+func guestKernelArgs(cfg guest.Config) (string, error) {
+	// Linux rounds the dentry and inode bucket counts up to powers of
+	// two. For large guests, apply its 8 KiB and 16 KiB scales to the
+	// session alone so the kernel reserve cannot double both tables.
+	if guestMiB(int64(cfg.MemoryLimit>>20)) > 16<<10 {
+		tables := fmt.Sprintf(" dhash_entries=%d ihash_entries=%d", cfg.MemoryLimit>>13, cfg.MemoryLimit>>14)
+		line, err := cfg.KernelArgs(cmdlineBase + tables)
+		if !errors.Is(err, guest.ErrCmdlineTooLong) {
+			return line, err
+		}
+	}
+	return cfg.KernelArgs(cmdlineBase)
 }
 
 func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
@@ -598,10 +616,11 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 	for i, d := range rec.ProgramDisks {
 		programs[i] = guest.Mount{Volume: guest.VolumeProgram, Source: strconv.Itoa(i), Target: d.Target, ReadOnly: true}
 	}
+	rec.Helpers = (e.cfg.Helpers || rec.Helpers) && rec.session()
 	cfg := guest.Config{
 		Hostname: rec.Key, Mounts: slices.Concat(p.mounts, programs), Checkouts: checkouts, Sockets: p.sockets, Serves: rec.Serves, Loopbacks: p.loopbacks,
 		MemoryLimit: uint64(rec.MemoryMiB) << 20, Swap: uint64(swapBytes(rec.MemoryMiB, rec.NoSwap)), Bare: rec.Kind == vmkind.Bare,
-		Helpers: e.cfg.Helpers && rec.session(),
+		Helpers: rec.Helpers,
 	}
 	if rec.Browser.Path != "" {
 		cfg.Serves = append(cfg.Serves, guest.Socket{Port: guest.BrowserPort, Path: guest.BrowserSocket})
@@ -613,19 +632,19 @@ func (e *engine) bootLaunch(ctx context.Context, rec *record) (launch, error) {
 			_, cfg.Network.Search = hostResolvConf()
 		}
 	}
-	cmdline, err := cfg.KernelArgs(cmdlineBase)
+	cmdline, err := guestKernelArgs(cfg)
 	if errors.Is(err, guest.ErrCmdlineTooLong) && len(programs) > 0 {
 		slog.Warn("vm runtime: boot without the agent programs' disks, whose mounts do not fit the kernel command line", "vm", rec.Key)
 		if err = e.releasePrograms(rec); err != nil {
 			return launch{}, err
 		}
 		cfg.Mounts = p.mounts
-		cmdline, err = cfg.KernelArgs(cmdlineBase)
+		cmdline, err = guestKernelArgs(cfg)
 	}
 	if errors.Is(err, guest.ErrCmdlineTooLong) && cfg.Network != nil && len(cfg.Network.Search) > 0 {
 		slog.Warn("vm runtime: boot without the host's search domains, which do not fit the kernel command line", "vm", rec.Key, "search", cfg.Network.Search)
 		cfg.Network.Search = nil
-		cmdline, err = cfg.KernelArgs(cmdlineBase)
+		cmdline, err = guestKernelArgs(cfg)
 	}
 	if err != nil {
 		return launch{}, fmt.Errorf("vm runtime: kernel command line: %w", err)
@@ -774,10 +793,12 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	if err := os.Rename(logPath, logPath+".1"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("vm runtime: keep the last monitor log of VM %s: %w", rec.Key, err)
 	}
-	// Removed before the unit starts: the last monitor's events would read
-	// as a reboot of this guest.
-	if err := os.Remove(e.path(rec.Key, eventsFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("vm runtime: remove the last monitor's events of VM %s: %w", rec.Key, err)
+	// No events or exit information from a previous monitor may be
+	// attributed to the new one, even after a restore.
+	for _, name := range []string{eventsFile, monitorExit, consoleLog + ".oom"} {
+		if err := os.Remove(e.path(rec.Key, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("vm runtime: remove the last %s of VM %s: %w", name, rec.Key, err)
+		}
 	}
 	// A killed monitor leaves its marker as it stood.
 	if err := os.Remove(e.path(rec.Key, homeLocksFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -1073,10 +1094,13 @@ func (e *engine) logTail(key string) string {
 
 // readNoFollow reads a file, refusing to follow a final symlink.
 func readNoFollow(path string) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("vm runtime: %s is not a readable regular file", path)
+	}
 	return io.ReadAll(f)
 }

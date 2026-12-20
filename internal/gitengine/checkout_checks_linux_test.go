@@ -372,10 +372,8 @@ func newPack(t *testing.T, checkout string, size int) {
 	runCheckoutGit(t, checkout, "repack", "-dq")
 }
 
-// TestCheckoutReaderTakesAPackTheWorkspaceHoldsFromTheWorkspace gives the
-// checkout a copy of the workspace repository's pack.
-func TestCheckoutReaderTakesAPackTheWorkspaceHoldsFromTheWorkspace(t *testing.T) {
-	e, checkout := checkedCheckout(t)
+func copyWorkspacePack(t *testing.T, e *Engine, checkout string) string {
+	t.Helper()
 	repo, err := e.repoPath(readerWS)
 	if err != nil {
 		t.Fatal(err)
@@ -389,6 +387,14 @@ func TestCheckoutReaderTakesAPackTheWorkspaceHoldsFromTheWorkspace(t *testing.T)
 	for _, ext := range []string{".pack", ".idx"} {
 		readerCopy(t, strings.TrimSuffix(packs[0], ".pack")+ext, filepath.Join(checkout, ".git", "objects", "pack", strings.TrimSuffix(filepath.Base(packs[0]), ".pack")+ext))
 	}
+	return packs[0]
+}
+
+// TestCheckoutReaderTakesAPackTheWorkspaceHoldsFromTheWorkspace gives the
+// checkout a copy of the workspace repository's pack.
+func TestCheckoutReaderTakesAPackTheWorkspaceHoldsFromTheWorkspace(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	pack := copyWorkspacePack(t, e, checkout)
 	runs := countIndexPacks(t, e)
 	dst, err := refreshReader(t.Context(), e, checkout)
 	if err != nil {
@@ -397,11 +403,11 @@ func TestCheckoutReaderTakesAPackTheWorkspaceHoldsFromTheWorkspace(t *testing.T)
 	if n := runs(); n != 0 {
 		t.Fatalf("index-pack ran %d times for a pack the workspace repository holds", n)
 	}
-	repoInfo, err := os.Stat(packs[0])
+	repoInfo, err := os.Stat(pack)
 	if err != nil {
 		t.Fatal(err)
 	}
-	readerInfo, err := os.Stat(filepath.Join(dst, "pack", filepath.Base(packs[0])))
+	readerInfo, err := os.Stat(filepath.Join(dst, "pack", filepath.Base(pack)))
 	if err != nil || !os.SameFile(repoInfo, readerInfo) {
 		t.Fatalf("the reader's pack is not the workspace repository's: %v", err)
 	}
@@ -948,6 +954,45 @@ func TestACutShortLooseObjectNamesItsFile(t *testing.T) {
 	}
 }
 
+func TestCheckoutReaderRetriesACutShortObjectOnceItChanges(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	putFile(t, filepath.Join(checkout, "retry.txt"), "content to repair\n")
+	id := runCheckoutGit(t, checkout, "hash-object", "-w", "retry.txt")
+	path := filepath.Join(checkout, ".git", "objects", id[:2], id[2:])
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Truncate(path, int64(len(data)/2)); err != nil {
+		t.Fatal(err)
+	}
+
+	scans := 0
+	looseFolderOpened = func(string) { scans++ }
+	t.Cleanup(func() { looseFolderOpened = nil })
+	for attempt := range 2 {
+		scans = 0
+		_, err = checkedGit(t, e, checkout, "rev-parse", "--git-dir")
+		if !Refused(err) || !strings.Contains(err.Error(), "is cut short") {
+			t.Fatalf("read %d = %v, want a cut-short refusal", attempt, err)
+		}
+		if attempt == 1 && scans != 0 {
+			t.Fatalf("scanned %d folders again with the same cut-short object", scans)
+		}
+	}
+
+	if err = os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := checkedGit(t, e, checkout, "cat-file", "blob", id)
+	if err != nil || got != "content to repair" {
+		t.Fatalf("read repaired object = %q, %v", got, err)
+	}
+}
+
 // rawObject writes into the checkout a loose object of kind holding body,
 // as git would not, and returns its id.
 func rawObject(t *testing.T, checkout, kind, body string) string {
@@ -1480,7 +1525,13 @@ func TestACheckAgainTakesItsTurnApartFromFirstChecks(t *testing.T) {
 		if err := e.writeSnapshotTreeOnce(t, run, checkout); err != nil {
 			t.Fatal(err)
 		}
-		newPack(t, checkout, 1<<10)
+		if run == fresh {
+			// A matching pack still needs a first-check turn, but taking it
+			// does not race index-pack against the short test limit.
+			copyWorkspacePack(t, e, checkout)
+		} else {
+			newPack(t, checkout, 1<<10)
+		}
 	}
 	dir := t.TempDir()
 	hold := func(run domain.RunID) string { return filepath.Join(dir, string(run)) }

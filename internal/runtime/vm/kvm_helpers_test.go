@@ -37,6 +37,13 @@ func (v *helperVM) run(t *testing.T, run, user, script string) (int, string) {
 	v.n++
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
+	if run != "" {
+		// The record holds a helper's environment from its start on, and
+		// no process starts in one without.
+		if err := v.h.e.setHelperEnv(ctx, execPlace{key: v.key, helper: v.refs[run]}, []string{"HELPERS_TEST_RUN=" + run}, nil, false); err != nil {
+			t.Fatal(err)
+		}
+	}
 	p, att, err := v.h.e.spawn(ctx, v.key, guest.ProcessSpec{
 		ID: fmt.Sprintf("helpers-test-%d", v.n), Argv: []string{"/bin/sh", "-c", script}, Dir: "/workspace", User: user, Helper: v.refs[run], Lossless: true,
 	})

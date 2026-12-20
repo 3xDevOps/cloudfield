@@ -10,6 +10,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { Shimmer } from '@/components/ui/shimmer'
 import { StateBadge, StatusMark, type Tone } from '@/components/ui/status-dot'
 import { Tooltip } from '@/components/ui/tooltip'
+import { waitsForSubsessions } from '@/lib/needs-you'
 import { useCanResume } from '@/lib/resume'
 import { groupLabel, markOf, runLabel, stateLabel, stateTitle, stateWords, toneOf } from '@/lib/status'
 import { useClock } from '@/lib/clock'
@@ -49,6 +50,8 @@ export function useSessionFacts(card: BoardCard) {
     sentence: stateTitle({ state, reason, next: card.next, cause: card.cause, wait }, since, now),
     action: homeAction(card, resumes),
     resumes,
+    /** False where the label already counts the open subsessions. */
+    countsChildren: !(state === 'waiting-agents' && waitsForSubsessions(run)),
     owner: mine ? undefined : { name: card.owner?.display_name ?? run.member_id, member: card.owner },
   }
 }
@@ -138,7 +141,7 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
             <span title={facts.sentence} className="flex min-w-0 flex-auto flex-wrap items-center gap-x-2 tabular-nums">
               <RelativeTime compact at={facts.since} />
               {card.workspaceName && <span className="max-w-full truncate">{card.workspaceName}</span>}
-              {card.childRuns && <ChildRunCounts summary={card.childRuns} />}
+              {card.childRuns && <ChildRunCounts summary={card.childRuns} counted={facts.countsChildren} />}
               <SessionChanges runId={run.id} />
               <CardControls className="empty:hidden">
                 <Slot name="card:meta" run={run} />
@@ -170,12 +173,12 @@ const childStates: { key: keyof TreeSummary['counts']; tone: Tone; words: string
   { key: 'failed', tone: 'failed', words: 'failed' },
 ]
 
-export function ChildRunCounts({ summary }: { summary: TreeSummary }) {
+export function ChildRunCounts({ summary, counted }: { summary: TreeSummary; counted: boolean }) {
   const { counts } = summary
   const shown = childStates.filter(({ key }) => counts[key] > 0)
   return (
     <span className="flex shrink-0 items-center gap-2 tabular-nums">
-      <span>{childRunsText(summary)}</span>
+      {counted && <span>{childRunsText(summary)}</span>}
       {shown.map(({ key, tone, words }) => (
         <span key={key} role="img" aria-label={`${counts[key]} ${words}`} title={`${counts[key]} ${words}`} className="flex items-center gap-1">
           <StatusMark tone={tone} size={12} />

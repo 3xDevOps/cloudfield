@@ -84,6 +84,8 @@ function githubProviderServer(): string {
     githubServerBinary = path.join(scratchDir(), 'github-provider-server.test')
     execFileSync('go', ['test', '-c', '-tags=integration', '-o', githubServerBinary, './internal/server'], {
       cwd: repoRoot,
+      // Without cgo, as make build compiles, so this reuses its packages.
+      env: { ...process.env, CGO_ENABLED: '0' },
       stdio: 'inherit',
     })
   }

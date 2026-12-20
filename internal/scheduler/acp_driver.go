@@ -747,16 +747,29 @@ func (d *acpDriver) live(ctx context.Context, run domain.RunID) (*acphost.Sessio
 	}
 	sess, err, opened := d.liveNow(run)
 	if !opened && d.s.recovering.Load() {
-		_, started, release := d.started(run)
-		defer release()
-		select {
-		case <-started:
-		case <-d.s.RecoveryReady():
-		case <-time.After(acpRecoveryWait):
-		case <-ctx.Done():
-			return nil, fmt.Errorf("wait for the enhanced session: %w", ctx.Err())
+		// A notice wakes chat readers even before a replacement agent
+		// starts. It must neither refuse a pending send nor extend its wait.
+		deadline := time.After(acpRecoveryWait)
+		for !opened {
+			_, started, release := d.started(run)
+			changed := false
+			if started != nil {
+				select {
+				case <-started:
+					changed = true
+				case <-d.s.RecoveryReady():
+				case <-deadline:
+				case <-ctx.Done():
+					release()
+					return nil, fmt.Errorf("wait for the enhanced session: %w", ctx.Err())
+				}
+			}
+			release()
+			sess, err, opened = d.liveNow(run)
+			if !changed {
+				break
+			}
 		}
-		sess, err, _ = d.liveNow(run)
 	}
 	if err != nil {
 		return nil, err
@@ -1227,7 +1240,13 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			if how == openWake {
 				after = "the session woke"
 			}
-			d.notice(entry.runID, "warning", "Agent restarted", "Cloudfield could not reattach to the agent after "+after+", so it is restarting the agent and restoring its conversation: "+err.Error())
+			failure := runtime.Failure{Reason: "Cloudfield could not reattach to the agent after " + after + "."}
+			var refused *acpkeeper.RefusedError
+			if errors.As(err, &refused) && refused.Exit != nil {
+				failure = d.s.agentExitFailure(oomTarget{cid, entry.workspaceID, entry.runID}, refused.Exit)
+			}
+			d.s.noteInterruption(ctx, entry.workspaceID, entry.runID, failure)
+			d.notice(entry.runID, "warning", "Agent restarted", failureText(failure)+"\nCloudfield is restarting the agent and restoring its conversation: "+err.Error())
 		}
 	}
 	// An adopted conversation whose keeper holds a prompt in flight took
@@ -1570,6 +1589,18 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	}
 	if err != nil {
 		close(published)
+		// watch starts only after the conversation opens. An exit frame
+		// can also be what ended initialize, session/new or resume.
+		if exit := r.exit(); exit != nil {
+			_, _ = stderr.Write([]byte(exit.Stderr))
+			// After a sign-in refusal acphost closes stdin. An adapter
+			// that exits cleanly on that EOF did not interrupt the open.
+			if exit.Code != 0 || exit.Signal != 0 || !acphost.AuthRequired(err) {
+				failure := d.s.agentExitFailure(oomTarget{cid, entry.workspaceID, runID}, exit)
+				d.s.noteInterruption(context.WithoutCancel(ctx), entry.workspaceID, runID, failure)
+				err = fmt.Errorf("%s %w", failureText(failure), err)
+			}
+		}
 		r.release()
 		if how == openTakeUp {
 			return fmt.Errorf("adopt the agent's session: %w", err)
@@ -1976,6 +2007,13 @@ func (d *acpDriver) notice(run domain.RunID, severity, title, description string
 	if err := log.Close(); err != nil {
 		slog.Warn("scheduler: close item log", "run", run, "error", err)
 	}
+	// A viewer may already be waiting for the next live session. A
+	// sandbox exit can leave this notice as the last item indefinitely.
+	d.mu.Lock()
+	if d.opening[run] == nil {
+		d.wakeLocked(run)
+	}
+	d.mu.Unlock()
 }
 
 func (d *acpDriver) record(entry *supervised, change func()) {

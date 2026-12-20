@@ -29,8 +29,8 @@ export function DraftNotice({ runID, side }: { runID: string; side: boolean }) {
 
 /**
  * The sleep or sandbox release that typing wakes the session from or starts a sandbox after, once each; during a release
- * the new sandbox starts once it is done. A paused session, one whose last start failed, or one whose sandbox is removed
- * at its disk limit starts only from a person's Resume; one whose end is under way, never. `shell`: typed into the
+ * the new sandbox starts once it is done. A paused session, or one whose last start failed, starts only from a person's
+ * Resume; one whose end is under way, never. `shell`: typed into the
  * session's terminal, which comes back to its shell when the agent is not running.
  */
 export function typingWakes(run: RunRecord, paused: boolean, shell = false): string | undefined {
@@ -38,7 +38,7 @@ export function typingWakes(run: RunRecord, paused: boolean, shell = false): str
   const since = sandbox?.state === 'none' ? (paused || sandbox.error ? undefined : sandbox.released_at)
     : sandbox?.state === 'releasing' ? (paused ? undefined : sandbox.state) : run.asleep_since
   // A message to an agent that is not running waits without a wake.
-  return run.waking || isTerminal(run.status) || (agentNotRunning(run) && !shell) || sandbox?.state === 'ending' || sandbox?.released_for === 'disk' ? undefined : since
+  return run.waking || isTerminal(run.status) || (agentNotRunning(run) && !shell) || sandbox?.state === 'ending' ? undefined : since
 }
 
 /**

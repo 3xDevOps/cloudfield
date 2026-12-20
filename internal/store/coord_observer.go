@@ -43,24 +43,26 @@ func (d *DB) ListUnackedRunMessageIDs(ctx context.Context, to domain.RunID, limi
 // QuietRunMessageIDsStore is an optional, read-only mailbox observation
 // seam, as UnackedRunMessageIDsStore is.
 type QuietRunMessageIDsStore interface {
-	ListQuietRunMessageIDs(context.Context, []string) (map[string]struct{}, error)
+	ListQuietRunMessageIDs(ctx context.Context, ids []string, successStands bool) (map[string]struct{}, error)
 }
 
 var _ QuietRunMessageIDsStore = (*DB)(nil)
 
 // ListQuietRunMessageIDs returns those of ids that start no turn
-// (RunMessage.Quiet). A message is quiet from when it is stored, so the
-// answer holds for the listing ids came from.
-func (d *DB) ListQuietRunMessageIDs(ctx context.Context, ids []string) (map[string]struct{}, error) {
+// (RunMessage.Quiet) in a recipient whose reported success stands or not,
+// as successStands says.
+func (d *DB) ListQuietRunMessageIDs(ctx context.Context, ids []string, successStands bool) (map[string]struct{}, error) {
 	quiet := map[string]struct{}{}
 	if len(ids) == 0 {
 		return quiet, nil
 	}
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		args[i] = id
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, successStands)
+	for _, id := range ids {
+		args = append(args, id)
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT id FROM run_messages WHERE quiet = 1 AND id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, args...)
+	rows, err := d.db.QueryContext(ctx, `SELECT id FROM run_messages WHERE quiet = 1 AND (? OR from_run = to_run)
+		AND id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: quiet messages: %w", err)
 	}
@@ -99,7 +101,8 @@ type OwedMail struct {
 
 // OldestOwedMail returns the oldest mail to run that arrived after since and
 // that no inbox read has returned, nil when there is none. It skips mail a
-// member dismissed the wake notice for, and quiet mail, which owes no wake.
+// member dismissed the wake notice for, and quiet mail, which owes no wake,
+// except a subsession's: the runs asked about have no success that stands.
 func (d *DB) OldestOwedMail(ctx context.Context, run domain.RunID, since time.Time) (*OwedMail, error) {
 	var after int64
 	if !since.IsZero() {
@@ -137,7 +140,7 @@ func (d *DB) OldestOwedMail(ctx context.Context, run domain.RunID, since time.Ti
 // owedMail is OldestOwedMail's condition on the run_messages row named
 // alias, with its arguments.
 func owedMail(alias string) string {
-	return fmt.Sprintf(`%[1]s.created_at > ?5 AND %[1]s.delivered_at IS NULL AND %[1]s.acked_at IS NULL AND %[1]s.retired_at IS NULL AND %[1]s.quiet = 0
+	return fmt.Sprintf(`%[1]s.created_at > ?5 AND %[1]s.delivered_at IS NULL AND %[1]s.acked_at IS NULL AND %[1]s.retired_at IS NULL AND (%[1]s.quiet = 0 OR %[1]s.from_run <> %[1]s.to_run)
 		   AND NOT EXISTS (SELECT 1 FROM room_messages n WHERE n.run_id = %[1]s.to_run AND n.via = ?2 AND n.state = ?4 AND n.created_at >= %[1]s.created_at)`, alias)
 }
 

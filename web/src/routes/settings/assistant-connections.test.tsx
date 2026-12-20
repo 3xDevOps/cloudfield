@@ -387,14 +387,20 @@ it('offers sign-in again when a review needs a new login and sends the decision 
 
 it('keeps a saved shared review resolved after the catalog retires its request', async () => {
   const row = { ...catalog, signed_in: false, epoch: undefined, requests: 1 }
+  const refresh = Promise.withResolvers<object>()
   const request = fixture(true)
   request.mockResolvedValueOnce({ connections: [row], admin: true, tab: 'tab', target: {
     connection_id: row.id, action: 'review', request_id: 'share', settled: false,
   } }).mockResolvedValueOnce({ tools: [{ ...tool, shared: true, request_id: 'share' }] })
-    .mockResolvedValueOnce({}).mockResolvedValueOnce({ admin: true, tab: 'tab', connections: [{ ...row, requests: 0 }] })
+    .mockResolvedValueOnce({}).mockReturnValueOnce(refresh.promise)
   render(<AssistantConnections {...page(request)} entry="share" />)
-  fireEvent.click(await screen.findByText('Save review'))
-  await waitFor(() => expect(screen.queryByText('Save review')).toBeNull())
+  const save = await screen.findByText('Save review')
+  await act(async () => { fireEvent.click(save) })
+  expect(request).toHaveBeenLastCalledWith('connection.catalog', expect.objectContaining({ entry: 'share' }), expect.anything())
+  expect(screen.getByText('Review tools')).toHaveProperty('disabled', true)
+  await act(async () => { refresh.resolve({ admin: true, tab: 'tab', connections: [{ ...row, requests: 0 }] }) })
+  expect(screen.queryByText('Review tools')).toBeNull()
+  expect(screen.queryByText('Save review')).toBeNull()
   expect(screen.queryByText('This connection is unavailable.')).toBeNull()
   expect(screen.getByText('Try again')).toBeDefined()
   expect(request.mock.calls.map(([method]) => method)).toEqual(['connection.catalog', 'connection.catalog', 'connection.review', 'connection.catalog'])

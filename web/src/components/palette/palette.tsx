@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
-import { StatusMark } from '@/components/ui/status-dot'
+import { IconTile } from '@/components/ui/icon-tile'
+import { RelativeTime } from '@/components/ui/relative-time'
+import { StateBadge } from '@/components/ui/status-dot'
 import { WorkspaceIcon } from '@/components/ui/workspace-icon'
 import {
   CommandEmpty,
@@ -144,7 +147,7 @@ export function PaletteBody({
     const pr = run.start_pr ? ` ${run.start_pr.repository}#${run.start_pr.number}` : ''
     return `${runLabel(run)} ${branchLabel(run)}${backup}${pr} ${run.harness} ${workspaces[run.workspace_id]?.name ?? ''} ${run.id}`
   }
-  const runItems = (search ? runs : runs.slice(0, browseRunLimit)).map(({ run, state }) => ({ run, state, value: runValue(run) }))
+  const runItems = (search ? runs : runs.slice(0, browseRunLimit)).map(({ run, state, since }) => ({ run, state, since, value: runValue(run) }))
   const query = search.trim().toLowerCase()
   const people = query.length < 2 ? [] : Object.values(members)
     .filter((member) => !member.pending && member.display_name.toLowerCase().includes(query))
@@ -160,23 +163,23 @@ export function PaletteBody({
     navigate(name, params)
   }
 
-  const runItem = ({ run, state }: Pick<RunRow, 'run' | 'state'>, value: string) => (
+  // A branch holds a slash, so the second line joins its facts with commas.
+  const runItem = ({ run, state, since }: Pick<RunRow, 'run' | 'state'> & { since?: string }, value: string) => (
     <CommandItem
       key={value}
       value={value}
       onSelect={() => go('run', { runId: run.id })}
-      className="items-start py-1.25"
+      className="min-h-11.5 gap-2.5 py-1"
     >
-      <StatusMark tone={stateTone[state]} mark={stateMark[state]} className="mx-0.5 mt-0.75" />
+      <IconTile aria-hidden className="size-6 rounded-control-sm"><AgentGlyph agent={run.harness} /></IconTile>
       <span className="min-w-0 flex-1">
         <span className="block truncate font-medium text-text">{runLabel(run)}</span>
         <span className="block truncate text-ui-sm text-muted">
-          {workspaces[run.workspace_id]?.name ?? 'Workspace'} · {run.start_pr && `#${run.start_pr.number} · `}{branchLabel(run) || 'No branch'}
+          {[workspaces[run.workspace_id]?.name ?? 'Workspace', run.start_pr && `#${run.start_pr.number}`, branchLabel(run) || 'No branch'].filter(Boolean).join(', ')}
         </span>
       </span>
-      <span className="shrink-0 text-ui-sm font-medium text-muted">
-        {stateLabel[state]}
-      </span>
+      <RelativeTime at={since ?? run.stateChangedAt} compact className="shrink-0 text-ui-sm text-muted tabular-nums" />
+      <StateBadge tone={stateTone[state]} mark={stateMark[state]}>{stateLabel[state]}</StateBadge>
     </CommandItem>
   )
 
@@ -294,7 +297,7 @@ export function PaletteBody({
         {focusedContext && (
           <>
             <CommandSeparator />
-            <CommandGroup heading={`Focused session · ${runLabel(focusedContext.run)}`}>
+            <CommandGroup heading={`Focused session / ${runLabel(focusedContext.run)}`}>
               {focusedCommands.map(item)}
             </CommandGroup>
           </>

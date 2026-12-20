@@ -44,6 +44,13 @@ service Guest {
   // cache volume, as the helper's own trim does down to half the volume,
   // until the volume holds keep_bytes or no entry older than 2 hours is left.
   rpc TrimCache(TrimCacheRequest) returns (TrimCacheReply);
+  // DiskBudget gives the session its disk limit and the bytes the host
+  // measured its disks hold. Until the next call, for at most 30 seconds,
+  // the helper keeps the writes to the root, data and cache disks within
+  // what is left of the limit, and to each checkout disk within that plus
+  // 512 MiB, so a write past it fails with "No space left on device". A
+  // limit of 0 lifts it. It fails when a disk could not be held or let go.
+  rpc DiskBudget(DiskBudgetRequest) returns (DiskBudgetReply);
   // Browser starts, pauses, resumes or stops the development browser's
   // companion, which runs from the disk with serial "browser" in a root,
   // cgroup and IPC namespace of its own.
@@ -84,6 +91,18 @@ service Guest {
   // the VM holds from anyone else is kept. A repeat with nothing changed
   // writes nothing.
   rpc CopyHelperHome(CopyHelperHomeRequest) returns (CopyHelperHomeReply);
+  // ReadHelperConversation streams the regular files of a quiesced
+  // helper's layer that match the request's patterns, following no link.
+  // It changes nothing in the VM. It fails, and the caller keeps nothing,
+  // when a file is not the home's owner's, a name is not UTF-8, or the
+  // files pass the copy's count or the read's byte limit.
+  rpc ReadHelperConversation(ReadHelperConversationRequest) returns (stream HomeFileChunk);
+  // WriteHomeFiles writes regular files beneath a home directory of the
+  // VM, as the directory's owner, files with mode 0600 and the directories
+  // it makes with 0700, following no link. It replaces no file: one that
+  // is there is kept and listed. The caller sends it before the session's
+  // agent starts.
+  rpc WriteHomeFiles(stream WriteHomeFilesChunk) returns (WriteHomeFilesReply);
   // RemoveHelper kills every process of a quiesced helper, closes its
   // sockets and removes its mounts and trees. It refuses while the git
   // service has not parked every tree, and while a helper with
@@ -317,6 +336,13 @@ message TrimCacheRequest {
 
 message TrimCacheReply {}
 
+message DiskBudgetRequest {
+  int64 limit_bytes = 1;
+  int64 used_bytes = 2;
+}
+
+message DiskBudgetReply {}
+
 message BrowserRequest {
   enum Action {
     START = 0;
@@ -463,6 +489,36 @@ message CopyHelperHomeReply {
 message HelperRefusedFile {
   string path = 1;
   string reason = 2;
+}
+
+message ReadHelperConversationRequest {
+  HelperRef helper = 1;
+  // patterns are paths relative to the helper's home, each element a
+  // literal name or a pattern of path.Match. A file is read when one of
+  // them matches its path or a directory above it.
+  repeated string patterns = 2;
+}
+
+// HomeFileChunk is a part of one file. A chunk with a path starts the file
+// at that path, relative to the home; those that follow without one carry
+// more of it.
+message HomeFileChunk {
+  string path = 1;
+  bytes data = 2;
+}
+
+message WriteHomeFilesChunk {
+  // home is the directory the files go beneath, an absolute path in the
+  // VM, on the first chunk.
+  string home = 1;
+  HomeFileChunk file = 2;
+}
+
+// WriteHomeFilesReply lists, by path relative to the home, the files
+// written and those the home held already and kept.
+message WriteHomeFilesReply {
+  repeated string written = 1;
+  repeated string kept = 2;
 }
 
 message RemoveHelperRequest {

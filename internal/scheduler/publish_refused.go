@@ -315,14 +315,19 @@ func (s *Scheduler) retryReason(r *domain.Run, row domain.PublishRefusal) string
 // page shows them; none while its sandbox is up or starting, or when they
 // cannot be read.
 func (s *Scheduler) PublishRefusals(ctx context.Context, run *domain.Run) []protocol.PublishRefusal {
-	if state := s.Sandbox(run.ID).State; !run.Status.Terminal() && state != protocol.SandboxNone && state != protocol.SandboxEnding {
-		return nil
-	}
-	out, err := s.publishRefusals(ctx, run)
+	out, err := s.ReadPublishRefusals(ctx, run)
 	if err != nil {
 		slog.Warn("scheduler: read a session's refused publishes", "run", run.ID, "error", err)
 	}
 	return out
+}
+
+// ReadPublishRefusals is PublishRefusals with the error of a failed read.
+func (s *Scheduler) ReadPublishRefusals(ctx context.Context, run *domain.Run) ([]protocol.PublishRefusal, error) {
+	if state := s.Sandbox(run.ID).State; !run.Status.Terminal() && state != protocol.SandboxNone && state != protocol.SandboxEnding {
+		return nil, nil
+	}
+	return s.publishRefusals(ctx, run)
 }
 
 // publishRefusals are the branches of run Cloudfield has not published,

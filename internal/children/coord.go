@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"time"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -68,21 +68,33 @@ func (s *Service) ReportRecipient(ctx context.Context, run domain.RunID) (domain
 	return c.ParentRunID, nil
 }
 
-// ValidateReport refuses success while the run has unfinished attached
-// children.
+// ValidateReport refuses success while the run has an attached child that
+// has not ended, so no session sits in Finished: review with a live
+// subsession. Every other outcome is allowed.
 func (s *Service) ValidateReport(ctx context.Context, run domain.RunID, outcome store.CoordOutcome) error {
 	if outcome != store.CoordOutcomeSuccess {
 		return nil
 	}
-	unfinished, _, err := s.cfg.Store.UnfinishedChildren(ctx, run, time.Time{})
+	open, err := s.cfg.Store.OpenChildren(ctx, run)
 	if err != nil {
 		return err
 	}
-	if unfinished == 0 {
+	if len(open) == 0 {
 		return nil
 	}
+	cli := s.cfg.Runs.RunCLI(ctx, run)
+	ids := make([]string, len(open))
+	working := ""
+	for i, c := range open {
+		ids[i] = string(c.RunID)
+		if c.Unfinished {
+			ids[i] += " (still working)"
+			working = " Wait for the report of one still working, inside your turn or by reporting waiting --for agents."
+		}
+	}
 	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-		"coord.report: %d subsessions are unfinished (%s subsession list); wait for their reports and report waiting --for agents, or stop them with subsession cancel", unfinished, s.cfg.Runs.RunCLI(ctx, run))}
+		"coord.report: success is refused while subsessions are open: %s.%s Collect each with %s subsession fetch --run-id <id>, then end it with %s subsession cancel --run-id <id>; or report another outcome: waiting, answered, needs-input, blocked or failure",
+		strings.Join(ids, ", "), working, cli, cli)}
 }
 
 // NeedsInput tells an attached child's parent what the child asked its

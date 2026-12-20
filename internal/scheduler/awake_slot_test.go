@@ -256,6 +256,7 @@ func TestAStartThatWaitsPutsASessionWithOnlyAConnectionToSleep(t *testing.T) {
 	ctx := t.Context()
 	lingering := e.launchACP(t, "lingers")
 	waitItems(t, e.sched, lingering.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.waitIdle(t, lingering.ID)
 	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
 	waits := func() {
 		t.Helper()
@@ -280,12 +281,9 @@ func TestAStartThatWaitsPutsASessionWithOnlyAConnectionToSleep(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer connection()
+	waits()
 	waitFor(t, "the session with only a connection open to sleep", func() bool {
-		waits := e.sched.Sleep(lingering.ID).AsleepSince == nil
-		if waits {
-			e.sched.yieldAwake(1)
-		}
-		return !waits
+		return e.sched.Sleep(lingering.ID).AsleepSince != nil
 	})
 }
 
@@ -439,18 +437,18 @@ func TestASessionWhoseSandboxDidNotStopKeepsItsAwakeSession(t *testing.T) {
 		cfg.sleepAnyAgent = true
 	})
 	ctx := t.Context()
+	e.holdExitSupervisor(t)
 	lingering := e.launchACP(t, "lingers")
 	waitItems(t, e.sched, lingering.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
 	rt.mu.Lock()
 	rt.stopErr = errors.New("fake runtime: the stop timed out")
 	rt.mu.Unlock()
+	// Finish the sleep before either check tries the lifecycle lock.
+	candidate := sleepCandidate{e: e.entryOf(lingering.ID), enhanced: true}
 	waitFor(t, "the lingering session to be put to sleep", func() bool {
-		if e.sched.Sleep(lingering.ID).AsleepSince != nil {
-			return true
-		}
-		e.sched.yieldAwake(1)
-		return false
+		e.sched.yield(candidate, time.Now())
+		return e.sched.Sleep(lingering.ID).AsleepSince != nil
 	})
 	if hold, err := e.sched.admitLaunch(ctx, domain.StartAsk{Member: e.member.ID}); !errors.Is(err, ErrAwakeLimit) {
 		hold.release()

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
@@ -264,13 +265,11 @@ func TestLoadRelearnsSubagentSessions(t *testing.T) {
 }
 
 func TestCancelStopsARequestWaitingForItsSession(t *testing.T) {
-	m := newMockAgent(t, loadFixture(t, "codex"))
-	got := make(chan string, 1)
-	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
-		m.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Delegating."}})
-		answered := make(chan struct{})
-		go func() {
-			defer close(answered)
+	synctest.Test(t, func(t *testing.T) {
+		m := newMockAgent(t, loadFixture(t, "codex"))
+		got := make(chan string, 1)
+		m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+			m.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Delegating."}})
 			req := m.permissionRequest()
 			req["sessionId"] = "child"
 			res, err := m.request(call.ctx, acp.ClientMethodSessionRequestPermission, req)
@@ -279,38 +278,33 @@ func TestCancelStopsARequestWaitingForItsSession(t *testing.T) {
 			} else {
 				got <- string(res)
 			}
-		}()
-		<-m.cancelled
-		// The cancellation reaches the host before the announcement.
-		time.Sleep(20 * time.Millisecond)
-		m.update(map[string]any{"sessionUpdate": "subagent_spawned", "subagentSessionId": "child", "name": "Cleaner", "task": "Clean the build", "capabilities": map[string]any{}})
+			<-m.cancelled
+			m.update(map[string]any{"sessionUpdate": "subagent_spawned", "subagentSessionId": "child", "name": "Cleaner", "task": "Clean the build", "capabilities": map[string]any{}})
+			return map[string]any{"stopReason": "cancelled"}, nil
+		}
+		s, rec := startMock(t, m, Config{})
+		if _, err := s.Prompt(context.Background(), textPrompt("clean"), false, nil); err != nil {
+			t.Fatal(err)
+		}
+		// Let the permission request block on the missing child announcement.
+		synctest.Wait()
+		if err := s.Cancel(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 		select {
-		case <-answered:
-		case <-time.After(2 * time.Second):
+		case res := <-got:
+			if res != `{"outcome":{"outcome":"cancelled"}}` {
+				t.Fatalf("agent got %s", res)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("the request opened after the cancel: %+v", s.State().Pending)
 		}
-		return map[string]any{"stopReason": "cancelled"}, nil
-	}
-	s, rec := startMock(t, m, Config{})
-	if _, err := s.Prompt(context.Background(), textPrompt("clean"), false, nil); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(20 * time.Millisecond)
-	if err := s.Cancel(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case res := <-got:
-		if res != `{"outcome":{"outcome":"cancelled"}}` {
-			t.Fatalf("agent got %s", res)
+		rec.waitIdle(t)
+		its := items(t, s)
+		if reqs := ofKind(its, KindRequest); len(reqs) != 0 || lastCalls(its)["t1"] != nil {
+			t.Fatalf("a cancelled request was recorded: %+v", its)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatalf("the request opened after the cancel: %+v", s.State().Pending)
-	}
-	rec.waitIdle(t)
-	its := items(t, s)
-	if reqs := ofKind(its, KindRequest); len(reqs) != 0 || lastCalls(its)["t1"] != nil {
-		t.Fatalf("a cancelled request was recorded: %+v", its)
-	}
+	})
 }
 
 func TestCursorLaunchIsLabelledAtOnce(t *testing.T) {

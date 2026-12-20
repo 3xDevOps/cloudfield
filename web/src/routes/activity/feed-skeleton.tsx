@@ -37,14 +37,12 @@ export function MessageSkeleton({ label }: { label: string }) {
       {widths.map((width, row) => (
         // VirtualList sizes rows by content box, so each row's border overlaps the next row.
         <div key={row} className={cn(messageGrid, '-mb-px border-b border-seam px-4 py-2 last:border-b-0')}>
-          <span className="flex h-5 items-center">
-            <Skeleton className="size-3.5 rounded-chip" />
-          </span>
+          <Skeleton className="size-6 rounded-control-sm" />
           <div className={messageHeader}>
-            <span className={cn(messageParticipants, 'flex h-lh items-center')}>
+            <span className={cn(messageParticipants, 'flex h-6 items-center')}>
               <Skeleton className="h-3 w-56 max-w-full" />
             </span>
-            <span className={cn(messageMeta, 'h-lh')}>
+            <span className={cn(messageMeta, 'h-6')}>
               <Skeleton className="h-3 w-28" />
             </span>
           </div>

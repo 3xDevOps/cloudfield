@@ -293,7 +293,7 @@ func (s *Service) Start(ctx context.Context) error {
 		events.TypeRunStatus, events.TypeRunInput, events.TypeRunOutcomeSeen, events.TypeRunFinishOpened,
 		events.TypeRunReview, events.TypeRunMode, events.TypeTimeline, events.TypeRunDeleted,
 		events.TypeRunArchived, events.TypeBudget, events.TypeAssistantCards, events.TypeRunQuestion, events.TypeRunController,
-		events.TypeRunDiff,
+		events.TypeRunDiff, events.TypeRunChildren,
 	}}})
 	if err != nil {
 		return fmt.Errorf("push: subscribe: %w", err)

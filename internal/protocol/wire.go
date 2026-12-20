@@ -9,6 +9,21 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/linear"
 )
 
+// Interruption describes the last unexpected stop. Evidence is untrusted
+// guest text. ConsoleUntil concerns the most recent dead VM, which may
+// predate this interruption if only the agent stopped.
+type Interruption struct {
+	At           string `json:"at"`
+	Reason       string `json:"reason"`
+	Evidence     string `json:"evidence,omitempty"`
+	ConsoleUntil string `json:"console_until,omitempty"`
+}
+
+// RunConsoleResult is the session owner's retained VM console tail.
+type RunConsoleResult struct {
+	Text string `json:"text"`
+}
+
 // Run is the wire form of a run. Times are RFC3339; server-side host paths
 // never appear on the wire. Paused comes from the scheduler, never from the
 // stored run.
@@ -87,6 +102,8 @@ type Run struct {
 	// Warning comes from the scheduler too: what an Enhanced session could
 	// not record for a member to see, shown beside Reason.
 	Warning string `json:"warning,omitempty"`
+	// LastInterruption is set by run.get only, never run.list.
+	LastInterruption *Interruption `json:"last_interruption,omitempty"`
 	// Wait comes from the scheduler too: the evidence behind a reported wait
 	// the run shows, judged from the conditions the agent named.
 	Wait *domain.RunWait `json:"wait,omitempty"`
@@ -199,6 +216,9 @@ type Run struct {
 	RootRunID    string `json:"root_run_id,omitempty"`
 	ChildPurpose string `json:"child_purpose,omitempty"`
 	Detached     bool   `json:"detached,omitempty"`
+	// OpenSubsessions is domain.Run.OpenSubsessions: a reported success
+	// waits for them before it reads Finished: review.
+	OpenSubsessions int `json:"open_subsessions,omitempty"`
 	// Children is the run's own child-run setting: "", "on" or "off".
 	Children string `json:"children,omitempty"`
 	// LinearIssue is the identifier, such as ENG-123, of the Linear issue
@@ -438,6 +458,7 @@ func RunFromDomain(r *domain.Run) Run {
 		RootRunID:           string(r.RootRunID),
 		ChildPurpose:        r.ChildPurpose,
 		Detached:            r.Detached,
+		OpenSubsessions:     r.OpenSubsessions,
 		Children:            r.Children,
 		LinearIssue:         linearIssue(r.LinearIssueURL),
 		LinearIssueURL:      r.LinearIssueURL,

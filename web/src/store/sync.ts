@@ -53,6 +53,7 @@ import { loadMergeProposals } from '@/store/members'
 import { loadEdge } from '@/store/edge'
 import { loadLinear } from '@/store/linear'
 import { pausedFromTimeline } from '@/store/board'
+import { interruptionPrefix } from '@/store/sessions'
 import { isReread } from '@/lib/events'
 import { laneEventTypes } from '@/store/lanes'
 import { scheduleBudgetRead, type BudgetPayload } from '@/store/cost'
@@ -811,6 +812,10 @@ export async function applyEvent(
       // A handoff publishes no run.status event, so the new owner arrives
       // with nothing else to carry it: re-read the run.
       const { kind, message } = (ev.payload as { kind?: string; message?: string } | null) ?? {}
+      // An agent may already be running again, with no change of status. A handoff changes who may read the console.
+      if (ev.run_id && (kind === 'handoff' || (kind === 'note' && message?.startsWith(interruptionPrefix)))) {
+        store.getState().bumpWorkflowSignal('interruptionSeq', ev.run_id)
+      }
       // Nor does an Always allow change: its note is the only signal. An automatic answer's note changes nothing on the run.
       // The sessions under it follow either change and get no entry of their own.
       if (kind === 'handoff' && ev.run_id && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false

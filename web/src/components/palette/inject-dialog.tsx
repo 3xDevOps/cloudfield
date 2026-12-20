@@ -2,7 +2,9 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { errorSentence } from '@/lib/format'
 import type { RoomPostResult } from '@/lib/types'
+import { MessageSquarePlus } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 import {
   Dialog,
   DialogContent,
@@ -10,8 +12,9 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  stickyFooterClass,
 } from '@/components/ui/dialog'
-import { Label } from '@/components/ui/label'
+import { FormField } from '@/components/ui/form-field'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
 import { noteTextOnlyPaste } from '@/lib/clipboard'
@@ -84,52 +87,44 @@ export function InjectDialog() {
 
   return (
     <Dialog open onOpenChange={close}>
-      <DialogContent {...returnFocus} className="grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0">
-        <DialogHeader className="min-w-0 border-b px-3 py-3 pr-10 sm:px-4">
+      <DialogContent {...returnFocus}>
+        <DialogHeader icon={<MessageSquarePlus />}>
           <DialogTitle>Send a message to the agent</DialogTitle>
-          <DialogDescription>
+          <DialogDescription className={run ? 'truncate font-medium text-text' : undefined}>
             {run ? runLabel(run) : 'The message lands in the session transcript, attributed to you.'}
           </DialogDescription>
         </DialogHeader>
         <form
           id="inject-message"
-          className="min-h-0 min-w-0 space-y-2 overflow-y-auto px-3 py-3 sm:px-4"
+          className="flex min-w-0 flex-col gap-3.5"
           onSubmit={(e) => {
             e.preventDefault()
             void send()
           }}
         >
-          <Label htmlFor="inject-text">Message</Label>
-          <Textarea
-            id="inject-text"
-            autoFocus
-            rows={5}
-            className="max-h-80"
-            aria-describedby="inject-help"
-            placeholder="Message the agent…"
-            value={text}
-            onPaste={(event) => noteTextOnlyPaste(event, "This message takes text only. Paste images into the session's message box.")}
-            onChange={(e) => {
-              const nextText = e.target.value
-              setText(nextText)
-              setRequest((previous) => (previous && previous.payload !== nextText.trim() ? null : previous))
-            }}
-          />
-          <p id="inject-help" className="text-ui-sm leading-4 text-muted">
-            This message is added to the session transcript and delivered to the agent.
-          </p>
-          {error && (
-            <p role="alert" className="break-words text-ui-sm text-state-failed">
-              {error}
-            </p>
-          )}
+          <FormField label="Message" help="This message is added to the session transcript and delivered to the agent.">
+            <Textarea
+              autoFocus
+              rows={5}
+              className="max-h-80"
+              placeholder="Message the agent…"
+              value={text}
+              onPaste={(event) => noteTextOnlyPaste(event, "This message takes text only. Paste images into the session's message box.")}
+              onChange={(e) => {
+                const nextText = e.target.value
+                setText(nextText)
+                setRequest((previous) => (previous && previous.payload !== nextText.trim() ? null : previous))
+              }}
+            />
+          </FormField>
+          {error && <Callout role="alert" tone="failed">{error}</Callout>}
         </form>
-        <DialogFooter className="border-t px-3 py-3 sm:px-4">
+        <DialogFooter className={stickyFooterClass}>
           <Button variant="secondary" onClick={close}>
             Cancel
           </Button>
-          <Button type="submit" form="inject-message" disabled={sending || !text.trim()}>
-            {sending ? 'Sending…' : 'Send'}
+          <Button type="submit" form="inject-message" busy={sending} disabled={!text.trim()}>
+            Send
           </Button>
         </DialogFooter>
       </DialogContent>

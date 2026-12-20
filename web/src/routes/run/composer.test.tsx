@@ -250,28 +250,13 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
     expect(screen.getByRole('button', { name: 'Resume and send' }).className).toContain('bg-action')
   })
 
-  it('says sending resumes a session removed at its disk limit, starts nothing as the member types, and resumes, then sends', async () => {
-    const reached = '33.1 GB of 32.0 GB'
-    mount({ ...released, state: 'needs-you', reason: `disk limit: ${reached}`, sandbox: { state: 'none', released_at: '2026-08-14T10:30:00Z', error: reached, released_for: 'disk' } }, every, undefined, { post, errorFromComposer: false } as never)
+  it('gives a session an older server parked at its disk limit the box of any session with no sandbox, which typing starts', () => {
+    mount({ ...released, state: 'needs-you', reason: 'disk limit: 33.1 GB of 32.0 GB', sandbox: { state: 'none', released_at: '2026-08-14T10:30:00Z' } }, every, undefined, { post, errorFromComposer: false } as never)
     act(() => useStore.getState().acpStream('run_1', 'live'))
-    expect(box().getAttribute('placeholder')).toBe('Message the agent - sending resumes the session')
+    expect(box().getAttribute('placeholder')).toBe('Your message waits until the sandbox is up')
     fireEvent.change(box(), { target: { value: 'carry on with the tests' } })
-    expect(api.runWake).not.toHaveBeenCalled()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Resume and send' }))
-
-    await waitFor(() => expect(sent()).toHaveBeenCalled())
-    expect(api.runResume).toHaveBeenCalledWith('run_1')
-    expect(vi.mocked(api.runResume).mock.invocationCallOrder[0]).toBeLessThan(sent().mock.invocationCallOrder[0]!)
-  })
-
-  it('promises no start from typing while the sandbox is being removed at its disk limit', () => {
-    mount({ ...released, sandbox: { state: 'releasing', step: 'Saving work', released_for: 'disk' } }, every, undefined, { post, errorFromComposer: false } as never)
-    act(() => useStore.getState().acpStream('run_1', 'live'))
-    expect(box().getAttribute('placeholder')).toBe('Message the agent - sending resumes the session')
-    expect(screen.getByText('The old sandbox is being freed. Resume starts a new one on its branch.').className).not.toContain('sr-only')
-    fireEvent.change(box(), { target: { value: 'carry on' } })
-    expect(api.runWake).not.toHaveBeenCalled()
+    expect(api.runWake).toHaveBeenCalledWith('run_1')
+    expect(screen.getByRole('button', { name: 'Resume and send' })).toBeDefined()
   })
 
   it('keeps the draft and says why when the session does not resume', async () => {

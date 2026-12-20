@@ -141,7 +141,7 @@ func TestEdgeStatusRetiringRow(t *testing.T) {
 				config = serversetup.DefaultConfigPath
 			}
 			var out bytes.Buffer
-			if err := edgeStatus(&out, dir, old, config, now); err != tt.err {
+			if err := edgeStatus(&out, dir, old, config, false, now); err != tt.err {
 				t.Fatalf("status = %v, want %v", err, tt.err)
 			}
 			var rows, connections []string

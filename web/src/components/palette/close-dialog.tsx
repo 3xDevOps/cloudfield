@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { CloseWarnings, useCloseCheck } from '@/components/close-warnings'
 import { Archive, Check, CircleCheck, GitMerge } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/spinner'
 import {
   Dialog,
   DialogContent,
@@ -66,8 +67,8 @@ export function CloseDialog() {
           cancel.current?.focus()
         }}
         size="lg"
-        className="grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0">
-        <DialogHeader className="min-w-0 border-b px-3 py-3 pr-10 sm:px-4" icon={<CircleCheck />}>
+        className="grid-rows-[auto_minmax(0,1fr)_auto]">
+        <DialogHeader icon={<CircleCheck />}>
           <DialogTitle>Close this session?</DialogTitle>
           {run && <p className="truncate text-ui font-medium text-text" title={runLabel(run)}>{runLabel(run)}</p>}
           <DialogDescription>
@@ -76,11 +77,11 @@ export function CloseDialog() {
             {run && !isTerminal(run.status) && ` Cloudfield saves the work, then removes the sandbox, including ignored files and running processes.${canResumeEnded({ mode: run.mode, status: 'abandoned' }, cap) ? ' Resume starts a new sandbox from the saved work.' : ''}`}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto px-3 py-3 empty:hidden sm:px-4">
-          {!check && <p className="text-ui-sm text-muted">Checking what closing affects…</p>}
+        <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto empty:hidden">
+          {!check && <p className="flex items-center gap-2 text-ui-sm text-muted"><Spinner />Checking what closing affects…</p>}
           {check && run && <CloseWarnings check={check} run={run} onLeave={close} />}
         </div>
-        <DialogFooter className="flex-col border-t px-3 py-3 sm:px-4 md:flex-row md:flex-wrap">
+        <DialogFooter className="flex-col md:flex-wrap">
           <Button ref={cancel} variant="secondary" className={focusRingShown} onClick={close}>
             Cancel
           </Button>

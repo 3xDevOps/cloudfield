@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -129,12 +130,19 @@ func (s *Scheduler) CloseStarts(ctx context.Context, force bool) (domain.ServerB
 	if !force && (out.Unknown || out.Starting > 0) {
 		return out, nil
 	}
-	s.startsClosed = true
-	return out, func() {
+	return out, s.closeStartsLocked()
+}
+
+// closeStartsLocked refuses every start and returns what takes that
+// refusal back, once; starts are admitted again when every closure has
+// been taken back. The caller holds capacityGate.
+func (s *Scheduler) closeStartsLocked() func() {
+	s.startsClosed++
+	return sync.OnceFunc(func() {
 		s.capacityGate <- struct{}{}
-		s.startsClosed = false
+		s.startsClosed--
 		<-s.capacityGate
-	}
+	})
 }
 
 // admitStart admits a start that takes no room of its own: a closed session
@@ -149,7 +157,7 @@ func (s *Scheduler) admitStart(ctx context.Context) (func(), error) {
 	if err := s.checkCompute(); err != nil {
 		return nil, err
 	}
-	if s.startsClosed {
+	if s.startsClosed > 0 {
 		return nil, ErrServerUpdating
 	}
 	claim := &memoryClaim{}

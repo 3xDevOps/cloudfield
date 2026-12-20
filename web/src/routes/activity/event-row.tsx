@@ -1,7 +1,7 @@
 import { memo, type ReactNode } from 'react'
 import { describeEvent, Who } from '@/components/event-words'
 import { Server } from '@/components/icons'
-import { deliveryWord, MessageKindGlyph, Participants } from '@/components/messages/message-row'
+import { deliveryWord, MessageKindTile, Participants } from '@/components/messages/message-row'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -125,7 +125,7 @@ export const EventRow = memo(function EventRow({ event, raw }: { event: Event; r
     <Row
       time={event.time}
       state={status}
-      who={message ? <IconTile className="size-6 rounded-control-sm"><MessageKindGlyph kind={kind} /></IconTile> : mailWake ? <RunAgent runID={event.run_id} /> : <MemberAvatar id={event.actor_id} runID={event.run_id} />}
+      who={message ? <MessageKindTile kind={kind} /> : mailWake ? <RunAgent runID={event.run_id} /> : <MemberAvatar id={event.actor_id} runID={event.run_id} />}
       runID={message ? undefined : event.run_id}
     >
       {body(event)}

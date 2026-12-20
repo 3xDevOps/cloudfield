@@ -1,12 +1,15 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,6 +19,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 const (
@@ -506,6 +510,21 @@ func TestRefusalAfterSigningInAgainRestartsTheAgent(t *testing.T) {
 	}
 }
 
+// Forward the close frame, but let the keeper report the adapter's exit
+// before the failed open can read it. The final ack waits on this write.
+type holdKeeperClose struct {
+	io.WriteCloser
+	release <-chan struct{}
+}
+
+func (w holdKeeperClose) Write(p []byte) (int, error) {
+	n, err := w.WriteCloser.Write(p)
+	if strings.TrimSpace(string(p)) == `{"t":"close"}` {
+		<-w.release
+	}
+	return n, err
+}
+
 // An agent that refuses to open its conversation parks the new session with
 // whose login is signed out and where to sign in, and the account shows it.
 func TestRefusedSessionOpenSaysHowToSignIn(t *testing.T) {
@@ -514,15 +533,50 @@ func TestRefusedSessionOpenSaysHowToSignIn(t *testing.T) {
 		cfg.Harnesses["claude"] = HarnessSpec{TUIArgs: []string{"fake-agent", "{task}"}, ACPArgs: []string{"acp-mock"}}
 	})
 	rt.fixture.RefuseSessions = true
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	var ahead *keeperAhead
+	e.rt.attachHook = func(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
+		run := e.runOf(t, id)
+		e.sched.acp.mu.Lock()
+		ahead = e.sched.acp.ahead[run]
+		e.sched.acp.mu.Unlock()
+		if ahead == nil {
+			return nil, errors.New("the launch did not start a keeper")
+		}
+		select {
+		case <-ahead.done:
+			if err := errors.Join(ahead.err, ahead.startErr); err != nil {
+				return nil, err
+			}
+		case <-time.After(waitTimeout):
+			return nil, errors.New("the keeper did not attach")
+		}
+		bridge := ahead.bridge.(*bridgeExec)
+		bridge.stdin = holdKeeperClose{bridge.stdin, release}
+		e.rt.mu.Lock()
+		e.rt.attachHook = nil
+		e.rt.mu.Unlock()
+		return e.rt.Attach(ctx, id)
+	}
 	writeClaudeLogin(t, e, signedIn())
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
+	waitFor(t, "the keeper to report the adapter's clean exit", func() bool {
+		exit := ahead.keeper.Exit()
+		return exit != nil && exit.Code == 0 && exit.Signal == 0
+	})
+	unblock()
 	waitReason(t, e, run.ID, acpFailedReason+`open the agent conversation: acphost: session/new: {"code":-32000,"message":"Authentication required"}; `+
 		"Ada's Claude Code login may be signed out. Sign in: "+claudeSignIn)
 	if problem, blocks := loginProblem(t, e); problem != refusedProblem || blocks {
 		t.Fatalf("LoginProblem = %q, %v, want %q", problem, blocks, refusedProblem)
+	}
+	if last := e.sched.LastInterruption(run.ID, true); last != nil {
+		t.Fatalf("clean exit after refusal recorded as an interruption: %+v", last)
 	}
 }
 

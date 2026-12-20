@@ -31,7 +31,14 @@ const (
 	uncarriedOperation     = "operation in progress"
 	uncarriedNestedCommits = "nested repository commits"
 	uncarriedNestedChanges = "nested repository changes"
+	// UncarriedCopy is a working copy on a VM's checkout disk whose files
+	// or commits its checkout does not hold, which only the guest finds.
+	UncarriedCopy = "working copy"
 )
+
+// keptCopies holds the branches a VM checkout took from its working copies
+// and has elsewhere, which ListUncarried lists as its local branches.
+const keptCopies = "refs/cloudfield/copies"
 
 const (
 	// maxUncarriedRefs bounds the entries under refs/heads one listing reads.
@@ -59,12 +66,13 @@ var checkoutOperations = []struct{ file, name string }{
 
 // ListUncarried lists what key's checkout, a folder on this machine, holds
 // that a commit of it cannot carry and its HEAD does not reach: each stash,
-// each local branch other than HEAD's and each linked worktree at a commit
-// HEAD does not reach, each linked worktree inside the checkout whose files
-// differ from its HEAD, each merge, rebase, cherry-pick or revert in
-// progress, and what each repository present at a gitlink path of its
-// index holds that a commit, which records it as a commit id only, cannot
-// carry (nestedWork). Refs and records are read as inert data.
+// each local branch other than HEAD's, each branch it took from a working
+// copy (keptCopies) and each linked worktree at a commit HEAD does not
+// reach, each linked worktree inside the checkout whose files differ from
+// its HEAD, each merge, rebase, cherry-pick or revert in progress, and what
+// each repository present at a gitlink path of its index holds that a
+// commit, which records it as a commit id only, cannot carry (nestedWork).
+// Refs and records are read as inert data.
 func (e *Engine) ListUncarried(ctx context.Context, key domain.RunID) ([]UncarriedWork, error) {
 	checkout, err := e.existingCheckoutPath(key)
 	if err != nil {
@@ -104,6 +112,13 @@ func (e *Engine) ListUncarried(ctx context.Context, key domain.RunID) ([]Uncarri
 		if "refs/heads/"+name != ref {
 			found = append(found, UncarriedWork{Kind: uncarriedBranch, Name: name, Commit: branches[name]})
 		}
+	}
+	copied, err := checkoutRefs(gitDir, keptCopies)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(copied)) {
+		found = append(found, UncarriedWork{Kind: uncarriedBranch, Name: strings.TrimPrefix(keptCopies, "refs/") + "/" + name, Commit: copied[name]})
 	}
 	stashes, err := checkoutStashes(gitDir)
 	if err != nil {
@@ -228,13 +243,14 @@ func checkoutOperationsIn(gitDir *os.Root, dir, where string) ([]UncarriedWork, 
 
 // checkoutRefs reads the refs of the git folder gitDir under root, such as
 // refs/heads, by their names below it, and their commits, a loose ref over
-// a packed one, leaving out any whose value is not a commit id, and those
-// at or below one of the names in skip, which are not read.
-func checkoutRefs(gitDir *os.Root, root string, skip ...string) (map[string]string, error) {
-	return checkoutRefsWithin(gitDir, root, maxUncarriedRefs, skip)
+// a packed one, leaving out any whose value is not a commit id.
+func checkoutRefs(gitDir *os.Root, root string) (map[string]string, error) {
+	return checkoutRefsWithin(gitDir, root, maxUncarriedRefs, nil)
 }
 
-// checkoutRefsWithin is checkoutRefs that reads at most limit entries.
+// checkoutRefsWithin is checkoutRefs that reads at most limit entries and
+// leaves out those at or below one of the names in skip, which are not
+// read.
 func checkoutRefsWithin(gitDir *os.Root, root string, limit int, skip []string) (map[string]string, error) {
 	refs := map[string]string{}
 	packed, err := readGitFile(gitDir, "packed-refs", maxCheckoutPackedRefsBytes)
@@ -496,6 +512,9 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []Uncar
 	}), true, nil
 }
 
+// carriedKinds are the kinds of uncarried work a carry holds.
+var carriedKinds = []string{uncarriedStash, uncarriedWorktree, uncarriedDirtyWorktree, uncarriedOperation}
+
 // carryUncarried carries the git work of key's checkout and drops from
 // found what its carry holds: each stash, each linked worktree's head and
 // each operation in progress, whose position no release keeps. A checkout
@@ -514,7 +533,7 @@ func (e *Engine) carryUncarried(ctx context.Context, key domain.RunID, found []U
 	if err != nil {
 		return found, nil, false, err
 	}
-	carried, err = e.carryCheckout(ctx, key, meta, repo)
+	_, carried, err = e.carryCheckout(ctx, key, meta, repo, nil)
 	if err != nil {
 		return found, nil, false, fmt.Errorf("gitengine: carry the git work of session %s: %w", key, err)
 	}
@@ -522,7 +541,7 @@ func (e *Engine) carryUncarried(ctx context.Context, key domain.RunID, found []U
 		return found, nil, true, nil
 	}
 	return slices.DeleteFunc(found, func(w UncarriedWork) bool {
-		return slices.Contains([]string{uncarriedStash, uncarriedWorktree, uncarriedDirtyWorktree, uncarriedOperation}, w.Kind)
+		return slices.Contains(carriedKinds, w.Kind)
 	}), carried, true, nil
 }
 
@@ -589,6 +608,11 @@ func describeUncarried(w UncarriedWork) string {
 		return fmt.Sprintf("nested repository %q holds commits that are not on its remote: push them from a resumed session, or Discard the checkout", w.Name)
 	case uncarriedNestedChanges:
 		return fmt.Sprintf("nested repository %q holds uncommitted changes: commit and push them from a resumed session, or Discard the checkout", w.Name)
+	case UncarriedCopy:
+		if !guest.ValidCopyName(w.Name) {
+			return "a working copy with a name no copy may have holds files or commits its checkout does not: from a resumed session, cloudfield-internal copy list names it; or Discard the checkout"
+		}
+		return fmt.Sprintf("working copy %q holds files or commits its checkout does not: from a resumed session, commit its files and run cloudfield-internal copy remove %q, which keeps its commits, or add --discard to drop the files; or Discard the checkout", w.Name, w.Name)
 	}
 	return fmt.Sprintf("%q %q%s", w.Kind, w.Name, held)
 }

@@ -1,10 +1,12 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import type * as apiModule from '@/lib/api'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
-import { container, contextFreshMs, contextPollMs, DoneNotes, Held, heldPollMs, RunContext, SandboxSize } from '@/routes/run/details'
+import { container, contextFreshMs, contextPollMs, DoneNotes, Held, heldPollMs, LastInterruption, RunContext, SandboxSize } from '@/routes/run/details'
+import { useRecordedPullRequestReads } from '@/routes/run/session-pull-requests'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
-import { alice, bob, roomMessage, run } from '@/test/fixtures'
+import { applyEvent } from '@/store/sync'
+import { alice, bob, roomMessage, run, workspace } from '@/test/fixtures'
 import type { KnowledgeDelivery, KnowledgeDeliveryResult, RoomMessage, RunDisk, RunSandbox } from '@/lib/types'
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -37,13 +39,40 @@ describe('done history', () => {
   })
 })
 
+it('shows private evidence on opening a listed session and replaces it when a recovered agent has no new status', async () => {
+  const at = '2026-08-14T11:00:00Z'
+  const last = { at, reason: 'Kernel panic', evidence: '<panic> not syncing', console_until: '2099-08-21T11:00:00Z' }
+  const next = { at: '2026-08-15T11:00:00Z', reason: 'Agent killed by signal 9', evidence: 'Killed process 32 (agent)' }
+  useStore.setState({ workspaces: { [workspace.id]: workspace }, runs: { [record.id]: record } })
+  vi.mocked(api.runWithPullRequests)
+    .mockResolvedValueOnce({ run: { ...record, last_interruption: last } })
+    .mockResolvedValueOnce({ run: { ...record, last_interruption: next } })
+  function Details() {
+    useRecordedPullRequestReads(record)
+    return <LastInterruption run={record} inset />
+  }
+  render(<Details />)
+  expect(await screen.findByText(last.evidence)).toBeTruthy()
+  expect(screen.getByText(/logs run_1 --console/)).toBeTruthy()
+  await act(async () => {
+    await applyEvent(useStore, {
+      id: 'ev_signal', seq: useStore.getState().lastSeq + 1, time: next.at, workspace_id: workspace.id, run_id: record.id,
+      actor_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: `Session interrupted: ${next.reason}` },
+    })
+  })
+  expect(await screen.findByText(next.reason)).toBeTruthy()
+  expect(screen.getByText(next.evidence)).toBeTruthy()
+  expect(screen.queryByText(last.evidence)).toBeNull()
+  expect(screen.queryByText(/--console/)).toBeNull()
+})
+
 describe('the Sandbox row', () => {
   it('names an open session whose sandbox is starting, did not start or is gone, and not as running', () => {
     const open = (sandbox: RunSandbox) => container(toRecord(run({ status: 'needs-attention', sandbox })))
     expect(open({ state: 'starting', step: 'Checking out the branch' })).toBe('Starting')
     expect(open({ state: 'none', error: 'setup script exited with code 1' })).toBe('Did not start')
     expect(open({ state: 'none' })).toBe('None')
-    expect(open({ state: 'none', error: 'the sandbox reached 33.0 GiB, past its disk limit of 32.0 GiB', released_for: 'disk' })).toBe('Removed at its disk limit')
+    expect(open({ state: 'none', released_at: '2026-08-14T10:30:00Z' })).toBe('None')
     expect(open({ state: 'awake' })).toBe('Running')
     expect(container(toRecord(run({ status: 'abandoned', sandbox: { state: 'none' } })))).toBe('Removed')
   })
@@ -66,27 +95,42 @@ describe('the Sandbox size row', () => {
   const size = (disk: RunDisk) => row(disk).textContent
   const lines = (disk: RunDisk) => [...row(disk).children].map((line) => line.textContent)
 
-  it('gives the size against its limit to a tenth, then each part on its own line largest first, then when it was measured', () => {
+  it('gives the size against its limit to a tenth, then each counted part on its own line largest first, then the parts that do not count, then when it was measured', () => {
     expect(lines({ ...measured, bytes: 16 * gib, limit_bytes: 32 * gib }))
-      .toEqual(['16.0 GB of its 32.0 GB limit', 'data disk with /tmp 9.0 GB', 'build cache 4.0 GB', 'root disk 2.0 GB', 'saved memory 1.0 GB', 'checkouts 0.5 GB', 'measured 1 minute ago'])
-    expect([...row({ ...measured, bytes: 16 * gib }).querySelectorAll('.whitespace-nowrap')].map((size) => size.textContent)).toEqual(['9.0 GB', '4.0 GB', '2.0 GB', '1.0 GB', '0.5 GB'])
+      .toEqual(['16.0 GB of its 32.0 GB limit', 'data disk with /tmp 9.0 GB', 'build cache 4.0 GB', 'root disk 2.0 GB', 'checkouts 0.5 GB', 'saved memory 1.0 GB not counted', 'measured 1 minute ago'])
+    expect([...row({ ...measured, bytes: 16 * gib }).querySelectorAll('.whitespace-nowrap')].map((size) => size.textContent)).toEqual(['9.0 GB', '4.0 GB', '2.0 GB', '0.5 GB', 'saved memory 1.0 GB'])
+    expect(row({ ...measured, bytes: 16 * gib }).querySelector('.text-muted')?.textContent).toBe('not counted')
     expect(size({ ...measured, bytes: 16 * gib })).not.toContain('limit')
   })
 
-  it('draws the size in the needs-you colour with a warning icon from 80 percent of the limit', () => {
-    const headline = (bytes: number) => row({ ...measured, bytes, limit_bytes: 32 * gib }).firstElementChild!
-    expect(headline(25.6 * gib).className).toContain('text-state-needs-you')
+  it('draws the size in the needs-you colour with a warning icon from 80 percent of the limit, and in the failed colour with an alert icon at its bound', () => {
+    const headline = (bytes: number, bound?: number) => row({ ...measured, bytes, limit_bytes: 32 * gib, bound_bytes: bound }).firstElementChild!
+    expect(headline(25.6 * gib).className).toContain('text-state-warning')
     expect(headline(25.6 * gib).querySelector('svg')).not.toBeNull()
-    expect(headline(25.5 * gib).className).not.toContain('text-state-needs-you')
+    expect(headline(25.5 * gib).className).not.toContain('text-state-warning')
     expect(headline(25.5 * gib).querySelector('svg')).toBeNull()
+    expect(headline(32 * gib, 32 * gib).className).toContain('text-state-failed')
+    expect(headline(32 * gib, 32 * gib).className).not.toContain('text-state-warning')
+    expect(headline(32 * gib).className).toContain('text-state-warning')
   })
 
-  it('says a sandbox over its limit goes at its next sleep, or with an allowance only if it grows', () => {
-    expect(size({ ...measured, bytes: 33 * gib, limit_bytes: 32 * gib }))
-      .toContain('Over its limit: Cloudfield saves its work and removes the sandbox when the session next sleeps, or once it grows.')
-    expect(lines({ ...measured, bytes: 34.6 * gib, limit_bytes: 32 * gib, allowance_bytes: 34.6 * gib }))
-      .toContain('Started 2.6 GB over its limit. Cloudfield removes it only if it grows.')
-    expect(size({ ...measured, bytes: 30 * gib, limit_bytes: 32 * gib })).not.toContain('Over')
+  it('says at its bound, right under the size, that writes fail and the session keeps running, short of it that they will, and with an allowance that it may keep its size', () => {
+    const full = 'Writes fail with "No space left on device" until files are deleted. The session keeps running.'
+    const ahead = 'At the limit, writes fail until files are deleted.'
+    const allowed = 'Started over its limit and may keep that size: writes fail once it grows.'
+    const limits = { limit_bytes: 32 * gib, bound_bytes: 32 * gib }
+    expect(lines({ ...measured, ...limits, bytes: 32 * gib })[1]).toBe(full)
+    expect(row({ ...measured, ...limits, bytes: 32 * gib }).children[1].className).not.toContain('text-muted')
+    expect(row({ ...measured, ...limits, bytes: 32 * gib }).querySelector('.whitespace-nowrap')?.textContent).toBe('"No space left on device"')
+    expect(lines({ ...measured, ...limits, bytes: 31.9 * gib })[1]).toBe(ahead)
+    expect(row({ ...measured, ...limits, bytes: 31.9 * gib }).children[1].className).toContain('text-muted')
+    expect(size({ ...measured, ...limits, bytes: 25.5 * gib })).not.toContain(ahead)
+    const allowance = { limit_bytes: 32 * gib, allowance_bytes: 34.6 * gib, bound_bytes: 34.6 * gib + 64 * 1024 ** 2 }
+    expect(lines({ ...measured, ...allowance, bytes: 34.6 * gib })[1]).toBe(allowed)
+    expect(lines({ ...measured, ...allowance, bytes: allowance.bound_bytes })[1]).toBe(full)
+    expect(size({ ...measured, ...allowance, bytes: allowance.bound_bytes })).not.toContain(allowed)
+    // Where writes do not fail, a container's or an older guest's, nothing says they do.
+    expect(size({ ...measured, limit_bytes: 32 * gib, bytes: 40 * gib })).not.toContain('writes fail')
   })
 })
 

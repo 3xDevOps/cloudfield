@@ -202,6 +202,16 @@ describe('the Needs you count', () => {
     expect(listedRuns(workspace.id, input(runs).ctx).filter((row) => row.needsYou).map((row) => row.run.id)).toEqual(['stopped'])
   })
 
+  it('keeps a success with an open subsession out of Finished: review until the subsession ends', () => {
+    const lead = record({ id: 'lead', status: 'needs-attention', state: 'finished', review: 'ready', open_subsessions: 1 })
+    const helper = record({ id: 'helper', parent_run_id: 'lead', status: 'running' })
+    const group = (runs: RunRecord[], key: string) => ids(sidebarGroups(input(runs)).find((g) => g.key === key)?.runs ?? [])
+    expect(group([lead, helper], 'review')).toEqual([])
+    expect(group([lead, helper], 'working')).toEqual(['lead'])
+    const ended = record({ id: 'helper', parent_run_id: 'lead', status: 'completed' })
+    expect(group([{ ...lead, open_subsessions: 0 }, ended], 'review')).toEqual(['lead'])
+  })
+
   it('lists finished runs under Finished: review, with their own count, below Needs you', () => {
     const groups = sidebarGroups(input(runs))
     expect(groups.map((group) => group.key)).toEqual(['needs-you', 'review', 'working', 'finished'])

@@ -54,6 +54,8 @@ func TestConnectionPublicTLSOnEveryRequest(t *testing.T) {
 			_ = z.Close()
 		case "/slow":
 			<-r.Context().Done()
+			// Returning would send an implicit 200 during TLS shutdown.
+			panic(http.ErrAbortHandler)
 		case "/header":
 			w.Header().Set("X-Large", strings.Repeat("a", 128<<10))
 		default:

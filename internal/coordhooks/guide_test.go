@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -82,7 +83,7 @@ func TestBriefFitsEveryLaunch(t *testing.T) {
 
 // A run's guide names asking the owner only where its workspace has
 // questions on and mail wakes it; otherwise the text is the golden's.
-func TestAskOwnerRuleNeedsQuestionsAndWake(t *testing.T) {
+func TestAskOwnerLineNeedsQuestionsAndWake(t *testing.T) {
 	for _, g := range []Guide{
 		{RunID: "run-self", Role: RoleInteractive, Wake: true},
 		{RunID: "run-self", Role: RoleInteractive, Questions: true},
@@ -90,9 +91,49 @@ func TestAskOwnerRuleNeedsQuestionsAndWake(t *testing.T) {
 	} {
 		card, report := RoleCard(g), ReportGuide(g)
 		on := g.Wake && g.Questions
-		if strings.Contains(card, AskOwnerRule) != on || strings.Contains(report, "ask --owner") != on {
-			t.Errorf("Guide%+v: card names the rule = %t, report guide = %t; want %t", g, strings.Contains(card, AskOwnerRule), strings.Contains(report, "ask --owner"), on)
+		if strings.Contains(card, AskOwnerLine) != on || strings.Contains(report, "ask --owner") != on {
+			t.Errorf("Guide%+v: card names the line = %t, report guide = %t; want %t", g, strings.Contains(card, AskOwnerLine), strings.Contains(report, "ask --owner"), on)
 		}
+	}
+}
+
+// The card lists a feature only where the session has it: every feature
+// its role can have where its capabilities are not known, and no subsession
+// line for a subsession or a Background session, and the disk line only
+// where its launch held it to a disk limit. The untrusted-mail rule goes
+// with the inbox.
+func TestTheCardNamesOnlyFeaturesTheSessionHas(t *testing.T) {
+	all := []string{protocol.MethodDevTerminalStart, protocol.MethodDevBrowserOpen, protocol.MethodChildOptions, protocol.MethodChildStart,
+		protocol.MethodCoordSend, protocol.MethodCoordInbox, protocol.MethodMemorySearch}
+	every := []string{TerminalLine, BrowserLine, GitLine, SubsessionLine, PeerLine, InboxLine, MemoryLine}
+	noSubsession := slices.DeleteFunc(slices.Clone(every), func(line string) bool { return line == SubsessionLine })
+	for _, tc := range []struct {
+		name string
+		g    Guide
+		want []string
+	}{
+		{"unknown", Guide{Role: RoleInteractive}, every},
+		{"unknown without reports", Guide{}, []string{TerminalLine, BrowserLine, GitLine, SubsessionLine, MemoryLine}},
+		{"all known", Guide{Role: RoleInteractive, Capabilities: all}, every},
+		{"browser and inbox", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodDevBrowserOpen, protocol.MethodCoordInbox}}, []string{BrowserLine, InboxLine}},
+		{"copies", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodDevTerminalStart, protocol.CapabilityRunCopy}}, []string{TerminalLine, GitLine, CopyLine}},
+		{"subsessions off", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodChildOptions}}, []string{NoSubsessionLine}},
+		{"none", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodCoordReport}}, nil},
+		{"disk limit only", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodCoordReport}, DiskLimit: true}, []string{DiskLine}},
+		{"all known with a disk limit", Guide{Role: RoleInteractive, Capabilities: all, DiskLimit: true}, append(slices.Clone(every), DiskLine)},
+		{"subsession", Guide{Role: RoleInteractive, Parent: "run-parent", Capabilities: all}, noSubsession},
+		{"background", Guide{Role: RoleBackground, Background: true}, noSubsession},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			card := RoleCard(tc.g)
+			const header = "Features, one line each; run its command when you use one:\n"
+			if tc.want == nil && strings.Contains(card, header) || tc.want != nil && !strings.HasSuffix(card, header+"- "+strings.Join(tc.want, "\n- ")) {
+				t.Errorf("card features are not %q:\n%s", tc.want, card)
+			}
+			if strings.Contains(card, UntrustedRule) != slices.Contains(tc.want, InboxLine) {
+				t.Errorf("card carries the untrusted-mail rule = %t without the inbox line agreeing:\n%s", strings.Contains(card, UntrustedRule), card)
+			}
+		})
 	}
 }
 
@@ -176,5 +217,14 @@ func TestProtectedRunWaitsInItsTurn(t *testing.T) {
 		if card := RoleCard(g); strings.Contains(card, "- waiting:") == protected || strings.Contains(card, "never report waiting") != protected {
 			t.Errorf("protected %v: card %s", protected, card)
 		}
+	}
+}
+
+// Only the skill's last line knows whether mail is announced to a session,
+// so the card must not tell every session to poll.
+func TestTheCardSendsASessionToTheSkillForHowMailArrives(t *testing.T) {
+	card := RoleCard(Guide{Role: RoleInteractive, Wake: true})
+	if !strings.Contains(card, "`aether-internal skill` ends with whether Cloudfield announces it to you; where it does not, read it between steps") {
+		t.Errorf("the mail line does not say where to learn how mail arrives: %s", card)
 	}
 }

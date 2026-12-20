@@ -93,7 +93,12 @@ func (s *Scheduler) sweepScratch(ctx context.Context) {
 		slog.Warn("scheduler: list VM database directories", "error", err)
 		return
 	}
-	if len(scratch) == 0 && len(configs) == 0 && len(databases) == 0 {
+	conversations, err := readRoot(s.keptConversationsRoot())
+	if err != nil {
+		slog.Warn("scheduler: list kept conversation directories", "error", err)
+		return
+	}
+	if len(scratch) == 0 && len(configs) == 0 && len(databases) == 0 && len(conversations) == 0 {
 		return
 	}
 	active, err := s.cfg.Store.ListActiveRuns(ctx)
@@ -159,6 +164,19 @@ func (s *Scheduler) sweepScratch(ctx context.Context) {
 		}
 		if err := s.removeVMDatabases(run); err != nil {
 			slog.Warn("scheduler: scratch sweep", "run", run, "error", err)
+		}
+	}
+	for _, entry := range conversations {
+		if !orphan(entry) {
+			continue
+		}
+		run := domain.RunID(entry.Name())
+		row, getErr := s.cfg.Store.GetRun(ctx, run)
+		switch {
+		case errors.Is(getErr, store.ErrNotFound), getErr == nil && row.Status.Terminal():
+			s.dropKeptConversation(run)
+		case getErr != nil:
+			slog.Warn("scheduler: scratch sweep: look up the session of kept conversation files", "run", run, "error", getErr)
 		}
 	}
 }

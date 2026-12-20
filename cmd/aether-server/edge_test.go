@@ -79,7 +79,7 @@ func TestEdgeStatusAndClaimCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, time.Now()); !errors.Is(err, errNotConnected) {
+	if err := edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, false, time.Now()); !errors.Is(err, errNotConnected) {
 		t.Fatalf("status of a server that never connected = %v, want %v", err, errNotConnected)
 	}
 	for _, want := range []string{id, edgeproto.EdgeKeyFingerprint(pub), "valid for 30 min, until ", "5 attempts left",
@@ -152,7 +152,7 @@ func TestEdgeStatusReportsAStaleConnection(t *testing.T) {
 				t.Fatal(err)
 			}
 			var out bytes.Buffer
-			if err := edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, now); err != tt.err {
+			if err := edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, false, now); err != tt.err {
 				t.Fatalf("status = %v, want %v", err, tt.err)
 			}
 			for _, want := range append(tt.want, "measures    the server->edge control connection; it does not prove clients can reach the server") {
@@ -386,7 +386,7 @@ func TestApplyMoveAndThePendingRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := edgeStatus(&out, dir, to, serversetup.DefaultConfigPath, time.Now()); err != nil {
+	if err := edgeStatus(&out, dir, to, serversetup.DefaultConfigPath, false, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if want := "running     the running server is at " + from + "; restart to apply edge-url: sudo systemctl restart aether-server\n"; !strings.Contains(out.String(), want) {
@@ -495,7 +495,7 @@ func TestEdgeTrustRemovesTheKeyProofRecordOnlyAfterYes(t *testing.T) {
 			status := func(want string) {
 				t.Helper()
 				var out bytes.Buffer
-				_ = edgeStatus(&out, dir, edge.URL, serversetup.DefaultConfigPath, time.Now())
+				_ = edgeStatus(&out, dir, edge.URL, serversetup.DefaultConfigPath, false, time.Now())
 				if !strings.Contains(out.String(), want) {
 					t.Errorf("status lacks %q:\n%s", want, out.String())
 				}
@@ -772,5 +772,51 @@ func TestEdgeStatusListsMembersWithoutSignIn(t *testing.T) {
 		if out.String() != want {
 			t.Errorf("tailnet sign-in %v:\n%s\nwant the lines\n%s", tailnet, out.String(), want)
 		}
+	}
+}
+
+// A server with provisioning-file set has no claim codes, so its status
+// never sends its operator to edge claim-code, which would send them
+// back here: not before it first connects, not while it is disconnected
+// after a refused statement, and not once its statement is spent.
+func TestEdgeStatusOfAProvisionedServerOffersNoClaimCode(t *testing.T) {
+	now := time.Now()
+	const statement = "abcdefghijklmnopqrstuvwxyz"
+	for _, tt := range []struct {
+		name   string
+		status *edgeagent.Status
+		use    *edgeagent.FirstOwnerUse
+		want   string
+	}{
+		{name: "never connected",
+			want: "owner       none; the server takes it from the owner statement in provisioning-file when it connects to the edge\n"},
+		{name: "disconnected after a refusal",
+			status: &edgeagent.Status{Error: "server stopped", Since: now, FirstOwnerRefusal: "outside its validity window: owner statement " + statement + " expired"},
+			want:   "owner       none; the owner statement in provisioning-file was not taken: outside its validity window: owner statement " + statement + " expired\n"},
+		{name: "stopped after its first member was made",
+			status: &edgeagent.Status{Error: "server stopped", Since: now},
+			use:    &edgeagent.FirstOwnerUse{StatementID: statement},
+			want:   "owner       none; the server takes it from the owner statement in provisioning-file when it connects to the edge\n"},
+		{name: "statement spent",
+			status: &edgeagent.Status{Error: "server stopped", Since: now},
+			use:    &edgeagent.FirstOwnerUse{StatementID: statement, Taken: true},
+			want:   "owner       none; the server took its first owner from owner statement " + statement + ", and a statement is good once\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tt.status != nil {
+				writeJSON(t, filepath.Join(edgeagent.StateDir(dir), "status.json"), tt.status)
+			}
+			if tt.use != nil {
+				writeJSON(t, filepath.Join(edgeagent.StateDir(dir), "first_owner.json"), tt.use)
+			}
+			var out bytes.Buffer
+			if err := edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, true, now); !errors.Is(err, errNotConnected) {
+				t.Fatalf("status = %v, want %v", err, errNotConnected)
+			}
+			if !strings.Contains(out.String(), tt.want) || strings.Contains(out.String(), "claim-code") {
+				t.Errorf("status lacks %q, or offers a claim code:\n%s", tt.want, out.String())
+			}
+		})
 	}
 }
