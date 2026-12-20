@@ -52,9 +52,9 @@ work folded; only blocks that arrive later play the entrance ([motion.md](motion
   `bg-soft` block with `rounded-control` corners, never a bar on its left.
 - An outcome row closes the turn: 30px, `text-ui-sm` `text-muted`, the outcome's mark (the Check in a ring when it
   finished) and "Finished in 38s / 2:42 PM", then Copy and Open in Trace as 26px ghost buttons, over a `--seam` line. A
-  long outcome, such as a failure's reason, wraps in full; the mark, time and buttons stay on its first line. Under a
-  460px chat card Open in Trace keeps only its icon. A reply in the middle of a turn shows its time and Copy on hover
-  and focus.
+  long outcome, such as a failure's reason, wraps in full; the mark and buttons stay on its first line and the time
+  follows the reason. Under a 460px chat card Open in Trace keeps only its icon. A reply in the middle of a turn shows
+  its time and Copy on hover and focus.
 
 ### Work and steps
 
