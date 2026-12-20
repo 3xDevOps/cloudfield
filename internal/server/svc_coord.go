@@ -60,6 +60,7 @@ func init() {
 			Outcomes:     d.Runs,
 			Branches:     d.Runs,
 			Sizes:        d.Runs,
+			Copies:       d.Runs,
 			Sudo:         d.Runs,
 			Development:  d.Runs,
 			ContextPacks: d.Runs,

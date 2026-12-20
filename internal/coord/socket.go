@@ -644,6 +644,22 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 		result, rpcErr = s.NameBranch(ctx, run, p)
 	case protocol.MethodRunSize:
 		result, rpcErr = s.Size(ctx, run)
+	case protocol.MethodRunCopyAdd:
+		p, perr := decodeParams[protocol.RunCopyAddParams](req.Method, req.Params)
+		if perr != nil {
+			resp.Error = perr
+			return resp
+		}
+		result, rpcErr = copyCall(s, run, req.Method, func(c Copies) (protocol.RunCopy, error) { return c.AddCopy(ctx, run, p) })
+	case protocol.MethodRunCopyList:
+		result, rpcErr = copyCall(s, run, req.Method, func(c Copies) (protocol.RunCopyListResult, error) { return c.ListCopies(ctx, run) })
+	case protocol.MethodRunCopyRemove:
+		p, perr := decodeParams[protocol.RunCopyRemoveParams](req.Method, req.Params)
+		if perr != nil {
+			resp.Error = perr
+			return resp
+		}
+		result, rpcErr = copyCall(s, run, req.Method, func(c Copies) (protocol.RunCopyRemoveResult, error) { return c.RemoveCopy(ctx, run, p) })
 	default:
 		if isMemoryMethod(req.Method) || isKnowledgeMethod(req.Method) {
 			result, rpcErr = s.handleMemory(ctx, run, req.Method, req.Params)

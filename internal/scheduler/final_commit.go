@@ -13,7 +13,8 @@ import (
 )
 
 // A session's final commit and the publish after it each get their own
-// budget, so a slow commit leaves the publish all of its own. The commit
+// budget, so a slow commit leaves the publish all of its own, and so does
+// the collect of its working copies before them. The commit
 // before a cleanup removes a checkout gets the commit's. Each check for
 // work a commit cannot carry gets its own too: git over the files a
 // session wrote can run for ever.
@@ -39,6 +40,9 @@ func (s *Scheduler) commitAndPublish(ctx context.Context, run domain.RunID, mess
 // each on its budget, and records their outcome.
 func (s *Scheduler) finalCommitPublish(ctx context.Context, run domain.RunID, message string) finalResult {
 	var res finalResult
+	collectCtx, cancel := context.WithTimeout(ctx, finalCommitTimeout)
+	s.collectCopies(collectCtx, run, message)
+	cancel()
 	commitCtx, cancel := context.WithTimeout(ctx, finalCommitTimeout)
 	res.committed, res.commitErr = s.commitAll(commitCtx, run, message)
 	cancel()

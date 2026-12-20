@@ -666,7 +666,10 @@ type supervised struct {
 	helper      *helperSandbox
 	helpers     map[domain.RunID]struct{}
 	helperHolds int
-	task        string
+	// canCopy is what the sandbox's guest said of whether its checkout
+	// disk can make working copies; nil until it said.
+	canCopy *bool
+	task    string
 	// packed is the launch's reading of its workspace's knowledge switch,
 	// and launchPack the context pack its provision resolved, which its
 	// task or its Enhanced agent's first conversation carries.
