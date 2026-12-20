@@ -183,7 +183,7 @@ export function RepoChanges({ run, repo, agent, agentName }: { run: ScopedRecord
       <div
         ref={scroller}
         style={{ '--diff-top': `${toolbar.height}px` } as CSSProperties}
-        className="min-w-0 flex-1 scroll-pb-14 overflow-x-hidden overflow-y-auto coarse:scroll-pb-16"
+        className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto"
       >
         <div ref={setContent} className="relative flex flex-col pb-2">
         <div ref={setToolbar} className="sticky top-0 z-20">
