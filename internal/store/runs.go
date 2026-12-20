@@ -204,6 +204,7 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		sandboxReleasedAt     *int64
 		lastUsedAt            *int64
 		heldForOwnerAt        *int64
+		subsessionsEndedAt    *int64
 		fallbackOrder         string
 		startPR               string
 	)
@@ -216,7 +217,7 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		&r.RequestedAccountMemberID, &r.Fallback.Disabled, &fallbackOrder, &r.Model, &r.RefusedModel, &r.ModelError, &r.Effort, &r.Permission, &r.PromptPolicy, &r.Via,
 		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.LinearIssueURL, &r.AccountLogin, &r.AccountLoginPerUse, &r.Spare, &r.Machine, &r.VMGeneration, &r.AdoptionNeeded, &sandboxReleasedAt, &lastUsedAt, &heldForOwnerAt, &r.HeldReason, &r.UnansweredQuestions,
 		&r.UnackedMessages, &oldestUnacked,
-		&r.ParentRunID, &r.RootRunID, &r.ChildPurpose, &r.Detached); err != nil {
+		&r.ParentRunID, &r.RootRunID, &r.ChildPurpose, &r.Detached, &r.OpenSubsessions, &subsessionsEndedAt); err != nil {
 		return nil, err
 	}
 	if startPR != "" {
@@ -243,6 +244,7 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 	r.ArchivedAt = decodeTimePtr(archivedAt)
 	r.StatusChangedAt = decodeTimePtr(statusChangedAt)
 	r.ReviewChangedAt = decodeTimePtr(reviewChangedAt)
+	r.SubsessionsEndedAt = decodeTimePtr(subsessionsEndedAt)
 	return &r, nil
 }
 
@@ -264,7 +266,10 @@ func runSnapshotQuery(table, where string) string {
 		(SELECT COUNT(*) FROM run_messages WHERE run_messages.to_run = runs.id AND ` + unreadMessage + `),
 		(SELECT MIN(created_at) FROM run_messages WHERE run_messages.to_run = runs.id AND ` + unreadMessage + `),
 		COALESCE(child.parent_run_id, ''), COALESCE(child.root_run_id, ''),
-		COALESCE(child.purpose, ''), COALESCE(child.detached, 0)
+		COALESCE(child.purpose, ''), COALESCE(child.detached, 0),
+		(SELECT COUNT(*) FROM run_children rc WHERE rc.parent_run_id = runs.id AND ` + openChild + `),
+		(SELECT MAX(ended.finished_at) FROM run_children rc JOIN visible_runs ended ON ended.id = rc.run_id
+			WHERE rc.parent_run_id = runs.id AND rc.detached = 0 AND ended.status IN (` + terminalStatuses + `))
 		FROM ` + table + ` AS runs
 		LEFT JOIN run_children child ON child.run_id = runs.id
 		LEFT JOIN room_messages question
@@ -291,8 +296,11 @@ func (d *DB) runTable() string {
 }
 
 func (d *DB) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
-	r, err := scanRun(d.db.QueryRowContext(ctx,
-		runSnapshotQuery(d.runTable(), `runs.id = ?`), id))
+	stmt, err := d.prepared(ctx, runSnapshotQuery(d.runTable(), `runs.id = ?`))
+	if err != nil {
+		return nil, fmt.Errorf("store: get session: %w", err)
+	}
+	r, err := scanRun(stmt.QueryRowContext(ctx, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

@@ -1066,6 +1066,19 @@ func (d *Docker) Wait(ctx context.Context, id ID) (ExitStatus, error) {
 	}
 }
 
+// SandboxFailure inspects the stopped container, not the state from before
+// Wait. Docker gives the same exit code for a kill and an exit(137).
+func (d *Docker) SandboxFailure(ctx context.Context, id ID, code int) (Failure, error) {
+	info, err := d.waitClient.ContainerInspect(ctx, string(id), client.ContainerInspectOptions{})
+	if err != nil {
+		return Failure{}, dockerWaitError("inspect exit of", id, err)
+	}
+	if st := info.Container.State; st != nil && !st.Running && st.ExitCode == code && st.OOMKilled {
+		return Failure{Reason: fmt.Sprintf("Docker recorded an out-of-memory kill (exit code %d, OOMKilled=true).", code)}, nil
+	}
+	return Failure{Reason: fmt.Sprintf("Docker reported exit code %d. The cause is unknown.", code), CodeOnly: true}, nil
+}
+
 func dockerWaitError(action string, id ID, err error) error {
 	if cerrdefs.IsNotFound(err) {
 		return fmt.Errorf("runtime: %s container %q: %w: %w", action, id, ErrNotFound, err)

@@ -521,8 +521,39 @@ func TestStandardCodexReconnectsALostBridge(t *testing.T) {
 	rt.bridge(t, 2)
 	dialed(t, srv, 2)
 	waitFor(t, "the reconnected client", func() bool { return e.sched.Wakeable(run.ID) })
+	waitFor(t, "a record of the lost bridge even after reconnect", func() bool {
+		last := e.sched.LastInterruption(run.ID, true)
+		return last != nil && strings.Contains(last.Reason, "Codex app-server")
+	})
 	if err := e.sched.Wake(t.Context(), run.ID, "mail"); err != nil {
 		t.Fatalf("Wake after the reconnect: %v", err)
+	}
+}
+
+func TestCodexQuitReportsOnlyTheTerminalExit(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newCodexEnv(t)
+	run, _ := e.launchOn(t, "codex")
+	srv, bridge := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	srv.StartThread("thread-1", false, "")
+	waitFor(t, "connected client", func() bool { return e.sched.Wakeable(run.ID) })
+	sub := e.subscribe(t)
+	rt.mu.Lock()
+	rt.startErr = errors.New("the app-server stopped")
+	rt.mu.Unlock()
+	e.rt.mu.Lock()
+	e.rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if slices.Contains(argv, supervisorStateFile) {
+			return 0, "exited 0\n", nil
+		}
+		return 0, "", nil
+	}
+	e.rt.mu.Unlock()
+	_ = bridge.agentOut.Close()
+	note := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload)
+	if !strings.Contains(note.Message, "exited with code 0") {
+		t.Fatalf("first note after quitting Codex: %q", note.Message)
 	}
 }
 

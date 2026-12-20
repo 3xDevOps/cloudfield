@@ -87,7 +87,8 @@ for mail in the turn with `aether_inbox`; never report while still working;
 subagents and spawned workflows never report. Both come from `coord.status`,
 asked once with a 2-second limit: without `coord.report` in its
 capabilities there is no brief and the card has no report lines, and
-without an answer the instructions only point at `cloudfield-internal skill`.
+without an answer the instructions are the card with no report, peer or inbox
+lines.
 
 The canonical CLI remains available without MCP. A shell-capable agent can
 invoke `cloudfield-internal` directly and request its live, version-matched skill

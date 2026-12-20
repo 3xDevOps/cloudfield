@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -38,6 +39,35 @@ type fakeHelperGuest struct {
 	started  []guest.HelperSpec
 	// noKeepers is a guest from before helpers had root's directories.
 	noKeepers bool
+	// conversation is what a read of the helper's layer sends: a path
+	// starts a file, an empty one carries more of it. asked are the
+	// patterns of the last read.
+	conversation []sentFile
+	asked        []string
+	// wrote is what WriteHomeFiles got, by home and path, and held the
+	// files it answers the home held already.
+	wrote map[string]string
+	held  []string
+	// setsAsked is every set of session-directory files the guest was asked
+	// to take and sets those it took; failSet refuses one.
+	setsAsked, sets [][]guest.HelperFile
+	failSet         func(ctx context.Context, files []guest.HelperFile) error
+}
+
+func (f *fakeHelperGuest) SetHelperFiles(ctx context.Context, _ guest.HelperRef, files []guest.HelperFile) error {
+	f.mu.Lock()
+	f.setsAsked = append(f.setsAsked, files)
+	fail := f.failSet
+	f.mu.Unlock()
+	if fail != nil {
+		if err := fail(ctx, files); err != nil {
+			return err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sets = append(f.sets, files)
+	return nil
 }
 
 func (f *fakeHelperGuest) did(ctx context.Context, call string) error {
@@ -51,6 +81,10 @@ func (f *fakeHelperGuest) did(ctx context.Context, call string) error {
 	f.calls = append(f.calls, call)
 	fail, hang := f.fail, f.hang
 	f.mu.Unlock()
+	// No call reaches a guest for a caller that is gone.
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("guest: %s: %w", call, status.FromContextError(err).Err())
+	}
 	if hang != nil && hang(call, made) {
 		<-ctx.Done()
 		return fmt.Errorf("guest: %s: %w", call, status.FromContextError(ctx.Err()).Err())
@@ -83,7 +117,10 @@ func (f *fakeHelperGuest) FreezeHelper(ctx context.Context, _ guest.HelperRef, f
 		return f.did(ctx, "freeze")
 	}
 	err := f.did(ctx, "thaw")
+	// A thawed helper's trees may change again, so the guest parks none
+	// before the next quiesce.
 	f.mu.Lock()
+	f.quiesced = f.quiesced && err != nil
 	if err == nil {
 		f.answered = nil
 	}
@@ -199,15 +236,19 @@ func newHelperEndCase(state string) *helperEndCase {
 	}
 	c.ender = helperEnder{
 		guest: c.guest, git: c.guest, slots: c.slots, now: time.Now,
-		limits: helperLimits{Quiesce: 20 * time.Millisecond, Thaw: 20 * time.Millisecond, Park: 20 * time.Millisecond, Copy: 20 * time.Millisecond, Remove: 20 * time.Millisecond, Tries: 3},
-		unlink: func(ports []uint32) { c.unlinked = append(c.unlinked, ports...) },
+		limits:  helperLimits{Quiesce: 20 * time.Millisecond, Thaw: 20 * time.Millisecond, Park: 20 * time.Millisecond, Copy: 20 * time.Millisecond, Remove: 20 * time.Millisecond, Tries: 3},
+		removed: func(ports []uint32) error { c.unlinked = append(c.unlinked, ports...); return nil },
 	}
 	return c
 }
 
-func (c *helperEndCase) end(t *testing.T, discard bool) (helperEnded, error) {
+func (c *helperEndCase) end(t *testing.T, discard bool) (ended helperEnded, err error) {
 	t.Helper()
-	return c.ender.end(t.Context(), c.slot, []string{"main", "docs"}, []uint32{65536, 65537}, discard)
+	// Only a guest waiting on ctx.Done should run out its deadline.
+	synctest.Test(t, func(t *testing.T) {
+		ended, err = c.ender.end(t.Context(), c.slot, []string{"main", "docs"}, []uint32{65536, 65537}, discard)
+	})
+	return ended, err
 }
 
 func TestAHelperEndsInTheGuestsOrder(t *testing.T) {
@@ -361,4 +402,44 @@ func TestAFailedStartLeavesNoStartingSlot(t *testing.T) {
 	if c.slots.state != store.HelperEnding {
 		t.Fatalf("slot of a start that failed and could not be quiesced = %s, want ending", c.slots.state)
 	}
+}
+
+type sentFile struct{ path, data string }
+
+func (f *fakeHelperGuest) ReadHelperConversation(ctx context.Context, _ guest.HelperRef, patterns []string, take func(string, []byte) error) error {
+	if err := f.needsQuiesce("read"); err != nil {
+		return err
+	}
+	if err := f.did(ctx, "read"); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.asked = patterns
+	files := slices.Clone(f.conversation)
+	f.mu.Unlock()
+	for _, file := range files {
+		if err := take(file.path, []byte(file.data)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (f *fakeHelperGuest) WriteHomeFiles(ctx context.Context, home string, files func(func(string, []byte) error) error) (written, kept []string, err error) {
+	if err = f.did(ctx, "write"); err != nil {
+		return nil, nil, err
+	}
+	got := map[string]string{}
+	var name string
+	err = files(func(path string, data []byte) error {
+		if path != "" {
+			name = home + "/" + path
+			written = append(written, path)
+		}
+		got[name] += string(data)
+		return nil
+	})
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.wrote = got
+	return written, f.held, err
 }

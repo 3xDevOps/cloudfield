@@ -18,7 +18,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/devexec"
-	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -164,10 +163,12 @@ func (e *engine) spawn(ctx context.Context, key string, spec guest.ProcessSpec) 
 	}
 	if spec.Helper.Run != "" {
 		// The VM's environment names its session; the helper's own names
-		// the helper.
-		e.mu.Lock()
-		base = overrideEnv(base, e.helperEnv[HelperID(domain.RunID(key), spec.Helper)])
-		e.mu.Unlock()
+		// the helper, and no process of a helper starts without it.
+		own, kept := rec.HelperEnv[spec.Helper.Run]
+		if !kept {
+			return nil, nil, fmt.Errorf("%w: helper %s of VM %s", ErrNoHelperEnv, spec.Helper.Run, key)
+		}
+		base = overrideEnv(base, own)
 	}
 	spec.Env = overrideEnv(base, spec.Env)
 	if spec.Dir == "" {
@@ -214,12 +215,44 @@ func (e *engine) exec(ctx context.Context, key string, argv []string, workDir st
 }
 
 // helperExecStop bounds stopping a helper's command whose caller stopped
-// waiting for it.
+// waiting for it; the guest gives up confirming the stop sooner.
 const helperExecStop = 10 * time.Second
 
 // execIn is exec in place: in the VM, or in a helper of its session.
-func (e *engine) execIn(ctx context.Context, place execPlace, argv []string, workDir string) (int, string, string, error) {
-	p, att, err := e.spawn(ctx, place.key, guest.ProcessSpec{ID: processID("exec"), Argv: argv, Dir: workDir, Lossless: true, Helper: place.helper})
+func (e *engine) execIn(ctx context.Context, place execPlace, argv []string, workDir string) (code int, stdout, stderr string, err error) {
+	spec := guest.ProcessSpec{ID: processID("exec"), Argv: argv, Dir: workDir, Lossless: true, Helper: place.helper, OwnGroup: place.helper != (guest.HelperRef{})}
+	if spec.OwnGroup {
+		// A helper is held still and thawed with its processes, so a
+		// command left behind by a caller that stopped waiting would run
+		// on beside the caller's next. The guest ends every process of it
+		// and answers once none is left; the stop names the command by the
+		// ID chosen above, so it also reaches a spawn whose answer this
+		// call did not wait for.
+		defer func() {
+			if ctx.Err() == nil {
+				return
+			}
+			stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), helperExecStop)
+			defer cancel()
+			h, stopErr := e.helper(place.key)
+			if stopErr == nil {
+				stopErr = h.StopHelperProcess(stop, place.helper, spec.ID)
+			}
+			if errors.Is(stopErr, errors.ErrUnsupported) {
+				// A guest from before the call ends the process it started
+				// for the command, whose shell ends with it; a process
+				// under that shell can finish the step it is in.
+				stopErr = h.Process(spec.ID).Signal(stop, syscall.SIGKILL)
+			}
+			if stopErr != nil {
+				slog.Warn("vm runtime: stop a helper's command whose caller stopped waiting", "vm", place.key, "helper", place.helper.Run, "error", stopErr)
+				if err != nil {
+					err = fmt.Errorf("%w; the command's processes were not confirmed stopped: %v", err, stopErr)
+				}
+			}
+		}()
+	}
+	p, att, err := e.spawn(ctx, place.key, spec)
 	var start *guest.StartError
 	// A helper's command the guest gave up starting did not run: its
 	// caller must not read that as the command's own exit.
@@ -230,32 +263,13 @@ func (e *engine) execIn(ctx context.Context, place execPlace, argv []string, wor
 		return 0, "", "", fmt.Errorf("vm runtime: exec: %w", err)
 	}
 	defer func() { _ = att.Close() }()
-	if place.helper != (guest.HelperRef{}) {
-		// A helper is held still and thawed with its processes, so one
-		// left behind by a caller that stopped waiting would run on beside
-		// the caller's next. The signal goes to the process the guest
-		// started for the command, whose shell ends with it; a process
-		// under that shell can finish the step it is in.
-		defer func() {
-			if ctx.Err() == nil {
-				return
-			}
-			stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), helperExecStop)
-			defer cancel()
-			if stopErr := p.Signal(stop, syscall.SIGKILL); stopErr != nil {
-				slog.Warn("vm runtime: stop a helper's command whose caller stopped waiting", "vm", place.key, "helper", place.helper.Run, "error", stopErr)
-			}
-		}()
-	}
 	if err = p.CloseStdin(ctx); err != nil {
 		return 0, "", "", fmt.Errorf("vm runtime: exec input: %w", err)
 	}
-	stdout, stderr, err := readLimited(ctx, att)
-	if err != nil {
+	if stdout, stderr, err = readLimited(ctx, att); err != nil {
 		return 0, stdout, stderr, fmt.Errorf("vm runtime: exec output: %w", err)
 	}
-	code, err := p.Wait(ctx)
-	if err != nil {
+	if code, err = p.Wait(ctx); err != nil {
 		return 0, stdout, stderr, fmt.Errorf("vm runtime: exec wait: %w", err)
 	}
 	return code, stdout, stderr, nil

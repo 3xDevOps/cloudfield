@@ -180,7 +180,7 @@ func (e *Engine) vmStore(ctx context.Context, run domain.RunID, meta runMeta) (s
 // may then read from the workspace repository, a wanted tree or commit it
 // has and a have commit it has, is pinned first, as receiveVMCounted pins
 // it.
-func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, meta runMeta, store string, wants, haves []string, limit int64) error {
+func (e *Engine) fetchVMObjects(ctx context.Context, run, from domain.RunID, meta runMeta, store string, wants, haves []string, limit int64) error {
 	repo, err := e.existingRepoPath(meta.Workspace)
 	if err != nil {
 		return err
@@ -188,7 +188,7 @@ func (e *Engine) fetchVMObjects(ctx context.Context, run domain.RunID, meta runM
 	if err = e.pinBorrowed(ctx, repo, run, meta, wants, haves); err != nil {
 		return err
 	}
-	return e.receiveVMObjects(ctx, 0, run, store, wants, haves, limit, math.MaxUint64, nil, nil, nil)
+	return e.receiveVMObjects(ctx, 0, run, from, store, wants, haves, limit, math.MaxUint64, nil, nil, nil)
 }
 
 // receiveVMCounted receives a counted snapshot or evidence tree of run into
@@ -211,11 +211,11 @@ func (e *Engine) receiveVMCounted(ctx context.Context, step time.Duration, run d
 	if err != nil {
 		return err
 	}
-	err = e.receiveVMObjects(ctx, step, run, store, wants, haves, maxVMPackBytes, limit, e.pinnedHeld(run, meta, held.repo), limitErr, func(env []string, sent *sentPack) error {
+	err = e.receiveVMObjects(ctx, step, run, run, store, wants, haves, maxVMPackBytes, limit, e.pinnedHeld(run, meta, held.repo), limitErr, func(env []string, sent *sentPack) error {
 		return check(env, sent, held)
 	})
 	if errors.Is(err, guest.ErrGuestOutdated) {
-		return outdatedGuest(e.receiveVMObjects(ctx, step, run, store, wants, haves, maxVMPackBytes, limit, nil, limitErr, func(env []string, sent *sentPack) error {
+		return outdatedGuest(e.receiveVMObjects(ctx, step, run, run, store, wants, haves, maxVMPackBytes, limit, nil, limitErr, func(env []string, sent *sentPack) error {
 			return check(env, sent, heldContent{})
 		}))
 	}
@@ -471,8 +471,9 @@ func (e *Engine) pinnedObjects(ctx context.Context, repo, ref string) (map[strin
 // the quarantine's env and the pack's objects, and the pack joins the store
 // only when wants reach each of its objects the store lacks. The copy runs
 // under ctx; each step before and after it, and each held answer, within
-// step.
-func (e *Engine) receiveVMObjects(ctx context.Context, step time.Duration, run domain.RunID, store string, wants, haves []string, limit int64, content uint64, held guest.Held, limitErr error, check func(env []string, sent *sentPack) error) error {
+// step. For a helper, run owns the store and its pins and from names the
+// session with the checkout.
+func (e *Engine) receiveVMObjects(ctx context.Context, step time.Duration, run, from domain.RunID, store string, wants, haves []string, limit int64, content uint64, held guest.Held, limitErr error, check func(env []string, sent *sentPack) error) error {
 	next, end := recordSteps(ctx, step)
 	defer end()
 	setup := next()
@@ -501,7 +502,7 @@ func (e *Engine) receiveVMObjects(ctx context.Context, step time.Duration, run d
 	defer e.releaseVMReceive(grant)
 	bounded := grant == limit
 	limit = grant
-	g, err := e.vmGit(setup, run)
+	g, err := e.vmGit(setup, from)
 	if err != nil {
 		return err
 	}
@@ -563,11 +564,11 @@ func (e *Engine) receiveVMObjects(ctx context.Context, step time.Duration, run d
 	progress := &idleResetWriter{w: stdin, reset: func() { idle.Reset(guestReceiveIdleTimeout) }, stop: func() { idle.Stop() }}
 	var sendErr error
 	if held != nil {
-		if sendErr = vmErr(g.CountedObjects(copyCtx, string(run), missing, present, progress.answering(step, held), progress, limit)); errors.Is(sendErr, guest.ErrPackTooLarge) {
+		if sendErr = vmErr(g.CountedObjects(copyCtx, string(from), missing, present, progress.answering(step, held), progress, limit)); errors.Is(sendErr, guest.ErrPackTooLarge) {
 			sendErr = fmt.Errorf("%w: %w", limitErr, sendErr)
 		}
 	} else {
-		sendErr = g.Objects(copyCtx, string(run), missing, present, progress, limit)
+		sendErr = g.Objects(copyCtx, string(from), missing, present, progress, limit)
 	}
 	idle.Stop()
 	_ = stdin.Close()

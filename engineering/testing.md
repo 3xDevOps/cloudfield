@@ -226,7 +226,7 @@ To repeat a job that failed:
 | --- | --- |
 | `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate\|MailRead\|RepeatReports\|Restart)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then the browser runtime tests, then `INTEGRATION_PKGS=./internal/gitengine INTEGRATION_SHARDS=4` |
 | `integration (server-restart, server-flows)` | `make test-integration-apart INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(MailRead\|RepeatReports\|Restart\|EndToEnd\|MultiMember)'`, which runs each test in a process of its own, one per CPU and at most six at once (`make test-integration` with the same variables runs them one after another), then `make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegrationServerUpdate'` |
-| `integration (scheduler, other packages)` | `INTEGRATION_SKIP="./internal/gitengine ./internal/harness ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'`, which runs the watchdog test alone after the rest |
+| `integration (scheduler, other packages)` | `INTEGRATION_PKGS=./internal/scheduler INTEGRATION_SHARDS=2` at the same time as `INTEGRATION_SKIP="./internal/gitengine ./internal/harness ./internal/hostfreeze ./internal/scheduler ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'`, then `INTEGRATION_PKGS=./internal/hostfreeze`, which runs the watchdog test alone after the rest |
 | `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN="^TestIntegration($SCHEDULER_IMAGE_TESTS)$"`, the [smoke tests](#real-agent-smoke-tests) (with the smoke image only in a run of the full suite) and [`make test-agents INTEGRATION_SHARDS=3`](#real-agents-against-a-mock-model) |
 
 The merge queue and `main` run the Docker suites on amd64, and a push to
@@ -264,13 +264,16 @@ Without `-v`, `go test` prints it only for a package that failed.
 
 Use it for tests that wait on containers or timers more than they compute,
 as those of `internal/server` do. The processes share the host's CPUs and
-its Docker daemon, so timing-sensitive tests fail once the CPUs are busy: CI
-sets no `INTEGRATION_SHARDS` for `integration (scheduler, other packages)`,
-where 2 to 8 processes on three or four CPUs failed
+its Docker daemon, so timing-sensitive tests fail once the CPUs are busy: 2
+to 8 processes on three or four CPUs failed
 `TestIntegrationSharerPinDocker` and
 `TestTheMemoryBrakeLeavesASessionWhoseAgentStartsRunning` in
 `internal/scheduler` and
-`TestControlExpandedAdmissionSpansBlockedResponse` in `internal/sshd`.
+`TestControlExpandedAdmissionSpansBlockedResponse` in `internal/sshd`. On the
+eight CPUs of `integration (scheduler, other packages)`, CI runs only
+`internal/scheduler` in two processes, beside the other packages in one
+each: with three, `TestTimedReleaseHonorsASavedRequestAfterRestart` failed
+there.
 `INTEGRATION_RUN` must select top-level tests, not subtests.
 
 Some tests take an image from the environment:
@@ -1080,8 +1083,8 @@ and file lists have the shape the server returns.
 
 `internal/sessioneval` measures what a session's agent does with its role card:
 the text `coordhooks.RoleCard` puts in the agent's system prompt, and the
-guidance it points to, `aether-internal skill` and the MCP bridge's tool
-descriptions. A subsession is a separate session an agent starts for part of
+guidance it points to: `aether-internal skill` and its topics, command help
+and the MCP bridge's tool descriptions. A subsession is a separate session an agent starts for part of
 its task; the scenarios target an agent that starts one where its own
 subagents would do.
 
@@ -1480,9 +1483,9 @@ Playwright is the runner.
 ```sh
 (cd web && bunx playwright install chromium)        # once, from the repo root
 make test-e2e                                        # builds dist/ first
-make test-e2e E2E_ARGS="'/web/e2e/[h-kr-s]'"         # CI's shard 1
-make test-e2e E2E_ARGS="'/web/e2e/[ft-z]'"           # CI's shard 2
-make test-e2e E2E_ARGS="'/web/e2e/[^h-kr-sft-z]'"    # CI's shard 3
+make test-e2e E2E_ARGS="'/web/e2e/[a-f]'"            # CI's shard 1
+make test-e2e E2E_ARGS="'/web/e2e/[s-z]'"            # CI's shard 2
+make test-e2e E2E_ARGS="'/web/e2e/[^a-fs-z]'"        # CI's shard 3
 make test-e2e E2E_ARGS='--project=chromium run-files.spec.ts'
 cd web && bunx playwright test --project=mobile      # reuse the binaries already in dist/
 ```
@@ -1754,6 +1757,15 @@ tests. Building, signing and installing are in
 `scripts/android-verify-signature-test.sh`, both in `make test-scripts`,
 cover the version code and the signature check with the SDK tools stubbed.
 
+`make android ANDROID_GRADLE_FLAGS=--offline` makes Gradle resolve every
+dependency from the Gradle home (`ANDROID_GRADLE_HOME`) and fail where one
+is missing. The wrapper still downloads a Gradle distribution the home
+lacks, and `android-cli` still fetches its Go modules and npm packages.
+The `release-build` job builds that way first when it restored a cache. It
+builds with the network when that build fails or no cache was restored.
+On `main` it saves the cache after a build that used the network or
+downloaded a distribution, and after no other.
+
 ## The guest kernel
 
 `make kernel` builds `dist/aether-vmlinux-x86_64`, the kernel session VMs
@@ -1775,10 +1787,10 @@ config (`/proc/config.gz` in the guest), must report every
 `Generally Necessary` option enabled.
 
 `go test ./internal/vmimage` covers layer extraction and the image store
-with real `mkfs.ext4`, `debugfs`, `qemu-img` and `qemu-io`; it skips the tests whose
+with real `mkfs.ext4`, `mkfs.xfs`, `debugfs`, `qemu-img` and `qemu-io`; it skips the tests whose
 tools are missing. Run it once as root too, as CI's `build-and-test` does:
-only root can keep other owners, set-user-ID bits and file capabilities, as
-the server does.
+only root can keep other owners, set-user-ID bits and file capabilities, and
+mount the XFS prepared disks it builds, as the server does.
 
 ## The VM helper
 
@@ -1808,11 +1820,13 @@ runs every package that has them:
 | `internal/guest/home` | `TestKVMSignalDuringACallDoesNotFailIt` | No VM: through a FUSE mount, a bind mount of a home file and a rename, each sent a signal after the file service ran it, succeed |
 | `internal/hosthome` | `TestKVMHomeUnitServesItsShare` | No VM: two home units of VMs on another machine, started under systemd with their confinement, each run as a user of its own, serve a share on their sockets, create files as the session's user, and are gone after a stop |
 | `internal/guest/home` | `TestKVMReaderOpensAFileReplacedInTheSameMount` | No VM: a file a shell replaces by rename in a loop, read in a loop through the same FUSE mount, never answers ENOENT or part of a file |
-| `internal/runtime/vm` | `TestKVM...` in each `kvm_*_test.go` | Sessions through the engine, with real systemd units and the server binary as monitor and helper: lifecycle, a guest reboot, the home, an added login mounted over the home's own and refused when a later mount covers it, the checkout, the helper keeping the console and outliving connections hung up at birth, a redialing client noticing the helper before one left to its backoff, the network, Save environment, cold memory returning to the host, a boot on 2 MiB pages, returned memory staying with the host while khugepaged walks it, the memory a booted VM holds, a guest with an older helper sleeping unpunched, a freeze stopping VMs that fill their memory at once, a shutdown letting go of a frozen VM's agent keeper, Docker answering a command run right after a launch that did not wait for dockerd, the steps a launch and a wake log, a session's second VM finding the first one's state directory with no copy of a login left on the disk, a root file written at every boot beside an image's own file and read-only to the session's user, the session directory and its socket at both `/run/aether` and `/run/cloudfield` on a kernel command line 17 checkout disks fill to within 16 bytes of the limit, and, with `AETHER_VM_TEST_OLD_SERVER` set to a released `aether-server` from before `/run/cloudfield`, a VM booted on that release's helper keeping `/run/aether` alone through a wake on this one until its next cold boot, and a guest on that release's helper, which cannot check for work a commit cannot carry, booted again for the check, which keeps the disk for a stash. The disk limit: each part of a session's measure against `du` of its files, and a build cache trim giving its blocks back to the host. The end of a session: a VM halted while its writer ran booted for capture with its session frozen, a saved VM restored and frozen with its checkout disk removed once its work is published, saved memory that does not load falling back to the disks, and a stash keeping the checkout disk |
+| `internal/runtime/vm` | `TestKVM...` in each `kvm_*_test.go` | Sessions through the engine, with real systemd units and the server binary as monitor and helper: lifecycle, a guest reboot, the home, an added login mounted over the home's own and refused when a later mount covers it, the checkout, the helper keeping the console and outliving connections hung up at birth, a redialing client noticing the helper before one left to its backoff, the network, Save environment, cold memory returning to the host, a boot on 2 MiB pages, returned memory staying with the host while khugepaged walks it, the memory a booted VM holds, a guest with an older helper sleeping unpunched, a freeze stopping VMs that fill their memory at once, a shutdown letting go of a frozen VM's agent keeper, Docker answering a command run right after a launch that did not wait for dockerd, the steps a launch and a wake log, a session's second VM finding the first one's state directory with no copy of a login left on the disk, a root file written at every boot beside an image's own file and read-only to the session's user, the session directory and its socket at both `/run/aether` and `/run/cloudfield` on a kernel command line 17 checkout disks fill to within 16 bytes of the limit, and, with `AETHER_VM_TEST_OLD_SERVER` set to a released `aether-server` from before `/run/cloudfield`, a VM booted on that release's helper keeping `/run/aether` alone through a wake on this one until its next cold boot, and a guest on that release's helper, which cannot check for work a commit cannot carry, booted again for the check, which keeps the disk for a stash. The disk limit: each part of a session's measure against `du` of its files, a build cache trim giving its blocks back to the host, and a disk budget failing writes to `/tmp` with `No space left on device` while the session runs on, its checkout taking a write and a commit 512 MiB past the limit, a delete giving room back and a limit of 0 lifting the budget (`kvm_disk_budget_test.go`). The end of a session: a VM halted while its writer ran booted for capture with its session frozen, a saved VM restored and frozen with its checkout disk removed once its work is published, saved memory that does not load falling back to the disks, and a stash keeping the checkout disk |
 | `internal/runtime/vm` | `TestKVMHelpersRunApartBesideTheirSession` | One session VM with two helpers of its session beside it, on made-up trees, sockets and files: a VM booted with the switch off refuses helpers and runs its session; each helper has its own branch, tree, `/tmp`, listener on `127.0.0.1:3000`, socket under the session's path and counters; a host socket that went away answers again; the git service starts again and each tree keeps what it staged; a park of uncommitted files fails and keeps them; one helper is removed, with a process that left its session, while the other serves; the removed incarnation cannot start again or reach its replacement; nothing of a removed helper is left |
 | `internal/runtime/vm` | `TestKVMHelperKeepsItsAgentsStateBesideItsSession` | One session VM with a made-up agent's home and two helpers beside it: a start that writes through a directory, a link or a missing file is refused and leaves no helper; a rename over a made-up login file a helper writes through fails, and its rewrite in place is read by the session, the other helper and the host, for a file mounted in place and for one that is not; a new file beside it, the conversation and a write elsewhere in the home stay in the helper's layer; a state directory of the helper's own starts with the session's config file and holds a WAL database; the loopback port reaches each helper's own socket and nothing in the session; all of it after the VM boots again and the helpers start again; a quiesced helper is not removed before its conversations are copied, the copy puts its transcript in the host home with the home owner's uid and keeps the session's file of a name the helper also wrote, and a repeat changes nothing; nothing of a removed helper is left |
 | `internal/runtime/vm` | `TestKVMSleepWakeChain` | One 5 GiB session saved and woken twelve times, every wake mapping the saved memory file while another process reads the new monitor's guest memory through `/proc/<pid>/mem`, every other wake with that file out of the host page cache. After every wake the guest must be the one that slept: the same boot and processes, a 1024 MiB pattern whose every page names its index and the generation that last wrote it and most of which lies past 4 GiB of guest memory, where Cloud Hypervisor maps it apart from the first 3 GiB, the sha256 of a file in `/dev/shm`, two loops that take, check and free 64 and 16 MiB through every save and wake, a kernel log with no trouble. Its memory must be a private mapping of the saved file, each save of a woken guest must write under a quarter of the guest's memory to the disk, and the file must stay under half the guest's memory and 100000 extents. On the saves of cycles 2, 7 and 12 the guest lists its free frames and is paused, all of its memory is read through the monitor, the frames are punched, the guest is saved and the new file is read from the disk: a page may differ only if its frame was listed free and it reads as zero. Three controls must fail: the generation check after a wake from the save before the last, a wake from a memory file cut to half its length, and both the page check and the woken guest after a punch from a range table shifted by 256 MiB |
-| `internal/scheduler` | `TestKVM...` in `kvm_test.go` | An Enhanced session of the mock agent, launched by the scheduler on the VM runtime; needs Docker too: the agent killed mid-session restarts with its conversation, commands that fill the session's memory are killed before the agent, the agent starts a process during a fork bomb and answers after a memory bomb, a session that writes past a small `RunDiskBytes` has its work committed and its VM removed while it stays open (`kvm_disk_limit_test.go`), and a scoped session over a home of made-up files reads its agent's login and no other, keeps a dotfile it writes on its own disk, is stopped at its mark with no memory saved and starts again from its disks (`kvm_scoped_test.go`) |
+| `internal/scheduler` | `TestKVMHelperOtherLogin` and `TestKVMHelperTwentyStarts` in `kvm_helper_count_test.go` | `TestKVMHelperOtherLogin`: beside a real session with a subsession in its VM, the placement of a subsession under another made-up login of the member answers a VM of its own because the login is not the session's; a session launched on that login with no session to run beside runs on it in a VM of its own with no place; each of the three counts as one awake session. That a subsession's launch follows the placement's answer is `TestASubsessionsPlaceIsDecidedWithTheLoginItsLaunchEndsOn` in `internal/children`. `TestKVMHelperTwentyStarts` times 20 starts beside one session, from the launch to the first turn's start, then 20 in a VM of their own, logs each time, the agent start's `total_ms`, the placement and both medians, and fails over a median of 5 s beside the session; it skips unless `AETHER_HELPER_STARTS_FULL=1` |
+| `internal/scheduler` | `TestKVMHelperPublishesUnbornHead` and `TestKVMHelperPublishesOnAnOlderGuest` in `kvm_helper_unborn_test.go` | `TestKVMHelperPublishesUnbornHead`: beside a real session whose checkout's HEAD names no commit, a subsession's report, a fetch and its end each publish its branch in the workspace's repository, and the session's HEAD stays as it was. `TestKVMHelperPublishesOnAnOlderGuest`: with `AETHER_VM_TEST_OLD_HELPER_SERVER` set to an `aether-server` that runs helpers, from before `RefreshObjects`, a session VM booted on that server's helper answers the call as an older guest and a subsession's report still publishes its branch; it skips without the variable |
+| `internal/scheduler` | `TestKVM...` in `kvm_test.go` | An Enhanced session of the mock agent, launched by the scheduler on the VM runtime; needs Docker too: the agent killed mid-session restarts with its conversation, commands that fill the session's memory are killed before the agent, the agent starts a process during a fork bomb and answers after a memory bomb, and, in a session whose checkout is on a VM disk, a write to `/tmp` past a 512 MiB `RunDiskBytes` fails with `No space left on device` while a write and a commit in the checkout still work until the checkout fills too; the session keeps its VM, agent and turn, nothing commits its work, and after `rm`, once the host's measure has fallen, a `/tmp` write works (`kvm_disk_limit_test.go`); and a scoped session over a home of made-up files reads its agent's login and no other, keeps a dotfile it writes on its own disk, is stopped at its mark with no memory saved and starts again from its disks (`kvm_scoped_test.go`) |
 
 It needs root on a Linux x86-64 host with `/dev/kvm`, `cloud-hypervisor`,
 `qemu-img`, `mkfs.ext4`, `filefrag`, `mkfs.xfs` (the `xfsprogs` package),
@@ -1870,9 +1884,9 @@ and one package at a time there. A shard is the tests it names, so
 | --- | --- | --- |
 | `sleepwake` | `internal/runtime/vm` | `SleepWakeChain` |
 | `checkout` | `internal/runtime/vm` | `BootForCaptureCommitsAStoppedVMsWork`, `CheckoutLivesOnTheVMDisk`, `GitServiceBesideAFullSession`, `PreparedCheckoutDiskOutlivesItsLastCheckout`, `DockerAnswersRightAfterLaunch` |
-| `memory` | `internal/runtime/vm` | `ColdMemoryReturnsToTheHost`, `BuildCacheReturnsToTheHost`, `SaveWritesOnlyWhatTheSessionUses` |
-| `mid` | `internal/runtime/vm` | `GuestConsoleFloodStaysBounded`, `BrowserInTheSessionVM`, `BrowserPagesSurviveASave`, `Network`, `SaveOfAFullVMNeverReachesTheUnitsMemoryLimit`, `ASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain`, `AResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack` |
-| `state` | `internal/runtime/vm` | `LoginFilesAreCurrentAcrossVMs`, `SavesAVMAnOlderServerLeftPaused`, `DiskUseFollowsWhatTheGuestKeeps`, `ClosedSessionStartsAgainFromItsDisks`, `GuestFullOfMemoryKeepsItsVM`, `HomeReadsFast`, `CacheStartsFromTheMembersLastSession`, `SaveEnvironmentWhileTheTerminalRuns` |
+| `memory` | `internal/runtime/vm` | `ColdMemoryReturnsToTheHost`, `BuildCacheReturnsToTheHost`, `SaveWritesOnlyWhatTheSessionUses`, `IdleMemoryAtBootCeilings`, `ASparesSwitchAtProductionSize` |
+| `mid` | `internal/runtime/vm` | `GuestConsoleFloodStaysBounded`, `BrowserInTheSessionVM`, `BrowserPagesSurviveASave`, `Network`, `SaveOfAFullVMNeverReachesTheUnitsMemoryLimit`, `ASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain`, `AResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack`, `ASwitchedSpareIsTheSessionAColdStartMakes`, `AGuestWithAnOlderHelperSleepsAndWakesUnpunched` |
+| `state` | `internal/runtime/vm` | `LoginFilesAreCurrentAcrossVMs`, `SavesAVMAnOlderServerLeftPaused`, `DiskUseFollowsWhatTheGuestKeeps`, `ClosedSessionStartsAgainFromItsDisks`, `GuestFullOfMemoryKeepsItsVM`, `HomeReadsFast`, `CacheStartsFromTheMembersLastSession`, `SaveEnvironmentWhileTheTerminalRuns`, `TeamSessionKeepsNamedValuesOnItsDisks`, `APinnedLoginRewriteIsNeverEmpty`, `ACaptureTakenBackHaltsTheSessionInMemory` |
 | `vm-rest` | `internal/runtime/vm` | Every test no row above names, which is where a test with a new name lands |
 | `scheduler` | `internal/scheduler` | All of them |
 | `packages` | Every other package | All of them, which is where a new package lands |
@@ -1887,9 +1901,8 @@ The target builds the test binaries and `aether-server` with
 libraries. It builds them, and keeps the disks, in a new private directory
 under `$TMPDIR` (default `/tmp`), the mount point of that XFS, and unmounts
 and removes both at the end: root runs that
-server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; on one CI runner the tests take
-about 28 minutes, and CI's slowest shards, `vm-rest` and `scheduler`, eight
-to ten.
+server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; CI's slowest shard,
+`scheduler`, takes about ten minutes.
 
 `TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain` runs
 `systemctl daemon-reload` during a save only when
@@ -2098,7 +2111,26 @@ ready pull request whose `CI gate` passed; the queue batches up to five
 entries, runs the jobs above on each batch's merge result, and moves `main`
 only when that run's `CI gate` passes. Each queue run's `changes` job first
 cancels the runs of groups the queue has discarded, so they stop holding
-runners. In the Docker-heavy jobs, the runner's Docker daemon and
+runners. The `queue-fail-fast.yml` workflow (`scripts/ci-fail-fast.sh`)
+cancels a queue run at its first failed job, so `CI gate` fails then instead
+of after every other job ends; a pull request run reports every failure. As
+a workflow of its own, it lets the run it watches finish as soon as
+`CI gate` does.
+
+In the merge queue a Go test or a dashboard unit test that fails runs once
+more, and passes the job when the rerun passes. CI's `go test` commands go
+through `scripts/go-test-ci.sh` (gotestsum), and `web/vitest.config.ts` sets
+`retry`. There is no rerun after a data race, or when more than two tests of
+one `go test` command failed, and a package still fails when its first run
+failed outside its tests or its test binary stopped during a test: some of
+its tests never ran. Each test that passed only on its rerun is a
+`passed only on a rerun` warning among the run's annotations, which is where
+flaky tests now show up. Pull request, `main` and nightly runs fail at the
+first failure, and so do the VM tests and `make test-integration-apart` in
+every run. Every CI run goes through gotestsum, not only the queue's,
+because `go test -json` caches its results apart from plain `go test`'s.
+
+In the Docker-heavy jobs, the runner's Docker daemon and
 the buildx builders pull Docker Hub images through `mirror.gcr.io` and fall
 back to Docker Hub, so a Docker Hub outage alone does not fail them. The
 job that installs Ubuntu packages on a hosted runner

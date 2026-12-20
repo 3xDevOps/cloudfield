@@ -55,7 +55,7 @@ func TestAResumedSubsessionTellsItsParentOfItsNextEnd(t *testing.T) {
 	h.settle()
 	ended := func() (n int) {
 		for _, m := range h.mail.sent {
-			if m.from == child && strings.Contains(m.body, "without a final report") {
+			if m.from == child && strings.Contains(m.body, "with no new final report") {
 				n++
 			}
 		}
@@ -178,5 +178,44 @@ func TestAPeriodicNoticeIsSentAsOneThatStartsNothing(t *testing.T) {
 	h.settle()
 	if len(h.mail.sent) != 1 || h.mail.stored != 1 {
 		t.Fatalf("idle notices = %+v, %d of them stored; want one, stored", h.mail.sent, h.mail.stored)
+	}
+}
+
+// A subsession reopened after its final report and then closed with no
+// new one is told as an end with no new final report, which is true of it
+// and of one that never reported, and quotes no report the reopen set
+// aside.
+func TestAReopenedSubsessionClosedWithoutANewReportHasNoNewOne(t *testing.T) {
+	h := newHarness(t)
+	h.mail.db = h.db
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	lead := h.run(h.ada.ID, domain.LaunchACP, "lead")
+	child := domain.RunID(h.mustStart(lead.ID, protocol.ChildStartParams{Harness: "codex", Purpose: "Rewrite the cart reducer"}).RunID)
+	h.settle()
+	if err := h.db.AppendCoordReport(h.ctx, &store.CoordReport{WorkspaceID: lead.WorkspaceID, RunID: child, Outcome: store.CoordOutcomeSuccess,
+		Summary: "reducer rewritten", IdempotencyKey: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	h.end(child, domain.RunCompleted, domain.ReportedSuccessReason)
+	h.settle()
+	if len(h.mail.sent) != 0 {
+		t.Fatalf("notices of an end with a final report = %+v, want none", h.mail.sent)
+	}
+	if err := h.reopen(child, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.db.SupersedeCoordTerminalReport(h.ctx, child); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	h.end(child, domain.RunCompleted, "closed")
+	h.settle()
+	if len(h.mail.sent) != 1 {
+		t.Fatalf("notices = %+v, want one", h.mail.sent)
+	}
+	body := h.mail.sent[0].body
+	head := "Subsession " + string(child) + " (Rewrite the cart reducer) ended completed with no new final report: closed"
+	if !strings.HasPrefix(body, head) || strings.Contains(body, "reducer rewritten") {
+		t.Fatalf("notice %q; want it to start %q and quote no earlier report", body, head)
 	}
 }

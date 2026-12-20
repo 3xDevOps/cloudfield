@@ -418,8 +418,12 @@ type sidecar struct {
 	RunID string `json:"run_id"`
 	// TerminalMember identifies a member-terminal reference kept outside the
 	// run sidecar directory. It is never populated for run supervision.
-	TerminalMember   string            `json:"terminal_member,omitempty"`
-	ContainerID      string            `json:"container_id"`
+	TerminalMember string `json:"terminal_member,omitempty"`
+	ContainerID    string `json:"container_id"`
+	// HelperHost is the session a run that is a helper runs beside, and
+	// HelperLinks the host socket each vsock port of its place reaches.
+	HelperHost       domain.RunID      `json:"helper_host,omitempty"`
+	HelperLinks      map[uint32]string `json:"helper_links,omitempty"`
 	WorkspaceID      string            `json:"workspace_id"`
 	Mode             domain.LaunchMode `json:"mode,omitempty"`
 	AppServer        bool              `json:"app_server,omitempty"`
@@ -546,13 +550,12 @@ type sidecar struct {
 	// Withdrawn is the text of the request the last release withdrew, until
 	// a new sandbox's line says it.
 	Withdrawn string `json:"withdrawn,omitempty"`
-	// DiskNoticed, DiskAllowance, DiskAtSleep and ReleasedFor are what the
-	// disk guard decided about the sandbox. A file without them is from a
-	// server that had no disk limit.
-	DiskNoticed   bool   `json:"disk_noticed,omitempty"`
-	DiskAllowance int64  `json:"disk_allowance,omitempty"`
-	DiskAtSleep   bool   `json:"disk_at_sleep,omitempty"`
-	ReleasedFor   string `json:"released_for,omitempty"`
+	// DiskNoticed, DiskFull and DiskAllowance are what the disk guard
+	// decided about the sandbox. A file without them is from a server that
+	// had no disk limit.
+	DiskNoticed   bool  `json:"disk_noticed,omitempty"`
+	DiskFull      bool  `json:"disk_full,omitempty"`
+	DiskAllowance int64 `json:"disk_allowance,omitempty"`
 	// Timed is the clock of the session's timed release.
 	Timed timedClock `json:"timed,omitzero"`
 }
@@ -609,9 +612,16 @@ func (e *supervised) sidecar() sidecar {
 	if t := e.answeredAt; !t.IsZero() {
 		answeredAt = &t
 	}
+	var helperHost domain.RunID
+	var helperLinks map[uint32]string
+	if e.helper != nil {
+		helperHost, helperLinks = e.helper.host, e.helper.links
+	}
 	return sidecar{
 		RunID:               string(e.runID),
 		ContainerID:         string(e.containerID),
+		HelperHost:          helperHost,
+		HelperLinks:         helperLinks,
 		WorkspaceID:         string(e.workspaceID),
 		Mode:                e.launchMode,
 		AppServer:           e.appServer,
@@ -694,9 +704,8 @@ func (e *supervised) sidecar() sidecar {
 		Ending:              e.end,
 		Withdrawn:           e.withdrawn,
 		DiskNoticed:         e.diskNoticed,
+		DiskFull:            e.diskFull,
 		DiskAllowance:       e.diskAllowance,
-		DiskAtSleep:         e.diskAtSleep,
-		ReleasedFor:         e.releasedFor,
 		Timed:               timed,
 	}
 }
@@ -830,6 +839,7 @@ func (s *Scheduler) removeSidecar(run domain.RunID) {
 	}
 	s.releaseCoordination(run)
 	s.removeSandboxFiles(run)
+	s.dropKeptConversation(run)
 }
 
 // removeSandboxFiles removes what the server keeps for run's sandbox alone.

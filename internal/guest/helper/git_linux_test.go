@@ -172,6 +172,7 @@ func (p *gitPair) serve(t *testing.T, server func(*gitService) guestpb.GitServer
 	if err != nil {
 		t.Fatal(err)
 	}
+	git.disks = filepath.Join(p.guestDir, "disks")
 	listener, err := net.Listen("unix", p.socket)
 	if err != nil {
 		t.Fatal(err)

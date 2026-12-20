@@ -48,7 +48,8 @@ type Directory interface {
 	// AdmitClaim returns nil when account, connecting from addr, may open
 	// a claim connection to serverID: edgeproto.RefusalTooMany past a
 	// limit per account, per address or per server, and
-	// edgeproto.RefusalClaimed when serverID has an owner.
+	// edgeproto.RefusalClaimed when serverID has an owner or a record a
+	// signed order made.
 	AdmitClaim(ctx context.Context, serverID string, account edgeproto.Account, addr netip.Addr) error
 	// Enroll reports whether serverID is claimed and, for a server that
 	// is, since when it signs its control messages to this edge (zero
@@ -59,6 +60,11 @@ type Directory interface {
 	// edgeproto.RefusalServerBlocked for a server id the operator
 	// blocked.
 	Enroll(ctx context.Context, serverID, name string, policy edgeproto.AccessPolicy, origin, agentVersion string, verified bool) (claimed bool, signsSince time.Time, err error)
+	// ProvisionedOwner returns the account a signed order made the owner
+	// of serverID, nil when serverID has no record made from an order,
+	// that record has no owner or the owner's account is blocked. A
+	// claim's record never names one.
+	ProvisionedOwner(ctx context.Context, serverID string) (*edgeproto.Account, error)
 	// RecordSigning records that the claimed server serverID signs its
 	// control messages to this edge, and reports whether serverID is
 	// claimed and whether it wrote that: it writes nothing for a server
@@ -154,6 +160,10 @@ type Config struct {
 	// Command is the name the edge was started as, which the relay's log
 	// tells the operator to run.
 	Command string
+	// Wake, when set, starts a claimed server that holds no control
+	// channel when a connection admitted to it arrives, and the connection
+	// waits for the server to enroll. Nil refuses such a connection at once.
+	Wake Waker
 }
 
 const (
@@ -212,6 +222,7 @@ type Relay struct {
 	attachDeadline    time.Duration
 	httpConnWait      time.Duration
 	returnWait        time.Duration
+	wakeHold          time.Duration
 	unclaimedTTL      time.Duration
 	pingInterval      time.Duration
 	idleTimeout       time.Duration
@@ -241,6 +252,10 @@ type Relay struct {
 	// returnWait, when it ended and a channel closed when the server
 	// enrolls again.
 	away map[string]*absence
+	// waker is Config.Wake, and wakes holds, per server id, the start
+	// under way.
+	waker Waker
+	wakes map[string]*wake
 	// claims holds, by connection id, the claim connections a server may
 	// still report as claimed.
 	claims map[string]claimGrant
@@ -380,6 +395,9 @@ func New(ctx context.Context, cfg Config) (*Relay, error) {
 		attachDeadline:    edgeproto.AttachDeadline,
 		httpConnWait:      edgeproto.HTTPConnWait,
 		returnWait:        cmp.Or(cfg.ReturnWait, edgeproto.HTTPReturnWait),
+		wakeHold:          wakeHold,
+		waker:             cfg.Wake,
+		wakes:             map[string]*wake{},
 		unclaimedTTL:      edgeproto.UnclaimedTTL,
 		pingInterval:      edgeproto.PingInterval,
 		idleTimeout:       edgeproto.ControlIdleTimeout,

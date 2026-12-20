@@ -318,7 +318,7 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 		s.releaseTerminalReservation(terminalReservation)
 		return terminalStart{plan: plan}, fmt.Errorf("scheduler: apply terminal ownership: %w", ownershipErr)
 	}
-	limits, err := s.runLimits(ctx, domain.RunLimits{})
+	limits, err := s.runLimits(ctx, nil)
 	if err != nil {
 		s.releaseTerminalCoordination(member)
 		s.releaseTerminalReservation(terminalReservation)

@@ -329,10 +329,10 @@ const runKept = `id workspace_id member_id account_member_id launched_by request
 	profile_snapshot_id status prompt_policy branch_source
 	created_at started_at finished_at status_changed_at archived_at review_changed_at last_commit_at
 	oldest_unacked_at base_checked_at asleep_since waking_since wake_error_since needs_you_since wait.verified_at
-	account_login_per_use task_bytes subsessions.finished subsessions.failed acp status_seq no_fallback paused resume_waiting
+	account_login_per_use task_bytes subsessions.finished subsessions.failed open_subsessions acp status_seq no_fallback paused resume_waiting
 	asleep_saved asleep_in_memory waking conversation_resumable protected outcome_unseen finish_unopened
 	unanswered_questions unacked_messages detached repos[].primary
-	sandbox.disk.bytes sandbox.disk.limit_bytes sandbox.disk.allowance_bytes sandbox.disk.parts.root
+	sandbox.disk.bytes sandbox.disk.limit_bytes sandbox.disk.allowance_bytes sandbox.disk.bound_bytes sandbox.disk.parts.root
 	sandbox.disk.parts.data sandbox.disk.parts.cache sandbox.disk.parts.state sandbox.disk.parts.checkouts
 	sandbox.disk.parts.memory sandbox.disk.parts.base
 	publish_refusals[].size publish_refusals[].whole publish_refusals[].bound publish_refusals[].retry

@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -30,6 +32,22 @@ func (s *Scheduler) HelperPlacement(ctx context.Context, parent *domain.Run, own
 		return placeHelper(p)
 	}
 	profile, _, err := s.launchProfile(ctx, owner, account.Member, harnessName)
+	if err == nil {
+		// The runtime is asked with the variables the start builds from
+		// the subsession's workspace, which is its parent's.
+		var ws *domain.Workspace
+		var secrets, env map[string]string
+		if ws, err = s.cfg.Store.GetWorkspace(ctx, parent.WorkspaceID); err == nil {
+			ws, secrets, err = s.workspaceEnvironment(ctx, ws)
+		}
+		if err == nil {
+			env, err = explicitEnvironment(profile, ws, secrets)
+		}
+		if err != nil {
+			return err.Error()
+		}
+		p.ValuesErr = s.cfg.Helpers.HelperValues(parent.ID, runtime.EnvList(env), slices.DeleteFunc(slices.Sorted(maps.Keys(secrets)), ServerSets))
+	}
 	if err == nil && profile.LoginBroker {
 		err = fmt.Errorf("%w: %s signs in through the auth broker, whose socket no helper has", errHelperOwnVM, profile.Name)
 	}
@@ -71,6 +89,98 @@ func (e *supervised) runsHelpersLocked() bool {
 		(e.status == domain.RunRunning || e.status == domain.RunNeedsAttention)
 }
 
+// lockBeside takes entry's lifecycle lock for a pause or a resume and
+// returns the context for what is done under it and what lets it go. For a
+// helper it takes the lock of the session the helper runs beside first, as
+// a publish does, and holds both. The session's lock is held while the
+// helper's is waited for, and a publish keeps the helper's until its
+// commit is received, so that wait has a publish's limit; and it is held
+// for all that follows, so the context it returns for a helper ends at
+// helperPauseLimit.
+func (s *Scheduler) lockBeside(ctx context.Context, entry *supervised) (context.Context, func(), error) {
+	s.mu.Lock()
+	var host *supervised
+	if entry.helper != nil {
+		host = s.runs[entry.helper.host]
+	}
+	s.mu.Unlock()
+	if host == nil {
+		if err := entry.lockLifecycle(ctx); err != nil {
+			return ctx, nil, err
+		}
+		return ctx, entry.lifecycleMu.Unlock, nil
+	}
+	if err := lockPair(ctx, host, entry); err != nil {
+		return ctx, nil, err
+	}
+	limited, cancel := context.WithTimeout(ctx, helperPauseLimit)
+	return limited, func() {
+		cancel()
+		entry.lifecycleMu.Unlock()
+		host.lifecycleMu.Unlock()
+	}, nil
+}
+
+// lockPair takes the lifecycle lock of host, a session, and then that of
+// entry, a helper beside it, and holds both. The wait for entry's has a
+// publish's limit, since host's is held meanwhile.
+func lockPair(ctx context.Context, host, entry *supervised) error {
+	if err := host.lockLifecycle(ctx); err != nil {
+		return err
+	}
+	wait, cancel := context.WithTimeout(ctx, defaultHelperLimits.Reach)
+	err := entry.lifecycleMu.LockContext(wait)
+	cancel()
+	if err == nil {
+		return nil
+	}
+	host.lifecycleMu.Unlock()
+	if ctx.Err() == nil {
+		return fmt.Errorf("another operation on subsession %s, as a publish whose commit is still being received, did not finish in %s: ask again", entry.runID, defaultHelperLimits.Reach)
+	}
+	return fmt.Errorf("wait for another operation on subsession %s to finish: %w", entry.runID, err)
+}
+
+// helperPauseLimit bounds what a pause or a resume of a helper does under
+// the lifecycle lock of the helper's session: the time an end gives the
+// guest to be reached and to answer a thaw.
+var helperPauseLimit = defaultHelperLimits.Reach + defaultHelperLimits.Thaw
+
+// hostPausedLocked refuses a pause or a resume of entry's helper while the
+// session it runs beside is paused: the whole VM stands still then, and
+// that session's resume leaves each helper as its own pause had it. The
+// caller holds Scheduler.mu.
+func (s *Scheduler) hostPausedLocked(entry *supervised) error {
+	if entry.helper == nil {
+		return nil
+	}
+	host := s.runs[entry.helper.host]
+	if host == nil || !host.paused {
+		return nil
+	}
+	if held := s.heldLocked(host.runID); held != nil {
+		return fmt.Errorf("%w: session %s, which this subsession runs beside, is paused: %s", ErrInvalidTransition, host.runID, held.Error())
+	}
+	return fmt.Errorf("%w: session %s, which this subsession runs beside, is paused: resume that session first", ErrInvalidTransition, host.runID)
+}
+
+// standsStill reports run paused, or a helper whose session's VM is frozen
+// with the helper in it. The helper's own record reads as it did: its
+// session's resume runs it on.
+func (s *Scheduler) standsStill(run domain.RunID) bool {
+	if s.Paused(run) {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	if entry == nil || entry.helper == nil {
+		return false
+	}
+	host := s.runs[entry.helper.host]
+	return host != nil && host.pausedAwake()
+}
+
 // sharesVMLocked reports a session with a helper beside it, or with a
 // launch that holds a place for one. The caller holds Scheduler.mu.
 func (e *supervised) sharesVMLocked() bool { return len(e.helpers) > 0 || e.helperHolds > 0 }
@@ -108,10 +218,15 @@ func (s *Scheduler) readLeftHelpers(ctx context.Context) ([]*store.HelperSlot, e
 // endLeftStarts ends each place among left, the ones read before recovery
 // installed the sessions, whose start did not finish. The stored row alone
 // says so, whatever became of its run: a server that stops before this ran
-// ends the place at its next start.
+// ends the place at its next start. A place whose start did finish is
+// closed where nothing is left to end it (closeLostPlace).
 func (s *Scheduler) endLeftStarts(ctx context.Context, left []*store.HelperSlot) {
 	for _, was := range left {
 		slot, err := s.cfg.HelperSlots.GetHelperSlot(ctx, was.Run)
+		if err == nil && slot.Incarnation == was.Incarnation && (slot.State == store.HelperPlaced || slot.State == store.HelperEnding) {
+			s.closeLostPlace(ctx, slot)
+			continue
+		}
 		if err == nil && (slot.Incarnation != was.Incarnation || slot.State != store.HelperStarting) {
 			continue
 		}
@@ -122,6 +237,42 @@ func (s *Scheduler) endLeftStarts(ctx context.Context, left []*store.HelperSlot)
 			slog.Warn("scheduler: recovery: end a subsession's place whose start did not finish", "run", was.Run, "session", was.Host, "error", err)
 		}
 	}
+}
+
+// closeLostPlace closes slot's life of a place once recovery took up
+// neither its session nor its subsession and the session has ended: no end
+// is pending that would close it, and the VM the helper was in runs no
+// more, so what the helper had not parked went with it. A place it cannot
+// tell that of stays, as does one whose session's VM the runtime still
+// knows: recovery takes up that session's end, which closes it.
+func (s *Scheduler) closeLostPlace(ctx context.Context, slot *store.HelperSlot) {
+	s.mu.Lock()
+	held := s.runs[slot.Host] != nil || s.runs[slot.Run] != nil
+	s.mu.Unlock()
+	if held {
+		return
+	}
+	host, err := s.cfg.Store.GetRun(ctx, slot.Host)
+	if err == nil && (!host.Status.Terminal() || elsewhere(host)) {
+		return
+	}
+	if err == nil {
+		// An ended session may still have a VM the runtime knows, and the
+		// helper in it.
+		if _, findErr := s.cfg.Runtime.FindByCreationKey(ctx, string(slot.Host)); !errors.Is(findErr, runtime.ErrNotFound) {
+			return
+		}
+	}
+	var ended helperEnded
+	var up bool
+	if err == nil {
+		ended, up, err = s.endHelperWhere(ctx, slot.Run, "", false, false, false, nil)
+	}
+	if err != nil {
+		slog.Warn("scheduler: recovery: close a subsession's place whose session has ended", "run", slot.Run, "session", slot.Host, "error", err)
+		return
+	}
+	s.publishAgentNote(ctx, host.WorkspaceID, slot.Run, "", helperEndNote(slot.Host, ended, up))
 }
 
 // placeBesideLocked refuses to open again a run that still has a place
@@ -204,6 +355,9 @@ type helperPlacing struct {
 	// Carried is whether the parent runs as a carried session, whose home
 	// and network are not an ordinary session's.
 	Carried bool
+	// ValuesErr is why the record of the parent's VM cannot keep the
+	// subsession's secret variables.
+	ValuesErr error
 	// AgentErr is why the agent's state does not fit a shared VM
 	// (helperStateOf), nil when it does.
 	AgentErr error
@@ -239,8 +393,8 @@ func (p helperPlacing) otherSession() string {
 	case p.Mode != domain.LaunchACP || parent.Mode != domain.LaunchACP:
 		return "only an Enhanced subsession of an Enhanced session runs beside it"
 	case p.Permission != parent.Permission:
-		// The host checks what leaves the VM as the parent's, and the VM's
-		// user and gates are the parent's.
+		// Whether what leaves the VM passes the host's proxy is settled by
+		// the VM's network, and the VM's user and gates are the parent's.
 		return "another permission than the parent's"
 	}
 	return ""
@@ -264,6 +418,8 @@ func placeHelper(p helperPlacing) string {
 	switch {
 	case p.Carried:
 		return "the parent runs as a carried session"
+	case p.ValuesErr != nil:
+		return p.ValuesErr.Error()
 	case len(parent.Extras) > 0:
 		return "the parent has extra repositories, and a helper gets one tree"
 	case p.AgentErr != nil:

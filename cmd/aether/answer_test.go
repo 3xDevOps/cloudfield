@@ -119,9 +119,8 @@ func TestNeedLinesNameTheAnswer(t *testing.T) {
 	waiting := protocol.AttentionItem{Kind: protocol.AttentionKindNeedsInput, RunID: "r4", Reason: "which database?"}
 	stalled := protocol.AttentionItem{Kind: protocol.AttentionKindNeedsInput, RunID: "r5", Stalled: "owed-wake", Since: "2026-11-26T10:00:00Z",
 		Reason: "Stalled: mail from another session arrived at 09:50 and started no turn · reply to continue"}
-	removed := protocol.AttentionItem{Kind: protocol.AttentionKindNeedsInput, RunID: "r6", ReleasedFor: protocol.ReleasedForDisk, Reason: "Sandbox removed at its disk limit: 33.1 GB of 32.0 GB"}
 	var lines []string
-	for _, it := range []protocol.AttentionItem{permissionItem(), standard, waiting, stalled, removed} {
+	for _, it := range []protocol.AttentionItem{permissionItem(), standard, waiting, stalled} {
 		lines = append(lines, needLines(it, dated)...)
 	}
 	want := "r1 permission req-1: Run rm -rf build\n" +
@@ -133,9 +132,7 @@ func TestNeedLinesNameTheAnswer(t *testing.T) {
 		named("  cloudfield message r4 \"<reply>\"\n") +
 		"r5 needs-input: Stalled: mail from another session arrived at 09:50 and started no turn · reply to continue\n" +
 		"  since 2026-11-26T10:00:00Z\n" +
-		named("  cloudfield message r5 \"<reply>\"\n") +
-		"r6 needs-input: Sandbox removed at its disk limit: 33.1 GB of 32.0 GB\n" +
-		named("  cloudfield resume r6    # starts a new sandbox; a message does not")
+		named("  cloudfield message r5 \"<reply>\"")
 	if got := strings.Join(lines, "\n"); got != want {
 		t.Fatalf("need lines = %q\nwant %q", got, want)
 	}

@@ -79,7 +79,7 @@ func (s *Scheduler) QueuedBehindTurns(before time.Time) map[domain.RunID][]acpho
 }
 
 func (s *Scheduler) steerableUnlessPaused(run domain.RunID, behind []acphost.Behind) []acphost.Behind {
-	if len(behind) > 0 && s.Paused(run) {
+	if len(behind) > 0 && s.standsStill(run) {
 		for i := range behind {
 			behind[i].Steerable = false
 		}

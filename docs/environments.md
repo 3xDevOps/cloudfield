@@ -439,6 +439,16 @@ the server's limits does not change sessions that exist. A launch that is
 waiting for room keeps the limits it set itself; its empty fields follow
 the server's limits when it starts.
 
+For session VMs, an [operator](install.md#operator-managed-servers) can
+set `settings.boot_vcpus` and `settings.boot_memory_bytes` in the file
+selected by `--operator-file`. Each replaces the corresponding flag as
+the default and caps every new VM, including a super admin's launch.
+The smaller of that setting and the corresponding operator limit applies.
+For example, `"boot_memory_bytes": 17179869184` sets a 16 GiB ceiling.
+A queued launch is checked again when it starts. Check **Settings →
+Server → Session limits** for the effective values. Omit both settings
+to use the server defaults.
+
 A new limit applies to containers created afterwards. Docker must report
 support for CPU quotas, memory and swap limits, and PID limits, or new
 containers are refused.
@@ -536,7 +546,7 @@ before:
 |---|---|---|
 | `max_awake_sessions` | The most sessions awake at once, subsessions included, across all members. | No limit |
 | `cpu_floor` | Physical cores counted for each awake session when a start is admitted. A start waits when one more awake session would leave each less: `(awake + 1) × cpu_floor` may not pass the server's cores less `host_cpu_reserve`, compared in thousandths of a core. It changes no session's own CPU limit. A new session whose CPU limit is under the floor is refused before it starts, with `this session's CPU limit of 0.25 cores is under the 0.5 cores this server keeps for each awake session (cpu_floor), so it cannot start; …`, and does not wait; a session that is open already keeps running and waking. The cores are those the server's CPU affinity allows, two threads of one core counted once; where Linux does not show them, the logical CPUs are counted and the refusal and the settings row say `CPU threads`. | Not checked |
-| `host_cpu_reserve` | Cores taken off the server's count before `cpu_floor` divides it. | None |
+| `host_cpu_reserve` | Cores taken off the server's count before `cpu_floor` divides it. With `carry-git-work` and `durable-commits` on together, a VM server also keeps one core for a [rescue VM](failure-handling.md#a-kept-checkout) in this check. | None |
 | `session_slice_weight` | The systemd `CPUWeight`, 1 to 10000, of the slice all sessions in virtual machines run in, set with `systemctl set-property --runtime`. Before the server first sets one it saves the weight the slice has, and `0` puts that weight back; a weight the host's administrator gave the slice in the meantime shows only after the host restarts. A weight set stays until the host restarts or another is set. A server whose sessions run in no such slice refuses it. | Left as it is |
 | `max_waiting_starts` | How many launches one member may have waiting. Never under `max_awake_sessions`. | 8 |
 | `start_wait_seconds` | How long a launch, a subsession or a wake from disk waits before it gives up, in whole seconds, at most 9223372036. | 24 hours |
@@ -566,7 +576,8 @@ turn, a request or an operation under way is never put to sleep for
 another, and one that stays awake after all, as with a command in a
 terminal's foreground, leaves the next to sleep. A session that is being
 paused or put to sleep holds its awake session until its sandbox has
-stopped.
+stopped. If a VM fails to halt or wakes only partway, it still counts
+while its virtual CPUs run. Retrying the wake uses the same place.
 
 A free awake session goes to the starts that wait in one order, whichever
 way they were asked for: a person's start before an unattended one (a
@@ -750,10 +761,24 @@ What changes:
   session's VM made before its disk was 16 GiB keeps its 32 GiB disk, and a
   VM made before the disk had a size keeps its 128 GiB disk. All the disks of a
   session's VM count toward its
-  [disk limit](failure-handling.md#disk-limit-per-session).
+  [disk limit](failure-handling.md#disk-limit-per-session), at which
+  writes fail the same way.
 - The checkout and each extra repository live on disks of their own, made
   in constant time from a prepared disk per workspace and base commit, and
-  git work on them runs inside the VM.
+  git work on them runs inside the VM. A prepared disk the server builds is
+  XFS, on which a session clones files (`cp --reflink=always`) in constant
+  time and makes [working copies](coordination.md#working-copies) of its
+  checkout beside it, at `/workspace-copies/<name>` for `/workspace`. A
+  server without `mkfs.xfs`, without its feature set for Linux 6.6 or 6.1
+  (`/usr/share/xfsprogs/mkfs/lts_6.6.conf`, from xfsprogs 6.6, or
+  `lts_6.1.conf`), without loop devices or with a kernel that has no XFS
+  builds ext4 instead, whose files cannot be cloned, and logs
+  `vmimage: prepared checkout disks are ext4, which cannot clone files, until the server restarts`
+  with the reason. Any other failure to make or mount XFS, such as a full
+  disk, makes only that prepared disk ext4 and logs
+  `vmimage: this prepared checkout disk is ext4, which cannot clone files`;
+  the next build tries XFS again. A checkout disk made before keeps the
+  filesystem it had.
   The home, the login files and the other host files a session mounts go
   through the VM's file service: a file another session
   wrote reads as written from the next open, shows in listings and `stat`

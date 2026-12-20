@@ -43,7 +43,8 @@ func TestBuildsBookTheirRoomAndStopAtTheirOwnLines(t *testing.T) {
 	}
 	need := func(context.Context) (uint64, error) { return 1 << 30, nil }
 	prepared := func(class disk.Class, key string) error {
-		_, err := s.pinPrepared(t.Context(), class, key, 64<<20, need, fill, filepath.Join(t.TempDir(), "pin"))
+		pin := filepath.Join(t.TempDir(), "pin")
+		_, err := s.pinPrepared(t.Context(), class, key, 64<<20, need, fill, func(string) string { return pin })
 		return err
 	}
 	helper := filepath.Join(t.TempDir(), "aether-internal")
@@ -104,6 +105,8 @@ func TestBuildsBookTheirRoomAndStopAtTheirOwnLines(t *testing.T) {
 func TestALaunchIsNotRefusedAtTheLineOfTheBuildAheadItJoined(t *testing.T) {
 	needTools(t, "mkfs.ext4")
 	s, free := bandStore(t)
+	// The fallback from XFS would measure a third time.
+	ext4Only(s)
 	free.Store(18 << 30)
 	measuring, measured := make(chan struct{}, 2), make(chan struct{})
 	need := func(ctx context.Context) (uint64, error) {
@@ -123,7 +126,7 @@ func TestALaunchIsNotRefusedAtTheLineOfTheBuildAheadItJoined(t *testing.T) {
 	<-measuring
 	pin := filepath.Join(t.TempDir(), "pin")
 	go func() {
-		_, err := s.pinPrepared(context.Background(), disk.Growth, "k", 64<<20, need, fill, pin)
+		_, err := s.pinPrepared(context.Background(), disk.Growth, "k", 64<<20, need, fill, func(string) string { return pin })
 		launch <- err
 	}()
 	// Long enough for the launch to join the build, which nothing signals.

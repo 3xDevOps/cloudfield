@@ -123,6 +123,10 @@ WIN_PATCH   = $(word 3,$(subst ., ,$(WIN_VERSION)))
 # survives between builds. See docs/install.md and CONTRIBUTING.md.
 ANDROID_IMAGE       := ghcr.io/cirruslabs/android-sdk@sha256:f9b3ea9ed2b5fc9522adae82c7b4622ab7aa54207ef532c8e615a347dca08f31
 ANDROID_GRADLE_HOME ?= $(HOME)/.cache/aether/android-gradle
+# --offline makes Gradle resolve every dependency from that cache and fail
+# where one is missing; CI passes it first so a build does not wait on a
+# package site.
+ANDROID_GRADLE_FLAGS ?=
 ANDROID_APKSIGNER   := /opt/android-sdk-linux/build-tools/36.0.0/apksigner
 ANDROID_AAPT2       := /opt/android-sdk-linux/build-tools/36.0.0/aapt2
 
@@ -228,7 +232,10 @@ browser-smoke:
 	$(BROWSER_RUN) /opt/aether-browser/smoke.mjs
 	$(BROWSER_RUN) --test /opt/aether-browser/companion.test.mjs
 
-GO_TEST = go test $(TEST_RACE)$(if $(TEST_RACE), $(SQLITE_NOCHECKPTR))$(if $(TEST_P), -p $(TEST_P)) -parallel 16 -timeout 20m
+# In CI (GITHUB_EVENT_NAME set) go test runs through scripts/go-test-ci.sh,
+# which in the merge queue runs a failed test once more.
+GO_TEST_CMD = $(if $(GITHUB_EVENT_NAME),sh '$(CURDIR)/scripts/go-test-ci.sh',go test)
+GO_TEST = $(GO_TEST_CMD) $(TEST_RACE)$(if $(TEST_RACE), $(SQLITE_NOCHECKPTR))$(if $(TEST_P), -p $(TEST_P)) -parallel 16 -timeout 20m
 
 # wire/ is a module of its own, which ./... does not reach. A caller that
 # names its packages, as each shard of CI's unit tests does, leaves it to
@@ -276,7 +283,7 @@ test-store:
 # over, all running at once (scripts/go-test-shards.sh); `test-agents` reads
 # it too.
 INTEGRATION_EXEC = $(if $(INTEGRATION_SHARDS),-exec "sh '$(CURDIR)/scripts/go-test-shards.sh' $(INTEGRATION_SHARDS)")
-INTEGRATION_GO_TEST = go test $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -timeout=30m -tags integration $(INTEGRATION_EXEC)
+INTEGRATION_GO_TEST = $(GO_TEST_CMD) $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -timeout=30m -tags integration $(INTEGRATION_EXEC)
 
 # The watchdog test re-executes systemd, which fails container starts in the
 # other packages, so unless INTEGRATION_RUN picks tests it runs alone, after.
@@ -305,7 +312,7 @@ agents-image:
 # Real Claude Code, Codex and OpenCode runs in AGENTS_IMAGE against a mock model. It
 # needs Docker and real git, and `make agents-image` first.
 test-agents:
-	AETHER_AGENTS_IMAGE='$(AGENTS_IMAGE)' go test $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -count=1 -timeout=40m -tags integration $(INTEGRATION_EXEC) \
+	AETHER_AGENTS_IMAGE='$(AGENTS_IMAGE)' $(GO_TEST_CMD) $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -count=1 -timeout=40m -tags integration $(INTEGRATION_EXEC) \
 		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes|TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests|TestIntegrationWaitWakesASleeper|TestIntegrationRefusedWakeIsKept|TestIntegrationClaudeQueuedMessage|TestIntegrationRealCodexEnhancedUsageLimit|TestIntegrationRealCodexEnhancedSession|TestIntegrationALimitNoticeReachesRunningAgents)$$' -v ./internal/server
 
 # The dashboard end-to-end suite drives the built SPA in a real browser
@@ -354,7 +361,9 @@ test-scripts:
 	sh scripts/ci-classify-areas-test.sh
 	sh scripts/ci-queue-verdict-test.sh
 	sh scripts/ci-reap-queue-runs-test.sh
+	sh scripts/ci-fail-fast-test.sh
 	sh scripts/go-test-shards-test.sh
+	sh scripts/go-test-ci-test.sh
 	sh scripts/wire-make-test.sh
 	sh scripts/edge-go-version-test.sh
 	sh scripts/bump-agent-pins-test.sh
@@ -465,7 +474,7 @@ android: android-cli
 	fi
 	@[ -z '$(ANDROID_SIGNING)$(ANDROID_BUILD_ARGS)' ] || sh scripts/android-version-code.sh $(ANDROID_CODE_ARGS) >/dev/null
 	$(ANDROID_RUN) $(ANDROID_SIGNING) $(ANDROID_IMAGE) \
-		./gradlew --console=plain test assembleCloudfieldRelease assembleAetherRelease bundleCloudfieldRelease \
+		./gradlew --console=plain $(ANDROID_GRADLE_FLAGS) test assembleCloudfieldRelease assembleAetherRelease bundleCloudfieldRelease \
 			'-PaetherVersionName=$(ANDROID_VERSION_NAME)' -PaetherVersionCode=$(ANDROID_VERSION_CODE)
 	cp android/app/build/outputs/apk/cloudfield/release/app-cloudfield-$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK_NEW)
 	cp android/app/build/outputs/apk/aether/release/app-aether-$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK)

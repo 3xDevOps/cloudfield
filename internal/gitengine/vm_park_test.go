@@ -19,8 +19,6 @@ type flatDisks struct {
 	flattened, restored []string
 }
 
-func (d *flatDisks) PreparedDiskID(key string) string { return "prepared:" + key }
-
 func (d *flatDisks) FlattenCheckoutDisk(_ context.Context, path, base, dst string) (string, int64, error) {
 	d.flattened = append(d.flattened, path+" over "+base+" to "+dst)
 	return "digest", 7, nil

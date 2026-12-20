@@ -426,19 +426,8 @@ func (b *vmStateTokens) Token(context.Context, string) (repotoken.Token, error) 
 
 func TestAScopedVMLosesItsTokenAtItsStopAndHasANewOneBeforeItStarts(t *testing.T) {
 	t.Parallel()
-	for name, mark := range map[string]time.Duration{"at its stop mark": 200 * time.Millisecond, "at its disk limit": time.Hour} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			scopedVMLosesItsToken(t, mark)
-		})
-	}
-}
-
-// scopedVMLosesItsToken stops a paused scoped VM, at its stop mark when
-// mark is short and else as one whose save would pass its disk limit.
-func scopedVMLosesItsToken(t *testing.T, mark time.Duration) {
 	tokens := &vmStateTokens{}
-	e, hr, cid := newScopedStopEnv(t, mark, func(cfg *Config) { cfg.RepositoryTokens = tokens })
+	e, hr, cid := newScopedStopEnv(t, 200*time.Millisecond, func(cfg *Config) { cfg.RepositoryTokens = tokens })
 	run := e.runOf(t, cid)
 	tokens.mu.Lock()
 	tokens.state = func() string {
@@ -457,21 +446,7 @@ func scopedVMLosesItsToken(t *testing.T, mark time.Duration) {
 	if len(holders(t, "made-up-token-0", dir)) != 2 {
 		t.Fatal("a paused session lost its token")
 	}
-	if mark < time.Hour {
-		stopAtMark(t, e, e.sched, run)
-	} else {
-		e.sched.mu.Lock()
-		entry := e.sched.runs[run]
-		e.sched.mu.Unlock()
-		if err := entry.lockLifecycle(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		err := e.sched.stopOverLimit(t.Context(), entry)
-		entry.lifecycleMu.Unlock()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
+	stopAtMark(t, e, e.sched, run)
 	waitFor(t, "the stopped VM's token removed", func() bool { return len(holders(t, "made-up-token", dir)) == 0 })
 	e.prompt(t, e.sched, run, "after the stop")
 	tokens.mu.Lock()
@@ -686,25 +661,6 @@ func TestAnOperatorPauseOrRebootLeavesAHeldScopedVMAsItStands(t *testing.T) {
 			}
 		})
 	}
-}
-
-// A hold comes before the stop of a scoped VM whose save would pass its
-// disk limit, as it does before the stop at the mark.
-func TestAHeldScopedVMPastItsDiskLimitIsNotStopped(t *testing.T) {
-	t.Parallel()
-	e, hr, run, stops := heldScopedEnv(t, func(cfg *Config) { cfg.RunDiskBytes = 1 << 40 })
-	tokens := tokenHolders(t, e, run)
-	entry := e.entryOf(run)
-	e.sched.mu.Lock()
-	entry.diskAllowance, entry.disk.at = 1, time.Now()
-	e.sched.mu.Unlock()
-	if !e.sched.saveOverLimit(entry, 1<<30) {
-		t.Fatal("the save would not pass the disk limit")
-	}
-	if err := e.sched.unloadIdle(t.Context(), entry); err != errStayAwake {
-		t.Fatalf("unloadIdle of a held VM = %v, want the VM left as it is", err)
-	}
-	leftAsItStood(t, e, hr, run, stops, tokens)
 }
 
 // An operator's compute pause and reboot preparation write no memory of a

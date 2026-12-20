@@ -46,16 +46,20 @@ var CloudHypervisor = Pinned{
 	},
 }
 
-// VMTool is a program session VMs need and the Debian package that ships it.
+// VMTool is a program session VMs use and the Debian package that ships it.
 type VMTool struct {
 	Program string
 	Package string
+	// Without is what session VMs lose on a host without the program; it
+	// is empty for a program they need.
+	Without string
 }
 
 // VMTools are the host programs the VM engine and image store run.
 var VMTools = []VMTool{
 	{Program: "qemu-img", Package: "qemu-utils"},
 	{Program: "mkfs.ext4", Package: "e2fsprogs"},
+	{Program: "mkfs.xfs", Package: "xfsprogs", Without: "new checkout disks are ext4, whose files a session cannot clone"},
 	{Program: "/usr/libexec/virtiofsd", Package: "virtiofsd"},
 	{Program: "iptables", Package: "iptables"},
 	{Program: "nft", Package: "nftables"},

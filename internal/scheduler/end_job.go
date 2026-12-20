@@ -37,9 +37,7 @@ const endKindEnding = "ending"
 // session itself where it is one. Failures counts other failed attempts,
 // RemoveError
 // holds the latest error and RetryAt sets the next try. Left marks the end
-// of a sandbox an earlier server kept for a session that had ended. Disk
-// marks a release at the session's disk limit, which freezes the sandbox
-// first and leaves the session for a person to resume.
+// of a sandbox an earlier server kept for a session that had ended.
 type endIntent struct {
 	Kind        string           `json:"kind"`
 	Outcome     domain.RunStatus `json:"outcome"`
@@ -61,7 +59,9 @@ type endIntent struct {
 	Left        bool             `json:"left,omitempty"`
 	StartAfter  bool             `json:"start_after,omitempty"`
 	LastUsed    time.Time        `json:"last_used,omitzero"`
-	Disk        bool             `json:"disk,omitempty"`
+	// KeepPlace ends a subsession beside its session without ending its
+	// helper: the place and the tree stay for that session's end.
+	KeepPlace bool `json:"keep_place,omitempty"`
 	// Timed marks a timed release (timed_release.go).
 	Timed *timedIntent `json:"timed,omitempty"`
 	Park  *parkRequest `json:"park,omitempty"`
@@ -281,6 +281,7 @@ func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
 // written onto it; an end recorded once it left the session with no
 // sandbox runs as the job stops.
 func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
+	began := time.Now()
 	var released, startAfter bool
 	defer func() {
 		s.mu.Lock()
@@ -318,6 +319,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	releasing := intent.Kind == endKindReleasing
 	cid, asleep := entry.containerID, !entry.asleepSince.IsZero()
 	frozen := entry.paused || entry.exitObserved
+	exited, code, interactive := entry.exitObserved, entry.exitCode, entry.launchMode.Interactive()
 	spare, gone, conns, enhanced := entry.spare != nil, entry.gone, entry.conns, entry.acp
 	// A helper has no sandbox to freeze or look for: its session's VM is
 	// not its own.
@@ -348,15 +350,6 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	if !helper && !spare && !down && !s.endHelpersBeside(ctx, entry, &intent, cid, paused, held) {
 		return
 	}
-	if intent.Disk && cid != "" && !asleep && !frozen && !helper {
-		// Nothing writes to a sandbox at its disk limit while its agent stops.
-		if err := s.cfg.Runtime.Pause(ctx, cid); err != nil {
-			slog.Warn("scheduler: freeze a sandbox at its disk limit", "run", entry.runID, "error", err)
-		} else {
-			s.setPaused(entry, true)
-			frozen = true
-		}
-	}
 	if cid == "" && !gone {
 		// A record from before its sandbox's ID was known names it by key.
 		found, err := s.cfg.Runtime.FindByCreationKey(ctx, string(entry.runID))
@@ -377,12 +370,22 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		withdrew = s.withdrawRequests(ctx, entry)
 	}
 	wasFinal := s.stopForEnd(ctx, entry, cid, asleep || frozen, spare)
-	if withdrew != "" && enhanced {
-		notice := withdrawnNoticeNote
-		if intent.Disk {
-			notice = withdrawnDiskNote
+	if !helper && !spare && !down {
+		s.liftDiskBudget(ctx, entry, cid)
+	}
+	if exited && !helper && !spare && !releasing && intent.Step == protocol.SandboxStepSave &&
+		(intent.Reason == exitedCompletedReason || strings.HasPrefix(intent.Reason, exitedFailedReasonPrefix)) &&
+		(interactive || code > 128 || code < 0) {
+		if why := s.sandboxExit(ctx, entry, code); why != "" {
+			if _, output, ok := strings.Cut(intent.Reason, ": "); ok {
+				why += " " + output
+			}
+			intent.Reason = why
+			s.updateEnd(entry, func(i *endIntent) { i.Reason = why })
 		}
-		s.acp.switchNotice(entry.runID, "info", "Request withdrawn", fmt.Sprintf(notice, withdrew))
+	}
+	if withdrew != "" && enhanced {
+		s.acp.switchNotice(entry.runID, "info", "Request withdrawn", fmt.Sprintf(withdrawnNoticeNote, withdrew))
 	}
 	freeVM, saved := func() {}, true
 	defer func() { freeVM() }()
@@ -390,25 +393,82 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		if !s.endHelperSandbox(ctx, entry, &intent) {
 			return
 		}
+		if releasing {
+			// The agent kept its conversation in the helper's home, which
+			// was copied into the session's: the next sandbox, the
+			// subsession's own, starts a new one unless a handoff's move
+			// kept the conversation's files for it.
+			run, err := s.cfg.Store.GetRun(ctx, entry.runID)
+			if err != nil {
+				s.retryEnd(entry, fmt.Errorf("read the subsession whose tree was removed: %w", err))
+				return
+			}
+			s.mu.Lock()
+			session := cmp.Or(run.HarnessSessionID, entry.agentSessionID)
+			s.mu.Unlock()
+			if session != "" && !s.conversationKept(run, session) {
+				if err = s.forgetLost(ctx, entry, run, session, fmt.Sprintf(helperCleanedConversation, entry.helper.host)); err != nil {
+					s.retryEnd(entry, err)
+					return
+				}
+			}
+			// The next sandbox, the subsession's own, starts from the
+			// published branch.
+			if err = s.cfg.Git.DiscardRunCheckout(ctx, entry.runID); err != nil {
+				slog.Warn("scheduler: remove the checkout record of a subsession whose tree was removed", "run", entry.runID, "error", err)
+			}
+			if released, startAfter = s.releaseDone(ctx, entry, nil, releaseResult{began: began, conns: conns, removed: true, saved: true}); released {
+				return
+			}
+		}
 		if !s.writeEnd(ctx, entry) {
 			return
 		}
-		if err := s.cfg.Git.DiscardRunCheckout(ctx, entry.runID); err != nil {
-			slog.Warn("scheduler: remove the checkout record of an ended subsession", "run", entry.runID, "error", err)
+		// A place that stays is published from by its session's end, which
+		// needs the record and discards it. That end takes this run's
+		// lifecycle lock, so it ran before this job or runs after it: one
+		// that has closed the place leaves the discard to this job.
+		if !intent.KeepPlace || s.helperPlaceGone(ctx, entry.runID) {
+			s.discardHelperCheckout(ctx, entry.runID)
 		}
 		s.dropRecord(ctx, entry)
 		return
 	}
+	var rescuedPark *needsPark
 	if intent.Step == protocol.SandboxStepSave {
 		var stopped bool
+		var unanswered error
 		captured := (intent.Captured != nil || asleep && !spare) && s.releaseCaptured(ctx, entry, &intent, cid)
 		if !captured {
-			if freeVM, saved, stopped = s.saveForEnd(ctx, entry, &intent, cid, asleep, spare, down); stopped {
+			if freeVM, saved, stopped, unanswered = s.saveForEnd(ctx, entry, &intent, cid, asleep, spare, down); stopped {
+				return
+			}
+		}
+		if unanswered != nil {
+			var rescueErr error
+			captured, rescuedPark, rescueErr = s.rescueRelease(ctx, entry, &intent, cid)
+			switch {
+			case captured || rescuedPark != nil:
+				saved = true
+			case rescueErr == nil:
+				s.noBoot(ctx, entry, unanswered)
+			case intent.Timed == nil:
+				// A timed release is taken back below. An explicit one
+				// must retry before it can remove the source.
+				s.retryEnd(entry, errors.New("scheduler: waiting to recover the stopped sandbox's checkouts"))
 				return
 			}
 		}
 		switch {
 		case intent.Timed != nil:
+		case rescuedPark != nil:
+			// The park, like a publish, follows only a removal on disk.
+			req := rescuedPark.request(s.cfg.Now())
+			if err := s.persistEnd(entry, func(i *endIntent) { i.Park, i.Step = req, protocol.SandboxStepRemove }); err != nil {
+				s.retryEnd(entry, fmt.Errorf("record the park: %w", err))
+				return
+			}
+			intent.Park, intent.Step = req, protocol.SandboxStepRemove
 		case captured:
 			// The publish may move branches: past it the VM never boots.
 			if err := s.persistEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove }); err != nil {
@@ -463,7 +523,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	}
 	if intent.Timed != nil && !removedBeforeRestart && intent.Park == nil && !committed {
 		var proven bool
-		if proven, startAfter = s.proveTimed(ctx, entry, *intent.Timed, cid, saved); !proven {
+		if proven, startAfter = s.proveTimed(ctx, entry, *intent.Timed, cid, saved, rescuedPark); !proven {
 			// A close can take over this job while the proof runs.
 			s.mu.Lock()
 			ending := s.runs[entry.runID] == entry && entry.end != nil && entry.end.Kind == endKindEnding
@@ -508,10 +568,8 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			s.publishAgentNote(ctx, entry.workspaceID, entry.runID, "", leftNote+fmt.Sprintf(said, r.Branch))
 		}
 		if releasing {
-			if released, startAfter = s.releaseDone(ctx, entry, r, !removed || !saved, conns); released {
-				if t := intent.Timed; t != nil {
-					s.logTimed("done", entry.runID, t.Rule, t.Due)
-				}
+			result := releaseResult{began: began, conns: conns, removed: removed, saved: saved}
+			if released, startAfter = s.releaseDone(ctx, entry, r, result); released {
 				return
 			}
 			// The end written onto the release after its status step.
@@ -604,11 +662,13 @@ func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runti
 // did not run when the end began, whose helpers are ended here. freeVM lets go of
 // that boot once the VM is removed. saved is false when the VM did not
 // boot: the no-boot exit, which keeps the checkout. stopped is set when the
-// boot waits for host memory or the server stopped.
-func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID, asleep, spare, down bool) (freeVM func(), saved, stopped bool) {
+// boot waits for host memory or the server stopped. unanswered is the
+// failure of a released VM to boot or answer, which the caller notes once no
+// rescue VM saved the work (rescueRelease).
+func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID, asleep, spare, down bool) (freeVM func(), saved, stopped bool, unanswered error) {
 	freeVM, saved = func() {}, true
 	if spare {
-		return freeVM, saved, false
+		return freeVM, saved, false, nil
 	}
 	run := entry.runID
 	vmCheckout := s.cfg.Git.IsVMCheckout(run)
@@ -632,8 +692,12 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 		switch {
 		case err == nil:
 			freeVM, booted = release, true
+			// A VM restored from its saved memory holds the budget it slept with.
+			s.liftDiskBudget(ctx, entry, cid)
 		case errors.Is(err, errEndWaits) || s.superCtx.Err() != nil:
 			stopped = true
+		case intent.Kind == endKindReleasing && errors.As(err, new(*captureBootFailure)):
+			saved, unanswered = false, err
 		default:
 			saved = false
 			s.noBoot(ctx, entry, err)
@@ -649,21 +713,29 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 		slots, err := s.helpersOf(ctx, run)
 		if err != nil {
 			s.retryEnd(entry, err)
-			return freeVM, saved, true
+			return freeVM, saved, true, unanswered
 		}
 		if len(slots) > 0 && boot() && !s.endHelpersOf(ctx, entry, intent, false) {
-			return freeVM, saved, true
+			return freeVM, saved, true, unanswered
 		}
 	}
 	// A VM checkout with no VM left is kept as it is: nothing can commit it.
 	if intent.Published == "" && saved && !stopped && (cid != "" || !vmCheckout) {
+		// Probe before any repository can publish. A commit or publish
+		// error afterwards may already have moved some of the branches.
+		if rescuer := s.checkoutRescuer(); canBoot && rescuer != nil && intent.Kind == endKindReleasing &&
+			s.releasing(entry) && s.checkOperatorHold(ctx, run) == nil {
+			if err := rescuer.CheckReleaseGuest(ctx, cid); err != nil {
+				return freeVM, false, false, err
+			}
+		}
 		msg := intent.Prefix + taskLine(entry.task)
 		res := s.finalCommitPublish(ctx, run, msg)
 		if errors.Is(res.commitErr, guest.ErrVMNotRunning) && canBoot && boot() {
 			res = s.finalCommitPublish(ctx, run, msg)
 		}
 		if intent.Timed != nil && (res.commitErr != nil || res.publishErr != nil) {
-			return freeVM, false, false
+			return freeVM, false, stopped, unanswered
 		}
 		intent.Published = res.published
 		s.mu.Lock()
@@ -674,7 +746,7 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 		s.updateEnd(entry, func(i *endIntent) { i.Published = res.published })
 	}
 	if stopped {
-		return freeVM, saved, true
+		return freeVM, saved, true, unanswered
 	}
 	err := s.checkUncarried(ctx, run)
 	if errors.Is(err, guest.ErrVMNotRunning) && canBoot && boot() {
@@ -707,7 +779,7 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 			slog.Info("scheduler: keep the parked checkout images", "run", run, "error", err)
 		}
 	}
-	return freeVM, saved, stopped
+	return freeVM, saved, stopped, unanswered
 }
 
 var errBootHeld = errors.New("scheduler: capture boot on hold")

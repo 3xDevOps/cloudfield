@@ -180,7 +180,7 @@ func TestOperatorBootLimits(t *testing.T) {
 	}
 	e := newTestEnv(t, func(c *Config) { c.Operator = policy; c.RunCPULimit = 4; c.RunMemoryBytes = 8 << 30 })
 	for _, override := range []domain.RunLimits{{}, {CPUs: 8, MemoryBytes: 8 << 30}} {
-		got, err := e.sched.runLimits(t.Context(), override)
+		got, err := e.sched.runLimits(t.Context(), &domain.Run{Limits: override})
 		if err != nil || got.CPUs != 1 || got.MemoryBytes != 2<<30 {
 			t.Fatalf("boot limits %+v: %v", got, err)
 		}

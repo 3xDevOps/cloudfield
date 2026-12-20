@@ -824,7 +824,7 @@ func (s *Scheduler) sweepSpares() {
 // installed in the member's home, and the command that starts the agent.
 // plan is as BuildEnvironmentPlan returned it.
 func (s *Scheduler) specDigest(ctx context.Context, run *domain.Run, actor *domain.Member, plan *EnvironmentPlan) (string, error) {
-	limits, err := s.runLimits(ctx, run.Limits)
+	limits, err := s.runLimits(ctx, run)
 	if err != nil {
 		return "", err
 	}

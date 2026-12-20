@@ -190,6 +190,14 @@ func TestRunCloseCheckKinds(t *testing.T) {
 	if _, _, err := db.SetRunReview(ctx, accepted.ID, domain.ReviewAccepted, ""); err != nil {
 		t.Fatal(err)
 	}
+	// A stopped subsession closes with its parent but is no longer open:
+	// it is listed, not counted, for its open pull request.
+	stopped := child(parent, "stopped-kid", domain.RunCompleted)
+	pr(stopped, 13, "open", nil)
+	endedKids := newRun("ended-kids", nil)
+	gone := child(endedKids, "gone-kid", domain.RunCompleted)
+	pr(gone, 14, "open", nil)
+	child(endedKids, "idle-kid", domain.RunCompleted)
 	extra := newRun("extra-merge", pushed)
 	if err := db.RecordRunPullRequest(ctx, &store.RunPullRequest{RunID: extra.ID, RepoWorkspace: "ws-other", Repository: "acme/web", Number: 3,
 		URL: "https://github.com/acme/web/pull/3", State: "merged", MergedAt: &mergedAfter, ObservedAt: observed}); err != nil {
@@ -252,8 +260,14 @@ func TestRunCloseCheckKinds(t *testing.T) {
 		{member, "", nil},
 		{awaited, "", []protocol.CloseWarning{{Kind: "awaited", RunIDs: []string{string(coordinator.ID)},
 			Detail: "Waiting for it to finish: " + string(coordinator.ID) + " (coordinator)"}}},
-		{parent, "", []protocol.CloseWarning{{Kind: "subsessions", Count: 1, RunIDs: []string{string(kid.ID)},
-			Detail: "1 subsession close with it: " + string(kid.ID) + " (kid)"}}},
+		{parent, "", []protocol.CloseWarning{{Kind: "subsessions", Count: 1, RunIDs: []string{string(kid.ID), string(stopped.ID)},
+			Detail: "2 subsessions close with it: " + string(kid.ID) + " (kid), " + string(stopped.ID) + " (stopped-kid)"},
+			{Kind: "pull_request", Subsession: string(stopped.ID), URL: "https://github.com/acme/api/pull/13", Number: 13, ObservedAt: "2026-11-03T18:20:00Z",
+				Detail: "Pull request acme/api#13 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z"}}},
+		{endedKids, "", []protocol.CloseWarning{{Kind: "subsessions", RunIDs: []string{string(gone.ID)},
+			Detail: "1 subsession close with it: " + string(gone.ID) + " (gone-kid)"},
+			{Kind: "pull_request", Subsession: string(gone.ID), URL: "https://github.com/acme/api/pull/14", Number: 14, ObservedAt: "2026-11-03T18:20:00Z",
+				Detail: "Pull request acme/api#14 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z"}}},
 		{lead, "", []protocol.CloseWarning{
 			{Kind: "subsessions", Count: 3, RunIDs: []string{string(worker.ID), string(queued.RunID), string(helper.ID)},
 				Detail: "3 subsessions close with it: " + string(worker.ID) + " (worker), " + string(queued.RunID) + " (queued), " + string(helper.ID) + " (helper)"},
@@ -472,4 +486,106 @@ func TestWorkMergedKeepsToItsTimeAndItsFetches(t *testing.T) {
 	if !s.claimLandedRefresh("ws-1") {
 		t.Fatal("no fetch once the last one is old")
 	}
+}
+
+// Mail a subsession sends its lead is stored quiet and wakes no lead whose
+// success stands, so it stays unread on a finished lead.
+func TestRunCloseCheckHeldSubsessionMail(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := context.Background()
+	db := e.db
+	newRun := func(title string) *domain.Run {
+		r := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: title, Title: title, Harness: "claude",
+			Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-" + title}
+		if err := db.CreateRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	succeeded := func(r *domain.Run) {
+		if _, err := db.UpdateRunStatus(ctx, r.ID, domain.RunRunning, "agent reported success", domain.ActivityFinished, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := db.SetRunReview(ctx, r.ID, domain.ReviewReady, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	child := func(parent *domain.Run, title string, status domain.RunStatus) *domain.Run {
+		c, _, err := db.ReserveChild(ctx, &domain.ChildReservation{ParentRunID: parent.ID, RootRunID: parent.ID,
+			TreeKey: string(parent.ID), WorkspaceID: e.ws.ID, OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "claude",
+			Mode: domain.LaunchTUI, Purpose: "help", Task: "help", IdempotencyKey: title, RequestHash: "h"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := &domain.Run{ID: c.RunID, WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: title, Title: title, Harness: "claude",
+			Mode: domain.LaunchTUI, Status: status, Branch: "aether/run-" + title}
+		if err = db.CreateRunWithID(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		if err = db.SetChildState(ctx, c.RunID, domain.ChildStarted, "", domain.ChildQueued, domain.ChildLaunching); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	mail := func(from, to *domain.Run, quiet bool) {
+		if err := db.AppendRunMessage(ctx, &store.RunMessage{WorkspaceID: e.ws.ID, FromRun: from.ID, ToRun: to.ID, Body: "ended",
+			Kind: store.RunMessageKindMessage, Quiet: quiet, CreatedAt: time.Now()}, 100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(r *domain.Run) []protocol.CloseWarning {
+		t.Helper()
+		var res protocol.RunCloseCheckResult
+		if err := controlClient(t, e).Call(protocol.MethodRunCloseCheck, protocol.RunCloseCheckParams{RunIDs: []string{string(r.ID)}}, &res); err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Runs) != 1 || res.Runs[0].Error != nil {
+			t.Fatalf("run.close_check = %+v", res.Runs)
+		}
+		return res.Runs[0].Warnings
+	}
+	messages := func(r *domain.Run) string {
+		return "1 message from " + string(r.ID) + " (" + r.Title + ") is unread or arrived in the last 30 minutes"
+	}
+
+	t.Run("finished lead, ended subsessions", func(t *testing.T) {
+		lead := newRun("lead")
+		for _, title := range []string{"one", "two"} {
+			mail(child(lead, title, domain.RunCompleted), lead, true)
+		}
+		succeeded(lead)
+		if got := check(lead); len(got) != 0 {
+			t.Fatalf("warnings = %+v, want none: the subsessions' end mail is held from waking the lead", got)
+		}
+		peer := newRun("peer")
+		mail(peer, lead, false)
+		want := []protocol.CloseWarning{{Kind: protocol.CloseWarningMessages, Count: 1, RunIDs: []string{string(peer.ID)}, Detail: messages(peer)}}
+		if got := check(lead); !reflect.DeepEqual(got, want) {
+			t.Fatalf("warnings = %+v, want only the peer's message %+v", got, want)
+		}
+	})
+	t.Run("working lead, ended subsession", func(t *testing.T) {
+		lead := newRun("working-lead")
+		done := child(lead, "done", domain.RunCompleted)
+		mail(done, lead, true)
+		want := []protocol.CloseWarning{{Kind: protocol.CloseWarningMessages, Count: 1, RunIDs: []string{string(done.ID)}, Detail: messages(done)}}
+		if got := check(lead); !reflect.DeepEqual(got, want) {
+			t.Fatalf("warnings = %+v, want the unread report %+v", got, want)
+		}
+	})
+	t.Run("finished lead, open subsession", func(t *testing.T) {
+		lead := newRun("waiting-lead")
+		open := child(lead, "open", domain.RunRunning)
+		mail(open, lead, true)
+		succeeded(lead)
+		want := []protocol.CloseWarning{
+			{Kind: protocol.CloseWarningMessages, Count: 1, RunIDs: []string{string(open.ID)}, Detail: messages(open)},
+			{Kind: protocol.CloseWarningSubsessions, Count: 1, RunIDs: []string{string(open.ID)},
+				Detail: "1 subsession close with it: " + string(open.ID) + " (open)"},
+		}
+		if got := check(lead); !reflect.DeepEqual(got, want) {
+			t.Fatalf("warnings = %+v, want %+v", got, want)
+		}
+	})
 }

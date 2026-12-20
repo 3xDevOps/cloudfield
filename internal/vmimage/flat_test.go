@@ -47,13 +47,14 @@ func writtenCheckoutDisk(t *testing.T, s *Store) (string, string) {
 	fill := func(_ context.Context, dir string) error {
 		return os.WriteFile(filepath.Join(dir, "f"), []byte("x"), 0o644)
 	}
-	if err := s.NewCheckoutDisk(t.Context(), "k", 64<<20, noNeed, fill, path); err != nil {
+	base, err := s.NewCheckoutDisk(t.Context(), "k", 64<<20, noNeed, fill, path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command("qemu-io", "-f", "qcow2", "-c", "write -P 0xab 32M 4k", path).CombinedOutput(); err != nil {
-		t.Fatalf("qemu-io: %v: %s", err, out)
+	if out, ioErr := exec.Command("qemu-io", "-f", "qcow2", "-c", "write -P 0xab 32M 4k", path).CombinedOutput(); ioErr != nil {
+		t.Fatalf("qemu-io: %v: %s", ioErr, out)
 	}
-	return path, s.PreparedDiskID("k")
+	return path, base
 }
 
 // sources is the digest of a disk and of its base link.

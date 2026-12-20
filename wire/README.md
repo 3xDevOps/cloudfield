@@ -12,10 +12,12 @@ when it gains a dependency outside the list in that file.
 | Package | What it is | Described in |
 | --- | --- | --- |
 | `signed` | The envelope every signed document travels in | [docs/signed-documents.md](docs/signed-documents.md) |
+| `limits/v1` | The limits one team shares | [docs/limits.md](docs/limits.md) |
 | `placement/v1` | The placement grant, which lets a worker create one thing, and the placement lease and create statement that stand in for it | [docs/signed-documents.md](docs/signed-documents.md#the-placement-grant) |
 | `usage/v1` | A worker's signed state interval for one session attempt | [docs/signed-documents.md](docs/signed-documents.md#the-usage-record) |
 | `link/v1` | The link a worker keeps to its controller | [docs/worker-link.md](docs/worker-link.md) |
 | `worker/v1` | The calls that make and end a VM on a worker, and run processes in it | [docs/worker-link.md](docs/worker-link.md#vms), [docs/guest-calls.md](docs/guest-calls.md) |
+| `fleet/v1` | What a worker and the fleet service that admits it say to each other | [docs/fleet.md](docs/fleet.md) |
 | `helper/v1` | The calls the reference worker makes to the helper in a VM to run a program | [docs/helper-calls.md](docs/helper-calls.md) |
 | `strict` | The check that refuses a message with an unknown field | [Rules for every protocol](#rules-for-every-protocol) |
 | `conformance` | The tests a worker passes | [Testing a worker](#testing-a-worker) |
@@ -44,6 +46,10 @@ same:
 - `worker/v1/testdata/vectors.json`: every message as JSON and as its
   encoding.
 - `link/v1/link_test.go`: every message and its encoding.
+- `limits/v1/testdata/vectors.json`: the four ceilings and a hold, signed
+  with the Ed25519 key whose seed is 32 bytes of `0x01`.
+- `fleet/v1/testdata/vectors.json`: every message, and every signed
+  document with the seed of the key that signed it.
 - `placement/v1/testdata/lease.json` holds two leases and a create statement
   under a lease and under a serve order: each payload, its envelope and the
   envelope's SHA-256. The placement key has a seed of 32 bytes of `0x01`

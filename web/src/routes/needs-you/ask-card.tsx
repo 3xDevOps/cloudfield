@@ -8,6 +8,7 @@ import { CodeBlock } from '@/components/ui/code'
 import { IconTile } from '@/components/ui/icon-tile'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { Clamped, RequestCard } from '@/components/ui/request-card'
+import { leadLine } from '@/routes/needs-you/lead-line'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
@@ -322,6 +323,7 @@ export function AskCard({ item, wentAhead = false, focused = false, onAnswerAgai
             <span className="line-clamp-2">{item.title}</span>
           </Button>
         )}
+        lineage={leadLine(run)}
         meta={item.since && <RelativeTime at={item.since} compact />}
         description={(
           <>

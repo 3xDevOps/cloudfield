@@ -603,6 +603,7 @@ func (s *Server) runGet(ctx context.Context, member domain.MemberID, params json
 		return nil, rpcError(err)
 	}
 	out := protocol.RunResult{Run: snap[0]}
+	out.Run.LastInterruption = s.lastInterruption(ctx, member, run)
 	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	for _, pr := range prs {
 		title, _ := reads.Text(ctx, run.ID, pr.Title)
@@ -1027,73 +1028,30 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 	if p.RunID == "" || p.ToMemberID == "" {
 		return nil, invalidParams("run_id and to_member_id are required")
 	}
+	to := domain.MemberID(p.ToMemberID)
+	// A subsession beside its session leaves that session's VM first, with
+	// none of this handler's locks held: the move takes lifecycle locks,
+	// which a change of account holds while it waits for authorizationMu.
+	// Every check is made again once it has left.
+	s.authorizationMu.Lock()
+	run, perr := s.handoffAdmitted(ctx, member, p)
+	s.authorizationMu.Unlock()
+	if perr != nil {
+		return nil, perr
+	}
+	if to != run.MemberID {
+		if err := s.cfg.Runs.MoveHelperOut(ctx, run.ID); err != nil {
+			code := protocol.CodeDenied
+			if errors.Is(err, scheduler.ErrHelperMoving) {
+				code = protocol.CodeUnavailable
+			}
+			return nil, &protocol.Error{Code: code, Message: protocol.MethodRunHandoff + ": " + err.Error()}
+		}
+	}
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
-	actor, err := resolveActor(ctx, s.cfg.Store, member)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	target, err := resolveRunTarget(ctx, s.cfg.Store, domain.RunID(p.RunID))
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	if cerr := permissions.Check(permissions.Handoff, actor, target); cerr != nil {
-		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodRunHandoff + ": " + cerr.Error()}
-	}
-
-	run, err := s.cfg.Store.GetRun(ctx, domain.RunID(p.RunID))
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	// Handing a run to a member without Launch (a viewer or one awaiting
-	// approval) orphans it: only an admin could then steer or kill it.
-	to := domain.MemberID(p.ToMemberID)
-	recipient, err := s.visibleMember(ctx, member, to)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	if recipient.Pending {
-		return nil, invalidParams(fmt.Sprintf("cannot hand off to %s: their membership is pending, never admitted", recipient.DisplayName))
-	}
-	recipientActor := permissions.ActorOf(recipient)
-	if derr := permissions.Check(permissions.Launch, recipientActor, permissions.Target{}); derr != nil {
-		return nil, invalidParams(fmt.Sprintf("cannot hand off to %s: viewers cannot own sessions", recipient.DisplayName))
-	}
-	if derr := checkLaunchIn(recipientActor, runWorkspaces(run)); derr != nil {
-		return nil, invalidParams(fmt.Sprintf("cannot hand off to %s: they have no access to every workspace of this session", recipient.DisplayName))
-	}
-	// A session on a login that is off for shares goes only to its owner.
-	if to != run.AccountMember() {
-		logins, lerr := s.cfg.Store.ListAgentLogins(ctx, run.AccountMember(), run.Harness)
-		if lerr != nil {
-			return nil, rpcError(lerr)
-		}
-		id := run.AccountLogin
-		if id == "" {
-			id = domain.DefaultLogin
-		}
-		for _, l := range logins {
-			if l.ID == id && !l.Shared {
-				return nil, invalidParams(fmt.Sprintf("cannot hand off to %s: the session is on a login its owner keeps out of shares", recipient.DisplayName))
-			}
-		}
-	}
-	if !s.superAdmin(ctx, to) {
-		saved, lerr := s.cfg.Store.ServerRunLimits(ctx)
-		if lerr != nil {
-			return nil, rpcError(fmt.Errorf("%s: read the server's session limits: %w", protocol.MethodRunHandoff, lerr))
-		}
-		auto := s.cfg.RunLimits
-		server := domain.RunLimits{
-			CPUs:        cmp.Or(saved.CPUs, auto.CPUs),
-			MemoryBytes: cmp.Or(saved.MemoryBytes, auto.MemoryBytes),
-			Pids:        cmp.Or(saved.Pids, auto.Pids),
-		}
-		if run.Limits.CPUs > server.CPUs || run.Limits.MemoryBytes > server.MemoryBytes || run.Limits.Pids > server.Pids {
-			sessionText, serverText := limitsTexts(run.Limits, server)
-			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: cannot hand off to %s: the session's limits (%s) are above the server's (%s); only a super admin can take it",
-				protocol.MethodRunHandoff, recipient.DisplayName, sessionText, serverText)}
-		}
+	if run, perr = s.handoffAdmitted(ctx, member, p); perr != nil {
+		return nil, perr
 	}
 	from := run.MemberID
 	outbox, ok := s.cfg.Store.(store.HandoffOutboxStore)
@@ -1149,6 +1107,73 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 	// retried after this handler or the whole server exits.
 	s.recordHandoffContext(commitCtx, operationID, run, member, from, to, outbox)
 	return struct{}{}, nil
+}
+
+// handoffAdmitted returns the session p names once member may hand it to
+// the member p names, as both read now. The caller holds authorizationMu.
+func (s *Server) handoffAdmitted(ctx context.Context, member domain.MemberID, p protocol.RunHandoffParams) (*domain.Run, *protocol.Error) {
+	actor, err := resolveActor(ctx, s.cfg.Store, member)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	target, err := resolveRunTarget(ctx, s.cfg.Store, domain.RunID(p.RunID))
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if cerr := permissions.Check(permissions.Handoff, actor, target); cerr != nil {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodRunHandoff + ": " + cerr.Error()}
+	}
+
+	run, err := s.cfg.Store.GetRun(ctx, domain.RunID(p.RunID))
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	// Handing a run to a member without Launch (a viewer or one awaiting
+	// approval) orphans it: only an admin could then steer or kill it.
+	to := domain.MemberID(p.ToMemberID)
+	recipient, err := s.visibleMember(ctx, member, to)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if recipient.Pending {
+		return nil, invalidParams(fmt.Sprintf("cannot hand off to %s: their membership is pending, never admitted", recipient.DisplayName))
+	}
+	recipientActor := permissions.ActorOf(recipient)
+	if derr := permissions.Check(permissions.Launch, recipientActor, permissions.Target{}); derr != nil {
+		return nil, invalidParams(fmt.Sprintf("cannot hand off to %s: viewers cannot own sessions", recipient.DisplayName))
+	}
+	if derr := checkLaunchIn(recipientActor, runWorkspaces(run)); derr != nil {
+		return nil, invalidParams(fmt.Sprintf("cannot hand off to %s: they have no access to every workspace of this session", recipient.DisplayName))
+	}
+	// A session on a login that is off for shares goes only to its owner.
+	if to != run.AccountMember() {
+		logins, lerr := s.cfg.Store.ListAgentLogins(ctx, run.AccountMember(), run.Harness)
+		if lerr != nil {
+			return nil, rpcError(lerr)
+		}
+		id := run.AccountLogin
+		if id == "" {
+			id = domain.DefaultLogin
+		}
+		for _, l := range logins {
+			if l.ID == id && !l.Shared {
+				return nil, invalidParams(fmt.Sprintf("cannot hand off to %s: the session is on a login its owner keeps out of shares", recipient.DisplayName))
+			}
+		}
+	}
+	if !s.superAdmin(ctx, to) {
+		saved, lerr := s.cfg.Store.ServerRunLimits(ctx)
+		if lerr != nil {
+			return nil, rpcError(fmt.Errorf("%s: read the server's session limits: %w", protocol.MethodRunHandoff, lerr))
+		}
+		server := s.sessionBoot().Resolve(s.cfg.RunLimits, saved, domain.RunLimits{})
+		if run.Limits.CPUs > server.CPUs || run.Limits.MemoryBytes > server.MemoryBytes || run.Limits.Pids > server.Pids {
+			sessionText, serverText := limitsTexts(run.Limits, server)
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: cannot hand off to %s: the session's limits (%s) are above the server's (%s); only a super admin can take it",
+				protocol.MethodRunHandoff, recipient.DisplayName, sessionText, serverText)}
+		}
+	}
+	return run, nil
 }
 
 const handoffReplayInterval = 5 * time.Second

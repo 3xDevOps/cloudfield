@@ -490,6 +490,8 @@ func (f *fakeSSH) EdgeDirectory(context.Context) ([]edgeproto.DirectoryEntry, er
 
 func (f *fakeSSH) EdgeDirectoryChanged() <-chan struct{} { return f.changed }
 
+func (*fakeSSH) EdgeConnOpening() func() { return func() {} }
+
 func (f *fakeSSH) setDirectory(entries []edgeproto.DirectoryEntry) {
 	f.mu.Lock()
 	f.entries = entries

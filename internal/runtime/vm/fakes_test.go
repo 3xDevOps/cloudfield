@@ -752,6 +752,10 @@ type fakeHelper struct {
 	// trims are the targets of each TrimCache, which answers trimErr.
 	trims   []uint64
 	trimErr error
+	// budgets are the limit and use of each DiskBudget, which answers
+	// budgetErr.
+	budgets   [][2]int64
+	budgetErr error
 	// unresponsive makes calls fail as a guest that stopped answering does.
 	unresponsive bool
 	stats        guest.Stats
@@ -774,6 +778,14 @@ type fakeHelper struct {
 	// slowStarts is how many of the next Spawns the helper gives up on, as
 	// in a guest too slow to start a program within the helper's limit.
 	slowStarts int
+	// spawnWaits makes Spawn wait for its context and answer with its
+	// error, after it listed the ID in unanswered.
+	spawnWaits bool
+	unanswered []string
+	// stops are the IDs StopHelperProcess was asked to end, which answers
+	// stopErr.
+	stops   []string
+	stopErr error
 	// slowConnects is how many of the next Connects get no answer before
 	// their context ends, and connects counts every Connect.
 	slowConnects, connects int
@@ -828,9 +840,23 @@ func (g *fakeHelper) Boot(ctx context.Context, spec guest.BootSpec) ([]guest.Ste
 	return nil, nil
 }
 
-func (g *fakeHelper) Spawn(_ context.Context, spec guest.ProcessSpec) (process, error) {
+func (g *fakeHelper) StopHelperProcess(_ context.Context, _ guest.HelperRef, id string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.stops = append(g.stops, id)
+	return g.stopErr
+}
+
+func (g *fakeHelper) Spawn(ctx context.Context, spec guest.ProcessSpec) (process, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.spawnWaits {
+		g.unanswered = append(g.unanswered, spec.ID)
+		g.mu.Unlock()
+		<-ctx.Done()
+		g.mu.Lock()
+		return nil, ctx.Err()
+	}
 	if _, ok := g.procs[spec.ID]; ok {
 		return nil, errors.New("already exists")
 	}
@@ -1025,6 +1051,13 @@ func (g *fakeHelper) TrimCache(_ context.Context, keepBytes uint64) error {
 	defer g.mu.Unlock()
 	g.trims = append(g.trims, keepBytes)
 	return g.trimErr
+}
+
+func (g *fakeHelper) DiskBudget(_ context.Context, limit, used int64) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.budgets = append(g.budgets, [2]int64{limit, used})
+	return g.budgetErr
 }
 
 func (g *fakeHelper) Close() error { return nil }

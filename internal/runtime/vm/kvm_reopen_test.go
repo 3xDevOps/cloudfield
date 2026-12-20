@@ -75,7 +75,7 @@ func TestKVMAReopenedSessionBootsAtItsBranchTip(t *testing.T) {
 	if _, err = h.e.create(ctx, key, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = os.Stat(filepath.Join(filepath.Dir(h.repos), "vm", "images", "prepared", "checkout-"+string(ws)+"-"+head+"-1000-1000", "disk.raw")); err != nil {
+	if _, err = os.Stat(filepath.Join(filepath.Dir(h.repos), "vm", "images", "prepared", "checkout-"+string(ws)+"-"+head+"-1000-1000.xfs", "disk.raw")); err != nil {
 		t.Errorf("the new disk is not cut over the base branch's head %s: %v", head, err)
 	}
 	if err = h.e.start(ctx, key); err != nil {

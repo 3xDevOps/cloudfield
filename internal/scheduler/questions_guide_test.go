@@ -26,7 +26,7 @@ func TestEnhancedRunKeepsItsGuideWhenQuestionsTurnOff(t *testing.T) {
 	meta, _ := wire.sessionNew(t)
 	system, _ := meta["systemPrompt"].(map[string]any)
 	card, _ := system["append"].(string)
-	if !strings.Contains(card, coordhooks.Named(coordhooks.AskOwnerRule, coordhooks.NewCLI)) {
+	if !strings.Contains(card, coordhooks.Named(coordhooks.AskOwnerLine, coordhooks.NewCLI)) {
 		t.Fatalf("guide at launch %q, want the ask-the-owner rule of a workspace with questions on", card)
 	}
 	if err = e.db.SetWorkspaceQuestions(ctx, e.ws.ID, false, e.member.ID); err != nil {
@@ -63,13 +63,13 @@ func TestProtectedRunGuideHasNoAskOwnerRule(t *testing.T) {
 	if err := e.db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}
-	if card := coordhooks.RoleCard(e.sched.runGuide(ctx, run.ID, false, true, "", "")); !strings.Contains(card, coordhooks.AskOwnerRule) {
+	if card := coordhooks.RoleCard(e.sched.runGuide(ctx, run.ID, false, true, "", "")); !strings.Contains(card, coordhooks.AskOwnerLine) {
 		t.Fatalf("unprotected guide %q, want the ask-the-owner rule; the test shows nothing", card)
 	}
 	if err := e.db.SetRunProtected(ctx, run.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if card := coordhooks.RoleCard(e.sched.runGuide(ctx, run.ID, false, true, "", "")); strings.Contains(card, coordhooks.AskOwnerRule) || strings.Contains(card, "ask --owner") {
+	if card := coordhooks.RoleCard(e.sched.runGuide(ctx, run.ID, false, true, "", "")); strings.Contains(card, coordhooks.AskOwnerLine) || strings.Contains(card, "ask --owner") {
 		t.Fatalf("protected guide %q names ask --owner, which coord refuses", card)
 	}
 }

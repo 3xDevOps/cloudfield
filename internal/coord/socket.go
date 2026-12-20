@@ -218,6 +218,18 @@ func replaceFile(dir, name string, body []byte) error {
 	return nil
 }
 
+// TempFile reports whether name is one replaceFile gives a file of a
+// session directory until it has it whole: a server that stops in between
+// leaves the file there. A reader of the directory passes such a name over.
+func TempFile(name string) bool {
+	rest, dotted := strings.CutPrefix(name, ".")
+	i := strings.LastIndexByte(rest, '-')
+	if !dotted || i < 1 || i == len(rest)-1 {
+		return false
+	}
+	return strings.Trim(rest[i+1:], "0123456789") == ""
+}
+
 // Release stops the run's listeners, removes its coordination directory, and
 // retires only that run's inbox. Outbound rows remain durable for peers that
 // still need to read them. Idempotent, and safe for a run never provisioned.
@@ -644,6 +656,22 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 		result, rpcErr = s.NameBranch(ctx, run, p)
 	case protocol.MethodRunSize:
 		result, rpcErr = s.Size(ctx, run)
+	case protocol.MethodRunCopyAdd:
+		p, perr := decodeParams[protocol.RunCopyAddParams](req.Method, req.Params)
+		if perr != nil {
+			resp.Error = perr
+			return resp
+		}
+		result, rpcErr = copyCall(s, run, req.Method, func(c Copies) (protocol.RunCopy, error) { return c.AddCopy(ctx, run, p) })
+	case protocol.MethodRunCopyList:
+		result, rpcErr = copyCall(s, run, req.Method, func(c Copies) (protocol.RunCopyListResult, error) { return c.ListCopies(ctx, run) })
+	case protocol.MethodRunCopyRemove:
+		p, perr := decodeParams[protocol.RunCopyRemoveParams](req.Method, req.Params)
+		if perr != nil {
+			resp.Error = perr
+			return resp
+		}
+		result, rpcErr = copyCall(s, run, req.Method, func(c Copies) (protocol.RunCopyRemoveResult, error) { return c.RemoveCopy(ctx, run, p) })
 	default:
 		if isMemoryMethod(req.Method) || isKnowledgeMethod(req.Method) {
 			result, rpcErr = s.handleMemory(ctx, run, req.Method, req.Params)

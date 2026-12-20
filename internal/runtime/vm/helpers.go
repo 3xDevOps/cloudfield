@@ -22,8 +22,9 @@ var ErrNoHelpers = errors.New("vm runtime: the VM runs no helpers beside its ses
 
 // HelperClient returns the guest client of run's VM for the helper calls
 // (engineering/vm-guest.md#helpers): StartHelper, FreezeHelper,
-// QuiesceHelper, CopyHelperHome, RemoveHelper, HelperStats, and Spawn with
-// ProcessSpec.Helper set. Git returns the client for Cut and Park.
+// QuiesceHelper, SetHelperFiles, CopyHelperHome, RemoveHelper, HelperStats,
+// and Spawn with ProcessSpec.Helper set. Git returns the client for Cut and
+// Park.
 func (r *Runtime) HelperClient(ctx context.Context, run domain.RunID) (*guest.Client, error) {
 	key := string(run)
 	if _, ok := r.remote.on(key); ok {
@@ -45,6 +46,17 @@ func (r *Runtime) HelperClient(ctx context.Context, run domain.RunID) (*guest.Cl
 		return nil, fmt.Errorf("%w: VM %s", ErrNoHelpers, key)
 	}
 	return client.Client, nil
+}
+
+// freezeHelper freezes or thaws the processes of the helper at place
+// alone: its session and the other helpers beside it run on. The guest
+// keeps a freeze in memory, so the caller asks again after the VM's boot.
+func (r *Runtime) freezeHelper(ctx context.Context, place execPlace, frozen bool) error {
+	client, err := r.HelperClient(ctx, domain.RunID(place.key))
+	if err != nil {
+		return err
+	}
+	return client.FreezeHelper(ctx, place.helper, frozen)
 }
 
 // helperRelayDial bounds reaching a helper's host socket.

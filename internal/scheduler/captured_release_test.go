@@ -20,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // captureVM is a session VM with a state disk at disk, empty for none, on
@@ -240,7 +241,7 @@ func (f *capturedFixture) reopen(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	db, err := store.OpenDurable(filepath.Join(f.data, "server.db"))
+	db, err := storetest.OpenDurable(filepath.Join(f.data, "server.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -602,7 +603,7 @@ func TestATimedCapturedReleasePublishesOnlyPastItsLastCheck(t *testing.T) {
 			t.Fatal("captured work refused")
 		}
 		entry.end.StartAfter = true
-		if ok, _ := s.proveTimed(ctx, entry, seen, "vm", true); ok || entry.end != nil {
+		if ok, _ := s.proveTimed(ctx, entry, seen, "vm", true, nil); ok || entry.end != nil {
 			t.Fatalf("a release a person took back went on: %t", ok)
 		}
 		if len(f.git.published) != 0 || f.vm.boots != 0 {
@@ -618,7 +619,7 @@ func TestATimedCapturedReleasePublishesOnlyPastItsLastCheck(t *testing.T) {
 		if !s.releaseCaptured(ctx, entry, &intent, "vm") {
 			t.Fatal("captured work refused")
 		}
-		if ok, _ := s.proveTimed(ctx, entry, seen, "vm", true); !ok {
+		if ok, _ := s.proveTimed(ctx, entry, seen, "vm", true, nil); !ok {
 			t.Fatal("the checks of a timed captured release failed")
 		}
 		sc, err := s.readSidecar(f.run.ID)

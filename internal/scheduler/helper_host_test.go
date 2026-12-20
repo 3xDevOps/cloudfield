@@ -17,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -443,6 +444,49 @@ func TestACommitThatFailsHoldsASavingEnd(t *testing.T) {
 	unreachable.Store(false)
 	if got := vms.guest.made()[calls:]; len(got) != 0 {
 		t.Fatalf("guest calls before git refuses with the tries spent = %v, want none", got)
+	}
+	e.endAgain(t, parent.ID)
+	if got, want := vms.guest.made()[calls:], []string{"quiesce", "park " + string(child.ID), "copy", "remove"}; !slices.Equal(got, want) {
+		t.Fatalf("guest calls of the end whose tries are spent = %v, want %v", got, want)
+	}
+}
+
+// A commit the VM starts no process for, as its kept values changed, is
+// one no later try makes either: each try is one of those the end has,
+// and once they are spent the tree is parked as it is.
+func TestACommitTheVMStartsNoProcessForSpendsASavingEndsTries(t *testing.T) {
+	t.Parallel()
+	e, rt, vms, parent, child := withHelper(t)
+	rt.mu.Lock()
+	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if !slices.Contains(argv, helperCommitScript) {
+			return 0, "", nil
+		}
+		return 0, "", fmt.Errorf("vm runtime: exec: %w", runtime.ErrValuesChanged)
+	}
+	rt.mu.Unlock()
+	calls := len(vms.guest.made())
+	_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
+	// Kill answers at its answer time, which can come before the try ends.
+	e.sched.mu.Lock()
+	trying := e.sched.runs[parent.ID].endDone
+	e.sched.mu.Unlock()
+	if trying != nil {
+		<-trying
+	}
+	e.sched.mu.Lock()
+	end := e.sched.runs[parent.ID].end
+	e.sched.mu.Unlock()
+	if end == nil || end.Unsaved != 1 || end.UnsavedOf != child.ID {
+		t.Fatalf("the session's end = %+v, want one that waits for its next try, counted", end)
+	}
+	for try := 2; try <= captureTries; try++ {
+		if end = e.endAgain(t, parent.ID); end == nil || end.Unsaved != try {
+			t.Fatalf("the session's end after try %d = %+v, want it to wait with that many tries counted", try, end)
+		}
+	}
+	if got := vms.guest.made()[calls:]; len(got) != 0 {
+		t.Fatalf("guest calls before the tries are spent = %v, want none", got)
 	}
 	e.endAgain(t, parent.ID)
 	if got, want := vms.guest.made()[calls:], []string{"quiesce", "park " + string(child.ID), "copy", "remove"}; !slices.Equal(got, want) {
@@ -1144,7 +1188,7 @@ func TestARetriedEndKeepsWhatItsParkLeftBehind(t *testing.T) {
 						t.Fatalf("the session ended before the removal failed: %v", vms.guest.made())
 					}
 				}
-			} else if _, _, err := e.sched.endHelperWhere(t.Context(), child.ID, "", false, false); err == nil || !removeFailed.Load() {
+			} else if _, _, err := e.sched.endHelperWhere(t.Context(), child.ID, "", false, false, false, nil); err == nil || !removeFailed.Load() {
 				t.Fatalf("the end whose removal fails = %v", err)
 			}
 			if slot := e.slot(t, child.ID); slot.State != store.HelperEnding || !slot.LeftBehind {
@@ -1165,7 +1209,7 @@ func TestARetriedEndKeepsWhatItsParkLeftBehind(t *testing.T) {
 					t.Fatalf("note after the retried end = %q, want what was not kept said = %v", note, !c.thaws)
 				}
 			} else {
-				ended, _, err := e.sched.endHelperWhere(t.Context(), child.ID, "", false, false)
+				ended, _, err := e.sched.endHelperWhere(t.Context(), child.ID, "", false, false, false, nil)
 				if got := vms.guest.made()[before:]; err != nil || !ended.Discarded || slices.Contains(got, "thaw") {
 					t.Fatalf("the next try = %+v, %v after guest calls %v; want it to end with what was left behind and no thaw", ended, err, got)
 				}
@@ -1223,7 +1267,7 @@ func leftBehindAtARemovalThatFails(t *testing.T, e *testEnv, vms *fakeHelperVMs,
 				t.Fatalf("the session ended before the removal failed: %v", vms.guest.made())
 			}
 		}
-	} else if _, _, err := e.sched.endHelperWhere(t.Context(), child.ID, "", false, false); err == nil || !removeFailed.Load() {
+	} else if _, _, err := e.sched.endHelperWhere(t.Context(), child.ID, "", false, false, false, nil); err == nil || !removeFailed.Load() {
 		t.Fatalf("the end whose removal fails = %v", err)
 	}
 	if slot := e.slot(t, child.ID); slot.State != store.HelperEnding || !slot.LeftBehind {
@@ -1273,17 +1317,17 @@ func TestAThawWhoseRowWriteFailsEndsTheTry(t *testing.T) {
 func TestAThawAfterAQuiesceThatFailedClearsWhatAParkLeftBehind(t *testing.T) {
 	t.Parallel()
 	for name, commit := range map[string]string{
-		"an end that saves nothing":                              "",
-		"a saving end of a subsession this server does not hold": "wip: subsession",
+		"an end that saves nothing":                                  "",
+		"a saving end of a subsession whose environment is not kept": "wip: subsession",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e, _, vms, parent, child := withHelper(t)
 			leftBehindAtARemovalThatFails(t, e, vms, parent, child, false)
 			tree := string(child.ID)
-			e.sched.mu.Lock()
-			e.sched.runs[child.ID].helper = nil
-			e.sched.mu.Unlock()
+			vms.mu.Lock()
+			clear(vms.mains)
+			vms.mu.Unlock()
 			vms.guest.mu.Lock()
 			rest := vms.guest.fail
 			var quiesces atomic.Int32
@@ -1296,13 +1340,13 @@ func TestAThawAfterAQuiesceThatFailedClearsWhatAParkLeftBehind(t *testing.T) {
 			vms.guest.mu.Unlock()
 
 			before := len(vms.guest.made())
-			if _, _, err := e.sched.endHelperWhere(t.Context(), child.ID, commit, false, false); !errors.Is(err, errQuiesce) {
+			if _, _, err := e.sched.endHelperWhere(t.Context(), child.ID, commit, false, false, false, nil); !errors.Is(err, errQuiesce) {
 				t.Fatalf("the try whose quiesce failed = %v, want %v", err, errQuiesce)
 			}
 			if slot := e.slot(t, child.ID); slot.State != store.HelperEnding || slot.LeftBehind {
 				t.Fatalf("slot after the thaw = %+v, want it ending with nothing left behind", slot)
 			}
-			ended, up, err := e.sched.endHelperWhere(t.Context(), child.ID, commit, false, false)
+			ended, up, err := e.sched.endHelperWhere(t.Context(), child.ID, commit, false, false, false, nil)
 			if got, want := vms.guest.made()[before:], []string{"quiesce", "quiesce", "quiesce", "thaw", "quiesce", "park " + tree, "copy", "remove"}; err != nil || !slices.Equal(got, want) {
 				t.Fatalf("the next try = %v after guest calls %v, want %v", err, got, want)
 			}
@@ -1311,5 +1355,81 @@ func TestAThawAfterAQuiesceThatFailedClearsWhatAParkLeftBehind(t *testing.T) {
 				t.Fatalf("after the next try the row = %+v, the end = %+v and its note = %q; want nothing left behind", slot, ended, note)
 			}
 		})
+	}
+}
+
+// budgetACPRuntime records the disk budgets told the sandboxes it runs.
+type budgetACPRuntime struct {
+	*acpRuntime
+	mu  sync.Mutex
+	got []budget
+}
+
+func (r *budgetACPRuntime) SetDiskBudget(_ context.Context, _ runtime.ID, limit, used int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.got = append(r.got, budget{limit, used})
+	return nil
+}
+
+func (r *budgetACPRuntime) told() []budget {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.got)
+}
+
+// The end of a session at its disk limit lifts the limit before it commits
+// the work of a subsession beside it, on a checkout disk the limit holds.
+func TestTheEndOfASessionAtItsDiskLimitLiftsItBeforeAHelperCommits(t *testing.T) {
+	t.Parallel()
+	sizes := &diskSizes{sizes: map[domain.RunID]runtime.DiskParts{}}
+	vms := &fakeHelperVMs{guest: &fakeHelperGuest{}, mains: map[runtime.ID]runtime.ExecSpec{}}
+	var budgets *budgetACPRuntime
+	e, rt := newACPEnv(t, func(cfg *Config) {
+		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = vms, true, 4
+		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
+		cfg.RunDiskBytes, cfg.SessionDisks = 10*gib, sizes.read
+		budgets = &budgetACPRuntime{acpRuntime: cfg.Runtime.(*acpRuntime)}
+		cfg.Runtime = budgets
+	})
+	vms.rt = rt.fakeRuntime
+	parent := e.launchACP(t, "lead the work")
+	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, child.ID)
+	waitItems(t, e.sched, child.ID, "the subsession's turn", turnEnded("end_turn", 1))
+	sizes.set(parent.ID, 5*gib)
+	e.sched.guardVMDisks(t.Context())
+	sizes.set(parent.ID, 10*gib+1)
+	e.sched.guardVMDisks(t.Context())
+	atCommit := make(chan []budget, 1)
+	rt.mu.Lock()
+	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if slices.Contains(argv, helperCommitScript) {
+			select {
+			case atCommit <- budgets.told():
+			default:
+			}
+		}
+		return 0, "", nil
+	}
+	rt.mu.Unlock()
+	e.git.mu.Lock()
+	e.git.vm = true
+	e.git.mu.Unlock()
+
+	if err = e.sched.CloseRun(t.Context(), parent.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatal(err)
+	}
+	e.waitEnded(t, parent.ID)
+	select {
+	case told := <-atCommit:
+		if !slices.Equal(told, []budget{{10 * gib, 5 * gib}, {10 * gib, 10*gib + 1}, {}}) {
+			t.Fatalf("budgets as the subsession's work was committed = %v; want the limit, then lifted", told)
+		}
+	default:
+		t.Fatal("the end committed no subsession's work")
 	}
 }

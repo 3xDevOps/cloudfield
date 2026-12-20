@@ -23,31 +23,36 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Git_Setup_FullMethodName       = "/aether.guest.v1.Git/Setup"
-	Git_Watch_FullMethodName       = "/aether.guest.v1.Git/Watch"
-	Git_Flush_FullMethodName       = "/aether.guest.v1.Git/Flush"
-	Git_SnapshotNow_FullMethodName = "/aether.guest.v1.Git/SnapshotNow"
-	Git_Objects_FullMethodName     = "/aether.guest.v1.Git/Objects"
-	Git_Counted_FullMethodName     = "/aether.guest.v1.Git/Counted"
-	Git_Patch_FullMethodName       = "/aether.guest.v1.Git/Patch"
-	Git_Head_FullMethodName        = "/aether.guest.v1.Git/Head"
-	Git_Observe_FullMethodName     = "/aether.guest.v1.Git/Observe"
-	Git_Stage_FullMethodName       = "/aether.guest.v1.Git/Stage"
-	Git_Install_FullMethodName     = "/aether.guest.v1.Git/Install"
-	Git_Switch_FullMethodName      = "/aether.guest.v1.Git/Switch"
-	Git_Tree_FullMethodName        = "/aether.guest.v1.Git/Tree"
-	Git_ReadFile_FullMethodName    = "/aether.guest.v1.Git/ReadFile"
-	Git_WriteFile_FullMethodName   = "/aether.guest.v1.Git/WriteFile"
-	Git_RenamePath_FullMethodName  = "/aether.guest.v1.Git/RenamePath"
-	Git_RemovePath_FullMethodName  = "/aether.guest.v1.Git/RemovePath"
-	Git_FileDiff_FullMethodName    = "/aether.guest.v1.Git/FileDiff"
-	Git_Find_FullMethodName        = "/aether.guest.v1.Git/Find"
-	Git_Search_FullMethodName      = "/aether.guest.v1.Git/Search"
-	Git_Sync_FullMethodName        = "/aether.guest.v1.Git/Sync"
-	Git_Uncarried_FullMethodName   = "/aether.guest.v1.Git/Uncarried"
-	Git_Cut_FullMethodName         = "/aether.guest.v1.Git/Cut"
-	Git_Park_FullMethodName        = "/aether.guest.v1.Git/Park"
-	Git_Carry_FullMethodName       = "/aether.guest.v1.Git/Carry"
+	Git_Setup_FullMethodName          = "/aether.guest.v1.Git/Setup"
+	Git_Watch_FullMethodName          = "/aether.guest.v1.Git/Watch"
+	Git_Flush_FullMethodName          = "/aether.guest.v1.Git/Flush"
+	Git_SnapshotNow_FullMethodName    = "/aether.guest.v1.Git/SnapshotNow"
+	Git_Objects_FullMethodName        = "/aether.guest.v1.Git/Objects"
+	Git_Counted_FullMethodName        = "/aether.guest.v1.Git/Counted"
+	Git_Patch_FullMethodName          = "/aether.guest.v1.Git/Patch"
+	Git_Head_FullMethodName           = "/aether.guest.v1.Git/Head"
+	Git_RefreshObjects_FullMethodName = "/aether.guest.v1.Git/RefreshObjects"
+	Git_Observe_FullMethodName        = "/aether.guest.v1.Git/Observe"
+	Git_Stage_FullMethodName          = "/aether.guest.v1.Git/Stage"
+	Git_Install_FullMethodName        = "/aether.guest.v1.Git/Install"
+	Git_Switch_FullMethodName         = "/aether.guest.v1.Git/Switch"
+	Git_Tree_FullMethodName           = "/aether.guest.v1.Git/Tree"
+	Git_ReadFile_FullMethodName       = "/aether.guest.v1.Git/ReadFile"
+	Git_WriteFile_FullMethodName      = "/aether.guest.v1.Git/WriteFile"
+	Git_RenamePath_FullMethodName     = "/aether.guest.v1.Git/RenamePath"
+	Git_RemovePath_FullMethodName     = "/aether.guest.v1.Git/RemovePath"
+	Git_FileDiff_FullMethodName       = "/aether.guest.v1.Git/FileDiff"
+	Git_Find_FullMethodName           = "/aether.guest.v1.Git/Find"
+	Git_Search_FullMethodName         = "/aether.guest.v1.Git/Search"
+	Git_Sync_FullMethodName           = "/aether.guest.v1.Git/Sync"
+	Git_Uncarried_FullMethodName      = "/aether.guest.v1.Git/Uncarried"
+	Git_Cut_FullMethodName            = "/aether.guest.v1.Git/Cut"
+	Git_Park_FullMethodName           = "/aether.guest.v1.Git/Park"
+	Git_Carry_FullMethodName          = "/aether.guest.v1.Git/Carry"
+	Git_CopyAdd_FullMethodName        = "/aether.guest.v1.Git/CopyAdd"
+	Git_CopyList_FullMethodName       = "/aether.guest.v1.Git/CopyList"
+	Git_CopyRemove_FullMethodName     = "/aether.guest.v1.Git/CopyRemove"
+	Git_CopyCollect_FullMethodName    = "/aether.guest.v1.Git/CopyCollect"
 )
 
 // GitClient is the client API for Git service.
@@ -86,6 +91,11 @@ type GitClient interface {
 	Patch(ctx context.Context, in *PatchRequest, opts ...grpc.CallOption) (*PatchReply, error)
 	// Head returns the commit the checkout's HEAD names.
 	Head(ctx context.Context, in *HeadRequest, opts ...grpc.CallOption) (*HeadReply, error)
+	// RefreshObjects brings the checked copy of the checkout's objects, which
+	// Objects packs from, up to date with the object files the checkout holds
+	// now, whatever its HEAD names: each file is checked as before any read
+	// of the checkout.
+	RefreshObjects(ctx context.Context, in *RefreshObjectsRequest, opts ...grpc.CallOption) (*RefreshObjectsReply, error)
 	// Observe reads the checkout now: the commit HEAD names, and whether
 	// its files are exactly that commit's.
 	Observe(ctx context.Context, in *ObserveRequest, opts ...grpc.CallOption) (*ObserveReply, error)
@@ -128,8 +138,9 @@ type GitClient interface {
 	Sync(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[SyncChunk, SyncChunk], error)
 	// Uncarried lists what the checkout holds that a commit of it cannot
 	// carry: a stash, a local branch or a linked worktree at a commit its HEAD
-	// does not hold, a linked worktree with uncommitted files, and a merge,
-	// rebase, cherry-pick or revert in progress.
+	// does not hold, a linked worktree with uncommitted files, a merge,
+	// rebase, cherry-pick or revert in progress, and a working copy whose
+	// files or commits the checkout does not hold.
 	Uncarried(ctx context.Context, in *UncarriedRequest, opts ...grpc.CallOption) (*UncarriedReply, error)
 	// Cut makes the tree of a helper StartHelper recorded: a linked worktree
 	// at the recorded commit on the recorded branch, whose repository holds
@@ -153,6 +164,29 @@ type GitClient interface {
 	// worktrees and of an operation in progress. The listing comes in parts,
 	// each within one message's size; the first holds the HEAD.
 	Carry(ctx context.Context, in *CarryRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[CarryReply], error)
+	// CopyAdd makes a working copy of the checkout: copies/<name> on the
+	// checkout's own disk, a clone of every file of the checkout, ignored
+	// files and .git included, that shares the checkout's blocks until one of
+	// the two writes them. The session sees it at the checkout's target with
+	// "-copies/<name>" added, on a new branch the checkout does not have.
+	// FAILED_PRECONDITION reports a disk that cannot clone files before
+	// anything is made, INVALID_ARGUMENT a name or branch it refuses, and
+	// ALREADY_EXISTS a copy or branch of that name.
+	CopyAdd(ctx context.Context, in *CopyAddRequest, opts ...grpc.CallOption) (*Copy, error)
+	// CopyList lists the checkout's working copies, and whether its disk can
+	// clone files. A copy it cannot read is listed as broken.
+	CopyList(ctx context.Context, in *CopyListRequest, opts ...grpc.CallOption) (*CopyListReply, error)
+	// CopyRemove takes the copy out of the session's sight, gives the
+	// checkout every commit the copy holds and the checkout lacks
+	// (KeptBranch), then deletes the copy. It refuses a copy with uncommitted
+	// files, or one it cannot read, unless discard is set, and puts back a
+	// copy whose commits the checkout could not take.
+	CopyRemove(ctx context.Context, in *CopyRemoveRequest, opts ...grpc.CallOption) (*CopyRemoveReply, error)
+	// CopyCollect commits the uncommitted files of every copy on the copy's
+	// branch and gives the checkout the copies' commits as CopyRemove does,
+	// leaving the copies in place: the server calls it before the session's
+	// final commit. Uncarried names a copy it could not collect.
+	CopyCollect(ctx context.Context, in *CopyCollectRequest, opts ...grpc.CallOption) (*CopyCollectReply, error)
 }
 
 type gitClient struct {
@@ -252,6 +286,16 @@ func (c *gitClient) Head(ctx context.Context, in *HeadRequest, opts ...grpc.Call
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(HeadReply)
 	err := c.cc.Invoke(ctx, Git_Head_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gitClient) RefreshObjects(ctx context.Context, in *RefreshObjectsRequest, opts ...grpc.CallOption) (*RefreshObjectsReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RefreshObjectsReply)
+	err := c.cc.Invoke(ctx, Git_RefreshObjects_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -455,6 +499,46 @@ func (c *gitClient) Carry(ctx context.Context, in *CarryRequest, opts ...grpc.Ca
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Git_CarryClient = grpc.ServerStreamingClient[CarryReply]
 
+func (c *gitClient) CopyAdd(ctx context.Context, in *CopyAddRequest, opts ...grpc.CallOption) (*Copy, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Copy)
+	err := c.cc.Invoke(ctx, Git_CopyAdd_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gitClient) CopyList(ctx context.Context, in *CopyListRequest, opts ...grpc.CallOption) (*CopyListReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CopyListReply)
+	err := c.cc.Invoke(ctx, Git_CopyList_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gitClient) CopyRemove(ctx context.Context, in *CopyRemoveRequest, opts ...grpc.CallOption) (*CopyRemoveReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CopyRemoveReply)
+	err := c.cc.Invoke(ctx, Git_CopyRemove_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gitClient) CopyCollect(ctx context.Context, in *CopyCollectRequest, opts ...grpc.CallOption) (*CopyCollectReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CopyCollectReply)
+	err := c.cc.Invoke(ctx, Git_CopyCollect_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // GitServer is the server API for Git service.
 // All implementations must embed UnimplementedGitServer
 // for forward compatibility.
@@ -491,6 +575,11 @@ type GitServer interface {
 	Patch(context.Context, *PatchRequest) (*PatchReply, error)
 	// Head returns the commit the checkout's HEAD names.
 	Head(context.Context, *HeadRequest) (*HeadReply, error)
+	// RefreshObjects brings the checked copy of the checkout's objects, which
+	// Objects packs from, up to date with the object files the checkout holds
+	// now, whatever its HEAD names: each file is checked as before any read
+	// of the checkout.
+	RefreshObjects(context.Context, *RefreshObjectsRequest) (*RefreshObjectsReply, error)
 	// Observe reads the checkout now: the commit HEAD names, and whether
 	// its files are exactly that commit's.
 	Observe(context.Context, *ObserveRequest) (*ObserveReply, error)
@@ -533,8 +622,9 @@ type GitServer interface {
 	Sync(grpc.BidiStreamingServer[SyncChunk, SyncChunk]) error
 	// Uncarried lists what the checkout holds that a commit of it cannot
 	// carry: a stash, a local branch or a linked worktree at a commit its HEAD
-	// does not hold, a linked worktree with uncommitted files, and a merge,
-	// rebase, cherry-pick or revert in progress.
+	// does not hold, a linked worktree with uncommitted files, a merge,
+	// rebase, cherry-pick or revert in progress, and a working copy whose
+	// files or commits the checkout does not hold.
 	Uncarried(context.Context, *UncarriedRequest) (*UncarriedReply, error)
 	// Cut makes the tree of a helper StartHelper recorded: a linked worktree
 	// at the recorded commit on the recorded branch, whose repository holds
@@ -558,6 +648,29 @@ type GitServer interface {
 	// worktrees and of an operation in progress. The listing comes in parts,
 	// each within one message's size; the first holds the HEAD.
 	Carry(*CarryRequest, grpc.ServerStreamingServer[CarryReply]) error
+	// CopyAdd makes a working copy of the checkout: copies/<name> on the
+	// checkout's own disk, a clone of every file of the checkout, ignored
+	// files and .git included, that shares the checkout's blocks until one of
+	// the two writes them. The session sees it at the checkout's target with
+	// "-copies/<name>" added, on a new branch the checkout does not have.
+	// FAILED_PRECONDITION reports a disk that cannot clone files before
+	// anything is made, INVALID_ARGUMENT a name or branch it refuses, and
+	// ALREADY_EXISTS a copy or branch of that name.
+	CopyAdd(context.Context, *CopyAddRequest) (*Copy, error)
+	// CopyList lists the checkout's working copies, and whether its disk can
+	// clone files. A copy it cannot read is listed as broken.
+	CopyList(context.Context, *CopyListRequest) (*CopyListReply, error)
+	// CopyRemove takes the copy out of the session's sight, gives the
+	// checkout every commit the copy holds and the checkout lacks
+	// (KeptBranch), then deletes the copy. It refuses a copy with uncommitted
+	// files, or one it cannot read, unless discard is set, and puts back a
+	// copy whose commits the checkout could not take.
+	CopyRemove(context.Context, *CopyRemoveRequest) (*CopyRemoveReply, error)
+	// CopyCollect commits the uncommitted files of every copy on the copy's
+	// branch and gives the checkout the copies' commits as CopyRemove does,
+	// leaving the copies in place: the server calls it before the session's
+	// final commit. Uncarried names a copy it could not collect.
+	CopyCollect(context.Context, *CopyCollectRequest) (*CopyCollectReply, error)
 	mustEmbedUnimplementedGitServer()
 }
 
@@ -591,6 +704,9 @@ func (UnimplementedGitServer) Patch(context.Context, *PatchRequest) (*PatchReply
 }
 func (UnimplementedGitServer) Head(context.Context, *HeadRequest) (*HeadReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Head not implemented")
+}
+func (UnimplementedGitServer) RefreshObjects(context.Context, *RefreshObjectsRequest) (*RefreshObjectsReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method RefreshObjects not implemented")
 }
 func (UnimplementedGitServer) Observe(context.Context, *ObserveRequest) (*ObserveReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Observe not implemented")
@@ -642,6 +758,18 @@ func (UnimplementedGitServer) Park(context.Context, *ParkRequest) (*ParkReply, e
 }
 func (UnimplementedGitServer) Carry(*CarryRequest, grpc.ServerStreamingServer[CarryReply]) error {
 	return status.Error(codes.Unimplemented, "method Carry not implemented")
+}
+func (UnimplementedGitServer) CopyAdd(context.Context, *CopyAddRequest) (*Copy, error) {
+	return nil, status.Error(codes.Unimplemented, "method CopyAdd not implemented")
+}
+func (UnimplementedGitServer) CopyList(context.Context, *CopyListRequest) (*CopyListReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method CopyList not implemented")
+}
+func (UnimplementedGitServer) CopyRemove(context.Context, *CopyRemoveRequest) (*CopyRemoveReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method CopyRemove not implemented")
+}
+func (UnimplementedGitServer) CopyCollect(context.Context, *CopyCollectRequest) (*CopyCollectReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method CopyCollect not implemented")
 }
 func (UnimplementedGitServer) mustEmbedUnimplementedGitServer() {}
 func (UnimplementedGitServer) testEmbeddedByValue()             {}
@@ -775,6 +903,24 @@ func _Git_Head_Handler(srv interface{}, ctx context.Context, dec func(interface{
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(GitServer).Head(ctx, req.(*HeadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Git_RefreshObjects_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RefreshObjectsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitServer).RefreshObjects(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Git_RefreshObjects_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitServer).RefreshObjects(ctx, req.(*RefreshObjectsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1038,6 +1184,78 @@ func _Git_Carry_Handler(srv interface{}, stream grpc.ServerStream) error {
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Git_CarryServer = grpc.ServerStreamingServer[CarryReply]
 
+func _Git_CopyAdd_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CopyAddRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitServer).CopyAdd(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Git_CopyAdd_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitServer).CopyAdd(ctx, req.(*CopyAddRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Git_CopyList_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CopyListRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitServer).CopyList(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Git_CopyList_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitServer).CopyList(ctx, req.(*CopyListRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Git_CopyRemove_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CopyRemoveRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitServer).CopyRemove(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Git_CopyRemove_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitServer).CopyRemove(ctx, req.(*CopyRemoveRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Git_CopyCollect_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CopyCollectRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitServer).CopyCollect(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Git_CopyCollect_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitServer).CopyCollect(ctx, req.(*CopyCollectRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Git_ServiceDesc is the grpc.ServiceDesc for Git service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1064,6 +1282,10 @@ var Git_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Head",
 			Handler:    _Git_Head_Handler,
+		},
+		{
+			MethodName: "RefreshObjects",
+			Handler:    _Git_RefreshObjects_Handler,
 		},
 		{
 			MethodName: "Observe",
@@ -1112,6 +1334,22 @@ var Git_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Park",
 			Handler:    _Git_Park_Handler,
+		},
+		{
+			MethodName: "CopyAdd",
+			Handler:    _Git_CopyAdd_Handler,
+		},
+		{
+			MethodName: "CopyList",
+			Handler:    _Git_CopyList_Handler,
+		},
+		{
+			MethodName: "CopyRemove",
+			Handler:    _Git_CopyRemove_Handler,
+		},
+		{
+			MethodName: "CopyCollect",
+			Handler:    _Git_CopyCollect_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

@@ -256,11 +256,15 @@ fails, such as
 `session VMs need KVM: open /dev/kvm: no such file or directory` or
 `session VMs need Linux 6.8 or newer: /dev/kvm has no KVM_CAP_USER_MEMORY2, which Cloud Hypervisor v55.0 requires`;
 `install` then writes nothing. They install `qemu-img`, `mkfs.ext4`,
-`/usr/libexec/virtiofsd`, `iptables`, `nft` and `ip` with `apt-get` when
-missing (Ubuntu 24.04 and newer ship `virtiofsd` at that path), Cloud Hypervisor
-v55.0 at `/usr/local/bin/cloud-hypervisor` after checking its SHA-256, the
-oh-my-pi release whose auth broker holds session VMs' omp logins at
-`/usr/local/libexec/aether/omp` after checking its SHA-256
+`mkfs.xfs`, `/usr/libexec/virtiofsd`, `iptables`, `nft` and `ip` with
+`apt-get` when missing (Ubuntu 24.04 and newer ship `virtiofsd` at that
+path). Only `mkfs.xfs` may stay missing, which they report as
+`mkfs.xfs is not on PATH, so new checkout disks are ext4, whose files a session cannot clone`
+([environments.md](environments.md#sessions-in-virtual-machines)). They
+also install Cloud Hypervisor v55.0 at `/usr/local/bin/cloud-hypervisor`
+after checking its SHA-256, the oh-my-pi release whose auth broker holds
+session VMs' omp logins at `/usr/local/libexec/aether/omp` after checking
+its SHA-256
 ([harnesses.md](harnesses.md#oh-my-pi-in-session-vms)), and the
 release's guest kernel `aether-vmlinux-x86_64` at
 `/usr/local/lib/aether/vmlinux` after checking it against the signed release
@@ -1007,6 +1011,7 @@ after the key and value of `config set`.
 | `web-port` | `0` (off) | Serve the dashboard over HTTPS on the tailnet at this port ([networking.md](networking.md#the-dashboard)). |
 | `edge-url` | off; setup and install set `https://edge.cloudfield.ai` | The edge the server enrolls with, through which people sign in and join with GitHub. Empty, nobody new joins, and only tailnet logins and devices that signed in before reach the server, at its address. An invited GitHub account reaches the server through it from every device it signs in on ([edge.md](edge.md#access-policy)). The retired `edge-access` key is ignored. |
 | `edge-reviewer` | off | A connector authorized by the edge's [reviewer account](edge.md#reviewer-account) acts as the member an admin binds it to with `cfd member link --reviewer <login> <member-id>`. |
+| `provisioning-file` | off | The provisioning file of a server a program made. The server takes its first owner from the signed owner statement in it and has no claim codes ([edge.md](edge.md#a-server-a-program-made)). |
 | `assistant-sandbox` | off | Run each member's Assistant with no shell or file tools and no network but its agent's own hosts ([assistant.md](assistant.md#with-assistant-sandbox-on)). |
 | `assistant-wake` | off | Let each member's Assistant look at their sessions' needs while they are away and prepare picks. Needs `assistant-sandbox`: the server refuses to start with `assistant-wake` on and `assistant-sandbox` off. |
 | `assistant-access` | off | Let each member's assistant use the reads [What it reads](assistant.md#what-it-reads) lists. Off, its tools do not list them and the server refuses them. |
@@ -1014,6 +1019,7 @@ after the key and value of `config set`.
 | `assistant-actions` | off | Let each member's assistant offer, each on a card you approve, the actions [What it does on a card](assistant.md#what-it-does-on-a-card) lists. Needs `assistant-access`: with this on and that off, the server refuses to start with `-assistant-actions needs -assistant-access: turn both on, or neither`. With `assistant-memory` also on, members can [edit their memory as files](assistant-memory.md#edit-your-memory-as-files). |
 | `tailnet-sign-in` | on; setup writes `false` on a server where no member has a tailnet login | When tailscaled runs on the host, a member who joined by tailnet login before GitHub sign-in signs in by it, over SSH and on the dashboard ([networking.md](networking.md#who-is-let-in)). A tailnet login admits nobody new. `false` leaves signed-in devices as the only way in, over the tailnet too, and cannot be combined with `web-port`. The retired `tailnet-require-key = true` reads as `false`; `tailnet-require-key = false` and `tailnet-auto-join` are ignored. |
 | `operator-file` | off | Path to the root-owned JSON file for [operator-managed servers](#operator-managed-servers). |
+| `operator-membership` | off | Answer [membership lookups](#look-up-a-members-role) on `operator.sock`. Needs `operator-file`: without it the server refuses to start. |
 | `run-cpus`, `run-memory`, `run-pids` | 8 CPUs (at most the host's), 8 GiB, 4096 | Ceilings per session and member environment, not reservations. |
 | `min-free-disk` | `0` (5% of the filesystem, 5 to 20 GiB) | Free-space reserve the server's own writes leave free and below which a VM session's home takes no new space. With `session-runtime vm`, new sessions are refused that far plus the save band above it, and the writes the server can skip need 4 GiB more ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). Negative turns every one of these checks off. |
 | `run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced Claude Code session keeps its container running before Cloudfield stops it until its next use, and how long an idle session VM runs before it falls asleep ([Idle sleep](failure-handling.md#idle-sleep)). A value you set applies to both. `0` keeps every session awake. |
@@ -1026,11 +1032,11 @@ after the key and value of `config set`.
 | `repository-token-team-certificate` | unset | File of the signed team certificate the server sends to the token broker with each request. |
 | `repository-token-key-certificate` | unset | File of the signed key certificate the server sends to the token broker with each request. |
 | `sleep-waiting-sessions` | off | Let a session VM that only waits fall asleep after `run-sleep-after`: an Enhanced session that is **Disconnected**, and an Enhanced session whose agent waits for your answer to a request, which stays paused in memory with the request until your answer wakes it ([Sessions in VMs](failure-handling.md#sessions-in-vms)). |
-| `run-release-after` | `48h` | How long an open session goes unused before Cloudfield commits its work to its branch and removes its sandbox, with the files git ignores and its processes. The session stays open, and its next message, mail or **Resume** starts a new sandbox ([Idle release](failure-handling.md#idle-release)). `0` releases nothing on the clock; low disk still releases sleeping sandboxes, and `run-disk` any sandbox. |
+| `run-release-after` | `48h` | How long an open session goes unused before Cloudfield commits its work to its branch and removes its sandbox, with the files git ignores and its processes. The session stays open, and its next message, mail or **Resume** starts a new sandbox ([Idle release](failure-handling.md#idle-release)). `0` releases nothing on the clock; low disk still releases sleeping sandboxes. |
 | `finished-release-after` | `0` (off) | How long after its agent reported finished, its last use and its last work a sleeping session's sandbox is released, as `run-release-after` releases one ([Release after an agent finishes](failure-handling.md#release-after-an-agent-finishes)). The server keeps the sandbox until it verifies the saved work and can retry a start that has to wait for capacity. |
 | `helper-release-after` | `0` (off) | The same for a subsession, counted from when its parent's agent read its report. One whose report was not read waits `finished-release-after`. |
 | `usage-metrics` | off | Record awake sessions and disk use and serve [team usage totals](#read-team-usage) on a local socket. [Individual records](privacy.md#optional-team-usage-records) persist after session deletion. |
-| `run-disk` | `0` (32 GiB) | The disk one session's sandbox is held to, in bytes, saved memory included; Docker run inside a container session is not counted. At it Cloudfield commits the work to the branch and removes the sandbox; the session stays open, and only a person's **Resume** starts a new one, or a Background session ends ([Disk limit per session](failure-handling.md#disk-limit-per-session)). Negative sets no limit; sizes are still measured and shown. |
+| `run-disk` | `0` (32 GiB) | The disk one session's sandbox is held to, in bytes; saved memory is left out, and so is Docker run inside a container session. At it writes in a VM session fail with `No space left on device` until files are deleted, and the session keeps running; root in the VM can ignore it, and a VM session far past it and still growing is paused. A container session is only warned and has no disk bound ([Disk limit per session](failure-handling.md#disk-limit-per-session)). Negative sets no limit; sizes are still measured and shown. |
 | `browser-image` | `ghcr.io/3xdevops/cloudfield-browser:<release>` when the release's `aether-release.json` lists it, else `ghcr.io/3xdevops/aether-browser:<release>` ([the standard image](environments.md#the-standard-image) says how the server decides) | The image a session's **Browser** tab starts from. Set it and updates stop moving it. `CLOUDFIELD_BROWSER_IMAGE` in the env file sets it when neither `server.conf` nor the command line does; `AETHER_BROWSER_IMAGE` still works. |
 | `conflict-coordination` | on | Let overlapping sessions message each other ([coordination.md](coordination.md)). |
 | `awake-settings` | off | Let a super admin bound how many sessions are awake at once and the CPU kept for each ([Awake sessions](environments.md#awake-sessions)). While off, `server.awake_settings` and `server.awake` are refused and the dashboard shows neither the settings nor a waiting launch's list of awake sessions. Settings saved while it was on stay in force: clear them before turning it off. |
@@ -1038,6 +1044,8 @@ after the key and value of `config set`.
 | `assistant-screens` | off | With `assistant-memory` on, let the Assistant also recommend an option on a question, put questions in an order and offer a button that opens a place in the app ([assistant-memory.md](assistant-memory.md#recommendations-orders-and-buttons)). Off, it shows rule chips only. |
 | `durable-commits` | off | Sync database and event writes, terminal output and conversation records to disk before reporting success or sending them to clients. Each write can take longer. If storage fails, terminal output stops or the agent refuses new prompts. Correct the storage error and restart the session. An item that cannot fit in conversation history leaves a warning. Enable with `sudo cfd-server config set durable-commits true` and restart the server. |
 | `carry-git-work` | off | When a sandbox is removed, copy the checkout's stashes, local tags, notes, other refs, linked worktree heads and the commits of an unfinished merge or rebase to the session's private archive, and put them back in its next sandbox, instead of keeping the checkout for them ([Carried git work](failure-handling.md#a-kept-checkout)). |
+| `lifecycle-socket` | off | Unix socket a supervisor on the same machine asks whether the server is ready and whether anything uses it, and through which the server stops itself once nothing has for `controller-sleep-after` ([server-sleep.md](server-sleep.md)). Empty opens no socket, and the server never stops by itself. |
+| `controller-sleep-after` | `30m` | How long nothing must have used the server before `lifecycle-socket` lets it stop. Unused without `lifecycle-socket`. |
 | `git-view` | on | Run every git over a session checkout, its history or their scratch folders in a view of that checkout alone ([security.md](security.md#the-agent-container)). The server does not start when git cannot start in a view; the error names the step or file. A server that does not run as root, or runs in a container whose profile forbids mounts, needs it off; then staging git is no longer limited to the checkout's own objects, every start logs `staging git is not confined` and `cfd-server status` says so. The server writes the key only when you run `config set git-view` or name it to `install`. A build older than this option refuses to start while the file holds it (`serversetup: unknown option "git-view"`); before installing one by hand, remove the line: `sudo sed -i '/^git-view = /d' "$(cfd-server config path)"`. |
 | `limit-notices` | off | Tell a session's agent, in its inbox, when the kernel kills a process at the session's memory limit, once per limit, and answer `cloudfield-internal size` ([coordination.md](coordination.md#limit-notices-and-the-sessions-size)). |
 
@@ -1256,6 +1264,49 @@ Resume the session to continue.` until `cfd resume <session>`. The
 request is refused with `409` for a session that is held, already
 paused, asleep, starting or without a sandbox. It is written to the
 audit log as `operator.pause`.
+
+#### Look up a member's role
+
+A program on the server can ask which role a sign-in account holds. The
+lookup is off until you turn it on:
+
+```sh
+sudo cfd-server config set operator-membership true
+sudo systemctl restart cloudfield-server
+sudo curl --fail-with-body --unix-socket /var/lib/aether/operator.sock \
+  -d '{"team":"tabcdefghijkl","provider":"github","subject":"1234567"}' \
+  http://localhost/v1/membership
+```
+
+The request holds exactly `team`, `provider` and `subject`, as strings,
+in at most 4096 bytes. `team` is the operator file's `team_id`. For
+`github`, `subject` is the account's numeric user id, written in decimal
+with no sign or leading zero.
+
+```json
+{"team":"tabcdefghijkl","provider":"github","subject":"1234567","member":{"role":"admin","revision":"0123456789abcdef0123456789abcdef"}}
+```
+
+`role` is `viewer`, `collaborator`, `admin` or `super_admin`. `member` is
+`null` when no member has that account. `revision` is 1 to 128 visible
+ASCII characters with no meaning of their own: compare it for equality
+only. It stays the same across reads, restarts and changes to other
+members, and is replaced in the same database transaction as a change to
+this member's role or approval, a merge, or the account being removed and
+added again, also with the same role. A role that changed and changed
+back between two reads therefore shows a different revision.
+
+| Status | Meaning |
+| -- | -- |
+| `400` | The request is not the three strings above. |
+| `404` | `operator-membership` is off. |
+| `409` | `team` is not this server's team. |
+| `503` | No operator file has been accepted, or the membership is not certain: the member waits for approval, or the stored role or revision cannot be read. Treat it as no answer, never as absence. |
+
+The server does not log or keep the account it was asked about. The
+revision describes this server's database only. It does not tell you
+that the database was restored from a backup or replaced: a caller that
+must know which copy answers checks that separately.
 
 ### Keep the server reachable under load
 
@@ -2305,10 +2356,12 @@ starts a new one ([Idle release](failure-handling.md#idle-release)).
 ### Upgrading to a disk limit per session
 
 From this release each session's sandbox is held to `run-disk` (32 GiB)
-of the server's disk, saved memory included; Docker run inside a container
-session is not counted. At the limit its work is committed to its branch
-and the sandbox removed; the session stays open until a person resumes it,
-and a Background session ends
+of the server's disk; saved memory is not counted, nor is Docker run
+inside a container session. At the limit a write in a VM session fails
+with `No space left on device` until files are deleted; nothing is
+removed. Root in the VM can ignore the limit, and a VM session far past it
+and still growing is paused. A container session is only warned and has
+no disk bound
 ([Disk limit per session](failure-handling.md#disk-limit-per-session)).
 
 - **The first start.** Nothing is migrated or deleted. Every open
@@ -2317,23 +2370,19 @@ and a Background session ends
   about 10 minutes, on containers.
 - **Over 80%.** One timeline note and one mail to the agent per sandbox,
   and in a VM a trim of its Go build cache to 8 GiB.
-- **Over the limit.** No sandbox is removed at its first measure. Each
-  gets a note that it goes when its session next sleeps, and goes then,
-  or as soon as it grows 64 MiB, or by the 48-hour clock. Before that
-  happens, `cfd sessions` and **Insights › System › Storage** show which
-  sandboxes are over; delete what they no longer need, or raise the
-  limit, such as to 64 GiB with `sudo cfd-server config set run-disk
+- **Older VMs.** A VM booted by an earlier release does not fail writes at
+  its limit until it next starts from its disks; until then it is only
+  warned.
+- **Over the limit.** A sandbox already over the limit gets no allowance:
+  once its VM holds the limit, its writes fail until its session deletes
+  files. Before then, `cfd sessions` and **Insights › System › Storage**
+  show which sandboxes are over; delete what they no longer need, or raise
+  the limit, such as to 64 GiB with `sudo cfd-server config set run-disk
   68719476736` and `sudo systemctl restart cloudfield-server`.
-- **Saved memory.** A sleeping VM whose save would pass the limit is
-  stopped at its save instead, and its processes end; its next wake starts
-  from its disks.
 - **Smaller data disks.** New session VMs get a 16 GiB data disk plus
   the swap file, so `/tmp` fills at about 15 GiB. A VM made before keeps
   its 32 GiB disk until its session gets a new sandbox. Environment
   terminal, assistant and agent updater VMs keep 32 GiB.
-- **Files git ignores**, such as `.env`, `node_modules` or build output,
-  go with each removal, as do installed packages, `/tmp`, the build cache
-  and running processes.
 
 ### Upgrading to the Assistant's memory
 
@@ -2423,6 +2472,7 @@ The server keeps all its state in `/var/lib/aether`, or the `data-dir` you set.
 | `edge/` | Edge enrollment: the pinned edge key, the owner and the claim state ([edge.md](edge.md)). |
 | `push/` | The Web Push key, `vapid_key.pem`. Each device's subscription is tied to it. |
 | `slack/` | The Slack bot's `app-token` and `bot-token` ([slack.md](slack.md)). |
+| `sleep-clock` | When the quiet period began for a server that stopped through its `lifecycle-socket`; the next start reads and removes it ([server-sleep.md](server-sleep.md)). |
 | `preference-tombstones` | A file of deleted preferences, kept beside the database so that restoring an older database does not bring them back. |
 | `artifacts/`, `artifact.key` | Encrypted session recovery points and their key. The key must stay with the controller. Back up both with the database. |
 | `repos/` | One bare git repository per workspace. Inside each, `saved/<run-id>.git` is a session's private archive: its saved branches and, with `carry-git-work`, its carried git work. Back it up with its repository. |
@@ -2637,6 +2687,9 @@ expanded data. Restore checks the digest, host key and database
 before publishing the directory. It stops if a host still needs to report
 or a session has a remote placement. Keep the archive and the original
 data directory intact if a check fails.
+
+Saved branches and carried Git work use the restored workspace's Git
+objects. The original data directory can stay offline.
 
 Restore starts no services. Before starting the recovered server, restore
 its configuration and the latest `preference-tombstones` file if available.

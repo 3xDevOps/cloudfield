@@ -1443,6 +1443,78 @@ was running out of memory
 is saved with neither `Sync` nor the wait, which would let its guest run:
 its saved state holds its page cache too.
 
+## The disk limit
+
+The server holds a session to its
+[disk limit](../docs/failure-handling.md#disk-limit-per-session) through
+the helper. On every 5-second disk check it calls `DiskBudget` with the
+limit and what the session's disks take on the host. The helper notes each
+filesystem's free blocks (`statfs`) at the call. At once, then every
+250 ms, it counts what is left: the limit, less the server's figure, less
+what each filesystem grew since the call. It then sets each ext4 filesystem's
+`/sys/fs/ext4/<device>/reserved_clusters`, the blocks ext4 gives no writer,
+root included, and an XFS checkout disk's reserved block pool
+(`XFS_IOC_SET_RESBLKS`), which XFS gives no writer either, so that the free
+space a writer finds is:
+
+| Filesystem | Free space |
+| --- | --- |
+| A checkout disk | What is left plus 512 MiB, so a session that filled `/tmp`, its caches or its root disk can still edit and commit in its checkouts |
+| The root, data and cache disks | What is left |
+| The state disk | Not held |
+
+Each filesystem's growth is counted at each pass, so writers on different
+disks can each take the same remaining bytes between two passes: a
+session can pass its limit by up to what was left times the number of its
+other disks, less the nearer it is to the limit. That is accepted: the
+limit is a policy number. Root in the guest can also rewrite the reserve
+files and lift the limit altogether; the server's backstop pauses a
+session measured far past its bound and still growing
+([failure-handling.md](../docs/failure-handling.md#who-can-get-past-the-limit)),
+and its low-disk guard pauses one that fills the host's disk.
+
+For a session whose main process (`Boot`'s user) is not root, the reserve
+also covers the blocks ext4 keeps for root, which the git service, running
+as root, can still use. For one whose main process is root it does not,
+so a process of another user, such as a database in a container writing a
+volume, is refused that share's worth earlier. A reserve is never set below the
+one the filesystem had when the helper first read it. A limit of 0, which
+the server sends once a session's agent stopped and before the commit at
+its end, puts that value back, and so does the helper on its own for a
+budget the server has not renewed for 30 seconds, so a server that stopped
+watching never leaves the session's writes failing. A call whose reserve
+could not be written or put back fails. A write past what is left fails with `No space left on device`;
+deleting, renaming, overwriting in place and truncating still work, and
+`df` shows what is left as available. The server's figure trails the
+guest by the writes still in its page cache and by the deletes discard has
+not yet reached the host, so what is left can be off by those until a later
+call: a call gives a writer back what its page cache held, up to
+`vm.dirty_ratio` of the VM's memory. On XFS a call also gives back the
+blocks speculative preallocation reserved past a growing file's end,
+which the guest counts as used and the host only once written, so one
+large write can pass the limit by more than on ext4: a 1 GiB VM's XFS
+checkout took 665 MiB against its 512 MiB commit room. ext4 discards freed blocks at its next journal commit, 5 to 10
+seconds after a delete, and XFS at its next log push, 10 to 35 seconds
+after, measured on loop disks; so a pass that sees a filesystem free
+16 MiB or more since the last syncs it, off the pass and one sync at a
+time, and both discard within a second.
+
+A mount sets the reserve back to its default, so the helper reads each
+reserve on every pass and writes only one that differs. A cold start
+begins again with no budget until the first call. A VM restored from a save
+keeps the helper's budget, and the first call after the wake starts a new
+count. XFS has no reserve file and no blocks kept for root: its pool,
+which `statfs` counts as used, is set to the free blocks and the pool less
+what is left, never above those, as a larger request takes blocks freed
+later; the helper counts the blocks the pool holds as nobody's writes, and
+a lift or the 30-second expiry gives back the pool the filesystem had at
+its mount. Measured with 1 MiB writes, XFS stops a writer, root included,
+within a write of what is left, and a new file fails about 200 KiB before
+that, a working copy about 1 MiB before. Any other filesystem without the
+file is left alone, though its growth still counts. A helper older than the call answers
+`Unimplemented`: its session has no limit in the guest until its next cold
+start. `TestKVMDiskBudgetFailsWritesAndGivesThemBack` checks it on a real VM.
+
 ## Save and restore
 
 An idle session's VM is first only paused, with Cloud Hypervisor's
@@ -1681,10 +1753,12 @@ first, since its sync would wait on a frozen filesystem.
 A session's checkout and each of its extra repositories live on a disk of
 their own, not in a directory on the server. The server keeps one prepared
 disk per workspace, base commit and owner, under
-`<data dir>/vm/images/prepared/`: an ext4 filesystem whose `checkout/` holds a
-self-contained clone at the base commit on the branch `aether-prepared`, owned
-by the session's user. The first session on a base builds it (1.7 seconds for
-40,000 files on local NVMe); every later one gets a qcow2 disk over it in
+`<data dir>/vm/images/prepared/`: a filesystem, XFS or ext4
+([The checkout disk's filesystem](#the-checkout-disks-filesystem)), whose
+`checkout/` holds a self-contained clone at the base commit on the branch
+`aether-prepared`, owned by the session's user. The first session on a base
+builds it (1.7 seconds for 40,000 files on local NVMe, as ext4); every later
+one gets a qcow2 disk over it in
 `<data dir>/checkouts/<run-id>/disk.qcow2` in constant time (17 ms). That disk
 goes with the checkout, not the VM: a session's end keeps it only while it
 holds work the branch lacks
@@ -1713,6 +1787,56 @@ removed.
 The helper mounts each checkout disk on `/run/aether-guest/checkouts/<key>`,
 binds its `checkout/` at `/run/aether-guest/data/git/<key>` for the git
 service and at the target for the session.
+
+### The checkout disk's filesystem
+
+A new prepared disk is XFS made with `reflink=1`, so a session can clone
+files on its checkout disk in constant time, the base of cheap extra working
+copies. ext4 cannot clone. xfsprogs 6.6's `mkfs.xfs` cannot fill a filesystem
+from a directory (`-p <dir>` fails) and its protofile loses mtimes and
+rejects a symlink target with a space, so the server, root for session VMs,
+mounts the new filesystem and runs the same fill into it: `vmimage.fillXFS`
+attaches the image to a free loop device with `LOOP_CONFIGURE` and
+`LO_FLAGS_AUTOCLEAR` and mounts it with `mount(2)`, no `losetup` or `mount`
+program. The device detaches itself when the last holder lets go: at the
+unmount, or when a server that dies before the mount closes its descriptors.
+A kernel built without `CONFIG_BLK_DEV_WRITE_MOUNTED`, the guest kernel
+among them, refuses to mount a device someone holds open for writing, and a
+loop device is writable only when attached through a writable open; a
+second, read-only open keeps the device attached while the writable one
+closes before the mount. A fill that fails, or whose processes keep the filesystem busy,
+fails the build: the filesystem is unmounted, or detached lazily, before
+the work directory goes. Opening the image store detaches whatever is still
+mounted at `<data dir>/vm/images/tmp/*/mnt`, which a server stopped
+mid-build leaves. Filling this repository's checkout took 4.9 seconds,
+`mkfs.xfs` to unmount; the XFS log takes 64 MiB of the host's blocks per
+prepared disk, where ext4's journal takes none.
+
+An XFS prepared disk is stored under its key with `.xfs` appended, a name
+no caller's key can have, and its ID is `prepared:<key>.xfs`. A key without
+the mark holds ext4, so a prepared disk an older server built keeps serving
+the disks made over it and its kept slot, and the next build of the key is
+XFS beside it; the sweep deletes the ext4 one once nothing links it.
+`NewCheckoutDisk` returns the ID it used, which the git engine records for
+flattening. Where `mkfs.xfs` is missing, has no feature set for the guest
+kernel, or the host has no loop device or no XFS (`ENODEV`), the store
+builds ext4 for the rest of the run and logs the reason once; any other
+failure to make or mount XFS makes only that prepared disk ext4, and the
+next build tries XFS again.
+
+`mkfs.xfs` takes its features from its own LTS feature set,
+`/usr/share/xfsprogs/mkfs/lts_6.6.conf`, or `lts_6.1.conf` where xfsprogs
+is older than 6.6 (`-c options=`): both have reflink, and the guest kernel,
+Linux 6.18, mounts all they turn on. Its defaults are not used: a newer
+xfsprogs turns on features newer kernels added, which the host's kernel
+may mount, as the build does, and the guest's may not.
+
+The guest reads the first four bytes of a checkout disk: `XFSB` mounts it as
+XFS with `discard,nouuid`, because every disk made from one prepared disk
+has its UUID and XFS refuses a second mount of a UUID without `nouuid`.
+Anything else mounts as ext4 as before, whose mount error names a damaged
+disk in the words a rescue matches. The guest kernel has `CONFIG_XFS_FS`;
+reflink needs no other option.
 
 ### The git service
 
@@ -1761,6 +1885,7 @@ port
 | `Counted` | Runs a call that counts new content: a stage for evidence, a snapshot's objects, the live patch or a Files diff. Whatever the call counts, the guest asks about on the stream, at most 4,096 blob ids at a time, and the server answers which ones the workspace repository lacks; then the reply follows. A snapshot's pack holds of the blobs only those. |
 | `Patch` | Renders the live diff, counting every blob; between a helper and a server that both have `Counted`, the live patch goes through it. |
 | `Head` | Returns the commit HEAD names. |
+| `RefreshObjects` | Brings the git service's checked copy of the checkout's objects, which `Objects` packs from, up to date with the object files the checkout holds now, whatever HEAD names. It is the step a read of HEAD and a snapshot make first, with the same check of every file. The server calls it before it publishes a subsession's parked commit ([Placing a subsession as a helper](#placing-a-subsession-as-a-helper)). A helper from before it answers `Unimplemented`, and the server reads `Head` instead. |
 | `Observe` | Returns the commit HEAD names and whether the checkout's files and a copy of its index match it, ignored files aside, read from a synthetic index of HEAD so the checkout's own index is never written; an error if HEAD moved during the read or a repository sits at a gitlink path. The server takes the commit only when it holds it. The server calls it around each screenshot and for an answer to a question with pictures ([coordination.md](coordination.md#development-terminals-browser-and-captures)). A helper from before it answers `Unimplemented`, which leaves the checkout's state unknown. |
 | `Stage` | Writes a tree of the whole checkout over a copy of the checkout's own index, as the server stages a checkout on its disk, with no size bound: for the final commit, and for evidence from a helper older than `Counted`, whose tree the server then receives with `Objects` and counts itself. A helper with `Counted` asked by a server older than it stages evidence within the evidence bound instead, counting every blob. |
 | `Install` | Stores the objects of a pack the server sends in the checkout, applies ref updates in one transaction, and for a commit makes the staged index the checkout's. It runs git as the checkout's owner. Before `Setup` it takes objects alone: the objects of the `head` a resumed session's first boot checks out. It keeps the pack as a pack with `index-pack --strict`, which syncs it to disk before a ref names its objects: the commit at a session's end and a subsession's branch are stored this way. For the [spare session](../docs/enhanced-sessions.md#spare-sessions) a launch claims, the server asks for no sync, and a pack of fewer than 100 objects is unpacked into loose objects with `unpack-objects --strict`, as `git fetch` unpacks one (`transfer.unpackLimit`). git does not sync a loose object, and the sync is most of what storing a small pack costs. The files, index and refs the `Switch` that follows writes are not synced by git either, and the launch's session is a person's from the claim on: until all of it is on the disk, a VM that stops without a clean shutdown (a host power loss, a killed monitor) comes up with refs that name missing or empty objects, so `HEAD` does not resolve. The kernel alone writes it within about 30 seconds; `Switch` bounds that with a sync of its own. |
@@ -1818,7 +1943,10 @@ a ref that goes, such as an expired evidence packet, is then not pruned from
 under the store. It looks the blobs up and pins them under the lock an
 evidence prune holds, and adds only what the pin does not keep yet. The pin
 goes with the session's diff history, or when the store stops borrowing the
-repository's objects or its checkout is removed. A server before held pins
+repository's objects or its checkout is removed. When a subsession
+publishes from its session's checkout, the server pins what the subsession's
+store borrows under `refs/aether/held/<subsession-id>`. Removing the
+subsession's diff history releases that pin. A server before held pins
 recorded trees the repository already had without pinning them, and one
 before fork-point pins left out what the fork point reaches, so on each start
 the server adds every tree a borrowing store's refs name, and the fork-point
@@ -1891,6 +2019,94 @@ workspace repository under the ref `refs/aether/sessions/<run-id>`, so
 `git gc` there never prunes it
 ([What stays after a session ends](../docs/failure-handling.md#what-stays-after-a-session-ends)).
 
+### Working copies
+
+A working copy is `copies/<name>` on the primary checkout's disk, beside
+`checkout/`: a clone of the whole checkout directory, ignored files,
+dependencies and `.git` included, that shares the checkout's blocks until
+one side writes them ([Working copies](../docs/coordination.md#working-copies)).
+The folder is the only record. The git service's `CopyAdd`, `CopyList`,
+`CopyRemove` and `CopyCollect` calls work on it one at a time; a call
+whose context ends while it waits for another gives up, and every walk
+stops once its call ends, so a huge tree cannot take the time of the calls
+behind it. The session sees `copies/` through a bind at the checkout's
+target with `-copies` added (`/workspace-copies`). The service makes the
+bind at the first copy; the helper makes it again at boot for a disk that
+has `copies/`. A helper, whose mount namespace is private, sees the bind
+read-only when it was made before the helper started, and not at all
+otherwise.
+
+`CopyAdd` refuses a disk that is not XFS (`statfs`) before it writes
+anything. It walks the checkout in Go beneath an `os.Root`, so a symlink
+the session plants never leads the walk off the checkout, into
+`copying/<name>`, which the session cannot see: directories, symlinks and
+hard links are made again, each regular file is cloned with `FICLONE`, and
+owners, modes and times follow. A socket, device or pipe is left out. An
+`EOPNOTSUPP` or `EXDEV` from `FICLONE`, an XFS without reflink, refuses the
+call too, with the copy removed, as does a call that ended before the
+copy moves into `copies/`. There `git switch -c` runs in it as the
+checkout's owner, as every git the
+service runs in a checkout does: hooks and fsmonitor off, no system or
+global config. `cp -a --reflink=always`, which makes the same clones, took
+1.8 to 3.1 seconds and 32 MiB of metadata for a 60,000-file tree, and 1.7
+seconds and 25 MiB for a checkout with an 822 MB `node_modules` on the
+guest kernel.
+
+A copy's own bytes are the extents `FS_IOC_FIEMAP` does not flag shared,
+once per file however many names it has, after writing each file back
+(`FIEMAP_FLAG_SYNC`): until then a write over a shared block still maps
+the shared block. The disk limit needs no part
+for copies: the checkout disk's blocks already count only what they
+changed.
+
+`CopyRemove` first renames the copy to `copies/.removing/<random>-<name>`:
+the folder is root's with mode 0711, so the session can neither list it
+nor guess the name, and git, which runs as the copy's owner, still reaches
+it. A file written by the copy's old path after that fails, rather than
+being deleted with the copy. A refused removal renames the copy back, and
+every call first renames back what a removal a restart cut short left
+there, and deletes what `copying/` holds. A removal deletes the copy only
+after moving it into `copying/`.
+
+`CopyRemove` and `CopyCollect` give the checkout every commit of a copy
+that neither the checkout's branches and `refs/cloudfield/copies/` reach
+nor the copy's own remote-tracking refs of `origin`, a fetch in a copy
+bringing every tag of origin: each local branch, a detached HEAD (found
+with `symbolic-ref`, so an unborn branch is no commit and no error), each
+stash entry and every other ref at a commit, a tag at the commit it
+names, leaving out what the checkout holds under the same name and
+object. One `rev-list` in each repository finds them, and the cap of 1024
+applies to what is left. One fetch, never forced, puts each where it goes
+first: a local branch onto the checkout's branch of that name, which git
+creates or fast-forwards and refuses where it would move a diverged or
+checked-out branch, and every other commit at
+`refs/cloudfield/copies/<copy>/<what>` (`HEAD`, `stash/<n>`, or the ref's
+name below `refs/`). Each it did not place is fetched alone, to that name
+with `-2`, `-3` and so on added where git rejects the update as no
+fast-forward: a commit kept there is never written over. The checkout's
+filesystem is then synced (`syncfs`). Only a keep that took everything
+lets `CopyRemove` delete the copy; `discard` lets it skip the keep only
+for a copy with no `.git` folder. The server calls `CopyCollect` before a
+session's final commit, on its own one-minute budget: it commits each
+copy's files no commit holds with the final commit's message and author,
+then keeps and syncs.
+
+A keep carries the copy's own repository only. So each removal without
+`discard`, each collect and each `Uncarried` also runs, on the copy, the
+checks the git engine's `ListUncarried` runs on the checkout for linked
+worktrees and nested repositories (`nestedWork`): a linked worktree at a
+commit no branch, tag or remote-tracking ref of the copy holds, one
+inside the copy with uncommitted files, read through its own git folder
+as the copy may have moved to `.removing/`, and a repository at a
+gitlink path of the copy's index with changes, a stash, or commits
+neither its remote-tracking refs nor the checkout's recorded commit
+hold. Such work refuses the removal and fails the collect for that copy.
+`Uncarried` names, with the kind `working copy`, every copy that has such
+work, files or commits, or cannot be read, so the end keeps the
+checkout disk, and the git engine lists the refs under
+`refs/cloudfield/copies/` as local branches, which the end saves as it
+saves any other.
+
 ## Helpers
 
 A helper is a session that works for the VM's session and runs beside it in
@@ -1933,7 +2149,7 @@ read, then makes:
 | Tree | Per tree, a directory on the disk of the checkout it is cut from, beside that checkout: `tree`, the worktree; `git`, the repository the worktree is linked to; `objects`, a copy of the checkout's objects. PID 1 binds it at `/run/cloudfield-helpers/<key>`. |
 | Cgroup | `/sys/fs/cgroup/session/helpers/<n>` with the `procs` and `agent` leaves a session has, inside the session's cgroup: the session's memory limit and pause cover it, and all helpers together hold as many processes as the session's own limit allows its work ([limits](#limits-stats-and-the-clock)). A helper's agent has no reserve of its own within that. |
 | Namespaces | A holder process, the helper binary as `helper-holder`, in new PID, network and IPC namespaces. Killing it ends every process of the helper, also one that left its session or its cgroup. |
-| Network | A veth pair, `helper<n>` in the VM and `eth0` in the helper, on `198.18.<n>.0/30`. The VM forwards for it and, in the nftables table `cloudfield_helpers`, masquerades what leaves and drops what one helper sends another. |
+| Network | A veth pair, `helper<n>` in the VM and `eth0` in the helper, on `198.18.<n>.0/30`. The VM forwards for it and, in the nftables table `cloudfield_helpers`, drops what one helper sends another and sends the rest out under [the helper's address](#a-helpers-address), or under the VM's own for a helper without one. |
 | `/tmp`, `/dev/shm` | A directory on the data disk and a tmpfs. Every process of the helper shares them; no other helper does. |
 | Private directories | Per directory `StartHelper` lists in `private`, which must exist in the VM and may not be, hold or lie in `/tmp`, `/dev/shm` or a root directory of the helper, an empty one on the data disk, the helper's user's. PID 1 compares where each directory leads once the VM's links are followed, so `/var/run/aether-acp` is `/run/aether-acp`, and checks a layered directory the same way. It checks at the first start, before it records the helper, and again at every placement, also a repeated start and one after a boot, before it changes anything. A caller lists there what an agent or a build must write outside the tree, such as its state and cache directories. |
 | Root directories | Per directory `StartHelper` lists in `root_private`, at most 4, each directly beneath `/run` and apart from every private, layered and socket directory of the helper and from `/run/cloudfield`, an empty one on the data disk, `helpers/<run>.root/<n>`, root's with mode `0700`, which every placement, also after a boot, gives it again. An agent keeper listens there: a process of user 0 in the helper writes it, and the helper's user can neither list nor enter it, nor rename or replace it, since it is a mount point in the read-only view. The start refuses a directory the VM has as anything but a directory, a link too, and every placement, also after a boot, checks again: PID 1 opens `/run` without following a link, makes the directory there with `mkdirat` and refuses what it finds there that is no directory. PID 1 makes one the VM lacks, such as `/run/aether-acp` before the session's first keeper, root's with mode `0700`, as the session's keeper needs its socket root; one the VM has keeps its owner and mode. That directory of the VM stays after the helper is removed. A boot keeps the helper's own directory, as it keeps a private one, and `RemoveHelper` removes it. |
@@ -1942,7 +2158,7 @@ read, then makes:
 | Files written through | Per file `StartHelper` lists in `through`, at most 32, each beneath a layered directory and outside every private one: the VM's own file at that path, which the helper writes as the session does. A caller lists an agent's login files there, by name, and nothing else; the list is in the helper's record. PID 1 opens each file from its layered directory without following a link in any component, refuses a start that names a directory, a link, a path that leaves the directory or a file the VM lacks, before it records the helper, and binds the file it opened at `/run/aether-guest/helpers/<run>/through/<n>`, so the helper gets the file that was checked. A file the VM has mounted in place is that mount. The helper cannot rename another file over one: the rename fails with `EBUSY`, as it does in the session for a login mounted in place, and a rewrite of the file reaches every reader. A new file beside it, and everything else the helper writes in the home, such as its agent's conversations, stays in its layer. |
 | Conversation directories | Per directory `StartHelper` lists in `conversations`, at most 16, each beneath a layered directory, none inside another, in or over a private one, or holding a file written through. Nothing is mounted for one: the helper writes it in its layer, and [`CopyHelperHome`](#a-helpers-conversations) copies its files into the VM's own directory. |
 | Loopback ports | Per entry of `loopbacks`, at most 8, a listener on `127.0.0.1:<port>` in the helper's network namespace. PID 1 relays each connection to the socket of this helper the entry names, which must be one of `sockets`, and so to that socket's vsock port. The listeners close with the helper and are made again for a new holder. |
-| Sockets and files | Per directory that holds a forwarded socket of the VM, a session directory or a socket or file of the helper, a directory of the helper's own. PID 1 listens there on each of the helper's sockets and relays it to the socket's own vsock port, from `guest.HelperPortBase` up, as it does a [forwarded socket](#forwarded-sockets). |
+| Sockets and files | Per directory that holds a forwarded socket of the VM, a session directory or a socket or file of the helper, a directory of the helper's own. PID 1 listens there on each of the helper's sockets and relays it to the socket's own vsock port, from `guest.HelperPortBase` up, as it does a [forwarded socket](#forwarded-sockets). It writes the helper's files there at each placement, and [`SetHelperFiles`](#a-helpers-session-directory) replaces those of the session directory later. |
 
 `Spawn` with `Process.helper` set starts a process of the helper. PID 1
 forks the helper binary as `helper-enter` into the helper's cgroup and a
@@ -1952,6 +2168,73 @@ namespace, passes signals on and exits as that child does. `helper-exec`
 mounts the helper's view, denies vsock, becomes the process's user and
 executes the program, which it looks up in the view. On a terminal the
 program gets a foreground process group of its own.
+
+`Spawn` with `Process.own_group` as well, which the server sets for a
+command it runs in a helper and waits for (`Runtime.Exec` with a helper's
+ID) and the guest refuses without `Process.helper`, starts the process in
+a cgroup of its own, `helpers/<n>/exec-<seq>`, beside `procs` and `agent`.
+Everything that acts on the helper's cgroup covers it: the freeze, the
+session's limits and pause, the counters and the kill at removal. The
+directory and its files are root's, so the helper's user moves nothing
+into it. A command that ended leaves its cgroup while a process is still
+in it, such as a git that detached, and PID 1 removes it once it is
+empty, at a later command's end or with the helper.
+
+`StopHelperProcess` names the helper by its `HelperRef` and a process by
+the ID its `Spawn` gave. The server calls it when the caller of such a
+command stopped waiting, before that call returns:
+
+- PID 1 first asks: it sends `SIGTERM` to each process the command's
+  cgroup lists, and waits up to 2 seconds for the cgroup to report
+  `populated 0`. A git among them removes the lock files it holds, such as
+  the index's, so the next commit in the tree is not refused. PID 1 reads
+  the list through the directory it opened when it made the cgroup, opens
+  each PID as a pidfd, reads the list again and signals through the pidfd
+  only a PID that the second read lists: a process that took the PID of
+  one that ended is in another cgroup and gets nothing. A process that
+  moves itself to `procs` after that read still gets the signal.
+- A command that ended on the question, with its cgroup at `populated 0`
+  and its first process's exit collected, is not killed.
+- Otherwise PID 1 writes `cgroup.kill` of that cgroup and waits up to 5
+  seconds more for the same two. Both steps reach the shell, what the
+  shell started and what left the shell's session. The server gives the
+  whole call 10 seconds.
+- A frozen command is asked and not killed. Its cgroup reports `frozen
+  1` when its helper is frozen or quiesced or its session is paused. A
+  process there that does not handle `SIGTERM` ends at once. One that
+  handles it, as git and the `helper-enter` of the command do, acts on it
+  only once thawed, and a killed git would leave its lock. So when the 2
+  seconds pass with `frozen 1`, PID 1 kills nothing, thaws nothing and
+  answers `DEADLINE_EXCEEDED`: the stop of a frozen command is never
+  confirmed. Once thawed, git removes its lock and ends. A process that
+  ignores `SIGTERM` runs on after the thaw until its helper is removed.
+- Processes that did not end 5 seconds after the kill are
+  `DEADLINE_EXCEEDED` too. For either the server adds `the command's
+  processes were not confirmed stopped` and the guest's words to the
+  error its caller gets. A repeat asks, kills and waits again.
+- An ID the guest holds no record of gets an exited one, so a `Spawn`
+  with it that arrives later is refused as a used ID and starts nothing.
+  The record is kept as any exited one. A `Spawn` with `own_group` whose
+  caller is gone once the helper admitted it is refused as well.
+- A record without a cgroup of its own, as the session's processes, the
+  helper's main process, its keepers, its holder and its connections
+  have, or one of another helper, is refused with `FAILED_PRECONDITION`,
+  and so is a ref of another generation or incarnation. A run the guest
+  does not hold is `NOT_FOUND`. Nothing is signalled.
+- The wait holds the helper as a `Spawn` does: a freeze, quiesce, thaw
+  or removal of that helper waits for it, and no other helper does.
+
+A command that is cut short did not finish: the server's commit of a
+helper's tree that needs longer than its limit starts from the beginning
+at the next try.
+
+One process is out of the stop's reach: one that moved itself to `procs`,
+whose `cgroup.procs` every process of the helper may write so that a
+keeper's command wrapper can, and with it every process it starts from
+there. They end when the helper is removed. A guest from before the call
+answers `UNIMPLEMENTED`; the server then sends `SIGKILL` to the process
+it started, which ends the command's shell, and on such a guest a process
+under that shell finishes the step it is in.
 
 The view is the VM's filesystem, all of it read-only to the helper, with
 these over it, writable unless noted, each mounted after the one it lies
@@ -1986,6 +2269,79 @@ in:
 
 A process is refused until the git service cut every tree of the helper,
 and while the helper is frozen or quiesced.
+
+### A helper's address
+
+The egress proxy finds the run of a request by its source address
+([environments.md](../docs/environments.md#sessions-in-virtual-machines)).
+So that it tells a helper's requests from its session's, a helper beside a
+session with egress control sends under an address of its own:
+
+- The server takes the address from `10.201.0.0/16` (`vm.Runtime.HelperAddress`),
+  a second range fixed in the code beside the VMs' `10.200.0.0/16`: the
+  next one after the address given last that no VM's record holds, so
+  while the server runs an address a helper left is given again only once
+  the range came round. A server that starts goes on after the highest
+  address still recorded, or from the first of the range when none is. The VM's
+  record keeps it under `helper_addr`. While the record of any VM on the
+  server cannot be read, no helper gets an address and its start fails
+  with `read the helper addresses of VM <key>`: that record's addresses
+  would count as free. With `-shared-helpers` on, keep
+  that range free on the server as you keep the first.
+- The host holds no address of the range. Per helper it routes the one
+  address to the VM's tap (`ip route replace <address>/32 via <the VM's
+  address> dev aethervme<n>`), at the helper's start and again after each
+  boot and wake of the VM, whose tap is then a new one. A server that
+  places no helper has no such route.
+- `StartHelper` names the address (`address`). PID 1 keeps it in the
+  helper's record and writes the table `cloudfield_helpers` whole, in one
+  transaction, before it makes the helper's link: one rule per helper, by
+  the device `helper<n>` its packets enter the VM by, rewrites their
+  source to the helper's address, whatever source they came with. A
+  helper without an address gets a masquerade rule instead. If the table
+  cannot be written the link is not made and the start fails, and a
+  packet from a device no rule names leaves under no address of the VM,
+  so the host drops it. A repeated `StartHelper` that names another
+  address, or none, for a helper that has one is refused with
+  `INVALID_ARGUMENT`, as is an address another helper of the VM holds or
+  one that is not IPv4.
+- The proxy's lookup (`EgressCreationKey`) answers the helper's run for
+  its address and the session's for the VM's own. The refusal note, the
+  20 hosts a run's timeline takes notes for, the host list, and the
+  check of open connections every 10 seconds are then the subsession's.
+  The proxy's code is the same for both.
+- `ForgetHelper`, which follows the guest's removal of the helper and
+  comes before the write that closes its slot, takes the address out of
+  the record and removes the route. An end that stops at that write is
+  made again and finds nothing left to forget. A forget that fails, as when
+  the record cannot be written, holds the slot open: the end reports
+  `forget the helper` and is made again. A connection is
+  counted as the run it began as until it ends, and the removal ended the
+  helper's processes before.
+
+What the host checks, and what the guest decides:
+
+- The host's firewall drops a packet from a tap whose source address the
+  host does not route to that tap (`fib saddr . iif oif missing drop`),
+  and accepts from a tap with egress control only the proxy's address and
+  port. So a helper's address reaches the proxy from its own VM alone,
+  and no VM sends under the address of another VM's helper.
+- Which run inside the VM sent a packet is decided by PID 1's rules in
+  the guest. The agent's user, in a helper or in the session, cannot send
+  under an address its network namespace does not hold. A process that is
+  root in the VM can change the rules: the VM is the wall, as for the
+  rest of a helper, and a helper is placed only beside a session whose
+  processes cannot become root.
+
+An older guest ignores `address` and masquerades, so its helpers' requests
+count as the session's, and the host routes an address nothing sends
+under. That covers a VM booted before the server's update, also once it
+wakes from a save, until its next cold boot. A helper started before the
+update keeps the VM's address for its life, across a cold boot too. A
+server rolled back to a release older than the field names no address,
+so a guest that holds one for a helper refuses a repeated `StartHelper`
+for it, and such a server routes no address after the VM's next boot or
+wake: end the helpers before a rollback.
 
 ### Trees
 
@@ -2067,9 +2423,9 @@ The guest holds one incarnation of a run. A repeated `StartHelper` for it
 goes on from what stands. One for another incarnation of a run it holds,
 or for an incarnation it removed, is refused, and so is every call whose
 generation or incarnation is not the recorded one: a late call for a
-helper that was replaced cannot touch its replacement. `Spawn`, `Cut` and
-`Park` name the helper by the same `HelperRef` and are refused the same
-way; a call that waited for a removal to end is refused once it ended.
+helper that was replaced cannot touch its replacement. `Spawn`,
+`StopHelperProcess`, `Cut` and `Park` name the helper by the same
+`HelperRef` and are refused the same way; a call that waited for a removal to end is refused once it ended.
 
 `FreezeHelper` freezes or thaws the helper's cgroup alone; a freeze of a
 frozen helper does nothing. `QuiesceHelper` freezes the helper first,
@@ -2096,6 +2452,29 @@ change together, the record first:
 - After a boot a quiesced helper has no process: PID 1 places it and
   freezes it. If that freeze fails the helper stays quiesced and takes
   no process, and the next `QuiesceHelper` freezes it.
+
+### A helper's session directory
+
+A helper reads its session directory at `/run/aether` and
+`/run/cloudfield`, read-only: a directory of its own in the VM, which
+holds a copy of the run's session directory on the host and the helper's
+socket. `StartHelper` gives the copy its first files. `SetHelperFiles`
+carries the whole set again, each file by its path under `/run/aether`:
+
+- PID 1 writes the helper's record first, so a boot places the helper
+  with the new set, then writes each file beside its name and renames it
+  over it, and removes each regular file of the directory that the set
+  lacks. A process that has the directory open reads a file whole, old or
+  new. Sockets stay, and so do the helper's files in other directories.
+- A set that names a path that is not directly in the directory, or one
+  of the helper's sockets, is refused, and so is one that takes the
+  helper's files over the size a start allows. Nothing is written then.
+- A frozen or quiesced helper takes a set. One that is being removed
+  refuses it, and the call is fenced by generation and incarnation as
+  every helper call is.
+- The call changes nothing but that directory: a repeat with the same set
+  leaves it as it is, so a caller whose call failed part way sends the
+  set again.
 
 The record counts the helper's quiesces, and a park marker names the one
 its park read from the record. PID 1 and the git service are two
@@ -2252,6 +2631,10 @@ its parent. A subsession takes a VM of its own when:
 - its agent is not the parent's, or either of the two is not Enhanced;
 - its permission is not the parent's;
 - the parent runs as a carried session;
+- the parent's VM is a team's and its record cannot keep the
+  subsession's secret variables (`HelperValues`): one of the workspace's
+  secrets has another value than the VM runs with, or the VM keeps no
+  value under its name. The reason names the variable and never a value;
 - the parent has extra repositories: a helper gets one tree;
 - the agent signs in through the auth broker, or `helperStateOf` finds its
   state does not fit a shared VM;
@@ -2283,6 +2666,22 @@ the parent's end takes for each helper, and reads the parent again before
 it writes the row: a parent that changed owner, account, login, agent,
 mode or permission since fails the start.
 
+A subsession beside its session is one session wherever sessions are
+counted: its owner's live sessions, the awake limit and the CPU floor, the
+start brakes, the awake time usage is read from, and its parent's busy
+subsessions. Its launch is admitted as any launch is, before it holds its
+place. At the awake limit it waits, and a parent that only lingers sleeps
+for it as for any start that waits; the subsession then takes a VM of its
+own.
+
+A helper, and a session with a helper or a held place, stays awake
+(`heldLocked`, `releaseHoldLocked`): the idle sleep, the memory guard, a
+start that waits at the awake limit, a person's release and the idle and
+timed releases leave both. When a helper's place closes, its last use, as
+the last pass over the sessions sampled it, becomes its session's
+(`forgetHelperLocked`), so the session's release clock does not start from
+before the helper worked in its VM.
+
 A launch with a host reserves no room and creates no sandbox. It makes the
 run's checkout record, which reserves the branch and gets no disk, and then
 `startHelper` (`internal/scheduler/helper_start.go`):
@@ -2306,6 +2705,20 @@ the helper's main process over the VM's, and dials a socket with
 keeper and its bridge run as user 0 in the helper, the agent as the
 session's user. No terminal is opened in a helper.
 
+The scheduler writes a run's session directory through `coordination`
+(`writeFiles`, `removeFile`, `writeCoAuthors`), which tells
+`helperFilesChanged` the run. For a placed helper `sendHelperFiles`
+(`internal/scheduler/helper_files.go`) then reads the whole directory and
+calls `SetHelperFiles`, one call at a time per helper, so the helper ends
+with the last write. A write during a call is sent after it. A call that
+fails is made again after 1 second, doubling to 30, each try under a
+10-second deadline; a directory that cannot be read sends nothing. The
+tries end when the helper's row is `removed`, the guest refuses
+the set or lacks the call, the session's VM is gone or the server stops.
+A server that takes a placed helper up after a restart sends its directory
+once. `captures/` beneath the session directory is not given to a helper,
+and neither is the temporary file of a write (`coord.TempFile`).
+
 The end of the run commits what its tree holds, as a process of the
 helper, and then makes the guest's calls in their order, each under a
 deadline and repeated when the deadline cut it short: `QuiesceHelper`,
@@ -2327,6 +2740,154 @@ the guest does not answer then, the row is moved to `ending` and the run
 is kept as one whose sandbox could not be removed (`destroyPending`): the
 retry of that, and a server that starts, end the place as a helper's and
 never destroy a sandbox by the helper's ID.
+
+The run's branch in the workspace's repository moves only by a publish
+from the parent's checkout: the run has no checkout of its own
+(`gitengine.Engine.PublishHelperBranch` copies the parked commit from the
+parent's VM and moves the branch as a session's publish does). It calls the
+guest's `RefreshObjects` first: the guest packs from its checked copy of
+the checkout's objects, which that call brings up to date, and a park moves
+a ref that is not HEAD, so no snapshot did. The call does not read HEAD, so
+the publish is the same where the session's HEAD names no commit, as after
+`git switch --orphan`. A call that fails, as for an object file the check
+refuses, fails the publish. A guest from before the call answers
+`Unimplemented`, and only then the server asks for the checkout's `Head`
+instead and ignores the answer: that read brings the copy up to date too,
+and fails where HEAD names no commit, so on such a guest nothing of the
+subsession is published until the session's HEAD has a commit. These calls
+and the lookup of the git service share one limit, the engine's step for a
+record of a VM's HEAD (30 s): an end's context has none, and the receive's
+own starts later.
+Three things publish it:
+
+- A report of success or failure by a subsession that stays open
+  (`FinishReported`). `publishHelper` commits what the tree holds, makes
+  `QuiesceHelper` and `Park` without discard, thaws the helper whatever
+  the park answered, records the parked commit on the row and publishes
+  it. The row stays `placed` and the subsession runs on. A commit, park
+  or publish that fails is noted on the subsession with its error and
+  changes nothing of the report. A thaw frees the guest's park markers,
+  so the next report or the end parks again. The commit is the reporting
+  turn's: a publish that gets the helper's lock only after the subsession
+  has a later report or a new turn commits nothing and publishes what the
+  branch holds, as a fetch does. It reads that again once it has found
+  the guest, right before the commit. A server that starts makes the publish
+  again for a subsession that holds a report and no turn since, in case
+  the last server stopped before it did.
+- The parent's `child.fetch`, before it fetches the branch. It makes no
+  commit: the agent may be at work in the tree. When `Park` without
+  discard refuses, because the tree holds files no commit holds, it asks
+  for the park with discard, which lands the branch's commit in the
+  checkout and changes nothing of the tree. The helper is thawed with
+  those files as they were, and the row records nothing left behind. Any
+  other failure of the park, and a park the checkout did not take
+  (`Dropped`, or no head), fails the fetch.
+- Every end that parked a commit, after `RemoveHelper`. A publish that
+  fails there holds no end: the note on the run says the commit is in the
+  parent's checkout and gives the error.
+
+A publish takes the session's lifecycle lock and then the helper's, the
+order of the session's end, and reads the row and the run again under
+them: a helper that an end took meanwhile is left to that end. A pause of
+the session, which would freeze the helper under the publish, waits until
+the helper is thawed, and a publish beside a paused session fails and
+holds nothing still. The session's lock is let go after the thaw: the
+copy of the commit into the workspace's repository runs under the
+helper's lock alone. A second publish of the same subsession holds the
+session's lock while it waits for the helper's, so it waits 30 seconds
+at most: then it fails, saying that another operation on the subsession,
+as an earlier publish still being received, has not finished.
+Finding the guest has the limit an end gives it. What takes the session's
+lifecycle lock waits until the thaw: a pause, a resume, an operator's
+hold, a switch of mode or account, a new conversation and the session's
+end. A prompt to a session that runs takes neither lock and does not
+wait. So that those wait no longer than they must, a publish asks for the
+quiesce and the park once where an end asks three times; the thaw keeps
+its three tries, as a helper it leaves held still is ended. The park, the
+thaw and the write of the row go on when their caller has gone, so a
+fetch whose client went away still thaws the helper; the write has a
+limit of its own. The quiesce and the receive end with their caller.
+A server that stops waits for a report's publish, so the park ends with
+the server too. A stop that cut the park waits for the thaw alone: 90
+seconds when the guest answers none of the three tries. A stop that comes
+once the park has answered waits for the thaw and then for the write of
+the row, which has 30 seconds of its own. The server that starts thaws a
+helper it finds held still and makes the publish again.
+
+A helper that does not thaw after a publish's park answers no prompt, so
+the subsession is ended as interrupted. That end asks the guest for
+nothing (`endIntent.KeepPlace`): the row stays `placed` and the tree as it
+is, with a note on the run, until the session's end commits and parks it
+or a person deletes the subsession. The git engine's record of the run,
+which a publish needs, stays until the session's end has published. That
+end holds the subsession as `holdKept` does, from before the row is
+`removed` until it has discarded the record, so a resume in between is
+answered as still ending and builds no checkout the discard would take.
+A publish's park with discard (a fetch, or a report that is not the
+subsession's own turn) whose helper then does not thaw is written on the
+row as an end's is (`left_behind`), for the session's end, whose park the
+guest answers with that park's answer.
+The two ends take the subsession's lifecycle lock one after the other,
+and the one that runs last discards the record: the subsession's own end
+when it finds the row `removed`, the session's end when it finds the
+subsession's end done.
+
+A subsession that has reported and stays open does not keep its place
+for good. The supervisor's poll (`cleanHelpers`) removes its tree 15
+minutes after its parent's inbox returned the message that carries its
+latest report, or an hour after a report no inbox returned
+(`store.ReportDelivery`); both count again from a person's use of the
+subsession. A subsession that was sent a message since that report, or
+whose agent works, has a new instruction and is left alone, and so is
+one beside a session that is paused, asleep, ending or held, or a
+helper whose environment the VM's record does not hold: no commit can be
+started in it, so a cleanup could leave its files behind. The poll
+waits for nothing: where another operation holds the session's lifecycle
+lock or the subsession's, as the publish of a report does until the
+workspace's repository has its commit, the subsession is looked at again
+at the next poll. Each look that leaves the tree of a subsession that has
+reported writes one debug line with the reason:
+`scheduler: a subsession's tree is kept at this look`. The cleanup has
+two steps:
+
+1. It publishes as a report does, with the helper thawed after the park.
+   A commit, park or publish that fails leaves the subsession running as
+   it was, and the next cleanup of it waits an hour from that look. The
+   publish takes time, so the subsession is judged again after it, with
+   the report's delivery read again: one whose report was read meanwhile,
+   that was sent a message, was used or whose agent works keeps its
+   tree, and no release is recorded.
+2. It records a release of the subsession's sandbox (`endKindReleasing`),
+   which a restart goes on with. The release stops the agent and ends
+   the helper without discard, and asks for the publish of the parked
+   commit before `CopyHelperHome` and `RemoveHelper`
+   (`helperEnder.parked`): a publish that fails holds it with the helper
+   held still, to be tried again as an end is. It counts no tries and
+   never parks with discard. Where the session ends while the release
+   waits for that next try, the session's end ends the helper by its
+   ordinary rules, below. It parks the commit on the subsession's branch
+   in the session's checkout, or, where the session moved or removed its
+   copy of that branch, under
+   `refs/cloudfield/helpers/<run>/<incarnation>/<branch>`, and the note
+   on the subsession says where the commit is and whether it was
+   published. That checkout lasts as long as the session's end keeps it.
+   The release's next try finds the row `removed`.
+
+The release also clears the conversation the run records and notes why:
+the agent kept it in the helper's home, which `CopyHelperHome` copied
+into the session's, and the subsession's next sandbox is its own. The
+row is then `removed`, the place free, and the run open with no sandbox
+(`sandbox_released_at`) and
+no helper on its record. It is still its parent's subsession: no outcome
+is written and the parent waits on. A message sent once the release is
+done is held for the agent the next sandbox starts.
+
+From there the subsession is a session like any other whose sandbox was
+released. Its next start goes through the ordinary admission and gives it
+a VM of its own on its published branch, with a new conversation; it is
+not placed beside its session again. It outlives its session's end only
+while it stays open: the children service stops or closes an attached
+subsession with its parent (`internal/children/dispatch.go`).
 
 The end of a session ends each helper in its VM first, the same way and
 before the VM is frozen or saved. An end that saves the session's work
@@ -2357,16 +2918,19 @@ A saving end leaves nothing of a helper behind while it has tries left
   more after a thaw. Refused again, the helper takes no process, and the
   end parks the tree as it is: the guest parks a tree that was never cut
   as empty, and refuses one that holds uncommitted files.
-- A commit git ends with an error, and a park the guest refuses, end the
+- A commit git ends with an error, a commit the VM starts no process
+  for (`runtime.ErrValuesChanged`), and a park the guest refuses, end the
   try with nothing left behind. The end tries again with the backoff of
   every end and counts these tries on their own, for each helper
-  (`unsaved` and `unsaved_of` in the end's record). A call that did not
-  reach the guest, or that its limit cut short, repeats without being
-  counted and is never followed by a park with discard. After six
-  counted tries the end goes on: it parks with discard, the row records
-  that (`left_behind`), and the note on the subsession names the commit
-  its branch is at and says what was not kept: the files the tree held
-  uncommitted, and the commits its branch did not hold. A later try that
+  (`unsaved` and `unsaved_of` in the end's record). Any other call that
+  did not reach the guest, or that its limit cut short, repeats without
+  being counted and is never followed by a park with discard. After six
+  counted tries the end goes on: it parks with discard. A tree that
+  holds nothing beyond its branch is parked whole and nothing is lost.
+  For any other the row records the loss (`left_behind`), and the note
+  on the subsession names the commit its branch is at and says which
+  kinds of work were not kept, without file names: files the tree held
+  uncommitted, and commits its branch did not hold. A later try that
   finds the helper gone writes the same note from the row. So does one
   that parks again with the helper never thawed: until a thaw the guest
   answers a park with what the earlier park of that quiesce answered,
@@ -2405,30 +2969,309 @@ process in the helper (`endHelpersBeside`):
 - The end of a subsession beside a paused session waits, and is due as
   soon as the session is resumed or its own end has removed the helper.
 
-A commit is started only in a helper this server started: the environment
-a helper's processes get is held by that server. The end of a helper an
-earlier server started parks with discard at once, with the same note.
+A commit is started only in a helper whose environment the VM's record
+holds (`helper_env`): the VM runtime starts no process in any other. The
+end of a helper without it parks with discard at once, with the same note.
 
-While a row is not `removed`, its host cannot change owner (`run.handoff`
-refuses), and neither the host nor the helper is put to sleep or released
-while idle. The host and the helper also refuse what would move or rebuild
+A pause of one subsession beside its session freezes that helper's group
+alone (`FreezeHelper`, through the runtime's `Pause` for a helper's ID),
+and its resume thaws it. The session and the other helpers run on, and
+the session stays held awake for it. A pause and the thaw of a resume
+take the session's lifecycle lock and then the subsession's, as a
+publish, a cleanup and the session's end do. The helper's start, its own
+end, recovery, the proof of a pause and what a resume does after the
+thaw take the subsession's lock alone.
+
+- The fact is the subsession's own record (`paused` in its run record),
+  as for a session with a VM of its own, so messages, prompts, exec and
+  the awake count treat it as they treat any paused session. The guest
+  keeps a freeze only in memory: a server that starts freezes a helper
+  its record reads as paused where it thaws any other.
+- The wait for the subsession's lock, with the session's held, ends
+  after 30 seconds. The steps a pause or a resume then makes, to the
+  guest's freeze or thaw, share one context of 60 seconds. That is no
+  cap on how long the locks are held: after the thaw a resume recovers
+  the session's terminals and, when the server holds no connection to
+  the agent, opens one, which has its own limit. What tells of a pause
+  or a resume that is done is published on the caller's context.
+- A freeze that fails leaves the record reading running, as for a
+  session with a VM of its own. If the guest froze the group and its
+  answer did not arrive, a second pause and then a resume set it
+  right. A resume whose thaw fails leaves the record paused, and the
+  next resume thaws.
+- A pause or a resume is refused while the session is paused, with that
+  pause, or the operator's hold behind it, as the reason: the whole VM
+  stands still then. The subsession's own record reads as it did, so a
+  client shows no pause of its own for it. Exec and a side question in
+  it are refused as for a paused session, and its queue offers no
+  prompt for delivery now. The session's resume leaves a helper paused
+  on its own frozen, and so does an operator's release of the session.
+- A publish and a cleanup end with a thaw, so neither runs for a paused
+  subsession: a report's publish and a fetch say it is paused, for its
+  parent to ask for a resume. A member's resume counts as a use, so the
+  cleanup's clock starts again there. The release of an operator's hold
+  thaws without one, and the clock runs on from the last use.
+- Its end and its session's end find that no commit starts in a frozen
+  helper, thaw it, commit and go on in the order above, whoever paused
+  it. A delete ends what is left of an ended run's place with no
+  commit: the helper is quiesced and its tree parked as it stands. It
+  thaws only where the order above does, after a quiesce that failed.
+- A VM that stops under a paused subsession ends the session, as under
+  any helper, and that end boots the VM only to end the helpers: no
+  process of a helper outlives the boot, so none runs while its record
+  reads paused.
+
+While a row is not `removed`, neither its host nor its helper changes owner
+(`run.handoff` refuses), and neither is put to sleep or released while
+idle.
+
+A handoff of the helper's run moves it out of the VM first
+(`MoveHelperOut`, `internal/scheduler/helper_move.go`), on a server started
+with `-shared-helpers`:
+
+- The handler makes its checks under the lock a handoff takes
+  (`authorizationMu`), lets go of that lock, asks for the move, takes it
+  again and makes every check again before it changes the owner. A handoff
+  its first checks refuse moves nothing. The move takes the session's
+  lifecycle lock and then the subsession's, which a change of account
+  holds while it waits for `authorizationMu`. The read lock on the
+  workspace that every guarded call holds stays held during the move.
+- The move is a cleanup without its clock. It publishes as a report does,
+  with a commit of what the tree holds. A publish that fails refuses the
+  handoff and leaves the subsession beside its session: running, unless
+  the thaw after the park failed, which ends the subsession as
+  interrupted with its place kept, as for any publish. The move then
+  records the same release, whose note says the handoff was asked for.
+  The run is open with no sandbox, and its next start is a sandbox of its
+  own, on the home and login it was launched with. Its conversation goes
+  with it where the agent keeps one as files (below); otherwise it is a
+  new one.
+- A subsession that is paused, or that an operator holds, and one beside a
+  session that is held, is not moved, and the handoff is refused with that
+  reason. The holds, and that the session still runs, are read again
+  after the publish, which lets go of the session's lock at its thaw: one
+  that landed meanwhile refuses the handoff and no release is recorded.
+  A hold, a pause or a stop of the session's VM that lands after that
+  read finds a release like a cleanup's: its try fails or waits, the
+  handoff is answered as below, and a resume of the session or its end
+  makes the next try due.
+- The move has five minutes in all, counted from before it takes the two
+  locks; the publish and the release share them. They do not cut a park
+  or a thaw short, which go on without the caller. A release that has not
+  ended by then is answered with "still being moved out". One whose try
+  failed waits for its next try, normally 15 minutes later at first; a
+  resume of the session or the session's end makes it due at once. It is
+  answered with that try's error and the time of the next:
+  "is not out of the sandbox of session ... yet: ...; Cloudfield tries
+  again from ...; hand it off again once it is out", or "its next try is
+  due now" in place of the time. Both have the code `unavailable`.
+- A handoff asked for while a release is recorded and not done gets the
+  same answer and asks the guest for nothing. The run's record is asked
+  for that, not the row: the release closes the row before it has cleared
+  the conversation, and the row goes when its session is deleted. A
+  server that starts answers once it has taken up the sessions the last
+  one left. The release goes on, also after a restart, and the handoff
+  made once it is done finds a session with no place.
+- The release records why it was made, in its stored reason and in the
+  note on the subsession. No change of owner that was asked for is kept:
+  a server that stops between the release and the change of owner leaves
+  the run with its owner, and the next server hands nothing over on its
+  own.
+
+The conversation of a moved helper. A helper writes its conversation in
+its own layer, and `CopyHelperHome` copies it into the session's home in
+the session's VM, where the helper's next sandbox, a VM of its own, never
+reads. For an agent that names a conversation's files
+(`harness.Profile.ConversationFiles`) the move's release therefore keeps
+them (`internal/scheduler/helper_conversation.go`). Of those agents only
+Claude Code runs beside a session today (`helperStateOf`):
+
+- Before `RemoveHelper`, on every try, `ReadHelperConversation` streams
+  the regular files of the quiesced helper's layer that match the agent's
+  patterns for the recorded conversation id. It follows no link, takes
+  only files of the home's owner, and fails over the copy's 4096 entries,
+  over 64 MiB or after a minute. It changes nothing in the VM. A cleanup's release makes
+  no such call, and neither does a server started without
+  `-shared-helpers`; only the release's recorded reason tells the two
+  releases apart after a restart.
+- The scheduler writes what it gets beneath
+  `<state>/kept-conversations/<run>/files`, mode 0700, in place of what
+  an earlier try kept. The directory's name is the run's id. Every path
+  the guest sent is checked as a clean relative one, each file is made
+  anew with mode 0600 through an `os.Root`, and the bytes are counted on
+  the host. `kept.json` beside the files records the conversation id and
+  the run's home member, account member and login.
+- A read that fails, a guest from before the call (`Unimplemented`), a
+  limit passed or no matching file keeps nothing: the release goes on,
+  clears the conversation as a cleanup does, and a note on the run has
+  the error. With the files kept the release leaves the recorded
+  conversation as it is. A try that finds the tree removed keeps what the
+  try before it kept.
+- At the run's next start, once its VM is up and before its agent is
+  started (`startRunContainer`, before the keeper), `returnConversation`
+  compares `kept.json` with the run as it starts. On the same home
+  member, account member, login and conversation id it sends the files
+  with `WriteHomeFiles`, which writes them beneath the home as the home's
+  owner, files 0600 and new directories 0700, follows no link and
+  replaces nothing. The guest serves the call to the host only, as it
+  does every guest call, and does not know whether an agent already runs
+  in the VM: the scheduler makes it at that one point only, before the
+  agent.
+- The start keeps the recorded conversation only when every kept file
+  was written by that call. On any difference in `kept.json`, a file the
+  home held already, an error or a guest from before the call, the kept
+  directory is removed, a note has the reason, and the start clears the
+  conversation as the rebuild of any Isolated session does
+  (`startRebuilt`).
+- The write has a minute. One that fails while the start goes on is a
+  failure as above. One that the start's own end cut short, its limit or
+  a stop, leaves the kept directory for the next start and writes no
+  note.
+- The directory is removed once the start that wrote the files is
+  recorded as done, after its open was tried: a restore the agent
+  refuses leaves the sandbox up for a person's choice, with the files in
+  its home. A start that fails before the record leaves the directory
+  for the next start. A server that starts and takes up the session's
+  own running sandbox removes it, whether the record says the start's
+  agent had started or names no start; one that undoes a start whose
+  agent had not started leaves it, as it does for a session with no
+  sandbox. It is also removed when the run's record goes (its end or its
+  deletion), and by the scratch sweep once it is an hour old and its run
+  has ended or is not in the store.
+
+The session's own handoff stays refused while a row beside it is not
+`removed`. The host and the helper also refuse what would move or rebuild
 the VM (`sharedVMRefusalLocked`): a mode switch, a change of account and
 the start of a new sandbox. A server that starts reads the live rows
 before it takes up any session (`readLeftHelpers`), so these hold after a
 restart too. A person's pause of the host freezes its helpers with it.
-What a helper sends leaves by the VM's network device under the VM's
-address, so the host's egress rules and proxy check and note it as the
-session's.
+What a helper sends leaves by the VM's network device, so the host's
+egress rules hold for it as for the session, and under
+[the helper's own address](#a-helpers-address), so the proxy checks and
+notes it as the subsession's.
 
-A server that starts takes up no helper again. It quiesces each one whose
-guest answers and moves its row to `ending`, ends the run as interrupted,
-and leaves the tree, so the place stays taken. A helper whose start had
-not finished is ended instead, once every session is taken up, so that the
-guest of a session that runs is asked: the server ends each place it read
-as live whose row is still `starting`, whatever became of its run, and one
-that stops before that ends them at its next start. Until every session is
-taken up, an end beside a session that is not there yet waits. The end of
-the host then parks what the helper had committed and removes it.
+Two things outlive the server for a helper besides its row. The VM's
+record (`vm.json`) holds, under `helper_env`, the environment of each
+helper's main process, beside the session's own. The run's record in the
+scheduler's state directory holds the host (`helper_host`) and the host
+socket each of the helper's ports reaches (`helper_links`).
+
+The record of a team's VM holds no value of a variable its spec names in
+`SecretEnv` (`namedValues`), and none of a helper's secret variable
+either (`helperEnv`). A helper's secret variables are the workspace's
+secrets as they are at its start, less the names the server sets
+(`ServerSets`). Each pair of the helper's environment is kept in one of
+three ways:
+
+- A pair that is the VM's own, under a name the VM's spec named, is kept
+  by name alone. Each process of the helper gets the value with the VM's
+  environment (`engine.env`), also after a restart.
+- A secret variable of the helper with another value than the VM's, or
+  one the VM keeps no value of, is refused with an error that names the
+  variable.
+- A pair with another value under a name the VM's spec named, which the
+  helper does not call secret, is kept as given, as the record of any
+  other VM keeps it. By the workspace's list at that start it is a plain
+  variable of the workspace or of the agent's profile, or a value the
+  server sets. It replaces the VM's value in the helper's processes.
+
+A variable the VM's spec named that the helper's environment does not
+hold reaches the helper with the VM's value, as it reaches the session's
+own processes. The record of a VM of no team keeps a helper's environment
+whole.
+
+The comparison is made twice. The placement asks first (`HelperValues`,
+which writes nothing) with the variables the start builds from the
+workspace and the agent's profile (`explicitEnvironment`), so a
+subsession the record would refuse takes a VM of its own.
+`StartHelperMain` compares the whole environment, and its comparison and
+write are one step under the record's lock. The start's environment holds
+settings the placement does not see: the cache defaults such as `GOCACHE`
+where the workspace sets none (`applyCacheEnvironment`), the install
+prefixes, the proxy of an Isolated session, the signing socket
+(`SSH_AUTH_SOCK`), the session's own variables, the agent's launch
+settings, `HOME`, `TERM`, `PATH` and the model's launch variables.
+
+The start refuses only when the final pair under a name the helper calls
+secret differs from the VM's, so the two comparisons can disagree for a
+secret under a name the start then sets, in both directions:
+
+- `HTTPS_PROXY` as a secret of an Isolated session is compared at the
+  placement by its stored value against the proxy the VM runs with. The
+  subsession takes a VM of its own although the start would agree.
+- `PATH` as a secret equal to the value the VM runs with passes the
+  placement. The start puts the home's `.local/bin` before it again, so
+  the final pair differs and the start is refused.
+- `TERM` as a secret is replaced by the start's own value, so a change
+  of it between the two reads refuses nothing.
+
+A secret under any other name that changes between the placement and the
+start refuses that start.
+
+A team's VM whose data disk no longer holds its values as written, or
+has no such file, starts no process (`runtime.ErrValuesChanged`), so no
+commit runs in a helper beside its session. A saving end counts that try
+as it counts one git refused, by the rule under the end's order above. A
+cleanup counts no tries: one whose VM's values change between its
+publish and its commit repeats until the subsession or its session ends.
+
+A server that starts takes up the sessions first and reads, from the rows
+that are not `removed`, which runs are helpers beside each. It then takes
+up each helper whose row is `placed` and whose host runs
+(`recoverHelper`): it links the sockets again from the run's record,
+attaches to the main process and reaches the agent's keeper. The guest
+is asked to thaw the helper, which a publish the last server did not
+finish may have left held still, or to freeze one its record reads as
+paused; finding the guest and that call have the limits an end gives
+them. A helper taken up is then sent
+[its session directory](#a-helpers-session-directory) once; a failed send
+does not undo the attach, and the server tries again after a failure a
+later try may not meet. A helper it cannot
+take up, because the host is paused, asleep or ending, the links fail or
+the keeper or the guest does not answer, ends as interrupted by the end
+above, which parks its work and frees the place, and waits while the
+guest does not answer. An end the last server left waiting is taken over
+as it was recorded; the session's end knows it as the end of the helper
+in its VM by the helper's ID, ends the helper under that run's lock and
+makes the waiting end due.
+
+The VM runtime starts no process of a helper whose environment the VM's
+record does not hold (`ErrNoHelperEnv`), so none ever gets the VM's own
+environment, which names the session. A helper placed by a server from
+before these were stored has no `helper_env` and no `helper_links`: the
+starting server writes `helper_host` into the run's record from the row,
+moves the row to `ending` and ends the run as interrupted. That end
+starts nothing in the helper, so it commits nothing and parks what the
+helper had committed; files it had not committed are not kept, so that
+they do not hold the end, and a note on the subsession says so.
+
+A launch the last server did not finish left a row and no record of a
+sandbox. The starting server ends that helper once its session is taken
+up, as a failed start is ended: no subsession worked in its tree, so
+nothing is committed and a tree the checkout cannot take is left behind.
+It also ends each place it read as live whose row is still `starting`,
+whatever became of its run (`endLeftStarts`), so a server that stopped
+before it ended such a place ends it at its next start. Until every
+session is taken up, an end beside a session that is not there yet waits.
+A run whose record cannot be read and whose row is `placed` or `ending`
+is not such a start: the run ends as interrupted, its helper is held
+still where the guest answers, and the row and the tree stay for the
+session's end, which commits and parks the tree. Where the server took up
+neither that run nor its session and the session has ended, no end is
+left to close the place: `closeLostPlace` closes that life of it once
+every session is taken up, where the runtime knows no VM of the session
+any more, and a note on the subsession says its work went with the
+sandbox. A row it cannot read the session of stays. So does one whose
+session's VM the runtime still knows, as the helper may be in it: the
+same start takes up that session's end, which ends the helper and then
+removes the VM.
+
+A server that starts over a VM that stopped gives its session, where it
+has a row that is not `removed`, the end that boots the VM, with the
+outcome and reason of a lost sandbox, and does not remove the VM
+unbooted (`finishRecoveredExit`). An end of the helper's own that waited
+on the stopped VM is due as soon as the session's end has removed the
+helper.
 
 A run whose row is not `removed` is not opened again in a sandbox of its
 own: `run.resume` refuses and names the two ways to end the place, the end

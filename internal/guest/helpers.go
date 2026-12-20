@@ -2,7 +2,10 @@ package guest
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"net/netip"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
@@ -94,6 +97,9 @@ type HelperSpec struct {
 	// mode.
 	RootPrivate []string
 	UID, GID    int
+	// Address, when valid, is the address the helper's packets leave the
+	// VM under, which the host routes to the VM.
+	Address netip.Addr
 }
 
 // HelperSample is what one helper's cgroup and trees hold.
@@ -118,6 +124,9 @@ func (c *Client) StartHelper(ctx context.Context, spec HelperSpec) error {
 		Helper: spec.Ref.proto(), Uid: uint32(spec.UID), Gid: uint32(spec.GID),
 		Private: spec.Private, Overlay: spec.Overlay, Seed: spec.Seed, Through: spec.Through, Conversations: spec.Conversations,
 		RootPrivate: spec.RootPrivate,
+	}
+	if spec.Address.IsValid() {
+		req.Address = spec.Address.String()
 	}
 	for _, l := range spec.Loopbacks {
 		req.Loopbacks = append(req.Loopbacks, &guestpb.HelperLoopback{Port: uint32(l.Port), Path: l.Path})
@@ -154,6 +163,19 @@ func (c *Client) QuiesceHelper(ctx context.Context, ref HelperRef) error {
 	return nil
 }
 
+// SetHelperFiles makes files the files of the helper's session directory:
+// one that is not among them is removed.
+func (c *Client) SetHelperFiles(ctx context.Context, ref HelperRef, files []HelperFile) error {
+	req := &guestpb.SetHelperFilesRequest{Helper: ref.proto()}
+	for _, f := range files {
+		req.Files = append(req.Files, &guestpb.HelperFile{Path: f.Path, Data: f.Data})
+	}
+	if _, err := c.api.SetHelperFiles(ctx, req); err != nil {
+		return fmt.Errorf("guest: set the files of helper %s: %w", ref.Run, err)
+	}
+	return nil
+}
+
 // HelperCopy is what CopyHelperHome did, by path in the VM: the files the
 // VM holds from the helper, those it held from someone else and kept, and
 // what was refused, each with its reason. Dropped is a copy that stands
@@ -178,6 +200,62 @@ func (c *Client) CopyHelperHome(ctx context.Context, ref HelperRef, discard bool
 		out.Refused[r.GetPath()] = r.GetReason()
 	}
 	return out, nil
+}
+
+// MaxConversationBytes bounds the files of one conversation that
+// ReadHelperConversation sends and WriteHomeFiles takes.
+const MaxConversationBytes = 64 << 20
+
+// ReadHelperConversation gives take the regular files of a quiesced
+// helper's layer that match patterns, paths relative to the helper's home:
+// a call with a path starts that file, those that follow without one carry
+// more of it. Nothing take got is whole unless the call returns nil.
+func (c *Client) ReadHelperConversation(ctx context.Context, ref HelperRef, patterns []string, take func(path string, data []byte) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream, err := c.api.ReadHelperConversation(ctx, &guestpb.ReadHelperConversationRequest{Helper: ref.proto(), Patterns: patterns})
+	for err == nil {
+		var chunk *guestpb.HomeFileChunk
+		if chunk, err = stream.Recv(); errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err == nil {
+			if takeErr := take(chunk.GetPath(), chunk.GetData()); takeErr != nil {
+				return takeErr
+			}
+		}
+	}
+	return fmt.Errorf("guest: read the conversation of helper %s: %w", ref.Run, err)
+}
+
+// WriteHomeFiles writes the files that files sends, each started by a call
+// with its path relative to home, beneath the directory home of the VM as
+// that directory's owner. It replaces nothing: kept lists the files the
+// home held already. The caller sends it before the session's agent
+// starts. A failed call leaves none of its files.
+func (c *Client) WriteHomeFiles(ctx context.Context, home string, files func(send func(path string, data []byte) error) error) (written, kept []string, err error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream, err := c.api.WriteHomeFiles(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("guest: write files beneath %s: %w", home, err)
+	}
+	first := home
+	err = files(func(path string, data []byte) error {
+		chunk := &guestpb.WriteHomeFilesChunk{Home: first, File: &guestpb.HomeFileChunk{Path: path, Data: data}}
+		first = ""
+		return stream.Send(chunk)
+	})
+	// A send that failed with io.EOF means the call ended; its status
+	// comes with the reply.
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, nil, err
+	}
+	reply, err := stream.CloseAndRecv()
+	if err != nil {
+		return nil, nil, fmt.Errorf("guest: write files beneath %s: %w", home, err)
+	}
+	return reply.GetWritten(), reply.GetKept(), nil
 }
 
 // RemoveHelper ends a quiesced helper and removes what StartHelper made.

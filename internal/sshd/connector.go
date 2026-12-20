@@ -131,6 +131,10 @@ func (s *Server) ConnectorAccountGrant(ctx context.Context, account edgeproto.Ac
 	if err = s.checkReviewer(account, m); err != nil {
 		return ConnectorGrant{}, "", err
 	}
+	// A member who signs in to authorize a connector uses the server (Use).
+	s.mu.Lock()
+	s.lastUse = time.Now()
+	s.mu.Unlock()
 	return ConnectorGrant{Member: m.ID, Provider: account.Provider, Subject: account.Subject}, cmp.Or(m.DisplayName, string(m.ID)), nil
 }
 

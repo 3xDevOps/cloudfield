@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
+	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/3xDevOps/cloudfield/internal/provision"
 )
 
 // The operator commands work on the data directory's database and are
@@ -23,10 +26,12 @@ import (
 // connections already open.
 //
 // They list, remove and block, and lift the edge's own refusals. None
-// grants: no command approves a device, records an owner or admits an
-// account to a server, so the edge's operator has no way to let anyone in
-// that the servers did not. TestOperatorCommandsOnlyRemoveAndBlock holds
-// the list.
+// grants: no command approves a device or admits an account to a server,
+// so the edge's operator has no way to let anyone in that the servers did
+// not. Both provision and provision-install require a signed owner
+// statement. Only the latter also records a receipt. The server takes
+// that owner only with its own statement naming the same id and account.
+// TestOperatorCommandsOnlyRemoveAndBlock holds the list.
 
 func serversUsage() string {
 	return fmt.Sprintf(`usage: %s servers <command> [--data <dir>] [<server id>]
@@ -38,6 +43,9 @@ commands:
   unblock <id>       accept the server id again
   accept-unsigned <id>
                      accept unsigned control messages from the server again
+  provision [--anchor <key>] <order file>
+                     record the server a signed order names as claimed by the
+                     account it names, before that server first connects
 `, commandName)
 }
 
@@ -66,6 +74,7 @@ var serverCommands = map[string]adminCommand{
 	"block":           {arg: checkServerID, run: blockServer},
 	"unblock":         {arg: checkServerID, run: unblockServer},
 	"accept-unsigned": {arg: checkServerID, run: acceptUnsigned},
+	"provision":       {arg: checkOrderFile, anchored: provisionServer},
 }
 
 var accountCommands = map[string]adminCommand{
@@ -76,7 +85,16 @@ var accountCommands = map[string]adminCommand{
 }
 
 func servers(args []string, getenv func(string) string, out io.Writer) error {
-	return admin("servers", serversUsage(), args, getenv, out, serverCommands)
+	usage := serversUsage()
+	if getenv(receiptsEnv) == "1" {
+		usage += receiptUsage
+		if len(args) > 0 {
+			if want, ok := receiptCommands[args[0]]; ok {
+				return receiptCommand(args, want, getenv, out)
+			}
+		}
+	}
+	return admin("servers", usage, args, getenv, out, serverCommands)
 }
 
 func accounts(args []string, getenv func(string) string, out io.Writer) error {
@@ -84,10 +102,12 @@ func accounts(args []string, getenv func(string) string, out io.Writer) error {
 }
 
 // adminCommand is one operator command. arg, when set, checks the single
-// argument the command takes.
+// argument the command takes. A command with anchored instead of run also
+// takes --anchor, the operator anchor.
 type adminCommand struct {
-	arg func(string) error
-	run func(ctx context.Context, s *edgestore.Store, arg string, out io.Writer) error
+	arg      func(string) error
+	run      func(ctx context.Context, s *edgestore.Store, arg string, out io.Writer) error
+	anchored func(ctx context.Context, s *edgestore.Store, arg string, anchor ed25519.PublicKey, out io.Writer) error
 }
 
 func admin(group, usage string, args []string, getenv func(string) string, out io.Writer, cmds map[string]adminCommand) error {
@@ -102,6 +122,10 @@ func admin(group, usage string, args []string, getenv func(string) string, out i
 	}
 	fs := flag.NewFlagSet(commandName+" "+group+" "+args[0], flag.ContinueOnError)
 	dataDir := fs.String("data", dataDirDefault(getenv), "data directory of the edge")
+	var anchor string
+	if cmd.anchored != nil {
+		fs.StringVar(&anchor, "anchor", getenv(anchorEnv), "the operator anchor: the root public key orders are checked under, unpadded base64url")
+	}
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -118,12 +142,26 @@ func admin(group, usage string, args []string, getenv func(string) string, out i
 			return err
 		}
 	}
+	run := cmd.run
+	if cmd.anchored != nil {
+		if anchor == "" {
+			return fmt.Errorf("%s %s %s is off: this edge has no operator anchor; set %s or --anchor to the root public key its orders are signed under",
+				commandName, group, args[0], envname.New(anchorEnv))
+		}
+		key, err := provision.ParseKey(anchor)
+		if err != nil {
+			return fmt.Errorf("operator anchor: %w", err)
+		}
+		run = func(ctx context.Context, s *edgestore.Store, arg string, out io.Writer) error {
+			return cmd.anchored(ctx, s, arg, key, out)
+		}
+	}
 	s, unlock, err := openStore(*dataDir)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	return errors.Join(cmd.run(context.Background(), s, arg, out), s.Close())
+	return errors.Join(run(context.Background(), s, arg, out), s.Close())
 }
 
 // openStore opens the database of an existing edge, and returns it with
@@ -252,6 +290,49 @@ func unblockServer(ctx context.Context, s *edgestore.Store, id string, out io.Wr
 		return err
 	}
 	_, err = fmt.Fprintf(out, "unblocked server %s\n", id)
+	return err
+}
+
+// anchorEnv names the operator anchor as envname reads it, under its
+// CLOUDFIELD_ name. Without it servers provision is refused.
+const anchorEnv = "AETHER_EDGE_OPERATOR_ANCHOR"
+
+func checkOrderFile(path string) error {
+	if path == "" {
+		return errors.New("the order file's path is empty")
+	}
+	return nil
+}
+
+// provisionServer records the server the order at path names as claimed
+// by the account it names. The order is a provisioning file: only its key
+// certificates and owner statement are read, and they are checked under
+// anchor, never under the anchor the file itself carries. The record
+// keeps the statement's server id and account only.
+func provisionServer(ctx context.Context, s *edgestore.Store, path string, anchor ed25519.PublicKey, out io.Writer) error {
+	order, err := provision.Read(path)
+	if err != nil {
+		return err
+	}
+	st, err := order.Verify(anchor, time.Now())
+	if err != nil {
+		return err
+	}
+	id, owner := st.ServerID, st.Owner.Provider+":"+st.Owner.Subject
+	err = s.ProvisionServer(ctx, id, st.Owner, time.Now())
+	switch {
+	case errors.Is(err, edgestore.ErrNoAccount):
+		return fmt.Errorf("account %s has never signed in at this edge, so it can own no server here; it signs in first", owner)
+	case errors.Is(err, edgestore.ErrAccountBlocked):
+		return fmt.Errorf("account %s is blocked at this edge; lift it with: %s accounts unblock %s", owner, commandName, owner)
+	case errors.Is(err, edgestore.ErrServerBlocked):
+		return fmt.Errorf("server %s is blocked at this edge; lift it with: %s servers unblock %s", id, commandName, id)
+	case errors.Is(err, edgestore.ErrHasOwner):
+		return fmt.Errorf("server %s already has a record at this edge that is not a provisioned server of %s; see it with: %s servers list", id, owner, commandName)
+	case err != nil:
+		return err
+	}
+	_, err = fmt.Fprintf(out, "server %s is recorded as claimed by %s (owner statement %s); it takes that owner when it connects with an owner statement that names the same account\n", id, owner, st.StatementID)
 	return err
 }
 

@@ -86,6 +86,7 @@ var connectorMethodScopes = map[string][]string{
 	protocol.MethodRunResume:           scopeWrite,
 	protocol.MethodRunWake:             scopeWrite,
 	protocol.MethodRunReview:           scopeWrite,
+	protocol.MethodRunReviewFinished:   scopeWrite,
 	protocol.MethodRunProtect:          scopeWrite,
 	protocol.MethodRunArchive:          scopeWrite,
 	protocol.MethodMemoryAdd:           scopeWrite,

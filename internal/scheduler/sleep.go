@@ -15,7 +15,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -620,9 +619,10 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 		}
 	}
 	if errors.Is(err, errLeftMemory) {
-		if awake, err = s.admitWake(ctx, domain.StartAsk{
+		ask := domain.StartAsk{
 			Run: entry.runID, Member: run.HomeMember(), Unattended: ctx.Value(unattendedWake{}) != nil || ctx.Value(autoWake{}) != nil,
-		}); err != nil {
+		}
+		if awake, err = s.admitWake(ctx, ask); err != nil {
 			return woke{}, err
 		}
 		s.mu.Lock()
@@ -636,6 +636,7 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 		}
 		s.mu.Lock()
 		entry.admitting = false
+		counted := entry.asleepRunning && !entry.asleepHalted
 		s.mu.Unlock()
 		if err != nil {
 			if IsCapacityRefusal(err) {
@@ -644,7 +645,19 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 			return woke{}, err
 		}
 		runtime.Step(ctx, "admission")
-		how, err = s.startAsleep(ctx, entry, false)
+		how, err = s.startAsleep(ctx, entry, counted)
+		if errors.Is(err, errLeftMemory) {
+			// The retry reused the running VM's place. Its exit means
+			// a cold start must compete for a place of its own.
+			s.mu.Lock()
+			entry.asleepRunning, entry.asleepHeld = false, false
+			s.mu.Unlock()
+			awake.release()
+			if awake, err = s.admitWake(ctx, ask); err != nil {
+				return woke{}, err
+			}
+			how, err = s.startAsleep(ctx, entry, false)
+		}
 	}
 	if err != nil {
 		if errors.Is(err, runtime.ErrNotFound) {
@@ -721,6 +734,7 @@ func (s *Scheduler) recordAwake(entry *supervised) error {
 		entry.asleepSince, entry.memorySaved, entry.loadErr, entry.endedBefore = asleepSince, memorySaved, loadErr, endedBefore
 		return fmt.Errorf("record the wake: %w", err)
 	}
+	entry.asleepRunning, entry.asleepHeld, entry.asleepHalted = false, false, false
 	if !entry.memorySavedAt.IsZero() && !asleepSince.After(entry.memorySavedAt) {
 		entry.lastMemorySave = domain.HeldSpan{From: entry.memorySavedAt, To: entry.quietFrom}
 		entry.memorySavedAt = time.Time{}
@@ -1234,7 +1248,6 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 	since := time.Now().UTC()
 	cid := entry.containerID
 	enhanced := entry.acp && entry.launchMode == domain.LaunchACP
-	overLimit := entry.diskAtSleep
 	yielding := entry.yielding
 	s.mu.Unlock()
 	saver, saving := s.saver(cid)
@@ -1274,13 +1287,6 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 			slog.Warn("scheduler: keep a session awake whose work could not be read", "run", run, "error", probeErr)
 		}
 		return errStayAwake
-	}
-	// A mark the sidecar kept across a restart waits for this server's first
-	// measure, which drops it if the sandbox shrank under the limit.
-	if parts, measured := s.lastDiskUse(entry); overLimit && measured {
-		s.endSleep(entry, false)
-		s.releaseForDisk(entry, fmt.Sprintf(diskReachedReason, protocol.DiskSize(parts.Own()), protocol.DiskSize(s.diskLimit())))
-		return nil
 	}
 	vms, pauses := s.cfg.Runtime.(runtime.HaltRuntime)
 	pauses = pauses && saving && s.vmUnloadAfter() > 0
@@ -1388,30 +1394,41 @@ func (s *Scheduler) stopSleeping(ctx context.Context, entry *supervised) error {
 	return nil
 }
 
-// settleUnstopped looks again at each sleeping container whose stop
-// failed: one that has exited since no longer holds an awake session.
+// A stop or halt can complete after the caller gave up. Check only
+// those sleepers, outside admission, and never across another wake.
 func (s *Scheduler) settleUnstopped(ctx context.Context) {
 	s.mu.Lock()
 	var unstopped []*supervised
 	for _, e := range s.runs {
-		if e.asleepUnstopped && !e.asleepSince.IsZero() {
+		if e.sleepingButRunningLocked() {
 			unstopped = append(unstopped, e)
 		}
 	}
 	s.mu.Unlock()
 	for _, e := range unstopped {
-		s.mu.Lock()
-		cid, since := e.containerID, e.asleepSince
-		s.mu.Unlock()
-		info, err := s.cfg.Runtime.Inspect(ctx, cid)
-		if err != nil && !errors.Is(err, runtime.ErrNotFound) || err == nil && !info.Exited {
+		if !e.lifecycleMu.TryLock() {
 			continue
 		}
 		s.mu.Lock()
-		if e.asleepSince.Equal(since) {
-			e.asleepUnstopped = false
-		}
+		check := s.runs[e.runID] == e && e.sleepingButRunningLocked()
+		cid, vm := e.containerID, e.asleepRunning
 		s.mu.Unlock()
+		if check {
+			info, err := s.cfg.Runtime.Inspect(ctx, cid)
+			exited := errors.Is(err, runtime.ErrNotFound) || err == nil && info.Exited
+			halted := vm && err == nil && !exited && s.runHalted(ctx, e.runID)
+			s.mu.Lock()
+			if exited {
+				e.asleepUnstopped, e.asleepRunning, e.asleepHeld = false, false, false
+			} else if halted {
+				e.asleepHalted = true
+			}
+			s.mu.Unlock()
+			if exited && vm {
+				s.publishSleep(e)
+			}
+		}
+		e.lifecycleMu.Unlock()
 	}
 }
 

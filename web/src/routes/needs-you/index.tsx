@@ -14,6 +14,7 @@ import { ListRow } from '@/components/ui/list-row'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { Clamped, RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
+import { useMarkAllComplete } from '@/components/mark-all-complete'
 import { SectionLabel } from '@/components/ui/section-label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatusDot, type Tone } from '@/components/ui/status-dot'
@@ -35,9 +36,10 @@ import { cn } from '@/lib/utils'
 import { noLongerAnswers, ResumeButton, targetRoute, useRowResume } from '@/routes/board/card-action'
 import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
+import { leadLine } from '@/routes/needs-you/lead-line'
 import { asking, finished, freshAttention, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
 import { pinnedActions } from '@/components/focus/decision'
-import { decisionGroupOf, decisionGroups, isDecision } from '@/components/focus/decisions'
+import { decisionGroupOf, decisionGroups, isDecision, type DecisionGroup } from '@/components/focus/decisions'
 import { DecisionGroupCard, OpenDecision, useAnsweredGroups, useSentNote } from '@/components/focus/group'
 import { AnswerRefusals, answeredHere, AskCard } from '@/routes/needs-you/ask-card'
 import { AssistantCardRow } from '@/routes/needs-you/assistant-card-row'
@@ -56,6 +58,7 @@ import { useCapability, useIsSuperAdmin, useStale } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import { stateContextOf } from '@/store/selectors'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
+import { useHeldRuns } from '@/store/run-history'
 
 const tones: Partial<Record<AttentionItem['kind'], Tone>> = { failed: 'failed', conversation: 'disconnected', disconnected: 'disconnected', ready: 'review', ended: 'interrupted' }
 
@@ -464,14 +467,11 @@ function ConversationAction({ run, label, onOpen }: { run: RunRecord; label: str
   )
 }
 
-/**
- * Resume where the session's rows offer it, in place of a plain Open: the card's title opens the session. A session
- * removed at its disk limit keeps Open beside it, since a Resume alone can fill the new sandbox the same way.
- */
+/** Resume where the session's rows offer it, in place of a plain Open: the card's title opens the session. */
 function OpenOrResume({ run, label, onOpen }: { run: RunRecord; label: string; onOpen: () => void }) {
   const resumes = useCanResume(run)
   const resume = useRowResume(run)
-  const opens = !resumes || label !== openAction.label || run.sandbox?.released_for === 'disk'
+  const opens = !resumes || label !== openAction.label
   return (
     <>
       {resumes && <RequestAction label={resume.label} disabled={resume.busy} onClick={resume.act} />}
@@ -553,6 +553,7 @@ function AttentionCard({ item, focus }: { item: AttentionItem; focus?: object })
             <span className="line-clamp-2">{item.title}</span>
           </Button>
         )}
+        lineage={leadLine(run)}
         meta={!start && item.since && <RelativeTime at={item.since} compact />}
         description={start ? (
           <>
@@ -671,6 +672,12 @@ function WentAhead(props: React.ComponentProps<typeof AskCard>) {
   return <AskCard {...props} sent={sent} />
 }
 
+function DecisionCard({ group }: { group: DecisionGroup }) {
+  const navigate = useStore((s) => s.navigate)
+  const run = useStore((s) => s.runs[group.item.run_id])
+  return <DecisionGroupCard group={group} onOpen={(question) => navigate('needs-you', { question })} lineage={leadLine(run)} />
+}
+
 /** A phone's shell keeps the list in step; a wider window reached by link does it here. */
 function Feed() {
   useAttentionFeed()
@@ -693,6 +700,8 @@ function NeedsYou() {
   const error = useAttention((s) => s.error)
   const asks = items ? asking(items) : []
   const done = items ? finished(items) : []
+  // The group lists each reported success awaiting review, not those put off for later.
+  const markAll = useMarkAllComplete({ readyOnly: true })
   const member = useStore((s) => s.info?.member.id)
   const looked = useLastLooked(member)
   const defaulted = useAttention((s) => s.defaulted)
@@ -720,6 +729,8 @@ function NeedsYou() {
   // Read only while the list shows: Past questions or a decision open in Focus hides what went ahead since the last look.
   useMarkLooked(opened || tab !== 'waiting' ? undefined : member, looked)
   const listed = [...asks, ...went].flatMap((item) => (item.question ? [item.question.id] : []))
+  // A load leaves out finished subsessions, whose questions still list here with their lead named.
+  useHeldRuns([...asks, ...went].flatMap((item) => (item.question ? [item.run_id] : [])))
   const link = focus && !opened ? (items === null ? (error ? 'failed' : 'loading') : !listed.includes(focus) && !answeredHere.has(focus) ? 'closed' : undefined) : undefined
   const answeredGroups = useAnsweredGroups(decisions)
   const readError = link === 'failed' ? (
@@ -794,14 +805,14 @@ function NeedsYou() {
       <AnswerRefusals listed={listed} />
       {answeredGroups.length > 0 && (
         <ul aria-label="Answered decisions" className="mb-3 flex flex-col gap-3">
-          {answeredGroups.map((group) => <DecisionGroupCard key={group.key} group={group} onOpen={(question) => navigate('needs-you', { question })} />)}
+          {answeredGroups.map((group) => <DecisionCard key={group.key} group={group} />)}
         </ul>
       )}
       {asks.length > 0 && (
         <ul aria-label="Needs you" className="flex flex-col gap-3">
           {asks.map((item) => {
             const group = decisionGroupOf(decisions, item.question?.id)
-            if (group) return group.item === item ? <DecisionGroupCard key={group.key} group={group} onOpen={(question) => navigate('needs-you', { question })} /> : null
+            if (group) return group.item === item ? <DecisionCard key={group.key} group={group} /> : null
             return item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} />
               : item.kind === 'assistant_card' && item.card ? <AssistantCardRow key={item.card.id} item={item} card={item.card} />
                 : <AttentionCard key={item.request?.carry ? item.request.id : item.run_id} item={item} focus={item.request?.carry === true && item.request.id === linked?.params.request ? linked : undefined} />
@@ -828,12 +839,16 @@ function NeedsYou() {
       )}
       {done.length > 0 && (
         <section aria-labelledby="needs-you-finished" className="mt-6">
-          <SectionLabel as="h2" id="needs-you-finished" className="px-1 pb-1">
-            Finished: review the result · {done.length}
-          </SectionLabel>
+          <div className="flex items-center gap-2 px-1 pb-1">
+            <SectionLabel as="h2" id="needs-you-finished" className="min-w-0">
+              Finished: review the result · {done.length}
+            </SectionLabel>
+            <div className="ml-auto flex">{markAll.button}</div>
+          </div>
           <ul>{done.map((item) => <FinishedItem key={item.run_id} item={item} />)}</ul>
         </section>
       )}
+      {markAll.dialog}
     </div>
     </>
   )

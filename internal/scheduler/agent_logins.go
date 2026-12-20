@@ -428,7 +428,7 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 	if err = s.applyRunOwnership(nil, &domain.Run{}, member.ID, plan.Mounts, plan.User); err != nil {
 		return nil, err
 	}
-	limits, err := s.runLimits(ctx, domain.RunLimits{})
+	limits, err := s.runLimits(ctx, nil)
 	if err != nil {
 		return nil, err
 	}

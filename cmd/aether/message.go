@@ -183,7 +183,7 @@ func sendMessage(c *protocol.Client, w io.Writer, runID, text string, attach []s
 			if cause != protocol.RoomCauseSandbox {
 				return printConversation(w, r, true)
 			}
-			if said, err := printSandbox(w, r, false); said || err != nil || !r.Paused {
+			if said, err := printSandbox(w, r); said || err != nil || !r.Paused {
 				return err
 			}
 			_, err := fmt.Fprintf(w, named("  cloudfield resume %s    # un-pauses the session and starts its sandbox\n"), runID)

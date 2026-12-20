@@ -154,7 +154,7 @@ func (r *acpRuntime) StartExecPipe(ctx context.Context, id runtime.ID, spec runt
 		_, _ = io.WriteString(readyOut, "ready\n")
 		_ = k.Pump(hostIn)
 		<-e.done
-		k.Exited(int(e.exitCode.Load()))
+		k.Exited(acpkeeper.Exit{Code: int(e.exitCode.Load()), PID: 214, Signal: int(e.exitSignal.Load())})
 	}()
 	return e, nil
 }
@@ -199,7 +199,7 @@ func (r *acpRuntime) attach(id runtime.ID, spec runtime.ExecSpec) (runtime.Manag
 		return nil, fmt.Errorf("acpRuntime: no keeper at %s", spec.Argv[3])
 	}
 	host, keeper := net.Pipe()
-	b := &bridgeExec{identity: runtime.ExecIdentity{ContainerID: id, ExecID: rand.Text(), CreationKey: spec.CreationKey, ClaimToken: "claim"}, conn: host, done: make(chan struct{})}
+	b := &bridgeExec{identity: runtime.ExecIdentity{ContainerID: id, ExecID: rand.Text(), CreationKey: spec.CreationKey, ClaimToken: "claim"}, conn: host, stdin: host, done: make(chan struct{})}
 	r.mu.Lock()
 	r.attached = append(r.attached, b)
 	r.mu.Unlock()
@@ -214,12 +214,13 @@ func (r *acpRuntime) attach(id runtime.ID, spec runtime.ExecSpec) (runtime.Manag
 type bridgeExec struct {
 	identity runtime.ExecIdentity
 	conn     net.Conn
+	stdin    io.WriteCloser
 	done     chan struct{}
 }
 
 func (b *bridgeExec) Identity() runtime.ExecIdentity { return b.identity }
 func (b *bridgeExec) Attachment() runtime.Attachment { return b }
-func (b *bridgeExec) Stdin() io.WriteCloser          { return b.conn }
+func (b *bridgeExec) Stdin() io.WriteCloser          { return b.stdin }
 func (b *bridgeExec) Stdout() io.Reader              { return b.conn }
 func (b *bridgeExec) Stderr() io.Reader              { return strings.NewReader("") }
 func (b *bridgeExec) Resize(context.Context, uint, uint) error {
@@ -278,18 +279,18 @@ func (r *acpRuntime) all() []*acpExec {
 }
 
 type acpExec struct {
-	identity runtime.ExecIdentity
-	argv     []string
-	agent    *acpmock.Agent
-	stdin    *io.PipeWriter
-	stdout   io.Reader
-	agentIn  *io.PipeReader
-	agentOut *io.PipeWriter
-	done     chan struct{}
-	stopErr  error
-	wire     acpWire
-	// exitCode is what the adapter's keeper reports once the adapter ends.
-	exitCode atomic.Int32
+	identity   runtime.ExecIdentity
+	argv       []string
+	agent      *acpmock.Agent
+	stdin      *io.PipeWriter
+	stdout     io.Reader
+	agentIn    *io.PipeReader
+	agentOut   *io.PipeWriter
+	done       chan struct{}
+	stopErr    error
+	wire       acpWire
+	exitCode   atomic.Int32
+	exitSignal atomic.Int32
 }
 
 func (e *acpExec) Identity() runtime.ExecIdentity { return e.identity }

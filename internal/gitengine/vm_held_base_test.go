@@ -28,6 +28,14 @@ type packingGuest struct {
 	checkout string
 }
 
+func (g packingGuest) Head(context.Context, *guestpb.HeadRequest) (*guestpb.HeadReply, error) {
+	out, err := exec.Command("git", "-C", g.checkout, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return nil, err
+	}
+	return &guestpb.HeadReply{Commit: strings.TrimSpace(string(out))}, nil
+}
+
 // Stage stages nothing: it reports the checkout's HEAD and its tree.
 func (g packingGuest) Stage(context.Context, *guestpb.StageRequest) (*guestpb.StageReply, error) {
 	out, err := exec.Command("git", "-C", g.checkout, "rev-parse", "HEAD^{tree}", "HEAD").Output()
@@ -39,6 +47,9 @@ func (g packingGuest) Stage(context.Context, *guestpb.StageRequest) (*guestpb.St
 }
 
 func (g packingGuest) Objects(req *guestpb.ObjectsRequest, stream grpc.ServerStreamingServer[guestpb.Chunk]) error {
+	if req.GetKey() != string(baseRun) {
+		return fmt.Errorf("objects requested from %q, want %q", req.GetKey(), baseRun)
+	}
 	var revs strings.Builder
 	for _, id := range req.GetWants() {
 		revs.WriteString(id + "\n")
@@ -278,7 +289,7 @@ func TestThePruneKeepsWhatAReceiveBeforeBasePinsBorrowed(t *testing.T) {
 	// and nothing pinned the fork point.
 	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
 	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
-	if err := r.e.receiveVMObjects(context.Background(), 0, baseRun, r.store(t), []string{tree, head}, []string{r.base}, maxVMPackBytes, math.MaxUint64, nil, nil, nil); err != nil {
+	if err := r.e.receiveVMObjects(context.Background(), 0, baseRun, baseRun, r.store(t), []string{tree, head}, []string{r.base}, maxVMPackBytes, math.MaxUint64, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	gitOutput(t, r.store(t), "update-ref", snapshotHistoryRoot+tree, tree)
@@ -345,7 +356,7 @@ func TestAFailedTypeLookupLeavesNoForkPointUnpinned(t *testing.T) {
 	}
 	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
 	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
-	if err := r.e.receiveVMObjects(context.Background(), 0, baseRun, r.store(t), []string{tree, head}, []string{r.base}, maxVMPackBytes, math.MaxUint64, nil, nil, nil); err != nil {
+	if err := r.e.receiveVMObjects(context.Background(), 0, baseRun, baseRun, r.store(t), []string{tree, head}, []string{r.base}, maxVMPackBytes, math.MaxUint64, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	gitOutput(t, r.store(t), "update-ref", snapshotHistoryRoot+tree, tree)
@@ -393,7 +404,7 @@ func TestThePruneKeepsAHeadAClientMovedTheBranchTo(t *testing.T) {
 	gitOutput(t, r.checkout, "push", "-q", r.repo, "HEAD:"+branch)
 	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
 	r.receive(t)
-	if _, err := r.e.publishVMHead(context.Background(), baseRun, r.meta, r.base); err != nil {
+	if _, err := r.e.publishVMHead(context.Background(), baseRun, baseRun, r.meta, r.base); err != nil {
 		t.Fatal(err)
 	}
 	// The publish leaves the client's commit on the branch; the branch then
@@ -417,7 +428,7 @@ func TestThePruneKeepsAClientCommitAVMStagedWithoutACopy(t *testing.T) {
 	r.commit(t, "add y.txt")
 	gitOutput(t, r.checkout, "push", "-q", r.repo, "HEAD:"+branch)
 	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
-	if _, err := r.e.publishVMHead(context.Background(), baseRun, r.meta, head); err != nil {
+	if _, err := r.e.publishVMHead(context.Background(), baseRun, baseRun, r.meta, head); err != nil {
 		t.Fatal(err)
 	}
 	r.receive(t)
@@ -442,10 +453,10 @@ func TestThePruneKeepsWhatAPublishOnAClientsCommitBorrows(t *testing.T) {
 	r.commit(t, "add z.txt")
 	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
 	ctx := context.Background()
-	if _, err := r.e.publishVMHead(ctx, baseRun, r.meta, head); err != nil {
+	if _, err := r.e.publishVMHead(ctx, baseRun, baseRun, r.meta, head); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.e.publishVMHead(ctx, baseRun, r.meta, r.base); err != nil {
+	if _, err := r.e.publishVMHead(ctx, baseRun, baseRun, r.meta, r.base); err != nil {
 		t.Fatal(err)
 	}
 	if tip := gitOutput(t, r.repo, "rev-parse", branch); tip != r.base {

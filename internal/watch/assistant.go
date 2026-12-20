@@ -201,7 +201,11 @@ func ownerPushed(w *store.Watch, run *domain.Run, n Notice, started time.Time) b
 	if strings.HasPrefix(n.Key, "input:") {
 		return true
 	}
-	if run.StatusChangedAt != nil && run.StatusChangedAt.Before(started) {
+	since := run.StatusChangedAt
+	if n.Condition == protocol.WatchFinished && strings.HasPrefix(n.Key, "reported|") && run.ReviewSince() != nil {
+		since = run.ReviewSince()
+	}
+	if since != nil && since.Before(started) {
 		return false
 	}
 	switch n.Condition {

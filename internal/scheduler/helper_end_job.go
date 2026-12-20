@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -122,13 +123,27 @@ func (s *Scheduler) helperEndsDue(ctx context.Context, host domain.RunID) {
 // says on the run what that left. False means the end waits for its next
 // try.
 func (s *Scheduler) endHelperSandbox(ctx context.Context, entry *supervised, intent *endIntent) bool {
+	if intent.KeepPlace {
+		s.publishAgentNote(ctx, entry.workspaceID, entry.runID, "", fmt.Sprintf(helperPlaceKeptNote, entry.helper.host))
+		return true
+	}
 	var commit string
 	if intent.Step == protocol.SandboxStepSave {
 		commit = intent.Prefix + taskLine(entry.task)
 	}
-	ended, up, err := s.endHelperWhere(ctx, entry.runID, commit, false, intent.unsavedSpent(entry.runID))
+	// A cleanup removes the tree of a subsession that stays open: it never
+	// leaves work behind, so it counts no tries.
+	cleanup := intent.Kind == endKindReleasing
+	// Only the reason says that a handoff's move recorded the release.
+	var keep func(context.Context, HelperGuest, guest.HelperRef)
+	if cleanup && intent.Reason == helperMovedReason && s.cfg.PlaceHelpers {
+		keep = func(ctx context.Context, g HelperGuest, ref guest.HelperRef) { s.keepConversation(ctx, entry, g, ref) }
+	}
+	ended, up, err := s.endHelperWhere(ctx, entry.runID, commit, false, !cleanup && intent.unsavedSpent(entry.runID), cleanup, keep)
 	if err != nil {
-		s.countUnsaved(entry, entry.runID, err)
+		if !cleanup {
+			s.countUnsaved(entry, entry.runID, err)
+		}
 		s.retryEnd(entry, fmt.Errorf("end the subsession beside session %s: %w", entry.helper.host, err))
 		return false
 	}
@@ -138,10 +153,11 @@ func (s *Scheduler) endHelperSandbox(ctx context.Context, entry *supervised, int
 	return true
 }
 
-// endHelperOfEnded ends the helper of a run that has ended and is not
-// supervised, whose place beside its session a restart left, before the
-// run is deleted: no row goes while the guest holds the helper. Nothing is
-// saved, as nothing of a deleted run is kept.
+// endHelperOfEnded ends the helper of a run whose start beside its session
+// a restart left unfinished, or of an ended run before it is deleted: no
+// row goes while the guest holds the helper. Nothing is saved: no
+// subsession worked in the tree of an unfinished start, and nothing of a
+// deleted run is kept.
 func (s *Scheduler) endHelperOfEnded(ctx context.Context, run domain.RunID) error {
 	if s.cfg.HelperSlots == nil {
 		return nil
@@ -168,11 +184,42 @@ func (s *Scheduler) endHelperOfEnded(ctx context.Context, run domain.RunID) erro
 		s.mu.Unlock()
 		defer s.needGuest(cid)()
 	}
+	s.mu.Lock()
+	own := s.runs[run]
+	s.mu.Unlock()
+	if own != nil {
+		// Nor does the run's own end. The session's lock is taken first,
+		// as in the session's end.
+		if err = own.lockLifecycle(ctx); err != nil {
+			return err
+		}
+		defer own.lifecycleMu.Unlock()
+	}
 	if err = s.endHelper(ctx, run); err != nil {
 		return fmt.Errorf("%w: subsession %s still has a place in the VM of session %s, which could not be ended: %v. Try again while that session runs, or end that session", ErrInvalidTransition, run, slot.Host, err)
 	}
 	return nil
 }
+
+// discardHelperCheckout removes what the git engine holds of run, an ended
+// subsession that ran beside its session: the record its branch was
+// published by.
+func (s *Scheduler) discardHelperCheckout(ctx context.Context, run domain.RunID) {
+	if err := s.cfg.Git.DiscardRunCheckout(ctx, run); err != nil {
+		slog.Warn("scheduler: remove the checkout record of an ended subsession", "run", run, "error", err)
+	}
+}
+
+// helperPlaceGone reports that run has no place beside a session any more.
+// A place that cannot be read counts as there.
+func (s *Scheduler) helperPlaceGone(ctx context.Context, run domain.RunID) bool {
+	slot, err := s.cfg.HelperSlots.GetHelperSlot(ctx, run)
+	return errors.Is(err, store.ErrNotFound) || err == nil && slot.State == store.HelperRemoved
+}
+
+// helperPlaceKeptNote is the note on a subsession that ended while its
+// helper was held still: nothing of its tree was touched.
+const helperPlaceKeptNote = "This subsession's tree stays in the sandbox of session %s, which it ran beside. That session's end commits what the tree holds and leaves it on the subsession's branch in its checkout."
 
 // helperKeptNote is the note on a subsession whose session ended with a VM
 // that did not boot: the end keeps that session's checkout, and the
@@ -199,6 +246,13 @@ func helperEndNote(host domain.RunID, ended helperEnded, up bool) string {
 	}
 	if ended.Uncommitted {
 		lines = append(lines, "What this subsession's tree held beyond its branch was not kept: files it had not committed, and commits its branch did not hold. The tree could not be parked with them.")
+	}
+	switch {
+	case !up || ended.Head == "":
+	case ended.Unpublished != nil:
+		lines = append(lines, fmt.Sprintf("It was not published to the workspace's repository: %v.", ended.Unpublished))
+	default:
+		lines = append(lines, "It is published on this subsession's branch in the workspace's repository.")
 	}
 	if len(ended.Kept) > 0 {
 		lines = append(lines, "The home already held these files of its conversations from another session and kept its own: "+strings.Join(ended.Kept, ", ")+".")

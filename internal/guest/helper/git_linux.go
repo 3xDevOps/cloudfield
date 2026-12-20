@@ -109,6 +109,7 @@ func serveGit() error {
 	if err != nil {
 		return err
 	}
+	svc.disks = disksDir
 	if cfg.Helpers {
 		svc.slots = slotPaths{records: slotRecordsDir, disks: disksDir, trees: slotTreesDir}
 	}
@@ -188,7 +189,8 @@ func mountCheckout(m guest.CheckoutMount) error {
 		return err
 	}
 	disk := filepath.Join(disksDir, m.Key)
-	if err := mountOnce(mountSpec{device, disk, "ext4", 0, guestDiskOptions}); err != nil {
+	fstype, options := checkoutFS(device)
+	if err := mountOnce(mountSpec{device, disk, fstype, 0, options}); err != nil {
 		return err
 	}
 	for _, target := range []string{filepath.Join(gitDir, m.Key), m.Target} {
@@ -196,7 +198,29 @@ func mountCheckout(m guest.CheckoutMount) error {
 			return err
 		}
 	}
-	return nil
+	copies := filepath.Join(disk, copiesDir)
+	if _, err := os.Stat(copies); err != nil {
+		return nil
+	}
+	return bindCopies(copies, m.Target+copiesSuffix)
+}
+
+// checkoutFS is the filesystem on the checkout disk at device and the
+// options it mounts with: XFS where its superblock starts with XFS's magic,
+// else ext4, whose mount then says what is wrong with the disk. Two disks
+// made from one prepared disk share its UUID, which XFS mounts once only
+// without nouuid.
+func checkoutFS(device string) (fstype, options string) {
+	f, err := os.Open(device)
+	if err != nil {
+		return "ext4", guestDiskOptions
+	}
+	defer func() { _ = f.Close() }()
+	magic := make([]byte, 4)
+	if _, err = f.ReadAt(magic, 0); err == nil && string(magic) == "XFSB" {
+		return "xfs", guestDiskOptions + ",nouuid"
+	}
+	return "ext4", guestDiskOptions
 }
 
 // gitService runs the server's git engine over the VM's checkouts. Its
@@ -214,6 +238,13 @@ type gitService struct {
 	slots slotPaths
 	// cutting serializes Cut and Park.
 	cutting sync.Mutex
+	// disks is where each checkout's disk is mounted, which holds its
+	// working copies.
+	disks string
+	// copying serializes the calls on working copies, which showCopies
+	// shows the session.
+	copying    copyLock
+	showCopies func(copies, shown string) error
 	// syncFS syncs the filesystem a directory is on.
 	syncFS func(dir string) error
 
@@ -241,7 +272,7 @@ type gitWatch struct {
 // which mounts placed there.
 func newGitService(cfg gitengine.Config, mounts []guest.CheckoutMount) (*gitService, error) {
 	s := &gitService{
-		dir: cfg.CheckoutsDir, targets: map[string]string{}, syncFS: syncFilesystem,
+		dir: cfg.CheckoutsDir, targets: map[string]string{}, syncFS: syncFilesystem, showCopies: bindCopies,
 		watches: map[string]*gitWatch{}, watched: map[string]chan struct{}{}, workspaces: map[string]domain.WorkspaceID{},
 	}
 	for _, m := range mounts {
@@ -761,6 +792,16 @@ func (s *gitService) Head(ctx context.Context, req *guestpb.HeadRequest) (*guest
 	return &guestpb.HeadReply{Commit: head}, nil
 }
 
+func (s *gitService) RefreshObjects(ctx context.Context, req *guestpb.RefreshObjectsRequest) (*guestpb.RefreshObjectsReply, error) {
+	if _, err := s.workspace(req.GetKey()); err != nil {
+		return nil, err
+	}
+	if err := s.engine.RefreshCheckoutObjects(ctx, domain.RunID(req.GetKey())); err != nil {
+		return nil, gitStatus(err)
+	}
+	return &guestpb.RefreshObjectsReply{}, nil
+}
+
 func (s *gitService) Observe(ctx context.Context, req *guestpb.ObserveRequest) (*guestpb.ObserveReply, error) {
 	if _, err := s.workspace(req.GetKey()); err != nil {
 		return nil, err
@@ -780,6 +821,11 @@ func (s *gitService) Uncarried(ctx context.Context, req *guestpb.UncarriedReques
 	if err != nil {
 		return nil, gitStatus(err)
 	}
+	copies, err := s.uncarriedCopies(ctx, req.GetKey())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list the working copies: %v", err)
+	}
+	found = append(found, copies...)
 	reply := &guestpb.UncarriedReply{}
 	for _, w := range found {
 		reply.Work = append(reply.Work, &guestpb.UncarriedWork{Kind: w.Kind, Name: w.Name, Commit: w.Commit})

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { toast } from 'sonner'
 import { byRisk, CloseWarningLines } from '@/components/close-warnings'
 import { ChevronRight } from '@/components/icons'
@@ -10,17 +11,18 @@ import { api } from '@/lib/api'
 import { closeBusyText, closeChangedText, closeState, closeWarned, readCloseCheck } from '@/lib/close-check'
 import { canResumeEnded, closeCommand, completable, endWaits, runCommands, useCommandRunner, type Command } from '@/lib/commands'
 import { handOverFocus } from '@/lib/hooks'
-import { awaitsCompletion, keptCheckout, memberName, outcomeHeld } from '@/lib/needs-you'
+import { awaitsCompletion, keptCheckout, memberName, outcomeHeld, waitsForSubsessions } from '@/lib/needs-you'
 import { useCanResume } from '@/lib/resume'
 import { plainReason } from '@/lib/reasons'
-import { closedWork, finishedReason, notFinishedYet, runLabel } from '@/lib/status'
+import { closedWork, finishedReason, notFinishedYet, runLabel, stateWords } from '@/lib/status'
 import type { CloseWarning, CloseWarningKind, RunCloseCheck } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { ResumeButton } from '@/routes/board/card-action'
 import { summarizePR, usePullRequest } from '@/routes/diff/publish-pr'
+import { useLastInterruption } from '@/routes/run/session-pull-requests'
 import { sameIdentity, useStore, type RootState } from '@/store'
 import { unfinishedChildren } from '@/store/children'
-import { useCapability, useSelf, useStale } from '@/store/hooks'
+import { useCapability, useRunPresentation, useSelf, useStale } from '@/store/hooks'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import type { TimelinePayload } from '@/store/sessions'
 
@@ -47,7 +49,8 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
   // The box shows with the session, so what the agent left is open.
   const commands = runCommands({ run: { ...run, finish_unopened: false }, paused, cap, members, self, steerOthers, predicting, stale })
   const find = (id: string) => commands.find((command) => command.id === id)
-  if (isTerminal(run.status) && !awaitsCompletion(run)) {
+  if (waitsForSubsessions(run) && !outcomeHeld(run)) return <WaitsForSubsessions run={run} close={find('close')} className={className} />
+  if (isTerminal(run.status) && !awaitsCompletion(run) && !waitsForSubsessions(run)) {
     const archive = find('archive')
     const restore = find('restore')
     // What an interrupted or failed session left is shown to any viewer, who may not archive it.
@@ -93,6 +96,46 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
       stale={stale}
       className={className}
     />
+  )
+}
+
+/** A reported success that reads Finished: review only once its open subsessions end: each with its state, to open, and the close that ends them with it. */
+function WaitsForSubsessions({ run, close, className }: { run: RunRecord; close?: Command; className?: string }) {
+  const children = useStore(useShallow((s) => unfinishedChildren(s.runs, run)))
+  const perform = useCommandRunner()
+  const open = run.open_subsessions ?? 0
+  return (
+    <div className={className}>
+      <section aria-label="Finish" className="flex min-w-0 flex-col gap-1 rounded-control border border-seam bg-chrome px-2 py-1 text-ui-sm text-muted coarse:pt-2.5 coarse:pb-3">
+        <p><span className="font-medium text-text">Reported success</span> · {open === 1 ? '1 subsession still open' : `${open} subsessions still open`}{children.length > 0 ? ':' : '.'}</p>
+        {children.length > 0 && (
+          <ul className="flex flex-col">
+            {children.map((child) => <OpenSubsession key={child.id} child={child} />)}
+            {open > children.length && <li className="py-0.5">and {open - children.length} more</li>}
+          </ul>
+        )}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <p className="min-w-48 flex-1">
+            End each from its page, or close this session with them. It reads Finished: review once the last one ends, without waking its agent.
+          </p>
+          {close && <Button size="sm" variant="secondary" disabled={close.disabled} onClick={() => void perform(close)}>{close.label}</Button>}
+        </div>
+      </section>
+    </div>
+  )
+}
+
+/** One open subsession: its title, to open it, and its state as its own row reads it. */
+function OpenSubsession({ child }: { child: RunRecord }) {
+  const navigate = useStore((s) => s.navigate)
+  const words = stateWords(useRunPresentation(child))
+  const state = [words.label, words.detail].filter(Boolean).join(' · ')
+  return (
+    <li className="flex min-w-0">
+      <Button variant="link" className="min-w-0 shrink justify-start py-0.5 text-ui-sm font-normal coarse:min-h-11" title={`${runLabel(child)} · ${state}`} onClick={() => navigate('run', { runId: child.id })}>
+        <span className="min-w-0 truncate">{runLabel(child)} · <span className="text-muted">{state}</span></span>
+      </Button>
+    </li>
   )
 }
 
@@ -231,7 +274,7 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
         <div id={panel} hidden={!open} className={cn(panelLines, 'coarse:mb-2')}>
           {changed && <p role="status" className="text-text">This changed since it was shown. Read it again, then close.</p>}
           {shown && !shown.error && shown.warnings.length > 0 && (
-            <CloseWarningLines check={shown} run={run} onLeave={() => {}} subsessionsLead={live ? 'Unfinished subsessions close with it:' : 'Unfinished subsessions:'} />
+            <CloseWarningLines check={shown} run={run} onLeave={() => {}} subsessionsLead={live ? 'Open subsessions close with it:' : 'Open subsessions:'} />
           )}
           <p className="pl-5.5" id={does} hidden={!shown}>{description}</p>
           {asleep && <p id={sleeps}>{asleep}</p>}
@@ -292,7 +335,7 @@ function phrases(warnings: CloseWarning[], run: RunRecord, pr?: { number: number
       case 'awaited':
         return 'other sessions wait on it'
       case 'subsessions':
-        return count(w.count ?? w.run_ids?.length ?? 0, 'unfinished subsession', 'unfinished subsessions')
+        return w.count ? count(w.count, 'open subsession', 'open subsessions') : 'ended subsessions with open work'
       case 'protected':
         return 'protected'
     }
@@ -309,6 +352,8 @@ function Ended({ run, canResume, archive, restore, pull, stale, className }: { r
   // Only a completed session's archive is refused over the work it still holds.
   const completed = run.status === 'completed' && !run.archived_at
   const failed = endedBadly(run) && !run.archived_at
+  const last = useLastInterruption(run.id)
+  const separateReason = last && !run.reason?.includes(last.reason)
   const { check, again } = useFinishCheck(run, completed ? 'completed' : undefined, (completed && Boolean(archive)) || failed)
   const [expanded, setExpanded] = useState(false)
   const panel = useId()
@@ -345,7 +390,7 @@ function Ended({ run, canResume, archive, restore, pull, stale, className }: { r
         {listed && (
           <div id={panel} hidden={!expanded} className={panelLines}>
             {blocked && <p>The server refuses to archive it while:</p>}
-            <CloseWarningLines check={listed} run={run} onLeave={() => {}} subsessionsLead="Unfinished subsessions:" />
+            <CloseWarningLines check={listed} run={run} onLeave={() => {}} subsessionsLead="Open subsessions:" />
           </div>
         )}
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
@@ -376,6 +421,12 @@ function Ended({ run, canResume, archive, restore, pull, stale, className }: { r
             {blocked && <Button size="sm" variant="link" onClick={again}>Check again</Button>}
           </div>
         </div>
+        {failed && last && (last.evidence || separateReason) && (
+          <div className="max-h-24 overflow-y-auto text-ui-sm text-muted [overflow-wrap:anywhere]">
+            {separateReason && <p>Last interruption <RelativeTime at={last.at} /> · {last.reason}</p>}
+            {last.evidence && <p className="font-code whitespace-pre-wrap">{last.evidence}</p>}
+          </div>
+        )}
         {archive && holds?.error && (
           <p role="alert" className="flex flex-wrap items-center gap-x-3 break-words text-ui-sm text-state-failed">
             Could not check what holds it from the archive: {holds.error.message}

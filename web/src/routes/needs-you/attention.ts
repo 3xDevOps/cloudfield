@@ -261,18 +261,19 @@ export async function freshAttention(): Promise<boolean> {
 
 // Every field the server's Needs you rows read: status_seq moves with status, state and reason;
 // requests, outcome flags, pause, owner, room messages (opened here or not) and their decisions,
-// review, control, whether a finished one was opened, whether the server keeps its checkout and
-// which refusal stopped its diff move apart from it. A listed session the store does not hold
-// changes only by its events, and a pull request changes an ended session's words. A reconnect
-// retries a failed read.
+// review, control, whether a finished one was opened, whether the server keeps its checkout,
+// which refusal stopped its diff and whether its end started move apart from it. A listed session
+// the store does not hold changes only by its events, and a pull request changes an ended
+// session's words. A reconnect retries a failed read.
 const changeKey = (s: ReturnType<typeof useStore.getState>) => {
   let key = `${s.identityKey}|${s.connection}|${s.roomEvents}|${s.questionEvents}|${s.cardEvents}`
   for (const item of useAttention.getState().items ?? []) key += `|${item.run_id}:${s.openedSeq[item.run_id]}:${s.prSeq[item.run_id]}`
   for (const run of Object.values(s.runs)) {
     const messages = s.roomMessages[run.id]
-    key += `|${run.id}:${run.member_id}:${run.status_seq}:${run.state}:${run.review}:${run.outcome_unseen}:${run.unanswered_questions}:${run.controller_member_id}:${run.archived_at}:${run.finish_unopened}:${s.pausedRuns[run.id] ?? run.paused}`
+    key += `|${run.id}:${run.member_id}:${run.status_seq}:${run.state}:${run.review}:${run.outcome_unseen}:${run.unanswered_questions}:${run.controller_member_id}:${run.archived_at}:${run.finish_unopened}:${run.open_subsessions}:${s.pausedRuns[run.id] ?? run.paused}`
     key += `:${run.pending_inputs?.map((input) => input.id).join(',')}:${messages && queuedSteers(messages).length}:${messages?.length}:${s.roomStatus[run.id]?.queued_steers}`
     key += `:${run.publish_refusals?.some((refusal) => refusal.kept)}:${run.checkout_refused?.since}:${run.checkout_refused?.error}:${run.checkout_refused?.reported}`
+    key += `:${run.sandbox?.state === 'ending'}`
   }
   return key
 }

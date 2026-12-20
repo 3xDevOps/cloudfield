@@ -20,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 func init() {
@@ -114,8 +115,10 @@ type runView struct {
 	AccountLoginPerUse bool   `json:"account_login_per_use,omitempty"`
 	// PublishRefusals are the branches of the ended session Cloudfield has
 	// not published, as run.get gives them.
-	PublishRefusals []protocol.PublishRefusal `json:"publish_refusals,omitempty"`
-	Sandbox         *protocol.RunSandbox      `json:"sandbox,omitempty"`
+	PublishRefusals  []protocol.PublishRefusal `json:"publish_refusals,omitempty"`
+	Sandbox          *protocol.RunSandbox      `json:"sandbox,omitempty"`
+	LastInterruption *protocol.Interruption    `json:"last_interruption,omitempty"`
+	ConsoleCommand   string                    `json:"console_command,omitempty"`
 }
 
 // pendingInput.Options are those aether answer accepts; a standard run's
@@ -144,7 +147,10 @@ func viewOf(r protocol.Run, workspace string, items []protocol.AttentionItem, re
 		UnackedMessages: r.UnackedMessages, OldestUnackedAt: r.OldestUnackedAt,
 		WaitConditions: r.WaitConditions, ControllerMemberID: r.ControllerMemberID,
 		AccountLogin: r.AccountLogin, AccountLoginName: r.AccountLoginName, AccountLoginPerUse: r.AccountLoginPerUse,
-		PublishRefusals: r.PublishRefusals, Sandbox: r.Sandbox,
+		PublishRefusals: r.PublishRefusals, Sandbox: r.Sandbox, LastInterruption: r.LastInterruption,
+	}
+	if r.LastInterruption != nil && r.LastInterruption.ConsoleUntil != "" {
+		v.ConsoleCommand = fmt.Sprintf(named("cloudfield logs %s --console"), shellquote.Quote(printable(r.ID)))
 	}
 	offered := map[string][]protocol.AttentionOption{}
 	for _, it := range items {
@@ -281,8 +287,22 @@ func printRunView(w io.Writer, v runView, controller string) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintf(tw, "run\t%s\n", v.ID)
 	_, _ = fmt.Fprintf(tw, "status\t%s\n", v.Status)
-	if reason := shownReason(v); reason != "" {
+	reason := shownReason(v)
+	if reason != "" {
 		_, _ = fmt.Fprintf(tw, "reason\t%s\n", printable(reason))
+	}
+	if last := v.LastInterruption; last != nil {
+		line := printable(last.At)
+		if !strings.Contains(reason, last.Reason) {
+			line += ": " + printable(last.Reason)
+		}
+		_, _ = fmt.Fprintf(tw, "last interruption\t%s\n", line)
+		if last.Evidence != "" {
+			_, _ = fmt.Fprintf(tw, "evidence\t%s\n", printable(last.Evidence))
+		}
+		if v.ConsoleCommand != "" {
+			_, _ = fmt.Fprintf(tw, "console\t%s  # until %s\n", v.ConsoleCommand, printable(last.ConsoleUntil))
+		}
 	}
 	if v.Warning != "" {
 		_, _ = fmt.Fprintf(tw, "warning\t%s\n", printable(v.Warning))
@@ -292,11 +312,7 @@ func printRunView(w io.Writer, v runView, controller string) error {
 	}
 	switch s := v.Sandbox; {
 	case ending(s):
-		state := s.State
-		if s.ReleasedFor == protocol.ReleasedForDisk {
-			state += " at its disk limit"
-		}
-		_, _ = fmt.Fprintf(tw, "sandbox\t%s: %s\n", state, s.Step)
+		_, _ = fmt.Fprintf(tw, "sandbox\t%s: %s\n", s.State, s.Step)
 		if s.Error != "" {
 			failed := "end failed"
 			if s.State == protocol.SandboxReleasing {
@@ -326,11 +342,7 @@ func printRunView(w io.Writer, v runView, controller string) error {
 		}
 		_, _ = fmt.Fprintf(tw, "sandbox\t%s\n", line)
 	}
-	switch s := v.Sandbox; {
-	case s == nil:
-	case s.ReleasedFor == protocol.ReleasedForDisk && !ending(s):
-		_, _ = fmt.Fprintf(tw, "removed\tat its disk limit: %s\n", printable(s.Error))
-	case s.Error != "" && !ending(s):
+	if s := v.Sandbox; s != nil && s.Error != "" && !ending(s) {
 		_, _ = fmt.Fprintf(tw, "start failed\t%s\n", printable(s.Error))
 	}
 	if s := v.Sandbox; s != nil && s.Disk != nil {
@@ -413,10 +425,10 @@ func diskWords(s *protocol.RunSandbox) string {
 	switch {
 	case d.LimitBytes == 0:
 		line += ", no limit"
+	case d.BoundBytes > 0 && d.Bytes >= d.BoundBytes:
+		line += fmt.Sprintf(" of a %s limit; at its limit, so writes in it fail until files are deleted", protocol.DiskSize(d.LimitBytes))
 	case d.AllowanceBytes > 0:
-		line += fmt.Sprintf(" of a %s limit; it started over it, so it is removed only if it grows past %s", protocol.DiskSize(d.LimitBytes), protocol.DiskSize(d.AllowanceBytes))
-	case d.Bytes >= d.LimitBytes && !ending(s):
-		line += fmt.Sprintf(" of a %s limit; over it, so it is removed when it next sleeps or grows", protocol.DiskSize(d.LimitBytes))
+		line += fmt.Sprintf(" of a %s limit; it started over it, at %s, which it may keep, and writes fail once it grows", protocol.DiskSize(d.LimitBytes), protocol.DiskSize(d.AllowanceBytes))
 	default:
 		line += fmt.Sprintf(" of a %s limit", protocol.DiskSize(d.LimitBytes))
 	}
@@ -574,7 +586,7 @@ func domainRun(r protocol.Run) *domain.Run {
 	return &domain.Run{
 		Status: domain.RunStatus(r.Status), Activity: domain.RunActivity(r.Activity), Reason: r.Reason,
 		OutcomeUnseen: r.OutcomeUnseen, Review: domain.RunReview(r.Review),
-		ParentRunID: domain.RunID(r.ParentRunID), Detached: r.Detached,
+		ParentRunID: domain.RunID(r.ParentRunID), Detached: r.Detached, OpenSubsessions: r.OpenSubsessions,
 	}
 }
 
@@ -704,11 +716,17 @@ const agentNotRunning = "Agent not running"
 
 // displayStatus is the dashboard's label for a live run's state, else for
 // its status. A reported success awaiting review (domain.Run.AwaitsReview)
-// is Finished: review, live or completed; a subsession's, which is for its
-// parent agent only, is Finished: reported to its parent. A live Standard
-// run whose terminal runs a shell is Agent not running.
+// is Finished: review, live or completed, once no subsession of it is
+// open; a subsession's, which is for its parent agent only, is Finished:
+// reported to its parent. A live Standard run whose terminal runs a shell
+// is Agent not running.
 func displayStatus(r protocol.Run) string {
 	switch run := domainRun(r); {
+	case run.WaitsForSubsessions(false):
+		if run.OpenSubsessions == 1 {
+			return "Waiting for 1 subsession"
+		}
+		return fmt.Sprintf("Waiting for %d subsessions", run.OpenSubsessions)
 	case run.AwaitsReview(false):
 		return "Finished: review"
 	case run.OutcomeHeld() && (run.Review == domain.ReviewReady || run.Review == domain.ReviewLater):
@@ -765,7 +783,7 @@ func runRuns(args []string) error {
 	onlyNeedsYou := fs.Bool("needs-you", false, "list only sessions that need a member (state needs-you or disconnected, no conversation open, as when a Standard session's agent is not running, or an unseen failure; never paused, never a finished session awaiting review), then on stderr what each needs from you with the command that answers it, or that it waits on another member")
 	archived := fs.Bool("archived", false, "list only archived sessions")
 	all := fs.Bool("all", false, "list every finished session, not only the newest 100")
-	asJSON := fs.Bool("json", false, "print a JSON array, or with a session id one JSON object: id, workspace_id, workspace, status, state, reason, warning, pending_inputs, branch, report, agent, mode, parent_run_id, unacked_messages, wait_conditions, controller_member_id, sandbox, and on an added login account_login, account_login_name, account_login_per_use")
+	asJSON := fs.Bool("json", false, "print a JSON array, or with a session id one JSON object: id, workspace_id, workspace, status, state, reason, warning, pending_inputs, branch, report, agent, mode, parent_run_id, unacked_messages, wait_conditions, controller_member_id, sandbox, last_interruption and console_command when available, and on an added login account_login, account_login_name, account_login_per_use")
 	runID := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		runID, args = args[0], args[1:]

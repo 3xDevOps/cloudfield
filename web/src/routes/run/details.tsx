@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { flushSync } from 'react-dom'
+import { CopyableCommand } from '@/components/copyable-command'
 import { ArrowUp, CircleAlert, TriangleAlert } from '@/components/icons'
 import { MessageRow } from '@/components/messages/message-row'
 import { Avatar } from '@/components/ui/avatar'
@@ -26,6 +27,7 @@ import { useMoreBelow } from '@/lib/hooks'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { agentNotRunning, keptCheckout, needsYou } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
+import { shellQuote } from '@/lib/shell'
 import { stateTone } from '@/lib/status'
 import type { KnowledgeDelivery, KnowledgeDeliveryLine, KnowledgeDeliveryResult, RoomMessage, RunDisk, RunDiskParts, RunParks } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
@@ -43,12 +45,13 @@ import { NoteMessage, NoteThread } from '@/routes/run/note-thread'
 import type { RunPullRequest } from '@/routes/run/pull-request'
 import { NeedsYouCards, useRunRequests } from '@/routes/run/requests'
 import type { RunRoom } from '@/routes/run/room'
+import { useLastInterruption } from '@/routes/run/session-pull-requests'
 import type { RunView } from '@/routes/run/views'
 import { WaitConditions } from '@/routes/run/wait-conditions'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { compareInstants, isDoneNote, isOpenNote } from '@/store/collaboration'
-import { useCapability, useRunPresentation } from '@/store/hooks'
+import { useCapability, useCommandName, useRunPresentation } from '@/store/hooks'
 import { useShallow } from 'zustand/react/shallow'
 import { useParks } from '@/store/parks'
 import { loadMessagePage, messageScopeKey, useMessageList, type MessageScope } from '@/store/messages'
@@ -240,7 +243,7 @@ export function container(run: RunRecord, parks?: RunParks): string {
   if (run.sandbox?.state === 'releasing') return parks?.incomplete ? 'Checkout not parked yet' : 'Freeing'
   if (!isTerminal(run.status)) {
     if (run.sandbox?.state === 'starting') return 'Starting'
-    if (run.sandbox?.state === 'none') return run.sandbox.released_for === 'disk' ? 'Removed at its disk limit' : run.sandbox.error ? 'Did not start' : 'None'
+    if (run.sandbox?.state === 'none') return run.sandbox.error ? 'Did not start' : 'None'
   }
   if (run.asleep_since && !isTerminal(run.status)) {
     if (run.asleep_in_memory) return run.waking ? 'Waking from memory' : 'Kept in memory while asleep'
@@ -261,26 +264,31 @@ const diskParts: [keyof RunDiskParts, string][] = [
   ['base', 'checkout base'],
 ]
 
-/** The sandbox's size at the server's last measure against its limit, its parts largest first, and what happens over the limit. */
+const notCounted = (key: keyof RunDiskParts) => key === 'memory' || key === 'base'
+
+/** The sandbox's size at the server's last measure against its limit, what happens at the limit where writes fail at it, its parts largest first and those that do not count last, and when it was measured. */
 export function SandboxSize({ disk }: { disk: RunDisk }) {
   const limit = disk.limit_bytes
-  const parts = diskParts.filter(([key]) => disk.parts[key]).sort(([a], [b]) => disk.parts[b]! - disk.parts[a]!)
-  const near = nearDiskLimit(disk.bytes, limit)
+  const parts = diskParts
+    .filter(([key]) => disk.parts[key])
+    .sort(([a], [b]) => Number(notCounted(a)) - Number(notCounted(b)) || disk.parts[b]! - disk.parts[a]!)
+  const full = disk.bound_bytes !== undefined && disk.bytes >= disk.bound_bytes
+  const near = !full && nearDiskLimit(disk.bytes, limit)
+  const ahead = !disk.bound_bytes || full ? undefined
+    : disk.allowance_bytes && limit !== undefined && disk.bytes >= limit ? 'Started over its limit and may keep that size: writes fail once it grows.'
+    : near ? 'At the limit, writes fail until files are deleted.' : undefined
   return (
     <Row label="Sandbox size">
-      <span className={cn('flex gap-1.5', near && 'text-state-needs-you')}>
-        {near && <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />}
+      <span className={cn('flex gap-1.5', full ? 'text-state-failed' : near && 'text-state-needs-you')}>
+        {full ? <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" /> : near && <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />}
         <span>{formatBytes(disk.bytes, true)}{limit !== undefined && ` of its ${formatBytes(limit, true)} limit`}</span>
       </span>
-      {parts.map(([key, name]) => <span key={key} className="block">{name} <span className="whitespace-nowrap">{formatBytes(disk.parts[key]!, true)}</span></span>)}
+      {full && <span className="block">Writes fail with <span className="whitespace-nowrap">&quot;No space left on device&quot;</span> until files are deleted. The session keeps running.</span>}
+      {ahead && <span className="block text-muted">{ahead}</span>}
+      {parts.map(([key, name]) => notCounted(key)
+        ? <span key={key} className="block"><span className="whitespace-nowrap">{name} {formatBytes(disk.parts[key]!, true)}</span> <span className="text-muted">not counted</span></span>
+        : <span key={key} className="block">{name} <span className="whitespace-nowrap">{formatBytes(disk.parts[key]!, true)}</span></span>)}
       <span className="block text-muted">measured <RelativeTime at={disk.measured_at} /></span>
-      {limit !== undefined && disk.bytes >= limit && (
-        <span className="block text-muted">
-          {disk.allowance_bytes
-            ? `Started ${formatBytes(disk.allowance_bytes - limit, true)} over its limit. Cloudfield removes it only if it grows.`
-            : 'Over its limit: Cloudfield saves its work and removes the sandbox when the session next sleeps, or once it grows.'}
-        </span>
-      )}
     </Row>
   )
 }
@@ -588,8 +596,30 @@ export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
   )
 }
 
+export function LastInterruption({ run, inset }: { run: RunRecord; inset: boolean }) {
+  const last = useLastInterruption(run.id)
+  const cli = useCommandName()
+  const now = useClock()
+  if (!last) return null
+  return (
+    <Section title="Last interruption" inset={inset} action={<RelativeTime at={last.at} className="ml-auto text-muted" />}>
+      <p className="text-ui-sm break-words text-text">{run.reason?.includes(last.reason) ? plainReason(run.reason) : last.reason}</p>
+      {last.evidence && <p className="font-code text-ui-sm whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{last.evidence}</p>}
+      {last.console_until && Date.parse(last.console_until) > now && (
+        <>
+          <p className="text-ui-xs text-muted">VM console available until {new Date(last.console_until).toLocaleString()}</p>
+          <CopyableCommand command={`${cli} logs ${shellQuote(run.id)} --console`} wrap />
+        </>
+      )}
+    </Section>
+  )
+}
+
 /** `cardReason`: the words the Needs you card above shows, which Last reason does not repeat. */
 function Facts({ run, agent, agentName, inset, cardReason }: { run: RunRecord; agent: AgentTerminal; agentName: string; inset: boolean; cardReason?: string }) {
+  const last = useLastInterruption(run.id)
+  const reason = run.reason && plainReason(run.reason)
+  const showReason = reason && reason !== cardReason && !(last && run.reason?.includes(last.reason))
   const status = useStore((s) => s.roomStatus[run.id])
   const selfID = useStore((s) => s.info?.member.id)
   const controllerID = agent.localControl ? selfID : agent.leaseHolder
@@ -624,7 +654,7 @@ function Facts({ run, agent, agentName, inset, cardReason }: { run: RunRecord; a
         <Held run={run} />
         {run.sandbox?.disk && (run.sandbox.state === 'awake' || run.sandbox.state === 'asleep') && <SandboxSize disk={run.sandbox.disk} />}
         {run.archived_at && <Row label="Archived"><RelativeTime at={run.archived_at} /></Row>}
-        {run.reason && (plainReason(run.reason) !== cardReason || run.warning) && <Row label="Last reason">{plainReason(run.reason)}<ReasonWarning warning={run.warning} className="mt-1" /></Row>}
+        {run.reason && (showReason || run.warning) && <Row label={showReason ? 'Last reason' : 'Warning'}>{showReason && reason}<ReasonWarning warning={run.warning} className="mt-1" /></Row>}
       </dl>
     </Section>
   )
@@ -677,6 +707,7 @@ export function RunDetails({ run, shown, agent, agentName, room, nav, inset, not
   const condition = useStore((s) => needsYou(run, stateContextOf(s, now))?.id)
   const presented = useRunPresentation(run)
   const showNeeds = waiting > 0 || (condition && condition !== 'checkout-kept')
+  const interrupted = run.status === 'failed' || run.status === 'interrupted' || run.state === 'disconnected' || agentNotRunning(run)
   return (
     <div className="flex flex-col">
       {room.error && !room.errorFromComposer && (
@@ -692,6 +723,7 @@ export function RunDetails({ run, shown, agent, agentName, room, nav, inset, not
             : <ConditionCard run={run} shown={shown} agent={agent} nav={nav} />}
         </Section>
       )}
+      {interrupted && <LastInterruption run={run} inset={inset} />}
       <WaitConditions run={run} inset={inset} />
       <RunBranches run={run} pullRequest={pullRequest} nav={nav} inset={inset} />
       <ChildRuns run={run} inset={inset} />
@@ -699,6 +731,7 @@ export function RunDetails({ run, shown, agent, agentName, room, nav, inset, not
       <Notes run={run} room={room} nav={nav} inset={inset} focus={noteFocus} onFocused={onNoteFocused} wide={notesWide} />
       <RunContext run={run} inset={inset} />
       <Facts run={run} agent={agent} agentName={agentName} inset={inset} cardReason={waiting === 0 && condition && condition !== 'conversation' ? presented.reason : undefined} />
+      {!interrupted && <LastInterruption run={run} inset={inset} />}
     </div>
   )
 }

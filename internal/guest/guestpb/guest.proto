@@ -44,6 +44,13 @@ service Guest {
   // cache volume, as the helper's own trim does down to half the volume,
   // until the volume holds keep_bytes or no entry older than 2 hours is left.
   rpc TrimCache(TrimCacheRequest) returns (TrimCacheReply);
+  // DiskBudget gives the session its disk limit and the bytes the host
+  // measured its disks hold. Until the next call, for at most 30 seconds,
+  // the helper keeps the writes to the root, data and cache disks within
+  // what is left of the limit, and to each checkout disk within that plus
+  // 512 MiB, so a write past it fails with "No space left on device". A
+  // limit of 0 lifts it. It fails when a disk could not be held or let go.
+  rpc DiskBudget(DiskBudgetRequest) returns (DiskBudgetReply);
   // Browser starts, pauses, resumes or stops the development browser's
   // companion, which runs from the disk with serial "browser" in a root,
   // cgroup and IPC namespace of its own.
@@ -77,6 +84,15 @@ service Guest {
   // QuiesceHelper refuses the helper new processes and freezes it, so its
   // trees hold still while they are preserved.
   rpc QuiesceHelper(QuiesceHelperRequest) returns (QuiesceHelperReply);
+  // SetHelperFiles replaces the files of a helper's session directory
+  // with the request's: it writes each one whole under its name and
+  // removes a file the request does not name. The helper's sockets and
+  // its other directories stay as they are. A frozen or quiesced helper
+  // takes the files too. INVALID_ARGUMENT reports a file outside the
+  // session directory, one named as a socket of the helper, or files past
+  // the size a start takes; FAILED_PRECONDITION a helper that is being
+  // removed or another incarnation.
+  rpc SetHelperFiles(SetHelperFilesRequest) returns (SetHelperFilesReply);
   // CopyHelperHome copies the regular files of a quiesced helper's
   // conversation directories from its layer into the VM's own
   // directories, following no link on either side. A file goes where the
@@ -84,6 +100,18 @@ service Guest {
   // the VM holds from anyone else is kept. A repeat with nothing changed
   // writes nothing.
   rpc CopyHelperHome(CopyHelperHomeRequest) returns (CopyHelperHomeReply);
+  // ReadHelperConversation streams the regular files of a quiesced
+  // helper's layer that match the request's patterns, following no link.
+  // It changes nothing in the VM. It fails, and the caller keeps nothing,
+  // when a file is not the home's owner's, a name is not UTF-8, or the
+  // files pass the copy's count or the read's byte limit.
+  rpc ReadHelperConversation(ReadHelperConversationRequest) returns (stream HomeFileChunk);
+  // WriteHomeFiles writes regular files beneath a home directory of the
+  // VM, as the directory's owner, files with mode 0600 and the directories
+  // it makes with 0700, following no link. It replaces no file: one that
+  // is there is kept and listed. The caller sends it before the session's
+  // agent starts.
+  rpc WriteHomeFiles(stream WriteHomeFilesChunk) returns (WriteHomeFilesReply);
   // RemoveHelper kills every process of a quiesced helper, closes its
   // sockets and removes its mounts and trees. It refuses while the git
   // service has not parked every tree, and while a helper with
@@ -91,6 +119,17 @@ service Guest {
   // the record and the trees for a repeat.
   rpc RemoveHelper(RemoveHelperRequest) returns (RemoveHelperReply);
   rpc HelperStats(HelperStatsRequest) returns (HelperStatsReply);
+  // StopHelperProcess ends every process of a helper's process that was
+  // spawned with own_group and answers once none is left: by SIGTERM,
+  // then by a kill of those that did not end on it. Frozen processes are
+  // sent SIGTERM and not killed; those that handle it end once thawed.
+  // An ID the guest holds no record of is kept as exited, so a Spawn with
+  // it that comes later starts nothing. NOT_FOUND reports a run the guest
+  // does not hold; FAILED_PRECONDITION another generation or incarnation
+  // of it and a process without a cgroup of its own or of another
+  // helper; DEADLINE_EXCEEDED processes that did not end in time after
+  // the kill, or after SIGTERM while frozen.
+  rpc StopHelperProcess(StopHelperProcessRequest) returns (StopHelperProcessReply);
 }
 
 message InfoRequest {}
@@ -139,7 +178,18 @@ message Process {
   // the process runs in that helper's cgroup, namespaces and mounts, and
   // is refused once the guest holds another life of the run.
   HelperRef helper = 9;
+  // own_group, only with helper, starts the process in a cgroup of its
+  // own inside the helper's, which StopHelperProcess ends as a whole.
+  bool own_group = 10;
 }
+
+message StopHelperProcessRequest {
+  HelperRef helper = 1;
+  // id is the Process.id of the Spawn.
+  string id = 2;
+}
+
+message StopHelperProcessReply {}
 
 message BootRequest {
   Process main = 1;
@@ -317,6 +367,13 @@ message TrimCacheRequest {
 
 message TrimCacheReply {}
 
+message DiskBudgetRequest {
+  int64 limit_bytes = 1;
+  int64 used_bytes = 2;
+}
+
+message DiskBudgetReply {}
+
 message BrowserRequest {
   enum Action {
     START = 0;
@@ -417,6 +474,11 @@ message StartHelperRequest {
   // keeper listens there. PID 1 makes one the VM lacks with that owner and
   // mode.
   repeated string root_private = 13;
+  // address, when set, is the IPv4 address every packet of the helper
+  // leaves the VM under, which the host routes to this VM. Without it the
+  // helper's packets leave under the VM's own. A repeat names the same
+  // one. A guest older than the field takes it as not set.
+  string address = 14;
 }
 
 // HelperLoopback makes the guest listen on 127.0.0.1:port inside the
@@ -442,6 +504,14 @@ message QuiesceHelperRequest {
 
 message QuiesceHelperReply {}
 
+message SetHelperFilesRequest {
+  HelperRef helper = 1;
+  // files are all the files of the helper's session directory.
+  repeated HelperFile files = 2;
+}
+
+message SetHelperFilesReply {}
+
 message CopyHelperHomeRequest {
   HelperRef helper = 1;
   // discard lets the copy stand for the helper's quiesce though something
@@ -463,6 +533,36 @@ message CopyHelperHomeReply {
 message HelperRefusedFile {
   string path = 1;
   string reason = 2;
+}
+
+message ReadHelperConversationRequest {
+  HelperRef helper = 1;
+  // patterns are paths relative to the helper's home, each element a
+  // literal name or a pattern of path.Match. A file is read when one of
+  // them matches its path or a directory above it.
+  repeated string patterns = 2;
+}
+
+// HomeFileChunk is a part of one file. A chunk with a path starts the file
+// at that path, relative to the home; those that follow without one carry
+// more of it.
+message HomeFileChunk {
+  string path = 1;
+  bytes data = 2;
+}
+
+message WriteHomeFilesChunk {
+  // home is the directory the files go beneath, an absolute path in the
+  // VM, on the first chunk.
+  string home = 1;
+  HomeFileChunk file = 2;
+}
+
+// WriteHomeFilesReply lists, by path relative to the home, the files
+// written and those the home held already and kept.
+message WriteHomeFilesReply {
+  repeated string written = 1;
+  repeated string kept = 2;
 }
 
 message RemoveHelperRequest {

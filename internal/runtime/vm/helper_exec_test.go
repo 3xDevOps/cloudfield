@@ -3,6 +3,7 @@ package vm
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -44,6 +45,9 @@ func TestASocketOfAHelperIsReachedInTheHelper(t *testing.T) {
 	r := &Runtime{vms: h.engine}
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	id := HelperID("run-a", ref)
+	if err := r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
+		t.Fatal(err)
+	}
 	m, err := r.StartExecPipe(t.Context(), id, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: "acp-1"})
 	if err != nil {
 		t.Fatal(err)
@@ -82,6 +86,9 @@ func TestACommandOfAHelperRunsInTheHelper(t *testing.T) {
 	g.mu.Unlock()
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	place, _ := helperPlace(HelperID("run-a", ref))
+	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), place.id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
+		t.Fatal(err)
+	}
 	m, err := h.engine.startExecIn(t.Context(), place, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: "acp-1"}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +117,54 @@ func TestACommandOfAHelperRunsInTheHelper(t *testing.T) {
 	}
 }
 
+// A server that starts later gives a helper's processes the environment the
+// helper started with. Once the helper is forgotten, or where no server
+// kept its environment, no process of it starts: none gets the VM's
+// environment, which names the session.
+func TestAHelpersEnvironmentOutlivesTheServerThatStartedIt(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
+	id := HelperID("run-a", ref)
+	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
+		t.Fatal(err)
+	}
+	later := &Runtime{vms: h.newEngine(filepath.Dir(h.engine.root))}
+	env := func(key string) []string {
+		t.Helper()
+		if _, err := later.StartExecPipe(t.Context(), id, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: key}); err != nil {
+			t.Fatal(err)
+		}
+		g := h.guest("run-a")
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		for pid, p := range g.procs {
+			if pid != guest.MainID && pid != helperMainID(ref) && slices.Contains(p.spec.Argv, "keeper") {
+				got := p.spec.Env
+				delete(g.procs, pid)
+				return got
+			}
+		}
+		t.Fatal("the guest started no keeper")
+		return nil
+	}
+	if got := env("acp-1"); !slices.Contains(got, "AETHER_RUN_ID=run-b") {
+		t.Fatalf("a later server started the helper's process with %v, want the helper's AETHER_RUN_ID=run-b", got)
+	}
+	if kept, err := later.HelperEnvKept(id); err != nil || !kept {
+		t.Fatalf("the helper's environment is kept = %v, %v; want it kept", kept, err)
+	}
+	if err := later.ForgetHelper(id); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := later.HelperEnvKept(id); err != nil || kept {
+		t.Fatalf("a forgotten helper's environment is kept = %v, %v; want it gone", kept, err)
+	}
+	if _, err := later.StartExecPipe(t.Context(), id, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: "acp-2"}); !errors.Is(err, ErrNoHelperEnv) {
+		t.Fatalf("a process of a helper with no environment kept: %v, want it refused", err)
+	}
+}
+
 // Every process of a helper gets the environment of the helper's main
 // process over the VM's, which names the session the VM belongs to; and
 // stopping a helper ends its main process and leaves the session's alone.
@@ -119,7 +174,7 @@ func TestAHelpersProcessesNameTheHelperNotItsSession(t *testing.T) {
 	r := &Runtime{vms: h.engine}
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	id := HelperID("run-a", ref)
-	if err := r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}); err != nil {
+	if err := r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.StartExecPipe(t.Context(), id, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: "acp-1", Env: []string{"EXTRA=1"}}); err != nil {
@@ -149,32 +204,91 @@ func TestAHelpersProcessesNameTheHelperNotItsSession(t *testing.T) {
 	}
 }
 
-// A command in a helper whose caller stops waiting is sent a kill in the
-// guest.
-func TestACommandOfAHelperIsStoppedWhenItsCallerStopsWaiting(t *testing.T) {
+// cutShort runs a command that never ends in a helper of run-a's VM, with
+// a caller that stops waiting, after prepare changed the guest. It returns
+// the guest, the command's process and what the caller got.
+func cutShort(t *testing.T, prepare func(*fakeHelper)) (*fakeHelper, *fakeProc, error) {
+	t.Helper()
 	h := newHarness(t)
 	h.createStarted("run-a", sessionSpec("run-a"))
 	g := h.guest("run-a")
 	g.output = map[string]string{"hang": "hang"}
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
-	place, _ := helperPlace(HelperID("run-a", ref))
+	id := HelperID("run-a", ref)
+	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
+		t.Fatal(err)
+	}
+	g.mu.Lock()
+	prepare(g)
+	g.mu.Unlock()
+	place, _ := helperPlace(id)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
 	defer cancel()
-	if _, _, _, err := h.engine.execIn(ctx, place, []string{"hang"}, ""); !errors.Is(err, context.DeadlineExceeded) {
+	_, _, _, err := h.engine.execIn(ctx, place, []string{"hang"}, "")
+	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("exec = %v, want the deadline", err)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	var killed int
+	var command *fakeProc
 	for _, p := range g.procs {
-		p.mu.Lock()
-		if p.spec.Helper == ref && slices.Contains(p.signals, syscall.SIGKILL) {
-			killed++
+		if p.spec.Helper == ref && p.spec.Argv[0] == "hang" {
+			command = p
 		}
-		p.mu.Unlock()
 	}
-	if killed != 1 {
-		t.Fatalf("%d of the helper's commands were killed, want the one that was cut short", killed)
+	return g, command, err
+}
+
+// A command in a helper whose caller stops waiting gets a cgroup of its
+// own in the guest and is stopped there as a whole, by its ID.
+func TestACommandOfAHelperIsStoppedWhenItsCallerStopsWaiting(t *testing.T) {
+	g, command, err := cutShort(t, func(*fakeHelper) {})
+	if command == nil || !command.spec.OwnGroup {
+		t.Fatalf("the helper's command = %+v, want one in a cgroup of its own", command)
+	}
+	if !slices.Equal(g.stops, []string{command.spec.ID}) {
+		t.Fatalf("stops = %v, want the one command %s", g.stops, command.spec.ID)
+	}
+	if len(command.signals) != 0 {
+		t.Fatalf("the command was also sent %v", command.signals)
+	}
+	if strings.Contains(err.Error(), "not confirmed stopped") {
+		t.Fatalf("a confirmed stop was reported as %v", err)
+	}
+}
+
+// A spawn whose answer the caller did not wait for is stopped by the ID
+// the caller gave it.
+func TestAHelperSpawnNobodyWaitedForIsStopped(t *testing.T) {
+	g, command, _ := cutShort(t, func(g *fakeHelper) { g.spawnWaits = true })
+	if command != nil {
+		t.Fatalf("the guest answered the spawn of %s", command.spec.ID)
+	}
+	if len(g.stops) != 1 || !strings.HasPrefix(g.stops[0], "exec-") {
+		t.Fatalf("stops = %v, want the one command", g.stops)
+	}
+	if !slices.Contains(g.unanswered, g.stops[0]) {
+		t.Fatalf("the stop named %s, and the spawns were %v", g.stops[0], g.unanswered)
+	}
+}
+
+// A guest from before the stop call ends the one process it started.
+func TestAnOlderGuestGetsTheSignal(t *testing.T) {
+	_, command, err := cutShort(t, func(g *fakeHelper) { g.stopErr = errors.ErrUnsupported })
+	if command == nil || !slices.Equal(command.signals, []syscall.Signal{syscall.SIGKILL}) {
+		t.Fatalf("the command = %+v, want it sent one kill", command)
+	}
+	if strings.Contains(err.Error(), "not confirmed stopped") {
+		t.Fatalf("the signal was reported as %v", err)
+	}
+}
+
+// A stop the guest could not confirm is said in the caller's error, beside
+// the reason the caller stopped waiting.
+func TestAStopThatRunsOutIsReported(t *testing.T) {
+	_, _, err := cutShort(t, func(g *fakeHelper) { g.stopErr = errors.New("processes of the command did not end within 5s") })
+	if !strings.Contains(err.Error(), "not confirmed stopped: processes of the command did not end within 5s") {
+		t.Fatalf("exec = %v, want what the guest said of the stop", err)
 	}
 }
 
@@ -187,7 +301,7 @@ func TestAHelpersCommandTheGuestGaveUpStartingIsNotAnExit(t *testing.T) {
 	g := h.guest("run-a")
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	id := HelperID("run-a", ref)
-	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}); err != nil {
+	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
 		t.Fatal(err)
 	}
 	place, _ := helperPlace(id)

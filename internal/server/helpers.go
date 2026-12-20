@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"net/netip"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -48,11 +49,21 @@ func (h helperVMs) UnlinkHelperSockets(host domain.RunID, ports []uint32) {
 	h.vms.UnlinkHelperSockets(host, ports)
 }
 
+func (h helperVMs) HelperAddress(ctx context.Context, host, run domain.RunID) (netip.Addr, error) {
+	return h.vms.HelperAddress(ctx, host, run)
+}
+
 func (h helperVMs) HelperID(host domain.RunID, ref guest.HelperRef) runtime.ID {
 	return vm.HelperID(host, ref)
 }
 
-func (h helperVMs) ForgetHelper(id runtime.ID) { h.vms.ForgetHelper(id) }
+func (h helperVMs) HelperEnvKept(id runtime.ID) (bool, error) { return h.vms.HelperEnvKept(id) }
+
+func (h helperVMs) ForgetHelper(id runtime.ID) error { return h.vms.ForgetHelper(id) }
+
+func (h helperVMs) HelperValues(host domain.RunID, env, secret []string) error {
+	return h.vms.HelperValues(host, env, secret)
+}
 
 func (h helperVMs) HostFrozen(host domain.RunID) (bool, error) { return h.vms.HostFrozen(host) }
 
@@ -64,6 +75,6 @@ func (h helperVMs) HelperSockets(mounts []runtime.Mount, ports []uint32) ([]gues
 	return h.vms.HelperSockets(mounts, ports)
 }
 
-func (h helperVMs) StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) error {
-	return h.vms.StartHelperMain(ctx, id, spec)
+func (h helperVMs) StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec, secret []string) error {
+	return h.vms.StartHelperMain(ctx, id, spec, secret)
 }

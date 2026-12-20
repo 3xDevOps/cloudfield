@@ -133,6 +133,11 @@ func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error)
 		_ = s.whileLettingGo(letGoCtx, entry, func() error { return nil })
 	}()
 	if err = s.cfg.Runtime.(runtime.HaltRuntime).Unhalt(ctx, cid); err != nil {
+		// Syncing the clock can fail after the CPUs have resumed.
+		halted := s.runHalted(ctx, entry.runID)
+		s.mu.Lock()
+		entry.asleepHalted = halted
+		s.mu.Unlock()
 		return err
 	}
 	runtime.Step(ctx, "resume")
@@ -149,9 +154,6 @@ func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error)
 		return err
 	}
 	runtime.Step(ctx, "terminal")
-	s.mu.Lock()
-	entry.asleepRunning, entry.asleepHeld = false, false
-	s.mu.Unlock()
 	return s.recordAwake(entry)
 }
 
@@ -162,10 +164,9 @@ func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error)
 // to, as a restart left it, is halted again when its save fails. A save
 // without room on disk is not started, and the VM stays halted, as does one
 // the memory brake froze, which the memory guard saves as it stands. One
-// whose save would take its sandbox past its disk limit is stopped instead,
-// as is every scoped session's but one that staysPausedLocked or whose
+// whose agent waits on a request stays halted with it. Every scoped
+// session's is stopped instead, but one that staysPausedLocked or whose
 // turn a compute pause paused (turnPending).
-// One whose agent waits on a request stays halted with it.
 // One that died holds no memory any more: its next wake starts it from its
 // disk.
 func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
@@ -186,17 +187,15 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 		s.publishSleep(entry)
 		return nil
 	}
-	memory := s.vmMemoryUse(ctx)[cid]
-	over := s.saveOverLimit(entry, memory)
 	scoped := s.cfg.ScopedSessions
 	// A compute pause paused it mid-turn: a stop would end the turn.
 	if scoped && s.turnPending(entry) {
 		return errStayAwake
 	}
 	var err error
-	if !over && !scoped {
+	if !scoped {
 		var release func()
-		if release, err = s.bookSave(memory); err != nil {
+		if release, err = s.bookSave(s.vmMemoryUse(ctx)[cid]); err != nil {
 			s.mu.Lock()
 			stampSaveLocked(entry, err)
 			s.mu.Unlock()
@@ -216,11 +215,6 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 	if s.heldLocked(entry.runID) != nil {
 		s.mu.Unlock()
 		return errStayAwake
-	}
-	if over {
-		s.mu.Unlock()
-		defer s.publishSleep(entry)
-		return s.stopOverLimit(ctx, entry)
 	}
 	if scoped {
 		s.mu.Unlock()
