@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Confirm } from '@/components/confirm'
-import { FolderGit2 } from '@/components/icons'
+import { FolderGit2, TriangleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -86,7 +86,6 @@ export function WorkspaceView({ params, client = api }: RouteProps & { client?: 
       <ViewHeader
         title={workspace.name}
         parents={caps.hasMethod('workspace.list') ? [{ label: 'Manage workspaces', onClick: () => navigate('workspaces') }] : undefined}
-        subtitle="Workspace settings"
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <PageBody className="md:pt-12">
@@ -147,7 +146,9 @@ export function WorkspaceView({ params, client = api }: RouteProps & { client?: 
             )}
             <SettingRow
               label="Budget"
-              help={budgetWords(budget)}
+              help={budget && budget.state !== 'ok'
+                ? <span className="flex gap-1.5"><TriangleAlert aria-hidden className="mt-0.5 size-3 shrink-0 text-state-warning" /><span>{budgetWords(budget)}</span></span>
+                : budgetWords(budget)}
               control={isAdmin && caps.hasMethod('budget.set') && (
                 <Button size="sm" variant="secondary" onClick={() => setDialog('budget')}>Set budget…</Button>
               )}

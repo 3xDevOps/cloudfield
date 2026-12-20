@@ -92,6 +92,18 @@ describe('linear page', () => {
     await waitFor(() => expect(linearIssues).toHaveBeenLastCalledWith({ query: 'rounding' }))
   })
 
+  it('offers Clear filters when a search matches nothing', async () => {
+    const linearIssues = vi.fn<Api['linearIssues']>(async (params) => (params?.query ? [] : [issue]))
+    renderPage({ linearIssues })
+    await screen.findByText(issue.title)
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nothing' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear filters' }))
+
+    await screen.findByText(issue.title)
+    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('')
+  })
+
   it('sends the chosen team to linear.issues', async () => {
     const linearIssues = vi.fn(async () => [issue])
     renderPage({ linearIssues })
@@ -138,7 +150,7 @@ describe('linear page', () => {
 
     await screen.findByText('Linear is not connected')
 
-    expect(screen.getByRole('alert').textContent).toContain('linear: not connected')
+    expect(screen.getByRole('alert').textContent).toContain('Save a personal API key in Settings > Connections > Linear.')
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
     expect(screen.queryByRole('searchbox')).toBeNull()
     expect(screen.getByRole('button', { name: 'Open Linear settings' })).toBeTruthy()

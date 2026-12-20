@@ -308,7 +308,7 @@ export function WaitingLaunches({ narrow }: { narrow?: boolean }) {
   const list = own.flatMap((id) => launches[id] ?? [])
   if (list.length === 0) return null
   return (
-    <ul aria-label="Launches waiting for room" className={narrow ? 'flex flex-col gap-px' : 'mx-3 border-b border-seam/80 sm:mx-4'}>
+    <ul aria-label="Launches waiting for room" className={narrow ? 'flex flex-col gap-px' : 'flex min-w-0 flex-col overflow-hidden rounded-card bg-canvas shadow-card'}>
       {list.map((w) => {
         const over = !launchOpen(w)
         const Icon = over ? CircleX : Hourglass
@@ -316,7 +316,7 @@ export function WaitingLaunches({ narrow }: { narrow?: boolean }) {
           <li
             key={w.id}
             aria-current={narrow && shown === w.id ? 'page' : undefined}
-            className={`flex min-w-0 flex-wrap items-start gap-x-2.5 gap-y-1.5 aria-[current]:bg-selection ${narrow ? 'rounded-control px-1.5 py-1.5' : 'border-t border-seam/60 px-3 py-2 first:border-t-0'}`}
+            className={`flex min-w-0 flex-wrap items-start gap-x-2.5 gap-y-1.5 aria-[current]:bg-selection ${narrow ? 'rounded-control px-1.5 py-1.5' : 'border-t border-seam py-2.5 pr-2.5 pl-3.5 first:border-t-0'}`}
           >
             <Icon className={`mt-0.5 size-4 shrink-0 ${over ? 'text-state-failed' : 'text-state-paused'}`} aria-hidden />
             <Button
@@ -324,14 +324,14 @@ export function WaitingLaunches({ narrow }: { narrow?: boolean }) {
               className="block min-w-0 flex-1 shrink text-left font-normal whitespace-normal text-text hover:not-aria-disabled:no-underline"
               onClick={() => navigate('run', { runId: w.id })}
             >
-              <span className="block truncate text-ui leading-5">{w.task || `${w.harness} session`}</span>
+              <span className={`block truncate text-ui leading-5 ${narrow ? '' : 'font-medium'}`}>{w.task || `${w.harness} session`}</span>
               <span className={`block text-ui-sm leading-5 text-muted ${narrow ? 'truncate' : ''}`}>
                 <span className={over ? 'text-state-failed' : undefined}>{heading[w.state]}</span>
                 {!narrow && <> <span aria-hidden className="text-icon-faint">/</span> <span className="whitespace-nowrap">asked {timeAgo(w.created_at)}</span></>}
                 {!narrow && !over && <> <span aria-hidden className="text-icon-faint">/</span> <span className="whitespace-nowrap">gives up in {left(w)}</span></>}
               </span>
               {/* The launch's page has the refusal in full. */}
-              {!narrow && <span className="line-clamp-2 break-words font-mono text-ui-sm leading-5 text-muted">{w.refusal}</span>}
+              {!narrow && w.refusal && <span className="line-clamp-2 break-words text-ui-sm leading-5 text-muted">{w.refusal}</span>}
             </Button>
             {!narrow && !over && (
               // Under the text on a phone, where beside it the button takes a third of the row.

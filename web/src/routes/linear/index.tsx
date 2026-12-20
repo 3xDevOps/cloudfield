@@ -3,17 +3,18 @@ import { Linear } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { EmptyState } from '@/components/ui/empty-state'
 import { SearchField } from '@/components/ui/input'
 import { PageBody } from '@/components/ui/page-body'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { SectionLabel } from '@/components/ui/section-label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
 import { StatusMark } from '@/components/ui/status-dot'
 import { ViewHeader } from '@/components/view-header'
 import { api, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
-import { useIsMobile } from '@/lib/breakpoints'
-import { useElementSize } from '@/lib/hooks'
+import { useDelayed } from '@/lib/hooks'
+import { cn } from '@/lib/utils'
 import type { LinearIssue, LinearTeam } from '@/lib/types'
 import { canonicalIssueURL, linearTask } from '@/routes/linear/issues'
 import { LinearStatusIcon } from '@/routes/linear/status-icon'
@@ -24,16 +25,16 @@ import { isTerminal } from '@/store/runs'
 
 const allTeams = 'all'
 const searchDelay = 250
-// The fixed columns take 592px, which leaves a title at least 328px.
-const tableWidth = 920
+/** Issue, status, team, updated and actions; a table narrower than 52rem wraps each row, its cells on lines under the title. */
+const columns = '@min-[52rem]:grid @min-[52rem]:grid-cols-[minmax(190px,1fr)_120px_48px_48px_256px] @min-[52rem]:items-center @min-[52rem]:gap-x-2.5'
 
 type Read = { issues: LinearIssue[] } | { error: string } | null
 
 function Status({ issue }: { issue: LinearIssue }) {
   return (
-    <Badge>
+    <Badge title={issue.state.name}>
       <LinearStatusIcon type={issue.state.type} />
-      {issue.state.name}
+      <span className="min-w-0 truncate">{issue.state.name}</span>
     </Badge>
   )
 }
@@ -66,14 +67,14 @@ function ReadError({ fault, error, onRetry }: { fault: Fault; error: string; onR
   const retry = <Button size="sm" variant={fault === 'refused' ? 'secondary' : 'primary'} onClick={onRetry}>Retry</Button>
   return (
     <Callout
-      tone={fault === 'refused' ? 'failed' : 'needs-you'}
+      tone={fault === 'no-key' ? 'needs-you' : 'failed'}
       role="alert"
       title={fault === 'no-key' ? 'Linear is not connected' : fault === 'refused' ? 'Linear refused your API key' : 'Could not load issues'}
       actions={
         fault === 'no-key' ? settings : fault === 'refused' ? <>{settings}{retry}</> : <>{retry}{settings}</>
       }
     >
-      {error}
+      {fault === 'no-key' ? 'Save a personal API key in Settings > Connections > Linear.' : error}
     </Callout>
   )
 }
@@ -92,9 +93,6 @@ function LinearPage({ client }: RouteProps & { client: Api }) {
   const [teamsError, setTeamsError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [read, setRead] = useState<Read>(null)
-  // The sidebar takes 260px of the viewport, so the pane's own width decides, not the window's.
-  const [paneRef, pane] = useElementSize<HTMLDivElement>()
-  const wide = pane.width >= tableWidth
 
   useEffect(() => {
     const timer = setTimeout(() => setQuery(typed.trim()), searchDelay)
@@ -123,24 +121,30 @@ function LinearPage({ client }: RouteProps & { client: Api }) {
     return () => { live = false }
   }, [client, team, query, attempt])
 
-  const mobile = useIsMobile()
   const noKey = status?.connected === false && !status.error
   const refused = status?.refused === true
   const issues = read && 'issues' in read ? read.issues : null
+  const loading = useDelayed(read === null)
   const filters = !noKey && !(refused && issues === null)
+  const filtered = query !== '' || team !== allTeams
   const retry = () => { setAttempt((n) => n + 1); void loadLinear(useStore, client) }
-  const subtitle = read && 'error' in read ? undefined : status?.organization ? `Assigned to you · ${status.organization}` : 'Assigned to you'
+  const clearFilters = () => { setTyped(''); setQuery(''); setTeam(allTeams) }
 
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <ViewHeader title="Linear" subtitle={subtitle} />
+      <ViewHeader title="Linear" />
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <PageBody width="xl" className="gap-4">
-          {mobile && subtitle && <p className="-mt-1 text-ui-sm text-muted">{subtitle}</p>}
+        <PageBody width="lg" className="@container gap-4 md:pt-12">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <p aria-hidden className="text-page-title text-text max-md:hidden">Linear</p>
+            {!(read && 'error' in read) && (
+              <p className="text-ui text-muted">{status?.organization ? `Open issues assigned to you in ${status.organization}` : 'Open issues assigned to you'}</p>
+            )}
+          </div>
           {filters && <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <SearchField aria-label="Search issues" value={typed} onChange={(event) => setTyped(event.target.value)} placeholder="Search by title" className="flex-[1_1_16rem]" />
+            <SearchField size="sm" aria-label="Search issues" value={typed} onChange={(event) => setTyped(event.target.value)} placeholder="Search issues" className="w-62 max-sm:flex-1" />
             <Select value={team} onValueChange={setTeam}>
-              <SelectTrigger aria-label="Team" className="w-40 max-sm:flex-1">
+              <SelectTrigger look="quiet" aria-label="Team" className="w-auto max-w-48">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -150,63 +154,51 @@ function LinearPage({ client }: RouteProps & { client: Api }) {
             </Select>
           </div>}
           {teamsError && filters && !(read && 'error' in read) && (
-            <Callout tone="needs-you" role="alert" title="Could not load teams" actions={<Button size="sm" variant="secondary" onClick={retry}>Retry</Button>}>{teamsError}</Callout>
+            <Callout tone="failed" role="alert" title="Could not load teams" actions={<Button size="sm" variant="secondary" onClick={retry}>Retry</Button>}>{teamsError}</Callout>
           )}
           {read && 'error' in read ? (
             <ReadError fault={noKey ? 'no-key' : refused ? 'refused' : 'failed'} error={read.error} onRetry={retry} />
-          ) : (
-          <section aria-label="Issues" className="flex min-w-0 flex-col gap-2">
-            <SectionLabel as="h2">
-              {issues === null ? 'Loading issues' : issues.length === 1 ? '1 open issue' : `${issues.length} open issues`}
-            </SectionLabel>
-            <div ref={paneRef} className="overflow-hidden rounded-panel border border-seam">
-              {issues && issues.length > 0 && (wide ? (
-                <table className="w-full table-fixed text-ui">
-                  <thead className="border-b border-seam bg-chrome text-left text-ui-sm text-muted">
-                    <tr>
-                      <th className="w-22 px-3 py-1.5 font-medium">ID</th>
-                      <th className="px-3 py-1.5 font-medium">Title</th>
-                      <th className="w-32 px-3 py-1.5 font-medium">Status</th>
-                      <th className="w-16 px-3 py-1.5 font-medium">Team</th>
-                      <th className="w-20 px-3 py-1.5 font-medium">Updated</th>
-                      <th className="w-58 px-3 py-1.5"><span className="sr-only">Actions</span></th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-seam">
-                    {issues.map((issue) => (
-                      <tr key={issue.identifier} className="transition-colors hover:bg-hover motion-reduce:transition-none">
-                        <td className="px-3 py-2 text-muted tabular-nums">{issue.identifier}</td>
-                        <td className="truncate px-3 py-2 font-medium text-text" title={issue.title}>{issue.title}</td>
-                        <td className="px-3 py-2"><Status issue={issue} /></td>
-                        <td className="truncate px-3 py-2 text-muted" title={issue.team?.name}>{issue.team?.key}</td>
-                        <td className="px-3 py-2 whitespace-nowrap text-muted">{issue.updated_at && <RelativeTime at={issue.updated_at} compact />}</td>
-                        <td className="px-3 py-1.5"><span className="flex justify-end"><Actions issue={issue} /></span></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              ) : (
-                <ul className="divide-y divide-seam">
+          ) : (issues !== null || loading) && (
+            <section aria-label="Issues" className="@container flex min-w-0 flex-col overflow-hidden rounded-card bg-canvas shadow-card">
+              <div className={cn(columns, 'flex h-9 items-center border-b border-seam pr-2.5 pl-3.5 text-ui-sm text-icon-faint')}>
+                <h2 className="truncate text-ui-sm font-normal">
+                  {issues === null ? 'Loading issues' : issues.length === 1 ? '1 open issue' : `${issues.length} open issues`}
+                </h2>
+                <span aria-hidden className="hidden @min-[52rem]:block">Status</span>
+                <span aria-hidden className="hidden @min-[52rem]:block">Team</span>
+                <span aria-hidden className="hidden @min-[52rem]:block">Updated</span>
+              </div>
+              {issues === null && (
+                <div role="status" aria-label="Loading issues">
+                  {[0, 1, 2].map((row) => (
+                    <div key={row} className="flex h-11 items-center pr-2.5 pl-3.5">
+                      <Skeleton className="h-2.5 w-3/5 rounded-full" />
+                    </div>
+                  ))}
+                </div>
+              )}
+              {issues && issues.length > 0 && (
+                <ul className="flex min-w-0 flex-col py-1">
                   {issues.map((issue) => (
-                    <li key={issue.identifier} className="flex min-w-0 flex-col gap-2 px-3 py-2.5">
-                      <span className="flex min-w-0 items-baseline gap-2 text-ui">
-                        <span className="shrink-0 text-muted tabular-nums">{issue.identifier}</span>
-                        <span className="min-w-0 font-medium text-text">{issue.title}</span>
+                    <li key={issue.identifier} className={cn(columns, 'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 py-2.5 pr-2.5 pl-3.5 transition-colors hover:bg-hover motion-reduce:transition-none @min-[52rem]:min-h-11 @min-[52rem]:py-1.5')}>
+                      <span className="flex min-w-0 flex-[1_1_100%] items-baseline gap-2 @min-[52rem]:flex-auto">
+                        <span className="shrink-0 text-ui-sm text-muted tabular-nums">{issue.identifier}</span>
+                        <span className="min-w-0 truncate text-ui font-medium text-text" title={issue.title}>{issue.title}</span>
                       </span>
-                      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm text-muted">
-                        <Status issue={issue} />
-                        {issue.team && <span title={issue.team.name}>{issue.team.key}</span>}
-                        {issue.updated_at && <span className="flex items-center gap-2 whitespace-nowrap"><span aria-hidden>·</span><RelativeTime at={issue.updated_at} compact /></span>}
-                      </span>
-                      <Actions issue={issue} />
+                      <span className="flex min-w-0"><Status issue={issue} /></span>
+                      <span className="truncate text-ui-sm text-muted" title={issue.team?.name}>{issue.team?.key}</span>
+                      <span className="text-ui-sm whitespace-nowrap text-muted tabular-nums">{issue.updated_at && <RelativeTime at={issue.updated_at} compact />}</span>
+                      <span className="flex justify-end @max-[52rem]:basis-full"><Actions issue={issue} /></span>
                     </li>
                   ))}
                 </ul>
+              )}
+              {issues?.length === 0 && (filtered ? (
+                <EmptyState title="No issues match" action={<Button size="sm" variant="quiet" onClick={clearFilters}>Clear filters</Button>} className="py-10" />
+              ) : (
+                <EmptyState icon={<Linear />} title="No open issues" className="py-10">Issues assigned to you in Linear show here.</EmptyState>
               ))}
-              {issues?.length === 0 && <p className="px-3 py-6 text-center text-ui text-muted">No open issue assigned to you matches.</p>}
-              {issues === null && <p className="px-3 py-6 text-center text-ui text-muted">Loading…</p>}
-            </div>
-          </section>
+            </section>
           )}
         </PageBody>
       </div>

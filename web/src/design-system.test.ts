@@ -70,7 +70,6 @@ const rules: Rule[] = [
     legacy: [
       'components/dock.tsx',
       'components/run-input-indicator.tsx',
-      'components/run-list.tsx',
     ],
   },
   {

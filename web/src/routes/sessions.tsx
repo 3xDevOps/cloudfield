@@ -28,7 +28,9 @@ function Sessions() {
       <ViewHeader title="Sessions" titleAdornment={<SessionsViewSwitch />} actions={<OwnerFilter />} />
       {lanes ? <SessionLanes /> : (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col pt-2">
-          <WaitingLaunches />
+          <div className="px-2.5 pb-2 empty:hidden">
+            <WaitingLaunches />
+          </div>
           <div className="flex min-h-0 flex-1 flex-col px-2.5">
             <SidebarRuns regroup={(groups) => byAttention(groups, items, merges.length)} />
           </div>

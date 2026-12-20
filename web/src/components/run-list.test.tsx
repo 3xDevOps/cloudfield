@@ -21,7 +21,7 @@ describe('run list', () => {
     const rows = listedRuns('', stateContext({ runs: runRecords(run()) }))
     const { container } = render(<RunList runs={rows} empty="No sessions yet" />)
 
-    expect(within(container).getByRole('img', { name: 'Working' })).toBeDefined()
+    expect(within(container).getByText('Working').closest('[data-slot="state-badge"]')?.getAttribute('data-tone')).toBe('working')
 
     fireEvent.click(screen.getByText('rewrite the checkout flow'))
 

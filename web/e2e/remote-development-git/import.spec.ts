@@ -20,7 +20,7 @@ test('remote import retains the initial candidate until an administrator adopts 
   await dialog.getByLabel('Workspace name', { exact: true }).fill('remote-only')
   await dialog.getByLabel('Source URL', { exact: true }).fill(source!)
   await dialog.getByLabel('Source / base branch').fill(branch)
-  await expect(dialog.getByLabel('Checkout Origin (optional)')).toHaveValue('')
+  await expect(dialog.getByLabel('Checkout Origin', { exact: true })).toHaveValue('')
   await dialog.getByRole('button', { name: 'Import repository', exact: true }).click()
   await expect(dialog.getByRole('region', { name: 'Import outcome' })).toBeVisible({ timeout: test.info().timeout })
   const { workspaces } = await admin.api.rpc<{ workspaces: Workspace[] }>('workspace.list')

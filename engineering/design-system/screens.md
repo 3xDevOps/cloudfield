@@ -63,6 +63,29 @@ Every session in the chosen workspace by state, so a person sees what needs them
   When the owner filter hides every session, the same framed state says whose sessions show and offers Show everyone's
   sessions.
 
+## All workspaces
+
+Every session in the workspaces a person can use, in one table. It opens from the workspace switcher's All
+workspaces, the palette and `G` then `L`.
+
+- **Template:** Single list, at the width of a [table page](layout.md#widths). Title "All workspaces"; its one line
+  counts the sessions ("4 sessions", "4 sessions shown" while older ones are not read yet).
+- **Waiting launches** sit first, as a card of rows: an hourglass (a crossed circle once the launch ended), the task in
+  `text-ui` 500 over "Waiting for room on the server / asked 3m ago / gives up in 2h", the server's refusal in at most
+  two `text-muted` lines, and Cancel launch.
+- **Table** ([surfaces.md](surfaces.md#tables)): Session, Owner, Status, Changed. Session is the title over the agent's
+  muted logo with the agent and model, the branch in code (selectable) and what the session does now, with Resume at
+  its trailing end where the session can resume. Owner is the 20px avatar and the name; no row carries a stripe in the
+  owner's colour. Status is the [state badge](status-identity.md#state-badge), then the peach request count that opens
+  the session while requests wait. Changed is the relative time, the exact time in its tooltip. The row opens its
+  session. Subsessions list under their parent, folded by the chevron before its title, with the tree lines in the
+  indent; one that needs you stays when folded. Under 48rem of table a row wraps, its owner, status and time on a line
+  under the title.
+- **States:** loading shows three skeleton rows after 200ms; with the server out of reach, a failed callout says
+  "Cannot reach the server. Retrying.", or gives the token error word for word once nothing retries. Nothing yet is a
+  framed [empty state](surfaces.md#empty-states), "No sessions yet", with New session. "Show older (12)" follows the
+  table while older sessions are unread.
+
 ## Needs you
 
 Everything waiting on you, one card per request, worked through from the top.
@@ -501,7 +524,31 @@ Who is on the server and what each may do; invitations; workspaces.
   [workspace icon](status-identity.md#workspace-icons), name, Current, "on main, you own it", the budget as spent of
   limit over a meter, then Access…, Settings and Open. Under 44rem of card the rows wrap and Budget hides.
 - **Workspace settings** use the settings page shape: Repository, Sessions (branch prefix, messages to others'
-  sessions, subsessions), Environment, Team and budget, Danger zone. The budget dialog opens on the current budget.
+  sessions, subsessions), Environment, Team and budget, Danger zone. The toolbar reads Manage workspaces / the
+  workspace's name, and the page title is Workspace settings. From the warning threshold on, the budget row leads
+  with the warning icon.
+- **Workspace dialogs:** Workspace settings and the budget are 480px forms; Questions is a checkbox, since Save
+  confirms the form, and the budget dialog opens on the current budget with Clear budget at the footer's leading end.
+  Add GitHub repository and Import repository are 640px: what was chosen or found sits in a well of label and value
+  rows, Advanced folds under the choice, the source's authentication is a segmented control, a deploy key is a code
+  well with Copy, and a failure or an unconfirmed result is a callout with the server's words.
+
+## Linear
+
+The open Linear issues assigned to you, each a session away. The tab shows while Linear is connected.
+
+- **Template:** Single list, at the width of a [table page](layout.md#widths). Title "Linear" and one line, "Open
+  issues assigned to you in Acme". The controls row holds Search issues (248px) and the Team filter as a quiet select.
+- **Table:** the head counts the issues ("3 open issues"), then Status, Team and Updated. A 44px row holds the
+  identifier in `text-muted` and the title, Linear's own status glyph and name in a neutral tag (never a session
+  state's colour), the team key, the compact age, then Start session, or Open session with the still Working mark while
+  a linked session is live, and Open in Linear. Under 52rem of table a row wraps.
+- **States:** loading shows skeleton rows after 200ms, and the rows on screen stay while a search reads. A search or
+  team that matches nothing says "No issues match" with Clear filters; no issue at all says "No open issues". Without
+  a key a needs-you callout says "Linear is not connected" and "Save a personal API key in Settings > Connections >
+  Linear." with Open Linear settings, and the controls row hides. A refused key is a failed callout with Linear's
+  error, Open Linear settings (ink) and Retry; any other failed read keeps the real error with Retry first. A failed
+  team list has its own callout with Retry.
 
 ## Settings
 
@@ -526,6 +573,8 @@ Many small choices, grouped by whose they are: You, This computer, Server.
   stays on the surface.
 - Rules, Memory, Watches and Machines keep their own lists inside the page; a rule's history and a watch's detail open
   in a dialog.
+- **Sync** (This computer): Mirroring shows the Working mark and its word; a conflict pauses it, shown by the Pause
+  mark and a warning callout; a refused start is a failed callout with Force.
 
 ## Onboarding
 
