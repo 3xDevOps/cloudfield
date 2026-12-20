@@ -158,6 +158,8 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const [preferServer, setPreferServer] = useState(false)
   const surfaceHandle = useRef<BrowserSurfaceHandle>(null)
   const menuTrigger = useRef<HTMLButtonElement>(null)
+  // Gets the keyboard back when the confirmation closes, unless it was confirmed: a closed page takes its chip along.
+  const asker = useRef<HTMLElement | null>(null)
   // Set by a menu item that moves focus itself once its work is done.
   const leavingMenu = useRef(false)
   const inFlight = useRef(false)
@@ -598,7 +600,8 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     }, 'load')
   }
 
-  const ask = async (action: Confirmation['action']) => {
+  const ask = async (action: Confirmation['action'], from: HTMLElement | null = menuTrigger.current) => {
+    asker.current = from
     setNotice(null)
     const taken = await ensureControl()
     const now = latest.current
@@ -606,7 +609,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     if (!alive.current) return
     if (taken && session && action === 'reset') setConfirmation({ action, target: { run_id: runID, session_id: session, ...taken } })
     else if (taken && now.page && now.status?.running) setConfirmation({ action: 'close', target: { run_id: runID, session_id: now.page.session_id, page_id: now.page.page_id, page_revision: now.page.page_revision, ...taken } })
-    else if (!away.current) menuTrigger.current?.focus()
+    else if (!away.current) from?.focus()
   }
   const confirmationCurrent = Boolean(confirmation && fence
     && status?.session_id === confirmation.target.session_id
@@ -628,6 +631,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
         setController(null)
         hold(null)
       }
+      asker.current = null
       setConfirmation(null)
     })
   }
@@ -859,7 +863,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
                   <span className="min-w-0 truncate">{pageLabel(item)}</span>
                   {fresh && <UnreadMark />}
                 </Button>
-                {current && <Button variant="ghost" size="icon-sm" label={`Close ${pageLabel(item)}`} tabIndex={-1} className="size-5 coarse:size-11 [&_svg]:size-3" aria-disabled={!page || undefined} onClick={() => { if (page) void ask('close') }}><X /></Button>}
+                {current && <Button variant="ghost" size="icon-sm" label={`Close ${pageLabel(item)}`} tabIndex={-1} className="size-5 coarse:size-11 [&_svg]:size-3" aria-disabled={!page || undefined} onClick={(event) => { if (page) void ask('close', event.currentTarget) }}><X /></Button>}
               </div>
             )
           })}
@@ -942,7 +946,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     </div>
     {logsOpen && page && <LogStrip runID={runID} logs={logs} onClose={() => setLogsOpen(false)} />}
     <AlertDialog open={confirmation !== null} onOpenChange={(open) => { if (!open && !inFlight.current) setConfirmation(null) }}>
-      <AlertDialogContent onCloseAutoFocus={(event) => { event.preventDefault(); menuTrigger.current?.focus() }}>
+      <AlertDialogContent onCloseAutoFocus={(event) => { event.preventDefault(); (asker.current?.isConnected ? asker.current : menuTrigger.current)?.focus() }}>
         <AlertDialogHeader>
           <AlertDialogTitle>{confirmation?.action === 'close' ? 'Close shared page?' : 'Reset shared browser?'}</AlertDialogTitle>
           <AlertDialogDescription>{confirmation?.action === 'close'
