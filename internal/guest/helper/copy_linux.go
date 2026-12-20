@@ -185,7 +185,11 @@ func copyBranch(ctx context.Context, main, copies, name, branch string) (string,
 			branch = strings.TrimSpace(current) + "-" + name
 		}
 	}
-	if strings.HasPrefix(branch, "-") || ownerGit(ctx, main, nil, "check-ref-format", "refs/heads/"+branch) != nil {
+	refused := strings.HasPrefix(branch, "-") || ownerGit(ctx, main, nil, "check-ref-format", "refs/heads/"+branch) != nil
+	if err := ctx.Err(); err != nil {
+		return "", status.FromContextError(err).Err()
+	}
+	if refused {
 		return "", status.Errorf(codes.InvalidArgument, "%q is not a branch name git takes", branch)
 	}
 	at, _, err := refAt(ctx, main, "refs/heads/"+branch)

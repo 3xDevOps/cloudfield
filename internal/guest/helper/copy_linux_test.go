@@ -400,6 +400,14 @@ func TestCopiesShareTheCheckoutsBlocksOnXFS(t *testing.T) {
 	runGit(t, main, "commit", "--quiet", "-m", "first")
 	s := &gitService{disks: filepath.Dir(disk), targets: map[string]string{copyKey: main}, workspaces: map[string]domain.WorkspaceID{copyKey: "ws"}, showCopies: bindCopies}
 
+	ended, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := s.CopyAdd(ended, &guestpb.CopyAddRequest{Key: copyKey, Name: "ended"}); status.Code(err) != codes.Canceled {
+		t.Errorf("an add whose call ended answered %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(disk, copiesDir, "ended")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("an add whose call ended left its copy: %v", err)
+	}
 	c, err := s.CopyAdd(ctx, &guestpb.CopyAddRequest{Key: copyKey, Name: "one"})
 	if err != nil {
 		t.Fatal(err)
