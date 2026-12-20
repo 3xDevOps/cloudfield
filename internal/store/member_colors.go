@@ -110,8 +110,8 @@ var oldPalette = []string{"#e6194b", "#3cb44b", "#ffe119", "#4363d8", "#f58231",
 
 // chosenBefore reports whether a member's color from before colors were
 // drawn per theme was chosen by hand: the server handed out only
-// oldPalette's colors. Returning err == nil alone would keep every color
-// as chosen.
+// oldPalette's colors. Returning err == nil && hex != "" instead keeps
+// every valid color as chosen, and leaves oldPalette unused.
 func chosenBefore(color string) bool {
 	hex, err := attribution.Normalize(color)
 	return err == nil && !slices.Contains(oldPalette, hex)
@@ -145,4 +145,23 @@ func migrateMemberColors(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 	return nil
+}
+
+// ListMemberRoles lists, in join order, the members a merge did not
+// absorb, with only their id, name, tailnet login, pending and role. It
+// reads no column memberColorsMigration added, so a server command reads
+// a database the server has yet to migrate.
+func (d *DB) ListMemberRoles(ctx context.Context) ([]*domain.Member, error) {
+	rows, err := d.db.QueryContext(ctx,
+		`SELECT id, display_name, tailnet_login, pending, role FROM members WHERE merged_into = '' ORDER BY created_at, rowid`)
+	if err != nil {
+		return nil, fmt.Errorf("store: list members: %w", err)
+	}
+	return collect(rows, func(row interface{ Scan(...any) error }) (*domain.Member, error) {
+		var m domain.Member
+		if err := row.Scan(&m.ID, &m.DisplayName, &m.TailnetLogin, &m.Pending, &m.Role); err != nil {
+			return nil, err
+		}
+		return &m, nil
+	})
 }

@@ -329,7 +329,7 @@ func printWithoutSignIn(w io.Writer, dataDir string, tailnet bool) error {
 		return err
 	}
 	defer db.Close() //nolint:errcheck // opened for reading
-	gaps, err := sshd.MemberSignInGaps(context.Background(), db, db, tailnet)
+	gaps, err := sshd.MemberSignInGaps(context.Background(), db, memberRoles{db}, tailnet)
 	if err != nil {
 		return err
 	}
@@ -351,6 +351,14 @@ func printWithoutSignIn(w io.Writer, dataDir string, tailnet bool) error {
 		}
 	}
 	return nil
+}
+
+// memberRoles lists members with ListMemberRoles, which a database the
+// server has yet to migrate answers too.
+type memberRoles struct{ db *store.DB }
+
+func (r memberRoles) ListMembers(ctx context.Context) ([]*domain.Member, error) {
+	return r.db.ListMemberRoles(ctx)
 }
 
 // edgeClaimCode issues a claim code. With admin it is console recovery:
@@ -407,18 +415,15 @@ func recoveryAdmin(dataDir string, id domain.MemberID) (*domain.Member, error) {
 		return nil, err
 	}
 	defer db.Close() //nolint:errcheck // opened for reading
-	ctx := context.Background()
-	m, err := db.GetMember(ctx, id)
-	if errors.Is(err, store.ErrNotFound) {
-		members, lerr := db.ListMembers(ctx)
-		if lerr != nil {
-			return nil, lerr
-		}
-		return nil, fmt.Errorf("--admin: no member %s; the admins are: %s", id, adminsOf(members))
-	}
+	members, err := db.ListMemberRoles(context.Background())
 	if err != nil {
 		return nil, err
 	}
+	at := slices.IndexFunc(members, func(m *domain.Member) bool { return m.ID == id })
+	if at < 0 {
+		return nil, fmt.Errorf("--admin: no member %s; the admins are: %s", id, adminsOf(members))
+	}
+	m := members[at]
 	if !m.Role.Admin() {
 		return nil, fmt.Errorf("--admin: member %s (%s) is %s; console recovery restores an admin and never raises a role", m.DisplayName, id, m.Role)
 	}
@@ -454,7 +459,7 @@ func serverMembers(dataDir string) ([]*domain.Member, error) {
 	}
 	defer db.Close() //nolint:errcheck // opened for reading
 	ctx := context.Background()
-	members, err := db.ListMembers(ctx)
+	members, err := db.ListMemberRoles(ctx)
 	if err != nil {
 		if v, verr := db.SchemaVersion(ctx); verr == nil && v < store.SchemaVersion() {
 			return nil, fmt.Errorf("%w (schema version %d, this release's is %d): %w", errOlderDatabase, v, store.SchemaVersion(), err)

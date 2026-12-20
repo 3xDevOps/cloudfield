@@ -167,8 +167,9 @@ func TestEdgeStatusReportsAStaleConnection(t *testing.T) {
 // claim-code --admin names the existing admin a console recovery binds
 // the claiming account to. A member who is not an admin, or none, is
 // refused before a code exists, and so is a code without --admin on a
-// server that has members. The server may still run an older release on
-// the database, so claim-code leaves its schema as it found it.
+// server that has members. The server may still run the previous release
+// on the database, so claim-code reads that schema and leaves it as it
+// found it.
 func TestClaimCodeForAnAdmin(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "aether.db")
@@ -185,14 +186,7 @@ func TestClaimCodeForAnAdmin(t *testing.T) {
 		}
 	}
 	_ = db.Close()
-	raw, err := sql.Open("sqlite", "file:"+url.PathEscape(path))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = raw.Exec(`DELETE FROM schema_migrations WHERE version = ?`, store.SchemaVersion()); err != nil {
-		t.Fatal(err)
-	}
-	_ = raw.Close()
+	previousSchema(t, path)
 	state := edgeagent.OpenState(dir)
 	var out bytes.Buffer
 	for id, want := range map[domain.MemberID]string{
@@ -716,7 +710,7 @@ func TestSubcommandHelpExitsZero(t *testing.T) {
 // edge status lists the members without a GitHub account, each with the
 // console command that links it one: those who can no longer sign in, and
 // apart from them, while tailnet sign-in is on, those who sign in by a
-// tailnet login alone.
+// tailnet login alone. It reads the previous release's schema too.
 func TestEdgeStatusListsMembersWithoutSignIn(t *testing.T) {
 	t.Setenv("SUDO_USER", "")
 	dir := t.TempDir()
@@ -758,6 +752,7 @@ func TestEdgeStatusListsMembersWithoutSignIn(t *testing.T) {
 	if err = db.Close(); err != nil {
 		t.Fatal(err)
 	}
+	previousSchema(t, server.StorePath(dir))
 	line := func(m *domain.Member) string {
 		return "  " + m.DisplayName + " (" + string(m.ID) + "): cloudfield-server member link " + string(m.ID) + " --github <login>\n"
 	}
@@ -818,5 +813,22 @@ func TestEdgeStatusOfAProvisionedServerOffersNoClaimCode(t *testing.T) {
 				t.Errorf("status lacks %q, or offers a claim code:\n%s", tt.want, out.String())
 			}
 		})
+	}
+}
+
+// previousSchema leaves the database at path as the previous release had
+// it, before members had a color per theme, as a server command finds it
+// when the server has yet to restart on this release.
+func previousSchema(t *testing.T, path string) {
+	t.Helper()
+	raw, err := sql.Open("sqlite", "file:"+url.PathEscape(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close() //nolint:errcheck // test database
+	if _, err = raw.Exec(`DELETE FROM schema_migrations WHERE version = (SELECT MAX(version) FROM schema_migrations);
+		ALTER TABLE members DROP COLUMN color_light;
+		ALTER TABLE members DROP COLUMN color_chosen`); err != nil {
+		t.Fatal(err)
 	}
 }
