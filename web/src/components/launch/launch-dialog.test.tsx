@@ -2295,6 +2295,16 @@ describe('login', () => {
     expect(summary()).toContain('Billed per use')
   })
 
+  it('ends a full More options summary in one ellipsis, so no fact is squeezed to nothing or cut without one', async () => {
+    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
+    await open()
+    await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'work')
+    const summary = screen.getByRole('button', { name: /^More options/ }).lastElementChild as HTMLElement
+    expect(summary.textContent).toContain('work/Billed per use')
+    expect(summary.className.split(' ')).toContain('truncate')
+    expect(summary.className.split(' ')).not.toContain('flex')
+  })
+
   it('keeps the Login select with its box directly under it in sight on a phone, with More options shut or open', async () => {
     atViewport(390, { pointer: 'coarse' })
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })

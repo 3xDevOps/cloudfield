@@ -651,23 +651,23 @@ export function LaunchDialog({ open = true }: { open?: boolean }) {
   const branchName = start ? ('number' in start ? `#${start.number}` : start.name) : defaultBranch
   const summaryParts = [
     permissionOffered && (
-      <span key="permission" className={cn('inline-flex shrink-0 items-center gap-1', permission === 'root' && 'text-state-warning')}>
+      <span key="permission" className={cn('inline-flex items-center gap-1 align-top', permission === 'root' && 'text-state-warning')}>
         {permission === 'root' && <TriangleAlert aria-hidden className="size-3.5" />}
         {permission === 'default' ? 'Default access' : permissionLabel(permission)}
       </span>
     ),
-    promptSelection && promptSelection.label !== 'Default' && <span key="prompts" className="shrink-0">{promptSelection.label}</span>,
-    (accounts.length > 1 || sharedAccount) && <span key="account" className="truncate">{sharedAccount ? `${accountName}'s account` : 'Your account'}</span>,
-    loginsOffered && login && <span key="login" className="truncate">{login.name}</span>,
+    promptSelection && promptSelection.label !== 'Default' && <span key="prompts">{promptSelection.label}</span>,
+    (accounts.length > 1 || sharedAccount) && <span key="account">{sharedAccount ? `${accountName}'s account` : 'Your account'}</span>,
+    loginsOffered && login && <span key="login">{login.name}</span>,
     loginsOffered && ownLogins && billedPerUse(ownLogins, login?.id ?? '', moves) && (
-      <span key="billing" className="inline-flex shrink-0 items-center gap-1"><Coins aria-hidden className="size-3.5" />Billed per use</span>
+      <span key="billing" className="inline-flex items-center gap-1 align-top"><Coins aria-hidden className="size-3.5" />Billed per use</span>
     ),
-    codex.pick && <span key="codex" className="truncate">{codex.pick.name}</span>,
-    start && <span key="start" className="truncate">{startLabel(start, defaultBranch)}</span>,
-    !continuing && branch.trim() && <code key="branch" className="truncate font-code">{branch.trim()}</code>,
-    reposOffered && pickedExtras.length > 0 && <span key="repos" className="shrink-0">+{pickedExtras.length} {pickedExtras.length === 1 ? 'repo' : 'repos'}</span>,
-    limitsOffered && parseLimits(limits).limits && limitsText(parseLimits(limits).limits ?? {}) && <span key="limits" className="truncate">{limitsText(parseLimits(limits).limits ?? {})}</span>,
-    childRunsOffered && childRuns && mode !== 'headless' && <span key="children" className="shrink-0">{childRuns === 'on' ? 'Subsessions on' : 'Subsessions off'}</span>,
+    codex.pick && <span key="codex">{codex.pick.name}</span>,
+    start && <span key="start">{startLabel(start, defaultBranch)}</span>,
+    !continuing && branch.trim() && <code key="branch" className="font-code">{branch.trim()}</code>,
+    reposOffered && pickedExtras.length > 0 && <span key="repos">+{pickedExtras.length} {pickedExtras.length === 1 ? 'repo' : 'repos'}</span>,
+    limitsOffered && parseLimits(limits).limits && limitsText(parseLimits(limits).limits ?? {}) && <span key="limits">{limitsText(parseLimits(limits).limits ?? {})}</span>,
+    childRunsOffered && childRuns && mode !== 'headless' && <span key="children">{childRuns === 'on' ? 'Subsessions on' : 'Subsessions off'}</span>,
   ].filter(Boolean)
   // agents is null while the chosen account's list is read, and harness may still be the last account's.
   const blocked = !workspace ? (allWorkspaces.length ? 'Pick a workspace to launch in.' : 'Add a workspace to launch in.')
@@ -765,8 +765,8 @@ export function LaunchDialog({ open = true }: { open?: boolean }) {
               <CollapsibleTrigger className="min-h-10 gap-2 rounded-t-none rounded-b-composer px-3 hover:bg-transparent [&:hover>span:first-of-type]:text-text">
                 <span className="shrink-0 font-medium text-muted">More options</span>
                 {summaryParts.length > 0 && (
-                  <span className="flex min-w-0 items-center gap-1.75 overflow-hidden text-ui-sm text-muted">
-                    {summaryParts.flatMap((part, index) => index ? [<span key={`/${index}`} aria-hidden className="shrink-0 text-icon-faint">/</span>, part] : [part])}
+                  <span className="min-w-0 truncate text-ui-sm text-muted">
+                    {summaryParts.flatMap((part, index) => index ? [<span key={`/${index}`} aria-hidden className="mx-1.75 text-icon-faint">/</span>, part] : [part])}
                   </span>
                 )}
               </CollapsibleTrigger>
