@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -107,6 +108,9 @@ type record struct {
 	// of the helper gets over Env: what the record of a VM of the helper's
 	// own would hold as Env.
 	HelperEnv map[string][]string `json:"helper_env,omitempty"`
+	// HelperAddr is, per run of a helper beside the VM's session, the
+	// address of helperSubnet that helper's packets leave the VM under.
+	HelperAddr map[string]netip.Addr `json:"helper_addr,omitempty"`
 	// UnitID is the uid and gid the VM's unit runs as, its own among the
 	// VMs in the data directory; zero until its first launch by a server
 	// that gives one.

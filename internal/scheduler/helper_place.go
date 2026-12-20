@@ -393,8 +393,8 @@ func (p helperPlacing) otherSession() string {
 	case p.Mode != domain.LaunchACP || parent.Mode != domain.LaunchACP:
 		return "only an Enhanced subsession of an Enhanced session runs beside it"
 	case p.Permission != parent.Permission:
-		// The host checks what leaves the VM as the parent's, and the VM's
-		// user and gates are the parent's.
+		// Whether what leaves the VM passes the host's proxy is settled by
+		// the VM's network, and the VM's user and gates are the parent's.
 		return "another permission than the parent's"
 	}
 	return ""
