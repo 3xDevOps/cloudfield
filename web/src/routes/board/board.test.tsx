@@ -306,6 +306,13 @@ describe('board columns', () => {
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: working.id } })
   })
 
+  it('opens the run from the agent logo, which sits above the card\'s open overlay for its tooltip', () => {
+    seed([working])
+    renderBoard()
+    fireEvent.click(cardOf('still going').getByRole('img', { name: 'claude' }))
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: working.id } })
+  })
+
   it('lists what needs the viewer from every workspace, naming the other one', () => {
     seed([working, run({ ...stopped, workspace_id: otherWorkspace.id })])
     renderBoard()

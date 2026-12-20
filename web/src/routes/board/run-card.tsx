@@ -61,14 +61,15 @@ export function addsToGroup(card: BoardCard, label: string, repeats?: string): b
   return label !== groupLabel[card.group] && label !== repeats
 }
 
-/** The agent's logo, named, with its mode and model on hover. */
+/** The agent's logo, named, with its mode and model on hover; a click opens the session, as anywhere on its card or row. */
 export function SessionAgent({ card, agentName, colored = false, className }: { card: BoardCard; agentName?: string; colored?: boolean; className?: string }) {
   const { run } = card
   const name = agentName ?? run.harness
+  const navigate = useStore((s) => s.navigate)
   return (
     <Tooltip content={[name, modeLabel(run.mode), run.model].filter(Boolean).join(' / ')}>
       {/* Above the card's open overlay, so the pointer reaches its tooltip. */}
-      <span role="img" aria-label={name} className={cn('relative z-10 flex shrink-0 items-center', className)}>
+      <span role="img" aria-label={name} onClick={() => navigate('run', { runId: run.id })} className={cn('relative z-10 flex shrink-0 cursor-pointer items-center', className)}>
         <AgentGlyph agent={run.harness} colored={colored} className="size-3.25" />
       </span>
     </Tooltip>
