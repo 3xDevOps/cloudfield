@@ -20,12 +20,15 @@ import (
 // newHelperVMEnv is newHelperEnv over session VMs whose checkouts are in
 // them: a VM that does not run answers no helper call until an end boots
 // it.
-func newHelperVMEnv(t *testing.T) (*testEnv, *checkoutVMs, *fakeHelperVMs) {
+func newHelperVMEnv(t *testing.T, opts ...func(*Config)) (*testEnv, *checkoutVMs, *fakeHelperVMs) {
 	t.Helper()
 	vms := &fakeHelperVMs{guest: &fakeHelperGuest{}, mains: map[runtime.ID]runtime.ExecSpec{}}
 	e, vr, _, _ := newVMEnv(t, func(cfg *Config) {
 		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = vms, true, 4
 		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
+		for _, opt := range opts {
+			opt(cfg)
+		}
 	})
 	vms.rt, vms.down = vr.fakeRuntime, func(host domain.RunID) bool { return !vr.serves(host) }
 	return e, vr, vms

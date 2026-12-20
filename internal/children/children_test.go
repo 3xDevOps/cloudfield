@@ -76,6 +76,8 @@ type fakeRuns struct {
 	// ownVM is that reason; empty is a server that runs no subsession
 	// beside its session.
 	ownVM string
+	// placed are the accounts HelperPlacement was asked about, in order.
+	placed []domain.Account
 	// childRefusal is what ChildLogin refuses with, when set.
 	childRefusal error
 	// payerReads counts LoginPayer's calls.
@@ -251,6 +253,7 @@ func (f *fakeRuns) ReserveSpare(_ context.Context, _ domain.WorkspaceID, _ domai
 func (f *fakeRuns) HelperPlacement(_ context.Context, _ *domain.Run, _ domain.MemberID, account domain.Account, _ string, _ domain.LaunchMode, _ domain.Permission, _ int) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.placed = append(f.placed, account)
 	if f.beside > 0 {
 		f.beside--
 		return ""
@@ -694,6 +697,29 @@ func TestASubsessionsLaunchDecidesWhereItRuns(t *testing.T) {
 	defer h.runs.mu.Unlock()
 	if len(h.runs.launched) != 1 || h.runs.launched[0].HelperHost != "" {
 		t.Fatalf("launched %+v, want one launch in a VM of its own", h.runs.launched)
+	}
+}
+
+// The login a subsession's launch ends on is the one its place is decided
+// with and the one it is launched on. When the answer is a reason, such as
+// another login than the parent's, the launch names no session to run
+// beside.
+func TestASubsessionsPlaceIsDecidedWithTheLoginItsLaunchEndsOn(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	a := h.run(h.ada.ID, domain.LaunchACP, "parent a")
+	h.runs.startLogin = "lgn-work000000"
+	h.runs.ownVM = "another login than the parent's"
+	h.mustStart(a.ID, protocol.ChildStartParams{Harness: "codex", IdempotencyKey: "review-1"})
+	h.settle()
+	h.runs.mu.Lock()
+	defer h.runs.mu.Unlock()
+	if len(h.runs.launched) != 1 || len(h.runs.accounts) != 1 || len(h.runs.placed) == 0 {
+		t.Fatalf("launched %d times and asked for the place %d times, want one launch and its place asked for", len(h.runs.launched), len(h.runs.placed))
+	}
+	asked, launched := h.runs.placed[len(h.runs.placed)-1], h.runs.launched[0]
+	if want := (domain.Account{Member: h.runs.accounts[0], Login: h.runs.startLogin}); asked != want || launched.AccountLogin != want.Login || launched.HelperHost != "" {
+		t.Fatalf("the place was decided for %+v and the launch made on login %q beside %q; want both on %+v and no session to run beside", asked, launched.AccountLogin, launched.HelperHost, want)
 	}
 }
 
