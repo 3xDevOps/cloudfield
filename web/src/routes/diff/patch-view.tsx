@@ -392,7 +392,7 @@ const Line = memo(function Line({
   return (
     <div data-line={index} className={cn('group/line flex leading-5', !wrap && 'min-w-max', lineTint[line.kind], marked && markedTint)}>
       {review && commentable(line) ? (
-        <LineGutter focusable={tab} label={`Comment on ${line.new === undefined ? `removed line ${line.old}` : `line ${line.new}`}`}>
+        <LineGutter className="scroll-mb-14 coarse:scroll-mb-16" focusable={tab} label={`Comment on ${line.new === undefined ? `removed line ${line.old}` : `line ${line.new}`}`}>
           {numbers}
         </LineGutter>
       ) : numbers}

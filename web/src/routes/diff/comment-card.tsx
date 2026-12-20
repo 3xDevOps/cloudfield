@@ -52,7 +52,7 @@ export function CommentCard({
     <article
       ref={card}
       aria-label={`Comment on ${where}`}
-      className="group/comment flex max-w-160 flex-col gap-2 rounded-card bg-raised bg-linear-to-b from-accent/(--tone-wash) to-accent/(--tone-wash) px-3 py-2.5 text-ui text-text shadow-lit ring-1 ring-accent/(--tone-ring) ring-inset forced-colors:outline-1 forced-colors:outline-solid"
+      className="group/comment flex max-w-160 scroll-mb-14 flex-col gap-2 rounded-card bg-raised bg-linear-to-b from-accent/(--tone-wash) to-accent/(--tone-wash) px-3 py-2.5 text-ui text-text shadow-lit ring-1 ring-accent/(--tone-ring) ring-inset forced-colors:outline-1 forced-colors:outline-solid coarse:scroll-mb-16"
     >
       <header className="flex min-h-6 min-w-0 items-center gap-2">
         <p className={cn('min-w-0 flex-1', !outdated && 'truncate')}>

@@ -131,7 +131,9 @@ it('shows each checkout instead of its backup in All repos and the extra repo to
   const docsSection = within(screen.getByRole('region', { name: 'docs-site' }))
   expect(docsSection.getByText('docs/preview')).toBeTruthy()
   fireEvent.click(await docsSection.findByRole('button', { name: /guide\.md/ }))
-  expect(within(await screen.findByRole('group', { name: 'docs-site changes' })).getByText('docs/preview')).toBeTruthy()
+  const toolbar = await screen.findByRole('group', { name: 'docs-site changes' })
+  expect(within(toolbar).getByText('docs/preview')).toBeTruthy()
+  expect(toolbar.closest('.overflow-y-auto')!.className).not.toContain('scroll-pb')
 })
 
 it('compares an extra repo against its base at launch', async () => {
