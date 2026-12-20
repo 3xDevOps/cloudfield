@@ -2105,7 +2105,22 @@ runners. The `queue-fail-fast.yml` workflow (`scripts/ci-fail-fast.sh`)
 cancels a queue run at its first failed job, so `CI gate` fails then instead
 of after every other job ends; a pull request run reports every failure. As
 a workflow of its own, it lets the run it watches finish as soon as
-`CI gate` does. In the Docker-heavy jobs, the runner's Docker daemon and
+`CI gate` does.
+
+In the merge queue a Go test or a dashboard unit test that fails runs once
+more, and passes the job when the rerun passes. CI's `go test` commands go
+through `scripts/go-test-ci.sh` (gotestsum), and `web/vitest.config.ts` sets
+`retry`. There is no rerun after a data race, or when more than two tests of
+one `go test` command failed, and a package still fails when its first run
+failed outside its tests or its test binary stopped during a test: some of
+its tests never ran. Each test that passed only on its rerun is a
+`passed only on a rerun` warning among the run's annotations, which is where
+flaky tests now show up. Pull request, `main` and nightly runs fail at the
+first failure, and so do the VM tests and `make test-integration-apart` in
+every run. Every CI run goes through gotestsum, not only the queue's,
+because `go test -json` caches its results apart from plain `go test`'s.
+
+In the Docker-heavy jobs, the runner's Docker daemon and
 the buildx builders pull Docker Hub images through `mirror.gcr.io` and fall
 back to Docker Hub, so a Docker Hub outage alone does not fail them. The
 job that installs Ubuntu packages on a hosted runner
