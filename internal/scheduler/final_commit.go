@@ -19,6 +19,7 @@ import (
 // work a commit cannot carry gets its own too: git over the files a
 // session wrote can run for ever.
 const (
+	copyCollectTimeout    = time.Minute
 	finalCommitTimeout    = time.Minute
 	finalPublishTimeout   = time.Minute
 	uncarriedCheckTimeout = time.Minute
@@ -40,7 +41,7 @@ func (s *Scheduler) commitAndPublish(ctx context.Context, run domain.RunID, mess
 // each on its budget, and records their outcome.
 func (s *Scheduler) finalCommitPublish(ctx context.Context, run domain.RunID, message string) finalResult {
 	var res finalResult
-	collectCtx, cancel := context.WithTimeout(ctx, finalCommitTimeout)
+	collectCtx, cancel := context.WithTimeout(ctx, copyCollectTimeout)
 	s.collectCopies(collectCtx, run, message)
 	cancel()
 	commitCtx, cancel := context.WithTimeout(ctx, finalCommitTimeout)

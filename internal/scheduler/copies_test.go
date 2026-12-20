@@ -1,9 +1,14 @@
 package scheduler
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // A VM session's final commit collects its working copies first, with
@@ -32,5 +37,35 @@ func TestTheFinalCommitCollectsWorkingCopiesFirst(t *testing.T) {
 	}
 	if len(e.git.commitsFor(run.ID)) != commits+1 {
 		t.Fatalf("the final commit did not follow the collect")
+	}
+}
+
+// A capture boot's deadline, which a person is told, covers the collect
+// of the working copies as well as the commit and publication after it.
+func TestACaptureBootsDeadlineCoversTheCollect(t *testing.T) {
+	t.Parallel()
+	e, vr, _, _ := newVMEnv(t, nil)
+	run, c := e.launchFake(t, "captured")
+	c.exitNow(0)
+	r := e.waitTerminal(t, run.ID)
+	cid, err := vr.Create(t.Context(), runtime.Spec{CreationKey: string(run.ID), Image: "img", Command: []string{"sleep", "infinity"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := &captureJob{done: make(chan struct{})}
+	var collect, deadline time.Time
+	e.git.mu.Lock()
+	e.git.collectHook = func(ctx context.Context, id domain.RunID) {
+		e.sched.mu.Lock()
+		deadline = job.deadline
+		e.sched.mu.Unlock()
+		collect, _ = ctx.Deadline()
+	}
+	e.git.mu.Unlock()
+	if err = e.sched.runCaptureJob(job, vr, r, cid); err != nil {
+		t.Fatal(err)
+	}
+	if collect.IsZero() || deadline.Before(collect.Add(finalCommitTimeout+finalPublishTimeout-time.Second)) {
+		t.Fatalf("the capture gives up by %v, the collect's budget ends %v: the commit and publication after it do not fit", deadline, collect)
 	}
 }

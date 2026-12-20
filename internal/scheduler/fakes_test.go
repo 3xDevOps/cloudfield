@@ -899,8 +899,10 @@ type fakeGit struct {
 	removeHook    func(run domain.RunID)                 // runs at the top of RemoveRunCheckout
 	authors       map[domain.RunID][]domain.GitIdentity
 	// collected are the messages CollectCopies was given, each with
-	// whether CommitAll had committed the run by then.
-	collected map[domain.RunID][]string
+	// whether CommitAll had committed the run by then; collectHook runs
+	// first.
+	collected   map[domain.RunID][]string
+	collectHook func(ctx context.Context, run domain.RunID)
 	signed    map[domain.RunID][]bool
 	// commitBudget and publishBudget are the time the last CommitAll and
 	// PublishRunBranch had left before their deadlines.
@@ -1163,7 +1165,13 @@ func (g *fakeGit) originFor(run domain.RunID) string {
 	return g.origins[run]
 }
 
-func (g *fakeGit) CollectCopies(_ context.Context, run domain.RunID, message string, _ domain.GitIdentity) error {
+func (g *fakeGit) CollectCopies(ctx context.Context, run domain.RunID, message string, _ domain.GitIdentity) error {
+	g.mu.Lock()
+	hook := g.collectHook
+	g.mu.Unlock()
+	if hook != nil {
+		hook(ctx, run)
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.collected == nil {
