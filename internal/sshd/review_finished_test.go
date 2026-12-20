@@ -316,6 +316,59 @@ func TestRunReviewFinishedReadyOnlyIsNeedsYousGroup(t *testing.T) {
 	}
 }
 
+// A session whose close was accepted stays live, finished and awaiting
+// review in its row until its end writes the status. While it ends, the
+// check and Needs you leave it out and a second close does not try it; once
+// its end is gone without a status, it is offered again.
+func TestRunReviewFinishedLeavesOutAnEndingSession(t *testing.T) {
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	run := finishedRun(t, e, "ending", e.member.ID, true)
+	tried := 0
+	e.runs.mu.Lock()
+	e.runs.reviewFinished = func(id domain.RunID, _ []domain.RunReview, confirmed func(bool) error) (*domain.Run, error) {
+		if err := confirmed(false); err != nil {
+			return nil, err
+		}
+		tried++
+		// As the scheduler does: the end is recorded, its row not yet written.
+		e.runs.noSandbox(id, scheduler.SandboxState{State: protocol.SandboxEnding, Step: protocol.SandboxStepSave})
+		return e.db.GetRun(ctx, id)
+	}
+	e.runs.mu.Unlock()
+
+	shown := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{})[run.ID]
+	first := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{Close: []protocol.ReviewFinishedClose{shown.Shown(false)}})
+	if row := first[run.ID]; !row.Closed || !row.Ending || tried != 1 {
+		t.Fatalf("first close = %+v after %d tries, want closed and still ending", row, tried)
+	}
+
+	if got := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{}); len(got) != 0 {
+		t.Fatalf("check while ending = %+v, want none", got)
+	}
+	if got := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{ReadyOnly: true}); len(got) != 0 {
+		t.Fatalf("ready_only check while ending = %+v, want none", got)
+	}
+	if item, ok := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})[run.ID]; ok {
+		t.Fatalf("attention.list while ending = %+v, want no row", item)
+	}
+	again := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{Close: []protocol.ReviewFinishedClose{shown.Shown(false)}})
+	want := fmt.Sprintf("session %s is no longer in Finished: review; it is closing", run.ID)
+	if row := again[run.ID]; row.Closed || row.Error == nil || row.Error.Message != want || tried != 1 {
+		t.Fatalf("second close = %+v after %d tries, want %q and no try", row, tried, want)
+	}
+
+	e.runs.mu.Lock()
+	delete(e.runs.sandboxes, run.ID)
+	e.runs.mu.Unlock()
+	if _, ok := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{})[run.ID]; !ok {
+		t.Fatal("a session whose end is gone, still awaiting review, was not offered again")
+	}
+	if item := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})[run.ID]; item.Kind != protocol.AttentionKindReady {
+		t.Fatalf("attention.list after the end is gone = %+v, want Finished: review", item)
+	}
+}
+
 // A connector's bulk close records each session it named as run.review
 // records one: the session, its workspace and the outcome, with no entry
 // for the call itself. A check records the call alone.

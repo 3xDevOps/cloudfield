@@ -165,7 +165,7 @@ func (s *Server) closeOneFinished(ctx context.Context, member domain.MemberID, c
 	}
 	row := s.finishedRow(ctx, actor, run)
 	if !s.awaitsFinishedReview(run) {
-		row.Error = notFinished(run, s.cfg.Runs.Paused(run.ID))
+		row.Error = notFinished(run, s.cfg.Runs.Paused(run.ID), s.ending(run))
 		return row
 	}
 	warnings, perr := s.finishedWarnings(ctx, actor, run)
@@ -233,7 +233,7 @@ func (s *Server) closeFinishedLocked(ctx context.Context, member domain.MemberID
 		case current.MemberID != actor.ID:
 			return notYours(id)
 		case current.ArchivedAt != nil || !current.AwaitsReview(paused):
-			return notFinished(current, paused)
+			return notFinished(current, paused, false)
 		case current.StatusSeq != statusSeq:
 			return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s changed after it was checked, so it was not closed; check again", id)}
 		}
@@ -279,21 +279,31 @@ func notYours(id domain.RunID) *protocol.Error {
 	return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("session %s is not yours: Mark all complete closes only your own sessions", id)}
 }
 
-func notFinished(run *domain.Run, paused bool) *protocol.Error {
+func notFinished(run *domain.Run, paused, ending bool) *protocol.Error {
 	now := string(run.Status)
 	switch {
 	case run.ArchivedAt != nil:
 		now = "archived"
 	case paused:
 		now = "paused"
+	case ending:
+		now = "closing"
 	}
 	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s is no longer in Finished: review; it is %s", run.ID, now)}
 }
 
 // awaitsFinishedReview is the dashboard's Finished: review group: a
-// reported success awaiting its owner's review, not archived.
+// reported success awaiting its owner's review, not archived, and not
+// ending.
 func (s *Server) awaitsFinishedReview(run *domain.Run) bool {
-	return run.ArchivedAt == nil && run.AwaitsReview(s.cfg.Runs.Paused(run.ID))
+	return run.ArchivedAt == nil && run.AwaitsReview(s.cfg.Runs.Paused(run.ID)) && !s.ending(run)
+}
+
+// ending is whether a live run's end is under way. Its row reads as before
+// until the end writes its status, and nothing can close it meanwhile; one
+// whose end did not start is not ending.
+func (s *Server) ending(run *domain.Run) bool {
+	return run.Status.Live() && s.cfg.Runs.Sandbox(run.ID).State == protocol.SandboxEnding
 }
 
 func (s *Server) finishedRow(ctx context.Context, actor permissions.Actor, run *domain.Run) protocol.RunReviewFinished {
