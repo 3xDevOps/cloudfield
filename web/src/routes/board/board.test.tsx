@@ -768,6 +768,21 @@ describe('Finished footer', () => {
     expect(screen.getByText('landed already')).toBeDefined()
   })
 
+  it('keeps keyboard focus on a word-less view when it is chosen', async () => {
+    atBoardWidth(600)
+    seed([working])
+    renderBoard()
+
+    act(() => screen.getByRole('tab', { name: 'Board' }).focus())
+    await userEvent.keyboard('{ArrowRight}')
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Map')
+    await userEvent.keyboard('{Enter}')
+    const map = screen.getByRole('tab', { name: 'Map' })
+    expect(map.getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(map)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+
   it('keeps every view’s word on a phone', () => {
     atBoardWidth(360)
     const phone = vi.spyOn(window, 'matchMedia').mockImplementation((query) =>

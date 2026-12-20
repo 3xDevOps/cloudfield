@@ -210,9 +210,10 @@ export function Board() {
           <TabsList look="segmented" aria-label="Board view">
             {views.filter((choice) => fits || choice.value !== 'list').map(({ value, label, Icon }) => {
               // Short of room on a desktop only the chosen view keeps its word; a phone wraps the switch onto a row of its own.
+              // The tooltip stays mounted and only empties: disabling it unwraps the tab, which drops keyboard focus.
               const bare = !fits && !mobile && value !== tab
               return (
-                <Tooltip key={value} content={label} disabled={!bare}>
+                <Tooltip key={value} content={bare && label} disabled={mobile}>
                   <TabsTrigger value={value}>
                     <Icon />
                     <span className={cn(bare && 'sr-only')}>{label}</span>
