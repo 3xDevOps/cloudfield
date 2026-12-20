@@ -109,6 +109,7 @@ func serveGit() error {
 	if err != nil {
 		return err
 	}
+	svc.disks = disksDir
 	if cfg.Helpers {
 		svc.slots = slotPaths{records: slotRecordsDir, disks: disksDir, trees: slotTreesDir}
 	}
@@ -271,7 +272,7 @@ type gitWatch struct {
 // which mounts placed there.
 func newGitService(cfg gitengine.Config, mounts []guest.CheckoutMount) (*gitService, error) {
 	s := &gitService{
-		dir: cfg.CheckoutsDir, targets: map[string]string{}, syncFS: syncFilesystem, disks: disksDir, showCopies: bindCopies,
+		dir: cfg.CheckoutsDir, targets: map[string]string{}, syncFS: syncFilesystem, showCopies: bindCopies,
 		watches: map[string]*gitWatch{}, watched: map[string]chan struct{}{}, workspaces: map[string]domain.WorkspaceID{},
 	}
 	for _, m := range mounts {
