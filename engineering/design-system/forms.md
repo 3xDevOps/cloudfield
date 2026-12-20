@@ -21,7 +21,9 @@ A form is a stack of rows, each a label, its control and at most one hint line.
 
 ## Fields
 
-`Input` and `Textarea`, wrapped in `FormField`, which ties the label, hint and error to the control.
+`Input` and `Textarea`, wrapped in `FormField`, which ties the label, hint and error to the control. A field whose
+value comes in kinds (a GitHub username or an email) puts the [segmented control](controls.md#segmented-controls)
+that picks the kind at the right end of the label row (`action`), so the label is not said twice.
 
 - Label: `text-ui` 500 `text-text`, 6px above the field. An optional field adds the word Optional after it in
   `text-ui-sm` `--icon-faint`, 6px away, on the same baseline. A required field gets no mark.

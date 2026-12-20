@@ -13,8 +13,6 @@ import { roleLabel } from '@/routes/members/roster'
 export const cannotSignIn = (signIns: MemberIdentities, tailnetSignIn: boolean) =>
   !(tailnetSignIn && signIns.tailnet_login) && !signIns.identities.some((i) => i.provider === 'github')
 
-export const attachButtonID = (member: Member) => `attach-github-${member.id}`
-
 const step = 'grid size-5 shrink-0 place-items-center rounded-full bg-soft text-ui-xs font-semibold text-muted tabular-nums'
 
 /** The dashboard links only your own member; a super admin links another's with the CLI's --member. */

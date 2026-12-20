@@ -106,6 +106,7 @@ describe('members page', () => {
     render(<MembersRoute params={{}} client={client} />)
 
     await waitFor(() => expect(within(row('Bob')).getByRole('button', { name: '1 workspace of Bob' }).textContent).toBe('1 workspace'))
+    expect(screen.getByText('Workspaces')).toBeDefined()
     expect(within(row('Bob')).getAllByText('1 workspace')).toHaveLength(1)
     expect(within(row('Alice')).getByText('Every workspace')).toBeDefined()
   })
@@ -207,6 +208,7 @@ describe('members page', () => {
     expect(await screen.findByRole('heading', { name: 'Invite your team' })).toBeDefined()
     expect(screen.getByText('Teammates sign in with GitHub. Invite them by their GitHub username.')).toBeDefined()
     expect(screen.getAllByRole('button', { name: 'Invite member' })).toHaveLength(1)
+    expect(screen.queryByRole('group', { name: 'Members' })).toBeNull()
     expect(await within(row('Alice')).findByRole('button', { name: '1 device of Alice' })).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'Invite member' }))
     expect(await screen.findByRole('dialog', { name: 'Invite a member' })).toBeDefined()
@@ -243,6 +245,7 @@ describe('members page', () => {
     expect(screen.getByText('Waiting for a super admin')).toBeDefined()
     expect(screen.queryByRole('region', { name: 'Invitations' })).toBeNull()
     expect(screen.queryByText("Can't sign in")).toBeNull()
+    expect(screen.queryByText('Workspaces')).toBeNull()
     // Only their own sign-ins are read.
     await vi.waitFor(() => expect(client.memberIdentityList).toHaveBeenCalledWith(bob.id))
     expect(vi.mocked(client.memberIdentityList).mock.calls.map(([id]) => id)).not.toContain(vera.id)
@@ -330,6 +333,8 @@ describe('members page', () => {
 
     expect(await screen.findByText('refusing to demote the last admin')).toBeDefined()
     expect(within(row('Bob')).getByText('Collaborator')).toBeDefined()
+    // The refusal shows above the table, so the group goes straight from its head to its rows.
+    expect(screen.getByRole('region', { name: 'People' }).children[1].tagName).toBe('UL')
   })
 
   it('keeps a role the server already sent when the change goes unanswered', async () => {
@@ -665,7 +670,7 @@ describe('members who cannot sign in', () => {
     render(<MembersRoute params={{}} client={client()} />)
 
     expect(await within(row('Erin')).findByText("Can't sign in")).toBeDefined()
-    expect(within(row('Erin')).getByText('No GitHub account')).toBeDefined()
+    expect(within(row('Erin')).getByRole('button', { name: 'Attach a GitHub account to Erin' })).toBeDefined()
     expect(within(row('Erin')).queryByText(/^@/)).toBeNull()
     expect(within(row('Erin')).queryByText('Offline')).toBeNull()
     expect(within(row('Tess')).queryByText("Can't sign in")).toBeNull()
@@ -679,6 +684,22 @@ describe('members who cannot sign in', () => {
     expect(await within(row('Tess')).findByText("Can't sign in")).toBeDefined()
     expect(within(row('Tess')).getByRole('button', { name: 'Attach a GitHub account to Tess' })).toBeDefined()
     expect(within(screen.getByRole('group', { name: 'Needs an admin' })).getByText("2 can't sign in")).toBeDefined()
+  })
+
+  it('puts members who cannot sign in first, and keeps their signed-in devices with Sign out', async () => {
+    seed({ members: { [alice.id]: alice, [bob.id]: bob, [erin.id]: erin, [tess.id]: tess } })
+    render(<MembersRoute params={{}} client={api({
+      memberList: vi.fn(async () => ({ members: [alice, bob, erin, tess] })),
+      memberIdentityList: vi.fn(async (id: string) => (id === erin.id ? { identities: [], devices: [laptop(erin.id)] } : reads[id] ?? signIns(id))),
+    })} />)
+
+    const toggle = await within(row('Erin')).findByRole('button', { name: '1 device of Erin' })
+    expect(within(row('Erin')).getByRole('button', { name: 'Attach a GitHub account to Erin' })).toBeDefined()
+    expect(await within(row('Tess')).findByText('No devices')).toBeDefined()
+    const people = within(screen.getByRole('region', { name: 'People' })).getAllByRole('listitem').map((item) => item.getAttribute('aria-label'))
+    expect(people).toEqual(['Erin', 'Tess', 'Alice', 'Bob'])
+    fireEvent.click(toggle)
+    expect(within(screen.getByRole('list', { name: 'Signed-in devices of Erin' })).getByRole('button', { name: 'Sign out laptop' })).toBeDefined()
   })
 
   it('gives the command that attaches a GitHub account to another member', async () => {

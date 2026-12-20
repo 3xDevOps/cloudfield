@@ -175,10 +175,10 @@ before this one allowed, still signs in with it while `tailnet-sign-in` is on,
 and a later release will require a GitHub account. The server lists both
 when it starts, and `sudo cfd-server edge status` lists them too, under
 `cannot sign in` and `sign in by a tailnet login alone`. A super admin sees
-the first on **Members** under **can't sign in**. Link each a GitHub account
-to keep their member, its sessions and workspaces; a tailnet member can run
-`cfd member link --github <login>` themselves. A super admin does it from any
-sign-in, and **Attach GitHub account** on **Members** gives the command:
+the first at the top of **Members**, each marked **Can't sign in**. Link each
+a GitHub account to keep their member, its sessions and workspaces; a tailnet
+member can run `cfd member link --github <login>` themselves. A super admin
+does it from any sign-in, and **Attach** on the member's row gives the command:
 
 ```sh
 cfd member link --github dana --member <member-id>
@@ -204,9 +204,9 @@ reaches the edge when the running server next reads the database, within about
 a minute; until then the edge refuses it with `not a member of this server`.
 Open it while signed in as `dana`: that sign-in binds the account to the
 member, and admits a member still pending from a release that let a tailnet
-login join. **Members** lists such a member under **Waiting for a GitHub
-account**, where a super admin finds **Attach GitHub account** and
-**Decline**, which removes the member. Nothing is bound before the link is
+login join. **Members** lists such a member under **Needs an admin**, where
+a super admin finds **Attach GitHub account** and **Decline**, which removes
+the member. Nothing is bound before the link is
 opened: the server keeps an account by its GitHub user id, which the login
 does not give, and a login can be renamed and taken by someone else. Both need
 the edge on, and the console command refuses while the edge has not recorded
@@ -1143,7 +1143,8 @@ and the subscription behind it, plus, for Claude Code, the logins they added
 outside their home ([Shares and several logins](#shares-and-several-logins)).
 One member can let a collaborator launch sessions on theirs.
 
-The owner turns on **Can use my agent logins** on the recipient's row in **Members**. The
+The owner turns on the recipient's switch under **Uses my logins** in **Members**
+(**Can use my agent logins** in a narrow window). The
 recipient picks the owner under **New session → Account**, below the agent.
 Each row there is marked **You** or **Shared** and says what a launch of the
 chosen agent on that account meets:

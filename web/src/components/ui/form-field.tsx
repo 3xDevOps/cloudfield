@@ -5,12 +5,15 @@ import { cn } from '@/lib/utils'
 
 export function FormField({
   label,
+  action,
   help,
   error,
   children,
   className,
 }: {
   label: React.ReactNode
+  /** Sits at the right end of the label row, as a switch between kinds of value. */
+  action?: React.ReactNode
   help?: React.ReactNode
   error?: React.ReactNode
   children: React.ReactElement
@@ -21,7 +24,14 @@ export function FormField({
   const line = error || help
   return (
     <div data-slot="form-field" className={cn('flex flex-col gap-1.5', className)}>
-      <Label htmlFor={id}>{label}</Label>
+      {action
+        ? (
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+            <Label htmlFor={id}>{label}</Label>
+            {action}
+          </div>
+        )
+        : <Label htmlFor={id}>{label}</Label>}
       <Slot.Root id={id} aria-describedby={line ? lineID : undefined} aria-invalid={error ? true : undefined}>
         {children}
       </Slot.Root>

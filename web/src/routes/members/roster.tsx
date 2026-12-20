@@ -19,7 +19,7 @@ import { chevronTurn, cn } from '@/lib/utils'
 import { AccountSharingNote, SharingInfo, useAccountSharing } from '@/routes/members/account-sharing'
 import { SignedInDevices, signedIn } from '@/routes/members/devices'
 import { MemberAccessDialog } from '@/routes/members/member-access'
-import { AttachDialog, attachButtonID, cannotSignIn } from '@/routes/members/no-github'
+import { AttachDialog, cannotSignIn } from '@/routes/members/no-github'
 import { LinkDialog } from '@/routes/members/sign-ins'
 import { cell, Face, Group, MembersTable, roleIcon, Stats, tableRow, Who } from '@/routes/members/table'
 import { administered } from '@/routes/members/workspace-picker'
@@ -124,7 +124,7 @@ const rowID = (member: Member) => `member-${member.id}`
 export function RoleText({ role }: { role: Member['role'] }) {
   const Icon = roleIcon[role]
   return (
-    <span className="flex min-w-0 items-center gap-1.5 md:px-2">
+    <span className="flex min-w-0 items-center gap-1.5 @min-[50rem]:px-2">
       <Icon aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
       <span className="truncate">{roleLabel[role]}</span>
     </span>
@@ -137,7 +137,10 @@ const waitingLine = (pending: number, stranded: number) =>
 
 const expiresSoon = (at: string) => Date.parse(at) - Date.now() < 86_400_000
 
-export function Roster({ client, invited }: { client: Api; invited?: ReactNode }) {
+const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+/** `alone` leaves out the counts: a team of one has nothing to count yet. */
+export function Roster({ client, invited, alone }: { client: Api; invited?: ReactNode; alone: boolean }) {
   const members = useStore((s) => s.members)
   const setMemberList = useStore((s) => s.setMemberList)
   const presence = useStore((s) => s.presence)
@@ -243,6 +246,7 @@ export function Roster({ client, invited }: { client: Api; invited?: ReactNode }
     const n = Object.values(access).filter((a) => reaches(a, member.id)).length
     return n === 1 ? '1 workspace' : `${n} workspaces`
   }
+  const workspacesShown = canAccess || (superAdmin && scoped && Object.keys(access).length > 0) || !!invitations?.some((i) => i.workspace_ids?.length)
   const sharable = canShare && people.length > 1
   const strandedCount = people.filter(stranded).length
 
@@ -267,15 +271,23 @@ export function Roster({ client, invited }: { client: Api; invited?: ReactNode }
             name={member.display_name}
             you={you}
             line={cannot
-              ? <><Badge tone="needs-you">Can&apos;t sign in</Badge><span className="truncate">No GitHub account</span></>
+              ? (
+                <>
+                  <Badge tone="needs-you">Can&apos;t sign in</Badge>
+                  <Button size="sm" variant="quiet" aria-label={`Attach a GitHub account to ${member.display_name}`} onClick={() => setAttaching(member)}>
+                    <GitHub aria-hidden />
+                    Attach
+                  </Button>
+                </>
+              )
               : <>{github && <><span className="min-w-0 truncate">@{github}</span><span aria-hidden>/</span></>}<span className="shrink-0">{presenceWord}</span></>}
           />
-          <span className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 pl-10.5 md:contents">
-            <span className={cn(cell, 'empty:max-md:hidden')}>
+          <span className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 pl-10.5 @min-[50rem]:contents">
+            <span className={cn(cell, 'empty:@max-[50rem]:hidden')}>
               {canRole
                 ? (
                   <Select value={member.role} onValueChange={(role) => changeRole(member, role as Member['role'])}>
-                    <SelectTrigger quiet aria-label={`Role of ${member.display_name}`} className="w-full max-md:w-36">
+                    <SelectTrigger quiet aria-label={`Role of ${member.display_name}`} className="w-full @max-[50rem]:w-36">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -292,34 +304,27 @@ export function Roster({ client, invited }: { client: Api; invited?: ReactNode }
                 )
                 : <RoleText role={member.role} />}
             </span>
-            <span className={cn(cell, 'empty:max-md:hidden')}>
+            <span className={cn(cell, 'empty:@max-[50rem]:hidden')}>
               {editsAccess
                 ? (
                   <Button size="sm" variant="ghost" className="max-w-full justify-start px-2" aria-label={`${count ?? 'Workspaces'} of ${member.display_name}`} onClick={() => setAccessing(member)}>
                     <span className="truncate">{count ?? 'Workspaces'}</span>
                   </Button>
                 )
-                : count && <span className="truncate md:px-2">{count}</span>}
+                : count && <span className="truncate @min-[50rem]:px-2">{count}</span>}
             </span>
-            <span className={cn(cell, 'empty:max-md:hidden')}>
-              {cannot
+            <span className={cn(cell, 'empty:@max-[50rem]:hidden')}>
+              {devices && (devices.length > 0
                 ? (
-                  <Button id={attachButtonID(member)} size="sm" variant="secondary" aria-label={`Attach a GitHub account to ${member.display_name}`} onClick={() => setAttaching(member)}>
-                    <GitHub aria-hidden />
-                    Attach
+                  <Button size="sm" variant="ghost" className="px-2" aria-expanded={expanded} aria-controls={`devices-${member.id}`}
+                    aria-label={`${devicesLabel} of ${member.display_name}`} onClick={() => toggle(member.id)}>
+                    {devicesLabel}
+                    <ChevronRight aria-hidden className={cn('size-3.5', chevronTurn, expanded && 'rotate-90')} />
                   </Button>
                 )
-                : devices && (devices.length > 0
-                  ? (
-                    <Button size="sm" variant="ghost" className="px-2" aria-expanded={expanded} aria-controls={`devices-${member.id}`}
-                      aria-label={`${devicesLabel} of ${member.display_name}`} onClick={() => toggle(member.id)}>
-                      {devicesLabel}
-                      <ChevronRight aria-hidden className={cn('size-3.5', chevronTurn, expanded && 'rotate-90')} />
-                    </Button>
-                  )
-                  : <span className="md:px-2">None</span>)}
+                : <span className="@min-[50rem]:px-2">No devices</span>)}
             </span>
-            <span className={cn(cell, 'gap-2 empty:max-md:hidden')}>
+            <span className={cn(cell, 'gap-2 empty:@max-[50rem]:hidden')}>
               {canShare && !you && (
                 <>
                   <Switch
@@ -330,20 +335,20 @@ export function Roster({ client, invited }: { client: Api; invited?: ReactNode }
                     disabled={sharing.pending.has(member.id)}
                     onCheckedChange={() => sharing.toggle(member)}
                   />
-                  <label htmlFor={`share-${member.id}`} className="whitespace-nowrap text-text md:sr-only">Can use my agent logins</label>
+                  <label htmlFor={`share-${member.id}`} className="whitespace-nowrap text-text @min-[50rem]:sr-only">Can use my agent logins</label>
                 </>
               )}
               {!you && sharing.sharesWithMe(member.id) && <Badge className="min-w-0">Shares with you</Badge>}
             </span>
           </span>
-          <span className="max-md:absolute max-md:top-2 max-md:right-2">
+          <span className="@max-[50rem]:absolute @max-[50rem]:top-2 @max-[50rem]:right-2">
             {canRemove && !you && (
               <Button variant="ghost" size="icon" className="text-icon-faint group-hover/row:text-muted" label={`Remove ${member.display_name}`} onClick={() => askRemove(member)}>
                 <Trash2 />
               </Button>
             )}
           </span>
-          <CollapsibleContent id={`devices-${member.id}`} className="w-full min-w-0 md:col-span-full">
+          <CollapsibleContent id={`devices-${member.id}`} className="w-full min-w-0 @min-[50rem]:col-span-full">
             {devices && (
               <div className="pt-1 pb-2 pl-10.5">
                 <SignedInDevices client={client} devices={devices} owner={you ? undefined : member.display_name}
@@ -358,7 +363,7 @@ export function Roster({ client, invited }: { client: Api; invited?: ReactNode }
 
   return (
     <>
-      {isAdmin && (
+      {isAdmin && !alone && (
         <Stats cells={[
           { label: 'Members', value: people.length, line: `${people.filter((m) => online.has(m.id)).length} online now` },
           { label: 'Needs an admin', value: pending.length + strandedCount, needsYou: superAdmin, line: waitingLine(pending.length, strandedCount) },
@@ -367,12 +372,12 @@ export function Roster({ client, invited }: { client: Api; invited?: ReactNode }
             value: invitations.length,
             line: invitations.length === 0
               ? 'None open'
-              : `${invitations.filter((i) => !i.provisional && expiresSoon(i.expires_at)).length} expire within a day`,
+              : `${counted(invitations.filter((i) => !i.provisional && expiresSoon(i.expires_at)).length, 'expires', 'expire')} within a day`,
           },
           sharable && {
             label: 'Use your agent logins',
             value: people.filter((m) => m.id !== self?.id && sharing.shares(m.id)).length,
-            line: `${people.filter((m) => m.id !== self?.id && sharing.sharesWithMe(m.id)).length} share theirs with you`,
+            line: `${counted(people.filter((m) => m.id !== self?.id && sharing.sharesWithMe(m.id)).length, 'shares', 'share')} theirs with you`,
           },
         ]} />
       )}
@@ -382,8 +387,8 @@ export function Roster({ client, invited }: { client: Api; invited?: ReactNode }
           {error}
         </Callout>
       ))}
-      {sharable && <AccountSharingNote className="md:hidden" />}
-      <MembersTable sharing={sharable && <>Uses my logins<SharingInfo /></>}>
+      {sharable && <AccountSharingNote className="@min-[50rem]:hidden" />}
+      <MembersTable sharing={sharable && <>Uses my logins<SharingInfo /></>} workspaces={workspacesShown}>
         {pending.length > 0 && (
           <Group aria-label="Pending members" label="Needs an admin" count={pending.length} note="Asked to join from the tailnet."
             mark={superAdmin && <StatusMark tone="needs-you" size={12} label="Needs you" />}>
@@ -397,8 +402,8 @@ export function Roster({ client, invited }: { client: Api; invited?: ReactNode }
                       name={member.display_name}
                       line={<><Badge tone={superAdmin ? 'needs-you' : undefined}>Waiting for GitHub</Badge>{login && <span className="truncate">Tailscale login {login}</span>}</>}
                     />
-                    <span className={cn(cell, 'max-md:pl-10.5')}><RoleText role={member.role} /></span>
-                    <span className="flex min-w-0 items-center justify-end gap-2 max-md:w-full md:col-span-4">
+                    <span className={cn(cell, '@max-[50rem]:pl-10.5')}><RoleText role={member.role} /></span>
+                    <span className="flex min-w-0 items-center justify-end gap-2 @max-[50rem]:w-full @min-[50rem]:col-span-4">
                       {canRemove && <Button size="sm" variant="ghost" onClick={() => askRemove(member)}>Decline</Button>}
                       {superAdmin
                         ? (
@@ -416,9 +421,9 @@ export function Roster({ client, invited }: { client: Api; invited?: ReactNode }
           </Group>
         )}
         <Group aria-label="People" label="Members" count={people.length}>
-          {(sharing.hasNotices || failures.length > 0) && <div className="flex min-w-0 flex-col gap-2 px-3.5 pb-2">{sharing.notices}</div>}
+          {sharing.hasNotices && <div className="flex min-w-0 flex-col gap-2 px-3.5 pb-2">{sharing.notices}</div>}
           <ul className="flex min-w-0 flex-col">
-            {people.map(memberRow)}
+            {[...people].sort((a, b) => Number(stranded(b)) - Number(stranded(a))).map(memberRow)}
           </ul>
         </Group>
         {invited}

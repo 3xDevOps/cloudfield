@@ -21,7 +21,7 @@ import { sameIdentity, useStore } from '@/store'
 import { useCapability, useIsAdmin, useIsSuperAdmin, useSelfRole, useWorkspaceAccessServer } from '@/store/hooks'
 
 // The head and every row share the card's columns, so Budget lines up however wide a row's buttons are.
-const columns = 'md:col-span-3 md:grid md:grid-cols-subgrid md:items-center md:gap-x-4'
+const columns = '@min-[44rem]:col-span-3 @min-[44rem]:grid @min-[44rem]:grid-cols-subgrid @min-[44rem]:items-center @min-[44rem]:gap-x-4'
 
 function Budget({ report }: { report?: BudgetReport }) {
   if (!report?.budget) return <span className="text-icon-faint">No budget</span>
@@ -121,7 +121,7 @@ export function WorkspacesRoute({ client = api }: RouteProps & { client?: Api })
         )}
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <PageBody width="lg" className="gap-6 md:pt-12">
+        <PageBody width="lg" className="@container gap-6 md:pt-12">
           <div className="flex min-w-0 flex-col gap-1.5">
             <p aria-hidden className="text-page-title text-text max-md:hidden">Manage workspaces</p>
             <p className="max-w-145 text-ui text-muted">A workspace is a repository and the base branch sessions start from. The sidebar shows one at a time.</p>
@@ -141,21 +141,21 @@ export function WorkspacesRoute({ client = api }: RouteProps & { client?: Api })
               {error}
             </Callout>
           )}
-          <section aria-label="Workspaces" className="flex min-w-0 flex-col overflow-hidden rounded-card bg-canvas shadow-card md:grid md:grid-cols-[minmax(220px,1fr)_168px_auto] md:gap-x-4">
+          <section aria-label="Workspaces" className="flex min-w-0 flex-col overflow-hidden rounded-card bg-canvas shadow-card @min-[44rem]:grid @min-[44rem]:grid-cols-[minmax(220px,1fr)_168px_auto] @min-[44rem]:gap-x-4">
             <div className={cn(columns, 'flex h-9 items-center border-b border-seam pr-2.5 pl-3.5 text-ui-sm text-icon-faint')}>
               <h2 className="text-ui-sm font-normal">{loaded ? `${workspaces.length} ${workspaces.length === 1 ? 'workspace' : 'workspaces'}` : 'Workspaces'}</h2>
-              <span className="max-md:hidden">Budget</span>
+              <span className="@max-[44rem]:hidden">Budget</span>
             </div>
             {loading && (
-              <div role="status" aria-label="Loading workspaces" className="flex flex-col gap-1 p-2 md:col-span-3">
+              <div role="status" aria-label="Loading workspaces" className="flex flex-col gap-1 p-2 @min-[44rem]:col-span-3">
                 {[0, 1, 2].map((row) => <Skeleton key={row} className="h-11" />)}
               </div>
             )}
-            {empty && <p className="px-3.5 py-6 text-center text-ui text-muted md:col-span-3">{canAdd ? 'No workspaces yet. Add the first one above.' : 'No workspaces yet. An admin adds the first one.'}</p>}
+            {empty && <p className="px-3.5 py-6 text-center text-ui text-muted @min-[44rem]:col-span-3">{canAdd ? 'No workspaces yet. Add the first one above.' : 'No workspaces yet. An admin adds the first one.'}</p>}
             {loaded && workspaces.length > 0 && (
               <ul aria-label="Workspace list" className={cn(columns, 'flex min-w-0 flex-col py-1')}>
                 {workspaces.map((workspace) => (
-                  <li key={workspace.id} className={cn(columns, focusRingInset, 'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 py-2.5 pr-2.5 pl-3.5 transition-colors hover:bg-hover motion-reduce:transition-none md:min-h-13.5 md:py-1.5')}>
+                  <li key={workspace.id} className={cn(columns, focusRingInset, 'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 py-2.5 pr-2.5 pl-3.5 transition-colors hover:bg-hover motion-reduce:transition-none @min-[44rem]:min-h-13.5 @min-[44rem]:py-1.5')}>
                     <span className="flex min-w-0 flex-[1_1_14rem] items-center gap-3">
                       <WorkspaceIcon name={workspace.name} className="size-7.5 rounded-control text-ui" />
                       <span className="flex min-w-0 flex-col">
@@ -168,8 +168,8 @@ export function WorkspacesRoute({ client = api }: RouteProps & { client?: Api })
                         </span>
                       </span>
                     </span>
-                    <span className="min-w-0 text-ui-sm text-muted max-md:hidden"><Budget report={budgets[workspace.id]} /></span>
-                    <span className="flex shrink-0 items-center justify-end gap-1.5 max-md:w-full max-md:pl-10.5">
+                    <span className="min-w-0 text-ui-sm text-muted @max-[44rem]:hidden"><Budget report={budgets[workspace.id]} /></span>
+                    <span className="flex shrink-0 items-center justify-end gap-1.5 @max-[44rem]:w-full @max-[44rem]:pl-10.5">
                       {scoped && administers(workspace) && caps.hasMethod('workspace.access.list') && (
                         <Button size="sm" variant="ghost" aria-label={`Access to ${workspace.name}`} onClick={() => setAccessing(workspace)}>
                           <Users aria-hidden />

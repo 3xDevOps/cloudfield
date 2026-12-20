@@ -227,12 +227,12 @@ export function InvitationsSection({ client, onNewLink }: { client: Api; onNewLi
                 <Who
                   face={<IconTile className="size-7.5 rounded-full"><Mail className="size-3.5" /></IconTile>}
                   name={who}
-                  line={<span className="truncate">{line}{invitation.provisional && <> / <Creating /></>}</span>}
+                  line={<span className="min-w-0 break-words">{line}{invitation.provisional && <> / <Creating /></>}</span>}
                 />
-                <span className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 pl-10.5 md:contents">
-                  <span className={cn(cell, 'empty:max-md:hidden')}>{invitation.role && !invitation.member_id && <RoleText role={invitation.role} />}</span>
-                  <span className={cn(cell, 'empty:max-md:hidden')}>{names && <span title={names} className="truncate md:px-2">{names}</span>}</span>
-                  <span className="flex min-w-0 items-center justify-end gap-2 max-md:ml-auto md:col-span-3">
+                <span className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 pl-10.5 @min-[50rem]:contents">
+                  <span className={cn(cell, 'empty:@max-[50rem]:hidden')}>{invitation.role && !invitation.member_id && <RoleText role={invitation.role} />}</span>
+                  <span className={cn(cell, 'empty:@max-[50rem]:hidden')}>{names && <span title={names} className="truncate @min-[50rem]:px-2">{names}</span>}</span>
+                  <span className="flex min-w-0 items-center justify-end gap-2 @max-[50rem]:ml-auto @min-[50rem]:col-span-3">
                     {!invitation.provisional && (
                       <>
                         {invitation.link
@@ -408,28 +408,28 @@ function InviteForm({ draft, error, pending, onClose, onInvite, onNewLink }: {
         <DialogTitle>Invite a member</DialogTitle>
         <DialogDescription>They join by signing in with GitHub. You also get a link to send them.</DialogDescription>
       </DialogHeader>
-      <div className="flex min-w-0 flex-col gap-2">
-        <RadioPills aria-label="Invite by" value={by} onValueChange={(value) => switchBy(value as InviteDraft['by'])}>
-          <RadioPillsItem value="login">GitHub username</RadioPillsItem>
-          <RadioPillsItem value="email">Email</RadioPillsItem>
-        </RadioPills>
-        <FormField
-          label={by === 'login' ? 'GitHub username' : 'Email of their GitHub account'}
-          error={invalid ? (by === 'login' ? 'Enter a GitHub username, such as octocat, or paste their profile link.' : 'Enter an email address.') : undefined}
-          help={held && (
-            <>
-              {invitee(held)} already has an invitation.{' '}
-              <Button type="button" variant="link" className="text-ui-sm" disabled={pending} onClick={() => onNewLink(held)}>Copy a new link</Button>
-            </>
-          )}
-        >
-          {by === 'login' ? (
-            <AtInput ref={field} value={who} onChange={setWho} onBlur={() => setTouched(true)} />
-          ) : (
-            <Input ref={field} type="email" autoComplete="off" placeholder="dana@example.com" value={who} onChange={(e) => setWho(e.target.value)} onBlur={() => setTouched(true)} />
-          )}
-        </FormField>
-      </div>
+      <FormField
+        label={by === 'login' ? 'GitHub username' : 'Email of their GitHub account'}
+        action={(
+          <RadioPills aria-label="Invite by" value={by} onValueChange={(value) => switchBy(value as InviteDraft['by'])}>
+            <RadioPillsItem value="login">Username</RadioPillsItem>
+            <RadioPillsItem value="email">Email</RadioPillsItem>
+          </RadioPills>
+        )}
+        error={invalid ? (by === 'login' ? 'Enter a GitHub username, such as octocat, or paste their profile link.' : 'Enter an email address.') : undefined}
+        help={held && (
+          <>
+            {invitee(held)} already has an invitation.{' '}
+            <Button type="button" variant="link" className="text-ui-sm" disabled={pending} onClick={() => onNewLink(held)}>Copy a new link</Button>
+          </>
+        )}
+      >
+        {by === 'login' ? (
+          <AtInput ref={field} value={who} onChange={setWho} onBlur={() => setTouched(true)} />
+        ) : (
+          <Input ref={field} type="email" autoComplete="off" placeholder="dana@example.com" value={who} onChange={(e) => setWho(e.target.value)} onBlur={() => setTouched(true)} />
+        )}
+      </FormField>
       <div className="@container flex min-w-0 flex-col gap-1.5">
         <span id={roleID} className="text-ui font-medium text-text">Role</span>
         <RadioGroup aria-labelledby={roleID} value={role} onValueChange={(value) => setRole(value as Member['role'])} className="gap-2 @min-[26rem]:grid-cols-2">

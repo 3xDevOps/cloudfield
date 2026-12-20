@@ -101,6 +101,16 @@ describe('invitations', () => {
     expect(screen.queryByRole('region', { name: 'Invitations' })).toBeNull()
   })
 
+  it('counts the invitations that expire within a day, in the singular for one', async () => {
+    seed()
+    const client = fakeApi({
+      memberInvitationList: vi.fn(async () => [invitation(), invitation({ id: 'inv_soon', login: 'soon', expires_at: new Date(Date.now() + 3_600_000).toISOString() })]),
+    })
+    render(<MembersRoute params={{}} client={client} />)
+
+    expect(await within(await screen.findByRole('group', { name: 'Invitations' })).findByText('1 expires within a day')).toBeDefined()
+  })
+
   it('lists who each open invitation admits, with its role, workspaces, author and expiry', async () => {
     seed()
     const client = fakeApi({
@@ -203,7 +213,7 @@ describe('invitations', () => {
 
     fireEvent.click(dialog.getByRole('radio', { name: 'Email' }))
     expect(document.activeElement).toBe(dialog.getByLabelText('Email of their GitHub account'))
-    fireEvent.click(dialog.getByRole('radio', { name: 'GitHub username' }))
+    fireEvent.click(dialog.getByRole('radio', { name: 'Username' }))
     expect(document.activeElement).toBe(dialog.getByLabelText('GitHub username'))
   })
 
