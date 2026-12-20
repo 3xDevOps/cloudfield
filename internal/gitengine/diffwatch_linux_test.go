@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -31,7 +32,14 @@ func TestDiffWatchRemoveDuringInotifyError(t *testing.T) {
 	newWatcher = func() (*fsnotify.Watcher, error) { return backend, nil }
 	defer func() {
 		newWatcher = fsnotify.NewWatcher
-		_ = backend.Close() // release the lock even on failure
+		// Close needs the same mutex as Remove on a failed assertion.
+		var drain sync.WaitGroup
+		drain.Go(func() {
+			for range pending {
+			}
+		})
+		_ = backend.Close()
+		drain.Wait()
 		close(backend.Errors)
 	}()
 	next := runDiffs(t, e)
