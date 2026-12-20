@@ -414,9 +414,10 @@ type Scheduler struct {
 	// Only one start saves idle VMs at a time, under vmMemoryMu. Other
 	// probes need to count its claim without waiting for the saves.
 	savingFor atomic.Pointer[memoryClaim]
-	// startsClosed refuses every admission once a server update is
-	// committed (CloseStarts). Guarded by capacityGate.
-	startsClosed bool
+	// startsClosed counts what refuses every admission: a server update
+	// that is committed (CloseStarts) and a sleep being checked
+	// (SleepHolds). Each reopens only its own. Guarded by capacityGate.
+	startsClosed int
 	rebooting    atomic.Bool
 
 	// members is what the spare sessions follow of each member, and

@@ -226,7 +226,7 @@ To repeat a job that failed:
 | --- | --- |
 | `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate\|MailRead\|RepeatReports\|Restart)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then the browser runtime tests, then `INTEGRATION_PKGS=./internal/gitengine INTEGRATION_SHARDS=4` |
 | `integration (server-restart, server-flows)` | `make test-integration-apart INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(MailRead\|RepeatReports\|Restart\|EndToEnd\|MultiMember)'`, which runs each test in a process of its own, one per CPU and at most six at once (`make test-integration` with the same variables runs them one after another), then `make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegrationServerUpdate'` |
-| `integration (scheduler, other packages)` | `INTEGRATION_PKGS=./internal/scheduler INTEGRATION_SHARDS=3` at the same time as `INTEGRATION_SKIP="./internal/gitengine ./internal/harness ./internal/hostfreeze ./internal/scheduler ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'`, then `INTEGRATION_PKGS=./internal/hostfreeze`, which runs the watchdog test alone after the rest |
+| `integration (scheduler, other packages)` | `INTEGRATION_PKGS=./internal/scheduler INTEGRATION_SHARDS=2` at the same time as `INTEGRATION_SKIP="./internal/gitengine ./internal/harness ./internal/hostfreeze ./internal/scheduler ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'`, then `INTEGRATION_PKGS=./internal/hostfreeze`, which runs the watchdog test alone after the rest |
 | `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN="^TestIntegration($SCHEDULER_IMAGE_TESTS)$"`, the [smoke tests](#real-agent-smoke-tests) (with the smoke image only in a run of the full suite) and [`make test-agents INTEGRATION_SHARDS=3`](#real-agents-against-a-mock-model) |
 
 The merge queue and `main` run the Docker suites on amd64, and a push to
@@ -271,8 +271,9 @@ to 8 processes on three or four CPUs failed
 `internal/scheduler` and
 `TestControlExpandedAdmissionSpansBlockedResponse` in `internal/sshd`. On the
 eight CPUs of `integration (scheduler, other packages)`, CI runs only
-`internal/scheduler` in three processes, beside the other packages in one
-each.
+`internal/scheduler` in two processes, beside the other packages in one
+each: with three, `TestTimedReleaseHonorsASavedRequestAfterRestart` failed
+there.
 `INTEGRATION_RUN` must select top-level tests, not subtests.
 
 Some tests take an image from the environment:

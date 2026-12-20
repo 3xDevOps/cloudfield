@@ -47,6 +47,8 @@ func (s echoSSH) EdgeDirectory(context.Context) ([]edgeproto.DirectoryEntry, err
 }
 func (echoSSH) EdgeDirectoryChanged() <-chan struct{} { return nil }
 
+func (echoSSH) EdgeConnOpening() func() { return func() {} }
+
 // freeAddr is an address on the loopback host that nothing listens on
 // now.
 func freeAddr(t *testing.T, host string) string {

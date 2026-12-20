@@ -90,7 +90,7 @@ func TestAskSideQuestion(t *testing.T) {
 		side.acpRuntime = cfg.Runtime.(*acpRuntime)
 		cfg.Runtime = side
 	})
-	run := e.launchClaudeACP(t, "demo")
+	run := e.launchClaudeACP(t, acpmock.PromptWait)
 	e.opened(t, run.ID)
 	stored, err := e.db.GetRun(t.Context(), run.ID)
 	if err != nil || stored.HarnessSessionID == "" {

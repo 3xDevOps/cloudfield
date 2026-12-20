@@ -115,10 +115,11 @@ jobs:
 
   # The scheduler and every other integration package except the server, the
   # harness and internal/gitengine. None uses an image built in CI.
-  # internal/scheduler, which alone set this job's time, runs in three
-  # processes beside the other packages, which keep one each. More processes
-  # than that failed timing-sensitive tests in internal/scheduler and
-  # internal/sshd on three or four CPUs; this runner has eight.
+  # internal/scheduler, which alone set this job's time, runs in two
+  # processes beside the other packages, which keep one each. Three failed a
+  # timing-sensitive scheduler test on this runner's eight CPUs, and more
+  # processes on three or four CPUs failed others in internal/scheduler and
+  # internal/sshd.
   # internal/hostfreeze runs last and alone: its watchdog test re-executes
   # systemd, which fails container starts in the other runs.
   integration-packages:
@@ -136,7 +137,7 @@ jobs:
       run: |
         status=0
         sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \
-          make test-integration INTEGRATION_PKGS=./internal/scheduler INTEGRATION_SHARDS=3 \
+          make test-integration INTEGRATION_PKGS=./internal/scheduler INTEGRATION_SHARDS=2 \
           > "$RUNNER_TEMP/scheduler.log" 2>&1 < /dev/null &
         scheduler=$!
         sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \

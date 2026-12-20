@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -144,17 +145,22 @@ func TestRecoveryNoticeDoesNotRefuseAPendingPrompt(t *testing.T) {
 
 func TestAdapterExitDuringInitializeKeepsTheExitCode(t *testing.T) {
 	t.Parallel()
-	e, rt := newACPEnv(t)
-	rt.fixture.OnInitialize = func() {
-		exec := rt.all()[0]
-		exec.exitCode.Store(42)
-		_ = exec.agentOut.Close()
-		_ = exec.agentIn.Close()
-	}
-	run := e.launchACP(t, "say pong")
-	waitItems(t, e.sched, run.ID, "failure during initialize", noticed("Enhanced agent failed", "code 42"))
-	if got := e.sched.LastInterruption(run.ID, true); got == nil || !strings.Contains(got.Reason, "42") {
-		t.Fatalf("lost exit before initialize: %+v", got)
+	for _, code := range []int32{0, 42} {
+		want := fmt.Sprintf("The agent exited with code %d.", code)
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			e, rt := newACPEnv(t)
+			rt.fixture.OnInitialize = func() {
+				exec := rt.all()[0]
+				exec.exitCode.Store(code)
+				_ = exec.agentOut.Close()
+				_ = exec.agentIn.Close()
+			}
+			run := e.launchACP(t, "say pong")
+			waitItems(t, e.sched, run.ID, "failure during initialize", noticed("Enhanced agent failed", want))
+			if got := e.sched.LastInterruption(run.ID, true); got == nil || got.Reason != want {
+				t.Fatalf("lost exit before initialize: %+v, want %q", got, want)
+			}
+		})
 	}
 }
 
