@@ -156,6 +156,8 @@ func Run(ctx context.Context, args []string, cfg Config) (int, error) {
 		result, err = branch(ctx, cfg.Socket, args[1:])
 	case "size":
 		result, err = size(ctx, cfg.Socket, args[1:])
+	case "copy":
+		result, err = copyCommand(ctx, cfg.Socket, args[1:])
 	case "pr":
 		result, err = prCommand(ctx, cfg.Socket, args[1:], cfg.In)
 	case "question":
@@ -187,6 +189,7 @@ Commands:
   report      record your state: an outcome, a question, or what you wait on
   branch      name this session's git branch after reading your first prompt
   size        read this session's size and the limits it ran into
+  copy        make, list and remove extra working copies of this project
   pr          open, read and merge a carried session's pull request
   memory      search and add team memory notes
   subsession  start and manage subsessions on other agents
@@ -203,6 +206,7 @@ var commandUsages = map[string]string{
 	"subsession": childUsage,
 	"knowledge":  knowledgeUsage,
 	"pr":         prUsage,
+	"copy":       copyUsage,
 	"status": `usage: aether-internal status [--json]
 
 Print this session's identity, peers, unread count, and capabilities
@@ -467,7 +471,7 @@ func writeHelp(out io.Writer, command, name, extra string) (int, error) {
 	if !ok {
 		text, ok = developmentHelp(command)
 	}
-	if fields := strings.Fields(command); !ok && len(fields) > 0 && (fields[0] == "subsession" || fields[0] == "knowledge" || fields[0] == "pr") {
+	if fields := strings.Fields(command); !ok && len(fields) > 0 && (fields[0] == "subsession" || fields[0] == "knowledge" || fields[0] == "pr" || fields[0] == "copy") {
 		text, ok = commandUsages[fields[0]], true
 	}
 	if command == "" {

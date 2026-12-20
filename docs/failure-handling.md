@@ -3020,16 +3020,21 @@ free is what is left of the limit:
   is a policy number, not a guard for the server: for VMs the server's own
   low-disk guard pauses a session that fills its disk; for containers
   nothing does.
+- A checkout disk on XFS, as a server with `mkfs.xfs` makes them, keeps
+  no share for root: root and other users stop at the same point. A new
+  file fails a little before a write to an existing one does, and a
+  [working copy](coordination.md#working-copies) about 1 MiB before.
 - Where the session's agent does not run as root, root in the session,
   such as a command run with `sudo` or nested Docker's daemon, can also
-  write the share ext4 keeps for root, 5% of each disk. Where the agent
+  write the share ext4 keeps for root, 5% of each ext4 disk. Where the agent
   runs as root, the other way round: a process of another user, such as a
   database in a container writing a volume, is refused that share's worth
   earlier.
 - The state disk, which holds the agent's state, counts but is not held.
 - The server's figure trails the guest by writes still in its page cache
   and by deletes not yet passed to the host, so what is left can be off by
-  those until the next measure.
+  those until the next measure. The guest passes a delete of 16 MiB or
+  more to the host within about a second.
 
 Once the agent of a session that ends or is [released](#idle-release) has
 stopped, the server lifts the limit, so its own commit is not refused. The
@@ -3687,6 +3692,25 @@ capture that fails, keeps them all:
   alone`. The session's reason then gains `work could not be captured: the
   session VM stopped before its final commit and is gone`.
 
+**Working copies.** Before the final commit, the end commits the files of
+each [working copy](coordination.md#working-copies) that no commit holds on
+the copy's branch, with the final commit's message, and gives the checkout
+every commit the copy holds that neither the checkout nor `origin` has, as
+`cloudfield-internal copy remove` does: branches, a detached HEAD, stash
+entries and other refs, each as a branch of the checkout or under
+`refs/cloudfield/copies/<copy>/`. The check above lists both as local
+branches, which are saved as below. A copy whose files or commits the
+checkout still lacks, with work in a linked worktree or a submodule as the
+checkout's own check finds it there, or that cannot be read, keeps the
+checkout's disk,
+which holds the copies, with the reason `working copy "<name>" holds files
+or commits its checkout does not: from a resumed session, commit its files
+and run cloudfield-internal copy remove "<name>", which keeps its commits,
+or add --discard to drop the files; or Discard the checkout`. A resumed
+session that uses the kept disk finds its copies beside its project, at
+`/workspace-copies/<name>` for `/workspace`; files git ignores in a copy,
+as in the checkout, go with a deleted disk.
+
 **Recover a local branch.** When a checkout is removed, Cloudfield saves
 local branch commits that would otherwise be lost, including screenshots
 on a separate branch or original commits after a squash. The session owner
@@ -3858,17 +3882,25 @@ What only you can settle stays until you do:
 - **Delete run** deletes the checkout with the session.
 
 A checkout disk whose VM is gone holds the only copy of the work that never
-reached the server. The disk is
-`<data dir>/checkouts/<run-id>/disk.qcow2`, a qcow2 disk over an ext4
-prepared disk, with the checkout in `checkout/`. An admin copies its commits out
-without mounting it: `qemu-img` (from `qemu-utils`, which the server's VM
-setup installs) makes a raw copy, `debugfs` (from `e2fsprogs`) copies only
-the checkout's objects and refs into a new bare repository, and git runs as
-the admin's own user on that repository, never on the checkout's:
+reached the server. **Resume** is the way to it: the new sandbox's VM boots
+on the kept disk, and the work is in its checkout. When the session cannot
+resume, an admin copies the commits out. The disk is
+`<data dir>/checkouts/<run-id>/disk.qcow2`, a qcow2 disk over a prepared
+disk, with the checkout in `checkout/`. `qemu-img` (from `qemu-utils`,
+which the server's VM setup installs) makes a raw copy, and `blkid` names
+its filesystem:
 
 ```sh
 sudo qemu-img convert -O raw /var/lib/aether/checkouts/<run-id>/disk.qcow2 /tmp/<run-id>.img
 sudo chown "$USER" /tmp/<run-id>.img
+blkid -o value -s TYPE /tmp/<run-id>.img
+```
+
+On `ext4`, `debugfs` (from `e2fsprogs`) copies the objects and refs into a
+new bare repository as the admin's own user, without mounting the disk,
+and git runs on that repository, never on the checkout's:
+
+```sh
 mkdir /tmp/<run-id>.git
 debugfs -R 'rdump /checkout/.git/objects /checkout/.git/refs /tmp/<run-id>.git' /tmp/<run-id>.img
 debugfs -R 'dump /checkout/.git/packed-refs /tmp/<run-id>.git/packed-refs' /tmp/<run-id>.img
@@ -3880,8 +3912,40 @@ git --git-dir=/tmp/<run-id>.git bundle create /tmp/<run-id>.bundle --all
 ```
 
 The second `debugfs` command reports an error when the checkout has no
-`packed-refs`; that is harmless. `git fetch /tmp/<run-id>.bundle` in any
-clone then brings the commits in.
+`packed-refs`; that is harmless.
+
+On `xfs`, no tool reads the files without mounting the disk, and the
+server must never mount it: the session wrote that filesystem, which the
+server's kernel would then parse, and a copy made with privilege would
+follow the links and make the device files the session left in it. Attach
+the raw copy read-only as a second disk of a throwaway Linux VM that has
+git, on any machine but the server. Its kernel must mount the disk's
+XFS: the server makes it with xfsprogs' feature set for Linux 6.6
+(`/usr/share/xfsprogs/mkfs/lts_6.6.conf`), or for Linux 6.1 on a server
+with xfsprogs older than 6.6 (`lts_6.1.conf`), so a kernel of that version
+or newer mounts it. Inside that VM, mount it read-only without replaying
+its log (`lsblk` names the disk, often `/dev/vdb`), and let git read the
+checkout, and each [working copy](coordination.md#working-copies) in
+`copies/`, over its own transport, which copies objects and refs, never
+files, links or devices:
+
+```sh
+mkdir /mnt/disk
+mount -o ro,norecovery,nouuid,nosuid,nodev,noexec /dev/vdb /mnt/disk
+git -c safe.directory='*' clone --quiet --mirror --no-local /mnt/disk/checkout /tmp/<run-id>.git
+for copy in /mnt/disk/copies/*/; do
+  [ -d "$copy/.git" ] || continue
+  git -c safe.directory='*' --git-dir=/tmp/<run-id>.git fetch --quiet --no-tags "$copy" "+refs/*:refs/copies/$(basename "$copy")/*"
+done
+git --git-dir=/tmp/<run-id>.git bundle create /tmp/<run-id>.bundle --all
+umount /mnt/disk
+```
+
+The bundle holds every ref, each copy's under `refs/copies/<copy>/`, and
+the stash's newest entry among them, but not the older entries of a stash.
+Copy the bundle out and delete the VM.
+
+`git fetch /tmp/<run-id>.bundle` in any clone then brings the commits in.
 
 ### A parked checkout
 

@@ -203,6 +203,9 @@ type Config struct {
 	// Sizes reads a session's size and limit episodes (the scheduler); nil
 	// leaves run.size not found.
 	Sizes SizeReader
+	// Copies serves a session's working copies (the scheduler); nil leaves
+	// run.copy.* not found.
+	Copies Copies
 	// Until keeps the conditions a waiting report registers with until.
 	// Nil refuses until.
 	Until UntilRegistry

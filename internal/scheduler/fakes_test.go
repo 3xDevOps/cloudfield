@@ -908,7 +908,12 @@ type fakeGit struct {
 	commitHook    func(run domain.RunID, message string) // runs at the top of CommitAll
 	removeHook    func(run domain.RunID)                 // runs at the top of RemoveRunCheckout
 	authors       map[domain.RunID][]domain.GitIdentity
-	signed        map[domain.RunID][]bool
+	// collected are the messages CollectCopies was given, each with
+	// whether CommitAll had committed the run by then; collectHook runs
+	// first.
+	collected   map[domain.RunID][]string
+	collectHook func(ctx context.Context, run domain.RunID)
+	signed      map[domain.RunID][]bool
 	// commitBudget and publishBudget are the time the last CommitAll and
 	// PublishRunBranch had left before their deadlines.
 	commitBudget  time.Duration
@@ -1168,6 +1173,22 @@ func (g *fakeGit) originFor(run domain.RunID) string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.origins[run]
+}
+
+func (g *fakeGit) CollectCopies(ctx context.Context, run domain.RunID, message string, _ domain.GitIdentity) error {
+	g.mu.Lock()
+	hook := g.collectHook
+	g.mu.Unlock()
+	if hook != nil {
+		hook(ctx, run)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.collected == nil {
+		g.collected = map[domain.RunID][]string{}
+	}
+	g.collected[run] = append(g.collected[run], fmt.Sprintf("%s (after %d commits)", message, len(g.commits[run])))
+	return nil
 }
 
 func (g *fakeGit) CommitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (string, error) {

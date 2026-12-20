@@ -99,6 +99,9 @@ func (s *Service) Status(ctx context.Context, run domain.RunID) (protocol.CoordS
 			}
 		}
 	}
+	if !self.Status.Terminal() && s.cfg.Copies != nil && s.cfg.Copies.CanCopy(ctx, run) {
+		capabilities = appendCapability(capabilities, protocol.CapabilityRunCopy)
+	}
 	if capabilities, rpcErr = s.memoryCapabilities(ctx, self, capabilities); rpcErr != nil {
 		return protocol.CoordStatusResult{}, rpcErr
 	}

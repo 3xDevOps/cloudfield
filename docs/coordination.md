@@ -839,8 +839,10 @@ gets a line naming them.
 A feature line appears only where the session has the feature: terminals and
 Git with `dev.terminal.start`, the browser with `dev.browser.open`,
 subsessions with `child.start`, peer messages with `coord.send`, the inbox
-with `coord.inbox` and team memory with `memory.search`. A session launched
-in a VM on a server with a disk limit gets the disk line
+with `coord.inbox`, team memory with `memory.search` and
+[working copies](#working-copies) with `run.copy`, which only a live
+status lists. A session launched in a VM on a server with a disk limit
+gets the disk line
 ([Disk limit per session](failure-handling.md#disk-limit-per-session)); one
 in a container, or on a server with none, does not. With `child.options`
 but not `child.start`, the subsession line says subsessions are not available
@@ -1500,6 +1502,94 @@ cloudfield-internal size
 With `limit-notices` off, `size` fails with
 `run.size: limit notices are off on this server (limit-notices)` and code
 `-32004`.
+
+### Working copies
+
+A working copy is a second checkout of the session's project for parallel
+work, such as a review or a second approach, with everything the checkout
+holds: ignored files such as `node_modules`, `.venv` and build output, and
+`.git`. It is a clone of every file on the checkout's own disk, so it
+stores only what changes, and it counts toward the
+[disk limit](failure-handling.md#disk-limit-per-session) with those
+changes only. Status lists the capability `run.copy` only for a session
+in its own VM whose checkout disk is XFS: one made after the server could
+build XFS ([environments.md](environments.md#sessions-in-virtual-machines)).
+
+```sh
+cloudfield-internal copy add review
+cloudfield-internal copy list
+cloudfield-internal copy remove review
+```
+
+`copy add <name> [--branch <branch>]` calls `run.copy.add`. The name is 1
+to 32 of `a-z`, `0-9` and `-`, starting with a letter or digit. The copy
+appears beside the session's project, at the project's path with
+`-copies/<name>` added (`/workspace-copies/<name>` for `/workspace`), on a
+new branch, `<current branch>-<name>` unless `--branch` names another. The
+branch must be one the project does not have and no other copy is on. The
+copy starts with the project's uncommitted and untracked files as they
+are. Files a setup script wrote
+into the project, such as a `.env`, and files uploaded through **Files**
+are plain files there, so the copy has them too:
+
+```json
+{"schema_version":"v3","ok":true,"result":{"name":"review","path":"/workspace-copies/review","branch":"cloudfield/fix-login-review","head":"<commit>","uncommitted":false,"own_bytes":0}}
+```
+
+`copy list` calls `run.copy.list` and returns `copies`, each in that shape.
+`own_bytes` is what only that copy holds, so thirteen copies of a large
+tree show megabytes, not gigabytes. A copy that cannot be read, such as
+one whose `.git` is gone, is listed with only its name, path and `broken`,
+the reason.
+
+`copy remove <name> [--discard]` calls `run.copy.remove`. It first takes
+the copy out of sight, so a file written by its path meanwhile is refused
+rather than deleted with it. It refuses a copy with uncommitted files that
+git does not ignore unless `--discard` drops them, and so it does a copy
+with work no keep carries, which the main checkout's end checks too: a
+linked worktree at a commit no branch or tag holds or, inside the copy,
+with uncommitted files, and a submodule or other repository at a gitlink
+path with commits its remote lacks or uncommitted changes. The refusal
+names each; a refused copy is put back. It then gives the project every
+commit of the copy's own repository that neither the project's branches
+nor `origin` have, as the copy's own remote-tracking
+refs of `origin` show: each branch, a detached HEAD (`HEAD`), each stash
+entry (`stash/<n>`, newest first) and every other ref, such as a tag
+(`tags/<tag>`), but what the project holds under the same name. An unborn
+branch, as after `git switch --orphan`, holds no commit. A branch becomes
+the project's branch of that name when the project has none or can
+fast-forward it; anything else goes to
+`refs/cloudfield/copies/<name>/<what>`, with `-2`, `-3` and so on added
+where that name already keeps a commit the new one does not descend from,
+so no kept commit is written over. `kept` names each:
+`{"kept":[{"branch":"...","ref":"refs/heads/...","commit":"..."}]}`. The
+kept commits are written to disk before the copy is deleted. A copy whose
+commits cannot be listed or taken is put back and stays, `--discard` or
+not; only a copy with no `.git` folder, which holds no commit, is deleted
+by `--discard` without a keep. The end of the session does the same for
+every copy after committing its files, and deletes none
+([A kept checkout](failure-handling.md#a-kept-checkout)).
+
+Each call has under two minutes. One that runs out may still finish in
+the guest; `copy list` then shows whether the copy is there.
+
+Refusals:
+
+| Code | Message |
+| --- | --- |
+| `-32002` | `run.copy.add: this session's checkout disk cannot make cheap copies (it was made before working copies existed); a new session's can` |
+| `-32003` | `run.copy.add: copy "<name>" exists`, `run.copy.add: the checkout has a branch <branch> already: name another`, or `run.copy.add: copy <other> is on branch <branch> already: name another` |
+| `-32602` | an invalid name or branch |
+| `-32002` | `run.copy.remove: copy "<name>" has uncommitted files: commit them, or remove it with --discard`; `run.copy.remove: copy "<name>" has no .git folder, so it holds no commit: remove it with --discard, which deletes its files`; or `run.copy.remove: copy "<name>" stays`, with what failed |
+| `-32004` | a session that is not in a VM of its own, or whose sandbox is not live |
+
+What runs at a copy's path, measured: npm, cargo and git work unchanged,
+and Go rebuilds only the copy's own packages, none with `-trimpath`. A
+Python venv's console scripts and `activate` still name the project's
+path: `.venv/bin/python` and `python -m <module>` work, or replace the old
+path in `.venv/bin/*` and `.venv/pyvenv.cfg`. A CMake build folder keeps
+building the project's sources until
+`rm build/CMakeCache.txt && cmake -S . -B build`.
 
 ### Send a message
 

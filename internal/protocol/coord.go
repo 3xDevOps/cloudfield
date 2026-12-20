@@ -43,7 +43,17 @@ const (
 	// MethodRunSize reads the session's size, the sizes its server has and
 	// the limits the session ran into. It has no params and changes nothing.
 	MethodRunSize = "run.size"
+	// MethodRunCopyAdd, MethodRunCopyList and MethodRunCopyRemove make,
+	// list and remove the session's working copies: clones of its checkout
+	// on the checkout's own disk.
+	MethodRunCopyAdd    = "run.copy.add"
+	MethodRunCopyList   = "run.copy.list"
+	MethodRunCopyRemove = "run.copy.remove"
 )
+
+// CapabilityRunCopy is in a session's status while its sandbox can make
+// working copies: a VM whose checkout disk clones files.
+const CapabilityRunCopy = "run.copy"
 
 // Coordination caps, enforced by the server and published here so a bridge
 // can reject an oversized body before it reaches the wire.
@@ -379,6 +389,55 @@ type RunSize struct {
 	Name        string  `json:"name"`
 	VCPUs       float64 `json:"vcpus"`
 	MemoryBytes int64   `json:"memory_bytes"`
+}
+
+// RunCopyAddParams are the params of run.copy.add: the copy's name, and
+// its new branch, which defaults to the checkout's branch and the name
+// joined by "-".
+type RunCopyAddParams struct {
+	Name   string `json:"name"`
+	Branch string `json:"branch,omitempty"`
+}
+
+// RunCopy is one working copy: the folder the session sees it in, its
+// branch (empty on a detached HEAD), the commit HEAD names, whether it has
+// files no commit holds, and the bytes of its files no other file shares.
+// Broken says why the copy could not be read; only Name and Path are set
+// then.
+type RunCopy struct {
+	Name        string `json:"name"`
+	Path        string `json:"path"`
+	Branch      string `json:"branch"`
+	Head        string `json:"head"`
+	Uncommitted bool   `json:"uncommitted"`
+	OwnBytes    uint64 `json:"own_bytes"`
+	Broken      string `json:"broken,omitempty"`
+}
+
+// RunCopyListResult is the result of run.copy.list.
+type RunCopyListResult struct {
+	Copies []RunCopy `json:"copies"`
+}
+
+// RunCopyRemoveParams are the params of run.copy.remove. Discard drops the
+// copy's uncommitted files; its commits are kept either way.
+type RunCopyRemoveParams struct {
+	Name    string `json:"name"`
+	Discard bool   `json:"discard,omitempty"`
+}
+
+// RunCopyKept is a commit of a removed copy that the session's checkout
+// took: Branch is what the copy held it as (a branch, HEAD, stash/<n> or
+// another ref's name below refs/), Ref where the checkout keeps it.
+type RunCopyKept struct {
+	Branch string `json:"branch"`
+	Ref    string `json:"ref"`
+	Commit string `json:"commit"`
+}
+
+// RunCopyRemoveResult is the result of run.copy.remove.
+type RunCopyRemoveResult struct {
+	Kept []RunCopyKept `json:"kept"`
 }
 
 // RunLimitEpisode is a session's time at one limit. Kind is memory, whose

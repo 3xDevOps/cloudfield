@@ -28,7 +28,7 @@ type VM struct {
 
 // VMDisks is the part of the VM image store checkout disks come from.
 type VMDisks interface {
-	NewCheckoutDisk(ctx context.Context, key string, size int64, need func(ctx context.Context) (uint64, error), fill func(ctx context.Context, dir string) error, path string) error
+	NewCheckoutDisk(ctx context.Context, key string, size int64, need func(ctx context.Context) (uint64, error), fill func(ctx context.Context, dir string) error, path string) (string, error)
 	KeepCheckoutDisk(ctx context.Context, group, slot, key string, size int64, need func(ctx context.Context) (uint64, error), fill func(ctx context.Context, dir string) error) error
 	KeptCheckoutDisks(group string) ([]string, error)
 	ForgetCheckoutDisks(group string) error
@@ -140,14 +140,11 @@ func (e *Engine) VMCheckoutDisk(ctx context.Context, path, target string, uid, g
 	}
 	cut := cmp.Or(meta.Cut, meta.Base)
 	prepared, need, fill := e.preparedCheckout(meta.Workspace, repo, cut, uid, gid)
-	if err = e.cfg.VM.Disks.NewCheckoutDisk(ctx, prepared, vmCheckoutDiskBytes, need, fill, disk); err != nil {
+	if meta.DiskBase, err = e.cfg.VM.Disks.NewCheckoutDisk(ctx, prepared, vmCheckoutDiskBytes, need, fill, disk); err != nil {
 		return "", guest.Checkout{}, false, fmt.Errorf("gitengine: checkout disk of session %s: %w", key, err)
 	}
-	if flat, ok := e.cfg.VM.Disks.(vmFlatDisks); ok {
-		meta.DiskBase = flat.PreparedDiskID(prepared)
-		if err = e.writeRunMeta(key, meta); err != nil {
-			return "", guest.Checkout{}, false, err
-		}
+	if err = e.writeRunMeta(key, meta); err != nil {
+		return "", guest.Checkout{}, false, err
 	}
 	// Only the base branch's own commit is kept: a session from an older
 	// commit or from its parent session's branch must not take the place of

@@ -25,10 +25,6 @@ const parkedPrefix = "parked:"
 // runs it unconfined instead.
 var ErrNoSandbox = errors.New("this host cannot run qemu-img in a confined systemd unit")
 
-// PreparedDiskID is the ID of the base NewCheckoutDisk creates a checkout
-// disk over for key, for the caller to record when it creates one.
-func (s *Store) PreparedDiskID(key string) string { return preparedPrefix + key }
-
 // checkoutBacking returns the base link beside the qcow2 disk at path that
 // the disk was created over, given the ID of that base as the server
 // recorded it: path.<id>.base (RootPin). It never reads the disk's header,

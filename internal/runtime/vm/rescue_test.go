@@ -501,23 +501,25 @@ func TestCheckoutRescueSaysWhatFailed(t *testing.T) {
 			t.Errorf("rescue = %v, want ErrRescueFailed alone", err)
 		}
 	}
-	t.Run("a checkout disk the guest cannot mount", func(t *testing.T) {
-		h, before := stopped(t)
-		c := before.CheckoutDisks[0]
-		h.harness.guest("rescue").bootError = fmt.Sprintf("mount checkouts: mount checkout %s at %s: mount ext4 at /disks/%[1]s: structure needs cleaning", c.Checkout.Key, c.Target)
-		err := h.rescue(t.Context(), noVisit(t))
-		var got interface {
-			UnreadableCheckoutWake() uint64
-			UnreadableCheckoutKeys() []string
-		}
-		if !errors.As(err, &got) || got.UnreadableCheckoutWake() != before.WakeCount || before.WakeCount == 0 ||
-			!slices.Equal(got.UnreadableCheckoutKeys(), []string{c.Checkout.Key}) ||
-			!strings.Contains(err.Error(), "structure needs cleaning") || errors.Is(err, ErrRescueFailed) {
-			t.Errorf("rescue = %v, want an unreadable checkout %s at wake %d", err, c.Checkout.Key, before.WakeCount)
-		}
-		h.noRescueLeft()
-		h.sourceAsItWas(before)
-	})
+	for _, fstype := range []string{"ext4", "xfs"} {
+		t.Run("a checkout disk the guest cannot mount as "+fstype, func(t *testing.T) {
+			h, before := stopped(t)
+			c := before.CheckoutDisks[0]
+			h.harness.guest("rescue").bootError = fmt.Sprintf("mount checkouts: mount checkout %s at %s: mount %s at /disks/%[1]s: structure needs cleaning", c.Checkout.Key, c.Target, fstype)
+			err := h.rescue(t.Context(), noVisit(t))
+			var got interface {
+				UnreadableCheckoutWake() uint64
+				UnreadableCheckoutKeys() []string
+			}
+			if !errors.As(err, &got) || got.UnreadableCheckoutWake() != before.WakeCount || before.WakeCount == 0 ||
+				!slices.Equal(got.UnreadableCheckoutKeys(), []string{c.Checkout.Key}) ||
+				!strings.Contains(err.Error(), "structure needs cleaning") || errors.Is(err, ErrRescueFailed) {
+				t.Errorf("rescue = %v, want an unreadable checkout %s at wake %d", err, c.Checkout.Key, before.WakeCount)
+			}
+			h.noRescueLeft()
+			h.sourceAsItWas(before)
+		})
+	}
 	const mounting = "mount checkouts: mount checkout %s at %s: "
 	for name, bootError := range map[string]string{
 		"a guest without its root disk":       guest.RootStep + ": no disk with serial root",

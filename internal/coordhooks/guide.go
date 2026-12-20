@@ -54,7 +54,7 @@ type Guide struct {
 	PullRequest int
 	// Capabilities are the run's live capabilities, read inside its
 	// container. Nil where they are not known: the card then names every
-	// feature the run's role can have.
+	// feature the run's role can have but working copies.
 	Capabilities []string
 }
 
@@ -130,6 +130,7 @@ const (
 	TerminalLine     = "Long-running commands (dev servers, watchers, long builds) go in a Cloudfield terminal, which people can see and which keeps running through a server restart; your own shell's show in no dashboard and a restart can kill them: `aether-internal skill terminal`."
 	BrowserLine      = "A headless browser to check a web app and capture it: `aether-internal skill browser`."
 	GitLine          = "Commits, pushes and pull requests from this session: `aether-internal skill git`."
+	CopyLine         = "An extra working copy of your project for parallel work, with everything installed, that stores only what changes: `aether-internal copy --help`."
 	SubsessionLine   = "Parallel or bulky work stays in this session, on your own subagents or workflows, reviews by a fresh subagent included. A subsession is a separate session for a large independent stream that needs its own branch or pull request, hours, or another agent or model: `aether-internal skill subsessions`."
 	NoSubsessionLine = "Subsessions are not available to this session now; `aether-internal subsession options` gives the reason. If the user asks for one, tell them that reason."
 	PeerLine         = "Other sessions may edit the same code. Before editing files a peer is touching or its task covers, send it one short note (aether_send): `aether-internal send --help`."
@@ -337,6 +338,10 @@ func features(g Guide) []string {
 	}
 	if g.has(protocol.MethodDevTerminalStart) {
 		lines = append(lines, GitLine)
+	}
+	// Only a live check of the sandbox's disk finds copies.
+	if slices.Contains(g.Capabilities, protocol.CapabilityRunCopy) {
+		lines = append(lines, CopyLine)
 	}
 	if g.Parent == "" && !g.Background {
 		switch {

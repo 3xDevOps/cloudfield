@@ -34,12 +34,12 @@ const (
 	// rescue VM.
 	rescueEndTimeout = time.Minute
 	// checkoutsStep starts what the guest's helper reports of a boot whose
-	// checkout disks did not mount, and checkoutStep, of a checkout's key
-	// and target, each line of it for a disk the guest found and whose
-	// filesystem it could not mount (guest/helper: serve, mountCheckouts,
-	// mountOnce).
+	// checkout disks did not mount, and checkoutStep, of a checkout's key,
+	// target and filesystem, ext4 or xfs, each line of it for a disk the
+	// guest found and whose filesystem it could not mount (guest/helper:
+	// serve, mountCheckouts, mountCheckout, mountOnce).
 	checkoutsStep = "mount checkouts: "
-	checkoutStep  = "mount checkout %s at %s: mount ext4 at "
+	checkoutStep  = "mount checkout %s at %s: mount %s at "
 )
 
 // What WithCheckoutRescue returns when the visit did not decide the
@@ -550,7 +550,8 @@ func unmountedCheckouts(bootError string, disks []checkoutDisk) []string {
 	var keys []string
 	for line := range strings.SplitSeq(rest, "\n") {
 		i := slices.IndexFunc(disks, func(c checkoutDisk) bool {
-			return strings.HasPrefix(line, fmt.Sprintf(checkoutStep, c.Checkout.Key, c.Target))
+			return strings.HasPrefix(line, fmt.Sprintf(checkoutStep, c.Checkout.Key, c.Target, "ext4")) ||
+				strings.HasPrefix(line, fmt.Sprintf(checkoutStep, c.Checkout.Key, c.Target, "xfs"))
 		})
 		if i < 0 || slices.Contains(keys, disks[i].Checkout.Key) {
 			return nil

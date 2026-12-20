@@ -52,8 +52,11 @@ func TestKVMDiskLimitFailsWritesAndKeepsTheSession(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		_, out, errOut, err := vms.Exec(ctx, cid, []string{"sh", "-c", "df -k / /tmp /workspace; grep -H . /sys/fs/ext4/*/reserved_clusters; dmesg | tail -40"}, "")
-		t.Logf("the guest's disks: %v\n%s%s", err, out, errOut)
+		code, out, errOut, err := vms.Exec(ctx, cid, []string{"sh", "-c", "df -k / /tmp /workspace 2>&1; stat -f /workspace 2>&1; grep -H . /sys/fs/ext4/*/reserved_clusters 2>&1; dmesg 2>&1 | tail -40"}, "")
+		t.Logf("the guest's disks: exit %d, error %v, stdout %q, stderr %q", code, err, out, errOut)
+		if d := e.sched.Sandbox(run.ID).Disk; d != nil {
+			t.Logf("the host's last measure: %d bytes of a %d byte bound", d.Bytes, d.BoundBytes)
+		}
 		var st unix.Statfs_t
 		err = unix.Statfs(filepath.Dir(os.Getenv("TMPDIR")), &st)
 		t.Logf("the host has %d MiB free beside the test's store: %v", int64(st.Bavail)*st.Bsize>>20, err)

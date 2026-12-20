@@ -765,7 +765,20 @@ What changes:
   writes fail the same way.
 - The checkout and each extra repository live on disks of their own, made
   in constant time from a prepared disk per workspace and base commit, and
-  git work on them runs inside the VM.
+  git work on them runs inside the VM. A prepared disk the server builds is
+  XFS, on which a session clones files (`cp --reflink=always`) in constant
+  time and makes [working copies](coordination.md#working-copies) of its
+  checkout beside it, at `/workspace-copies/<name>` for `/workspace`. A
+  server without `mkfs.xfs`, without its feature set for Linux 6.6 or 6.1
+  (`/usr/share/xfsprogs/mkfs/lts_6.6.conf`, from xfsprogs 6.6, or
+  `lts_6.1.conf`), without loop devices or with a kernel that has no XFS
+  builds ext4 instead, whose files cannot be cloned, and logs
+  `vmimage: prepared checkout disks are ext4, which cannot clone files, until the server restarts`
+  with the reason. Any other failure to make or mount XFS, such as a full
+  disk, makes only that prepared disk ext4 and logs
+  `vmimage: this prepared checkout disk is ext4, which cannot clone files`;
+  the next build tries XFS again. A checkout disk made before keeps the
+  filesystem it had.
   The home, the login files and the other host files a session mounts go
   through the VM's file service: a file another session
   wrote reads as written from the next open, shows in listings and `stat`

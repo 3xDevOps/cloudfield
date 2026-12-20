@@ -242,7 +242,7 @@ func TestKVMCheckoutRescueNamesOnlyTheDiskThatDidNotMount(t *testing.T) {
 	if len(rec.CheckoutDisks) != 2 || rec.CheckoutDisks[1].Checkout.Key != string(extra) {
 		t.Fatalf("checkout disks: %+v", rec.CheckoutDisks)
 	}
-	// Clear the ext4 superblock in the test session's extra overlay.
+	// Clear the superblock in the test session's extra overlay.
 	path := rec.CheckoutDisks[1].Disk.Path
 	if out, writeErr := exec.CommandContext(ctx, "qemu-io", "-f", "qcow2", "-c", "write -z 0 4096", path).CombinedOutput(); writeErr != nil {
 		t.Fatalf("prepare unmountable checkout: %v: %s", writeErr, out)

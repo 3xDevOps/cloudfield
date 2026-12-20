@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"golang.org/x/sys/unix"
 )
@@ -25,7 +26,9 @@ import (
 // the session runs on, and its checkout, which takes 512 MiB past the
 // limit, still takes a write and a commit until it too is full. A delete
 // gives /tmp room again, and once /tmp is full again a limit of 0 lets the
-// write through that it refused. Every write is bounded in size and time, so one the guest
+// write through that it refused. On an XFS checkout a working copy made at
+// the limit fails as a write does, leaving nothing, and is made once files
+// are deleted. Every write is bounded in size and time, so one the guest
 // lets through or that stalls ends the test, which then logs the guest's
 // disks and the host's room.
 func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
@@ -37,9 +40,10 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 	r := &Runtime{vms: h.e}
 	id := runtime.ID(idPrefix + key)
 	// run runs script in the guest for at most two minutes, the guest's own
-	// timeout one under the host's.
+	// timeout one under the host's, also from a cleanup, whose test's
+	// context has ended.
 	run := func(script string) (int, string, string, error) {
-		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 2*time.Minute)
 		defer cancel()
 		return h.e.exec(ctx, key, []string{"timeout", "110", "/bin/sh", "-c", script}, "/workspace")
 	}
@@ -47,8 +51,8 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 		if !t.Failed() {
 			return
 		}
-		_, out, errOut, err := run("df -k / /tmp /workspace; grep -H . /sys/fs/ext4/*/reserved_clusters; dmesg | tail -40")
-		t.Logf("the guest's disks: %v\n%s%s", err, out, errOut)
+		code, out, errOut, err := run("df -k / /tmp /workspace 2>&1; stat -f /workspace 2>&1; grep -H . /sys/fs/ext4/*/reserved_clusters 2>&1; dmesg 2>&1 | tail -40")
+		t.Logf("the guest's disks: exit %d, error %v, stdout %q, stderr %q", code, err, out, errOut)
 		for _, dir := range []string{filepath.Dir(h.e.path(key, consoleLog)), filepath.Dir(os.Getenv("TMPDIR"))} {
 			var st unix.Statfs_t
 			err := unix.Statfs(dir, &st)
@@ -125,12 +129,81 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 
 	sh("head -c 33554432 /dev/urandom > room.bin && rm room.bin && echo edit >> src/0/f0.txt && " +
 		"git add src && git -c user.name=Agent -c user.email=agent@localhost commit -qm 'at the limit'")
-	if wrote := fill("fill"); wrote >= 1792<<20 {
-		t.Errorf("the checkout took %d MiB past the limit; want its 512 MiB commit room and no more", wrote>>20)
+	// The checkout is XFS where the runner has mkfs.xfs, held by its
+	// reserved block pool, and ext4 elsewhere.
+	checkoutFS := sh("stat -f -c %T .")
+	// A renewal gives a writer back what the host does not measure yet: the
+	// page cache's dirty data, up to vm.dirty_ratio's 20% of the VM's 1 GiB,
+	// and on XFS the blocks speculative preallocation reserved past the
+	// growing file's end. So the checkout passes its room by up to that.
+	const commitRoom, lag = 512 << 20, 256 << 20
+	wrote := fill("fill")
+	if wrote >= 1792<<20 || checkoutFS == "xfs" && (wrote > commitRoom+lag || wrote < commitRoom/2) {
+		t.Errorf("the %s checkout took %d MiB past the limit; want its 512 MiB commit room, and no more than %d MiB past it", checkoutFS, wrote>>20, lag>>20)
 	} else {
-		t.Logf("the checkout took %d MiB past the limit", wrote>>20)
+		t.Logf("the %s checkout took %d MiB past the limit", checkoutFS, wrote>>20)
 	}
-	sh("rm fill /tmp/fill && head -c 1048576 /dev/zero > /tmp/again")
+	if checkoutFS == "xfs" {
+		copyAtTheLimit(t, r, id, key, sh)
+	}
+	checkoutDisk := func() int64 {
+		held, useErr := h.e.diskUse()
+		if useErr != nil {
+			t.Fatal(useErr)
+		}
+		return held[id].Checkouts
+	}
+	before := checkoutDisk()
+	sh("rm -rf fill small /tmp/fill")
+	if checkoutFS == "xfs" {
+		// The guest syncs a filesystem that freed 16 MiB or more, so the
+		// host has the fill's blocks back within a second or two; XFS on its
+		// own discards them 10 to 35 seconds after the delete.
+		deleted := time.Now()
+		for checkoutDisk() > before-(wrote-64<<20) {
+			if time.Since(deleted) > 8*time.Second {
+				t.Fatalf("the host measures the checkout disk at %d MiB 8 seconds after the delete of %d MiB, %d MiB before it", checkoutDisk()>>20, wrote>>20, before>>20)
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		t.Logf("the host had the checkout's %d MiB back %v after the delete", wrote>>20, time.Since(deleted).Round(100*time.Millisecond))
+	}
+	if checkoutFS == "xfs" {
+		// The guest's budget loop gives the room back within a renewal.
+		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(time.Second) {
+			if _, err = r.AddCopy(t.Context(), id, "full", ""); err == nil || time.Now().After(deadline) {
+				break
+			}
+		}
+		if err != nil {
+			t.Fatalf("a copy once files were deleted: %v", err)
+		}
+		if _, err = r.RemoveCopy(t.Context(), id, "full", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The next write needs its megabyte, and a new file's metadata, under
+	// the limit the host measures, which the guest's flush of the freed
+	// blocks makes true within seconds rather than at the filesystem's own
+	// discard.
+	for deadline := time.Now().Add(3 * time.Minute); ; time.Sleep(time.Second) {
+		held, useErr := h.e.diskUse()
+		if useErr != nil {
+			t.Fatal(useErr)
+		}
+		if limit-held[id].Own() >= 2<<20 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the host still measures %d bytes of a %d byte limit 3 minutes after the delete", held[id].Own(), limit)
+		}
+	}
+	// A renewal the host measured before the deletes reached it holds the
+	// session at its limit until the next one, a second later here, five
+	// seconds on a server: the write waits for the guest to give /tmp the
+	// room it needs.
+	eventually(t, h.e, key, "timeout 10 /bin/sh -c '[ $(( $(stat -f -c %a /tmp) * $(stat -f -c %S /tmp) )) -ge 2097152 ] && echo room'", "room")
+	sh("head -c 1048576 /dev/zero > /tmp/again")
 
 	// With /tmp full again and the budget told what the host then holds, a
 	// 64 MiB write is refused, and the lift alone lets it through.
@@ -152,4 +225,51 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	sh(more + " && rm /tmp/lifted /tmp/fill")
+}
+
+// copyAtTheLimit asks for a working copy of the session key's XFS checkout
+// once nothing more fits: it fails with the guest's no space left on device
+// and leaves nothing in the copies, in the copy being made or out of sight.
+// The checkout is first synced and renewed, so its budget no longer gives
+// back what the page cache held, then filled with empty files until one
+// cannot be made, which a copy's first folder needs too.
+func copyAtTheLimit(t *testing.T, r *Runtime, id runtime.ID, key string, sh func(string) string) {
+	t.Helper()
+	sh("sync")
+	time.Sleep(3 * time.Second)
+	// A fill may leave no room even for the folder, which is the state
+	// wanted too.
+	sh("mkdir -p small 2>/dev/null; i=0; while touch small/$i 2>/dev/null; do i=$((i+1)); done; echo $i")
+	if _, err := r.AddCopy(t.Context(), id, "full", ""); err == nil || !strings.Contains(err.Error(), "no space left on device") {
+		t.Errorf("a copy at the limit: %v; want no space left on device", err)
+	}
+	disk := "/run/aether-guest/checkouts/" + key
+	if out, errOut, err := asRoot(t, r.vms, key, "find "+disk+"/copies "+disk+"/copying -mindepth 1 -maxdepth 2 2>/dev/null; true"); err != nil || out != "" {
+		t.Errorf("after the refused copy the checkout disk holds %q (%v, %q); want nothing in copies/ or copying/", out, err, errOut)
+	}
+}
+
+// asRoot runs script as root in the VM key, which only the guest's own
+// processes reach the checkout disks as, for at most two minutes, and
+// returns its output.
+func asRoot(t *testing.T, e *engine, key, script string) (string, string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	p, att, err := e.spawn(ctx, key, guest.ProcessSpec{ID: processID("root"), Argv: []string{"timeout", "110", "/bin/sh", "-c", script}, User: "0:0", Lossless: true})
+	if err != nil {
+		return "", "", err
+	}
+	defer func() { _ = att.Close() }()
+	if err = p.CloseStdin(ctx); err != nil {
+		return "", "", err
+	}
+	out, errOut, err := readLimited(ctx, att)
+	if err != nil {
+		return out, errOut, err
+	}
+	if code, waitErr := p.Wait(ctx); waitErr != nil || code != 0 {
+		return out, errOut, fmt.Errorf("exit %d: %v", code, waitErr)
+	}
+	return strings.TrimSpace(out), errOut, nil
 }

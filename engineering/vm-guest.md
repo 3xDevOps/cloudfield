@@ -1451,9 +1451,11 @@ the helper. On every 5-second disk check it calls `DiskBudget` with the
 limit and what the session's disks take on the host. The helper notes each
 filesystem's free blocks (`statfs`) at the call. At once, then every
 250 ms, it counts what is left: the limit, less the server's figure, less
-what each filesystem grew since the call. It then sets each filesystem's
+what each filesystem grew since the call. It then sets each ext4 filesystem's
 `/sys/fs/ext4/<device>/reserved_clusters`, the blocks ext4 gives no writer,
-root included, so that the free space a writer finds is:
+root included, and an XFS checkout disk's reserved block pool
+(`XFS_IOC_SET_RESBLKS`), which XFS gives no writer either, so that the free
+space a writer finds is:
 
 | Filesystem | Free space |
 | --- | --- |
@@ -1486,14 +1488,30 @@ deleting, renaming, overwriting in place and truncating still work, and
 `df` shows what is left as available. The server's figure trails the
 guest by the writes still in its page cache and by the deletes discard has
 not yet reached the host, so what is left can be off by those until a later
-call.
+call: a call gives a writer back what its page cache held, up to
+`vm.dirty_ratio` of the VM's memory. On XFS a call also gives back the
+blocks speculative preallocation reserved past a growing file's end,
+which the guest counts as used and the host only once written, so one
+large write can pass the limit by more than on ext4: a 1 GiB VM's XFS
+checkout took 665 MiB against its 512 MiB commit room. ext4 discards freed blocks at its next journal commit, 5 to 10
+seconds after a delete, and XFS at its next log push, 10 to 35 seconds
+after, measured on loop disks; so a pass that sees a filesystem free
+16 MiB or more since the last syncs it, off the pass and one sync at a
+time, and both discard within a second.
 
 A mount sets the reserve back to its default, so the helper reads each
 reserve on every pass and writes only one that differs. A cold start
 begins again with no budget until the first call. A VM restored from a save
 keeps the helper's budget, and the first call after the wake starts a new
-count. A filesystem without the file, such as XFS, is left alone, though
-its growth still counts. A helper older than the call answers
+count. XFS has no reserve file and no blocks kept for root: its pool,
+which `statfs` counts as used, is set to the free blocks and the pool less
+what is left, never above those, as a larger request takes blocks freed
+later; the helper counts the blocks the pool holds as nobody's writes, and
+a lift or the 30-second expiry gives back the pool the filesystem had at
+its mount. Measured with 1 MiB writes, XFS stops a writer, root included,
+within a write of what is left, and a new file fails about 200 KiB before
+that, a working copy about 1 MiB before. Any other filesystem without the
+file is left alone, though its growth still counts. A helper older than the call answers
 `Unimplemented`: its session has no limit in the guest until its next cold
 start. `TestKVMDiskBudgetFailsWritesAndGivesThemBack` checks it on a real VM.
 
@@ -1735,10 +1753,12 @@ first, since its sync would wait on a frozen filesystem.
 A session's checkout and each of its extra repositories live on a disk of
 their own, not in a directory on the server. The server keeps one prepared
 disk per workspace, base commit and owner, under
-`<data dir>/vm/images/prepared/`: an ext4 filesystem whose `checkout/` holds a
-self-contained clone at the base commit on the branch `aether-prepared`, owned
-by the session's user. The first session on a base builds it (1.7 seconds for
-40,000 files on local NVMe); every later one gets a qcow2 disk over it in
+`<data dir>/vm/images/prepared/`: a filesystem, XFS or ext4
+([The checkout disk's filesystem](#the-checkout-disks-filesystem)), whose
+`checkout/` holds a self-contained clone at the base commit on the branch
+`aether-prepared`, owned by the session's user. The first session on a base
+builds it (1.7 seconds for 40,000 files on local NVMe, as ext4); every later
+one gets a qcow2 disk over it in
 `<data dir>/checkouts/<run-id>/disk.qcow2` in constant time (17 ms). That disk
 goes with the checkout, not the VM: a session's end keeps it only while it
 holds work the branch lacks
@@ -1767,6 +1787,56 @@ removed.
 The helper mounts each checkout disk on `/run/aether-guest/checkouts/<key>`,
 binds its `checkout/` at `/run/aether-guest/data/git/<key>` for the git
 service and at the target for the session.
+
+### The checkout disk's filesystem
+
+A new prepared disk is XFS made with `reflink=1`, so a session can clone
+files on its checkout disk in constant time, the base of cheap extra working
+copies. ext4 cannot clone. xfsprogs 6.6's `mkfs.xfs` cannot fill a filesystem
+from a directory (`-p <dir>` fails) and its protofile loses mtimes and
+rejects a symlink target with a space, so the server, root for session VMs,
+mounts the new filesystem and runs the same fill into it: `vmimage.fillXFS`
+attaches the image to a free loop device with `LOOP_CONFIGURE` and
+`LO_FLAGS_AUTOCLEAR` and mounts it with `mount(2)`, no `losetup` or `mount`
+program. The device detaches itself when the last holder lets go: at the
+unmount, or when a server that dies before the mount closes its descriptors.
+A kernel built without `CONFIG_BLK_DEV_WRITE_MOUNTED`, the guest kernel
+among them, refuses to mount a device someone holds open for writing, and a
+loop device is writable only when attached through a writable open; a
+second, read-only open keeps the device attached while the writable one
+closes before the mount. A fill that fails, or whose processes keep the filesystem busy,
+fails the build: the filesystem is unmounted, or detached lazily, before
+the work directory goes. Opening the image store detaches whatever is still
+mounted at `<data dir>/vm/images/tmp/*/mnt`, which a server stopped
+mid-build leaves. Filling this repository's checkout took 4.9 seconds,
+`mkfs.xfs` to unmount; the XFS log takes 64 MiB of the host's blocks per
+prepared disk, where ext4's journal takes none.
+
+An XFS prepared disk is stored under its key with `.xfs` appended, a name
+no caller's key can have, and its ID is `prepared:<key>.xfs`. A key without
+the mark holds ext4, so a prepared disk an older server built keeps serving
+the disks made over it and its kept slot, and the next build of the key is
+XFS beside it; the sweep deletes the ext4 one once nothing links it.
+`NewCheckoutDisk` returns the ID it used, which the git engine records for
+flattening. Where `mkfs.xfs` is missing, has no feature set for the guest
+kernel, or the host has no loop device or no XFS (`ENODEV`), the store
+builds ext4 for the rest of the run and logs the reason once; any other
+failure to make or mount XFS makes only that prepared disk ext4, and the
+next build tries XFS again.
+
+`mkfs.xfs` takes its features from its own LTS feature set,
+`/usr/share/xfsprogs/mkfs/lts_6.6.conf`, or `lts_6.1.conf` where xfsprogs
+is older than 6.6 (`-c options=`): both have reflink, and the guest kernel,
+Linux 6.18, mounts all they turn on. Its defaults are not used: a newer
+xfsprogs turns on features newer kernels added, which the host's kernel
+may mount, as the build does, and the guest's may not.
+
+The guest reads the first four bytes of a checkout disk: `XFSB` mounts it as
+XFS with `discard,nouuid`, because every disk made from one prepared disk
+has its UUID and XFS refuses a second mount of a UUID without `nouuid`.
+Anything else mounts as ext4 as before, whose mount error names a damaged
+disk in the words a rescue matches. The guest kernel has `CONFIG_XFS_FS`;
+reflink needs no other option.
 
 ### The git service
 
@@ -1944,6 +2014,94 @@ snapshots added beyond the fork point, which it keeps borrowing from the
 workspace repository under the ref `refs/aether/sessions/<run-id>`, so
 `git gc` there never prunes it
 ([What stays after a session ends](../docs/failure-handling.md#what-stays-after-a-session-ends)).
+
+### Working copies
+
+A working copy is `copies/<name>` on the primary checkout's disk, beside
+`checkout/`: a clone of the whole checkout directory, ignored files,
+dependencies and `.git` included, that shares the checkout's blocks until
+one side writes them ([Working copies](../docs/coordination.md#working-copies)).
+The folder is the only record. The git service's `CopyAdd`, `CopyList`,
+`CopyRemove` and `CopyCollect` calls work on it one at a time; a call
+whose context ends while it waits for another gives up, and every walk
+stops once its call ends, so a huge tree cannot take the time of the calls
+behind it. The session sees `copies/` through a bind at the checkout's
+target with `-copies` added (`/workspace-copies`). The service makes the
+bind at the first copy; the helper makes it again at boot for a disk that
+has `copies/`. A helper, whose mount namespace is private, sees the bind
+read-only when it was made before the helper started, and not at all
+otherwise.
+
+`CopyAdd` refuses a disk that is not XFS (`statfs`) before it writes
+anything. It walks the checkout in Go beneath an `os.Root`, so a symlink
+the session plants never leads the walk off the checkout, into
+`copying/<name>`, which the session cannot see: directories, symlinks and
+hard links are made again, each regular file is cloned with `FICLONE`, and
+owners, modes and times follow. A socket, device or pipe is left out. An
+`EOPNOTSUPP` or `EXDEV` from `FICLONE`, an XFS without reflink, refuses the
+call too, with the copy removed, as does a call that ended before the
+copy moves into `copies/`. There `git switch -c` runs in it as the
+checkout's owner, as every git the
+service runs in a checkout does: hooks and fsmonitor off, no system or
+global config. `cp -a --reflink=always`, which makes the same clones, took
+1.8 to 3.1 seconds and 32 MiB of metadata for a 60,000-file tree, and 1.7
+seconds and 25 MiB for a checkout with an 822 MB `node_modules` on the
+guest kernel.
+
+A copy's own bytes are the extents `FS_IOC_FIEMAP` does not flag shared,
+once per file however many names it has, after writing each file back
+(`FIEMAP_FLAG_SYNC`): until then a write over a shared block still maps
+the shared block. The disk limit needs no part
+for copies: the checkout disk's blocks already count only what they
+changed.
+
+`CopyRemove` first renames the copy to `copies/.removing/<random>-<name>`:
+the folder is root's with mode 0711, so the session can neither list it
+nor guess the name, and git, which runs as the copy's owner, still reaches
+it. A file written by the copy's old path after that fails, rather than
+being deleted with the copy. A refused removal renames the copy back, and
+every call first renames back what a removal a restart cut short left
+there, and deletes what `copying/` holds. A removal deletes the copy only
+after moving it into `copying/`.
+
+`CopyRemove` and `CopyCollect` give the checkout every commit of a copy
+that neither the checkout's branches and `refs/cloudfield/copies/` reach
+nor the copy's own remote-tracking refs of `origin`, a fetch in a copy
+bringing every tag of origin: each local branch, a detached HEAD (found
+with `symbolic-ref`, so an unborn branch is no commit and no error), each
+stash entry and every other ref at a commit, a tag at the commit it
+names, leaving out what the checkout holds under the same name and
+object. One `rev-list` in each repository finds them, and the cap of 1024
+applies to what is left. One fetch, never forced, puts each where it goes
+first: a local branch onto the checkout's branch of that name, which git
+creates or fast-forwards and refuses where it would move a diverged or
+checked-out branch, and every other commit at
+`refs/cloudfield/copies/<copy>/<what>` (`HEAD`, `stash/<n>`, or the ref's
+name below `refs/`). Each it did not place is fetched alone, to that name
+with `-2`, `-3` and so on added where git rejects the update as no
+fast-forward: a commit kept there is never written over. The checkout's
+filesystem is then synced (`syncfs`). Only a keep that took everything
+lets `CopyRemove` delete the copy; `discard` lets it skip the keep only
+for a copy with no `.git` folder. The server calls `CopyCollect` before a
+session's final commit, on its own one-minute budget: it commits each
+copy's files no commit holds with the final commit's message and author,
+then keeps and syncs.
+
+A keep carries the copy's own repository only. So each removal without
+`discard`, each collect and each `Uncarried` also runs, on the copy, the
+checks the git engine's `ListUncarried` runs on the checkout for linked
+worktrees and nested repositories (`nestedWork`): a linked worktree at a
+commit no branch, tag or remote-tracking ref of the copy holds, one
+inside the copy with uncommitted files, read through its own git folder
+as the copy may have moved to `.removing/`, and a repository at a
+gitlink path of the copy's index with changes, a stash, or commits
+neither its remote-tracking refs nor the checkout's recorded commit
+hold. Such work refuses the removal and fails the collect for that copy.
+`Uncarried` names, with the kind `working copy`, every copy that has such
+work, files or commits, or cannot be read, so the end keeps the
+checkout disk, and the git engine lists the refs under
+`refs/cloudfield/copies/` as local branches, which the end saves as it
+saves any other.
 
 ## Helpers
 
