@@ -594,14 +594,6 @@ func TestConnectorReadTools(t *testing.T) {
 		t.Fatalf("a row stalled by a later rule = %v, want its own rule named and the reason under untrusted", later)
 	}
 
-	// A message does not bring back a session removed at its disk limit.
-	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{{
-		Kind: protocol.AttentionKindNeedsInput, RunID: "run-disk", ReleasedFor: protocol.ReleasedForDisk, Reason: "Sandbox removed at its disk limit: 33.1 GB of 32.0 GB"}}})
-	_, out = run(t, cs, "aether_needs_attention", nil)
-	if disk := out["items"].([]any)[0].(map[string]any); disk["answer_with"] != "aether_resume_session" || !strings.Contains(disk["reason"].(string), "removed at its disk limit") {
-		t.Fatalf("a session removed at its disk limit = %v, want the removal named and a Resume to answer it", disk)
-	}
-
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
 		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-unqueued", Stalled: string(domain.StallReadyNotQueued), Reason: "Stalled: a pull request this session waits on can merge and is not queued: merge or queue it"},
 		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-newer", Stalled: "a-rule-this-build-does-not-know", Reason: "Stalled: something"},

@@ -159,14 +159,14 @@ describe('the header state of an open session with no sandbox', () => {
     expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('·setup script exited with code 1·Claude Code · Standard')
   })
 
-  it('names a removal at the disk limit once, followed by how far the sandbox grew', () => {
+  it('names a session an older server parked at its disk limit as having no sandbox, followed by its reason as written', () => {
     useStore.setState({ info: { ...serverInfo, member: alice } })
     onTestFinished(() => void useStore.setState({ info: null }))
-    const reached = '33.1 GB of 32.0 GB'
-    const removed = runRecords(run({ ...open, state: 'needs-you', reason: `disk limit: ${reached}`, sandbox: { state: 'none', error: reached, released_for: 'disk' } })).run_1!
-    render(<StateLine run={removed} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
-    expect(screen.getByRole('status').textContent).toBe('Sandbox removed at its disk limit')
-    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe(`·${reached}·Claude Code · Standard`)
+    const released = '2026-08-14T10:30:00Z'
+    const parked = runRecords(run({ ...open, state: 'needs-you', reason: 'disk limit: 33.1 GB of 32.0 GB', sandbox: { state: 'none', released_at: released } })).run_1!
+    render(<StateLine run={parked} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
+    expect(screen.getByRole('status').textContent).toBe(`No sandbox since ${clockTime(released)}`)
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('·disk limit: 33.1 GB of 32.0 GB·Claude Code · Standard')
   })
 })
 

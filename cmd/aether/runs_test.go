@@ -637,15 +637,14 @@ func TestRunViewShowsTheSandbox(t *testing.T) {
 }
 
 // A measured sandbox shows its size in SANDBOX, and its view gives the
-// size against the limit, the parts and what happens over it; one removed
-// at its disk limit says so in place of a start failure.
+// size against the limit, the parts and that writes fail at its bound.
 func TestASessionShowsItsSandboxSize(t *testing.T) {
-	at, released := "2026-12-08T09:30:00Z", "2026-12-08T09:00:00Z"
-	measured := func(bytes, limit, allowance int64) *protocol.RunSandbox {
-		return &protocol.RunSandbox{State: protocol.SandboxAwake, Disk: &protocol.RunDisk{Bytes: bytes, LimitBytes: limit, AllowanceBytes: allowance,
+	at := "2026-12-08T09:30:00Z"
+	measured := func(bytes, limit, allowance, bound int64) *protocol.RunSandbox {
+		return &protocol.RunSandbox{State: protocol.SandboxAwake, Disk: &protocol.RunDisk{Bytes: bytes, LimitBytes: limit, AllowanceBytes: allowance, BoundBytes: bound,
 			Parts: protocol.RunDiskParts{Data: bytes - 1<<30, Checkouts: 1 << 30}, MeasuredAt: at}}
 	}
-	r := protocol.Run{ID: "r1", Status: "running", Harness: "claude", MemberID: "m1", AccountMemberID: "m1", Title: "T", Task: "t", Sandbox: measured(25<<29, 32<<30, 0)}
+	r := protocol.Run{ID: "r1", Status: "running", Harness: "claude", MemberID: "m1", AccountMemberID: "m1", Title: "T", Task: "t", Sandbox: measured(25<<29, 32<<30, 0, 32<<30)}
 	var buf bytes.Buffer
 	if err := renderRuns(&buf, io.Discard, []protocol.Run{r}, func(id string) string { return id }, nil, nil, false, false); err != nil {
 		t.Fatal(err)
@@ -657,14 +656,13 @@ func TestASessionShowsItsSandboxSize(t *testing.T) {
 		sandbox *protocol.RunSandbox
 		want    string
 	}{
-		{measured(25<<29, 32<<30, 0), "\ndisk       12.5 GB of a 32.0 GB limit (data disk with /tmp 11.5 GB, checkouts 1.0 GB) at " + at + "\n"},
-		{measured(25<<29, 0, 0), "\ndisk       12.5 GB, no limit (data disk with /tmp 11.5 GB, checkouts 1.0 GB) at " + at + "\n"},
-		{measured(40<<30, 32<<30, 40<<30), "\ndisk       40.0 GB of a 32.0 GB limit; it started over it, so it is removed only if it grows past 40.0 GB ("},
-		{measured(33<<30, 32<<30, 0), "\ndisk       33.0 GB of a 32.0 GB limit; over it, so it is removed when it next sleeps or grows ("},
+		{measured(25<<29, 32<<30, 0, 32<<30), "\ndisk       12.5 GB of a 32.0 GB limit (data disk with /tmp 11.5 GB, checkouts 1.0 GB) at " + at + "\n"},
+		{measured(25<<29, 0, 0, 0), "\ndisk       12.5 GB, no limit (data disk with /tmp 11.5 GB, checkouts 1.0 GB) at " + at + "\n"},
+		{measured(40<<30, 32<<30, 40<<30, 40<<30+64<<20), "\ndisk       40.0 GB of a 32.0 GB limit; it started over it, at 40.0 GB, which it may keep, and writes fail once it grows ("},
+		{measured(32<<30, 32<<30, 0, 32<<30), "\ndisk       32.0 GB of a 32.0 GB limit; at its limit, so writes in it fail until files are deleted ("},
+		// A container's writes do not fail at its limit, so it has no bound.
+		{measured(33<<30, 32<<30, 0, 0), "\ndisk       33.0 GB of a 32.0 GB limit ("},
 		{&protocol.RunSandbox{State: protocol.SandboxAwake, Disk: &protocol.RunDisk{Bytes: 1 << 30, MeasuredAt: at}}, "\ndisk       1.0 GB, no limit at " + at + "\n"},
-		{&protocol.RunSandbox{State: protocol.SandboxNone, ReleasedAt: &released, ReleasedFor: protocol.ReleasedForDisk, Error: "32.1 GB of 32.0 GB"},
-			named("\nsandbox    none since " + released + "; cloudfield resume r1 starts a new one\nremoved    at its disk limit: 32.1 GB of 32.0 GB\n")},
-		{&protocol.RunSandbox{State: protocol.SandboxReleasing, Step: protocol.SandboxStepSave, ReleasedFor: protocol.ReleasedForDisk}, "\nsandbox    releasing at its disk limit: Saving work\n"},
 	} {
 		buf.Reset()
 		r.Sandbox = tc.sandbox

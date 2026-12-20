@@ -82,10 +82,6 @@ func TestAQueuedMessageIsWordedByItsCause(t *testing.T) {
 	starting.Sandbox = &protocol.RunSandbox{State: protocol.SandboxStarting, Step: protocol.SandboxStepSetup}
 	failed := shell
 	failed.Sandbox = &protocol.RunSandbox{State: protocol.SandboxNone, Error: "no memory for the session"}
-	overDisk := shell
-	overDisk.Sandbox = &protocol.RunSandbox{State: protocol.SandboxNone, ReleasedFor: protocol.ReleasedForDisk, Error: "32.1 GB of 32.0 GB"}
-	removing := shell
-	removing.Sandbox = &protocol.RunSandbox{State: protocol.SandboxReleasing, Step: protocol.SandboxStepSave, ReleasedFor: protocol.ReleasedForDisk}
 	paused := shell
 	paused.Paused, paused.Sandbox = true, &protocol.RunSandbox{State: protocol.SandboxNone}
 	var ways bytes.Buffer
@@ -99,8 +95,6 @@ func TestAQueuedMessageIsWordedByItsCause(t *testing.T) {
 	}{
 		{protocol.RoomCauseSandbox, starting, "queued until its sandbox is up\nits sandbox is starting: Running setup; a message sent now is delivered once it is up\n"},
 		{protocol.RoomCauseSandbox, failed, "queued until its sandbox is up\nits sandbox did not start: no memory for the session\n" + named("  cloudfield resume r1    # starts a new sandbox\n")},
-		{protocol.RoomCauseSandbox, overDisk, "queued until its sandbox is up\nits sandbox was removed at its disk limit: 32.1 GB of 32.0 GB\n" + named("  cloudfield resume r1    # starts a new sandbox\n")},
-		{protocol.RoomCauseSandbox, removing, "queued until its sandbox is up\nits sandbox is being removed at its disk limit; a message sent now waits until a person resumes the session\n" + named("  cloudfield resume r1    # starts a new sandbox once that is done\n")},
 		{protocol.RoomCauseSandbox, paused, "queued until its sandbox is up\n" + named("  cloudfield resume r1    # un-pauses the session and starts its sandbox\n")},
 		{protocol.RoomCauseAgentNotRunning, shell, "queued until its agent runs\n" + ways.String()},
 		{protocol.RoomCauseConversationNotOpen, protocol.Run{ID: "r1", Mode: "acp"}, "queued until a conversation opens\n"},

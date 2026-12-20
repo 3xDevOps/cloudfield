@@ -145,7 +145,7 @@ func (s *Scheduler) publishHelperLocked(ctx context.Context, entry, host *superv
 	s.mu.Lock()
 	taken := slot.State != store.HelperPlaced ||
 		s.runs[entry.runID] != entry || entry.helper == nil || entry.endingLocked() || entry.status.Terminal()
-	paused := host.paused
+	paused, own := host.paused, entry.paused
 	var hostVM runtime.ID
 	if s.runs[slot.Host] == host && host.runsHelpersLocked() {
 		hostVM = host.containerID
@@ -161,6 +161,9 @@ func (s *Scheduler) publishHelperLocked(ctx context.Context, entry, host *superv
 	switch {
 	case taken:
 		return errHelperTaken
+	case own:
+		// A publish ends with a thaw, which would undo the pause.
+		return errors.New("the subsession is paused: its work is published once it is resumed and reports, or when it ends")
 	case hostVM == "" && paused:
 		return fmt.Errorf("session %s, which it runs beside, is paused", slot.Host)
 	case hostVM == "":

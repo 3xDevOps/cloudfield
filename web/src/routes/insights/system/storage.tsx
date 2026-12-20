@@ -136,7 +136,7 @@ function Sessions({ sessions }: { sessions: DiskSession[] }) {
   const navigate = useStore((s) => s.navigate)
   return (
     <Block title="Sessions by size">
-      <p className="text-ui-sm text-muted">Each session&apos;s sandbox at the last measure, and the checkout kept for a session with no sandbox. A sandbox that reaches its limit has its work saved and is removed.</p>
+      <p className="text-ui-sm text-muted">Each session&apos;s sandbox at the last measure, and the checkout kept for a session with no sandbox. A VM sandbox&apos;s writes fail at its limit until files are deleted.</p>
       <InsetList aria-label="Sessions by size">
         {sessions.map((session) => {
           const near = nearDiskLimit(session.bytes, session.limit_bytes)

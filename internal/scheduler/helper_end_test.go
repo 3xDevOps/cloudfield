@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -212,9 +213,13 @@ func newHelperEndCase(state string) *helperEndCase {
 	return c
 }
 
-func (c *helperEndCase) end(t *testing.T, discard bool) (helperEnded, error) {
+func (c *helperEndCase) end(t *testing.T, discard bool) (ended helperEnded, err error) {
 	t.Helper()
-	return c.ender.end(t.Context(), c.slot, []string{"main", "docs"}, []uint32{65536, 65537}, discard)
+	// Only a guest waiting on ctx.Done should run out its deadline.
+	synctest.Test(t, func(t *testing.T) {
+		ended, err = c.ender.end(t.Context(), c.slot, []string{"main", "docs"}, []uint32{65536, 65537}, discard)
+	})
+	return ended, err
 }
 
 func TestAHelperEndsInTheGuestsOrder(t *testing.T) {

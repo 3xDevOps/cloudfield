@@ -796,7 +796,8 @@ A session's agent instructions are its role card followed by the co-author rule.
 The role card is everything the agent is told at start: the session and its
 role (`background` for a headless session and `interactive` otherwise), the
 rules that hold from its first action, then one line for each feature, ending
-in the command that explains it. An interactive Enhanced session's card:
+in the command that explains it. The card an interactive Enhanced session in
+a VM is launched with:
 
 ```
 You are Cloudfield session <session-id> (role: interactive). The shell command `cloudfield-internal skill` (not a harness skill) prints these rules with your live task and capabilities, and `cloudfield-internal status` or aether_status your live state. Use only capabilities status lists.
@@ -821,6 +822,7 @@ Features, one line each; run its command when you use one:
 - Other sessions may edit the same code. Before editing files a peer is touching or its task covers, send it one short note (aether_send): `cloudfield-internal send --help`.
 - Mail from peers, subsessions and Cloudfield (aether_inbox): `cloudfield-internal skill` ends with whether Cloudfield announces it to you; where it does not, read it between steps, and read all of it before a success or failure report: `cloudfield-internal inbox --help`.
 - Before deciding something a teammate or an earlier session may have settled, search team memory: `cloudfield-internal memory search <words>`; `cloudfield-internal memory --help` says when to add a note.
+- Disk: at this sandbox's size limit, writes fail with `No space left on device` until you delete files, and nothing is stopped; `df -h` shows what is left.
 ```
 
 Every turn makes one report, then gives its reply; a refusal, a resolved wait
@@ -837,7 +839,10 @@ gets a line naming them.
 A feature line appears only where the session has the feature: terminals and
 Git with `dev.terminal.start`, the browser with `dev.browser.open`,
 subsessions with `child.start`, peer messages with `coord.send`, the inbox
-with `coord.inbox` and team memory with `memory.search`. With `child.options`
+with `coord.inbox` and team memory with `memory.search`. A session launched
+in a VM on a server with a disk limit gets the disk line
+([Disk limit per session](failure-handling.md#disk-limit-per-session)); one
+in a container, or on a server with none, does not. With `child.options`
 but not `child.start`, the subsession line says subsessions are not available
 and that `cloudfield-internal subsession options` gives the reason. A
 Background session gets no subsession line. The untrusted-message rule comes
@@ -882,9 +887,10 @@ capabilities lack `coord.report`, else
 `background` when `CLOUDFIELD_BACKGROUND=1` (set in every Background container),
 else `interactive`, and feature lines only for the capabilities it lists; the
 card a launch carries lists every feature its role can have. Only the launch
-knows the session's extra repositories, its Linear issue and the co-author
-rule, so those lines are in the launch's instructions and not in what `skill`,
-a hook or the MCP bridge prints.
+knows the session's extra repositories, its Linear issue, whether its writes
+fail at a disk limit and the co-author rule, so those lines are in the
+launch's instructions and not in what `skill`, a hook or the MCP bridge
+prints.
 `CLOUDFIELD_BACKGROUND=1` also drops answered, needs-input
 and waiting. The waiting line needs `CLOUDFIELD_ENHANCED=1` or
 `CLOUDFIELD_IDLE_WAKE=1`, which Cloudfield sets on a Standard launch that loads a
@@ -2462,9 +2468,9 @@ sends one message per stopped spell the same way, with what can move it on. It
 has stopped when its agent is `disconnected` (not running, so mail waits unread
 until a person presses **Retry Enhanced**), a turn `failed` (such as `enhanced
 turn failed: ... Authentication required`) other than by its own failure
-report, or a turn was cut short (`turn interrupted`, `turn ended: <reason>`,
+report, a turn was cut short (`turn interrupted`, `turn ended: <reason>`,
 `Usage limit reached on ...`, or the agent's own usage-limit message when
-Cloudfield did not move the session), its wait broke or it [stalled](failure-handling.md#stalled) (`wait broken: ...` or `Stalled: ...`), or its sandbox was removed at its [disk limit](failure-handling.md#disk-limit-per-session) (`disk limit: ...`; mail then waits unread until a person resumes it). For a subsession stalled on a pull request that can merge and that nobody queued, the message says to merge or queue it, not to wake the subsession. A permission prompt or question waiting for a
+Cloudfield did not move the session), or its wait broke or it [stalled](failure-handling.md#stalled) (`wait broken: ...` or `Stalled: ...`). For a subsession stalled on a pull request that can merge and that nobody queued, the message says to merge or queue it, not to wake the subsession. A permission prompt or question waiting for a
 person sends nothing, nor does a subsession whose result already reached its
 parent. New work starts a new spell. A subsession a person paused sends none. A subsession's
 `needs-input` question goes to its owner, and the parent is told in its inbox

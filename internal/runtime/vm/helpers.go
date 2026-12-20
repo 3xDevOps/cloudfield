@@ -47,6 +47,17 @@ func (r *Runtime) HelperClient(ctx context.Context, run domain.RunID) (*guest.Cl
 	return client.Client, nil
 }
 
+// freezeHelper freezes or thaws the processes of the helper at place
+// alone: its session and the other helpers beside it run on. The guest
+// keeps a freeze in memory, so the caller asks again after the VM's boot.
+func (r *Runtime) freezeHelper(ctx context.Context, place execPlace, frozen bool) error {
+	client, err := r.HelperClient(ctx, domain.RunID(place.key))
+	if err != nil {
+		return err
+	}
+	return client.FreezeHelper(ctx, place.helper, frozen)
+}
+
 // helperRelayDial bounds reaching a helper's host socket.
 const helperRelayDial = 10 * time.Second
 

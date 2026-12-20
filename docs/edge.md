@@ -1870,6 +1870,7 @@ and names the problem, such as `no GitHub OAuth app is configured; set
 | `--retiring-pairs` | `CLOUDFIELD_EDGE_RETIRING_PAIRS` | None. Pairs that are retiring, each with its replacement and an optional date ([Retiring an address pair](#retiring-an-address-pair)) |
 | `--retired-pairs` | `CLOUDFIELD_EDGE_RETIRED_PAIRS` | None. Pairs taken out of service, at most 16, each with its replacement; their hosts answer 410 ([Retired](#retired)) |
 | `--regional-relays` | `CLOUDFIELD_EDGE_REGIONAL_RELAYS` | None. Origins of the [regional relays](#regional-relays) servers may choose, comma-separated, at most 16 |
+| `--wake-socket` | `CLOUDFIELD_EDGE_WAKE_SOCKET` | None. Unix socket of a program that starts servers ([Starting a server for a connection](#starting-a-server-for-a-connection)) |
 
 ### More than one address pair
 
@@ -2813,6 +2814,53 @@ A directory that is wrong, rather than unstorable, shows in one of five ways:
 - The edge refuses to store it, because it no longer has the server claimed,
   for example after `aether-edge servers remove`: it logs `relay: directory not
   stored; closing the control channel` and closes the control connection.
+
+### Starting a server for a connection
+
+By default a connection to a server that is not connected is refused at once
+with `503 server is not connected to the edge`. With `--wake-socket <path>`
+the edge first asks a program on its own machine to start the server. That
+program is yours: the edge only calls it. It pairs with a server that
+[stops itself when idle](server-sleep.md).
+
+The edge sends one request over the unix socket at `<path>`:
+
+```
+POST /v1/wake
+Content-Type: application/json
+
+{"server_id":"<server id>"}
+```
+
+Any `2xx` answer means the start was accepted. The edge then holds the
+connection until the server enrolls, for at most 10 seconds from when the
+request was sent, and opens it once. The request is sent once: a redirect
+is not followed. Any other answer, a socket that
+cannot be dialed, or no answer within 10 seconds ends the hold with the same
+`503`, and the edge logs `relay: server not started for a connection` with
+the error. If your program does not manage a server id, return a non-`2xx`
+status for it immediately.
+
+- Only an SSH connection whose device token is valid and whose account the
+  server's directory admits starts a server. A bad token, a non-member, an
+  unknown server and a claim connection never reach the socket.
+- Connections to one server share one request and its hold, and a request
+  names one server id. The hold ends when the server enrolls, when the
+  request is refused or fails, or after the 10 seconds. If the server is
+  still disconnected after the hold ends, the next admitted SSH connection
+  can request another start.
+- At most 64 servers are being started at once, and at most 4 of them for
+  the connections of one account: a start counts for the account whose
+  connection began it until its hold ends, also after that connection
+  leaves. A connection that would begin a start past either limit is
+  refused at once with the same `503`. A connection to a server already
+  being started joins that start whoever began it, and at most 48
+  connections wait on one server; one past that is refused the same way.
+- A client that gives up leaves the hold. The request to the socket is not
+  cancelled by it.
+- An [MCP connector](#mcp-connectors) request starts no server, because the
+  edge does not authenticate it. It waits only while an SSH connection is
+  already starting its server, within the limit of 16 waiting requests.
 
 ### Egress budget
 

@@ -388,6 +388,8 @@ type serveOptions struct {
 	assistantMemory      *bool
 	assistantScreens     *bool
 	carryGitWork         *bool
+	lifecycleSocket      *string
+	sleepAfter           *time.Duration
 	agentUpdate          *bool
 	gitView              *bool
 	limitNotices         *bool
@@ -466,6 +468,11 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)")
 	o.assistantScreens = fs.Bool("assistant-screens", false,
 		"let the Assistant recommend, order questions and offer buttons that open a place (aether_present's recommend, order and open kinds), and announce them to clients; takes effect only while -assistant-memory is on (default off)")
+	o.lifecycleSocket = fs.String("lifecycle-socket", "",
+		"unix socket for a supervisor on this machine: it answers whether the server is ready and whether anything uses it, "+
+			"and stops the server once nothing has for -controller-sleep-after (empty = no socket, the server never stops by itself)")
+	o.sleepAfter = fs.Duration("controller-sleep-after", server.DefaultSleepAfter,
+		"how long nothing must have used the server before -lifecycle-socket lets it stop")
 	o.carryGitWork = fs.Bool("carry-git-work", false,
 		"when a sandbox is removed, copy its checkout's stashes, local tags, notes, other refs, linked worktree heads and the heads of an unfinished merge or rebase to the session's private archive, and put them back in its next sandbox, instead of keeping the checkout for them (default off)")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
@@ -509,8 +516,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	fs.Var(o.runPids, "run-pids", "process ceiling per session/member environment (0 = automatic 4096)")
 	o.usageMetrics = fs.Bool("usage-metrics", false, "record session usage and serve team totals on usage.sock in the data directory")
 	o.runDisk = fs.Int64("run-disk", 0,
-		"disk ceiling in bytes per session sandbox, saved memory included: at it the work is committed to the session's branch and the sandbox removed, "+
-			"and the session stays open for a person to resume, or a Background session ends (0 = automatic 32GiB, negative = no limit)")
+		"disk ceiling in bytes per session sandbox, saved memory left out: at it writes in a VM session fail with \"No space left on device\" until files are deleted, "+
+			"and the session keeps running (0 = automatic 32GiB, negative = no limit)")
 	o.containerRuntime = fs.String("container-runtime", server.DefaultContainerRuntime,
 		"OCI runtime for run and member environment containers: auto uses sysbox-runc when Docker has it registered "+
 			"(Docker inside sessions without --privileged), otherwise the daemon default; any other value is used as given, e.g. runc to opt out")
@@ -654,6 +661,10 @@ func serve(args []string) error {
 		HarnessUpdateDisabled: !*o.agentUpdate,
 
 		GitView: *o.gitView,
+
+		LifecycleSocket: *o.lifecycleSocket,
+		SleepAfter:      *o.sleepAfter,
+		Sleep:           func() { stopServe(errors.New("stopping because nothing used the server")) },
 
 		LimitNotices: *o.limitNotices,
 

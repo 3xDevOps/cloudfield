@@ -1281,7 +1281,7 @@ available. The log shows the real error and the end of the adapter's stderr, and
 the session parks:
 
 ```text
-enhanced session failed: open the agent conversation: acphost: session/new: {"code":-32000,"message":"Authentication required"}
+enhanced session failed: open the agent conversation: acphost: session/new: {"code":-32000,"message":"Authentication required"}; Ada's Claude Code login may be signed out. Sign in: dashboard Agents page, or cloudfield agent login claude
 enhanced session ended: the agent's ACP server exited with code 1; stderr: ...
 ```
 
