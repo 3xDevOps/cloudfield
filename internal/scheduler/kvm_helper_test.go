@@ -736,11 +736,7 @@ func TestKVMHelperVMKilled(t *testing.T) {
 		t.Fatalf("slot after the session's end = %+v, want removed with a commit past %s that its park left", slot, child.BaseCommit)
 	}
 	kvmPublished(t, e, child, slot.Head)
-	note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
-	t.Logf("note on the subsession: %s", note)
-	if !strings.Contains(note, slot.Head) {
-		t.Errorf("the note on the subsession does not name the parked commit %s", slot.Head)
-	}
+	waitTimelineNote(t, sub, child.ID, slot.Head)
 	if _, err := vms.Inspect(t.Context(), cid); !errors.Is(err, runtime.ErrNotFound) {
 		t.Errorf("the session's VM after its end: %v, want it gone", err)
 	}

@@ -533,7 +533,7 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 		}
 	}
 	runtime.Step(ctx, "network")
-	rec.Booted, rec.Exited, rec.Frozen = true, false, false
+	rec.Booted, rec.Exited, rec.Frozen, rec.Lost = true, false, false, false
 	rec.CaptureMain = e.flag(e.capture, key)
 	rec.CacheRan, rec.CacheSynced = rec.Cache.Path != "", false
 	rec.Boots++
@@ -793,10 +793,12 @@ func (e *engine) launch(ctx context.Context, rec *record, l launch) error {
 	if err := os.Rename(logPath, logPath+".1"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("vm runtime: keep the last monitor log of VM %s: %w", rec.Key, err)
 	}
-	// Removed before the unit starts: the last monitor's events would read
-	// as a reboot of this guest.
-	if err := os.Remove(e.path(rec.Key, eventsFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("vm runtime: remove the last monitor's events of VM %s: %w", rec.Key, err)
+	// No events or exit information from a previous monitor may be
+	// attributed to the new one, even after a restore.
+	for _, name := range []string{eventsFile, monitorExit, consoleLog + ".oom"} {
+		if err := os.Remove(e.path(rec.Key, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("vm runtime: remove the last %s of VM %s: %w", name, rec.Key, err)
+		}
 	}
 	// A killed monitor leaves its marker as it stood.
 	if err := os.Remove(e.path(rec.Key, homeLocksFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -1092,10 +1094,13 @@ func (e *engine) logTail(key string) string {
 
 // readNoFollow reads a file, refusing to follow a final symlink.
 func readNoFollow(path string) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("vm runtime: %s is not a readable regular file", path)
+	}
 	return io.ReadAll(f)
 }
