@@ -260,8 +260,8 @@ function ColorChoice({ client, self, member, name }: { client: Api; self: string
           )}
         </ChoiceCard>
         {/* The swatches cannot sit inside the radio item, so this card's surface wraps the item and them. */}
-        <div className={cn('flex min-w-0 flex-col rounded-card bg-canvas shadow-card transition-shadow duration-hover motion-reduce:transition-none', own && 'shadow-card-chosen')}>
-          <ChoiceCard value="own" label="Choose your own" description="Kept as you pick it, on both themes." className="bg-transparent shadow-none data-[state=checked]:shadow-none" />
+        <div className={cn('flex min-w-0 flex-col rounded-card bg-canvas shadow-card transition-[background-color,box-shadow] duration-hover motion-reduce:transition-none has-[[role=radio]:hover]:bg-hover has-[[role=radio]:focus-visible]:outline-2 has-[[role=radio]:focus-visible]:outline-offset-2 has-[[role=radio]:focus-visible]:outline-focus', own && 'shadow-card-chosen')}>
+          <ChoiceCard value="own" label="Choose your own" description="Kept as you pick it, on both themes." className="bg-transparent shadow-none hover:enabled:bg-transparent focus-visible:outline-transparent data-[state=checked]:shadow-none" />
           {own && (
             <div role="group" aria-label="Your own colour" className="-mt-1.5 flex flex-wrap items-center gap-1 pr-3.5 pb-2 pl-9">
               {suggestedColors.map((color) => {

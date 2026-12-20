@@ -261,6 +261,18 @@ describe('profile dialog', () => {
       expect(field.value).toBe('#123456')
     })
 
+    it('outlines and fills the whole Choose your own card, swatches included, on focus and hover', () => {
+      drawn({ color: '#078872', color_dark: undefined, color_chosen: true })
+      render(<ProfileDialog open onOpenChange={() => {}} client={fakeApi()} />)
+      const own = colour().getByRole('radio', { name: 'Choose your own' })
+      const card = own.parentElement!
+      expect(card.contains(colour().getByRole('group', { name: 'Your own colour' }))).toBe(true)
+      expect(own.className).not.toContain('focus-visible:outline-focus')
+      expect(own.className).not.toContain('hover:enabled:bg-hover')
+      expect(card.className).toContain('has-[[role=radio]:focus-visible]:outline-focus')
+      expect(card.className).toContain('has-[[role=radio]:hover]:bg-hover')
+    })
+
     it('hands a chosen colour back to the server, and takes it back with the error when refused', async () => {
       const client = fakeApi({ memberColorAutomatic: vi.fn().mockRejectedValue(new ApiError(200, 'member.color: automatic needs a newer server', -32602)) })
       drawn({ color: '#078872', color_dark: undefined, color_chosen: true })
