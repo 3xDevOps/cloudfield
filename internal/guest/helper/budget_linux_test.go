@@ -209,6 +209,8 @@ func TestDiskBudgetFollowsEveryDisksGrowthWithinATick(t *testing.T) {
 
 // A budget the server does not renew is dropped once it is diskBudgetTTL
 // old: every reserve goes back to what it was, until a new budget arrives.
+// So is one that arrives after the lift that should have ended it, as a
+// renewal whose caller gave up can.
 func TestADiskBudgetNobodyRenewsIsDropped(t *testing.T) {
 	t.Parallel()
 	root := &fakeExt4{free: imageFree, rootReserved: imageRootResv, reserve: imageReserve}
@@ -223,8 +225,10 @@ func TestADiskBudgetNobodyRenewsIsDropped(t *testing.T) {
 			t.Errorf("%s: reserves %d and %d, held %v; want held %v", step, root.reserve, checkout.reserve, got, want)
 		}
 	}
-	if err := b.set(10<<30, 10<<30); err != nil {
-		t.Fatal(err)
+	for _, limit := range []int64{10 << 30, 0, 10 << 30} {
+		if err := b.set(limit, 10<<30); err != nil {
+			t.Fatal(err)
+		}
 	}
 	clock = clock.Add(diskBudgetTTL - time.Second)
 	b.tick()
