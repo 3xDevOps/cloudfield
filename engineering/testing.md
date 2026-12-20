@@ -2099,7 +2099,11 @@ ready pull request whose `CI gate` passed; the queue batches up to five
 entries, runs the jobs above on each batch's merge result, and moves `main`
 only when that run's `CI gate` passes. Each queue run's `changes` job first
 cancels the runs of groups the queue has discarded, so they stop holding
-runners. In the Docker-heavy jobs, the runner's Docker daemon and
+runners. The `queue-fail-fast.yml` workflow (`scripts/ci-fail-fast.sh`)
+cancels a queue run at its first failed job, so `CI gate` fails then instead
+of after every other job ends; a pull request run reports every failure. As
+a workflow of its own, it lets the run it watches finish as soon as
+`CI gate` does. In the Docker-heavy jobs, the runner's Docker daemon and
 the buildx builders pull Docker Hub images through `mirror.gcr.io` and fall
 back to Docker Hub, so a Docker Hub outage alone does not fail them. The
 job that installs Ubuntu packages on a hosted runner
