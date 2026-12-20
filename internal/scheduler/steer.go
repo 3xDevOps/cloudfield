@@ -735,15 +735,11 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 	if refused != nil {
 		return refused
 	}
-	hosted, hostErr := s.lockHelperHost(ctx, entry)
-	if hostErr != nil {
-		return hostErr
+	unlock, lockErr := s.lockBeside(ctx, entry)
+	if lockErr != nil {
+		return lockErr
 	}
-	defer hosted()
-	if err := entry.lockLifecycle(ctx); err != nil {
-		return err
-	}
-	defer entry.lifecycleMu.Unlock()
+	defer unlock()
 	s.mu.Lock()
 	// With no sandbox to freeze, the pause is the record's alone.
 	if s.runs[run] == entry && entry.gone && entry.starting == nil && !entry.status.Terminal() && !entry.finalizing {
@@ -782,6 +778,7 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 		return fmt.Errorf("%w: session is already paused", ErrInvalidTransition)
 	}
 	workspace, cid, standard := entry.workspaceID, entry.containerID, entry.launchMode == domain.LaunchTUI
+	beside := entry.helper != nil
 	s.mu.Unlock()
 	if standard {
 		// A frozen terminal cannot be read, so the record a message is
@@ -801,9 +798,21 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 		s.setPaused(entry, false)
 		return err
 	}
-	if err := s.cfg.Runtime.Pause(ctx, cid); err != nil {
+	freeze, frozen := besideLimit(ctx, beside)
+	pauseErr := s.cfg.Runtime.Pause(freeze, cid)
+	frozen()
+	if pauseErr != nil {
+		if beside {
+			// The guest may have frozen the helper and its answer been lost,
+			// or come after the limit: thawed, it is as its record reads.
+			thaw, thawed := besideLimit(context.WithoutCancel(ctx), true)
+			if thawErr := s.cfg.Runtime.Resume(thaw, cid); thawErr != nil {
+				pauseErr = errors.Join(pauseErr, fmt.Errorf("let the subsession run on after the pause that failed: %w", thawErr))
+			}
+			thawed()
+		}
 		s.setPaused(entry, false)
-		return errors.Join(err, s.resumeDevelopmentBrowser(context.WithoutCancel(ctx), run, cid))
+		return errors.Join(pauseErr, s.resumeDevelopmentBrowser(context.WithoutCancel(ctx), run, cid))
 	}
 	// The disk guard pauses with no actor, and thaws on its own.
 	s.mu.Lock()
@@ -956,22 +965,18 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 	if asleep {
 		return s.WakeRun(ctx, run, actor)
 	}
-	hosted, hostErr := s.lockHelperHost(ctx, entry)
-	if hostErr != nil {
-		return hostErr
-	}
-	defer hosted()
-	if err := entry.lockLifecycle(ctx); err != nil {
-		return err
+	unlock, lockErr := s.lockBeside(ctx, entry)
+	if lockErr != nil {
+		return lockErr
 	}
 	s.mu.Lock()
 	// A sleep that held the lifecycle lock may have finished meanwhile.
 	if !entry.asleepSince.IsZero() {
 		s.mu.Unlock()
-		entry.lifecycleMu.Unlock()
+		unlock()
 		return s.WakeRun(ctx, run, actor)
 	}
-	defer entry.lifecycleMu.Unlock()
+	defer unlock()
 	if held := s.heldForLocked(ctx, run); held != nil {
 		s.mu.Unlock()
 		return held
@@ -991,7 +996,7 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 	}
 	workspace, cid, acp, appServer := entry.workspaceID, entry.containerID, entry.acp, entry.appServer
 	named, home := entry.harness == "codex" && entry.account.Login.Added(), entry.home
-	member := entry.memberID
+	member, beside := entry.memberID, entry.helper != nil
 	s.mu.Unlock()
 	// A frozen sandbox holds no awake session, so its thaw takes one.
 	awake, err := s.admitAwake(ctx, domain.StartAsk{Run: run, Member: member, Unattended: actor == ""})
@@ -1020,8 +1025,11 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 			return fmt.Errorf("the session stays paused: %w", err)
 		}
 	}
-	if err := s.cfg.Runtime.Resume(ctx, cid); err != nil {
-		return err
+	resume, resumed := besideLimit(ctx, beside)
+	resumeErr := s.cfg.Runtime.Resume(resume, cid)
+	resumed()
+	if resumeErr != nil {
+		return resumeErr
 	}
 	if named {
 		if err := s.checkMountedCodex(ctx, selected, cid, home); err != nil {
@@ -1092,12 +1100,6 @@ func (s *Scheduler) Paused(run domain.RunID) bool {
 	}
 	if _, held := s.operatorHolds[run]; held {
 		return true
-	}
-	if entry.helper != nil {
-		// A helper stands still with the VM it runs in.
-		if host := s.runs[entry.helper.host]; host != nil && host.pausedAwake() {
-			return true
-		}
 	}
 	if entry.gone || entry.releasingLocked() {
 		return entry.personPaused

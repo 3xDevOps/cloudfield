@@ -2558,29 +2558,44 @@ end of a helper without it parks with discard at once, with the same note.
 A pause of one subsession beside its session freezes that helper's group
 alone (`FreezeHelper`, through the runtime's `Pause` for a helper's ID),
 and its resume thaws it. The session and the other helpers run on, and
-the session stays held awake for it. The pause takes the session's
-lifecycle lock and then the subsession's, as every operation on a helper
-does.
+the session stays held awake for it. A pause and the thaw of a resume
+take the session's lifecycle lock and then the subsession's, as a
+publish, a cleanup and the session's end do. The helper's start, its own
+end, recovery, the proof of a pause and what a resume does after the
+thaw take the subsession's lock alone.
 
 - The fact is the subsession's own record (`paused` in its run record),
   as for a session with a VM of its own, so messages, prompts, exec and
   the awake count treat it as they treat any paused session. The guest
   keeps a freeze only in memory: a server that starts freezes a helper
   its record reads as paused where it thaws any other.
-- A pause or a resume is refused while the session is paused: the whole
-  VM stands still then. The subsession reads paused under its session's
-  pause, and that session's resume leaves a helper paused on its own
+- The session's lock is held no longer than a publish holds it: the wait
+  for the subsession's lock ends after 30 seconds, and reaching the
+  guest and its answer to the freeze or the thaw after 60 together. A
+  freeze that fails is followed by one thaw with the same limit, which
+  the caller's leaving does not end, so a group the guest froze without
+  its answer arriving runs on as the record reads. A resume whose thaw
+  fails leaves the record paused, and the next resume thaws.
+- A pause or a resume is refused while the session is paused, with that
+  pause, or the operator's hold behind it, as the reason: the whole VM
+  stands still then. The subsession's own record reads as it did, so a
+  client shows no pause of its own for it, and exec, a side question
+  and the steering of a queued prompt are refused as for a paused
+  session. The session's resume leaves a helper paused on its own
   frozen.
 - A publish and a cleanup end with a thaw, so neither runs for a paused
-  subsession: a report's publish and a fetch say it is paused, and the
-  cleanup's clock starts again at the resume, which counts as a use.
-- Its end, its session's end and a delete thaw it for the commit and go
-  on in the order above.
+  subsession: a report's publish and a fetch say it is paused, for its
+  parent to ask for a resume. A member's resume counts as a use, so the
+  cleanup's clock starts again there. The release of an operator's hold
+  thaws without one, and the clock runs on from the last use.
+- Its end and its session's end find that no commit starts in a frozen
+  helper, thaw it, commit and go on in the order above. A delete ends
+  what is left of an ended run's place with no commit: the helper is
+  quiesced and its tree parked as it stands, with no thaw.
 - A VM that stops under a paused subsession ends the session, as under
   any helper, and that end boots the VM only to end the helpers: no
   process of a helper outlives the boot, so none runs while its record
-  reads paused. A fetch of a paused subsession is refused with the
-  reason, for its parent to ask for a resume.
+  reads paused.
 
 While a row is not `removed`, its host cannot change owner (`run.handoff`
 refuses), and neither the host nor the helper is put to sleep or released

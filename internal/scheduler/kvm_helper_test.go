@@ -15,6 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -790,10 +793,14 @@ func TestKVMHelperRestartVMKilled(t *testing.T) {
 }
 
 // TestKVMHelperPause pauses one of two subsessions beside a session in its
-// real VM. A process of the paused one makes no progress while the
-// session's and the other subsession's do, nothing starts in it, and it
-// reads paused. After the resume its process goes on and it answers a
-// prompt.
+// real VM. Each of the three runs a process that writes the VM's clock to
+// a file of its own ten times a second, so what ran in a stretch of time
+// is read afterwards: nothing can be read in a paused subsession. Over a
+// stretch inside the pause the paused one wrote nothing while the other
+// two went on, and the same holds after the session itself was paused and
+// resumed. No process starts in the paused one. After its resume it goes
+// on and answers a prompt, and its end, made while it is paused again,
+// saves what its tree held uncommitted.
 func TestKVMHelperPause(t *testing.T) {
 	e, vms, parent, child, cid, hid := kvmHelperPair(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
@@ -812,20 +819,31 @@ func TestKVMHelperPause(t *testing.T) {
 	if slot := kvmSlot(t, e, other.ID); slot.State != store.HelperPlaced {
 		t.Fatalf("the second subsession's slot = %+v, want placed", slot)
 	}
-	const counting = `nohup bash -c 'n=0; while :; do n=$((n+1)); echo $n > /tmp/pause-count; sleep 0.1; done' >/dev/null 2>&1 &`
-	count := func(id runtime.ID) int {
+	const ticking = `nohup bash -c 'while :; do date +%s >> /tmp/pause-ticks; sleep 0.1; done' >/dev/null 2>&1 &`
+	for _, id := range []runtime.ID{cid, hid, oid} {
+		kvmSh(t, vms, id, "/", ticking)
+	}
+	number := func(id runtime.ID, script string) int {
 		t.Helper()
-		n, convErr := strconv.Atoi(kvmSh(t, vms, id, "/", "cat /tmp/pause-count"))
+		n, convErr := strconv.Atoi(kvmSh(t, vms, id, "/", script))
 		if convErr != nil {
 			t.Fatal(convErr)
 		}
 		return n
 	}
-	for _, id := range []runtime.ID{cid, hid, oid} {
-		kvmSh(t, vms, id, "/", counting)
+	// stretch is four seconds of the VM's clock, read in the session, and
+	// ticked counts the ticks a process wrote in the whole seconds strictly
+	// inside one: three, which is thirty ticks of a process that runs.
+	stretch := func() [2]int {
+		t.Helper()
+		from := number(cid, "date +%s")
+		time.Sleep(4 * time.Second)
+		return [2]int{from, number(cid, "date +%s")}
 	}
-	time.Sleep(time.Second)
-	before := count(hid)
+	ticked := func(id runtime.ID, in [2]int) int {
+		t.Helper()
+		return number(id, "n=0; while read -r s; do if (( s > "+strconv.Itoa(in[0])+" && s < "+strconv.Itoa(in[1])+" )); then n=$((n+1)); fi; done < /tmp/pause-ticks; echo $n")
+	}
 
 	if err = e.sched.Pause(ctx, child.ID, e.member.ID); err != nil {
 		t.Fatalf("pause the subsession: %v", err)
@@ -834,44 +852,70 @@ func TestKVMHelperPause(t *testing.T) {
 		t.Fatalf("paused: subsession %v, session %v, second subsession %v; want the first alone",
 			e.sched.Paused(child.ID), e.sched.Paused(parent.ID), e.sched.Paused(other.ID))
 	}
-	if code, _, _, execErr := vms.Exec(ctx, hid, []string{"/bin/true"}, "/"); execErr == nil {
-		t.Fatalf("a process started in the paused subsession: exit %d", code)
+	if code, _, _, execErr := vms.Exec(ctx, hid, []string{"/bin/true"}, "/"); status.Code(execErr) != codes.FailedPrecondition {
+		t.Fatalf("a process in the paused subsession: exit %d, %v; want the guest to refuse it as one that takes no process", code, execErr)
 	}
-	session, second := count(cid), count(oid)
-	time.Sleep(3 * time.Second)
-	if s, o := count(cid)-session, count(oid)-second; s < 10 || o < 10 {
-		t.Fatalf("in 3 s of the pause the session counted %d and the second subsession %d, want both to run on", s, o)
+	paused := stretch()
+
+	// The session's own pause and resume leave the subsession as its pause
+	// had it.
+	if err = e.sched.Pause(ctx, parent.ID, e.member.ID); err != nil {
+		t.Fatalf("pause the session: %v", err)
 	}
+	if err = e.sched.Resume(ctx, parent.ID, e.member.ID); err != nil {
+		t.Fatalf("resume the session: %v", err)
+	}
+	if !e.sched.Paused(child.ID) || e.sched.Paused(parent.ID) {
+		t.Fatalf("after the session's resume: subsession paused %v, session paused %v; want the subsession alone", e.sched.Paused(child.ID), e.sched.Paused(parent.ID))
+	}
+	after := stretch()
+
 	if err = e.sched.Resume(ctx, child.ID, e.member.ID); err != nil {
 		t.Fatalf("resume the subsession: %v", err)
 	}
-	// Three seconds of counting is 30: a frozen process made none of it.
-	if made := count(hid) - before; made < 0 || made > 15 {
-		t.Fatalf("the paused subsession's process counted %d over the pause, want it held still", made)
-	}
-	time.Sleep(time.Second)
-	if made := count(hid) - before; made < 5 {
-		t.Fatalf("the resumed subsession's process counted %d, want it to go on", made)
-	}
 	if e.sched.Paused(child.ID) {
 		t.Fatal("the resumed subsession reads paused")
+	}
+	for what, in := range map[string][2]int{"the subsession's pause": paused, "the session's pause and resume": after} {
+		if held := ticked(hid, in); held > 1 {
+			t.Errorf("in three seconds after %s the paused subsession's process ticked %d times, want it held still", what, held)
+		}
+		if s, o := ticked(cid, in), ticked(oid, in); s < 10 || o < 10 {
+			t.Errorf("in three seconds after %s the session's process ticked %d times and the second subsession's %d, want both to run on", what, s, o)
+		}
+	}
+	const lines = "wc -l < /tmp/pause-ticks"
+	resumed := number(hid, lines)
+	time.Sleep(2 * time.Second)
+	if made := number(hid, lines) - resumed; made < 5 {
+		t.Fatalf("the resumed subsession's process ticked %d times in two seconds, want it to go on", made)
 	}
 	if _, err = e.sched.Inject(ctx, child.ID, e.member.ID, domain.AgentPrompt{Text: "after the pause"}, false, nil); err != nil {
 		t.Fatalf("a prompt after the resume: %v", err)
 	}
 	waitItems(t, e.sched, child.ID, "the turn after the resume", turnEnded("end_turn", 2))
 
-	// A paused subsession ends: its end thaws it for the commit.
+	// A paused subsession ends: its end thaws it for the commit of what its
+	// tree holds.
+	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > kept-through-the-pause")
 	if err = e.sched.Pause(ctx, child.ID, e.member.ID); err != nil {
 		t.Fatalf("pause the subsession again: %v", err)
 	}
 	for _, run := range []domain.RunID{child.ID, other.ID} {
+		// A Kill may answer before the place is removed.
 		if err = e.sched.Kill(ctx, run, e.member.ID); err != nil {
 			t.Fatalf("end subsession %s: %v", run, err)
 		}
-		if slot := kvmSlot(t, e, run); slot.State != store.HelperRemoved {
-			t.Fatalf("slot of %s after its end = %+v, want removed", run, slot)
-		}
+		waitFor(t, "the place of subsession "+string(run)+" to be removed", func() bool {
+			return kvmSlot(t, e, run).State == store.HelperRemoved
+		})
 	}
-	kvmSh(t, vms, cid, "/", "true")
+	slot := kvmSlot(t, e, child.ID)
+	if slot.Head == "" {
+		t.Fatalf("slot of the subsession that ended paused = %+v, want the commit its park left", slot)
+	}
+	kvmPublished(t, e, child, slot.Head)
+	if made := kvmSh(t, vms, cid, e.cfg.WorktreeMount, "git -c safe.directory='*' show "+slot.Head+":kept-through-the-pause"); made != "made" {
+		t.Errorf("the commit of the subsession that ended paused holds %q for the file its tree held, want it as written", made)
+	}
 }

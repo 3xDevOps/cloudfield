@@ -353,6 +353,15 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	if !helper && !spare && !down && !s.endHelpersBeside(ctx, entry, &intent, cid, paused, held) {
 		return
 	}
+	if helper && paused && held && intent.Step == protocol.SandboxStepSave && !intent.KeepPlace {
+		// As the end of a held session: the commit is a process in the
+		// helper, which stays as the hold has it.
+		s.updateEnd(entry, func(i *endIntent) {
+			i.RemoveError = "The subsession is on hold, and its work is committed in its tree, which would run for that: its end waits for the hold to lift."
+			i.RetryAt = s.cfg.Now().Add(heldEndRetry)
+		})
+		return
+	}
 	if intent.Disk && cid != "" && !asleep && !frozen && !helper {
 		// Nothing writes to a sandbox at its disk limit while its agent stops.
 		if err := s.cfg.Runtime.Pause(ctx, cid); err != nil {
