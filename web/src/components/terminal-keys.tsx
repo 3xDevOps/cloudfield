@@ -96,7 +96,7 @@ function KeyButton({
       aria-pressed={state ? state !== 'off' : pressed}
       disabled={disabled}
       className={cn(
-        'relative h-11 min-w-0 px-0 font-code text-ui shadow-keycap coarse:h-11',
+        'relative h-11 min-w-0 px-0 font-code text-ui shadow-keycap coarse:h-11 coarse:px-0',
         (pressed || state === 'once') && 'bg-accent-soft text-text shadow-none',
         className,
       )}
@@ -242,7 +242,7 @@ export function TerminalKeys({
             variant="secondary"
             aria-label="More keys"
             aria-expanded={more}
-            className={cn('h-11 min-w-0 flex-1 px-0 shadow-keycap coarse:h-11', more && 'bg-selection shadow-none')}
+            className={cn('h-11 min-w-0 flex-1 px-0 shadow-keycap coarse:h-11 coarse:px-0', more && 'bg-selection shadow-none')}
             onPointerDown={keepFocus}
           >
             <Ellipsis />

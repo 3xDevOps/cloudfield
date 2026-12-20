@@ -145,10 +145,10 @@ A browser in the session's sandbox, shared by the agent and people. Minimum 360p
   2px line sweeping along its foot while the page loads; **Ports** with its count; Annotate, Screenshot, Console and
   network (with the count of unseen rows in `--state-failed`), Browser actions. In the desktop app, Desktop | Server
   browser joins it. While you drive, your avatar with its control ring ends the row ("You are driving").
-- The toolbar's own width decides the folds, a touch control counting half as wide again: under 580px (760px with
-  Desktop | Server browser) the viewport chip and the switch move into Browser actions; under 468px Forward and Console
-  and network do too; under 360px Annotate, Screenshot and Open in my browser do too, and the address shrinks before
-  anything runs under the panel's own buttons. Browser actions always holds New page, Screenshot, Close page… and Reset
+- The toolbar's own width decides the folds, a touch control counting half as wide again and Open in my browser and
+  your avatar taking their own room first: under 580px (760px with Desktop | Server browser) the viewport chip and the
+  switch move into Browser actions; under 380px Forward and Console and network do too; under 300px Annotate,
+  Screenshot and Open in my browser do too, and the address shrinks before anything runs under the panel's own buttons. Browser actions always holds New page, Screenshot, Close page… and Reset
   browser….
 - **Page tabs**, from two pages, sit under the head as chips: the page's title, a spinner while it loads, the unread
   stroke on a page opened since you looked, Close on the current tab and **+** for New page.
@@ -171,7 +171,7 @@ The agent's terminal and the session's shells. Minimum 340px wide.
   `--state-working`): "You control" with **Release**, or "Bob Tran controls" with **Request control**
   ([motion.md](motion.md#control-bar)). Short of room, Upload, Paste, Copy and the size fold into the menu in that
   order, "You control" keeps its avatar only, `+ Shell` its icon, then Find folds too; the tabs scroll sideways with a
-  fade at the hidden edge. xterm draws the terminal; only its chrome follows this system.
+  fade at the hidden edge and keep the chosen one in view. xterm draws the terminal; only its chrome follows this system.
 - Find floats at the top right of the output, and "No matches" turns red; reading recorded output shows **Back to
   live** `End` at its foot. Nothing ever resizes the grid. A wait is one pill on the terminal's fill: Starting the
   session's sandbox, Loading the latest state, Restoring terminal history.

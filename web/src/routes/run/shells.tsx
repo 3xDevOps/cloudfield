@@ -260,6 +260,9 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
   const index = Math.max(0, ids.indexOf(active))
   const [focused, setFocused] = useState(index)
   useEffect(() => setFocused(index), [index])
+  // The strip scrolls sideways: a tab chosen past its edge, or a new shell, comes into view.
+  const selectedTab = useRef<HTMLButtonElement>(null)
+  useEffect(() => selectedTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), [active])
 
   const agentStarted = (terminal: DevTerminal) => terminal.started_by === 'run_agent'
 
@@ -313,7 +316,7 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
 
   const tab = (id: string, i: number) => ({
     role: 'tab',
-    ...(id === active ? focusTarget(runID) : {}),
+    ...(id === active ? { ...focusTarget(runID), ref: selectedTab } : {}),
     'aria-selected': id === active,
     'aria-controls': terminalPanelID(runID)[id ? 'shell' : 'agent'],
     tabIndex: i === focused ? 0 : -1,

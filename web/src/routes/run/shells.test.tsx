@@ -122,6 +122,8 @@ it('opens a new shell already asking for control', async () => {
   expect(await screen.findByRole('tab', { name: 'Shell 1' })).toBeTruthy()
   expect(await screen.findByRole('button', { name: 'Release' })).toBeTruthy()
   expect(screen.getByRole('img', { name: 'You control' })).toBeTruthy()
+  // The head's strip of tabs brings the new shell into view.
+  expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(screen.getByRole('tab', { name: 'Shell 1' }))
   view.unmount()
 })
 

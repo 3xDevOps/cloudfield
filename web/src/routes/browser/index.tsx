@@ -50,8 +50,9 @@ let tabControlSession: string | undefined
 const fitDelay = 250
 // The head toolbar's own width, counted in mouse-sized controls, decides what folds into Browser actions: under
 // `narrowBelow` Annotate, Screenshot and Open in my browser; under `compactBelow` Forward and Console and network too.
-const narrowBelow = 360
-const compactBelow = 468
+// Open in my browser and your avatar while you drive each need their own room on top.
+const narrowBelow = 300
+const compactBelow = 380
 // From here the viewport chip fits beside the rest, and from `wideWithSwitchFrom` the Desktop | Server browser switch too.
 const wideFrom = 580
 const wideWithSwitchFrom = 760
@@ -713,7 +714,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const loading = pending === 'load'
   const switchShown = Boolean(bridge && (local || (site && !status?.session_id?.startsWith('preview-'))))
   // A touch control is half as wide again as a mouse one.
-  const room = bar.width / (coarse ? 1.5 : 1)
+  const room = bar.width / (coarse ? 1.5 : 1) - (external ? 30 : 0) - (lease ? 28 : 0)
   // Narrow, Annotate starts from Browser actions, and while it is on its toggle
   // takes the place of Keyboard, which a page being annotated has no use for.
   const narrow = bar.width > 0 && room < narrowBelow

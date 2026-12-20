@@ -789,7 +789,7 @@ describe('a narrow panel', () => {
     vi.stubGlobal('ResizeObserver', class {
       constructor(private readonly report: ResizeObserverCallback) {}
       observe(target: Element) {
-        const width = target.getAttribute('role') === 'toolbar' ? 300 : 900
+        const width = target.getAttribute('role') === 'toolbar' ? 250 : 900
         this.report([{ target, contentRect: { width, height: 600 } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver)
       }
       unobserve() {}

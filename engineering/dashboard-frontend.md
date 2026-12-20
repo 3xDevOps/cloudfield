@@ -6956,22 +6956,23 @@ dev.browser.status: scheduler: the session has no live environment: the session 
 
 **One row of chrome** (`index.tsx`), a `toolbar` named "Browser", in the
 panel head in the workbench. The toolbar's own width, measured, decides what
-folds into **Browser actions**, with touch controls counted half as wide again:
+folds into **Browser actions**, with touch controls counted half as wide again
+and **Open in my browser** and your avatar taking their own room first:
 
 - **Back**, **Forward** and **Reload**, icon buttons whose tooltips carry
   their shortcuts. Reload is a spinner while a navigation this tab started is
-  in flight. In a toolbar narrower than 468px, Forward is the first item of
+  in flight. In a toolbar narrower than 380px, Forward is the first item of
   **Browser actions** after the Viewport choices, and keeps its shortcut.
 - The **Address** field (`address-bar.tsx`).
 - **Ports** (`ports.tsx`): how many ports the session is listening on, with their
   list behind it.
 - **Keyboard**, on a coarse pointer only: it opens the phone's keyboard for
   the page, which a tap on the page deliberately does not.
-- **Annotate**, a toggle; see Annotate below. Under 360px it starts from
+- **Annotate**, a toggle; see Annotate below. Under 300px it starts from
   **Browser actions**, with **Screenshot** and **Open in my browser**, and
   while it is on its toggle takes the place of **Keyboard**.
 - **Console and network**, a toggle that counts the rows not yet seen; see
-  Console and network below. In a toolbar narrower than 468px it is in **Browser
+  Console and network below. In a toolbar narrower than 380px it is in **Browser
   actions**, and that button carries a short red stroke instead of the count.
 - **Viewport**, a chip at the address field's end that opens a menu: **Fit the
   pane**, **Desktop** 1280 × 800, **Tablet** 820 × 1180, **Phone** 390 × 844.
