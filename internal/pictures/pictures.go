@@ -88,6 +88,11 @@ type Service struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
+	// fetching is held over each picture's read, requests and write, so no
+	// answer is stored over a later one and no request is under way while
+	// another may yet tell the server to wait.
+	fetching sync.Mutex
+
 	mu sync.Mutex
 	// until is when GitHub may be asked again after it answered busy or
 	// not at all, wait how long the next such answer waits.
@@ -299,6 +304,8 @@ func (s *Service) ownerOf(ctx context.Context, w *domain.Workspace) (string, err
 // returns why there is no new answer, recorded with the picture, and the
 // server's own failure.
 func (s *Service) member(ctx context.Context, member domain.MemberID) (failed, err error) {
+	s.fetching.Lock()
+	defer s.fetching.Unlock()
 	ids, err := s.store.MemberGitHubIDs(ctx)
 	if err != nil {
 		return nil, err
@@ -336,6 +343,8 @@ func (s *Service) member(ctx context.Context, member domain.MemberID) (failed, e
 // and tells every member who reaches a workspace whose icon changed.
 // GitHub's failure is recorded with it, not returned.
 func (s *Service) owner(ctx context.Context, login string, ask bool) error {
+	s.fetching.Lock()
+	defer s.fetching.Unlock()
 	p, err := s.store.OwnerPicture(ctx, login)
 	if !ask && fresh(p, err) {
 		return nil
@@ -433,8 +442,9 @@ type response struct {
 
 // get asks GitHub for url, conditionally on etag when set: the body of a
 // 200, at most 1 MiB, or nil for a 304. While GitHub asked to wait it asks
-// nothing. A 429, a 5xx or no answer makes every request wait: until the
-// answer's Retry-After, or for a wait that doubles from a minute up to an
+// nothing. A 429, a 403 with no request left, a 5xx or no full answer
+// makes every request wait: until the answer's Retry-After or
+// X-RateLimit-Reset, or for a wait that doubles from a minute up to an
 // hour.
 func (s *Service) get(ctx context.Context, url, etag string) (*response, error) {
 	s.mu.Lock()
@@ -451,15 +461,20 @@ func (s *Service) get(ctx context.Context, url, etag string) (*response, error) 
 		req.Header.Set("If-None-Match", etag)
 	}
 	resp, err := s.client.Do(req)
+	var body []byte
+	if err == nil {
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 ||
+			resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0" {
+			return nil, s.busy(resp.Header, fmt.Errorf("GitHub answered %s", resp.Status))
+		}
+		body, err = io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, err
 		}
 		return nil, s.busy(nil, fmt.Errorf("ask GitHub: %w", err))
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-		return nil, s.busy(resp.Header, fmt.Errorf("GitHub answered %s", resp.Status))
 	}
 	s.mu.Lock()
 	s.wait = 0
@@ -469,12 +484,7 @@ func (s *Service) get(ctx context.Context, url, etag string) (*response, error) 
 		return nil, nil
 	case resp.StatusCode != http.StatusOK:
 		return nil, fmt.Errorf("GitHub answered %s", resp.Status)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read GitHub's answer: %w", err)
-	}
-	if len(body) > maxBytes {
+	case len(body) > maxBytes:
 		return nil, errors.New("GitHub's answer is larger than 1 MiB")
 	}
 	return &response{body, resp.Header.Get("ETag")}, nil
@@ -485,21 +495,25 @@ func (s *Service) busy(header http.Header, cause error) error {
 	defer s.mu.Unlock()
 	s.wait = min(max(2*s.wait, firstWait), maxWait)
 	s.until = time.Now().Add(s.wait)
-	if header != nil {
-		if at, ok := retryAfter(header.Get("Retry-After")); ok {
-			s.until = at
-		}
+	if at, ok := retryAfter(header); ok {
+		s.until = at
 	}
 	return &busyError{s.until, cause}
 }
 
-// retryAfter reads a Retry-After header, seconds or an HTTP date, held to
-// a day from now.
-func retryAfter(value string) (time.Time, bool) {
+// retryAfter is when header asks to be asked again: its Retry-After,
+// seconds or an HTTP date, or else, with no request left, its
+// X-RateLimit-Reset; held to a day from now.
+func retryAfter(header http.Header) (time.Time, bool) {
 	now := time.Now()
+	value := header.Get("Retry-After")
 	at, err := http.ParseTime(value)
 	if seconds, serr := strconv.Atoi(value); serr == nil && seconds >= 0 {
 		at, err = now.Add(time.Duration(seconds)*time.Second), nil
+	}
+	reset, rerr := strconv.ParseInt(header.Get("X-RateLimit-Reset"), 10, 64)
+	if err != nil && rerr == nil && header.Get("X-RateLimit-Remaining") == "0" {
+		at, err = time.Unix(reset, 0), nil
 	}
 	if err != nil {
 		return time.Time{}, false

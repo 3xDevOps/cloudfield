@@ -14,8 +14,10 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -306,25 +308,95 @@ func TestBusyGitHubIsAskedAgainOnlyLater(t *testing.T) {
 	}
 }
 
-type stall struct{}
+// reply is an answer of status with header and body.
+func reply(status int, header http.Header, body []byte) *http.Response {
+	return &http.Response{StatusCode: status, Status: strconv.Itoa(status) + " " + http.StatusText(status),
+		Header: header, Body: io.NopCloser(bytes.NewReader(body))}
+}
 
-func (stall) RoundTrip(r *http.Request) (*http.Response, error) {
+// answer answers each request with its result.
+type answer func(*http.Request) (*http.Response, error)
+
+func (a answer) RoundTrip(r *http.Request) (*http.Response, error) { return a(r) }
+
+// A 403 that says no request is left is GitHub's rate limit: the server
+// asks nothing until its X-RateLimit-Reset, and asks about the owner again
+// at the next sweep.
+func TestGitHubsRateLimitIsWaitedOn(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	reset := time.Now().Add(40 * time.Minute).Truncate(time.Second)
+	header := http.Header{}
+	header.Set("X-RateLimit-Remaining", "0")
+	header.Set("X-RateLimit-Reset", strconv.FormatInt(reset.Unix(), 10))
+	requests := 0
+	svc := New(e.db, e.svc.bus, answer(func(*http.Request) (*http.Response, error) {
+		requests++
+		return reply(http.StatusForbidden, header, nil), nil
+	}))
+	t.Cleanup(func() { _ = svc.Close() })
+	for _, owner := range []string{"octocat", "other-owner"} {
+		if err := svc.owner(t.Context(), owner, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if requests != 1 || !svc.until.Equal(reset) {
+		t.Fatalf("GitHub was asked %d times and is asked again at %s, want once and at %s", requests, svc.until, reset)
+	}
+	if p, err := e.db.OwnerPicture(t.Context(), "octocat"); err != nil || !p.CheckedAt.IsZero() || !strings.Contains(p.LastError, "GitHub answered 403 Forbidden") {
+		t.Fatalf("owner picture = %+v %v, want the 403 recorded and no answer", p, err)
+	}
+}
+
+// stall answers no request; with headers, it sends a 200's headers and
+// none of its body.
+type stall struct{ headers bool }
+
+func (s stall) RoundTrip(r *http.Request) (*http.Response, error) {
+	if s.headers {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: stalledBody{r.Context()}}, nil
+	}
 	<-r.Context().Done()
 	return nil, r.Context().Err()
 }
 
-// A request GitHub does not answer in 5 seconds is given up, and waited on
-// like a busy answer.
+type stalledBody struct{ ctx context.Context }
+
+func (b stalledBody) Read([]byte) (int, error) {
+	<-b.ctx.Done()
+	return 0, b.ctx.Err()
+}
+
+func (stalledBody) Close() error { return nil }
+
+// A request GitHub does not answer in full in 5 seconds, before or after
+// its headers, is given up and waited on like a busy answer, twice as long
+// as the last; one the caller gave up on waits for nothing.
 func TestASilentGitHubTimesOut(t *testing.T) {
 	t.Parallel()
-	svc := New(nil, nil, stall{})
-	if svc.client.Timeout != 5*time.Second {
-		t.Fatalf("timeout = %s, want 5s", svc.client.Timeout)
-	}
-	svc.client.Timeout = 50 * time.Millisecond
-	_, err := svc.get(t.Context(), "https://avatars.githubusercontent.com/u/101", "")
-	if !errors.As(err, new(*busyError)) || !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("get = %v, want a timeout waited on", err)
+	for name, headers := range map[string]bool{"no headers": false, "no body": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			svc := New(nil, nil, stall{headers})
+			if svc.client.Timeout != 5*time.Second {
+				t.Fatalf("timeout = %s, want 5s", svc.client.Timeout)
+			}
+			svc.client.Timeout = 50 * time.Millisecond
+			svc.wait = time.Minute
+			start := time.Now()
+			_, err := svc.get(t.Context(), "https://avatars.githubusercontent.com/u/101", "")
+			var busy *busyError
+			if !errors.As(err, &busy) || !errors.Is(err, context.DeadlineExceeded) || busy.until.Before(start.Add(2*time.Minute)) {
+				t.Fatalf("get = %v, want a timeout waited on for 2 minutes", err)
+			}
+
+			svc = New(nil, nil, stall{headers})
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			defer cancel()
+			if _, err = svc.get(ctx, "https://avatars.githubusercontent.com/u/101", ""); err == nil || errors.As(err, &busy) || !svc.until.IsZero() {
+				t.Fatalf("get the caller gave up on = %v, want its error and no wait", err)
+			}
+		})
 	}
 }
 
@@ -365,6 +437,104 @@ func TestTwoRefreshesAtOnce(t *testing.T) {
 	}
 	if d := attribution.Distance(ann.Color, ben.Color); d < attribution.MinDistance || ann.Picture == "" || ben.Picture == "" {
 		t.Fatalf("ann %s and ben %s are %.3f apart", ann.Color, ben.Color, d)
+	}
+}
+
+// held hands the test a channel for each request, on which it answers.
+type held chan chan *http.Response
+
+func (h held) RoundTrip(r *http.Request) (*http.Response, error) {
+	answer := make(chan *http.Response, 1)
+	select {
+	case h <- answer:
+	case <-r.Context().Done():
+		return nil, r.Context().Err()
+	}
+	select {
+	case resp := <-answer:
+		return resp, nil
+	case <-r.Context().Done():
+		return nil, r.Context().Err()
+	}
+}
+
+// A fetch GitHub fails after a refresh of the same picture stored a new
+// one leaves the new one: no fetch starts while another is under way.
+func TestAFailedFetchKeepsALaterPicture(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	h := make(held)
+	svc := New(e.db, e.svc.bus, h)
+	t.Cleanup(func() { _ = svc.Close() })
+	blue := pngOf(t, color.NRGBA{40, 90, 230, 255})
+	swept, refreshed := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := svc.member(t.Context(), e.ann)
+		swept <- err
+	}()
+	sweep := <-h
+	go func() { refreshed <- svc.Refresh(t.Context(), e.ann) }()
+	select {
+	case refresh := <-h:
+		refresh <- reply(http.StatusOK, nil, blue)
+		if err := <-refreshed; err != nil {
+			t.Fatal(err)
+		}
+		sweep <- reply(http.StatusNotFound, nil, nil)
+	case <-time.After(500 * time.Millisecond):
+		sweep <- reply(http.StatusNotFound, nil, nil)
+		(<-h) <- reply(http.StatusOK, nil, blue)
+		if err := <-refreshed; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := <-swept; err != nil {
+		t.Fatal(err)
+	}
+	if ann, err := e.db.GetMember(t.Context(), e.ann); err != nil || ann.Picture != hash(blue)[:12] {
+		t.Fatalf("ann = %+v %v, want the refreshed picture %s", ann, err, hash(blue)[:12])
+	}
+}
+
+// A 429's Retry-After holds for a fetch that was waiting to ask GitHub
+// while the 429 was on its way: it asks nothing.
+func TestRetryAfterHoldsForAWaitingFetch(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	h := make(held)
+	svc := New(e.db, e.svc.bus, h)
+	t.Cleanup(func() { _ = svc.Close() })
+	done := make(chan error, 2)
+	go func() {
+		_, err := svc.member(t.Context(), e.ann)
+		done <- err
+	}()
+	first := <-h
+	go func() { done <- svc.owner(t.Context(), "octocat", true) }()
+	start := time.Now()
+	limited := reply(http.StatusTooManyRequests, http.Header{"Retry-After": {"3600"}}, nil)
+	pending := 2
+	select {
+	case second := <-h:
+		first <- limited
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		pending--
+		second <- reply(http.StatusServiceUnavailable, nil, nil)
+	case <-time.After(500 * time.Millisecond):
+		first <- limited
+	}
+	for range pending {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if svc.until.Before(start.Add(59 * time.Minute)) {
+		t.Fatalf("GitHub is asked again at %s, want an hour after the 429", svc.until)
+	}
+	if p, err := e.db.OwnerPicture(t.Context(), "octocat"); err != nil || !strings.Contains(p.LastError, "GitHub asked the server to wait") {
+		t.Fatalf("octocat's picture = %+v %v, want no request while GitHub asked to wait", p, err)
 	}
 }
 

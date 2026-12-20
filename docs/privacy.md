@@ -265,10 +265,11 @@ shows ([teams.md](teams.md#attribution)):
 
 These requests carry no credential and no cookie, and the server follows no
 redirect. GitHub sees your server's IP address and which accounts it looks
-up. When GitHub answers `429` or `5xx`, or not at all within 5 seconds, the
-server asks nothing until GitHub's `Retry-After`, or for a minute doubling up
-to an hour. It keeps only a PNG, JPEG, GIF or WebP picture of at most 1 MiB
-and 4096x4096 pixels, by its content. To stop these requests, set
+up. When GitHub answers `429`, `5xx` or `403` with
+`X-RateLimit-Remaining: 0`, or not in full within 5 seconds, the server asks
+nothing until GitHub's `Retry-After` or `X-RateLimit-Reset`, or for a minute
+doubling up to an hour. It keeps only a PNG, JPEG, GIF or WebP picture of at
+most 1 MiB and 4096x4096 pixels, by its content. To stop these requests, set
 `CLOUDFIELD_NO_GITHUB_PICTURES=1` in `/etc/aether/aether-server.env` and
 restart the server. It then leaves `member-pictures` out of `server.info`,
 no longer changes a workspace's icon when its repository changes, and no
