@@ -84,6 +84,15 @@ service Guest {
   // QuiesceHelper refuses the helper new processes and freezes it, so its
   // trees hold still while they are preserved.
   rpc QuiesceHelper(QuiesceHelperRequest) returns (QuiesceHelperReply);
+  // SetHelperFiles replaces the files of a helper's session directory
+  // with the request's: it writes each one whole under its name and
+  // removes a file the request does not name. The helper's sockets and
+  // its other directories stay as they are. A frozen or quiesced helper
+  // takes the files too. INVALID_ARGUMENT reports a file outside the
+  // session directory, one named as a socket of the helper, or files past
+  // the size a start takes; FAILED_PRECONDITION a helper that is being
+  // removed or another incarnation.
+  rpc SetHelperFiles(SetHelperFilesRequest) returns (SetHelperFilesReply);
   // CopyHelperHome copies the regular files of a quiesced helper's
   // conversation directories from its layer into the VM's own
   // directories, following no link on either side. A file goes where the
@@ -467,6 +476,14 @@ message QuiesceHelperRequest {
 }
 
 message QuiesceHelperReply {}
+
+message SetHelperFilesRequest {
+  HelperRef helper = 1;
+  // files are all the files of the helper's session directory.
+  repeated HelperFile files = 2;
+}
+
+message SetHelperFilesReply {}
 
 message CopyHelperHomeRequest {
   HelperRef helper = 1;

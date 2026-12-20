@@ -23,6 +23,7 @@ var vmSlots = slotSystem{
 	place: placeSlot, freeze: freezeSlot, clear: clearSlot, check: checkSlot,
 	upper:   func(s *slot, i int) string { return filepath.Join(dataRoot, s.layers(i), "upper") },
 	dialDir: (*slot).dialDir,
+	files:   writeSlotFiles,
 }
 
 // holderID names a slot's holder in the process table.

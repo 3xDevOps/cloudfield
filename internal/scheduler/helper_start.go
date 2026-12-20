@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -41,6 +42,10 @@ type helperSandbox struct {
 	// cleanAfter is when the next cleanup of the helper's tree may be
 	// tried, after one that could not publish its work.
 	cleanAfter time.Time
+	// filesChanged says the run's session directory was written since the
+	// guest last got it, filesPlaced that the helper is placed and takes
+	// it again, and filesSending that sendHelperFiles runs for it.
+	filesChanged, filesPlaced, filesSending bool
 }
 
 const (
@@ -129,6 +134,11 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	if err != nil {
 		return "", err
 	}
+	// A write from here on is not in what the start reads, and is sent
+	// once the helper is placed.
+	s.mu.Lock()
+	sb.filesChanged = false
+	s.mu.Unlock()
 	files, err := helperFiles(coordDir)
 	if err != nil {
 		return "", err
@@ -198,13 +208,19 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	if err = s.cfg.HelperSlots.MoveHelperSlot(ctx, run.ID, ref.Incarnation, store.HelperPlaced, time.Now().UTC(), store.HelperStarting); err != nil {
 		return fail("record the helper as placed", err)
 	}
+	s.mu.Lock()
+	sb.filesPlaced = true
+	s.sendHelperFilesLocked(entry)
+	s.mu.Unlock()
 	slog.Info("scheduler: subsession runs beside its session", "run", run.ID, "session", sb.host, "place", slot.Place)
 	return id, nil
 }
 
 // helperFiles reads the files of a run's session directory, which a helper
-// gets a copy of as they are at its start: the guest gives a helper no
-// directory of the host.
+// gets a copy of, at its start and after each write: the guest gives a helper no
+// directory of the host. The temporary file of a write is no file of the
+// directory. A file that went between the listing and its read was removed,
+// and that removal has the directory read again.
 func helperFiles(dir string) ([]guest.HelperFile, error) {
 	if dir == "" {
 		return nil, nil
@@ -215,10 +231,13 @@ func helperFiles(dir string) ([]guest.HelperFile, error) {
 	}
 	var files []guest.HelperFile
 	for _, entry := range entries {
-		if entry.Type()&fs.ModeType != 0 {
+		if entry.Type()&fs.ModeType != 0 || coord.TempFile(entry.Name()) {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("scheduler: read the helper's session directory: %w", err)
 		}
