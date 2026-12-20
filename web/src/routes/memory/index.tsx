@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { EmptyState } from '@/components/ui/empty-state'
+import { FailureCallout } from '@/components/ui/failure-callout'
 import { crumbLook } from '@/components/ui/pane-header'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -160,7 +161,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   )
   const tally = useMemo(() => (notes.all ? counts(notes.all, removal.hidden) : undefined), [notes.all, removal.hidden])
   const stale = load.kind === 'ready' && (filterKey(load.filter) !== filterKey(filter) || load.words !== words)
-  const shownLoad: Load = !dated
+  const shownLoad: Load = !dated || load.kind === 'failed'
     ? load
     : history.error
       ? { kind: 'failed', message: history.error }
@@ -409,7 +410,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
                 skeleton={skeleton}
                 listRef={listRef}
                 notice={dated ? (history.partial ? partialHistory : '') : load.kind === 'ready' ? capNotice(load, load.words) : ''}
-                onRetry={dated ? history.retry : () => void notes.readList()}
+                onRetry={!dated ? () => void notes.readList() : load.kind === 'failed' ? refresh : history.retry}
                 onReset={() => {
                   setFilter(allNotes)
                   clearSearch()
@@ -424,10 +425,10 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
               )}
             </>
           ))}
-          {ready && view === 'map' && (
+          {ready && view === 'map' && (load.kind === 'failed' ? <FailureCallout error={load.message} onRetry={() => void notes.readList()} /> : (
             <MemoryHistory key={workspaceID} client={client} workspaceID={workspaceID} revision={notes.all} hidden={removal.hidden}
               selected={open} agents={agentNames} onOpen={openNote} onItems={setMapItems} />
-          )}
+          ))}
           {ready && view === 'brief' && (
             <BriefView brief={notes.brief} knowledge={knowledge} canWrite={canWrite} onOpen={showNote}
               pinner={(id) => (items.find((note) => note.id === id)?.pinned_by === selfID ? 'you' : undefined)}
