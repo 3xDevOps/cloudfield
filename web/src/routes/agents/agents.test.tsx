@@ -543,6 +543,19 @@ describe('Claude Code logins', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Manage logins, 2 logins' }))
   })
 
+  it('keeps a failed agent list read in view while the logins are open', async () => {
+    useStore.getState().setAgentList(useStore.getState().identityKey, [agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_found: true })])
+    vi.mocked(api.agentList).mockRejectedValue(new Error('agent.list: connection refused'))
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
+    mount()
+    await flush()
+    manageLogins()
+    const [alert, ...more] = screen.getAllByRole('alert')
+    expect(more).toHaveLength(0)
+    expect(alert.textContent).toContain('agent.list: connection refused')
+    expect(alert.closest('.hidden')).toBeNull()
+  })
+
   it('shows a Codex subscription window by its server label, never for an API key', async () => {
     const codex = agentInfo({ name: 'codex', display_name: 'Codex', login_found: true, saved_login_kind: 'ChatGPT sign-in' })
     vi.mocked(api.agentList).mockResolvedValue([codex])
