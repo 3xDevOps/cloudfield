@@ -15,7 +15,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { errorSentence } from '@/lib/format'
 import { coarsePointer, useDelayed, useElementSize, useMediaQuery } from '@/lib/hooks'
-import { runLabel, stateLabel, type PresentationState } from '@/lib/status'
+import { endedBadly, runLabel, stateLabel, type PresentationState } from '@/lib/status'
+import type { MergeProposal } from '@/lib/types'
 import { useAnnouncement } from '@/lib/use-announcement'
 import { cn } from '@/lib/utils'
 import { maxSpan, minSpan, presetOf, tickInterval, widerWindow, windowSpan } from '@/routes/board/lanes/axis'
@@ -26,14 +27,16 @@ import { Legend } from '@/routes/board/lanes/legend'
 import { buildLanes, coarseMetrics, fineMetrics, reuseLanes, type LanesModel, type RunLane } from '@/routes/board/lanes/model'
 import { statusChanges } from '@/routes/board/lanes/segments'
 import { useLaneAgents, useLaneHistory } from '@/routes/board/lanes/use-lane-data'
+import { openCard } from '@/routes/board/card-action'
 import { OwnerHidden } from '@/routes/board/empty-board'
 import { useMapRuns, type BoardCard } from '@/routes/board/selectors'
+import { quietToggle, SummaryRow } from '@/routes/board/summary'
 import { useStore } from '@/store'
 import { useOwnerFilter, useStateContext } from '@/store/hooks'
 import { historyBudgetFor, laneEdgeKinds, laneWindows, type LaneEdgeKind, type LaneWindow } from '@/store/lanes'
 import { readFinishedSince, useOlderRuns } from '@/store/run-history'
 import { leftFor } from '@/store/runs'
-import { hiddenByOwner } from '@/store/selectors'
+import { byChange, byWait, hiddenByOwner } from '@/store/selectors'
 
 const phone = '(max-width: 767px)'
 const minute = 60_000
@@ -69,7 +72,9 @@ function WindowControl({ value, custom, onChange }: { value: LaneWindow; custom:
 
 const needsKey = 'section:needs-you'
 
-export function BoardLanes({ agentNames }: { agentNames: Record<string, string> }) {
+/** Home's Lanes view, and the phone's Sessions lanes; Home passes its merge proposals and notices for its summary row. */
+export function BoardLanes({ agentNames, merges, notices }: { agentNames: Record<string, string>; merges?: MergeProposal[]; notices?: ReactNode }) {
+  const navigate = useStore((s) => s.navigate)
   const workspace = useStore((s) => s.activeWorkspace)
   const workspaceName = useStore((s) => s.workspaces[s.activeWorkspace]?.name ?? s.activeWorkspace)
   const allWorkspaces = useStore((s) => s.boardMapAllWorkspaces)
@@ -205,21 +210,21 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
 
   let body
   if (error !== null && total === 0) {
-    body = <div className="p-4"><Callout role="alert" tone="failed" title="Cannot reach the server">{dead ? error : 'Retrying.'}</Callout></div>
+    body = <Callout role="alert" tone="failed" title="Cannot reach the server">{dead ? error : 'Retrying.'}</Callout>
   } else if (loading) {
     body = (
-      <div className="flex flex-col gap-2 p-4">
+      <div className="flex flex-col gap-2">
         <p role="status" className="text-ui-sm text-muted">Loading sessions…</p>
         {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-6" />)}
       </div>
     )
   } else if (visible.length === 0) {
-    body = unread.rows + archivedCount === 0 && hiddenByOwner({ workspace: scope, owner, ctx }) ? <OwnerHidden /> : <p className="p-4 text-ui-sm text-muted">No sessions in this view.</p>
+    body = unread.rows + archivedCount === 0 && hiddenByOwner({ workspace: scope, owner, ctx }) ? <OwnerHidden /> : <p className="text-ui-sm text-muted">No sessions in this view.</p>
   } else {
     body = (
       <>
         {model.inWindow === 0 && (
-          <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-3 text-ui-sm text-muted">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 pb-3 text-ui-sm text-muted">
             {model.hidden > 0 ? (
               <>
                 <p>Only finished sessions ran in {windowWord}.</p>
@@ -233,6 +238,7 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
             )}
           </div>
         )}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-card border border-transparent bg-soft">
         <LanesView
           model={model}
           edges={edges}
@@ -261,6 +267,7 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
           }}
           onNow={() => setEnd(null)}
         />
+        </div>
       </>
     )
   }
@@ -268,7 +275,7 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
   const filtersOn = Number(allWorkspaces && workspace !== '') + Number(showArchived) + prefs.hidden.length + Number(prefs.group === 'owner') + Number(hideFinished)
   const scopeControl = (
     <Select value={scope ? 'workspace' : 'all'} onValueChange={(value) => setAllWorkspaces(value === 'all')}>
-      <SelectTrigger id="lanes-scope" aria-label={compact ? undefined : 'Lanes workspace scope'} className={compact ? 'w-full' : 'w-40'}><SelectValue /></SelectTrigger>
+      <SelectTrigger id="lanes-scope" aria-label={compact ? undefined : 'Lanes workspace scope'} className={compact ? 'w-full' : 'h-7 w-auto max-w-40'}><SelectValue /></SelectTrigger>
       <SelectContent>
         {workspace && <SelectItem value="workspace">{workspaceName}</SelectItem>}
         <SelectItem value="all">All workspaces</SelectItem>
@@ -276,14 +283,14 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
     </Select>
   )
   const archivedControl = (archivedCount > 0 || showArchived) && (
-    <Button variant="ghost" size="sm" aria-pressed={showArchived} onClick={() => setShowArchived(!showArchived)}>
-      {showArchived ? 'Back to Finished' : `Archived (${archivedCount})`}
+    <Button variant="ghost" size="sm" className={quietToggle} aria-pressed={showArchived} onClick={() => setShowArchived(!showArchived)}>
+      {showArchived ? 'Back to Finished' : `Show archived (${archivedCount})`}
     </Button>
   )
   const showControl = (
     <Menu>
       <MenuTrigger asChild>
-        <Button variant="ghost" size="sm">Show</Button>
+        <Button variant="ghost" size="sm" className="font-normal text-muted">Show</Button>
       </MenuTrigger>
       <MenuContent align="start">
         {laneEdgeKinds.map((kind) => (
@@ -307,7 +314,7 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
   )
   const groupControl = (
     <Select value={prefs.group} onValueChange={(value) => setLaneGroup(value === 'owner' ? 'owner' : 'status')}>
-      <SelectTrigger id="lanes-group" aria-label={compact ? undefined : 'Group lanes by'} className={compact ? 'w-full' : 'w-28'}><SelectValue /></SelectTrigger>
+      <SelectTrigger id="lanes-group" aria-label={compact ? undefined : 'Group lanes by'} className={compact ? 'w-full' : 'h-7 w-auto'}><SelectValue /></SelectTrigger>
       <SelectContent>
         <SelectItem value="status">By status</SelectItem>
         <SelectItem value="owner">By owner</SelectItem>
@@ -316,82 +323,93 @@ export function BoardLanes({ agentNames }: { agentNames: Record<string, string> 
   )
 
   return (
-    <section ref={sizeRef} aria-label="Session lanes view" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className="flex flex-wrap items-center gap-2 border-b border-seam px-4 py-2">
-        <h2 className={cn('text-ui-sm font-medium', compact && 'sr-only')}>Sessions <span className="text-muted tabular-nums">{model.inWindow}</span></h2>
-        {compact ? (
-          <>
-            <WindowControl value={preset} custom={custom !== null} onChange={choose} />
-            <PhoneFilters
-              filtersOn={filtersOn}
-              onReset={() => {
-                setLaneFinishedHidden(scope, false)
-                setLaneFinishedHidden(workspace, false)
-                setAllWorkspaces(false)
-                setShowArchived(false)
-                setLaneHidden([])
-                setLaneGroup('status')
-              }}
-            >
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="lanes-scope">Workspace</Label>
-                {scopeControl}
-              </div>
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="lanes-group">Group</Label>
-                {groupControl}
-              </div>
-              {(archivedCount > 0 || showArchived) && (
-                <SwitchRow id="lanes-archived" label={`Archived (${archivedCount})`} checked={showArchived} onChange={setShowArchived} />
-              )}
-              <fieldset className="flex flex-col gap-1">
-                <legend className="mb-1 text-ui-sm text-muted">Show</legend>
-                <SwitchRow id="lanes-finished" label="Finished sessions" checked={!hideFinished} disabled={showArchived} onChange={(checked) => setLaneFinishedHidden(scope, !checked)} />
-                {laneEdgeKinds.map((kind) => (
-                  <label key={kind} className="flex min-h-11 cursor-pointer items-center gap-2 text-ui">
-                    <Checkbox checked={!hidden.has(kind)} onCheckedChange={(checked) => setLaneHidden(checked === true ? prefs.hidden.filter((k) => k !== kind) : [...prefs.hidden, kind])} />
-                    {edgeWords[kind]}
-                  </label>
-                ))}
-              </fieldset>
-            </PhoneFilters>
-          </>
-        ) : (
-          <>
-            {scopeControl}
-            {archivedControl}
-            <WindowControl value={preset} custom={custom !== null} onChange={choose} />
-            {showControl}
-            {groupControl}
-            {finishedControl}
-            <Legend />
-          </>
-        )}
-        {!following && <Button variant="secondary" size="sm" onClick={() => setEnd(null)}>Now</Button>}
-        {history.loading && !loadingMore && <span role="status" className="text-ui-sm text-muted">Loading history…</span>}
-        {(loadingMore || (!history.loading && history.capped)) && (
-          // One item, so the label and its button wrap together; on a phone it takes a row of its own.
-          <span className={cn('flex items-center gap-2', compact && 'basis-full')}>
-            <span className="text-ui-sm text-muted">Older history not loaded</span>
-            {/* Both labels share one cell, so the toolbar does not move while the read runs. */}
-            <Button variant="secondary" size="sm" disabled={loadingMore} onClick={() => { setMore(true); history.more() }}>
-              <span className="grid">
-                <span aria-hidden={loadingMore} className={cn('[grid-area:1/1]', loadingMore && 'invisible')}>Load more</span>
-                <span aria-hidden={!loadingMore} className={cn('[grid-area:1/1]', !loadingMore && 'invisible')}>Loading…</span>
-              </span>
-            </Button>
-            {loadingMore && <span role="status" className="sr-only">Loading older history…</span>}
-          </span>
-        )}
-      </header>
+    <section aria-label="Session lanes view" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex shrink-0 flex-col gap-3 px-4 pt-3 pb-3">
+        <SummaryRow
+          needsYou={visible.filter((card) => card.group === 'needs-you').sort(byWait)}
+          merges={merges}
+          failed={visible.filter((card) => endedBadly(card.state)).sort(byChange)}
+          working={visible.filter((card) => card.group === 'working' && card.state !== 'paused').length}
+          paused={visible.filter((card) => card.state === 'paused').length}
+          onPick={(card) => (card.group === 'needs-you' ? openCard(card, navigate) : navigate('run', { runId: card.run.id }))}
+        >
+          <h2 className={cn('text-ui-sm text-muted @max-5xl:sr-only', compact && 'sr-only')}>Sessions <span className="tabular-nums">{model.inWindow}</span></h2>
+          {compact ? (
+            <>
+              <WindowControl value={preset} custom={custom !== null} onChange={choose} />
+              <PhoneFilters
+                filtersOn={filtersOn}
+                onReset={() => {
+                  setLaneFinishedHidden(scope, false)
+                  setLaneFinishedHidden(workspace, false)
+                  setAllWorkspaces(false)
+                  setShowArchived(false)
+                  setLaneHidden([])
+                  setLaneGroup('status')
+                }}
+              >
+                <div className="flex flex-col gap-1">
+                  <Label htmlFor="lanes-scope">Workspace</Label>
+                  {scopeControl}
+                </div>
+                <div className="flex flex-col gap-1">
+                  <Label htmlFor="lanes-group">Group</Label>
+                  {groupControl}
+                </div>
+                {(archivedCount > 0 || showArchived) && (
+                  <SwitchRow id="lanes-archived" label={`Archived (${archivedCount})`} checked={showArchived} onChange={setShowArchived} />
+                )}
+                <fieldset className="flex flex-col gap-1">
+                  <legend className="mb-1 text-ui-sm text-muted">Show</legend>
+                  <SwitchRow id="lanes-finished" label="Finished sessions" checked={!hideFinished} disabled={showArchived} onChange={(checked) => setLaneFinishedHidden(scope, !checked)} />
+                  {laneEdgeKinds.map((kind) => (
+                    <label key={kind} className="flex min-h-11 cursor-pointer items-center gap-2 text-ui">
+                      <Checkbox checked={!hidden.has(kind)} onCheckedChange={(checked) => setLaneHidden(checked === true ? prefs.hidden.filter((k) => k !== kind) : [...prefs.hidden, kind])} />
+                      {edgeWords[kind]}
+                    </label>
+                  ))}
+                </fieldset>
+              </PhoneFilters>
+            </>
+          ) : (
+            <>
+              {archivedControl}
+              {showControl}
+              {finishedControl}
+              <Legend />
+              {groupControl}
+              {scopeControl}
+              <WindowControl value={preset} custom={custom !== null} onChange={choose} />
+            </>
+          )}
+          {!following && <Button variant="secondary" size="sm" onClick={() => setEnd(null)}>Now</Button>}
+          {history.loading && !loadingMore && <span role="status" className="text-ui-sm text-muted">Loading history…</span>}
+          {(loadingMore || (!history.loading && history.capped)) && (
+            // One item, so the label and its button wrap together; on a phone it takes a row of its own.
+            <span className={cn('flex items-center gap-2', compact && 'basis-full')}>
+              <span className="text-ui-sm text-muted">Older history not loaded</span>
+              {/* Both labels share one cell, so the toolbar does not move while the read runs. */}
+              <Button variant="secondary" size="sm" disabled={loadingMore} onClick={() => { setMore(true); history.more() }}>
+                <span className="grid">
+                  <span aria-hidden={loadingMore} className={cn('[grid-area:1/1]', loadingMore && 'invisible')}>Load more</span>
+                  <span aria-hidden={!loadingMore} className={cn('[grid-area:1/1]', !loadingMore && 'invisible')}>Loading…</span>
+                </span>
+              </Button>
+              {loadingMore && <span role="status" className="sr-only">Loading older history…</span>}
+            </span>
+          )}
+        </SummaryRow>
+        {notices}
+      </div>
       {history.error && (
-        <div className="shrink-0 px-4 pt-3">
+        <div className="shrink-0 px-4 pb-3">
           <Callout role="alert" tone="failed" title="Session history" actions={<Button variant="secondary" size="sm" onClick={history.retry}>Retry</Button>}>
             {history.error}
           </Callout>
         </div>
       )}
-      {body}
+      {/* The lanes measure this box, inside the page's gutters, so the track ends where the well does. */}
+      <div ref={sizeRef} className="mx-4 mb-4 flex min-h-0 min-w-0 flex-1 flex-col">{body}</div>
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{announcement}</span>
     </section>
   )

@@ -1,6 +1,6 @@
-// Only a real browser shows the hover-revealed action above the card's
-// stretched open target, and a real server takes the reply it sends. A
-// finished card's Resume shows without hover.
+// Only a real browser shows the card's action above its stretched open
+// target, and a real server takes the reply it sends. Both a Needs you
+// card's answer and a finished card's Resume show without hover.
 
 import { plantEnded } from './ended-session'
 import { expect, test } from './fixtures'
@@ -47,11 +47,9 @@ test('an idle agent stays in Working until it asks, then takes a reply from its 
   runCoordCLI(run.id, ['report', '--outcome', 'needs-input', '--summary', 'Which suite next?', '--idempotency-key', 'board-question'])
   const card = column('Needs you')
   await expect(card.getByText('Agent asks: Which suite next?')).toBeVisible({ timeout: 30_000 })
-  await expect(card.getByRole('img', { name: 'Needs you' })).toBeVisible()
 
   const reply = card.getByRole('button', { name: 'Reply' })
-  await expect(reply).toBeHidden()
-  await card.hover()
+  await expect(reply).toBeInViewport()
   await reply.click()
   const composer = page.getByRole('dialog', { name: `Reply to ${task}` })
   await composer.getByRole('textbox', { name: 'Message to the agent' }).fill('carry on with the tests')

@@ -147,7 +147,8 @@ Every main panel starts with a toolbar: `--toolbar-height` (44px), padding 0 8px
    most 160px with an ellipsis and its whole name in a tooltip, then a quiet " / ". The last crumb is the page or
    session title in `--text` at weight 500, and the page's `h1`. A parent crumb that drops out of sight leaves the tab
    order too. A page's one quiet line (a scope such as "Workspace settings", or a connection problem) follows the
-   title in `text-ui-sm` `--icon-faint` and truncates before it.
+   title, or the view switch where the page has one, so the switch never moves; it is `text-ui-sm` `--icon-faint`
+   and truncates before the title.
 3. The state badge, on a session ([status-identity.md](status-identity.md#state-badge)).
 4. A view switch, on a page with several views: a segmented control right after the crumbs. Each page's views are in
    [screens.md](screens.md).
@@ -225,7 +226,9 @@ Pick the template that matches the job, then fill it. Rows, cards and dialogs ar
   ([forms.md](forms.md#fields)), then the filters ([controls.md](controls.md#filtering-a-list)), then, at the trailing
   end, the count while filtering ("3 of 9"). The page's actions stay in the toolbar.
 - **Workspace scope.** A page whose content belongs to one workspace starts its crumbs with the workspace, as Home
-  does; a page about you, the server or every workspace does not.
+  does; a page about you, the server or every workspace does not. On Home that crumb is the workspace switcher in the
+  crumb's look: the workspace icon, the name and an up-down chevron, no count. It opens the switcher's menu, so a person
+  can change workspace while the sidebar is hidden.
 
 ## Workbench
 
@@ -271,8 +274,9 @@ Under 768px of window width the app takes its phone layout.
 - Needs you's [count](status-identity.md#needs-you-count) sits on the top right corner of its icon, over 99
   reading 99+. A tab with something unread (an Assistant reply, an update under More) shows the 8 by 2px unread stroke
   there instead ([status-identity.md](status-identity.md#unread)).
-- **Pages** start with a 52px header row (workspace chip, Search, owner filter) over the page title in
-  `text-page-title`.
+- **Pages** start with a 52px header row (the workspace switcher, Search, then the page's actions, such as the owner
+  filter on Home and Sessions) over the page title in `text-page-title`, with the page's view switch at the title's
+  right.
 - **More** is a bottom sheet: the workspace switcher with its counts, Search, every page as a 52px tile in two columns
   (`bg-soft` with `shadow-button`, the current page `bg-selection`), server pages for admins among them, the update
   line, then your account button, whose menu holds your servers and your team.

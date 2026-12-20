@@ -99,5 +99,5 @@ export function bundleWords(edge: LaneEdge, nameOf: NameOf, time: string): strin
     `${items.length === 1 ? 'Message' : `${items.length} messages`} from ${senders} to ${recipients}`,
     time,
     unacked > 0 && `${unacked} not acknowledged`,
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' / ')
 }

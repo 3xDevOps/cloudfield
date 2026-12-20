@@ -116,7 +116,8 @@ describe('Needs you tab', () => {
 
     useStore.setState({ capabilities: { gateway: 'local', methods: ['run.list', 'run.launch'], ws: ['events'], local: [] } })
     render(<AppShell />)
-    expect(screen.queryByRole('button', { name: /^Needs you(, \d+ waiting)?$/ })).toBeNull()
+    // Home's own Needs you column folds from a button of that name; the shell's button is outside the page.
+    expect(screen.queryAllByRole('button', { name: /^Needs you(, \d+ waiting)?$/ }).filter((button) => !button.closest('main'))).toEqual([])
   })
 })
 

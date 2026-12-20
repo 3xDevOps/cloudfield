@@ -45,7 +45,7 @@ test('the Board counts every finished row and reads older ones on request', asyn
   await expect(older).toHaveText('Show older (861)')
   await expect(finished.getByRole('heading', { name: /^Finished\s*1161$/ })).toBeVisible()
 
-  await finished.getByRole('button', { name: 'Archived (60)' }).click()
+  await finished.getByRole('button', { name: 'Show archived (60)' }).click()
   await expect(finished.getByRole('heading', { name: /^Archived\s*60$/ })).toBeVisible()
   await expect(finished.getByRole('article').filter({ hasText: 'Retire the ledger export shim v60' })).toBeVisible()
   await expect(finished.getByRole('button', { name: 'Back to Finished' })).toBeVisible()

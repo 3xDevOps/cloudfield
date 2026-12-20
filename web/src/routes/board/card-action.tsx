@@ -27,6 +27,15 @@ export function cardAction(card: BoardCard, resumes = false): PrimaryAction | un
   return resumes && opensOnly(action) ? undefined : action
 }
 
+const reviewAction: PrimaryAction = { kind: 'open', label: 'Review' }
+
+/** The one action a Home card or row shows beside Resume: what waits on you, else Review or Open, unless Resume takes its place. */
+export function homeAction(card: BoardCard, resumes: boolean): PrimaryAction | undefined {
+  if (card.group === 'needs-you') return cardAction(card, resumes)
+  if (resumes) return undefined
+  return card.group === 'review' ? reviewAction : openAction
+}
+
 /** Resume for a session's row, which a refusal toasts in the server's words. */
 export function useRowResume(run: RunRecord): { label: string; busy: boolean; act: () => void } {
   const resume = useResumeRun()
@@ -139,6 +148,7 @@ export function CardActionButton({
 
   return (
     <Button
+      variant={card.group === 'needs-you' ? 'primary' : 'secondary'}
       size="card"
       data-card-action={action.kind}
       onClick={() => {

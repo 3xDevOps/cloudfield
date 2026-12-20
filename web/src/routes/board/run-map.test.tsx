@@ -254,7 +254,7 @@ it('zooms from the Runs strip around the canvas center and fits back into view',
   const initial = { x: 20, y: 30, zoom: 0.8 }
   seedCamera(initial)
   render(<RunMap cards={[card()]} scope={workspace.id} agentNames={{}} />)
-  const header = screen.getByRole('heading', { name: 'Sessions 1' }).closest('header')!
+  const header = screen.getByRole('group', { name: 'Map camera' })
   fireEvent.click(within(header).getByRole('button', { name: 'Zoom in' }))
   expectCamera({
     x: width / 2 - (width / 2 - initial.x) * 1.2,
@@ -345,6 +345,19 @@ it('opens a wide family on a phone at 100% with its parent in view', () => {
   expect(root.right).toBeLessThanOrEqual(bounds.right)
 })
 
+it('names the model and workspace on a card, where a touch screen can read them', () => {
+  render(<RunMap cards={[{ ...card({ model: 'opus' }), workspaceName: 'website' }]} scope={workspace.id} agentNames={{}} />)
+  expect(within(screen.getByRole('article')).getByText('opus / website')).toBeDefined()
+})
+
+it('draws a card’s overlap count without its word, so the fixed card keeps it beside the badge and action', () => {
+  const mine = card({ id: 'run_a' })
+  const other = card({ id: 'run_b', task: 'other' })
+  useStore.setState({ runs: { run_a: mine.run, run_b: other.run }, overlaps: { run_a: [{ run_id: 'run_b', member_id: alice.id, files: ['a.ts'] }] } })
+  render(<RunMap cards={[mine, other]} scope={workspace.id} agentNames={{}} />)
+  expect(within(screen.getByRole('button', { name: '1 overlap' })).getByText('overlap').className).toBe('sr-only')
+})
+
 it('shows the empty message with no runs, including after a filter removes every run', () => {
   const view = render(<RunMap cards={[]} scope={workspace.id} agentNames={{}} />)
   expect(screen.getByText('No sessions in this view.')).toBeDefined()
@@ -379,7 +392,7 @@ it('folds a family to its parent, keeps the fold, and marks hidden child runs th
   expect(rootBox().top).toBeCloseTo(before.top, 6)
   expect(useStore.getState().boardMapFolded).toEqual({ [rootKey]: true })
   const expand = screen.getByRole('button', { name: 'Expand the subsessions of coordinate checkout, 2 hidden' })
-  expect(expand.textContent).toBe('+2 · 1 need you')
+  expect(expand.textContent).toBe('+2 / 1 need you')
   expect(screen.getByRole('heading', { name: 'Sessions 3' })).toBeDefined()
   fireEvent.click(expand)
   expect(screen.getAllByRole('article')).toHaveLength(3)

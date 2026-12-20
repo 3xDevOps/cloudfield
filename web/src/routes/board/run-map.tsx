@@ -4,12 +4,15 @@ import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode } from 'reac
 import { Button } from '@/components/ui/button'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { cn, focusRing } from '@/lib/utils'
-import { MapHeader } from '@/routes/board/map-header'
+import { endedBadly } from '@/lib/status'
 import { layoutRunMap, mapMetrics, runKey, type RunMapLayout } from '@/routes/board/map-layout'
 import { MapWorld } from '@/routes/board/map-world'
+import type { MergeProposal } from '@/lib/types'
 import type { MapCard } from '@/routes/board/selectors'
+import { SummaryRow } from '@/routes/board/summary'
 import { useMapMotion } from '@/routes/board/use-map-motion'
 import { useStore } from '@/store'
+import { byChange, byWait } from '@/store/selectors'
 import { maxBoardMapZoom, minBoardMapZoom, normalizeBoardMapViewport, type BoardMapViewport } from '@/store/ui'
 
 const controls = 'button:not([data-card-open]), a, input, select, textarea, [role="button"], [contenteditable], [data-slot="card-controls"]'
@@ -20,6 +23,8 @@ type MapProps = {
   scope: string
   agentNames: Record<string, string>
   actions?: ReactNode
+  merges?: MergeProposal[]
+  notices?: ReactNode
   empty?: ReactNode
   /** The server holds sessions in scope that `cards` leave out, `failedLeft` of which ended failed or interrupted. */
   partial?: boolean
@@ -41,7 +46,7 @@ export function RunMap({ cards, ...props }: MapProps & { cards: MapCard[] }) {
   return <MapViewport key={props.scope} layout={layout} cards={cards} {...props} />
 }
 
-function MapViewport({ layout, cards, scope, agentNames, actions, empty, partial, failedLeft }: MapProps & { layout: RunMapLayout; cards: MapCard[] }) {
+function MapViewport({ layout, cards, scope, agentNames, actions, merges, notices, empty, partial, failedLeft }: MapProps & { layout: RunMapLayout; cards: MapCard[] }) {
   const setSavedViewport = useStore((s) => s.setBoardMapViewport)
   const setFolded = useStore((s) => s.setBoardMapFolded)
   const [viewport, setViewport] = useState<BoardMapViewport>(() =>
@@ -277,22 +282,20 @@ function MapViewport({ layout, cards, scope, agentNames, actions, empty, partial
   const labelScale = Math.min(8, Math.max(1, 0.9 / viewport.zoom))
 
   return (
-    <section aria-label="Workspace session map" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <MapHeader
-        cards={cards}
-        partial={partial}
+    <section aria-label="Workspace session map" className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-4 pt-3 pb-4">
+      <SummaryRow
+        needsYou={cards.filter((card) => card.group === 'needs-you').sort(byWait)}
+        merges={merges}
+        failed={cards.filter((card) => endedBadly(card.state)).sort(byChange)}
         failedLeft={failedLeft}
-        actions={actions}
-        onReveal={reveal}
-        camera={
-          <div role="group" aria-label="Map camera" className="flex items-center gap-1">
-            <Button variant="ghost" size="icon-sm" label="Zoom out" disabled={viewport.zoom <= minBoardMapZoom} onClick={() => zoomAt(1 / 1.2)}><Minus /></Button>
-            <output aria-label="Map zoom" className="min-w-10 text-center text-ui-sm text-muted tabular-nums">{Math.round(viewport.zoom * 100)}%</output>
-            <Button variant="ghost" size="icon-sm" label="Zoom in" disabled={viewport.zoom >= maxBoardMapZoom} onClick={() => zoomAt(1.2)}><Plus /></Button>
-            <Button variant="ghost" size="sm" onClick={() => fit()} aria-label="Fit map to view">Fit</Button>
-          </div>
-        }
-      />
+        working={cards.filter((card) => card.group === 'working' && card.state !== 'paused').length}
+        paused={cards.filter((card) => card.state === 'paused').length}
+        onPick={(card) => reveal(runKey(card))}
+      >
+        <h2 className="text-ui-sm text-muted">Sessions <span className="tabular-nums">{cards.length}{partial && ' shown'}</span></h2>
+        {actions}
+      </SummaryRow>
+      {notices}
       <p id={instructionsId} className="sr-only">
         Drag the canvas or use the arrow keys to pan. Scroll to pan; Control or Command plus scroll zooms around the pointer.
         On touch screens, drag to pan or pinch to zoom. Plus and minus zoom; Home or zero fits all sessions. Tab reaches each session and its controls.
@@ -306,7 +309,7 @@ function MapViewport({ layout, cards, scope, agentNames, actions, empty, partial
         aria-label="Map canvas"
         aria-describedby={instructionsId}
         tabIndex={0}
-        className={cn(focusRing, 'relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden bg-chrome outline-offset-[-2px]', dragging ? 'cursor-grabbing select-none' : 'cursor-grab')}
+        className={cn(focusRing, 'relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden rounded-card border border-transparent bg-chrome ring-1 ring-text/3 outline-offset-[-2px] ring-inset', dragging ? 'cursor-grabbing select-none' : 'cursor-grab')}
         onPointerDownCapture={pointerDown}
         onPointerMoveCapture={pointerMove}
         onPointerUpCapture={pointerEnd}
@@ -349,6 +352,12 @@ function MapViewport({ layout, cards, scope, agentNames, actions, empty, partial
           } as CSSProperties}
         >
           <MapWorld layout={layout} agentNames={agentNames} ghosts={ghosts} onFold={fold} fadeGhost={fadeGhost} />
+        </div>
+        <div role="group" aria-label="Map camera" className="absolute right-3 bottom-3 z-20 flex items-center gap-0.5 rounded-panel bg-raised p-0.5 shadow-overlay">
+          <Button variant="ghost" size="icon-sm" label="Zoom out" disabled={viewport.zoom <= minBoardMapZoom} onClick={() => zoomAt(1 / 1.2)}><Minus /></Button>
+          <output aria-label="Map zoom" className="min-w-10 text-center text-ui-sm text-muted tabular-nums">{Math.round(viewport.zoom * 100)}%</output>
+          <Button variant="ghost" size="icon-sm" label="Zoom in" disabled={viewport.zoom >= maxBoardMapZoom} onClick={() => zoomAt(1.2)}><Plus /></Button>
+          <Button variant="ghost" size="header" onClick={() => fit()} aria-label="Fit map to view">Fit</Button>
         </div>
       </div>
     </section>

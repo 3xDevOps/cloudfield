@@ -1,4 +1,5 @@
 import { memo, useMemo, useRef } from 'react'
+import { modeLabel } from '@/components/launch/modes'
 import { ProtectedMark } from '@/components/protected-mark'
 import { Slot } from '@/components/slots'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
@@ -6,12 +7,14 @@ import { Avatar } from '@/components/ui/avatar'
 import { Card, CardControls, CardTitle } from '@/components/ui/card'
 import { Popover, PopoverAnchor } from '@/components/ui/popover'
 import { RelativeTime } from '@/components/ui/relative-time'
+import { Shimmer } from '@/components/ui/shimmer'
 import { StateBadge, StatusMark, type Tone } from '@/components/ui/status-dot'
+import { Tooltip } from '@/components/ui/tooltip'
 import { useCanResume } from '@/lib/resume'
 import { groupLabel, markOf, runLabel, stateLabel, stateTitle, stateWords, toneOf } from '@/lib/status'
 import { useClock } from '@/lib/clock'
 import { cn } from '@/lib/utils'
-import { CardActionButton, cardAction, ReplyComposer, ResumeButton, setReplying, useReply } from '@/routes/board/card-action'
+import { CardActionButton, homeAction, ReplyComposer, ResumeButton, setReplying, useReply } from '@/routes/board/card-action'
 import type { BoardCard } from '@/routes/board/selectors'
 import { useStore } from '@/store'
 import { diffTotals, notCurrentLine } from '@/store/diff'
@@ -20,101 +23,138 @@ import { childRunsText, type TreeSummary } from '@/store/selectors'
 /** Indents a wide card's description and footer under its title, past the 14px glyph and 12px gap. */
 export const wideIndent = '@min-[365px]:pl-6.5'
 
-export const RunCard = memo(function RunCard({ card, agentName }: {
-  card: BoardCard
-  agentName?: string
-}) {
+/** What a Home card, list row and map card say about one session, read the same way for all three. */
+export function useSessionFacts(card: BoardCard) {
   const { run } = card
-  const navigate = useStore((s) => s.navigate)
-  const snapshot = useStore((s) => s.diffs[run.id]?.snapshots[0])
-  const totals = useMemo(() => diffTotals(snapshot?.files), [snapshot])
-  const replying = useReply((s) => s.reply?.runId === run.id)
-  const cardRef = useRef<HTMLElement>(null)
+  const now = useClock()
   const resumes = useCanResume(run)
-  const action = cardAction(card, resumes)
+  const mine = useStore((s) => s.info?.member.id === run.member_id)
   const needsYou = card.group === 'needs-you'
-  const title = runLabel(run)
   const state = needsYou && !card.needsYou ? 'needs-you' : card.state
   const asking = !card.needsYou && card.childRuns ? card.children[0] : undefined
   const reason = asking ? `${runLabel(asking.run)}: ${asking.reason}` : card.reason
   const wait = asking ? undefined : card.wait
-  const now = useClock()
   const words = stateWords({ state, reason: asking ? reason : card.reason, cause: card.cause, wait }, undefined, now)
   const label = needsYou ? stateLabel[state] : words.label
   const detail = needsYou ? reason : words.detail
-  const description = detail && detail !== label ? detail : undefined
-  const owner = card.owner?.display_name ?? run.member_id
   const since = needsYou ? (asking?.since ?? card.since) : run.stateChangedAt
+  return {
+    title: runLabel(run),
+    label,
+    tone: toneOf({ state, wait }),
+    mark: markOf({ state, cause: card.cause }),
+    description: detail && detail !== label ? detail : undefined,
+    live: state === 'working',
+    since,
+    sentence: stateTitle({ state, reason, next: card.next, cause: card.cause, wait }, since, now),
+    action: homeAction(card, resumes),
+    resumes,
+    owner: mine ? undefined : { name: card.owner?.display_name ?? run.member_id, color: card.owner?.color },
+  }
+}
+
+/** The badge repeats nothing: not its column's name, nor the name of the sub-group it sits in. */
+export function addsToGroup(card: BoardCard, label: string, repeats?: string): boolean {
+  return label !== groupLabel[card.group] && label !== repeats
+}
+
+/** The agent's logo, named, with its mode and model on hover. */
+export function SessionAgent({ card, agentName, colored = false, className }: { card: BoardCard; agentName?: string; colored?: boolean; className?: string }) {
+  const { run } = card
+  const name = agentName ?? run.harness
+  return (
+    <Tooltip content={[name, modeLabel(run.mode), run.model].filter(Boolean).join(' / ')}>
+      {/* Above the card's open overlay, so the pointer reaches its tooltip. */}
+      <span role="img" aria-label={name} className={cn('relative z-10 flex shrink-0 items-center', className)}>
+        <AgentGlyph agent={run.harness} colored={colored} className="size-3.25" />
+      </span>
+    </Tooltip>
+  )
+}
+
+/** The size of a session's changes: `+a -d` with a zero count left out, the file count of a diff too large to count, or why it is not current. */
+export function SessionChanges({ runId, className }: { runId: string; className?: string }) {
+  const snapshot = useStore((s) => s.diffs[runId]?.snapshots[0])
+  const totals = useMemo(() => diffTotals(snapshot?.files), [snapshot])
+  const now = useClock()
+  if (snapshot?.notCurrent) {
+    return <span className={cn('shrink-0 text-state-failed', className)} title={notCurrentLine(snapshot.notCurrent, now)}>Diff not current</span>
+  }
+  if (snapshot?.truncated) return <span className={cn('shrink-0 tabular-nums', className)}>{snapshot.files.length} files</span>
+  if (!totals || totals.additions + totals.deletions === 0) return null
+  return (
+    <span className={cn('flex shrink-0 gap-1.25 tabular-nums', className)}>
+      {totals.additions > 0 && <span className="text-diff-add">+{totals.additions}</span>}
+      {totals.deletions > 0 && <span className="text-diff-del">−{totals.deletions}</span>}
+    </span>
+  )
+}
+
+/** The action a card or row shows, then Resume where the session can resume. */
+export function SessionActions({ card, facts, onReply }: { card: BoardCard; facts: ReturnType<typeof useSessionFacts>; onReply: () => void }) {
+  return (
+    <>
+      {facts.action && (
+        <CardControls className="shrink-0">
+          <CardActionButton card={card} action={facts.action} onReply={onReply} />
+        </CardControls>
+      )}
+      {facts.resumes && (
+        <CardControls className="shrink-0">
+          <ResumeButton run={card.run} size="card" />
+        </CardControls>
+      )}
+    </>
+  )
+}
+
+export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
+  card: BoardCard
+  agentName?: string
+  /** The sub-group the card sits in, whose name its badge would repeat. */
+  repeats?: string
+}) {
+  const { run } = card
+  const navigate = useStore((s) => s.navigate)
+  const replying = useReply((s) => s.reply?.runId === run.id)
+  const cardRef = useRef<HTMLElement>(null)
+  const facts = useSessionFacts(card)
+  const needsYou = card.group === 'needs-you'
 
   return (
     <Popover open={replying} onOpenChange={(open) => setReplying(run.id, open)}>
       <PopoverAnchor asChild>
-        <Card
-          ref={cardRef}
-          data-run-id={run.id}
-          raised
-          selected={replying}
-          className="@container"
-        >
-          <div className="flex items-start gap-3">
-            <AgentGlyph agent={run.harness} colored className="mt-0.75" />
-            <CardTitle onOpen={() => navigate('run', { runId: run.id })}>{title}</CardTitle>
-            {run.protected && <ProtectedMark className="mt-1.5" />}
+        <Card ref={cardRef} data-run-id={run.id} selected={replying}>
+          <div className="flex items-start gap-2">
+            <SessionAgent card={card} agentName={agentName} colored className="h-5" />
+            <CardTitle onOpen={() => navigate('run', { runId: run.id })}>{facts.title}</CardTitle>
+            {run.protected && <ProtectedMark className="mt-1" />}
           </div>
-          {description && (
-            <p className={cn('mt-0.5 text-ui-sm break-words', wideIndent, needsYou ? 'text-text' : 'text-muted', card.group === 'working' ? 'line-clamp-1' : 'line-clamp-2')}>
-              {description}
-            </p>
-          )}
-          <div className={cn('mt-2 flex min-h-4 min-w-0 flex-wrap items-center gap-2 text-ui-sm text-muted', wideIndent)}>
-            <span
-              className="flex min-w-0 flex-1 items-center gap-1.5"
-              title={stateTitle({ state, reason, next: card.next, cause: card.cause, wait }, since, now)}
-            >
-              {/* Under the Working column a Working badge only repeats the column's name. */}
-              {(card.group !== 'working' || label !== groupLabel.working) && <StateBadge tone={toneOf({ state, wait })} mark={markOf({ state, cause: card.cause })} label={label}>{label}</StateBadge>}
-              <span className="min-w-0 truncate">
-                <RelativeTime compact at={since} className="tabular-nums" />
-                {card.workspaceName && <> · <span>{card.workspaceName}</span></>}
-              </span>
-            </span>
-            <span className="sr-only @min-[365px]:not-sr-only @min-[365px]:max-w-40 @min-[365px]:shrink-0 @min-[365px]:truncate">
-              {agentName ?? run.harness}
-            </span>
-            {card.childRuns && <ChildRunCounts summary={card.childRuns} />}
-            <Avatar name={owner} color={card.owner?.color} />
-            {snapshot?.notCurrent ? (
-              <span className="shrink-0 text-state-failed" title={notCurrentLine(snapshot.notCurrent, now)}>Diff not current</span>
-            ) : snapshot?.truncated ? (
-              <span className="shrink-0 tabular-nums">{snapshot.files.length} files</span>
-            ) : (
-              totals && (
-                <span className="shrink-0 tabular-nums">
-                  <span className="text-diff-add">+{totals.additions}</span>{' '}
-                  <span className="text-diff-del">−{totals.deletions}</span>
-                </span>
-              )
-            )}
-            <CardControls className="shrink-0 empty:hidden">
-              <Slot name="card:meta" run={run} />
-            </CardControls>
-            {action && (
-              <CardControls className="-my-1 hidden shrink-0 group-focus-within/card:flex group-hover/card:flex coarse:my-0 coarse:flex">
-                <CardActionButton card={card} action={action} onReply={() => setReplying(run.id, true)} />
+          {facts.description && (facts.live ? <Shimmer text={facts.description} className="block truncate pl-5.25 text-ui-sm" /> : (
+            <p className={cn('pl-5.25 text-ui-sm break-words', needsYou ? 'line-clamp-2 text-text' : 'truncate text-muted')}>{facts.description}</p>
+          ))}
+          <div className="mt-0.5 flex min-h-6.5 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-5.25 text-ui-sm text-icon-faint">
+            {addsToGroup(card, facts.label, repeats) && <StateBadge tone={facts.tone} mark={facts.mark} label={facts.label} title={facts.sentence}>{facts.label}</StateBadge>}
+            <span title={facts.sentence} className="flex min-w-0 flex-auto flex-wrap items-center gap-x-2 tabular-nums">
+              <RelativeTime compact at={facts.since} />
+              {card.workspaceName && <span className="max-w-full truncate">{card.workspaceName}</span>}
+              {card.childRuns && <ChildRunCounts summary={card.childRuns} />}
+              <SessionChanges runId={run.id} />
+              <CardControls className="empty:hidden">
+                <Slot name="card:meta" run={run} />
               </CardControls>
-            )}
-            {resumes && (
-              <CardControls className="-my-1 shrink-0 coarse:my-0">
-                <ResumeButton run={run} size="card" />
-              </CardControls>
-            )}
+            </span>
+            <span className="ml-auto flex shrink-0 items-center gap-2 empty:hidden">
+              {facts.owner && <Avatar name={facts.owner.name} color={facts.owner.color} size="header" />}
+              <SessionActions card={card} facts={facts} onReply={() => setReplying(run.id, true)} />
+            </span>
           </div>
         </Card>
       </PopoverAnchor>
       {replying && (
         <ReplyComposer
           card={card}
-          title={title}
+          title={facts.title}
           onDone={() => setReplying(run.id, false)}
           returnFocus={() => cardRef.current?.querySelector<HTMLElement>('[data-card-open]')?.focus()}
         />
@@ -130,7 +170,7 @@ const childStates: { key: keyof TreeSummary['counts']; tone: Tone; words: string
   { key: 'failed', tone: 'failed', words: 'failed' },
 ]
 
-function ChildRunCounts({ summary }: { summary: TreeSummary }) {
+export function ChildRunCounts({ summary }: { summary: TreeSummary }) {
   const { counts } = summary
   const shown = childStates.filter(({ key }) => counts[key] > 0)
   return (
@@ -138,7 +178,7 @@ function ChildRunCounts({ summary }: { summary: TreeSummary }) {
       <span>{childRunsText(summary)}</span>
       {shown.map(({ key, tone, words }) => (
         <span key={key} role="img" aria-label={`${counts[key]} ${words}`} title={`${counts[key]} ${words}`} className="flex items-center gap-1">
-          <StatusMark tone={tone} />
+          <StatusMark tone={tone} size={12} />
           {counts[key]}
         </span>
       ))}

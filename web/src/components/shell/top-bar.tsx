@@ -9,19 +9,18 @@ import { Button } from '@/components/ui/button'
 import { CountBadge } from '@/components/ui/count-badge'
 import { FadeStrip } from '@/components/ui/fade-strip'
 import { SlidingIndicator } from '@/components/ui/sliding-indicator'
+import { phonePageHeads } from '@/components/view-header'
 import { useIsMobile } from '@/lib/breakpoints'
 import { surfaces } from '@/lib/surfaces'
 import { cn, focusRingInset } from '@/lib/utils'
 import { releaseOf } from '@/lib/version'
 import { useAttentionSupported, useWaitingCards } from '@/routes/needs-you/attention'
-import { SessionsViewSwitch } from '@/routes/sessions'
 import { useStore } from '@/store'
 import { useCapability, useSidebarGroups } from '@/store/hooks'
 
 const titles: Record<string, string> = {
   overview: 'All workspaces',
   'needs-you': 'Needs you',
-  sessions: 'Sessions',
 }
 
 export function TopBar({ navigation = true }: { navigation?: boolean }) {
@@ -29,9 +28,10 @@ export function TopBar({ navigation = true }: { navigation?: boolean }) {
   const mobile = useIsMobile()
   const collapsed = useStore((s) => s.sidebarCollapsed)
   const version = useStore((s) => s.info?.server_version)
+  const pageHead = useStore((s) => phonePageHeads.has(s.route.name))
 
   return (
-    <header className={cn('shrink-0 bg-chrome pt-[var(--safe-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]', navigation && mobile && 'border-b border-seam')}>
+    <header className={cn('shrink-0 bg-chrome pt-[var(--safe-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]', navigation && mobile && !pageHead && 'border-b border-seam')}>
       {navigation && mobile ? <PhoneToolbar /> : (
         <div
           onContextMenu={desktop?.controls?.showMenu && ((event) => {
@@ -140,6 +140,7 @@ function PhoneToolbar() {
   const activeWorkspace = useStore((s) => (Object.keys(s.workspaces).length > 1 ? s.workspaces[s.activeWorkspace]?.name : undefined))
   const title = workspace?.name ?? titles[route.name] ?? surfaces({ ...cap, linearConnected: true }).find((surface) => surface.name === route.name)?.label ?? 'Cloudfield'
 
+  if (phonePageHeads.has(route.name)) return <ConnectionLine className="px-3 py-1.5" />
   return (
     <>
       <div className="flex h-[calc(var(--top-bar-height)-1px)] items-center gap-1 pr-1 pl-3">
@@ -147,7 +148,6 @@ function PhoneToolbar() {
           <span className="truncate font-medium text-text">{title}</span>
           {activeWorkspace && activeWorkspace !== title && !serverWide.has(route.name) && <span className="truncate text-ui-sm text-muted">{activeWorkspace}</span>}
         </p>
-        {route.name === 'sessions' && <SessionsViewSwitch />}
         <Button variant="ghost" size="icon" label="Search" onClick={() => togglePalette(true)}>
           <Search />
         </Button>

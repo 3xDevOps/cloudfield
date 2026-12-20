@@ -8,14 +8,15 @@ export interface CardEntry {
 
 export const virtualizeAbove = 60
 
-/** A group's cards, 4px apart; a long group renders only what its scroll shows, and never glides. */
-export function CardList({ entries, scrollRef }: { entries: CardEntry[]; scrollRef: RefObject<HTMLElement | null> }) {
+/** A group's cards 6px apart, or its rows 1px apart; a long group renders only what its scroll shows, and never glides. */
+export function CardList({ entries, scrollRef, rows = false }: { entries: CardEntry[]; scrollRef: RefObject<HTMLElement | null>; rows?: boolean }) {
   if (entries.length === 0) return null
-  if (entries.length > virtualizeAbove) return <VirtualCards entries={entries} scrollRef={scrollRef} />
+  const gap = rows ? 'pb-px' : 'pb-1.5'
+  if (entries.length > virtualizeAbove) return <VirtualCards entries={entries} scrollRef={scrollRef} gap={gap} />
   return (
     <ul className="flex flex-col">
       {entries.map(({ key, node }) => (
-        <li key={key} data-glide-key={key} className="pb-1">
+        <li key={key} data-glide-key={key} className={gap}>
           {node}
         </li>
       ))}
@@ -23,7 +24,7 @@ export function CardList({ entries, scrollRef }: { entries: CardEntry[]; scrollR
   )
 }
 
-function VirtualCards({ entries, scrollRef }: { entries: CardEntry[]; scrollRef: RefObject<HTMLElement | null> }) {
+function VirtualCards({ entries, scrollRef, gap }: { entries: CardEntry[]; scrollRef: RefObject<HTMLElement | null>; gap: string }) {
   const top = useRef<HTMLDivElement>(null)
   const [startMargin, setStartMargin] = useState(0)
   const [focused, setFocused] = useState<string | null>(null)
@@ -59,7 +60,7 @@ function VirtualCards({ entries, scrollRef }: { entries: CardEntry[]; scrollRef:
         keepMounted={focusedIndex === -1 ? undefined : [focusedIndex]}
       >
         {({ key, node }) => (
-          <div key={key} className="pb-1" onFocus={() => setFocused(key)}>
+          <div key={key} className={gap} onFocus={() => setFocused(key)}>
             {node}
           </div>
         )}
