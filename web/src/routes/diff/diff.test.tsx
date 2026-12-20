@@ -1239,6 +1239,8 @@ test('a large patch is not refetched on a new snapshot; the strip offers New cha
 
   act(() => useStore.getState().noteDiffSnapshot(active.id, { time: '2026-08-14T10:03:00Z', files: [{ path: 'newer.txt', additions: 1, deletions: 0 }] }))
   const refresh = await screen.findByRole('button', { name: 'Load new changes' })
+  // A phone-wide toolbar wraps its actions instead of pushing Publish past the edge.
+  expect(refresh.parentElement!.className).toContain('flex-wrap')
   expect(api.runPatch).not.toHaveBeenCalled()
   expect(screen.queryByRole('region', { name: 'newer.txt' })).toBeNull()
 
