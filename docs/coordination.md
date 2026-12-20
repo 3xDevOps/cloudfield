@@ -1545,9 +1545,14 @@ the reason.
 `copy remove <name> [--discard]` calls `run.copy.remove`. It first takes
 the copy out of sight, so a file written by its path meanwhile is refused
 rather than deleted with it. It refuses a copy with uncommitted files that
-git does not ignore unless `--discard` drops them; a refused copy is put
-back. It then gives the project every commit of the copy that neither the
-project's branches nor `origin` have, as the copy's own remote-tracking
+git does not ignore unless `--discard` drops them, and so it does a copy
+with work no keep carries, which the main checkout's end checks too: a
+linked worktree at a commit no branch or tag holds or, inside the copy,
+with uncommitted files, and a submodule or other repository at a gitlink
+path with commits its remote lacks or uncommitted changes. The refusal
+names each; a refused copy is put back. It then gives the project every
+commit of the copy's own repository that neither the project's branches
+nor `origin` have, as the copy's own remote-tracking
 refs of `origin` show: each branch, a detached HEAD (`HEAD`), each stash
 entry (`stash/<n>`, newest first) and every other ref, such as a tag
 (`tags/<tag>`), but what the project holds under the same name. An unborn

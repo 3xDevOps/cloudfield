@@ -3649,7 +3649,9 @@ every commit the copy holds that neither the checkout nor `origin` has, as
 entries and other refs, each as a branch of the checkout or under
 `refs/cloudfield/copies/<copy>/`. The check above lists both as local
 branches, which are saved as below. A copy whose files or commits the
-checkout still lacks, or that cannot be read, keeps the checkout's disk,
+checkout still lacks, with work in a linked worktree or a submodule as the
+checkout's own check finds it there, or that cannot be read, keeps the
+checkout's disk,
 which holds the copies, with the reason `working copy "<name>" holds files
 or commits its checkout does not: from a resumed session, commit its files
 and run cloudfield-internal copy remove "<name>", which keeps its commits,

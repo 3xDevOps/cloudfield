@@ -19,10 +19,11 @@ only what changes. add makes it in <project>-copies/<name>, such as
 branch, <current branch>-<name> unless --branch names one; the project
 must not have it and no other copy be on it. list shows each copy's
 branch, head, uncommitted files and own_bytes, or why it is broken.
-remove refuses uncommitted files unless --discard, then gives the project
-every commit the copy holds that origin has not (branches, a detached
-HEAD, stash entries, tags), each as the project's branch of that name or
-as refs/cloudfield/copies/<name>/<what>; the result names each. The end of
+remove refuses uncommitted files, and work in the copy's linked worktrees
+or submodules, unless --discard, then gives the project every commit of
+the copy's own repository that origin has not (branches, a detached HEAD,
+stash entries, tags), each as the project's branch of that name or as
+refs/cloudfield/copies/<name>/<what>; the result names each. The end of
 the session commits each copy's files and keeps its commits the same way.
 A call its 2-minute limit cuts off may still finish: copy list shows it.
 

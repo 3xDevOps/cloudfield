@@ -274,8 +274,9 @@ func fetchInto(ctx context.Context, main, dir string, refspecs ...string) error 
 }
 
 // uncarriedCopies names each copy on key's disk whose work its checkout
-// does not hold: files no commit holds, or a commit copyRefs lists. A copy
-// that cannot be read is named too.
+// does not hold: files no commit holds, a commit copyRefs lists, or work in
+// a linked worktree or a nested repository (nestedWork). A copy that
+// cannot be read is named too.
 func (s *gitService) uncarriedCopies(ctx context.Context, key string) ([]gitengine.UncarriedWork, error) {
 	release, err := s.enterCopies(ctx, key)
 	if err != nil {
@@ -289,18 +290,22 @@ func (s *gitService) uncarriedCopies(ctx context.Context, key string) ([]gitengi
 	main := s.target(key)
 	var found []gitengine.UncarriedWork
 	for _, name := range names {
-		if !copyHeld(ctx, main, filepath.Join(main+copiesSuffix, name)) {
+		if !copyHeld(ctx, main, filepath.Join(main+copiesSuffix, name), s.copyHomes(key, name)) {
 			found = append(found, gitengine.UncarriedWork{Kind: gitengine.UncarriedCopy, Name: name})
 		}
 	}
 	return found, nil
 }
 
-func copyHeld(ctx context.Context, main, dir string) bool {
+func copyHeld(ctx context.Context, main, dir string, homes []string) bool {
 	changed, err := copyChanged(ctx, dir)
 	if err != nil || changed {
 		return false
 	}
 	refs, err := copyRefs(ctx, main, dir)
-	return err == nil && len(refs) == 0
+	if err != nil || len(refs) > 0 {
+		return false
+	}
+	work, err := nestedWork(ctx, main, dir, homes)
+	return err == nil && len(work) == 0
 }

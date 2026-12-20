@@ -2085,8 +2085,20 @@ lets `CopyRemove` delete the copy; `discard` lets it skip the keep only
 for a copy with no `.git` folder. The server calls `CopyCollect` before a
 session's final commit, on its own one-minute budget: it commits each
 copy's files no commit holds with the final commit's message and author,
-then keeps and syncs. `Uncarried` names, with the kind `working copy`, every copy
-that has such files or commits, or cannot be read, so the end keeps the
+then keeps and syncs.
+
+A keep carries the copy's own repository only. So each removal without
+`discard`, each collect and each `Uncarried` also runs, on the copy, the
+checks the git engine's `ListUncarried` runs on the checkout for linked
+worktrees and nested repositories (`nestedWork`): a linked worktree at a
+commit no branch, tag or remote-tracking ref of the copy holds, one
+inside the copy with uncommitted files, read through its own git folder
+as the copy may have moved to `.removing/`, and a repository at a
+gitlink path of the copy's index with changes, a stash, or commits
+neither its remote-tracking refs nor the checkout's recorded commit
+hold. Such work refuses the removal and fails the collect for that copy.
+`Uncarried` names, with the kind `working copy`, every copy that has such
+work, files or commits, or cannot be read, so the end keeps the
 checkout disk, and the git engine lists the refs under
 `refs/cloudfield/copies/` as local branches, which the end saves as it
 saves any other.

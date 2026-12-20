@@ -567,7 +567,7 @@ func (s *gitService) CopyRemove(ctx context.Context, req *guestpb.CopyRemoveRequ
 		return nil, status.Errorf(codes.Internal, "take copy %q out of sight: %v", name, err)
 	}
 	main := s.target(key)
-	kept, err := keepRemoved(ctx, main, filepath.Join(main+copiesSuffix, removingDir, hidden), name, req.GetDiscard())
+	kept, err := keepRemoved(ctx, main, filepath.Join(main+copiesSuffix, removingDir, hidden), name, s.copyHomes(key, name), req.GetDiscard())
 	if err == nil {
 		// What the reply names as kept is on the disk before the copy goes.
 		if err = s.syncFS(main); err != nil {
@@ -596,12 +596,18 @@ func (s *gitService) CopyRemove(ctx context.Context, req *guestpb.CopyRemoveRequ
 }
 
 // keepRemoved gives the checkout at main the commits of copy name, now at
-// dir, refusing a copy with uncommitted files unless discard is set. Only
-// a copy without a repository, which holds no commit, is let go without a
-// keep, and only with discard; any other failure keeps the copy.
-func keepRemoved(ctx context.Context, main, dir, name string, discard bool) ([]*guestpb.KeptBranch, error) {
+// dir and once at homes, refusing a copy with uncommitted files, or with
+// work in a linked worktree or a nested repository that no keep carries
+// (nestedWork), unless discard is set. Only a copy without a repository,
+// which holds no commit, is let go without a keep, and only with discard;
+// any other failure keeps the copy.
+func keepRemoved(ctx context.Context, main, dir, name string, homes []string, discard bool) ([]*guestpb.KeptBranch, error) {
 	if !discard {
 		changed, err := copyChanged(ctx, dir)
+		var work []string
+		if err == nil && !changed {
+			work, err = nestedWork(ctx, main, dir, homes)
+		}
 		switch {
 		case errors.Is(err, errNoRepo):
 			return nil, status.Errorf(codes.FailedPrecondition, "copy %q has no .git folder, so it holds no commit: remove it with --discard, which deletes its files", name)
@@ -609,6 +615,8 @@ func keepRemoved(ctx context.Context, main, dir, name string, discard bool) ([]*
 			return nil, status.Errorf(codes.FailedPrecondition, "copy %q stays, as git cannot read it: %v", name, err)
 		case changed:
 			return nil, status.Errorf(codes.FailedPrecondition, "copy %q has uncommitted files: commit them, or remove it with --discard", name)
+		case len(work) > 0:
+			return nil, status.Errorf(codes.FailedPrecondition, "copy %q holds work a removal cannot keep: %s; commit and push it, or remove the copy with --discard, which deletes it", name, strings.Join(work, "; "))
 		}
 	}
 	refs, err := copyRefs(ctx, main, dir)
@@ -648,6 +656,13 @@ func (s *gitService) CopyCollect(ctx context.Context, req *guestpb.CopyCollectRe
 		if err == nil {
 			_, err = keepCopy(ctx, main, dir, name, refs)
 		}
+		var work []string
+		if err == nil {
+			work, err = nestedWork(ctx, main, dir, s.copyHomes(key, name))
+		}
+		if err == nil && len(work) > 0 {
+			err = fmt.Errorf("it holds work the collect cannot keep: %s", strings.Join(work, "; "))
+		}
 		if err != nil {
 			failed = append(failed, fmt.Errorf("copy %q: %w", name, err))
 		}
@@ -661,6 +676,14 @@ func (s *gitService) CopyCollect(ctx context.Context, req *guestpb.CopyCollectRe
 		return nil, status.Errorf(codes.FailedPrecondition, "collect the working copies: %v", err)
 	}
 	return &guestpb.CopyCollectReply{}, nil
+}
+
+// copyHomes are the paths copy name of key's checkout has had while it is
+// not being removed: where the session sees it, and where the guest does,
+// which git records for a linked worktree when it reaches the copy
+// through a link.
+func (s *gitService) copyHomes(key, name string) []string {
+	return []string{filepath.Join(s.target(key)+copiesSuffix, name), filepath.Join(s.disks, key, copiesDir, name)}
 }
 
 // commitCopy commits every file of the copy at dir that no commit holds,

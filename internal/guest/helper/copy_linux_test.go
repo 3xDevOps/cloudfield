@@ -279,11 +279,11 @@ func TestKeepCopyTakesEveryCommitOfTheCopy(t *testing.T) {
 			t.Errorf("branch %s kept as %q, want %q", branch, got[branch], w)
 		}
 	}
-	if !copyHeld(ctx, main, dir) {
+	if !copyHeld(ctx, main, dir, []string{dir}) {
 		t.Error("the checkout does not hold the copy it took every commit of")
 	}
 	commitFile(t, dir, "later.txt", "later")
-	if copyHeld(ctx, main, dir) {
+	if copyHeld(ctx, main, dir, []string{dir}) {
 		t.Error("a commit made after the keep counts as held")
 	}
 }
@@ -574,7 +574,7 @@ func TestACopysStashesAndTagsAreKept(t *testing.T) {
 		runGit(t, dir, "stash", "push", "--quiet", "--include-untracked")
 		stashes = append([]string{runGit(t, dir, "rev-parse", "refs/stash")}, stashes...)
 	}
-	if copyHeld(ctx, main, dir) {
+	if copyHeld(ctx, main, dir, []string{dir}) {
 		t.Fatal("a copy whose stash and tag the checkout lacks counts as held")
 	}
 	if _, err := s.CopyRemove(ctx, &guestpb.CopyRemoveRequest{Key: copyKey, Name: "s"}); err != nil {
@@ -769,7 +769,7 @@ func TestTagsOriginHasAreNotKept(t *testing.T) {
 	runGit(t, dir, "update-ref", "refs/remotes/origin/main", fetched)
 	runGit(t, dir, "reset", "--quiet", "--hard", "HEAD~1")
 	manyTags(t, dir, fetched, maxCopyRefs+1)
-	if !copyHeld(ctx, main, dir) {
+	if !copyHeld(ctx, main, dir, []string{dir}) {
 		t.Fatal("a copy whose tags only origin's commits has counts as not held")
 	}
 	reply, err := s.CopyRemove(ctx, &guestpb.CopyRemoveRequest{Key: copyKey, Name: "t"})
@@ -817,5 +817,68 @@ func TestCopiesWriteTheKeepToDisk(t *testing.T) {
 	}
 	if len(synced) != 2 || synced[0] != main+" kept=true hidden=true" || !strings.HasPrefix(synced[1], main+" kept=true") {
 		t.Fatalf("synced %q, want the checkout after each keep, the copy not yet deleted", synced)
+	}
+}
+
+// A copy whose submodule holds a commit of its own, recorded in the copy,
+// keeps that commit only in the copy's .git/modules: neither a removal nor
+// the end's collect counts it as kept, and --discard deletes the copy as
+// asked.
+func TestACopysSubmoduleCommitIsNotLetGo(t *testing.T) {
+	ctx := testContext(t)
+	s, main := newCopyService(t)
+	upstream := t.TempDir()
+	runGit(t, upstream, "init", "--quiet", "--initial-branch=main")
+	commitFile(t, upstream, "a.txt", "a")
+	runGit(t, main, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", upstream, "sub")
+	runGit(t, main, "commit", "--quiet", "-m", "sub")
+	dir := placeCopy(t, s, "s", "main-s")
+	commitFile(t, filepath.Join(dir, "sub"), "b.txt", "b")
+	runGit(t, dir, "add", "sub")
+	runGit(t, dir, "commit", "--quiet", "-m", "record sub")
+	if copyHeld(ctx, main, dir, s.copyHomes(copyKey, "s")) {
+		t.Error("the end counts a copy whose submodule commit is in it alone as held")
+	}
+	if _, err := s.CopyCollect(ctx, &guestpb.CopyCollectRequest{Key: copyKey, Message: "wip", AuthorName: "A", AuthorEmail: "a@example.test"}); err == nil || !strings.Contains(err.Error(), `nested repository "sub" holds commits`) {
+		t.Errorf("the collect of the copy answered %v", err)
+	}
+	_, err := s.CopyRemove(ctx, &guestpb.CopyRemoveRequest{Key: copyKey, Name: "s"})
+	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), `nested repository "sub" holds commits`) {
+		t.Fatalf("remove of a copy whose submodule holds a commit answered %v", err)
+	}
+	if _, err = os.Lstat(filepath.Join(dir, "sub", "b.txt")); err != nil {
+		t.Fatalf("the refused removal did not put the copy back: %v", err)
+	}
+	if _, err = s.CopyRemove(ctx, &guestpb.CopyRemoveRequest{Key: copyKey, Name: "s", Discard: true}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A linked worktree in a copy, here under an ignored folder, with a
+// commit on a detached HEAD and a file no commit holds, is work a
+// removal refuses to delete and the end does not count as held.
+func TestACopysLinkedWorktreeIsNotLetGo(t *testing.T) {
+	ctx := testContext(t)
+	s, main := newCopyService(t)
+	dir := placeCopy(t, s, "w", "main-w")
+	runGit(t, dir, "worktree", "add", "--quiet", "--detach", "node_modules/wt")
+	tree := filepath.Join(dir, "node_modules", "wt")
+	made := commitFile(t, tree, "w.txt", "w")
+	if err := os.WriteFile(filepath.Join(tree, "draft.txt"), []byte("draft"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if copyHeld(ctx, main, dir, s.copyHomes(copyKey, "w")) {
+		t.Error("the end counts a copy whose linked worktree holds work as held")
+	}
+	_, err := s.CopyRemove(ctx, &guestpb.CopyRemoveRequest{Key: copyKey, Name: "w"})
+	msg := status.Convert(err).Message()
+	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(msg, `linked worktree "wt" at `+made) || !strings.Contains(msg, `linked worktree "wt" has uncommitted files`) {
+		t.Fatalf("remove of a copy whose linked worktree holds work answered %v", err)
+	}
+	if _, err = os.Lstat(filepath.Join(tree, "draft.txt")); err != nil {
+		t.Fatalf("the refused removal did not put the copy back: %v", err)
+	}
+	if _, err = s.CopyRemove(ctx, &guestpb.CopyRemoveRequest{Key: copyKey, Name: "w", Discard: true}); err != nil {
+		t.Fatal(err)
 	}
 }
