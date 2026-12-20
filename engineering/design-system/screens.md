@@ -109,6 +109,14 @@ A session's group of decisions is one card: the blocker first with Review blocke
 pictures. A decision opens in place of the list, with its options, pictures at a chosen size, Zoom, and its actions
 pinned to the foot of the page. Pictures out of date or expired are [warnings](foundations.md#warning).
 
+- Each option is a card on `--canvas` with `shadow-card`: a 112 by 64px thumbnail on a wide view, the letter in
+  `text-muted` and the label, the agent's pick as a neutral [tag](controls.md#counts-and-tags). The chosen one takes
+  `shadow-card-chosen` and a check, as a [choice card](forms.md#radios-and-choice-cards) does.
+- Controls take their standard sizes and grow to 44px only under a finger. The picture size is a
+  [segmented control](controls.md#segmented-controls) (Desktop, Phone, Compare); the pager and Zoom are icon buttons.
+- An answer recorded here stays in the group as a row on the done wash with a done tile: what was confirmed, the
+  proof the pictures gave, and where the answer went.
+
 ## A session
 
 One agent's work: the conversation on the left, its tools on the right, to read, steer and answer it.
@@ -124,6 +132,12 @@ One agent's work: the conversation on the left, its tools on the right, to read,
   Trace. The dock holds one live status and at most one card above the [composer](chat.md#the-composer): a request
   card in its compact layout, or a [moment card](chat.md#moment-cards) when the turn finished or failed.
 - **Run:** the agent's plan as a page: each to-do unfolds into the tools that ran under it, then the latest reply.
+- **Carried work:** while the owner's Assistant carries the session, a strip under the toolbar, for the owner only:
+  the Assistant's 20px tile, the state in 500 weight ("Carried by your Assistant"), its facts after " / " in
+  `text-muted` ("may merge" in `--state-warning`), a command to resume it as a code chip that copies, and at the
+  trailing end the Small `secondary` buttons that change it; Let this one merge, in `--state-warning`, is never the
+  last. While paused it is a [warning](foundations.md#warning): a `TriangleAlert` tile and the warning wash. On a phone
+  the buttons stack full width under the line.
 - **States:** history renders settled; nothing animates on open. An empty conversation shows the Cloudfield mark,
   subdued, over the session's title and facts. When others acted since you read it, a While you were away card sits
   where you stopped and the page opens there. A sandbox or conversation fault replaces the state word ("No sandbox").
@@ -166,6 +180,12 @@ The diff, read and commented on before it is published. Minimum 360px wide.
   [notice card](surfaces.md#banners-and-callouts), a row each, then [file cards](surfaces.md#code-and-diffs) with a
   sticky header. Over 100 files or 1500 lines the list is virtualised. Empty says what it compares against; loading
   is a file card's skeleton.
+- **Git card:** a [card](surfaces.md#cards) above the toolbar: the pull request's title and number with its state mark
+  and word, or the branch in code font; the commit graph, 28px a commit, own commits and their lane in `--text`,
+  upstream ones in `--icon-faint`, a conflicted commit with a failed tag; the checks as 24px chips with their status
+  mark, Fix with the Assistant beside a failed one; reviews, with review comments in a well behind a fold; merge
+  readiness; each error a failed callout; then the status line ("3 ahead, 1 behind main / 4 of 5 checks passed") and
+  its one action. In the session tree it is compact: the head row, Show 5 commits, and one line of checks.
 - **Comments:** hover a line for `+`, Comment with `⌘Enter`. The review tray ("3 comments") floats at the foot of the
   list with Discard and **Send to agent**, which takes the ink while comments wait; once sent it holds the receipt and
   Open the chat.
@@ -586,7 +606,10 @@ Cloudfield's own chat helper: it reads sessions and acts for you, with your appr
 
 - **Command palette** ([layout.md](layout.md#command-palette)): results are [command items](controls.md#command-items).
   Typed text always offers "Ask the Assistant" and "Start a session".
-- **Keyboard shortcuts** (`?`): a dialog 820px wide, the one dialog wider than 640px, since its rows need two columns.
+- **Keyboard shortcuts** (`?`): a dialog 820px wide and at most 660px tall, the one dialog wider than 640px, since its
+  rows need two columns. Each row is the action in `text-ui` `text-text` with its keycaps at the trailing end, rows
+  divided by `--seam` lines under a sticky eyebrow per group. A group whose keys answer only somewhere particular
+  says where under its eyebrow ("On a line number that has focus"); two keys for one action share a row.
   A filter that matches key names too; on the left a list of groups with their counts that jumps to each; rows
   of [keycaps](controls.md#keycaps), the words "then" and "or" between them; a platform switch, and the Single-key
   shortcuts switch in its footer.

@@ -1,7 +1,10 @@
 import { useId, useState } from 'react'
 import { toast } from 'sonner'
+import { Eye } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
+import { HowItWorks } from '@/components/ui/collapsible'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { api, type Api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
@@ -72,11 +75,13 @@ export function WatchDialog({ client = api }: { client?: Api }) {
   return (
     <Dialog open onOpenChange={() => !busy && close()}>
       <DialogContent {...returnFocus}>
-        <DialogHeader>
-          <DialogTitle>Watch {title}</DialogTitle>
-          <DialogDescription>
-            The server keeps checking it after you close this page. Notices appear in the dashboard and go to your push devices when push is on; the confirmation lists where they will go. A watch never acts: it does not answer, approve or merge. It ends after {defaultExpiryDays} days.
-          </DialogDescription>
+        <DialogHeader icon={<Eye />}>
+          <DialogTitle className="break-words">Watch {title}</DialogTitle>
+          <DialogDescription>The server keeps checking it after you close this page.</DialogDescription>
+          <HowItWorks>
+            <p>Notices appear in the dashboard and go to your push devices when push is on; the confirmation lists where they will go.</p>
+            <p>A watch never acts: it does not answer, approve or merge. It ends after {defaultExpiryDays} days.</p>
+          </HowItWorks>
         </DialogHeader>
         <fieldset className="flex min-w-0 flex-col gap-3">
           <legend className="sr-only">Notify me when</legend>
@@ -97,10 +102,10 @@ export function WatchDialog({ client = api }: { client?: Api }) {
             </div>
           ))}
         </fieldset>
-        {error && <p role="alert" className="break-words text-ui-sm text-state-failed">{error}</p>}
+        {error && <Callout role="alert" tone="failed">{error}</Callout>}
         <DialogFooter>
           <Button variant="secondary" disabled={busy} onClick={close}>Cancel</Button>
-          <Button disabled={busy || chosen.length === 0} onClick={() => void submit()}>{busy ? 'Watching…' : 'Watch'}</Button>
+          <Button busy={busy} disabled={chosen.length === 0} onClick={() => void submit()}>Watch</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

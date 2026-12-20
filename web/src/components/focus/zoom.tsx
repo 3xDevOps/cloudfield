@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { useElementSize } from '@/lib/hooks'
 import type { QuestionPicture } from '@/lib/types'
+import { cn, focusRingInset } from '@/lib/utils'
 
 const steps = [1, 1.5, 2, 3]
 const panBy = 48
@@ -49,8 +50,8 @@ export function Zoom({ runID, choice, start, open, onOpenChange, opener }: {
           opener.current?.focus()
         }}
         className="flex h-dvh w-screen max-w-none flex-col gap-0 overflow-hidden p-0 md:h-[90dvh] md:w-[min(90rem,94vw)]">
-        <div className="border-b border-seam px-4 py-3 pr-12">
-          <DialogTitle className="text-ui font-medium">{`${choice.letter}, ${choice.label}`}</DialogTitle>
+        <div className="border-b border-seam px-4 pt-4 pr-12 pb-3.5">
+          <DialogTitle className="truncate">{`${choice.letter}, ${choice.label}`}</DialogTitle>
           <p className="flex flex-wrap items-center gap-x-2 text-ui-sm text-muted">
             <span>{[viewport === 'desktop' ? 'Desktop' : 'Phone', width && height ? `${width} × ${height}` : undefined, picture && !(picture.verified && picture.revision) ? 'Revision unknown' : undefined].filter(Boolean).join(' / ')}</span>
             {picture?.verified && picture.revision && <span className="flex items-center gap-1 font-mono"><GitCommitHorizontal aria-hidden className="size-3.5" />{picture.revision.slice(0, 7)}</span>}
@@ -61,7 +62,7 @@ export function Zoom({ runID, choice, start, open, onOpenChange, opener }: {
           ref={area}
           tabIndex={0}
           aria-label={`${choice.letter}, ${choice.label}, ${viewport === 'desktop' ? 'Desktop' : 'Phone'} picture, zoomed`}
-          className="min-h-0 flex-1 overflow-auto bg-canvas outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
+          className={cn(focusRingInset, 'min-h-0 flex-1 overflow-auto bg-canvas')}
           onKeyDown={(event) => {
             const delta = { ArrowLeft: [-panBy, 0], ArrowRight: [panBy, 0], ArrowUp: [0, -panBy], ArrowDown: [0, panBy] }[event.key]
             if (!delta) return
@@ -83,21 +84,21 @@ export function Zoom({ runID, choice, start, open, onOpenChange, opener }: {
             <div role="alert" className="flex size-full flex-col items-center justify-center gap-2 p-4 text-center text-ui-sm text-muted">
               <p className="text-text">{loaded.denied ? 'You can’t view this picture.' : 'Could not load this picture'}</p>
               <p className="break-words">{loaded.error}</p>
-              {!loaded.denied && <Button size="sm" variant="secondary" className="h-11 px-3" onClick={retry}>Retry</Button>}
+              {!loaded.denied && <Button size="sm" variant="secondary" onClick={retry}>Retry</Button>}
             </div>
           ) : (
             <p role="status" className="grid size-full place-items-center text-ui-sm text-muted">Loading picture…</p>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2 border-t border-seam px-4 py-2">
+        <div className="flex flex-wrap items-center gap-2 border-t border-seam px-4 py-3">
           <p className="min-w-0 basis-full text-ui-sm text-muted md:basis-0 md:flex-1">{picture?.caption}</p>
-          <Button variant="secondary" size="icon" label="Zoom out" className="size-11" disabled={smaller === undefined} onClick={() => smaller !== undefined && setScale(smaller)}><ZoomOut /></Button>
+          <Button variant="secondary" size="icon" label="Zoom out" disabled={smaller === undefined} onClick={() => smaller !== undefined && setScale(smaller)}><ZoomOut /></Button>
           <span aria-live="polite" className="w-12 text-center text-ui-sm text-text tabular-nums">{scale === null ? (fit ? `${fit}%` : 'Fit') : `${scale * 100}%`}</span>
-          <Button variant="secondary" size="icon" label="Zoom in" className="size-11" disabled={larger === undefined} onClick={() => larger !== undefined && setScale(larger)}><ZoomIn /></Button>
-          <Button variant="secondary" className="h-11 px-3" disabled={scale === null} onClick={() => setScale(null)}><Maximize2 aria-hidden className="size-4" />Fit</Button>
+          <Button variant="secondary" size="icon" label="Zoom in" disabled={larger === undefined} onClick={() => larger !== undefined && setScale(larger)}><ZoomIn /></Button>
+          <Button variant="secondary" size="sm" disabled={scale === null} onClick={() => setScale(null)}><Maximize2 aria-hidden />Fit</Button>
           {shown(other).length > 0 && (
-            <Button variant="secondary" className="ml-auto h-11 px-3" onClick={() => setViewport(other)}>
-              <OtherIcon aria-hidden className="size-4" />
+            <Button variant="secondary" size="sm" className="ml-auto" onClick={() => setViewport(other)}>
+              <OtherIcon aria-hidden />
               {other === 'desktop' ? 'Desktop' : 'Phone'}
             </Button>
           )}

@@ -153,7 +153,7 @@ export function isSingleKey(binding: Keybinding): boolean {
 const modifierLabels: Record<string, string> = mac
   ? { Control: '⌃', Meta: '⌘', Alt: '⌥', Shift: '⇧' }
   : { Control: 'Ctrl', Meta: 'Meta', Alt: 'Alt', Shift: 'Shift' }
-const keyLabels: Record<string, string> = { Space: 'Space', Escape: 'Esc', Enter: 'Enter', ArrowLeft: '←', ArrowRight: '→', Backslash: '\\' }
+const keyLabels: Record<string, string> = { Space: 'Space', Escape: 'Esc', Enter: 'Enter', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Backslash: '\\' }
 
 /** A tinykeys string as this platform writes it: `⌘⇧P` on macOS, `Ctrl+Shift+P`
  * elsewhere, letters in capitals, `G then B` for a sequence. Optional modifiers are left out. */

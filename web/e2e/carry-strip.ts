@@ -168,14 +168,14 @@ export async function plantCarried(page: Page, aether: Aether, carry: CarryState
 export const strip = (page: Page): Locator => page.locator('[data-slot="work-strip"]:visible')
 
 export const lines = {
-  confined: 'Carried by your Assistant: answers routine questions and one-time permissions · cannot merge',
-  fallback: "Carried by your Assistant: answers only with this session's own default · cannot merge",
-  lifted: 'Carried by your Assistant · may merge',
+  confined: 'Carried by your Assistant: answers routine questions and one-time permissions / cannot merge',
+  fallback: "Carried by your Assistant: answers only with this session's own default / cannot merge",
+  lifted: 'Carried by your Assistant / may merge',
   askFirst: 'Your Assistant asks you first on this one',
   takenOver: 'You took this over. Your Assistant does nothing here.',
   preSetup: 'Not carried: started before you set up your Assistant',
   paused: 'Carried, but your Assistant is paused',
-  unconfined: "Carried by your Assistant: answers only with this session's own default · runs with your GitHub login",
+  unconfined: "Carried by your Assistant: answers only with this session's own default / runs with your GitHub login",
   pausedWorkspace: 'Carried, but Assistants are paused in this workspace',
   pausedServer: 'Carried, but Assistants are paused on this server',
   ordinary: 'Not carried: it started as an ordinary session',

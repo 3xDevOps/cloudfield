@@ -1,7 +1,9 @@
 import { memo } from 'react'
 import type * as React from 'react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/relative-time'
+import { Sep } from '@/components/ui/steps'
 import { Tooltip } from '@/components/ui/tooltip'
 import { cn, focusRingInset } from '@/lib/utils'
 import { rowHeight, type GitGraph, type GraphEdge, type GraphRow, type Lane } from '@/store/git-flow'
@@ -27,7 +29,7 @@ function Node({ row, index }: { row: GraphRow; index: number }) {
   const y = rowY(index)
   switch (row.kind) {
     case 'head':
-      return <circle cx={laneX(0)} cy={y} r={4.5} fill="var(--canvas)" stroke="currentColor" strokeWidth={1.5} className="text-accent" />
+      return <circle cx={laneX(0)} cy={y} r={4.5} fill="var(--canvas)" stroke="currentColor" strokeWidth={1.5} className="text-text" />
     case 'commit':
       return (
         <circle
@@ -35,7 +37,7 @@ function Node({ row, index }: { row: GraphRow; index: number }) {
           cy={y}
           r={3.5}
           fill="currentColor"
-          className={row.conflicts ? 'text-state-needs-you' : row.own ? 'text-accent' : 'text-icon-faint'}
+          className={row.conflicts ? 'text-state-failed' : row.own ? 'text-text' : 'text-icon-faint'}
         />
       )
     case 'base':
@@ -57,7 +59,7 @@ function Lanes({ graph }: { graph: GitGraph }) {
           stroke="currentColor"
           strokeWidth={1.5}
           strokeDasharray={dash[edge.style]}
-          className={edge.own ? 'text-accent' : 'text-icon-faint'}
+          className={edge.own ? 'text-muted' : 'text-icon-faint'}
         />
       ))}
       {graph.rows.map((row, index) => <Node key={row.key} row={row} index={index} />)}
@@ -74,20 +76,16 @@ const CommitRow = memo(function CommitRow({ row }: { row: Extract<GraphRow, { ki
   return (
     <>
       <Tooltip content={commit.subject}>
-        <span tabIndex={0} className={cn(focusRingInset, 'min-w-0 truncate rounded-control', row.conflicts ? 'text-state-needs-you' : row.own ? 'text-text' : 'text-muted')}>
+        <span tabIndex={0} className={cn(focusRingInset, 'min-w-0 truncate rounded-control', row.own || row.conflicts ? 'text-text' : 'text-muted')}>
           {commit.subject}
         </span>
       </Tooltip>
-      {row.tip && <span className={cn('shrink-0 truncate rounded-chip bg-chrome px-1 font-code text-ui-xs text-muted max-w-32', row.own && '@max-[480px]/git:sr-only')}>{row.tip}</span>}
-      {row.conflicts > 0 && (
-        <span className="shrink-0 rounded-chip bg-state-needs-you-soft px-1 text-ui-xs text-state-needs-you tabular-nums">
-          {row.conflicts} {row.conflicts === 1 ? 'conflict' : 'conflicts'}
-        </span>
-      )}
+      {row.tip && <span className={cn('shrink-0 truncate rounded-chip bg-soft px-1 font-code text-ui-xs text-muted max-w-32', row.own && '@max-[480px]/git:sr-only')}>{row.tip}</span>}
+      {row.conflicts > 0 && <Badge tone="failed">{row.conflicts} {row.conflicts === 1 ? 'conflict' : 'conflicts'}</Badge>}
       <span className="ml-auto flex shrink-0 items-baseline gap-1.5 pl-2 text-ui-xs text-muted tabular-nums">
         <span className="font-code" title={commit.sha}>{commit.sha.slice(0, Math.max(8, commit.short.length))}</span>
         <span className="hidden max-w-32 truncate @min-[420px]/git:inline">
-          {commit.author} · <RelativeTime at={commit.authored_at} compact />
+          {commit.author} <Sep /> <RelativeTime at={commit.authored_at} compact />
         </span>
       </span>
     </>
@@ -113,7 +111,7 @@ export function GitGraphView({
             {row.kind === 'head' && head}
             {row.kind === 'commit' && <CommitRow row={row} />}
             {row.kind === 'fold' && (
-              <Button variant="link" size="sm" aria-expanded={false} onClick={onExpand} className="text-muted hover:text-text">
+              <Button variant="quiet" size="sm" aria-expanded={false} onClick={onExpand}>
                 {row.hidden} more {row.hidden === 1 ? 'commit' : 'commits'}
               </Button>
             )}

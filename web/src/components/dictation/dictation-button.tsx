@@ -6,8 +6,9 @@ import { setDictationState, type DictationState } from '@/components/dictation/s
 import { dictationHints, insertTranscript, withoutTranscript } from '@/components/dictation/text'
 import { DictationVeil } from '@/components/dictation/veil'
 import { base64, encodeWav, maxSeconds, resampler } from '@/components/dictation/wav'
-import { LoaderCircle, Mic, Square, X } from '@/components/icons'
+import { Mic, Square, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/spinner'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -340,14 +341,14 @@ export function DictationButton({ textarea, onInsert, hints, className }: {
         </Button>
       )}
       {phase.kind === 'recording' ? (
-        <Button type="button" size="sm" variant="danger" aria-label="Dictate" aria-pressed hint={`Stop dictation, Escape cancels. Stops by itself at ${clock(maxSeconds * 1000)}.`} className={cn(pill, 'touch-none select-none')} {...handlers}>
-          <Square className="fill-current" aria-hidden />
+        <Button type="button" size="sm" variant="secondary" aria-label="Dictate" aria-pressed hint={`Stop dictation, Escape cancels. Stops by itself at ${clock(maxSeconds * 1000)}.`} className={cn(pill, 'touch-none bg-selection select-none hover:not-aria-disabled:bg-selection')} {...handlers}>
+          <Square className="size-3 fill-current" aria-hidden />
           <span aria-hidden className="flex h-4 items-center gap-0.5">
             {Array.from({ length: meterBars }, (_, i) => (
               <span
                 key={i}
                 data-slot="dictation-meter"
-                className="h-full w-[3px] rounded-full bg-current transition-transform duration-75 motion-reduce:transition-none"
+                className="h-full w-0.75 rounded-full bg-current transition-transform duration-100 motion-reduce:transition-none"
                 style={{ transform: `scaleY(${0.35 + 0.65 * (meter.levels[i] ?? 0)})` }}
               />
             ))}
@@ -356,11 +357,11 @@ export function DictationButton({ textarea, onInsert, hints, className }: {
         </Button>
       ) : phase.kind !== 'idle' ? (
         <Button type="button" size="sm" variant="secondary" aria-label="Dictate" aria-pressed={phase.kind === 'starting'} aria-disabled hint="Escape cancels" className={cn(pill, 'aria-disabled:cursor-default aria-disabled:opacity-100')} {...handlers}>
-          <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />
+          <Spinner className="text-current" />
           <span aria-hidden>{waiting[phase.kind]}</span>
         </Button>
       ) : (
-        <Button type="button" size="icon-sm" variant="ghost" label="Dictate" aria-pressed={false} hint="Dictate: tap to start and stop, or hold to talk" className={cn('touch-none text-text select-none', className)} {...handlers}>
+        <Button type="button" size="icon-sm" variant="ghost" label="Dictate" aria-pressed={false} hint="Dictate: tap to start and stop, or hold to talk" className={cn('touch-none select-none', className)} {...handlers}>
           <Mic />
         </Button>
       )}

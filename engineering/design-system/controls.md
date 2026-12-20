@@ -268,8 +268,8 @@ the choice:
 `Kbd` (`kbd.tsx`): 18px tall, at least 17px wide, 4px side padding plus 1px at the bottom for the key's edge,
 `rounded-chip`, `bg-soft`, `text-ui-xs` `text-muted`, `shadow-keycap` (a 1px ring and a 2px bottom edge in
 `currentColor`). On a `primary` button it takes the button's text colour, so the edge still shows. A chord is one cap.
-A sequence is one cap per key with the word "then" between them; alternatives take "or". Both words are `text-ui-xs`
-`text-muted`, 4px from the caps.
+A sequence is one cap per key with the word "then" between them; alternatives take "or" and a range "to" (`Ctrl+1`
+to `9`). The words are `text-ui-xs` `text-muted`, 4px from the caps.
 
 | Shortcut | Mac | Windows, Linux |
 | --- | --- | --- |

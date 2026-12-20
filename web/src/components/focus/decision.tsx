@@ -249,8 +249,6 @@ const sizeLabel = { desktop: 'Desktop', phone: 'Phone', compare: 'Compare' }
 /** A refusal takes focus when it appears, as the control that was pressed may have gone. */
 const focusOnShow = (node: HTMLElement | null) => node?.focus()
 
-/** Focus's controls are 44 px tall at every width. */
-const tall = 'h-11 px-3'
 
 function OptionTile({ runID, choice, picked, recommended }: { runID: string; choice: Choice; picked: boolean; recommended: boolean }) {
   const all = [...choice.pictures.desktop, ...choice.pictures.phone]
@@ -267,18 +265,19 @@ function OptionTile({ runID, choice, picked, recommended }: { runID: string; cho
         target?.focus()
         target?.click()
       }}
-      className="h-auto min-h-11 w-full justify-start gap-3 rounded-panel bg-raised px-2 py-2 text-left text-ui whitespace-normal ring-1 ring-seam hover:bg-hover data-[state=checked]:ring-[1.5px] data-[state=checked]:ring-text/55 coarse:h-auto"
+      className="group h-auto min-h-11 w-full justify-start gap-3 rounded-card bg-canvas px-2.5 py-2 text-left text-ui whitespace-normal shadow-card hover:bg-hover data-[state=checked]:bg-canvas data-[state=checked]:shadow-card-chosen data-[state=checked]:hover:bg-hover coarse:h-auto"
     >
       {choice.pictures.desktop.length + choice.pictures.phone.length > 0 && (
-        <span className="hidden h-16 w-28 shrink-0 overflow-hidden rounded-control border border-seam bg-canvas @3xl:block">
+        <span className="hidden h-16 w-28 shrink-0 overflow-hidden rounded-control border border-seam bg-soft @3xl:block">
           {thumb && <Picture runID={runID} picture={thumb} thumbnail />}
         </span>
       )}
       <span className="flex min-w-0 flex-col items-start gap-1">
         <span className="break-words"><span className="text-muted">{choice.letter}</span> <span className="text-text">{choice.label}</span></span>
-        {picked && <span className="hidden h-5 items-center rounded-chip bg-accent-soft px-1.5 text-ui-sm text-accent @3xl:inline-flex">Agent’s pick</span>}
+        {picked && <Badge>Agent’s pick</Badge>}
         {recommended && <AssistantPick />}
       </span>
+      <Check aria-hidden className="mt-0.5 ml-auto size-3.5 shrink-0 self-start text-text opacity-0 group-data-[state=checked]:opacity-100" />
     </RadioPillsItem>
   )
 }
@@ -332,15 +331,15 @@ function Frame({ runID, choice, viewport, label, shown, fill }: {
         <div className="flex flex-wrap items-center gap-2 text-ui-sm text-muted">
           {label ? (
             <>
-              <Button size="icon" variant="secondary" label="Previous picture" className="size-11" disabled={at === 0} onClick={() => setIndex(at - 1)}><ChevronLeft /></Button>
+              <Button size="icon" variant="secondary" label="Previous picture" disabled={at === 0} onClick={() => setIndex(at - 1)}><ChevronLeft /></Button>
               <span>{`${at + 1} of ${pictures.length}`}</span>
-              <Button size="icon" variant="secondary" label="Next picture" className="size-11" disabled={at === pictures.length - 1} onClick={() => setIndex(at + 1)}><ChevronRight /></Button>
+              <Button size="icon" variant="secondary" label="Next picture" disabled={at === pictures.length - 1} onClick={() => setIndex(at + 1)}><ChevronRight /></Button>
             </>
           ) : (
             <>
-              <Button size="sm" variant="secondary" className={tall} disabled={at === 0} onClick={() => setIndex(at - 1)}>Previous picture</Button>
+              <Button size="sm" variant="secondary" disabled={at === 0} onClick={() => setIndex(at - 1)}>Previous picture</Button>
               <span>{`${at + 1} of ${pictures.length}`}</span>
-              <Button size="sm" variant="secondary" className={tall} disabled={at === pictures.length - 1} onClick={() => setIndex(at + 1)}>Next picture</Button>
+              <Button size="sm" variant="secondary" disabled={at === pictures.length - 1} onClick={() => setIndex(at + 1)}>Next picture</Button>
             </>
           )}
         </div>
@@ -377,7 +376,7 @@ function ZoomButton({ runID, choice, viewport, picture, sized }: { runID: string
           size="icon"
           label={sized ? `Zoom ${choice.label}, ${sizeLabel[viewport]}` : `Zoom ${choice.label}`}
           ref={opener}
-          className="size-11"
+         
           onClick={() => {
             setOpens(opens + 1)
             setZoomed(true)
@@ -400,7 +399,7 @@ function CompareView({ runID, choice }: { runID: string; choice: Choice }) {
   return (
     <div className="flex flex-col gap-2">
       {/* Each figure takes the rows of its label, picture and pager, so both pictures share one height and pagers sit below it. */}
-      <div className={cn('grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-x-3 gap-y-2 rounded-panel border border-seam bg-chrome p-3 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]', choice.pictures.desktop.length > 1 || choice.pictures.phone.length > 1 ? 'grid-rows-[auto_auto_auto]' : 'grid-rows-[auto_auto]')}>
+      <div className={cn('grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-x-3 gap-y-2 rounded-panel border border-seam bg-soft p-3 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]', choice.pictures.desktop.length > 1 || choice.pictures.phone.length > 1 ? 'grid-rows-[auto_auto_auto]' : 'grid-rows-[auto_auto]')}>
         <Frame runID={runID} choice={choice} viewport="desktop" label shown={desktopAt} />
         <Frame runID={runID} choice={choice} viewport="phone" label shown={phoneAt} fill />
       </div>
@@ -474,7 +473,7 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel, onReview 
           tone="needs-you"
           role="status"
           actions={(
-            <Button size="sm" variant="secondary" className={tall} onClick={onReview}>
+            <Button size="sm" variant="secondary" onClick={onReview}>
               {pictures && saved.pictures !== pictures ? 'View new pictures' : 'Back to decision'}
             </Button>
           )}
@@ -502,8 +501,8 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel, onReview 
       />
       {empty && <p role="alert" className="text-ui-sm text-state-failed">Enter an answer before sending.</p>}
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="secondary" className={tall} aria-disabled={busy || undefined} onClick={() => !busy && onCancel()}>Cancel</Button>
-        <Button type="submit" className={tall} aria-disabled={busy || behind || undefined}>
+        <Button type="button" variant="secondary" aria-disabled={busy || undefined} onClick={() => !busy && onCancel()}>Cancel</Button>
+        <Button type="submit" aria-disabled={busy || behind || undefined}>
           {!followUp && <ArrowUp aria-hidden className="size-4" />}
           {followUp ? 'Launch a follow-up' : 'Send answer'}
         </Button>
@@ -742,8 +741,8 @@ export function Decision({ item, position, total, blockers, surface, stepped, on
         <p className="break-words text-muted">{ask.error}</p>
       </div>
       {canAsk && (ask.reason !== undefined && settles.has(ask.reason)
-        ? <Button variant="secondary" className={tall} onClick={() => void refreshAttention()}>Refresh</Button>
-        : <Button variant="secondary" className={tall} onClick={(event) => void askForPictures(item, q, surface, event.currentTarget)}>Retry</Button>)}
+        ? <Button variant="secondary" size="sm" onClick={() => void refreshAttention()}>Refresh</Button>
+        : <Button variant="secondary" size="sm" onClick={(event) => void askForPictures(item, q, surface, event.currentTarget)}>Retry</Button>)}
     </div>
   ))
   const confirmable = choice !== undefined && allowed({ kind: 'option', option: choice.id })
@@ -771,7 +770,7 @@ export function Decision({ item, position, total, blockers, surface, stepped, on
       {(!stepped || blockers.length > 0) && <div className="flex items-center gap-2">
         {!stepped && (
           <>
-            <Button variant="ghost" onClick={onBack} className={cn('-ml-2 min-w-0', tall)}>
+            <Button variant="ghost" onClick={onBack} className="-ml-2 min-w-0">
               <ArrowLeft aria-hidden className="size-4" />
               <span className="truncate">{`Back to ${item.title}`}</span>
             </Button>
@@ -779,7 +778,7 @@ export function Decision({ item, position, total, blockers, surface, stepped, on
           </>
         )}
         {blockers.length > 0 && (
-          <Button variant="secondary" onClick={() => onReview(blockers[0].question!.id)} className={cn('shrink-0', tall)}>
+          <Button variant="secondary" onClick={() => onReview(blockers[0].question!.id)} className="shrink-0">
             <CircleAlert aria-hidden className="size-4 text-state-needs-you" />
             {`${blockers.length} blocking`}
           </Button>
@@ -789,7 +788,7 @@ export function Decision({ item, position, total, blockers, surface, stepped, on
       <h2 className="text-title break-words text-text">{q.text}</h2>
       {pick && (
         <p className="text-ui-sm">
-          <span className="text-accent">{`Agent picks ${pick.letter}`}</span>
+          <span className="font-medium text-text">{`Agent picks ${pick.letter}`}</span>
           {q.reason && <span className="ml-2 text-muted">{q.reason}</span>}
         </p>
       )}
@@ -834,7 +833,7 @@ export function Decision({ item, position, total, blockers, surface, stepped, on
           {(['desktop', 'phone', 'compare'] as const).map((value) => {
             const Icon = sizeIcon[value]
             return (
-              <RadioPillsItem key={value} value={value} disabled={value === 'compare' && !canCompare} aria-label={value === 'compare' ? 'Compare desktop and phone' : sizeLabel[value]} className={cn('justify-center', tall)}>
+              <RadioPillsItem key={value} value={value} disabled={value === 'compare' && !canCompare} aria-label={value === 'compare' ? 'Compare desktop and phone' : sizeLabel[value]} className="justify-center">
                 <Icon aria-hidden className="size-4" />
                 {sizeLabel[value]}
               </RadioPillsItem>
@@ -875,7 +874,7 @@ export function Decision({ item, position, total, blockers, surface, stepped, on
         {problem === 'answered' && (
           <div className="flex flex-wrap items-center gap-3">
             <p ref={own} tabIndex={-1} role={alert} className="text-ui-sm text-text outline-none">This decision was answered elsewhere.</p>
-            <Button variant="secondary" className={tall} onClick={onHistory}>View answer</Button>
+            <Button variant="secondary" onClick={onHistory}>View answer</Button>
           </div>
         )}
         {refusal && !problem && (
@@ -885,7 +884,7 @@ export function Decision({ item, position, total, blockers, surface, stepped, on
               <p className="break-words text-muted">{refusal}</p>
             </div>
             {retry && answers && (
-              <Button variant="secondary" className={tall} aria-disabled={busy || undefined} onClick={() => void submit(retry)}>{retry.kind === 'dismiss' ? 'Retry dismissal' : 'Retry'}</Button>
+              <Button variant="secondary" aria-disabled={busy || undefined} onClick={() => void submit(retry)}>{retry.kind === 'dismiss' ? 'Retry dismissal' : 'Retry'}</Button>
             )}
           </div>
         )}
@@ -896,20 +895,20 @@ export function Decision({ item, position, total, blockers, surface, stepped, on
         ) : (
           <div className="flex flex-wrap gap-2 @3xl:ml-auto @3xl:flex-nowrap">
             {q.ended && !defaulted && (
-              <Button variant="secondary" className={cn('flex-1', tall)} aria-disabled={busy || undefined} onClick={() => void submit({ kind: 'dismiss' })}>Dismiss</Button>
+              <Button variant="secondary" className="flex-1" aria-disabled={busy || undefined} onClick={() => void submit({ kind: 'dismiss' })}>Dismiss</Button>
             )}
-            <Button variant="secondary" className={cn('flex-1', tall)} aria-disabled={busy || undefined} onClick={() => !busy && setWriting(true)}>
+            <Button variant="secondary" className="flex-1" aria-disabled={busy || undefined} onClick={() => !busy && setWriting(true)}>
               <MessageSquare aria-hidden className="size-4" />
               {followUp ? 'Follow up in words' : 'Answer in words'}
             </Button>
             {canAsk && ask?.state !== 'requested' && ask?.state !== 'failed' && (
-              <Button key="ask" variant={expired ? 'primary' : 'secondary'} className={cn('flex-1', tall, focusRingInset)} aria-disabled={ask?.state === 'asking' || undefined} onClick={(event) => void askForPictures(item, q, surface, event.currentTarget)}>
+              <Button key="ask" variant={expired ? 'primary' : 'secondary'} className={cn('flex-1', focusRingInset)} aria-disabled={ask?.state === 'asking' || undefined} onClick={(event) => void askForPictures(item, q, surface, event.currentTarget)}>
                 <RefreshCw aria-hidden className={cn('size-4', ask?.state === 'asking' && 'animate-spin')} />
                 {ask?.state === 'asking' ? 'Asking for new pictures…' : 'Ask for new pictures'}
               </Button>
             )}
             {!expired && (
-              <Button key="confirm" className={cn('flex-1', tall, focusRingInset, blocked && '@max-3xl:order-first @max-3xl:basis-full')} disabled={!confirmable} aria-disabled={busy || undefined} onClick={confirm}>
+              <Button key="confirm" className={cn('flex-1', focusRingInset, blocked && '@max-3xl:order-first @max-3xl:basis-full')} disabled={!confirmable} aria-disabled={busy || undefined} onClick={confirm}>
                 {busy ? (late ? 'Checking whether your answer was sent…' : 'Sending…') : confirmable ? (
                   <>
                     <Check aria-hidden className="size-4" />

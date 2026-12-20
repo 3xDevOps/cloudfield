@@ -32,7 +32,7 @@ function Heading({ group }: { group: DecisionGroup }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
       <p className="text-balance break-words text-text">{group.name ?? group.item.title}</p>
-      <p className="text-pretty break-words text-ui-sm text-muted">{[workspace, asker && `Asked by ${asker}`, tally].filter(Boolean).join(' · ')}</p>
+      <p className="text-pretty break-words text-ui-sm text-muted">{[workspace, asker && `Asked by ${asker}`, tally].filter(Boolean).join(' / ')}</p>
     </div>
   )
 }
@@ -129,7 +129,7 @@ export function AssistantDecisions() {
           <DecisionGroupCard
             group={group}
             onOpen={() => undefined}
-            onward={<Button variant="secondary" className="h-11 px-3" onClick={() => go({})}>Back to Needs you</Button>}
+            onward={<Button variant="secondary" size="sm" onClick={() => go({})}>Back to Needs you</Button>}
           />
         </ul>
       ))}

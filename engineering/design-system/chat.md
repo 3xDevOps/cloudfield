@@ -44,6 +44,12 @@ tray the shell draws nothing of its own.
   beside Interrupt).
 - Errors: a refused send, option or upload shows the exact error as a failed [callout](surfaces.md#banners-and-callouts) above the box,
   with Dismiss; a refused resume is a callout row titled "Resume failed".
+- Dictate: a ghost mic icon button. Starting, finishing and transcribing, it is a Small `secondary` button holding a
+  spinner and the word (Starting mic…, Transcribing…). Recording, it is a toggle that is on: `bg-selection`, a 12px
+  stop square, a seven-bar level meter that follows the microphone and the elapsed time in `tabular-nums`, with Cancel
+  dictation (`Esc`) as a 24px ghost icon button before it. Both keep a 112px minimum width, so the row does not jump
+  between states. A failure is a failed callout above the box with the real error and Dismiss; an empty result ("No
+  speech was recognized.") is a neutral one. Words heard so far show greyed in the box until the recording ends.
 - Suggestions: `/` and `@` open a list 8px above the box (`bg-raised`, `rounded-panel`, `shadow-overlay`), headed
   Commands or Files in `text-eyebrow`. Rows are 32px: a 14px icon in `text-icon-faint`, the command or path in
   `text-ui-sm` code in `text-text`, its description in `text-muted`; the picked row is on `bg-hover` with an Enter
@@ -104,6 +110,14 @@ work folded; only blocks that arrive later play the entrance ([motion.md](motion
   `text-ui-sm` line of progress, and Open when the card opens the agent beside the chat. A workflow's agent rows use
   the same lines without the card ([Trace](screens.md#trace)). Several in a row are 6px apart under one summary line.
   Notes from Cloudfield itself are `text-icon-faint`, with Show to open their text in a well.
+- Agent mail, a message, question, reply or report between two sessions, is a row on a 24px gutter: an
+  [icon tile](surfaces.md#icon-tiles-and-wells) with the kind's icon (MessageSquare, CircleHelp, Reply,
+  ClipboardCheck); "From → To" with each session's name in `text-ui` 500 as a quiet button that opens it; at the
+  trailing end the kind, the delivery word (Sent, Delivered, Acknowledged) and the age in `text-ui-sm` `text-muted`,
+  joined by " / ", which move to their own line on a phone. The body is `text-ui` `text-text`, three lines until Show
+  more. A report adds Outcome, Summary and Next as label and value rows, and Full report (2.0 KB) opens a
+  [code well](surfaces.md#icon-tiles-and-wells) with Copy; a failed read is a failed callout with Retry. The same row
+  shows in the thread, in Details and in Activity.
 - Event rows say what happened, inline in the log ("The turn stopped / usage limit reached"): one sentence in
   `text-ui-sm` `text-muted`, at least 28px, after a 14px icon or mark. The part after " / " takes its meaning's colour:
   a failure's reason `--state-failed`, "waiting for you" `--state-needs-you`, a settled answer `text-icon-faint`.

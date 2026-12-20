@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { ForwardLink } from '@/components/forward-link'
+import { Cable } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 import {
   Dialog,
   DialogContent,
@@ -9,8 +11,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { FormField } from '@/components/ui/form-field'
+import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import { useReturnFocus } from '@/lib/hooks'
@@ -37,7 +40,7 @@ export function ForwardDialog() {
   const loopback = runID && cap.hasLocal('forward.site')
 
   const start = async () => {
-    if (!target) return
+    if (!target || starting) return
     const value = Number(port)
     if (!Number.isInteger(value) || value < 1 || value > 65535) {
       setError('Port must be between 1 and 65535')
@@ -64,7 +67,7 @@ export function ForwardDialog() {
   }
 
   const stop = async (forwardPort: number) => {
-    if (!target) return
+    if (!target || stopping !== null) return
     setStopping(forwardPort)
     setError(null)
     try {
@@ -79,8 +82,8 @@ export function ForwardDialog() {
 
   return (
     <Dialog open onOpenChange={close}>
-      <DialogContent {...returnFocus} className="grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0">
-        <DialogHeader className="min-w-0 border-b px-3 py-3 pr-10 sm:px-4">
+      <DialogContent {...returnFocus}>
+        <DialogHeader icon={<Cable />}>
           <DialogTitle>
             {runID ? 'Forward a port from this session' : 'Forward a port from your environment'}
           </DialogTitle>
@@ -90,55 +93,45 @@ export function ForwardDialog() {
         </DialogHeader>
         <form
           id="forward-port"
-          className="min-h-0 min-w-0 space-y-3 overflow-y-auto px-3 py-3 sm:px-4"
+          className="flex min-w-0 flex-col gap-3.5"
           onSubmit={(event) => {
             event.preventDefault()
             void start()
           }}
         >
-          <div className="space-y-1.5">
-            <Label htmlFor="forward-port-number">Port</Label>
+          <FormField
+            label="Port"
+            help={loopback ? 'Forward any TCP service to the same port on this computer. For websites, Browser > Ports picks a free port automatically.' : 'A forward reaches a server listening on 0.0.0.0, not one bound to 127.0.0.1.'}
+          >
             <Input
-              id="forward-port-number"
               autoFocus
               type="number"
               min={1}
               max={65535}
               step={1}
               inputMode="numeric"
-              aria-describedby="forward-port-help"
               value={port}
               onChange={(event) => setPort(event.target.value)}
             />
-            <p id="forward-port-help" className="text-ui-sm leading-4 text-muted">
-              {loopback ? 'Forward any TCP service to the same port on this computer. For websites, Browser > Ports picks a free port automatically.' : 'A forward reaches a server listening on 0.0.0.0, not one bound to 127.0.0.1.'}
-            </p>
-          </div>
-          {(error || status?.error) && (
-            <p role="alert" className="break-words text-ui-sm text-state-failed">
-              {error || status?.error}
-            </p>
-          )}
+          </FormField>
+          {(error || status?.error) && <Callout role="alert" tone="failed">{error || status?.error}</Callout>}
           {silent !== null && (
             <p role="status" className="text-ui-sm text-muted">
               Nothing in the session is listening on port {silent} yet. Its link works once something does.
             </p>
           )}
-          <div className="space-y-1.5" aria-label="Forwarded ports">
-            <p className="text-ui-sm font-medium text-muted">Forwarded ports</p>
+          <section className="flex min-w-0 flex-col gap-1.5" aria-label="Forwarded ports">
+            <h3 className="text-ui font-medium text-text">Forwarded ports</h3>
             {status?.error ? null : !forwards ? (
-              <p className="text-ui text-muted">Loading forwards…</p>
+              <p className="text-ui-sm text-muted">Loading forwards…</p>
             ) : forwards.length === 0 ? (
-              <p className="text-ui text-muted">None yet</p>
+              <p className="text-ui-sm text-muted">None yet</p>
             ) : (
-              <div className="divide-y divide-seam/70 border-y border-seam/70">
+              <InsetList>
                 {forwards.map((forward) => (
-                  <div
-                    key={`${forward.target}:${forward.port}`}
-                    className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-2 py-2"
-                  >
+                  <InsetListItem key={`${forward.target}:${forward.port}`} className="flex-wrap justify-between gap-2">
                     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 text-ui-sm">
-                      <span className="font-code">{forward.port} →</span>
+                      <span className="font-code text-text">{forward.port} →</span>
                       <ForwardLink forward={forward} />
                       <span className="text-muted">
                         {forward.conns === 1 ? '1 connection' : `${forward.conns} connections`}
@@ -148,27 +141,24 @@ export function ForwardDialog() {
                       type="button"
                       variant="secondary"
                       size="sm"
+                      busy={stopping === forward.port}
+                      disabled={stopping !== null && stopping !== forward.port}
                       onClick={() => void stop(forward.port)}
-                      disabled={stopping !== null}
                     >
-                      {stopping === forward.port ? 'Stopping…' : 'Stop'}
+                      Stop
                     </Button>
-                  </div>
+                  </InsetListItem>
                 ))}
-              </div>
+              </InsetList>
             )}
-          </div>
+          </section>
         </form>
-        <DialogFooter className="border-t px-3 py-3 sm:px-4">
+        <DialogFooter>
           <Button variant="secondary" onClick={close}>
             Close
           </Button>
-          <Button
-            type="submit"
-            form="forward-port"
-            disabled={starting || !target}
-          >
-            {starting ? 'Forwarding…' : 'Forward'}
+          <Button type="submit" form="forward-port" busy={starting} disabled={!target}>
+            Forward
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -294,9 +294,9 @@ describe('Focus in the Assistant, round 1', () => {
     useStore.setState({ runs: runRecords(run({ id: 'run_a', member_id: bob.id })), members: { [alice.id]: alice, [bob.id]: bob } })
     const view = await openDecisions()
     expect(view.getByText('weekly insights')).toBeDefined()
-    expect(view.getByText(`${workspace.name} · Asked by Bob · 2 decisions`)).toBeDefined()
+    expect(view.getByText(`${workspace.name} / Asked by Bob / 2 decisions`)).toBeDefined()
     expect(view.getByRole('button', { name: 'Back to session run_a' })).toBeDefined()
-    expect(view.queryByText(/session run_a ·/)).toBeNull()
+    expect(view.queryByText(/session run_a \//)).toBeNull()
     expect(view.getByText('2 decisions on weekly insights. 1 blocks work.').className).toBe('sr-only')
   })
 
