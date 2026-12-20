@@ -338,6 +338,23 @@ describe('saved launch draft', () => {
     expect(useStore.getState().launchDraft).toBeNull()
   })
 
+  it('keeps Delete draft off while a reopened draft launches, so a refusal still has the draft', async () => {
+    let refuse!: (reason: Error) => void
+    vi.mocked(api.runLaunch).mockImplementation(() => new Promise((_, reject) => { refuse = reject }))
+    render(<PaletteDialogs />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    setTask('reopened, then launched')
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
+    act(() => useStore.getState().openPaletteDialog('launch'))
+    const remove = await screen.findByRole('button', { name: 'Delete draft' }) as HTMLButtonElement
+    fireEvent.click(launchButton())
+    expect(remove.disabled).toBe(true)
+    await act(async () => refuse(new Error('no room')))
+    expect(useStore.getState().launchDraft?.task).toBe('reopened, then launched')
+    expect(remove.disabled).toBe(false)
+  })
+
   it('drops the closed draft of a form closed with X during its launch once the launch succeeds', async () => {
     let finish!: (value: ReturnType<typeof run>) => void
     vi.mocked(api.runLaunch).mockImplementation(() => new Promise((resolve) => { finish = resolve }))

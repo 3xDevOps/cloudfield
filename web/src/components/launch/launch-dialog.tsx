@@ -782,7 +782,7 @@ export function LaunchDialog({ open = true }: { open?: boolean }) {
             {footnote ?? <><Kbd>Esc</Kbd><span className="truncate">closes and keeps the draft</span></>}
           </p>
           {reopened
-            ? <Button type="button" variant="danger" onClick={() => discard(false)}>Delete draft</Button>
+            ? <Button type="button" variant="danger" onClick={() => discard(false)} disabled={launching}>Delete draft</Button>
             : <Button type="button" variant="secondary" className="max-md:hidden" onClick={() => discard(false)}>Cancel</Button>}
           <Button type="submit" form="launch-form" aria-describedby={summary ? summaryID : undefined} className="max-md:flex-1" busy={launching} disabled={launchDisabled && !launching}>
             Launch
