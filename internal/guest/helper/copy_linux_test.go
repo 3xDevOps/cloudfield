@@ -1,11 +1,13 @@
 package helper
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -51,20 +53,27 @@ func newCopyService(t *testing.T) (*gitService, string) {
 	runGit(t, main, "commit", "--quiet", "-m", "first")
 	return &gitService{
 		disks: disks, targets: map[string]string{copyKey: main}, workspaces: map[string]domain.WorkspaceID{copyKey: "ws"},
-		showCopies: func(copies, shown string) error {
-			if _, err := os.Lstat(shown); err == nil {
-				return nil
-			}
-			return os.Symlink(copies, shown)
-		},
+		showCopies: linkCopies,
 	}, main
+}
+
+// linkCopies shows the copies through a symlink, where the guest binds.
+func linkCopies(copies, shown string) error {
+	if _, err := os.Lstat(shown); err == nil {
+		return nil
+	}
+	return os.Symlink(copies, shown)
 }
 
 // placeCopy makes copy name of the service's checkout, byte by byte, on
 // branch, as CopyAdd does on a disk that clones.
 func placeCopy(t *testing.T, s *gitService, name, branch string) string {
+	return placeCopyOf(t, s, copyKey, name, branch)
+}
+
+func placeCopyOf(t *testing.T, s *gitService, key, name, branch string) string {
 	t.Helper()
-	disk, main := filepath.Join(s.disks, copyKey), s.target(copyKey)
+	disk, main := filepath.Join(s.disks, key), s.target(key)
 	src, err := os.OpenRoot(main)
 	if err != nil {
 		t.Fatal(err)
@@ -432,5 +441,66 @@ func TestCopiesShareTheCheckoutsBlocksOnXFS(t *testing.T) {
 	}
 	if len(reply.GetKept()) != 1 || runGit(t, main, "rev-parse", "main-one") != commit {
 		t.Errorf("remove kept %v", reply.GetKept())
+	}
+}
+
+// The end's check names a copy whose work its checkout does not hold, so
+// the checkout's disk stays. Once the collect gave the checkout the copy's
+// commits, as a branch of its own or kept beside one it has elsewhere, the
+// end saves them as it saves any local branch and the disk goes.
+func TestAnUncollectedCopyKeepsTheCheckoutDisk(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// collect runs the end's collect; taken is the checkout's branch
+		// the copy lands on first, so the copy's goes beside it.
+		collect, taken bool
+		saved          string
+	}{
+		{name: "not collected"},
+		{name: "collected", collect: true, saved: "side-x"},
+		{name: "collected beside the checkout's branch", collect: true, taken: true, saved: "cloudfield/copies/x/side-x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			disks := t.TempDir()
+			p := newGitPairOn(t, func(g *gitService) guestpb.GitServer {
+				g.disks, g.showCopies = disks, linkCopies
+				return g
+			}, nil)
+			ctx := testContext(t)
+			dir := placeCopyOf(t, p.git, string(testRun), "x", "side-x")
+			commitFile(t, dir, "x.txt", "x")
+			if err := os.WriteFile(filepath.Join(dir, "draft.txt"), []byte("draft"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.taken {
+				runGit(t, p.checkout, "switch", "--quiet", "-c", "side-x")
+				commitFile(t, p.checkout, "main.txt", "main")
+				runGit(t, p.checkout, "switch", "--quiet", "-")
+			}
+			if tc.collect {
+				if err := p.host.CollectCopies(ctx, testRun, "wip: a task", removalAuthor); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, _ = p.host.CommitAll(ctx, testRun, "wip: a task", removalAuthor, nil)
+			_, _ = p.host.PublishRunBranch(ctx, testRun)
+			_ = p.host.CheckUncarried(ctx, testRun)
+			p.gone.Store(true)
+			err := p.host.RemoveRunCheckout(context.WithoutCancel(ctx), testRun)
+			_, statErr := os.Stat(p.hostDisk())
+			if !tc.collect {
+				if !errors.Is(err, gitengine.ErrCheckoutKept) || !strings.Contains(err.Error(), `working copy "x"`) || statErr != nil {
+					t.Fatalf("removal = %v with the disk's stat %v; want it kept for the copy", err, statErr)
+				}
+				return
+			}
+			if err != nil || !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("removal = %v with the disk's stat %v; want it gone", err, statErr)
+			}
+			saved, err := p.host.SavedBranches(ctx, testWorkspace, testRun)
+			if err != nil || !slices.ContainsFunc(saved, func(b gitengine.SavedBranch) bool { return b.Branch == tc.saved }) {
+				t.Fatalf("saved branches %v: %v; want %s", saved, err, tc.saved)
+			}
+		})
 	}
 }
