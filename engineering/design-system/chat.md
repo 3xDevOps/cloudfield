@@ -22,7 +22,7 @@ tray the shell draws nothing of its own.
    name); at the trailing end the model pill (agent logo, model, effort in `text-icon-faint`), the context ring with its
    percentage, Dictate, the send slot. The pills are ghost buttons that open popovers; the model popover has search, a
    check on the pick, and effort as a segmented control. A row that does not fit wraps its leading tools above the
-   trailing ones, never the send slot.
+   trailing ones, then the model pill and the context ring above Dictate, never the send slot.
 4. Tray: a 36px strip in the shell under the box: the session's working branch in code font with Copy (never under
    96px), To-dos `n of m` with the current one in `text-text`, subagents, and at the trailing end the changed files
    with `+a -d`, then Review. An item is a 26px ghost button: its mark or icon, the words in `text-ui-sm` `text-muted`,
@@ -48,8 +48,9 @@ tray the shell draws nothing of its own.
   spinner and the word (Starting mic…, Transcribing…). Recording, it is a toggle that is on: `bg-selection`, a 12px
   stop square, a seven-bar level meter that follows the microphone and the elapsed time in `tabular-nums`, with Cancel
   dictation (`Esc`) as a 24px ghost icon button before it. Both keep a 112px minimum width, so the row does not jump
-  between states. A failure is a failed callout above the box with the real error and Dismiss; an empty result ("No
-  speech was recognized.") is a neutral one. Words heard so far show greyed in the box until the recording ends.
+  between states, and the word always shows whole: a row too narrow for it wraps (in the Assistant's box, Dictate moves
+  above Stop and Send). A failure is a failed callout above the box with the real error and Dismiss; an empty result
+  ("No speech was recognized.") is a neutral one. Words heard so far show greyed in the box until the recording ends.
 - Suggestions: `/` and `@` open a list 8px above the box (`bg-raised`, `rounded-panel`, `shadow-overlay`), headed
   Commands or Files in `text-eyebrow`. Rows are 32px: a 14px icon in `text-icon-faint`, the command or path in
   `text-ui-sm` code in `text-text`, its description in `text-muted`; the picked row is on `bg-hover` with an Enter

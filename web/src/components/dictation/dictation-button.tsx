@@ -356,9 +356,9 @@ export function DictationButton({ textarea, onInsert, hints, className }: {
           <span aria-hidden>{clock(meter.elapsed)}</span>
         </Button>
       ) : phase.kind !== 'idle' ? (
-        <Button type="button" size="sm" variant="secondary" aria-label="Dictate" aria-pressed={phase.kind === 'starting'} aria-disabled hint="Escape cancels" className={cn(pill, 'aria-disabled:cursor-default aria-disabled:opacity-100 coarse:max-w-28')} {...handlers}>
+        <Button type="button" size="sm" variant="secondary" aria-label="Dictate" aria-pressed={phase.kind === 'starting'} aria-disabled hint="Escape cancels" className={cn(pill, 'aria-disabled:cursor-default aria-disabled:opacity-100')} {...handlers}>
           <Spinner className="text-current" />
-          <span aria-hidden className="truncate">{waiting[phase.kind]}</span>
+          <span aria-hidden>{waiting[phase.kind]}</span>
         </Button>
       ) : (
         <Button type="button" size="icon-sm" variant="ghost" label="Dictate" aria-pressed={false} hint="Dictate: tap to start and stop, or hold to talk" className={cn('touch-none select-none', className)} {...handlers}>
