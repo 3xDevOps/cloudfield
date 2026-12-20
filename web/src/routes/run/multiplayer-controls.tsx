@@ -1,6 +1,5 @@
-import { useRef } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { ControlMatrix } from '@/components/control-matrix'
+import { ControlLight } from '@/components/control-light'
 import { Eye, Shield, Users } from '@/components/icons'
 import { ProtectedMark } from '@/components/protected-mark'
 import { connectionLabel } from '@/components/shell/connection'
@@ -13,7 +12,6 @@ import { allowed } from '@/lib/permissions'
 import type { RoomController } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
-import { useDotFade } from '@/routes/run/dot-fade'
 import { ControlButton } from '@/routes/terminal/control-button'
 import { takeoverDenied } from '@/routes/terminal/use-takeover'
 import { useStore } from '@/store'
@@ -140,8 +138,6 @@ export function MultiplayerControls({ run, agent, onPeople }: {
   agent: AgentTerminal
   onPeople: () => void
 }) {
-  const strip = useRef<HTMLDivElement>(null)
-  useDotFade(strip)
   const { summary, status, presenceError, stream, streamError, controlError, connection, maySteer, controllerID, person } = usePresence(run, agent)
   const controller = controllerID ? person(controllerID) : undefined
   // The connection word beside the words already says they may be stale.
@@ -151,23 +147,21 @@ export function MultiplayerControls({ run, agent, onPeople }: {
 
   return (
     <div
-      ref={strip}
       role="group"
       aria-label="Multiplayer controls"
       className="@container/multiplayer relative isolate shrink-0 touch-pan-y overflow-clip border-b border-seam bg-chrome px-2 py-1">
-      <ControlMatrix
+      <ControlLight
         appearance={agent.localControl ? 'active'
           : agent.controlUnavailable ? 'hidden' : agent.roomControl?.loss ?? 'hidden'}
         takeoverProgress={agent.takeover.holderProgress}
-        breathing={false}
       />
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <Button size="sm" variant="ghost" className="control-matrix-clear shrink-0" hint="See people and notes for this session" onClick={onPeople}>
+        <Button size="sm" variant="ghost" className="shrink-0" hint="See people and notes for this session" onClick={onPeople}>
           <Users />
           <span className="@max-[30rem]/multiplayer:sr-only">Multiplayer</span>
         </Button>
         <div className="flex min-w-24 flex-1">
-          <div className="control-matrix-clear flex min-w-0 items-center gap-2 px-1 text-ui-sm">
+          <div className="flex min-w-0 items-center gap-2 px-1 text-ui-sm">
             <span className="shrink-0 text-muted">Watching{status && staleWatchers && ' (last known)'}</span>
             <FadeStrip role="group" aria-label="Session watchers" tabIndex={status?.watchers.length ? 0 : undefined} className="touch-pan-x">
               <div className="flex w-max items-center gap-3">
@@ -184,7 +178,7 @@ export function MultiplayerControls({ run, agent, onPeople }: {
             </FadeStrip>
           </div>
         </div>
-        <div className="control-matrix-clear ml-auto flex min-w-0 items-center justify-end gap-2">
+        <div className="ml-auto flex min-w-0 items-center justify-end gap-2">
           {run.protected && <span className="inline-flex shrink-0 items-center gap-1 text-ui-sm text-muted"><Shield />Protected</span>}
           <div role="group" aria-label="Session controller" className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted tabular-nums">
             {agent.steerable && controller && <Avatar name={controller.name} color={controller.color} />}
@@ -203,9 +197,9 @@ export function MultiplayerControls({ run, agent, onPeople }: {
           {agent.steerable && !maySteer && <><span aria-hidden className="text-ui-sm text-icon-faint">/</span><span className="shrink-0 text-ui-sm text-muted">View only</span></>}
         </div>
       </div>
-      {controlError && <ControlError error={controlError} className="control-matrix-clear w-fit px-1 py-1 text-ui-sm" />}
-      {streamError && <p role="status" className="control-matrix-clear w-fit px-1 py-1 text-ui-sm text-state-failed">{streamError}</p>}
-      {presenceError && <p role="status" className="control-matrix-clear w-fit px-1 py-1 text-ui-sm text-muted">Presence unavailable: {presenceError}</p>}
+      {controlError && <ControlError error={controlError} className="w-fit px-1 py-1 text-ui-sm" />}
+      {streamError && <p role="status" className="w-fit px-1 py-1 text-ui-sm text-state-failed">{streamError}</p>}
+      {presenceError && <p role="status" className="w-fit px-1 py-1 text-ui-sm text-muted">Presence unavailable: {presenceError}</p>}
     </div>
   )
 }

@@ -605,6 +605,8 @@ describe('a workflow', () => {
     expect(inspector.queryByText('Bisect the login failure')).toBeNull()
 
     expect(suite.getAttribute('aria-expanded')).toBe('false')
+    expect(suite.className).toContain('focus-visible:-outline-offset-2')
+    expect(suite.className).not.toContain('shadow-card')
     await userEvent.click(suite)
     expect(inspector.getByText('Result')).toBeDefined()
 

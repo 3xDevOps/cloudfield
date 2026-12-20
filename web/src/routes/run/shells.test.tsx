@@ -121,6 +121,27 @@ it('opens a new shell already asking for control', async () => {
   expect(socket.frames()[0]).toMatchObject({ incarnation: 'shell-1', write: true })
   expect(await screen.findByRole('tab', { name: 'Shell 1' })).toBeTruthy()
   expect(await screen.findByRole('button', { name: 'Release' })).toBeTruthy()
+  expect(screen.getByRole('img', { name: 'You control' })).toBeTruthy()
+  view.unmount()
+})
+
+it('scrolls the tab strip, and only the strip, to keep the chosen shell in view', async () => {
+  // The strip shows 100px; Shell 2's chip sits at 150-240px.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const at = (left: number) => ({ left, right: left + 90, width: 90, top: 0, bottom: 26, height: 26, x: left, y: 0, toJSON: () => ({}) }) as DOMRect
+    return this.getAttribute('role') === 'tablist' ? { ...at(0), right: 100, width: 100 } : at(this.textContent?.includes('Shell 2') ? 150 : 0)
+  })
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly report: ResizeObserverCallback) {}
+    observe(target: Element) { this.report([{ target, contentRect: target.getBoundingClientRect() } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver) }
+    unobserve() {}
+    disconnect() {}
+  })
+  vi.mocked(api.devTerminalList).mockResolvedValue({ terminals: [ownShell(1), ownShell(2)] })
+  useStore.setState({ shellDocks: { run_1: initialRunShellDock } })
+  const view = render(<Shells />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'Shell 2' }))
+  await waitFor(() => expect(screen.getByRole('tablist', { name: 'Terminals' }).scrollLeft).toBe(140))
   view.unmount()
 })
 
@@ -356,7 +377,7 @@ it('returns focus to Shell actions when hiding the shown shell leaves an ended o
   await act(async () => { await useStore.getState().syncShellTerminals('run_1', (await api.devTerminalList({ run_id: 'run_1' })).terminals) })
   fireEvent.click((await menu('Shell actions')).getByRole('menuitem', { name: 'Hide, keep running' }))
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Shell actions' })))
-  expect(screen.getByRole('tab', { name: /Sibling · exited/ }).getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('tab', { name: /Sibling exited/ }).getAttribute('aria-selected')).toBe('true')
   expect(screen.getByText(/This shell exited with code 0\./)).toBeTruthy()
   expect(socket.closed).toBe(true)
   expect(StubSocket.opened).toHaveLength(1)

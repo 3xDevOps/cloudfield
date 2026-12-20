@@ -101,9 +101,9 @@ work folded; only blocks that arrive later play the entrance ([motion.md](motion
   `text-muted`, never struck through; the current item shows the Working mark (still under reduced motion) and its text
   in `text-text`; an open item shows no mark and its text in `text-muted`. No ring or dot marks an item.
 - Subagent and subsession cards: 48px, `rounded-card`, `shadow-card`; the state's mark, title in `text-ui` 500 over a
-  `text-ui-sm` line of progress, and Open when the card opens the agent beside the chat (a workflow's agent rows fold
-  open in place and show no Open). Several in a row are 6px apart under one summary line. Notes from Cloudfield itself
-  are `text-icon-faint`, with Show to open their text in a well.
+  `text-ui-sm` line of progress, and Open when the card opens the agent beside the chat. A workflow's agent rows use
+  the same lines without the card ([Trace](screens.md#trace)). Several in a row are 6px apart under one summary line.
+  Notes from Cloudfield itself are `text-icon-faint`, with Show to open their text in a well.
 - Event rows say what happened, inline in the log ("The turn stopped / usage limit reached"): one sentence in
   `text-ui-sm` `text-muted`, at least 28px, after a 14px icon or mark. The part after " / " takes its meaning's colour:
   a failure's reason `--state-failed`, "waiting for you" `--state-needs-you`, a settled answer `text-icon-faint`.

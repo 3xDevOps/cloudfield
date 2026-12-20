@@ -7,7 +7,6 @@ import {
   ClipboardCopy,
   ClipboardPaste,
   ImageUp,
-  LoaderCircle,
   Minus,
   Plus,
   RotateCcw,
@@ -18,14 +17,17 @@ import {
 } from '@/components/icons'
 import type { XtermController } from '@/components/xterm-host'
 import { Button } from '@/components/ui/button'
+import { HeadTools } from '@/components/ui/head-tools'
 import { Input } from '@/components/ui/input'
-import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
+import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuShortcut, MenuTrigger } from '@/components/ui/menu'
+import { Spinner } from '@/components/ui/spinner'
 import { type TerminalImageController, useTerminalImage } from '@/components/terminal-image'
 import { TerminalKeys, useTextSizeStepper } from '@/components/terminal-keys'
-import { ControlMatrix, type ControlAppearance } from '@/components/control-matrix'
+import { ControlLight, type ControlAppearance } from '@/components/control-light'
 import { type TerminalFit, useTerminalFit } from '@/components/terminal-fit'
 import { useTerminalPan } from '@/components/terminal-pan'
 import { coarsePointer, phoneScreen, useMediaQuery } from '@/lib/hooks'
+import { formatKeys } from '@/lib/keybindings'
 import { copyScreen, copySelection } from '@/lib/term-clipboard'
 import { defaultTerminalFontSize, maxTerminalFontSize, minTerminalFontSize } from '@/lib/term-font'
 import { cn } from '@/lib/utils'
@@ -46,6 +48,48 @@ const stay = (event: Event) => event.preventDefault()
 /** The clipboard fallback focuses a helper field, which the open menu's focus trap would refuse. */
 const afterClose = (action: () => void) => () => window.setTimeout(action)
 
+const keys = {
+  find: formatKeys('Control+Shift+F'),
+  smaller: formatKeys('$mod+-'),
+  larger: formatKeys('$mod+='),
+  reset: formatKeys('$mod+0'),
+}
+
+/** The text size, stepped from a menu that stays open so it can be stepped more than once. */
+function SizeItems({ terminal, phone, fit }: { terminal: boolean; phone: boolean; fit: TerminalFit }) {
+  const fontSize = useStore((state) => state.terminalFontSize)
+  const setFontSize = useStore((state) => state.setTerminalFontSize)
+  const stepper = useTextSizeStepper(fit)
+  return phone ? (
+    <>
+      <MenuLabel>Text size {stepper.size}{stepper.fitWidth && ', fitted to width'}</MenuLabel>
+      <MenuItem icon={<Minus />} disabled={!terminal || !stepper.canSmaller} onSelect={(event) => { stay(event); stepper.smaller() }}>Smaller text</MenuItem>
+      <MenuItem icon={<Plus />} disabled={!terminal || !stepper.canLarger} onSelect={(event) => { stay(event); stepper.larger() }}>Larger text</MenuItem>
+      <MenuItem icon={<RotateCcw />} disabled={!terminal || stepper.fitWidth} onSelect={(event) => { stay(event); stepper.fit() }}>Fit to width</MenuItem>
+    </>
+  ) : (
+    <>
+      <MenuLabel>Text size {fontSize}px</MenuLabel>
+      <MenuItem icon={<Minus />} disabled={!terminal || fontSize <= minTerminalFontSize} onSelect={(event) => { stay(event); setFontSize(fontSize - 1) }}>
+        Smaller text
+        <MenuShortcut>{keys.smaller}</MenuShortcut>
+      </MenuItem>
+      <MenuItem icon={<Plus />} disabled={!terminal || fontSize >= maxTerminalFontSize} onSelect={(event) => { stay(event); setFontSize(fontSize + 1) }}>
+        Larger text
+        <MenuShortcut>{keys.larger}</MenuShortcut>
+      </MenuItem>
+      <MenuItem icon={<RotateCcw />} disabled={!terminal || fontSize === defaultTerminalFontSize} onSelect={(event) => { stay(event); setFontSize(defaultTerminalFontSize) }}>
+        Reset text size
+        <MenuShortcut>{keys.reset}</MenuShortcut>
+      </MenuItem>
+    </>
+  )
+}
+
+/**
+ * Find, Copy, Paste, Upload image and the text size on the surface, then every tool in the Terminal tools menu. Short
+ * of room the surface ones fold in the order Upload, Paste, Copy, size; Find never folds.
+ */
 function TerminalTools({
   controller,
   image,
@@ -62,108 +106,83 @@ function TerminalTools({
   onCaptures?: (returnTo: HTMLElement | null) => void
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
+  // Find's field keeps the keyboard; the closing menu must not hand it back to its trigger.
+  const finding = useRef(false)
   const terminal = controller.terminal
   const fontSize = useStore((state) => state.terminalFontSize)
-  const setFontSize = useStore((state) => state.setTerminalFontSize)
   const stepper = useTextSizeStepper(fit)
+  const copy = () => {
+    if (readingSurface) readingSurface.current?.copySelection()
+    else if (terminal) void copySelection(terminal)
+  }
+  const paste = () => void image.pasteClipboard()
+  const find = () => controller.setFindOpen(true)
 
   return (
-    <Menu>
-      <MenuTrigger asChild>
-        {phone ? (
+    <div className="flex shrink-0 items-center gap-0.5">
+      <Button variant="ghost" size="icon" label={readingSurface ? 'Find in recorded output' : 'Find'} hint={`Find / ${keys.find}`} aria-pressed={controller.findOpen} className="hidden @3xs/head:inline-flex" onClick={find}>
+        <Search />
+      </Button>
+      <Button variant="ghost" size="icon" label="Copy selection" className="hidden @lg/head:inline-flex" aria-disabled={!terminal || undefined} onClick={() => { if (terminal) copy() }}>
+        <ClipboardCopy />
+      </Button>
+      <Button variant="ghost" size="icon" label="Paste" className="hidden @xl/head:inline-flex" aria-disabled={!terminal || !!readingSurface || undefined} onClick={() => { if (terminal && !readingSurface) paste() }}>
+        <ClipboardPaste />
+      </Button>
+      <Button variant="ghost" size="icon" label="Upload image" className="hidden @2xl/head:inline-flex" aria-disabled={!image.canUpload || undefined} onClick={() => { if (image.canUpload) image.openPicker() }}>
+        <ImageUp />
+      </Button>
+      <Menu>
+        <MenuTrigger asChild>
+          <Button variant="ghost" size="sm" aria-label={`Text size ${phone ? stepper.size : `${fontSize}px`}`} className="hidden px-1.5 font-normal tabular-nums @md/head:inline-flex">
+            {phone ? stepper.size : `${fontSize}px`}
+          </Button>
+        </MenuTrigger>
+        <MenuContent align="end">
+          <SizeItems terminal={!!terminal} phone={phone} fit={fit} />
+        </MenuContent>
+      </Menu>
+      {/* Not modal: Find takes the keyboard into its field before the menu has finished closing. */}
+      <Menu modal={false}>
+        <MenuTrigger asChild>
           <Button ref={trigger} variant="ghost" size="icon" label="Terminal tools">
             <SlidersHorizontal />
           </Button>
-        ) : (
-          <Button ref={trigger} variant="ghost" size="sm" aria-label="Terminal tools">
-            <SlidersHorizontal />
-            Tools
-          </Button>
-        )}
-      </MenuTrigger>
-      <MenuContent align="start" className="md:w-60">
-        <MenuItem onSelect={() => controller.setFindOpen(true)}>
-          <Search />
-          {readingSurface ? 'Find in recorded output' : 'Find'}
-          <span className="ml-auto text-ui-sm text-muted">Ctrl+Shift+F</span>
-        </MenuItem>
-        <MenuSeparator />
-        {phone ? (
-          <>
-            <MenuLabel className="text-ui-sm">Text size {stepper.size}{stepper.fitWidth && ', fitted to width'}</MenuLabel>
-            <MenuItem disabled={!terminal || !stepper.canSmaller} onSelect={(event) => { stay(event); stepper.smaller() }}>
-              <Minus />
-              Smaller text
-            </MenuItem>
-            <MenuItem disabled={!terminal || !stepper.canLarger} onSelect={(event) => { stay(event); stepper.larger() }}>
-              <Plus />
-              Larger text
-            </MenuItem>
-            <MenuItem disabled={!terminal || stepper.fitWidth} onSelect={(event) => { stay(event); stepper.fit() }}>
-              <RotateCcw />
-              Fit to width
-            </MenuItem>
-          </>
-        ) : (
-          <>
-            <MenuLabel className="text-ui-sm">Text size {fontSize}px</MenuLabel>
-            <MenuItem disabled={!terminal || fontSize <= minTerminalFontSize} onSelect={(event) => { stay(event); setFontSize(fontSize - 1) }}>
-              <Minus />
-              Smaller text
-              <span className="ml-auto text-ui-sm text-muted">Ctrl+-</span>
-            </MenuItem>
-            <MenuItem disabled={!terminal || fontSize >= maxTerminalFontSize} onSelect={(event) => { stay(event); setFontSize(fontSize + 1) }}>
-              <Plus />
-              Larger text
-              <span className="ml-auto text-ui-sm text-muted">Ctrl+=</span>
-            </MenuItem>
-            <MenuItem disabled={!terminal || fontSize === defaultTerminalFontSize} onSelect={(event) => { stay(event); setFontSize(defaultTerminalFontSize) }}>
-              <RotateCcw />
-              Reset text size
-              <span className="ml-auto text-ui-sm text-muted">Ctrl+0</span>
-            </MenuItem>
-          </>
-        )}
-        <MenuSeparator />
-        <MenuItem
-          disabled={!terminal}
-          onSelect={afterClose(() => {
-            if (readingSurface) readingSurface.current?.copySelection()
-            else if (terminal) void copySelection(terminal)
-          })}
-        >
-          <ClipboardCopy />
-          Copy selection
-        </MenuItem>
-        <MenuItem
-          disabled={!terminal}
-          onSelect={afterClose(() => {
-            if (readingSurface) readingSurface.current?.copyScreen()
-            else if (terminal) void copyScreen(terminal)
-          })}
-        >
-          <ScanText />
-          Copy screen
-        </MenuItem>
-        <MenuItem disabled={!terminal || !!readingSurface} onSelect={afterClose(() => void image.pasteClipboard())}>
-          <ClipboardPaste />
-          Paste
-        </MenuItem>
-        <MenuItem disabled={!image.canUpload} onSelect={image.openPicker}>
-          <ImageUp />
-          Upload image…
-        </MenuItem>
-        {onCaptures && (
-          <>
-            <MenuSeparator />
-            <MenuItem onSelect={() => onCaptures(trigger.current)}>
-              <Camera />
-              Captures…
-            </MenuItem>
-          </>
-        )}
-      </MenuContent>
-    </Menu>
+        </MenuTrigger>
+        <MenuContent align="end" className="md:w-60" onCloseAutoFocus={(event) => {
+          if (!finding.current) return
+          finding.current = false
+          event.preventDefault()
+        }}>
+          <MenuItem icon={<Search />} onSelect={() => { finding.current = true; find() }}>
+            {readingSurface ? 'Find in recorded output' : 'Find'}
+            <MenuShortcut>{keys.find}</MenuShortcut>
+          </MenuItem>
+          <MenuSeparator />
+          <SizeItems terminal={!!terminal} phone={phone} fit={fit} />
+          <MenuSeparator />
+          <MenuItem icon={<ClipboardCopy />} disabled={!terminal} onSelect={afterClose(copy)}>Copy selection</MenuItem>
+          <MenuItem
+            icon={<ScanText />}
+            disabled={!terminal}
+            onSelect={afterClose(() => {
+              if (readingSurface) readingSurface.current?.copyScreen()
+              else if (terminal) void copyScreen(terminal)
+            })}
+          >
+            Copy screen
+          </MenuItem>
+          <MenuItem icon={<ClipboardPaste />} disabled={!terminal || !!readingSurface} onSelect={afterClose(paste)}>Paste</MenuItem>
+          <MenuItem icon={<ImageUp />} disabled={!image.canUpload} onSelect={image.openPicker}>Upload image…</MenuItem>
+          {onCaptures && (
+            <>
+              <MenuSeparator />
+              <MenuItem icon={<Camera />} onSelect={() => onCaptures(trigger.current)}>Captures…</MenuItem>
+            </>
+          )}
+        </MenuContent>
+      </Menu>
+    </div>
   )
 }
 
@@ -202,14 +221,15 @@ function FindBar({
     <div
       role="search"
       aria-label="Find terminal output"
-      className="flex min-w-32 flex-1 items-center gap-1"
+      className="absolute top-2 right-2 z-20 flex w-[min(22rem,calc(100%-1rem))] animate-overlay-in items-center gap-0.5 rounded-panel bg-raised p-1 shadow-overlay motion-reduce:animate-none"
     >
       <Input
         ref={input}
         aria-label="Find in terminal"
+        aria-invalid={missing || undefined}
         placeholder="Find"
         value={term}
-        className="min-w-0 flex-1 sm:max-w-64"
+        className="h-7 min-w-0 flex-1"
         onChange={(event) => {
           setTerm(event.target.value)
           request.current++
@@ -230,7 +250,7 @@ function FindBar({
       {missing && (
         <span
           role="status"
-          className="shrink-0 whitespace-nowrap px-1 text-ui-sm text-muted"
+          className="shrink-0 whitespace-nowrap px-1 text-ui-sm text-state-failed"
         >
           No matches
         </span>
@@ -279,6 +299,7 @@ export function TerminalPane({
   tabs,
   notice,
   onCaptures,
+  away,
 }: {
   controller: XtermController
   className?: string
@@ -307,6 +328,8 @@ export function TerminalPane({
   tabs?: React.ReactNode
   notice?: React.ReactNode
   onCaptures?: (returnTo: HTMLElement | null) => void
+  /** Hidden behind another terminal of the same frame, so its toolbar does not show. */
+  away?: boolean
 }) {
   const image = useTerminalImage({
     terminal: controller.terminal,
@@ -356,86 +379,61 @@ export function TerminalPane({
   }
   return (
     <div className="@container/terminal-pane relative flex h-full min-h-0 flex-col overflow-hidden">
-      <div
-        role="toolbar"
-        aria-label="Terminal toolbar"
-        className={cn('relative z-10 flex h-8 shrink-0 items-center gap-1 border-b border-seam bg-chrome pr-1 pl-1 coarse:h-11', controlAppearance && 'overflow-clip')}
-      >
+      <HeadTools label="Terminal toolbar" away={away} className={cn('relative', controlAppearance && 'isolate overflow-clip')}>
         {controlAppearance && (
-          <ControlMatrix
-            appearance={replaying || readingSurface ? 'hidden' : controlAppearance}
-            takeoverProgress={takeoverProgress}
-          />
+          <ControlLight appearance={replaying || readingSurface ? 'hidden' : controlAppearance} takeoverProgress={takeoverProgress} />
         )}
-        <div className={cn('flex min-w-0 items-center gap-1', controller.findOpen && 'flex-1', controlAppearance && 'control-matrix-clear')}>
-          {controller.findOpen ? (
-            <FindBar
-              search={readingSurface ? {
-                findNext: (term) => readingSurface.current?.findNext(term) ?? false,
-                findPrevious: (term) => readingSurface.current?.findPrevious(term) ?? false,
-                cancelFind: () => readingSurface.current?.cancelFind(),
-              } : controller.search}
-              onNavigate={controller.noteViewportInteraction}
-              onClose={closeFind}
-            />
-          ) : (
-            <>
-              {tabs}
-              <TerminalTools controller={controller} image={image} phone={phone} fit={fit} readingSurface={readingSurface} onCaptures={onCaptures} />
-            </>
-          )}
-        </div>
-        {!controller.findOpen && (
-          <>
-            <div className="min-w-0 flex-1" />
-            {toolbarEnd}
-          </>
-        )}
-      </div>
+        {/* Sized by its content, so the tabs and the presence words share a shortfall. */}
+        {tabs && <div className="flex min-w-0 flex-auto items-center gap-0.5">{tabs}</div>}
+        {!tabs && <div className="min-w-0 flex-1" />}
+        <TerminalTools controller={controller} image={image} phone={phone} fit={fit} readingSurface={readingSurface} onCaptures={onCaptures} />
+        {toolbarEnd}
+      </HeadTools>
       {notice}
       {/* Dark in either theme: programs in the terminal are told its background is black (internal/ptyhost). */}
       <div className="dark relative z-0 flex min-h-0 min-w-0 flex-1">
-      <div
-        ref={controller.hostRef}
-        inert={replaying || !!readingSurface}
-        className={cn(
-          'min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden bg-canvas text-text [&>.xterm]:p-2',
-          className,
-        )}
-        style={{
-          overflowY: phone || scaled ? 'auto' : 'hidden',
-          overscrollBehaviorY: 'none',
-          visibility: replaying || readingSurface ? 'hidden' : undefined,
-        }}
-      />
+        <div
+          ref={controller.hostRef}
+          inert={replaying || !!readingSurface}
+          className={cn(
+            'min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden bg-canvas text-text [&>.xterm]:p-2',
+            className,
+          )}
+          style={{
+            overflowY: phone || scaled ? 'auto' : 'hidden',
+            overscrollBehaviorY: 'none',
+            visibility: replaying || readingSurface ? 'hidden' : undefined,
+          }}
+        />
         {surface}
+        {controller.findOpen && (
+          <FindBar
+            search={readingSurface ? {
+              findNext: (term) => readingSurface.current?.findNext(term) ?? false,
+              findPrevious: (term) => readingSurface.current?.findPrevious(term) ?? false,
+              cancelFind: () => readingSurface.current?.cancelFind(),
+            } : controller.search}
+            onNavigate={controller.noteViewportInteraction}
+            onClose={closeFind}
+          />
+        )}
       </div>
       {coarse && writable && keys && !readingSurface && <TerminalKeys controller={controller} fit={phone ? fit : undefined} />}
       {children}
-      {replaying && !readingSurface && (
-        <div
-          role="status"
-          aria-label="Restoring terminal history"
-          className="absolute inset-0 z-30 flex items-center justify-center bg-canvas text-ui text-muted"
-        >
-          Restoring terminal history
-        </div>
-      )}
+      {replaying && !readingSurface && <TerminalSpinner label="Restoring terminal history" className="z-30" />}
       {image.dialog}
     </div>
   )
 }
 
-/** Covers the xterm host, which stays blank until an attach acks. */
-export function TerminalSpinner({ label }: { label: string }) {
+/** Covers the xterm host, which stays blank until an attach acks: a pill on the terminal's own fill, faded in after 200ms so a fast attach never flashes it. */
+export function TerminalSpinner({ label, className }: { label: string; className?: string }) {
   return (
-    <div
-      role="status"
-      aria-label={label}
-      className="absolute inset-0 z-20 flex items-center justify-center gap-2 bg-canvas text-ui text-muted"
-    >
-      <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden />
-      {label}
+    <div role="status" aria-label={label} className={cn('dark absolute inset-0 z-20 grid place-items-center bg-canvas', className)}>
+      <span className="flex h-8 max-w-[calc(100%-2rem)] animate-fade-in items-center gap-2 rounded-full bg-raised pr-3.5 pl-3 text-ui text-text shadow-overlay [animation-delay:var(--duration-200)] [animation-fill-mode:backwards] motion-reduce:animate-none">
+        <Spinner />
+        <span className="min-w-0 truncate">{label}</span>
+      </span>
     </div>
   )
 }

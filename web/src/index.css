@@ -118,45 +118,25 @@ div.xterm .xterm-viewport {
   initial-value: 1;
 }
 
-.control-matrix,
-.control-matrix-light,
-.control-matrix-light > div {
+.control-light,
+.control-light-colour,
+.control-light-colour > div {
   position: absolute;
   inset: 0;
 }
 
-.control-matrix,
-.control-matrix-light > div {
-  background: radial-gradient(circle, currentColor 0.75px, transparent 1.25px) 0 0 / 6px 6px;
-}
-
-.control-matrix {
+.control-light {
   z-index: -1;
   pointer-events: none;
-  color: color-mix(in srgb, var(--text) 24%, transparent);
 }
 
-.control-matrix-grid {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  fill: currentColor;
+/* The light is the tone's soft tint, strongest under the control button at the bar's right end. */
+.control-light-colour > div {
+  background: linear-gradient(to left, color-mix(in srgb, currentColor var(--tone-soft), transparent), color-mix(in srgb, currentColor var(--tone-wash), transparent));
 }
 
-.control-matrix-ring {
-  fill: none;
-  stroke: var(--control-light);
-  stroke-width: 1.5px;
-}
-
-.control-matrix[data-dot-grid-active],
-.control-matrix[data-dot-grid-active] > .control-matrix-light > div {
-  background: none;
-}
-
-.control-matrix ~ .text-muted,
-.control-matrix ~ * .text-muted {
+.control-light ~ .text-muted,
+.control-light ~ * .text-muted {
   color: var(--text);
 }
 
@@ -199,33 +179,20 @@ div.xterm .xterm-viewport {
   }
 }
 
-/* In the components layer, so a ghost button's hover fill still wins. */
-@layer components {
-  .control-matrix-clear {
-    border-radius: var(--radius-control);
-    background-color: color-mix(in srgb, var(--chrome) 90%, transparent);
-    box-shadow: 0 0 20px 10px color-mix(in srgb, var(--chrome) 90%, transparent);
-  }
-}
-
-.control-matrix-light {
+.control-light-colour {
   --control-edge: calc(var(--control-hold, 0) * (100% + 4rem));
   color: var(--control-light);
 }
 
-.control-matrix-light > div {
-  opacity: var(--control-dots);
-}
-
 /* Revealed from the right edge, where Take control and Release sit, so the
-   color pours out of the button and drains back into it. During a hold, red
+   light pours out of the button and drains back into it. During a hold, red
    spreads from the same edge and blends into the control colour over 4rem. */
-.control-matrix-reach {
+.control-light-reach {
   clip-path: inset(0 0 0 calc(var(--control-reach) * 100%));
   mask-image: linear-gradient(to left, transparent calc(var(--control-edge) - 4rem), #000 var(--control-edge));
 }
 
-.control-matrix-hold {
+.control-light-hold {
   color: var(--state-failed);
   mask-image: linear-gradient(to left, #000 calc(var(--control-edge) - 4rem), transparent var(--control-edge));
 }
@@ -272,7 +239,6 @@ div.xterm .xterm-viewport {
   --accent-fill: #303246;
   --accent-mark: #0375a3;
   --control-light: #0375a3;
-  --control-dots: 100%;
   --accent-text: #03668e;
   --focus-ring: #0375a3;
   --on-accent: #eff1f5;
@@ -346,7 +312,6 @@ div.xterm .xterm-viewport {
   --accent-fill: #cdd6f4;
   --accent-mark: #89dceb;
   --control-light: #89dceb;
-  --control-dots: 70%;
   --accent-text: #89dceb;
   --focus-ring: #89dceb;
   --on-accent: #11111b;

@@ -218,7 +218,8 @@ moves a panel's position and size over `--duration-glide` (300ms) on `--ease-gli
 The bar that holds **Take control**, **Request control** and **Release** shows who steers a session's terminal or
 browser ([screens.md](screens.md#terminal); the verbs are in the [glossary](wording.md#glossary)). It names the controller by identity: a person's avatar in their colour ring, or
 the agent in `--state-working` ([status-identity.md](status-identity.md#presence)). Its light sits behind its text and
-controls; it takes no pointer events and never changes layout. It is never a grid of dots.
+controls: a tint of the light at `--tone-soft` under the control button, fading to `--tone-wash` at the bar's left end.
+It takes no pointer events and never changes layout. It is never a grid of dots.
 
 - The light is `--control-light` (sky) while this tab holds live, acknowledged control. A lost takeover or an occupied
   hold turns it `--state-failed`.

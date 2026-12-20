@@ -191,6 +191,11 @@ between tabs, label and icon `text-text`. A count follows the label; Needs you c
   Needs you's Waiting and Past questions): drawn as a [segmented control](#segmented-controls) from the same parts
   (`segmented` in `radio-pills.tsx`), each tab with its icon and its count.
 
+**Head chips** switch what a tool's head shows: a terminal or shell, or a browser page (`headChip` in
+`head-tools.tsx`). 26px, `rounded-control`, 8px side padding, a 14px icon or agent logo 6px from the label, `text-ui`
+`text-muted`; hover `bg-hover`. The current one is `bg-selection` with `text-text` at 500 and shows its 20px Close;
+the others show Close on hover. A chip truncates its label; the row scrolls sideways.
+
 Both: a count follows the label; one tab stop, arrow keys move, Enter or Space shows the tab (a tab can mount a heavy
 panel, such as a terminal, so moving alone never does), Home and End go to the ends; the indicator follows the shown
 tab and stays on it in a scrolling strip.

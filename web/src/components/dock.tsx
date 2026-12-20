@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
-import { ChevronDown, ChevronsDown, ChevronsUp, ChevronUp, Plus, X } from '@/components/icons'
+import { ChevronDown, ChevronsDown, ChevronsUp, ChevronUp, Plus, SquareTerminal, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { HeadSlotProvider, headChip, useAttach, useHeadSlot } from '@/components/ui/head-tools'
 import { coarsePointer, useDrag, useMediaQuery, useWindowHeight } from '@/lib/hooks'
 import { onTabListKeyDown, splitterTarget } from '@/lib/keys'
 import { cn, focusRing } from '@/lib/utils'
@@ -28,7 +29,6 @@ interface DockProps {
   /** 'parent' bounds the dock by its immediate parent, 'viewport' by the window; 'fill' fills the parent with no resize or collapse. */
   containment?: DockContainment
   actions?: React.ReactNode
-  persistentActions?: React.ReactNode
   children: React.ReactNode
 }
 
@@ -59,7 +59,6 @@ export function Dock({
   onToggleCollapse,
   containment = 'viewport',
   actions,
-  persistentActions,
   children,
 }: DockProps) {
   const fill = containment === 'fill'
@@ -72,6 +71,8 @@ export function Dock({
   const coarse = useMediaQuery(coarsePointer)
   const beginDrag = useDrag()
   const dockRef = useRef<HTMLElement>(null)
+  const slot = useHeadSlot()
+  const attachSlot = useAttach(slot)
   const headerRef = useRef<HTMLDivElement>(null)
   const [headerHeight, setHeaderHeight] = useState(defaultDockHeaderHeight)
   const [parentHeight, setParentHeight] = useState<number | null>(null)
@@ -233,7 +234,7 @@ export function Dock({
       id={dockID}
       className={cn(
         'relative flex min-h-0 flex-col bg-chrome',
-        fill ? 'h-full flex-1' : 'shrink-0 border-t border-seam',
+        fill ? 'h-full min-w-0 flex-1' : 'shrink-0 border-t border-seam',
       )}
       style={collapsed || fill ? undefined : { height: currentHeight }}
       aria-label="Environment terminal"
@@ -266,23 +267,17 @@ export function Dock({
       )}
       <div
         ref={headerRef}
-        hidden={fill && tabs.length === 0 && !onAddTab && !actions && !persistentActions}
-        className="flex min-h-8 flex-wrap items-center gap-x-1 border-b border-seam bg-chrome px-2 coarse:min-h-11"
+        hidden={fill && tabs.length === 0 && !onAddTab && !actions}
+        className="flex min-h-(--panel-head-height) shrink-0 flex-wrap items-center gap-x-1 border-b border-seam px-1.5 coarse:py-1"
       >
-        <div className="flex min-w-0 flex-1 items-center gap-1">
+        <div className="flex min-w-0 shrink items-center gap-0.5">
           <div
-            className="flex min-w-0 max-w-full items-center gap-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="flex min-w-0 max-w-full items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             role={tabs.length > 0 ? 'tablist' : undefined}
             aria-label={tabs.length > 0 ? 'Terminal tabs' : undefined}
           >
             {tabs.map((tab, i) => (
-              <div
-                key={tab.id}
-                className={cn(
-                  'flex min-w-0 shrink-0 items-center border-b-2 border-transparent text-muted',
-                  activeTab === tab.id && 'border-b-accent text-text',
-                )}
-              >
+              <div key={tab.id} className="flex min-w-0 shrink-0 items-center">
                 {/* Prevent the native tab button from taking focus or activating
                     before the close has completed. */}
                 <button
@@ -297,10 +292,7 @@ export function Dock({
                     onCloseTab && !tab.permanent ? 'Delete Backspace' : undefined
                   }
                   tabIndex={i === stop ? 0 : -1}
-                  className={cn(
-                    focusRing,
-                    'inline-flex min-h-8 min-w-0 max-w-40 items-center gap-0 truncate rounded-none border-0 px-2.5 py-0 text-ui font-medium coarse:min-h-11',
-                  )}
+                  className={cn(headChip, 'group/chip max-w-40', onCloseTab && !tab.permanent && 'pr-0.5')}
                   onFocus={() => setFocused(i)}
                   onPointerDown={(event) => {
                     if (
@@ -343,14 +335,15 @@ export function Dock({
                     onTabListKeyDown(event, tabs.length, stop, setFocused)
                   }}
                 >
+                  <SquareTerminal aria-hidden />
                   <span className="min-w-0 flex-1 truncate">{tab.label}</span>
                   {onCloseTab && !tab.permanent && (
                     <span
                       data-tab-close
                       aria-hidden="true"
-                      className="mr-0.5 inline-flex size-[22px] shrink-0 items-center justify-center rounded-none text-muted transition-[background-color,color] duration-100 hover:bg-hover hover:text-text active:bg-selection motion-reduce:transition-none"
+                      className="inline-flex size-5 shrink-0 items-center justify-center rounded-control-sm text-icon-faint opacity-0 transition-[background-color,color,opacity] duration-hover group-hover/chip:opacity-100 group-aria-selected/chip:opacity-100 hover:bg-hover hover:text-text motion-reduce:transition-none coarse:opacity-100"
                     >
-                      <X className="pointer-events-none size-4" />
+                      <X className="pointer-events-none size-3" />
                     </span>
                   )}
                 </button>
@@ -362,8 +355,9 @@ export function Dock({
               ref={addTab}
               type="button"
               variant="ghost"
-              size="icon"
+              size="icon-sm"
               label="Add terminal tab"
+              hint={`New tab / up to ${maxTabs}`}
               disabled={atLimit}
               onClick={onAddTab}
             >
@@ -378,7 +372,7 @@ export function Dock({
             </span>
           )}
         </div>
-        {persistentActions}
+        <div ref={attachSlot} className="contents" />
         {!collapsed && actions && (
           <div className="flex min-w-0 max-w-[52%] shrink-0 items-center justify-end gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-[640px]:order-3 max-[640px]:max-w-full max-[640px]:basis-full max-[640px]:justify-end max-[640px]:border-t max-[640px]:border-seam max-[640px]:py-1">
             {actions}
@@ -422,7 +416,7 @@ export function Dock({
           tabIndex={tabs.length > 0 ? 0 : undefined}
           className={cn(focusRing, 'min-h-0 min-w-0 flex-1 overflow-hidden')}
         >
-          {children}
+          {slot ? <HeadSlotProvider value={{ node: slot }}>{children}</HeadSlotProvider> : children}
         </div>
       )}
     </section>
