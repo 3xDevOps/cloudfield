@@ -46,7 +46,9 @@ func fromNanos(n int64) time.Time {
 	return decodeTime(n)
 }
 
-func scanPicture(row interface{ Scan(...any) error }, extra ...any) (*Picture, error) {
+// scanPicture reads the picture row holds, ErrNotFound for none; what
+// names the picture in other errors.
+func scanPicture(row interface{ Scan(...any) error }, what string, extra ...any) (*Picture, error) {
 	var (
 		p                Picture
 		fetched, checked int64
@@ -56,7 +58,7 @@ func scanPicture(row interface{ Scan(...any) error }, extra ...any) (*Picture, e
 		return nil, ErrNotFound
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("store: %s: %w", what, err)
 	}
 	p.FetchedAt, p.CheckedAt = fromNanos(fetched), fromNanos(checked)
 	return &p, nil
@@ -68,9 +70,10 @@ const pictureCols = `github_id, sha256, content_type, bytes, etag, fetched_at, c
 // asked GitHub for it.
 func (d *DB) MemberPicture(ctx context.Context, member domain.MemberID) (*Picture, error) {
 	var hues string
-	p, err := scanPicture(d.db.QueryRowContext(ctx, `SELECT `+pictureCols+`, hues FROM member_pictures WHERE member_id = ?`, member), &hues)
+	p, err := scanPicture(d.db.QueryRowContext(ctx, `SELECT `+pictureCols+`, hues FROM member_pictures WHERE member_id = ?`, member),
+		"member picture", &hues)
 	if err != nil {
-		return nil, fmt.Errorf("store: member picture: %w", err)
+		return nil, err
 	}
 	if err = json.Unmarshal([]byte(hues), &p.Hues); err != nil {
 		return nil, fmt.Errorf("store: member picture: hues: %w", err)
@@ -81,22 +84,14 @@ func (d *DB) MemberPicture(ctx context.Context, member domain.MemberID) (*Pictur
 // OwnerPicture is the picture of GitHub account owner, a lowercase login;
 // ErrNotFound before the server first asked GitHub for it.
 func (d *DB) OwnerPicture(ctx context.Context, owner string) (*Picture, error) {
-	p, err := scanPicture(d.db.QueryRowContext(ctx, `SELECT `+pictureCols+` FROM owner_pictures WHERE owner = ?`, owner))
-	if err != nil {
-		return nil, fmt.Errorf("store: owner picture: %w", err)
-	}
-	return p, nil
+	return scanPicture(d.db.QueryRowContext(ctx, `SELECT `+pictureCols+` FROM owner_pictures WHERE owner = ?`, owner), "owner picture")
 }
 
 // WorkspaceIcon is the picture of the GitHub account the workspace's icon
 // comes from; ErrNotFound when it has none.
 func (d *DB) WorkspaceIcon(ctx context.Context, id domain.WorkspaceID) (*Picture, error) {
-	p, err := scanPicture(d.db.QueryRowContext(ctx, `SELECT `+pictureCols+` FROM owner_pictures
-		WHERE owner = (SELECT icon_owner FROM workspaces WHERE id = ?)`, id))
-	if err != nil {
-		return nil, fmt.Errorf("store: workspace icon: %w", err)
-	}
-	return p, nil
+	return scanPicture(d.db.QueryRowContext(ctx, `SELECT `+pictureCols+` FROM owner_pictures
+		WHERE owner = (SELECT icon_owner FROM workspaces WHERE id = ?)`, id), "workspace icon")
 }
 
 // DeleteUnusedOwnerPictures deletes the picture of every owner no
