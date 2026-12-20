@@ -1714,8 +1714,8 @@ describe('Enhanced multiplayer controls', () => {
 
   /**
    * Lays the header row out as Chromium would, 8px a character it shows and 24px an icon button, with the reason taking
-   * what the rest leaves; the row needs the rest and the reason's 96px floor. `resize` and `grow` tell the observers of
-   * the row, or of one of its parts, as a resize would.
+   * what the rest leaves; while the crumb or the branch's full length shows, the row needs the reason's 96px floor too.
+   * `resize` and `grow` tell the observers of the row, or of one of its parts, as a resize would.
    */
   function laidOut(initial: number) {
     let width = initial
@@ -1731,7 +1731,8 @@ describe('Enhanced multiplayer controls', () => {
       return inner === 0 && node.matches('button') ? 24 : inner
     }
     const content = () => shown(header()) + grown
-    const needs = () => content() + 96
+    const yielding = () => !header().className.includes('[data-fold=crumb]]:hidden') || header().querySelector('[aria-label^="Branch details: "]:not(.max-w-28)') !== null
+    const needs = () => content() + (yielding() ? 96 : 0)
     const row = (node: Element) => node.matches('[data-slot=pane-header]')
     vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) { return row(this) ? width : 0 })
     vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) { return row(this) ? Math.max(width, content()) : 0 })

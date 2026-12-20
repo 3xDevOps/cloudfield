@@ -376,14 +376,14 @@ const controlParts: FoldPart[] = ['pile', 'words', 'name', 'count']
 
 /**
  * The parts a desktop header row has folded to stay inside its width, of `parts` in the order they fold. A part folds while
- * the row overflows or leaves the state's reason, which takes the row's spare room, under `floor`, and while a part after
- * it is folded, so no part stays on screen over one people use more; the last folded comes back once the reason holds the
- * room it took again over its floor. That room is
+ * the row overflows, a part in `yields` also while the state's reason, which takes the row's spare room, is under its floor,
+ * and any part while a part after it is folded, so no part stays on screen over one people use more; the last folded comes
+ * back once the reason holds the room it took again, over its floor for a part in `yields`. That room is
  * how much the row's content, all but the reason, narrowed as the part folded, measured once it has, for the `width` the
  * row was laid out for, its `layout`, and the multiplayer controls' words, `controls`. A part that folds or unfolds with
  * the keyboard on it, in the row or in a menu the row opened, hands `refocus` the element that left.
  */
-function useRowFold(row: HTMLElement | null, width: number, layout: string, controls: string, parts: FoldPart[], floor: number, refocus: (lost: Element) => void) {
+function useRowFold(row: HTMLElement | null, width: number, layout: string, controls: string, parts: FoldPart[], yields: FoldPart[], refocus: (lost: Element) => void) {
   const [fold, setFold] = useState<Partial<Record<FoldPart, { content: number; width: number; layout: string; controls: string; room?: number }>>>({})
   const [, remeasure] = useReducer((n: number) => n + 1, 0)
   const held = useRef<Element | null>(null)
@@ -403,13 +403,15 @@ function useRowFold(row: HTMLElement | null, width: number, layout: string, cont
     // The next part folds only once the last one's room is known.
     const pending = parts.find((part) => fold[part] && fold[part].room === undefined)
     if (pending) return { ...fold, [pending]: { ...fold[pending], room: fold[pending]!.content - content } }
+    const overflows = row.scrollWidth > row.clientWidth
     // A row with no layout has no room to keep.
-    const overflows = row.scrollWidth > row.clientWidth || row.clientWidth > 0 && room < floor
-    const next = parts.find((part, i) => !fold[part] && (overflows || parts.slice(i + 1).some((later) => fold[later])))
+    const short = row.clientWidth > 0 && room < reasonFloor
+    const next = parts.find((part, i) => !fold[part] && (overflows || short && yields.includes(part) || parts.slice(i + 1).some((later) => fold[later])))
     if (next) return { ...fold, [next]: { content, width, layout, controls } }
     const last = parts.filter((part) => fold[part]).at(-1)
+    const kept = last && yields.includes(last) ? reasonFloor : 0
     // Two pixels spare keep a part measured a pixel short from folding and unfolding in turn.
-    if (!overflows && last && room - floor > fold[last]!.room! + 2) return { ...fold, [last]: undefined }
+    if (!overflows && last && room - kept > fold[last]!.room! + 2) return { ...fold, [last]: undefined }
   }
   useLayoutEffect(() => {
     const lost = held.current
@@ -538,8 +540,9 @@ export function RunHeader({
     `${narrow} ${compact} ${ownLogin}`,
     said,
     parts,
-    // A narrow row draws no reason.
-    narrow ? 0 : reasonFloor,
+    // The reason keeps its floor over the viewer's own login, the crumb and the branch's length, a prefix of the order, and
+    // gives way to the rest. A narrow row draws no reason.
+    narrow ? [] : ownLogin ? ['account', 'crumb', 'branch'] : ['crumb', 'branch'],
     // A Side questions toggle that folds hands the keyboard to More, where it went.
     (lost) => lost.matches(`[aria-controls="${sideQuestionsID}"]`) && header!.querySelector<HTMLElement>('[aria-label=More]')?.focus(),
   )

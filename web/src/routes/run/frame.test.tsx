@@ -2053,7 +2053,7 @@ describe('the desktop header row', () => {
   /**
    * Lays the header row out at `width()` as Chromium would: 500px for what never folds, 300px under 560px where the reason has
    * gone, 40px for each word of the state, 164px for the pull request with its gap, 64px for a Review button,
-   * and 118px for the panel bar, which never folds. The reason takes what is left, and the row folds to keep it `floor` wide.
+   * and 118px for the panel bar, which never folds.
    */
   function laidOut(width: () => number) {
     const header = () => document.querySelector<HTMLElement>('[data-slot=pane-header]')!
@@ -2088,7 +2088,6 @@ describe('the desktop header row', () => {
     }))
   }
 
-  const floor = 96
   const wordsFolded = () => document.querySelector('[data-slot=pane-header]')!.className.includes('[data-fold=text]]:sr-only')
   const pullRequestInRow = () => screen.queryByRole('group', { name: 'Pull request' }) !== null
   const switchesInRow = () => screen.queryByRole('group', { name: 'Panels' }) !== null
@@ -2113,7 +2112,7 @@ describe('the desktop header row', () => {
     follow({ mode: 'acp', acp: true })
     await waitFor(() => expect(pullRequestInRow()).toBe(true))
     const words = document.querySelectorAll('[data-slot=pane-header] [data-fold=text]').length * 40
-    const full = 500 + words + 164 + 118 + floor
+    const full = 500 + words + 164 + 118
     expect([wordsFolded(), switchesInRow()]).toEqual([false, true])
 
     width = full - 1
@@ -2127,7 +2126,7 @@ describe('the desktop header row', () => {
     expect(screen.getByRole('menuitem', { name: /Pull request #7/ })).toBeDefined()
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
 
-    width = 500 + 118 + floor + 166
+    width = 500 + 118 + 166
     resized()
     expect(pullRequestInRow()).toBe(false)
     width += 1
