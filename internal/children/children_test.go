@@ -1282,7 +1282,7 @@ func TestALeadsSuccessIsRefusedUntilItEndsItsSubsessions(t *testing.T) {
 				t.Fatalf("%s report = %v; want it accepted", outcome, err)
 			}
 		}
-		deps, err := h.db.CloseDependents(h.ctx, lead.ID, time.Now())
+		deps, err := h.db.CloseDependents(h.ctx, lead.ID, time.Now(), false)
 		if err != nil || len(deps.Live) != want {
 			t.Fatalf("open subsessions the close check counts = %v, %v; want %d", deps.Live, err, want)
 		}
