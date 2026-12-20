@@ -83,7 +83,8 @@ export function AssistantSetup({ status }: { status: AssistantStatus }) {
         <h3 className="mt-2.5 text-title text-text">Set up the Assistant</h3>
         <p className="text-ui text-muted">It manages your sessions and answers questions. It signs in on its own, apart from your sessions.</p>
       </div>
-      <InsetList aria-label="Agents">
+      {/* A short window would otherwise shrink the list inside this scroller and stack its rows over each other. */}
+      <InsetList aria-label="Agents" className="shrink-0">
         {status.agents.map((agent) => (
           <InsetListItem key={agent.name}>
             <IconTile aria-hidden className="size-6 rounded-control-sm"><AgentGlyph agent={agent.name} colored /></IconTile>

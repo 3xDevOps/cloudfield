@@ -40,7 +40,8 @@ export function ViewHeader({
   if (mobile && ownHead) {
     return (
       <header className="shrink-0">
-        <div className="flex h-13 items-center gap-1 pr-1 pl-2">
+        {/* Under 400px the owner filter keeps its icon or avatar and gives its name's room to the workspace's. */}
+        <div className="flex h-13 items-center gap-1 pr-1 pl-2 max-[399px]:[&_[data-slot=owner-name]]:sr-only">
           <WorkspaceSwitcher className="mr-auto flex-initial" />
           <StatusPill compact urgent />
           <Button variant="ghost" size="icon" label="Search" onClick={() => togglePalette(true)}>
@@ -57,26 +58,36 @@ export function ViewHeader({
       </header>
     )
   }
-  if (mobile && !titleAdornment && !actions) {
+  const heading = <h1 tabIndex={-1} className="sr-only">{title}</h1>
+  if (mobile && !titleAdornment && !actions) return heading
+  if (mobile) {
+    // The top bar names the page, so this row holds the view switch and the actions, on the content's side edges;
+    // their 44px touch targets need room above and below.
     return (
-      <h1 tabIndex={-1} className="sr-only">
-        {title}
-      </h1>
+      <header data-slot="pane-header" className="flex h-13 shrink-0 items-center gap-1.5 bg-canvas px-4 sm:px-6">
+        {heading}
+        {titleAdornment}
+        {actions && (
+          <div role="toolbar" aria-label={`${title} actions`} className="ml-auto flex shrink-0 items-center gap-1.5">
+            {actions}
+          </div>
+        )}
+      </header>
     )
   }
-  const stateLine = !mobile && problem && problem !== connectionLabel.reconnecting
+  const stateLine = problem && problem !== connectionLabel.reconnecting
     ? <ConnectionLine />
-    : !mobile && (typeof subtitle === 'string' ? <span className="truncate">{subtitle}</span> : subtitle)
+    : typeof subtitle === 'string' ? <span className="truncate">{subtitle}</span> : subtitle
   return (
     <PaneHeader
-      title={mobile ? <span className="sr-only">{title}</span> : title}
-      parents={mobile ? undefined : parents}
+      title={title}
+      parents={parents}
       stateLine={stateLine || undefined}
       viewSwitch={titleAdornment}
       actions={actions}
       actionsLabel={`${title} actions`}
-      status={!mobile && <StatusPill />}
-      onOpenSidebar={!mobile && collapsed ? toggleSidebar : undefined}
+      status={<StatusPill />}
+      onOpenSidebar={collapsed ? toggleSidebar : undefined}
     />
   )
 }

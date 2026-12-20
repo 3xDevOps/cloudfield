@@ -784,14 +784,13 @@ leaving it. It sits at the far right of every toolbar ([layout.md](layout.md#too
 
 Under 768px of window ([layout.md](layout.md#phone)). Each screen does one job, actions in the thumb zone.
 
-- **Sessions:** List | Lanes; a one-line While you were away card; groups Needs you, Launching, Working, Finished as
-  [inset lists](surfaces.md#inset-list) of 62px rows: status mark, title, a meta line, and the action as a button
-  ([Actions by state](status-identity.md#actions-by-state)). Press and hold opens the session's
-  [sheet](surfaces.md#sheets).
-- **A session:** a compact header (back, title, badge, agent, people, menu); the views as one swipeable tab row (Chat,
-  Changes, Terminal, Trace, Files, Browser, Details); the pinned composer with its tray (branch, to-dos, files) as icon
-  and number, under a request when one waits.
+- **Sessions:** List | Lanes beside the title; the sidebar's groups and rows at full width, each row's common action
+  at rest as a Small button with its word ([layout.md](layout.md#session-rows)). Every other action is in the session's
+  menu once it is open.
+- **A session:** a compact header (back, title, state, agent and mode, the main action, menu); the views as one tab row
+  that scrolls sideways (Chat, Changes, Terminal, Trace, Files, Browser), Details in the menu; the pinned composer with
+  its tray (branch, to-dos, files) as icon and number, under a request when one waits.
 - **Needs you:** the same list, full width; the answer rows and buttons grow to 44px, keycaps hide, and the reply
   field stays above the keyboard.
-- **New session:** a bottom sheet: the task box first, then six [picker tiles](layout.md#phone) in two columns
-  (Repository, Start, Agent, Model, Mode, Login); More options opens a second sheet on top; a full-width Launch.
+- **New session:** a bottom sheet: the task box first with its pickers (agent, model, mode, workspace and base) inside
+  it, More options folding open under it, and a full-width Launch pinned at the bottom.

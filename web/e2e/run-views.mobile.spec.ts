@@ -54,8 +54,9 @@ test('a phone protects a run from More and reads its changes', async ({
   const pane = page.locator('.xterm-rows:not([data-aether-frozen-view] *)')
   await expect(pane).toContainText('agent-ready', { timeout: 3 * 60 * 1000 })
 
-  // Browser is offered under More before any browser has started for the
-  // run, and joins the tabs while it shows.
+  // Browser is a tab before any browser has started for the run, and is also
+  // offered under More, since a tab past the second can start off-screen.
+  // Choosing a view stops its tab clear of the strip's 22px fades.
   await actions.tap()
   await menu.getByRole('menuitem', { name: 'Browser' }).tap()
   for (const name of ['Browser', 'Chat', 'Changes']) {
@@ -63,9 +64,12 @@ test('a phone protects a run from More and reads its changes', async ({
     if (name !== 'Browser') await tab.tap()
     await expect(tab).toHaveAttribute('aria-selected', 'true')
     await expect.poll(() => tab.evaluate((element) => {
-      const strip = element.closest('[role="tablist"]')!.getBoundingClientRect()
+      const strip = element.closest<HTMLElement>('[data-slot="fade-strip"]')!
+      const box = strip.getBoundingClientRect()
       const selected = element.getBoundingClientRect()
-      return selected.left >= strip.left && selected.right <= strip.right
+      const left = strip.scrollLeft > 1 ? 22 : 0
+      const right = strip.scrollLeft < strip.scrollWidth - strip.clientWidth - 1 ? 22 : 0
+      return selected.left >= box.left + left && selected.right <= box.right - right
     })).toBe(true)
   }
   const refresh = page.getByRole('button', { name: 'Refresh', exact: true })

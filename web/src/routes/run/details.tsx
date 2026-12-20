@@ -599,12 +599,12 @@ export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
 }
 
 /** The state's badge and the sentence that says why, as the toolbar shows them. */
-function Status({ run }: { run: RunRecord }) {
+export function Status({ run }: { run: RunRecord }) {
   const presented = useRunPresentation(run, 'header')
   const since = useRunSince(run, presented.state)
   const words = stateWords(presented, since, useClock())
   const name = headerStateName(run, presented, useParks(run))
-  const sentence = [words.label !== stateName(presented) && words.label, words.detail].filter(Boolean).join(' / ')
+  const sentence = [words.label !== stateName(presented) && words.label !== name && words.label, words.detail].filter(Boolean).join(' / ')
   return (
     <span className="flex min-w-0 flex-col items-start gap-1">
       <StateBadge tone={toneOf(presented)} mark={markOf(presented)}>{name}</StateBadge>

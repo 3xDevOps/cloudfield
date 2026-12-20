@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import type * as apiModule from '@/lib/api'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
-import { container, contextFreshMs, contextPollMs, DoneNotes, Held, heldPollMs, LastInterruption, RunContext, SandboxSize } from '@/routes/run/details'
+import { container, contextFreshMs, contextPollMs, DoneNotes, Held, heldPollMs, LastInterruption, RunContext, SandboxSize, Status } from '@/routes/run/details'
 import { useRecordedPullRequestReads } from '@/routes/run/session-pull-requests'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
@@ -64,6 +64,12 @@ it('shows private evidence on opening a listed session and replaces it when a re
   expect(screen.getByText(next.evidence)).toBeTruthy()
   expect(screen.queryByText(last.evidence)).toBeNull()
   expect(screen.queryByText(/--console/)).toBeNull()
+})
+
+it('names the wait for open subsessions once in the Status row, as the header does', () => {
+  const lead = toRecord(run({ status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready', open_subsessions: 2 }))
+  const { container: row } = render(<Status run={lead} />)
+  expect(row.textContent).toBe('Waiting for 2 subsessions')
 })
 
 describe('the Sandbox row', () => {
