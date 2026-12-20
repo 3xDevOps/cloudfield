@@ -287,8 +287,9 @@ Set up dialog, a step list down a launch.
 
 - A code block: `rounded-panel`, a well (`bg-soft`), a 1px `--seam` ring. A 36px header over a `--seam` line: a file
   icon, the path in 12px code `text-text`, `+a -d`, then "Show all 64 lines" and Copy at the trailing end.
-- Body: `--font-code` 12/20 with 8px above and below; line numbers in a 34px column, right aligned, `text-icon-faint`; a
-  16px sign column. Lines never wrap; the block scrolls sideways.
+- Body: `--font-code` 12/20 with 8px above and below; line numbers in a 34px column, right aligned, `text-muted` (faint
+  text does not hold on `bg-soft`), and they stay put while the lines scroll; a 16px sign column. Lines never wrap; the
+  block scrolls sideways. A fenced block in a reply names its language where a file would name its path.
 - Each file in a diff is a card (`rounded-card`, `bg-canvas`, lit edge and ring). Its 42px head sticks while its lines
   scroll: chevron, file icon, the folder in `text-muted` and the name in `text-text`, an Added tag, the comment count,
   `+a -d`, Viewed (a 26px toggle with a checkbox), Open, `...`.

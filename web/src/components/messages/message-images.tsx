@@ -405,7 +405,7 @@ export function MessageAttachments({ runID, images = [], files = [] }: { runID: 
   }
 
   return (
-    <div ref={list} className="mt-2 flex max-w-80 flex-wrap items-start gap-2" aria-label="Attachments">
+    <div ref={list} className="flex max-w-80 flex-wrap items-start justify-end gap-1.5" aria-label="Attachments">
       {images.map((image, position) => {
         const id = ids[position]!
         return (
@@ -424,7 +424,7 @@ export function MessageAttachments({ runID, images = [], files = [] }: { runID: 
         )
       })}
       {files.map((path) => (
-        <div key={path} title={path} className="flex max-w-80 items-center gap-2 rounded-control border border-seam bg-canvas px-2 py-1">
+        <div key={path} title={path} className="flex h-7.5 max-w-80 items-center gap-2 rounded-control border border-seam bg-soft px-2.5">
           <FileIcon className="shrink-0 text-muted" />
           <span className="truncate text-ui-sm">{path.slice(path.lastIndexOf('/') + 1)}</span>
         </div>

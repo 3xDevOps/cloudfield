@@ -69,10 +69,10 @@ export function Diagram({ source }: { source: string }) {
           <ImageDialog url={open ? image.src : undefined} name="Mermaid diagram" onClose={() => setOpen(false)} />
         </>
       )}
-      <div className="relative">
-        <Source collapsed={!!image} source={source} lang="mermaid" />
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1"><Source collapsed={!!image} source={source} lang="mermaid" /></div>
         {image && (
-          <Button type="button" variant="ghost" size="sm" className="absolute top-0 right-0" onClick={() => setOpen(true)}>
+          <Button type="button" variant="ghost" size="sm" onClick={() => setOpen(true)}>
             <Maximize2 />Expand
           </Button>
         )}

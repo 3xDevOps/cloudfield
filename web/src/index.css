@@ -846,7 +846,7 @@ div.xterm .xterm-viewport {
 
 @layer components {
   .markdown > * + * {
-    margin-top: 0.5rem;
+    margin-top: 0.625rem;
   }
   .markdown :is(ul, ol) {
     padding-left: 1.25rem;
@@ -863,9 +863,11 @@ div.xterm .xterm-viewport {
   .markdown :is(h1, h2, h3, h4) {
     font-weight: 600;
   }
+  /* A quote is a soft block, never a bar down its left edge. */
   .markdown blockquote {
-    border-left: 2px solid var(--seam);
-    padding-left: 0.75rem;
+    border-radius: var(--radius-control);
+    background: var(--soft);
+    padding: 0.5rem 0.75rem;
     color: var(--text-muted);
   }
   .markdown table {
@@ -876,6 +878,22 @@ div.xterm .xterm-viewport {
   .markdown :is(th, td) {
     border: 1px solid var(--seam);
     padding: 0.125rem 0.5rem;
+  }
+  .markdown th {
+    background: var(--soft);
+    font-weight: 500;
+  }
+  /* A streaming reply ends in a still caret, 7 by 14px, in the working colour. */
+  [data-streaming] .markdown:last-child > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
+  [data-streaming] .markdown:last-child > :is(ul, ol):last-child > li:last-child::after {
+    content: '';
+    display: inline-block;
+    width: 7px;
+    height: 14px;
+    margin-left: 4px;
+    vertical-align: -2px;
+    border-radius: 2px;
+    background: var(--state-working);
   }
   .file-markdown .markdown > * {
     line-height: 1.6;

@@ -11,14 +11,14 @@ export function Code({ className, ...props }: React.ComponentProps<'code'>) {
   )
 }
 
+/** A code well: the quiet block that holds machine text, alone or under a head that names it. */
+export const codeWell = 'rounded-control border border-seam bg-soft'
+
 export function CodeBlock({ className, ...props }: React.ComponentProps<'pre'>) {
   return (
     <pre
       data-slot="code-block"
-      className={cn(
-        'overflow-x-auto rounded-control border border-seam bg-chrome p-3 font-code text-ui-sm whitespace-pre text-text',
-        className,
-      )}
+      className={cn(codeWell, 'overflow-x-auto px-3 py-2 font-code text-ui-sm leading-5 whitespace-pre text-text', className)}
       {...props}
     />
   )

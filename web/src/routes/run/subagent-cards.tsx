@@ -95,11 +95,11 @@ function workflowLine(workflow: WorkflowProgress, state: AgentState): string | u
     case 'running': {
       const phases = workflow.phases ?? []
       const at = phases.map((phase) => rows.some((row) => row.state === 'running' && (row.phase ?? 0) === phase.index)).lastIndexOf(true)
-      const counts = [tally.running && `${tally.running} running`, at === -1 && tally.queued && `${tally.queued} queued`, tally.failed && `${tally.failed} failed`].filter(Boolean).join(' · ')
-      return [at !== -1 && `Phase ${at + 1} of ${phases.length}: ${phases[at]!.title}`, counts].filter(Boolean).join(' · ') || undefined
+      const counts = [tally.running && `${tally.running} running`, at === -1 && tally.queued && `${tally.queued} queued`, tally.failed && `${tally.failed} failed`].filter(Boolean).join(' / ')
+      return [at !== -1 && `Phase ${at + 1} of ${phases.length}: ${phases[at]!.title}`, counts].filter(Boolean).join(' / ') || undefined
     }
     case 'done':
-      return tally.done ? [`${plural(tally.done, 'agent')} finished`, tally.failed && `${tally.failed} failed`].filter(Boolean).join(' · ') : undefined
+      return tally.done ? [`${plural(tally.done, 'agent')} finished`, tally.failed && `${tally.failed} failed`].filter(Boolean).join(' / ') : undefined
     case 'failed': {
       const failed = rows.find((row) => row.state === 'failed')
       return failed && [`${tally.failed} of ${plural(rows.length, 'agent')} failed`, firstLine(failed.error)].filter(Boolean).join(': ')
@@ -130,7 +130,7 @@ function Progress({ runID, agent, state }: { runID: string; agent: Subagent; sta
       return <>Launched in the background</>
     case 'unknown': {
       const why = more ? 'Its launch is in history not loaded yet' : 'Its launch is not in the conversation history'
-      return <>{activity ? `${why} · ${activity}` : why}</>
+      return <>{activity ? `${why} / ${activity}` : why}</>
     }
   }
 }
@@ -155,7 +155,7 @@ const SubagentCard = memo(function SubagentCard({ runID, id }: { runID: string; 
   const label = agentLabel(agent)
   const rows = agent.call?.task?.workflow?.agents
   return (
-    <div data-slot="subagent-card">
+    <div data-slot="subagent-card" className="flex flex-col gap-0.5">
       <AgentCard
         dot={<AgentDot state={state} />}
         label={label}
@@ -191,7 +191,7 @@ export function summary(kinds: string[]): string {
     .map((state) => [states.filter((s) => s === state).length, state] as const)
     .filter(([count]) => count > 0)
     .map(([count, state]) => `${count} ${state}`)
-  return [counted, ...parts.length ? [parts.join(', ')] : []].join(' · ')
+  return [counted, ...parts.length ? [parts.join(', ')] : []].join(' / ')
 }
 
 export function SubagentGroup({ runID, rowID, ids }: { runID: string; rowID: string; ids: string[] }) {
@@ -203,14 +203,14 @@ export function SubagentGroup({ runID, rowID, ids }: { runID: string; rowID: str
   }).join(' '))
   if (ids.length === 1) return <SubagentCard runID={runID} id={ids[0]!} />
   return (
-    <div data-slot="subagent-group" className="flex flex-col">
+    <div data-slot="subagent-group" className="flex flex-col gap-1.5">
       <WorkGroup
         summary={summary(kinds.split(' '))}
         expanded={open}
         controls={listID}
         onToggle={() => useStore.getState().setSessionRow(runID, rowID, !open)}
       />
-      <div id={listID} className="flex flex-col">
+      <div id={listID} className="flex flex-col gap-1.5 empty:hidden">
         {open && ids.map((id) => <SubagentCard key={id} runID={runID} id={id} />)}
       </div>
     </div>

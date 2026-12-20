@@ -149,7 +149,7 @@ describe('subagents in the session view', () => {
     acpSocket().open({}, transcript())
     const log = await screen.findByRole('log', { name: 'Chat' })
     await openSteps(log, /^Delegated 2 tasks/)
-    expect(await within(log).findByRole('button', { name: /2 subagents · 1 stopped/ })).toBeDefined()
+    expect(await within(log).findByRole('button', { name: /2 subagents \/ 1 stopped/ })).toBeDefined()
     const card = within(log).getByRole('button', { name: 'Find usages, Explore, Done' })
     expect(within(card).getByText('round() is used in two places.')).toBeDefined()
     expect(within(log).getByRole('button', { name: 'Check tests, Explore, Stopped' })).toBeDefined()
@@ -316,7 +316,7 @@ describe('subagents in the session view', () => {
     acpSocket().open({}, [child(1, 'c1', 'ghost', 'Read billing.js')])
     const log = await screen.findByRole('log', { name: 'Chat' })
     const card = await within(log).findByRole('button', { name: 'Subagent, Not loaded' })
-    expect(within(card).getByText('Its launch is not in the conversation history · Read billing.js')).toBeDefined()
+    expect(within(card).getByText('Its launch is not in the conversation history / Read billing.js')).toBeDefined()
   })
 
   it('previews a report without Latin letters', async () => {
@@ -531,7 +531,7 @@ describe('the subagents bar', () => {
     open()
     acpSocket().open({}, [...transcript(), item('turn_start', 2), launch(2, 'a3', 'Watch CI', 'in_progress'), flow('running', progress)])
     const bar = within(await screen.findByRole('region', { name: 'Subagents and workflows' }))
-    const header = bar.getByRole('button', { name: '3 subagents and 1 workflow · 2 running, 1 stopped' })
+    const header = bar.getByRole('button', { name: '3 subagents and 1 workflow / 2 running, 1 stopped' })
     expect(header.getAttribute('aria-expanded')).toBe('false')
     expect(bar.queryAllByRole('listitem')).toHaveLength(0)
 
@@ -568,7 +568,7 @@ describe('a workflow', () => {
     const log = await screen.findByRole('log', { name: 'Chat' })
     const card = await within(log).findByRole('button', { name: 'fix-flaky-tests, Workflow, Running' })
     expect(within(card).getByText('2 of 5 agents')).toBeDefined()
-    expect(within(card).getByText('Phase 2 of 2: Fix · 1 running · 1 failed')).toBeDefined()
+    expect(within(card).getByText('Phase 2 of 2: Fix / 1 running / 1 failed')).toBeDefined()
 
     socket.items(flow('failed', progress))
     expect(await within(log).findByText('1 of 5 agents failed: exit 1: bad revision')).toBeDefined()

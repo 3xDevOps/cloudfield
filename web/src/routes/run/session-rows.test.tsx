@@ -4,7 +4,7 @@ import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { composerDraft } from '@/routes/run/composer-state'
 import type { RunNavigation } from '@/routes/run/header'
 import type { RunRoom } from '@/routes/run/room'
-import { TimelineRow, useRowContext, type RowContext } from '@/routes/run/session-rows'
+import { flattenRows, TimelineRow, useRowContext, type RowContext } from '@/routes/run/session-rows'
 import { useStore } from '@/store'
 import type { SessionRow } from '@/store/session-rows'
 import { alice, bob, roomMessage, run, serverInfo } from '@/test/fixtures'
@@ -24,7 +24,7 @@ it('shows a held mail wake as an event that the member in control types now or d
   }
   const { container, rerender } = render(<TimelineRow item={{ kind: 'row', key: wake.id, row: wake, open: false }} ctx={ctx} />)
   expect(container.querySelector('[data-slot=message-row]')).toBeNull()
-  expect(screen.getByText(/^Agent mail · Types in \d+s$/)).toBeDefined()
+  expect(screen.getByText(/^Agent mail \/ Types in \d+s$/)).toBeDefined()
   expect(screen.getByText(wake.body)).toBeDefined()
   expect(screen.getByRole('button', { name: 'Dismiss' })).toBeDefined()
   fireEvent.click(screen.getByRole('button', { name: 'Type it now' }))
@@ -36,12 +36,12 @@ it('shows a held mail wake as an event that the member in control types now or d
 
   const takeControl = vi.fn()
   rerender(<TimelineRow item={{ kind: 'row', key: wake.id, row: { ...wake, deliverAfter: '2026-08-14T10:00:45Z' }, open: false }} ctx={{ ...ctx, steer: { takeControl } }} />)
-  expect(screen.getByText('Agent mail · Waiting')).toBeDefined()
+  expect(screen.getByText('Agent mail / Waiting')).toBeDefined()
   fireEvent.click(screen.getByRole('button', { name: 'Take control to decide' }))
   expect(takeControl).toHaveBeenCalled()
 
   rerender(<TimelineRow item={{ kind: 'row', key: wake.id, row: { ...wake, delivery: 'Denied', deliverAfter: undefined }, open: false }} ctx={ctx} />)
-  expect(screen.getByText('Agent mail · Dismissed')).toBeDefined()
+  expect(screen.getByText('Agent mail / Dismissed')).toBeDefined()
   expect(screen.queryByText(wake.body)).toBeNull()
   expect(screen.queryByRole('button')).toBeNull()
 })
@@ -80,7 +80,7 @@ it('marks a reply an assistant posted under a teammate question', () => {
   const ctx: RowContext = { runID: 'run_1', task: 'task', ownerID: alice.id, hasAgentTerminal: true, openTerminal: () => {}, reveal: () => {} }
   const asked: SessionRow = { kind: 'request', id: 'q1', at: '2026-08-14T10:00:00Z', answer: 'reply', authorID: bob.id, via: 'ChatGPT', title: 'Bob asked', body: 'which port?', reply: { authorID: alice.id, via: 'the Assistant', body: '8080' } }
   const { container } = render(<TimelineRow item={{ kind: 'row', key: asked.id, row: asked, open: false }} ctx={ctx} />)
-  expect(container.textContent?.replace(/\s+/g, ' ')).toContain("Bob (ChatGPT connector) asked: which port? · Alice's Assistant Assistant replied: 8080")
+  expect(container.textContent?.replace(/\s+/g, ' ')).toContain("Bob (ChatGPT connector) asked: which port? / Alice's Assistant Assistant replied: 8080")
   expect(screen.getByText('Assistant', { selector: '[data-slot=badge]' })).toBeDefined()
 })
 
@@ -159,4 +159,30 @@ describe('a message the server holds for the agent', () => {
     render(<Held row={shown} />)
     expect(screen.queryByRole('button', { name: 'Take back' })).toBeNull()
   })
+})
+
+it('names the agent once per turn, on its first row after a message or an outcome', () => {
+  const at = '2026-08-14T10:00:00Z'
+  const finished = { kind: 'finished' as const, id: 'end:1', at, text: 'Finished in 38s', tone: 'done' as const }
+  const rows: SessionRow[] = [
+    { kind: 'user', id: 'u1', at, body: 'go' },
+    { kind: 'assistant', id: 'a1', at, text: 'Looking.', streaming: false },
+    { kind: 'event', id: 'e1', at, text: 'Mode set to plan' },
+    { kind: 'assistant', id: 'a2', at, text: 'Done.', streaming: false, outcome: finished },
+    { kind: 'assistant', id: 'a3', at, text: 'Woken.', streaming: false },
+  ]
+  expect(flattenRows(rows, undefined).map((item) => item.kind === 'row' && item.author === true)).toEqual([false, true, false, false, true])
+})
+
+it('opens a turn under the agent and closes it with its outcome, Copy and Open in Trace', () => {
+  const at = '2026-08-14T10:00:00Z'
+  const openTrace = vi.fn()
+  const ctx: RowContext = { runID: 'run_1', task: 'task', ownerID: alice.id, hasAgentTerminal: false, openTerminal: () => {}, reveal: () => {}, author: { agent: 'claude', name: 'Claude Code' }, openTrace }
+  const [item] = flattenRows([{ kind: 'assistant', id: 'a', at, text: 'Done.', streaming: false, outcome: { kind: 'finished', id: 'end:1', at, text: 'Finished in 38s', tone: 'done' } }], undefined)
+  render(<TimelineRow item={item!} ctx={ctx} />)
+  expect(screen.getByText('Claude Code')).toBeDefined()
+  expect(screen.getByText('Finished in 38s')).toBeDefined()
+  expect(screen.getByRole('button', { name: 'Copy' })).toBeDefined()
+  fireEvent.click(screen.getByRole('button', { name: 'Open in Trace' }))
+  expect(openTrace).toHaveBeenCalledOnce()
 })

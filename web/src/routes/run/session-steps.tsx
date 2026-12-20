@@ -1,32 +1,28 @@
 import { cn } from '@/lib/utils'
 import { useEffect, useMemo, useState } from 'react'
-import { Bot, Brain, FileText, Globe, ListTodo, Search, Wrench, type LucideIcon } from '@/components/icons'
+import { Brain, FileText, Globe, ListTodo, Search, Wrench, type LucideIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { LinkedText, Markdown } from '@/components/ui/markdown'
 import { DiffBlock, OutputTail, PlanEntries, ToolValue } from '@/components/ui/session-blocks'
 import { Shimmer } from '@/components/ui/shimmer'
-import { Spinner } from '@/components/ui/spinner'
-import { StatusMark, type Tone } from '@/components/ui/status-dot'
-import { IconStack, StepChip, StepChipToggle, StepLine, StepRow, StepsHeader, StepsLiveMark, StepStatus } from '@/components/ui/steps'
+import { StatusMark } from '@/components/ui/status-dot'
+import { IconStack, Sep, StepChip, StepChipToggle, StepLine, StepRow, StepsHeader, StepsLiveMark, StepStatus } from '@/components/ui/steps'
 import { TextSwap } from '@/components/ui/text-swap'
 import { duration, toolIcon } from '@/components/ui/timeline'
 import { api } from '@/lib/api'
 import { useSecondClock } from '@/lib/clock'
 import { message } from '@/lib/format'
 import { openInFiles } from '@/routes/files/open'
-import { PathText, useFileCheckout } from '@/routes/files/path-link'
+import { useFileCheckout } from '@/routes/files/path-link'
 import { parsePath } from '@/routes/files/paths'
 import { answerTone } from '@/routes/run/request-options'
 import { AnsweredText } from '@/routes/run/session-requests'
 import { SubagentGroup } from '@/routes/run/subagent-cards'
 import { useStore } from '@/store'
-import { workSummary, type Step, type StepsRow, type WorkItem } from '@/store/session-steps'
+import { workSummary, type PlanEntry, type Step, type StepsRow, type WorkItem } from '@/store/session-steps'
 import { loadWholeItem } from '@/store/session-stream'
 
 const chipsShown = 4
-
-/** A past step's mark rests; a step with no state keeps the rail's small node. */
-const stepMark = (tone?: Tone) => (tone && tone !== 'neutral' ? <StatusMark tone={tone} still /> : <span className="size-1 rounded-full bg-icon-faint" />)
 
 function useOpen(runID: string, key: string, fallback = false): [boolean, () => void] {
   const open = useStore((s) => s.expandedRows[runID]?.[key] ?? fallback)
@@ -66,16 +62,18 @@ export function StepsBlockHeader({ row, open, runID }: { row: StepsRow; open: bo
       onToggle={() => useStore.getState().setSessionRow(runID, row.id, !open)}
       lead={live ? <StepsLiveMark tone={live.tone} /> : <IconStack icons={row.icons.map(iconOf)} />}
       label={(
-        <TextSwap className="grid min-w-0" swapKey={label} layerClassName={live && live.tone !== 'working' ? 'truncate text-text' : 'truncate'}>
+        <TextSwap className="grid min-w-0" swapKey={label} layerClassName={live?.tone === 'needs-you' ? 'truncate font-medium text-state-needs-you' : live ? 'truncate text-text' : 'truncate'}>
           {live?.tone === 'working' ? <Shimmer text={label} className="block truncate" /> : label}
         </TextSwap>
       )}
       meta={(
         <>
-          {row.failed > 0 && <span className="text-state-failed">· {row.failed} failed</span>}
-          {row.plan && <span>· To-dos {row.plan.done}/{row.plan.total}</span>}
-          {!live && row.running > 0 && <span>· {row.running} running</span>}
-          {live && <span className="text-icon-faint">· <Elapsed since={row.start} /></span>}
+          {row.failed > 0 && <><Sep /><span className="text-state-failed">{row.failed} failed</span></>}
+          {row.plan && <><Sep /><span>To-dos {row.plan.done}/{row.plan.total}</span></>}
+          {!live && row.running > 0 && <><Sep /><span>{row.running} running</span></>}
+          {live
+            ? <><Sep /><span className="text-icon-faint"><Elapsed since={row.start} /></span></>
+            : row.took !== undefined && <><Sep /><span className="text-icon-faint">{clock(row.took)}</span></>}
         </>
       )}
     />
@@ -96,29 +94,29 @@ function ToolLabel({ entry }: { entry: WorkItem }) {
     return { add, del }
   }, [entry.diffs])
   if (entry.command && entry.label.endsWith(entry.command)) {
-    return <>{entry.label.slice(0, -entry.command.length)}<span className="font-code text-ui-sm text-text">{entry.command}</span></>
+    return <>{entry.label.slice(0, -entry.command.length)}<span className="font-code text-text">{entry.command}</span></>
   }
-  if (entry.name) return <><span className="font-code text-ui-sm text-text">{entry.name}</span> {entry.target}</>
+  if (entry.name) return <><span className="font-code text-text">{entry.name}</span> {entry.target}</>
   return (
     <>
       {entry.label}
-      {counts && <span className="font-code text-ui-sm tabular-nums"> <span className="text-diff-add">+{counts.add}</span> <span className="text-diff-del">−{counts.del}</span></span>}
+      {counts && <span className="font-code tabular-nums"> <span className="text-diff-add">+{counts.add}</span> <span className="text-diff-del">−{counts.del}</span></span>}
     </>
   )
 }
 
-function ToolStep({ id, entry, first, last, live, runID }: { id: string; entry: WorkItem; first: boolean; last: boolean; live: boolean; runID: string }) {
+function ToolStep({ id, entry, live, runID }: { id: string; entry: WorkItem; live: boolean; runID: string }) {
   const [open, toggle] = useOpen(runID, id)
   const detail = hasDetail(entry)
   const Icon = iconOf(entry.tool)
   const time = entry.status === 'running'
     ? live ? <Elapsed since={entry.at} /> : null
     : entry.status === 'failed'
-      ? <span className="text-state-failed">{entry.exitCode ? `Exit ${entry.exitCode}` : 'Failed'}</span>
+      ? entry.exitCode ? `Exit ${entry.exitCode}` : 'Failed'
       : duration(entry.durationMs)
   return (
-    <StepRow mark={<Icon />} tall={detail} first={first} last={last}>
-      <StepLine expanded={detail ? open : undefined} onToggle={detail ? toggle : undefined} trailing={<StepStatus status={entry.status} waiting={entry.waiting}>{time}</StepStatus>}>
+    <StepRow>
+      <StepLine icon={<Icon />} expanded={detail ? open : undefined} onToggle={detail ? toggle : undefined} trailing={<StepStatus status={entry.status} waiting={entry.waiting}>{time}</StepStatus>}>
         <ToolLabel entry={entry} />
       </StepLine>
     </StepRow>
@@ -150,20 +148,25 @@ function LookupChip({ entry }: { entry: WorkItem }) {
   return <StepChip icon={entry.tool === 'fetch' ? Globe : Search} tip={target}>{target}</StepChip>
 }
 
-function LookupStep({ id, entries, first, last, live, runID }: { id: string; entries: WorkItem[]; first: boolean; last: boolean; live: boolean; runID: string }) {
+function LookupStep({ id, entries, live, runID }: { id: string; entries: WorkItem[]; live: boolean; runID: string }) {
   const [all, toggle] = useOpen(runID, `${id}/chips`)
   const running = [...entries].reverse().find((entry) => entry.status === 'running')
   const failed = entries.filter((entry) => entry.status === 'failed').length
   const Icon = iconOf(entries[0]!.tool)
   const shown = all ? entries : entries.slice(0, chipsShown)
   return (
-    <StepRow mark={<Icon />} first={first} last={last}>
-      <StepLine trailing={running ? <Spinner label="Running" className="text-state-working" /> : failed > 0 ? <span className="shrink-0 text-ui-sm text-state-failed">{failed} failed</span> : undefined}>
-        {running && live ? <Shimmer text={running.label} className="block w-fit max-w-full truncate" /> : <span>{running ? running.label : workSummary(entries.map((entry) => entry.tool))}</span>}
-      </StepLine>
-      <div className="flex flex-wrap gap-1.5 pb-2">
-        {shown.map((entry) => <LookupChip key={entry.id} entry={entry} />)}
-        {entries.length > chipsShown && <StepChipToggle open={all} hidden={entries.length - chipsShown} onToggle={toggle} />}
+    <StepRow>
+      <div className="flex min-h-7 min-w-0 items-start gap-2.25 text-ui-sm text-muted">
+        <span aria-hidden className="flex h-7 w-3.5 shrink-0 items-center justify-center text-icon-faint [&_svg]:size-3.5"><Icon /></span>
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 py-0.75">
+          <span className="flex h-5.5 min-w-0 items-center">
+            {running && live ? <Shimmer text={running.label} className="block w-fit max-w-full truncate" /> : <span className="truncate">{running ? running.label : workSummary(entries.map((entry) => entry.tool))}</span>}
+          </span>
+          {shown.map((entry) => <LookupChip key={entry.id} entry={entry} />)}
+          {entries.length > chipsShown && <StepChipToggle open={all} hidden={entries.length - chipsShown} onToggle={toggle} />}
+        </div>
+        {running ? <span className="flex h-7 shrink-0 items-center"><StatusMark tone="working" label="Running" /></span>
+          : failed > 0 && <span className="flex h-7 shrink-0 items-center text-state-failed">{failed} failed</span>}
       </div>
     </StepRow>
   )
@@ -171,72 +174,88 @@ function LookupStep({ id, entries, first, last, live, runID }: { id: string; ent
 
 const previewChars = 280
 
-function ThoughtStep({ id, text, streaming, first, last, live, runID }: { id: string; text: string; streaming: boolean; first: boolean; last: boolean; live: boolean; runID: string }) {
+function ThoughtStep({ id, text, streaming, durationMs, live, runID }: { id: string; text: string; streaming: boolean; durationMs?: number; live: boolean; runID: string }) {
   const [open, toggle] = useOpen(runID, id)
   const flat = text.replace(/\s+/g, ' ').trim()
   const preview = streaming && flat.length > previewChars ? `…${flat.slice(-previewChars)}` : flat
   return (
-    <StepRow mark={<Brain />} tall first={first} last={last}>
-      <StepLine expanded={open} onToggle={toggle}>
-        {streaming ? (live ? <Shimmer text="Thinking" className="block w-fit max-w-full truncate" /> : <span>Thinking</span>) : 'Thought'}
+    <StepRow>
+      <StepLine icon={<Brain className={streaming && live ? 'text-state-working' : undefined} />} expanded={open} onToggle={toggle}>
+        {streaming ? (live ? <Shimmer text="Thinking" className="block w-fit max-w-full truncate" /> : 'Thinking') : durationMs ? `Thought for ${clock(durationMs)}` : 'Thought'}
       </StepLine>
-      <div className="pb-2">
+      <div className="pb-2 pl-5.75">
         {open ? <Markdown text={text} muted live={streaming} /> : <p className="line-clamp-2 text-ui-sm break-words text-muted">{preview}</p>}
       </div>
     </StepRow>
   )
 }
 
+function PlanStep({ entries, live }: { entries: PlanEntry[]; live: boolean }) {
+  const done = entries.filter((entry) => entry.status === 'completed').length
+  return (
+    <StepRow>
+      <section aria-label="To-dos" className="my-1 rounded-card bg-soft px-3.5 pt-2.5 pb-1 ring-1 ring-seam ring-inset">
+        <div className="flex h-5.5 min-w-0 items-center gap-2.5 text-ui-sm text-muted">
+          <ListTodo aria-hidden className="size-3.5 shrink-0" />
+          <span className="font-medium text-text">To-dos</span>
+          <span aria-hidden className="ml-auto flex min-w-0 gap-0.75 overflow-hidden">
+            {entries.map((entry, index) => (
+              <span key={index} className={cn('h-1 w-4.5 min-w-0.5 shrink rounded-full', entry.status === 'completed' ? 'bg-state-done' : entry.status === 'in_progress' ? 'bg-state-working' : 'bg-seam')} />
+            ))}
+          </span>
+          <span className="shrink-0 tabular-nums">{done} of {entries.length} done</span>
+        </div>
+        <PlanEntries entries={entries} live={live} />
+      </section>
+    </StepRow>
+  )
+}
+
 export function MoreSteps({ id, hidden, open, runID }: { id: string; hidden: number; open: boolean; runID: string }) {
   return (
-    <StepRow mark={stepMark()}>
-      <Button variant="quiet" className="h-7" aria-expanded={open} onClick={() => useStore.getState().setSessionRow(runID, id, !open)}>
+    <StepRow>
+      <Button variant="quiet" size="sm" className="h-7" aria-expanded={open} onClick={() => useStore.getState().setSessionRow(runID, id, !open)}>
         {open ? 'Show fewer steps' : `Show ${hidden} more steps`}
       </Button>
     </StepRow>
   )
 }
 
-export function StepView({ step, first, last, live, runID }: { step: Step; first: boolean; last: boolean; live: boolean; runID: string }) {
+export function StepView({ step, live, runID }: { step: Step; live: boolean; runID: string }) {
   switch (step.kind) {
     case 'tool':
-      return <ToolStep id={step.id} entry={step.entry} first={first} last={last} live={live} runID={runID} />
+      return <ToolStep id={step.id} entry={step.entry} live={live} runID={runID} />
     case 'lookup':
-      return <LookupStep id={step.id} entries={step.entries} first={first} last={last} live={live} runID={runID} />
+      return <LookupStep id={step.id} entries={step.entries} live={live} runID={runID} />
     case 'thought':
-      return <ThoughtStep id={step.id} text={step.text} streaming={step.streaming} first={first} last={last} live={live} runID={runID} />
-    case 'plan': {
-      const done = step.entries.filter((entry) => entry.status === 'completed').length
+      return <ThoughtStep id={step.id} text={step.text} streaming={step.streaming} durationMs={step.durationMs} live={live} runID={runID} />
+    case 'plan':
+      return <PlanStep entries={step.entries} live={live} />
+    case 'subagents':
       return (
-        <StepRow mark={<ListTodo />} first={first} last={last}>
-          <StepLine>To-dos <span className="tabular-nums">{done}/{step.entries.length}</span></StepLine>
-          <PlanEntries entries={step.entries} live={live} />
+        <StepRow>
+          <div className="py-1"><SubagentGroup runID={runID} rowID={step.id} ids={step.ids} /></div>
+        </StepRow>
+      )
+    case 'answered': {
+      const tone = answerTone(step.request)
+      return (
+        <StepRow>
+          <StepLine icon={<StatusMark tone={tone === 'neutral' ? 'ended' : tone} />}><AnsweredText request={step.request} command={step.command} /></StepLine>
         </StepRow>
       )
     }
-    case 'subagents':
-      return (
-        <StepRow mark={<Bot />} first={first} last={last}>
-          <div className="pb-1"><SubagentGroup runID={runID} rowID={step.id} ids={step.ids} /></div>
-        </StepRow>
-      )
-    case 'answered':
-      return (
-        <StepRow mark={stepMark(answerTone(step.request))} first={first} last={last}>
-          <StepLine className="text-text"><AnsweredText request={step.request} command={step.command} /></StepLine>
-        </StepRow>
-      )
     case 'event':
       return (
-        <StepRow mark={stepMark(step.tone)} first={first} last={last}>
-          <StepLine className={step.tone && step.tone !== 'neutral' ? 'text-text' : undefined}>{step.text}</StepLine>
-          {step.detail && <p className={cn('pb-2 text-ui-sm break-words whitespace-pre-wrap text-muted', !step.full && 'line-clamp-2')}><LinkedText text={step.detail} /></p>}
+        <StepRow>
+          <StepLine icon={<StatusMark tone={step.tone ?? 'neutral'} still />} className={step.tone && step.tone !== 'neutral' ? 'text-text' : undefined}>{step.text}</StepLine>
+          {step.detail && <p className={cn('pb-2 pl-5.75 text-ui-sm break-words whitespace-pre-wrap text-muted', !step.full && 'line-clamp-2')}><LinkedText text={step.detail} /></p>}
         </StepRow>
       )
   }
 }
 
-export function StepDetail({ entry, last, runID }: { entry: WorkItem; last: boolean; runID: string }) {
+export function StepDetail({ entry, runID }: { entry: WorkItem; runID: string }) {
   const [error, setError] = useState<string>()
   const missing = entry.truncated && entry.seq !== undefined
   useEffect(() => {
@@ -245,10 +264,9 @@ export function StepDetail({ entry, last, runID }: { entry: WorkItem; last: bool
   }, [missing, runID, entry.seq])
   const empty = !entry.command && !entry.output && !entry.diffs && entry.input === undefined && entry.result === undefined
   return (
-    <StepRow last={last}>
-      <div data-slot="step-detail" className="flex flex-col gap-2 pb-2">
-        {entry.command && <code className="font-code text-ui-sm break-all text-text"><span className="select-none">$ </span><PathText>{entry.command}</PathText></code>}
-        {entry.output && <OutputTail output={entry.output} exitCode={entry.exitCode} />}
+    <StepRow>
+      <div data-slot="step-detail" className="flex flex-col gap-2 pt-0.5 pb-2 pl-5.75">
+        {(entry.command || entry.output) && <OutputTail command={entry.command} output={entry.output} exitCode={entry.exitCode} />}
         {entry.diffs?.map((diff) => <DiffBlock key={diff.path} path={diff.path} patch={diff.patch} />)}
         {entry.input !== undefined && <ToolValue label="Input" value={entry.input} />}
         {entry.result !== undefined && <ToolValue label="Result" value={entry.result} failed={entry.status === 'failed'} />}

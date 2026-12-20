@@ -35,7 +35,7 @@ export function AnsweredText({ request, command }: { request: SessionRequest; co
   return (
     <>
       <span className="font-medium">{answerWord(request)}</span>
-      {' · '}
+      {' / '}
       {command ? <>run <Code>{command}</Code></> : request.title}
     </>
   )
