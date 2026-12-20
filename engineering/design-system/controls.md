@@ -217,8 +217,9 @@ Toggles in one sunk track, for panels or layers that can be on together, such as
 
 ### Input chips
 
-A chosen value inside a field, such as a scope or a workspace: `bg-soft`, `rounded-chip`, `text-ui-sm` `text-text`, 8px
-padding on the left, 6px before a 16px remove button. The button's `×` is `--icon-faint`, turning `text-text` on
+`InputChip` (`input-chip.tsx`). A chosen value inside a field, such as a scope or a workspace, or a filter's value in a
+page's controls row: 24px, `bg-soft`, `rounded-chip`, `text-ui-sm` `text-text`, 8px padding on the left, 6px before a
+16px remove button. The button's `×` is `--icon-faint`, turning `text-text` on
 `bg-hover` under the pointer; its name says what it removes (Remove repo).
 
 ## Filtering a list

@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { Ellipsis } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { SearchField } from '@/components/ui/input'
 import { Menu, MenuCheckboxItem, MenuContent, MenuTrigger } from '@/components/ui/menu'
 import { ViewHeader } from '@/components/view-header'
 import { api, type Api } from '@/lib/api'
 import { runLabel } from '@/lib/status'
 import { EventFeed, feedItems } from '@/routes/activity/event-feed'
-import { ActivityFilter, agentMessages, type FilterField, type Option } from '@/routes/activity/filter'
-import { MessageHistory, type MessageFilters, noMessageFilters } from '@/routes/activity/message-history'
+import { ActivityFilter, ActivityHead, agentMessages, FilterChips, type FilterField, type Option } from '@/routes/activity/filter'
+import { MessageHistory, type MessageFilters, noMessageFilters, useMessageResults } from '@/routes/activity/message-history'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { openFeed, useLiveFeed } from '@/routes/team/sync'
 import { useStore } from '@/store'
@@ -29,6 +30,7 @@ export function ActivityRoute({ params, client = api }: RouteProps & { client?: 
   const [messages, setMessages] = useState(false)
   const [messageFilters, setMessageFilters] = useState<MessageFilters>(noMessageFilters)
   const [raw, setRaw] = useState(false)
+  const [query, setQuery] = useState('')
   const count = useStore((s) => feedItems(s.feed, raw).length)
   const failed = useStore((s) => s.feedError !== null)
   const finished = useStore((s) => s.feedReached === 'page' && !s.feedLoading)
@@ -57,6 +59,7 @@ export function ActivityRoute({ params, client = api }: RouteProps & { client?: 
     () => workspaceMessages.filter((m) => m.kind === 'question' || m.kind === 'report').map((m): Option => [m.correlation_id || m.id, threadTitle(m.body)]),
     [workspaceMessages],
   )
+  const results = useMessageResults(messages ? filters.workspaceID : '', messageFilters, query)
   const setMessageFilter = (patch: Partial<MessageFilters>) => setMessageFilters((current) => ({ ...current, ...patch }))
 
   const workspaceField: FilterField | undefined = workspaces.length > 1
@@ -83,47 +86,69 @@ export function ActivityRoute({ params, client = api }: RouteProps & { client?: 
         { label: 'Member', value: filters.memberID, onChange: (memberID) => setFilters({ memberID }), options: [['', 'Everyone'], ...members.map((m): Option => [m.id, m.display_name])] },
       ]
 
+  const kind = messages ? agentMessages : filters.type
+  const onKind = (next: string) => {
+    setMessages(next === agentMessages)
+    if (next !== agentMessages) setFilters({ type: next })
+  }
+  const controls = (
+    <>
+      <ActivityFilter
+        workspace={workspaceField}
+        kind={kind}
+        onKind={onKind}
+        fields={fields}
+        onClear={() => {
+          setMessages(false)
+          setMessageFilters(noMessageFilters)
+          setFilters({ runID: '', memberID: '', type: '' })
+        }}
+      />
+      <FilterChips kind={kind} onKind={onKind} fields={fields} />
+    </>
+  )
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <ViewHeader
         title="Activity"
         subtitle={messages ? 'Agent messages' : feedSubtitle}
-        actions={
-          <>
-            <ActivityFilter
-              workspace={workspaceField}
-              kind={messages ? agentMessages : filters.type}
-              onKind={(kind) => {
-                setMessages(kind === agentMessages)
-                if (kind !== agentMessages) setFilters({ type: kind })
-              }}
-              fields={fields}
-              onClear={() => {
-                setMessages(false)
-                setMessageFilters(noMessageFilters)
-                setFilters({ runID: '', memberID: '', type: '' })
-              }}
-            />
-            {!messages && (
-              <Menu>
-                <MenuTrigger asChild>
-                  <Button variant="ghost" size="icon" label="More activity options">
-                    <Ellipsis />
-                  </Button>
-                </MenuTrigger>
-                <MenuContent align="end">
-                  <MenuCheckboxItem checked={raw} onCheckedChange={setRaw}>Raw events</MenuCheckboxItem>
-                </MenuContent>
-              </Menu>
-            )}
-          </>
-        }
+        actions={!messages && (
+          <Menu>
+            <MenuTrigger asChild>
+              <Button variant="ghost" size="icon" label="More activity options">
+                <Ellipsis />
+              </Button>
+            </MenuTrigger>
+            <MenuContent align="end">
+              <MenuCheckboxItem checked={raw} onCheckedChange={setRaw}>Raw events</MenuCheckboxItem>
+            </MenuContent>
+          </Menu>
+        )}
       />
+      <ActivityHead>
+        {messages && (
+          <SearchField
+            aria-label="Search agent messages"
+            placeholder="Search messages"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            className="w-56 max-sm:w-full"
+          />
+        )}
+        {controls}
+        {messages && (
+          <span className="ml-auto shrink-0 text-ui-sm text-icon-faint tabular-nums">
+            {results.shown.length} of {results.messages.length}{results.more ? '+' : ''}
+          </span>
+        )}
+      </ActivityHead>
       {messages && filters.workspaceID ? (
         <MessageHistory
           client={client}
           workspaceID={filters.workspaceID}
-          filters={messageFilters}
+          results={results}
+          thread={messageFilters.thread}
           onThread={(thread) => setMessageFilters({ ...noMessageFilters, thread })}
         />
       ) : (

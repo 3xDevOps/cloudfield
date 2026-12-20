@@ -12,21 +12,17 @@ export function FeedSkeleton({ label, runLink = true }: { label: string; runLink
       {widths.map((width, row) => (
         <div key={row} className={cn(rowGrid, 'border-b border-seam last:border-b-0')}>
           <span className="flex h-5 items-center [grid-area:time] max-sm:justify-end">
-            <Skeleton className="h-3 w-14" />
+            <Skeleton className="h-2.5 w-14 rounded-full" />
           </span>
-          <span className="flex h-5 items-center [grid-area:dot]">
-            <Skeleton className="size-3.5 rounded-full" />
+          <span className="flex size-6 items-center justify-center [grid-area:tile]">
+            <Skeleton className="size-5 rounded-full" />
           </span>
-          <span className="flex h-5 items-center [grid-area:who]">
-            <Skeleton className="size-4 rounded-full" />
+          <span className="flex h-6 items-center [grid-area:text]">
+            <Skeleton className={cn('h-2.5 rounded-full', width)} />
           </span>
-          <span className="flex h-5 items-center [grid-area:text]">
-            <Skeleton className={cn('h-3', width)} />
-          </span>
-          {/* RunLink's small button less its -my-0.5. */}
           {runLink && (
-            <span className="flex h-5 items-center justify-self-start [grid-area:run] coarse:h-10">
-              <Skeleton className="h-3 w-24" />
+            <span className="flex h-5 items-center [grid-area:meta] coarse:h-11">
+              <Skeleton className="h-2.5 w-32 rounded-full" />
             </span>
           )}
         </div>

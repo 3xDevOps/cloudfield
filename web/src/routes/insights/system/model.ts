@@ -55,7 +55,8 @@ export function capacityOf(host: SystemHost, sample: SystemSample | undefined, m
   return { capacity, used: metric === 'cpu' ? (busyPercent(sample) / 100) * host.cpu_cores : sample.memory_used_bytes }
 }
 
-export const slotCount = 8
+/** Seven slots: the series hues less peach, which only Needs you wears. */
+export const slotCount = 7
 
 /**
  * Colors belong to runs, not ranks: a run keeps its slot while it is present, even folded
@@ -142,12 +143,8 @@ export function limitShare(c: SystemContainer, metric: Metric): number | undefin
   return limit > 0 ? (metric === 'cpu' ? c.cpu_cores ?? 0 : c.memory_bytes) / limit : undefined
 }
 
-type LimitLevel = 'near' | 'critical'
-
-export function limitLevel(share: number | undefined): LimitLevel | undefined {
-  if (share === undefined) return undefined
-  if (share >= 0.95) return 'critical'
-  return share >= 0.8 ? 'near' : undefined
+export function nearLimit(share: number | undefined): boolean {
+  return share !== undefined && share >= 0.8
 }
 
 export const throttledAbove = 5

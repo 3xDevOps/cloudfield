@@ -4,6 +4,7 @@ import { deliveryWord, MessageKindGlyph, Participants } from '@/components/messa
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
+import { IconTile } from '@/components/ui/icon-tile'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { StatusMark } from '@/components/ui/status-dot'
 import { resolveMember } from '@/lib/member-name'
@@ -11,6 +12,7 @@ import { liveStateOf, outcomeState, runLabel, stateMark, stateTone, type Present
 import type { CoordMessageAckedPayload, CoordMessagePayload, Event, RunStatusPayload } from '@/lib/types'
 import type { Visit } from '@/routes/activity/visits'
 import { useStore } from '@/store'
+import { cn } from '@/lib/utils'
 import { agentMailVia } from '@/store/collaboration'
 
 function statusState({ to, state, reason }: Partial<RunStatusPayload>): PresentationState | undefined {
@@ -24,7 +26,7 @@ function MessageEvent({ payload }: { payload: CoordMessagePayload }) {
   return (
     <span className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 align-top">
       <Participants from={payload.from_run_id} to={payload.to_run_id} />
-      {stored && <span className="text-muted">· {deliveryWord(stored)}</span>}
+      {stored && <span className="text-muted">/ {deliveryWord(stored)}</span>}
     </span>
   )
 }
@@ -34,7 +36,7 @@ function AckEvent({ payload }: { payload: CoordMessageAckedPayload }) {
   return stored ? (
     <span className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 align-top">
       <Participants from={stored.from_run_id} to={stored.to_run_id} />
-      <span className="text-muted">· Acknowledged</span>
+      <span className="text-muted">/ Acknowledged</span>
     </span>
   ) : (
     <span>An agent read its message</span>
@@ -52,23 +54,28 @@ function RunLink({ runID }: { runID: string }) {
   const navigate = useStore((s) => s.navigate)
   if (!run) return null
   return (
-    <Button variant="ghost" size="sm" className="-my-0.5 max-w-56 min-w-0 justify-self-start [grid-area:run] max-sm:-ml-2" title={runLabel(run)} onClick={() => navigate('run', { runId: run.id })}>
-      <span className="truncate">{runLabel(run)}</span>
+    <Button variant="quiet" size="sm" className="block max-w-full min-w-0 justify-self-start truncate [grid-area:meta]" onClick={() => navigate('run', { runId: run.id })}>
+      {runLabel(run)}
     </Button>
   )
 }
 
-export const rowGrid = "grid min-w-0 grid-cols-[0.875rem_1rem_minmax(0,1fr)_auto] items-start gap-x-2 px-4 py-1.5 text-ui [grid-template-areas:'dot_who_text_time'_'._._run_run'] sm:grid-cols-[6rem_0.875rem_1rem_minmax(0,1fr)_auto] sm:[grid-template-areas:'time_dot_who_text_run']"
+export const rowGrid = cn(
+  "grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-0.5 px-3 py-2 text-ui [grid-template-areas:'tile_text_time'_'._meta_meta']",
+  "sm:grid-cols-[6rem_1.5rem_minmax(0,1fr)] sm:[grid-template-areas:'time_tile_text'_'._._meta']",
+)
 
 function Row({ time, state, who, children, runID }: { time: string; state?: PresentationState; who: ReactNode; children: ReactNode; runID?: string }) {
   return (
-    <div className={`${rowGrid} hover:bg-hover`}>
+    <div className={cn(rowGrid, 'transition-colors hover:bg-hover motion-reduce:transition-none')}>
       <span className="pt-0.5 text-ui-sm text-muted tabular-nums [grid-area:time] max-sm:text-right">
         <RelativeTime at={time} />
       </span>
-      <span className="flex h-5 items-center [grid-area:dot]">{state && <StatusMark tone={stateTone[state]} mark={stateMark[state]} still />}</span>
-      <span className="flex h-5 items-center [grid-area:who]">{who}</span>
-      <div className="min-w-0 break-words text-text select-text [grid-area:text]">{children}</div>
+      <span className="flex size-6 items-center justify-center [grid-area:tile]">{who}</span>
+      <div className="flex min-w-0 items-start gap-1.5 pt-0.5 break-words text-text select-text [grid-area:text]">
+        {state && <span className="flex h-5 shrink-0 items-center"><StatusMark tone={stateTone[state]} mark={stateMark[state]} still /></span>}
+        <div className="min-w-0">{children}</div>
+      </div>
       {runID && <RunLink runID={runID} />}
     </div>
   )
@@ -76,12 +83,12 @@ function Row({ time, state, who, children, runID }: { time: string; state?: Pres
 
 function RunAgent({ runID }: { runID?: string }) {
   const harness = useStore((s) => s.runs[runID ?? '']?.harness)
-  return harness ? <AgentGlyph agent={harness} /> : null
+  return harness ? <IconTile className="size-6 rounded-control-sm"><AgentGlyph agent={harness} /></IconTile> : null
 }
 
 function MemberAvatar({ id }: { id: string }) {
   const member = useStore((s) => resolveMember(s, id).member)
-  return member ? <Avatar name={member.display_name} color={member.color} /> : null
+  return member ? <Avatar name={member.display_name} color={member.color} size="header" /> : null
 }
 
 export const VisitRow = memo(function VisitRow({ visit }: { visit: Visit }) {
@@ -116,7 +123,7 @@ export const EventRow = memo(function EventRow({ event, raw }: { event: Event; r
     <Row
       time={event.time}
       state={status}
-      who={message ? <MessageKindGlyph kind={kind} /> : mailWake ? <RunAgent runID={event.run_id} /> : <MemberAvatar id={event.actor_id} />}
+      who={message ? <IconTile className="size-6 rounded-control-sm"><MessageKindGlyph kind={kind} /></IconTile> : mailWake ? <RunAgent runID={event.run_id} /> : <MemberAvatar id={event.actor_id} />}
       runID={message ? undefined : event.run_id}
     >
       {body(event)}

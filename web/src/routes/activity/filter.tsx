@@ -1,7 +1,8 @@
-import { useId } from 'react'
+import { useId, type ReactNode } from 'react'
 import { ListFilter } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { CountBadge } from '@/components/ui/count-badge'
+import { InputChip } from '@/components/ui/input-chip'
 import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -96,6 +97,36 @@ export interface FilterField {
   value: string
   onChange: (value: string) => void
   options: Option[]
+}
+
+export function ActivityHead({ children }: { children: ReactNode }) {
+  return (
+    <div className="mx-auto flex w-full max-w-200 min-w-0 shrink-0 flex-col gap-4 px-4 pt-3 pb-3 sm:px-6 md:pt-12">
+      <p aria-hidden className="text-page-title text-text max-md:hidden">Activity</p>
+      <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-2">{children}</div>
+    </div>
+  )
+}
+
+function optionName(field: { value: string; options: Option[] }): string {
+  return field.options.find(([value]) => value === field.value)?.[1] ?? field.value
+}
+
+export function FilterChips({ kind, onKind, fields }: { kind: string; onKind: (kind: string) => void; fields: FilterField[] }) {
+  const name = kind && optionName({ value: kind, options: kinds })
+  return (
+    <>
+      {name && <InputChip removeLabel={`Remove ${name}`} onRemove={() => onKind('')}>{name}</InputChip>}
+      {fields.filter((field) => field.value).map((field) => {
+        const value = optionName(field)
+        return (
+          <InputChip key={field.label} removeLabel={`Remove ${field.label.toLowerCase()} ${value}`} onRemove={() => field.onChange('')}>
+            <span className="text-muted">{field.label}:</span> {value}
+          </InputChip>
+        )
+      })}
+    </>
+  )
 }
 
 export function ActivityFilter({

@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { ApiError } from '@/lib/api'
 import type { Api } from '@/lib/api'
 import type { InsightsParams, InsightsResult } from '@/lib/types'
@@ -54,17 +55,17 @@ describe('insights page', () => {
     renderPage()
     const mine = await screen.findByRole('region', { name: sections.mine })
     const completed = within(mine).getByRole('article', { name: 'Sessions completed' })
-    expect(completed.textContent).toBe('Sessions completed7 sessions1 session failed, 1 session abandoned')
+    expect(completed.textContent).toBe('Sessions completed7 sessions1 failed / 1 abandoned')
     expect(completed.textContent).not.toContain('launched')
     const rate = within(mine).getByRole('article', { name: 'Success rate' })
     expect(rate.textContent).toBe('Success rate33%3 of 9 sessions merged a pull request or were marked complete')
     const used = within(mine).getByRole('article', { name: 'Total tokens used' })
-    expect(within(used).getByText('129K tokens')).toBeDefined()
+    expect(used.textContent).toContain('129K tokens')
     expect(within(used).getByText('Claude Code used 77% of the 129K tokens')).toBeDefined()
     expect(within(used).getByText('6 sessions did not report tokens')).toBeDefined()
 
     const team = screen.getByRole('region', { name: sections.everyone })
-    expect(within(within(team).getByRole('article', { name: 'Sessions completed' })).getByText('10 sessions')).toBeDefined()
+    expect(within(team).getByRole('article', { name: 'Sessions completed' }).textContent).toContain('10 sessions')
     expect(within(within(team).getByRole('article', { name: 'Success rate' })).getByText('38%')).toBeDefined()
   })
 
@@ -97,30 +98,37 @@ describe('insights page', () => {
     expect(within(tip).getAllByText('BO')).toHaveLength(2)
   })
 
-  it('stacks each outcome bar by member color and share of its height', async () => {
+  it('stacks each day by outcome, or by member on the team chart', async () => {
     renderPage()
     const team = await screen.findByRole('region', { name: sections.everyone })
     const wed = within(team).getByRole('img', { name: /^Wed, Oct 14/ })
-    const bars = Array.from(wed.children) as HTMLElement[]
-    expect(bars).toHaveLength(3)
-    const heights = bars.map((bar) => (bar.firstElementChild as HTMLElement).style.height)
-    expect(heights.map(parseFloat)).toEqual([100, expect.closeTo((2 / 7) * 100, 3), 0])
-    const done = Array.from(bars[0].firstElementChild!.children) as HTMLElement[]
-    expect(done.map((d) => [d.dataset.member, d.style.backgroundColor, parseFloat(d.style.height)])).toEqual([
-      [alice.id, 'rgb(230, 25, 75)', expect.closeTo((5 / 7) * 100, 3)],
-      ['mem_bob', 'rgb(60, 180, 75)', expect.closeTo((2 / 7) * 100, 3)],
-    ])
-    const failed = Array.from(bars[1].firstElementChild!.children) as HTMLElement[]
-    expect(failed.map((d) => [d.style.backgroundColor, parseFloat(d.style.height)])).toEqual([['rgb(230, 25, 75)', 50], ['rgb(60, 180, 75)', 50]])
-    expect(failed.every((d) => d.style.backgroundImage.includes('repeating-linear-gradient'))).toBe(true)
+    const parts = () => Array.from(wed.querySelectorAll<HTMLElement>('[data-part]')).map((d) => [d.dataset.part, parseFloat(d.style.height)])
+    expect(parts()).toEqual([['done', expect.closeTo((7 / 9) * 100, 3)], ['failed', expect.closeTo((2 / 9) * 100, 3)]])
+    expect(wed.querySelector<HTMLElement>('[data-part="failed"]')!.style.backgroundImage).toContain('repeating-linear-gradient')
+
+    fireEvent.click(within(team).getByRole('radio', { name: 'By member' }))
+    expect(parts()).toEqual([[alice.id, expect.closeTo((6 / 9) * 100, 3)], ['mem_bob', expect.closeTo((3 / 9) * 100, 3)]])
+    expect(wed.querySelector('[data-part="mem_bob"]')!.className).toContain('bg-series-3')
   })
 
-  it('tells outcomes by letter under the bars when members are colored', async () => {
+  it('counts each outcome in the legend, with no letters under the bars', async () => {
     renderPage()
     const team = await screen.findByRole('region', { name: sections.everyone })
-    const rail = team.querySelector('[aria-hidden].mt-1') as HTMLElement
-    expect(Array.from(rail.children[0].querySelectorAll('span')).slice(0, 3).map((l) => l.textContent)).toEqual(['D', 'F', 'A'])
-    expect(within(within(team).getByRole('list', { name: 'Legend' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Bars, left to right:', 'D Done', 'F Failed', 'A Abandoned'])
+    expect(within(within(team).getByRole('list', { name: 'Legend' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Done10', 'Failed2', 'Abandoned1'])
+    expect(within(team).queryByText('F', { exact: true })).toBeNull()
+  })
+
+  it('moves between days with the arrow keys from one tab stop', async () => {
+    renderPage()
+    const mine = await screen.findByRole('region', { name: sections.mine })
+    const days = within(mine).getAllByRole('img')
+    expect(days.map((d) => d.tabIndex)).toEqual([-1, -1, -1, -1, -1, -1, 0])
+    act(() => days[6].focus())
+    fireEvent.keyDown(days[6], { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(days[5])
+    fireEvent.keyDown(days[5], { key: 'Home' })
+    expect(document.activeElement).toBe(days[0])
+    expect(days.map((d) => d.tabIndex)).toEqual([0, -1, -1, -1, -1, -1, -1])
   })
 
   it('keeps a hovered day active when another day loses focus', async () => {
@@ -186,9 +194,9 @@ describe('insights page', () => {
     })
     renderPage({ insightsGet: vi.fn(async () => quiet) })
     const mine = await screen.findByRole('region', { name: sections.mine })
-    expect(within(within(mine).getByRole('article', { name: 'Sessions completed' })).getByText('0 sessions')).toBeDefined()
-    expect(within(within(mine).getByRole('article', { name: 'Success rate' })).getByText('—')).toBeDefined()
-    expect(within(within(mine).getByRole('article', { name: 'Total tokens used' })).getByText('0 tokens')).toBeDefined()
+    expect(within(mine).getByRole('article', { name: 'Sessions completed' }).textContent).toContain('0 sessions')
+    expect(within(within(mine).getByRole('article', { name: 'Success rate' })).getByText('-')).toBeDefined()
+    expect(within(mine).getByRole('article', { name: 'Total tokens used' }).textContent).toContain('0 tokens')
     expect(within(mine).getByText('No sessions ended in the last 7 days.')).toBeDefined()
     expect(within(mine).getAllByRole('img')).toHaveLength(7)
   })
@@ -212,10 +220,10 @@ describe('insights page', () => {
     seed()
     render(<InsightsRoute params={{}} client={fakeApi()} />)
     const list = await screen.findByRole('region', { name: 'Finished work' })
-    const merged = within(list).getByRole('button', { name: 'Add the export button' }).closest('article')!
-    expect(within(merged).getByText('Merged')).toBeDefined()
+    const merged = within(list).getByRole('button', { name: 'Add the export button' }).closest('li')!
+    expect(within(merged).getByText('Merged', { selector: '[data-slot="badge"]' })).toBeDefined()
     expect(within(merged).getByRole('link', { name: 'PR #42 (merged)' }).getAttribute('href')).toBe('https://github.com/acme/app/pull/42')
-    const interrupted = within(list).getByRole('button', { name: 'Retry flaky upload' }).closest('article')!
+    const interrupted = within(list).getByRole('button', { name: 'Retry flaky upload' }).closest('li')!
     expect(within(interrupted).getByText('Interrupted')).toBeDefined()
     expect(within(interrupted).getByText('docs-site')).toBeDefined()
 
@@ -234,14 +242,14 @@ describe('insights page', () => {
     expect(document.activeElement).toBe(screen.getByRole('img', { name: 'Wednesday, October 14, 2026: 6 sessions' }))
   })
 
-  it('keeps cost behind a collapsed disclosure and says it is a floor', async () => {
+  it('shows the cost floor on the Usage fold and its detail inside', async () => {
     seed()
     render(<InsightsRoute params={{}} client={fakeApi()} />)
     const toggle = await screen.findByRole('button', { name: 'Usage' })
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    expect(screen.queryByText('at least $4.12')).toBeNull()
-    fireEvent.click(toggle)
     expect(screen.getByText('at least $4.12')).toBeDefined()
+    expect(screen.queryByText(/metered for 3 of 9 sessions/)).toBeNull()
+    fireEvent.click(toggle)
     expect(screen.getByText(/metered for 3 of 9 sessions \(headless Claude reports cost; other agents do not\)/)).toBeDefined()
   })
 
@@ -300,7 +308,8 @@ describe('insights page', () => {
     expect(await screen.findByRole('link', { name: 'PR #7 (merged)' })).toBeDefined()
     expect(runPRStatus.mock.calls.map(([p]) => p)).toEqual([{ run_id: 'run_a' }, { run_id: 'run_b' }])
     await waitFor(() => expect(insightsGet.mock.calls.map(([p]) => p.scope).sort()).toEqual(['everyone', 'everyone', 'mine', 'mine']))
-    expect(screen.getByRole('link', { name: 'PR #8 (open)' }).getAttribute('title')).toBe('Could not refresh this pull request: run.pr.status: github: 401 Bad credentials')
+    await userEvent.hover(screen.getByRole('link', { name: 'PR #8 (open)' }))
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Could not refresh this pull request: run.pr.status: github: 401 Bad credentials')
   })
 
   it('refreshes a teammate\'s open pull request once and re-reads the team when it merged', async () => {
@@ -333,7 +342,8 @@ describe('insights page', () => {
     const runPRStatus = vi.fn<Api['runPRStatus']>(async () => { throw new ApiError(502, 'run.pr.status: github: 401 Bad credentials') })
     render(<InsightsRoute params={{}} client={fakeApi({ insightsGet, runPRStatus })} />)
 
-    expect((await screen.findByRole('link', { name: 'PR #7 (open)' })).getAttribute('title')).toBe('Could not refresh this pull request: run.pr.status: github: 401 Bad credentials')
+    await userEvent.hover(await screen.findByRole('link', { name: 'PR #7 (open)' }))
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Could not refresh this pull request: run.pr.status: github: 401 Bad credentials')
     expect(runPRStatus).toHaveBeenCalledTimes(1)
   })
 

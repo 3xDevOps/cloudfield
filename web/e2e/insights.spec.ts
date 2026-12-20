@@ -134,8 +134,7 @@ test('Insights dims the other days while one is hovered, for me and for the team
     expect(await opacity(2)).toBe('1')
   }
   await expect(team.getByRole('list', { name: 'Members' })).toContainText('BObob')
-  await expect(team.getByRole('list', { name: 'Legend' })).toContainText('F Failed')
-  await expect(team.getByText('F', { exact: true })).toHaveCount(7)
+  await expect(team.getByRole('list', { name: 'Legend' })).toContainText('Failed5')
   await page.mouse.move(0, 0)
   await expect(page.locator('[data-dimmed]')).toHaveCount(0)
   await page.screenshot({ path: test.info().outputPath('insights.png'), fullPage: true })
