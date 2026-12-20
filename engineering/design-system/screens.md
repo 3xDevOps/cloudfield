@@ -17,8 +17,8 @@ Every session in the chosen workspace by state, so a person sees what needs them
 
 - **Template:** Board ([layout.md](layout.md#page-templates)); Home is the landing page. Toolbar: the workspace switcher
   as first crumb, the view switch (Board, List, Map, Lanes, Overlaps), the owner filter, and on Overlaps the side
-  panel toggle. On a desktop under 648px of page only the chosen view keeps its word; the others show their icon, and
-  their word on hover. A phone keeps every word and puts the switch on its own row under the title.
+  panel toggle. On a desktop under 760px of page, where every word would crowd the title beside the status pill, only
+  the chosen view keeps its word; the others show their icon, and their word on hover. A phone keeps every word and puts the switch on its own row under the title.
 - **Summary row**, 12px under the toolbar and shared by every view: the Needs you and failed counts as
   [filter chips](controls.md#filter-chips) with a chevron ("4 need you", "1 failed") that list what they count, merge
   proposals among what needs you, archived failures while Show archived is on; picking one opens it where it is

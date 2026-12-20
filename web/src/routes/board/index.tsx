@@ -45,6 +45,8 @@ const views: { value: BoardView; label: string; Icon: LucideIcon }[] = [
 
 /** Three 200px columns, their two 8px gaps and the 16px page gutters. */
 const boardMinWidth = 648
+/** The toolbar with every view's word: Show sidebar, the title, the owner filter, the side panel toggle and a status pill of three two-digit counts. */
+const wordsMinWidth = 760
 
 export function Board() {
   const { columns, archivedCards, hiddenByOwner } = useBoard()
@@ -60,7 +62,8 @@ export function Board() {
   const [focusedCard, setFocusedCard] = useState<Element | null>(null)
   const area = useRef<HTMLDivElement>(null)
   const listScroll = useRef<HTMLDivElement>(null)
-  const [measure, fits] = useFitsColumns()
+  const [measure, room] = usePanelRoom()
+  const fits = room !== 'narrow'
   const mobile = useIsMobile()
   const areaRef = useCallback((node: HTMLDivElement | null) => {
     area.current = node
@@ -211,7 +214,7 @@ export function Board() {
             {views.filter((choice) => fits || choice.value !== 'list').map(({ value, label, Icon }) => {
               // Short of room on a desktop only the chosen view keeps its word; a phone wraps the switch onto a row of its own.
               // The tooltip stays mounted and only empties: disabling it unwraps the tab, which drops keyboard focus.
-              const bare = !fits && !mobile && value !== tab
+              const bare = room !== 'wide' && !mobile && value !== tab
               return (
                 <Tooltip key={value} content={bare && label} disabled={mobile}>
                   <TabsTrigger value={value}>
@@ -243,20 +246,20 @@ export function Board() {
   )
 }
 
-/** Whether three columns fit the board's width; re-renders only when that flips. */
-function useFitsColumns(): [(node: HTMLDivElement | null) => void, boolean] {
+/** Whether the panel fits the board's three columns, and its toolbar every view's word too; re-renders only when that changes. */
+function usePanelRoom(): [(node: HTMLDivElement | null) => void, 'narrow' | 'columns' | 'wide'] {
   const [node, setNode] = useState<HTMLDivElement | null>(null)
-  const [fits, setFits] = useState(true)
+  const [room, setRoom] = useState<'narrow' | 'columns' | 'wide'>('wide')
   useLayoutEffect(() => {
     if (!node) return
-    // Zero until laid out, as in jsdom: assume the columns fit.
-    const measure = (width: number) => setFits(width === 0 || width >= boardMinWidth)
+    // Zero until laid out, as in jsdom: assume everything fits.
+    const measure = (width: number) => setRoom(width === 0 || width >= wordsMinWidth ? 'wide' : width >= boardMinWidth ? 'columns' : 'narrow')
     measure(node.getBoundingClientRect().width)
     const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width))
     observer.observe(node)
     return () => observer.disconnect()
   }, [node])
-  return [setNode, fits]
+  return [setNode, room]
 }
 
 function CardKeys({ card }: { card: Element }) {
