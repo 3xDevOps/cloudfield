@@ -2187,20 +2187,28 @@ command stopped waiting, before that call returns:
   the index's, so the next commit in the tree is not refused. PID 1 reads
   the list through the directory it opened when it made the cgroup, opens
   each PID as a pidfd, reads the list again and signals through the pidfd
-  only a PID that is still listed: a process that took the PID of one
-  that ended is in another cgroup and gets nothing.
-- It then writes `cgroup.kill` of that cgroup and waits up to 5 seconds
-  more until the cgroup reports `populated 0` and the first process's
-  exit is collected. Both steps reach the shell, what the shell started
-  and what left the shell's session. The server gives the whole call 10
-  seconds.
-- The cgroup of a frozen or quiesced helper reports `frozen 1`: its
-  processes would not act on `SIGTERM`, so PID 1 does not ask, kills at
-  once and thaws nothing. A git that is killed leaves its lock.
+  only a PID that the second read lists: a process that took the PID of
+  one that ended is in another cgroup and gets nothing. A process that
+  moves itself to `procs` after that read still gets the signal.
+- A command that ended on the question, with its cgroup at `populated 0`
+  and its first process's exit collected, is not killed.
+- Otherwise PID 1 writes `cgroup.kill` of that cgroup and waits up to 5
+  seconds more for the same two. Both steps reach the shell, what the
+  shell started and what left the shell's session. The server gives the
+  whole call 10 seconds.
+- A frozen command is asked and not killed. Its cgroup reports `frozen
+  1` when its helper is frozen or quiesced or its session is paused. A
+  process there that does not handle `SIGTERM` ends at once. One that
+  handles it, as git and the `helper-enter` of the command do, acts on it
+  only once thawed, and a killed git would leave its lock. So when the 2
+  seconds pass with `frozen 1`, PID 1 kills nothing, thaws nothing and
+  answers `DEADLINE_EXCEEDED`: the stop of a frozen command is never
+  confirmed. Once thawed, git removes its lock and ends. A process that
+  ignores `SIGTERM` runs on after the thaw until its helper is removed.
 - Processes that did not end 5 seconds after the kill are
-  `DEADLINE_EXCEEDED`, and the server adds `the command's processes were
-  not confirmed stopped` and the guest's words to the error its caller
-  gets. A repeat asks, kills and waits again.
+  `DEADLINE_EXCEEDED` too. For either the server adds `the command's
+  processes were not confirmed stopped` and the guest's words to the
+  error its caller gets. A repeat asks, kills and waits again.
 - An ID the guest holds no record of gets an exited one, so a `Spawn`
   with it that arrives later is refused as a used ID and starts nothing.
   The record is kept as any exited one. A `Spawn` with `own_group` whose

@@ -32,12 +32,12 @@ func pidGroup(owner *slot, file string) *commandGroup {
 	}
 	return &commandGroup{
 		owner: owner,
-		ask: func() bool {
+		ask: func() {
 			if pid := leader(); pid > 0 {
 				_ = unix.Kill(-pid, unix.SIGTERM)
 			}
-			return true
 		},
+		frozen: func() bool { return false },
 		kill: func() error {
 			if pid := leader(); pid > 0 {
 				if err := unix.Kill(-pid, unix.SIGKILL); !errors.Is(err, unix.ESRCH) {
@@ -247,29 +247,59 @@ func TestAStopAsksACommandToEndFirst(t *testing.T) {
 	owner := &slot{}
 	p, dir := startCommand(t, "asked", owner, "trap 'echo 1 > asked; exit 0' TERM; echo 1 > ready; sleep 60 & wait")
 	written(t, dir, "ready")
+	kills := countKills(p.group)
 	if err := testProcs.stop(t.Context(), owner, p.id); err != nil {
 		t.Fatalf("stop: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "asked")); err != nil || p.code != 0 {
-		t.Fatalf("the command that ends when asked: its marker %v, exit code %d; want it to end its own way", err, p.code)
+	if _, err := os.Stat(filepath.Join(dir, "asked")); err != nil || p.code != 0 || *kills != 0 {
+		t.Fatalf("the command that ends when asked: its marker %v, exit code %d, %d kills; want it to end its own way, with no kill", err, p.code, *kills)
 	}
 }
 
-// A command in a frozen cgroup, which would not act on the question, is
-// killed at once.
-func TestAFrozenCommandIsNotAskedFirst(t *testing.T) {
+// countKills counts the kills of g from here on.
+func countKills(g *commandGroup) *int {
+	kills, kill := new(int), g.kill
+	g.kill = func() error {
+		*kills++
+		return kill()
+	}
+	return kills
+}
+
+// A frozen command is asked and not killed: the stop says within its limit
+// that it is not confirmed, and a process that handles the question ends
+// its own way once it runs again. SIGSTOP stands in for the freeze.
+func TestAFrozenCommandIsAskedAndNotKilled(t *testing.T) {
 	limit := commandAsked
-	commandAsked = time.Minute
+	commandAsked = 300 * time.Millisecond
 	t.Cleanup(func() { commandAsked = limit })
 	owner := &slot{}
-	p, dir := startCommand(t, "frozen", owner, "trap 'echo 1 > asked; exit 0' TERM; sleep 60 & wait")
-	p.group.ask = func() bool { return false }
-	began := time.Now()
-	if err := testProcs.stop(t.Context(), owner, p.id); err != nil {
-		t.Fatalf("stop: %v", err)
+	p, dir := startCommand(t, "frozen", owner, "trap 'echo 1 > asked; exit 0' TERM; echo 1 > ready; sleep 60 & wait")
+	written(t, dir, "ready")
+	if err := unix.Kill(-p.pid, unix.SIGSTOP); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "asked")); err == nil || p.code != 128+int(syscall.SIGKILL) || time.Since(began) > 10*time.Second {
-		t.Fatalf("the command that was not asked: its marker %v, exit code %d, after %s; want it killed at once", err, p.code, time.Since(began))
+	p.group.frozen = func() bool { return true }
+	kills := countKills(p.group)
+	began := time.Now()
+	err := testProcs.stop(t.Context(), owner, p.id)
+	if !errors.Is(err, os.ErrDeadlineExceeded) || status.Code(rpcError(err)) != codes.DeadlineExceeded || time.Since(began) > 5*time.Second {
+		t.Fatalf("the stop of a frozen command = %v after %s, want its limit for the question", err, time.Since(began))
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "asked")); statErr == nil || p.exited() || *kills != 0 {
+		t.Fatalf("the frozen command after its stop: its marker %v, exited %v, %d kills; want it asked and left as it is", statErr, p.exited(), *kills)
+	}
+	if err = unix.Kill(-p.pid, unix.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	written(t, dir, "asked")
+	select {
+	case <-p.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the command did not end once it ran again")
+	}
+	if p.code != 0 || *kills != 0 {
+		t.Fatalf("the command that ran again: exit code %d, %d kills; want it to end its own way", p.code, *kills)
 	}
 }
 
@@ -330,7 +360,7 @@ func TestAStopThatCannotConfirmSaysSo(t *testing.T) {
 	t.Cleanup(func() { commandStopped = limit })
 	owner := &slot{}
 	p, _ := startCommand(t, "stuck", owner, "sleep 60")
-	p.group.ask, p.group.kill = func() bool { return false }, func() error { return nil }
+	p.group.ask, p.group.kill = func() {}, func() error { return nil }
 	began := time.Now()
 	err := testProcs.stop(t.Context(), owner, p.id)
 	if !errors.Is(err, os.ErrDeadlineExceeded) || status.Code(rpcError(err)) != codes.DeadlineExceeded {

@@ -63,17 +63,13 @@ func commandCgroup(s *slot) (*commandGroup, error) {
 	}
 	return &commandGroup{
 		owner: s, dir: dir,
-		ask: func() bool {
+		ask: func() {
 			mu.Lock()
 			defer mu.Unlock()
 			if removed {
-				return false
+				return
 			}
-			events, eventsErr := read("cgroup.events")
-			listed, listErr := read("cgroup.procs")
-			if eventsErr != nil || listErr != nil || slices.Contains(strings.Split(events, "\n"), "frozen 1") {
-				return false
-			}
+			listed, _ := read("cgroup.procs")
 			for _, member := range strings.Fields(listed) {
 				pid, _ := strconv.Atoi(member)
 				fd, fdErr := unix.PidfdOpen(pid, 0)
@@ -81,16 +77,26 @@ func commandCgroup(s *slot) (*commandGroup, error) {
 					continue
 				}
 				// The descriptor is the process that had the PID when it
-				// was opened. The cgroup lists the PID after that only if
-				// that process is in it: one that took the PID of a member
-				// that ended is in another cgroup and not listed, and if
-				// it ended too the signal goes to nothing.
+				// was opened. The cgroup lists the PID at this second
+				// read only if that process is in it then: one that took
+				// the PID of a member that ended is in another cgroup and
+				// not listed, and if it ended too the signal goes to
+				// nothing. A member that moves itself out after the read
+				// still gets the signal.
 				if still, _ := read("cgroup.procs"); slices.Contains(strings.Fields(still), member) {
 					_ = unix.PidfdSendSignal(fd, unix.SIGTERM, nil, 0)
 				}
 				_ = unix.Close(fd)
 			}
-			return true
+		},
+		frozen: func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			if removed {
+				return false
+			}
+			events, _ := read("cgroup.events")
+			return slices.Contains(strings.Split(events, "\n"), "frozen 1")
 		},
 		kill: func() error {
 			mu.Lock()

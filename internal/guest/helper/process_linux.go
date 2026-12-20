@@ -90,9 +90,11 @@ type process struct {
 type commandGroup struct {
 	owner *slot
 	dir   *os.File
-	// ask sends every process in the cgroup SIGTERM and reports whether
-	// it did: the processes of a frozen cgroup would not act on it.
-	ask func() bool
+	// ask sends every process in the cgroup SIGTERM.
+	ask func()
+	// frozen reports whether the cgroup is frozen, where a process that
+	// handles SIGTERM acts on it only once thawed.
+	frozen func() bool
 	// kill ends every process in the cgroup, also in a frozen one.
 	kill func() error
 	// populated reports whether a process is left in it.
@@ -102,9 +104,10 @@ type commandGroup struct {
 }
 
 // commandAsked bounds how long stop waits for a command's processes to
-// end on SIGTERM before it kills them, and commandStopped how long it
-// waits after the kill. Together they stay under the server's limit for
-// the call (vm.helperExecStop). Tests shorten them.
+// end on SIGTERM before it kills them or, in a frozen cgroup, gives up,
+// and commandStopped how long it waits after the kill. Together they stay
+// under the server's limit for the call (vm.helperExecStop). Tests
+// shorten them.
 var (
 	commandAsked   = 2 * time.Second
 	commandStopped = 5 * time.Second
@@ -756,7 +759,9 @@ func (t *processes) release(g *commandGroup) {
 // stop ends every process of the command id of the helper owner and waits,
 // without mu, until none is left. It asks first, so a git among them
 // removes the lock files it holds, and kills what is left after
-// commandAsked. It reaches only what is in the cgroup the command was
+// commandAsked. What is left in a frozen cgroup is not killed: a git there
+// removes its lock files once thawed, and the caller is told the stop is
+// not confirmed. It reaches only what is in the cgroup the command was
 // started in for that helper. A spawn puts its record in the table and
 // forks its child into the cgroup under one hold of mu, so a record found
 // here has its child in the cgroup. An ID with no record gets an exited
@@ -795,12 +800,12 @@ func (t *processes) stop(ctx context.Context, owner *slot, id string) error {
 			}
 		}
 	}
-	var done bool
-	var err error
-	if p.group.ask() {
-		done, err = ended(commandAsked)
-	}
+	p.group.ask()
+	done, err := ended(commandAsked)
 	if err == nil && !done {
+		if p.group.frozen() {
+			return fmt.Errorf("processes of %s were asked to end while frozen and did not within %s: %w", id, commandAsked, os.ErrDeadlineExceeded)
+		}
 		if err = p.group.kill(); err == nil {
 			done, err = ended(commandStopped)
 		}
