@@ -575,6 +575,9 @@ func TestRefusedSessionOpenSaysHowToSignIn(t *testing.T) {
 	if problem, blocks := loginProblem(t, e); problem != refusedProblem || blocks {
 		t.Fatalf("LoginProblem = %q, %v, want %q", problem, blocks, refusedProblem)
 	}
+	if last := e.sched.LastInterruption(run.ID, true); last != nil {
+		t.Fatalf("clean exit after refusal recorded as an interruption: %+v", last)
+	}
 }
 
 // A Background session whose agent refuses to open its conversation fails
