@@ -38,10 +38,10 @@ func init() {
 	registerGuarded(protocol.MethodRunGitCommit, permissions.Push, runTarget, (*Server).runGitCommit)
 	registerGuarded(protocol.MethodRunGitPush, permissions.Push, runTarget, (*Server).runGitPush)
 	registerGuarded(protocol.MethodRunGitLog, permissions.View, runTarget, (*Server).runGitLog)
-	registerGuarded(protocol.MethodRunPRStatus, permissions.View, runTarget, (*Server).runPRStatus)
-	registerGuarded(protocol.MethodRunPRCreate, permissions.Push, runTarget, (*Server).runPRCreate)
-	registerGuarded(protocol.MethodRunPRFeedback, permissions.View, runTarget, (*Server).runPRFeedback)
-	registerGuarded(protocol.MethodRunPRMerge, permissions.Push, runTarget, (*Server).runPRMerge)
+	registerGuarded(protocol.MethodRunPRStatus, permissions.View, runTarget, prReads((*Server).runPRStatus))
+	registerGuarded(protocol.MethodRunPRCreate, permissions.Push, runTarget, prReads((*Server).runPRCreate))
+	registerGuarded(protocol.MethodRunPRFeedback, permissions.View, runTarget, prReads((*Server).runPRFeedback))
+	registerGuarded(protocol.MethodRunPRMerge, permissions.Push, runTarget, prReads((*Server).runPRMerge))
 }
 
 func decodeRunRepo(raw json.RawMessage, dst any) *protocol.Error {
@@ -81,7 +81,11 @@ func (c runRepoCall) repoOwner() domain.WorkspaceID {
 	return c.repo.WorkspaceID
 }
 
-func (s *Server) runRepoAuthority(ctx context.Context, member domain.MemberID, runID, repoID string, mutation bool) (runRepoCall, error) {
+// runRepoAuthority is member's call on runID's repository repoID. With
+// checkout, the call reads or writes the session's checkout itself, which
+// an agent that does not read what the session writes is refused with the
+// line, at every check.
+func (s *Server) runRepoAuthority(ctx context.Context, member domain.MemberID, runID, repoID string, mutation, checkout bool) (runRepoCall, error) {
 	var call runRepoCall
 	if runID == "" {
 		return call, invalidParams("run_id is required")
@@ -98,7 +102,57 @@ func (s *Server) runRepoAuthority(ctx context.Context, member domain.MemberID, r
 		return call, repoErr
 	}
 	account := run.AccountMember()
-	authorize := func(ctx context.Context, mutate bool) error {
+	authorize := s.runRepoAuthorize(member, run, repo, repoID)
+	if checkout {
+		repoAuthorize := authorize
+		authorize = func(ctx context.Context, mutate bool) error {
+			if err := repoAuthorize(ctx, mutate); err != nil {
+				return err
+			}
+			if refusal := s.transcriptRefusal(ctx, member, run.ID); refusal != nil {
+				return refusal
+			}
+			return nil
+		}
+	}
+	if authorityErr := authorize(ctx, mutation); authorityErr != nil {
+		return call, authorityErr
+	}
+	if mutation {
+		s.cfg.Runs.NoteUse(run.ID)
+	}
+	execution, executionErr := s.cfg.Services.RunRepo.Execution(ctx, *run)
+	if executionErr != nil {
+		call.run, call.repo, call.account, call.home, call.authorize = *run, repo, account, run.HomeMember(), authorize
+		return call, executionErr
+	}
+	if repo.WorkspaceID != run.WorkspaceID {
+		extra, _ := run.ExtraRepo(repo.WorkspaceID)
+		execution.WorkDir = extra.Path
+	}
+	liveAuthorize := execution.Authorize
+	if liveAuthorize == nil {
+		return call, errors.New("session repository execution has no live authorization fence")
+	}
+	execution.Authorize = func(ctx context.Context, mutate bool) error {
+		if liveAuthorityErr := authorize(ctx, mutate); liveAuthorityErr != nil {
+			return liveAuthorityErr
+		}
+		return liveAuthorize(ctx, mutate)
+	}
+	owner, ownerErr := s.cfg.Store.GetMember(ctx, account)
+	if ownerErr != nil {
+		return call, ownerErr
+	}
+	return runRepoCall{run: *run, repo: repo, native: s.cfg.Services.RunRepo.Native(), execution: execution, account: account, accountName: owner.DisplayName}, nil
+}
+
+// runRepoAuthorize checks member's access to run and its repository repo,
+// named repoID, the session account still the one run has now, and the
+// share of its harness login; with mutate, Push and Steer too.
+func (s *Server) runRepoAuthorize(member domain.MemberID, run *domain.Run, repo domain.Run, repoID string) func(context.Context, bool) error {
+	account := run.AccountMember()
+	return func(ctx context.Context, mutate bool) error {
 		return s.lockAuthorization(func() error {
 			if memberErr := s.checkMember(ctx, member); memberErr != nil {
 				return memberErr
@@ -142,36 +196,6 @@ func (s *Server) runRepoAuthority(ctx context.Context, member domain.MemberID, r
 			return fallback.ResolveRunLogin(ctx, s.cfg.Store, member, current, nil)
 		})
 	}
-	if authorityErr := authorize(ctx, mutation); authorityErr != nil {
-		return call, authorityErr
-	}
-	if mutation {
-		s.cfg.Runs.NoteUse(run.ID)
-	}
-	execution, executionErr := s.cfg.Services.RunRepo.Execution(ctx, *run)
-	if executionErr != nil {
-		call.run, call.repo, call.account, call.home, call.authorize = *run, repo, account, run.HomeMember(), authorize
-		return call, executionErr
-	}
-	if repo.WorkspaceID != run.WorkspaceID {
-		extra, _ := run.ExtraRepo(repo.WorkspaceID)
-		execution.WorkDir = extra.Path
-	}
-	liveAuthorize := execution.Authorize
-	if liveAuthorize == nil {
-		return call, errors.New("session repository execution has no live authorization fence")
-	}
-	execution.Authorize = func(ctx context.Context, mutate bool) error {
-		if liveAuthorityErr := authorize(ctx, mutate); liveAuthorityErr != nil {
-			return liveAuthorityErr
-		}
-		return liveAuthorize(ctx, mutate)
-	}
-	owner, ownerErr := s.cfg.Store.GetMember(ctx, account)
-	if ownerErr != nil {
-		return call, ownerErr
-	}
-	return runRepoCall{run: *run, repo: repo, native: s.cfg.Services.RunRepo.Native(), execution: execution, account: account, accountName: owner.DisplayName}, nil
 }
 
 func repoView(run *domain.Run, repoID string) (domain.Run, error) {
@@ -185,6 +209,7 @@ func repoView(run *domain.Run, repoID string) (domain.Run, error) {
 	view := *run
 	view.WorkspaceID, view.Branch, view.Worktree = extra.WorkspaceID, extra.Branch, extra.Worktree
 	view.BaseBranch, view.BaseCommit = extra.BaseBranch, extra.BaseCommit
+	view.WorkingBranch, view.StartPR = extra.WorkingBranch, nil
 	return view, nil
 }
 
@@ -215,11 +240,11 @@ func (s *Server) runGitStatus(ctx context.Context, member domain.MemberID, raw j
 	if err := decodeRunRepo(raw, &p); err != nil {
 		return nil, err
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false)
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false, true)
 	// A session with no sandbox has no working tree to read: its recorded
 	// branch and published head answer, with why nothing more is known.
 	if errors.Is(err, scheduler.ErrNoLiveEnvironment) && s.noSandbox(call.run.ID) {
-		result := protocol.RunGitStatusResult{Repo: p.Repo, Branch: call.repo.Branch, AccountMemberID: string(call.account),
+		result := protocol.RunGitStatusResult{Repo: p.Repo, Branch: cmp.Or(call.repo.WorkingBranch, call.repo.Branch), AccountMemberID: string(call.account),
 			Changes: []protocol.RunGitChange{}, Remotes: []protocol.RunGitRemote{}, Error: repoError(err)}
 		if call.repoOwner() == "" {
 			result.Head = call.run.LastCommit
@@ -229,6 +254,7 @@ func (s *Server) runGitStatus(ctx context.Context, member domain.MemberID, raw j
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	call.execution.NoOptionalLocks = fromAssistant(ctx)
 	state, err := call.native.Status(ctx, call.execution)
 	result := protocol.RunGitStatusResult{Repo: p.Repo, Branch: state.Branch, Head: state.Head, Detached: state.Detached, Unborn: state.Unborn, Changes: state.Changes, AccountMemberID: string(call.account), AccountName: call.accountName, Remotes: []protocol.RunGitRemote{}}
 	if err == nil && !state.Unborn {
@@ -237,10 +263,26 @@ func (s *Server) runGitStatus(ctx context.Context, member domain.MemberID, raw j
 	if err == nil {
 		result.Remotes, result.Upstream, err = call.native.Remotes(ctx, call.execution, state.Branch)
 	}
+	// The assistant gets no command output, which the screen does not judge.
+	if err != nil && fromAssistant(ctx) {
+		var failed *runrepo.CommandError
+		switch {
+		case errors.Is(err, runrepo.ErrTruncated):
+			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: protocol.MethodRunGitStatus + ": " + runrepo.ErrTruncated.Error()}
+		case errors.As(err, &failed):
+			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("%s: %s exited %d", protocol.MethodRunGitStatus, failed.Operation, failed.Output.ExitCode)}
+		}
+		return nil, rpcError(err)
+	}
 	if err != nil {
 		result.Output = runrepo.FailureOutput(result.Output, err)
 		result.Truncated = errors.Is(err, runrepo.ErrTruncated) || result.Output.Truncated
 		result.Error = repoError(err)
+		return result, nil
+	}
+	// The assistant's status reads the checkout only: the GitHub login
+	// lookup goes over the network, and the assistant receives no identity.
+	if fromAssistant(ctx) {
 		return result, nil
 	}
 	result.Identity, err = call.native.Identity(ctx, call.execution)
@@ -263,7 +305,7 @@ func (s *Server) runGitDiff(ctx context.Context, member domain.MemberID, raw jso
 	if err := decodeRunRepo(raw, &p); err != nil {
 		return nil, err
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false)
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false, true)
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -276,7 +318,7 @@ func (s *Server) runGitCommit(ctx context.Context, member domain.MemberID, raw j
 	if err := decodeRunRepo(raw, &p); err != nil {
 		return nil, err
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true)
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true, true)
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -289,7 +331,10 @@ func (s *Server) runGitPush(ctx context.Context, member domain.MemberID, raw jso
 	if err := decodeRunRepo(raw, &p); err != nil {
 		return nil, err
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true)
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true, true)
+	if err == nil {
+		err = s.carriedPushTarget(ctx, call, p.Target)
+	}
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -308,7 +353,7 @@ func (s *Server) runPRStatus(ctx context.Context, member domain.MemberID, raw js
 	if err := decodeRunRepo(raw, &p); err != nil {
 		return nil, err
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false)
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false, false)
 	if errors.Is(err, scheduler.ErrNoLiveEnvironment) {
 		run, runErr := s.cfg.Store.GetRun(ctx, domain.RunID(p.RunID))
 		if runErr != nil {
@@ -324,6 +369,12 @@ func (s *Server) runPRStatus(ctx context.Context, member domain.MemberID, raw js
 	}
 	if err != nil {
 		return nil, rpcError(err)
+	}
+	switch read, carried, carryErr := s.carriedRunPRRead(ctx, call, protocol.MethodRunPRStatus, p.Repo); {
+	case carryErr != nil:
+		return nil, rpcError(carryErr)
+	case carried:
+		return protocol.RunPRStatusResult{Repo: read.Repo, Identity: read.Identity, AccountMemberID: read.AccountMemberID, PullRequest: read.PullRequest, Error: read.Error}, nil
 	}
 	var status runrepo.PRResult
 	perr, err := s.prDefaults(ctx, call, &p.Expected, &p.Target)
@@ -351,9 +402,15 @@ func (s *Server) runPRCreate(ctx context.Context, member domain.MemberID, raw js
 	if err := decodeRunRepo(raw, &p); err != nil {
 		return nil, err
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true)
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true, false)
 	if err != nil {
 		return nil, rpcError(err)
+	}
+	switch result, carried, carryErr := s.carriedRunPRCreate(ctx, call, p); {
+	case carryErr != nil:
+		return nil, rpcError(carryErr)
+	case carried:
+		return result, nil
 	}
 	created, err := call.native.CreatePR(ctx, call.execution, runrepo.PRCreateRequest{Expected: p.Expected, Target: runrepo.PRTarget(p.Target), Title: p.Title, Body: p.Body, Draft: p.Draft, ExpectedLogin: p.ExpectedLogin})
 	if created.PullRequest != nil {
@@ -475,7 +532,7 @@ func (s *Server) runPRFeedback(ctx context.Context, member domain.MemberID, raw 
 	if err := decodeRunRepo(raw, &p); err != nil {
 		return nil, err
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false)
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false, false)
 	feedback := runrepo.PRFeedback{Checks: []protocol.RunPRCheck{}, Comments: []protocol.RunPRComment{}, Reviews: []protocol.RunPRReview{}, ReviewComments: []protocol.RunPRReviewComment{}}
 	if errors.Is(err, scheduler.ErrNoLiveEnvironment) && (call.run.Status.Terminal() || s.noSandbox(call.run.ID)) {
 		status, perr := s.recordedPRStatus(ctx, call, protocol.RunPRStatusParams{RunID: p.RunID, Repo: p.Repo, Target: p.Target}, err)
@@ -518,6 +575,12 @@ func (s *Server) runPRFeedback(ctx context.Context, member domain.MemberID, raw 
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	switch read, carried, carryErr := s.carriedRunPRRead(ctx, call, protocol.MethodRunPRFeedback, p.Repo); {
+	case carryErr != nil:
+		return nil, rpcError(carryErr)
+	case carried:
+		return read, nil
+	}
 	perr, err := s.prDefaults(ctx, call, &p.Expected, &p.Target)
 	if perr != nil {
 		return nil, perr
@@ -539,7 +602,7 @@ func (s *Server) runGitLog(ctx context.Context, member domain.MemberID, raw json
 	if err := decodeRunRepo(raw, &p); err != nil {
 		return nil, err
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false)
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, false, true)
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -558,9 +621,15 @@ func (s *Server) runPRMerge(ctx context.Context, member domain.MemberID, raw jso
 	if (p.Repository == "") != (p.Number == 0) {
 		return nil, invalidParams("repository and number must be given together")
 	}
-	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true)
+	call, err := s.runRepoAuthority(ctx, member, p.RunID, p.Repo, true, false)
 	if err != nil {
 		return nil, rpcError(err)
+	}
+	switch result, carried, carryErr := s.carriedRunPRMerge(ctx, member, call, p); {
+	case carryErr != nil:
+		return nil, rpcError(carryErr)
+	case carried:
+		return result, nil
 	}
 	if p.Repository == "" {
 		prs, listErr := s.cfg.Store.RunPullRequests(ctx, call.run.ID)

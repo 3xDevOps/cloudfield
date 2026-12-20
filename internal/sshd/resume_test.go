@@ -337,18 +337,6 @@ func TestACallThatNeedsASandboxAnswersStartingAtOnce(t *testing.T) {
 	if perr := call(t, e, e.member.ID, protocol.MethodRunOptionSet, option, nil); perr == nil || !strings.Contains(perr.Message, "did not start; resume the session to try again: setup script exited 1") {
 		t.Fatalf("run.option.set after a failed start = %+v; want the start's error and the way on", perr)
 	}
-	// Nor at the disk limit, while the release runs or after it.
-	e.runs.noSandbox(enhanced.ID, scheduler.SandboxState{State: protocol.SandboxReleasing, Step: protocol.SandboxStepSave, ReleasedFor: protocol.ReleasedForDisk})
-	if perr := call(t, e, e.member.ID, protocol.MethodRunWake, protocol.RunIDParams{RunID: string(enhanced.ID)}, nil); perr == nil || !strings.Contains(perr.Message, "being removed at its disk limit; only a person's Resume starts a new one") {
-		t.Fatalf("run.wake during a release at the disk limit = %+v; want it refused with the cause", perr)
-	}
-	if perr := call(t, e, e.member.ID, protocol.MethodRunOptionSet, option, nil); perr == nil || strings.Contains(perr.Message, "a new one starts once") {
-		t.Fatalf("run.option.set during a release at the disk limit = %+v; want no new sandbox promised", perr)
-	}
-	e.runs.noSandbox(enhanced.ID, scheduler.SandboxState{State: protocol.SandboxNone, Error: "33.1 GB of 32.0 GB", ReleasedFor: protocol.ReleasedForDisk})
-	if perr := call(t, e, e.member.ID, protocol.MethodRunOptionSet, option, nil); perr == nil || !strings.Contains(perr.Message, "removed at its disk limit (33.1 GB of 32.0 GB); only a person's Resume starts a new one") || strings.Contains(perr.Message, "did not start") {
-		t.Fatalf("run.option.set after a removal at the disk limit = %+v; want the removal and the way on", perr)
-	}
 	e.runs.noSandbox(enhanced.ID, none)
 	e.runs.setPaused(enhanced.ID, true)
 	if perr := call(t, e, e.member.ID, protocol.MethodRunWake, protocol.RunIDParams{RunID: string(enhanced.ID)}, nil); perr == nil || !strings.Contains(perr.Message, "is paused; resume it") {

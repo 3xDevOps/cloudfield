@@ -37,7 +37,9 @@ jobs:
   # as each other. Each builds only the images its tests use, from the caches
   # runs on main write, and runs its steps even when an earlier one failed so
   # one run reports every failure. Tests run as root, like an installed
-  # server. The internal/server tests are split over the four jobs, each
+  # server; sudo hands make GITHUB_EVENT_NAME, by which a failed test runs
+  # once more in the merge queue (scripts/go-test-ci.sh). The
+  # internal/server tests are split over the four jobs, each
   # test in exactly one run:
   # TestIntegrationServerUpdateRollsBackAndCommits hangs for 120 s when it
   # follows the chaos tests in one process. The tests of `make test-agents`
@@ -73,13 +75,13 @@ jobs:
         docker buildx build --load --tag aether/browser:test --file images/browser/Dockerfile \
           --cache-from type=gha,scope=browser-amd64-main "${cache_to[@]}" . || status=1
         make browser-smoke || status=1
-        sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \
+        sudo env "PATH=$PATH" "HOME=$HOME" "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME" GOFLAGS=-v \
           AETHER_BROWSER_TEST_IMAGE=aether/browser:test AETHER_BROWSER_IMAGE=aether/browser:test \
           make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 \
             INTEGRATION_SKIP_PATTERN="^TestIntegration($SERVER_CHAOS_TESTS|$SERVER_FLOW_TESTS|$SERVER_RESTART_TESTS|$SERVER_UPDATE_TESTS)" || status=1
-        sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v AETHER_BROWSER_TEST_IMAGE=aether/browser:test \
+        sudo env "PATH=$PATH" "HOME=$HOME" "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME" GOFLAGS=-v AETHER_BROWSER_TEST_IMAGE=aether/browser:test \
           make test-integration INTEGRATION_PKGS=./internal/runtime INTEGRATION_RUN='^TestDockerBrowser' || status=1
-        sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \
+        sudo env "PATH=$PATH" "HOME=$HOME" "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME" GOFLAGS=-v \
           make test-integration INTEGRATION_PKGS=./internal/gitengine INTEGRATION_SHARDS=4 || status=1
         exit "$status"
 
@@ -108,16 +110,20 @@ jobs:
         sudo env "PATH=$PATH" "HOME=$HOME" \
           make test-integration-apart INTEGRATION_PKGS=./internal/server \
             INTEGRATION_RUN="^TestIntegration($SERVER_RESTART_TESTS|$SERVER_FLOW_TESTS)" || status=1
-        sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \
+        sudo env "PATH=$PATH" "HOME=$HOME" "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME" GOFLAGS=-v \
           make test-integration INTEGRATION_PKGS=./internal/server \
             INTEGRATION_RUN="^TestIntegration($SERVER_UPDATE_TESTS)" || status=1
         exit "$status"
 
   # The scheduler and every other integration package except the server, the
-  # harness and internal/gitengine. None uses an image built in CI. No INTEGRATION_SHARDS here:
-  # these tests keep the CPUs busy, and with more processes on three or four
-  # CPUs timing-sensitive tests in internal/scheduler and internal/sshd
-  # failed.
+  # harness and internal/gitengine. None uses an image built in CI.
+  # internal/scheduler, which alone set this job's time, runs in two
+  # processes beside the other packages, which keep one each. Three failed a
+  # timing-sensitive scheduler test on this runner's eight CPUs, and more
+  # processes on three or four CPUs failed others in internal/scheduler and
+  # internal/sshd.
+  # internal/hostfreeze runs last and alone: its watchdog test re-executes
+  # systemd, which fails container starts in the other runs.
   integration-packages:
     name: integration (scheduler, other packages)
     if: ${{ inputs.core }}
@@ -128,10 +134,22 @@ jobs:
       free-disk: true
       # Preserve the root suite as well as the separate non-root unit suite:
       # ownership and recovery tests exercise different privilege branches.
+      # Each command runs when an earlier one failed, so one run reports
+      # every failure.
       run: |
-        sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \
-          make test-integration INTEGRATION_SKIP="./internal/gitengine ./internal/harness ./internal/server" \
-            INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'
+        status=0
+        sudo env "PATH=$PATH" "HOME=$HOME" "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME" GOFLAGS=-v \
+          make test-integration INTEGRATION_PKGS=./internal/scheduler INTEGRATION_SHARDS=2 \
+          > "$RUNNER_TEMP/scheduler.log" 2>&1 < /dev/null &
+        scheduler=$!
+        sudo env "PATH=$PATH" "HOME=$HOME" "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME" GOFLAGS=-v \
+          make test-integration INTEGRATION_SKIP="./internal/gitengine ./internal/harness ./internal/hostfreeze ./internal/scheduler ./internal/server" \
+            INTEGRATION_SKIP_PATTERN='^TestDockerBrowser' || status=1
+        wait "$scheduler" || status=1
+        cat "$RUNNER_TEMP/scheduler.log"
+        sudo env "PATH=$PATH" "HOME=$HOME" "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME" GOFLAGS=-v \
+          make test-integration INTEGRATION_PKGS=./internal/hostfreeze || status=1
+        exit "$status"
 
   # The server's chaos and coordination flows, then everything that runs on
   # the standard image: the assistant's sign-in endpoints, the agent CLIs at
@@ -191,17 +209,17 @@ jobs:
         cat "$RUNNER_TEMP/agents-image.log"
         echo "::endgroup::"
         [ "$status" = 0 ] || echo "::error::an image build failed; its log is above"
-        sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \
+        sudo env "PATH=$PATH" "HOME=$HOME" "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME" GOFLAGS=-v \
           make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 \
             INTEGRATION_RUN="^TestIntegration($SERVER_CHAOS_TESTS)" || status=1
-        sudo env "PATH=$PATH" "HOME=$HOME" AETHER_ACP_IMAGE=aether-standard:ci \
+        sudo env "PATH=$PATH" "HOME=$HOME" "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME" AETHER_ACP_IMAGE=aether-standard:ci \
           make test-integration INTEGRATION_PKGS=./internal/scheduler \
-            INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$' || status=1
+            INTEGRATION_RUN="^TestIntegration($SCHEDULER_IMAGE_TESTS)$" || status=1
         sh scripts/standard-image-smoke.sh aether-standard:ci || status=1
         AETHER_SMOKE_IMAGE_CLAUDE_NOLOGIN=${smoke:+aether-smoke:ci} AETHER_SMOKE_IMAGE_CODEX_NOLOGIN=${smoke:+aether-smoke:ci} \
           AETHER_SMOKE_IMAGE_OPENCODE_NOLOGIN=${smoke:+aether-smoke:ci} \
           make test-integration INTEGRATION_PKGS=./internal/harness || status=1
-        sudo env "PATH=$PATH" "HOME=$HOME" make test-agents INTEGRATION_SHARDS=3 || status=1
+        sudo env "PATH=$PATH" "HOME=$HOME" "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME" make test-agents INTEGRATION_SHARDS=3 || status=1
         exit "$status"
 
   # Native arm64 builds and runs of the standard and browser images. Only
@@ -330,7 +348,7 @@ jobs:
       # server spawned by Playwright needs the installed service's
       # ownership authority; Chromium itself remains sandboxed in Docker.
       # Shards 1 and 2 each run the spec files whose path under web/e2e/
-      # starts with a letter in their own class, h-kr-s and ft-z. Shard 3
+      # starts with a letter in their own class, a-f and s-z. Shard 3
       # negates both classes joined, so it runs every other file and no
       # spec can be in none. The two classes must share no letter. They
       # are chosen for equal run time, which Playwright's --shard,
@@ -355,7 +373,7 @@ jobs:
           "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright" \
           AETHER_BROWSER_TEST_IMAGE=aether/browser:test AETHER_BROWSER_IMAGE=aether/browser:test \
           AETHER_E2E_STANDARD_IMAGE=aether-standard:ci \
-          make test-e2e E2E_ARGS="'/web/e2e/[${{ matrix.shard == 3 && '^' || '' }}${{ matrix.shard != 2 && 'h-kr-s' || '' }}${{ matrix.shard != 1 && 'ft-z' || '' }}]'"
+          make test-e2e E2E_ARGS="'/web/e2e/[${{ matrix.shard == 3 && '^' || '' }}${{ matrix.shard != 2 && 'a-f' || '' }}${{ matrix.shard != 1 && 's-z' || '' }}]'"
 
   # The client ships for Windows, so it gets a real Windows runner. Only the
   # client's package closure is built and tested: the server is Linux-only by

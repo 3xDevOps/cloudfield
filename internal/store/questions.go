@@ -80,6 +80,10 @@ var ErrAnswerTooLong = errors.New("store: answer too long")
 // ended with no live parent it is attached to: nothing would read it.
 var ErrQuestionNoReader = errors.New("store: no session reads an answer to the question")
 
+// ErrQuestionReaderChanged refuses an answer whose ReadBy is not the session
+// that would read it now.
+var ErrQuestionReaderChanged = errors.New("store: another session reads an answer to the question now")
+
 // ErrQuestionsOff refuses to change a question while its workspace has
 // the questions setting off.
 var ErrQuestionsOff = errors.New("store: the workspace's questions setting is off")
@@ -107,6 +111,9 @@ type QuestionAnswer struct {
 	// Delegate is the delegate's intended call this answer is, which turns
 	// done in the answer's transaction; nil for an answer a person gave.
 	Delegate *DelegateAction
+	// OpenOnly closes only an open question, never one whose default was
+	// taken: an answer a grant a level wrote passed, judged while open.
+	OpenOnly bool
 	// Checkout is the asking session's HEAD as the answerer's list showed
 	// it and the server read it when an option with pictures was chosen,
 	// "" when there is none; CheckoutDirty is whether the checkout had
@@ -120,6 +127,10 @@ type QuestionAnswer struct {
 	// option's verified pictures that had not expired when the answer was
 	// judged; the answer is marked out of date by them and Checkout.
 	PictureRevisions []string
+	// ReadBy, when set, is the session the answer must reach: the asking
+	// session while it is live, else its live parent. The answer is refused
+	// with ErrQuestionReaderChanged when another would read it.
+	ReadBy domain.RunID
 }
 
 // AnswerCheckoutMaxAge is the oldest checkout reading an answer records.
@@ -446,6 +457,7 @@ func (d *DB) QuestionByID(ctx context.Context, id string) (*Question, error) {
 // Kind is the answer's kind: option with OptionID, words with Words, or
 // default, which names no member. Version, when not zero, is the version
 // the answer chose from; Key the answer's idempotency key.
+// ReadBy, when set, is the session the change must write its mail to.
 type QuestionClose struct {
 	ID              string
 	To              string
@@ -467,6 +479,7 @@ type QuestionClose struct {
 	// CheckoutObservedAt is when the server saw Checkout; zero with none.
 	CheckoutObservedAt time.Time
 	OutOfDate          bool
+	ReadBy             domain.RunID
 }
 
 const questionRunLive = `EXISTS (SELECT 1 FROM visible_runs WHERE id = questions.run_id AND ` + liveRunStatus + `)`
@@ -563,8 +576,19 @@ func (d *DB) CloseQuestion(ctx context.Context, c QuestionClose) (*Question, *Ru
 			}
 			return nil
 		}
-		if wrote, txErr = questionReply(ctx, tx, q.RunID, c.Reply, c.ParentReply); txErr != nil || c.Delegate == nil {
+		if txErr = revealQuestions(ctx, tx, c.Delegate != nil, `q.id = ?`, c.ID); txErr != nil {
 			return txErr
+		}
+		if wrote, txErr = questionReply(ctx, tx, q.RunID, c.ReadBy, c.Reply, c.ParentReply); txErr != nil {
+			return txErr
+		}
+		if wrote != nil && c.AnsweredBy != "" {
+			if txErr = markMessage(ctx, tx, wrote.ToRun, c.AnsweredBy, false, c.At); txErr != nil {
+				return txErr
+			}
+		}
+		if c.Delegate == nil {
+			return nil
 		}
 		return doneDelegateAction(ctx, tx, c.Delegate.Member, c.Delegate.NeedKey, at)
 	})
@@ -588,13 +612,16 @@ func workspaceQuestionsOn(ctx context.Context, tx *sql.Tx, ws domain.WorkspaceID
 // questionReply writes reply to run while it is live, else parentReply to
 // its live parent while run is that parent's attached subsession, as its
 // reports go, else refuses with ErrQuestionNoReader.
-func questionReply(ctx context.Context, tx *sql.Tx, run domain.RunID, reply, parentReply *RunMessage) (*RunMessage, error) {
+func questionReply(ctx context.Context, tx *sql.Tx, run, readBy domain.RunID, reply, parentReply *RunMessage) (*RunMessage, error) {
 	var live bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible_runs WHERE id = ? AND `+liveRunStatus+`)`, run).Scan(&live); err != nil {
 		return nil, err
 	}
 	m := reply
 	if live {
+		if readBy != "" && readBy != run {
+			return nil, ErrQuestionReaderChanged
+		}
 		if m == nil {
 			return nil, nil
 		}
@@ -610,6 +637,9 @@ func questionReply(ctx context.Context, tx *sql.Tx, run domain.RunID, reply, par
 		}
 		if err != nil {
 			return nil, err
+		}
+		if readBy != "" && readBy != m.ToRun {
+			return nil, ErrQuestionReaderChanged
 		}
 	}
 	if err := insertQuestionMail(ctx, tx, m, RunMessageKindReply); err != nil {
@@ -633,7 +663,7 @@ func insertQuestionMail(ctx context.Context, tx *sql.Tx, m *RunMessage, kind Run
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO run_messages (`+runMessageCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, NULL, NULL, NULL)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, NULL, NULL, NULL, NULL)
 		ON CONFLICT (from_run, idempotency_key) WHERE idempotency_key <> '' DO NOTHING`,
 		id, m.WorkspaceID, m.FromRun, m.ToRun, m.Body, kind, m.CorrelationID, m.IdempotencyKey, createdAt)
 	if err != nil {
@@ -715,7 +745,7 @@ func (d *DB) DismissQuestion(ctx context.Context, id string, by domain.MemberID,
 			return mapNoRows(txErr)
 		}
 		if n > 0 {
-			return nil
+			return revealQuestions(ctx, tx, false, `q.id = ?`, id)
 		}
 		on, txErr := workspaceQuestionsOn(ctx, tx, q.WorkspaceID)
 		switch {
@@ -764,7 +794,7 @@ func (d *DB) WithdrawQuestion(ctx context.Context, id string, run domain.RunID, 
 			return mapNoRows(txErr)
 		}
 		if n > 0 {
-			return nil
+			return revealQuestions(ctx, tx, false, `q.id = ?`, id)
 		}
 		on, txErr := workspaceQuestionsOn(ctx, tx, q.WorkspaceID)
 		switch {
@@ -984,12 +1014,18 @@ func (d *DB) supersedeNeedsInput(ctx context.Context, run domain.RunID, cond str
 	if err != nil {
 		return nil, err
 	}
-	rows, err := d.db.QueryContext(ctx, `UPDATE questions SET state = 'superseded', closed_at = ?
-		WHERE run_id = ? AND state = 'open' AND source = 'needs-input' AND `+cond+` RETURNING `+questionCols, at, run, arg)
-	if err != nil {
-		return nil, fmt.Errorf("store: supersede needs-input questions of %s: %w", run, err)
-	}
-	closed, err := scanQuestions(rows)
+	var closed []*Question
+	err = d.inTx(ctx, func(tx *sql.Tx) error {
+		rows, txErr := tx.QueryContext(ctx, `UPDATE questions SET state = 'superseded', closed_at = ?
+			WHERE run_id = ? AND state = 'open' AND source = 'needs-input' AND `+cond+` RETURNING `+questionCols, at, run, arg)
+		if txErr != nil {
+			return txErr
+		}
+		if closed, txErr = scanQuestions(rows); txErr != nil {
+			return txErr
+		}
+		return revealQuestions(ctx, tx, false, `q.run_id = ? AND q.state = 'superseded' AND q.closed_at = ?`, run, at)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("store: supersede needs-input questions of %s: %w", run, err)
 	}

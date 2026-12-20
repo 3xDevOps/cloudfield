@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -106,16 +107,16 @@ func TestMeasureRootAliasDoesNotStealHomeOwnership(t *testing.T) {
 
 func TestMeasureAggregatesTranscriptSegments(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "transcripts"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "transcripts", "run.items.jsonl.images"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"run.cast", "run.items.jsonl", "run.~first.cast", "run.~second.cast"} {
+	for _, name := range []string{"run.cast", "run.items.jsonl", "run.items.jsonl.images/picture", "run.~first.cast", "run.~second.cast"} {
 		if err := os.WriteFile(filepath.Join(dir, "transcripts", name), []byte("data"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	u := components(dir)
-	if u.TranscriptBytes != 16 || len(u.Entries) != 1 || u.Entries[0].Kind != "transcript" || u.Entries[0].Key != "run" || u.Entries[0].Bytes != 16 {
+	if u.TranscriptBytes != 20 || len(u.Entries) != 1 || u.Entries[0].Kind != "transcript" || u.Entries[0].Key != "run" || u.Entries[0].Bytes != 20 {
 		t.Fatalf("transcript segments were not aggregated: %+v", u)
 	}
 }
@@ -145,6 +146,9 @@ func TestPartialMeasurementKeepsReadableBytesAndFailedOwner(t *testing.T) {
 	u := componentTree(unreadableStorage{FS: root.FS()}, newSeen(root))
 	if u.DatabaseBytes != 8 || len(u.Warnings) != 1 || strings.Contains(u.Warnings[0], "private-credential-path") {
 		t.Fatalf("partial measurement: %+v", u)
+	}
+	if _, _, _, err = usageBytes(u, nil); err == nil {
+		t.Fatal("usage accepted a permission error")
 	}
 	for _, e := range u.Entries {
 		if e.Kind == "home" && e.Key == "member" && e.Error != "" && e.Bytes == 0 {
@@ -228,6 +232,23 @@ func TestEitherDatabaseNameCountsAsTheDatabase(t *testing.T) {
 	for _, name := range []string{"aether.db", "aether.db-wal", "cloudfield.db", "cloudfield.db-wal", "cloudfield.db-shm"} {
 		if kind, _ := componentOwner(name); kind != "database" {
 			t.Errorf("%s counts as %s, want database", name, kind)
+		}
+	}
+}
+
+func TestAddCappedHoldsAtTheLargestSize(t *testing.T) {
+	if got := addCapped(math.MaxUint64-1, 2); got != math.MaxUint64 {
+		t.Errorf("addCapped past the largest size = %d", got)
+	}
+	if got := addCapped(1, 2); got != 3 {
+		t.Errorf("addCapped(1, 2) = %d", got)
+	}
+}
+
+func TestComponentOwnerNamesTheAssistantDirectory(t *testing.T) {
+	for _, name := range []string{"assistant/mem-1", "assistant/mem-1/home/.claude/projects/a.jsonl", "assistant/mem-1/vm-databases/k/db.img"} {
+		if kind, key := componentOwner(name); kind != "assistant" || key != "mem-1" {
+			t.Errorf("%s belongs to %s %q, want assistant mem-1", name, kind, key)
 		}
 	}
 }
@@ -337,7 +358,39 @@ func TestASessionsTreePastTheCapsIsMarkedAndTheWalkMovesOn(t *testing.T) {
 	if len(want) != 0 {
 		t.Errorf("entries missing: %v", want)
 	}
+	controller, sessions, partial, err := usageBytes(u, nil)
+	if err != nil || !partial || controller != 1360 || sessions != 0 {
+		t.Fatalf("capped usage: controller %d, sessions %d, partial %v, error %v", controller, sessions, partial, err)
+	}
 	if !slices.Contains(u.Warnings, "scratch: partial measurement: "+errTooDeep.Error()) || !slices.Contains(u.Warnings, "checkout: partial measurement: "+errTooMany.Error()) {
 		t.Errorf("warnings = %q; want each cap named", u.Warnings)
+	}
+}
+
+type vanishedStorage struct{ fs.FS }
+
+func (f vanishedStorage) Open(name string) (fs.File, error) {
+	if name == "temporary" {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+	return f.FS.Open(name)
+}
+
+func TestUsageVanishedEntry(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"temporary", "kept"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	u := componentTree(vanishedStorage{root.FS()}, newSeen(root))
+	controller, _, partial, err := usageBytes(u, nil)
+	if err != nil || partial || controller != 4 {
+		t.Fatalf("usage after removal: controller %d, partial %v, error %v", controller, partial, err)
 	}
 }

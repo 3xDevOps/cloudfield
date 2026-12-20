@@ -333,8 +333,10 @@ sets it without questions.
 Requests are identified by the same tailnet lookup as SSH, on every request
 with no session or token. The rules of [Who is let in](#who-is-let-in) apply,
 and the same trust boundary: the lookup names the device owner, and tagged
-nodes are refused. `tailnet-sign-in false` and `web-port` exclude each other,
-because the dashboard identifies each request by its tailnet login. A server
+nodes are refused. The dashboard is for a person's own machines: a request
+from the server's own tailnet node is refused too. `tailnet-sign-in false` and
+`web-port` exclude each other, because the dashboard identifies each request
+by its tailnet login. A server
 with no tailscaled, including one reached through an edge, has no
 server-hosted dashboard. The
 [Android app](install.md#android-app) in Tailscale mode wraps this URL, so it
@@ -391,7 +393,7 @@ and to every admin when a workspace's spend rises past its
 | needs you another way | `Waiting for your reply`, or the usage-limit reason |
 | loses its Enhanced session | `Enhanced could not start: <error>`, `Conversation not restored: <error>` or `Agent disconnected: <cause>` |
 | fails a turn or reports failure | `Turn failed: <error>`, `Agent failed` or `Agent reported failure, review the result`; never for an attached subsession |
-| reports success | `Finished: review the result`, once and quietly; never for an attached [subsession](teams.md#subsessions), whose outcome is for its parent agent |
+| reports success | `Finished: review the result`, once and quietly, and once more when its last open subsession ends ([failure-handling.md](failure-handling.md#needs-you)); never for an attached [subsession](teams.md#subsessions), whose outcome is for its parent agent |
 | ends `failed` with a result nobody has seen | `Failed, review the result` |
 | *(admins, titled with the workspace)* spend reaches the budget's warning or cap | `Budget warning: $8.50 of $10.00 spent` or `Budget reached: $21.00 of $20.00 spent, new sessions are refused` |
 
@@ -541,7 +543,10 @@ Once it serves, a request it cannot identify is refused with a JSON error:
 `403` `the tailnet login <login> is not a member of this server, ...` (a page a
 browser opens gets that as plain text, with who the dashboard is for), `403`
 `tagged tailnet node; the dashboard identifies members by their tailnet login
-and a tagged node has none` (a tagged node signs in with GitHub over SSH), or
+and a tagged node has none` (a tagged node signs in with GitHub over SSH),
+`403` `the server's own tailnet node; the tailnet dashboard is for a person's
+own machines: open it from another machine signed in to the tailnet as you`
+(a page a browser opens gets that as plain text too), or
 `503` `tailnet identity unavailable: <error>` (tailscaled is down, or the source
 is not on the tailnet).
 

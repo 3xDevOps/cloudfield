@@ -14,17 +14,21 @@ import (
 // RunFilter narrows the runs run.list reads. A nil Reach keeps every
 // workspace; otherwise a run is kept when all its workspaces, those of its
 // extra repositories included, are in it. Query keeps the runs that hold
-// each of its words in their title, task, branch, ID, agent or workspace
-// name, ignoring ASCII case. TopLevel pages the rows of a list that draws
-// subsessions under their parent, in the order it shows them: the finished
-// runs listed under another are left out, the ones that ended failed or
-// interrupted come first, and archived ones the last archived first.
+// each of its words in their title, task, working or backup branch, starting
+// PR, ID, agent or workspace name, ignoring ASCII case. TopLevel pages the
+// rows of a list that draws subsessions under their parent, in the order
+// it shows them: finished runs listed under another are left out, failed or
+// interrupted runs come first, and archived ones the last archived first.
 type RunFilter struct {
 	Workspace domain.WorkspaceID
 	Reach     []domain.WorkspaceID
 	Member    domain.MemberID
 	Query     string
 	TopLevel  bool
+	// Searcher, when set, is the member whose agent searches: what a
+	// carried session wrote that it does not read holds no word for it
+	// (hiddenFrom). A person searches with none.
+	Searcher domain.MemberID
 }
 
 // SubsessionCounts counts the finished runs listed below a run: Failed are
@@ -148,20 +152,76 @@ func (f RunFilter) where() (string, []any, error) {
 		args = append(args, f.Member)
 	}
 	for _, word := range strings.Fields(f.Query) {
-		clauses = append(clauses, holdsWord)
-		args = append(args, word)
+		clauses = append(clauses, f.holdsWord())
+		args = append(args, f.wordArgs(word)...)
 	}
 	return strings.Join(clauses, " AND "), args, nil
 }
 
+const startingPRKey = `CASE WHEN r.start_pr = '' THEN '' ELSE
+	lower(json_extract(r.start_pr, '$.repository')) || '#' || json_extract(r.start_pr, '$.number') END`
+
 // holdsWord is whether the run under alias r holds a word in what a member
-// searches it by.
-const holdsWord = `(instr(lower(r.title || char(10) || r.task || char(10) || r.branch || char(10) || r.id || char(10) || r.harness
+// searches it by, bound by wordArgs. A Searcher does not search by what a
+// carried session wrote that they do not read: the title the run wrote,
+// the task its parent session gave it, and the branches and pull request
+// it started from or named from either.
+func (f RunFilter) holdsWord() string {
+	if f.Searcher == "" {
+		return wordIn(`r.title`, `r.task`, `r.branch || char(10) || r.working_branch || char(10) || `+startingPRKey)
+	}
+	parent := `COALESCE(` + writerOf(`(SELECT parent_run_id FROM run_children WHERE run_id = r.id)`) +
+		`, (SELECT parent_writer FROM run_children WHERE run_id = r.id)) <> ?`
+	return wordIn(`CASE WHEN `+hiddenFrom(`r.id`)+` THEN '' ELSE r.title END`,
+		`CASE WHEN `+parent+` THEN '' ELSE r.task END`,
+		`CASE WHEN `+hiddenFrom(`r.id`)+` OR `+parent+` THEN '' ELSE r.branch || char(10) || r.working_branch || char(10) || `+startingPRKey+` END`)
+}
+
+// searchedBy is f with no Searcher while this database carries nothing,
+// so a search hides nothing and costs no carry expression; read per call.
+func (d *DB) searchedBy(f RunFilter) RunFilter {
+	if d.scope.empty() {
+		f.Searcher = ""
+	}
+	return f
+}
+
+// wordArgs binds holdsWord to word.
+func (f RunFilter) wordArgs(word string) []any {
+	if f.Searcher == "" {
+		return []any{word}
+	}
+	return []any{f.Searcher, f.Searcher, f.Searcher, f.Searcher, word}
+}
+
+// hiddenFrom is whether what the run with id x wrote is hidden from the
+// agent of the member bound, as carry.Service.Readable reads it: it wrote
+// for another tree owner (DB.WroteCarried).
+func hiddenFrom(x string) string { return writerOf(x) + ` <> ?` }
+
+// writerOf is the tree owner the run with id x writes for, NULL for none
+// or a run that is gone.
+func writerOf(x string) string {
+	root := `COALESCE((SELECT root_run_id FROM run_children WHERE run_id = ` + x + ` AND detached = 0), ` + x + `)`
+	return `(SELECT COALESCE(w.carried_writer, CASE WHEN EXISTS (
+		SELECT 1 FROM carried_trees ct WHERE ct.root_run_id = ` + root + ` AND ct.member_id = w.member_id
+		AND COALESCE(NULLIF(w.home_member_id, ''), w.member_id) = w.member_id AND w.adoption_needed = 0
+		AND ct.state IN ('carried', 'ask_first'))
+		THEN (SELECT COALESCE(NULLIF(o.home_member_id, ''), o.member_id) FROM visible_runs o WHERE o.id = ` + root + `) END)
+		FROM visible_runs w WHERE w.id = ` + x + `)`
+}
+
+// wordIn is whether a word is in title, task, branch and what else a
+// member searches the run under alias r by.
+func wordIn(title, task, branch string) string {
+	return `(instr(lower(` + title + ` || char(10) || ` + task + ` || char(10) || ` + branch + ` || char(10) || r.id || char(10) || r.harness
 		|| char(10) || (SELECT name FROM workspaces WHERE id = r.workspace_id)), lower(?)) > 0)`
+}
 
 // SearchRuns returns the limit runs f keeps that hold the most of words, at
 // least one, the newest first among equals.
 func (d *DB) SearchRuns(ctx context.Context, f RunFilter, words []string, limit int) ([]*domain.Run, error) {
+	f = d.searchedBy(f)
 	if len(words) == 0 {
 		return nil, nil
 	}
@@ -169,10 +229,10 @@ func (d *DB) SearchRuns(ctx context.Context, f RunFilter, words []string, limit 
 	if err != nil {
 		return nil, fmt.Errorf("store: search sessions: %w", err)
 	}
-	hits := strings.TrimSuffix(strings.Repeat(holdsWord+" + ", len(words)), " + ")
-	query := make([]any, 0, len(words)+len(args)+1)
+	hits := strings.TrimSuffix(strings.Repeat(f.holdsWord()+" + ", len(words)), " + ")
+	query := make([]any, 0, 5*len(words)+len(args)+1)
 	for _, word := range words {
-		query = append(query, word)
+		query = append(query, f.wordArgs(word)...)
 	}
 	rows, err := d.db.QueryContext(ctx,
 		`SELECT id FROM (SELECT r.id AS id, r.created_at AS at, `+hits+` AS hits FROM visible_runs r WHERE `+where+`)
@@ -220,7 +280,8 @@ func (f RunFilter) finished() (string, []any, error) {
 }
 
 // awaitsReview keeps the terminal runs whose owner has still to mark their
-// success complete (domain.Run.AwaitsReview). Its first two terms are
+// success complete (domain.Run.AwaitsReview), with those that wait for an
+// open subsession first (domain.Run.WaitsForSubsessions). Its first two terms are
 // idx_runs_review's WHERE, word for word, so SQLite may read that index.
 const awaitsReview = `r.status = 'completed' AND r.review IN ('ready', 'later') AND NOT EXISTS (
 		SELECT 1 FROM run_children c WHERE c.run_id = r.id AND c.parent_run_id <> '' AND c.detached = 0)`
@@ -233,11 +294,12 @@ const liveRun = `r.status NOT IN (` + terminalStatuses + `)`
 // first three terms are idx_runs_ended_unopened's WHERE, word for word. A
 // failure the agent reported is that report's to tell. A subsession
 // attached to a parent still open is the parent's to deal with: the parent
-// was told when it ended.
+// was told when it ended. One its carried parent kept from starting is the
+// person's: only they can fix the cause.
 const endedUnopened = `r.finish_unopened = 1 AND r.status IN ('failed', 'interrupted') AND (r.status = 'interrupted' OR r.outcome_unseen = 0)
-		AND r.archived_at IS NULL AND NOT EXISTS (
+		AND r.archived_at IS NULL AND (r.reason LIKE 'provisioning: ` + domain.CarriedParentReasonPrefix + `%' OR NOT EXISTS (
 		SELECT 1 FROM run_children c JOIN visible_runs p ON p.id = c.parent_run_id
-		WHERE c.run_id = r.id AND c.detached = 0 AND p.status NOT IN (` + terminalStatuses + `))`
+		WHERE c.run_id = r.id AND c.detached = 0 AND p.status NOT IN (` + terminalStatuses + `)))`
 
 // Whether the run under alias r, and the one under p, sits in the Archived
 // list: a finished run someone archived.
@@ -331,6 +393,7 @@ func subsessions(runs []domain.RunID, reach []domain.WorkspaceID) (with, where s
 // interrupted at or after since and that no member has opened since,
 // oldest first, but for subsessions attached to a parent still open.
 func (d *DB) ListEndedUnopened(ctx context.Context, f RunFilter, since time.Time) ([]*domain.Run, error) {
+	f = d.searchedBy(f)
 	query, args, err := endedUnopenedQuery(f, since)
 	if err != nil {
 		return nil, fmt.Errorf("store: list ended sessions: %w", err)
@@ -361,6 +424,7 @@ func endedUnopenedQuery(f RunFilter, since time.Time) (string, []any, error) {
 // unanswered reviews and kept containers bound it, never the sessions a
 // server has run.
 func (d *DB) ListCurrentRuns(ctx context.Context, f RunFilter, liveOnly bool, kept []domain.RunID) ([]*domain.Run, error) {
+	f = d.searchedBy(f)
 	query, args, err := currentRunsQuery(f, liveOnly, kept)
 	if err != nil {
 		return nil, fmt.Errorf("store: list current sessions: %w", err)
@@ -396,6 +460,7 @@ func currentRunsQuery(f RunFilter, liveOnly bool, kept []domain.RunID) (string, 
 // for the first page. With the page come the counts of every terminal run
 // f keeps.
 func (d *DB) ListFinishedRuns(ctx context.Context, f RunFilter, archived bool, before *RunCursor, limit int) (*FinishedRuns, error) {
+	f = d.searchedBy(f)
 	where, args, err := f.finished()
 	if err != nil {
 		return nil, fmt.Errorf("store: list finished sessions: %w", err)
@@ -487,6 +552,7 @@ func (d *DB) CountSubsessions(ctx context.Context, runs []domain.RunID, reach []
 // one statement counts the rows and those past the page, so no workspace
 // with rows left is ever told that none are.
 func (d *DB) countFinishedRuns(ctx context.Context, f RunFilter, archived bool, order runOrder, next *RunCursor) (map[domain.WorkspaceID]FinishedRunCounts, error) {
+	f = d.searchedBy(f)
 	where, kept, err := f.where()
 	if err != nil {
 		return nil, fmt.Errorf("store: count finished sessions: %w", err)

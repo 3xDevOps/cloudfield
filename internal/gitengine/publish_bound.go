@@ -204,7 +204,8 @@ func PublishRefusals(err error) []domain.PublishRefusal {
 // session, other than a refusal, or its checkout kept as it holds work its
 // branch lacks: its Key and Branch, the Outcome (commit-failed,
 // publish-failed or checkout-kept) and, for a publish, the Head it was to
-// publish, with the error.
+// publish, with the error. A kept checkout's Failure is why, as a person
+// reads it.
 type FinalFailure struct {
 	domain.PublishRefusal
 	Err error
@@ -463,9 +464,9 @@ func (e *Engine) forgetRefusal(key domain.RunID) {
 // out everything reachable from the repository's refs that source holds, so
 // a merge of what the repository already holds costs only the merge. source
 // is read only in its view. The pack moves in only once a checkout's head
-// passes refuseCheckoutUnheld, or a VM's connects to repo's refs. guest
-// marks objects from a VM, indexed under the guest-receive limits.
-func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo, source, head, before string, bound int64, guest bool) error {
+// passes refuseCheckoutUnheld, or a VM's connects to repo's refs. Only
+// a local checkout is exempt from the guest-receive limits.
+func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo, source, head, before string, bound int64, kind packSource) error {
 	if e.hasObject(ctx, repo, head) {
 		return nil
 	}
@@ -492,6 +493,7 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 	}
 	config := []string{"-c", "safe.directory=*"}
 	env := e.gitEnv()
+	guest := kind != packFromCheckout
 	if guest {
 		config, env = append(config, guestReceiveConfig...), guestReceiveEnv(env)
 	}
@@ -575,6 +577,10 @@ func (e *Engine) receiveSessionPack(ctx context.Context, run domain.RunID, repo,
 		return &packOverBound{size: counted.n.Load(), whole: packErr == nil, detail: strings.TrimSpace(indexStderr.String())}
 	case indexErr == nil && packErr != nil:
 		return fmt.Errorf("gitengine: pack objects of session %s: %w: %s", run, packErr, strings.TrimSpace(packStderr.String()))
+	case indexErr != nil && kind == packFromCapture && len(fsck) != 0 && strings.Contains(indexStderr.String(), "fatal: fsck error in pack"):
+		// Retrying the same captured tree cannot change a workspace's
+		// object checks. Other index failures may be temporary.
+		return fmt.Errorf("gitengine: %w: index-pack of the saved tree: %w. git said: %s", ErrObjectsRefused, indexErr, sessionText(indexStderr.String()))
 	case indexErr != nil:
 		return fmt.Errorf("gitengine: receive objects of session %s: %w: %s %s", run, indexErr,
 			strings.TrimSpace(indexStderr.String()), strings.TrimSpace(packStderr.String()))
@@ -622,12 +628,21 @@ func (e *Engine) refuseCheckoutUnheld(ctx context.Context, run domain.RunID, rep
 	return e.refuseUnheld(ctx, s, repo, env, []string{head}, sent)
 }
 
+type packSource uint8
+
+const (
+	packFromCheckout packSource = iota
+	packFromVM
+	packFromCapture
+	packFromSavedBranch
+)
+
 // publishPack copies head's objects from source into ws's repository and
 // moves ref there from before to head, returning the branch's tip. It holds
 // the workspace's lock shared throughout: the evidence gc, which holds it
 // alone, prunes the quarantine and every object no ref reaches yet. A
 // second publish of the same session waits for the one in flight.
-func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repo, source, ref, head, before string, bound int64, fastForward, guest bool) (string, error) {
+func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.WorkspaceID, repo, source, ref, head, before string, bound int64, fastForward bool, kind packSource) (string, error) {
 	session := e.publishLock(run)
 	session.Lock()
 	defer session.Unlock()
@@ -646,7 +661,7 @@ func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.Wo
 	lock := e.repoLock(ws)
 	lock.RLock()
 	defer lock.RUnlock()
-	if err := e.receiveSessionPack(ctx, run, repo, source, head, before, bound, guest); err != nil {
+	if err := e.receiveSessionPack(ctx, run, repo, source, head, before, bound, kind); err != nil {
 		return "", err
 	}
 	// The workspace repository, which now holds head's objects, is what
@@ -654,10 +669,13 @@ func (e *Engine) publishPack(ctx context.Context, run domain.RunID, ws domain.Wo
 	if fastForward && before != "" && !e.isAncestor(ctx, repo, before, head) {
 		return "", fmt.Errorf("gitengine: publish session branch %s: %w: its HEAD %s is not a fast-forward of %s in the workspace repository", run, errNotForward, head, before)
 	}
-	// Recorded before the move, so a crash between the two cannot leave the
-	// branch at a tip the session's store does not name as its own.
-	if _, err := e.git(ctx, source, "update-ref", publishingTipRef, head); err != nil {
-		return "", fmt.Errorf("gitengine: record the tip session %s publishes: %w", run, err)
+	// A capture already pins the intended commit under its own digest.
+	// A store needs the record before the move to survive a crash between
+	// moving the branch and recording the published tip.
+	if kind != packFromCapture {
+		if _, err := e.git(ctx, source, "update-ref", publishingTipRef, head); err != nil {
+			return "", fmt.Errorf("gitengine: record the tip session %s publishes: %w", run, err)
+		}
 	}
 	return e.moveRunRef(ctx, run, repo, ref, head, before)
 }
@@ -671,6 +689,10 @@ func (e *Engine) publishLock(run domain.RunID) *sync.Mutex {
 		e.publishLocks[run] = lock
 	}
 	return lock
+}
+
+func publishMessage(run domain.RunID) string {
+	return "cloudfield: publish session " + string(run)
 }
 
 // moveRunRef points ref at head, whose objects receiveSessionPack brought
@@ -693,7 +715,7 @@ func (e *Engine) moveRunRef(ctx context.Context, run domain.RunID, repo, ref, he
 		}
 		lines = append(lines, "update "+ownedRef(ref)+" "+marker)
 	}
-	casErr := e.updateRefs(ctx, repo, "cloudfield: publish session "+string(run), lines...)
+	casErr := e.updateRefs(ctx, repo, publishMessage(run), lines...)
 	if casErr == nil {
 		return head, nil
 	}
@@ -747,7 +769,7 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 			if vmHead, err = g.Head(ctx, string(run)); err != nil {
 				err = fmt.Errorf("ask its VM for its HEAD: %w", vmErr(err))
 			} else {
-				_, err = e.publishVMHead(ctx, run, meta, vmHead)
+				_, err = e.publishVMHead(ctx, run, run, meta, vmHead)
 			}
 		}
 	}
@@ -795,6 +817,7 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		// fast-forward.
 		_, err = e.publishCheckout(context.WithoutCancel(ctx), run, meta, checkout, repo, tip, head, !e.publishedBySession(ctx, run, meta, store, tip))
 	}
+	why := err
 	if errors.Is(err, ErrObjectsRefused) || errors.Is(err, ErrObjectsChecking) {
 		err = checkoutKept{fmt.Errorf("gitengine: keep the checkout of session %s: %w", run, err)}
 	} else if err != nil && !errors.Is(err, ErrRepoNotFound) {
@@ -803,7 +826,7 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		return nil
 	}
 	f := &FinalFailure{Err: err}
-	f.Key, f.Branch, f.Outcome = run, meta.Branch, domain.PublishCheckoutKept
+	f.Key, f.Branch, f.Outcome, f.Failure = run, meta.Branch, domain.PublishCheckoutKept, ReasonText(why)
 	return f
 }
 
@@ -857,7 +880,7 @@ func (e *Engine) seedPublishedTip(ctx context.Context, run domain.RunID, meta ru
 	}
 	entry, err := e.git(ctx, repo, "reflog", "show", "-n", "1", "--format=%H %gs", ref, "--")
 	id, message, _ := strings.Cut(entry, " ")
-	if err != nil || id != tip || (message != "cloudfield: publish session "+string(run) && !strings.HasPrefix(message, "fetch --quiet "+store+" +")) {
+	if err != nil || id != tip || (message != publishMessage(run) && !strings.HasPrefix(message, "fetch --quiet "+store+" +")) {
 		return false
 	}
 	_, err = e.git(ctx, store, "update-ref", publishedTipRef, tip)

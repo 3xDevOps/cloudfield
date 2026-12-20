@@ -25,7 +25,7 @@ const multi = run({
   base_branch: 'main',
   repos: [
     { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'aether/run-multi', primary: true },
-    { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'aether/run-multi-docs', primary: false },
+    { workspace_id: docs.id, name: docs.name, path: '/repos/docs-site', branch: 'aether/run-multi-docs', base_branch: 'release', primary: false },
   ],
 })
 
@@ -120,6 +120,25 @@ it('gives a repo no file count under All repos when its patch cannot be read', a
   await within(main).findByText('git diff: exit status 128')
   expect(within(main).queryByText(/files?$/)).toBeNull()
   await within(screen.getByRole('region', { name: 'docs-site' })).findByText('2 files')
+})
+
+it('shows each checkout instead of its backup in All repos and the extra repo toolbar', async () => {
+  seed({ repo: 'all' })
+  const repos = multi.repos!.map((repo) => repo.primary ? repo : { ...repo, working_branch: 'docs/preview' })
+  useStore.setState({ runs: { [multi.id]: toRecord({ ...multi, working_branch: 'team/feature', repos }) } })
+  renderDiff()
+  expect(within(screen.getByRole('region', { name: 'main-repo' })).getByText('team/feature')).toBeTruthy()
+  const docsSection = within(screen.getByRole('region', { name: 'docs-site' }))
+  expect(docsSection.getByText('docs/preview')).toBeTruthy()
+  fireEvent.click(await docsSection.findByRole('button', { name: /guide\.md/ }))
+  expect(within(await screen.findByRole('group', { name: 'docs-site changes' })).getByText('docs/preview')).toBeTruthy()
+})
+
+it('compares an extra repo against its base at launch', async () => {
+  seed({ repo: docs.id })
+  vi.mocked(api.runPatch).mockResolvedValue({ run_id: multi.id, base: 'basesha0', patch: '', truncated: false })
+  renderDiff()
+  expect(await screen.findByText(/Nothing differs from release in docs-site/)).toBeTruthy()
 })
 
 it('opens Publish for the repo, naming it', async () => {

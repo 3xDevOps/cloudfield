@@ -245,14 +245,35 @@ func (s *collabStore) MarkRoomMessageAgentQueued(_ context.Context, id string) (
 	m.AgentDelivery = store.AgentQueued
 	return true, nil
 }
+func (s *collabStore) MarkRoomMessageWaiting(_ context.Context, id string, at time.Time, cause string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.messages[id]
+	waits := m != nil && (m.State == store.RoomMessageUncertain && m.AgentDelivery == "" && m.Failure == nil ||
+		m.State == store.RoomMessageSent && m.AgentDelivery == store.AgentQueued)
+	if !waits {
+		return false, nil
+	}
+	if m.State != store.RoomMessageSent {
+		m.State, m.DeliveredAt = store.RoomMessageSent, &at
+	}
+	m.AgentDelivery, m.Cause = store.AgentQueued, cause
+	return true, nil
+}
+func (s *collabStore) UnconfirmRoomMessages(context.Context, time.Time, *store.RoomMessageFailure) ([]string, error) {
+	return nil, nil
+}
 func (s *collabStore) MarkRoomMessageAgentUncertain(_ context.Context, id string, failure *store.RoomMessageFailure) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.messages[id]
-	if m == nil || m.State != store.RoomMessageSent || m.AgentDelivery != store.AgentQueued {
+	if m == nil || m.State != store.RoomMessageSent || m.AgentDelivery == "" {
 		return false, nil
 	}
-	m.State, m.AgentDelivery, m.Failure = store.RoomMessageUncertain, "", failure
+	if m.AgentDelivery == store.AgentQueued {
+		m.AgentDelivery = ""
+	}
+	m.State, m.Failure = store.RoomMessageUncertain, failure
 	return true, nil
 }
 func (s *collabStore) SettleRoomMessageAgentDelivery(_ context.Context, id string, failure *store.RoomMessageFailure) (bool, error) {
@@ -263,11 +284,11 @@ func (s *collabStore) SettleRoomMessageAgentDelivery(_ context.Context, id strin
 		return false, errors.New("collabStore: database is locked")
 	}
 	m := s.messages[id]
-	if m == nil || m.State != store.RoomMessageSent && m.State != store.RoomMessageUncertain || m.AgentDelivery == store.AgentDelivered {
+	if m == nil || m.State != store.RoomMessageSent && m.State != store.RoomMessageUncertain {
 		return false, nil
 	}
 	if failure != nil {
-		m.State, m.Failure = store.RoomMessageNotSent, failure
+		m.State, m.AgentDelivery, m.Failure = store.RoomMessageNotSent, "", failure
 	} else {
 		m.AgentDelivery = store.AgentDelivered
 	}
@@ -397,21 +418,39 @@ func (s *collabStore) ListWorkspaces(context.Context) ([]*domain.Workspace, erro
 	}
 	return out, nil
 }
-func (s *collabStore) SetRunProtected(_ context.Context, id domain.RunID, protected bool) error {
+func (s *collabStore) SetRunProtectedAndCancelQueuedSteerRequests(_ context.Context, id domain.RunID, protected bool, by domain.MemberID, at time.Time) ([]*store.RoomMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := s.runs[id]
 	if r == nil {
-		return store.ErrNotFound
+		return nil, store.ErrNotFound
 	}
 	r.Protected = protected
-	return nil
+	if !protected {
+		return nil, nil
+	}
+	var cancelled []*store.RoomMessage
+	for _, m := range s.messages {
+		waits := m.State == store.RoomMessageQueued || m.State == store.RoomMessageSent && m.AgentDelivery == store.AgentQueued
+		if m.RunID != id || m.Kind != store.RoomMessageSteerRequest || !waits {
+			continue
+		}
+		m.State, m.DecidedBy = store.RoomMessageCancelled, by
+		v := at
+		m.DecidedAt = &v
+		if m.Via != domain.ViaAgentMail {
+			failure := store.ProtectedFailure
+			m.Failure = &failure
+		}
+		cancelled = append(cancelled, cloneRoomMessage(m))
+	}
+	return cancelled, nil
 }
 
 var _ store.CollaborationStore = (*collabStore)(nil)
 var _ Runs = (*collabStore)(nil)
 var _ Workspaces = (*collabStore)(nil)
-var _ ProtectedStore = (*collabStore)(nil)
+var _ store.RunProtectionStore = (*collabStore)(nil)
 
 type claimBarrierStore struct {
 	*collabStore
@@ -1207,48 +1246,93 @@ func TestProtectCancelsQueuedAndFences(t *testing.T) {
 	}
 }
 
-func TestProtectedRunRejectsOwnerAndAdminSteering(t *testing.T) {
+// A message the session holds behind its agent's turn is queued too:
+// protection leaves none of them for the agent.
+func TestProtectCancelsMessagesQueuedBehindTheTurn(t *testing.T) {
+	st, clock, ws, owner, other, run := setupCollab(t)
+	service, err := New(Config{
+		Store: st, Runs: st, Workspaces: st, Control: control.New(control.Config{Now: clock.Now}), Now: clock.Now,
+		Inject: func(context.Context, domain.RunID, domain.MemberID, domain.AgentPrompt, bool, func(error)) (string, error) {
+			return acphost.OutcomeQueued, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := service.Post(context.Background(), MessageInput{WorkspaceID: ws.ID, RunID: run.ID, ActorID: other.ID, Kind: store.RoomMessageSteerRequest, Body: "behind the turn", IdempotencyKey: "behind"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Add(SteeringDelay + time.Second)
+	if _, err = service.DeliverDue(context.Background(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.GetRoomMessage(context.Background(), result.Message.ID); got.State != store.RoomMessageSent || got.AgentDelivery != store.AgentQueued {
+		t.Fatalf("before protection: state %q, agent delivery %q, want sent and queued", got.State, got.AgentDelivery)
+	}
+	if err = service.Protect(context.Background(), run.ID, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.GetRoomMessage(context.Background(), result.Message.ID); got.State != store.RoomMessageCancelled || got.Failure == nil || *got.Failure != store.ProtectedFailure {
+		t.Fatalf("after protection: state %q, agent delivery %q, failure %+v; want cancelled with the protection's reason", got.State, got.AgentDelivery, got.Failure)
+	}
+}
+
+// A protected session takes the owner's and an admin's steer and refuses
+// another collaborator's and a viewer's. Who is in control decides, as on
+// any session, whether a steer is sent at once or held.
+func TestAProtectedSessionTakesASteerFromItsOwnerAndAnAdmin(t *testing.T) {
 	st, clock, ws, owner, admin, run := setupCollab(t)
 	run.Protected = true
 	admin.Role = domain.RoleAdmin
+	teammate := &domain.Member{ID: "teammate", DisplayName: "Teammate", Role: domain.RoleCollaborator}
+	viewer := &domain.Member{ID: "viewer", DisplayName: "Viewer", Role: domain.RoleViewer}
+	st.members[teammate.ID], st.members[viewer.ID] = teammate, viewer
 	pty := &collabPTY{}
-	service, err := New(Config{Store: st, Runs: st, Workspaces: st, Inject: pty.Inject, Now: clock.Now})
+	ctl := control.New(control.Config{Now: clock.Now})
+	service, err := New(Config{Store: st, Runs: st, Workspaces: st, Inject: pty.Inject, Control: ctl, Now: clock.Now})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, actor := range []*domain.Member{owner, admin} {
-		_, postErr := service.Post(context.Background(), MessageInput{
+	post := func(actor *domain.Member, key string) (Result, error) {
+		return service.Post(context.Background(), MessageInput{
 			WorkspaceID: ws.ID, RunID: run.ID, ActorID: actor.ID,
-			Kind: store.RoomMessageSteerRequest, Body: "must be refused",
-			IdempotencyKey: "protected-" + string(actor.ID),
+			Kind: store.RoomMessageSteerRequest, Body: key, IdempotencyKey: key,
 		})
-		if postErr == nil || !errors.Is(postErr, permissions.ErrDenied) {
-			t.Fatalf("protected steer by %s = %v, want permission denial", actor.Role, postErr)
+	}
+	for _, actor := range []*domain.Member{teammate, viewer} {
+		if _, postErr := post(actor, "refused-"+string(actor.ID)); !errors.Is(postErr, permissions.ErrDenied) {
+			t.Fatalf("protected steer by %s = %v, want permission denial", actor.ID, postErr)
 		}
 	}
 	if got := pty.Calls(); got != 0 {
-		t.Fatalf("protected steer PTY calls = %d, want 0", got)
+		t.Fatalf("refused steers PTY calls = %d, want 0", got)
 	}
-	run.Protected = false
-	queued, err := service.Post(context.Background(), MessageInput{
-		WorkspaceID: ws.ID, RunID: run.ID, ActorID: admin.ID,
-		Kind: store.RoomMessageSteerRequest, Body: "protect before delivery",
-		IdempotencyKey: "protected-delivery",
-	})
-	if err != nil {
-		t.Fatal("queue before protection: ", err)
+	sent, err := post(owner, "owner-sent")
+	if err != nil || sent.Receipt != ReceiptSent || pty.Calls() != 1 {
+		t.Fatalf("the owner's steer with nobody in control = %+v, %v, PTY calls %d; want sent once", sent, err, pty.Calls())
 	}
-	run.Protected = true
-	clock.Add(SteeringDelay)
-	if _, deliveryErr := service.DeliverDue(context.Background(), 10); deliveryErr != nil {
-		t.Fatal("deliver after protection: ", deliveryErr)
-	}
-	got, err := st.GetRoomMessage(context.Background(), queued.Message.ID)
+	lease, _, err := ctl.Acquire(string(run.ID), string(admin.ID), "admin-session", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.State != store.RoomMessageNotSent {
-		t.Fatalf("protected queued state = %q, want not_sent", got.State)
+	held, err := post(owner, "owner-held")
+	if err != nil || held.Message == nil || held.Message.DeliverAfter == nil || pty.Calls() != 1 {
+		t.Fatalf("the owner's steer while the admin is in control = %+v, %v, PTY calls %d; want it held", held.Message, err, pty.Calls())
+	}
+	if err = ctl.Release(string(run.ID), admin.ID, lease.SessionID, lease.Generation); err != nil {
+		t.Fatal(err)
+	}
+	clock.Add(SteeringDelay)
+	if _, deliveryErr := service.DeliverDue(context.Background(), 10); deliveryErr != nil {
+		t.Fatal("deliver the held steer: ", deliveryErr)
+	}
+	got, err := st.GetRoomMessage(context.Background(), held.Message.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != store.RoomMessageSent || pty.Calls() != 2 {
+		t.Fatalf("the owner's held steer is %q, PTY calls %d; want sent once it is due", got.State, pty.Calls())
 	}
 }
 

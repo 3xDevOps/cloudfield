@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -18,8 +19,10 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/grant"
+	"github.com/3xDevOps/cloudfield/internal/memfile"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const (
@@ -30,11 +33,15 @@ const (
 	maxConnectorReply = 4 << 10
 
 	preferenceWithheld = "[preference withheld]"
+	memoryWithheld     = "[memory withheld]"
+	// MemoryReadReply is what a connector gets for a reply or a card of a
+	// conversation that read the member's memory.
+	MemoryReadReply = "This conversation has read your memory, so the reply is shown only in Cloudfield."
 )
 
 // ConnectorCard is a card as a connector is shown it: Text is its FullText,
-// which the connector must echo to decide it. AetherOnly is set when the card is too long or shows a saved
-// preference; Text is empty then.
+// which the connector must echo to decide it. AetherOnly is set when the card is too long, shows a saved
+// preference, or is hidden from connectors; Text is empty then.
 type ConnectorCard struct {
 	Card
 	Text       string
@@ -85,16 +92,20 @@ func (s *Service) grantRaised(ctx context.Context, member domain.MemberID, grant
 }
 
 func (s *Service) connectorCard(ctx context.Context, member domain.MemberID, c Card) (ConnectorCard, error) {
+	if c.PrivateRead != "" || c.ConnectorHidden {
+		return ConnectorCard{Card: c, AetherOnly: true}, nil
+	}
 	text := c.FullText()
-	shows, err := s.showsPreference(ctx, member, c.shownValues())
+	prefs, err := s.savedPreferences(ctx, member)
 	if err != nil {
 		return ConnectorCard{}, err
 	}
+	shows := showsAny(prefs, c.shownValues())
 	// The full text's lines are its fields; a summary that holds a line
 	// break could show a field the call does not send.
 	hidden := oneLine(c.Summary) != c.Summary ||
 		strings.ContainsFunc(text, func(r rune) bool { return r != '\n' && r != ' ' && !unicode.IsPrint(r) })
-	if c.Method == protocol.MethodAssistantForget || shows || hidden || utf8.RuneCountInString(text) > maxConnectorCard {
+	if c.Method == protocol.MethodAssistantForget || c.AskedBy != nil || shows || hidden || utf8.RuneCountInString(text) > maxConnectorCard {
 		return ConnectorCard{Card: c, AetherOnly: true}, nil
 	}
 	return ConnectorCard{Card: c, Text: text}, nil
@@ -150,20 +161,15 @@ func (c Card) shownValues() string {
 	return strings.Join(values, "\n")
 }
 
-// showsPreference reports whether text holds one of the member's saved
-// preferences word for word.
-func (s *Service) showsPreference(ctx context.Context, member domain.MemberID, text string) (bool, error) {
-	prefs, err := s.savedPreferences(ctx, member)
-	if err != nil {
-		return false, err
-	}
+// showsAny reports whether text holds one of runs word for word.
+func showsAny(runs [][]preference.Word, text string) bool {
 	words := preference.Words(clean(text))
-	for _, p := range prefs {
+	for _, p := range runs {
 		if preference.Index(words, p) >= 0 {
-			return true, nil
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
 func (s *Service) savedPreferences(ctx context.Context, member domain.MemberID) ([][]preference.Word, error) {
@@ -177,7 +183,7 @@ func (s *Service) savedPreferences(ctx context.Context, member domain.MemberID) 
 	}
 	out := make([][]preference.Word, 0, len(listed.Preferences))
 	for _, p := range listed.Preferences {
-		if w := preference.Words(p.Text); len(w) > 0 {
+		if w := preference.Words(clean(p.Text)); len(w) > 0 {
 			out = append(out, w)
 		}
 	}
@@ -186,22 +192,45 @@ func (s *Service) savedPreferences(ctx context.Context, member domain.MemberID) 
 
 // ConnectorReply is a connector turn's reply as the connector gets it: each
 // run of words matching a saved preference replaced, then cut to
-// maxConnectorReply bytes with a note of where.
+// maxConnectorReply bytes with a note of where. A conversation whose
+// memory tools returned an entry gives only MemoryReadReply, and each run
+// of a rule's words or a title the index lists is replaced too, also after
+// memory is switched off again.
 func (s *Service) ConnectorReply(ctx context.Context, member domain.MemberID, reply string) (string, error) {
 	prefs, err := s.savedPreferences(ctx, member)
 	if err != nil {
 		return "", err
 	}
+	runs := []withheldRuns{{prefs, preferenceWithheld}}
+	if !s.cfg.MemoryNeverOn {
+		read, rerr := s.cfg.Store.MemoryRead(ctx, member)
+		if rerr != nil {
+			return "", fmt.Errorf("assistant: read the memory mark: %w", rerr)
+		}
+		if read {
+			return MemoryReadReply, nil
+		}
+		memory, merr := s.memoryWords(ctx, member)
+		if merr != nil {
+			return "", merr
+		}
+		runs = append(runs, withheldRuns{memory, memoryWithheld})
+	}
 	reply = clean(reply)
 	words := preference.Words(reply)
-	// Every match of every preference is withheld, overlapping ones as one
-	// span, so no part of a preference shows next to the marker.
-	withheld := make([]bool, len(words))
+	// Every match is withheld, overlapping ones as one span under the
+	// first marker that matched, so no part of one shows next to it.
+	marker := make([]string, len(words))
 	for i := range words {
-		for _, p := range prefs {
-			if preference.Index(words[i:min(i+len(p), len(words))], p) == 0 {
+		for _, r := range runs {
+			for _, p := range r.words {
+				if preference.Index(words[i:min(i+len(p), len(words))], p) != 0 {
+					continue
+				}
 				for j := i; j < i+len(p); j++ {
-					withheld[j] = true
+					if marker[j] == "" {
+						marker[j] = r.marker
+					}
 				}
 			}
 		}
@@ -209,14 +238,14 @@ func (s *Service) ConnectorReply(ctx context.Context, member domain.MemberID, re
 	var out strings.Builder
 	last := 0
 	for i := 0; i < len(words); i++ {
-		if !withheld[i] {
+		if marker[i] == "" {
 			continue
 		}
 		j := i
-		for j+1 < len(words) && withheld[j+1] {
+		for j+1 < len(words) && marker[j+1] != "" {
 			j++
 		}
-		out.WriteString(reply[last:words[i].Start] + preferenceWithheld)
+		out.WriteString(reply[last:words[i].Start] + marker[i])
 		last, i = words[j].End, j
 	}
 	out.WriteString(reply[last:])
@@ -230,6 +259,46 @@ func (s *Service) ConnectorReply(ctx context.Context, member domain.MemberID, re
 		end--
 	}
 	return reply[:end] + fmt.Sprintf(note, end), nil
+}
+
+type withheldRuns struct {
+	words  [][]preference.Word
+	marker string
+}
+
+// memoryWords are the words of each of the member's rules that keeps them
+// and each title the index lists.
+func (s *Service) memoryWords(ctx context.Context, member domain.MemberID) ([][]preference.Word, error) {
+	var texts []string
+	if s.cfg.Rules != nil {
+		rules, err := s.cfg.Rules.ListMemberRules(ctx, member, store.RuleList{View: "all"})
+		if err != nil {
+			return nil, fmt.Errorf("assistant: read the rules: %w", err)
+		}
+		for _, r := range rules {
+			texts = append(texts, r.Words)
+		}
+	}
+	if s.memory != nil {
+		entries, err := s.memory.entries(ctx, member)
+		if err != nil {
+			return nil, err
+		}
+		workspaces, err := s.memory.workspaces(ctx, member)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			texts = append(texts, memfile.ListedTitle(e, workspaces))
+		}
+	}
+	out := make([][]preference.Word, 0, len(texts))
+	for _, t := range texts {
+		if w := preference.Words(clean(t)); len(w) > 0 {
+			out = append(out, w)
+		}
+	}
+	return out, nil
 }
 
 // clean is text in the form preferences are compared in, NFKC without
@@ -280,7 +349,8 @@ func (s *Service) GrantTurn(ctx context.Context, member domain.MemberID, grant, 
 // vouches for. A call the approver passed, such as
 // a relaying watch whose card was approved, is held and goes through: the
 // approver judged it, and the turn running when a parked card runs may be
-// another.
+// another. One passed in a conversation a reset discarded since does not
+// run, and its card is withdrawn.
 type grantGate struct {
 	tools.Caller
 	s *Service
@@ -288,8 +358,31 @@ type grantGate struct {
 }
 
 func (g grantGate) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
-	if tools.Reversible(method) && !g.m.actions.holds(method, params) {
-		origin, entry := g.m.turn()
+	if !tools.Reversible(method) {
+		return g.Caller.Call(ctx, method, params)
+	}
+	origin, entry := g.m.turn()
+	if b, ok := boundOneOff(ctx); ok {
+		origin, entry = b.Origin, ""
+	}
+	if origin.Door == protocol.AssistantDoorWake {
+		c := protocol.AssistantConfirmation{Method: method, Params: params}
+		var pe *protocol.Error
+		if err := g.s.wakeGate(ctx, g.m, &c, origin); !errors.As(err, &pe) {
+			pe = &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s was not run: %v", method, err)}
+		}
+		return nil, pe
+	}
+	ended := g.m.actions.ended(method, params)
+	for _, held := range ended {
+		if err := g.s.endCard(g.m, held.action.ConfirmationID); err != nil {
+			slog.Warn("assistant: withdraw the card of a discarded conversation", "member", g.m.id, "card", held.action.ConfirmationID, "error", err)
+		}
+	}
+	if !g.m.actions.holds(method, params) {
+		if len(ended) > 0 {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + " was not run: " + errConversationEnded.Error() + " before it ran"}
+		}
 		live, err := g.s.liveOrigin(ctx, g.m.id, origin)
 		if err != nil {
 			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + " was not run: " + err.Error()}
@@ -316,6 +409,28 @@ func (s *Service) authority(ctx context.Context, c grant.Call) (grant.Decision, 
 		return s.grants.Unattended(ctx, c)
 	}
 	return s.grants.Decide(ctx, c)
+}
+
+// ended removes and returns the actions held for a call with method and
+// params whose conversation a reset discarded before the call ran.
+func (h *heldActions) ended(method string, params json.RawMessage) []heldAction {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	key := method + "\x00" + string(params)
+	var out []heldAction
+	kept := slices.DeleteFunc(h.held[key], func(a heldAction) bool {
+		discarded := a.conv.Err() != nil
+		if discarded {
+			out = append(out, a)
+		}
+		return discarded
+	})
+	if len(kept) == 0 {
+		delete(h.held, key)
+	} else {
+		h.held[key] = kept
+	}
+	return out
 }
 
 // holds reports whether a call with method and params was passed and has

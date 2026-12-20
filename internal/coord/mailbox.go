@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
@@ -63,6 +65,13 @@ func (s *Service) ownStatus(ctx context.Context, run domain.RunID) (protocol.Coo
 	if rpcErr == nil && s.cfg.Held != nil {
 		status.VMHeldBack = s.cfg.Held.Held(run).Lines
 	}
+	if rpcErr == nil && s.cfg.CarryMail != nil {
+		carried, err := s.cfg.CarryMail.Confined(ctx, run)
+		if err != nil {
+			return protocol.CoordStatusResult{}, internalError(protocol.MethodCoordStatus, err)
+		}
+		status.Carried = carried
+	}
 	return status, rpcErr
 }
 
@@ -90,14 +99,22 @@ func (s *Service) Status(ctx context.Context, run domain.RunID) (protocol.CoordS
 			}
 		}
 	}
+	if !self.Status.Terminal() && s.cfg.Copies != nil && s.cfg.Copies.CanCopy(ctx, run) {
+		capabilities = appendCapability(capabilities, protocol.CapabilityRunCopy)
+	}
 	if capabilities, rpcErr = s.memoryCapabilities(ctx, self, capabilities); rpcErr != nil {
 		return protocol.CoordStatusResult{}, rpcErr
+	}
+	startPR := 0
+	if self.StartPR != nil {
+		startPR = self.StartPR.Number
 	}
 	if s.cfg.Disabled {
 		task, taskBytes, taskTruncated := boundStatusText(self.Task)
 		return protocol.CoordStatusResult{
 			WireVersion: protocol.CoordWireVersion, RunID: string(self.ID),
 			WorkspaceID: string(self.WorkspaceID), MemberID: string(self.MemberID),
+			BranchFixed: self.BranchSource != "" || self.WorkingBranch != "", ReviewBase: self.BaseBranch, PullRequest: startPR,
 			Task: task, TaskBytes: taskBytes, TaskTruncated: taskTruncated,
 			Peers: []protocol.CoordPeer{}, Capabilities: capabilities,
 		}, nil
@@ -149,6 +166,7 @@ func (s *Service) Status(ctx context.Context, run domain.RunID) (protocol.CoordS
 	return protocol.CoordStatusResult{
 		WireVersion: protocol.CoordWireVersion, RunID: string(self.ID),
 		WorkspaceID: string(self.WorkspaceID), MemberID: string(self.MemberID),
+		BranchFixed: self.BranchSource != "" || self.WorkingBranch != "", ReviewBase: self.BaseBranch, PullRequest: startPR,
 		Task: task, TaskBytes: taskBytes, TaskTruncated: taskTruncated,
 		ParentRunID: parent, Peers: peers, PeerTotal: total,
 		PeersTruncated: total > len(peers), Unread: unread,
@@ -425,8 +443,10 @@ func (s *Service) Reply(ctx context.Context, from domain.RunID, p protocol.Coord
 }
 
 // Inbox answers coord.inbox for run: acknowledge the previous batch, then
-// return the next one unless ack_only is set. If no batch is ready,
-// wait_seconds performs one bounded server-side wait without polling.
+// return the next one unless ack_only is set. A body a carried session
+// outside run's tree sent, or a notice relayed about one, reads as the
+// line (carry.Reads). If no batch is ready, wait_seconds performs one
+// bounded server-side wait without polling.
 func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordInboxParams) (protocol.CoordInboxResult, *protocol.Error) {
 	const method = protocol.MethodCoordInbox
 	if s.cfg.Disabled {
@@ -520,6 +540,7 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 		}
 	}
 	out := make([]protocol.CoordMessage, 0, len(msgs))
+	reads := s.cfg.CarriedReads.Reads(carry.Viewer{Member: self.MemberID, Run: self.ID})
 	for _, m := range msgs {
 		item := protocol.CoordMessage{
 			ID:            m.ID,
@@ -545,6 +566,9 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 					item.Body += "\n\n" + report.Body
 				}
 			}
+		}
+		if line := reads.Line(ctx, cmp.Or(m.SourceRun, m.FromRun)); line != "" {
+			item.Body, item.ReportBody = line, ""
 		}
 		out = append(out, item)
 	}
@@ -930,6 +954,7 @@ func (s *Service) enqueueChildReport(ctx context.Context, report *store.CoordRep
 		WorkspaceID: report.WorkspaceID, FromRun: report.RunID, ToRun: target.ID,
 		Kind: store.RunMessageKindMessage, Body: report.Summary, CorrelationID: report.ID,
 		IdempotencyKey: "coord-report-" + string(report.Outcome) + ":" + report.ID + ":" + string(target.ID),
+		Quiet:          true,
 	}
 	if err = s.cfg.Mail.RetireProvisionalReports(ctx, report.RunID, target.ID, report.CreatedAt); err != nil {
 		return fmt.Errorf("enqueue subsession report: %w", err)
@@ -1290,10 +1315,9 @@ func (s *Service) receiptStatus(ctx context.Context, method string, to domain.Ru
 		return string(recipient), nil
 	}
 	// The mail is stored and starts nothing: the session is paused, its last
-	// start failed, its sandbox reached its disk limit, or its terminal's
-	// agent would not come back.
+	// start failed, or its terminal's agent would not come back.
 	sandbox := s.cfg.Waker.Sandbox(to)
-	if sandbox.State == protocol.SandboxNone && sandbox.ReleasedFor != protocol.ReleasedForDisk {
+	if sandbox.State == protocol.SandboxNone {
 		if s.cfg.Waker.Wakeable(to) {
 			return string(recipient), nil
 		}
@@ -1301,16 +1325,13 @@ func (s *Service) receiptStatus(ctx context.Context, method string, to domain.Ru
 		// is unwakeable too, but its sandbox is already back.
 		sandbox = s.cfg.Waker.Sandbox(to)
 	}
-	if sandbox.ReleasedFor == protocol.ReleasedForDisk || sandbox.State == protocol.SandboxNone {
+	if sandbox.State == protocol.SandboxNone {
 		target, err := s.cfg.Store.GetRun(ctx, to)
 		if err != nil {
 			return "", internalError(method, err)
 		}
 		why := "with no sandbox"
-		switch {
-		case sandbox.ReleasedFor == protocol.ReleasedForDisk:
-			why = "whose sandbox Cloudfield removed at its disk limit"
-		case sandbox.Error != "":
+		if sandbox.Error != "" {
 			why = "whose sandbox did not start"
 		}
 		return fmt.Sprintf("%s, %s, and this message starts none: it is read once its owner %s, or another member who may steer it, resumes the session with Resume or `cloudfield resume %s`",
@@ -1386,13 +1407,15 @@ func (s *Service) sendMessage(ctx context.Context, method string, from, to domai
 		}
 	}
 	if target.Status.Terminal() {
-		ended := string(target.Status)
-		if target.Reason != "" {
-			ended += ": " + target.Reason
+		shown := *target
+		s.cfg.CarriedReads.Reads(carry.Viewer{Member: sender.MemberID, Run: sender.ID}).DomainRun(ctx, &shown)
+		ended := string(shown.Status)
+		if shown.Reason != "" {
+			ended += ": " + shown.Reason
 		}
 		msg := fmt.Sprintf("%s: session %s has finished (%s) and reads no mail", method, to, ended)
-		if target.Branch != "" {
-			msg += fmt.Sprintf(". Its work is on branch %s: its owner %s, or another member who may steer it, can resume it with Resume or `cloudfield resume %s`, or launch a session on that branch", target.Branch, target.MemberID, to)
+		if shown.Branch != "" {
+			msg += fmt.Sprintf(". Its work is on branch %s: its owner %s, or another member who may steer it, can resume it with Resume or `cloudfield resume %s`, or launch a session on that branch", shown.Branch, target.MemberID, to)
 			if target.OutcomeHeld() {
 				msg += fmt.Sprintf("; its parent session fetches that work with `%s subsession fetch --run-id %s`, merges it and starts a new subsession", s.cli(ctx, target.ParentRunID), to)
 			}

@@ -45,6 +45,7 @@ type Coordinator interface {
 	Release(run domain.RunID) error
 	WakeIdle(run domain.RunID)
 	EnhancedSessionOpened(run domain.RunID)
+	EnhancedWakeEnded(run domain.RunID, refused bool)
 	// ConversationCleared says run's agent started a new conversation
 	// under the session ID it had.
 	ConversationCleared(run domain.RunID)
@@ -61,6 +62,8 @@ type coordination struct {
 	binDir  string
 	selfExe string
 	enabled bool
+	// wrote is told each run whose session directory the scheduler wrote.
+	wrote func(domain.RunID)
 
 	// stageMu serializes stage() against collectStagedBridges() and guards
 	// verified.
@@ -71,6 +74,25 @@ type coordination struct {
 	// mu guards staged: the digest of this server's own binary once staged.
 	mu     sync.Mutex
 	staged string
+}
+
+// writeFiles, removeFile and writeCoAuthors change run's session directory
+// and say that they did, also when the change failed part way: a guest
+// that holds a copy of the directory gets it again
+// (Scheduler.helperFilesChanged).
+func (c *coordination) writeFiles(run domain.RunID, files map[string][]byte) error {
+	defer c.wrote(run)
+	return c.svc.WriteFiles(run, files)
+}
+
+func (c *coordination) removeFile(run domain.RunID, name string) error {
+	defer c.wrote(run)
+	return c.svc.RemoveFile(run, name)
+}
+
+func (c *coordination) writeCoAuthors(run domain.RunID, trailers []string) error {
+	defer c.wrote(run)
+	return c.svc.WriteCoAuthors(run, trailers)
 }
 
 func (c *coordination) markStaged(digest string) {
@@ -97,6 +119,7 @@ func (s *Scheduler) UseCoordination(svc Coordinator, binDir string, enabled ...b
 	defer s.mu.Unlock()
 	s.coordination = &coordination{
 		svc: svc, binDir: binDir, selfExe: s.cfg.ServerBinary, enabled: active,
+		wrote: s.helperFilesChanged,
 	}
 }
 
@@ -236,7 +259,7 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 			contextFiles(launch.files, p)
 		}
 		if dir != "" {
-			if perr = c.svc.WriteFiles(run.ID, launch.files); perr != nil {
+			if perr = c.writeFiles(run.ID, launch.files); perr != nil {
 				return fmt.Errorf("write the session's instructions: %w", perr)
 			}
 			return nil

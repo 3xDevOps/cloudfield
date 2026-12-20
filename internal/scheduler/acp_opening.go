@@ -23,7 +23,16 @@ import (
 type opening struct {
 	// done is closed once that ended and everything held for it ran.
 	done chan struct{}
-	held []func()
+	held []heldOpen
+}
+
+// heldOpen is what waits for a launch's open: a person's prompt, tagged with
+// its room message id and dropped with why it never reached the agent, or
+// the server's own work.
+type heldOpen struct {
+	tag  string
+	run  func()
+	drop func(error)
 }
 
 func (d *acpDriver) Start(ctx context.Context, entry *supervised, att runtime.Attachment) error {
@@ -78,10 +87,16 @@ func (d *acpDriver) startRebuilt(ctx context.Context, entry *supervised, reopene
 		return fmt.Errorf("load session: %w", err)
 	}
 	d.s.mu.Lock()
-	session := cmp.Or(run.HarnessSessionID, entry.agentSessionID)
+	session, returned := cmp.Or(run.HarnessSessionID, entry.agentSessionID), entry.conversationReturned
 	d.s.mu.Unlock()
-	if profile, _ := harness.Lookup(run.Harness); session != "" && d.s.wentWithSandbox(run, profile) {
-		if err = d.s.forgetLost(ctx, entry, run, session); err != nil {
+	// A held session whose agent never started opens on its task as a
+	// launch's does, with no new-sandbox notice: there was no sandbox before.
+	if heldNeverStarted(run) {
+		d.connect(ctx, entry, openRestore)
+		return nil
+	}
+	if profile, _ := harness.Lookup(run.Harness); session != "" && !returned && d.s.wentWithSandbox(run, profile) {
+		if err = d.s.forgetLost(ctx, entry, run, session, lostWithSandbox); err != nil {
 			return err
 		}
 	}
@@ -153,8 +168,10 @@ func (d *acpDriver) behindLaunch(entry *supervised, start func()) bool {
 			}
 			deliver := o.held[0]
 			o.held = o.held[1:]
+			d.s.startTransfer(entry.runID)
 			d.mu.Unlock()
-			deliver()
+			deliver.run()
+			d.s.endTransfer(entry.runID)
 		}
 	}()
 	return true
@@ -166,7 +183,7 @@ func (d *acpDriver) afterOpening(run domain.RunID, f func()) {
 	d.mu.Lock()
 	o := d.opening[run]
 	if o != nil {
-		o.held = append(o.held, f)
+		o.held = append(o.held, heldOpen{run: f})
 	}
 	d.mu.Unlock()
 	if o == nil {
@@ -185,7 +202,7 @@ func (d *acpDriver) hold(ctx context.Context, run *domain.Run, prompt domain.Age
 		return false
 	}
 	ctx = context.WithoutCancel(ctx)
-	o.held = append(o.held, func() { d.deliverHeld(ctx, run, prompt, steer, delivered) })
+	o.held = append(o.held, heldOpen{tag: prompt.MessageID, run: func() { d.deliverHeld(ctx, run, prompt, steer, delivered) }, drop: delivered})
 	return true
 }
 

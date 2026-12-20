@@ -238,3 +238,21 @@ func trustedJSON(t *testing.T, out map[string]any) string {
 	}
 	return string(b)
 }
+
+// TestAssistantBridgeServesNoResources: the Assistant's bridge declares no
+// resources capability and lists no resource and no resource template.
+func TestAssistantBridgeServesNoResources(t *testing.T) {
+	cs := assistantSession(t, &rpcServer{}, nil)
+	if caps := cs.InitializeResult().Capabilities; caps.Resources != nil {
+		t.Errorf("the bridge declares resources %+v", caps.Resources)
+	}
+	if res, err := cs.ListResources(t.Context(), nil); err == nil && len(res.Resources) > 0 {
+		t.Errorf("resources/list = %+v", res.Resources)
+	}
+	if res, err := cs.ListResourceTemplates(t.Context(), nil); err == nil && len(res.ResourceTemplates) > 0 {
+		t.Errorf("resources/templates/list = %+v", res.ResourceTemplates)
+	}
+	if res, err := cs.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: "cloudfield://made-up"}); err == nil {
+		t.Errorf("resources/read of a made-up URI = %+v", res)
+	}
+}

@@ -494,6 +494,20 @@ until the sending or receiving session is deleted. Every member of the workspace
 can read their bodies, the same audience the **Activity** page has. Do not
 ask agents to pass credentials to each other.
 
+### Optional team usage records
+
+[Team usage recording](install.md#read-team-usage) is off by default.
+When an administrator enables `usage-metrics`, your server records each
+time a session becomes awake or stops being awake. Each record contains
+the session ID, member ID, UTC timestamp, previous and new states, and
+the reason for the change. The server also records daily disk readings
+and team totals.
+
+The local reporting socket returns only team totals. Anyone who can read
+the server database or a backup of it can read the individual records,
+including the IDs and timestamps. These records
+[remain after session deletion](#deleting-your-data).
+
 ### Agents' conversation files
 
 An agent's CLI keeps its conversations in your member home, where they
@@ -531,8 +545,9 @@ copy of the home, so deleting it removes nothing from the home.
 
 On the VM runtime, Codex's databases, like the other agent databases
 [harnesses.md](harnesses.md#agents-in-session-vms) lists, are on the
-session's own disk, which is kept until the session is deleted
-([security.md](security.md#the-agent-container)).
+[session's own disk](security.md#the-agent-container). Deleting the session
+removes that disk. With both `carry-git-work` and `durable-commits` enabled,
+[recovery copies](#deleting-your-data) can outlast the disk.
 
 A member merge ([teams.md](teams.md#link-or-merge-sign-ins)) copies the
 absorbed member's directories in the table into the surviving home and
@@ -773,6 +788,72 @@ Removing a member deletes their preferences in the same transaction and
 records each as deleted in the same file before it commits. Merging two members moves all of them to the member that
 remains, even past the 200 limit; new saves are then refused until enough
 are forgotten.
+
+## Assistant memory and rules
+
+With the server option `assistant-memory` on
+([Assistant memory and rules](assistant-memory.md)), the server keeps each
+member's memory and rules in `<data-dir>/aether.db`:
+
+- `assistant_memory`: each entry's body, folder and name, scope, who can
+  read it, state, who wrote it and from where, why, until when and how
+  often it was used, with a full-text search index of its name and body.
+- `assistant_memory_versions`: each earlier version's body. Versions older
+  than a year are deleted, except each entry's current one.
+- `assistant_memory_purges`: one row per forgotten entry with its id, kind,
+  how many versions it had, the device and the time; never its text.
+- `member_rules`: each rule's words, why, scope, end, kind, state and how
+  often it applied; `member_rule_events`: when each was saved, edited,
+  switched off or on, undone, lapsed, held or lifted, and from which
+  device, without words.
+- `present_requests`: each rule the Assistant asked you to save, with its
+  words and the Assistant's reason while it waits for **Save rule**.
+  **Dismiss** clears both and keeps the request as dismissed.
+
+`MEMORY.md` in `<data-dir>/assistant/<member>/instructions/` holds your
+rules and an index of your entries, written from these tables.
+
+Your entries and rules are yours alone. Teammates and admins cannot read
+or list them through Cloudfield; anyone with access to the database file
+can. Only you change them, in the Cloudfield app or CLI on a signed-in
+device; any other caller gets
+`memory is changed only by you in the Cloudfield app or CLI on a signed-in device`
+or `rules are changed only by you in the Cloudfield app or CLI on a signed-in device`.
+Connectors such as ChatGPT get
+`memory is private: only you can read or change it, in the Cloudfield app`,
+and a turn a connector sent cannot use the memory tools. Once the
+Assistant has read an entry in a conversation, a connector's reply from it
+reads only `This conversation has read your memory, so the reply is shown
+only in Cloudfield.`; otherwise a rule's words in a connector's reply read
+`[memory withheld]`. A card a rule raised, or in a conversation that read
+memory, is decided only in Cloudfield. Its push reads `<method> waits for
+you because of one of your rules`, without the words.
+
+**Forget** deletes the entry, every earlier or later version linked to it
+by edits, their versions and search rows, and the preference it came
+from, in one transaction. SQLite overwrites the deleted text
+(`secure_delete`). The server appends the entries' ids, never their text,
+to `<data-dir>/preference-tombstones` before the delete commits, and at
+every start deletes again each entry recorded there, so restoring an older
+copy of the database does not bring it back. Forgetting a rule's words
+clears them from `member_rules`, from the request that saved it and from
+`MEMORY.md`; an enforced rule keeps its restriction without words until
+you lift it. Forgetting does not remove:
+
+- the current conversation, until **New conversation**, and the
+  transcript where it was said (`items.jsonl`, [The assistant](#the-assistant));
+- sessions already started with the text;
+- copies a connected app or agent made;
+- server backups taken earlier, until a restore and the next start.
+
+Every Forget also clears the words and reason of each of your rule
+requests waiting for **Save rule** on the server at the time of the Forget.
+
+Removing a member deletes their entries, versions, rules, rule events and
+rule requests with the member row, and records their entry ids in the same
+tombstone file before it commits. Merging two members moves all of them to
+the member that remains; an entry whose folder and name the survivor
+already uses is renamed with a suffix from its id.
 
 ## Portable export
 
@@ -1345,6 +1426,11 @@ slots were busy never reached the server and has no entry.
 
 ## Agent logins
 
+A VM session's recovery copies can include login files stored beside the
+agent's databases, such as GitHub Copilot CLI's `.copilot/config.json`.
+Signing out or removing the login does not erase earlier copies. Treat
+[backups and the recovery key](#deleting-your-data) as credentials.
+
 A [named Codex login](agents.md#named-codex-logins) lives under
 `<data-dir>/logins/<member-id>/codex/<login-id>/`. Its `.codex/`
 directory holds `auth.json`, settings and conversation history.
@@ -1465,11 +1551,23 @@ which no other app can hold and which grants nothing.
   delete a session, a member home, or the whole directory
   ([install.md](install.md#uninstalling)). `cfd member remove` removes
   your environment, deletes your member record and erases your
-  member home. It refuses while anything still points at you - a session you
-  launched, a schedule you own, or an agent profile you pushed - so an
+  member home. It refuses while the server still holds a session you
+  launched, a schedule you own, or an agent profile you pushed, so an
   administrator deletes those first; what a session wrote stays in the data
   directory until it is deleted too ([teams.md](teams.md#roles)). The
   publisher holds no copy and cannot delete anything on your behalf.
+- VM recovery copies: with `carry-git-work` and `durable-commits` enabled,
+  deleting a session drops its recovery records. The server removes a
+  block only when it is over 30 days old and two scans at least 24 hours
+  apart find it unused. Other sessions can still use shared blocks.
+  Backups keep their own copies. Anyone with both `artifacts/` and
+  `artifact.key` from the data directory or a backup can read those copies.
+- The server keeps [team usage records](#optional-team-usage-records)
+  indefinitely, including session IDs, member IDs and timestamps. Deleting
+  a session, removing a member or turning off `usage-metrics` leaves those
+  records in place. Cloudfield has no way to delete an individual usage
+  record. Database backups retain their copies until the administrator
+  deletes them or they expire.
 - Evidence: deleting a session, or the packet's 30-day expiry, removes its
   evidence packets at once. The Git objects they retained stay in the
   workspace repository until one background `git gc` runs there, 30 seconds

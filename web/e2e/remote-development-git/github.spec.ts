@@ -122,7 +122,7 @@ test('publishes the reviewed fork head, discovers the exact PR, and sends only s
     expect(staged.stdout.trim()).toBe(unrelatedFile)
     evidence.selectedCommitPaths = committed.stdout.trim()
     evidence.preservedStagedPath = staged.stdout.trim()
-    await page.getByRole('tab', { name: '2 · Push and pull request' }).click()
+    await page.getByRole('tab', { name: 'Push' }).click()
     await showFields()
     await page.getByRole('combobox', { name: 'Push remote', exact: true }).click()
     await page.getByRole('option', { name: 'origin', exact: true }).click()

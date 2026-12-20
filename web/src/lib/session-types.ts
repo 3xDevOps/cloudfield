@@ -20,6 +20,7 @@ export type SessionItemKind =
   | 'turn_end'
   | 'background'
   | 'reset'
+  | 'screen'
   | 'unknown'
 
 /** One segment of a user or assistant message or a thought; segments with
@@ -157,12 +158,69 @@ export interface SessionItem {
   auth?: AuthStatusUpdate
   title?: string
   notice?: { severity: string; title: string; description?: string; action?: AssistantActionRecord }
+  screen?: SessionScreen
   stop_reason?: string
   autonomous?: boolean
   origin?: string
   tasks?: BackgroundTask[]
   follow_up?: boolean
   raw?: unknown
+}
+
+/** A screen the app draws from server records (internal/protocol/present.go
+ * Screen). A later item with the same request_id replaces the state shown. */
+export interface SessionScreen {
+  request_id?: string
+  kind: string
+  state: string
+  workspace_id: string
+  /** The Assistant's words. */
+  reason?: string
+  /** The server's refusal. */
+  refusal?: string
+  rule_id?: string
+  rule?: SessionScreenRule
+  memory?: SessionScreenMemory
+  /** recommend: its one question; order: its questions in order, each with its line in lines. */
+  question_ids?: string[]
+  lines?: string[]
+  /** recommend: the option id, or 'none', and the question's version it was recommended at. */
+  option?: string
+  version?: number
+  /** open: what the button opens, its label (empty: the target's own), and a pr target's link as the server read it. */
+  target?: SessionScreenTarget
+  label?: string
+  url?: string
+}
+
+export interface SessionScreenTarget {
+  kind: 'session' | 'pr' | 'page' | 'question'
+  run?: string
+  view?: string
+  page?: string
+  workspace?: string
+  question?: string
+}
+
+/** What the rule chip shows: a saved rule's words and the server's
+ * sentence. A parked request's chip carries only the context level that
+ * parked it and why; its words are read with assistant.memory.rules.request.
+ * On a judged chip the sentence is the nearest enforced rule's, offered as
+ * Enforce this. */
+export interface SessionScreenRule {
+  words?: string
+  sentence?: string
+  enforcement?: string
+  level?: string
+  /** Why a parked request waits: 'level' (see level), 'temporary' or 'memory_off'. */
+  parked_by?: string
+}
+
+export interface SessionScreenMemory {
+  entry_id: string
+  path: string
+  version: number
+  state: string
 }
 
 /** A live Claude Code background task; `holds` marks one the run waits for. */
@@ -270,6 +328,8 @@ export interface SessionStreamAck {
   control_generation?: number
   code?: number
   error?: string
+  /** Names a refusal whose `error` is a sentence written for a person. */
+  reason?: string
 }
 
 /** Carried by run.input.answer, run.acp.cancel and run.acp.set_option. */

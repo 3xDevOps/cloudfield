@@ -24,14 +24,14 @@ type terminalEnv struct {
 	sr *saveRuntime
 }
 
-func newTerminalEnv(t *testing.T) *terminalEnv {
+func newTerminalEnv(t *testing.T, opts ...func(*Config)) *terminalEnv {
 	t.Helper()
 	var sr *saveRuntime
-	e := newSwitchEnv(t, func(cfg *Config) {
+	e := newSwitchEnv(t, append([]func(*Config){func(cfg *Config) {
 		cfg.VMSleepAfter = time.Nanosecond
 		sr = &saveRuntime{acpRuntime: cfg.Runtime.(*acpRuntime), saved: map[runtime.ID]string{}}
 		cfg.Runtime = sr
-	})
+	}}, opts...)...)
 	supervisor := e.sup.exec
 	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
 		if slices.Contains(argv, guestCPUScript) {
@@ -167,6 +167,9 @@ func TestNothingIsTypedIntoATerminalWhoseAgentExited(t *testing.T) {
 		}
 		if got := e.sched.Sleep(run).ConversationError; got != why {
 			t.Fatalf("the session says %q, want %q", got, why)
+		}
+		if last := e.sched.LastInterruption(run, true); last == nil || !strings.Contains(last.Reason, "code 0") {
+			t.Fatalf("the shell replaced the agent with no exit status recorded: %+v", last)
 		}
 	})
 	t.Run("the Codex fallback", func(t *testing.T) {
@@ -559,8 +562,8 @@ func TestStartANewConversationInATerminalKeepsTheRecordUntilTheAgentReports(t *t
 	if len(ran) != 1 || !strings.Contains(ran[0], "exec 'omp'") || strings.Contains(ran[0], "--resume") {
 		t.Fatalf("Start a new conversation ran %q, want omp on no conversation", ran)
 	}
-	if note := waitTimelineEvent(t, sub, run, events.TimelineNote).Payload.(events.TimelinePayload).Message; note != "started a new conversation; the earlier one was sess-1" {
-		t.Fatalf("the timeline says %q", note)
+	if note := waitTimelineEvent(t, sub, run, events.TimelineNote).Payload.(events.TimelinePayload); note.Message != "started a new conversation; the earlier one was sess-1" || !note.AgentNamed {
+		t.Fatalf("the timeline says %+v, want it tagged AgentNamed", note)
 	}
 	if got, _ := e.db.GetRun(t.Context(), run); got.HarnessSessionID != "sess-1" || e.sched.Sleep(run).ConversationError != "" {
 		t.Fatalf("after the start the session records %q, want the earlier conversation until the new agent reports", got.HarnessSessionID)
@@ -569,8 +572,8 @@ func TestStartANewConversationInATerminalKeepsTheRecordUntilTheAgentReports(t *t
 	if got, _ := e.db.GetRun(t.Context(), run); got.HarnessSessionID != "sess-2" {
 		t.Fatalf("the session records %q, want the conversation the new agent reported", got.HarnessSessionID)
 	}
-	if note := waitTimelineEvent(t, sub, run, events.TimelineNote).Payload.(events.TimelinePayload).Message; note != "the agent's conversation is now sess-2; the earlier one was sess-1" {
-		t.Fatalf("the timeline says %q of the record's change", note)
+	if note := waitTimelineEvent(t, sub, run, events.TimelineNote).Payload.(events.TimelinePayload); note.Message != "the agent's conversation is now sess-2; the earlier one was sess-1" || !note.AgentNamed {
+		t.Fatalf("the timeline says %+v of the record's change, want it tagged AgentNamed", note)
 	}
 }
 

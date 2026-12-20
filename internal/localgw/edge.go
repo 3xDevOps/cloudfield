@@ -441,16 +441,17 @@ func (g *Gateway) linkEdge(opts cli.LinkOptions) (*edgeLinked, *protocol.Error) 
 		return nil, perr
 	}
 	cfg := result.Config
-	var out bytes.Buffer
 	linked := &edgeLinked{ServerID: cfg.ServerID, Edge: cfg.EdgeURL, Addr: cfg.Addr, User: cfg.User, Member: result.Info.Member}
-	_, moveErr := localops.MoveRemote(prev, cfg, &out, &out)
-	if moveErr != nil {
-		linked.RemoteError = fmt.Sprintf("the link is saved, but the clone's git remote was not updated: %v: %s", moveErr, strings.TrimSpace(out.String()))
+	if result.AddressUpgraded {
+		var out bytes.Buffer
+		if _, moveErr := localops.MoveRemote(prev, cfg, &out, &out); moveErr != nil {
+			linked.RemoteError = fmt.Sprintf("the link is saved, but the clone's git remote was not updated: %v: %s", moveErr, strings.TrimSpace(out.String()))
+		}
 	}
 	// MoveRemote compares prev with the saved link, so after an update it
 	// can no longer tell the remote moved: move it before the refusal.
 	if perr := cli.UpgradeRequired(result.Info); perr != nil {
-		if moveErr != nil {
+		if linked.RemoteError != "" {
 			perr.Message += "; " + linked.RemoteError
 		}
 		return nil, perr

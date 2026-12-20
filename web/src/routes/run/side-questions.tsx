@@ -19,6 +19,7 @@ import type { SessionCommand } from '@/lib/session-types'
 import { clipLabel } from '@/lib/status'
 import type { SideQuestion } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { RunFileLinks } from '@/routes/files/path-link'
 import { useRunAgent } from '@/routes/run/agent-context'
 import { useStore } from '@/store'
 import type { RunRecord } from '@/store/runs'
@@ -38,16 +39,17 @@ export function useSideQuestionMode(mode: string | undefined) {
   const entry = useRunAgent()?.agentEntry
   const available = useAssistantAvailable()
   const loaded = useStore((s) => s.agentList?.identity === s.identityKey && s.agentList != null)
-  // A custom agent may not be listed in this viewer's catalogue at all.
-  if (!entry) return loaded ? 'unsupported' : 'unknown'
   if (mode !== 'tui' && mode !== 'acp') return 'unknown'
-  if (mode === 'tui' ? entry.standard_side_questions : entry.side_questions) return 'native'
-  if (entry.source === 'shipped' && entry.assistant_side_questions) return available ? 'assistant' : 'history'
+  if (!entry && !loaded) return 'unknown'
+  if (mode === 'tui' ? entry?.standard_side_questions : entry?.side_questions) return 'native'
+  // Another member's custom CLI may be absent from this viewer's catalogue.
+  if (!entry || entry.assistant_side_questions) return available ? 'assistant' : 'history'
   return 'unsupported'
 }
 
 export function assistantQuestionContext(standard: boolean) {
-  return standard ? 'the session task, recent sent user messages and the latest report' : 'recent Chat messages'
+  return standard ? 'the session task, recent sent messages, and the agent’s latest report'
+    : 'recent Chat messages, plans, subagent activity, the agent’s latest report, tool output, and code changes'
 }
 
 /**
@@ -121,8 +123,8 @@ function SideQuestionList({ runID }: { runID: string }) {
   const sideMode = useSideQuestionMode(mode)
   const assistant = sideMode === 'assistant'
   const harness = useRunAgent()?.agentEntry?.name
-  const context = assistant ? `With your approval, your Claude Code Assistant receives your question, ${assistantQuestionContext(standard)} and earlier side questions and answers. No tools or terminal captures.`
-    : !standard ? 'Answers use the conversation so far, without tools.'
+  const context = assistant ? `With your approval, your Claude Code Assistant sees your question and earlier side questions and answers. It also receives ${assistantQuestionContext(standard)}. It can’t run tools or see terminal captures.`
+    : !standard ? 'Answers use the conversation and recorded activity. They can’t run tools.'
     : harness === 'claude' ? 'Answers use Claude’s saved conversation, without tools or raw terminal contents.'
     : 'Answers use only the session task, recent sent user messages and the latest report, without tools or raw terminal contents.'
   const questions = useStore((s) => s.sideQuestions[runID] ?? none)
@@ -204,6 +206,7 @@ export function SideQuestionsPanel({ runID, inline, mobile, fallback }: {
       if (target && document.activeElement === target) return
     }
   }
+  const run = useStore((s) => s.runs[runID])
   const asked = useStore((s) => s.sideQuestionsPanel?.asked ?? false)
   // Only an open the viewer asked for slides in; one shown again by a session switch appears at once.
   const [slides] = useState(asked)
@@ -234,7 +237,7 @@ export function SideQuestionsPanel({ runID, inline, mobile, fallback }: {
           <X />
         </Button>
       </div>
-      <SideQuestionList runID={runID} />
+      {run ? <RunFileLinks run={run}><SideQuestionList runID={runID} /></RunFileLinks> : <SideQuestionList runID={runID} />}
     </>
   )
   if (inline) {

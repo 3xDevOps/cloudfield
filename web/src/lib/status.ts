@@ -7,13 +7,14 @@ import {
   needsYou,
   outcomeHeld,
   waitingOn,
+  waitsForSubsessions,
   type NeedsYouCondition,
   type StateContext,
 } from '@/lib/needs-you'
 import { clockTime, compactAge, timeAgo } from '@/lib/format'
 import { agentNotRunningPrefix, plainReason, possibleStallPrefix } from '@/lib/reasons'
 import type { BackgroundTask } from '@/lib/session-types'
-import type { RunActivity, RunStatus, RunStatusCause, RunWait } from '@/lib/types'
+import type { RunActivity, RunParks, RunStatus, RunStatusCause, RunWait } from '@/lib/types'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
 /**
@@ -116,12 +117,17 @@ const stateNext: Partial<Record<PresentationState, string>> = {
   'not-running': 'A message waits until the agent starts again.',
 }
 
+/** The words for a reported success that waits for its open subsessions. */
+export function subsessionsWaited(open: number): string {
+  return open === 1 ? 'Waiting for 1 subsession' : `Waiting for ${open} subsessions`
+}
+
 function liveState(run: RunRecord, ctx: StateContext): Omit<RunPresentation, 'needsYou'> {
   if (run.status === 'queued') return { state: 'working', reason: 'Queued' }
   if (run.status === 'provisioning') return { state: 'working', reason: 'Starting' }
   // The first step, "Starting sandbox", only repeats the state's name.
   if (run.sandbox?.state === 'starting') return { state: 'working', reason: run.sandbox.step && run.sandbox.step !== 'Starting sandbox' ? run.sandbox.step : 'Starting', next: 'A message you send now is delivered once it is up.', cause: 'sandbox-start' }
-  if (run.sandbox?.state === 'none' && run.sandbox.error && !run.sandbox.released_for) return { state: 'not-running', reason: `Sandbox did not start: ${run.sandbox.error}`, next: 'Resume the session to try again.' }
+  if (run.sandbox?.state === 'none' && run.sandbox.error) return { state: 'not-running', reason: `Sandbox did not start: ${run.sandbox.error}`, next: 'Resume the session to try again.' }
   if (run.status === 'running' && ctx.startingRuns[run.id]) return { state: 'working', reason: 'Starting', next: 'A message you send now is delivered when the agent is ready.', cause: 'agent-start' }
   const state = liveStateOf(run.status as 'running' | 'needs-attention', run.state, run.reason)
   if (state === 'not-running') return { state, reason: plainReason(run.reason!), next: stateNext[state] }
@@ -169,8 +175,8 @@ export function finishedReason(run: RunRecord): string {
   }
 }
 
-export function presentRun(run: RunRecord, ctx: StateContext): RunPresentation {
-  const shown = presentation(run, ctx)
+export function presentRun(run: RunRecord, ctx: StateContext, surface?: 'header'): RunPresentation {
+  const shown = presentation(run, ctx, surface)
   // The cause and the wait explain the server's state only: none where the dashboard shows another.
   // A request the viewer answers still shows the wait; one that waits on someone else names them instead.
   const served = !isTerminal(run.status) &&
@@ -186,13 +192,17 @@ export function closedWork(run: Pick<RunRecord, 'status' | 'sandbox' | 'branch' 
   return `Work is on ${run.branch} at ${run.last_commit.slice(0, 8)}.`
 }
 
-function presentation(run: RunRecord, ctx: StateContext): RunPresentation {
+function presentation(run: RunRecord, ctx: StateContext, surface?: 'header'): RunPresentation {
   // Nothing the session asks of anyone applies once its end has started.
   if (run.sandbox?.state === 'ending') return { state: 'closing', reason: run.sandbox.step || 'Saving work' }
   const condition = needsYou(run, ctx)
-  if (condition) {
+  // The header has its own checkout callout, separate from review or the final outcome.
+  if (condition && !(surface === 'header' && condition.id === 'checkout-kept')) {
     const state = condition.state(run)
     return { state, reason: condition.reason(run, ctx), next: stateNext[state], needsYou: condition }
+  }
+  if (waitsForSubsessions(run) && !isPaused(run, ctx)) {
+    return { state: 'waiting-agents', reason: subsessionsWaited(run.open_subsessions!), next: 'It reported success with subsessions still open.' }
   }
   if (awaitsCompletion(run) && !isPaused(run, ctx)) {
     if (outcomeHeld(run)) return { state: 'reported', reason: stateLabel.reported }
@@ -203,7 +213,7 @@ function presentation(run: RunRecord, ctx: StateContext): RunPresentation {
     const next = closedWork(run)
     return { state: outcomeState(run.status)!, reason: finishedReason(run), ...(next && { next }) }
   }
-  if (isPaused(run, ctx)) return { state: 'paused', reason: 'Paused' }
+  if (isPaused(run, ctx)) return { state: 'paused', reason: run.resume_waiting ? 'Paused, waiting for a free session' : 'Paused' }
   return liveState(run, ctx)
 }
 
@@ -260,15 +270,16 @@ export function stateName({ state, cause }: Pick<RunPresentation, 'state' | 'cau
 
 /**
  * A session header's state name: an open session with no sandbox, or whose sandbox is being freed, says so, and an
- * Enhanced session's sandbox is fine when only the conversation is missing.
+ * Enhanced session's sandbox is fine when only the conversation is missing. `parks`: what the session's own member read
+ * of its parked checkouts, so a release that waits on an unfinished park is named as its banner names it.
  */
-export function headerStateName(run: Pick<RunRecord, 'mode' | 'status' | 'conversation_error' | 'sandbox'>, shown: Pick<RunPresentation, 'state' | 'cause'>): string {
-  if (!isTerminal(run.status) && run.sandbox?.state === 'releasing') return 'Freeing the sandbox'
+export function headerStateName(run: Pick<RunRecord, 'mode' | 'status' | 'state' | 'review' | 'open_subsessions' | 'conversation_error' | 'sandbox'>, shown: Pick<RunPresentation, 'state' | 'cause'>, parks?: RunParks): string {
+  if (!isTerminal(run.status) && run.sandbox?.state === 'releasing') return parks?.incomplete ? 'Checkout not parked yet' : 'Freeing the sandbox'
   if (!isTerminal(run.status) && run.sandbox?.state === 'none') {
-    if (run.sandbox.released_for === 'disk') return 'Sandbox removed at its disk limit'
     if (run.sandbox.error) return 'Sandbox did not start'
     return run.sandbox.released_at ? `No sandbox since ${clockTime(run.sandbox.released_at)}` : 'No sandbox'
   }
+  if (shown.state === 'waiting-agents' && waitsForSubsessions(run)) return subsessionsWaited(run.open_subsessions!)
   return run.conversation_error && !agentNotRunning(run) && shown.state === 'disconnected' ? 'Conversation not restored' : stateName(shown)
 }
 

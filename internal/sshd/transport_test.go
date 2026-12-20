@@ -266,7 +266,10 @@ func readJSONLine(t *testing.T, r *bufio.Reader, v any) {
 		if err := json.Unmarshal(res.line, v); err != nil {
 			t.Fatalf("unmarshal %q: %v", res.line, err)
 		}
-	case <-time.After(5 * time.Second):
+	// CI runs this package under -race beside three other test processes on
+	// one machine; there an attach ack has taken over 5 s with every step of
+	// the handshake still advancing.
+	case <-time.After(30 * time.Second):
 		t.Fatal("timed out waiting for a line")
 	}
 }

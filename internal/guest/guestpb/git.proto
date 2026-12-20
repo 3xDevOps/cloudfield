@@ -42,6 +42,11 @@ service Git {
   rpc Patch(PatchRequest) returns (PatchReply);
   // Head returns the commit the checkout's HEAD names.
   rpc Head(HeadRequest) returns (HeadReply);
+  // RefreshObjects brings the checked copy of the checkout's objects, which
+  // Objects packs from, up to date with the object files the checkout holds
+  // now, whatever its HEAD names: each file is checked as before any read
+  // of the checkout.
+  rpc RefreshObjects(RefreshObjectsRequest) returns (RefreshObjectsReply);
   // Observe reads the checkout now: the commit HEAD names, and whether
   // its files are exactly that commit's.
   rpc Observe(ObserveRequest) returns (ObserveReply);
@@ -84,9 +89,55 @@ service Git {
   rpc Sync(stream SyncChunk) returns (stream SyncChunk);
   // Uncarried lists what the checkout holds that a commit of it cannot
   // carry: a stash, a local branch or a linked worktree at a commit its HEAD
-  // does not hold, a linked worktree with uncommitted files, and a merge,
-  // rebase, cherry-pick or revert in progress.
+  // does not hold, a linked worktree with uncommitted files, a merge,
+  // rebase, cherry-pick or revert in progress, and a working copy whose
+  // files or commits the checkout does not hold.
   rpc Uncarried(UncarriedRequest) returns (UncarriedReply);
+  // Cut makes the tree of a helper StartHelper recorded: a linked worktree
+  // at the recorded commit on the recorded branch, whose repository holds
+  // its own refs and objects and reads the objects of the checkout it was
+  // cut from in a copy only the guest writes. The checkout gets the branch
+  // at that commit. A repeat changes nothing. FAILED_PRECONDITION reports
+  // a checkout that already has the branch elsewhere.
+  rpc Cut(CutRequest) returns (CutReply);
+  // Park publishes the branch of a quiesced helper's tree into the checkout
+  // it was cut from, so RemoveHelper may remove the tree. It refuses a
+  // tree with uncommitted files unless discard is set. A checkout whose
+  // copy of the branch moved since the tree was cut or last parked keeps
+  // that copy, and takes the tree's branch under a ref of this helper's
+  // life, which the reply names. A checkout that cannot move its copy fails
+  // the park; with discard it takes the branch under that ref instead, and
+  // when it can take neither objects nor a ref the reply says the branch
+  // was dropped.
+  rpc Park(ParkRequest) returns (ParkReply);
+  // Carry lists the checkout's git work that a commit of its files does
+  // not hold: its HEAD, its refs, its stashes, the heads of its linked
+  // worktrees and of an operation in progress. The listing comes in parts,
+  // each within one message's size; the first holds the HEAD.
+  rpc Carry(CarryRequest) returns (stream CarryReply);
+  // CopyAdd makes a working copy of the checkout: copies/<name> on the
+  // checkout's own disk, a clone of every file of the checkout, ignored
+  // files and .git included, that shares the checkout's blocks until one of
+  // the two writes them. The session sees it at the checkout's target with
+  // "-copies/<name>" added, on a new branch the checkout does not have.
+  // FAILED_PRECONDITION reports a disk that cannot clone files before
+  // anything is made, INVALID_ARGUMENT a name or branch it refuses, and
+  // ALREADY_EXISTS a copy or branch of that name.
+  rpc CopyAdd(CopyAddRequest) returns (Copy);
+  // CopyList lists the checkout's working copies, and whether its disk can
+  // clone files. A copy it cannot read is listed as broken.
+  rpc CopyList(CopyListRequest) returns (CopyListReply);
+  // CopyRemove takes the copy out of the session's sight, gives the
+  // checkout every commit the copy holds and the checkout lacks
+  // (KeptBranch), then deletes the copy. It refuses a copy with uncommitted
+  // files, or one it cannot read, unless discard is set, and puts back a
+  // copy whose commits the checkout could not take.
+  rpc CopyRemove(CopyRemoveRequest) returns (CopyRemoveReply);
+  // CopyCollect commits the uncommitted files of every copy on the copy's
+  // branch and gives the checkout the copies' commits as CopyRemove does,
+  // leaving the copies in place: the server calls it before the session's
+  // final commit. Uncarried names a copy it could not collect.
+  rpc CopyCollect(CopyCollectRequest) returns (CopyCollectReply);
 }
 
 // GitFailure is the status detail of a call that failed for a reason the
@@ -121,9 +172,33 @@ message Checkout {
   // place of the commit the disk was cut at, as for a session reopened on a
   // new disk. Install brings its objects first; base stays the fork point.
   string head = 10;
+  // settings, when set, is the git configuration a session gets after a
+  // confined sandbox wrote to the checkout: the boot puts it in place of
+  // the checkout's own and removes what git would run or follow, as
+  // gitengine.ResetCarriedGit does.
+  bytes settings = 11;
+  // exclude is the .git/info/exclude that goes with settings.
+  bytes exclude = 12;
+  // reset_token is the token of that reset, which a record the reset left
+  // in the checkout must carry to count.
+  string reset_token = 13;
+  // reset_agent is the harness of the session's agent, which decides what
+  // that reset sets aside.
+  string reset_agent = 14;
 }
 
-message SetupReply {}
+message SetupReply {
+  repeated CheckoutReset resets = 1;
+}
+
+// CheckoutReset names what the boot removed from the git settings of the
+// checkout key, for a checkout given settings: keys and paths, no value.
+message CheckoutReset {
+  string key = 1;
+  repeated string removed = 2;
+  // notes are sentences the reset adds, such as where it moved something.
+  repeated string notes = 3;
+}
 
 message WatchAck {
   // key names the checkout on the first acknowledgement only.
@@ -230,6 +305,12 @@ message HeadReply {
   string commit = 1;
 }
 
+message RefreshObjectsRequest {
+  string key = 1;
+}
+
+message RefreshObjectsReply {}
+
 message ObserveRequest {
   string key = 1;
 }
@@ -252,6 +333,11 @@ message StageRequest {
 message StageReply {
   string tree = 1;
   string head = 2;
+  // staged, for a commit, is the tree of the checkout's index as it stood
+  // before the stage. When git cannot write one, as for an index with
+  // conflicts, staged is empty and staged_error is git's reason.
+  string staged = 3;
+  string staged_error = 4;
 }
 
 message RefUpdate {
@@ -273,6 +359,15 @@ message InstallChunk {
   // them to disk before it applies updates. A helper from before the field
   // syncs every pack.
   bool unsynced = 6;
+  // stashes are stored, in this order, as git stash store does, after the
+  // updates: the last is the checkout's newest stash.
+  repeated Stash stashes = 7;
+}
+
+// Stash is one stash for Install to store: its commit and its message.
+message Stash {
+  string commit = 1;
+  string message = 2;
 }
 
 message InstallReply {}
@@ -406,3 +501,128 @@ message UncarriedWork {
 message UncarriedReply {
   repeated UncarriedWork work = 1;
 }
+
+message CutRequest {
+  string key = 1;
+  // helper is the life of the helper the tree belongs to: a call that
+  // names another is refused.
+  HelperRef helper = 2;
+}
+
+message CutReply {}
+
+message ParkRequest {
+  string key = 1;
+  bool discard = 2;
+  HelperRef helper = 3;
+}
+
+message ParkReply {
+  // head is the commit of the tree's branch that the checkout now holds:
+  // on its own copy of the branch, or under kept.
+  string head = 1;
+  // kept is the ref of the checkout that holds head when the checkout's
+  // copy of the branch was not where the tree was cut or last parked, or
+  // could not be moved in a park with discard: a ref of this helper's
+  // life. That copy is left as it was.
+  string kept = 2;
+  // dropped reports a park with discard whose checkout could not take the
+  // branch: the checkout holds nothing of the tree, and head is empty.
+  bool dropped = 3;
+}
+
+message CarryRequest {
+  string key = 1;
+}
+
+// CarriedRef is one name Carry found and the object it names.
+message CarriedRef {
+  string name = 1;
+  string id = 2;
+}
+
+message CarryReply {
+  // head_ref is the ref HEAD names, or "HEAD" when it is detached.
+  string head_ref = 1;
+  string head = 2;
+  // refs are named below refs/, without the stash, the remote-tracking
+  // refs of origin and refs/aether/.
+  repeated CarriedRef refs = 3;
+  // stashes are the stash commits, newest first.
+  repeated string stashes = 4;
+  // worktrees are the linked worktrees by their records, with their heads.
+  repeated CarriedRef worktrees = 5;
+  // operations are the commits an unfinished merge, rebase, cherry-pick or
+  // revert names, each by the file that holds it.
+  repeated CarriedRef operations = 6;
+  // staged are, by linked worktree, the tree of its own index when the
+  // worktree's entry, a commit made of its files, holds another.
+  repeated CarriedRef staged = 7;
+}
+
+message CopyAddRequest {
+  string key = 1;
+  string name = 2;
+  // branch is the copy's new branch; empty is the checkout's branch and
+  // the copy's name, joined by "-".
+  string branch = 3;
+}
+
+// Copy is one working copy: where the session sees it, its branch (empty
+// on a detached HEAD), the commit HEAD names, whether it has files no
+// commit holds, and the bytes of its files that no other file shares.
+// broken says why the copy could not be read, and then only name and path
+// are set.
+message Copy {
+  string name = 1;
+  string path = 2;
+  string branch = 3;
+  string head = 4;
+  bool uncommitted = 5;
+  uint64 own_bytes = 6;
+  string broken = 7;
+}
+
+message CopyListRequest {
+  string key = 1;
+  // names_only answers the names alone, without reading any copy.
+  bool names_only = 2;
+}
+
+message CopyListReply {
+  // clones reports a checkout disk that can make copies.
+  bool clones = 1;
+  repeated Copy copies = 2;
+}
+
+message CopyRemoveRequest {
+  string key = 1;
+  string name = 2;
+  bool discard = 3;
+}
+
+// KeptBranch is a commit of a copy that the checkout took. branch is what
+// the copy held it as: a branch's name, HEAD for a detached HEAD,
+// stash/<n> for a stash entry, or another ref's name below refs/. ref is
+// where the checkout keeps it: a branch of its own of the same name, or
+// refs/cloudfield/copies/<copy>/<branch>, with -2, -3 and so on added
+// where that name keeps another commit.
+message KeptBranch {
+  string branch = 1;
+  string ref = 2;
+  string commit = 3;
+}
+
+message CopyRemoveReply {
+  repeated KeptBranch kept = 1;
+}
+
+message CopyCollectRequest {
+  string key = 1;
+  // message is the commit message of each copy's commit, by author.
+  string message = 2;
+  string author_name = 3;
+  string author_email = 4;
+}
+
+message CopyCollectReply {}

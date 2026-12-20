@@ -19,6 +19,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/linear"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -84,6 +85,8 @@ func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide,
 // session directory.
 func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, wake bool, cli, dir string) coordhooks.Guide {
 	g := coordhooks.Guide{RunID: string(run), Background: background, Wake: wake && !background, CLI: cli, Dir: dir}
+	_, budgets := s.cfg.Runtime.(runtime.DiskBudgetRuntime)
+	g.DiskLimit = budgets && s.diskLimit() > 0
 	var r *domain.Run
 	if run != "" {
 		r, _ = s.cfg.Store.GetRun(ctx, run)
@@ -99,6 +102,10 @@ func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, 
 			g.Questions = ws.Questions && !r.Protected
 		}
 		g.Parent = string(r.ParentRunID)
+		g.BranchFixed, g.ReviewBase = r.BranchSource != "" || r.WorkingBranch != "", r.BaseBranch
+		if r.StartPR != nil {
+			g.PullRequest = r.StartPR.Number
+		}
 		g.LinearIssue, g.LinearIssueURL, _ = linear.ParseIssueURL(r.LinearIssueURL)
 	}
 	return g
@@ -119,6 +126,9 @@ func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, pro
 	}
 	if text == "" || profile.InstructionsConfig == "" || s.cfg.Homes == nil {
 		return text, nil
+	}
+	if s.sandboxConfined(run.ID) {
+		return s.carriedLaunchInstructions(ctx, run, profile, dir, text)
 	}
 	var config memberhome.ConfigRead
 	if run.Harness == "codex" && run.AccountLogin.Added() {
@@ -145,6 +155,30 @@ func (s *Scheduler) launchInstructions(ctx context.Context, run *domain.Run, pro
 		return text, nil
 	}
 	return kept + "\n\n" + text, nil
+}
+
+// carriedLaunchInstructions are launchInstructions for a carried run: the
+// developer_instructions its start kept (carriedDeveloperInstructions),
+// left out when a Standard launch's argument could not hold them, with a
+// note once per start.
+func (s *Scheduler) carriedLaunchInstructions(ctx context.Context, run *domain.Run, profile harness.Profile, dir, text string) (string, error) {
+	kept, err := s.carriedDeveloperInstructions(run.ID)
+	if err != nil || kept == "" {
+		return text, err
+	}
+	joined := kept + "\n\n" + text
+	if !run.ACP && slices.ContainsFunc(profile.InstructionLaunchArgs(dir, joined), func(arg string) bool { return len(arg) >= maxArgBytes }) {
+		first, noteErr := s.firstCarriedNote(run.ID, carriedArgumentNote)
+		if noteErr != nil {
+			return "", noteErr
+		}
+		if first {
+			s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote,
+				instructionsNote([]string{"developer_instructions in ~/" + profile.InstructionsConfig + " (over the 128 KiB limit of a command-line argument)"}))
+		}
+		return text, nil
+	}
+	return joined, nil
 }
 
 // withInstructions appends the run instructions to a task prompt, for a
@@ -227,37 +261,45 @@ func (s *Scheduler) containerCoAuthors(ctx context.Context, run *domain.Run, aut
 // A run or member the store cannot answer for still gets its work
 // committed - losing the commit would be worse than losing the byline.
 func (s *Scheduler) commitAll(ctx context.Context, run domain.RunID, message string) (string, error) {
-	var author domain.GitIdentity
-	var signingKey []byte
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
 		slog.Warn("scheduler: resolve run for commit author", "run", run, "error", err)
+		return s.cfg.Git.CommitAll(ctx, run, message, domain.GitIdentity{}, nil)
+	}
+	message, author, signingKey := s.commitIdentity(ctx, r, message)
+	return s.cfg.Git.CommitAll(ctx, run, message, author, signingKey)
+}
+
+// commitIdentity is message with r's co-author trailers, and the author
+// and signing key of r's final commit.
+func (s *Scheduler) commitIdentity(ctx context.Context, r *domain.Run, message string) (string, domain.GitIdentity, []byte) {
+	var author domain.GitIdentity
+	var signingKey []byte
+	run := r.ID
+	// The run's owner is both who the commit is authored as and whose
+	// key signs it, so an owner the store cannot answer for, or a key
+	// the server cannot read, costs the signature, not the commit.
+	if owner, oerr := s.cfg.Store.GetMember(ctx, r.MemberID); oerr != nil {
+		slog.Warn("scheduler: resolve commit author", "run", run, "error", oerr)
 	} else {
-		// The run's owner is both who the commit is authored as and whose
-		// key signs it, so an owner the store cannot answer for, or a key
-		// the server cannot read, costs the signature, not the commit.
-		if owner, oerr := s.cfg.Store.GetMember(ctx, r.MemberID); oerr != nil {
-			slog.Warn("scheduler: resolve commit author", "run", run, "error", oerr)
-		} else {
-			author = owner.GitIdentity()
-			if s.cfg.Signing != nil {
-				key, kerr := s.cfg.Signing.Key(r.MemberID)
-				if kerr != nil {
-					slog.Warn("scheduler: read commit signing key", "run", run, "error", kerr)
-				} else {
-					signingKey = key
-				}
+		author = owner.GitIdentity()
+		if s.cfg.Signing != nil {
+			key, kerr := s.cfg.Signing.Key(r.MemberID)
+			if kerr != nil {
+				slog.Warn("scheduler: read commit signing key", "run", run, "error", kerr)
+			} else {
+				signingKey = key
 			}
 		}
-		trailers, terr := s.runCoAuthors(ctx, r, author.Email)
-		if terr != nil {
-			slog.Warn("scheduler: resolve commit co-authors", "run", run, "error", terr)
-		}
-		if len(trailers) > 0 {
-			message += "\n\n" + strings.Join(trailers, "\n")
-		}
 	}
-	return s.cfg.Git.CommitAll(ctx, run, message, author, signingKey)
+	trailers, terr := s.runCoAuthors(ctx, r, author.Email)
+	if terr != nil {
+		slog.Warn("scheduler: resolve commit co-authors", "run", run, "error", terr)
+	}
+	if len(trailers) > 0 {
+		message += "\n\n" + strings.Join(trailers, "\n")
+	}
+	return message, author, signingKey
 }
 
 // RecordSteer notes that a member other than the run's owner steered it -
@@ -423,7 +465,7 @@ func (s *Scheduler) refreshCoAuthorsErr(ctx context.Context, run domain.RunID) e
 	if err != nil {
 		return fmt.Errorf("scheduler: resolve co-authors: %w", err)
 	}
-	if err := c.svc.WriteCoAuthors(run, trailers); err != nil {
+	if err := c.writeCoAuthors(run, trailers); err != nil {
 		return fmt.Errorf("scheduler: write run co-authors: %w", err)
 	}
 	return nil

@@ -147,7 +147,7 @@ func TestSnapshotRefusesObjectsItsTreeAndHeadDoNotReach(t *testing.T) {
 func TestPublishRefusesObjectsTheHeadDoesNotReach(t *testing.T) {
 	r, pad := paddedReceive(t, 4096)
 	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
-	_, err := r.e.publishVMHead(context.Background(), baseRun, r.meta, head)
+	_, err := r.e.publishVMHead(context.Background(), baseRun, baseRun, r.meta, head)
 	if !errors.Is(err, ErrInvalidObjectID) {
 		t.Fatalf("publish of %s padded with blob %s: %v, want %v", head, pad, err, ErrInvalidObjectID)
 	}

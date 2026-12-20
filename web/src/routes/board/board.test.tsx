@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { PaletteDialogs } from '@/components/palette/dialogs'
 import { api, ApiError } from '@/lib/api'
-import type { AttentionItem, Event, GatewayCapabilities, MergeProposal, Run, TimelinePage } from '@/lib/types'
+import type { AttentionItem, Event, GatewayCapabilities, MergeProposal, Run, TimelinePage, WorkspaceMirrorResult } from '@/lib/types'
 import { Board } from '@/routes/board'
 import { useReply } from '@/routes/board/card-action'
 import { virtualizeAbove } from '@/routes/board/card-list'
@@ -194,6 +194,20 @@ describe('board columns', () => {
     expect(card.getAllByRole('button')).toHaveLength(1)
   })
 
+  it('offers Mark all complete only when the review group holds a session of the member', () => {
+    const ready = (id: string, member: string) =>
+      run({ id, task: id, member_id: member, status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' })
+    seed([ready('run_theirs', bob.id)])
+    const { unmount } = renderBoard()
+    expect(screen.getByText('run_theirs')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Mark all complete…' })).toBeNull()
+    unmount()
+
+    seed([ready('run_theirs', bob.id), ready('run_mine', alice.id)])
+    renderBoard()
+    expect(screen.getAllByRole('button', { name: 'Mark all complete…' }).length).toBeGreaterThan(0)
+  })
+
   it('adds the diff counts once a snapshot names them', () => {
     seed([working])
     useStore.getState().noteDiffSnapshot(working.id, {
@@ -313,8 +327,20 @@ describe('board columns', () => {
     expect(cardOf('still going').queryByText('Paused')).toBeNull()
   })
 
+  it('counts the open subsessions of a success that waits for them once, in its state, beside their state dots', () => {
+    const lead = run({ id: 'run_lead', task: 'lead the checkout', status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready', open_subsessions: 2 })
+    seed([lead, ...['run_a', 'run_b'].map((id) => run({ id, task: `helper ${id}`, status: 'running', parent_run_id: lead.id }))])
+    renderBoard()
+    const card = cardOf('lead the checkout')
+
+    expect(column('Working').getByText('lead the checkout')).toBeDefined()
+    expect(card.getByText('Waiting for 2 subsessions')).toBeDefined()
+    expect(card.queryByText('2 subsessions')).toBeNull()
+    expect(card.getByRole('img', { name: '2 working' })).toBeDefined()
+  })
+
   it('renders an overlap count on a card', () => {
-    seed([working])
+    seed([working, run({ id: 'run_peer', member_id: bob.id })])
     useStore.setState({ overlaps: { [working.id]: [{ run_id: 'run_peer', member_id: bob.id, files: ['src/a.ts'] }] } })
     renderBoard()
 
@@ -443,7 +469,7 @@ describe('Needs you actions', () => {
     fireEvent.click(cardOf('read the report').getByRole('button', { name: 'Reply' }))
     const composer = within(await screen.findByRole('dialog'))
     await userEvent.type(composer.getByRole('textbox'), 'go on')
-    act(() => useStore.getState().applyRunStatus('run_owed', { to: 'needs-attention', state: 'needs-you', cause: 'stall', stalled: 'message-behind-turn', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it', status_seq: 3 }, '2026-11-29T03:45:00Z'))
+    act(() => useStore.getState().applyRunStatus('run_owed', { to: 'needs-attention', state: 'needs-you', cause: 'stall', stalled: 'message-behind-turn', reason: 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.', status_seq: 3 }, '2026-11-29T03:45:00Z'))
     expect(composer.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true)
     expect(composer.getByText('A message no longer answers what this session needs. Open it instead.')).toBeDefined()
     fireEvent.submit(composer.getByRole('textbox').closest('form')!)
@@ -837,6 +863,22 @@ describe('empty board', () => {
     expect(screen.getByRole('heading', { name: 'No workspace yet' })).toBeDefined()
   })
 
+  it('offers a session on an accepted mirror instead of asking for a push to the local base', async () => {
+    seed([])
+    vi.mocked(api.workspaceMirrorStatus).mockResolvedValueOnce({ enabled: true, status: 'ready', branch: 'trunk', accepted_commit: 'a'.repeat(40) })
+    renderBoard()
+    expect(await screen.findByRole('heading', { name: 'No sessions yet' })).toBeDefined()
+    expect(api.filesTree).not.toHaveBeenCalled()
+  })
+
+  it('directs a pending source to review instead of a local base push', async () => {
+    seed([])
+    vi.mocked(api.workspaceMirrorStatus).mockResolvedValueOnce({ enabled: true, status: 'pending', branch: 'trunk' })
+    renderBoard()
+    fireEvent.click(await screen.findByRole('button', { name: 'Review repository' }))
+    expect(useStore.getState().route).toEqual({ name: 'workspace', params: { workspaceId: workspace.id } })
+  })
+
   it('asks for the base branch when the server cannot read it, with its error', async () => {
     seed([])
     vi.mocked(api.filesTree).mockRejectedValueOnce(
@@ -858,7 +900,12 @@ describe('empty board', () => {
     renderBoard()
     expect(await screen.findByRole('heading', { name: 'Base branch missing' })).toBeDefined()
 
+    const recheck = Promise.withResolvers<WorkspaceMirrorResult>()
+    vi.mocked(api.workspaceMirrorStatus).mockReturnValueOnce(recheck.promise)
     act(() => window.dispatchEvent(new Event('focus')))
+    expect(screen.getByRole('button', { name: 'Push your base branch' })).toBeDefined()
+    expect(screen.getByText(/workspace has no repository yet/)).toBeDefined()
+    await act(async () => recheck.resolve({ enabled: false }))
     expect(await screen.findByRole('heading', { name: 'No sessions yet' })).toBeDefined()
   })
 

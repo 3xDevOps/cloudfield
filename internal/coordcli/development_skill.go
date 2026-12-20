@@ -170,6 +170,17 @@ Rules:
   the assigned review/approval boundaries.
 `
 
+const carriedGitSkill = `This session is carried. GitHub is reached only through Cloudfield:
+- origin is http://git.cloudfield.internal/<workspace>.git. Fetch works as usual.
+- Push only your branch, fast-forward: git push origin HEAD:<branch>.
+  A rewrite, another branch, a tag, a push option or a change under
+  .github/workflows is refused with a line that says what to do.
+- Open the pull request: cloudfield-internal pr create --title T --body-file F
+- Read it and its checks: cloudfield-internal pr view --checks
+- Ask to merge: cloudfield-internal pr merge (a person decides)
+- gh has no login here and cannot reach GitHub.
+`
+
 func hasSkillCapability(status *protocol.CoordStatusResult, method string) bool {
 	if status == nil {
 		return false
@@ -190,26 +201,6 @@ func skillDevelopmentCommands(status *protocol.CoordStatusResult, group string) 
 		}
 	}
 	return commands
-}
-
-func writeDevelopmentEntrypoints(out io.Writer, status *protocol.CoordStatusResult) error {
-	var topics []string
-	var terminalView string
-	if len(skillDevelopmentCommands(status, "terminal")) > 0 {
-		topics = append(topics, "terminal")
-		terminalView = "Terminals started with aether-internal terminal appear in the session's Terminal view in the dashboard; your own shell tool's sessions do not.\n"
-	}
-	if len(skillDevelopmentCommands(status, "browser")) > 0 {
-		topics = append(topics, "browser")
-	}
-	if hasSkillCapability(status, protocol.MethodDevTerminalStart) {
-		topics = append(topics, "git")
-	}
-	if len(topics) == 0 {
-		return nil
-	}
-	_, err := fmt.Fprintf(out, "Live development topics (load only what you need):\n  aether-internal skill <%s>\n%sNative Git guidance does not assert installed tools or push authority.\n", strings.Join(topics, "|"), terminalView)
-	return err
 }
 
 func writeDevelopmentSkill(out io.Writer, status *protocol.CoordStatusResult, topic string) (int, error) {
@@ -242,7 +233,11 @@ func writeDevelopmentSkill(out io.Writer, status *protocol.CoordStatusResult, to
 			}
 		}
 	}
-	text := nativeGitSkill + "End every pull request description with this line:\n  Opened from Cloudfield session " + boundedSkillField(status.RunID) + "\n"
+	gitText := nativeGitSkill
+	if status.Carried {
+		gitText = carriedGitSkill
+	}
+	text := gitText + "End every pull request description with this line:\n  Opened from Cloudfield session " + boundedSkillField(status.RunID) + "\n"
 	switch topic {
 	case "terminal":
 		text = terminalSkill + captureSkill

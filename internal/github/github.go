@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -65,13 +64,23 @@ func New(homes *memberhome.Manager) *Service {
 // Credentials is server-only: callers must never persist or expose its token.
 // Each call verifies the active native account, rather than trusting a cached login.
 func (s *Service) Credentials(ctx context.Context, member domain.MemberID) (string, Account, error) {
+	return s.credentials(ctx, member, s.homes.ReadCredential)
+}
+
+// existingCredentials is Credentials that makes no home for a member who
+// has none.
+func (s *Service) existingCredentials(ctx context.Context, member domain.MemberID) (string, Account, error) {
+	return s.credentials(ctx, member, s.homes.ReadExistingCredential)
+}
+
+func (s *Service) credentials(ctx context.Context, member domain.MemberID, read func(domain.MemberID, string, int64) ([]byte, error)) (string, Account, error) {
 	if s.homes == nil {
 		return "", Account{}, errors.New("github: member homes unavailable")
 	}
-	data, err := s.homes.ReadCredential(member, credentialPath, credentialLimit)
+	data, err := read(member, credentialPath, credentialLimit)
 	if err != nil {
 		// Native file errors can contain attacker-controlled symlink destinations.
-		return "", Account{}, errors.New("github: cannot read native gh credentials safely")
+		return "", Account{}, unusableLoginError("github: cannot read native gh credentials safely")
 	}
 	token, login, err := parseCredential(data)
 	if err != nil {
@@ -85,7 +94,7 @@ func (s *Service) Credentials(ctx context.Context, member domain.MemberID) (stri
 		return "", Account{}, errors.New("github: API returned an invalid account identity")
 	}
 	if !strings.EqualFold(login, account.Login) {
-		return "", Account{}, errors.New("github: native gh active account differs from the authenticated account; reconnect GitHub")
+		return "", Account{}, unusableLoginError("github: native gh active account differs from the authenticated account; reconnect GitHub")
 	}
 	return token, account, nil
 }
@@ -133,7 +142,7 @@ func (s *Service) Repositories(ctx context.Context, member domain.MemberID, page
 }
 
 func (s *Service) Repository(ctx context.Context, member domain.MemberID, fullName string) (Account, Repository, error) {
-	if !validFullName(fullName) {
+	if !ValidFullName(fullName) {
 		return Account{}, Repository{}, errors.New("github: repository must be an owner/name on github.com")
 	}
 	token, account, err := s.Credentials(ctx, member)
@@ -179,7 +188,7 @@ func (s *Service) MemberPullRequestSnapshot(ctx context.Context, member domain.M
 }
 
 func (s *Service) PullRequest(ctx context.Context, member domain.MemberID, fullName string, number int) (Account, PullRequest, error) {
-	if !validFullName(fullName) || number <= 0 {
+	if !ValidFullName(fullName) || number <= 0 {
 		return Account{}, PullRequest{}, errors.New("github: pull request must be an owner/name on github.com and a positive number")
 	}
 	token, account, err := s.Credentials(ctx, member)
@@ -188,7 +197,6 @@ func (s *Service) PullRequest(ctx context.Context, member domain.MemberID, fullN
 	}
 	var record struct {
 		Number   int        `json:"number"`
-		URL      string     `json:"html_url"`
 		State    string     `json:"state"`
 		Title    string     `json:"title"`
 		Draft    bool       `json:"draft"`
@@ -206,7 +214,7 @@ func (s *Service) PullRequest(ctx context.Context, member domain.MemberID, fullN
 	if record.Number != number || record.State != "open" && record.State != "closed" {
 		return Account{}, PullRequest{}, errors.New("github: API returned invalid pull request metadata")
 	}
-	pr := PullRequest{URL: record.URL, State: record.State, Title: record.Title, Draft: record.Draft, HeadRef: record.Head.Ref, BaseRef: record.Base.Ref, MergedAt: record.MergedAt}
+	pr := PullRequest{URL: PullRequestLink(fullName, number), State: record.State, Title: record.Title, Draft: record.Draft, HeadRef: record.Head.Ref, BaseRef: record.Base.Ref, MergedAt: record.MergedAt}
 	if pr.MergedAt != nil {
 		pr.State = "merged"
 	}
@@ -241,7 +249,6 @@ func (s *Service) SessionPullRequests(ctx context.Context, member domain.MemberI
 	var found struct {
 		Items []struct {
 			Number        int       `json:"number"`
-			URL           string    `json:"html_url"`
 			State         string    `json:"state"`
 			Title         string    `json:"title"`
 			RepositoryURL string    `json:"repository_url"`
@@ -262,12 +269,12 @@ func (s *Service) SessionPullRequests(ctx context.Context, member domain.MemberI
 	for _, item := range found.Items {
 		repository := strings.ToLower(strings.TrimPrefix(item.RepositoryURL, "https://api.github.com/repos/"))
 		marked := slices.ContainsFunc(strings.Split(item.Body, "\n"), func(line string) bool { return strings.TrimSpace(line) == marker })
-		if item.PullRequest == nil || item.Number <= 0 || item.State != "open" && item.State != "closed" || !validFullName(repository) ||
+		if item.PullRequest == nil || item.Number <= 0 || item.State != "open" && item.State != "closed" || !ValidFullName(repository) ||
 			!strings.EqualFold(item.User.Login, account.Login) || !marked {
 			continue
 		}
 		pr := SessionPullRequest{Repository: repository, Number: item.Number, CreatedAt: item.CreatedAt,
-			PullRequest: PullRequest{URL: item.URL, State: item.State, Title: item.Title, MergedAt: item.PullRequest.MergedAt}}
+			PullRequest: PullRequest{URL: PullRequestLink(repository, item.Number), State: item.State, Title: item.Title, MergedAt: item.PullRequest.MergedAt}}
 		if pr.MergedAt != nil {
 			pr.State = "merged"
 		}
@@ -291,15 +298,15 @@ func parseCredential(data []byte) (string, string, error) {
 	var hosts map[string]host
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(&hosts); err != nil {
-		return "", "", errors.New("github: malformed native gh credentials; reconnect GitHub")
+		return "", "", unusableLoginError("github: malformed native gh credentials; reconnect GitHub")
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); err != io.EOF {
-		return "", "", errors.New("github: malformed native gh credentials; reconnect GitHub")
+		return "", "", unusableLoginError("github: malformed native gh credentials; reconnect GitHub")
 	}
 	active, ok := hosts["github.com"]
 	if !ok || !ValidLogin(active.User) {
-		return "", "", errors.New("github: no active github.com account in native gh credentials; connect GitHub")
+		return "", "", fmt.Errorf("%w: no active github.com account in native gh credentials; run cloudfield github connect", ErrNoLogin)
 	}
 	// gh keeps the active token at the host root. Some multi-account stores
 	// keep it only under users; never choose an arbitrary saved account.
@@ -308,11 +315,11 @@ func parseCredential(data []byte) (string, string, error) {
 		token = active.Users[active.User].Token
 	}
 	if token == "" || len(token) > 16384 {
-		return "", "", errors.New("github: active native gh account has no usable token; reconnect GitHub")
+		return "", "", unusableLoginError("github: active native gh account has no usable token; reconnect GitHub")
 	}
 	for _, c := range token {
 		if c < 33 || c > 126 {
-			return "", "", errors.New("github: invalid native gh token; reconnect GitHub")
+			return "", "", unusableLoginError("github: invalid native gh token; reconnect GitHub")
 		}
 	}
 	return token, active.User, nil
@@ -334,30 +341,16 @@ func (s *Service) fetch(ctx context.Context, token, path, etag string, dst any) 
 func (s *Service) request(ctx context.Context, token, method, path string, payload []byte, etag string, dst any) (header http.Header, notModified bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, "https://api.github.com"+path, bytes.NewReader(payload))
-	if err != nil || req.URL.Scheme != "https" || req.URL.Host != "api.github.com" || req.URL.User != nil {
-		return nil, false, errors.New("github: invalid API request")
+	req, err := apiRequest(ctx, token, method, path, payload)
+	if err != nil {
+		return nil, false, err
 	}
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("User-Agent", "Aether")
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
 	response, err := s.client.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, false, fmt.Errorf("github: API request: %w", ctx.Err())
-		}
-		var timeout net.Error
-		if errors.As(err, &timeout) && timeout.Timeout() {
-			return nil, false, unreachableError("github: API request timed out")
-		}
-		return nil, false, unreachableError("github: API request failed")
+		return nil, false, transportError(ctx, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == http.StatusNotModified && etag != "" {
@@ -379,6 +372,22 @@ func (s *Service) request(ctx context.Context, token, method, path string, paylo
 	return response.Header, false, nil
 }
 
+// apiRequest is a request for path on GitHub's API host with token.
+func apiRequest(ctx context.Context, token, method, path string, payload []byte) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, "https://api.github.com"+path, bytes.NewReader(payload))
+	if err != nil || req.URL.Scheme != "https" || req.URL.Host != "api.github.com" || req.URL.User != nil {
+		return nil, errors.New("github: invalid API request")
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("User-Agent", "Aether")
+	return req, nil
+}
+
 type repositoryResponse struct {
 	ID            int64  `json:"id"`
 	FullName      string `json:"full_name"`
@@ -392,7 +401,7 @@ type repositoryResponse struct {
 
 func (r repositoryResponse) repository() (Repository, error) {
 	_, name, _ := strings.Cut(r.FullName, "/")
-	if r.ID <= 0 || !validFullName(r.FullName) || r.Name != name {
+	if r.ID <= 0 || !ValidFullName(r.FullName) || r.Name != name {
 		return Repository{}, errors.New("github: API returned invalid repository metadata")
 	}
 	return Repository{
@@ -439,7 +448,8 @@ func validOwner(owner string) bool {
 	return true
 }
 
-func validFullName(fullName string) bool {
+// ValidFullName reports whether fullName is a GitHub owner/repository name.
+func ValidFullName(fullName string) bool {
 	owner, name, ok := strings.Cut(fullName, "/")
 	if !ok || !validOwner(owner) || len(name) < 1 || len(name) > 100 || name == "." || name == ".." {
 		return false

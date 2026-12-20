@@ -63,7 +63,22 @@ func (d *DB) RunsWithExtraRepo(ctx context.Context, workspace domain.WorkspaceID
 	return ids, nil
 }
 
-const runRepoCols = `run_id, position, workspace_id, name, mount_path, branch, base_branch, base_commit, worktree`
+// RecordWorkingBranch updates only the checkout name, never the destination
+// of the server's automatic saves or of a push.
+func (d *DB) RecordWorkingBranch(ctx context.Context, run domain.RunID, repo domain.WorkspaceID, name string) error {
+	var err error
+	if repo == "" {
+		_, err = d.db.ExecContext(ctx, `UPDATE runs SET working_branch = CASE WHEN branch = ?1 THEN '' ELSE ?1 END WHERE id = ?2`, name, run)
+	} else {
+		_, err = d.db.ExecContext(ctx, `UPDATE run_repos SET working_branch = CASE WHEN branch = ?1 THEN '' ELSE ?1 END WHERE run_id = ?2 AND workspace_id = ?3`, name, run, repo)
+	}
+	if err != nil {
+		return fmt.Errorf("store: record checkout branch: %w", err)
+	}
+	return nil
+}
+
+const runRepoCols = `run_id, position, workspace_id, name, mount_path, branch, working_branch, base_branch, base_commit, worktree`
 
 func (d *DB) attachExtras(ctx context.Context, runs ...*domain.Run) error {
 	if len(runs) == 0 {
@@ -92,7 +107,7 @@ func (d *DB) attachExtras(ctx context.Context, runs ...*domain.Run) error {
 			position int
 			repo     domain.RunRepo
 		)
-		if err := rows.Scan(&id, &position, &repo.WorkspaceID, &repo.Name, &repo.Path, &repo.Branch, &repo.BaseBranch, &repo.BaseCommit, &repo.Worktree); err != nil {
+		if err := rows.Scan(&id, &position, &repo.WorkspaceID, &repo.Name, &repo.Path, &repo.Branch, &repo.WorkingBranch, &repo.BaseBranch, &repo.BaseCommit, &repo.Worktree); err != nil {
 			return fmt.Errorf("store: scan session repo: %w", err)
 		}
 		if r := byRun[id]; r != nil {

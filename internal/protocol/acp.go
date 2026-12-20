@@ -43,7 +43,10 @@ type ACPStreamResponse struct {
 	ControlGeneration uint64          `json:"control_generation,omitempty"`
 	Code              int             `json:"code,omitempty"`
 	Error             string          `json:"error,omitempty"`
-	Data              json.RawMessage `json:"data,omitempty"`
+	// Reason names a refusal whose Error is a sentence written for a
+	// person, such as ErrorReasonConversationUnreadable.
+	Reason string          `json:"reason,omitempty"`
+	Data   json.RawMessage `json:"data,omitempty"`
 }
 
 // ACPFrame is one aether-acp stream line: an item, or a reset after which the
@@ -54,4 +57,7 @@ type ACPFrame struct {
 	Truncated bool            `json:"truncated,omitempty"`
 	Reset     bool            `json:"reset,omitempty"`
 	Epoch     int64           `json:"epoch,omitempty"`
+	// Level is the context level of the Assistant context an item came
+	// from; set on Assistant frames only.
+	Level string `json:"level,omitempty"`
 }

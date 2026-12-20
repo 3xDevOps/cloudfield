@@ -11,6 +11,8 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/pmezard/go-difflib/difflib"
+
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 const (
@@ -32,9 +34,10 @@ const (
 // projector turns session/update payloads into items. It is not safe for
 // concurrent use; the Session serializes every call.
 type projector struct {
-	emit     func(Item)
-	arm      func()
-	activity func(kind, target string)
+	emit      func(Item)
+	arm       func()
+	activity  func(kind, target string)
+	saveImage func(string) Content
 
 	text  *openText
 	tools map[string]*toolState
@@ -47,6 +50,9 @@ type projector struct {
 	labels map[string]subagentLabels
 	usage  Usage
 	title  string
+	omp    bool
+	// ompSettled holds the recent launch IDs recovered on adoption.
+	ompSettled map[string]bool
 	// framed takes thinking text from claudeFrame, not thought chunks.
 	// chunked holds, by subagent, the message of a thought taken from
 	// chunks whose frame has not come: its chunks keep coming and its frame
@@ -74,8 +80,14 @@ type toolState struct {
 	emittedTitle  string
 	skipped       int
 	updated       uint64
+	ompAgents     map[string]*ompAgent
 	// ended is set when a turn ends.
 	ended bool
+	// present marks a call of the Assistant's aether_present tool, which
+	// a later update may no longer show. words is the text of its input
+	// that may repeat the member, which its stored error may not quote.
+	present bool
+	words   []string
 }
 
 func newProjector(emit func(Item), arm func(), activity func(kind, target string)) *projector {
@@ -301,6 +313,116 @@ func claudeMeta(meta map[string]any) (parent, toolName string) {
 	return parent, toolName
 }
 
+// claudePresent is Claude Code's tool name for a call of the Assistant's
+// aether_present tool. Codex sends no tool name: it titles the call
+// codexPresent and sends its input as {server, tool, arguments}.
+var (
+	claudePresent = "mcp__" + protocol.MCPServer + "__" + protocol.PresentTool
+	codexPresent  = protocol.MCPServer + ": " + protocol.PresentTool
+)
+
+func presentCall(c *ToolCall) bool {
+	if c.ToolName != "" {
+		return c.ToolName == claudePresent
+	}
+	var in struct {
+		Server string `json:"server"`
+		Tool   string `json:"tool"`
+	}
+	return c.Title == codexPresent || json.Unmarshal(c.RawInput, &in) == nil && in.Server == protocol.MCPServer && in.Tool == protocol.PresentTool
+}
+
+// presentWords is the text of a screen request's input that may repeat the
+// member: its reason, and its body's words and quoted or summed-up reason.
+func presentWords(raw json.RawMessage) []string {
+	var in map[string]any
+	if json.Unmarshal(raw, &in) != nil {
+		return nil
+	}
+	if args, ok := in["arguments"].(map[string]any); ok {
+		in = args
+	}
+	body, _ := in["body"].(map[string]any)
+	why, _ := body["reason"].(map[string]any)
+	var out []string
+	for _, v := range []any{in["reason"], body["words"], why["quote"], why["summary"]} {
+		if s, ok := v.(string); ok && s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// refusedResult reports whether c's result, as its output, a text block or
+// Codex's {result, error} output, is a request the server refused, which
+// holds no sentence.
+func refusedResult(c *ToolCall) bool {
+	var texts []string
+	var out string
+	var codex struct {
+		Result struct {
+			Content []Content `json:"content"`
+		} `json:"result"`
+	}
+	if json.Unmarshal(c.RawOutput, &out) == nil {
+		texts = append(texts, out)
+	} else if json.Unmarshal(c.RawOutput, &codex) == nil {
+		for _, block := range codex.Result.Content {
+			texts = append(texts, block.Text)
+		}
+	}
+	for _, block := range c.Content {
+		texts = append(texts, block.Text)
+	}
+	for _, text := range texts {
+		var res struct {
+			Request struct {
+				State string `json:"state"`
+			} `json:"request"`
+		}
+		if json.Unmarshal([]byte(strings.TrimSpace(text)), &res) == nil && res.Request.State == protocol.PresentRefused {
+			return true
+		}
+	}
+	return false
+}
+
+// quotes reports whether c's result or content holds any of words.
+func quotes(c *ToolCall, words []string) bool {
+	b, _ := json.Marshal([]any{c.RawOutput, c.Content})
+	for _, w := range words {
+		escaped, _ := json.Marshal(w)
+		if strings.Contains(string(b), strings.Trim(string(escaped), `"`)) {
+			return true
+		}
+	}
+	return false
+}
+
+// presentInput is what a screen request's item keeps of its input: its
+// version and kind, no text the agent wrote. Codex wraps the input as
+// {server, tool, arguments}.
+func presentInput(raw json.RawMessage) json.RawMessage {
+	var in map[string]json.RawMessage
+	if json.Unmarshal(raw, &in) != nil {
+		return nil
+	}
+	if args, ok := in["arguments"]; ok {
+		in = nil
+		if json.Unmarshal(args, &in) != nil {
+			return nil
+		}
+	}
+	kept := map[string]json.RawMessage{}
+	for _, key := range []string{"v", "kind"} {
+		if v, ok := in[key]; ok {
+			kept[key] = v
+		}
+	}
+	b, _ := json.Marshal(kept)
+	return b
+}
+
 // launchedTask is the id of the background task a Claude Code tool result
 // reports starting: a backgrounded command's backgroundTaskId, or the taskId
 // or agentId of a workflow or subagent launched in the background.
@@ -382,7 +504,16 @@ func (p *projector) chunk(kind Kind, role, id, parent string, block acp.ContentB
 	t := p.text
 	if block.Text == nil {
 		p.flushText()
-		p.emit(Item{Kind: kind, Message: &Message{Role: role, MessageID: t.id, ParentID: t.parent, Attachments: []Content{contentRef(block)}}})
+		ref := contentRef(block)
+		if p.saveImage != nil && kind == KindMessage && role == "assistant" {
+			switch {
+			case block.Image != nil && block.Image.Data != "":
+				ref = p.saveImage(block.Image.Data)
+			case block.Resource != nil && block.Resource.Resource.BlobResourceContents != nil && strings.HasPrefix(ref.MimeType, "image/"):
+				ref = p.saveImage(block.Resource.Resource.BlobResourceContents.Blob)
+			}
+		}
+		p.emit(Item{Kind: kind, Message: &Message{Role: role, MessageID: t.id, ParentID: t.parent, Attachments: []Content{ref}}})
 		return
 	}
 	t.buf.WriteString(block.Text.Text)
@@ -503,7 +634,7 @@ func (p *projector) tool(id string, patch toolPatch) {
 		st.truncated = st.truncated || cut
 	}
 	sub := c.Subagent
-	if in, ok := patch.rawInput.(map[string]any); ok {
+	if in, ok := patch.rawInput.(map[string]any); ok && !p.omp {
 		description, _ := in["description"].(string)
 		kind, _ := in["subagent_type"].(string)
 		for _, key := range []string{"agent", "agent_type"} {
@@ -528,8 +659,20 @@ func (p *projector) tool(id string, patch toolPatch) {
 	relabelled := (sub == nil) != (c.Subagent == nil) || sub != nil && *sub != *c.Subagent
 	if patch.rawOutput != nil {
 		var cut bool
-		c.RawOutput, cut = capRaw(patch.rawOutput, maxRawBytes)
+		out := withoutPictures(patch.rawOutput, false)
+		if p.omp {
+			p.ompSubagents(st, out)
+		}
+		c.RawOutput, cut = capRaw(out, maxRawBytes)
 		st.truncated = st.truncated || cut
+	}
+	st.present = st.present || presentCall(c)
+	if st.present {
+		st.words = append(st.words, presentWords(c.RawInput)...)
+		c.RawInput = presentInput(c.RawInput)
+		if failed := c.Status == string(acp.ToolCallStatusFailed); !failed && !refusedResult(c) || quotes(c, st.words) {
+			c.RawOutput, c.Content = nil, nil
+		}
 	}
 	for _, key := range []string{"terminal_output", "terminal_output_delta"} {
 		if out, ok := patch.meta[key].(map[string]any); ok {
@@ -634,11 +777,11 @@ func (p *projector) subagentToolOpen() bool {
 	return false
 }
 
-// toolsOpen reports whether a tool call of the current turn is pending or
-// running.
-func (p *projector) toolsOpen() bool {
-	for _, st := range p.tools {
-		if !st.ended && (st.call.Status == "pending" || st.call.Status == "in_progress") {
+// toolsOpen reports whether a tool call of the current turn, other than
+// those in asked, is pending or running.
+func (p *projector) toolsOpen(asked map[string]bool) bool {
+	for id, st := range p.tools {
+		if !asked[id] && !st.ended && (st.call.Status == "pending" || st.call.Status == "in_progress") {
 			return true
 		}
 	}
@@ -646,9 +789,8 @@ func (p *projector) toolsOpen() bool {
 }
 
 // endTurn closes the open message and writes every tool call update that
-// was held back. Finished calls are forgotten; the most recently updated
-// in-progress ones stay known, because a background subagent reports on its
-// tool calls after the turn that started them.
+// was held back. Keep recent open calls and omp batches: background agents
+// can report on them after the turn that started them.
 func (p *projector) endTurn() {
 	p.closeText()
 	for _, id := range slices.Sorted(maps.Keys(p.tools)) {
@@ -656,10 +798,17 @@ func (p *projector) endTurn() {
 		if st.skipped > 0 || st.output != "" {
 			p.emitTool(st)
 		}
-		if st.call.Status == string(acp.ToolCallStatusCompleted) || st.call.Status == string(acp.ToolCallStatusFailed) {
-			delete(p.tools, id)
+		if st.final() {
 			delete(p.plans, id)
-			continue
+			if st.ompAgents == nil {
+				delete(p.tools, id)
+				continue
+			}
+			// A follow-up to one child repeats its settled siblings. Only
+			// their identities are needed to skip them, not their transcripts.
+			for key := range st.ompAgents {
+				st.ompAgents[key] = nil
+			}
 		}
 		st.ended = true
 	}
@@ -777,4 +926,41 @@ func toolTarget(c *ToolCall) string {
 		return c.Locations[0].Path
 	}
 	return c.Title
+}
+
+// withoutPictures is v, a tool call's rawOutput, with each picture's bytes
+// replaced by their decoded count: the data of an image block, at any depth
+// and in the shapes adapters send it, and every data:image/ URL.
+func withoutPictures(v any, image bool) any {
+	switch v := v.(type) {
+	case map[string]any:
+		kind, _ := v["type"].(string)
+		image = image || strings.HasSuffix(kind, "image")
+		out := make(map[string]any, len(v))
+		for key, value := range v {
+			if s, ok := value.(string); ok && image && key == "data" {
+				out[key] = decodedBytes(s)
+				continue
+			}
+			out[key] = withoutPictures(value, image)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = withoutPictures(item, image)
+		}
+		return out
+	case string:
+		if strings.HasPrefix(v, "data:image/") {
+			_, encoded, _ := strings.Cut(v, ",")
+			return decodedBytes(encoded)
+		}
+	}
+	return v
+}
+
+// decodedBytes is how many bytes s, in base64, encodes.
+func decodedBytes(s string) int {
+	return len(strings.TrimRight(s, "=")) * 3 / 4
 }

@@ -483,7 +483,7 @@ func TestRunSSHRefusals(t *testing.T) {
 					t.Fatal(err)
 				}
 				e.run.Protected = true
-				if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+				if err := e.store.SetRunProtected(t.Context(), e.run.ID, true); err != nil {
 					t.Fatal(err)
 				}
 				return signer, string(e.run.ID)
@@ -562,7 +562,7 @@ func TestRunSSHEndsWhenAuthorizationOrTheRunGoes(t *testing.T) {
 	for name, revoke := range map[string]func(t *testing.T, e *testEnv, svc *runSSHTestService, bo *domain.Member){
 		"steer withdrawn": func(t *testing.T, e *testEnv, _ *runSSHTestService, _ *domain.Member) {
 			e.run.Protected = true
-			if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
+			if err := e.store.SetRunProtected(t.Context(), e.run.ID, true); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -1039,6 +1039,29 @@ func TestRunSSHBoundsSessionsForwardsAndConnections(t *testing.T) {
 	if nested, ack := dialRunSSH(t, e.dialWithTest(t, cy), string(e.run.ID)); nested != nil || ack.Code != protocol.CodeConflict ||
 		!strings.Contains(ack.Error, "already has 16 SSH connections open") {
 		t.Fatalf("connection past the session's cap = %d %q", ack.Code, ack.Error)
+	}
+}
+
+func TestRunSSHForwardCountsTowardCapButDoesNotRecordALogin(t *testing.T) {
+	e := newTestEnv(t, nil)
+	installRunSSHTestService(t, e)
+	// Fail the first timeline write. A site request must still work,
+	// and a real SSH login while the relay is live must still be audited.
+	bus := &failingPublishBus{Bus: e.bus, failAt: 1, err: errors.New("event log unavailable")}
+	e.srv.cfg.Bus = bus
+	ch := openDirectTCPIPChannel(t, e, e.signer, forwardTestPayload{
+		DestHost: "run:" + string(e.run.ID), DestPort: uint32(listenLoopback(t, "site")),
+	})
+	defer func() { _ = ch.Close() }()
+	if nested, ack := dialRunSSH(t, e.dial(t), string(e.run.ID)); nested != nil || ack.Code != protocol.CodeInternal ||
+		ack.Error != "record the ssh connection on the timeline: event log unavailable" {
+		t.Fatalf("first login while forwarding = %+v, want timeline failure", ack)
+	}
+	for range maxRunSSHMemberConns - 1 {
+		mustDialRunSSH(t, e, e.signer)
+	}
+	if nested, ack := dialRunSSH(t, e.dial(t), string(e.run.ID)); nested != nil || ack.Code != protocol.CodeConflict {
+		t.Fatalf("login past the cap with one live relay = %+v, want conflict", ack)
 	}
 }
 

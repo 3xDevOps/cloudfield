@@ -344,10 +344,18 @@ func (r *Relay) enroll(ws *websocket.Conn, addr netip.Prefix, origin string) (*r
 	if claimed {
 		state = edgeproto.StateClaimed
 	}
+	var owner *edgeproto.Account
+	if claimed && hello.ProvisionedOwner {
+		if owner, err = r.dir.ProvisionedOwner(ctx, id); err != nil {
+			err = fmt.Errorf("relay: read the provisioned owner of %s: %w", id, err)
+			r.unregister(reg, err)
+			return nil, err
+		}
+	}
 	notices, noticesSig := r.signNotices(id, origin, hello.NoticeNonce)
 	readyData, err := reg.write(edgeproto.Ready{ServerID: id, State: state, EdgeKey: reg.key.Public().(ed25519.PublicKey), RelayOrigins: r.announced,
 		Notices: edgeproto.Notices{Sent: notices}, NoticesSignature: noticesSig, RegionalRelays: r.regionalRelays, ConfirmsClaims: true,
-		SignFrames: true})
+		SignFrames: true, Owner: owner})
 	if err != nil {
 		r.unregister(reg, err)
 		return nil, err
@@ -412,6 +420,9 @@ func (r *Relay) install(reg *registration) ([]*relayConn, error) {
 	if a := r.away[reg.id]; a != nil {
 		close(a.back)
 		delete(r.away, reg.id)
+	}
+	if reg.claimed {
+		r.wokenLocked(reg.id)
 	}
 	if t := r.carriedDrops[reg.id]; t != nil {
 		t.Stop()

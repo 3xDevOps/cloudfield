@@ -28,7 +28,7 @@ type VM struct {
 
 // VMDisks is the part of the VM image store checkout disks come from.
 type VMDisks interface {
-	NewCheckoutDisk(ctx context.Context, key string, size int64, need func(ctx context.Context) (uint64, error), fill func(ctx context.Context, dir string) error, path string) error
+	NewCheckoutDisk(ctx context.Context, key string, size int64, need func(ctx context.Context) (uint64, error), fill func(ctx context.Context, dir string) error, path string) (string, error)
 	KeepCheckoutDisk(ctx context.Context, group, slot, key string, size int64, need func(ctx context.Context) (uint64, error), fill func(ctx context.Context, dir string) error) error
 	KeptCheckoutDisks(group string) ([]string, error)
 	ForgetCheckoutDisks(group string) error
@@ -49,7 +49,7 @@ const (
 
 // createVMCheckout claims the run branch and records the checkout; its
 // disk is made when the VM is created, which knows the user who owns it.
-func (e *Engine) createVMCheckout(ctx context.Context, repo string, ws domain.WorkspaceID, run domain.RunID, checkoutPath, baseCommit, baseBranch, prefix, task, named, origin string, spare bool) (string, string, error) {
+func (e *Engine) createVMCheckout(ctx context.Context, repo string, ws domain.WorkspaceID, run domain.RunID, checkoutPath, baseCommit, baseBranch, prefix, task, named, working, origin string, spare bool) (string, string, error) {
 	branch, ref, err := e.reserveRunRef(ctx, repo, baseCommit, baseBranch, prefix, run, task, named, spare)
 	if err != nil {
 		return "", "", err
@@ -64,7 +64,11 @@ func (e *Engine) createVMCheckout(ctx context.Context, repo string, ws domain.Wo
 		release()
 		return "", "", fmt.Errorf("gitengine: create checkout for session %s: %w", run, err)
 	}
-	meta := runMeta{Base: baseCommit, Branch: branch, BaseBranch: baseBranch, Workspace: ws, VM: true, Origin: origin, Spare: spare, RecordsWatch: true}
+	meta := runMeta{Base: baseCommit, Branch: branch, WorkingBranch: working, BaseBranch: baseBranch, Workspace: ws, VM: true, Origin: origin, Confined: domain.CarriedOrigin(origin), Spare: spare, RecordsWatch: true}
+	if working != "" {
+		// First boot resets the branch instead of renaming over an existing default branch.
+		meta.Head = baseCommit
+	}
 	if err := e.writeRunMeta(run, meta); err != nil {
 		release()
 		return "", "", err
@@ -136,8 +140,11 @@ func (e *Engine) VMCheckoutDisk(ctx context.Context, path, target string, uid, g
 	}
 	cut := cmp.Or(meta.Cut, meta.Base)
 	prepared, need, fill := e.preparedCheckout(meta.Workspace, repo, cut, uid, gid)
-	if err = e.cfg.VM.Disks.NewCheckoutDisk(ctx, prepared, vmCheckoutDiskBytes, need, fill, disk); err != nil {
+	if meta.DiskBase, err = e.cfg.VM.Disks.NewCheckoutDisk(ctx, prepared, vmCheckoutDiskBytes, need, fill, disk); err != nil {
 		return "", guest.Checkout{}, false, fmt.Errorf("gitengine: checkout disk of session %s: %w", key, err)
+	}
+	if err = e.writeRunMeta(key, meta); err != nil {
+		return "", guest.Checkout{}, false, err
 	}
 	// Only the base branch's own commit is kept: a session from an older
 	// commit or from its parent session's branch must not take the place of
@@ -167,8 +174,9 @@ func (e *Engine) VMCheckout(key domain.RunID, uid, gid int) (guest.Checkout, boo
 
 func vmCheckout(key domain.RunID, meta runMeta, uid, gid int) guest.Checkout {
 	return guest.Checkout{
-		Key: string(key), Workspace: string(meta.Workspace), Branch: meta.Branch,
+		Key: string(key), Workspace: string(meta.Workspace), Branch: cmp.Or(meta.WorkingBranch, meta.Branch),
 		Base: meta.Base, BaseBranch: meta.BaseBranch, Origin: meta.Origin, UID: uid, GID: gid, Spare: meta.Spare, Head: meta.Head,
+		Settings: meta.ResetSettings, Exclude: meta.ResetExclude, ResetToken: meta.ResetToken, ResetAgent: meta.ResetAgent,
 	}
 }
 
@@ -312,7 +320,37 @@ func (e *Engine) publishVM(ctx context.Context, run domain.RunID, meta runMeta) 
 	if err != nil {
 		return "", vmErr(err)
 	}
-	return e.publishVMHead(ctx, run, meta, head)
+	return e.publishVMHead(ctx, run, run, meta, head)
+}
+
+// PublishHelperBranch publishes head as the branch of run, a subsession
+// that runs beside session host and has no checkout of its own. The commit
+// comes from host's checkout, where the park of run's tree left it, and the
+// branch moves as PublishRunBranch moves a session's.
+func (e *Engine) PublishHelperBranch(ctx context.Context, run, host domain.RunID, head string) (string, error) {
+	meta, err := e.readRunMeta(run)
+	if err != nil {
+		return "", err
+	}
+	// An end's context has no deadline, and the receive's own limit starts
+	// later: a git service that does not answer holds this for one step.
+	step, cancel := context.WithTimeout(ctx, e.vmRecordStep)
+	defer cancel()
+	g, err := e.vmGit(step, host)
+	if err != nil {
+		return "", err
+	}
+	// The guest packs from its checked copy of the checkout's objects. A park
+	// moves a ref that is not HEAD, so no snapshot brought the copy up to
+	// date: this call does. A guest from before the call does it on a read
+	// of HEAD, which needs a HEAD that names a commit.
+	if err = g.RefreshObjects(step, string(host)); errors.Is(err, guest.ErrGuestRefreshOutdated) {
+		_, err = g.Head(step, string(host))
+	}
+	if err != nil {
+		return "", vmErr(err)
+	}
+	return e.publishVMHead(ctx, run, host, meta, head)
 }
 
 // removeVMCheckout deletes the checkout's disk and identity. Its snapshot

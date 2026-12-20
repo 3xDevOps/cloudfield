@@ -1,6 +1,6 @@
 import { isAdminRole } from '@/lib/permissions'
 import { memberName as storeMemberName } from '@/lib/member-name'
-import { diskLimitPrefix, needsInputPrefix, plainReason } from '@/lib/reasons'
+import { diskLimitPrefix, guestStoppedPrefix, needsInputPrefix, plainReason, sandboxNotStartedPrefix } from '@/lib/reasons'
 import { isSudo } from '@/lib/run-requests'
 import type {
   EdgeNotice,
@@ -55,7 +55,9 @@ export type NeedsYouID =
   | 'disconnected'
   | 'blocked'
   | 'needs-input'
+  | 'checkout-refused'
   | 'failed'
+  | 'checkout-kept'
   | 'ended'
 
 export interface PrimaryAction {
@@ -144,8 +146,17 @@ export function awaitingReview(run: Pick<Run, 'status' | 'outcome_unseen' | 'sta
     (run.status === 'completed' || run.status === 'failed' || run.state === 'finished' || run.state === 'failed')
 }
 
-/** A reported success the owner has not answered, or put off for later. */
-export function awaitsCompletion(run: Pick<Run, 'status' | 'state' | 'review'>): boolean {
+/** A reported success the owner has not answered, or put off for later, with no open subsession. Mirrors domain.Run.AwaitsReview. */
+export function awaitsCompletion(run: Pick<Run, 'status' | 'state' | 'review' | 'open_subsessions'>): boolean {
+  return !run.open_subsessions && reportedForReview(run)
+}
+
+/** A reported success that waits for its open subsessions to end before it reads Finished: review. Mirrors domain.Run.WaitsForSubsessions. */
+export function waitsForSubsessions(run: Pick<Run, 'status' | 'state' | 'review' | 'open_subsessions'>): boolean {
+  return Boolean(run.open_subsessions) && reportedForReview(run)
+}
+
+function reportedForReview(run: Pick<Run, 'status' | 'state' | 'review'>): boolean {
   return (run.review === 'ready' || run.review === 'later') &&
     (run.status === 'completed' || (isLive(run) && run.state === 'finished'))
 }
@@ -193,11 +204,14 @@ const revokedPrefixes = ['account share revoked: ', 'login share revoked: ']
 const asks = (run: RunRecord) => run.reason?.startsWith(needsInputPrefix) === true
 const leftAccount = (run: RunRecord) => run.reason?.startsWith(usageLimitPrefix) === true || revokedPrefixes.some((prefix) => run.reason?.startsWith(prefix))
 const diskLimited = (run: RunRecord) => run.reason?.startsWith(diskLimitPrefix) === true
+const guestStopped = (run: RunRecord) => run.reason?.startsWith(guestStoppedPrefix) === true
+const sandboxNotStarted = (run: RunRecord) => run.reason?.startsWith(sandboxNotStartedPrefix) === true
 // Mirrors acpInterruptedReason and acpStoppedReason in internal/scheduler/acp_turn.go.
 const turnCutShort = (run: RunRecord) => run.reason === 'turn interrupted' || run.reason?.startsWith('turn ended: ') === true
 // Mirrors waitBrokenReasonPrefix in internal/scheduler/wait.go.
 const waitBrokenPrefix = 'wait broken: '
 const waitBroken = (run: RunRecord) => run.reason?.startsWith(waitBrokenPrefix) === true
+const behindTurn = (run: RunRecord) => run.reason !== undefined && stallInReason(run.reason) === 'message-behind-turn'
 // Mirrors endedShownFor in internal/sshd/attention.go.
 const endedShownForMs = 7 * 24 * 60 * 60 * 1000
 // Only a parent the store holds says it ended: the server reads the parent, so a guess could list one the server does not.
@@ -205,8 +219,8 @@ const parentEnded = (run: RunRecord, ctx: StateContext) => {
   const parent = ctx.runs[run.parent_run_id!]
   return parent !== undefined && isTerminal(parent.status)
 }
-// Mirrors domain.InterruptOrWait and stallReadyNotQueued: these reasons end with what to do.
-const stallSuffixes: [string, string][] = [[': interrupt the turn, or wait for it', 'message-behind-turn'], [': merge or queue it', 'ready-not-queued']]
+// Mirrors domain.InterruptOrWait, domain.LegacyInterruptOrWait and stallReadyNotQueued: these reasons end with what to do.
+const stallSuffixes: [string, string][] = [['. Interrupt the turn, or wait for it.', 'message-behind-turn'], [': interrupt the turn, or wait for it', 'message-behind-turn'], [': merge or queue it', 'ready-not-queued']]
 
 /** The stalled rule a broken wait's reason names by what to do; attention.list words it "Stalled: " or "Wait broken: ". */
 export function stallInReason(reason: string): string | undefined {
@@ -217,7 +231,7 @@ export function stallInReason(reason: string): string | undefined {
 
 /** Whether a message answers a stalled rule (failure-handling.md#stalled): behind a turn with no progress it queues too, and an unknown rule may be another such. */
 export const replyAnswers = (stalled: string) => stalled === 'owed-wake' || stalled === 'ready-not-queued'
-const stallOf = (run: RunRecord) => run.stalled || (run.reason ? stallInReason(run.reason) : undefined)
+export const stallOf = (run: RunRecord) => run.stalled || (run.reason ? stallInReason(run.reason) : undefined)
 
 /** The run waits in Needs you on a stalled rule a message does not answer. */
 export function replyRefused(run: RunRecord): boolean {
@@ -227,8 +241,14 @@ export function replyRefused(run: RunRecord): boolean {
 
 /** A needs-input run's action as it is without a stall. */
 export function plainNeedsInputAction(run: RunRecord): PrimaryAction {
-  return (asks(run) || turnCutShort(run) || waitBroken(run)) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
+  return (asks(run) || turnCutShort(run) || waitBroken(run) || behindTurn(run) || guestStopped(run)) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
 }
+
+/** The branch whose checkout the server keeps for the session, which Resume takes up and Discard deletes. */
+export const keptCheckout = (run: Pick<Run, 'publish_refusals'>) => run.publish_refusals?.find((refusal) => refusal.kept)
+
+// An unpublished branch can also keep the checkout, but it isn't a checkout-kept attention item.
+const checkoutAttention = (run: RunRecord) => run.publish_refusals?.find((refusal) => refusal.outcome === 'checkout-kept' && refusal.kept)
 
 // A request can open in a running turn, which moves no status.
 const requestOpened = (run: RunRecord) => run.needs_you_since
@@ -329,12 +349,12 @@ export const needsYouConditions: NeedsYouCondition[] = [
   condition({
     id: 'disconnected',
     state: 'disconnected',
-    target: 'terminal',
+    target: (run) => (run && isEnhanced(run) ? 'chat' : 'terminal'),
     background: true,
     holds: (run) => run.state === 'disconnected',
     resolvers: (run) => [run.member_id],
     reason: (run) => (run.reason ? plainReason(run.reason) : 'Agent disconnected'),
-    action: () => terminalAction,
+    action: (run) => answerIn(run, 'Open chat'),
   }),
   condition({
     id: 'blocked',
@@ -357,9 +377,9 @@ export const needsYouConditions: NeedsYouCondition[] = [
       if (turnCutShort(run)) return `${plainReason(run.reason!)} · reply to continue`
       const stalled = stallOf(run)
       // Only owed-wake's reason leaves out what to do, and a Background session takes no reply.
-      if (stalled) return `Stalled: ${waitBroken(run) ? run.reason!.slice(waitBrokenPrefix.length) : run.reason ?? ''}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
+      if (stalled) return `Stalled: ${(run.reason ?? '').replace(/^(wait broken|Stalled): /, '')}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
       if (waitBroken(run)) return `Wait broken: ${run.reason!.slice(waitBrokenPrefix.length)} · reply to continue`
-      return asks(run) || leftAccount(run) || diskLimited(run) ? plainReason(run.reason!) : 'Open the session to see its request'
+      return asks(run) || leftAccount(run) || diskLimited(run) || guestStopped(run) || sandboxNotStarted(run) ? plainReason(run.reason!) : 'Open the session to see its request'
     },
     // A Background run takes no input.
     action: (run) => {
@@ -380,6 +400,36 @@ export const needsYouConditions: NeedsYouCondition[] = [
       run.reason && run.reason !== 'agent reported failure'
         ? plainReason(run.reason)
         : 'Agent reported failure; review the result. Session remains open for follow-up.',
+  }),
+  // Mirrors the checkout-refused row in internal/sshd/attention.go and push.RefusedReason: after the
+  // failed row, and not while a success awaits review, which the server lists as ready.
+  condition({
+    id: 'checkout-refused',
+    target: 'changes',
+    background: true,
+    holds: (run) => run.checkout_refused !== undefined && !(run.review === 'ready' && run.state === 'finished' && !run.open_subsessions && !outcomeHeld(run)),
+    resolvers: (run) => [run.member_id],
+    reason: (run) => {
+      const refused = run.checkout_refused!
+      return `Diff not current: ${refused.error}${refused.reported ? ` Reported by the session: ${refused.reported}` : ''}`
+    },
+    since: (run) => run.checkout_refused?.since,
+    action: () => openAction,
+  }),
+  // Mirrors keptItems in internal/sshd/attention_checkout.go: it stands in for the session's ended or finished row.
+  condition({
+    id: 'checkout-kept',
+    target: 'run',
+    background: true,
+    always: true,
+    holds: (run) => isTerminal(run.status) && !run.archived_at && checkoutAttention(run) !== undefined,
+    resolvers: (run) => [run.member_id],
+    reason: (run) => {
+      const kept = checkoutAttention(run)!
+      return `Checkout kept for branch ${kept.branch}${kept.error ? `: ${kept.error}` : ''}`
+    },
+    since: (run) => run.stateChangedAt,
+    action: () => openAction,
   }),
   // Mirrors endedItem in internal/sshd/attention.go, which alone can tell
   // unmerged work on the branch apart.

@@ -1,6 +1,7 @@
 package gitengine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -54,6 +55,8 @@ type diffWatch struct {
 	// checkouts that predate it.
 	baseBranch string
 	watcher    *fsnotify.Watcher
+	refresh    chan bool // true if any pending watcher error was an overflow
+	stopErrors chan struct{}
 	// polling is set when the kernel refused the watcher or a directory
 	// watch, and makes loop attempt a snapshot every MaxInterval. watcher is
 	// nil when the checkout root could not be watched at all.
@@ -71,6 +74,7 @@ type diffWatch struct {
 	// though it is outside the worktree's visible file set.
 	watchedDirs  map[string]struct{}
 	metadataDirs map[string]struct{}
+	refDir       string // watched parent of the current symbolic HEAD's loose ref
 
 	gitIgnoredDirs map[string]struct{}
 	visibleFiles   map[string]struct{}
@@ -107,6 +111,7 @@ type diffWatch struct {
 	lastSnap         time.Time
 	lastHead         string
 	snapHead         string // the HEAD the last snapshot read
+	lastBranch       string
 	lastTree         string
 	subjectHead      string
 	subject          string
@@ -124,6 +129,9 @@ type diffWatch struct {
 	// notCurrent is the not-current state last published; nil while the
 	// published diff is current.
 	notCurrent *events.DiffNotCurrent
+	// noted is whether the engine's Refusals holds whether notCurrent is a
+	// refusal; false from the watch's start until it is noted.
+	noted bool
 	// leftOut is the files the last published tree left out.
 	leftOut []events.DiffLeftOut
 }
@@ -183,10 +191,6 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 			published = ""
 		}
 	}
-	refDir := filepath.Dir(filepath.Join(checkout, ".git", "refs", "heads", meta.Branch))
-	if err := os.MkdirAll(refDir, 0o755); err != nil {
-		return fmt.Errorf("gitengine: create ref watch directory %s: %w", refDir, err)
-	}
 	watchCtx, cancel := context.WithCancel(context.Background())
 	w := &diffWatch{
 		e:            e,
@@ -203,13 +207,14 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 		now:          make(chan chan struct{}),
 		// Nothing has been published yet, so the MinInterval floor must not
 		// delay the first snapshot: only QuietPeriod gates it.
-		lastSnap:  time.Now().Add(-e.cfg.MinInterval),
-		lastHead:  published,
-		headDirty: published != head,
-		headEvent: time.Now(),
-		lastTree:  lastTree,
-		lastBase:  lastBase,
-		lastTip:   e.upstreamTip(checkout, meta.BaseBranch),
+		lastSnap:   time.Now().Add(-e.cfg.MinInterval),
+		lastHead:   published,
+		lastBranch: cmp.Or(meta.WorkingBranch, meta.Branch),
+		headDirty:  published != head,
+		headEvent:  time.Now(),
+		lastTree:   lastTree,
+		lastBase:   lastBase,
+		lastTip:    e.upstreamTip(checkout, meta.BaseBranch),
 	}
 	_, gapErr := os.Stat(filepath.Join(checkout+snapshotStoreSuffix, "history-gap"))
 	w.historyGap = !errors.Is(gapErr, os.ErrNotExist)
@@ -220,18 +225,31 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 	if data, readErr := os.ReadFile(filepath.Join(checkout+snapshotStoreSuffix, leftOutFile)); readErr == nil {
 		_ = json.Unmarshal(data, &w.leftOut)
 	}
-	// A durable unacknowledged gap, stats published against another base, or
-	// a diff published as not current needs a retry even in a quiet checkout.
-	w.dirty = w.historyGap || lastBase == "" || catchUp || w.notCurrent != nil
-	if w.dirty {
-		w.lastEvent = time.Now()
+	// Launch metadata doesn't track subsequent switches. Resume from the
+	// name last acknowledged by the server, even for a same-tree switch.
+	if data, readErr := os.ReadFile(filepath.Join(checkout+snapshotStoreSuffix, workingBranchFile)); readErr == nil {
+		w.lastBranch = string(data)
 	}
-	if err := w.watchCheckout(ctx, refDir); err != nil {
+	if err := w.watchCheckout(ctx); err != nil {
 		// The kernel caps inotify instances and watches per user, and run
 		// containers draw on the same budget. A run must still launch when
 		// that budget is spent, so the watch polls instead.
 		slog.Warn("gitengine: cannot watch checkout for file changes; polling for diff snapshots instead",
 			"run", string(run), "interval", e.cfg.MaxInterval, "error", err)
+	}
+	// Read after installing the HEAD watch so a switch during setup isn't
+	// missed. A packed branch need not have a loose ref directory yet.
+	ref, current, refErr := e.checkoutHEADRef(checkout)
+	if refErr == nil {
+		w.watchRef(ref)
+	}
+	if refErr != nil || strings.TrimPrefix(ref, "refs/heads/") != w.lastBranch {
+		// Reconcile even if HEAD switches back before the first snapshot.
+		w.lastBranch = ""
+	}
+	w.dirty = w.historyGap || lastBase == "" || catchUp || w.notCurrent != nil || current != head || w.lastBranch == ""
+	if w.dirty {
+		w.lastEvent = time.Now()
 	}
 
 	e.mu.Lock()
@@ -239,7 +257,7 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 		e.mu.Unlock()
 		cancel()
 		if w.watcher != nil {
-			_ = w.watcher.Close()
+			w.closeWatcher()
 		}
 		return nil
 	}
@@ -269,13 +287,16 @@ func (e *Engine) registerWatch(workspace domain.WorkspaceID, run domain.RunID, m
 
 // watchCheckout registers the checkout and its Git metadata with a new
 // fsnotify watcher, or switches the watch to polling when it cannot.
-func (w *diffWatch) watchCheckout(ctx context.Context, refDir string) error {
+func (w *diffWatch) watchCheckout(ctx context.Context) error {
 	watcher, err := newWatcher()
 	if err != nil {
 		w.polling = true
 		return fmt.Errorf("gitengine: start watcher: %w", err)
 	}
 	w.watcher = watcher
+	w.refresh = make(chan bool)
+	w.stopErrors = make(chan struct{})
+	go w.readWatchErrors()
 	if ignoreErr := w.loadIgnoreState(ctx); ignoreErr != nil {
 		// A failure to ask git about excludes must never turn a working
 		// checkout blind. Falling back to the full walk costs watches, but
@@ -287,7 +308,6 @@ func (w *diffWatch) watchCheckout(ctx context.Context, refDir string) error {
 	for _, dir := range []string{
 		filepath.Join(w.checkout, ".git"),
 		filepath.Join(w.checkout, ".git", "info"),
-		refDir,
 	} {
 		if err != nil {
 			break
@@ -297,13 +317,49 @@ func (w *diffWatch) watchCheckout(ctx context.Context, refDir string) error {
 		}
 	}
 	if err != nil {
-		_ = watcher.Close()
+		w.closeWatcher()
 		w.watcher = nil
+		w.refresh = nil
 		w.polling = true
 		clear(w.watchedDirs)
 		clear(w.metadataDirs)
 	}
 	return err
+}
+
+// Inotify can hold the lock Add, Remove and Close need while sending an error.
+// Keep receiving even during setup, a burst of errors or a final snapshot.
+func (w *diffWatch) readWatchErrors() {
+	defer close(w.refresh)
+	var notify chan bool
+	var overflow bool
+	for {
+		select {
+		case <-w.stopErrors:
+			return
+		case err, ok := <-w.watcher.Errors:
+			if !ok {
+				return
+			}
+			slog.Warn("gitengine: diff watcher error; refreshing checkout",
+				"run", string(w.run), "error", err)
+			overflow = overflow || errors.Is(err, fsnotify.ErrEventOverflow)
+			notify = w.refresh
+		case notify <- overflow:
+			notify = nil
+			overflow = false
+		}
+	}
+}
+
+func (w *diffWatch) closeWatcher() {
+	if err := w.watcher.Close(); err != nil {
+		slog.Warn("gitengine: close diff watcher", "run", string(w.run), "error", err)
+	}
+	close(w.stopErrors)
+	// Join the reader even if a refresh was ready when we stopped it.
+	for range w.refresh {
+	}
 }
 
 func (e *Engine) stopDiffWatch(run domain.RunID, final bool) {
@@ -554,6 +610,38 @@ func (w *diffWatch) addWatch(path string, metadata bool) error {
 	return nil
 }
 
+// watchRef follows the checkout's branch, not the independent backup ref.
+// For a packed ref, watch the nearest existing parent until Git creates
+// the loose ref. Detached HEAD is covered by the watch on .git itself.
+func (w *diffWatch) watchRef(ref string) {
+	if w.watcher == nil {
+		return
+	}
+	gitDir := filepath.Join(w.checkout, ".git")
+	dir := filepath.Dir(filepath.Join(gitDir, ref))
+	for dir != gitDir {
+		err := w.addWatch(dir, true)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			w.warnSnapshot(fmt.Errorf("gitengine: watch %s: %w", dir, err))
+			return
+		}
+		dir = filepath.Dir(dir)
+	}
+	if dir == gitDir {
+		dir = ""
+	}
+	if w.refDir != "" && w.refDir != dir {
+		delete(w.metadataDirs, w.refDir)
+		if _, watched := w.watchedDirs[w.refDir]; watched {
+			w.removeWatch(w.refDir)
+		}
+	}
+	w.refDir = dir
+}
+
 func (w *diffWatch) removeWatch(path string) {
 	if err := w.watcher.Remove(path); err != nil &&
 		!errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fsnotify.ErrNonExistentWatch) {
@@ -674,10 +762,9 @@ func (w *diffWatch) loop() {
 	// Without a watcher both channels stay nil and never deliver, leaving
 	// the timer as the only source of snapshots.
 	var fsEvents chan fsnotify.Event
-	var fsErrors chan error
 	if w.watcher != nil {
-		defer func() { _ = w.watcher.Close() }()
-		fsEvents, fsErrors = w.watcher.Events, w.watcher.Errors
+		defer w.closeWatcher()
+		fsEvents = w.watcher.Events
 	}
 	w.arm(timer, time.Now())
 
@@ -701,6 +788,9 @@ func (w *diffWatch) loop() {
 			}
 			if w.underGit(ev.Name) {
 				w.headDirty = true
+				if ev.Name == filepath.Join(w.checkout, ".git", "HEAD") {
+					w.dirty, w.lastEvent = true, now
+				}
 				w.headEvent = now
 				w.headRetryAt = time.Time{}
 				if w.ignoreStateEvent(ev.Name) {
@@ -751,13 +841,11 @@ func (w *diffWatch) loop() {
 			w.lastEvent = now
 			w.dirty = true
 			w.arm(timer, now)
-		case err, ok := <-fsErrors:
+		case overflow, ok := <-w.refresh:
 			if !ok {
 				return
 			}
-			slog.Warn("gitengine: diff watcher error; refreshing checkout",
-				"run", string(w.run), "error", err)
-			if errors.Is(err, fsnotify.ErrEventOverflow) {
+			if overflow {
 				for path := range w.watchedDirs {
 					w.removeWatch(path)
 				}
@@ -910,7 +998,12 @@ func (w *diffWatch) snapshot() {
 	ctx, cancel := context.WithTimeout(w.ctx, limit)
 	defer cancel()
 
-	head, headErr := w.e.checkoutHead(ctx, w.run, w.checkout)
+	ref, head, headErr := w.e.checkoutHEADRef(w.checkout)
+	if headErr == nil {
+		head, headErr = w.e.checkedHead(ctx, w.run, w.checkout, head)
+	}
+	branch := strings.TrimPrefix(ref, "refs/heads/")
+	switched := branch != w.lastBranch && headErr == nil && validWorkingBranch(branch)
 	if headErr != nil {
 		head = ""
 		w.warnSnapshot(headErr)
@@ -947,8 +1040,27 @@ func (w *diffWatch) snapshot() {
 		if w.polling {
 			w.lastChange.Store(time.Now().UnixNano())
 		}
+		if w.notCurrent != nil || !w.noted {
+			err := w.e.noteRefusal(w.run, nil, time.Time{})
+			if w.noted = err == nil; err != nil {
+				w.warnSnapshot(err)
+			}
+		}
+		if switched {
+			payload.WorkingBranch = branch
+		}
 		if err := w.e.publishRunDiff(ctx, w.run, payload); err != nil {
+			if switched {
+				// The name may have reached the server before the event failed.
+				w.lastBranch = ""
+			}
 			return err
+		}
+		if switched {
+			w.lastBranch = branch
+			if err := writeFileAtomic(filepath.Join(w.checkout+snapshotStoreSuffix, workingBranchFile), []byte(branch)); err != nil {
+				w.warnSnapshot(err)
+			}
 		}
 		if w.notCurrent != nil {
 			w.notCurrent = nil
@@ -962,7 +1074,7 @@ func (w *diffWatch) snapshot() {
 	tree, treeErr := w.e.writeWatchSnapshot(ctx, w.run, w.checkout, base, func(tree string, leftOut []events.DiffLeftOut) error {
 		// Only a durable unchanged boundary suppresses publication. A failed
 		// append must retry even if the checkout has not changed again.
-		if tree == w.lastTree && base == w.lastBase && !w.historyGap && w.notCurrent == nil && slices.Equal(leftOut, w.leftOut) {
+		if !switched && tree == w.lastTree && base == w.lastBase && !w.historyGap && w.notCurrent == nil && slices.Equal(leftOut, w.leftOut) {
 			return nil
 		}
 		attempted = true
@@ -1010,7 +1122,7 @@ func (w *diffWatch) snapshot() {
 				payload.SnapshotError = "Snapshot history unavailable: visible input exceeds 128 MiB or free disk headroom."
 			}
 			if w.e.cfg.Relay != nil {
-				payload.NotCurrent = &events.DiffNotCurrent{Error: treeErr.Error()}
+				payload.NotCurrent = &events.DiffNotCurrent{Error: reportedText(treeErr), Refused: Refused(treeErr)}
 			}
 			if err := publish(payload); err != nil {
 				w.warnSnapshot(err)
@@ -1051,15 +1163,50 @@ func (w *diffWatch) awaitsCheck(err error) bool {
 }
 
 // publishNotCurrent publishes that the diff stopped being current when a
-// snapshot first fails, and again when the error changes. In a VM the guest
-// publishes none: the server records the state itself (vmWatch.notCurrent).
+// snapshot first fails, and again when the error or whether it is a
+// refusal changes, which it notes first. A state the watch read back is
+// noted once, a refusal since that state's time. A refusal noted late, read
+// back or after its note failed, is published again once noted. In a VM
+// the guest publishes none: the server records the state itself
+// (vmWatch.notCurrent).
 func (w *diffWatch) publishNotCurrent(cause error) {
-	if w.e.cfg.Relay != nil || (w.notCurrent != nil && w.notCurrent.Error == cause.Error()) {
+	if w.e.cfg.Relay != nil {
 		return
 	}
-	state := &events.DiffNotCurrent{Since: time.Now().UTC(), Error: cause.Error()}
-	if w.notCurrent != nil && !w.notCurrent.Since.IsZero() {
-		state.Since = w.notCurrent.Since
+	refused, reason := Refused(cause), cause.Error()
+	if errors.Is(cause, ErrObjectsRefused) {
+		reason = ReasonText(cause)
+	}
+	readBack := !w.noted && w.notCurrent != nil && w.notCurrent.Error == reason
+	state := w.notCurrent
+	same := state != nil && state.Error == reason && state.Refused == refused
+	switch {
+	case same && w.noted:
+		return
+	case same:
+		err := w.e.noteRefusal(w.run, state, state.Since)
+		if w.noted = err == nil; err != nil || !refused {
+			if err != nil {
+				w.warnSnapshot(err)
+			}
+			return
+		}
+	default:
+		if refused {
+			slog.Warn("gitengine: a refusal stopped the diff", "run", string(w.run), "error", cause)
+		}
+		state = &events.DiffNotCurrent{Since: time.Now().UTC(), Error: reason, Refused: refused}
+		refusedAt := state.Since
+		if w.notCurrent != nil && !w.notCurrent.Since.IsZero() {
+			state.Since = w.notCurrent.Since
+		}
+		if readBack {
+			refusedAt = state.Since
+		}
+		err := w.e.noteRefusal(w.run, state, refusedAt)
+		if w.noted = err == nil; err != nil {
+			w.warnSnapshot(err)
+		}
 	}
 	// The failed snapshot may have spent its own deadline.
 	ctx, cancel := context.WithTimeout(context.Background(), snapshotTimeout)
@@ -1077,10 +1224,12 @@ func (w *diffWatch) publishNotCurrent(cause error) {
 }
 
 // notCurrentFile, in a run's snapshot store, holds the not-current state its
-// watch last published, and leftOutFile the left-out files.
+// watch last published, leftOutFile the left-out files, and workingBranchFile
+// the last checkout switch acknowledged by the server.
 const (
-	notCurrentFile = "not-current"
-	leftOutFile    = "left-out"
+	notCurrentFile    = "not-current"
+	leftOutFile       = "left-out"
+	workingBranchFile = "working-branch"
 )
 
 // publishRunDiff publishes run.diff for the checkout key under the scope
@@ -1098,6 +1247,11 @@ func (e *Engine) publishRunDiff(ctx context.Context, key domain.RunID, payload e
 	e.mu.Unlock()
 	run, scope, repo := info.events(key)
 	payload.Repo = repo
+	if payload.WorkingBranch != "" && e.cfg.OnCheckoutBranch != nil {
+		if err := e.cfg.OnCheckoutBranch(ctx, run, repo, payload.WorkingBranch); err != nil {
+			return err
+		}
+	}
 	_, err := e.cfg.Bus.Publish(ctx, events.Event{
 		WorkspaceID: scope,
 		RunID:       run,
@@ -1109,7 +1263,11 @@ func (e *Engine) publishRunDiff(ctx context.Context, key domain.RunID, payload e
 // checkHead publishes a moved checkout HEAD. It returns true when checking
 // HEAD succeeded, including when it did not move.
 func (w *diffWatch) checkHead(ctx context.Context) bool {
-	head, err := w.e.checkoutHead(ctx, w.run, w.checkout)
+	ref, head, err := w.e.checkoutHEADRef(w.checkout)
+	if err == nil {
+		w.watchRef(ref)
+		head, err = w.e.checkedHead(ctx, w.run, w.checkout, head)
+	}
 	if err != nil {
 		w.warnSnapshot(err)
 		return false

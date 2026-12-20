@@ -55,6 +55,21 @@ func (e *testEnv) wrote(t *testing.T, run domain.RunID, text string, when time.T
 	return m.ID
 }
 
+// sending records text as a message e's member sends run's agent now,
+// waiting for the agent as the room records it before the hand-over, and
+// returns its id.
+func (e *testEnv) sending(t *testing.T, run domain.RunID, text string) string {
+	t.Helper()
+	m := &store.RoomMessage{WorkspaceID: e.ws.ID, RunID: run, ActorID: e.member.ID, Kind: store.RoomMessageSteerRequest, Body: text, IdempotencyKey: text}
+	if _, err := e.db.CreateClaimedRoomMessage(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := e.db.MarkRoomMessageWaiting(t.Context(), m.ID, time.Now(), ""); err != nil || !ok {
+		t.Fatalf("mark waiting = (%v, %v)", ok, err)
+	}
+	return m.ID
+}
+
 // sandboxOf names run's container and the process it runs, which a rebuild
 // or a restart replaces.
 func (e *testEnv) sandboxOf(t *testing.T, run domain.RunID) (runtime.ID, chan struct{}) {
@@ -439,7 +454,7 @@ func TestAnAgentThatRestoresNoConversationStartsANewOneWithABrief(t *testing.T) 
 		sess := e.sched.acp.session(run)
 		return sess != nil && sess.SessionID() == "second"
 	})
-	if note := timelineNote(t, sub, run, "started a new conversation"); !strings.Contains(note, "declared neither session/resume nor session/load") || !strings.Contains(note, conversation) {
+	if note := agentNote(t, sub, run, "started a new conversation"); !strings.Contains(note, "declared neither session/resume nor session/load") || !strings.Contains(note, conversation) {
 		t.Fatalf("the timeline says %q, want why %s was not continued", note, conversation)
 	}
 	if state := e.sched.Sleep(run); state.ConversationError != "" {
@@ -756,7 +771,7 @@ func TestTheEarlierConversationReachesTheTimelineWhenTheSidecarCannotBeSaved(t *
 	if err != nil || row.HarnessSessionID != "" {
 		t.Fatalf("the session records conversation %q, %v, want it cleared at the click", row.HarnessSessionID, err)
 	}
-	if note := timelineNote(t, sub, run, "started a new conversation"); !strings.Contains(note, conversation) {
+	if note := agentNote(t, sub, run, "started a new conversation"); !strings.Contains(note, conversation) {
 		t.Fatalf("the timeline says %q, want the earlier conversation %s", note, conversation)
 	}
 }

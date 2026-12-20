@@ -59,6 +59,9 @@ type vmWatch struct {
 	notCurrent *events.DiffNotCurrent
 	kept       bool
 	unlisted   bool
+	// noted is whether the engine's Refusals holds whether notCurrent is a
+	// refusal; false from the watch's start until it is noted.
+	noted bool
 	// leftOut is the files the VM claimed the last published tree left out.
 	leftOut []events.DiffLeftOut
 	// held answers the VM's held events of one count; the next count's
@@ -200,7 +203,7 @@ func (w *vmWatch) loop() {
 	// The last event may say current if the server stopped before
 	// publishing the state it kept.
 	if w.notCurrent != nil {
-		if err := w.markNotCurrent(w.notCurrent.Error, "", w.notCurrent.Reported); err != nil {
+		if err := w.markNotCurrent(w.notCurrent.Error, "", w.notCurrent.Reported, w.notCurrent.Refused, ""); err != nil {
 			slog.Warn("gitengine: publish the kept not-current diff of a session VM", "run", string(w.run), "error", err)
 		}
 	}
@@ -266,7 +269,7 @@ func (w *vmWatch) follow() (bool, error) {
 		case ev.Diff != nil:
 			failure = w.record(ev.Diff)
 		default:
-			_, failure = w.e.publishVMHead(w.ctx, w.run, w.meta, ev.Head)
+			_, failure = w.e.publishVMHead(w.ctx, w.run, w.run, w.meta, ev.Head)
 		}
 		if failure != nil {
 			if now := time.Now(); now.Sub(w.lastWarn) >= diffWarnInterval {
@@ -303,10 +306,10 @@ func (w *vmWatch) answerHeld(ids []string, start bool) ([]string, error) {
 // or one the server could not record, leaves the last recorded interval's
 // server-verified files as they were and marks the diff not current.
 func (w *vmWatch) record(data []byte) error {
-	payload, reported, err := decodeVMDiff(data)
+	payload, reported, refused, err := decodeVMDiff(data)
 	if err == nil && payload.Tree == "" {
 		w.historyGap = true
-		return w.markNotCurrent(vmSnapshotFailed, "", reported)
+		return w.markNotCurrent(vmSnapshotFailed, "", reported, refused, payload.WorkingBranch)
 	}
 	if err == nil {
 		err = w.recordTree(payload)
@@ -318,7 +321,7 @@ func (w *vmWatch) record(data []byte) error {
 		if errors.Is(err, ErrSnapshotStorageLimit) {
 			shown = "The snapshot exceeds 128 MiB or the server's free disk headroom."
 		}
-		return errors.Join(err, w.markNotCurrent(shown, err.Error(), ""))
+		return errors.Join(err, w.markNotCurrent(shown, err.Error(), "", false, ""))
 	}
 	return nil
 }
@@ -342,16 +345,29 @@ func (n errVMTooManyFiles) Error() string {
 // publishNotCurrent does for a checkout on the server's disk: since is the
 // server's time of the first failure, which a restarted watch reads back.
 // shown is the server's own sentence; detail, the failure as it happened,
-// is only logged; reported, the VM's own error, is only shown and logged.
-func (w *vmWatch) markNotCurrent(shown, detail, reported string) error {
-	state := &events.DiffNotCurrent{Since: time.Now().UTC(), Error: shown, Reported: reported}
+// is only logged; reported, the VM's own error, is only shown and logged;
+// refused is the VM's mark of a refusal of the checkout's objects, which it
+// notes first. A state the watch read back is a refusal since that state's
+// time. An acknowledged snapshot must also deliver any checkout switch,
+// even when the same failure was already reported.
+func (w *vmWatch) markNotCurrent(shown, detail, reported string, refused bool, branch string) error {
+	state := &events.DiffNotCurrent{Since: time.Now().UTC(), Error: shown, Reported: reported, Refused: refused}
+	refusedAt := state.Since
 	if w.notCurrent != nil {
-		if w.kept && w.notCurrent.Error == state.Error && w.notCurrent.Reported == reported {
+		same := w.notCurrent.Error == state.Error && w.notCurrent.Reported == reported
+		if branch == "" && w.kept && w.noted && same && w.notCurrent.Refused == refused {
 			return nil
 		}
 		if !w.notCurrent.Since.IsZero() {
 			state.Since = w.notCurrent.Since
 		}
+		if !w.noted && same {
+			refusedAt = state.Since
+		}
+	}
+	noteErr := w.e.noteRefusal(w.run, state, refusedAt)
+	if w.noted = noteErr == nil; noteErr != nil {
+		slog.Warn("gitengine: record whether a session VM's diff is refused", "run", string(w.run), "error", noteErr)
 	}
 	slog.Warn("gitengine: diff of a session VM is not current", "run", string(w.run), "error", shown, "detail", fmt.Sprintf("%q", detail), "reported", fmt.Sprintf("%q", reported))
 	w.notCurrent, w.kept = state, false
@@ -369,7 +385,7 @@ func (w *vmWatch) markNotCurrent(shown, detail, reported string) error {
 	// with the watch.
 	ctx, cancel := context.WithTimeout(context.Background(), w.e.vmRecordStep)
 	defer cancel()
-	if err := w.e.publishRunDiff(ctx, w.run, events.RunDiffPayload{NotCurrent: state}); err != nil {
+	if err := w.e.publishRunDiff(ctx, w.run, events.RunDiffPayload{NotCurrent: state, WorkingBranch: branch}); err != nil {
 		return errors.Join(err, writeErr)
 	}
 	w.kept = writeErr == nil
@@ -401,13 +417,13 @@ func (w *vmWatch) recordTree(payload events.RunDiffPayload) error {
 		if tree != payload.Tree {
 			leftOut = nil
 		}
-		if tree == w.lastTree && base == w.lastBase && !w.historyGap && (w.notCurrent == nil || w.unlisted) && slices.Equal(leftOut, w.leftOut) {
+		if payload.WorkingBranch == "" && tree == w.lastTree && base == w.lastBase && !w.historyGap && (w.notCurrent == nil || w.unlisted) && slices.Equal(leftOut, w.leftOut) {
 			return nil
 		}
 		files, filesErr := w.e.vmSnapshotFiles(next(), store, base, tree)
 		var tooMany errVMTooManyFiles
 		if errors.As(filesErr, &tooMany) {
-			if markErr := w.markNotCurrent(fmt.Sprintf("%d files changed: too many to list.", int(tooMany)), filesErr.Error(), ""); markErr != nil {
+			if markErr := w.markNotCurrent(fmt.Sprintf("%d files changed: too many to list.", int(tooMany)), filesErr.Error(), "", false, payload.WorkingBranch); markErr != nil {
 				return markErr
 			}
 			w.unlisted = true
@@ -424,6 +440,12 @@ func (w *vmWatch) recordTree(payload events.RunDiffPayload) error {
 				return rmErr
 			}
 			w.kept = false
+		}
+		if w.notCurrent != nil || !w.noted {
+			noteErr := w.e.noteRefusal(w.run, nil, time.Time{})
+			if w.noted = noteErr == nil; noteErr != nil {
+				slog.Warn("gitengine: record that a session VM's diff is current", "run", string(w.run), "error", noteErr)
+			}
 		}
 		shown := payload
 		shown.Base, shown.Tree, shown.ParentTree, shown.HistoryGap = base, tree, w.lastTree, w.historyGap
@@ -524,27 +546,27 @@ var vmSnapshotErrors = map[string]bool{
 }
 
 // decodeVMDiff reads the run.diff payload a VM sent, refusing anything a
-// diffWatch could not have produced, and the error it reports for a failed
-// snapshot as sessionText.
-func decodeVMDiff(data []byte) (events.RunDiffPayload, string, error) {
+// diffWatch could not have produced, the error it reports for a failed
+// snapshot as sessionText, and whether it marks that failure a refusal.
+func decodeVMDiff(data []byte) (events.RunDiffPayload, string, bool, error) {
 	var p events.RunDiffPayload
 	if len(data) > guest.MaxDiffEventBytes {
-		return p, "", fmt.Errorf("gitengine: diff snapshot of %d bytes exceeds %d", len(data), guest.MaxDiffEventBytes)
+		return p, "", false, fmt.Errorf("gitengine: diff snapshot of %d bytes exceeds %d", len(data), guest.MaxDiffEventBytes)
 	}
 	if err := json.Unmarshal(data, &p); err != nil {
-		return p, "", fmt.Errorf("gitengine: decode diff snapshot: %w", err)
+		return p, "", false, fmt.Errorf("gitengine: decode diff snapshot: %w", err)
 	}
 	for _, id := range []string{p.Base, p.Head, p.Tree} {
 		if id != "" && !validObjectID(id) {
-			return p, "", fmt.Errorf("%w: %q", ErrInvalidObjectID, id)
+			return p, "", false, fmt.Errorf("%w: %q", ErrInvalidObjectID, id)
 		}
 	}
 	if p.SnapshotError != "" && !vmSnapshotErrors[p.SnapshotError] {
 		p.SnapshotError = "Snapshot history unavailable; current change statistics remain live."
 	}
-	reported := p.SnapshotError
+	reported, refused := p.SnapshotError, false
 	if p.NotCurrent != nil {
-		reported = p.NotCurrent.Error
+		reported, refused = p.NotCurrent.Error, p.NotCurrent.Refused
 	}
 	// The server computes the file set itself from the snapshot tree, so the
 	// guest's claimed list is dropped rather than validated and trusted.
@@ -565,8 +587,11 @@ func decodeVMDiff(data []byte) (events.RunDiffPayload, string, error) {
 			p.LeftOut = append(p.LeftOut, file)
 		}
 	}
+	if !validWorkingBranch(p.WorkingBranch) {
+		p.WorkingBranch = ""
+	}
 	p.Repo = ""
-	return p, sessionText(reported), nil
+	return p, sessionText(reported), refused, nil
 }
 
 // maxLeftOutPathBytes bounds a path the server takes from a VM's left-out
@@ -576,7 +601,8 @@ const maxLeftOutPathBytes = 4096
 // maxSessionTextBytes bounds what sessionText keeps.
 const maxSessionTextBytes = 1024
 
-// sessionText is text a session reports, made plain: valid UTF-8 with no
+// sessionText is text a session reports, or git says of its checkout's
+// objects, made plain: valid UTF-8 with no
 // control, format (invisible and direction), private-use or other
 // default-ignorable characters, each run of white space one space, cut to
 // maxSessionTextBytes at a character boundary.
@@ -611,7 +637,7 @@ func sessionText(s string) string {
 // its checkout's HEAD moved to: the server copies the commit's objects from
 // the VM and imports them into the workspace repo, as publishRunBranch does
 // from a checkout on its own disk.
-func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMeta, head string) (string, error) {
+func (e *Engine) publishVMHead(ctx context.Context, run, from domain.RunID, meta runMeta, head string) (string, error) {
 	if !validObjectID(head) {
 		return "", fmt.Errorf("%w: %q", ErrInvalidObjectID, head)
 	}
@@ -710,12 +736,12 @@ func (e *Engine) publishVMHead(ctx context.Context, run domain.RunID, meta runMe
 	// The copy into the session's store is bounded by what one copy may
 	// bring, not by the workspace's bound, so a HEAD that bound refuses is
 	// staged in the store, which a stopped VM's later publish reads.
-	if err = e.fetchVMObjects(ctx, run, meta, store, []string{head}, haves, maxVMHistoryBytes); err != nil {
+	if err = e.fetchVMObjects(ctx, run, from, meta, store, []string{head}, haves, maxVMHistoryBytes); err != nil {
 		if errors.Is(err, errPackTooLarge) {
 			// No copy can bring this HEAD: a publish of what is staged does
 			// not wait for it, and cleanup keeps the disk for it.
 			err = fmt.Errorf("gitengine: session %s: %w: its new commits are over the %d bytes one copy from a VM may bring: %v", run, ErrSnapshotStorageLimit, maxVMHistoryBytes, err)
-			if markErr := os.WriteFile(filepath.Join(store, vmCopyRefusedFile), []byte(err.Error()), 0o600); markErr != nil {
+			if markErr := os.WriteFile(filepath.Join(store, vmCopyRefusedFile), []byte(ReasonText(err)), 0o600); markErr != nil {
 				return "", errors.Join(err, fmt.Errorf("gitengine: record the refused copy of session %s: %w", run, markErr))
 			}
 			if rmErr := os.Remove(filepath.Join(store, vmReportedFile)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
@@ -755,50 +781,7 @@ func (e *Engine) importVMHead(ctx context.Context, run domain.RunID, meta runMet
 	if _, err = e.git(ctx, store, "update-ref", staged, head); err != nil {
 		return "", fmt.Errorf("gitengine: stage checkout HEAD %s: %w", head, err)
 	}
-	// The import copies the commit's objects a second time, into the workspace
-	// repo, so it reserves its share of the free disk as the store receive
-	// does: a stopped VM's import follows no receive. The store may hold
-	// objects no receive bounded, such as a commit built on a snapshot tree,
-	// so the import is bounded too.
-	// The reservation is what this import writes, not its limit: a lifted
-	// bound must not hold the rest of the disk from every other receive.
-	need, err := e.importSize(ctx, repo, store, head)
-	if err != nil {
-		return "", fmt.Errorf("gitengine: publish session branch %s: size its import: %w", run, err)
-	}
-	// The import writes no more than its limit: past it the bound refuses
-	// it, so a refusal is not mistaken for a disk the import could not use.
-	limit := min(bound, maxVMHistoryBytes)
-	want := min(need, limit)
-	grant, err := e.reserveVMReceive(repo, want)
-	if err != nil {
-		return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
-	}
-	defer func() { e.releaseVMReceive(grant) }()
-	if grant < want {
-		return "", fmt.Errorf("gitengine: publish session branch %s: %w: its import needs about %d bytes, more than the server's free disk leaves", run, ErrSnapshotStorageLimit, want)
-	}
-	// The branch moves only from the tip the caller checked: a push that
-	// landed since, other than one past this head, fails the move. The pack
-	// writes no more than the import holds.
-	forward := !e.publishedBySession(ctx, run, meta, store, have)
-	after, err := e.publishPack(ctx, run, meta.Workspace, repo, store, ref, head, have, grant, forward, true)
-	if grant < limit && errors.Is(err, errPackTooLarge) {
-		// The pack writes whole an object the store keeps as a delta on a
-		// base the repository gained since, past what the import was sized
-		// for: it holds the rest of its limit and packs again.
-		var more int64
-		if more, err = e.reserveVMReceive(repo, limit-grant); err != nil {
-			return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
-		}
-		if grant += more; grant < limit {
-			return "", fmt.Errorf("gitengine: publish session branch %s: %w: its import needs up to %d bytes, more than the server's free disk leaves", run, ErrSnapshotStorageLimit, limit)
-		}
-		after, err = e.publishPack(ctx, run, meta.Workspace, repo, store, ref, head, have, limit, forward, true)
-	}
-	if limit < bound && errors.Is(err, errPackTooLarge) {
-		return "", fmt.Errorf("gitengine: publish session branch %s: %w: its new commits are over the %d bytes one copy from a VM may write: %v", run, ErrSnapshotStorageLimit, limit, err)
-	}
+	after, err := e.publishReservedPack(ctx, run, meta, repo, store, ref, head, have, bound, packFromVM)
 	if err != nil {
 		return "", e.refusePublish(ctx, run, meta, repo, head, have, bound, err)
 	}
@@ -814,6 +797,60 @@ func (e *Engine) importVMHead(ctx context.Context, run domain.RunID, meta runMet
 		e.publishBranch(ctx, run, have, after)
 	}
 	return after, nil
+}
+
+func (e *Engine) publishReservedPack(ctx context.Context, run domain.RunID, meta runMeta, repo, store, ref, head, have string, bound int64, kind packSource) (string, error) {
+	// The import copies the commit's objects a second time, into the workspace
+	// repo, so it reserves its share of the free disk as the store receive
+	// does: a stopped VM's import follows no receive. The store may hold
+	// objects no receive bounded, such as a commit built on a snapshot tree,
+	// so the import is bounded too.
+	// The reservation is what this import writes, not its limit: a lifted
+	// bound must not hold the rest of the disk from every other receive.
+	need, err := e.importSize(ctx, repo, store, head)
+	if err != nil {
+		return "", fmt.Errorf("gitengine: publish session branch %s: size its import: %w", run, err)
+	}
+	// The import writes no more than its limit: past it the bound refuses
+	// it, so a refusal is not mistaken for a disk the import could not use.
+	limit := bound
+	if kind == packFromVM || meta.VM {
+		limit = min(limit, maxVMHistoryBytes)
+	}
+	want := min(need, limit)
+	grant, err := e.reserveVMReceive(repo, want)
+	if err != nil {
+		return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
+	}
+	defer func() { e.releaseVMReceive(grant) }()
+	if grant < want {
+		return "", fmt.Errorf("gitengine: publish session branch %s: %w: its import needs about %d bytes, more than the server's free disk leaves", run, ErrSnapshotStorageLimit, want)
+	}
+	// The branch moves only from the tip the caller checked: a push that
+	// landed since, other than one past this head, fails the move. The pack
+	// writes no more than the import holds.
+	forward := kind == packFromCapture || !e.publishedBySession(ctx, run, meta, store, have)
+	after, err := e.publishPack(ctx, run, meta.Workspace, repo, store, ref, head, have, grant, forward, kind)
+	if grant < limit && errors.Is(err, errPackTooLarge) {
+		// The pack writes whole an object the store keeps as a delta on a
+		// base the repository gained since, past what the import was sized
+		// for: it holds the rest of its limit and packs again.
+		var more int64
+		if more, err = e.reserveVMReceive(repo, limit-grant); err != nil {
+			return "", fmt.Errorf("gitengine: publish session branch %s: %w", run, err)
+		}
+		if grant += more; grant < limit {
+			return "", fmt.Errorf("gitengine: publish session branch %s: %w: its import needs up to %d bytes, more than the server's free disk leaves", run, ErrSnapshotStorageLimit, limit)
+		}
+		after, err = e.publishPack(ctx, run, meta.Workspace, repo, store, ref, head, have, limit, forward, kind)
+	}
+	if kind == packFromCapture && errors.Is(err, errPackTooLarge) {
+		return "", fmt.Errorf("%w of %d bytes: %w", ErrCapturePublishBound, limit, err)
+	}
+	if limit < bound && errors.Is(err, errPackTooLarge) {
+		return "", fmt.Errorf("gitengine: publish session branch %s: %w: its new commits are over the %d bytes one copy from a VM may write: %v", run, ErrSnapshotStorageLimit, limit, err)
+	}
+	return after, err
 }
 
 // importSize is about what importing head from store writes into repo: the
@@ -929,7 +966,7 @@ func vmErr(err error) error {
 	if errors.As(err, &failure) {
 		for _, r := range vmReasons {
 			if r.reason == failure.Reason {
-				return fmt.Errorf("%w: %s", r.err, failure.Message)
+				return fmt.Errorf("%w: %w", r.err, err)
 			}
 		}
 	}

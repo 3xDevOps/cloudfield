@@ -639,6 +639,13 @@ describe('run frame', () => {
     expect(useStore.getState().route.params.repo).toBe(docs.id)
     fireEvent.click(panelSwitch('Files'))
     expect(docsTab().getAttribute('aria-selected')).toBe('true')
+    const files = within(screen.getByRole('region', { name: 'Files' }))
+    expect(files.getByRole('tab', { name: docs.name, selected: true })).toBeTruthy()
+    fireEvent.mouseDown(files.getByRole('tab', { name: workspace.name }))
+    expect(docsTab().getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(files.getByRole('button', { name: 'Close Files' }))
+    fireEvent.click(panelSwitch('Files'))
+    expect(within(screen.getByRole('region', { name: 'Files' })).getByRole('tab', { name: docs.name, selected: true })).toBeTruthy()
   })
 
   it('shows a panel in place on a phone after the window narrows with it open beside Chat', () => {
@@ -1178,6 +1185,24 @@ describe('run details', () => {
     await waitFor(() => expect(panel.queryByRole('region', { name: 'Agent messages' })).toBeNull())
   })
 
+  it.each([390, 1200])('opens the working branch, copies it and leaves the sheet for Changes at %ipx', async (width) => {
+    atViewport(width, { pointer: width === 390 ? 'coarse' : 'fine' })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: Math.min(width, 720), height: 800 }))
+    xterm.enabled = false
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    follow({ status: 'completed', sandbox: { state: 'none' }, working_branch: 'feat/share', base_branch: 'release' })
+    fireEvent.click(screen.getByRole('button', { name: 'Branch details: feat/share' }))
+    const panel = within(await screen.findByRole('dialog', { name: 'Session details' }))
+    expect(panel.getByText('Base').nextElementSibling?.textContent).toBe('release')
+    fireEvent.click(panel.getByRole('button', { name: 'Copy branch feat/share' }))
+    expect(writeText).toHaveBeenCalledWith('feat/share')
+    fireEvent.click(panel.getByRole('button', { name: 'Open changes' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session details' })).toBeNull())
+    if (width === 390) expect(screen.getByRole('tab', { name: /Changes/, selected: true })).toBeDefined()
+    else expect(screen.getByRole('region', { name: 'Changes' })).toBeDefined()
+  })
+
   it('lists what waits on the viewer, the notes and the run record', async () => {
     open({ pending_inputs: [{ id: 'in_1', session_id: 's', kind: 'question' }] })
     const panel = await details()
@@ -1196,20 +1221,20 @@ describe('run details', () => {
     expect(facts.getByText('Sandbox size').nextElementSibling?.textContent).toBe('3.0 GB of its 32.0 GB limitdata disk with /tmp 3.0 GBmeasured now')
   })
 
-  it('says once why a session removed at its disk limit needs you, and puts Resume on that card on a phone, where the sheet covers the header', async () => {
-    const reached = '33.1 GB of 32.0 GB'
-    const removed = { status: 'needs-attention', state: 'needs-you', reason: `disk limit: ${reached}`, sandbox: { state: 'none', error: reached, released_for: 'disk' } } as const
+  it('says once why a session an older server parked at its disk limit needs you, and puts Resume on that card on a phone, where the sheet covers the header', async () => {
+    const reason = 'disk limit: 33.1 GB of 32.0 GB'
+    const parked = { status: 'needs-attention', state: 'needs-you', reason, sandbox: { state: 'none', released_at: '2026-08-14T10:30:00Z' } } as const
     useStore.setState({ info: { ...serverInfo, features: ['sandbox'] } })
     vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
-    const card = (panel: ReturnType<typeof within>) => within(within(panel.getByRole('region', { name: 'Needs you' })).getByText(`Sandbox removed at its disk limit: ${reached}`).closest('[data-slot=request-card]') as HTMLElement)
-    const desktop = open(removed)
+    const card = (panel: ReturnType<typeof within>) => within(within(panel.getByRole('region', { name: 'Needs you' })).getByText(reason).closest('[data-slot=request-card]') as HTMLElement)
+    const desktop = open(parked)
     let panel = await details()
     expect(within(panel.getByRole('region', { name: 'Details' })).queryByText('Last reason')).toBeNull()
     expect(card(panel).queryByRole('button', { name: 'Resume' }), "the header's Resume is in view").toBeNull()
     desktop.unmount()
 
     atViewport(390, { pointer: 'coarse' })
-    open(removed)
+    open(parked)
     fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
     fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Session details' }))
     panel = within(await screen.findByRole('dialog', { name: 'Session details' }))
@@ -1243,6 +1268,14 @@ describe('run details', () => {
     expect(section.getByText('Agent asks: Which port?')).toBeDefined()
     fireEvent.click(section.getByRole('button', { name: 'Reply' }))
     expect(useStore.getState().route.params.view).toBe('session')
+  })
+
+  it('leaves checkout actions on the session instead of linking the tree to a missing Details card', async () => {
+    open({ status: 'merged', sandbox: { state: 'none' }, publish_refusals: [{ branch: 'preview', outcome: 'checkout-kept', kept: true, head: '', size: 0, bound: 0, whole: true, note: '', error: 'a stash holds work' }] }, 'terminal')
+    expect(screen.getByRole('button', { name: /^Checkout kept/ })).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Session tree: Merged' }))
+    const sheet = within(await screen.findByRole('dialog', { name: 'Session tree' }))
+    expect(sheet.queryByRole('treeitem', { name: /Checkout kept/ })).toBeNull()
   })
 
   it('leads the workflow with the request that needs the viewer, and leaves the sheet for it', async () => {
@@ -1353,6 +1386,21 @@ describe('run details', () => {
     await waitFor(() => expect(api.runRoomDecide).toHaveBeenCalledWith(expect.objectContaining({
       message_id: 'steer_1', decision: 'approve', control_generation: 3,
     })))
+  })
+
+  it('offers your queued message in Details only once this tab controls the session', async () => {
+    const queued = roomMessage({ kind: 'steer_request', state: 'queued', body: 'Check the migration', deliver_after: '2099-01-01T00:00:00Z' })
+    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [queued] })
+    vi.mocked(api.runRoomDecide).mockResolvedValueOnce({ message: { ...queued, state: 'denied' } })
+    open({ member_id: bob.id, controller_member_id: alice.id })
+    const panel = await details()
+    expect(panel.queryByText(queued.body)).toBeNull()
+    attached(true)
+    const card = within(await panel.findByRole('group', { name: 'Your queued message' }))
+    expect(card.getByText(queued.body)).toBeDefined()
+    fireEvent.click(card.getByRole('button', { name: 'Deny' }))
+    await waitFor(() => expect(panel.queryByText(queued.body)).toBeNull())
+    expect(api.runRoomDecide).toHaveBeenCalledWith(expect.objectContaining({ message_id: queued.id, decision: 'deny', control_generation: 3 }))
   })
 
   it('lets the member in control type a held mail wake now or dismiss it, and keeps a refused one with its reason', async () => {
@@ -1706,6 +1754,50 @@ describe('run details', () => {
 })
 
 describe('the session composer', () => {
+  it('claims free Standard control on the first keyboard edit, not focus, and sends with the acknowledged lease', async () => {
+    vi.mocked(api.runRoomPost).mockClear()
+    useStore.setState({ info: { ...serverInfo, member: bob } })
+    open({ controller_member_id: '' }, 'session')
+    attached()
+    const socket = StubSocket.last()
+    const box = screen.getByRole('textbox', { name: 'Message the agent' })
+    act(() => box.focus())
+    expect(socket.frames()).toHaveLength(1)
+    await userEvent.keyboard('review the tests{Enter}')
+    expect(socket.frames().slice(1)).toEqual([{ type: 'control', write: true, request_id: 1 }])
+    expect(api.runRoomPost).not.toHaveBeenCalled()
+    act(() => socket.onmessage?.({ data: JSON.stringify({ type: 'control', request_id: 1, ok: true, has_control: true, control_generation: 6 }) }))
+    await waitFor(() => expect(api.runRoomPost).toHaveBeenCalledWith(expect.objectContaining({
+      body: 'review the tests', control_generation: 6, control_session_id: expect.any(String),
+    })))
+    expect(api.runRoomPost).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(box).toHaveProperty('value', ''))
+  })
+
+  it('does not turn a send into a suggestion when another member wins the Standard lease', async () => {
+    vi.mocked(api.runRoomPost).mockClear()
+    open({ member_id: bob.id, controller_member_id: '' }, 'session')
+    attached()
+    const socket = StubSocket.last()
+    const box = screen.getByRole('textbox', { name: 'Message the agent' })
+    fireEvent.click(box)
+    expect(socket.frames().at(-1)).toEqual({ type: 'control', write: true, request_id: 1 })
+    fireEvent.change(box, { target: { value: 'keep this draft' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    act(() => useStore.getState().applyRunController('run_1', bob.id))
+    const chat = within(box.closest<HTMLElement>('[role="tabpanel"]')!)
+    expect((await chat.findByRole('alert')).textContent).toContain('Nothing was sent. Your draft was kept.')
+    expect(box).toHaveProperty('value', 'keep this draft')
+    expect(screen.getByText(/^Sends a suggestion/).className).not.toContain('sr-only')
+    expect(api.runRoomPost).not.toHaveBeenCalled()
+    await userEvent.click(box)
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(box).toHaveProperty('value', ''))
+    expect(socket.frames().slice(1)).toHaveLength(1)
+    expect(api.runRoomPost).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(api.runRoomPost).mock.lastCall![0]).not.toHaveProperty('control_generation')
+  })
+
   it('sends on Enter and carries the lease the viewer holds', async () => {
     open({}, 'session')
     attached(true)
@@ -1755,9 +1847,9 @@ describe('the session composer', () => {
     expect(useStore.getState().route.name).toBe('board')
   })
 
-  it('says a message waits for delivery when the viewer does not control the run', () => {
-    open({}, 'session')
-    expect(screen.getByText('Delivers in 45 s unless the controller decides sooner.')).toBeDefined()
+  it('says a message waits for delivery when another member controls the run', () => {
+    open({ controller_member_id: bob.id }, 'session')
+    expect(screen.getByText('Sends a suggestion. Delivers in 45 s unless the controller decides sooner.')).toBeDefined()
   })
 
   it('shows a failed send at the composer and keeps the draft', async () => {

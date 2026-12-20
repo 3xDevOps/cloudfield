@@ -15,6 +15,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/connection"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -22,6 +24,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/operator"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/serverunit"
@@ -47,16 +51,23 @@ const (
 )
 
 type Config struct {
-	Addr        string // default ":2222"
-	HostKeyPath string // <data>/ssh/host_ed25519_key; generated on first start if absent
-	Store       store.Store
+	Operator *operator.Policy
+	// Holds answers for the operator's holds on single sessions; nil
+	// serves a server that has none.
+	Holds            OperatorHolds
+	ConnectionSignIn *connection.SignIns
+	ConnectionAccess func(context.Context, domain.MemberID) bool
+	Addr             string // default ":2222"
+	HostKeyPath      string // <data>/ssh/host_ed25519_key; generated on first start if absent
+	Store            store.Store
 	// RunLimits are the server's flags with the automatic values filled in,
 	// what a run gets when neither an admin nor the launch sets a limit.
-	RunLimits domain.RunLimits
-	Bus       events.Bus
-	Git       GitTransport
-	PTY       PTYAttacher
-	Runs      RunController
+	RunLimits  domain.RunLimits
+	SessionVMs bool
+	Bus        events.Bus
+	Git        GitTransport
+	PTY        PTYAttacher
+	Runs       RunController
 	// Recovered closes once the scheduler recovered the sessions a restart
 	// left, so no waiting launch starts before that.
 	Recovered       <-chan struct{}
@@ -100,6 +111,19 @@ type Config struct {
 	TailnetAddr string
 	// StagingGitUnconfined is reported by server.info: git-view is off.
 	StagingGitUnconfined bool
+	// AssistantMemory is -assistant-memory, announced as
+	// protocol.FeatureAssistantMemory.
+	AssistantMemory bool
+	// AssistantScreens is -assistant-screens while AssistantMemory is on,
+	// announced as protocol.FeatureAssistantScreens.
+	AssistantScreens bool
+	// RewriteMemoryFiles re-renders the member's instruction files from
+	// memory. A Forget or Drop calls it after the purge commits, before it
+	// answers.
+	RewriteMemoryFiles func(ctx context.Context, member domain.MemberID) error
+	// RecordScreens appends screen items to the member's Assistant
+	// conversation, replacing the chips of the rule requests they name.
+	RecordScreens func(ctx context.Context, member domain.MemberID, screens []protocol.Screen) error
 
 	// MergedDir receives the home of each member a merge absorbs, in
 	// <MergedDir>/<merge id>/home (<data>/merged). Empty leaves homes in
@@ -113,6 +137,22 @@ type Config struct {
 	// member who is no admin, and a connector authorized by signing in
 	// with it act as that member. False refuses both.
 	EdgeReviewer bool
+	// CarryAnswers is whether the assistant-carry-answers option takes
+	// effect: off, the setup methods are refused and server.info does not
+	// list the feature.
+	CarryAnswers bool
+	// CarryAnswersNote is what server.info says of the option when it is
+	// set but does not take effect.
+	CarryAnswersNote string
+	// Setup is what the setup methods read and write beside their own
+	// record; nil refuses them.
+	Setup SetupWiring
+	// AssistantActions is the server's assistant-actions option; a handler
+	// serves what it adds for the Assistant only with it on.
+	AssistantActions bool
+	// AwakeSettings is the server's awake-settings option: without it the
+	// settings for sessions awake at once are neither read nor changed.
+	AwakeSettings bool
 	// Name is the server's host name, as its edge refusals name it.
 	Name string
 
@@ -129,6 +169,16 @@ type Config struct {
 	// Services carries the team-feature service seams; see services.go.
 	// Each nil field disables its methods with CodeUnavailable.
 	Services Services
+	// Carry holds carried sessions' lifts and requests; nil, its methods
+	// answer CodeUnavailable.
+	Carry *carry.Service
+	// CarryAnswersOn reports whether assistant-carry-answers is on; nil is
+	// off, and the assistant.carry methods answer CodeUnavailable.
+	CarryAnswersOn func(context.Context) bool
+	// ReleaseHeldTree releases member's held pushes in the session tree
+	// rooted at root, once carry.set left it no longer carried, and has the
+	// push path read their sessions again; nil releases none.
+	ReleaseHeldTree func(ctx context.Context, member domain.MemberID, root domain.RunID) error
 	// HostStreams takes each tunnel stream a host opens from a VM: it
 	// accepts or rejects nc. Nil refuses them.
 	HostStreams func(ctx context.Context, host domain.HostID, nc ssh.NewChannel)
@@ -150,6 +200,10 @@ type Config struct {
 	// re-checks its authorization; zero means defaultRevalidateInterval.
 	// Unexported test knob.
 	revalidateInterval time.Duration
+	// ownCloseLimit bounds how long a connection whose own request ends its
+	// sign-in stays open for that reply; zero means defaultOwnCloseLimit.
+	// Unexported test knob.
+	ownCloseLimit time.Duration
 	// prSearchEvery is how often a session's pull requests are searched
 	// for at most; zero means defaultPRSearchEvery. Unexported test knob.
 	prSearchEvery time.Duration
@@ -161,9 +215,11 @@ type Config struct {
 }
 
 type Server struct {
-	cfg Config
+	connectionTabs map[string]connectionTab
+	cfg            Config
 	// homeLockLookups holds each member's *ctxlock.Mutex for home.locks.
 	homeLockLookups sync.Map
+	carryAsks       carryAskLocks
 	// revisions holds the checkout reads Needs you shares.
 	revisions revisionReads
 	// landedRefreshed holds, under landedMu, when a close check last
@@ -246,7 +302,13 @@ type Server struct {
 	// launchPass keeps passes over the waiting launches from overlapping.
 	launchPass sync.Mutex
 	// launchRoom carries RoomAppeared to DispatchWaitingLaunches.
-	launchRoom   chan struct{}
+	launchRoom chan struct{}
+	// resumeWaits are the resumes that wait for an awake session, and
+	// resumeTrying holds, per session, what closes when the try under way
+	// of its wait is over. resumeMu guards both and is held over no call.
+	resumeMu     sync.Mutex
+	resumeWaits  map[domain.RunID]*resumeWait
+	resumeTrying map[domain.RunID]chan struct{}
 	launchKeysMu sync.Mutex
 	launchKeys   map[launchKey]*launchKeyLock
 
@@ -272,8 +334,24 @@ type Server struct {
 	// Expanded control frames retain their slot through dispatch/response.
 	controlFrames map[domain.MemberID]struct{}
 	closed        bool
-	baseCtx       context.Context
-	baseCancel    context.CancelFunc
+	// hostLinks counts the connections in conns that are worker hosts'
+	// links, localCalls the in-process calls under way, and lastUse is when
+	// a member's connection or call last began or ended. quiet, set while
+	// the server is closed to clients (CloseToClients), holds each new
+	// connection until it is closed: held counts those, arrived records
+	// that one came, or a call, and stopping that the server stays closed
+	// (KeepClosed). opening counts the connections the edge was told to
+	// send that are not in conns or held yet (EdgeConnOpening).
+	hostLinks  int
+	localCalls int
+	lastUse    time.Time
+	quiet      chan struct{}
+	held       int
+	opening    atomic.Int32
+	arrived    bool
+	stopping   bool
+	baseCtx    context.Context
+	baseCancel context.CancelFunc
 
 	// controlMu lets takeover cancel the displaced transport immediately;
 	// the control service remains the fenced source of truth. Incarnations
@@ -283,13 +361,15 @@ type Server struct {
 	controlAttaches map[string]map[string]controlAttach
 	controlAttachID atomic.Uint64
 	takeovers       takeoverCoordinator
+	draftNow        func() time.Time
+	drives          driveBatches
 	acpViewersMu    sync.Mutex
 	acpViewers      map[domain.RunID]int
 
 	// runSSHConns counts each run's open SSH connections by member, for the
 	// caps claimRunSSH applies.
 	runSSHMu    sync.Mutex
-	runSSHConns map[domain.RunID]map[domain.MemberID]int
+	runSSHConns map[domain.RunID]map[domain.MemberID]runSSHCount
 
 	// hosts is what the server knows of its hosts' links.
 	hosts *hostRegistry
@@ -330,6 +410,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.revalidateInterval <= 0 {
 		cfg.revalidateInterval = defaultRevalidateInterval
 	}
+	if cfg.ownCloseLimit <= 0 {
+		cfg.ownCloseLimit = defaultOwnCloseLimit
+	}
 	if cfg.prSearchEvery <= 0 {
 		cfg.prSearchEvery = defaultPRSearchEvery
 	}
@@ -354,10 +437,12 @@ func New(cfg Config) (*Server, error) {
 		syncChannels:     make(map[domain.MemberID]int),
 		controlFrames:    make(map[domain.MemberID]struct{}),
 		controlAttaches:  make(map[string]map[string]controlAttach),
-		runSSHConns:      make(map[domain.RunID]map[domain.MemberID]int),
+		runSSHConns:      make(map[domain.RunID]map[domain.MemberID]runSSHCount),
 		prSearched:       make(map[domain.RunID]bool),
 		baseCtx:          context.Background(),
 		launchRoom:       make(chan struct{}, 1),
+		resumeWaits:      make(map[domain.RunID]*resumeWait),
+		resumeTrying:     make(map[domain.RunID]chan struct{}),
 		hosts:            newHostRegistry(),
 		tailscaledSocket: DefaultTailscaledSocket,
 	}
@@ -536,6 +621,9 @@ func (s *Server) Close() error {
 	s.mu.Lock()
 	if !s.closed {
 		s.closed = true
+		if s.quiet != nil && !s.stopping {
+			close(s.quiet)
+		}
 		cancel = s.baseCancel
 		if s.ln != nil {
 			_ = s.ln.Close()
@@ -570,7 +658,19 @@ func (s *Server) authCtx() context.Context {
 func (s *Server) trackConn(c net.Conn) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
+	if o, ok := c.(interface{ EdgeConnCounted() }); ok {
+		o.EdgeConnCounted()
+	}
+	for s.quiet != nil && !s.closed && !s.stopping {
+		held := s.quiet
+		s.arrived = true
+		s.held++
+		s.mu.Unlock()
+		<-held
+		s.mu.Lock()
+		s.held--
+	}
+	if s.closed || s.stopping {
 		return false
 	}
 	s.conns[c] = struct{}{}
@@ -580,6 +680,9 @@ func (s *Server) trackConn(c net.Conn) bool {
 func (s *Server) untrackConn(c net.Conn) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, bound := s.connIdentities[c]; bound {
+		s.lastUse = time.Now()
+	}
 	delete(s.conns, c)
 	delete(s.connIdentities, c)
 }
@@ -651,9 +754,10 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfi
 		slog.Info("sshd: identity revoked during handshake; dropping connection", "member", id.member, "error", err)
 		return
 	}
-	connCtx = context.WithValue(context.WithValue(connCtx, connIdentityKey{}, id), ownConnKey{}, c)
+	marks := &ownClose{abort: abortConn, after: s.cfg.ownCloseLimit}
+	connCtx = context.WithValue(context.WithValue(context.WithValue(connCtx, connIdentityKey{}, id), ownConnKey{}, c), ownCloseKey{}, marks)
 	if id.device != "" {
-		s.spawn(func() { s.watchDevice(connCtx, id, abortConn) })
+		s.spawn(func() { s.watchDevice(connCtx, id, marks, abortConn) })
 	}
 	member := id.member
 
@@ -672,6 +776,7 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfi
 		}
 	})
 
+	var forwards runForwards
 	for nc := range chans {
 		switch nc.ChannelType() {
 		case "session":
@@ -681,7 +786,7 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfi
 				rejectDirectTCPIP(nc, ssh.Prohibited, perr.Message)
 				continue
 			}
-			s.spawn(func() { s.handleDirectTCPIP(connCtx, member, nc) })
+			s.spawn(func() { s.handleDirectTCPIP(connCtx, member, nc, &forwards) })
 		default:
 			_ = nc.Reject(ssh.UnknownChannelType, "unsupported channel type")
 		}

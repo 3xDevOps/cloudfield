@@ -350,12 +350,14 @@ func TestAgentListDescribesSharedAccountLaunches(t *testing.T) {
 	}
 	install(owner.ID, "claude", "mybot")
 	install(grantee.ID, "codex", "ownbot")
-	// The owner's pi links outside the directories a borrowed installation
-	// mounts, so the grantee cannot run it on the owner's account.
 	ownerHome, err := homes.Path(owner.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A nonempty file can hold MCP credentials but no shareable login.
+	writeFixture(t, ownerHome, ".claude/.credentials.json", `{"mcpOAuth":{}}`)
+	// The owner's pi links outside the directories a borrowed installation
+	// mounts, so the grantee cannot run it on the owner's account.
 	if err = os.MkdirAll(filepath.Join(ownerHome, "tools"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +432,7 @@ func TestAgentListDescribesSharedAccountLaunches(t *testing.T) {
 		"codex": {Name: "codex", DisplayName: "Codex", Glyph: "codex", Source: "shipped", Installed: true, Executable: "codex",
 			Enhanced: "adapter", AssistantSideQuestions: true, DefaultMode: "tui", EnhancedDefault: true, EffortLevels: levels("codex")},
 		"ownbot": {Name: "ownbot", DisplayName: "ownbot", Glyph: "custom", Source: "member", Installed: true, Executable: "ownbot",
-			Enhanced: "none", DefaultMode: "tui", OwnAccountOnly: true},
+			Enhanced: "none", AssistantSideQuestions: true, DefaultMode: "tui", OwnAccountOnly: true},
 		"omp": {Name: "omp", DisplayName: "oh-my-pi", Glyph: "omp", Source: "shipped", Installed: false, Executable: "omp",
 			Enhanced: "native", Switchable: true, SideQuestions: true, StandardSideQuestions: true, DefaultMode: "tui", EnhancedDefault: true, Unavailable: refusal, EffortLevels: levels("omp")},
 	} {

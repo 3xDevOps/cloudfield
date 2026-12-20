@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
@@ -29,6 +31,15 @@ type countingCaller struct {
 	mu    sync.Mutex
 	runs  map[string]int
 	owner string
+	// title, when set, is run-1's title.
+	title string
+	// entered and release, when set, hold each read of testRead: it sends
+	// on entered, then waits for release to close, or for the call's end,
+	// which stopping the socket brings.
+	entered chan struct{}
+	release chan struct{}
+	// serve, when set, answers the calls it reports handled.
+	serve func(method string, params json.RawMessage) (json.RawMessage, *protocol.Error, bool)
 }
 
 func (c *countingCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
@@ -37,10 +48,25 @@ func (c *countingCaller) Call(ctx context.Context, method string, params json.Ra
 		c.runs = map[string]int{}
 	}
 	c.runs[method+" "+string(params)]++
-	owner := c.owner
+	owner, title, entered, release, serve := c.owner, cmp.Or(c.title, "Fix login"), c.entered, c.release, c.serve
 	c.mu.Unlock()
+	if serve != nil {
+		if result, rpcErr, handled := serve(method, params); handled {
+			return result, rpcErr
+		}
+	}
+	if method == testRead && entered != nil {
+		select {
+		case entered <- struct{}{}:
+		case <-ctx.Done():
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	}
 	if method == protocol.MethodRunGet && owner != "" {
-		return json.RawMessage(`{"run":{"id":"run-1","member_id":"` + owner + `","workspace_id":"ws-1","title":"Fix login"}}`), nil
+		return json.RawMessage(`{"run":{"id":"run-1","member_id":"` + owner + `","workspace_id":"ws-1","title":"` + title + `"}}`), nil
 	}
 	return c.actionServer.Call(ctx, method, params)
 }
@@ -63,10 +89,18 @@ type cardWorld struct {
 	svc    *Service
 	sock   string
 	stop   func()
+	// access is the server's assistant-access option.
+	access bool
+	// actions is the server's assistant-actions option.
+	actions bool
 	// faults and host, set before a restart, replace the store's reads and
 	// the host of the next service.
 	faults *faultyStore
-	host   Host
+	// wrap, set before a restart, wraps the store of the next service.
+	wrap func(Store) Store
+	// bus, set before a restart, is the next service's bus.
+	bus  events.Bus
+	host Host
 }
 
 // faultyStore fails the next failCards lists of cards, and every read of
@@ -133,12 +167,15 @@ func (w *cardWorld) start() {
 		w.faults.Store = w.db
 		st = w.faults
 	}
+	if w.wrap != nil {
+		st = w.wrap(st)
+	}
 	host := w.host
 	if host == nil {
 		host = &fakeHost{}
 	}
 	w.svc = New(Config{Dir: filepath.Join(w.dir, "assistant"), Store: st, Host: host,
-		Caller: func(domain.MemberID) tools.Caller { return w.caller }})
+		Caller: func(domain.MemberID) tools.Caller { return w.caller }, Access: w.access, Actions: w.actions, Bus: w.bus})
 	if err := w.svc.Resume(w.t.Context()); err != nil {
 		w.t.Fatal(err)
 	}
@@ -315,6 +352,35 @@ func TestCardClaimedWhenTheServerStoppedFailsAndNeverRuns(t *testing.T) {
 	}
 }
 
+// TestStopOnAnApprovedCardEndsItBeforeItsClaim: a Stop on an approved card
+// ends it stopped, and nothing runs it, a restart's recovery included.
+func TestStopOnAnApprovedCardEndsItBeforeItsClaim(t *testing.T) {
+	w := newCardWorld(t)
+	c := w.leaveCard()
+	if ok, err := w.db.MoveAssistantCard(t.Context(), w.member, c.ID, []string{protocol.AssistantCardPending}, store.AssistantCardMove{State: protocol.AssistantCardApproved, Decided: true}); err != nil || !ok {
+		t.Fatalf("approve = %v, %v", ok, err)
+	}
+	const why = "Stopped: you pressed Stop steps."
+	if ok, err := w.svc.StopApproved(t.Context(), w.member, c.ID, why); err != nil || !ok {
+		t.Fatalf("Stop on the approved card = %v, %v, want stopped", ok, err)
+	}
+	if ok, err := w.svc.StopApproved(t.Context(), w.member, c.ID, why); err != nil || ok {
+		t.Fatalf("second Stop = %v, %v, want nothing to stop", ok, err)
+	}
+	w.restart()
+	row := w.settled(c.ID)
+	if row.State != protocol.AssistantCardFailed || row.Error != why {
+		t.Fatalf("card after a restart = %+v, want failed: %s", row, why)
+	}
+	if n := w.caller.kills(); n != 0 {
+		t.Fatalf("run.kill ran %d times, want never", n)
+	}
+	got := actions(t, w.svc, w.m())
+	if len(got) != 1 || len(got[0]) != 1 || got[0][0].ConfirmationID != c.ID || got[0][0].Outcome != protocol.AssistantActionFailed || got[0][0].Error != why {
+		t.Fatalf("records = %+v, want the card ended stopped", got)
+	}
+}
+
 func TestCardWhoseTargetChangedFailsWithItsNewState(t *testing.T) {
 	w := newCardWorld(t)
 	c := w.leaveCard()
@@ -366,7 +432,7 @@ func TestResetWithdrawsOpenCards(t *testing.T) {
 	c := w.leaveCard()
 	m := w.m()
 	m.op.Lock()
-	err := w.svc.resetLocked(t.Context(), m)
+	err := w.svc.resetLocked(t.Context(), m, ReplaceNewConversation)
 	m.op.Unlock()
 	if err != nil {
 		t.Fatal(err)
@@ -652,7 +718,7 @@ func TestResetAndSettingsDoNotWaitOnEachOther(t *testing.T) {
 		go func() {
 			m.op.Lock()
 			defer m.op.Unlock()
-			done <- w.svc.resetLocked(t.Context(), m)
+			done <- w.svc.resetLocked(t.Context(), m, ReplaceNewConversation)
 		}()
 		go func() {
 			_, err := w.svc.SetSettings(t.Context(), w.member, protocol.AssistantSettingsParams{AutoApprove: &on})

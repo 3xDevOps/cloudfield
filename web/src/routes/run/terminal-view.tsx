@@ -21,6 +21,7 @@ import { ControlButton } from '@/routes/terminal/control-button'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { useSelf } from '@/store/hooks'
+import { useParks } from '@/store/parks'
 import { shellEnded } from '@/store/terminal'
 import type { DevTerminal } from '@/lib/development-types'
 import type { RunRecord } from '@/store/runs'
@@ -32,6 +33,7 @@ function Presence({ run, agent, watching }: { run: RunRecord; agent: AgentTermin
   const narrow = useMediaQuery('(max-width: 399px)')
   const { state } = agent.session
   const ended = endedStatuses.includes(run.status)
+  const parks = useParks(run)
   const sandbox = run.sandbox?.state === 'ending'
     ? 'Closing · read-only'
     : ended
@@ -39,7 +41,7 @@ function Presence({ run, agent, watching }: { run: RunRecord; agent: AgentTermin
       : run.sandbox?.state === 'starting'
         ? 'Sandbox starting'
         : run.sandbox?.state === 'releasing'
-          ? 'Freeing the sandbox'
+          ? parks?.incomplete ? 'Checkout not parked yet' : 'Freeing the sandbox'
           : run.sandbox?.state === 'none' && 'No sandbox'
   const showConnection = !agent.starting && !sandbox && state.connection !== 'live'
   // Without a sandbox there is no terminal to control.
@@ -181,7 +183,7 @@ export function TerminalView({ run, agent, shells, onCaptures }: {
       )}
       {/* A Standard session's main view, with no message box to hold a refused Resume or offer one. */}
       <div className="flex shrink-0 flex-col gap-2 px-3 pt-tab-2 empty:hidden">
-        {!run.acp && <DraftFailure runID={run.id} failure={resumeError} />}
+        {!run.acp && <DraftFailure runID={run.id} failure={resumeError} compact />}
         <SleepCallout run={run} noComposer={!run.acp} />
       </div>
       <div className="relative min-h-0 flex-1">

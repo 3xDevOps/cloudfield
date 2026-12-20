@@ -124,6 +124,10 @@ export interface AssistantSlice {
   assistantFocus: boolean
   /** Bumped by a new conversation so the stream reconnects from sequence 0. */
   assistantGeneration: number
+  /** The server's sentence once a read refused because the conversation cannot be read, until a new conversation or a stream the server opens. */
+  assistantUnreadable: string | null
+  setAssistantUnreadable: (sentence: string) => void
+  clearAssistantUnreadable: () => void
   /** Run notices from the assistant that arrived while the panel was closed. */
   assistantNotices: number
   noteAssistantNotice: () => void
@@ -138,6 +142,9 @@ export interface AssistantSlice {
   notePreferenceUndo: () => void
   setAssistantOpen: (open: boolean) => void
   setAssistantCard: (card: string | null) => void
+  /** Running drive cards whose Stop the conversation shows in sight, so the dock offers none. */
+  driveStopsInView: string[]
+  setDriveStopInView: (card: string, inView: boolean) => void
   setAssistantWidth: (width: number) => void
   setAssistantStatus: (status: AssistantStatus) => void
   setAssistantStatusError: (error: string | null) => void
@@ -183,6 +190,9 @@ export const createAssistantSlice: SliceCreator<AssistantSlice> = (set, get) => 
   assistantPageRemoved: false,
   assistantFocus: false,
   assistantGeneration: 0,
+  assistantUnreadable: null,
+  setAssistantUnreadable: (assistantUnreadable) => set({ assistantUnreadable }),
+  clearAssistantUnreadable: () => set((s) => (s.assistantUnreadable === null ? s : { assistantUnreadable: null })),
   assistantNotices: 0,
   noteAssistantNotice: () => set((s) => (s.assistantOpen ? s : { assistantNotices: s.assistantNotices + 1 })),
   assistantConfirmAutoApprove: false,
@@ -193,6 +203,12 @@ export const createAssistantSlice: SliceCreator<AssistantSlice> = (set, get) => 
   notePreferenceUndo: () => set((s) => ({ preferenceUndos: s.preferenceUndos + 1 })),
   setAssistantOpen: (assistantOpen) => set(assistantOpen ? { assistantOpen, assistantNotices: 0 } : { assistantOpen }),
   setAssistantCard: (assistantCard) => set({ assistantCard }),
+  driveStopsInView: [],
+  setDriveStopInView: (card, inView) => set((s) => {
+    const listed = s.driveStopsInView.includes(card)
+    if (listed === inView) return s
+    return { driveStopsInView: inView ? [...s.driveStopsInView, card] : s.driveStopsInView.filter((id) => id !== card) }
+  }),
   setAssistantWidth: (width) => set({ assistantWidth: clampAssistantWidth(width) }),
   setAssistantStatus: (assistantStatus) =>
     set({ assistantStatus, assistantStatusError: null, assistantConfirmations: assistantStatus.confirmations ?? [] }),
@@ -253,7 +269,7 @@ export const createAssistantSlice: SliceCreator<AssistantSlice> = (set, get) => 
   restartAssistantConversation: () =>
     set((s) => {
       const { [assistantSessionID]: _dropped, ...rest } = s.acpSessions
-      return { acpSessions: rest, assistantConfirmations: [], assistantAttempt: null, assistantSending: false, assistantStopping: false, assistantError: null, assistantGeneration: s.assistantGeneration + 1 }
+      return { acpSessions: rest, assistantConfirmations: [], assistantAttempt: null, assistantSending: false, assistantStopping: false, assistantError: null, assistantUnreadable: null, assistantGeneration: s.assistantGeneration + 1 }
     }),
   resetAssistant: () => {
     get().restartAssistantConversation()

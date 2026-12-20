@@ -8,6 +8,9 @@ import "github.com/3xDevOps/cloudfield/internal/fallback"
 // Each interface is declared in the file of the feature that owns it, so
 // features extend this seam set without contending for one file.
 type Services struct {
+	// Wake stops the turns the Assistant started on its own; nil with
+	// assistant-wake off.
+	Wake WakeCanceller
 	// Approvals is the presence roster ().
 	Approvals ApprovalService
 	// Overlaps is the cross-run file overlap index ().
@@ -53,8 +56,18 @@ type Services struct {
 	GitHub GitHubService
 	// GitHubOAuth manages browser authorization for the caller's native gh account.
 	GitHubOAuth GitHubOAuthController
+	// Carry is the carry facts and requests of confined sessions; nil
+	// confines none.
+	Carry CarryRuns
+	// ForgeWrite opens and merges a confined session's pull request with its
+	// home member's login.
+	ForgeWrite ForgeWriter
+	// CarryCI keeps a workspace admin's statement of whether GitHub Actions
+	// in a repository may write.
+	CarryCI CarryCIStatement
 	// Assistant hosts each member's built-in assistant.
-	Assistant AssistantService
+	Assistant   AssistantService
+	Connections *ConnectionService
 	// Push notifies a run's owner on their subscribed devices.
 	Push PushService
 	// Slack is the server's Slack bot, which members link their Slack
@@ -73,4 +86,8 @@ type Services struct {
 	Dictation DictationService
 	// Questions keeps the questions sessions ask their owners.
 	Questions QuestionService
+	// MemberRules keeps each member's rules for the Rules page.
+	MemberRules MemberRuleService
+	// Log reads the running server's own log, redacted as it was written.
+	Log LogReader
 }

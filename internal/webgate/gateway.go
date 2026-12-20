@@ -101,6 +101,7 @@ func New(cfg Config) (*Gateway, error) {
 	g.HandleFunc("GET /api/v1/run/{run}/patch", g.handlePatch)
 	g.HandleFunc("GET /api/runs/{run}/terminal-history", g.handleHistory)
 	g.HandleFunc("POST /api/runs/{run}/terminal-history", g.handleHistoryForm)
+	g.HandleFunc("POST /api/runs/{run}/parks/{checkout}/{manifest}", g.handleParkExport)
 	g.HandleFunc("GET /api/v1/disk", g.handleDisk)
 	g.HandleFunc("GET /api/v1/capabilities", g.handleCapabilities)
 	g.HandleFunc("GET /ws/events", g.handleEvents)
@@ -175,6 +176,10 @@ func (g *Gateway) TLS(cfg *tls.Config) {
 	g.srv.TLSConfig = cfg
 	g.tls = true
 }
+
+// Handler makes every later Serve answer with h, a composer's handler
+// that wraps this gateway.
+func (g *Gateway) Handler(h http.Handler) { g.srv.Handler = h }
 
 func (g *Gateway) Serve(ln net.Listener) {
 	g.mu.Lock()

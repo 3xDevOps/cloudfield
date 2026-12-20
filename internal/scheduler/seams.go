@@ -54,8 +54,16 @@ type GitEngine interface {
 	// ReopenRunCheckout gives a session made before its checkouts again:
 	// each one still there as it is, or else a new one at its branch tip.
 	// DropReopenedCheckout removes the ones it made new.
-	ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, copyObjects bool) (gitengine.Reopened, error)
+	ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, copyObjects, carried bool, resetAfter string) (gitengine.Reopened, error)
 	DropReopenedCheckout(ctx context.Context, reopened gitengine.Reopened) error
+	// ReoriginRunCheckout gives run's checkouts still on disk the origins a
+	// reopen would.
+	ReoriginRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, carried bool, resetAfter string) error
+	// TakeCheckoutReset returns, once, what the last reset of key's
+	// checkout after a confined sandbox did.
+	TakeCheckoutReset(key domain.RunID) (guest.Reset, error)
+	// KeptCheckoutOf reports a checkout a reopen would keep.
+	KeptCheckoutOf(key domain.RunID) (gitengine.KeptRunCheckout, error)
 	// CreateSpareCheckoutAt is CreateRunCheckoutAt for a spare session,
 	// which has no branch in the workspace's repository until a launch
 	// claims it.
@@ -67,6 +75,7 @@ type GitEngine interface {
 	// CreateNamedRunCheckoutAt is CreateRunCheckoutAt on exactly the
 	// branch a person named at launch (gitengine.Engine.CreateNamedRunCheckoutAt).
 	CreateNamedRunCheckoutAt(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, branch, origin string, copyObjects bool) (checkoutPath, made string, err error)
+	CreateContinuingCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, prefix, working, origin string, copyObjects bool) (checkoutPath, backup string, err error)
 	// CheckLaunchBranch returns the branch name a launch on baseBranch in
 	// ws gives its session, or why it refuses it
 	// (gitengine.Engine.CheckLaunchBranch).
@@ -86,8 +95,15 @@ type GitEngine interface {
 	// ReleaseSpareBranch deletes what spare session run holds in the
 	// repository of ws, the branch of a claim that did not finish included.
 	ReleaseSpareBranch(ctx context.Context, ws domain.WorkspaceID, run domain.RunID) error
+	// CollectCopies has run's working copies commit their files and its
+	// checkout take their commits (gitengine.Engine.CollectCopies).
+	CollectCopies(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity) error
 	CommitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (commit string, err error)
 	PublishRunBranch(ctx context.Context, run domain.RunID) (commit string, err error)
+	// PublishHelperBranch publishes head, which the checkout of session
+	// host holds, as the branch of run, a subsession beside host
+	// (gitengine.Engine.PublishHelperBranch).
+	PublishHelperBranch(ctx context.Context, run, host domain.RunID, head string) (commit string, err error)
 	// PublishKept publishes a kept checkout's commits as checkout cleanup
 	// does, never over a branch a member moved elsewhere or deleted.
 	PublishKept(ctx context.Context, run domain.RunID) error

@@ -274,7 +274,7 @@ func TestInsightsGet(t *testing.T) {
 		{"untitled recent top2", mine.Recent[0].Title, "fix the parser"},
 		{"recent top1", mine.Recent[2], protocol.InsightsRecentRun{RunID: "top1", Title: "title top1", WorkspaceID: string(alpha),
 			Status: "completed", Harness: "claude", CreatedAt: "2026-03-07T18:00:00Z", FinishedAt: "2026-03-07T19:01:00Z",
-			DurationSeconds: 3600, PRURL: "https://github.com/acme/app/pull/top1", PRState: "merged"}},
+			DurationSeconds: 3600, PRURL: "https://github.com/acme/app/pull/1", PRState: "merged"}},
 		{"needs you", mine.NeedsYou, 1},
 		{"coverage", mine.Coverage, protocol.InsightsCoverage{StateTimesSince: "2026-03-07T18:00:30Z", PullRequestsSince: "2026-03-07T19:00:00Z"}},
 

@@ -38,15 +38,22 @@ type fakeRuntime struct {
 	createHook  func()
 	// pauseErr, when set, is what every Pause fails with.
 	pauseErr error
+	// pauseHook, when set, runs as each Pause starts.
+	pauseHook func()
+	// pauseBlock, when set, answers each Pause in the runtime's place.
+	pauseBlock func(context.Context, runtime.ID) error
 	// resumeHook, when set, runs as each Resume starts.
 	resumeHook func()
-	idByName   bool // one id per container name, as the VM runtime gives a session
-	stopErr    error
-	destroyErr error
-	findErr    error
-	waitCalls  int
-	startErr   error
-	waitErr    error
+	// resumeBlock, when set, answers each Resume before the runtime does.
+	resumeBlock func(context.Context, runtime.ID) error
+	idByName    bool // one id per container name, as the VM runtime gives a session
+	stopErr     error
+	destroyErr  error
+	findErr     error
+	findFails   func(key string) bool
+	waitCalls   int
+	startErr    error
+	waitErr     error
 	// waitHook runs at the start of every Wait.
 	waitHook    func()
 	inspectWait time.Duration
@@ -287,10 +294,18 @@ func (r *fakeRuntime) Start(_ context.Context, id runtime.ID) error {
 	return nil
 }
 
-func (r *fakeRuntime) Pause(_ context.Context, id runtime.ID) error {
+func (r *fakeRuntime) Pause(ctx context.Context, id runtime.ID) error {
 	r.mu.Lock()
-	pauseErr := r.pauseErr
+	pauseErr, hook, block := r.pauseErr, r.pauseHook, r.pauseBlock
 	r.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	if block != nil {
+		if err := block(ctx, id); err != nil {
+			return err
+		}
+	}
 	if pauseErr != nil {
 		return pauseErr
 	}
@@ -307,9 +322,17 @@ func (r *fakeRuntime) Pause(_ context.Context, id runtime.ID) error {
 	return nil
 }
 
-func (r *fakeRuntime) Resume(_ context.Context, id runtime.ID) error {
+func (r *fakeRuntime) Resume(ctx context.Context, id runtime.ID) error {
 	if r.resumeHook != nil {
 		r.resumeHook()
+	}
+	r.mu.Lock()
+	block := r.resumeBlock
+	r.mu.Unlock()
+	if block != nil {
+		if err := block(ctx, id); err != nil {
+			return err
+		}
 	}
 	c, err := r.get(id)
 	if err != nil {
@@ -617,6 +640,9 @@ func (r *fakeRuntime) FindByCreationKey(ctx context.Context, key string) (runtim
 	if r.findErr != nil {
 		return "", r.findErr
 	}
+	if r.findFails != nil && r.findFails(key) {
+		return "", errors.New("runtime API unavailable")
+	}
 	for id, c := range r.containers {
 		if c.spec.CreationKey != "" && c.spec.CreationKey == key {
 			return id, nil
@@ -818,6 +844,17 @@ func (a *fakeAttachment) Close() error {
 // fakeGit implements the GitEngine seam with real checkout directories
 // and recorded git operations.
 type fakeGit struct {
+	// helperPublished are the subsession branches published from their
+	// session's checkout, and helperPublishErr what that answers instead.
+	helperPublished  []string
+	helperPublishErr error
+	// onHelperPublish runs as a subsession's branch is published.
+	onHelperPublish func(run, host domain.RunID)
+	// discarded are the runs whose checkout records DiscardRunCheckout
+	// removed: none of them is published by.
+	discarded map[domain.RunID]bool
+	// onDiscard runs as DiscardRunCheckout has removed a run's record.
+	onDiscard func(domain.RunID)
 	// switched is the spare checkouts moved to another base, and
 	// switchErr what that answers instead.
 	switched  []string
@@ -829,6 +866,18 @@ type fakeGit struct {
 	// for, and reopenHook, when set, runs first and its error is the answer.
 	reopened   gitengine.Reopened
 	reopenHook func(context.Context) error
+	// reopenOrigins is the origins the last ReopenRunCheckout was given.
+	reopenOrigins map[domain.WorkspaceID]string
+	// reopenCarried is the carried flag the last reopen or re-origin was given.
+	reopenCarried bool
+	// resetAfter is the resetAfter the last reopen or re-origin was given,
+	// and resetRemoved what TakeCheckoutReset returns, by checkout.
+	resetAfter   string
+	resetRemoved map[domain.RunID]guest.Reset
+	// reorigins counts ReoriginRunCheckout calls.
+	reorigins int
+	// keptCheckouts is what KeptCheckoutOf reports per checkout; absent is not kept.
+	keptCheckouts map[domain.RunID]gitengine.KeptRunCheckout
 
 	mu sync.Mutex
 	// historyErr fails RemoveRunHistory.
@@ -859,7 +908,12 @@ type fakeGit struct {
 	commitHook    func(run domain.RunID, message string) // runs at the top of CommitAll
 	removeHook    func(run domain.RunID)                 // runs at the top of RemoveRunCheckout
 	authors       map[domain.RunID][]domain.GitIdentity
-	signed        map[domain.RunID][]bool
+	// collected are the messages CollectCopies was given, each with
+	// whether CommitAll had committed the run by then; collectHook runs
+	// first.
+	collected   map[domain.RunID][]string
+	collectHook func(ctx context.Context, run domain.RunID)
+	signed      map[domain.RunID][]bool
 	// commitBudget and publishBudget are the time the last CommitAll and
 	// PublishRunBranch had left before their deadlines.
 	commitBudget  time.Duration
@@ -919,6 +973,10 @@ func (g *fakeGit) CreateNamedRunCheckoutAt(ctx context.Context, ws domain.Worksp
 	defer g.mu.Unlock()
 	g.branches[run] = branch
 	return checkout, branch, nil
+}
+
+func (g *fakeGit) CreateContinuingCheckout(ctx context.Context, ws domain.WorkspaceID, run domain.RunID, baseCommit, baseBranch, prefix, working, origin string, copyObjects bool) (string, string, error) {
+	return g.CreateRunCheckoutAt(ctx, ws, run, baseCommit, baseBranch, prefix, "", origin, copyObjects)
 }
 
 func (g *fakeGit) CheckLaunchBranch(_ context.Context, _ domain.WorkspaceID, _, name string) (string, error) {
@@ -1032,10 +1090,33 @@ func (g *fakeGit) CreateRunCheckoutAt(_ context.Context, ws domain.WorkspaceID, 
 	return path, branch, nil
 }
 
+func (g *fakeGit) ReoriginRunCheckout(_ context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, carried bool, resetAfter string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.reopenOrigins, g.reopenCarried, g.resetAfter = maps.Clone(origins), carried, resetAfter
+	g.reorigins++
+	return nil
+}
+
+func (g *fakeGit) TakeCheckoutReset(key domain.RunID) (guest.Reset, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	reset := g.resetRemoved[key]
+	delete(g.resetRemoved, key)
+	return reset, nil
+}
+
+func (g *fakeGit) KeptCheckoutOf(key domain.RunID) (gitengine.KeptRunCheckout, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.keptCheckouts[key], nil
+}
+
 // ReopenRunCheckout reuses a checkout CreateRunCheckoutAt left, and makes
 // any other new at the branch tip.
-func (g *fakeGit) ReopenRunCheckout(ctx context.Context, run *domain.Run, _ map[domain.WorkspaceID]string, _ bool) (gitengine.Reopened, error) {
+func (g *fakeGit) ReopenRunCheckout(ctx context.Context, run *domain.Run, origins map[domain.WorkspaceID]string, _, carried bool, resetAfter string) (gitengine.Reopened, error) {
 	g.mu.Lock()
+	g.reopenOrigins, g.reopenCarried, g.resetAfter = maps.Clone(origins), carried, resetAfter
 	hook := g.reopenHook
 	g.mu.Unlock()
 	if hook != nil {
@@ -1094,6 +1175,22 @@ func (g *fakeGit) originFor(run domain.RunID) string {
 	return g.origins[run]
 }
 
+func (g *fakeGit) CollectCopies(ctx context.Context, run domain.RunID, message string, _ domain.GitIdentity) error {
+	g.mu.Lock()
+	hook := g.collectHook
+	g.mu.Unlock()
+	if hook != nil {
+		hook(ctx, run)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.collected == nil {
+		g.collected = map[domain.RunID][]string{}
+	}
+	g.collected[run] = append(g.collected[run], fmt.Sprintf("%s (after %d commits)", message, len(g.commits[run])))
+	return nil
+}
+
 func (g *fakeGit) CommitAll(ctx context.Context, run domain.RunID, message string, author domain.GitIdentity, signingKey []byte) (string, error) {
 	if g.commitHook != nil {
 		g.commitHook(run, message)
@@ -1119,6 +1216,25 @@ func (g *fakeGit) commitSignings(run domain.RunID) []bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return slices.Clone(g.signed[run])
+}
+
+func (g *fakeGit) PublishHelperBranch(_ context.Context, run, host domain.RunID, head string) (string, error) {
+	g.mu.Lock()
+	hook := g.onHelperPublish
+	g.mu.Unlock()
+	if hook != nil {
+		hook(run, host)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.helperPublishErr != nil {
+		return "", g.helperPublishErr
+	}
+	if g.discarded[run] {
+		return "", fmt.Errorf("gitengine: session metadata not found for %s", run)
+	}
+	g.helperPublished = append(g.helperPublished, fmt.Sprintf("%s from %s at %s", run, host, head))
+	return head, nil
 }
 
 func (g *fakeGit) PublishRunBranch(ctx context.Context, run domain.RunID) (string, error) {
@@ -1189,6 +1305,16 @@ func (g *fakeGit) RemoveRunCheckout(_ context.Context, run domain.RunID) error {
 func (g *fakeGit) CheckUncarried(context.Context, domain.RunID) error { return nil }
 
 func (g *fakeGit) DiscardRunCheckout(_ context.Context, run domain.RunID) error {
+	g.mu.Lock()
+	if g.discarded == nil {
+		g.discarded = map[domain.RunID]bool{}
+	}
+	g.discarded[run] = true
+	hook := g.onDiscard
+	g.mu.Unlock()
+	if hook != nil {
+		hook(run)
+	}
 	return os.RemoveAll(g.checkoutPath(run))
 }
 

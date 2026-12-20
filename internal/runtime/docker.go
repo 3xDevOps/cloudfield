@@ -155,6 +155,7 @@ func (d *Docker) Create(ctx context.Context, spec Spec) (ID, error) {
 		}
 	}
 	switch {
+	case spec.Offline:
 	case spec.Egress:
 		if _, err := d.ensureNetwork(ctx, EgressNetwork, true); err != nil {
 			return "", err
@@ -369,7 +370,10 @@ func (d *Docker) containerConfig(spec Spec, containerRuntime string) (*container
 	}
 
 	networkMode := d.networkMode
-	if spec.Egress {
+	switch {
+	case spec.Offline:
+		networkMode = "none"
+	case spec.Egress:
 		networkMode = EgressNetwork
 	}
 	initEnabled := true
@@ -934,6 +938,10 @@ func (d *Docker) Stop(ctx context.Context, id ID, grace time.Duration) error {
 	return nil
 }
 
+// DockerUnreachable reports whether err is a failure to connect to the
+// Docker daemon, whose text names the daemon's socket or address.
+func DockerUnreachable(err error) bool { return client.IsErrConnectionFailed(err) }
+
 // Destroy treats a missing container as success.
 func (d *Docker) Destroy(ctx context.Context, id ID) error {
 	_, err := d.cli.ContainerRemove(ctx, string(id), client.ContainerRemoveOptions{
@@ -1053,6 +1061,19 @@ func (d *Docker) Wait(ctx context.Context, id ID) (ExitStatus, error) {
 		}
 		return ExitStatus{Code: int(resp.StatusCode)}, nil
 	}
+}
+
+// SandboxFailure inspects the stopped container, not the state from before
+// Wait. Docker gives the same exit code for a kill and an exit(137).
+func (d *Docker) SandboxFailure(ctx context.Context, id ID, code int) (Failure, error) {
+	info, err := d.waitClient.ContainerInspect(ctx, string(id), client.ContainerInspectOptions{})
+	if err != nil {
+		return Failure{}, dockerWaitError("inspect exit of", id, err)
+	}
+	if st := info.Container.State; st != nil && !st.Running && st.ExitCode == code && st.OOMKilled {
+		return Failure{Reason: fmt.Sprintf("Docker recorded an out-of-memory kill (exit code %d, OOMKilled=true).", code)}, nil
+	}
+	return Failure{Reason: fmt.Sprintf("Docker reported exit code %d. The cause is unknown.", code), CodeOnly: true}, nil
 }
 
 func dockerWaitError(action string, id ID, err error) error {

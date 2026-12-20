@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/shadow"
 )
 
 // assistantCardRetention is how long a decided card is kept after its last
@@ -41,6 +42,24 @@ type AssistantCard struct {
 	CreatedAt time.Time
 	ExpiresAt time.Time
 	UpdatedAt time.Time
+	// AskedAgainAt is when the member asked again for an ended daily card,
+	// zero before; EnqueueAssistantPrompt sets it with the prompt.
+	AskedAgainAt time.Time
+}
+
+// ErrAskAgainEarlier refuses asking again for a card of an earlier
+// conversation than the member's, or from a prompt read before a new one.
+var ErrAskAgainEarlier = errors.New("it is from an earlier conversation; ask the Assistant in your own words")
+
+// AskedAgainError refuses a prompt asking again for a card that was
+// already asked again, at At.
+type AskedAgainError struct {
+	Card string
+	At   time.Time
+}
+
+func (e *AskedAgainError) Error() string {
+	return fmt.Sprintf("card %s was already asked again at %s", e.Card, e.At.UTC().Format(time.RFC3339))
 }
 
 // AssistantCardMove is a card's next state and what it records.
@@ -67,6 +86,9 @@ type AssistantCardStore interface {
 	// from, and reports whether it did. Two moves from the same state race;
 	// one wins.
 	MoveAssistantCard(ctx context.Context, member domain.MemberID, id string, from []string, move AssistantCardMove) (bool, error)
+	// AskedAgainCards maps the newest 200 of member's cards in generation
+	// that were asked again to when.
+	AskedAgainCards(ctx context.Context, member domain.MemberID, generation int64) (map[string]time.Time, error)
 }
 
 func (d *DB) AddAssistantCard(ctx context.Context, c *AssistantCard) error {
@@ -95,13 +117,16 @@ func (d *DB) AddAssistantCard(ctx context.Context, c *AssistantCard) error {
 	return nil
 }
 
-const assistantCardColumns = `id, member_id, generation, method, params, card, origin, state, action_id, result, error, shown_at, decided_at, created_at, expires_at, updated_at`
+const assistantCardColumns = `id, member_id, generation, method, params, card, origin, state, action_id, result, error, shown_at, decided_at, created_at, expires_at, updated_at, asked_again_at`
 
 func scanAssistantCard(row interface{ Scan(...any) error }) (AssistantCard, error) {
 	var c AssistantCard
-	var shown, decided, created, expires, updated int64
+	var shown, decided, created, expires, updated, asked int64
 	err := row.Scan(&c.ID, &c.MemberID, &c.Generation, &c.Method, &c.Params, &c.Card, &c.Origin, &c.State, &c.ActionID, &c.Result, &c.Error,
-		&shown, &decided, &created, &expires, &updated)
+		&shown, &decided, &created, &expires, &updated, &asked)
+	if asked != 0 {
+		c.AskedAgainAt = time.UnixMilli(asked).UTC()
+	}
 	if shown != 0 {
 		c.ShownAt = time.Unix(0, shown).UTC()
 	}
@@ -161,19 +186,30 @@ func (d *DB) MoveAssistantCard(ctx context.Context, member domain.MemberID, id s
 	for _, s := range from {
 		args = append(args, s)
 	}
-	res, err := d.db.ExecContext(ctx,
-		`UPDATE assistant_cards SET state = ?, action_id = COALESCE(NULLIF(?, ''), action_id),
-		   result = COALESCE(NULLIF(?, ''), result), error = COALESCE(NULLIF(?, ''), error),
-		   decided_at = CASE WHEN ? THEN ? ELSE decided_at END, updated_at = ?
-		 WHERE member_id = ? AND id = ? AND state IN (?`+strings.Repeat(", ?", len(from)-1)+`)`, args...)
+	var moved bool
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			`UPDATE assistant_cards SET state = ?, action_id = COALESCE(NULLIF(?, ''), action_id),
+			   result = COALESCE(NULLIF(?, ''), result), error = COALESCE(NULLIF(?, ''), error),
+			   decided_at = CASE WHEN ? THEN ? ELSE decided_at END, updated_at = ?
+			 WHERE member_id = ? AND id = ? AND state IN (?`+strings.Repeat(", ?", len(from)-1)+`)`, args...)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n != 1 {
+			return err
+		}
+		moved = true
+		if as := cardCloses[move.State]; as != "" {
+			return revealPick(ctx, tx, member, shadow.CallItem(id), shadow.Close{As: as, Answer: as, At: time.UnixMilli(now).UTC()})
+		}
+		return nil
+	})
 	if err != nil {
 		return false, fmt.Errorf("store: move assistant card: %w", err)
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("store: move assistant card: %w", err)
-	}
-	return n == 1, nil
+	return moved, nil
 }
 
 func nanos(t time.Time) int64 {
@@ -181,4 +217,51 @@ func nanos(t time.Time) int64 {
 		return 0
 	}
 	return t.UnixNano()
+}
+
+func (d *DB) AskedAgainCards(ctx context.Context, member domain.MemberID, generation int64) (map[string]time.Time, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT id, asked_again_at FROM assistant_cards
+		WHERE member_id = ? AND generation = ? AND asked_again_at <> 0 ORDER BY asked_again_at DESC LIMIT 200`, member, generation)
+	if err != nil {
+		return nil, fmt.Errorf("store: list cards asked again: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	asked := map[string]time.Time{}
+	for rows.Next() {
+		var id string
+		var at int64
+		if err = rows.Scan(&id, &at); err != nil {
+			return nil, fmt.Errorf("store: list cards asked again: %w", err)
+		}
+		asked[id] = time.UnixMilli(at).UTC()
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list cards asked again: %w", err)
+	}
+	return asked, nil
+}
+
+// markAskedAgain marks member's card id asked again at now in tx, for a
+// prompt of generation, unless it was already, which AskedAgainError
+// refuses, or the card or generation is not the member's conversation,
+// which ErrAskAgainEarlier refuses.
+func markAskedAgain(ctx context.Context, tx *sql.Tx, member domain.MemberID, id string, generation, now int64) error {
+	var card, conversation, at int64
+	err := tx.QueryRowContext(ctx, `SELECT generation, asked_again_at, COALESCE((SELECT generation FROM assistant_sessions WHERE member_id = ?), 0)
+		FROM assistant_cards WHERE member_id = ? AND id = ?`, member, member, id).Scan(&card, &at, &conversation)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return ErrNotFound
+	case err != nil:
+		return fmt.Errorf("store: mark assistant card %s asked again: %w", id, err)
+	case card != generation || conversation != generation:
+		return fmt.Errorf("card %s is not asked again: %w", id, ErrAskAgainEarlier)
+	case at != 0:
+		return &AskedAgainError{Card: id, At: time.UnixMilli(at).UTC()}
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE assistant_cards SET asked_again_at = ?, updated_at = ? WHERE member_id = ? AND id = ?`,
+		now, now, member, id); err != nil {
+		return fmt.Errorf("store: mark assistant card %s asked again: %w", id, err)
+	}
+	return nil
 }

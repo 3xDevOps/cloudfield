@@ -323,14 +323,15 @@ jobs:
       - uses: ./.github/actions/bun-cache
         with:
           mode: restore
-      # internal/vmimage's store tests make qcow2 disks. apt-get update exits
-      # 100 when any source answers with an error, such as a 403 from
-      # packages.microsoft.com, so only the install decides.
-      - name: Install qemu-img
+      # internal/vmimage's store tests make qcow2 disks and XFS prepared
+      # disks. apt-get update exits 100 when any source answers with an
+      # error, such as a 403 from packages.microsoft.com, so only the install
+      # decides.
+      - name: Install qemu-img and mkfs.xfs
         run: |
-          command -v qemu-img && exit 0
+          command -v qemu-img && command -v mkfs.xfs && exit 0
           sudo apt-get update -q || echo "::warning::apt-get update failed; installing with the package lists it has"
-          sudo apt-get install -y -q --no-install-recommends qemu-utils
+          sudo apt-get install -y -q --no-install-recommends qemu-utils xfsprogs
       # With the race detector on a pull request too: a race that first
       # shows in the merge queue fails every entry queued behind it.
       - name: Unit tests

@@ -206,13 +206,15 @@ export function ChildRunsSwitch({ value, onChange, enabled, settings, readError,
 }
 
 /** The session's branch name, sent as typed; blank lets the agent name it. */
-export function BranchField({ value, onChange, base, extras, disabled }: {
+export function BranchField({ value, onChange, base, extras, refused, disabled }: {
   value: string
   onChange: (value: string) => void
   /** The branch the session starts from, unknown without a workspace. */
   base: string | undefined
   /** Extra repositories are picked, which keep their automatic names. */
   extras: boolean
+  /** The shown launch refusal is for this name. */
+  refused: boolean
   disabled?: boolean
 }) {
   return (
@@ -221,6 +223,7 @@ export function BranchField({ value, onChange, base, extras, disabled }: {
       <Input
         id="launch-branch"
         aria-describedby="launch-branch-help"
+        aria-invalid={refused || undefined}
         className="font-code placeholder:font-sans"
         placeholder="Leave blank to let the agent name it"
         autoComplete="off"
@@ -230,9 +233,9 @@ export function BranchField({ value, onChange, base, extras, disabled }: {
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
       />
-      <p id="launch-branch-help" className="text-ui-sm text-muted">
-        {base ? <>A new branch off <code className="font-code">{base}</code>, named exactly this.</> : 'A new branch, named exactly as typed.'}
-        {' The agent cannot rename it.'}{extras && ' Extra repos keep automatic names.'}
+      <p id="launch-branch-help" className="text-ui-sm text-muted [overflow-wrap:anywhere]">
+        {value.trim() ? 'Uses this name without adding a prefix.' : base ? <>The agent will name a new branch off <code className="font-code">{base}</code>.</> : 'The agent will name the branch.'}
+        {extras && ' Extra repos keep automatic names.'}
       </p>
     </div>
   )

@@ -128,11 +128,21 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 	if perr != nil {
 		return nil, perr
 	}
+	if p.RunID != "" && domain.RunID(p.RunID) != q.RunID {
+		return nil, invalidParams(fmt.Sprintf("question %s is not a question of session %s", q.ID, p.RunID))
+	}
+	if p.ReplayOnly {
+		return s.dailyAnswerReplay(ctx, member, q, p)
+	}
+	readBy, perr := s.dailyAnswerAuthority(ctx, member, raw, q)
+	if perr != nil {
+		return nil, perr
+	}
 	caller := notAPerson(ctx)
 	if perr = personAnswersRefusal(caller, q); perr != nil {
 		return nil, perr
 	}
-	answer := store.QuestionAnswer{ID: q.ID, OptionID: p.OptionID, Text: p.Text, Version: p.Version, Key: p.IdempotencyKey, By: member, Device: connDevice(ctx)}
+	answer := store.QuestionAnswer{ID: q.ID, OptionID: p.OptionID, Text: p.Text, Version: p.Version, Key: p.IdempotencyKey, By: member, Device: connDevice(ctx), ReadBy: readBy}
 	if caller != "" {
 		// No version means version 1. Pinned to the version judged here: a
 		// replacement before the write raises the version, and the write
@@ -217,7 +227,8 @@ func (s *Server) questionAnswer(ctx context.Context, member domain.MemberID, raw
 }
 
 // intendDelegateAnswer refuses the Assistant a question for a person or
-// one with pictures, a group or a later version, and records its answer to
+// one with pictures or a group, and one with a later version unless a card
+// answers it while assistant-actions is on, and records its answer to
 // any other in delegate_actions as intended before it runs, refusing a
 // second one for the question, and marks a with it. An
 // answer a grant passed names the grant in a.Through; one a person approved
@@ -227,9 +238,14 @@ func (s *Server) intendDelegateAnswer(ctx context.Context, member domain.MemberI
 	if !fromAssistant(ctx) {
 		return nil
 	}
-	if q.Version > 1 {
+	pass, passed := grants.PassOf(ctx)
+	switch {
+	case q.Version > 1 && !s.assistantActions():
 		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 			"%s: question %s has a later version, so the Assistant cannot answer it, even on a card", method, q.ID)}
+	case q.Version > 1 && passed:
+		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
+			"%s: question %s has a later version, so only a card you approve answers it, never a grant", method, q.ID)}
 	}
 	// Pinned to the version judged here: a replacement before the answer
 	// is written raises the version, and the write refuses it.
@@ -239,9 +255,9 @@ func (s *Server) intendDelegateAnswer(ctx context.Context, member domain.MemberI
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": this server keeps no record of the Assistant's answers, so the Assistant cannot answer"}
 	}
 	d := store.DelegateAction{Member: member, NeedKey: domain.QuestionNeed(q.ID), Call: method, At: time.Now()}
-	if p, passed := grants.PassOf(ctx); passed {
-		d.GrantID, d.GrantVersion = p.GrantID, p.GrantVersion
-		a.Through = fmt.Sprintf("Assistant under grant %s v%d", p.GrantID, p.GrantVersion)
+	if passed {
+		d.GrantID, d.GrantVersion, a.OpenOnly = pass.GrantID, pass.GrantVersion, pass.Judged
+		a.Through = fmt.Sprintf("Assistant under grant %s v%d", pass.GrantID, pass.GrantVersion)
 	}
 	held, err := st.IntendDelegateAction(ctx, d)
 	if errors.Is(err, store.ErrDelegateActed) {
@@ -280,7 +296,7 @@ func (s *Server) deliverNeedsInputAnswer(ctx context.Context, member domain.Memb
 	if perr != nil {
 		return perr, true
 	}
-	posted, _, _, perr := s.inject(ctx, rooms, member, protocol.RunInjectParams{RunID: string(q.RunID), Message: text, IdempotencyKey: fmt.Sprintf("question:%s:%d", q.ID, q.ClosedAt.UnixNano())})
+	posted, _, _, perr := s.inject(ctx, rooms, member, protocol.RunInjectParams{RunID: string(q.RunID), Message: text, IdempotencyKey: needsInputPromptKey(q)})
 	if perr != nil {
 		if perr.Code == protocol.CodeInternal {
 			perr.Message += fmt.Sprintf("; the answer may have reached the session, so question %s stays answered: check the session before sending it again", q.ID)
@@ -288,20 +304,33 @@ func (s *Server) deliverNeedsInputAnswer(ctx context.Context, member domain.Memb
 		}
 		return perr, true
 	}
+	perr = needsInputReceipt(q, posted.Receipt, posted.Message.ID, posted.Message.Failure)
+	return perr, posted.Receipt == string(collab.ReceiptNotSent)
+}
+
+// needsInputPromptKey is the idempotency key of the prompt that carries
+// the answer q closed with.
+func needsInputPromptKey(q *store.Question) string {
+	return fmt.Sprintf("question:%s:%d", q.ID, q.ClosedAt.UnixNano())
+}
+
+// needsInputReceipt is the refusal for an answer to q whose prompt,
+// room message id, has receipt; nil when it was sent.
+func needsInputReceipt(q *store.Question, receipt, id string, failure *protocol.RoomMessageFailure) *protocol.Error {
 	why := ""
-	if f := posted.Message.Failure; f != nil {
-		why = f.Code + ": " + f.Message
+	if failure != nil {
+		why = failure.Code + ": " + failure.Message
 	}
-	switch posted.Receipt {
+	switch receipt {
 	case string(collab.ReceiptNotSent):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
-			"%s: the answer did not reach session %s: %s", protocol.MethodQuestionAnswer, q.RunID, cmp.Or(why, "it was not sent"))}, true
+			"%s: the answer did not reach session %s: %s", protocol.MethodQuestionAnswer, q.RunID, cmp.Or(why, "it was not sent"))}
 	case string(collab.ReceiptUncertain):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
 			"%s: the answer may have reached session %s, so question %s stays answered: its delivery, room message %s, is uncertain (%s); check the session before sending it again",
-			protocol.MethodQuestionAnswer, q.RunID, q.ID, posted.Message.ID, cmp.Or(why, "no failure recorded"))}, false
+			protocol.MethodQuestionAnswer, q.RunID, q.ID, id, cmp.Or(why, "no failure recorded"))}
 	}
-	return nil, false
+	return nil
 }
 
 // admitRecipient runs act for the question's recipient: the member in
@@ -312,6 +341,9 @@ func (s *Server) admitRecipient(ctx context.Context, member domain.MemberID, run
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
 	admitted := func(holder control.Snapshot, held bool) error {
+		if perr := s.transcriptRefusal(ctx, member, run); perr != nil {
+			return perr
+		}
 		if held && holder.MemberID != member {
 			return s.controlRefusal(ctx, &controlHeldError{holder: holder.MemberID}, method, run, "the question is theirs to answer")
 		}
@@ -361,6 +393,9 @@ func (s *Server) questionChangeError(ctx context.Context, method string, q, afte
 	case errors.Is(err, store.ErrQuestionRunLive):
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
 			"%s: session %s is live, so question %s may still be answered; answer it instead", method, q.RunID, q.ID)}
+	case errors.Is(err, store.ErrQuestionReaderChanged):
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
+			"Nothing was run: the session that reads an answer to question %s changed after the card was made; ask again for a new card", q.ID)}
 	case errors.Is(err, store.ErrQuestionNoReader):
 		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf(
 			"%s: session %s ended and no session it reports to is live, so nothing would read an answer to question %s; launch a follow-up session with your answer, or dismiss the question", method, q.RunID, q.ID)}
@@ -385,6 +420,9 @@ func (s *Server) questionDismiss(ctx context.Context, member domain.MemberID, ra
 	q, perr := s.question(ctx, method, p.QuestionID)
 	if perr != nil {
 		return nil, perr
+	}
+	if q.InPerson && fromAssistant(ctx) {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + ": question " + q.ID + " is for a person, so the Assistant cannot dismiss it, even on a card; open it in Needs you"}
 	}
 	svc, perr := s.questionService()
 	if perr != nil {

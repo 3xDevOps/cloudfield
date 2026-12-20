@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -77,13 +79,18 @@ func prepareVMHost(ctx context.Context, w io.Writer, baseURL, kernel, dataDir st
 		for _, tool := range missing {
 			packages = append(packages, tool.Package)
 		}
-		if err := step(w, "installing "+strings.Join(packages, " ")+" with apt-get", func() error {
+		installErr := step(w, "installing "+strings.Join(packages, " ")+" with apt-get", func() error {
 			return serversetup.InstallPackages(ctx, packages)
-		}); err != nil {
-			return err
+		})
+		still := serversetup.MissingVMTools()
+		if i := slices.IndexFunc(still, func(tool serversetup.VMTool) bool { return tool.Without == "" }); i >= 0 {
+			return cmp.Or(installErr, fmt.Errorf("apt-get installed %s, and %s is still not on PATH", still[i].Package, still[i].Program))
 		}
-		if still := serversetup.MissingVMTools(); len(still) > 0 {
-			return fmt.Errorf("apt-get installed %s, and %s is still not on PATH", still[0].Package, still[0].Program)
+		if installErr != nil {
+			_, _ = fmt.Fprintln(w, installErr)
+		}
+		for _, tool := range still {
+			_, _ = fmt.Fprintf(w, "%s is not on PATH, so %s\n", tool.Program, tool.Without)
 		}
 	}
 	files := []serversetup.Pinned{serversetup.CloudHypervisor, serversetup.OMPBroker}

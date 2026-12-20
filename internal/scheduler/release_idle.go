@@ -3,14 +3,12 @@ package scheduler
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -33,15 +31,12 @@ const (
 	releasedIdleNote      = "Released this session's sandbox: nobody had used the session since %s. "
 	releasedAskedNote     = "Released this session's sandbox on request. "
 	releasedDueNote       = "Released this session's sandbox: %s. "
-	releasedDiskNote      = "Released this session's sandbox at its disk limit: it held %s. "
 	releasedSavedNote     = "The session stays open, and its work is on branch %s; files git ignores, installed packages and running processes went with the sandbox."
 	releasedKeptNote      = "The session stays open, and keeps its checkout, which holds work branch %s lacks."
 	releasedConnsNote     = " Its open connections were closed."
 	releasedWithdrawnNote = " The request %q was withdrawn, and the session waits for a person with its text."
 	releasedResumeNote    = " A message or Resume starts a new sandbox."
-	releasedLimitNote     = " Only a person's Resume starts a new sandbox; messages wait until then."
 	withdrawnNoticeNote   = "The sandbox was released, so this request was withdrawn: %s. A message or Resume starts a new sandbox."
-	withdrawnDiskNote     = "The sandbox was released at its disk limit, so this request was withdrawn: %s. Only a person's Resume starts a new sandbox."
 )
 
 // endingErrLocked answers a call that would start, wake or change entry's
@@ -55,14 +50,11 @@ func (e *supervised) endingErrLocked() error {
 
 // startAfterLocked answers a person's start of entry's session while its
 // end or release runs. A release records that a new sandbox starts once it
-// is done, and a Resume (resume) lifts the person's pause for it; one at
-// the disk limit records only a Resume. The caller holds Scheduler.mu.
+// is done, and a Resume (resume) lifts the person's pause for it. The caller
+// holds Scheduler.mu.
 func (s *Scheduler) startAfterLocked(entry *supervised, resume bool) error {
-	switch {
-	case entry.end.Kind != endKindReleasing:
+	if entry.end.Kind != endKindReleasing {
 		return errEnding
-	case entry.end.Disk && !resume:
-		return fmt.Errorf("%w; only a person's Resume starts a new sandbox once that is done", errReleasing)
 	}
 	if err := s.recordStartAfterLocked(entry, resume); err != nil {
 		return err
@@ -122,6 +114,9 @@ func (s *Scheduler) releasing(entry *supervised) bool {
 func (s *Scheduler) releaseHold(e *supervised) string {
 	s.mu.Lock()
 	hold := e.releaseHoldLocked()
+	if hold == "" && s.heldLocked(e.runID) != nil {
+		hold = "a hold by the operator"
+	}
 	s.mu.Unlock()
 	if hold == "" && s.agentAtWork(e) {
 		hold = "the agent's work"
@@ -135,6 +130,10 @@ func (e *supervised) releaseHoldLocked() string {
 	switch {
 	case e.spare != nil:
 		return "a spare session"
+	case e.helper != nil:
+		return "a subsession that runs beside its session, with no sandbox of its own"
+	case e.sharesVMLocked():
+		return "a subsession runs beside it, in its sandbox"
 	case !e.status.Live():
 		return "a session that is not open"
 	case !e.launchMode.Interactive():
@@ -184,19 +183,28 @@ func (s *Scheduler) markReleaseDue(entry *supervised, cause string) {
 // releaseIdle starts, off the supervisor loop, at most one release: of a
 // sandbox the host sweep marked due and that still sleeps, the largest
 // first, or else, while no end waits for drainOne, of the sandbox of the
-// open session nobody used for longest, once RunReleaseAfter has passed. None starts while an end or a
+// finished session whose timed release is due, or of the open session
+// nobody used for longest, once RunReleaseAfter has passed: a session whose
+// timed release is judged and does not start is still released as unused.
+// None starts while an end or a
 // release runs, nor at a poll where a server update applies: a release's
 // boot is a start that would put it back, and the next server goes on with
 // them. Each is judged again under its lifecycle lock before its release is
-// recorded.
+// recorded. A timed release that removed its sandbox runs releaseIdle again
+// (sweepAfter), beside the supervisor loop's own calls: one runs at a time,
+// so two never start a release each.
 func (s *Scheduler) releaseIdle(ctx context.Context) {
 	type candidate struct {
 		e    *supervised
 		cid  runtime.ID
 		used time.Time
 	}
+	s.releaseSweepMu.Lock()
+	defer s.releaseSweepMu.Unlock()
 	now := time.Now().UTC()
+	s.sampleTimedWork(now)
 	var marked, idle []candidate
+	var timed []*supervised
 	s.mu.Lock()
 	for _, e := range s.runs {
 		if e.asleepSince.IsZero() {
@@ -209,13 +217,18 @@ func (s *Scheduler) releaseIdle(ctx context.Context) {
 		case e.gone || e.end != nil:
 		case e.releaseDue != "":
 			marked = append(marked, candidate{e, e.containerID, e.lastUsed})
-		case s.idleLocked(e, now):
-			idle = append(idle, candidate{e, e.containerID, e.lastUsed})
+		default:
+			if s.timedDueLocked(e, now) {
+				timed = append(timed, e)
+			}
+			if s.idleLocked(e, now) {
+				idle = append(idle, candidate{e, e.containerID, e.lastUsed})
+			}
 		}
 	}
 	waits, updates := s.nextEndLocked(nil) != nil, s.updates
 	s.mu.Unlock()
-	if len(marked)+len(idle) == 0 || updates != nil && updates.Waiting(ctx) {
+	if len(marked)+len(timed)+len(idle) == 0 || updates != nil && updates.Waiting(ctx) {
 		return
 	}
 	if len(marked) > 1 {
@@ -228,11 +241,21 @@ func (s *Scheduler) releaseIdle(ctx context.Context) {
 		}
 		slices.SortFunc(marked, func(a, b candidate) int { return cmp.Compare(size[b.cid].Total(), size[a.cid].Total()) })
 	}
-	if !waits {
-		slices.SortFunc(idle, func(a, b candidate) int { return a.used.Compare(b.used) })
-		marked = append(marked, idle...)
-	}
 	for _, c := range marked {
+		if s.tryRelease(c.e, now) {
+			return
+		}
+	}
+	if waits {
+		return
+	}
+	for _, e := range timed {
+		if s.tryTimedRelease(ctx, e, now) {
+			return
+		}
+	}
+	slices.SortFunc(idle, func(a, b candidate) int { return a.used.Compare(b.used) })
+	for _, c := range idle {
 		if s.tryRelease(c.e, now) {
 			return
 		}
@@ -245,11 +268,11 @@ func (s *Scheduler) tryRelease(e *supervised, now time.Time) bool {
 	if !e.lifecycleMu.TryLock() {
 		return false
 	}
-	done, err := s.startRelease(e, "", func() bool {
-		if e.releaseDue != "" {
-			return !e.asleepSince.IsZero()
+	done, err := s.startRelease(e, "", func(*endIntent) error {
+		if e.releaseDue != "" && !e.asleepSince.IsZero() || e.releaseDue == "" && s.idleLocked(e, now) {
+			return nil
 		}
-		return s.idleLocked(e, now)
+		return fmt.Errorf("%w: the session was used since its release was due", ErrInvalidTransition)
 	})
 	if done == nil {
 		e.lifecycleMu.Unlock()
@@ -264,9 +287,9 @@ func (s *Scheduler) tryRelease(e *supervised, now time.Time) bool {
 // none, for its clock or the host sweep's mark, and starts its job, which
 // lets go of entry's lifecycle lock, held by the caller, once it stops. It
 // records nothing, and the lock stays the caller's, for a session with no
-// sandbox, one releaseHold holds, and one due, asked under Scheduler.mu,
-// says is no longer due: the first answers no done and no error.
-func (s *Scheduler) startRelease(entry *supervised, actor domain.MemberID, due func() bool) (<-chan struct{}, error) {
+// sandbox, one releaseHold holds, and one still, asked under Scheduler.mu,
+// refuses: the first answers no done and no error.
+func (s *Scheduler) startRelease(entry *supervised, actor domain.MemberID, still func(*endIntent) error) (<-chan struct{}, error) {
 	if hold := s.releaseHold(entry); hold != "" {
 		return nil, fmt.Errorf("%w: a sandbox is not released during %s", ErrInvalidTransition, hold)
 	}
@@ -280,45 +303,24 @@ func (s *Scheduler) startRelease(entry *supervised, actor domain.MemberID, due f
 		refused = entry.endingErrLocked()
 	case entry.releaseHoldLocked() != "":
 		refused = fmt.Errorf("%w: a sandbox is not released during %s", ErrInvalidTransition, entry.releaseHoldLocked())
-	case due != nil && !due():
-		refused = fmt.Errorf("%w: the session was used since its release was due", ErrInvalidTransition)
 	case s.superCtx.Err() != nil:
 		refused = fmt.Errorf("release the sandbox of session %s: the server is stopping: %w", entry.runID, s.superCtx.Err())
+	}
+	intent := endIntent{Reason: entry.releaseDue, Actor: actor, LastUsed: entry.lastUsed}
+	if refused == nil && still != nil {
+		refused = still(&intent)
 	}
 	if refused != nil {
 		s.mu.Unlock()
 		return nil, refused
 	}
-	return s.recordReleaseLocked(entry, endIntent{Reason: entry.releaseDue, Actor: actor, LastUsed: entry.lastUsed}, s.runJob)
-}
-
-// releaseForDisk records the release of entry's sandbox, which reached its
-// disk limit, for reason, and starts its job, which waits for entry's
-// lifecycle lock. Only a change of the sandbox under way holds it off, and
-// the guard asks again on its next check. A Background session, which no
-// release leaves open with no sandbox, ends instead.
-func (s *Scheduler) releaseForDisk(entry *supervised, reason string) {
-	s.mu.Lock()
-	if s.runs[entry.runID] != entry || entry.gone || entry.spare != nil || !entry.status.Live() || entry.changeHoldLocked() != "" || s.superCtx.Err() != nil {
-		s.mu.Unlock()
-		return
-	}
-	if entry.launchMode.Interactive() {
-		if _, err := s.recordReleaseLocked(entry, endIntent{Reason: reason, Disk: true}, s.endJob); err != nil {
-			slog.Warn("scheduler: release a sandbox at its disk limit", "run", entry.runID, "error", err)
-		}
-		return
-	}
-	s.mu.Unlock()
-	if _, err := s.startEnd(entry, endIntent{Outcome: domain.RunFailed, Reason: domain.DiskLimitReasonPrefix + reason, Prefix: "wip: ", Disk: true}, nil); err != nil {
-		slog.Warn("scheduler: end a Background session at its disk limit", "run", entry.runID, "error", err)
-	}
+	return s.recordReleaseLocked(entry, intent)
 }
 
 // recordReleaseLocked records intent as entry's release, durably, and runs
-// job for it on its own goroutine. The caller holds s.mu, which it lets go
-// of.
-func (s *Scheduler) recordReleaseLocked(entry *supervised, intent endIntent, job func(*supervised, chan struct{})) (<-chan struct{}, error) {
+// its job on its own goroutine. The caller holds s.mu, which it lets go of,
+// and entry's lifecycle lock, which the job lets go of.
+func (s *Scheduler) recordReleaseLocked(entry *supervised, intent endIntent) (<-chan struct{}, error) {
 	intent.Kind, intent.Prefix, intent.Step = endKindReleasing, "wip: ", protocol.SandboxStepSave
 	entry.end = &intent
 	entry.finalizing, entry.releaseDue = true, ""
@@ -337,7 +339,7 @@ func (s *Scheduler) recordReleaseLocked(entry *supervised, intent endIntent, job
 	s.publishSleep(entry)
 	go func() {
 		defer s.wg.Done()
-		job(entry, done)
+		s.runJob(entry, done)
 	}()
 	return done, nil
 }
@@ -350,10 +352,8 @@ func (s *Scheduler) recordReleaseLocked(entry *supervised, intent endIntent, job
 // a person, and its next sandbox's line tells the agent.
 func (s *Scheduler) withdrawRequests(ctx context.Context, entry *supervised) string {
 	var cards []string
-	if sess := s.acp.session(entry.runID); sess != nil {
-		for _, r := range sess.State().Pending {
-			cards = append(cards, r.Title)
-		}
+	for _, r := range s.ACPPending(entry.runID) {
+		cards = append(cards, r.Title)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -391,12 +391,18 @@ func (s *Scheduler) withdrawRequests(ctx context.Context, entry *supervised) str
 	return text
 }
 
+type releaseResult struct {
+	began   time.Time
+	conns   int
+	removed bool
+	saved   bool
+}
+
 // releaseDone leaves entry's session open with no sandbox once its release
 // removed the sandbox, says so on the timeline, and reports whether entry's
 // intent was still a release, and whether a person asked for a new sandbox
-// while it ran. r is the session's row, kept whether its checkout is kept,
-// and conns its open connections when the release began.
-func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domain.Run, kept bool, conns int) (released, startAfter bool) {
+// while it ran.
+func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domain.Run, result releaseResult) (released, startAfter bool) {
 	s.mu.Lock()
 	if s.runs[entry.runID] != entry {
 		s.mu.Unlock()
@@ -407,71 +413,82 @@ func (s *Scheduler) releaseDone(ctx context.Context, entry *supervised, r *domai
 		return false, false
 	}
 	intent, withdrawn, member := *entry.end, entry.withdrawn, entry.memberID
+	var beside domain.RunID
+	if entry.helper != nil {
+		// A subsession whose tree a cleanup removed is a session like any
+		// other from here: its next sandbox is its own.
+		beside, entry.helper = entry.helper.host, nil
+	}
 	// The freeze was the release's; a person's pause stays.
 	entry.end, entry.finalizing, entry.paused, entry.diskHeld = nil, false, false, false
-	var why error
-	if intent.Disk {
-		why, entry.releasedFor = errors.New(intent.Reason), protocol.ReleasedForDisk
-		if err := s.transitionLocked(ctx, entry.runID, entry.workspaceID, entry.status, domain.RunNeedsAttention, domain.DiskLimitReasonPrefix+intent.Reason, ""); err != nil {
-			slog.Warn("scheduler: show that a session's sandbox was removed at its disk limit", "run", entry.runID, "error", err)
-		}
-	}
-	s.sandboxGoneLocked(entry, why)
+	s.sandboxGoneLocked(entry, nil)
 	s.mu.Unlock()
+	s.noteUsage("released")
 	entry.branchMu.Lock()
 	entry.branchFinal = false
 	entry.branchMu.Unlock()
 	s.removeSandboxFiles(entry.runID)
-	s.touchRunCache(member)
+	s.touchRunCache(member, entry.runID, entry.workspaceID)
 	s.publishSleep(entry)
 
 	note := fmt.Sprintf(releasedIdleNote, intent.LastUsed.UTC().Format("2006-01-02 15:04 MST"))
 	switch {
-	case intent.Disk:
-		note = fmt.Sprintf(releasedDiskNote, intent.Reason)
+	case beside != "":
+		s.publishAgentNote(ctx, entry.workspaceID, entry.runID, "", fmt.Sprintf(helperCleanedNote, beside, intent.Reason))
+		return true, intent.StartAfter
 	case intent.Actor != "":
 		note = releasedAskedNote
 	case intent.Reason != "":
 		note = fmt.Sprintf(releasedDueNote, intent.Reason)
 	}
-	if r != nil {
+	if intent.Park != nil || intent.Captured != nil {
+		note += "The session stays open."
+	} else if r != nil {
 		said := releasedSavedNote
-		if kept {
+		if !result.removed || !result.saved {
 			said = releasedKeptNote
 		}
 		note += fmt.Sprintf(said, r.Branch)
 	}
-	if conns > 0 {
+	if result.conns > 0 {
 		note += releasedConnsNote
 	}
 	if withdrawn != "" {
 		note += fmt.Sprintf(releasedWithdrawnNote, withdrawn)
 	}
-	resume := releasedResumeNote
-	if intent.Disk {
-		resume = releasedLimitNote
-	}
-	s.publishTimeline(ctx, entry.workspaceID, entry.runID, intent.Actor, events.TimelineNote, note+resume)
+	s.publishAgentNote(ctx, entry.workspaceID, entry.runID, intent.Actor, note+releasedResumeNote)
+	s.logRelease(entry.runID, intent, !result.removed || intent.Park != nil, result.began)
 	return true, intent.StartAfter
 }
 
+func (s *Scheduler) logRelease(run domain.RunID, intent endIntent, kept bool, began time.Time) {
+	duration := time.Since(began).Milliseconds()
+	if t := intent.Timed; t != nil {
+		s.logTimed("done", run, t.Rule, t.Due, "kept", kept, "duration_ms", duration)
+		return
+	}
+	cause := "idle"
+	switch {
+	case intent.Actor != "":
+		cause = "requested"
+	case intent.Reason != "":
+		cause = "low_disk"
+	}
+	slog.Info("scheduler: sandbox release done", "run", run, "cause", cause, "kept", kept, "duration_ms", duration)
+}
+
 // startAfterRelease builds a new sandbox for entry's session, as a person's
-// use would, once its release is done; after a release at the disk limit,
-// which records only a Resume, as that Resume.
+// use would, once its release is done.
 func (s *Scheduler) startAfterRelease(entry *supervised) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.superCtx.Err() != nil {
 		return
 	}
-	ctx := s.superCtx
-	if entry.releasedFor == protocol.ReleasedForDisk {
-		ctx = context.WithValue(ctx, resuming{}, true)
-	}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		if err := s.wake(ctx, entry); err != nil {
+		if err := s.wake(s.superCtx, entry); err != nil {
 			slog.Info("scheduler: the sandbox asked for during a release did not start", "run", entry.runID, "error", err)
 		}
 	}()

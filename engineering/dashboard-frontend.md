@@ -425,7 +425,10 @@ top to bottom:
    state; a change saves the member setting at once with `child.settings`
    `choice`, one save after another, and **Settings → Subsessions** shows the
    same menu. An account whose agents could not be listed is named, with the
-   server's error, below the row (`choices_error`). **New branch name**, last and behind its own seam, empty by
+   server's error, below the row (`choices_error`). On a server with
+   `branch-start`, the selector opens a searchable popover, or a sheet on
+   phones. **Continue** keeps the selected branch name; selecting a PR continues
+   its head. Neither pushes. **New branch name**, empty by
    default, sends what is typed, trimmed, as `branch` on `run.launch`, as the
    whole branch name; no prefix is added. Left blank, the agent
    [names the branch](../docs/coordination.md#name-the-session-branch). A name the
@@ -850,9 +853,7 @@ more**. Then comes its inline answer:
   uncertain keeps its draft.
 - Everything else has one button that opens the session. Where the session
   can resume, **Resume** joins it, or replaces a plain **Open**, since the
-  card's title opens the session; a session removed at its disk limit keeps
-  **Open** beside **Resume**, since a new sandbox can fill the same way. On
-  a phone the two share the row.
+  card's title opens the session. On a phone the two share the row.
 
 Setup notices the board shows, such as letting agents use Docker, sit above
 the cards. While the first read is in flight two skeleton cards show; a failed
@@ -961,9 +962,10 @@ iOS's Done close the keyboard without a blur, so focus alone is not enough.
 
 On a phone the strip shows only while someone else watches, another member
 or another of your tabs holds control, the session is not yours, or control,
-presence or the stream failed (`useSharedPresence`). Only the owner takes
-free control implicitly, by sending a message or changing a model, mode or
-effort option. What waits for control runs in the order it was asked, each after the one before settles, so an
+presence or the stream failed (`useSharedPresence`). A press or first edit
+in the composer takes free control for anyone who may steer. The owner can
+also take it by sending a message or changing a model, mode or effort
+option. What waits for control runs in the order it was asked, each after the one before settles, so an
 option chosen before a send reaches the agent first. An option change that does not
 get control within 10 seconds says so at the composer. Details lists the people. A hidden tab bar removes
 `--phone-tabs-height`, so toasts fall back to the bottom safe area.
@@ -2829,8 +2831,8 @@ they come from the room, which the session's `state` does not cover, so push and
 | `state` `needs-you` with a usage limit Cloudfield will not resume | owner | Usage limit reached on …, with **Open** |
 | `state` `needs-you` after an `account share revoked: ` or `login share revoked: ` stop | owner | the server's reason, with **Open** |
 | `state` `needs-you` with an Enhanced `turn interrupted` or `turn ended: <stop reason>` reason | owner | Turn interrupted · reply to continue / Stopped: the reply reached its token limit · reply to continue, with **Reply** |
-| `state` `needs-you` with `stalled` set ([stalled](../docs/failure-handling.md#stalled)) | owner | Stalled: <the reason without `wait broken: `>. `owed-wake` adds " · reply to continue" and gets **Reply**; `ready-not-queued` ends with what to do and gets **Reply**, a message that can ask the agent to queue the pull request; `message-behind-turn` gets **Open**, because a message would wait behind the same turn (on the session's own page, whose header and Details card have no button for a session-wide **Open**, Chat's composer has **Interrupt** while the turn runs); a rule the dashboard does not know, and any stalled Background session, get **Open** and no instruction of their own. A `wait broken: ` reason that ends with one of those rules' instructions reads as that rule while `stalled` is missing. On the Needs you page a stalled row's action follows the `attention.list` item's `stalled`, or the rule its reason names, as its words do; it is **Open** too when the loaded session is held on a rule a message does not answer, and for a `ready-not-queued` item whose session is not loaded yet (the item does not say whether the session is Background). A row that offers **Open** drops " · reply to continue" from the server's reason, and a reply typed before the row turned so stays in sight with "A message no longer answers what this session needs. Open it instead." and is not sent. A needs-input item that names no stall keeps the action it had before stalls |
-| `state` `needs-you` with a `disk limit: ` reason | owner | Sandbox removed at its disk limit: the server's words after `disk limit: `, with **Open**, which **Resume** replaces on a card; the Needs you page shows both |
+| `state` `needs-you` with `stalled` set ([stalled](../docs/failure-handling.md#stalled)) | owner | Stalled: <the reason without `wait broken: ` or `Stalled: `>. `owed-wake` adds " · reply to continue" and gets **Reply**; `ready-not-queued` ends with what to do and gets **Reply**, a message that can ask the agent to queue the pull request; `message-behind-turn` gets **Open**, because a message would wait behind the same turn (on the session's own page, whose header and Details card have no button for a session-wide **Open**, Chat's composer has **Interrupt** while the turn runs); a rule the dashboard does not know, and any stalled Background session, get **Open** and no instruction of their own. A `wait broken: ` or `Stalled: ` reason that ends with one of those rules' instructions reads as that rule while `stalled` is missing. On the Needs you page a stalled row's action follows the `attention.list` item's `stalled`, or the rule its reason names, as its words do; it is **Open** too when the loaded session is held on a rule a message does not answer, and for a `ready-not-queued` item whose session is not loaded yet (the item does not say whether the session is Background). A row that offers **Open** drops " · reply to continue" from the server's reason, and a reply typed before the row turned so stays in sight with "A message no longer answers what this session needs. Open it instead." and is not sent. A needs-input item that names no stall keeps the action it had before stalls |
+| `state` `needs-you` with a `disk limit: ` reason, which only an older server wrote when it removed a sandbox at its disk limit | owner | the reason as written, with **Open**, which **Resume** replaces where the session can resume |
 | `state` `needs-you`, any other reason: a permission or question not loaded yet | owner | Open the session to see its request, with **Open** |
 | `state` `failed` with `outcome_unseen` (labelled Failed) | owner | Agent reported failure; review the result / the reason: Turn failed: … |
 | `interrupted`, or `failed` without `outcome_unseen`, unopened (labelled Interrupted or Failed) | owner | Ended by a server restart before it finished · open it to see where it stopped / Ended: … before it finished · …, `Ended: failed` for no reason, with **Open** |
@@ -2939,8 +2941,7 @@ the done colour) when it reports `merged_pull_request` and no pull request
 of the session is still open, naming the base branch of the session's pull
 request when the header found it merged and the session's base branch
 otherwise, then one short phrase per warning, most
-pressing first, joined with " · "; unmerged commits take the warning
-colour (`text-state-needs-you`):
+pressing first, joined with " · "; unmerged commits use muted text:
 
 | Warning | Phrase |
 | --- | --- |
@@ -2952,7 +2953,7 @@ colour (`text-state-needs-you`):
 | `subsessions` | 2 unfinished subsessions |
 | `protected` | protected |
 
-With none of these it reads "no unmerged commits"; without a base branch,
+With none of these it reads "ready for review"; without a base branch,
 "work merged" and "commits not merged". Before the check answers it reads
 "checking what closing affects…" and the lead button **Checking…**,
 disabled. A failed check reads "could not check what closing affects", with
@@ -2970,7 +2971,7 @@ two lines about the close are the lead button's `aria-describedby` and its
 tooltip. The panel starts closed and is not remembered.
 
 The lead button is **Mark complete**, or **Close as merged** when the work
-is merged; with a warning or a failed check it is **Close anyway**, the
+is merged; with a non-Git warning or a failed check it is **Close anyway**, the
 same close. The close is a merged one (`run.close` with outcome `merged`)
 when the check reports `merged_pull_request` and no pull request of the
 session is still open; the session's own `unmerged_work` is then no
@@ -3026,18 +3027,16 @@ resume or archive it). One strip: what it ended as and when ("Marked complete 2 
 ago", "Failed 14 minutes ago · agent exited with status 1"), once the sandbox
 is gone and nothing is kept where its work is ("· Work is on *branch* at
 *sha8*.", the branch and commit in the code face, `closedWork` in
-`src/lib/status.ts`), then **Resume** first where the session can resume,
+`src/lib/status.ts`), then **Resume** first where the session can resume
+(except after a merge or when the server kept a checkout),
 and **Archive**
 (the `archive` command). For a `completed` session a member who may archive
 it gets a strip that reads
 `run.close_check` with outcome `completed` first and keeps **Archive** disabled
 until it answers; when the server would refuse the archive (`archiveHolds` in
-`internal/sshd/close_check.go`: an open pull request, live subsessions,
-sessions waiting on it) the strip adds " · archive blocked:"
-and the phrases above ("Marked complete 2 minutes ago · archive blocked: PR
-#412 open"), with **Check again** in place of the button; its arrow opens
-"The server refuses to archive it while:" and those warnings, the pull
-request linked. A check that failed shows its error
+`internal/sshd/close_check.go`: live subsessions or sessions waiting on it)
+the strip adds " · archive blocked:" and the phrases above, with **Check again**
+in place of the button. Its arrow opens the list. A check that failed shows its error
 with **Check again** and leaves **Archive** for the server to answer. For an
 `interrupted` or `failed` session the strip reads `run.close_check` with no
 outcome and names the session's open pull requests and unmerged commits on
@@ -3254,11 +3253,11 @@ the server's events with an RPC response.
 
 - **Forward a port…** opens `forward-dialog.tsx` over the local `forward.*`
   verbs. It forwards the port typed to the same port on this machine and
-  lists the ports forwarded from that session, each a link to
-  `http://localhost:<port>` beside **Stop**. For a session it reads
-  `dev.port.list` first: a port bound to loopback is refused with the address
-  it is bound to, and a port nothing listens on is forwarded with a note that
-  its link works once something does. The Environment page's **Forward port**
+  lists the ports forwarded from that session, each with its local address
+  beside **Stop**. A website can have another local port. The dialog opens
+  a TCP forward even when the server isn't running yet; for sessions it
+  reads `dev.port.list` to tell the person when that is so. Session servers
+  can bind to loopback. The Environment page's **Forward port**
   opens the same dialog for the environment, whose ports no method lists.
 - **Archive / Restore** are gated on `isTerminal(status)`
   (`src/store/runs.ts`; `completed`, `merged`, `abandoned`, `failed`,
@@ -3347,9 +3346,9 @@ and lists the warnings with `CloseWarnings` (`src/components/close-warnings.tsx`
 which orders them by risk (pull requests, read as one line of numbers when
 there are several, and unmerged work, then mail, waiting sessions,
 subsessions with their own warnings nested under each,
-protection). The buttons read **Close as abandoned** and **Close as
-merged**; with any warning abandoning is `danger` and merging `secondary`,
-without one merging is the primary.
+protection). Alongside **Close as abandoned** and **Close as merged**,
+**Mark complete** accepts a live session without claiming a merge. It is
+primary unless a merge is known or another warning needs attention.
 On a phone they stack in reading order, Cancel first. Cancel holds the focus with the ring drawn (`focusRingShown`), and closing the dialog returns focus to what had it when the dialog opened (`useReturnFocus`); the finish box hands over its lead button (`handOverFocus`), which loses focus while it is disabled for the second read. Closing as merged ignores
 `unmerged_work`. A command with `closes` (Mark complete from the
 actions menu or the palette, outcome `completed`; the finish box names the
@@ -4044,23 +4043,20 @@ closed; each older page merges below the pages before it, so same-instant
 messages keep the server's order. It polls presence every ten seconds with an abortable 15-second
 deadline.
 
-While another member types in the session, the composer shows a 16px line
-above the message box: `Alice is typing...`,
-`Alice and Bob are typing...`, `Alice, Bob and Carol are typing...`, and
-`Several people are typing...` past three. The line takes no room while
-nobody types, so the conversation and the bars above the composer move up
-24px when a name appears and back when the last one lapses, while the
-message box stays put; reserving the room instead left a gap above the box
-of every shared session. Its `role="status"` region stays mounted and
-empty meanwhile, so a screen reader announces a name when it arrives. The
-dots animate unless
-`prefers-reduced-motion` is set. Your own typing is never listed. Each
-keystroke in a draft calls `presence.typing` (Steer on the session), at most once
-every 3 seconds; clearing the draft, sending it or closing the composer calls
-it once more with `stopped: true`. A received entry lapses 6 seconds after its
-last signal, so a closed tab or lost connection stops showing. A restored draft
-signals nothing until it changes. Typing is held in memory only and feeds no
-count, chart or timeline.
+While other members draft prompts, Chat pins up to three previews above
+the composer in the order they appeared. A preview follows the last edit
+in three lines; pressing it reveals the full draft. Hidden and additional
+drafts stay live in the avatar popover. Only active edits shimmer, and the
+live region announces names, not the text of each edit.
+
+On servers advertising `draft-previews`, `presence.typing` (Steer on the
+session) shares the current message box text with other people watching
+that session. One sender per session coalesces edits, including a trailing
+update. Idle renewals keep the preview visible without counting as activity.
+Clearing, sending or closing the last field stops it; a lost sender's draft
+expires after 30 seconds. Attachments and `/btw` side questions stay out of
+previews. Older clients and servers show names only. No preview is saved
+in the event log, transcript, timeline or feed.
 
 The first keystroke in the Chat view's composer of a sleeping session also
 calls `run.wake`, once per sleep, so the wake runs while the member writes.
@@ -4339,28 +4335,38 @@ no longer counts toward its parent. The branch, which its row copies on a
 click ("Copy branch `<name>`"), the owner, the full task and
 the session record are in Details.
 
-An ended session, or an open one with no sandbox or one ending, with a
-branch Cloudfield has not published (`publish_refusals`) gets a **Branch
-not published** box per branch under the header
-(`components/unpublished-branches.tsx`). It names what happened:
-a failed commit, a failed publish of a named commit, the bound's refusal with
-the command that raises it, a member who moved or deleted the branch, or a
-checkout the server keeps. Git's error of a failed one, and the server's
-for a kept checkout, is plain text in a wrapped monospace block. A kept
-checkout's box (`checkout-kept`) is titled **Checkout kept**, shows the
-reason without gitengine's opening clause (**Copy error** copies it whole),
-adds the cause from the timeline note of a VM that did not boot, and says
-what **Resume** and **Discard…** do. A box whose
-entry has `retry` has **Publish again** for whoever may close the session
-(`allowed('kill', …)`), hidden while the session is ending; one without says
-the entry's `retry_reason` instead, except a kept checkout's. When an entry is `kept`, the last box
-adds two visible buttons for the whole checkout: **Resume**, which starts a
-new sandbox with it, and **Discard…**, which opens the Discard dialog, for
-whoever may close the session on a server with the `discard` feature
-([A kept checkout](../docs/failure-handling.md#a-kept-checkout)). **Publish again** calls `run.republish`: while it runs every box's button is disabled
-and the pressed one reads **Publishing…**; its answer replaces the boxes, and
-a refusal shows under the pressed button as `Publish again failed: <error>`.
-A timeline note that a branch's outcome changed re-reads the session.
+A session with `publish_refusals` gets one expandable row under the header
+(`components/unpublished-branches.tsx`). It reads **Branch not published**,
+**N unpublished branches**, or **Checkout kept** when there are only kept
+checkouts. Expand it for the affected backup branches, Git errors with
+**Copy error**, the command to raise a size bound, and the reason a VM did
+not boot if the timeline says. Identical checkout errors share a block.
+The details scroll independently of the summary and actions. A kept
+checkout also has an expandable summary in the owner's **Needs you** list.
+The header and session tree keep the session's review state or outcome.
+
+**Publish again** makes one `run.republish` call for all retryable branches
+in the session. The button reads **Publishing…** and is disabled until
+the answer replaces the list. A refusal opens the details with
+`Publish again failed: <error>`. The button appears only for someone who
+may close the session, with a `retry` entry and no end in progress.
+**Discard…** opens the confirmation for all kept checkouts if the viewer
+may close the session and the server offers `discard`
+([A kept checkout](../docs/failure-handling.md#a-kept-checkout)). A timeline
+note that a branch's outcome changed re-reads the session.
+
+A session's own member gets one more row there on a server with
+`parked-checkouts` (`components/parked-checkouts.tsx`), read with
+`run.parks` while the session has no sandbox, while its sandbox is being
+released or while the session is closing. Only the owner's page makes
+the call. **Checkout parked** has **Resume**,
+**Export** and **Discard…**. **Checkout not parked yet** has only
+**Retry**. Export is a form POST into a hidden frame, so the token stays
+out of the URL and a refusal, which loads in the frame as JSON, opens the
+row with `Export failed: <error>`. Discard sends the manifests shown when
+the confirmation opened. If the selection changes, the owner must close
+the dialog and start again
+([A parked checkout](../docs/failure-handling.md#a-parked-checkout)).
 
 The actions, in order:
 
@@ -4374,6 +4380,7 @@ The actions, in order:
    question's card in Details, **Review message** (**Agent mail** for a held typed wake) reveals the queued message's
    card in Details, and **Review** opens Changes for a finish. An ended
    session, and an open one with no sandbox, get **Resume**
+   in the header
    (`useResumeAction` in `routes/run/resume-action.tsx`, the same commands as
    **More**), **Retry** after a failed start: the filled action when nothing
    else is, and a plain button beside a filled **Review** or other action,
@@ -4672,7 +4679,7 @@ the group nor its seam.
 
 An owner alone sees none of it (`useSharedPresence`, the rule the phone strip
 uses): with nobody else watching and no other member or tab in control,
-their first message takes free control. It appears when a teammate opens the
+using the message box takes free control. It appears when a teammate opens the
 session, someone else or another tab holds control, the stream drops
 (**Reconnecting** or **Offline**), or control or presence fails. A member who
 does not own the session always has it, so **Release** stays reachable. An
@@ -5431,7 +5438,9 @@ Background session, while connecting, or while the controller has a pending
 request (keeping **Interrupt**). An authorized non-controller can **Send**
 through the existing 45-second moderated path even while an agent request
 waits for an answer; model and mode menus stay disabled and the hint explains
-controller approval. `useImplicitControl`
+controller approval. A press or first edit in the composer asks for free
+control, never a takeover. A send during that request waits for this tab's
+grant, not just a controller event naming the same person. `useImplicitControl`
 (`agent-terminal.ts`) lets the owner of a session nobody controls act in one step
 on any screen: Send, the Standard composer's Send and a request's options
 request the lease and run the action once it is held (given up after 10
@@ -5662,21 +5671,9 @@ the start error; the session header reads **Sandbox did not start** with
 the error, and a board card or row **Agent not running** with `Sandbox did
 not start: <error>`. **Close session** joins it when `ended_before` is set,
 and calls `run.close`, which ends the session again as it had ended. A viewer who may
-not steer sees the error and no buttons. A sandbox removed at its disk limit
-(`released_for` `disk`) is instead the row **Sandbox removed at its disk
-limit** in the needs-you colour, with the server's words after `disk limit: `
-and **Resume**, never named Retry. Opened, it says how much the sandbox
-held, that the work was saved, naming the branch when no branch is
-unpublished, what went with the sandbox, and that messages wait for a
-person; a viewer who may not steer reads that a member who may steer can
-resume it. The header reads **Sandbox removed at its disk limit**, followed
-by the server's words, and Details' Sandbox row "Removed at its disk
-limit"; on a phone, whose Details sheet covers the header, the sheet's
-Needs you card carries **Resume**
-([Disk limit per session](../docs/failure-handling.md#disk-limit-per-session)). Its
-message box reads `Message the agent - sending resumes the session`, and
-nothing typed into it or into the terminal starts a sandbox: only a
-person's Resume does, which **Resume and send** is. An open session with no sandbox
+not steer sees the error and no buttons. A session an older server parked
+at its disk limit, with a `disk limit: ` reason, is an open session with no
+sandbox like any other. An open session with no sandbox
 and no error reads **No sandbox since <time>** in the header, from
 `released_at`; above a Standard session's terminal, where no message box
 is, it is the row **No sandbox since <time>**, followed by "· type to start
@@ -5686,17 +5683,21 @@ the terminal's toolbar names the sandbox alone, with no controller or
 **Take control**, as it does while one starts. While there is no sandbox the Enhanced failure
 row is hidden, and a Standard session's agent row offers neither **Resume**
 nor **Start a new conversation**: the header's **Resume** builds the
-sandbox.
+sandbox. On a phone, whose Details sheet covers the header, the sheet's
+Needs you card carries **Resume** where it has no action of its own. When
+any `publish_refusals` entry is `kept`, the phone's Details sheet omits its
+**Resume**, and the terminal omits the **No sandbox since** row.
 
 An ended session the viewer can resume keeps its message box in Chat, in
 both modes. With the box empty its **Send** is disabled, since the header
-and the finish box above offer **Resume**; with text the pill reads
+offers **Resume**; with text the pill reads
 **Resume and send** and is the one filled button. It resumes through
 `useResumeRun`, so a subsession of an ended parent asks first, and sends
 only once the server took the resume; a refusal keeps the draft and shows
 the **Resume failed** row above the box. Its placeholder reads `Write a
 message to send when it resumes`. Attaching files waits for the
-resume, and typing starts nothing. The line under the box (`endedHint` in
+resume, and typing starts nothing. The line under the box (screen-reader
+only for a kept checkout, `endedHint` in
 `composer-state.ts`) reads "This session has finished. Resume starts a new
 sandbox on its branch; running processes and installed packages do not
 come back.", with "with the checkout Cloudfield kept" in place of "on its
@@ -5719,8 +5720,7 @@ new one on its branch." After a failed start an empty box shows its
 disabled **Send** instead, and the row's and the header's **Retry** start
 one. Typing in the box starts the sandbox through `run.wake`,
 once each time the session lost it (`released_at`), except while the
-session is paused, after a start that failed, while one is under way, and
-for a sandbox removed, or being removed, at its disk limit.
+session is paused, after a start that failed, or while one is under way.
 
 A message the server holds with a `cause` reads **Waits for the sandbox**,
 **Waits for the agent** or **Waits for a conversation**. Its author gets
@@ -6824,9 +6824,11 @@ both what it renders and the overlap set the conflict chips read.
   replaces the second sentence with its number, title and state, linking to
   GitHub, and the title fields go. A push to anything but GitHub says no
   pull request is filled in.
-- **Change destination holds the fields.** The seven fields the sentences
-  are built from, the push remote, its URL and branch and the pull request's
-  repository, base, head repository and head branch, sit behind one
+- **Push and PR are independent.** A continued branch starts with push
+  only. **Commit** shows the file count; **Push** can be used directly.
+  A launch from a PR matches its exact head repository, not just the
+  name. **Open a pull request** exposes the editable base. The push remote,
+  URL and branch and the PR's repository and head fields sit behind one
   disclosure with **Discover existing PR**, the full HEAD, the agent
   account's id and the branch's upstream. It opens by itself only when a
   sentence cannot be written or a destination refused: no checkout Origin, a
@@ -6933,8 +6935,10 @@ gateway lists the `run.repos` method.
 gateway and the server-hosted tailnet gateway serve it in the same bundle. It shows the
 session's own Chromium, which the server starts beside the session's container in the
 same network namespace, so `http://localhost:3000` is the app in the session, not
-the phone or laptop looking at it. It is not an iframe or a forwarded preview
-host: app JavaScript, cookies, redirects, popups and hot updates run there.
+the phone or laptop looking at it. The desktop can instead host the session's
+shared browser locally for a forwarded site. It keeps guests in a separate
+partition and connects the session's browser operations over `/ws/dev/preview`.
+A separate tab opened at the local address never joins that connection.
 No debugging/CDP endpoint is exposed to the dashboard.
 
 Opening the view reads status, pages and the control lease; it starts no
@@ -7028,26 +7032,11 @@ Nothing in this session is listening on a port yet. Start a server in the Termin
 
 A read that fails shows the server's error where the list would be.
 
-Each listed port also has **Open on this computer** on the local gateway and
-in the desktop app. It reads the ports again, starts a forward from
-`127.0.0.1:<port>` on this machine (`forward.start`) and opens
-`http://localhost:<port>` in the person's own browser (`openOnThisComputer`).
-The tab is opened before the first request, so a popup blocker lets it
-through, and closed again when nothing was forwarded. The row then links the
-forwarded address and says where to stop it. A forward cannot reach a port
-bound to loopback ([local-gateway.md](../docs/local-gateway.md#forwarding-a-port)),
-so none is started and the row names the address:
-
-```
-Port 5173 is bound to ::1 inside the session, so only the session can reach it. Start the server on 0.0.0.0 to open it on this computer.
-```
-
-A port that closed since the last read answers "Nothing in the session is
-listening on port 5173.", and a forward the gateway refuses shows its error:
-
-```
-localops: listen on 127.0.0.1:8000: bind: address already in use
-```
+The desktop and local gateway watch running sessions for websites even when
+this pane is closed. Each port has one row with the session address, the
+forwarding switch and the external open button. When forwarded, the row also
+has a copy button and shows the local port if it differs. OAuth callbacks
+still require the exact port. See [Forwarding a port](../docs/local-gateway.md#forwarding-a-port).
 
 The server-hosted dashboard has no machine of the viewer's to open a port on.
 There the button is **Open on your own computer**, and it shows
@@ -7317,7 +7306,8 @@ and applies again once there is room. Sections (`details.tsx`):
   **Show more**. A pending
   decision or reply locks only its own card ([Actions](#actions)). With none of
   these, one card with the needs-you reason and the header's action as a
-  secondary button, or "Nothing is waiting on you."
+  secondary button, or "Nothing is waiting on you." When nothing else is
+  waiting, a merged session or one showing **Checkout kept** omits this section.
 - **Waiting until**, when the session carries `wait_conditions`: what its
   agent reported waiting `--until` ([session waits](../docs/watches.md#session-waits)),
   pending first, then the last resolved list under "Nothing is pending. The
@@ -7359,10 +7349,10 @@ and applies again once there is room. Sections (`details.tsx`):
   result, unless the linked server or member changed meanwhile or a newer
   read already replaced that condition. The section rereads the session on
   every `run.wait.changed` event.
-- **Branch and pull requests** (`branches.tsx`), always: **Branch**, the
-  session's branch, which a click copies, with a muted "now on `<branch>`"
-  under it when the checkout has moved to another branch, then **Last
-  commit**. Under them, every pull request the session opened: those
+- **Branch and pull requests** (`branches.tsx`): **Branch** copies the
+  checkout name. The header links here. **Backup** is shown
+  separately if different. **Saved branches** lets the owner restore a
+  private tip to a new workspace branch. Under them, the session's PRs: those
   `run.get` lists in `pull_requests`, from **Publish**, the CLI or the
   agent's own `gh` ([coordination.md](../docs/coordination.md#native-git-and-pull-requests)),
   joined on repository and number with the pull request the
@@ -7574,10 +7564,17 @@ and applies again once there is room. Sections (`details.tsx`):
   alike: the answer does not say which line is which), Sandbox size (the
   session's `sandbox.disk` while the sandbox is awake or asleep: the size
   against its limit, in the needs-you colour with a warning icon from 80
-  percent of it, then each part on its own line, largest first, then when it
-  was measured on a muted line; over the limit, a line says "Started <size>
-  over its limit. Cloudfield removes it only if it grows." when it has an
-  allowance, and otherwise that it goes at its next sleep or once it grows.
+  percent of it and in the failed colour with an alert icon at
+  `bound_bytes`, which the server sends only where the sandbox's writes
+  fail. Under it, at `bound_bytes`, a line in the text colour says "Writes
+  fail with "No space left on device" until files are deleted. The session
+  keeps running.", the quoted error never broken across lines; short of it,
+  with `bound_bytes` set, a muted line says "Started over its limit and may
+  keep that size: writes fail once it grows." for a sandbox over its limit
+  with an allowance, or from 80 percent "At the limit, writes fail until
+  files are deleted." Then each part on its own line, largest first, then
+  saved memory and the checkout base, each with a muted "not counted" kept
+  on its size's line, then when it was measured on a muted line.
   Every size of the disk limit, here, in Storage and in the Activity line,
   is in GB to one decimal, as the server writes them), Archived, and **Last
   reason**, the server's `run.reason`, so a parked error or stall detail the
@@ -7666,10 +7663,12 @@ reduced motion requested, neither animates.
 [side questions](../docs/enhanced-sessions.md#side-questions); `store/side-questions.ts`
 holds them. The session's `agentEntry` gives the capability even while it
 sleeps: `side_questions` in Enhanced, `standard_side_questions` in Standard,
-or `assistant_side_questions` for a built-in agent that needs the asker's
-Claude Code Assistant. In that case **Ask** opens a confirmation for this
-question only. The request carries `use_assistant: true` only after **Ask my
-Assistant**. Both composers recognize `/btw`; the Enhanced `/` menu lists it
+or `assistant_side_questions` for an agent that needs the asker's Claude
+Code Assistant. A CLI absent from the loaded catalogue also needs the
+Assistant. **Ask** opens a confirmation for this question only. Only after
+**Ask my Assistant** does the request carry `use_assistant: true`, with
+`include_activity: true` in Enhanced to share recent work, including tool
+output and diffs. Both composers recognize `/btw`; the Enhanced `/` menu lists it
 first, dropping an agent command of that name. The header gains the **Side
 questions** toggle.
 
@@ -7706,7 +7705,7 @@ row, the answer as Markdown with **Copy the answer**, or a failed `Callout`
 with the server's error. A polite status region names the question, shortened
 by `clipLabel`, and says it was answered, or why not. An empty list shows "No
 side questions yet"; a list has a fixed footer under its scroller: "Answers
-use the conversation so far, without tools."
+use the conversation and recorded activity. They can’t run tools."
 
 The inline panel slides in from the right with the sheet easing,
 `--ease-sheet` over 220 ms, two frames after it mounts, only when the viewer
@@ -7758,7 +7757,16 @@ holds the launch: **Waiting for room on the
 server**, the task, that no session exists yet, when the server gives up,
 how long ago it was asked, how often it was tried and how many launches
 started while it waited, the server's last refusal verbatim, and **Cancel
-launch** (`launch.waiting.cancel`) beside **Back to board** (**Back to
+launch** (`launch.waiting.cancel`). On a server with the `awake-settings`
+feature, while it is at its limit of awake sessions (`server.awake`, read every 5 seconds while the launch
+waits) it lists them under the refusal, after **Awake now on this server ·
+2 of 2** and a line that says sessions in every workspace count: the ones
+the member may read with a status dot, **Working** or **Idle**, their
+owner, and **Sleep now** (`run.pause`) where they may pause it, then the
+rest as a count by owner. For a session at work the button reads **Sleep
+now…** and asks first, naming the session and its owner and saying it
+stops in the middle of its work until someone presses Resume; **Keep it
+working** leaves it. A failed read keeps the last list. **Cancel launch** sits beside **Back to board** (**Back to
 sessions** on a phone). A launch that ended without a session reads
 **Launch gave up waiting**, **Launch refused** or **Launch cancelled** with
 why and when, in the failed colour, and has no Cancel. Once the session
@@ -7822,7 +7830,7 @@ in **Needs you**.
     only, with `seq` 0, so it is never stored, replayed, counted or added
     to the live feed. It sets the actor's entry in `typing` (`src/store/typing.ts`)
     and returns before the cursor check, so it cannot move `lastSeq`.
-    `stopped: true`, or that member's `workspace.room_message`, removes the entry.
+    `stopped: true` removes the entry.
   These reads start without holding up the events queued behind them (only a
   session fetch does, for the cursor rule), and each is coalesced in
   `src/store/coalesce.ts`: per workspace, one in flight and one queued, so a
@@ -7936,8 +7944,9 @@ in **Needs you**.
   whether it was delivered.
   `run.sleep` rows that carry a `sandbox` block read it: "Closing: saving
   work" while the session's end runs, "Sandbox removed" once it is done,
-  "Starting sandbox" with its step, "Sandbox removed at its disk limit"
-  with the reason, or "Sandbox did not start" with the error. A `run.sleep`
+  "Starting sandbox" with its step, "Sandbox did not start" with the error,
+  or, in an older server's event, "Sandbox removed at its disk limit" with
+  the size it reached. A `run.sleep`
   with `reread: true` carries only a new measure of the sandbox's size: it
   patches the session and is left out of the feed, and with **Show** set to
   Sleep it reads "Sandbox measured" with the size. `run.retention`, which servers before this release sent, also sets
@@ -10097,11 +10106,10 @@ the same ones onboarding's Repository step shows:
   repository. Generic SSH sources also require independently verified
   `known_hosts` entries. Import retains the new workspace even if fetching
   fails and then opens its repository page; repair the source there rather
-  than importing again. Verify the key, review the observed commit, and
-  explicitly adopt its generation and exact displayed SHA. A stale adoption keeps
-  the existing accepted base and candidate review visible; **Refresh** loads the
-  new candidate for another explicit **Adopt candidate** confirmation.
-  Reconfiguring rotates the key; verifying does not.
+  than importing again. **Fetch branch** checks the installed key. Review
+  the commit, then choose **Use this commit**. If it changed, **Check status**
+  loads the latest candidate for a new review. Reconfiguring rotates the key;
+  fetching does not.
 - **From a local clone** opens **Create from local clone** on a local
   gateway. Name the workspace and the base branch that exists in the clone;
   the repository page then opens with the clone link started. A hosted
@@ -10138,12 +10146,10 @@ their selection and any open deleted workspace or run.
 
 The workspace switcher's **Workspace settings** item and a row's **Settings**
 button in Manage workspaces open `routes/workspace.tsx`. It is one
-workspace in sections: **Base branch**, read-only because sessions have already
-forked from it; **Session branch prefix**, shown when the workspace carries
-`branch_prefix`, with **Change…** for its admin; **Source and clone**, the shared
-`components/workspace-repository.tsx` (link a local clone, the
-server-fetched source with its mirror status and deploy key, the checkout
-Origin) with its Advanced part open; **Environment**, below; and **Team**:
+workspace in sections: **Repository** (remote source and starting branch,
+publish destination, local clone); **Session branch prefix**, shown when the
+workspace carries `branch_prefix`, with **Change…** for its admin;
+**Environment**, below; and **Team**:
 **Access**, naming the owner, with **Access…** for the workspace's admin; the
 budget with **Set budget…** (`budget.set`) and who may message others'
 sessions with **Change…** (`workspace.settings`), whose dialog also has a
@@ -10210,7 +10216,7 @@ When the refusal is a pending source mirror with a revision to adopt (error
 data `adopt_command`), the New session dialog shows the server's reason with
 its closing `cloudfield workspace mirror adopt` command moved into a code block
 with a copy button. An admin also gets **Open workspace settings**, which leads to
-**Review source mirror → Adopt candidate**; other members read where an admin
+**Review commit → Use this commit**; other members read where an admin
 adopts it.
 When the refusal is the [live-session limit](../docs/environments.md#live-sessions-per-member)
 (error data `holding`), the New session dialog lists the member's sessions
@@ -10224,21 +10230,16 @@ screen's height, so the heading, the error and **Launch** stay in view. Once
 a row reads **Freed** the heading reads "A sandbox is free. Press Launch to
 try again."
 
-The source mirror dialog reports local-only, pending, ready or failure,
-including the configured source, branch, accepted SHA and last check time.
-**Configure source** starts from `Workspace.Origin` and offers `public`,
-`deploy-key` and `github` authentication, with source URL and branch fields.
-Deploy-key mode alone shows `known_hosts`, the public key and GitHub deploy-key
-installation link; **Save source** rotates that key, not **Verify**.
-GitHub mode uses the shared connection control and shows the source's numeric
-account ID and authorizing member (`github_user_id`, `github_member_id`).
-An explicit **Save source** binds it to the current admin's verified account;
-reconnecting alone does not silently change an existing binding. These are
-non-secret source fields, never a token or member-home path.
-**Verify** (**Refresh** once the source is ready) reports the server's
-result; fetching is not approval, so **Adopt candidate** and **Disable
-source** require explicit confirmations. A local-only workspace uses its
-pushed base.
+**Choose from GitHub** shares a repository picker with workspace creation.
+It sends the selected account ID and repository URL. **Use Git URL** opens
+public HTTPS or, for a super admin, deploy-key setup. **Connect and fetch**
+configures once. Deploy keys pause for installation before **Fetch branch**.
+**Use this commit** accepts the displayed SHA and configuration generation;
+rewritten or diverged history asks for confirmation. **Fetch latest** only
+refreshes. **Disconnect** confirms returning to the local base. The separate
+**Publish destination** row sets or clears the origin of new checkouts.
+The empty board and first session check the mirror when enabled, not
+an unrelated branch from the original local workspace.
 
 ## Settings
 
@@ -10262,7 +10263,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | You | Subsessions (`children`) | Subsessions (`child-runs`): the on/off switch, Limits (`child-limits`) |
 | You | Usage (`usage`) | Subscription usage (`subscription-usage`) |
 | This computer | This computer (`this-computer`) | Link (`link`); Syncing: Sync daemon (`sync-daemon`), Mirror session files (`mirror`); Danger zone (`danger-zone`) |
-| Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Live sessions per member (`live-session-limit`), Docker inside sessions (`docker`) |
+| Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Live sessions per member (`live-session-limit`), Awake sessions (`awake-sessions`), Docker inside sessions (`docker`) |
 | Server | Machines (`machines`) | The server's machine (`machine`), titled This server (primary) once a host exists; one section per host; Last refusals, Last 24 hours and 14 days |
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
 
@@ -10688,6 +10689,25 @@ Categories:
   value, the most live sessions any member owns now. The help line says the
   saved limit and the suggestion. A failed read shows the error and **Try
   again**; a failed save shows the server's error under the row.
+- **Awake sessions**, a row in **Server › Admin**, for super admins when the
+  server lists the `awake-settings` feature and answers
+  `server.awake_settings`: **Awake now** and **Server** (its physical
+  cores) on their own lines, then seven number fields in two columns (one
+  on a phone) under **Limits on awake sessions**, **Starts that wait** and
+  **Fast starts**, each with its help line, and the **Limit how fast
+  sessions start** switch, whose help gives the limits a minute, an hour
+  and a day from `start_limits`. An empty field is `0`; its placeholder
+  reads **Default:** and what that means (**no limit**, **off**,
+  **unchanged**) or the number in force. **Hours a start waits** is sent as
+  seconds. The example under **Cores kept for the host** uses the server's
+  own core count. **Save** is under the fields, beside a line that says
+  it keeps every field and the switch and, with a change not yet saved,
+  **Unsaved changes**. A field that is no number the setting takes names
+  itself under the row and disables **Save**, which sends all eight
+  settings at once. Where the operator owns the settings (`managed`) the
+  fields show what is in force, nothing can be changed and there is no
+  **Save**. A failed read shows the error and
+  **Try again**; a failed save shows the server's error under the row.
 - **Session limits**, a row in **Server › Admin**, for admins when the server
   answers `server.run_limits`: CPUs, memory in GiB and processes, empty
   meaning the flag or automatic value shown in grey, and **Save**. Memory is
@@ -11095,10 +11115,9 @@ because Agent setup does not depend on a workspace. A collaborator on a
 server with workspace access gets **Ask for workspace access** instead, with
 **Check again** beside **Continue to Agent**, which reads the list again and
 is disabled while it does; a failed read shows its error and retry only. Once a workspace is chosen
-the step shows it as one row with **Change**, then the **Local clone** section
-and one **Advanced** disclosure holding the server-fetched source status, the
-checkout origin and the mode-specific source authorization details. The source status stays mounted while
-collapsed, so a source that is not ready says so above the disclosure.
+the step shows it as one row with **Change**, followed by the same repository
+controls as workspace settings: remote source, publish destination and
+optional local clone.
 
 **Link local repository** opens the local path form; its path must be
 absolute, accepting a leading `/`, a drive letter or a UNC prefix. The field

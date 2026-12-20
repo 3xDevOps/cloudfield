@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -73,6 +74,30 @@ func failedStart(t *testing.T, e *testEnv, run domain.RunID) string {
 	})
 	e.rt.startErr = nil
 	return failure
+}
+
+func TestResumeRestoreBeforeCheckout(t *testing.T) {
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Status: domain.RunRunning, Mode: domain.LaunchTUI, Harness: "claude"}
+	if err := e.db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.ReconcileRestore(ctx, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.sched.ResumeSession(ctx, run.ID, e.member.ID, ResumeOptions{})
+	if !errors.Is(err, ErrInvalidTransition) || !strings.HasPrefix(err.Error(), ErrInvalidTransition.Error()+": ") {
+		t.Fatalf("resume before checkout: %v", err)
+	}
+	var wire *protocol.Error
+	if !errors.As(err, &wire) || wire.Code != protocol.CodeInvalidState || wire.Message != "The backup was taken before checkout finished. Start a new session." {
+		t.Fatalf("resume message: %v", err)
+	}
+	got, err := e.db.GetRun(ctx, run.ID)
+	if err != nil || got.Status != domain.RunInterrupted || got.SandboxReleasedAt == nil || got.FinishedAt == nil {
+		t.Fatalf("session after refused resume = %+v, %v", got, err)
+	}
 }
 
 func TestResumeOfAnEndedSessionBuildsOnItsBranchTip(t *testing.T) {
@@ -267,6 +292,9 @@ func TestTheIntentIsOnDiskBeforeTheRowIsClaimed(t *testing.T) {
 		if err != nil || row.Status != domain.RunNeedsAttention || row.SandboxReleasedAt == nil || sandbox.State != protocol.SandboxNone || !strings.Contains(sandbox.Error, "restarted") || sandbox.EndedBefore != string(domain.RunMerged) {
 			t.Fatalf("after the restart: row %+v, %v, sandbox %+v; want the session open with no sandbox and a start error", row, err, sandbox)
 		}
+		if row.Reason != domain.SandboxNotStartedReasonPrefix+sandbox.Error || row.Activity != domain.ActivityNeedsYou {
+			t.Fatalf("after the restart: %s %q; want needs-you, its reason saying the sandbox did not start because of the restart", row.Activity, row.Reason)
+		}
 		if _, statErr := os.Stat(e.git.checkoutPath(ended.ID)); e.rt.byName(string(ended.ID)) != nil || !os.IsNotExist(statErr) {
 			t.Fatalf("after the restart: sandbox %v, checkout %v; want what the build made removed", e.rt.byName(string(ended.ID)), statErr)
 		}
@@ -311,8 +339,9 @@ func TestAFailedStartLeavesTheSessionOpenWithNoSandbox(t *testing.T) {
 		t.Fatalf("sandbox after the failed start = %+v; want none, with the runtime's error", sandbox)
 	}
 	row, err := e.db.GetRun(ctx, ended.ID)
-	if err != nil || row.Status != domain.RunNeedsAttention || row.SandboxReleasedAt == nil {
-		t.Fatalf("row after the failed start = %+v, %v; want it open, holding no sandbox", row, err)
+	if err != nil || row.Status != domain.RunNeedsAttention || row.Activity != domain.ActivityNeedsYou || row.SandboxReleasedAt == nil ||
+		!strings.HasPrefix(row.Reason, domain.SandboxNotStartedReasonPrefix) || !strings.Contains(row.Reason, failure) {
+		t.Fatalf("row after the failed start = %+v, %v; want it needing its owner, holding no sandbox, its reason saying the sandbox did not start", row, err)
 	}
 	// The end removed the session's checkout, so the build made it new, and
 	// the failed build removed what it made.
@@ -329,6 +358,10 @@ func TestAFailedStartLeavesTheSessionOpenWithNoSandbox(t *testing.T) {
 	if sandbox = e.sched.Sandbox(ended.ID); sandbox.State != protocol.SandboxAwake || sandbox.Error != "" || sandbox.EndedBefore != "" {
 		t.Fatalf("sandbox after the person's resume = %+v; want it awake, with nothing of the failed start", sandbox)
 	}
+	waitFor(t, "the reason of the failed start gone", func() bool {
+		now, readErr := e.db.GetRun(ctx, ended.ID)
+		return readErr == nil && !strings.HasPrefix(now.Reason, domain.SandboxNotStartedReasonPrefix)
+	})
 }
 
 func TestCloseAfterAFailedStartWritesBackTheEarlierStatus(t *testing.T) {
@@ -355,6 +388,51 @@ func TestCloseAfterAFailedStartWritesBackTheEarlierStatus(t *testing.T) {
 	}
 	if got, err := e.db.GetCoordReport(ctx, report.ID); err != nil || got.SupersededAt != nil {
 		t.Fatalf("final report after the close = %+v, %v; want it still the session's", got, err)
+	}
+}
+
+// updateHookStore calls before ahead of each write of a whole session row.
+type updateHookStore struct {
+	store.Store
+	before func(*domain.Run)
+}
+
+func (s *updateHookStore) UpdateRun(ctx context.Context, r *domain.Run) error {
+	s.before(r)
+	return s.Store.UpdateRun(ctx, r)
+}
+
+// A session's protection changes only when someone sets it: the close
+// that writes back the earlier end keeps a protection set after it read
+// the row.
+func TestCloseAfterAFailedStartKeepsTheProtectionSetDuringIt(t *testing.T) {
+	t.Parallel()
+	for _, protect := range []bool{true, false} {
+		t.Run(fmt.Sprintf("protected=%v", protect), func(t *testing.T) {
+			t.Parallel()
+			e, ended := endedWithNoSandbox(t)
+			ctx := t.Context()
+			if err := e.db.SetRunProtected(ctx, ended.ID, !protect); err != nil {
+				t.Fatal(err)
+			}
+			failedStart(t, e, ended.ID)
+			var set atomic.Bool
+			e.sched.cfg.Store = &updateHookStore{Store: e.db, before: func(r *domain.Run) {
+				if r.ID != ended.ID || r.Status != domain.RunMerged || !set.CompareAndSwap(false, true) {
+					return
+				}
+				if _, err := e.db.SetRunProtectedAndCancelQueuedSteerRequests(ctx, r.ID, protect, e.member.ID, time.Now().UTC()); err != nil {
+					t.Errorf("set protection: %v", err)
+				}
+			}}
+			if err := e.sched.CloseRun(ctx, ended.ID, e.member.ID, domain.RunAbandoned); err != nil {
+				t.Fatalf("CloseRun: %v", err)
+			}
+			row, err := e.db.GetRun(ctx, ended.ID)
+			if err != nil || !set.Load() || row.Status != domain.RunMerged || row.Protected != protect {
+				t.Fatalf("row after the close = %+v, %v (protection set during the close: %v); want the earlier end with protected %v", row, err, set.Load(), protect)
+			}
+		})
 	}
 }
 
@@ -633,4 +711,32 @@ func TestARestartDuringTheSaveOfAKeptSandboxSaysTheResumeDidNotHappen(t *testing
 	if row, err := e.db.GetRun(ctx, run.ID); err != nil || row.Status != domain.RunMerged {
 		t.Fatalf("row after the restart's end = %+v, %v; want it merged again", row, err)
 	}
+}
+
+// A start that cannot record that it began fails as any start does: its
+// owner finds the session in Needs you, saying its sandbox did not start.
+func TestAStartThatCannotRecordItselfNeedsItsOwner(t *testing.T) {
+	t.Parallel()
+	e := releaseEnv(t)
+	ctx := t.Context()
+	run := e.idleSession(t)
+	e.unused(run.ID)
+	e.releasePasses(t, run.ID)
+	e.waitReleased(t, run.ID)
+	dir := e.sched.cfg.StateDir
+	if err := os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.Remove(dir)
+		_ = os.Rename(dir+".away", dir)
+	})
+	if err := os.WriteFile(dir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = e.sched.Resume(ctx, run.ID, e.member.ID)
+	waitFor(t, "the failed start in Needs you", func() bool {
+		row, err := e.db.GetRun(ctx, run.ID)
+		return err == nil && row.Activity == domain.ActivityNeedsYou && strings.HasPrefix(row.Reason, domain.SandboxNotStartedReasonPrefix+"record the start: ")
+	})
 }

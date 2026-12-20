@@ -74,6 +74,12 @@ type RunGitChange struct {
 	Conflicted   bool   `json:"conflicted"`
 }
 
+// Renamed reports a change git records as a rename, which a commit takes
+// with both its paths.
+func (c RunGitChange) Renamed() bool {
+	return c.OriginalPath != "" && (c.Index == "R" || c.Worktree == "R")
+}
+
 // Remotes describe native checkout configuration, not mirror provenance.
 // A push requires explicitly selecting one unambiguous push URL and branch.
 type RunGitRemote struct {
@@ -453,6 +459,27 @@ func GitHubRemoteRepository(url string) string {
 		return m[1]
 	}
 	return ""
+}
+
+// SameRepository compares owner/name the way GitHub does: A-Z and a-z are
+// the same letter, and every other character is itself.
+func SameRepository(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		if asciiLower(a[i]) != asciiLower(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func asciiLower(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
 }
 
 // DefaultPushTarget is the dashboard's defaultPushTarget: the branch's

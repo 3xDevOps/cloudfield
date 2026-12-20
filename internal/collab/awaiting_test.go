@@ -105,13 +105,21 @@ func newHeldFixture(t *testing.T) *heldFixture {
 // settling of what an earlier one left queued.
 func (f *heldFixture) service(t *testing.T) *Service {
 	t.Helper()
+	return f.serviceWith(t, func(*Config) {})
+}
+
+// serviceWith is service with what change sets in its configuration.
+func (f *heldFixture) serviceWith(t *testing.T, change func(*Config)) *Service {
+	t.Helper()
 	ready := make(chan struct{})
 	close(ready)
-	svc, err := New(Config{
+	cfg := Config{
 		Store: f.db, Runs: f.db, Workspaces: f.db, Bus: f.bus, Ready: ready, WorkerInterval: time.Hour,
 		Inject: f.session.inject, Awaiting: f.session.awaiting, TakeBackHeld: f.session.takeBack,
 		Reattached: func(domain.RunID) ([]string, Reattach) { return nil, Restored },
-	})
+	}
+	change(&cfg)
+	svc, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,6 +192,36 @@ func TestAHeldMessageKeepsItsCauseAndSurvivesARestart(t *testing.T) {
 	delivered(acphost.ErrClosed)
 	if got := f.row(t, sent.ID); got.State != store.RoomMessageNotSent {
 		t.Fatalf("after the session ended the message is %s; want not sent, for its author to send again", got.State)
+	}
+}
+
+// A held message the next server process hands to the session again still
+// says why it waits while the session has it.
+func TestAHeldMessageKeepsItsCauseWhileHandedOverAgain(t *testing.T) {
+	f := newHeldFixture(t)
+	svc := f.service(t)
+	f.send(t, svc, "run the tests again")
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.session.mu.Lock()
+	f.session.held = map[string]func(error){}
+	f.session.mu.Unlock()
+	time.Sleep(10 * time.Millisecond)
+	handed := make(chan string, 1)
+	f.serviceWith(t, func(cfg *Config) {
+		cfg.Inject = func(ctx context.Context, run domain.RunID, actor domain.MemberID, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error) {
+			handed <- f.row(t, prompt.MessageID).Cause
+			return f.session.inject(ctx, run, actor, prompt, steer, delivered)
+		}
+	})
+	select {
+	case cause := <-handed:
+		if cause != store.CauseSandbox {
+			t.Fatalf("while handed over again the message waits for %q, want the sandbox", cause)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the message was not handed over again")
 	}
 }
 

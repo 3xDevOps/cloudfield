@@ -28,7 +28,7 @@ const (
 	SteeringDelay = 45 * time.Second
 	// QueuedBehindTurnAfter is how long a steer waits behind its agent's
 	// running turn before the session's history says so, and whether its
-	// sender can deliver it now. The scheduler's behindTurnAfter, 30
+	// sender can deliver it now. The scheduler's behindTurnAfter, also 10
 	// minutes, is when a quiet turn holding a message needs a member.
 	QueuedBehindTurnAfter = 10 * time.Minute
 	// DefaultBodyLimit bounds one room message body in bytes.
@@ -91,12 +91,6 @@ type Workspaces interface {
 	ListWorkspaces(context.Context) ([]*domain.Workspace, error)
 }
 
-// ProtectedStore is implemented by store.Store. It is kept separate so a
-// narrow in-memory fake can exercise room delivery without protection tests.
-type ProtectedStore interface {
-	SetRunProtected(context.Context, domain.RunID, bool) error
-}
-
 // ClassifyReceipt maps delivery outcomes to the wire contract. Missing terminal
 // sessions, unsupported images, and explicit pre-delivery failures prove no
 // write occurred; other errors are uncertain.
@@ -147,8 +141,13 @@ type Config struct {
 	// takes one out of that hold, reporting whether it was in it. With
 	// both, a held message is stored with its cause, is held again after a
 	// restart and can be taken back by its author.
-	Awaiting         func(run domain.RunID, messageID string) string
-	TakeBackHeld     func(run domain.RunID, messageID string) bool
+	Awaiting     func(run domain.RunID, messageID string) string
+	TakeBackHeld func(run domain.RunID, messageID string) bool
+	// LetGo has run's session let go of the room messages ids names that
+	// it holds for its agent, as scheduler.Scheduler.LetGoMessages says,
+	// and reports whether it held any. Protect calls it once their rows
+	// are cancelled.
+	LetGo            func(run domain.RunID, ids []string) bool
 	BodyLimit        int
 	AttachmentLimit  int
 	AttachmentBytes  int
@@ -287,11 +286,13 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	var dropErr error
 	s.dropQueued.Do(func() {
-		if s.cfg.Reattached == nil {
-			dropErr = s.dropAgentQueued(ctx)
+		s.bootAt = s.now()
+		if dropErr = s.unconfirm(ctx); dropErr != nil {
 			return
 		}
-		s.bootAt = s.now()
+		if s.cfg.Reattached == nil {
+			dropErr = s.dropAgentQueued(ctx)
+		}
 	})
 	if dropErr != nil {
 		return dropErr
@@ -414,11 +415,13 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 	// durable result after the author's mutable permission has been revoked.
 	// A retry with steer of a message queued behind the agent's turn is the
 	// exception: it delivers the message now, which a steer's checks gate.
+	// One taken by another Deliver now goes the same way, so it answers once
+	// that hand-over, which holds the run's admission, settles.
 	if lookup, ok := s.cfg.Store.(interface {
 		GetRoomMessageByIdempotency(context.Context, domain.MemberID, domain.RunID, string) (*store.RoomMessage, error)
 	}); ok {
 		if prior, lookupErr := lookup.GetRoomMessageByIdempotency(ctx, actor.ID, run.ID, in.IdempotencyKey); lookupErr == nil {
-			if in.Steer && prior.Kind == store.RoomMessageSteerRequest && prior.State == store.RoomMessageSent && prior.AgentDelivery == store.AgentQueued {
+			if in.Steer && prior.Kind == store.RoomMessageSteerRequest && prior.State == store.RoomMessageSent && (prior.AgentDelivery == store.AgentQueued || prior.AgentDelivery == store.AgentTaken) {
 				if in.Body == prior.Body && slices.Equal(in.Attachments, prior.Attachments) {
 					return s.deliverNow(ctx, in, prior)
 				}
@@ -645,7 +648,23 @@ func (s *Service) authorizeDecision(run domain.RunID, actor domain.MemberID, ses
 	return nil
 }
 
+// settleRoomMessage records how msg's delivery ended and publishes it. A
+// message the session holds for its agent was recorded as it left the
+// delivery's admission, so it is only published.
 func (s *Service) settleRoomMessage(ctx context.Context, msg *store.RoomMessage, receipt Receipt, agentQueued bool, notSent *store.RoomMessageFailure) error {
+	if !agentQueued {
+		if err := s.recordReceipt(ctx, msg, receipt, notSent); err != nil {
+			return err
+		}
+	}
+	stored, err := s.cfg.Store.GetRoomMessage(ctx, msg.ID)
+	if err != nil {
+		return err
+	}
+	return s.publishMessage(ctx, stored)
+}
+
+func (s *Service) recordReceipt(ctx context.Context, msg *store.RoomMessage, receipt Receipt, notSent *store.RoomMessageFailure) error {
 	var (
 		state     store.RoomMessageState
 		delivered *time.Time
@@ -666,22 +685,31 @@ func (s *Service) settleRoomMessage(ctx context.Context, msg *store.RoomMessage,
 		state = store.RoomMessageSent
 		failure = &store.RoomMessageFailure{Code: "write_uncertain", Message: "delivery outcome uncertain", Retryable: true}
 	}
-	if err := s.cfg.Store.TransitionRoomMessage(ctx, msg.ID, state, delivered, failure); err != nil {
+	err := s.cfg.Store.TransitionRoomMessage(ctx, msg.ID, state, delivered, failure)
+	if !errors.Is(err, store.ErrConflict) {
 		return err
 	}
-	if agentQueued {
-		if err := s.markAgentQueued(ctx, msg); err != nil {
-			return err
+	// deliver records a message waiting for the agent before handing it
+	// over, so one it handed over is sent already; the agent's delivery
+	// settles it.
+	var settled bool
+	var settleErr error
+	switch receipt {
+	case ReceiptSent:
+		stored, getErr := s.cfg.Store.GetRoomMessage(ctx, msg.ID)
+		if getErr != nil {
+			return getErr
 		}
+		settled = stored.State == store.RoomMessageSent
+	case ReceiptNotSent:
+		settled, settleErr = s.cfg.Store.SettleRoomMessageAgentDelivery(ctx, msg.ID, failure)
+	case ReceiptUncertain:
+		settled, settleErr = s.cfg.Store.MarkRoomMessageAgentUncertain(ctx, msg.ID, failure)
 	}
-	stored, err := s.cfg.Store.GetRoomMessage(ctx, msg.ID)
-	if err != nil {
-		return err
+	if settleErr != nil || settled {
+		return settleErr
 	}
-	if err := s.publishMessage(ctx, stored); err != nil {
-		return err
-	}
-	return nil
+	return err
 }
 
 // List returns a bounded, newest-first room page after validating run scope.
@@ -769,9 +797,13 @@ func (s *Service) scopeRunActor(ctx context.Context, runID domain.RunID, actorID
 	return run, actor, ws, nil
 }
 
-// Protect fences the live controller and cancels queued steering requests at
-// one durable/admission boundary. Publication occurs after that safety
-// boundary; publication failures are returned after the durable change.
+// Protect fences the live controller and, in the transaction that protects
+// the session, cancels every message of a member other than its owner and
+// admins that waits for its agent, wherever the session holds it: a
+// person's message reaches the agent only through a store write that takes
+// it while it waits. Publication occurs after that
+// safety boundary; publication failures are returned after the durable
+// change.
 func (s *Service) Protect(ctx context.Context, runID domain.RunID, by domain.MemberID) error {
 	run, actor, ws, err := s.scopeRunActor(ctx, runID, by)
 	if err != nil {
@@ -780,22 +812,14 @@ func (s *Service) Protect(ctx context.Context, runID domain.RunID, by domain.Mem
 	if err := permissions.Check(permissions.Protect, permissions.ActorOf(actor), permissions.Target{Workspace: ws.ID, Owner: run.MemberID}); err != nil {
 		return err
 	}
+	protector, ok := s.cfg.Store.(store.RunProtectionStore)
+	if !ok {
+		return fmt.Errorf("%w: store cannot protect sessions", ErrInvalidRequest)
+	}
 	var cancelled []*store.RoomMessage
 	commit := func() error {
-		if atomic, ok := s.cfg.Store.(store.RunProtectionStore); ok {
-			var err error
-			cancelled, err = atomic.SetRunProtectedAndCancelQueuedSteerRequests(ctx, runID, true, by, s.now())
-			return err
-		}
-		ps, ok := s.cfg.Store.(ProtectedStore)
-		if !ok {
-			return fmt.Errorf("%w: store cannot protect sessions", ErrInvalidRequest)
-		}
-		if err := ps.SetRunProtected(ctx, runID, true); err != nil {
-			return err
-		}
 		var err error
-		cancelled, err = s.cfg.Store.CancelQueuedSteerRequests(ctx, runID, by, s.now())
+		cancelled, err = protector.SetRunProtectedAndCancelQueuedSteerRequests(ctx, runID, true, by, s.now())
 		return err
 	}
 	if s.cfg.Control != nil {
@@ -805,19 +829,18 @@ func (s *Service) Protect(ctx context.Context, runID domain.RunID, by domain.Mem
 	} else if err := commit(); err != nil {
 		return err
 	}
-	var publicationErrs []error
-	if err := s.publishProtected(ctx, run, by); err != nil {
-		publicationErrs = append(publicationErrs, err)
-	}
-	for _, msg := range cancelled {
-		if err := s.publishMessage(ctx, msg); err != nil {
-			publicationErrs = append(publicationErrs, err)
+	if s.cfg.LetGo != nil && len(cancelled) > 0 {
+		ids := make([]string, len(cancelled))
+		for i, msg := range cancelled {
+			ids[i] = msg.ID
 		}
+		s.cfg.LetGo(runID, ids)
 	}
-	if len(publicationErrs) != 0 {
-		return errors.Join(publicationErrs...)
+	errs := []error{s.publishProtected(ctx, run, by)}
+	for _, msg := range cancelled {
+		errs = append(errs, s.publishMessage(ctx, msg))
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // Purge is the explicit cancellation operation used by cleanup. It fences

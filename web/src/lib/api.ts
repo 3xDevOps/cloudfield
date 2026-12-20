@@ -1,6 +1,8 @@
 // The contract is docs/local-gateway.md: POST /api/v1/<rpc.method> with the
 // method's params as the body, bearer token from `aether gui`.
 
+import { ConnectionError, connectionMessage, type ConnectionOptions } from '@/lib/connection'
+import { randomID } from '@/lib/random'
 import type {
   AccountAccess,
   AgentDefinition,
@@ -74,6 +76,7 @@ import type {
   MergeProposal,
   Overlap,
   PresenceEntry,
+  ParkedCheckout,
   PublishRefusal,
   PullResult,
   PullSwitchResult,
@@ -98,6 +101,7 @@ import type {
   RoomMessageKind,
   UsageResult,
   RunHeld,
+  RunParks,
   KnowledgeDeliveryResult,
   WaitCondition,
   Watch,
@@ -138,9 +142,13 @@ import type {
   CloseOutcome,
   LaunchWaiting,
   Run,
+  RunCarry,
+  CarryMark,
   RunListParams,
   RunListResult,
   RunCloseCheck,
+  RunReviewFinishedResult,
+  ReviewFinishedClose,
   RunPatch,
   Schedule,
   ServerEdge,
@@ -157,6 +165,9 @@ import type {
   Host,
   HostMode,
   ServerLiveSessionLimit,
+  AwakeSettings,
+  ServerAwake,
+  ServerAwakeSettings,
   ServerRunLimits,
   SysboxStatus,
   ServerUpdateWhen,
@@ -173,6 +184,8 @@ import type {
   UpdateBuildStatus,
   UpdateStatus,
   Workspace,
+  WorkspaceBranches,
+  SavedBranch,
   WorkspaceEnvironment,
   WorkspaceVariable,
   SystemStatsParams,
@@ -254,6 +267,10 @@ import type {
   WorkspaceImportResult,
 } from '@/lib/run-repository-types'
 import type { AssistantAccount, AssistantRule, AssistantSettings, AssistantSettingsParams, AssistantStartParams, AssistantStatus, ViewContext } from '@/lib/assistant-types'
+import { conversationUnreadable, newConversationUnfinished } from '@/lib/assistant-types'
+import { memoryMethods } from '@/lib/api-memory'
+import { drawKinds } from '@/lib/kinds'
+import type { MemberRuleAddParams, MemberRuleEditParams, MemberRuleRead, MemberRuleReadParams, MemberRuleResult, MemberRulesList, MemberRulesListParams, MemberRuleStateParams, MemberRuleUndoResult, RuleRequest } from '@/lib/member-rule-types'
 import type { KnowledgeItemResult, KnowledgeListResult, KnowledgeShowResult, KnowledgeState, KnowledgeSupersedeParams, KnowledgeWriteParams } from '@/lib/knowledge-types'
 import type { SessionHistory, SessionItem, SessionLease } from '@/lib/session-types'
 
@@ -334,6 +351,7 @@ export type ApiErrorData = { refusal?: EdgeRefusal; edge_path?: EdgePath; retire
 export const codeNotFound = -32000
 export const codeDenied = -32001
 export const codeInvalidState = -32002
+export const codeConflict = -32003
 export const codeUnavailable = -32004
 export const codeUpgradeRequired = -32005
 export const codeMethodNotFound = -32601
@@ -374,14 +392,18 @@ export function onUpgradeRequired(listener: (required: UpgradeRequired) => void)
   upgradeListener = listener
 }
 
+/** The data.reason names of an error whose message is a sentence written for a person, shown with no label. */
+const personReasons = new Set<unknown>([conversationUnreadable, newConversationUnfinished])
+
 async function refusal(res: Response, label: string): Promise<ApiError> {
   const err = await failure(res)
   // Server errors mostly open with their method already; a second label would misquote them. The Rules tab shows a
   // knowledge refusal as the wire words it.
-  const text = err.message.startsWith(`${label}: `) || label.startsWith('knowledge.') ? err.message : `${label}: ${err.message}`
+  const bare = err.message.startsWith(`${label}: `) || label.startsWith('knowledge.') || personReasons.has(err.data?.reason)
+  const text = bare ? err.message : `${label}: ${err.message}`
   const refused = new ApiError(res.status, text, err.code, err.data)
-  // A gateway may echo a secret in an error. Keep key-login responses out of the global upgrade notice.
-  const required = label === 'agent.login.api_key' ? null : upgradeRequired(refused)
+  // Keep credential responses in the page that requested them.
+  const required = label === 'agent.login.api_key' || label.startsWith('connection.') ? null : upgradeRequired(refused)
   if (required) upgradeListener(required)
   return refused
 }
@@ -427,9 +449,42 @@ export async function call<T>(method: string, params: unknown = {}, signal?: Abo
     signal,
     ...(keepalive ? { keepalive } : {}),
     ...(method === 'agent.login.api_key' && { redirect: 'error' }),
+    ...(method.startsWith('connection.') && { redirect: 'error', cache: 'no-store' }),
   })
   if (!res.ok) throw await refusal(res, method)
   return (await res.json()) as T
+}
+
+const exportFrame = 'park-export'
+
+/**
+ * Starts the browser's own download of one parked checkout: a form POST into a hidden frame, the bearer in its body and
+ * never the URL. A download leaves the frame alone; a refusal loads there as JSON, and `refused` gets its message.
+ */
+export function exportPark(runID: string, park: Pick<ParkedCheckout, 'checkout' | 'manifest'>, refused: (message: string) => void): void {
+  const frame = document.querySelector<HTMLIFrameElement>(`iframe[name="${exportFrame}"]`) ?? document.body.appendChild(
+    Object.assign(document.createElement('iframe'), { name: exportFrame, hidden: true }))
+  frame.onload = () => {
+    const text = frame.contentDocument?.body?.textContent
+    if (!text || frame.contentWindow?.location.href === 'about:blank') return
+    let said = text
+    try {
+      said = (JSON.parse(text) as { error?: { message?: string } }).error?.message ?? text
+    } catch {
+      // Not the gateway's JSON, such as a proxy's own page: show it as it came.
+    }
+    refused(said)
+  }
+  const form = document.createElement('form')
+  form.method = 'post'
+  form.target = exportFrame
+  form.action = `/api/runs/${encodeURIComponent(runID)}/parks/${encodeURIComponent(park.checkout)}/${encodeURIComponent(park.manifest)}`
+  form.hidden = true
+  const token = bearer()
+  if (token) form.append(Object.assign(document.createElement('input'), { type: 'hidden', name: 'token', value: token }))
+  document.body.append(form)
+  form.submit()
+  form.remove()
 }
 
 async function getResponse(path: string, signal?: AbortSignal): Promise<Response> {
@@ -475,15 +530,31 @@ async function local<T>(
     // stops a profile-wide walk instead of just no longer waiting for it.
     signal,
     keepalive,
+    ...(verb.startsWith('connection.') && { redirect: 'error', cache: 'no-store' }),
   })
   if (!res.ok) throw await refusal(res, verb)
   return (await res.json()) as T
+}
+
+export async function connectionRequest<T>(method: string, params: object, options: ConnectionOptions): Promise<T> {
+  try {
+    const send = options.local ? local : call
+    return await send<T>(method, params, options.signal, options.keepalive)
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw connectionMessage(error)
+    const code = error.code ?? error.status
+    const detail = typeof error.data?.detail === 'string' ? error.data.detail : 'Request refused.'
+    const action = typeof error.data?.action === 'string' ? error.data.action : undefined
+    const diagnostic = typeof error.data?.diagnostic === 'string' ? error.data.diagnostic : undefined
+    throw new ConnectionError(`Request failed. ${detail}`, code, action, diagnostic)
+  }
 }
 
 export interface LocalForward {
   target: string
   port: number
   local_port: number
+  scheme?: 'http' | 'https'
 }
 
 export interface LocalForwardStartResult extends LocalForward {
@@ -543,6 +614,10 @@ export function browserStreamURL(params: DevBrowserStreamRequest): string {
   return socketURL(`/ws/dev/browser/${encodeURIComponent(params.run_id)}`)
 }
 
+export function previewStreamURL(): string {
+  return socketURL('/ws/dev/preview')
+}
+
 
 /** Cloudfield's Always allow, given with an answer: for this session and those under it, or for every session the caller launched and launches. */
 export type Always = 'session' | 'member'
@@ -553,6 +628,11 @@ export interface RunLaunchParams {
   linear_issue_url?: string
   /** The session's branch, used as given; absent lets the agent name it. */
   branch?: string
+  from_branch?: string
+  from_workspace?: boolean
+  continue_branch?: boolean
+  pull_request?: number
+  pull_request_repository?: string
   workspace_id: string
   task?: string
   harness: string
@@ -602,6 +682,15 @@ export interface RunSubscription {
   login: string
   label: string
   refusal?: string
+}
+
+const typingSource = randomID('composer')
+
+export interface TypingSignalParams {
+  source_id?: string
+  text?: string
+  idle?: boolean
+  stopped?: boolean
 }
 
 export const api = {
@@ -681,6 +770,10 @@ export const api = {
   /** Without limits it reads them; an admin's limits change them. */
   workspaceChildLimits: (workspaceID: string, limits: Partial<ChildLimits> = {}) =>
     call<ChildLimits>('workspace.child_limits', { workspace_id: workspaceID, ...limits }),
+  savedBranches: (runID: string, repo?: string) =>
+    call<{ branches: SavedBranch[] }>('run.saved_branches', { run_id: runID, repo }).then((r) => r.branches),
+  restoreBranch: (runID: string, saved: SavedBranch, name: string, repo?: string) =>
+    call<SavedBranch>('run.restore_branch', { run_id: runID, repo, ...saved, name }),
   runGitStatus: (params: RunGitStatusParams) =>
     call<RunGitStatusResult>('run.git.status', params),
   runGitDiff: (params: RunGitDiffParams) =>
@@ -757,6 +850,8 @@ export const api = {
     downloadArtifact(params, signal),
   runDelete: (runID: string) => call<unknown>('run.delete', { run_id: runID }),
   runPause: (runID: string) => call<unknown>('run.pause', { run_id: runID }),
+  /** Ends the wait of the session's Resume for a free awake session, and pauses nothing. */
+  runStopWaiting: (runID: string) => call<unknown>('run.pause', { run_id: runID, stop_waiting: true }),
   /** On an ended session, a server with the `sandbox` feature reopens it in a new sandbox; `detach` resumes a subsession whose parent ended on its own, reporting to no parent. */
   runResume: (runID: string, params: { account_member_id?: string; login?: string; detach?: boolean } = {}) =>
     call<unknown>('run.resume', { run_id: runID, ...params }),
@@ -779,9 +874,16 @@ export const api = {
       ...(opts?.steer ? { steer: true } : {}),
       ...opts?.lease,
     }),
+  /** Sends a person's pin notes on a retained capture to its session, as one message from them. */
+  runCaptureFeedback: (params: { run_id: string; evidence_packet_id: string; artifact_id: string; pins: { x: number; y: number; note: string }[]; note?: string; idempotency_key: string }) =>
+    call<RoomPostResult>('run.capture.feedback', params),
   /** Answers at once with the question pending; a `run.side_question` event says when the answer lands. */
-  runSideAsk: (runID: string, question: string, idempotencyKey: string, useAssistant = false) =>
-    call<{ side_question: SideQuestion }>('run.side.ask', { run_id: runID, question, idempotency_key: idempotencyKey, use_assistant: useAssistant || undefined }).then((r) => r.side_question),
+  runSideAsk: (runID: string, question: string, idempotencyKey: string, assistantContext?: 'acp' | 'tui') =>
+    call<{ side_question: SideQuestion }>('run.side.ask', {
+      run_id: runID, question, idempotency_key: idempotencyKey,
+      use_assistant: assistantContext ? true : undefined,
+      include_activity: assistantContext === 'acp' ? true : undefined,
+    }).then((r) => r.side_question),
   /** The session's newest 100 side questions, oldest first. */
   runSideList: (runID: string) =>
     call<{ side_questions: SideQuestion[] }>('run.side.list', { run_id: runID }).then((r) => r.side_questions),
@@ -823,26 +925,48 @@ export const api = {
   questionHistory: (params: { before?: string } = {}) => call<{ items: QuestionHistoryItem[]; next?: string }>('question.history', params),
   assistantStatus: () => call<AssistantStatus>('assistant.status', {}),
   assistantStart: (params: AssistantStartParams = {}) => call<AssistantStatus>('assistant.start', params),
-  assistantPrompt: (text: string, idempotencyKey: string, viewContext?: ViewContext, door?: 'phone' | 'desktop', signal?: AbortSignal) =>
-    call<unknown>('assistant.prompt', { text, idempotency_key: idempotencyKey, ...(viewContext ? { view_context: viewContext } : {}), ...(door ? { door } : {}) }, signal),
+  /** With askAgain, the prompt asks again for that ended daily card, which the server then marks once. */
+  assistantPrompt: (text: string, idempotencyKey: string, viewContext?: ViewContext, door?: 'phone' | 'desktop', signal?: AbortSignal, askAgain?: string) =>
+    call<unknown>('assistant.prompt', {
+      text, idempotency_key: idempotencyKey, ...(viewContext ? { view_context: viewContext } : {}), ...(door ? { door } : {}), ...(askAgain ? { ask_again: askAgain } : {}),
+    }, signal),
   assistantQueueRemove: (entryID: string) => call<unknown>('assistant.queue.remove', { entry_id: entryID }),
   /** Replaces the member's latest view context. */
   assistantView: (viewContext: ViewContext) => call<unknown>('assistant.view', { view_context: viewContext }),
   assistantCancel: (signal?: AbortSignal) => call<unknown>('assistant.cancel', {}, signal),
   assistantAnswer: (requestID: string, optionID: string, values?: Record<string, unknown>) =>
     call<unknown>('assistant.answer', { request_id: requestID, option_id: optionID, ...(values ? { values } : {}) }),
-  assistantConfirm: (confirmationID: string, approve: boolean) =>
-    call<unknown>('assistant.confirm', { confirmation_id: confirmationID, approve }),
+  assistantConfirm: (confirmationID: string, approve: boolean, dailyDigest?: string) =>
+    call<unknown>('assistant.confirm', { confirmation_id: confirmationID, approve, ...(dailyDigest ? { daily_digest: dailyDigest } : {}) }),
+  dailyDriveStop: (cardID: string) => call<{ stopped: boolean }>('daily.drive.stop', { card_id: cardID }),
   assistantApproveAlways: (confirmationID: string) =>
     call<{ rule?: AssistantRule }>('assistant.confirm', { confirmation_id: confirmationID, approve: true, always: true }),
   assistantRules: () => call<{ rules: AssistantRule[] }>('assistant.rules', {}).then((r) => r.rules),
   assistantRuleRevoke: (id: string) => call<unknown>('assistant.rules.revoke', { id }),
-  assistantItem: (seq: number) => call<{ item: SessionItem }>('assistant.item', { seq }).then((r) => r.item),
-  assistantReset: () => call<AssistantStatus>('assistant.reset', {}),
+
+  assistantMemoryRules: (params: MemberRulesListParams = {}) => call<MemberRulesList>('assistant.memory.rules.list', params),
+  assistantMemoryRule: (params: MemberRuleReadParams) => call<MemberRuleRead>('assistant.memory.rules.read', params),
+  assistantMemoryRuleAdd: (params: MemberRuleAddParams) => call<MemberRuleResult>('assistant.memory.rules.add', params),
+  assistantMemoryRuleEdit: (params: MemberRuleEditParams) => call<MemberRuleResult>('assistant.memory.rules.edit', params),
+  assistantMemoryRuleState: (params: MemberRuleStateParams) => call<MemberRuleResult>('assistant.memory.rules.set_state', params),
+  assistantMemoryRuleUndo: (id: string) => call<MemberRuleUndoResult>('assistant.memory.rules.undo', { id }),
+  assistantMemoryRuleRemove: (id: string) => call<MemberRuleResult>('assistant.memory.rules.remove', { id }),
+  assistantMemoryRuleLiftHold: (id: string) => call<MemberRuleResult>('assistant.memory.rules.lift_hold', { id }),
+  assistantMemoryRuleDismiss: (requestID: string) => call<unknown>('assistant.memory.rules.dismiss', { request_id: requestID }),
+  assistantMemoryRuleRequest: (requestID: string) => call<RuleRequest>('assistant.memory.rules.request', { request_id: requestID }),
+
+  assistantItem: (seq: number) => call<{ item: SessionItem }>('assistant.item', { seq, kinds: drawKinds }).then((r) => r.item),
+  /** With `unreadableOnly`, resets only a conversation the server cannot read; `kept` says it reset nothing. */
+  assistantReset: (unreadableOnly = false) =>
+    call<AssistantStatus & { kept?: boolean }>('assistant.reset', unreadableOnly ? { unreadable_only: true } : {}),
+  /** Lifts the hold when `digest` is the list's; `resumed` is false when nothing was held. */
+  assistantResume: (digest: string) => call<{ resumed: boolean }>('assistant.resume', { digest }),
   assistantSettings: (params: AssistantSettingsParams = {}) => call<AssistantSettings>('assistant.settings', params),
   assistantAccount: (agent: string) => call<AssistantAccount>('assistant.account', { agent }),
   assistantHistory: (beforeSeq?: number, limit?: number) =>
-    call<SessionHistory>('assistant.history', { before_seq: beforeSeq, limit }),
+    call<SessionHistory>('assistant.history', { before_seq: beforeSeq, limit, kinds: drawKinds }),
+  /** The turn's interrupt for a caller with no session stream, refused while another member holds control. */
+  runInterrupt: (runID: string) => call<unknown>('run.interrupt', { run_id: runID }),
   runACPCancel: (runID: string, lease: SessionLease) =>
     call<unknown>('run.acp.cancel', { run_id: runID, ...lease }),
   runACPSetOption: (runID: string, optionID: string, value: string | boolean, lease: SessionLease) =>
@@ -865,6 +989,9 @@ export const api = {
     call<{ run: Run }>('run.close', { run_id: runID, outcome }).then((r) => r.run),
   runReview: (runID: string, action: 'complete' | 'later' | 'not-yet') =>
     call<{ run: Run }>('run.review', { run_id: runID, action }).then((r) => r.run),
+  /** Without `close` it checks the caller's sessions in Finished: review; with it, closes those, each checked again first. */
+  runReviewFinished: (params: { workspace_id?: string; ready_only?: boolean; close?: ReviewFinishedClose[] }) =>
+    call<RunReviewFinishedResult>('run.review_finished', params),
   runHandoff: (runID: string, toMemberID: string) =>
     call<unknown>('run.handoff', { run_id: runID, to_member_id: toMemberID }),
   runRoomList: (params: {
@@ -930,8 +1057,8 @@ export const api = {
     call<{ ttl_seconds: number }>('presence.heartbeat', {
       workspace_id: workspaceID,
     }).then((r) => r.ttl_seconds),
-  presenceTyping: (runID: string, stopped = false) =>
-    call<Record<string, never>>('presence.typing', { run_id: runID, ...(stopped ? { stopped } : {}) }).then(() => undefined),
+  presenceTyping: (runID: string, signal: TypingSignalParams) =>
+    call<Record<string, never>>('presence.typing', { run_id: runID, source_id: typingSource, ...signal }).then(() => undefined),
   budgetGet: (workspaceID: string) =>
     call<BudgetReport>('budget.get', { workspace_id: workspaceID }),
   templateList: (workspaceID: string) =>
@@ -984,6 +1111,11 @@ export const api = {
   /** Super admin only. Reads max_live_sessions_per_member, or sets it; 0 is no limit. */
   serverLiveSessionLimit: (params: { max_live_sessions_per_member?: number } = {}) =>
     call<ServerLiveSessionLimit>('server.live_session_limit', params),
+  /** Super admin only. Reads the settings for sessions awake at once, or replaces them. */
+  serverAwakeSettings: (settings?: AwakeSettings) =>
+    call<ServerAwakeSettings>('server.awake_settings', settings ? { settings } : {}),
+  /** The sessions awake now, for a member whose start waits for one. */
+  serverAwake: (signal?: AbortSignal) => call<ServerAwake>('server.awake', {}, signal),
   /** Admin only. Whether runs can run Docker inside their containers. */
   sysboxStatus: () => call<SysboxStatus>('server.sysbox.status'),
   /** Admin only. Starts the install in the background; poll sysboxStatus. */
@@ -1042,6 +1174,10 @@ export const api = {
     call<{ workspace: Workspace }>('workspace.add', params).then(
       (r) => r.workspace,
     ),
+  workspaceOrigin: (workspaceID: string, origin: string) =>
+    call<{ workspace: Workspace }>('workspace.origin', { workspace_id: workspaceID, origin }).then((r) => r.workspace),
+  workspaceBranches: (workspaceID: string, query?: string, page?: number) =>
+    call<WorkspaceBranches>('workspace.branches', { workspace_id: workspaceID, query, page }),
   workspaceListFull: () =>
     call<{ workspaces: Workspace[] }>('workspace.list').then(
       (r) => r.workspaces,
@@ -1200,6 +1336,14 @@ export const api = {
   agentInstall: (name: string, enhanced: boolean) =>
     call<AgentInstallResult>('agent.install', { name, ...(enhanced ? { enhanced } : {}) }),
   agentRemove: (name: string) => call<AgentRemoveResult>('agent.remove', { name }),
+  /** Changes the mark of the session's tree; `expectedVersion` is the version shown, 0 for none. */
+  carrySet: (runID: string, state: CarryMark, expectedVersion: number) =>
+    call<RunCarry>('assistant.carry.set', { run_id: runID, state, expected_version: expectedVersion }),
+  carryAdopt: (runIDs: string[]) => call<RunCarry[]>('assistant.carry.adopt', { run_ids: runIDs }),
+  /** Lets a carried session's tree merge its own pull requests. */
+  /** `version` is the version of the tree's mark the page shows: another one is refused as a conflict. */
+  carryLift: (runID: string, version: number) => call<Record<string, never>>('carry.lift', { run_id: runID, expected_version: version }),
+  carryLiftUndo: (runID: string, version: number) => call<Record<string, never>>('carry.lift.undo', { run_id: runID, expected_version: version }),
   runProtect: (runID: string, protect: boolean) =>
     call<unknown>('run.protect', { run_id: runID, protected: protect }),
   runArchive: (runID: string, archived: boolean) =>
@@ -1212,6 +1356,13 @@ export const api = {
     call<{ publish_refusals: PublishRefusal[] }>('run.republish', { run_id: runID }).then((r) => r.publish_refusals),
   /** Deletes the checkouts the server keeps for a session with no sandbox, and the unpublished work in them. */
   runDiscard: (runID: string) => call<Record<string, never>>('run.discard', { run_id: runID }),
+  /** What the server keeps parked for a session; it answers the session's own member only. */
+  runParks: (runID: string, signal?: AbortSignal) => call<RunParks>('run.parks', { run_id: runID }, signal),
+  /** Deletes a session's parked checkouts when `parked` is exactly what the server holds for it now. */
+  runParksDiscard: (runID: string, parked: Pick<ParkedCheckout, 'checkout' | 'manifest'>[]) =>
+    call<Record<string, never>>('run.parks.discard', { run_id: runID, parked: parked.map(({ checkout, manifest }) => ({ checkout, manifest })) }),
+  /** Runs again now a release whose park did not finish. */
+  runParksRetry: (runID: string) => call<Record<string, never>>('run.parks.retry', { run_id: runID }),
   /** Saves an open session's work to its branch and removes its sandbox; the session stays open. */
   runRelease: (runID: string) => call<Record<string, never>>('run.release', { run_id: runID }),
   runSeen: (runID: string) =>
@@ -1234,6 +1385,7 @@ export const api = {
   preferenceAdd: (params: PreferenceAddParams) => call<PreferenceResult>('preference.add', params),
   preferenceUpdate: (params: PreferenceUpdateParams) => call<PreferenceResult>('preference.update', params),
   preferenceDelete: (id: string, expect: PreferenceExpect = {}) => call<PreferenceDeleteResult>('preference.delete', { id, ...expect }),
+  ...memoryMethods(call),
   memberExport: (params: MemberExportParams) => call<MemberExportResult>('member.export', params),
   memberImport: (params: MemberImportParams) => call<MemberImportResult>('member.import', params),
   memberSignInsExport: (params: MemberSignInsExportParams) => call<MemberSignInsExportResult>('member.signins.export', params),
@@ -1336,6 +1488,9 @@ export const api = {
     local<SyncSessionState>('sync.start', { run_id: runID, force }),
   localSyncStop: (runID: string) =>
     local<SyncSessionState>('sync.stop', { run_id: runID }),
+  localForwardWatch: (runID: string) => local<Record<string, never>>('forward.watch', { run_id: runID }),
+  localForwardSite: (target: string, port: number) =>
+    local<LocalForwardStartResult>('forward.site', { target, port }),
   localForwardStart: (target: string, port: number) =>
     local<LocalForwardStartResult>('forward.start', { target, port }),
   localForwardStop: (target: string, port: number) =>

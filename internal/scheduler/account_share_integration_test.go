@@ -252,7 +252,7 @@ func TestIntegrationSharedAccountRunDocker(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedHome(t, ownerHome, map[string]string{
-		".claude/.credentials.json": "grace-login",
+		".claude/.credentials.json": defaultLoginFile,
 		".gitconfig":                "[user]\n\temail = grace-config@example.com\n",
 		".config/gh/hosts.yml":      "grace-gh-token",
 		".ssh/id_ed25519":           "grace-ssh-key",
@@ -264,8 +264,8 @@ func TestIntegrationSharedAccountRunDocker(t *testing.T) {
 	})
 	ada := e.member.GitIdentity()
 
-	shared := launchShareRun(t, e, docker, cli, e.member.ID, owner.ID, "shared smoke", "grace-login")
-	shared.want(t, "cat /root/.claude/.credentials.json", "grace-login")
+	shared := launchShareRun(t, e, docker, cli, e.member.ID, owner.ID, "shared smoke", defaultLoginFile)
+	shared.want(t, "cat /root/.claude/.credentials.json", defaultLoginFile)
 	shared.want(t, "cat /root/.gitconfig", adaGitconfig)
 	shared.want(t, "cat /root/.config/gh/hosts.yml", "ada-gh-token")
 	shared.want(t, `printf '%s|%s' "$GIT_AUTHOR_EMAIL" "$GIT_COMMITTER_EMAIL"`, ada.Email+"|"+ada.Email)
@@ -324,7 +324,7 @@ func TestIntegrationSharerPinDocker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedHome(t, ownerHome, map[string]string{".claude/.credentials.json": "grace-login"})
+	seedHome(t, ownerHome, map[string]string{".claude/.credentials.json": defaultLoginFile})
 	login := filepath.Join(ownerHome, ".claude", ".credentials.json")
 	inode := func() uint64 {
 		t.Helper()
@@ -336,7 +336,7 @@ func TestIntegrationSharerPinDocker(t *testing.T) {
 	}
 	before := inode()
 
-	own := launchShareRun(t, e, docker, cli, owner.ID, owner.ID, "owner smoke", "grace-login")
+	own := launchShareRun(t, e, docker, cli, owner.ID, owner.ID, "owner smoke", defaultLoginFile)
 	mounts := own.ownerMounts(t, ownerHome)
 	t.Logf("mountinfo: %v", mounts)
 	if !slices.ContainsFunc(mounts, func(m string) bool {
@@ -348,12 +348,13 @@ func TestIntegrationSharerPinDocker(t *testing.T) {
 	if code == 0 || !strings.Contains(strings.ToLower(out), "busy") {
 		t.Fatalf("rename over the pinned login = exit %d, %q; want it refused busy", code, out)
 	}
-	own.want(t, "printf grace-refreshed > /root/.claude/.credentials.json && cat /root/.claude/.credentials.json", "grace-refreshed")
-	if data, err := os.ReadFile(login); err != nil || string(data) != "grace-refreshed" || inode() != before {
+	const refreshed = `{"claudeAiOauth":{"accessToken":"grace-refreshed"}}`
+	own.want(t, "printf '%s' '"+refreshed+"' > /root/.claude/.credentials.json && cat /root/.claude/.credentials.json", refreshed)
+	if data, err := os.ReadFile(login); err != nil || string(data) != refreshed || inode() != before {
 		t.Fatalf("host login = %q, %v, inode changed %v; want the in-place write in the same file", data, err, inode() != before)
 	}
 
-	shared := launchShareRun(t, e, docker, cli, e.member.ID, owner.ID, "shared after pin", "grace-refreshed")
+	shared := launchShareRun(t, e, docker, cli, e.member.ID, owner.ID, "shared after pin", refreshed)
 	own.want(t, "printf grace-second > /root/.claude/.credentials.json && cat /root/.claude/.credentials.json", "grace-second")
 	shared.want(t, "cat /root/.claude/.credentials.json", "grace-second")
 	if inode() != before {
@@ -378,10 +379,10 @@ func TestIntegrationSharedClaudeConfigCopyDocker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedHome(t, ownerHome, map[string]string{".claude/.credentials.json": "grace-login"})
+	seedHome(t, ownerHome, map[string]string{".claude/.credentials.json": defaultLoginFile})
 	seedHome(t, adaHome, map[string]string{".claude.json": `{"oauthAccount":{"emailAddress":"ada@example.com"},"theme":"dark"}`})
 
-	shared := launchShareRun(t, e, docker, cli, e.member.ID, owner.ID, "shared config", "grace-login")
+	shared := launchShareRun(t, e, docker, cli, e.member.ID, owner.ID, "shared config", defaultLoginFile)
 	shared.want(t, `printf %s "$CLAUDE_CONFIG_DIR"`, "/root/.claude")
 	shared.want(t, `cat "$CLAUDE_CONFIG_DIR/.claude.json"`, `{"hasCompletedOnboarding":true,"theme":"dark"}`)
 	if code, out := shared.sh(t, `printf '{"saved":1}' > /root/.claude/.claude.json.tmp && mv /root/.claude/.claude.json.tmp /root/.claude/.claude.json`); code == 0 {

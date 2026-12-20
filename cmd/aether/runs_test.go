@@ -15,6 +15,38 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
+func TestSessionKeepsInterruptionAfterRecovery(t *testing.T) {
+	last := &protocol.Interruption{At: "2026-12-08T09:00:00Z", Reason: "VM stopped", Evidence: "panic: \x1b[31mnot syncing", ConsoleUntil: "2026-12-15T09:00:00Z"}
+	r := protocol.Run{ID: "run-1", Status: "running", Reason: "agent resumed", LastInterruption: last}
+	var out bytes.Buffer
+	v := viewOf(r, "demo", nil, nil)
+	if err := printRunView(&out, v, ""); err != nil {
+		t.Fatal(err)
+	}
+	command := named("cloudfield logs run-1 --console")
+	for _, want := range []string{r.Reason, last.At, last.Reason, "panic:  [31mnot syncing", command, last.ConsoleUntil} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("sessions run-1 = %q, missing %q", out.String(), want)
+		}
+	}
+	out.Reset()
+	if err := writeJSON(&out, v); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Last    protocol.Interruption `json:"last_interruption"`
+		Command string                `json:"console_command"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Last != *last || got.Command != command {
+		t.Fatalf("sessions run-1 --json = %s, %v", out.String(), err)
+	}
+	out.Reset()
+	r.Reason, last.ConsoleUntil = "Sandbox stopped: "+last.Reason, ""
+	if err := printRunView(&out, viewOf(r, "demo", nil, nil), ""); err != nil || strings.Count(out.String(), last.Reason) != 1 || strings.Contains(out.String(), "--console") {
+		t.Fatalf("sessions run-1 after console expiry = %q, %v", out.String(), err)
+	}
+}
+
 func TestRenderRuns(t *testing.T) {
 	archivedAt := "2026-09-10T00:00:00Z"
 	runs := []protocol.Run{
@@ -144,7 +176,7 @@ func reportEvent(t *testing.T, runID, outcome, summary string) protocol.Event {
 func TestRunViewShowsReportAndAnswerableOptions(t *testing.T) {
 	oldest := "2026-11-26T10:00:00Z"
 	r := protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "needs-attention", Activity: "needs-you", Reason: "needs input: which build dir?",
-		Branch: "aether/run-x", PendingInputs: []domain.RunInputRequest{{ID: "req-1", Kind: "permission"}},
+		Branch: "aether/run-x", WorkingBranch: "release", PendingInputs: []domain.RunInputRequest{{ID: "req-1", Kind: "permission"}},
 		Harness: "claude", Mode: "acp", Model: "opus", ParentRunID: "r0", RootRunID: "r0", ChildPurpose: "fix the build", Detached: true, Children: "off",
 		UnackedMessages: 2, OldestUnackedAt: &oldest, ControllerMemberID: "m1", Stalled: "owed-wake", NeedsYouSince: &oldest,
 		WaitConditions: []protocol.WaitCondition{{ID: "wat-1", Spec: "pr:acme/app#7:checks", Kind: protocol.WaitKindPRChecks, State: "resolved", Outcome: "failed"}}}
@@ -167,7 +199,7 @@ func TestRunViewShowsReportAndAnswerableOptions(t *testing.T) {
 	}
 	want := map[string]any{
 		"id": "r1", "workspace_id": "ws1", "workspace": "demo", "status": "Needs you", "state": "needs-attention",
-		"reason": "needs input: which build dir?", "stalled": "owed-wake", "needs_you_since": oldest, "branch": "aether/run-x",
+		"reason": "needs input: which build dir?", "stalled": "owed-wake", "needs_you_since": oldest, "branch": "aether/run-x", "working_branch": "release",
 		"pending_inputs": []any{map[string]any{"kind": "permission", "request_id": "req-1", "options": []any{
 			map[string]any{"id": "allow-1", "label": "Allow once", "kind": "allow_once"},
 			map[string]any{"id": "reject-1", "label": "Reject", "kind": "reject_once"},
@@ -192,6 +224,7 @@ func TestRunViewShowsReportAndAnswerableOptions(t *testing.T) {
 		t.Errorf("runs <id> = %q, want it to lead with the state and reason", text)
 	}
 	for _, line := range []string{"agent       claude\n", "mode        enhanced\n", "parent      r0 (detached)\n",
+		"branch      release\n", "backup      aether/run-x\n",
 		"mail        2 not acknowledged, oldest sent 2026-11-26T10:00:00Z\n", "controller  Ada\n", "until       wat-1 pr:acme/app#7:checks failed\n",
 		"report      blocked: no build dir\n", "pending     permission req-1\n",
 		"r1 permission req-1: Run rm -rf build\n", named("  cloudfield answer r1 req-1 allow-1    # Allow once\n"), named("  cloudfield answer r1 req-1 reject-1    # Reject\n")} {
@@ -340,6 +373,12 @@ func TestASubsessionOutcomeReadsAsItsParents(t *testing.T) {
 	if needsYou(protocol.Run{ID: "leaf", ParentRunID: "lead", Status: "needs-attention", Activity: "failed", OutcomeUnseen: true}) {
 		t.Error("a subsession's failure needs someone")
 	}
+	for open, want := range map[int]string{1: "Waiting for 1 subsession", 2: "Waiting for 2 subsessions"} {
+		top.OpenSubsessions = open
+		if got := displayStatus(top); got != want {
+			t.Errorf("a top-level success with %d open subsessions = %q, want %q", open, got, want)
+		}
+	}
 }
 
 func TestRenderRunsNamesTheLoginASessionIsOn(t *testing.T) {
@@ -487,6 +526,20 @@ func TestASessionThatIsEndingSaysSo(t *testing.T) {
 	}
 }
 
+// A sleeping session's view names what wakes it: opening its terminal does,
+// before anything is typed.
+func TestASleepingSessionNamesWhatWakesIt(t *testing.T) {
+	asleep := "2026-12-08T09:00:00Z"
+	r := protocol.Run{ID: "r1", Status: "needs-attention", AsleepSince: &asleep, Harness: "claude", MemberID: "m1", AccountMemberID: "m1", Title: "Old", Task: "task"}
+	var buf bytes.Buffer
+	if err := printRunView(&buf, viewOf(r, "demo", nil, nil), ""); err != nil {
+		t.Fatal(err)
+	}
+	if want := named("its container is stopped until a message, opening its terminal (the dashboard's Terminal view, or cloudfield attach without --read-only), cloudfield ssh or cloudfield resume wakes it\n"); !strings.Contains(buf.String(), want) {
+		t.Errorf("sessions r1 asleep =\n%s\nwant %q", buf.String(), want)
+	}
+}
+
 // An open session whose sandbox is being released says so in its view and
 // in the list, in place of the sleep its sandbox was in, and a failed try
 // is a release's.
@@ -584,15 +637,14 @@ func TestRunViewShowsTheSandbox(t *testing.T) {
 }
 
 // A measured sandbox shows its size in SANDBOX, and its view gives the
-// size against the limit, the parts and what happens over it; one removed
-// at its disk limit says so in place of a start failure.
+// size against the limit, the parts and that writes fail at its bound.
 func TestASessionShowsItsSandboxSize(t *testing.T) {
-	at, released := "2026-12-08T09:30:00Z", "2026-12-08T09:00:00Z"
-	measured := func(bytes, limit, allowance int64) *protocol.RunSandbox {
-		return &protocol.RunSandbox{State: protocol.SandboxAwake, Disk: &protocol.RunDisk{Bytes: bytes, LimitBytes: limit, AllowanceBytes: allowance,
+	at := "2026-12-08T09:30:00Z"
+	measured := func(bytes, limit, allowance, bound int64) *protocol.RunSandbox {
+		return &protocol.RunSandbox{State: protocol.SandboxAwake, Disk: &protocol.RunDisk{Bytes: bytes, LimitBytes: limit, AllowanceBytes: allowance, BoundBytes: bound,
 			Parts: protocol.RunDiskParts{Data: bytes - 1<<30, Checkouts: 1 << 30}, MeasuredAt: at}}
 	}
-	r := protocol.Run{ID: "r1", Status: "running", Harness: "claude", MemberID: "m1", AccountMemberID: "m1", Title: "T", Task: "t", Sandbox: measured(25<<29, 32<<30, 0)}
+	r := protocol.Run{ID: "r1", Status: "running", Harness: "claude", MemberID: "m1", AccountMemberID: "m1", Title: "T", Task: "t", Sandbox: measured(25<<29, 32<<30, 0, 32<<30)}
 	var buf bytes.Buffer
 	if err := renderRuns(&buf, io.Discard, []protocol.Run{r}, func(id string) string { return id }, nil, nil, false, false); err != nil {
 		t.Fatal(err)
@@ -604,14 +656,13 @@ func TestASessionShowsItsSandboxSize(t *testing.T) {
 		sandbox *protocol.RunSandbox
 		want    string
 	}{
-		{measured(25<<29, 32<<30, 0), "\ndisk       12.5 GB of a 32.0 GB limit (data disk with /tmp 11.5 GB, checkouts 1.0 GB) at " + at + "\n"},
-		{measured(25<<29, 0, 0), "\ndisk       12.5 GB, no limit (data disk with /tmp 11.5 GB, checkouts 1.0 GB) at " + at + "\n"},
-		{measured(40<<30, 32<<30, 40<<30), "\ndisk       40.0 GB of a 32.0 GB limit; it started over it, so it is removed only if it grows past 40.0 GB ("},
-		{measured(33<<30, 32<<30, 0), "\ndisk       33.0 GB of a 32.0 GB limit; over it, so it is removed when it next sleeps or grows ("},
+		{measured(25<<29, 32<<30, 0, 32<<30), "\ndisk       12.5 GB of a 32.0 GB limit (data disk with /tmp 11.5 GB, checkouts 1.0 GB) at " + at + "\n"},
+		{measured(25<<29, 0, 0, 0), "\ndisk       12.5 GB, no limit (data disk with /tmp 11.5 GB, checkouts 1.0 GB) at " + at + "\n"},
+		{measured(40<<30, 32<<30, 40<<30, 40<<30+64<<20), "\ndisk       40.0 GB of a 32.0 GB limit; it started over it, at 40.0 GB, which it may keep, and writes fail once it grows ("},
+		{measured(32<<30, 32<<30, 0, 32<<30), "\ndisk       32.0 GB of a 32.0 GB limit; at its limit, so writes in it fail until files are deleted ("},
+		// A container's writes do not fail at its limit, so it has no bound.
+		{measured(33<<30, 32<<30, 0, 0), "\ndisk       33.0 GB of a 32.0 GB limit ("},
 		{&protocol.RunSandbox{State: protocol.SandboxAwake, Disk: &protocol.RunDisk{Bytes: 1 << 30, MeasuredAt: at}}, "\ndisk       1.0 GB, no limit at " + at + "\n"},
-		{&protocol.RunSandbox{State: protocol.SandboxNone, ReleasedAt: &released, ReleasedFor: protocol.ReleasedForDisk, Error: "32.1 GB of 32.0 GB"},
-			named("\nsandbox    none since " + released + "; cloudfield resume r1 starts a new one\nremoved    at its disk limit: 32.1 GB of 32.0 GB\n")},
-		{&protocol.RunSandbox{State: protocol.SandboxReleasing, Step: protocol.SandboxStepSave, ReleasedFor: protocol.ReleasedForDisk}, "\nsandbox    releasing at its disk limit: Saving work\n"},
 	} {
 		buf.Reset()
 		r.Sandbox = tc.sandbox

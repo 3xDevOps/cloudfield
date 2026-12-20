@@ -20,9 +20,12 @@ import (
 func TestEveryRunsReadHidesSpares(t *testing.T) {
 	baseRunReads := []struct{ file, line, why string }{
 		{"migrate.go", "", "migrations change the table itself, spares included"},
+		{"restore.go", "EXISTS(SELECT 1 FROM runs WHERE machine != '')", "a remote spare also requires worker reconciliation before restore"},
 		{"runs.go", "`DELETE FROM runs WHERE id = ?`", "deleting a run deletes a spare too"},
 		{"profile.go", "SELECT profile_snapshot_id FROM runs", "pruning must keep the profile snapshot a live spare pinned"},
 		{"run_list.go", "FROM runs r INDEXED BY idx_runs_", "INDEXED BY names an index of the table, not of the view; the read keeps r.spare = 0"},
+		{"spare.go", "FROM runs r WHERE r.id = ?`, id).Scan(&r.MemberID", "a claim reads the spare it turns into a session"},
+		{"carried.go", "SELECT 'writer', id, '', '' FROM runs WHERE carried_writer IS NOT NULL", "the carry scope read at open holds a spare's carried writer, which a subsession takes with its id"},
 	}
 	read := regexp.MustCompile(`\b(FROM|JOIN) runs\b`)
 	files, err := filepath.Glob("*.go")

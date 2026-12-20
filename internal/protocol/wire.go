@@ -9,6 +9,21 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/linear"
 )
 
+// Interruption describes the last unexpected stop. Evidence is untrusted
+// guest text. ConsoleUntil concerns the most recent dead VM, which may
+// predate this interruption if only the agent stopped.
+type Interruption struct {
+	At           string `json:"at"`
+	Reason       string `json:"reason"`
+	Evidence     string `json:"evidence,omitempty"`
+	ConsoleUntil string `json:"console_until,omitempty"`
+}
+
+// RunConsoleResult is the session owner's retained VM console tail.
+type RunConsoleResult struct {
+	Text string `json:"text"`
+}
+
 // Run is the wire form of a run. Times are RFC3339; server-side host paths
 // never appear on the wire. Paused comes from the scheduler, never from the
 // stored run.
@@ -35,9 +50,12 @@ type Run struct {
 	// Subsessions is set on a run.list row with finished subsessions.
 	Subsessions *RunSubsessions `json:"subsessions,omitempty"`
 	Title       string          `json:"title,omitempty"`
-	Harness     string          `json:"harness"`
-	Mode        string          `json:"mode"`
-	Model       string          `json:"model,omitempty"`
+	// TitleRedacted marks a Title a carried session's agent set that the
+	// reader does not read: Title is then "<owner name>'s carried session".
+	TitleRedacted bool   `json:"title_redacted,omitempty"`
+	Harness       string `json:"harness"`
+	Mode          string `json:"mode"`
+	Model         string `json:"model,omitempty"`
 	// RefusedModel is the model the run asked for and the agent refused,
 	// ModelError why; Model is then the one the session runs on, empty for
 	// the agent's default.
@@ -66,6 +84,12 @@ type Run struct {
 	ACP    bool   `json:"acp,omitempty"`
 	Status string `json:"status"`
 	Reason string `json:"reason,omitempty"`
+	// ReasonRedacted marks a Reason the session wrote in a carried tree the
+	// reader is outside of: Reason is then the line that says who reads it.
+	// TaskRedacted marks Task and ChildPurpose the same way, as its parent
+	// session wrote them.
+	ReasonRedacted bool `json:"reason_redacted,omitempty"`
+	TaskRedacted   bool `json:"task_redacted,omitempty"`
 	// Activity is the live run's state on the wire; see domain.RunActivity.
 	Activity  string `json:"state,omitempty"`
 	StatusSeq int64  `json:"status_seq"`
@@ -78,12 +102,17 @@ type Run struct {
 	// Warning comes from the scheduler too: what an Enhanced session could
 	// not record for a member to see, shown beside Reason.
 	Warning string `json:"warning,omitempty"`
+	// LastInterruption is set by run.get only, never run.list.
+	LastInterruption *Interruption `json:"last_interruption,omitempty"`
 	// Wait comes from the scheduler too: the evidence behind a reported wait
 	// the run shows, judged from the conditions the agent named.
 	Wait *domain.RunWait `json:"wait,omitempty"`
 	// Liveness comes from the scheduler for a live or provisioning Enhanced
 	// run only.
 	Liveness *RunLiveness `json:"liveness,omitempty"`
+	// TurnStartedAt is when the turn the live run's agent is in started;
+	// absent while it is in none.
+	TurnStartedAt *string `json:"turn_started_at,omitempty"`
 	// RequestedAccountMemberID is the account the launcher asked for, set
 	// only when its usage was exhausted and the run launched on
 	// AccountMemberID instead.
@@ -95,6 +124,9 @@ type Run struct {
 	// Paused has no omitempty: absence must keep meaning "gateway too old
 	// to know", never "not paused", or clients cannot seed pause state.
 	Paused bool `json:"paused"`
+	// ResumeWaiting is set while a person's Resume of the run waits for an
+	// awake session, which run.pause stops.
+	ResumeWaiting bool `json:"resume_waiting,omitempty"`
 	// AsleepSince is when idleness stopped the live session's container, or
 	// saved its VM, set while it sleeps; AsleepSaved while the VM keeps
 	// every process, AsleepInMemory while it keeps them in memory, not yet
@@ -125,6 +157,12 @@ type Run struct {
 	// from Reason, of a session that has ended or whose sandbox is none or
 	// ending.
 	PublishRefusals []PublishRefusal `json:"publish_refusals,omitempty"`
+	// CheckoutRefused is an open session's diff that a refusal of its
+	// checkout's objects stopped, which its owner's Needs you lists.
+	CheckoutRefused *RunCheckoutRefused `json:"checkout_refused,omitempty"`
+	// Carry is set for the session's owner only, while
+	// assistant-carry-answers is on.
+	Carry *RunCarryState `json:"carry,omitempty"`
 	// ControllerMemberID holds the run's control lease; empty means nobody
 	// does. No omitempty, so absence still means a gateway too old to say.
 	ControllerMemberID string `json:"controller_member_id"`
@@ -139,13 +177,18 @@ type Run struct {
 	// live or ended, on run.get and run.list.
 	WaitConditions []WaitCondition `json:"wait_conditions,omitempty"`
 	Branch         string          `json:"branch"`
+	WorkingBranch  string          `json:"working_branch,omitempty"`
+	StartPR        *BranchPR       `json:"start_pr,omitempty"`
 	// BranchSource is who named Branch: agent, fallback, or launch for a
 	// person at launch; empty while the name is provisional.
-	BranchSource string  `json:"branch_source,omitempty"`
-	LastCommit   string  `json:"last_commit,omitempty"`
-	LastCommitAt *string `json:"last_commit_at,omitempty"`
-	Protected    bool    `json:"protected,omitempty"`
-	ArchivedAt   *string `json:"archived_at,omitempty"`
+	BranchSource string `json:"branch_source,omitempty"`
+	// BranchRedacted marks a branch of a carried session that the reader
+	// does not read: Branch and each repo's branch are then empty.
+	BranchRedacted bool    `json:"branch_redacted,omitempty"`
+	LastCommit     string  `json:"last_commit,omitempty"`
+	LastCommitAt   *string `json:"last_commit_at,omitempty"`
+	Protected      bool    `json:"protected,omitempty"`
+	ArchivedAt     *string `json:"archived_at,omitempty"`
 	// run.seen clears OutcomeUnseen for the owner and FinishUnopened for
 	// any member.
 	OutcomeUnseen   bool    `json:"outcome_unseen,omitempty"`
@@ -155,6 +198,7 @@ type Run struct {
 	CreatedAt       string  `json:"created_at"`
 	StartedAt       *string `json:"started_at"`
 	FinishedAt      *string `json:"finished_at"`
+	// StatusChangedAt is domain.Run.StatusSince.
 	StatusChangedAt *string `json:"status_changed_at,omitempty"`
 	// NeedsYouSince is when the oldest request the run still waits on a
 	// person for opened. A request that opens during a running turn does
@@ -172,6 +216,9 @@ type Run struct {
 	RootRunID    string `json:"root_run_id,omitempty"`
 	ChildPurpose string `json:"child_purpose,omitempty"`
 	Detached     bool   `json:"detached,omitempty"`
+	// OpenSubsessions is domain.Run.OpenSubsessions: a reported success
+	// waits for them before it reads Finished: review.
+	OpenSubsessions int `json:"open_subsessions,omitempty"`
 	// Children is the run's own child-run setting: "", "on" or "off".
 	Children string `json:"children,omitempty"`
 	// LinearIssue is the identifier, such as ENG-123, of the Linear issue
@@ -211,12 +258,13 @@ func RunLivenessFromDomain(l domain.RunLiveness) *RunLiveness {
 }
 
 type RunRepo struct {
-	WorkspaceID string `json:"workspace_id"`
-	Name        string `json:"name"`
-	Path        string `json:"path"`
-	Branch      string `json:"branch"`
-	BaseBranch  string `json:"base_branch,omitempty"`
-	Primary     bool   `json:"primary"`
+	WorkspaceID   string `json:"workspace_id"`
+	Name          string `json:"name"`
+	Path          string `json:"path"`
+	Branch        string `json:"branch"`
+	WorkingBranch string `json:"working_branch,omitempty"`
+	BaseBranch    string `json:"base_branch,omitempty"`
+	Primary       bool   `json:"primary"`
 }
 
 func RunRepos(r *domain.Run, primaryName string) []RunRepo {
@@ -225,10 +273,10 @@ func RunRepos(r *domain.Run, primaryName string) []RunRepo {
 	}
 	repos := make([]RunRepo, 0, 1+len(r.Extras))
 	repos = append(repos, RunRepo{
-		WorkspaceID: string(r.WorkspaceID), Name: primaryName, Path: domain.PrimaryRepoPath, Branch: r.Branch, BaseBranch: r.BaseBranch, Primary: true,
+		WorkspaceID: string(r.WorkspaceID), Name: primaryName, Path: domain.PrimaryRepoPath, Branch: r.Branch, WorkingBranch: r.WorkingBranch, BaseBranch: r.BaseBranch, Primary: true,
 	})
 	for _, extra := range r.Extras {
-		repos = append(repos, RunRepo{WorkspaceID: string(extra.WorkspaceID), Name: extra.Name, Path: extra.Path, Branch: extra.Branch, BaseBranch: extra.BaseBranch})
+		repos = append(repos, RunRepo{WorkspaceID: string(extra.WorkspaceID), Name: extra.Name, Path: extra.Path, Branch: extra.Branch, WorkingBranch: extra.WorkingBranch, BaseBranch: extra.BaseBranch})
 	}
 	return repos
 }
@@ -343,6 +391,15 @@ type PublishRefusal struct {
 	Kept        bool   `json:"kept,omitempty"`
 }
 
+// RunCheckoutRefused is when a refusal of a session's checkout began to
+// stop its diff (RFC 3339), the server's error, and what a session VM
+// reported, which is the session's own words.
+type RunCheckoutRefused struct {
+	Since    string `json:"since"`
+	Error    string `json:"error"`
+	Reported string `json:"reported,omitempty"`
+}
+
 // RunRepublishTimeout bounds the try of one run.republish: a failed
 // commit's commit and publish, then each other branch's publish.
 const RunRepublishTimeout = 5 * time.Minute
@@ -379,6 +436,8 @@ func RunFromDomain(r *domain.Run) Run {
 		PendingInputs:       []domain.RunInputRequest{},
 		Branch:              r.Branch,
 		BranchSource:        string(r.BranchSource),
+		WorkingBranch:       r.WorkingBranch,
+		StartPR:             r.StartPR,
 		LastCommit:          r.LastCommit,
 		LastCommitAt:        rfc3339ValuePtr(r.LastCommitAt),
 		Protected:           r.Protected,
@@ -390,7 +449,7 @@ func RunFromDomain(r *domain.Run) Run {
 		CreatedAt:           rfc3339(r.CreatedAt),
 		StartedAt:           rfc3339Ptr(r.StartedAt),
 		FinishedAt:          rfc3339Ptr(r.FinishedAt),
-		StatusChangedAt:     rfc3339Ptr(r.StatusChangedAt),
+		StatusChangedAt:     rfc3339Ptr(r.StatusSince()),
 		ProfileSnapshotID:   string(r.ProfileSnapshotID),
 		UnansweredQuestions: r.UnansweredQuestions,
 		UnackedMessages:     r.UnackedMessages,
@@ -399,6 +458,7 @@ func RunFromDomain(r *domain.Run) Run {
 		RootRunID:           string(r.RootRunID),
 		ChildPurpose:        r.ChildPurpose,
 		Detached:            r.Detached,
+		OpenSubsessions:     r.OpenSubsessions,
 		Children:            r.Children,
 		LinearIssue:         linearIssue(r.LinearIssueURL),
 		LinearIssueURL:      r.LinearIssueURL,
@@ -493,9 +553,15 @@ type ServerInfoResult struct {
 	// StagingGitUnconfined is set when git-view is off: the git that stages
 	// session checkouts runs outside a view.
 	StagingGitUnconfined bool `json:"staging_git_unconfined,omitempty"`
+	// CarryAnswersNote is CarryAnswersNoRules while assistant-carry-answers
+	// is set but does not take effect: the server checks no Ask me first
+	// rules.
+	CarryAnswersNote string `json:"carry_answers_note,omitempty"`
 }
 
 const FeatureMultiRepo = "multi-repo"
+
+const FeatureBranchStart = "branch-start"
 
 // FeaturePermission marks a server whose run.launch takes permission; an
 // older one drops it and runs the agent as root.
@@ -699,6 +765,13 @@ type RunLaunchParams struct {
 	// https://linear.app/<workspace>/issue/<TEAM>-<number>[/<slug>]. Empty
 	// takes the first such link in Task.
 	LinearIssueURL string `json:"linear_issue_url,omitempty"`
+	FromBranch     string `json:"from_branch,omitempty"`
+	FromWorkspace  bool   `json:"from_workspace,omitempty"`
+	ContinueBranch bool   `json:"continue_branch,omitempty"`
+	PullRequest    int    `json:"pull_request,omitempty"`
+	// PullRequestRepository binds a picker selection to the reviewed source.
+	// A number alone looks up the PR in the current source (session --pr).
+	PullRequestRepository string `json:"pull_request_repository,omitempty"`
 	// Branch is the name of the session's branch, used exactly as given
 	// after trimming the space around it, and final: the agent cannot
 	// rename it. The launch is refused with -32602 when the name is not a
@@ -707,6 +780,16 @@ type RunLaunchParams struct {
 	// nests with aether-prepared, or is taken by or nests with an existing
 	// branch. Empty or blank lets the server name it.
 	Branch string `json:"branch,omitempty"`
+}
+
+// ErrorReasonInvalidBranchName is the data.reason of the -32602 run.launch
+// returns for a refused branch; data.field is "branch".
+const ErrorReasonInvalidBranchName = "invalid_branch_name"
+
+// BranchNameRefusal is the Data of that refusal.
+type BranchNameRefusal struct {
+	Reason string `json:"reason"`
+	Field  string `json:"field"`
 }
 
 // RunLaunchResult is a RunResult; Replayed is true when IdempotencyKey
@@ -768,6 +851,9 @@ type LaunchWaiting struct {
 type LaunchWaitingListParams struct {
 	// ID returns that one launch, of any state and age.
 	ID string `json:"id,omitempty"`
+	// WholeTask, with ID, returns that launch's whole task as it was
+	// sent, only to the member who launched it.
+	WholeTask bool `json:"whole_task,omitempty"`
 }
 
 type LaunchWaitingListResult struct {

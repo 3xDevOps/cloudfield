@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"slices"
@@ -37,9 +38,11 @@ var localHandlers = map[string]func(*Gateway, *http.Request, []byte) (any, *prot
 	"edge.logout":         (*Gateway).localEdgeLogout,
 	"edge.servers":        (*Gateway).localEdgeServers,
 	"edge.status":         (*Gateway).localEdgeStatus,
+	"forward.site":        (*Gateway).localForwardSite,
 	"forward.start":       (*Gateway).localForwardStart,
 	"forward.status":      (*Gateway).localForwardStatus,
 	"forward.stop":        (*Gateway).localForwardStop,
+	"forward.watch":       (*Gateway).localForwardWatch,
 	"git.identity":        (*Gateway).localGitIdentity,
 	"link.apply":          (*Gateway).localLinkApply,
 	"link.repo":           (*Gateway).localLinkRepo,
@@ -63,13 +66,20 @@ var localHandlers = map[string]func(*Gateway, *http.Request, []byte) (any, *prot
 // which a packaged gateway's phone has neither of, and the port forwards,
 // whose loopback listener every app on a phone can reach.
 var needsHost = []string{
-	"daemon.install", "daemon.status", "forward.start", "forward.status", "forward.stop",
+	"daemon.install", "daemon.status", "forward.site", "forward.start", "forward.status", "forward.stop", "forward.watch",
 	"git.identity", "link.repo", "pull", "pull.switch", "repo.fast-forward", "repo.push",
 	"sync.start", "sync.status", "sync.stop",
 }
 
-func localVerbsFor(packaged bool) []string {
+func localVerbsFor(packaged, connections bool) []string {
 	return slices.Sorted(func(yield func(string) bool) {
+		if connections {
+			for verb := range signInHandlers {
+				if !yield(verb) {
+					return
+				}
+			}
+		}
 		for verb := range localHandlers {
 			if packaged && slices.Contains(needsHost, verb) {
 				continue
@@ -96,10 +106,17 @@ type localState struct {
 	cfg       cli.Config
 	// raw is the config file cfg was last read from, nil after the gateway
 	// changed cfg itself, so the next reload compares the file afresh.
-	raw     []byte
-	sync    *localops.SyncManager
-	forward *localops.ForwardManager
-	edge    edgeLogin
+	raw          []byte
+	sync         *localops.SyncManager
+	forward      *localops.ForwardManager
+	forwardCtx   context.Context
+	endForwards  context.CancelFunc
+	watches      map[string]*siteWatch
+	stoppedSites map[siteKey]bool
+	edge         edgeLogin
+	pickups      map[string]*pickup
+	listener     net.Listener
+	callbackPort int
 	// notices asks edges for their retiring notices.
 	notices *http.Client
 }
@@ -118,6 +135,9 @@ func newLocalState(cfg Config) *localState {
 // cacheConfig sets the in-memory link after the gateway changed it, so the
 // next reload compares the file afresh. Callers hold s.mu.
 func (s *localState) cacheConfig(cfg cli.Config) {
+	if linkKey(s.cfg) != linkKey(cfg) || s.cfg.KnownHosts != cfg.KnownHosts {
+		s.endPickups()
+	}
 	s.cfg = cfg
 	s.raw = nil
 }
@@ -199,6 +219,10 @@ func (g *Gateway) handleLocal(w http.ResponseWriter, r *http.Request) {
 	}
 	verb := r.PathValue("verb")
 	handler, ok := localHandlers[verb]
+	if !ok && g.cfg.Connections {
+		handler, ok = signInHandlers[verb]
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	if !ok || !slices.Contains(g.verbs, verb) {
 		webgate.WriteError(w, http.StatusNotFound, &protocol.Error{
 			Code:    protocol.CodeMethodNotFound,
@@ -348,10 +372,7 @@ func (g *Gateway) adoptLink(result cli.LinkResult, requested string) *protocol.E
 		_ = result.Conn.Close()
 		return &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
 	}
-	g.local.mu.Lock()
-	g.local.cacheConfig(result.Config)
-	g.local.mu.Unlock()
-	g.cfg.Backend.Relink(result.Config, result.Conn)
+	g.moveTo(result.Config, result.Conn)
 	return nil
 }
 
@@ -445,6 +466,15 @@ func (g *Gateway) localLinkSwitch(_ *http.Request, body []byte) (any, *protocol.
 func (g *Gateway) moveTo(target cli.Config, conn *cli.Conn) {
 	g.local.mu.Lock()
 	g.local.cacheConfig(target)
+	if g.local.endForwards != nil {
+		g.local.endForwards()
+		g.local.forwardCtx, g.local.endForwards = nil, nil
+	}
+	for _, watch := range g.local.watches {
+		watch.cancel()
+	}
+	clear(g.local.watches)
+	clear(g.local.stoppedSites)
 	g.cfg.Backend.Relink(target, conn)
 	g.local.mu.Unlock()
 	g.local.forward.Close()
@@ -888,6 +918,25 @@ func (g *Gateway) localSyncStatus(*http.Request, []byte) (any, *protocol.Error) 
 	}{Sessions: sessions}, nil
 }
 
+// A channel open that was interrupted by Relink can finish on the new
+// connection. Never send the old listener's bytes down such a channel.
+func (g *Gateway) forwardDial(ctx context.Context, target string, port uint32) func() (io.ReadWriteCloser, error) {
+	return func() (io.ReadWriteCloser, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		stream, err := g.cfg.Backend.Forward(target, port)
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			_ = stream.Close()
+			return nil, err
+		}
+		return stream, nil
+	}
+}
+
 func (g *Gateway) localForwardStart(_ *http.Request, body []byte) (any, *protocol.Error) {
 	var params struct {
 		Target string `json:"target"`
@@ -904,12 +953,19 @@ func (g *Gateway) localForwardStart(_ *http.Request, body []byte) (any, *protoco
 	}
 	g.local.switching.RLock()
 	defer g.local.switching.RUnlock()
-	err := g.local.forward.Ensure(params.Target, int(params.Port), func() (io.ReadWriteCloser, error) {
-		return g.cfg.Backend.Forward(params.Target, params.Port)
-	})
+	g.local.mu.Lock()
+	if g.local.forwardCtx == nil {
+		g.local.forwardCtx, g.local.endForwards = context.WithCancel(g.ctx)
+	}
+	dial := g.forwardDial(g.local.forwardCtx, params.Target, params.Port)
+	g.local.mu.Unlock()
+	err := g.local.forward.Ensure(params.Target, int(params.Port), dial)
 	if err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	}
+	g.local.mu.Lock()
+	delete(g.local.stoppedSites, siteKey{params.Target, int(params.Port)})
+	g.local.mu.Unlock()
 	return struct {
 		Target    string `json:"target"`
 		Port      uint32 `json:"port"`
@@ -932,6 +988,12 @@ func (g *Gateway) localForwardStop(_ *http.Request, body []byte) (any, *protocol
 	if params.Port < 1 || params.Port > 65535 {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "port must be between 1 and 65535"}
 	}
+	g.local.mu.Lock()
+	if g.local.stoppedSites == nil {
+		g.local.stoppedSites = make(map[siteKey]bool)
+	}
+	g.local.stoppedSites[siteKey{params.Target, int(params.Port)}] = true
+	g.local.mu.Unlock()
 	if err := g.local.forward.Stop(params.Target, int(params.Port)); err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	}

@@ -165,11 +165,18 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 	if len(ids) < protocol.CoordMaxUnread {
 		read = s.readInTurn(run)
 	}
-	freshMail := s.unwoken(run, ids, read)
+	quietIDs, err := s.quietMail(ctx, run, ids)
+	if err != nil {
+		slog.Warn("coord: enhanced wake: list quiet mail", "run", run, "error", err)
+		return false
+	}
+	loud, quiet := s.unwoken(run, ids, read, quietIDs)
 	// Like the hooks, tell only a working agent about overlapping edits, once
 	// per set of them.
 	var overlap string
 	inTurn := s.cfg.Waker.InTurn(run)
+	// Quiet mail starts no turn: only a turn in flight takes it, as a steer.
+	freshMail := loud || quiet && inTurn
 	if inTurn {
 		overlap = s.overlapState(ctx, run)
 	}
@@ -219,7 +226,9 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 		}
 	}
 	// Mail left to a reader stays owed: the reader may leave without it.
-	reading := false
+	// So does quiet mail whose turn ended while admission waited: the next
+	// turn takes it.
+	reading, quietHeld := false, false
 	err = admit(ctx, run, func() error {
 		// An agent waiting in aether-internal inbox takes the mail from that
 		// call; the admission lock orders this against the wait's start.
@@ -230,7 +239,18 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 		reading = s.inboxConsumers[run] > 0
 		s.mu.Unlock()
 		var prompt strings.Builder
-		if len(ids) > 0 && !reading {
+		// The turn may have ended while admission waited, and a success
+		// reported in it made a subsession's mail quiet.
+		steers := s.cfg.Waker.InTurn(run)
+		if loud {
+			quietNow, quietErr := s.quietMail(ctx, run, ids)
+			if quietErr != nil {
+				return quietErr
+			}
+			loud, quiet = s.unwoken(run, ids, read, quietNow)
+		}
+		quietHeld = quiet && !loud && !steers
+		if len(ids) > 0 && !reading && !quietHeld {
 			prompt.WriteString(protocol.CoordInboxContext(len(ids)))
 			// A typed wake is one line.
 			if waits, ok := s.cfg.Mail.(store.UnackedWaitNoticesStore); ok && !typed {
@@ -243,8 +263,6 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 				}
 			}
 		}
-		// The turn may have ended while admission waited.
-		steers := s.cfg.Waker.InTurn(run)
 		overlapSent = freshOverlap && steers
 		if overlapSent {
 			prompt.WriteString(protocol.CoordOverlapContext(overlap))
@@ -272,7 +290,7 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 	if _, refused := s.enhancedRefusals[run]; err != nil && !refused {
 		s.enhancedRefusals[run] = wakeRefusal{opens: opens}
 	}
-	if !reading {
+	if !reading && !quietHeld {
 		s.markWokenLocked(run, ids)
 	}
 	if overlapSent {
@@ -314,7 +332,12 @@ func (s *Service) TypeHeldWake(ctx context.Context, run domain.RunID) (bool, err
 	s.mu.Lock()
 	reading := s.inboxConsumers[run] > 0
 	s.mu.Unlock()
-	if len(ids) == 0 || reading {
+	quiet, err := s.quietMail(ctx, run, ids)
+	if err != nil {
+		return false, fmt.Errorf("coord: typed wake: list quiet mail: %w", err)
+	}
+	// Quiet mail alone is typed no line: it starts no turn.
+	if len(ids) == len(quiet) || reading {
 		return false, nil
 	}
 	if err = s.cfg.Waker.Wake(ctx, run, protocol.CoordInboxContext(len(ids))); err != nil {
@@ -350,6 +373,23 @@ type wakeRefusal struct {
 	opens uint64
 }
 
+// EnhancedWakeEnded records a sign-in refusal even after the agent streamed
+// a reply. A successful wake can have begun admission in the old opening
+// but reached the replacement: its delivery supersedes the old refusal.
+func (s *Service) EnhancedWakeEnded(run domain.RunID, refused bool) {
+	if s.cfg.Disabled || !s.enterRun(run) {
+		return
+	}
+	defer s.leaveRun(run)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if refused {
+		s.enhancedRefusals[run] = wakeRefusal{opens: s.enhancedOpens[run]}
+	} else {
+		delete(s.enhancedRefusals, run)
+	}
+}
+
 func (s *Service) EnhancedSessionOpened(run domain.RunID) {
 	if s.cfg.Disabled || !s.enterRun(run) {
 		return
@@ -361,18 +401,22 @@ func (s *Service) EnhancedSessionOpened(run domain.RunID) {
 }
 
 // unwoken reports whether ids holds mail the session was neither prompted
-// for nor has read.
-func (s *Service) unwoken(run domain.RunID, ids []string, read map[string]struct{}) bool {
+// for nor has read: loud for mail that wakes, quiet for mail in quietIDs.
+func (s *Service) unwoken(run domain.RunID, ids []string, read, quietIDs map[string]struct{}) (loud, quiet bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	woken := s.enhancedWoken[run]
 	current := make(map[string]struct{}, len(ids))
-	fresh := false
 	for _, id := range ids {
 		current[id] = struct{}{}
 		_, prompted := woken[id]
-		if _, taken := read[id]; !prompted && !taken {
-			fresh = true
+		if _, taken := read[id]; prompted || taken {
+			continue
+		}
+		if _, ok := quietIDs[id]; ok {
+			quiet = true
+		} else {
+			loud = true
 		}
 	}
 	for id := range woken {
@@ -383,7 +427,36 @@ func (s *Service) unwoken(run domain.RunID, ids []string, read map[string]struct
 	if len(woken) == 0 {
 		delete(s.enhancedWoken, run)
 	}
-	return fresh
+	return loud, quiet
+}
+
+// quietMail is those of ids, one listing of run's unread mail, that start
+// no turn now. A subsession's quiet mail wakes a parent whose success no
+// longer stands, so it is asked at each wake, not when the mail is stored.
+func (s *Service) quietMail(ctx context.Context, run domain.RunID, ids []string) (map[string]struct{}, error) {
+	mail, ok := s.cfg.Mail.(store.QuietRunMessageIDsStore)
+	if !ok || len(ids) == 0 {
+		return nil, nil
+	}
+	stands := s.cfg.SuccessStands != nil && s.cfg.SuccessStands(ctx, run)
+	return mail.ListQuietRunMessageIDs(ctx, ids, stands)
+}
+
+// wakingMail is run's unread mail that may start a turn: all of it but the
+// quiet mail.
+func (s *Service) wakingMail(ctx context.Context, run domain.RunID) ([]string, error) {
+	ids, err := s.cfg.Mail.(store.UnackedRunMessageIDsStore).ListUnackedRunMessageIDs(ctx, run, protocol.CoordMaxUnread)
+	if err != nil {
+		return nil, err
+	}
+	quiet, err := s.quietMail(ctx, run, ids)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(ids, func(id string) bool {
+		_, ok := quiet[id]
+		return ok
+	}), nil
 }
 
 func (s *Service) enhancedWakeLock(run domain.RunID) *sync.Mutex {

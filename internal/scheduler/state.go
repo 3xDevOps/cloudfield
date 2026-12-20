@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // legalTransition encodes the run lifecycle table. Any state that holds a
@@ -41,8 +42,9 @@ func legalTransition(from, to domain.RunStatus) bool {
 		// running run whose reason changes.
 		return from == domain.RunProvisioning || from == domain.RunNeedsAttention || from == domain.RunRunning
 	case domain.RunNeedsAttention:
-		// A live run stalls while the agent still has a container.
-		return from == domain.RunRunning || from == domain.RunNeedsAttention
+		// A live run stalls while the agent still has a container; a launch
+		// held to a carried start waits for its owner with none.
+		return from == domain.RunProvisioning || from == domain.RunRunning || from == domain.RunNeedsAttention
 	case domain.RunCompleted:
 		return from == domain.RunRunning || from == domain.RunNeedsAttention
 	case domain.RunFailed:
@@ -204,6 +206,12 @@ const (
 	// causeParent is a close a parent asked for, written only while the
 	// child is attached to it.
 	causeParent
+	// causeHeld is a start held for the run's owner, which the row
+	// records.
+	causeHeld
+	// causeStarted is a new sandbox of the run that started, which ends a
+	// hold of its start.
+	causeStarted
 )
 
 // memberCause is the cause of a close or kill asked for by actor. CloseRun
@@ -222,6 +230,11 @@ func (s *Scheduler) transitionLocked(ctx context.Context, run domain.RunID, work
 	return s.transitionOutcomeLocked(ctx, run, workspace, from, to, reason, actor, causeUnattended)
 }
 
+// firstStart marks the context of the status change that records a
+// session started: the first once the sandbox of a session whose agent
+// never started is up.
+type firstStart struct{}
+
 // transitionOutcomeLocked also marks a newly reported outcome unseen and
 // unopened, including a nonterminal interactive park. Other transitions
 // clear outcome_unseen and leave finish_unopened set only on a terminal
@@ -233,13 +246,13 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	}
 	now := time.Now().UTC()
 	var startedAt, finishedAt *time.Time
-	if to == domain.RunRunning && from == domain.RunProvisioning {
+	e := s.runs[run]
+	if to == domain.RunRunning && from == domain.RunProvisioning || ctx.Value(firstStart{}) != nil && to.Live() {
 		startedAt = &now
 	}
 	if to.Terminal() && !from.Terminal() {
 		finishedAt = &now
 	}
-	e := s.runs[run]
 	// A turn ends when the run parks, or when a turn shown on a parked run
 	// (turnShown) gives way to another reason, which keeps the status.
 	// Mail read as owed during the turn is not owed at its end.
@@ -293,6 +306,16 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		write = s.cfg.Store.FinishRunByMember
 	case causeParent:
 		write = s.cfg.Store.FinishRunForParent
+	case causeStarted:
+		write = s.cfg.Store.StartedRunStatus
+	case causeHeld:
+		held := ""
+		if e != nil {
+			held = string(e.heldReason)
+		}
+		write = func(c context.Context, id domain.RunID, st domain.RunStatus, why string, act domain.RunActivity, began, ended *time.Time) (store.RunStatusStamp, error) {
+			return s.cfg.Store.HoldRunForOwner(c, id, st, why, act, began, ended, held)
+		}
 	}
 	stamp, err := write(ctx, run, to, public, activity, startedAt, finishedAt)
 	if err != nil {
@@ -306,7 +329,7 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	payload := events.RunStatusPayload{
 		From: from, To: to, Reason: public, Warning: d.warning, Activity: activity, Cause: d.cause, Wait: d.wait, Stalled: d.stalled, StatusSeq: stamp.StatusSeq,
 		OutcomeUnseen: stamp.OutcomeUnseen, FinishUnopened: stamp.FinishUnopened,
-		Review: stamp.Review, ReviewChangedAt: stamp.ReviewChangedAt,
+		Review: stamp.Review, ReviewChangedAt: stamp.ReviewChangedAt, HeldSince: stamp.HeldSince,
 	}
 	if e != nil {
 		payload.Reread = from == to && e.activity == activity && e.reason == public && e.warned == d.warning && e.cause == d.cause &&
@@ -317,6 +340,7 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		if d.stalled == "" && (!owedWakeShows(activity) || e.stalled == "" && !owedWakeShows(e.activity)) {
 			e.parkedSince, e.owedWake = now, ""
 		}
+		s.timedActivityLocked(e, activity, now)
 		e.status, e.reason, e.warned, e.activity, e.cause, e.wait = to, public, d.warning, activity, d.cause, d.wait
 		// The raw reason says so whatever the run shows: a parent's reads
 		// "waiting for 1 subsession", and an agent's summary is never raw.
@@ -371,6 +395,13 @@ func (s *Scheduler) publish(ctx context.Context, e events.Event) {
 	}
 }
 
+// publishAgentNote publishes a timeline note on run that names what run's
+// agent chose, such as its branch or conversation, tagged AgentNamed.
+func (s *Scheduler) publishAgentNote(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, actor domain.MemberID, message string) {
+	s.publish(ctx, events.Event{WorkspaceID: workspace, RunID: run, ActorID: actor,
+		Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: message, AgentNamed: true}})
+}
+
 func (s *Scheduler) publishTimeline(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID, actor domain.MemberID, kind events.TimelineKind, message string) {
 	s.publish(ctx, events.Event{
 		WorkspaceID: workspace,
@@ -387,27 +418,34 @@ type sidecar struct {
 	RunID string `json:"run_id"`
 	// TerminalMember identifies a member-terminal reference kept outside the
 	// run sidecar directory. It is never populated for run supervision.
-	TerminalMember  string            `json:"terminal_member,omitempty"`
-	ContainerID     string            `json:"container_id"`
-	WorkspaceID     string            `json:"workspace_id"`
-	Mode            domain.LaunchMode `json:"mode,omitempty"`
-	AppServer       bool              `json:"app_server,omitempty"`
-	ServerTurn      bool              `json:"server_turn,omitempty"`
-	IdleWake        bool              `json:"idle_wake,omitempty"`
-	Paused          bool              `json:"paused"`
-	DiskHeld        bool              `json:"disk_held,omitempty"`
-	MemorySaved     uint64            `json:"memory_saved,omitempty"`
-	KillRequested   bool              `json:"kill_requested"`
-	Retained        bool              `json:"retained,omitempty"` // with RetainedUntil, only in files older servers wrote
-	RetainedUntil   *time.Time        `json:"retained_until,omitempty"`
-	DestroyPending  bool              `json:"destroy_pending,omitempty"`
-	EvidencePending bool              `json:"evidence_pending,omitempty"`
-	CaptureAttempts int               `json:"capture_attempts,omitempty"`
-	CaptureRetryAt  time.Time         `json:"capture_retry_at,omitzero"`
-	CaptureWaived   bool              `json:"capture_waived,omitempty"`
-	CleanupError    string            `json:"cleanup_error,omitempty"`
-	RunUser         string            `json:"run_user,omitempty"`
-	Home            string            `json:"home,omitempty"`
+	TerminalMember string `json:"terminal_member,omitempty"`
+	ContainerID    string `json:"container_id"`
+	// HelperHost is the session a run that is a helper runs beside, and
+	// HelperLinks the host socket each vsock port of its place reaches.
+	HelperHost       domain.RunID      `json:"helper_host,omitempty"`
+	HelperLinks      map[uint32]string `json:"helper_links,omitempty"`
+	WorkspaceID      string            `json:"workspace_id"`
+	Mode             domain.LaunchMode `json:"mode,omitempty"`
+	AppServer        bool              `json:"app_server,omitempty"`
+	AgentStartedAt   time.Time         `json:"agent_started_at,omitzero"`
+	ServerTurn       bool              `json:"server_turn,omitempty"`
+	IdleWake         bool              `json:"idle_wake,omitempty"`
+	Paused           bool              `json:"paused"`
+	DiskHeld         bool              `json:"disk_held,omitempty"`
+	PauseNote        string            `json:"pause_note,omitempty"`
+	PauseUnconfirmed bool              `json:"pause_unconfirmed,omitempty"`
+	MemorySaved      uint64            `json:"memory_saved,omitempty"`
+	KillRequested    bool              `json:"kill_requested"`
+	Retained         bool              `json:"retained,omitempty"` // with RetainedUntil, only in files older servers wrote
+	RetainedUntil    *time.Time        `json:"retained_until,omitempty"`
+	DestroyPending   bool              `json:"destroy_pending,omitempty"`
+	EvidencePending  bool              `json:"evidence_pending,omitempty"`
+	CaptureAttempts  int               `json:"capture_attempts,omitempty"`
+	CaptureRetryAt   time.Time         `json:"capture_retry_at,omitzero"`
+	CaptureWaived    bool              `json:"capture_waived,omitempty"`
+	CleanupError     string            `json:"cleanup_error,omitempty"`
+	RunUser          string            `json:"run_user,omitempty"`
+	Home             string            `json:"home,omitempty"`
 	// LoginMember is the account owner whose login paths the container
 	// mounts, empty when it mounts none.
 	LoginMember string `json:"login_member,omitempty"`
@@ -436,6 +474,7 @@ type sidecar struct {
 	IdleShown           bool             `json:"blocked_shown,omitempty"`
 	IdleReportID        string           `json:"blocked_report_id,omitempty"`
 	IdleReportAt        *time.Time       `json:"blocked_report_at,omitempty"`
+	IdleAnsweredAt      *time.Time       `json:"blocked_answered_at,omitempty"`
 	WorkersReason       string           `json:"workers_reason,omitempty"`
 	// Stalled names the fact that made the run need a member, and
 	// StalledOver is the raw reason its reason replaced.
@@ -484,11 +523,13 @@ type sidecar struct {
 	Switch      *switchIntent `json:"switch,omitempty"`
 	AccountSwap *accountSwap  `json:"account_swap,omitempty"`
 	UsageLimit  string        `json:"usage_limit,omitempty"`
-	// AsleepSince is when idleness stopped the container; WakeError is the
+	// AsleepSince is when idleness stopped the container, AsleepCard a sleep
+	// that began with a request the agent waits on; WakeError is the
 	// last wake's failure, and LoadError the boot error of a saved memory
 	// the runtime kept but a wake could not load.
 	AsleepSince *time.Time `json:"asleep_since,omitempty"`
 	AsleepSaved bool       `json:"asleep_saved,omitempty"`
+	AsleepCard  bool       `json:"asleep_card,omitempty"`
 	WakeError   string     `json:"wake_error,omitempty"`
 	LoadError   string     `json:"load_error,omitempty"`
 	// Spare is what the next server takes a spare session up by.
@@ -500,6 +541,7 @@ type sidecar struct {
 	// kept until a sandbox starts.
 	Starting     *startIntent `json:"starting,omitempty"`
 	StartError   string       `json:"start_error,omitempty"`
+	ReturnWaits  *returnWait  `json:"return_waits,omitempty"`
 	PersonPaused bool         `json:"person_paused,omitempty"`
 	EndedBefore  *endedBefore `json:"ended_before,omitempty"`
 	// Ending is the end under way, written before its agent stops.
@@ -507,13 +549,14 @@ type sidecar struct {
 	// Withdrawn is the text of the request the last release withdrew, until
 	// a new sandbox's line says it.
 	Withdrawn string `json:"withdrawn,omitempty"`
-	// DiskNoticed, DiskAllowance, DiskAtSleep and ReleasedFor are what the
-	// disk guard decided about the sandbox. A file without them is from a
-	// server that had no disk limit.
-	DiskNoticed   bool   `json:"disk_noticed,omitempty"`
-	DiskAllowance int64  `json:"disk_allowance,omitempty"`
-	DiskAtSleep   bool   `json:"disk_at_sleep,omitempty"`
-	ReleasedFor   string `json:"released_for,omitempty"`
+	// DiskNoticed, DiskFull and DiskAllowance are what the disk guard
+	// decided about the sandbox. A file without them is from a server that
+	// had no disk limit.
+	DiskNoticed   bool  `json:"disk_noticed,omitempty"`
+	DiskFull      bool  `json:"disk_full,omitempty"`
+	DiskAllowance int64 `json:"disk_allowance,omitempty"`
+	// Timed is the clock of the session's timed release.
+	Timed timedClock `json:"timed,omitzero"`
 }
 
 // sidecar snapshots the entry's durable state. Caller must hold s.mu.
@@ -541,7 +584,14 @@ func (e *supervised) sidecar() sidecar {
 		copied := *e.accountSwap
 		swap = &copied
 	}
-	var relaunchedAt, idleReportAt, turnStartedAt, asleepSince *time.Time
+	timed := e.timed
+	if !timed.Finished.IsZero() {
+		timed.Used = e.lastUsed
+		if e.asleepSince.IsZero() {
+			timed.Seen = time.Now().UTC()
+		}
+	}
+	var relaunchedAt, idleReportAt, answeredAt, turnStartedAt, asleepSince *time.Time
 	if t := e.asleepSince; !t.IsZero() {
 		asleepSince = &t
 	}
@@ -558,16 +608,29 @@ func (e *supervised) sidecar() sidecar {
 	if t := e.idleReportAt; !t.IsZero() {
 		idleReportAt = &t
 	}
+	if t := e.answeredAt; !t.IsZero() {
+		answeredAt = &t
+	}
+	var helperHost domain.RunID
+	var helperLinks map[uint32]string
+	if e.helper != nil {
+		helperHost, helperLinks = e.helper.host, e.helper.links
+	}
 	return sidecar{
 		RunID:               string(e.runID),
 		ContainerID:         string(e.containerID),
+		HelperHost:          helperHost,
+		HelperLinks:         helperLinks,
 		WorkspaceID:         string(e.workspaceID),
 		Mode:                e.launchMode,
 		AppServer:           e.appServer,
+		AgentStartedAt:      e.agentStartedAt,
 		ServerTurn:          e.serverTurn,
 		IdleWake:            e.idleWake,
 		Paused:              e.paused,
 		DiskHeld:            e.diskHeld,
+		PauseNote:           e.pauseNote,
+		PauseUnconfirmed:    e.pausing,
 		MemorySaved:         e.memorySaved,
 		KillRequested:       e.killRequested,
 		DestroyPending:      e.destroyPending,
@@ -599,6 +662,7 @@ func (e *supervised) sidecar() sidecar {
 		IdleShown:           e.idleShown,
 		IdleReportID:        e.idleReportID,
 		IdleReportAt:        idleReportAt,
+		IdleAnsweredAt:      answeredAt,
 		WorkersReason:       e.workersReason,
 		Stalled:             e.stalled,
 		StalledReason:       stalledReason,
@@ -626,19 +690,21 @@ func (e *supervised) sidecar() sidecar {
 		UsageLimit:          e.usageLimit,
 		AsleepSince:         asleepSince,
 		AsleepSaved:         e.asleepSaved,
+		AsleepCard:          e.asleepCard,
 		WakeError:           wakeError,
 		LoadError:           e.loadErr,
 		Spare:               e.spare.record(),
 		Starting:            e.starting,
 		StartError:          e.startErr,
+		ReturnWaits:         e.returnWaits,
 		PersonPaused:        e.personPaused,
 		EndedBefore:         e.endedBefore,
 		Ending:              e.end,
 		Withdrawn:           e.withdrawn,
 		DiskNoticed:         e.diskNoticed,
+		DiskFull:            e.diskFull,
 		DiskAllowance:       e.diskAllowance,
-		DiskAtSleep:         e.diskAtSleep,
-		ReleasedFor:         e.releasedFor,
+		Timed:               timed,
 	}
 }
 
@@ -771,12 +837,17 @@ func (s *Scheduler) removeSidecar(run domain.RunID) {
 	}
 	s.releaseCoordination(run)
 	s.removeSandboxFiles(run)
+	s.dropKeptConversation(run)
 }
 
 // removeSandboxFiles removes what the server keeps for run's sandbox alone.
 // The session's record, coordination directory and mail stay.
 func (s *Scheduler) removeSandboxFiles(run domain.RunID) {
 	s.removeScratch(string(run))
+	s.removeScratch(string(run) + carriedScratchSuffix)
+	if err := os.RemoveAll(s.vmStateDir(run, true)); err != nil {
+		slog.Warn("scheduler: remove the carried state disk", "run", run, "error", err)
+	}
 	s.removeAccountConfig(run)
 	if s.ompFront != nil {
 		s.ompFront.Close(string(run))

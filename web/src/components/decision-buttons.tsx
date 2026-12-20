@@ -9,6 +9,11 @@ export interface DecisionAnswers {
   deny: [string, string]
   /** A refusal is `danger`; dismissing a notice is not. */
   denyVariant: 'danger' | 'secondary'
+  /** An approval is `confirm`, unless it is the owner's own choice between two answers, which takes the neutral `primary`,
+   * or one this connection cannot give, which takes `secondary`. */
+  approveVariant?: 'confirm' | 'primary' | 'secondary'
+  /** The id of the line saying why this connection cannot approve: the approval is shown disabled, described by it. */
+  approveBlockedBy?: string
 }
 
 const approveOrDeny: DecisionAnswers = { approve: ['Approve', 'Approving…'], deny: ['Deny', 'Denying…'], denyVariant: 'danger' }
@@ -31,7 +36,8 @@ export function DecisionButtons({ decide, answers = approveOrDeny }: { decide: (
     <>
       <StaleReason />
       <RequestAction label={label(false)} variant={answers.denyVariant} disabled={pending !== null} onClick={() => press(false)} />
-      <RequestAction label={label(true)} variant="confirm" disabled={pending !== null} onClick={() => press(true)} />
+      <RequestAction label={label(true)} variant={answers.approveVariant ?? 'confirm'} disabled={pending !== null || answers.approveBlockedBy !== undefined}
+        aria-describedby={answers.approveBlockedBy} onClick={() => press(true)} />
     </>
   )
 }

@@ -18,6 +18,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // idPrefix marks a VM's runtime.ID; Docker IDs are hex and never carry it.
@@ -86,11 +87,21 @@ type Config struct {
 	// marks it, so a VM made before the mark gets it with no guest handle of
 	// the file alive.
 	PinnedLogin func(runtime.Mount) bool
+	// Helpers lets each VM booted from now on run its session's helpers
+	// beside it (engineering/vm-guest.md#helpers). Off, as it is unless a
+	// caller sets it, the guest refuses every helper call.
+	Helpers bool
+	// Teams, when set, keeps each team's VMs on a host apart. Only NewHost
+	// takes one.
+	Teams *TeamLayout
 }
 
 // New returns a Runtime that keeps its VMs under DataDir/vm, and starts
 // building the browser's disk.
 func New(cfg Config) (*Runtime, error) {
+	if cfg.Teams != nil {
+		return nil, errors.New("vm runtime: a team layout is a host's (NewHost); a server's runtime keeps no teams apart")
+	}
 	if cfg.Docker == nil || cfg.Images == nil || len(cfg.Monitor) == 0 || cfg.Helper == "" || cfg.HostCheck == nil {
 		return nil, errors.New("vm runtime: Docker, the image store, the monitor command, the helper binary and the host check are required")
 	}
@@ -106,35 +117,10 @@ func New(cfg Config) (*Runtime, error) {
 		rt.vms.remoteGuest = rt.remote.guest
 	}
 	go rt.vms.settle(context.Background())
+	go rt.vms.dropRescue(context.Background())
 	rt.vms.warmBrowser()
 	return rt, nil
 }
-
-// kinds are the containers besides sessions that run in VMs, by the prefix
-// of the creation key the scheduler gives them and of their VM's name: the
-// rest of the key is the member, and for the agent updater the agent too.
-var kinds = []struct {
-	key, name string
-	opts      options
-}{
-	{terminalKind, "terminal-", options{}},
-	{"assistant:", "assistant-", options{}},
-	{"assistant-install:", "assistant-install-", options{}},
-	{"assistant-next:", "assistant-next-", options{}},
-	{"harness-update-", "harness-update-", options{Lifetime: updaterLifetime}},
-	{"login-signin-", "login-signin-", options{Lifetime: signInLifetime}},
-}
-
-// terminalKind is the one kind whose Docker container holds anything.
-const terminalKind = "terminal:"
-
-// updaterLifetime ends an agent updater's VM that a server crash left
-// running: the container's own sleep 900 would have ended it.
-const updaterLifetime = 20 * time.Minute
-
-// signInLifetime ends a login's sign-in VM that a server crash left
-// running, after the 30 minutes protocol.AgentLoginSignIn* give a sign-in.
-const signInLifetime = 35 * time.Minute
 
 // isSession matches a session container, which carries its run ID both as
 // creation key and in AETHER_RUN_ID.
@@ -142,14 +128,15 @@ func isSession(spec runtime.Spec) bool {
 	return spec.CreationKey != "" && spec.Env[coordtransport.RunIDEnv] == spec.CreationKey
 }
 
-// kindVM is the VM name and options of a creation key of one of the kinds.
+// kindVM is the VM name and options of a creation key of one of the kinds
+// the scheduler makes by key: the rest of the key is the member, and for
+// the agent updater the agent too.
 func kindVM(key string) (string, options, bool) {
-	for _, k := range kinds {
-		if rest, ok := strings.CutPrefix(key, k.key); ok {
-			return k.name + rest, k.opts, true
-		}
+	k, name, ok := vmkind.ByCreationKey(key)
+	if !ok {
+		return "", options{}, false
 	}
-	return "", options{}, false
+	return name, options{Kind: k.Kind, Lifetime: k.Lifetime}, true
 }
 
 // vmFor is the routing rule: sessions and the kinds run in VMs, everything
@@ -158,7 +145,7 @@ func vmFor(spec runtime.Spec) (string, options, bool) {
 	if name, opts, ok := kindVM(spec.CreationKey); ok {
 		return name, opts, true
 	}
-	return spec.CreationKey, options{Browser: true}, isSession(spec)
+	return spec.CreationKey, options{Kind: vmkind.Session, Browser: true}, isSession(spec)
 }
 
 func vmKey(id runtime.ID) (string, bool) {
@@ -212,7 +199,8 @@ func (r *Runtime) RetireDockerContainers(ctx context.Context, members []string) 
 		if !memberKind(key, members) {
 			continue
 		}
-		if !strings.HasPrefix(key, terminalKind) {
+		// A terminal's is the one such container that holds anything.
+		if k, _, _ := vmkind.ByCreationKey(key); k.Kind != vmkind.Terminal {
 			if err := r.Docker.Destroy(ctx, id); err != nil {
 				slog.Warn("vm runtime: remove a container a VM replaces", "creation_key", key, "container", id, "error", err)
 				continue
@@ -264,13 +252,9 @@ func (r *Runtime) RemoveReplacedContainer(ctx context.Context, key string, onlyS
 // containers of a kind that runs in a VM: after the kind's prefix comes the
 // member, alone or followed by a dash and the agent.
 func memberKind(key string, members []string) bool {
-	for _, k := range kinds {
-		rest, ok := strings.CutPrefix(key, k.key)
-		if ok && slices.ContainsFunc(members, func(m string) bool { return rest == m || strings.HasPrefix(rest, m+"-") }) {
-			return true
-		}
-	}
-	return false
+	k, name, ok := vmkind.ByCreationKey(key)
+	rest := strings.TrimPrefix(name, k.NamePrefix)
+	return ok && slices.ContainsFunc(members, func(m string) bool { return rest == m || strings.HasPrefix(rest, m+"-") })
 }
 
 func (r *Runtime) Start(ctx context.Context, id runtime.ID) error {
@@ -296,6 +280,9 @@ func (r *Runtime) Pause(ctx context.Context, id runtime.ID) error {
 	if key, ok := vmKey(id); ok {
 		return r.vms.pause(ctx, key)
 	}
+	if place, ok := helperPlace(id); ok {
+		return r.freezeHelper(ctx, place, true)
+	}
 	return r.Docker.Pause(ctx, id)
 }
 
@@ -309,6 +296,9 @@ func (r *Runtime) Resume(ctx context.Context, id runtime.ID) error {
 	if key, ok := vmKey(id); ok {
 		return r.vms.resume(ctx, key)
 	}
+	if place, ok := helperPlace(id); ok {
+		return r.freezeHelper(ctx, place, false)
+	}
 	return r.Docker.Resume(ctx, id)
 }
 
@@ -318,6 +308,9 @@ func (r *Runtime) Stop(ctx context.Context, id runtime.ID, grace time.Duration) 
 	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.stop(ctx, key, grace)
+	}
+	if place, ok := helperPlace(id); ok {
+		return r.vms.stopSessionHelper(ctx, place)
 	}
 	return r.Docker.Stop(ctx, id, grace)
 }
@@ -357,6 +350,9 @@ func (r *Runtime) Attach(ctx context.Context, id runtime.ID) (runtime.Attachment
 	if key, ok := vmKey(id); ok {
 		return r.vms.attach(ctx, key)
 	}
+	if place, ok := helperPlace(id); ok {
+		return r.vms.attachSessionHelper(ctx, place)
+	}
 	return r.Docker.Attach(ctx, id)
 }
 
@@ -381,6 +377,9 @@ func (r *Runtime) Exec(ctx context.Context, id runtime.ID, argv []string, workDi
 	if key, ok := vmKey(id); ok {
 		return r.vms.exec(ctx, key, argv, workDir)
 	}
+	if place, ok := helperPlace(id); ok {
+		return r.vms.execIn(ctx, place, argv, workDir)
+	}
 	return r.Docker.Exec(ctx, id, argv, workDir)
 }
 
@@ -401,6 +400,9 @@ func (r *Runtime) Wait(ctx context.Context, id runtime.ID) (runtime.ExitStatus, 
 	if key, ok := vmKey(id); ok {
 		return r.vms.wait(ctx, key)
 	}
+	if place, ok := helperPlace(id); ok {
+		return r.vms.waitSessionHelper(ctx, place)
+	}
 	return r.Docker.Wait(ctx, id)
 }
 
@@ -410,6 +412,11 @@ func (r *Runtime) Inspect(ctx context.Context, id runtime.ID) (runtime.Container
 	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.inspect(ctx, key)
+	}
+	// A helper runs as its session does, in the image and under the mounts
+	// of the session's VM.
+	if place, ok := helperPlace(id); ok {
+		return r.vms.inspect(ctx, place.key)
 	}
 	return r.Docker.Inspect(ctx, id)
 }
@@ -499,6 +506,9 @@ func (r *Runtime) StartExecTTY(ctx context.Context, id runtime.ID, spec runtime.
 	if key, ok := vmKey(id); ok {
 		return r.vms.startManagedExec(ctx, key, spec, true)
 	}
+	if place, ok := helperPlace(id); ok {
+		return nil, fmt.Errorf("vm runtime: helper %s runs beside its session in VM %s, where no terminal is opened for it", place.helper.Run, place.key)
+	}
 	return r.Docker.StartExecTTY(ctx, id, spec)
 }
 
@@ -508,6 +518,9 @@ func (r *Runtime) StartExecPipe(ctx context.Context, id runtime.ID, spec runtime
 	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.startManagedExec(ctx, key, spec, false)
+	}
+	if place, ok := helperPlace(id); ok {
+		return r.vms.startExecIn(ctx, place, spec, false)
 	}
 	return r.Docker.StartExecPipe(ctx, id, spec)
 }
@@ -519,6 +532,9 @@ func (r *Runtime) RecoverExec(ctx context.Context, identity runtime.ExecIdentity
 	if key, ok := vmKey(identity.ContainerID); ok {
 		return r.vms.recoverExec(ctx, key, identity)
 	}
+	if place, ok := helperPlace(identity.ContainerID); ok {
+		return r.vms.recoverExecIn(ctx, place, identity)
+	}
 	return r.Docker.RecoverExec(ctx, identity)
 }
 
@@ -527,7 +543,10 @@ func (r *Runtime) DialSocket(ctx context.Context, id runtime.ID, path string) (i
 		return nil, v.notHere("dial the socket of")
 	}
 	if key, ok := vmKey(id); ok {
-		return r.vms.dialSocket(ctx, key, path)
+		return r.vms.dialSocket(ctx, execPlace{key: key}, path)
+	}
+	if place, ok := helperPlace(id); ok {
+		return r.vms.dialSocket(ctx, place, path)
 	}
 	return nil, fmt.Errorf("runtime: connect to a socket in container %s: %w", id, errors.ErrUnsupported)
 }

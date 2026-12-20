@@ -83,13 +83,14 @@ var readOps = []Op{
 		offer(TierRead).calling(protocol.MethodWorkspaceList, protocol.MethodAgentList),
 	opOf("aether_list_sessions", "List sessions", ScopeRead, true, nextWorkspaces,
 		"Use this when the user asks what is happening or about their sessions; query finds one by what it works on."+untrustedRule, listRuns).
-		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodWorkspaceList, protocol.MethodRunList, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline).
+		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodWorkspaceList, protocol.MethodRunList, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline,
+		protocol.MethodMemberList).
 		defaultOn(Connector, "mine", true, "only sessions you launched; default true").
 		defaultOn(Assistant, "mine", false, "only sessions the member launched; default false, every session they can see"),
 	opOf("aether_get_session", "Get session", ScopeRead, true, nextRuns,
 		"Use this when the user asks about one session."+untrustedRule, getRun).
 		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodAccountList, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline,
-		protocol.MethodRunPRStatus, protocol.MethodRunChildren, protocol.MethodRunPRFeedback, protocol.MethodRunRoomList),
+		protocol.MethodRunPRStatus, protocol.MethodRunChildren, protocol.MethodRunPRFeedback, protocol.MethodRunRoomList, protocol.MethodMemberList),
 	opOf("aether_session_history", "Read session history", ScopeRead, true, nextRuns,
 		"Use this when the user asks what a session said or did: its conversation or terminal, and reports."+untrustedRule, runHistory).
 		enum("view", viewReports, viewMessages).
@@ -99,7 +100,7 @@ var readOps = []Op{
 		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline),
 	opOf("aether_read_request", "Read a long request", ScopeRead, true, nextAttention,
 		"Use this when aether_decide_approval says a permission request is longer than shown: read every part to the user."+untrustedRule, readRequest).
-		calling(protocol.MethodAttentionList),
+		offer(TierRead).behindAccess().calling(protocol.MethodAttentionList, protocol.MethodAttentionRequest),
 	opOf("aether_activity_summary", "Activity summary", ScopeRead, true, "",
 		"Use this when the user asks what their agents did in a period."+untrustedRule, activitySummary).
 		enum("period", "today", "yesterday", "week").
@@ -108,7 +109,7 @@ var readOps = []Op{
 		"Use this when the user asks what a session changed: commits, predicted conflicts and, with include_diff, its diff."+untrustedRule, runChanges).
 		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodRunGitLog, protocol.MethodRunEvidenceList, protocol.MethodRunGitDiff),
 	opOf("aether_pr_status", "Pull request status", ScopeRead, true, nextRuns,
-		"Use this when the user asks about a session's pull request, CI or reviews, before aether_pr_merge."+untrustedRule, prStatus).
+		"Use this when the user asks about a session's pull request, CI or reviews."+untrustedRule, prStatus).
 		offer(TierRead).calling(protocol.MethodRunPRFeedback),
 	opOf("aether_overlaps", "Overlapping sessions", ScopeRead, true, nextRuns,
 		"Use this when coordinating agents: pairs of active sessions that touch the same files."+untrustedRule, overlaps).
@@ -176,9 +177,18 @@ type runRow struct {
 	Harness     string `json:"harness"`
 	CreatedAt   string `json:"created_at"`
 	URL         string `json:"url,omitempty"`
+	// OwnerID owns the session, ControllerID holds its control and
+	// LaunchedByID launched it.
+	OwnerID      string `json:"owner_id"`
+	ControllerID string `json:"controller_id,omitempty"`
+	LaunchedByID string `json:"launched_by_id,omitempty"`
 	// WaitingUntil holds the specs of the session's pending wait conditions.
 	WaitingUntil []string `json:"waiting_until,omitempty"`
-	Untrusted    *runText `json:"untrusted,omitempty"`
+	// OpenSubsessions and Waiting are set while the session's reported
+	// success waits for its open subsessions before Finished: review.
+	OpenSubsessions int      `json:"open_subsessions,omitempty"`
+	Waiting         string   `json:"waiting,omitempty"`
+	Untrusted       *runText `json:"untrusted,omitempty"`
 }
 
 type runText struct {
@@ -189,6 +199,11 @@ type runText struct {
 	LastReport string `json:"last_report,omitempty"`
 	// LastReportCut is set when last_report is shorter than the report.
 	LastReportCut bool `json:"last_report_cut,omitempty"`
+	// Owner, Controller and LaunchedBy are the display names of the row's
+	// members, on the assistant's surface while assistant-access is on.
+	Owner      string `json:"owner,omitempty"`
+	Controller string `json:"controller,omitempty"`
+	LaunchedBy string `json:"launched_by,omitempty"`
 }
 
 func runTitle(r protocol.Run) string {
@@ -197,14 +212,44 @@ func runTitle(r protocol.Run) string {
 
 func rowOf(r protocol.Run, l links, workspaces map[string]string) runRow {
 	row := runRow{ID: r.ID, State: r.Status, Activity: r.Activity, WorkspaceID: r.WorkspaceID, Workspace: workspaces[r.WorkspaceID],
-		Harness: r.Harness, CreatedAt: r.CreatedAt, URL: l.run(r.ID),
+		Harness: r.Harness, CreatedAt: r.CreatedAt, URL: l.run(r.ID), OwnerID: r.MemberID, ControllerID: r.ControllerMemberID, LaunchedByID: r.LaunchedBy,
 		Untrusted: &runText{Title: runTitle(r), Reason: clip(r.Reason, maxReport), Warning: clip(r.Warning, maxReport), Wait: clip(r.Wait.Text(time.Now()), maxReport)}}
 	for _, w := range r.WaitConditions {
 		if w.State == protocol.WaitPending {
 			row.WaitingUntil = append(row.WaitingUntil, w.Spec)
 		}
 	}
+	reported := domain.Run{Status: domain.RunStatus(r.Status), Activity: domain.RunActivity(r.Activity), Review: domain.RunReview(r.Review),
+		OpenSubsessions: r.OpenSubsessions, ParentRunID: domain.RunID(r.ParentRunID), Detached: r.Detached}
+	if reported.WaitsForSubsessions(false) {
+		row.OpenSubsessions, row.Waiting = r.OpenSubsessions, "Reported success; waiting for 1 open subsession before Finished: review"
+		if r.OpenSubsessions > 1 {
+			row.Waiting = fmt.Sprintf("Reported success; waiting for %d open subsessions before Finished: review", r.OpenSubsessions)
+		}
+	}
 	return row
+}
+
+// memberNames are the display names of the members the caller sees, by
+// id, on the assistant's surface while assistant-access is on; nil
+// otherwise.
+func memberNames(ctx context.Context, c calls) (map[string]string, error) {
+	if c.surface != Assistant || !c.access {
+		return nil, nil
+	}
+	var res protocol.MemberListResult
+	if err := c.read(ctx, protocol.MethodMemberList, nil, &res); err != nil {
+		return nil, fmt.Errorf("read member names: %w", err)
+	}
+	names := make(map[string]string, len(res.Members))
+	for _, m := range res.Members {
+		names[m.ID] = clip(m.DisplayName, maxReport)
+	}
+	return names, nil
+}
+
+func (row *runRow) name(names map[string]string) {
+	row.Untrusted.Owner, row.Untrusted.Controller, row.Untrusted.LaunchedBy = names[row.OwnerID], names[row.ControllerID], names[row.LaunchedByID]
 }
 
 // waitText is the part of a wait condition that can carry GitHub's or
@@ -262,8 +307,12 @@ func listRuns(ctx context.Context, c calls, in connectorListRunsInput) (string, 
 		// A session's own row is its priority need; its questions only
 		// stand for it when it has none.
 		if _, set := waiting[it.RunID]; it.Kind != protocol.AttentionKindReady && (it.Kind != protocol.AttentionKindAsk || !set) {
-			waiting[it.RunID] = attentionLabel(it)
+			waiting[it.RunID] = attentionLabel(it.Kind)
 		}
+	}
+	people, err := memberNames(ctx, c)
+	if err != nil {
+		return "", nil, err
 	}
 	slices.SortStableFunc(res.Runs, func(a, b protocol.Run) int { return strings.Compare(b.CreatedAt, a.CreatedAt) })
 	rows, total := []runRow{}, 0
@@ -279,6 +328,7 @@ func listRuns(ctx context.Context, c calls, in connectorListRunsInput) (string, 
 			continue
 		}
 		row := rowOf(r, l, names)
+		row.name(people)
 		row.NeedsYou = label
 		rows = append(rows, row)
 	}
@@ -467,7 +517,12 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	if err != nil {
 		return "", nil, err
 	}
+	people, err := memberNames(ctx, c)
+	if err != nil {
+		return "", nil, err
+	}
 	row := rowOf(r, l, nil)
+	row.name(people)
 	untrusted := map[string]any{"run": row.Untrusted, "task": clip(r.Task, maxText)}
 	if r.ModelError != "" {
 		untrusted["model_error"] = clip(r.ModelError, maxReport)
@@ -486,19 +541,14 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 		}
 	}
 	if sb := r.Sandbox; sb != nil && (sb.State == protocol.SandboxNone || sb.State == protocol.SandboxStarting || sb.State == protocol.SandboxEnding || sb.State == protocol.SandboxReleasing) {
-		out["sandbox"] = map[string]any{"state": sb.State, "step": sb.Step, "released_at": sb.ReleasedAt, "released_for": sb.ReleasedFor}
+		out["sandbox"] = map[string]any{"state": sb.State, "step": sb.Step, "released_at": sb.ReleasedAt}
 		switch {
 		case sb.State == protocol.SandboxStarting:
 			summary += fmt.Sprintf(" Its sandbox is starting (%s).", sb.Step)
 		case sb.State == protocol.SandboxEnding:
 			summary += fmt.Sprintf(" Cloudfield is saving its work and removing its sandbox (%s).", sb.Step)
-		case sb.State == protocol.SandboxReleasing && sb.ReleasedFor == protocol.ReleasedForDisk:
-			summary += fmt.Sprintf(" Cloudfield is saving its work and removing its sandbox at its disk limit (%s); the session stays open, messages wait, and none starts until a person resumes it, as aether_resume_session does.", sb.Step)
 		case sb.State == protocol.SandboxReleasing:
 			summary += fmt.Sprintf(" Cloudfield is saving its work and removing its sandbox (%s); the session stays open, and aether_resume_session or a message starts a new sandbox.", sb.Step)
-		case sb.ReleasedFor == protocol.ReleasedForDisk:
-			untrusted["sandbox_error"] = clip(sb.Error, maxReport)
-			summary += " It has no sandbox: Cloudfield saved its work and removed it at its disk limit (untrusted.sandbox_error); messages wait, and none starts until a person resumes it, as aether_resume_session does."
 		case sb.Error != "":
 			untrusted["sandbox_error"] = clip(sb.Error, maxReport)
 			summary += " It has no sandbox: the last start failed (untrusted.sandbox_error), and none starts until a person resumes it, as aether_resume_session does."
@@ -512,12 +562,14 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 		summary += " Its sandbox takes " + protocol.DiskSize(d.Bytes) + " of disk"
 		switch {
 		case d.LimitBytes == 0:
+		case d.BoundBytes == 0:
+			summary += fmt.Sprintf(", of a %s limit", protocol.DiskSize(d.LimitBytes))
+		case d.Bytes >= d.BoundBytes:
+			summary += fmt.Sprintf(", at its %s disk limit: writes in it fail with \"No space left on device\" until files are deleted; the session keeps running", protocol.DiskSize(d.BoundBytes))
 		case d.AllowanceBytes > 0:
-			summary += fmt.Sprintf(", over its %s limit: it started over it, so Cloudfield saves its work and removes the sandbox only if it grows past %s", protocol.DiskSize(d.LimitBytes), protocol.DiskSize(d.AllowanceBytes))
-		case d.Bytes >= d.LimitBytes && sb.State != protocol.SandboxEnding && sb.State != protocol.SandboxReleasing:
-			summary += fmt.Sprintf(", over its %s limit: Cloudfield saves its work and removes the sandbox when the session next sleeps or once it grows", protocol.DiskSize(d.LimitBytes))
+			summary += fmt.Sprintf(", over its %s limit: it started at %s, which it may keep, and writes fail once it grows past %s", protocol.DiskSize(d.LimitBytes), protocol.DiskSize(d.AllowanceBytes), protocol.DiskSize(d.BoundBytes))
 		default:
-			summary += fmt.Sprintf(", of a %s limit at which Cloudfield saves its work and removes the sandbox", protocol.DiskSize(d.LimitBytes))
+			summary += fmt.Sprintf(", of a %s limit at which writes in it fail", protocol.DiskSize(d.LimitBytes))
 		}
 		summary += "."
 	}
@@ -540,6 +592,9 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	if len(row.WaitingUntil) > 0 {
 		summary += " Waiting until " + strings.Join(row.WaitingUntil, " or ") + "."
 	}
+	if row.Waiting != "" {
+		summary += " " + row.Waiting + "."
+	}
 	switch {
 	case r.ConversationError == "":
 	case r.Mode == string(domain.LaunchTUI):
@@ -556,18 +611,18 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	var questions []attentionRow
 	for _, it := range items {
 		if it.RunID == r.ID && it.Kind == protocol.AttentionKindAsk {
-			questions = append(questions, attentionRowOf(it, l, c.surface))
+			questions = append(questions, attentionRowOf(it, l, c.surface, c.actions))
 			continue
 		}
 		if it.RunID == r.ID {
 			if it.Kind != protocol.AttentionKindReady {
-				row := attentionRowOf(it, l, c.surface)
+				row := attentionRowOf(it, l, c.surface, c.actions)
 				if it.Request == nil && it.Message == nil && len(reps) > 0 && reportCut(row.Untrusted.Reason, reps[0].Summary) {
 					row.Cut = wholeIn
 				}
 				out["needs_you"] = row
 			}
-			summary += " " + attentionLabel(it) + "."
+			summary += " " + attentionLabel(it.Kind) + "."
 		}
 	}
 	if len(questions) > 0 {

@@ -89,7 +89,7 @@ func Control(ctx context.Context, key string, request Request) (State, error) {
 		return State{}, errors.New("execution, creation and claim identities are required")
 	}
 	switch request.Action {
-	case "start", "status":
+	case "claim", "start", "status":
 	case "stop":
 		if request.GraceMillis < 0 || request.GraceMillis > 60000 {
 			return State{}, errors.New("stop grace must be between 0 and 60000 milliseconds")
@@ -115,7 +115,7 @@ func Control(ctx context.Context, key string, request Request) (State, error) {
 			}
 			return state, nil
 		}
-		if request.Action != "start" && request.Action != "stop" {
+		if request.Action == "status" {
 			return orFinal(key, request, fmt.Errorf("%w: %w", ErrNoSupervisor, err))
 		}
 		select {
@@ -135,7 +135,7 @@ func finalState(key string, request Request) (state State, ok bool, err error) {
 	if state.ExecID != request.ExecID || state.ClaimToken != request.ClaimToken {
 		return State{}, true, errors.New("execution identity mismatch")
 	}
-	if request.Action == "start" {
+	if request.Action == "claim" || request.Action == "start" {
 		return state, true, errors.New("execution creation key has already been used")
 	}
 	return state, true, nil

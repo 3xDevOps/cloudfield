@@ -689,7 +689,8 @@ func TestTemplateLaunchRetryReplaysBeforeTheCard(t *testing.T) {
 	}, Follow: func(_ context.Context, run string) { followed = append(followed, run) }}
 	launch := func(p protocol.TemplateLaunchParams) (json.RawMessage, *protocol.Error) {
 		raw, _ := json.Marshal(p)
-		return s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodTemplateLaunch, Params: raw})
+		result, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodTemplateLaunch, Params: raw})
+		return result, perr
 	}
 	got, perr := launch(protocol.TemplateLaunchParams{WorkspaceID: "ws-1", Name: "triage", Params: map[string]string{"issue": "42"}, ExpectedVersion: "v0",
 		IdempotencyKey: "k-done"})
@@ -721,5 +722,24 @@ func TestAccountOfQuotesNamesThatAreNotPlain(t *testing.T) {
 		if got := AccountOf(name); got != want {
 			t.Errorf("AccountOf(%q) = %s, want %s", name, got, want)
 		}
+	}
+}
+
+// The member's memory page methods are the dashboard's only: the
+// Assistant reaches its memory through its own tools.
+func TestMemoryMethodsNotOnToolSocket(t *testing.T) {
+	sock, fc := start(t, nil)
+	for _, method := range []string{
+		protocol.MethodAssistantMemoryList, protocol.MethodAssistantMemoryRead, protocol.MethodAssistantMemoryHistory,
+		protocol.MethodAssistantMemoryEdit, protocol.MethodAssistantMemoryForget, protocol.MethodAssistantMemoryShare,
+		protocol.MethodAssistantMemoryQuarantineKeep, protocol.MethodAssistantMemoryQuarantineDrop,
+		protocol.MethodAssistantMemorySearch, protocol.MethodAssistantMemoryUndo, protocol.MethodAssistantMemoryReview,
+	} {
+		if err := coordtransport.Call(t.Context(), sock, method, map[string]any{"id": "mem-1"}, nil); rpcCode(t, err) != protocol.CodeMethodNotFound {
+			t.Errorf("%s on the tool socket: %v", method, err)
+		}
+	}
+	if got := fc.called(); len(got) != 0 {
+		t.Fatalf("caller reached: %v", got)
 	}
 }

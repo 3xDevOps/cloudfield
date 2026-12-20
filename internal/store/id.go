@@ -3,6 +3,8 @@ package store
 import (
 	"crypto/rand"
 	"fmt"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // crockford is the Crockford base32 alphabet (lowercased): case-insensitive,
@@ -26,4 +28,11 @@ func newID(kind string) (string, error) {
 		b[i] = crockford[b[i]&0x1f]
 	}
 	return kind + "-" + string(b[:]), nil
+}
+
+// NewRunID mints the ID of a session that does not exist yet, for a start
+// that takes its place among the starts that wait before it has one.
+func NewRunID() (domain.RunID, error) {
+	id, err := newID("run")
+	return domain.RunID(id), err
 }

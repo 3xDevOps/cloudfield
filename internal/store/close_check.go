@@ -15,7 +15,9 @@ import (
 type CloseDependents struct {
 	// Messages counts the mail from other runs that asks it something and
 	// it has not acknowledged, and any mail since the recent cutoff from
-	// runs other than its parent and subsessions.
+	// runs other than its parent and subsessions. While its success stands,
+	// it leaves out the quiet mail of attached subsessions that ended: that
+	// mail is held from waking it (RunMessage.Quiet).
 	Messages int
 	// Senders lists the runs that sent that mail.
 	Senders []domain.RunID
@@ -24,11 +26,13 @@ type CloseDependents struct {
 	// Children lists the attached subsessions that close with it, theirs
 	// included: those not final and not already accepted.
 	Children []domain.RunID
+	// Live lists those of Children still queued, starting or running.
+	Live []domain.RunID
 }
 
 // CloseCheckStore reads what a close would affect.
 type CloseCheckStore interface {
-	CloseDependents(ctx context.Context, run domain.RunID, recent time.Time) (CloseDependents, error)
+	CloseDependents(ctx context.Context, run domain.RunID, recent time.Time, successStands bool) (CloseDependents, error)
 	// RunWaiters lists the live runs with a pending wait on run finishing.
 	RunWaiters(ctx context.Context, run domain.RunID) ([]domain.RunID, error)
 	// RunLastChange is when run's status, reason or activity last changed,
@@ -36,17 +40,19 @@ type CloseCheckStore interface {
 	RunLastChange(ctx context.Context, run domain.RunID) (time.Time, error)
 }
 
-func (d *DB) CloseDependents(ctx context.Context, run domain.RunID, recent time.Time) (CloseDependents, error) {
+func (d *DB) CloseDependents(ctx context.Context, run domain.RunID, recent time.Time, successStands bool) (CloseDependents, error) {
 	var out CloseDependents
 	since, err := encodeTime(recent)
 	if err != nil {
 		return out, fmt.Errorf("store: close dependents: %w", err)
 	}
 	rows, err := d.db.QueryContext(ctx, `SELECT from_run, COUNT(*) FROM run_messages
-		WHERE to_run = ?1 AND from_run <> ?1 AND ((acked_at IS NULL AND retired_at IS NULL AND kind <> 'reply')
+		WHERE to_run = ?1 AND from_run <> ?1 AND ((acked_at IS NULL AND retired_at IS NULL AND kind <> 'reply'
+				AND NOT (?3 AND quiet = 1 AND from_run IN (SELECT rc.run_id FROM run_children rc
+					WHERE rc.parent_run_id = ?1 AND rc.detached = 0 AND NOT (`+openChild+`))))
 			OR (created_at > ?2 AND from_run NOT IN (SELECT parent_run_id FROM run_children WHERE run_id = ?1
 				UNION SELECT run_id FROM run_children WHERE parent_run_id = ?1)))
-		GROUP BY from_run ORDER BY MIN(created_at), from_run`, run, since)
+		GROUP BY from_run ORDER BY MIN(created_at), from_run`, run, since, successStands)
 	if err != nil {
 		return out, fmt.Errorf("store: close dependents: messages: %w", err)
 	}
@@ -67,17 +73,27 @@ func (d *DB) CloseDependents(ctx context.Context, run domain.RunID, recent time.
 	if out.Awaiting, err = d.RunWaiters(ctx, run); err != nil {
 		return out, err
 	}
-	if out.Children, err = d.runIDs(ctx, `WITH RECURSIVE tree(run_id, created_at) AS (
-			SELECT ?1, 0
-			UNION
-			SELECT rc.run_id, rc.created_at FROM run_children rc JOIN tree t ON rc.parent_run_id = t.run_id LEFT JOIN visible_runs r ON r.id = rc.run_id
-			WHERE rc.detached = 0 AND (rc.state IN ('queued', 'launching')
-				OR (rc.state = 'started' AND r.status NOT IN ('merged', 'abandoned', 'failed', 'interrupted') AND NOT (r.status = 'completed' AND r.review = 'accepted'))))
-		SELECT run_id FROM tree WHERE run_id <> ?1 ORDER BY created_at, run_id`, run); err != nil {
+	if out.Children, err = d.runIDs(ctx, closingChildren+`SELECT run_id FROM tree WHERE run_id <> ?1 ORDER BY created_at, run_id`, run); err != nil {
 		return out, fmt.Errorf("store: close dependents: subsessions: %w", err)
+	}
+	if out.Live, err = d.runIDs(ctx, closingChildren+`SELECT t.run_id FROM tree t JOIN run_children rc ON rc.run_id = t.run_id
+		LEFT JOIN visible_runs r ON r.id = t.run_id
+		WHERE t.run_id <> ?1 AND (rc.state IN ('queued', 'launching') OR r.status NOT IN (`+terminalStatuses+`))
+		ORDER BY t.created_at, t.run_id`, run); err != nil {
+		return out, fmt.Errorf("store: close dependents: live subsessions: %w", err)
 	}
 	return out, nil
 }
+
+// closingChildren is the tree of attached subsessions under run ?1 that
+// close with it, and ?1 itself.
+const closingChildren = `WITH RECURSIVE tree(run_id, created_at) AS (
+		SELECT ?1, 0
+		UNION
+		SELECT rc.run_id, rc.created_at FROM run_children rc JOIN tree t ON rc.parent_run_id = t.run_id LEFT JOIN visible_runs r ON r.id = rc.run_id
+		WHERE rc.detached = 0 AND (rc.state IN ('queued', 'launching')
+			OR (rc.state = 'started' AND r.status NOT IN ('merged', 'abandoned', 'failed', 'interrupted') AND NOT (r.status = 'completed' AND r.review = 'accepted'))))
+	`
 
 func (d *DB) RunWaiters(ctx context.Context, run domain.RunID) ([]domain.RunID, error) {
 	ids, err := d.runIDs(ctx, `SELECT DISTINCT w.owner_run_id FROM watches w JOIN visible_runs r ON r.id = w.owner_run_id

@@ -1,5 +1,5 @@
 import type { Tone } from '@/components/ui/status-dot'
-import type { SessionItem, SessionRequest, SessionToolCall } from '@/lib/session-types'
+import type { SessionItem, SessionRequest, SessionScreen, SessionToolCall } from '@/lib/session-types'
 import type { RoomCause } from '@/lib/types'
 import { toolTenses } from '@/store/activity'
 import { segmentTurn, type Part, type Step, type WorkItem, type WorkStatus } from '@/store/session-steps'
@@ -16,6 +16,9 @@ export interface MessageImageRef {
 export function isAttachedFile(path: string): boolean {
   return /\/\.aether\/terminal-files\/[0-9a-f]{32}\/[^/]+$/.test(path)
 }
+
+/** Native ACP pictures split the Markdown stream at their character offset. */
+export type ReplyImage = { offset: number; uri?: string; error?: string }
 
 export type SessionRow =
   | {
@@ -41,7 +44,7 @@ export type SessionRow =
       itemID?: string
     }
   | { kind: 'note'; id: string; at: string; authorID: string; authorName?: string; via?: string; body: string; question?: boolean; pending?: boolean }
-  | { kind: 'assistant'; id: string; at: string; text: string; streaming: boolean; outcome?: Extract<SessionRow, { kind: 'finished' }> }
+  | { kind: 'assistant'; id: string; at: string; text: string; pictures?: ReplyImage[]; streaming: boolean; outcome?: Extract<SessionRow, { kind: 'finished' }> }
   | {
       kind: 'steps'
       id: string
@@ -76,6 +79,7 @@ export type SessionRow =
   | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: Tone; report?: true; full?: true; plain?: true }
   | { kind: 'finished'; id: string; at: string; text: string; tone: Tone }
   | { kind: 'agent-message'; id: string; at: string; messageID: string }
+  | { kind: 'screen'; id: string; at: string; seq: number; screen: SessionScreen }
 
 export interface Turn {
   turn: number
@@ -192,7 +196,7 @@ function seconds(ms: number): string {
 type Slot =
   | { kind: 'step'; step: Step }
   | { kind: 'reset'; id: string; at: string }
-  | { kind: 'message'; id: string; role: string; first: SessionItem; text: string; images: MessageImageRef[]; files: string[]; complete: boolean }
+  | { kind: 'message'; id: string; role: string; first: SessionItem; text: string; pictures?: ReplyImage[]; images: MessageImageRef[]; files: string[]; complete: boolean }
   | { kind: 'tool'; id: string }
   | { kind: 'agent'; id: string }
 
@@ -256,18 +260,26 @@ export function turnRows(turn: Turn): SessionRow[] {
         const m = item.message
         if (!m) break
         const key = `${item.kind}:${turn.turn}:${m.message_id}`
-        const open = messages.get(key)
-        if (open) {
-          open.text += m.text
-          appendImages(open.images, imageRefs(item))
-          for (const file of fileRefs(item)) if (!open.files.includes(file)) open.files.push(file)
-          open.complete ||= Boolean(m.complete)
-          break
+        let slot = messages.get(key)
+        if (!slot) {
+          slot = { kind: 'message', id: key, role: item.kind === 'thought' ? 'thought' : m.role, first: item, text: '', images: [], files: [], complete: false }
+          messages.set(key, slot)
+          slots.push(slot)
+          if (slot.role === 'user') plan = null
         }
-        const slot = { kind: 'message' as const, id: key, role: item.kind === 'thought' ? 'thought' : m.role, first: item, text: m.text, images: imageRefs(item), files: fileRefs(item), complete: Boolean(m.complete) }
-        messages.set(key, slot)
-        slots.push(slot)
-        if (slot.role === 'user') plan = null
+        slot.text += m.text
+        slot.complete ||= Boolean(m.complete)
+        if (slot.role === 'user') {
+          appendImages(slot.images, imageRefs(item))
+          for (const file of fileRefs(item)) if (!slot.files.includes(file)) slot.files.push(file)
+        } else if (slot.role === 'assistant' && m.attachments) {
+          for (const part of m.attachments) {
+            const resource = part.type === 'resource_link' || part.type === 'resource'
+            if (part.type !== 'image' && !(resource && part.mime_type?.startsWith('image/'))) continue
+            slot.pictures ??= []
+            slot.pictures.push({ offset: slot.text.length, uri: part.uri, error: part.text })
+          }
+        }
         break
       }
       case 'tool_call': {
@@ -310,15 +322,16 @@ export function turnRows(turn: Turn): SessionRow[] {
             text: item.notice.title,
             detail: item.notice.description,
             tone: item.notice.severity === 'error' ? 'failed' : item.notice.severity === 'warning' ? 'needs-you' : 'neutral',
-            // Codex writes the questions it lists (internal/acphost/conn.go
-            // elicitation): the reason before them must not be cut off or
-            // folded into later work, and the questions are not links.
-            ...(dismissedQuestions.test(item.notice.title) ? { full: true as const, plain: true as const } : {}),
+            // Keep quoted questions and interruption errors whole, outside later work and without turning agent text into links.
+            ...(plainNotice.test(item.notice.title) ? { full: true as const, plain: true as const } : {}),
           } })
         }
         break
       case 'mode_change':
         if (turn.turn > 0 && item.mode) slots.push({ kind: 'step', step: { kind: 'event', id: `ev:${item.seq}`, at: item.time, text: `Mode set to ${item.mode}` } })
+        break
+      case 'screen':
+        if (item.screen) slots.push({ kind: 'step', step: { kind: 'screen', id: `screen:${item.screen.request_id || item.seq}`, at: item.time, seq: item.seq, screen: item.screen } })
         break
       case 'reset':
         slots.push({ kind: 'reset', id: `ev:${item.seq}`, at: item.time })
@@ -372,8 +385,8 @@ export function turnRows(turn: Turn): SessionRow[] {
       else boundary({ kind: 'user', id: slot.id, at, body: slot.text, ...(slot.images.length ? { images: slot.images } : {}), ...(slot.files.length ? { files: slot.files } : {}) })
     } else if (slot.role === 'thought') {
       step({ kind: 'thought', id: slot.id, at, text: slot.text, streaming: !slot.complete && !ended })
-    } else if (slot.text.trim()) {
-      step({ kind: 'narration', id: slot.id, at, text: slot.text, streaming: !slot.complete && !ended })
+    } else if (slot.pictures || slot.text.trim()) {
+      step({ kind: 'narration', id: slot.id, at, text: slot.text, pictures: slot.pictures, streaming: !slot.complete && !ended })
     }
   }
   flushAgents()
@@ -388,9 +401,29 @@ export function turnRows(turn: Turn): SessionRow[] {
   return segmentTurn(turn.turn, parts, { start: started?.time, open: !isEnded, outcome })
 }
 
+/** A later screen item with the same request id replaces the state an
+ * earlier one drew, in the earlier one's place; it may come in a later turn. */
+export function latestScreens(rows: SessionRow[]): SessionRow[] {
+  const latest = new Map<string, Extract<SessionRow, { kind: 'screen' }>>()
+  for (const row of rows) {
+    if (row.kind !== 'screen') continue
+    const held = latest.get(row.id)
+    if (!held || row.seq > held.seq) latest.set(row.id, row)
+  }
+  if (latest.size === rows.filter((row) => row.kind === 'screen').length) return rows
+  const drawn = new Set<string>()
+  return rows.flatMap((row): SessionRow[] => {
+    if (row.kind !== 'screen') return [row]
+    if (drawn.has(row.id)) return []
+    drawn.add(row.id)
+    const last = latest.get(row.id)!
+    return [last === row ? row : { ...row, seq: last.seq, screen: last.screen }]
+  })
+}
+
 const frozen = new WeakMap<Turn, SessionRow[]>()
 
-const dismissedQuestions = /^Codex questions? dismissed$/
+const plainNotice = /^(Codex questions? dismissed|Turn interrupted|Enhanced agent exited|Agent connection lost|Agent killed|Agent exited|Agent restarted|Sandbox stopped)$/
 
 export function rowsOfTurn(turn: Turn): SessionRow[] {
   if (!turn.closed) return turnRows(turn)

@@ -31,6 +31,10 @@ files:
   - user-data.js
   - zoom.js
   - preload.js
+  - preview.js
+  - preview-page.js
+  - from: ../images/browser
+    filter: [inspect.mjs]
   - package.json
 
 # The dashboard is English only; every other Chromium locale is dead weight.

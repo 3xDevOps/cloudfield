@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/moby/moby/client"
 )
 
 // sweepKept runs the hourly pass over kept checkouts in line.
@@ -136,7 +138,8 @@ func TestAnEndFinishesAfterItsCallerLeft(t *testing.T) {
 
 // While an end runs, a wake, a pause, a resume and a close as another
 // outcome are each answered at once that the session is ending. A second
-// kill, a parent's stop and a close as the end's outcome succeed at once.
+// kill and a close as the end's outcome succeed at once; a parent's stop
+// waits for the end and says it is still under way.
 func TestAWakeDuringAnEndIsAnsweredAtOnce(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, func(cfg *Config) { cfg.captureAnswer = 50 * time.Millisecond })
@@ -166,8 +169,7 @@ func TestAWakeDuringAnEndIsAnsweredAtOnce(t *testing.T) {
 		}
 	}
 	for what, call := range map[string]func(context.Context) error{
-		"kill":            func(ctx context.Context) error { return e.sched.Kill(ctx, run.ID, e.member.ID) },
-		"a parent's stop": func(ctx context.Context) error { return e.sched.StopForParent(ctx, run.ID, "run-parent", nil) },
+		"kill": func(ctx context.Context) error { return e.sched.Kill(ctx, run.ID, e.member.ID) },
 		"close as abandoned": func(ctx context.Context) error {
 			return e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunAbandoned)
 		},
@@ -178,6 +180,12 @@ func TestAWakeDuringAnEndIsAnsweredAtOnce(t *testing.T) {
 		if err != nil {
 			t.Errorf("%s during the end = %v, want success at once", what, err)
 		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	err := e.sched.StopForParent(ctx, run.ID, "run-parent", nil)
+	cancel()
+	if err == nil || !strings.Contains(err.Error(), "is still ending") {
+		t.Errorf("a parent's stop during the end = %v, want it told the end is still under way", err)
 	}
 	release()
 	e.waitEnded(t, run.ID)
@@ -301,6 +309,119 @@ func TestAnEndThatWaitsSaysWhyAndWhenItTriesAgain(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A parent's stop of a session whose end waits after a failed step is
+// answered with that step's error, never as a stop that ended it.
+func TestAParentsStopOfAnEndThatWaitsSaysWhy(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	run, _ := e.launchFake(t, "removal fails")
+	busy := "driver overlay2 failed to remove root filesystem: device or resource busy"
+	e.rt.mu.Lock()
+	e.rt.destroyErr = errors.New(busy)
+	e.rt.mu.Unlock()
+	_ = e.end(t, run.ID, "close")
+	waitFor(t, "the end to wait after the failed removal", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		entry := e.sched.runs[run.ID]
+		return entry != nil && entry.end != nil && entry.end.RemoveError != "" && entry.endDone == nil
+	})
+	if err := e.sched.StopForParent(t.Context(), run.ID, "run-parent", nil); err == nil || !strings.Contains(err.Error(), busy) || !strings.Contains(err.Error(), "tries again from") {
+		t.Fatalf("a parent's stop while the end waits = %v; want the runtime's error and when it tries again", err)
+	}
+}
+
+// A parent's stop of a session still starting is recorded and answered as
+// not ended yet, since the session has no end time.
+func TestAParentsStopOfAStartingSessionSaysItIsNotEndedYet(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	var stopErr error
+	e.git.watchHook = func(run domain.RunID) {
+		stopErr = e.sched.StopForParent(t.Context(), run, "run-parent", nil)
+	}
+	_, _ = e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "child", "fake", domain.LaunchTUI, domain.LaunchOptions{})
+	var pe *protocol.Error
+	if !errors.As(stopErr, &pe) || pe.Code != protocol.CodeInvalidState || !strings.Contains(pe.Message, "list it again for its end time") {
+		t.Fatalf("a parent's stop while the session starts = %v; want it told the session has not ended yet", stopErr)
+	}
+}
+
+// A parent's stop that finds the launch still being admitted only after it
+// read the session's row is told the session has not ended yet.
+func TestAParentsStopOfAnAdmittedLaunchSaysItIsNotEndedYet(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	var stopErr error
+	admitted := func() {
+		active, err := e.db.ListActiveRuns(t.Context())
+		if err != nil || len(active) != 1 {
+			t.Errorf("active sessions = %v, %v; want the launching run", active, err)
+			return
+		}
+		stopErr = e.sched.killUnsupervised(t.Context(), active[0].ID, "", "run-parent", nil)
+	}
+	_, _ = e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "child", "fake", domain.LaunchTUI, domain.LaunchOptions{Admitted: admitted})
+	var pe *protocol.Error
+	if !errors.As(stopErr, &pe) || pe.Code != protocol.CodeInvalidState || !strings.Contains(pe.Message, "list it again for its end time") {
+		t.Fatalf("a parent's stop of an admitted launch = %v; want it told the session has not ended yet", stopErr)
+	}
+}
+
+// The subsessions of an ended parent are stopped without waiting for an
+// end already under way, which no one waits on.
+func TestSettlingASubsessionDoesNotWaitForItsEnd(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(cfg *Config) { cfg.captureAnswer = time.Minute })
+	run, _ := e.launchFake(t, "ending")
+	reached, release := e.holdCommits()
+	defer release()
+	if err := e.end(t, run.ID, "kill"); err != nil {
+		t.Fatalf("kill: %v", err)
+	}
+	<-reached
+	settled := make(chan error, 1)
+	go func() { settled <- e.sched.SettleForParent(t.Context(), run.ID, "run-parent", nil) }()
+	select {
+	case err := <-settled:
+		if err != nil {
+			t.Fatalf("settle during the end = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("settle waited for an end already under way")
+	}
+}
+
+// An end whose sandbox removal found Docker unreachable says so in plain
+// words, without the daemon's socket path.
+func TestAnEndDockerDidNotAnswerSaysSoWithoutTheSocketPath(t *testing.T) {
+	t.Parallel()
+	socket := "unix://" + filepath.Join(t.TempDir(), "docker.sock")
+	cli, err := client.New(client.WithHost(socket))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, unreachable := cli.ContainerRemove(t.Context(), "made-up", client.ContainerRemoveOptions{})
+	if !strings.Contains(fmt.Sprint(unreachable), "docker.sock") {
+		t.Fatalf("Docker's error = %v, want one naming its socket", unreachable)
+	}
+	e := newTestEnv(t, nil)
+	run, _ := e.launchFake(t, "removal finds no Docker")
+	e.rt.mu.Lock()
+	e.rt.destroyErr = fmt.Errorf("runtime: destroy container: %w", unreachable)
+	e.rt.mu.Unlock()
+	_ = e.end(t, run.ID, "close")
+	waitFor(t, "the end to wait after the failed removal", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		entry := e.sched.runs[run.ID]
+		return entry != nil && entry.end != nil && entry.end.RemoveError != "" && entry.endDone == nil
+	})
+	if got := e.sched.Sandbox(run.ID); got.Error != endDockerUnreachable || !strings.HasSuffix(got.Error, "sudo systemctl status docker.") {
+		t.Fatalf("sandbox error while the end waits = %q, want %q", got.Error, endDockerUnreachable)
+	}
 }
 
 // A person's end waiting for the one capture boot goes ahead of a
@@ -527,11 +648,27 @@ func TestAStopWaitsNoLongerThanAnEndsCheck(t *testing.T) {
 // timelineNote returns the first note published for run that contains want.
 func timelineNote(t *testing.T, sub events.Subscription, run domain.RunID, want string) string {
 	t.Helper()
+	return timelineNoteOf(t, sub, run, want).Message
+}
+
+// agentNote is timelineNote of a note that names what run's agent chose,
+// which must be tagged AgentNamed.
+func agentNote(t *testing.T, sub events.Subscription, run domain.RunID, want string) string {
+	t.Helper()
+	p := timelineNoteOf(t, sub, run, want)
+	if !p.AgentNamed {
+		t.Errorf("the note %q names what the agent chose and is not tagged AgentNamed", p.Message)
+	}
+	return p.Message
+}
+
+func timelineNoteOf(t *testing.T, sub events.Subscription, run domain.RunID, want string) events.TimelinePayload {
+	t.Helper()
 	for {
 		select {
 		case ev := <-sub.Events():
 			if p, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == run && p.Kind == events.TimelineNote && strings.Contains(p.Message, want) {
-				return p.Message
+				return p
 			}
 		case <-time.After(waitTimeout):
 			t.Fatalf("no timeline note for %s containing %q", run, want)

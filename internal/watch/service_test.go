@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/cost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -244,7 +245,8 @@ type fakeRuns struct {
 	pending map[domain.RunID][]acphost.Request
 	paused  map[domain.RunID]bool
 	// held is a hold other than a pause, such as a move's claim.
-	held map[domain.RunID]bool
+	held   map[domain.RunID]bool
+	stalls map[domain.RunID]domain.Stall
 	// afterState runs once, at the next InputState, after it read.
 	afterState atomic.Pointer[func()]
 	// beforeInputs runs once, at the next PendingInputs, before it reads.
@@ -266,8 +268,27 @@ func (f *fakeRuns) ACPPending(run domain.RunID) []acphost.Request {
 	return f.pending[run]
 }
 
-func (f *fakeRuns) Stalled(domain.RunID, domain.RunActivity) domain.Stall { return "" }
-func (f *fakeRuns) UsageLimited(domain.RunID) bool                        { return false }
+// Stalled shows a stall only beside the needs-you activity it is set for,
+// as the scheduler shows one only beside its own activity.
+func (f *fakeRuns) Stalled(run domain.RunID, activity domain.RunActivity) domain.Stall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if activity != domain.ActivityNeedsYou {
+		return ""
+	}
+	return f.stalls[run]
+}
+
+func (f *fakeRuns) UsageLimited(domain.RunID) bool { return false }
+
+func (f *fakeRuns) stall(run domain.RunID, s domain.Stall) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stalls == nil {
+		f.stalls = map[domain.RunID]domain.Stall{}
+	}
+	f.stalls[run] = s
+}
 
 func (f *fakeRuns) Paused(run domain.RunID) bool {
 	f.mu.Lock()
@@ -411,6 +432,12 @@ type pusher struct {
 	clock     *clock
 	dashboard sync.Map
 	delivers  atomic.Int64
+	prefs     atomic.Int64
+}
+
+func (p *pusher) PrefsChanged() {
+	p.prefs.Add(1)
+	p.Service.PrefsChanged()
 }
 
 // active holds member's pushes for the next hour of the test's clock, as
@@ -460,6 +487,8 @@ type harness struct {
 	bob   *domain.Member
 	keys  int
 	pr    PRSource
+	// carried, when set, is the next start's Config.Carried.
+	carried *carry.Service
 	// assistant, when set, is the conversation the next start writes to.
 	assistant Assistant
 	// recovered, when set, is the scheduler recovery the next start waits for.
@@ -511,6 +540,7 @@ func (h *harness) start() {
 	svc, err := New(Config{
 		Store: h.bg, Bus: h.bus, Runs: h.runs, Push: h.push, Head: h.log.LastSeq,
 		Debounce: 50 * time.Millisecond, Tick: 50 * time.Millisecond, Now: h.clock.now, Recovered: h.recovered,
+		Carried: h.carried,
 	})
 	if err != nil {
 		h.t.Fatalf("New: %v", err)
@@ -547,6 +577,12 @@ func (h *harness) subscribe(member *domain.Member) *device {
 	d := &device{}
 	d.status.Store(http.StatusCreated)
 	d.server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A push is a POST. A Cloudfield session's port discovery sends
+		// HEAD / to every new listener, this one included.
+		if r.Method != http.MethodPost {
+			http.Error(w, "not a push", http.StatusMethodNotAllowed)
+			return
+		}
 		_, _ = io.Copy(io.Discard, r.Body)
 		if g := d.gate.Load(); g != nil {
 			g.arrived <- struct{}{}
@@ -718,9 +754,6 @@ func TestRunNeedsAreNotifiedOncePerNeedAndFinishWordsStayApart(t *testing.T) {
 	h.status(run, domain.RunRunning, domain.ActivityWaitingCI, "waiting for CI")
 	h.status(run, domain.RunNeedsAttention, domain.ActivityAnswered, "answered")
 	h.status(run, domain.RunNeedsAttention, domain.ActivityWaiting, "turn ended without a report")
-	h.status(run, domain.RunNeedsAttention, domain.ActivityIdle, "agent idle")
-	// A message behind a turn is shown in Needs you and announced to nobody.
-	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, domain.WaitBrokenReasonPrefix+"a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress"+domain.InterruptOrWait)
 	h.status(run, domain.RunNeedsAttention, domain.ActivityIdle, "agent idle")
 	h.settle()
 	if got := h.notices(w.ID); len(got) != 0 {
@@ -1728,9 +1761,15 @@ func TestNotificationPreferencesRefuseTheServersOwnZone(t *testing.T) {
 			t.Errorf("SetPrefs(%+v) = %v, want refused", p, err)
 		}
 	}
+	if n := h.push.prefs.Load(); n != 0 {
+		t.Fatalf("refused preferences told push %d times, want none", n)
+	}
 	got, err := h.svc.SetPrefs(h.ctx, h.ada.ID, protocol.NotifyPrefs{Level: protocol.NotifyBlockers, Digest: &protocol.NotifyDigest{At: "08:30", TZ: "Europe/Berlin"}})
 	if err != nil || got.Level != protocol.NotifyBlockers || *got.Digest != (protocol.NotifyDigest{At: "08:30", TZ: "Europe/Berlin"}) {
 		t.Fatalf("SetPrefs = %+v, %v, want the level and digest time saved", got, err)
+	}
+	if n := h.push.prefs.Load(); n != 1 {
+		t.Fatalf("saved preferences told push %d times, want once", n)
 	}
 }
 
@@ -1751,5 +1790,79 @@ func TestAnExpiredWatchsQueuedNoticeLeavesTheDigest(t *testing.T) {
 	h.digest(h.ada.ID)
 	if d := pushOf(h.notices(w.ID)[0]); d.Status != protocol.WatchStatusCleared || d.Detail != "The watch expired" {
 		t.Fatalf("push of an expired watch's notice = %+v, want dropped from the digest", d)
+	}
+}
+
+// A watched success that waits for a subsession opened after it reads so,
+// live and once completed, and its finish is not announced again.
+func TestAWatchedSuccessReadsAsWaitingForItsSubsession(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	lead := h.run(h.bob, "Lead")
+	w := h.watch(h.ada, runTarget(lead)).Watch
+	if _, err := h.db.FinishRunReported(h.ctx, lead.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatalf("FinishRunReported: %v", err)
+	}
+	h.publish(lead.ID, events.RunStatusPayload{To: domain.RunNeedsAttention, Activity: domain.ActivityFinished})
+	h.eventually("the finish announced", func() bool { return len(h.notices(w.ID)) == 1 })
+	fired := h.watchState(w.ID).Fired[protocol.WatchFinished]
+	if _, _, err := h.db.ReserveChild(h.ctx, &domain.ChildReservation{ParentRunID: lead.ID, RootRunID: lead.ID, TreeKey: string(lead.ID),
+		WorkspaceID: h.ws.ID, OwnerID: h.bob.ID, AccountID: h.bob.ID, Harness: "codex", Mode: domain.LaunchACP, Purpose: "review",
+		Task: "review", IdempotencyKey: "k1", RequestHash: "h1"}); err != nil {
+		t.Fatalf("ReserveChild: %v", err)
+	}
+	summary := func() string {
+		var observed protocol.WatchObserved
+		_ = json.Unmarshal(h.watchState(w.ID).Observed, &observed)
+		return observed.Summary
+	}
+	const waiting = "Reported success; waiting for 1 open subsession"
+	h.publish(lead.ID, events.RunChildrenPayload{OpenSubsessions: 1})
+	h.eventually("the live success read as waiting", func() bool { return summary() == waiting })
+	if _, err := h.db.FinishRunReported(h.ctx, lead.ID, domain.RunCompleted, domain.ReportedSuccessReason, "", nil, nil); err != nil {
+		t.Fatalf("FinishRunReported: %v", err)
+	}
+	h.publish(lead.ID, events.RunStatusPayload{From: domain.RunNeedsAttention, To: domain.RunCompleted, Reason: domain.ReportedSuccessReason})
+	h.eventually("the completion read", func() bool {
+		var observed protocol.WatchObserved
+		_ = json.Unmarshal(h.watchState(w.ID).Observed, &observed)
+		return observed.RunStatus == string(domain.RunCompleted)
+	})
+	if got := summary(); got != waiting {
+		t.Fatalf("summary of the completed success = %q, want %q", got, waiting)
+	}
+	if got := h.watchState(w.ID).Fired[protocol.WatchFinished]; got != fired {
+		t.Fatalf("finished key = %q, want the one fired, %q", got, fired)
+	}
+	if n := len(h.notices(w.ID)); n != 1 {
+		t.Fatalf("notices = %d, want the one finish", n)
+	}
+}
+
+// A finished notice held for quiet hours is dropped from the digest when
+// the success waits for a subsession opened since.
+func TestAHeldFinishIsDroppedWhileTheSuccessWaitsForASubsession(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	h.quiet(h.ada)
+	lead := h.run(h.bob, "Lead")
+	w := h.watch(h.ada, runTarget(lead)).Watch
+	if _, err := h.db.FinishRunReported(h.ctx, lead.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatalf("FinishRunReported: %v", err)
+	}
+	h.publish(lead.ID, events.RunStatusPayload{To: domain.RunNeedsAttention, Activity: domain.ActivityFinished})
+	h.eventually("the finish held", func() bool { return h.pushStatus(w.ID) == protocol.WatchStatusHeldQuiet })
+	if _, _, err := h.db.ReserveChild(h.ctx, &domain.ChildReservation{ParentRunID: lead.ID, RootRunID: lead.ID, TreeKey: string(lead.ID),
+		WorkspaceID: h.ws.ID, OwnerID: h.bob.ID, AccountID: h.bob.ID, Harness: "codex", Mode: domain.LaunchACP, Purpose: "review",
+		Task: "review", IdempotencyKey: "k1", RequestHash: "h1"}); err != nil {
+		t.Fatalf("ReserveChild: %v", err)
+	}
+	h.digest(h.ada.ID)
+	if d := pushOf(h.notices(w.ID)[0]); d.Status != protocol.WatchStatusCleared || d.Detail != "Resolved before the digest was sent" {
+		t.Fatalf("push of the finish = %+v, want dropped while the success waits", d)
+	}
+	if n := phone.received.Load(); n != 0 {
+		t.Fatalf("device received %d pushes, want none", n)
 	}
 }

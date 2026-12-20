@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -37,7 +38,8 @@ func (s *Server) sideQuestionStore() (store.SideQuestionStore, *protocol.Error) 
 }
 
 // runSideAsk stores the question pending and answers it after it returns:
-// the answer takes seconds, longer than a call may wait.
+// the answer takes seconds, longer than a call may wait. A repeat under its
+// key answers with the stored side question, read as runSideList reads it.
 func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.RunSideAskParams](raw)
 	if perr != nil {
@@ -52,6 +54,8 @@ func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw jso
 		return nil, invalidParams("idempotency_key is required")
 	case len(p.IdempotencyKey) > protocol.CollaborationMaxIdempotencyKeyBytes:
 		return nil, invalidParams("idempotency_key is too long")
+	case p.UseAssistant && fromAssistant(ctx):
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodRunSideAsk + ": use_assistant is not accepted from the Assistant"}
 	}
 	sides, perr := s.sideQuestionStore()
 	if perr != nil {
@@ -62,11 +66,15 @@ func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw jso
 		return nil, rpcError(err)
 	}
 	profile, shipped := harness.Lookup(run.Harness)
-	if run.Mode != domain.LaunchACP && run.Mode != domain.LaunchTUI || !shipped || run.Harness == "custom" || s.cfg.Runs.AgentOverridden(run.Harness) {
+	if run.Mode != domain.LaunchACP && run.Mode != domain.LaunchTUI {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: cmp.Or(profile.Label(), run.Harness) + " cannot answer side questions"}
 	}
-	if p.UseAssistant != (len(profile.SideQuestionArgs) == 0) {
+	native := shipped && len(profile.SideQuestionArgs) > 0 && !s.cfg.Runs.AgentOverridden(run.Harness)
+	if p.UseAssistant == native {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "The side question needs a different answering agent. Reload the session and try again."}
+	}
+	if p.IncludeActivity && (!p.UseAssistant || run.Mode != domain.LaunchACP) {
+		return nil, invalidParams("include_activity requires an Enhanced question to your Assistant")
 	}
 	if p.UseAssistant {
 		if perr = s.requireIn(ctx, member, permissions.Launch, "", protocol.MethodRunSideAsk); perr != nil {
@@ -82,8 +90,11 @@ func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw jso
 	}
 	q := &store.SideQuestion{RunID: run.ID, AskerMemberID: member, Conversation: run.HarnessSessionID, Question: p.Question, IdempotencyKey: p.IdempotencyKey}
 	created, err := sides.CreateSideQuestion(ctx, q)
-	if errors.Is(err, store.ErrSideQuestionBusy) {
+	switch {
+	case errors.Is(err, store.ErrSideQuestionBusy):
 		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: "A side question is still being answered."}
+	case errors.Is(err, store.ErrSideQuestionKeyInUse):
+		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: protocol.MethodRunSideAsk + ": this idempotency key is in use on this session; send a new key"}
 	}
 	if err != nil {
 		return nil, rpcError(err)
@@ -91,16 +102,20 @@ func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw jso
 	if created {
 		s.publishSideQuestion(ctx, q)
 		if s.beginHandler() {
-			go s.answerSideQuestion(sides, q, run, p.UseAssistant)
+			go s.answerSideQuestion(sides, q, run, p)
 		}
 	}
-	return protocol.RunSideAskResult{SideQuestion: sideQuestionWire(q)}, nil
+	out := sideQuestionWire(q)
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
+	out.Answer, _ = reads.Text(ctx, q.RunID, out.Answer)
+	out.Error, _ = reads.Text(ctx, q.RunID, out.Error)
+	return protocol.RunSideAskResult{SideQuestion: out}, nil
 }
 
 // answerSideQuestion asks the agent q and stores its answer, or the error
 // it failed with. One a shutdown cuts off stays pending: the next start
 // fails it.
-func (s *Server) answerSideQuestion(sides store.SideQuestionStore, q *store.SideQuestion, run *domain.Run, useAssistant bool) {
+func (s *Server) answerSideQuestion(sides store.SideQuestionStore, q *store.SideQuestion, run *domain.Run, p protocol.RunSideAskParams) {
 	defer s.wg.Done()
 	ctx := s.authCtx()
 	answered, err := sides.SideQuestions(ctx, q.RunID, store.SideQuestionAnswered, sideQuestionHistory)
@@ -117,7 +132,9 @@ func (s *Server) answerSideQuestion(sides store.SideQuestionStore, q *store.Side
 			}
 		}
 		req := scheduler.SideQuestionRequest{Mode: run.Mode, Harness: run.Harness, Conversation: q.Conversation, Question: q.Question, History: history}
-		if useAssistant {
+		if p.UseAssistant {
+			req.Reads = s.cfg.Carry.Reads(carry.Viewer{Member: q.AskerMemberID})
+			req.IncludeActivity = p.IncludeActivity
 			req.Assistant = func(ctx context.Context, prompt []byte) (string, error) {
 				if checkErr := checkSteer(ctx, s.cfg.Store, q.AskerMemberID, q.RunID); checkErr != nil {
 					return "", checkErr
@@ -157,7 +174,9 @@ func (s *Server) publishSideQuestion(ctx context.Context, q *store.SideQuestion)
 	}
 }
 
-func (s *Server) runSideList(ctx context.Context, _ domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+// runSideList lists the session's side questions; a caller's agent reads
+// an answer or error of a carried session as Reads reads what it wrote.
+func (s *Server) runSideList(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.RunIDParams](raw)
 	if perr != nil {
 		return nil, perr
@@ -170,9 +189,12 @@ func (s *Server) runSideList(ctx context.Context, _ domain.MemberID, raw json.Ra
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	out := make([]protocol.SideQuestion, len(list))
 	for i, q := range list {
 		out[i] = sideQuestionWire(q)
+		out[i].Answer, _ = reads.Text(ctx, q.RunID, out[i].Answer)
+		out[i].Error, _ = reads.Text(ctx, q.RunID, out[i].Error)
 	}
 	return protocol.RunSideListResult{SideQuestions: out}, nil
 }

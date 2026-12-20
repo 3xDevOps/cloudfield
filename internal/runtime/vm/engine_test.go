@@ -17,11 +17,12 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 func (h *harness) createStarted(key string, spec runtime.Spec) runtime.ID {
 	h.t.Helper()
-	id, err := h.engine.create(h.t.Context(), spec.CreationKey, spec, options{})
+	id, err := h.engine.create(h.t.Context(), spec.CreationKey, spec, options{Kind: vmkind.Session})
 	if err != nil {
 		h.t.Fatalf("create: %v", err)
 	}
@@ -36,7 +37,7 @@ func TestCreateRecordsWhatAContainerWouldReport(t *testing.T) {
 	spec := sessionSpec("run-a")
 	spec.WorktreeHostPath, spec.WorktreeMountPath = t.TempDir(), "/workspace"
 	spec.User = "1000:1000"
-	id, err := h.engine.create(t.Context(), spec.CreationKey, spec, options{})
+	id, err := h.engine.create(t.Context(), spec.CreationKey, spec, options{Kind: vmkind.Session})
 	if err != nil || id != "vm-run-a" {
 		t.Fatalf("create = %q, %v", id, err)
 	}
@@ -59,7 +60,7 @@ func TestCreateRecordsWhatAContainerWouldReport(t *testing.T) {
 	if rec.CPUs != 2 || rec.CPULimit != 1.5 || rec.MemoryMiB != 2048 || rec.WorkingDir != "/srv" {
 		t.Errorf("record = %+v", rec)
 	}
-	if _, err := h.engine.create(t.Context(), spec.CreationKey, spec, options{}); err == nil || !strings.Contains(err.Error(), "already exists") {
+	if _, err := h.engine.create(t.Context(), spec.CreationKey, spec, options{Kind: vmkind.Session}); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Errorf("second create = %v", err)
 	}
 	if found, err := h.engine.find("run-a"); err != nil || found != id {
@@ -70,11 +71,37 @@ func TestCreateRecordsWhatAContainerWouldReport(t *testing.T) {
 	}
 }
 
+// A session's spec with no kind is not made a session: the caller says
+// which kind a VM is, and its record keeps that.
+func TestCreateNeedsAListedKind(t *testing.T) {
+	h := newHarness(t)
+	spec := sessionSpec("run-a")
+	for _, kind := range []vmkind.Kind{"", "sesion"} {
+		if _, err := h.engine.create(t.Context(), spec.CreationKey, spec, options{Kind: kind}); err == nil || !strings.Contains(err.Error(), "is not a kind of VM") {
+			t.Fatalf("create as %q = %v", kind, err)
+		}
+	}
+	spec.Env = map[string]string{"HOME": "/root"}
+	if _, err := h.engine.create(t.Context(), spec.CreationKey, spec, options{Kind: vmkind.Session}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := mustLoad(t, h.engine, "run-a"); rec.Kind != vmkind.Session || !rec.session() {
+		t.Fatalf("the record's kind is %q, session %v", rec.Kind, rec.session())
+	}
+	env := terminalSpec()
+	if _, err := h.engine.create(t.Context(), "terminal-m1", env, options{Kind: vmkind.Terminal}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := mustLoad(t, h.engine, "terminal-m1"); rec.Kind != vmkind.Terminal || rec.session() {
+		t.Fatalf("the record's kind is %q, session %v", rec.Kind, rec.session())
+	}
+}
+
 func TestCreateCapsVCPUsAtTheHostCPUs(t *testing.T) {
 	h := newHarness(t)
 	h.engine.hostCPUs = 1
 	spec := sessionSpec("run-a")
-	if _, err := h.engine.create(t.Context(), spec.CreationKey, spec, options{}); err != nil {
+	if _, err := h.engine.create(t.Context(), spec.CreationKey, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	if rec, _ := h.engine.load("run-a"); rec.CPUs != 1 || rec.CPULimit != 1.5 {
@@ -86,11 +113,48 @@ func TestCreateRefusesAMissingImage(t *testing.T) {
 	h := newHarness(t)
 	missing := sessionSpec("run-m")
 	missing.Image = "missing:1"
-	if _, err := h.engine.create(t.Context(), missing.CreationKey, missing, options{}); err == nil || !strings.Contains(err.Error(), "manifest unknown") {
+	if _, err := h.engine.create(t.Context(), missing.CreationKey, missing, options{Kind: vmkind.Session}); err == nil || !strings.Contains(err.Error(), "manifest unknown") {
 		t.Errorf("missing image create = %v", err)
 	}
 	if _, err := os.Stat(h.engine.dir("run-m")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("failed create left %s: %v", h.engine.dir("run-m"), err)
+	}
+}
+
+func TestLargeGuestKernelArgs(t *testing.T) {
+	cfg := guest.Config{MemoryLimit: 8 << 30, Swap: 2 << 30}
+	base, err := cfg.KernelArgs(cmdlineBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, argsErr := guestKernelArgs(cfg); argsErr != nil || got != base {
+		t.Fatalf("ordinary guest: %q, %v", got, argsErr)
+	}
+	cfg.MemoryLimit, cfg.Swap = 16<<30, 4<<30
+	line, err := guestKernelArgs(cfg)
+	if err != nil || !strings.Contains(line, " dhash_entries=2097152 ihash_entries=1048576 ") {
+		t.Fatalf("large guest: %q, %v", line, err)
+	}
+	parsed, err := guest.ParseCmdline(line)
+	if err != nil || parsed.MemoryLimit != cfg.MemoryLimit || parsed.Swap != cfg.Swap {
+		t.Fatalf("large guest limits: %+v, %v", parsed, err)
+	}
+	// A long mount list takes precedence over the optional table sizes.
+	for {
+		cfg.Mounts = append(cfg.Mounts, guest.Mount{Volume: guest.VolumeShare, Source: "src", Target: "/target"})
+		if _, argsErr := cfg.KernelArgs(cmdlineBase); errors.Is(argsErr, guest.ErrCmdlineTooLong) {
+			cfg.Mounts = cfg.Mounts[:len(cfg.Mounts)-1]
+			break
+		} else if argsErr != nil {
+			t.Fatal(argsErr)
+		}
+	}
+	base, err = cfg.KernelArgs(cmdlineBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, argsErr := guestKernelArgs(cfg); argsErr != nil || got != base {
+		t.Fatalf("long mount list: %q, %v", got, argsErr)
 	}
 }
 
@@ -171,7 +235,7 @@ func TestStartReportsSetupFailureMaskedAndKillsTheVM(t *testing.T) {
 	h := newHarness(t)
 	spec := sessionSpec("run-a")
 	spec.SecretEnv, spec.SetupScript = []string{"TOKEN"}, "make deps"
-	if _, err := h.engine.create(t.Context(), spec.CreationKey, spec, options{}); err != nil {
+	if _, err := h.engine.create(t.Context(), spec.CreationKey, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	g := h.guest("run-a")
@@ -195,7 +259,7 @@ func TestStartReportsSetupFailureMaskedAndKillsTheVM(t *testing.T) {
 
 func TestStartFailsWithTheLogWhenTheVMDiesWhileBooting(t *testing.T) {
 	h := newHarness(t)
-	if _, err := h.engine.create(t.Context(), "run-a", sessionSpec("run-a"), options{}); err != nil {
+	if _, err := h.engine.create(t.Context(), "run-a", sessionSpec("run-a"), options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(h.engine.path("run-a", monitorLog), []byte("an earlier launch\n"), 0o600); err != nil {
@@ -400,7 +464,7 @@ func TestASessionsDatabaseDiskOutlivesItsVM(t *testing.T) {
 	if err := os.Symlink(disk, filepath.Join(planted.Mounts[0].HostPath, stateDiskFile)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.engine.create(t.Context(), "run-b", planted, options{}); err == nil || !strings.Contains(err.Error(), "is not a regular file") {
+	if _, err := h.engine.create(t.Context(), "run-b", planted, options{Kind: vmkind.Session}); err == nil || !strings.Contains(err.Error(), "is not a regular file") {
 		t.Errorf("create over a symlinked database disk = %v", err)
 	}
 }

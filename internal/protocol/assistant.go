@@ -39,6 +39,11 @@ const (
 	MethodAssistantQueueRemove = "assistant.queue.remove"
 )
 
+// AssistantMemoryFlushTimeout bounds the Assistant's turn to save to memory
+// that assistant.reset, and an agent switch, run before the conversation is
+// replaced.
+const AssistantMemoryFlushTimeout = 50 * time.Second
+
 const (
 	AssistantStateSetup = "setup"
 	AssistantStateIdle  = "idle"
@@ -114,6 +119,12 @@ type AssistantConfirmation struct {
 	// Rule is the approval rule approving this card with always would
 	// save, when the card may become one.
 	Rule *AssistantRuleOffer `json:"rule,omitempty"`
+	// NotAlone is why the member's Assistant level did not pass this call
+	// alone, in the member's words; the card and its push show it.
+	NotAlone string `json:"not_alone,omitempty"`
+	// AskedBy is the member's rule that made this call a card. The card
+	// stores the rule id only; the words are read when it is served.
+	AskedBy *AssistantAskedBy `json:"asked_by,omitempty"`
 	// State is one of the AssistantCard states; a card is listed while it
 	// is pending, approved or running. DecidedAt is when it left pending.
 	State     string    `json:"state,omitempty"`
@@ -123,6 +134,27 @@ type AssistantConfirmation struct {
 	// Private means the card saves, forgets or sends a saved preference, so
 	// a notification shows only what kind of action it is.
 	Private bool `json:"private,omitempty"`
+	// Held is why no rule, grant or auto-approval passed the call: the hold
+	// since turning the Assistant off.
+	Held string `json:"held,omitempty"`
+	// LevelNote is why what the conversation has read makes the call ask
+	// first, so that no rule, grant or auto-approval passes it.
+	LevelNote string `json:"level_note,omitempty"`
+	// Daily is the card of an action behind the assistant-actions option,
+	// which shows its whole input.
+	Daily *DailyCard `json:"daily,omitempty"`
+	// DailyDigest is DailyDigest(Daily), which assistant.confirm returns to
+	// approve the card. It is not stored.
+	DailyDigest string `json:"daily_digest,omitempty"`
+	// PrivateRead is the card's reason when the conversation that made the
+	// call had read a private note. Such a card is decided only in a
+	// Cloudfield client, and its notification never shows the call's text.
+	PrivateRead string `json:"private_read,omitempty"`
+	// ConnectorHidden means that when the card was raised its conversation
+	// had read the member's memory or a private note, or the card showed a
+	// rule's words or a title the memory index lists. A connector is not
+	// shown its text and cannot decide it.
+	ConnectorHidden bool `json:"connector_hidden,omitempty"`
 }
 
 // States of an assistant approval card. Approved is the decision; running
@@ -145,6 +177,9 @@ const (
 	AssistantDoorPhone     = "phone"
 	AssistantDoorDesktop   = "desktop"
 	AssistantDoorConnector = "connector"
+	// AssistantDoorWake is a turn the Assistant started on its own; only
+	// the server names it.
+	AssistantDoorWake = "wake"
 )
 
 // AssistantOrigin is where a turn's prompt came from, stamped by the server
@@ -223,9 +258,12 @@ type AssistantStatus struct {
 	Confirmations []AssistantConfirmation `json:"confirmations"`
 	// Queue is the current conversation's prompts: those waiting and
 	// running, then the latest 50 that ended.
-	Queue       []AssistantQueueEntry `json:"queue"`
-	AutoApprove bool                  `json:"auto_approve"`
-	ShareView   bool                  `json:"share_view"`
+	Queue []AssistantQueueEntry `json:"queue"`
+	// AskedAgain maps each of the conversation's cards the member asked
+	// again for to when.
+	AskedAgain  map[string]time.Time `json:"asked_again,omitempty"`
+	AutoApprove bool                 `json:"auto_approve"`
+	ShareView   bool                 `json:"share_view"`
 	// PreferencesEnabled lets the assistant read and save the member's
 	// preferences; Temporary keeps this conversation from using them.
 	PreferencesEnabled bool `json:"preferences_enabled"`
@@ -242,6 +280,50 @@ type AssistantStatus struct {
 	SignInRecorded bool `json:"sign_in_recorded"`
 	// UseAssistant is false once the member turned the assistant off.
 	UseAssistant bool `json:"use_assistant"`
+	// OneOff is set while a session the server started with no person
+	// present runs; a prompt sent meanwhile waits behind it.
+	OneOff *AssistantOneOff `json:"one_off,omitempty"`
+	// Disk is the last measure of the Assistant's directory; nil before the
+	// first one or with the assistant-sandbox option off.
+	Disk *AssistantDisk `json:"disk,omitempty"`
+	// History says whether this server keeps conversation history.
+	History *AssistantHistoryInfo `json:"history,omitempty"`
+	// Resume is what the hold keeps from passing, set while it stands and
+	// the Assistant is on.
+	Resume *AssistantResume `json:"resume,omitempty"`
+	// Wake is what the turns the Assistant starts on its own did and why
+	// none starts; nil with the server's assistant-wake option off.
+	Wake *AssistantWakeStatus `json:"wake,omitempty"`
+}
+
+// AssistantOneOff is a running one-off session: its kind, such as "wake",
+// when it started, and the latest it ends.
+type AssistantOneOff struct {
+	Kind      string    `json:"kind"`
+	StartedAt time.Time `json:"started_at"`
+	EndsBy    time.Time `json:"ends_by"`
+}
+
+// AssistantDisk is a measure of a member's Assistant directory. Bytes, the
+// conversation files and history, is held to LimitBytes; TotalBytes, the
+// whole directory, counts in the member's disk use. Uncounted means the
+// files were too many or nested too deep to measure, so the sizes are
+// partial and new turns are refused.
+type AssistantDisk struct {
+	Bytes      int64              `json:"bytes"`
+	TotalBytes int64              `json:"total_bytes"`
+	LimitBytes int64              `json:"limit_bytes"`
+	Uncounted  bool               `json:"uncounted,omitempty"`
+	Parts      AssistantDiskParts `json:"parts"`
+	MeasuredAt string             `json:"measured_at"`
+}
+
+type AssistantDiskParts struct {
+	Home        int64 `json:"home"`
+	History     int64 `json:"history"`
+	Install     int64 `json:"install"`
+	VMDatabases int64 `json:"vm_databases"`
+	Other       int64 `json:"other"`
 }
 
 // Answers to the suggestion to turn auto-approval on.
@@ -272,6 +354,9 @@ type AssistantSettingsParams struct {
 	// UseAssistant turns the assistant on or off for the member. Off, it
 	// refuses to start or take prompts, and turning it off stops it.
 	UseAssistant *bool `json:"use_assistant,omitempty"`
+	// MemoryHistory, only true, keeps versions of rules and entries from
+	// before memory on Edit; it cannot be turned back off.
+	MemoryHistory *bool `json:"memory_history,omitempty"`
 }
 
 type AssistantSettings struct {
@@ -291,10 +376,26 @@ type AssistantSettings struct {
 	ModelAgent string `json:"model_agent,omitempty"`
 	// UseAssistant is false once the member turned the assistant off.
 	UseAssistant bool `json:"use_assistant"`
+	// MemoryHistory is set once the member keeps versions of rules and
+	// entries from before memory.
+	MemoryHistory bool `json:"memory_history,omitempty"`
 }
 
 type AssistantStartParams struct {
 	Agent string `json:"agent,omitempty"`
+}
+
+type AssistantResetParams struct {
+	// UnreadableOnly starts a new conversation only while the current one
+	// cannot be read.
+	UnreadableOnly bool `json:"unreadable_only,omitempty"`
+}
+
+// AssistantResetResult is the status after assistant.reset. Kept is true
+// when UnreadableOnly found the conversation readable and reset nothing.
+type AssistantResetResult struct {
+	AssistantStatus
+	Kept bool `json:"kept,omitempty"`
 }
 
 type AssistantPromptParams struct {
@@ -305,6 +406,10 @@ type AssistantPromptParams struct {
 	// AssistantDoorDesktop, shown on the prompt; anything else is the
 	// dashboard. It decides nothing.
 	Door string `json:"door,omitempty"`
+	// AskAgain is the id of the member's daily card that expired or can no
+	// longer run that this prompt asks again for; the server marks the card
+	// with the prompt, once.
+	AskAgain string `json:"ask_again,omitempty"`
 }
 
 // AssistantPromptResult is the queue entry a prompt became.
@@ -417,6 +522,9 @@ type AssistantConfirmParams struct {
 	Approve        bool   `json:"approve"`
 	// Always approves the card and saves the rule it offers.
 	Always bool `json:"always,omitempty"`
+	// DailyDigest is the daily_digest of the card drawn, which approving a
+	// card with a daily payload needs.
+	DailyDigest string `json:"daily_digest,omitempty"`
 }
 
 // AssistantConfirmResult names the rule an always answer saved.
@@ -424,13 +532,18 @@ type AssistantConfirmResult struct {
 	Rule *AssistantRule `json:"rule,omitempty"`
 }
 
+// Kinds on a conversation read are the DrawScreen names the client draws;
+// with -assistant-screens on, a screen item of any other kind reaches it as
+// a notice with the same seq.
 type AssistantHistoryParams struct {
-	BeforeSeq int64 `json:"before_seq,omitempty"`
-	Limit     int   `json:"limit,omitempty"`
+	BeforeSeq int64    `json:"before_seq,omitempty"`
+	Limit     int      `json:"limit,omitempty"`
+	Kinds     []string `json:"kinds,omitempty"`
 }
 
 type AssistantItemParams struct {
-	Seq int64 `json:"seq"`
+	Seq   int64    `json:"seq"`
+	Kinds []string `json:"kinds,omitempty"`
 }
 
 type AssistantDocsParams struct {
@@ -447,7 +560,8 @@ type AssistantStreamRequest struct {
 	AfterSeq int64 `json:"after_seq"`
 	// Epoch is the epoch of the last ack the viewer holds. A different
 	// conversation than the viewer's replays from the start.
-	Epoch int64 `json:"epoch,omitempty"`
+	Epoch int64    `json:"epoch,omitempty"`
+	Kinds []string `json:"kinds,omitempty"`
 }
 
 // AssistantFrame is one stream frame after the ACPStreamResponse ack: an
@@ -504,6 +618,10 @@ type AssistantAction struct {
 	CreatedAt  time.Time              `json:"created_at"`
 	DecidedAt  time.Time              `json:"decided_at,omitzero"`
 	FinishedAt time.Time              `json:"finished_at,omitzero"`
+	// Daily is the card's daily payload, shown with how it ended. Again
+	// means a fact of the card changed, so a new card could run.
+	Daily *DailyCard `json:"daily,omitempty"`
+	Again bool       `json:"again,omitempty"`
 }
 
 type AssistantActionTarget struct {

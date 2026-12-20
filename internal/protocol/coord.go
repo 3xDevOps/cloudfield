@@ -40,7 +40,20 @@ const (
 	// MethodRunBranchName names the session's own branch while its name is
 	// not final.
 	MethodRunBranchName = "run.branch.name"
+	// MethodRunSize reads the session's size, the sizes its server has and
+	// the limits the session ran into. It has no params and changes nothing.
+	MethodRunSize = "run.size"
+	// MethodRunCopyAdd, MethodRunCopyList and MethodRunCopyRemove make,
+	// list and remove the session's working copies: clones of its checkout
+	// on the checkout's own disk.
+	MethodRunCopyAdd    = "run.copy.add"
+	MethodRunCopyList   = "run.copy.list"
+	MethodRunCopyRemove = "run.copy.remove"
 )
+
+// CapabilityRunCopy is in a session's status while its sandbox can make
+// working copies: a VM whose checkout disk clones files.
+const CapabilityRunCopy = "run.copy"
 
 // Coordination caps, enforced by the server and published here so a bridge
 // can reject an oversized body before it reaches the wire.
@@ -188,6 +201,11 @@ type CoordPeer struct {
 	Activity        string   `json:"activity,omitempty"`
 	Reason          string   `json:"reason,omitempty"`
 	ReasonTruncated bool     `json:"reason_truncated,omitempty"`
+	// TaskRedacted and ReasonRedacted mark a field a carried session wrote
+	// that the caller does not read: the field is then the line that says
+	// who does.
+	TaskRedacted   bool `json:"task_redacted,omitempty"`
+	ReasonRedacted bool `json:"reason_redacted,omitempty"`
 	// Wait is what Aether verified about a reported wait: the condition's
 	// last checked status, or why it cannot vouch for it.
 	Wait      string            `json:"wait,omitempty"`
@@ -220,6 +238,9 @@ const (
 // CoordStatusResult is the result of coord.status: who the caller is,
 // exactly the peers it may message, and how many messages are waiting.
 type CoordStatusResult struct {
+	BranchFixed   bool   `json:"branch_fixed,omitempty"`
+	ReviewBase    string `json:"review_base,omitempty"`
+	PullRequest   int    `json:"pull_request,omitempty"`
 	WireVersion   string `json:"wire_version"`
 	RunID         string `json:"run_id"`
 	WorkspaceID   string `json:"workspace_id"`
@@ -242,6 +263,9 @@ type CoordStatusResult struct {
 	Overlaps         []CoordOverlap `json:"overlaps,omitempty"`
 	// VMHeldBack is run.held's lines for the caller's own VM.
 	VMHeldBack []string `json:"vm_held_back,omitempty"`
+	// Carried is true when the caller's sandbox started confined: it
+	// reaches GitHub only through Cloudfield.
+	Carried bool `json:"carried,omitempty"`
 	// ContextPack is the whole context pack the caller was last given,
 	// set only for a coord.hook.status that asks for it, and only while
 	// the workspace's knowledge switch is on, the pack was given, is the
@@ -348,6 +372,86 @@ type RunBranchNameParams struct {
 // RunBranchNameResult is the branch's full name after run.branch.name.
 type RunBranchNameResult struct {
 	Branch string `json:"branch"`
+}
+
+// RunSizeResult is the result of run.size.
+type RunSizeResult struct {
+	// Size names the session's size, one of Sizes.
+	Size string `json:"size"`
+	// Sizes are the sizes the session's server has, smallest first.
+	Sizes []RunSize `json:"sizes"`
+	// Episodes are the limits the session ran into, oldest first.
+	Episodes []RunLimitEpisode `json:"episodes"`
+}
+
+// RunSize is a named ceiling for a session's sandbox.
+type RunSize struct {
+	Name        string  `json:"name"`
+	VCPUs       float64 `json:"vcpus"`
+	MemoryBytes int64   `json:"memory_bytes"`
+}
+
+// RunCopyAddParams are the params of run.copy.add: the copy's name, and
+// its new branch, which defaults to the checkout's branch and the name
+// joined by "-".
+type RunCopyAddParams struct {
+	Name   string `json:"name"`
+	Branch string `json:"branch,omitempty"`
+}
+
+// RunCopy is one working copy: the folder the session sees it in, its
+// branch (empty on a detached HEAD), the commit HEAD names, whether it has
+// files no commit holds, and the bytes of its files no other file shares.
+// Broken says why the copy could not be read; only Name and Path are set
+// then.
+type RunCopy struct {
+	Name        string `json:"name"`
+	Path        string `json:"path"`
+	Branch      string `json:"branch"`
+	Head        string `json:"head"`
+	Uncommitted bool   `json:"uncommitted"`
+	OwnBytes    uint64 `json:"own_bytes"`
+	Broken      string `json:"broken,omitempty"`
+}
+
+// RunCopyListResult is the result of run.copy.list.
+type RunCopyListResult struct {
+	Copies []RunCopy `json:"copies"`
+}
+
+// RunCopyRemoveParams are the params of run.copy.remove. Discard drops the
+// copy's uncommitted files; its commits are kept either way.
+type RunCopyRemoveParams struct {
+	Name    string `json:"name"`
+	Discard bool   `json:"discard,omitempty"`
+}
+
+// RunCopyKept is a commit of a removed copy that the session's checkout
+// took: Branch is what the copy held it as (a branch, HEAD, stash/<n> or
+// another ref's name below refs/), Ref where the checkout keeps it.
+type RunCopyKept struct {
+	Branch string `json:"branch"`
+	Ref    string `json:"ref"`
+	Commit string `json:"commit"`
+}
+
+// RunCopyRemoveResult is the result of run.copy.remove.
+type RunCopyRemoveResult struct {
+	Kept []RunCopyKept `json:"kept"`
+}
+
+// RunLimitEpisode is a session's time at one limit. Kind is memory, whose
+// Limit is bytes and whose Count is the processes the kernel killed there,
+// or cpu, whose Limit is thousandths of a vCPU and whose Count is the times
+// the session was held there for ten minutes on end. Told says the agent
+// got its one notice of it.
+type RunLimitEpisode struct {
+	Kind    string `json:"kind"`
+	Limit   int64  `json:"limit"`
+	Count   int64  `json:"count"`
+	FirstAt string `json:"first_at"`
+	LastAt  string `json:"last_at"`
+	Told    bool   `json:"told"`
 }
 
 // CoordReplyParams are the params of coord.reply. The question ID identifies

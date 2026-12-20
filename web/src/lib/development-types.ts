@@ -26,7 +26,7 @@ export interface DevControlStatusParams extends DevRunParams {
 }
 
 export interface DevController extends DevControlFence {
-  kind: 'member' | 'run_agent'
+  kind: 'member' | 'run_agent' | 'assistant'
   member_id?: string
   run_id?: string
   connected: boolean
@@ -70,7 +70,7 @@ export interface DevTerminal {
   terminal_id: string
   incarnation: string
   name: string
-  started_by: 'run_agent' | 'member'
+  started_by: 'run_agent' | 'member' | 'assistant'
   cols: number
   rows: number
   process: DevProcessState
@@ -159,6 +159,8 @@ export interface DevBrowserPage {
   title: string
   width: number
   height: number
+  /** The page's document or its title has not settled yet. */
+  loading?: boolean
 }
 
 export type DevBrowserStatusParams = DevRunParams
@@ -274,7 +276,7 @@ export interface DevBrowserActionParams extends DevBrowserPageTarget, DevControl
   delta_x?: number
   delta_y?: number
   button?: string
-  phase?: 'down' | 'move' | 'up' | 'cancel'
+  phase?: 'down' | 'move' | 'up' | 'cancel' | 'click'
   touch_id?: number
   click_count?: number
   timeout_ms?: number

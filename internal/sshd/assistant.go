@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -14,25 +15,33 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/assistant"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/memstore"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type AssistantService interface {
 	Status(ctx context.Context, member domain.MemberID) (protocol.AssistantStatus, error)
 	Start(ctx context.Context, member domain.MemberID, p protocol.AssistantStartParams) (protocol.AssistantStatus, error)
 	Prompt(ctx context.Context, member domain.MemberID, text, idempotencyKey string, view *protocol.AssistantViewContext, origin assistant.Origin) (assistant.Entry, error)
+	AskAgain(ctx context.Context, member domain.MemberID, card, text, idempotencyKey string, view *protocol.AssistantViewContext, origin assistant.Origin) (assistant.Entry, error)
 	RemoveQueued(ctx context.Context, member domain.MemberID, entryID string) error
 	SetView(ctx context.Context, member domain.MemberID, view *protocol.AssistantViewContext) error
 	Cancel(ctx context.Context, member domain.MemberID) error
 	Answer(member domain.MemberID, requestID, optionID string, values map[string]any) error
 	Confirm(ctx context.Context, member domain.MemberID, confirmationID string, approve bool) error
+	StopApproved(ctx context.Context, member domain.MemberID, id, why string) (bool, error)
 	ApproveAlways(ctx context.Context, member domain.MemberID, confirmationID string) (protocol.AssistantRule, error)
 	Rules(ctx context.Context, member domain.MemberID) ([]protocol.AssistantRule, error)
 	RevokeRule(ctx context.Context, member domain.MemberID, ruleID string) error
 	Reset(ctx context.Context, member domain.MemberID) (protocol.AssistantStatus, error)
+	ResetUnreadable(ctx context.Context, member domain.MemberID) (protocol.AssistantStatus, bool, error)
 	History(member domain.MemberID, beforeSeq int64, limit int) (acphost.HistoryPage, error)
 	Item(member domain.MemberID, seq int64) (acphost.Item, error)
+	ResumeHold(ctx context.Context, member domain.MemberID, digest string, w store.GrantWriter) (bool, error)
+	Brief(ctx context.Context, member domain.MemberID, now time.Time) (protocol.AssistantBrief, error)
+	BriefSeen(ctx context.Context, member domain.MemberID, at, now time.Time) error
 	Remove(ctx context.Context, member domain.MemberID) error
 	Subscribe(ctx context.Context, member domain.MemberID, afterSeq, viewerEpoch int64) (assistant.Stream, error)
 	Generation(ctx context.Context, member domain.MemberID) (int64, error)
@@ -47,6 +56,7 @@ type AssistantService interface {
 	GrantTurn(ctx context.Context, member domain.MemberID, grant, text string, since time.Time) (assistant.Entry, bool, error)
 	GrantCard(ctx context.Context, member domain.MemberID, grant, id string) (assistant.ConnectorCard, error)
 	ConnectorReply(ctx context.Context, member domain.MemberID, reply string) (string, error)
+	UndoMemoryWrite(ctx context.Context, member domain.MemberID, id string, version int, device domain.DeviceID) (protocol.AssistantMemoryEntry, error)
 }
 
 func init() {
@@ -128,6 +138,20 @@ func (s *Server) assistantPrompt(ctx context.Context, member domain.MemberID, ra
 	view, err := assistant.CleanViewContext(p.ViewContext)
 	if err != nil {
 		return nil, invalidParams(err.Error())
+	}
+	// With the server's assistant-actions option off, an Ask again is the
+	// prompt it carries.
+	if p.AskAgain != "" && s.cfg.AssistantActions {
+		// A card is asked again from the member's own Assistant panel, never
+		// for them.
+		if notAPerson(ctx) != "" {
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodAssistantPrompt + ": only you ask again for a card, in the Assistant panel"}
+		}
+		entry, askErr := svc.AskAgain(ctx, member, p.AskAgain, p.Text, p.IdempotencyKey, view, assistant.Door(p.Door))
+		if askErr != nil {
+			return nil, assistantError(askErr)
+		}
+		return protocol.AssistantPromptResult{Entry: entry.AssistantQueueEntry}, nil
 	}
 	entry, err := svc.Prompt(ctx, member, p.Text, p.IdempotencyKey, view, assistant.Door(p.Door))
 	if err != nil {
@@ -221,6 +245,9 @@ func (s *Server) assistantConfirm(ctx context.Context, member domain.MemberID, r
 	if p.ConfirmationID == "" {
 		return nil, invalidParams("confirmation_id is required")
 	}
+	if perr := s.dailyDrawn(ctx, member, p); perr != nil {
+		return nil, perr
+	}
 	if !p.Always {
 		if err := svc.Confirm(ctx, member, p.ConfirmationID, p.Approve); err != nil {
 			return nil, assistantError(err)
@@ -252,7 +279,7 @@ func memberOnly(ctx context.Context, what string) *protocol.Error {
 }
 
 func (s *Server) assistantRules(ctx context.Context, member domain.MemberID, _ json.RawMessage) (any, *protocol.Error) {
-	if perr := memberOnly(ctx, protocol.MethodAssistantRules); perr != nil {
+	if perr := s.rulesFromAssistant(ctx); perr != nil {
 		return nil, perr
 	}
 	svc := s.cfg.Services.Assistant
@@ -267,7 +294,7 @@ func (s *Server) assistantRules(ctx context.Context, member domain.MemberID, _ j
 }
 
 func (s *Server) assistantRuleRevoke(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
-	if perr := memberOnly(ctx, protocol.MethodAssistantRuleRevoke); perr != nil {
+	if perr := s.narrowFromAssistant(ctx, member, protocol.MethodAssistantRuleRevoke, raw); perr != nil {
 		return nil, perr
 	}
 	svc := s.cfg.Services.Assistant
@@ -304,11 +331,19 @@ func (s *Server) assistantSettings(ctx context.Context, member domain.MemberID, 
 	default:
 		return nil, invalidParams(fmt.Sprintf("suggestion %q: want %q or %q", p.Suggestion, protocol.AssistantSuggestionLater, protocol.AssistantSuggestionNever))
 	}
+	if p.MemoryHistory != nil {
+		if perr := s.checkMemoryHistory(ctx, *p.MemoryHistory); perr != nil {
+			return nil, perr
+		}
+	}
 	// SetSettings refuses a model before it stores anything, so it runs
 	// first: a refused request changes nothing.
 	var settings protocol.AssistantSettings
 	var err error
 	set := p.AutoApprove != nil || p.Suggestion != "" || p.PreferencesEnabled != nil || p.Temporary != nil || p.Model != nil || p.UseAssistant != nil
+	if p.UseAssistant != nil && !*p.UseAssistant {
+		s.drives.endAll(member, errDriveOff)
+	}
 	if set {
 		if settings, err = svc.SetSettings(ctx, member, p); err != nil {
 			return nil, assistantError(err)
@@ -319,7 +354,12 @@ func (s *Server) assistantSettings(ctx context.Context, member domain.MemberID, 
 			return nil, assistantError(err)
 		}
 	}
-	if p.ShareView != nil || !set {
+	if p.MemoryHistory != nil {
+		if err = s.cfg.Store.SetMemoryHistory(ctx, member); err != nil {
+			return nil, rpcError(err)
+		}
+	}
+	if p.ShareView != nil || p.MemoryHistory != nil || !set {
 		if settings, err = svc.Settings(ctx, member); err != nil {
 			return nil, assistantError(err)
 		}
@@ -327,10 +367,37 @@ func (s *Server) assistantSettings(ctx context.Context, member domain.MemberID, 
 	return settings, nil
 }
 
-func (s *Server) assistantReset(ctx context.Context, member domain.MemberID, _ json.RawMessage) (any, *protocol.Error) {
+// checkMemoryHistory refuses memory_history as the memory methods refuse
+// a change: from a connector, with the switch off, or set to false, which
+// cannot be undone.
+func (s *Server) checkMemoryHistory(ctx context.Context, on bool) *protocol.Error {
+	if id, ok := ctx.Value(connIdentityKey{}).(connIdentity); (ok && id.connector != "") || domain.ViaFrom(ctx) != "" {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: memstore.ErrConnector.Error()}
+	}
+	if !s.cfg.AssistantMemory {
+		return switchedOff()
+	}
+	if !on {
+		return invalidParams("memory_history: versions once kept stay kept; send true or leave it out")
+	}
+	return nil
+}
+
+func (s *Server) assistantReset(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	svc := s.cfg.Services.Assistant
 	if svc == nil {
 		return nil, errAssistantUnavailable
+	}
+	p, perr := decodeParams[protocol.AssistantResetParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if p.UnreadableOnly {
+		status, kept, err := svc.ResetUnreadable(ctx, member)
+		if err != nil {
+			return nil, assistantError(err)
+		}
+		return protocol.AssistantResetResult{AssistantStatus: status, Kept: kept}, nil
 	}
 	status, err := svc.Reset(ctx, member)
 	if err != nil {
@@ -357,7 +424,7 @@ func (s *Server) assistantHistory(_ context.Context, member domain.MemberID, raw
 	}
 	frames := make([]protocol.ACPFrame, len(page.Items))
 	for i, it := range page.Items {
-		b, truncated, err := it.Wire(protocol.ACPWireItemBytes)
+		b, truncated, err := s.forClient(it, p.Kinds).Wire(protocol.ACPWireItemBytes)
 		if err != nil {
 			return nil, rpcError(err)
 		}
@@ -379,11 +446,51 @@ func (s *Server) assistantItem(_ context.Context, member domain.MemberID, raw js
 	if err != nil {
 		return nil, assistantError(err)
 	}
-	b, err := json.Marshal(it)
+	b, err := json.Marshal(s.forClient(it, p.Kinds))
 	if err != nil {
 		return nil, rpcError(err)
 	}
 	return protocol.RunACPItemResult{Item: b}, nil
+}
+
+// The update rows that stand in for a screen a client does not draw: one
+// for a decision kind, one for every other kind.
+var (
+	updateRowDecision = acphost.Notice{Severity: "info", Title: "1 decision needs a newer app", Description: "Update the app to see it."}
+	updateRowOther    = acphost.Notice{Severity: "info", Title: "This needs a newer app", Description: "Update the app to see it."}
+)
+
+// forClient is it as a client that draws kinds receives it: with
+// -assistant-screens on, a screen of a kind the client did not declare
+// reaches it with the same seq, epoch, turn and time and none of the
+// screen's content: as one update row where the request is first shown, and
+// as an item of unknown kind, which clients skip, where it only replaces an
+// earlier item, so each request makes at most one row. With it off, a
+// recommend, order or open screen stored while it was on reaches every
+// client as an item of unknown kind.
+func (s *Server) forClient(it acphost.Item, kinds []string) acphost.Item {
+	if it.Screen == nil {
+		return it
+	}
+	if !s.cfg.AssistantScreens {
+		switch it.Screen.Kind {
+		case protocol.PresentRecommend, protocol.PresentOrder, protocol.PresentOpen:
+			return acphost.Item{Seq: it.Seq, Epoch: it.Epoch, Time: it.Time, Turn: it.Turn, Kind: acphost.KindUnknown}
+		}
+		return it
+	}
+	if slices.Contains(kinds, protocol.DrawScreen(it.Screen.Kind)) {
+		return it
+	}
+	if it.Screen.Replaces {
+		return acphost.Item{Seq: it.Seq, Epoch: it.Epoch, Time: it.Time, Turn: it.Turn, Kind: acphost.KindUnknown}
+	}
+	row := updateRowOther
+	switch it.Screen.Kind {
+	case protocol.PresentRecommend, protocol.PresentDecide, protocol.PresentOrder:
+		row = updateRowDecision
+	}
+	return acphost.Item{Seq: it.Seq, Epoch: it.Epoch, Time: it.Time, Turn: it.Turn, Kind: acphost.KindNotice, Notice: &row}
 }
 
 func (s *Server) fenceAssistant(ctx context.Context, member domain.MemberID) error {
@@ -411,19 +518,33 @@ func (s *Server) removeAssistant(ctx context.Context, member domain.MemberID) er
 
 func assistantError(err error) *protocol.Error {
 	var notReady *assistant.AgentNotReadyError
+	var asked *assistant.AskedAgainError
 	switch {
 	case errors.As(err, &notReady):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
+	case errors.As(err, &asked):
+		data, _ := json.Marshal(map[string]time.Time{"asked_again_at": asked.At})
+		return &protocol.Error{Code: protocol.CodeConflict, Message: protocol.MethodAssistantPrompt + ": " + asked.Error(), Data: data}
+	case errors.Is(err, assistant.ErrNoCard):
+		return &protocol.Error{Code: protocol.CodeNotFound, Message: err.Error()}
+	case errors.Is(err, assistant.ErrNotAskable):
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
+	case errors.Is(err, assistant.ErrAskAgainEarlier):
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: protocol.MethodAssistantPrompt + ": " + err.Error()}
 	case errors.Is(err, assistant.ErrNoConfirmation), errors.Is(err, assistant.ErrNoSuchRule), errors.Is(err, assistant.ErrNoEntry):
 		return &protocol.Error{Code: protocol.CodeNotFound, Message: err.Error()}
 	case errors.Is(err, assistant.ErrNoRule), errors.Is(err, assistant.ErrOff):
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
-	case errors.Is(err, assistant.ErrUnknownModel):
+	case errors.Is(err, assistant.ErrBriefOff):
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
+	case errors.Is(err, assistant.ErrUnknownModel), errors.Is(err, assistant.ErrBriefSeenAhead):
 		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: err.Error()}
 	case errors.Is(err, assistant.ErrTurnRunning), errors.Is(err, assistant.ErrQueueFull):
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	case errors.Is(err, assistant.ErrNotRunning), errors.Is(err, assistant.ErrNoAgent), errors.Is(err, assistant.ErrClosed), errors.Is(err, assistant.ErrRemoving):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
+	case errors.Is(err, assistant.ErrConversationRead):
+		return &protocol.Error{Code: protocol.CodeDenied, Message: err.Error()}
 	}
 	return acpError(err)
 }
@@ -467,7 +588,7 @@ func (s *Server) serveAssistant(ctx context.Context, member domain.MemberID, ch 
 	stream, err := svc.Subscribe(ctx, member, req.AfterSeq, req.Epoch)
 	if err != nil {
 		e := assistantError(err)
-		refuse(e.Code, e.Message)
+		_ = write(protocol.ACPStreamResponse{Code: e.Code, Error: e.Message, Reason: e.Reason()})
 		return
 	}
 	defer stream.Cancel()
@@ -507,7 +628,7 @@ func (s *Server) serveAssistant(ctx context.Context, member domain.MemberID, ch 
 		return
 	}
 	item := func(it acphost.Item) error {
-		b, truncated, err := it.Wire(protocol.ACPWireItemBytes)
+		b, truncated, err := s.forClient(it, req.Kinds).Wire(protocol.ACPWireItemBytes)
 		if err != nil {
 			return err
 		}

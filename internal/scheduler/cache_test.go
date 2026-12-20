@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -131,6 +133,96 @@ func TestCacheTerminalCreateGapDoesNotBlockSweepOrLoseData(t *testing.T) {
 	close(release)
 	if err := <-result; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The member cap counts the carried pool beside runs and terminal.
+func TestMemberCapIncludesCarriedPool(t *testing.T) {
+	e := newTestEnv(t, func(cfg *Config) { cfg.Runtime = &cacheImageRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime)} })
+	ordinary, _ := e.launchFake(t, "go builder")
+	carried, _ := e.launchFake(t, "carried go builder")
+	e.confine(carried.ID, true)
+	member := ordinary.HomeMember()
+	const entry = 1 << 20
+	runs := writeCacheFixture(t, e, member, memberhome.CachePoolRuns, int64(memberCacheCap)-3*entry-entry/2)
+	pool := writeCacheFixture(t, e, member, memberhome.CarriedCachePool(e.ws.ID), 2*entry)
+	write := func(name string, age time.Duration) string {
+		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(name, entry); err != nil {
+			t.Fatal(err)
+		}
+		mtime := time.Now().Add(-age)
+		if err := os.Chtimes(name, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	// Runs alone is under the cap; with the carried pool the member is half
+	// an entry over, which the oldest entry covers.
+	oldest := write(filepath.Join(pool, "go-build", "ab", "oldest-d"), 5*time.Hour)
+	newer := write(filepath.Join(runs, "go-build", "cd", "newer-d"), 3*time.Hour)
+	e.sched.sweepCaches(t.Context(), false)
+	requireCacheExists(t, oldest, false)
+	requireCacheExists(t, newer, true)
+}
+
+// A pool is kept only for a run that mounts it: an ordinary session keeps
+// the runs pool, not a carried pool no session mounts.
+func TestOrdinaryRunDoesNotRetainIdleCarriedPools(t *testing.T) {
+	e := newTestEnv(t, nil)
+	run, _ := e.launchFake(t, "ordinary")
+	runs := writeCacheFixture(t, e, run.HomeMember(), memberhome.CachePoolRuns, 4096)
+	idle := writeCacheFixture(t, e, run.HomeMember(), memberhome.CarriedCachePool(e.ws.ID), 4096)
+	e.sched.sweepCaches(t.Context(), true)
+	requireCacheExists(t, runs, true)
+	requireCacheExists(t, idle, false)
+}
+
+// A run's sandbox recorded confined keeps its carried pool, and not the
+// runs pool, with no live entry, as after a server restart; a run marked
+// but not confined keeps both.
+func TestCarriedPoolOwnershipSurvivesARestart(t *testing.T) {
+	e := newTestEnv(t, nil)
+	confiner := &fakeConfiner{}
+	e.sched.SetConfiner(confiner)
+	run, _ := e.launchFake(t, "carried")
+	member := run.HomeMember()
+	carried := cacheKey(member, memberhome.CarriedCachePool(e.ws.ID))
+	runs := cacheKey(member, memberhome.CachePoolRuns)
+	writeCacheFixture(t, e, member, memberhome.CachePoolRuns, 4096)
+	writeCacheFixture(t, e, member, memberhome.CarriedCachePool(e.ws.ID), 4096)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	delete(e.sched.runs, run.ID)
+	e.sched.mu.Unlock()
+	t.Cleanup(func() {
+		e.sched.mu.Lock()
+		e.sched.runs[run.ID] = entry
+		e.sched.mu.Unlock()
+	})
+	for _, tc := range []struct {
+		name      string
+		recorded  carry.Confinement
+		keepsRuns bool
+	}{
+		{"confined", carry.Confinement{Confined: true, Sandbox: "sbx-1"}, false},
+		{"marked, not confined", carry.Confinement{Reason: reason.CIWrite, Sandbox: "sbx-2"}, true},
+	} {
+		if err := confiner.Record(t.Context(), run.ID, tc.recorded); err != nil {
+			t.Fatal(err)
+		}
+		view, err := e.sched.CacheRetentions(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !view[carried].Protected || view[runs].Protected != tc.keepsRuns {
+			t.Errorf("%s: carried pool kept %v, runs pool kept %v; want true, %v", tc.name, view[carried].Protected, view[runs].Protected, tc.keepsRuns)
+		}
 	}
 }
 

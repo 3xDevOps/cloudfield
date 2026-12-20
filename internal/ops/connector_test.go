@@ -435,6 +435,22 @@ func TestConnectorReadTools(t *testing.T) {
 		t.Fatalf("aether_get_session of a refused model = %v", out)
 	}
 
+	lead := testRun
+	lead.Status, lead.Activity, lead.Review, lead.OpenSubsessions = "needs-attention", "finished", "ready", 2
+	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: lead})
+	text, out = run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1"})
+	if row := out["run"].(map[string]any); row["open_subsessions"] != float64(2) ||
+		row["waiting"] != "Reported success; waiting for 2 open subsessions before Finished: review" ||
+		!strings.Contains(text, " Reported success; waiting for 2 open subsessions before Finished: review.") {
+		t.Fatalf("aether_get_session of a success waiting for its subsessions = %q %v", text, out)
+	}
+	listed := f.answers[protocol.MethodRunList]
+	f.answers[protocol.MethodRunList] = returns(protocol.RunListResult{Runs: []protocol.Run{lead}})
+	if _, out = run(t, cs, "aether_list_sessions", map[string]any{}); out["runs"].([]any)[0].(map[string]any)["open_subsessions"] != float64(2) {
+		t.Fatalf("aether_list_sessions of a success waiting for its subsessions = %v", out)
+	}
+	f.answers[protocol.MethodRunList] = listed
+
 	waiter := testRun
 	waiter.WaitConditions = []protocol.WaitCondition{
 		{ID: "wait-1", Spec: "pr:o/r#7:checks", Kind: protocol.WaitKindPRChecks, Repo: "o/r", Number: 7, State: protocol.WaitPending,
@@ -578,18 +594,10 @@ func TestConnectorReadTools(t *testing.T) {
 		t.Fatalf("a row stalled by a later rule = %v, want its own rule named and the reason under untrusted", later)
 	}
 
-	// A message does not bring back a session removed at its disk limit.
-	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{{
-		Kind: protocol.AttentionKindNeedsInput, RunID: "run-disk", ReleasedFor: protocol.ReleasedForDisk, Reason: "Sandbox removed at its disk limit: 33.1 GB of 32.0 GB"}}})
-	_, out = run(t, cs, "aether_needs_attention", nil)
-	if disk := out["items"].([]any)[0].(map[string]any); disk["answer_with"] != "aether_resume_session" || !strings.Contains(disk["reason"].(string), "removed at its disk limit") {
-		t.Fatalf("a session removed at its disk limit = %v, want the removal named and a Resume to answer it", disk)
-	}
-
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
 		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-unqueued", Stalled: string(domain.StallReadyNotQueued), Reason: "Stalled: a pull request this session waits on can merge and is not queued: merge or queue it"},
 		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-newer", Stalled: "a-rule-this-build-does-not-know", Reason: "Stalled: something"},
-		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-behind", Stalled: string(domain.StallMessageBehindTurn), Reason: "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it"},
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-behind", Stalled: string(domain.StallMessageBehindTurn), Reason: "Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it."},
 	}})
 	_, out = run(t, cs, "aether_needs_attention", nil)
 	if rows := out["items"].([]any); rows[0].(map[string]any)["reason"] != "Stalled: a pull request it waits on can merge and nobody queued or merged it" ||
@@ -975,6 +983,15 @@ func TestConnectorMessageNotSentFailsWithTheReason(t *testing.T) {
 	}
 
 	f.calls = nil
+	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{ID: "msg-c", State: protocol.RoomMessageCancelled,
+		Failure: &protocol.RoomMessageFailure{Code: "session_protected", Message: "the session was protected before delivery"}}})
+	text, _, failed = try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "use postgres", "idempotency_key": "m1"})
+	if !failed || !strings.Contains(text, "message to session run-1 was not sent (session_protected; the error is under untrusted.failure); unprotect it with aether_session_lifecycle") ||
+		!strings.Contains(text, `"untrusted":{"failure":{"code":"session_protected","message":"the session was protected before delivery"}}`) || strings.Contains(text, "agent_delivery") {
+		t.Fatalf("a message protection cancelled = %q (failed %v), want a failed call with the reason", text, failed)
+	}
+
+	f.calls = nil
 	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{ID: "msg-2", State: protocol.RoomMessageNotSent,
 		Failure: &protocol.RoomMessageFailure{Code: "unsupported_image", Message: "acphost: agent does not support image prompts"}}})
 	text, _, failed = try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "see the screenshot"})
@@ -987,6 +1004,32 @@ func TestConnectorMessageNotSentFailsWithTheReason(t *testing.T) {
 	if text, _, failed := try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "see the screenshot"}); failed || strings.Contains(text, "within the last 60s") ||
 		f.acted().params == refusedKey {
 		t.Fatalf("resending a refused keyless message = %q (failed %v) with params %s, want a new send under a new key", text, failed, f.acted().params)
+	}
+}
+
+// A keyless message that a protection cancelled after it was sent is
+// answered, when repeated, as a refusal: the answer says to send it with a
+// new key, and the repeat after it is a new message.
+func TestConnectorRepeatOfAProtectionCancelledKeylessMessageSendsAnew(t *testing.T) {
+	f := newFake(t)
+	f.answers[protocol.MethodServerInfo] = returns(protocol.ServerInfoResult{DashboardURL: "https://aether.example", Member: protocol.Member{ID: "mem-bo"}})
+	cs := connectorSession(t, f, ScopeWrite)
+	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{ID: "msg-1", State: protocol.RoomMessageSent, AgentDelivery: "queued"}})
+	if text, _, failed := try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "keyless, then protected"}); failed {
+		t.Fatalf("the first send = %q, want it sent", text)
+	}
+	sentKey := f.acted().params
+	f.calls = nil
+	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{ID: "msg-1", State: protocol.RoomMessageCancelled,
+		Failure: &protocol.RoomMessageFailure{Code: "session_protected", Message: "the session was protected before delivery"}}})
+	text, _, failed := try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "keyless, then protected"})
+	if !failed || f.acted().params != sentKey || !strings.Contains(text, "unprotect it with aether_session_lifecycle; send it again with a new idempotency_key; this refusal is stored under idempotency_key ") {
+		t.Fatalf("the repeat = %q (failed %v) with params %s, want the cancellation read back under %s and the advice to send it with a new key", text, failed, f.acted().params, sentKey)
+	}
+	f.calls = nil
+	f.answers[protocol.MethodRunInject] = returns(protocol.RunRoomPostResult{Message: protocol.RoomMessage{ID: "msg-2", State: protocol.RoomMessageSent}})
+	if text, _, failed := try(t, cs, "aether_message_session", map[string]any{"run_id": "run-1", "message": "keyless, then protected"}); failed || f.acted().params == sentKey {
+		t.Fatalf("sending it again = %q (failed %v) with params %s, want a new send under a new key", text, failed, f.acted().params)
 	}
 }
 
@@ -1326,6 +1369,143 @@ func TestConnectorMarkReviewedNeedsReadyRun(t *testing.T) {
 	run(t, cs, "aether_mark_reviewed", map[string]any{"run_id": "run-1", "action": "later"})
 	if got := f.acted(); got.method != protocol.MethodRunReview || got.params != `{"run_id":"run-1","action":"later"}` {
 		t.Fatalf("review later = %+v", got)
+	}
+}
+
+// aether_mark_reviewed with all closes the member's sessions without close
+// warnings and returns the warned ones; acknowledged with the run_ids they
+// were listed under, it closes those as they were shown.
+func TestConnectorMarkAllReviewed(t *testing.T) {
+	f := newFake(t)
+	warn := protocol.CloseWarning{Kind: protocol.CloseWarningSubsessions, Count: 1, Detail: "1 subsession closes with it: run-4"}
+	listed := func() []protocol.RunReviewFinished {
+		return []protocol.RunReviewFinished{
+			{RunID: "run-1", StatusSeq: 4, Warnings: []protocol.CloseWarning{}},
+			{RunID: "run-2", StatusSeq: 5, Warnings: []protocol.CloseWarning{}},
+			{RunID: "run-3", StatusSeq: 6, Warnings: []protocol.CloseWarning{warn}, Acknowledge: []string{warn.Acknowledgement()}},
+		}
+	}
+	rows := listed()
+	f.answers[protocol.MethodRunReviewFinished] = func(raw json.RawMessage) (any, error) {
+		var p protocol.RunReviewFinishedParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		if len(p.Close) == 0 {
+			return protocol.RunReviewFinishedResult{Others: 2, Runs: rows}, nil
+		}
+		res := protocol.RunReviewFinishedResult{}
+		for _, c := range p.Close {
+			res.Runs = append(res.Runs, protocol.RunReviewFinished{RunID: c.RunID, Closed: true, Ending: c.RunID == "run-2"})
+		}
+		return res, nil
+	}
+	cs := connectorSession(t, f, ScopeWrite)
+	text, out := run(t, cs, "aether_mark_reviewed", map[string]any{"all": true, "action": "complete"})
+	if want := "Marked 2 complete. 1 is still closing. 1 have close warnings and were left out, listed under untrusted.warned; show them to the user, then retry with acknowledge true and the run_ids they choose. 2 sessions of other members are not included."; text != want {
+		t.Fatalf("all = %q, want %q", text, want)
+	}
+	if warned := out["untrusted"].(map[string]any)["warned"].([]any); len(warned) != 1 || warned[0].(map[string]any)["run_id"] != "run-3@6@subsessions#1" {
+		t.Fatalf("warned = %+v, want run-3 as shown", warned)
+	}
+	got := called(f, protocol.MethodRunReviewFinished)
+	if len(got) != 2 || got[0].params != `{}` || got[1].params != `{"close":[{"run_id":"run-1","status_seq":4},{"run_id":"run-2","status_seq":5}]}` || got[1].scope != ScopeWrite {
+		t.Fatalf("calls = %+v, want a check, then a close of the clean ones as shown", got)
+	}
+	f.calls = nil
+	ack := func(ids ...string) (string, map[string]any, []fakeCall) {
+		t.Helper()
+		f.calls = nil
+		text, out := run(t, cs, "aether_mark_reviewed", map[string]any{"all": true, "action": "complete", "acknowledge": true, "run_ids": ids})
+		return text, out, called(f, protocol.MethodRunReviewFinished)
+	}
+	if text, _, got := ack("run-3@6@subsessions#1"); text != "Marked 1 complete." || len(got) != 2 ||
+		got[1].params != `{"close":[{"run_id":"run-3","status_seq":6,"acknowledge":["subsessions#1"]}]}` {
+		t.Fatalf("acknowledged = %q, %+v; want a check, then a close of run-3 as shown", text, got)
+	}
+
+	// A session that changed after it was shown, or a run_ids value that
+	// claims what was not shown, is shown again and not closed; another
+	// member's session goes to the server, which refuses it.
+	rows[2].StatusSeq = 7
+	if text, out, got := ack("run-3@6@subsessions#1"); len(got) != 1 ||
+		out["untrusted"].(map[string]any)["warned"].([]any)[0].(map[string]any)["run_id"] != "run-3@7@subsessions#1" || !strings.HasPrefix(text, "Marked 0 complete. 1 have close warnings") {
+		t.Fatalf("after its status moved = %q, %+v, %+v; want shown again and nothing closed", text, out, got)
+	}
+	rows = listed()
+	rows[2].Warnings = append(rows[2].Warnings, protocol.CloseWarning{Kind: protocol.CloseWarningProtected})
+	rows[2].Acknowledge = append(rows[2].Acknowledge, protocol.CloseWarningProtected)
+	if _, _, got := ack("run-3@6@subsessions#1"); len(got) != 1 {
+		t.Fatalf("after a new warning = %+v, want no close", got)
+	}
+	rows = listed()
+	for _, tampered := range []string{"run-3@5@subsessions#1", "run-3@6@subsessions#1+protected", "run-3@6@subsessions#2"} {
+		if _, _, got := ack(tampered); len(got) != 1 {
+			t.Fatalf("%s = %+v, want no close", tampered, got)
+		}
+	}
+	if _, _, got := ack("run-9@3@"); len(got) != 2 || got[1].params != `{"close":[{"run_id":"run-9","status_seq":3}]}` {
+		t.Fatalf("a session not listed = %+v, want the server to judge it", got)
+	}
+
+	// Refused before any call: run_ids without acknowledge, an empty
+	// run_ids, and a value that is not one listed.
+	for _, args := range []map[string]any{
+		{"all": true, "action": "complete", "run_ids": []string{"run-3@6@subsessions#1"}},
+		{"all": true, "action": "complete", "run_ids": []string{}},
+		{"all": true, "action": "complete", "acknowledge": true, "run_ids": []string{"run-3"}},
+		{"all": true, "action": "complete", "acknowledge": true, "run_ids": []string{"run-3@x@"}},
+		{"all": true, "action": "complete", "acknowledge": true, "run_ids": []string{"run-3@6@a++b"}},
+	} {
+		f.calls = nil
+		if said, _, failed := try(t, cs, "aether_mark_reviewed", args); !failed {
+			t.Fatalf("%v = %q, want refused", args, said)
+		}
+		if got := called(f, protocol.MethodRunReviewFinished); len(got) != 0 {
+			t.Fatalf("%v called %+v, want nothing", args, got)
+		}
+	}
+}
+
+// More sessions than one call closes go in calls of 200; when one fails,
+// what earlier calls closed is reported with the error, the failed call's
+// sessions as not known and the rest as not tried.
+func TestConnectorMarkAllReviewedInBatches(t *testing.T) {
+	f := newFake(t)
+	total, fail := 201, false
+	f.answers[protocol.MethodRunReviewFinished] = func(raw json.RawMessage) (any, error) {
+		var p protocol.RunReviewFinishedParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		res := protocol.RunReviewFinishedResult{}
+		if len(p.Close) == 0 {
+			for i := range total {
+				res.Runs = append(res.Runs, protocol.RunReviewFinished{RunID: fmt.Sprintf("run-%d", i), Warnings: []protocol.CloseWarning{}})
+			}
+			return res, nil
+		}
+		if len(p.Close) > protocol.MaxReviewFinishedRuns {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "too many"}
+		}
+		if fail && p.Close[0].RunID != "run-0" {
+			return nil, &protocol.Error{Code: protocol.CodeInternal, Message: "gateway timeout"}
+		}
+		for _, c := range p.Close {
+			res.Runs = append(res.Runs, protocol.RunReviewFinished{RunID: c.RunID, Closed: true})
+		}
+		return res, nil
+	}
+	cs := connectorSession(t, f, ScopeWrite)
+	if text, _ := run(t, cs, "aether_mark_reviewed", map[string]any{"all": true, "action": "complete"}); text != "Marked 201 complete." {
+		t.Fatalf("201 sessions = %q", text)
+	}
+	total, fail = 450, true
+	text, out := run(t, cs, "aether_mark_reviewed", map[string]any{"all": true, "action": "complete"})
+	if !strings.HasPrefix(text, "Marked 200 complete. Closing stopped: ") || !strings.Contains(text, "gateway timeout") ||
+		len(out["closed"].([]any)) != 200 || len(out["unconfirmed"].([]any)) != 200 || len(out["not_attempted"].([]any)) != 50 ||
+		out["unconfirmed"].([]any)[0] != "run-200" || out["not_attempted"].([]any)[0] != "run-400" {
+		t.Fatalf("a failed second call = %q, closed %d, unconfirmed %d, not attempted %d", text, len(out["closed"].([]any)), len(out["unconfirmed"].([]any)), len(out["not_attempted"].([]any)))
 	}
 }
 

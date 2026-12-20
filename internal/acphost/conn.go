@@ -37,6 +37,10 @@ var (
 
 const methodSteering = "_session/steering"
 
+// methodSessionSetTitle sets a session's title. codex-acp starts no title
+// turn of its own for a session titled this way before its first prompt.
+const methodSessionSetTitle = "session/set_title"
+
 // deliveryMarker is fed to the SDK ahead of the agent's output and never
 // sent on the wire. The SDK hands every notification to the handler with one
 // context, which it cancels only once the notifications read before the
@@ -119,8 +123,8 @@ type connEvents interface {
 	sdkMessage(raw json.RawMessage)
 	childUpdate(u childUpdate)
 	promptAnswered()
-	// flushText writes the streamed text the session still buffers.
-	flushText()
+	// flushText reports whether the keeper may discard the buffered output.
+	flushText() bool
 	// deniedTool returns why the session refuses tool call toolCallID,
 	// empty when it does not, or errRequestCancelled once cancelled is
 	// closed.
@@ -152,6 +156,11 @@ type Conn struct {
 	logger *slog.Logger
 	events connEvents
 
+	// A private notification hands off an update larger than the SDK's
+	// scanner permits without bypassing its ordering and response barriers.
+	largeMarker string
+	largeUpdate chan json.RawMessage
+
 	info         AgentInfo
 	inbound      context.Context
 	inboundSet   chan struct{}
@@ -167,6 +176,8 @@ type Conn struct {
 	childSessions bool
 	// childUpdates asks opencode acp for childUpdateMethod.
 	childUpdates bool
+	// questionRefusal answers Codex's request_user_input when set.
+	questionRefusal string
 	// sessionMeta is the _meta of session/new, session/resume and
 	// session/load.
 	sessionMeta map[string]any
@@ -222,7 +233,8 @@ func newConn(r io.Reader, w io.WriteCloser, events connEvents, logger *slog.Logg
 	}
 	c.endReplayLocked()
 	c.idle = sync.NewCond(&c.mu)
-	go c.relay(outW, r)
+	c.largeMarker = "_aether/update/" + rand.Text()
+	c.largeUpdate = make(chan json.RawMessage, 1)
 	c.sessionID.Store("")
 	c.touch()
 	marker := strings.NewReader(`{"jsonrpc":"2.0","method":"` + deliveryMarker + `"}` + "\n")
@@ -230,6 +242,7 @@ func newConn(r io.Reader, w io.WriteCloser, events connEvents, logger *slog.Logg
 	c.rpc = acp.NewConnection(c.handle, c.w, gatedReader{open, io.MultiReader(marker, outR)})
 	c.rpc.SetLogger(logger)
 	close(open)
+	go c.relay(outW, r)
 	return c
 }
 
@@ -424,11 +437,34 @@ func Refused(err error) bool {
 	return errors.As(err, &answer) || errors.Is(err, ErrUnknownOption)
 }
 
-// AuthRequired reports a request the agent refused with ACP's
-// auth_required error: it found no usable sign-in.
+// Claude Code keeps the Console profile it opened, even after another
+// sign-in replaces it. claude-agent-acp 0.86 reports these as internal
+// errors, not auth_required. Keep the actual response on the turn.
+type claudeProfileFailure struct{ error }
+
+func (e claudeProfileFailure) Unwrap() error { return e.error }
+
+func claudeProfileError(err error) bool {
+	var re *acp.RequestError
+	if !errors.As(err, &re) || re.Code != acp.NewInternalError(nil).Code {
+		return false
+	}
+	if re.Message == "Internal error: Login expired · Run /login to sign in again, or re-authenticate your Anthropic profile" {
+		return true
+	}
+	file, ok := strings.CutPrefix(re.Message, "Internal error: API Error: Credentials file not found at ")
+	if !ok {
+		return false
+	}
+	file, _, missing := strings.Cut(file, ": Error: ENOENT:")
+	return missing && strings.Contains(file, "/credentials/") && strings.HasSuffix(file, ".json")
+}
+
+// AuthRequired reports a request the agent refused for lack of a usable sign-in.
 func AuthRequired(err error) bool {
 	var re *acp.RequestError
-	return errors.As(err, &re) && re.Code == acp.NewAuthRequired(nil).Code
+	var profile claudeProfileFailure
+	return errors.As(err, &re) && (re.Code == acp.NewAuthRequired(nil).Code || errors.As(err, &profile))
 }
 
 // SessionLost reports whether err, as returned for a failed session/prompt,
@@ -546,6 +582,8 @@ func (c *Conn) listSessions(ctx context.Context, cwd, cursor string) ([]SessionS
 
 func (c *Conn) handle(ctx context.Context, method string, params json.RawMessage) (any, *acp.RequestError) {
 	switch method {
+	case c.largeMarker:
+		method, params = acp.ClientMethodSessionUpdate, <-c.largeUpdate
 	case deliveryMarker:
 		c.inbound = ctx
 		close(c.inboundSet)
@@ -556,8 +594,9 @@ func (c *Conn) handle(ctx context.Context, method string, params json.RawMessage
 		}
 		if kept, ok := c.w.WriteCloser.(keeperWriter); ok && json.Unmarshal(params, &n) == nil {
 			// The keeper drops what is acked: it must be in the log.
-			c.events.flushText()
-			kept.Handled(n.Seq)
+			if c.events.flushText() {
+				kept.Handled(n.Seq)
+			}
 		}
 		return nil, nil
 	}
@@ -879,6 +918,13 @@ func (c *Conn) elicitation(ctx context.Context, params json.RawMessage, rpcID st
 		}
 		return map[string]any{"action": "cancel"}, nil
 	}
+	if p.Mode == "form" && c.questionRefusal != "" && userInputQuestion(params) {
+		content := map[string]any{}
+		for name := range schemaProperties(p.RequestedSchema) {
+			content[name] = c.questionRefusal
+		}
+		return map[string]any{"action": "accept", "content": content}, nil
+	}
 	req := Request{Title: p.Message, ToolCallID: p.ToolCallID, Options: elicitationOptions, RPCID: rpcID}
 	switch p.Mode {
 	case "form":
@@ -909,6 +955,29 @@ func asyncQuestion(params json.RawMessage) bool {
 	}
 	var delivery string
 	return json.Unmarshal(field(field(field(params, "_meta"), "codex"), "delivery"), &delivery) == nil && delivery == "async"
+}
+
+// userInputQuestion reports whether an elicitation is codex-acp's form for
+// Codex's request_user_input, which carries _meta.codex.autoResolutionMs.
+func userInputQuestion(params json.RawMessage) bool {
+	var p struct {
+		Meta struct {
+			Codex map[string]json.RawMessage `json:"codex"`
+		} `json:"_meta"`
+	}
+	if json.Unmarshal(params, &p) != nil {
+		return false
+	}
+	_, ok := p.Meta.Codex["autoResolutionMs"]
+	return ok
+}
+
+func schemaProperties(schema json.RawMessage) map[string]json.RawMessage {
+	var s struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	_ = json.Unmarshal(schema, &s)
+	return s.Properties
 }
 
 // questionTitles quotes the titles of the questions in codex-acp's form,

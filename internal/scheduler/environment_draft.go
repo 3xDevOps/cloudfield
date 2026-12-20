@@ -67,12 +67,19 @@ var draftSections = map[string]string{
 }
 
 // DraftEnvironment runs the detection in member's environment terminal,
-// starting it if needed, and returns a first recipe drafted from it. A plain
-// sh with a fixed PATH runs it, so the member's shell start-up files do not.
+// starting it if needed, and returns a first recipe drafted from it.
 func (s *Scheduler) DraftEnvironment(ctx context.Context, member domain.MemberID) (string, error) {
 	if _, err := s.EnsureTerminal(ctx, member); err != nil {
 		return "", fmt.Errorf("scheduler: draft environment: %w", err)
 	}
+	return s.DraftRunningEnvironment(ctx, member, s.cfg.Now())
+}
+
+// DraftRunningEnvironment drafts a recipe, as of at, from member's
+// environment terminal while it runs, and starts nothing. A plain sh with a
+// fixed PATH runs the detection, so the member's shell start-up files do
+// not.
+func (s *Scheduler) DraftRunningEnvironment(ctx context.Context, member domain.MemberID, at time.Time) (string, error) {
 	sup := s.lookupLiveTerminal(member)
 	if sup == nil {
 		return "", ErrTerminalNotRunning
@@ -119,7 +126,7 @@ func (s *Scheduler) DraftEnvironment(ctx context.Context, member domain.MemberID
 	if cause := s.unstartableCause(m.Image); cause != "" && info.Image != m.Image {
 		notice = fmt.Sprintf("Your saved image %s cannot start (%s), so this environment runs %s, and this draft describes that one.", m.Image, cause, info.Image)
 	}
-	return draftRecipe(d, from, notice, s.cfg.Now()), nil
+	return draftRecipe(d, from, notice, at), nil
 }
 
 type detection struct {

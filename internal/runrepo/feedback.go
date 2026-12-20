@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/3xDevOps/cloudfield/internal/github"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -120,6 +121,7 @@ func (s *Service) PRFeedback(ctx context.Context, run Execution, target PRTarget
 			if err := json.Unmarshal(raw, &item); err != nil {
 				return err
 			}
+			item.URL = github.CheckLink(target.Repository, item.URL)
 			result.Checks = append(result.Checks, item)
 			return nil
 		}},
@@ -134,6 +136,7 @@ func (s *Service) PRFeedback(ctx context.Context, run Execution, target PRTarget
 				return nil
 			}
 			seenStatus[item.Name] = true
+			item.URL = github.HTTPSLink(item.URL)
 			result.Checks = append(result.Checks, item)
 			return nil
 		}},
@@ -142,6 +145,7 @@ func (s *Service) PRFeedback(ctx context.Context, run Execution, target PRTarget
 			if err := json.Unmarshal(raw, &item); err != nil {
 				return err
 			}
+			item.URL = github.CommentLink(target.Repository, pr.Number, item.URL)
 			result.Comments = append(result.Comments, item)
 			return nil
 		}},
@@ -158,6 +162,7 @@ func (s *Service) PRFeedback(ctx context.Context, run Execution, target PRTarget
 			if err := json.Unmarshal(raw, &item); err != nil {
 				return err
 			}
+			item.URL = github.CommentLink(target.Repository, pr.Number, item.URL)
 			result.ReviewComments = append(result.ReviewComments, item)
 			return nil
 		}},

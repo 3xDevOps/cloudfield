@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, type Api } from '@/lib/api'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { branchLabel } from '@/lib/repos'
 import { runLabel } from '@/lib/status'
 import type { Run } from '@/lib/types'
 import { useRepoPatch } from '@/routes/diff/repo-patches'
@@ -33,12 +34,16 @@ export function RunFiles({ run, shown, client = api }: { run: Run; shown: boolea
   const [reveal, setReveal] = useState<{ key: string; target: FileTarget } | null>(null)
 
   const repos = useRepoRuns(run)
-  const [repoID, setRepoID] = useState('')
+  const [repoID, setRepoID] = useState(params.file ? '' : params.repo ?? '')
+  // Closed panels stay mounted. Only borrow the Changes selection on open.
+  useEffect(() => {
+    if (shown && !params.file) setRepoID(params.repo ?? '')
+  }, [shown])
   const chosen = repos.find((entry) => entry.repo.workspace_id === repoID && !entry.repo.primary)?.repo
   const repoPatch = useRepoPatch(run.id, chosen?.workspace_id ?? '', Boolean(chosen))
   const repoTouched = useMemo(() => new Set(repoPatch.files.map((file) => file.path)), [repoPatch.files])
   const label = chosen ? `${chosen.name} · ${runLabel(run)}` : runLabel(run)
-  const branch = chosen?.branch ?? run.branch
+  const branch = branchLabel(chosen ?? run)
   const source = useMemo<WorkspaceSource>(
     () => ({ kind: 'workspace', workspaceID: run.workspace_id, runID: run.id, ...(chosen ? { repo: chosen.workspace_id } : {}), label, branch }),
     [run.workspace_id, run.id, chosen?.workspace_id, label, branch],

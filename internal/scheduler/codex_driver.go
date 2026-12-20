@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -27,6 +28,10 @@ const (
 	appServerFailedReason   = "codex app-server unavailable: "
 	appServerAskingReason   = "waiting for your answer in the terminal"
 )
+
+// heldCodexWait, from the agent's start, outlasts the app-server's wait to
+// listen and the connect after it.
+var heldCodexWait = 120 * time.Second
 
 var (
 	errAppServerPaused      = errors.New("the container is paused")
@@ -85,6 +90,11 @@ func (d *appServerDriver) Resume(ctx context.Context, entry *supervised, att run
 }
 
 func (d *appServerDriver) Stop(ctx context.Context, run domain.RunID) error {
+	d.disconnect(run)
+	return d.tuiDriver.Stop(ctx, run)
+}
+
+func (d *appServerDriver) disconnect(run domain.RunID) {
 	d.mu.Lock()
 	r := d.runs[run]
 	delete(d.runs, run)
@@ -92,22 +102,165 @@ func (d *appServerDriver) Stop(ctx context.Context, run domain.RunID) error {
 	if r != nil {
 		d.close(r)
 	}
-	return d.tuiDriver.Stop(ctx, run)
 }
 
+// Deliver never types into the terminal: a message reaches Codex only
+// through its app-server, and is refused while no connection has one main
+// conversation to take it. A connected Codex with none yet, within the wait
+// from the agent's start, holds it as one held for the agent.
 func (d *appServerDriver) Deliver(ctx context.Context, run *domain.Run, member *domain.Member, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error) {
-	client := d.client(ctx, run.ID)
-	if client == nil || client.Thread() == "" {
-		return d.tuiDriver.Deliver(ctx, run, member, prompt, steer, delivered)
+	d.s.mu.Lock()
+	entry := d.s.runs[run.ID]
+	d.s.mu.Unlock()
+	if entry == nil {
+		return "", fmt.Errorf("%w: the session has no live sandbox", ptyhost.ErrNoSession)
+	}
+	held := parkedPrompt{ctx: context.WithoutCancel(ctx), run: run, member: member, prompt: prompt, steer: steer, delivered: delivered}
+	if d.s.park(held, func() bool { return d.s.agentNotRunning(run.ID) }) {
+		return acphost.OutcomeQueued, nil
+	}
+	wait, cancel := context.WithTimeout(ctx, acpSteerTimeout)
+	client := d.await(wait, entry)
+	cancel()
+	var write func(context.Context, string) error
+	if client != nil {
+		write = client.Send
+	}
+	// Codex loads the conversation it resumes after its start. The read that
+	// holds the message is the one it is sent on.
+	if client != nil && d.s.codexWaits(run.ID) {
+		read, cancelRead := context.WithTimeout(ctx, acpSteerTimeout)
+		thread, err := client.Conversation(read)
+		cancelRead()
+		if errors.Is(err, codexapp.ErrNoneLoaded) {
+			d.s.park(held, func() bool { return true })
+			d.s.unpark(run.ID)
+			return acphost.OutcomeQueued, nil
+		}
+		write = func(ctx context.Context, text string) error {
+			if err != nil {
+				return err
+			}
+			return client.SendTo(ctx, thread, text)
+		}
+	}
+	// The room delivers it under the session's control admission.
+	return "", d.send(ctx, write, run, member, prompt)
+}
+
+// send takes prompt's message and hands it to write, nil without a client.
+func (d *appServerDriver) send(ctx context.Context, write func(context.Context, string) error, run *domain.Run, member *domain.Member, prompt domain.AgentPrompt) error {
+	switch err := ctx.Err(); {
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("%w: timed out", codexapp.ErrNoConversation)
+	case err != nil:
+		return fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
+	}
+	if write == nil {
+		return codexapp.ErrNoConversation
 	}
 	text, sent := prompt.TextWithAttachments(), time.Now().UTC()
-	if err := client.Send(ctx, text); err != nil {
-		return "", err
+	if err := d.s.take(prompt.MessageID); err != nil {
+		return err
 	}
+	if err := write(ctx, text); err != nil {
+		return err
+	}
+	d.s.confirm(prompt.MessageID)
 	if err := d.s.answerReached(run.ID, sent); err != nil {
 		slog.Warn("scheduler: a member's message reached the agent", "run", run.ID, "error", err)
 	}
-	return "", d.pty.Annotate(ctx, ptyhost.RunSession(run.ID), member.DisplayName, member.Color, text)
+	return d.pty.Annotate(context.WithoutCancel(ctx), ptyhost.RunSession(run.ID), member.DisplayName, member.Color, text)
+}
+
+// awaitConversation waits until entry's connection has one main
+// conversation, deadline passes or stop says the session shut.
+func (d *appServerDriver) awaitConversation(entry *supervised, deadline time.Time, stop func() bool) {
+	ctx, cancel := context.WithDeadline(d.s.superCtx, deadline)
+	defer cancel()
+	for !stop() {
+		if client := d.await(ctx, entry); client != nil {
+			if _, err := client.Conversation(ctx); err == nil {
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(appServerReconnectDelay):
+		}
+	}
+}
+
+// deliverHeld hands a person's message held for a Standard Codex session to
+// its connection, under the session's control admission, and tells its
+// sender what became of it, waiting for a connection until deadline. A
+// write whose answer is lost may have reached Codex.
+func (d *appServerDriver) deliverHeld(p parkedPrompt, deadline time.Time) {
+	d.s.mu.Lock()
+	entry := d.s.runs[p.run.ID]
+	d.s.mu.Unlock()
+	err := acphost.ErrClosed
+	if entry != nil {
+		if err = d.s.endRunWaits(p.ctx, p.run.ID, "a person sent a new prompt"); err != nil {
+			err = fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
+		} else {
+			err = d.s.admit(p.run.ID)(func() error {
+				// Nothing is sent once the wait ends or the server stops.
+				wait, cancel := context.WithDeadline(d.s.superCtx, deadline)
+				defer cancel()
+				var write func(context.Context, string) error
+				if client := d.await(wait, entry); client != nil {
+					write = client.Send
+				}
+				sendErr := d.send(wait, write, p.run, p.member, p.prompt)
+				if sendErr != nil && !errors.Is(sendErr, domain.ErrPromptNotSent) && !errors.Is(sendErr, acphost.ErrNotTaken) {
+					return fmt.Errorf("%w: %w", acphost.ErrPromptUnaccepted, sendErr)
+				}
+				return sendErr
+			})
+		}
+	}
+	if p.delivered != nil {
+		p.delivered(err)
+	}
+}
+
+// await is the run's live client, once the connection in progress settles,
+// until ctx ends. A connection that settled without one is dialed again
+// once; callers that find it so join that one attempt.
+func (d *appServerDriver) await(ctx context.Context, entry *supervised) *codexapp.Client {
+	redialed := false
+	for {
+		d.mu.Lock()
+		r := d.runs[entry.runID]
+		d.mu.Unlock()
+		if r == nil {
+			return nil
+		}
+		select {
+		case <-r.ready:
+		default:
+			select {
+			case <-r.ready:
+			case <-ctx.Done():
+				return nil
+			}
+		}
+		if client := d.live(r); client != nil {
+			return client
+		}
+		d.mu.Lock()
+		current := d.runs[entry.runID] == r
+		d.mu.Unlock()
+		if current {
+			if redialed {
+				return nil
+			}
+			redialed = true
+			d.connect(entry, r)
+		}
+	}
 }
 
 // wake hands mail or a report reminder to the run's terminal. A turn it
@@ -142,25 +295,6 @@ func (d *appServerDriver) serverTurn(run domain.RunID, on bool) {
 	if err := d.s.writeSidecar(entry.sidecar()); err != nil {
 		slog.Warn("scheduler: persist the run's mail turn", "run", run, "error", err)
 	}
-}
-
-// client waits for a connection in progress, up to acpSteerTimeout, and is
-// nil without a live one.
-func (d *appServerDriver) client(ctx context.Context, run domain.RunID) *codexapp.Client {
-	d.mu.Lock()
-	r := d.runs[run]
-	d.mu.Unlock()
-	if r == nil {
-		return nil
-	}
-	select {
-	case <-r.ready:
-	case <-ctx.Done():
-		return nil
-	case <-time.After(acpSteerTimeout):
-		return nil
-	}
-	return d.live(r)
 }
 
 func (d *appServerDriver) live(r *appServerRun) *codexapp.Client {
@@ -232,15 +366,18 @@ func (d *appServerDriver) connect(entry *supervised, replaces *appServerRun) {
 		r.cancel()
 		return
 	}
+	// Either a sender or the bridge watcher can win the redial. Only
+	// the winner records the disconnect, once it knows if Codex exited.
+	lost := replaces != nil && old.client != nil
 	d.runs[entry.runID] = r
 	d.mu.Unlock()
 	if old != nil {
 		d.close(old)
 	}
-	go d.serve(entry, r)
+	go d.serve(entry, r, lost)
 }
 
-func (d *appServerDriver) serve(entry *supervised, r *appServerRun) {
+func (d *appServerDriver) serve(entry *supervised, r *appServerRun, lost bool) {
 	client, exec, err := d.dial(entry, r)
 	d.mu.Lock()
 	r.client, r.exec = client, exec
@@ -263,10 +400,21 @@ func (d *appServerDriver) serve(entry *supervised, r *appServerRun) {
 		if runs, syncErr := d.s.syncTerminalNow(r.ctx, entry); syncErr == nil && !runs {
 			return
 		}
-		d.report(entry, r, agentstatus.Report{State: agentstatus.Idle, Reason: appServerFailedReason + err.Error()})
-		return
 	case stopping:
 		d.close(r)
+		return
+	}
+	if lost && entry.lockLifecycle(r.ctx) == nil {
+		d.s.mu.Lock()
+		live := d.s.runs[entry.runID] == entry && !entry.finalizing && entry.conversationErr == ""
+		d.s.mu.Unlock()
+		if live && r.ctx.Err() == nil {
+			d.s.noteInterruption(r.ctx, entry.workspaceID, entry.runID, runtime.Failure{Reason: "The connection to the Codex app-server closed. The cause is unknown."})
+		}
+		entry.lifecycleMu.Unlock()
+	}
+	if err != nil {
+		d.report(entry, r, agentstatus.Report{State: agentstatus.Idle, Reason: appServerFailedReason + err.Error()})
 		return
 	}
 	if c := d.s.coordinationSeam(); c != nil && c.enabled {

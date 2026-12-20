@@ -42,6 +42,11 @@ cfd gui --json        # print one JSON line, then keep serving
 cfd gui --server prod # serve a named link profile (cfd link --name)
 ```
 
+Run `cloudfield unlink prod` to remove the named link `prod` from this
+computer. It prints `Removed saved link "prod" from this computer.`
+The default link, other names, clones and server membership stay in place.
+If the dashboard was using that name, restart it to use the default link.
+
 A dashboard on a named `--port` keeps nothing in the browser (no saved
 snapshot, New session draft or terminal history), because another program can
 listen on that port later. Without `--port`, the gateway reports
@@ -116,21 +121,39 @@ cfd forward <session-id> 5173 --local 8080    # on another local port
 `run:<session-id>` names the same session as `<session-id>`. The command forwards until
 it is interrupted.
 
-In the dashboard, a session's **Browser** view lists the ports the session is
-listening on. On the local gateway each one has **Open on this computer**,
-which starts the forward and opens `http://localhost:<port>` in your own
-browser. **More > Forward a port…** forwards a port you type and lists the
-ports forwarded from that session, each a link beside **Stop**. A forward started
-in the dashboard lasts until it is stopped there or `cfd gui` exits. On the
-server gateway the Browser view shows the `cloudfield forward` command for the
-port instead.
+In the desktop app or `cfd gui`, start a website in your session or ask the
+agent to. The dashboard forwards detected websites in your running sessions
+to this computer, even with **Browser** closed. This needs a current server
+and an HTML page or redirect in response to `HEAD /`. In **Browser > Ports**,
+select the address for the shared preview or the arrow icon at the right to
+open the site in your own browser. The copy icon copies the local address.
+If port 5173 is busy, `localhost:5173 → 43100` means the site is available
+on this computer at `localhost:43100`. Each session keeps its own forward.
+Turn off the switch beside the address to stop forwarding without stopping
+the site in the session. It stays off until you switch it back on or restart
+the gateway. Use **More > Forward a port…** for other services.
+A session forward reaches servers listening on the
+session's own `127.0.0.1` or `::1` too. You don't have to bind to `0.0.0.0`.
 
-The server connects to the session from outside its container, so a forward
-reaches a server listening on every interface (`0.0.0.0` or `::`) and not one
-bound to `127.0.0.1` or `::1`. The dashboard names that address instead of
-starting a forward. The session's own Browser reaches both, because it runs
-inside the session's network. A CLI forward to a port that is closed or bound to
-loopback accepts each local connection and closes it.
+On the desktop, pick a forwarded site in a fresh **Browser** pane to open a
+local preview shared with the agent. If a server browser is already open,
+**Desktop** opens the site afresh; it doesn't copy logins or form
+entries. **Annotate** picks elements on the shared page. **Take over** gives
+you control. Click outside the pane to give it back. **Server browser**, closing
+the pane or disconnecting ends the local preview. The server browser has its
+own tabs and cookies. Use it for sites outside the session.
+
+The shared desktop preview only loads resources from this session's forwarded
+sites. If a site uses a separate API, forward its port too. For third-party
+services, CDN assets, popups or workers, use the server browser or open the
+local link in your own browser. When you restart a development server, wait
+for its address to return in **Ports**, then reload the page if needed.
+
+The agent can see and operate the shared preview, not a separate tab you open
+at the forwarded address. Both reach the same app and database. Use test
+accounts. A browser-only dashboard keeps the shared browser on the server.
+A server-hosted dashboard cannot listen on your device; copy the `cloudfield
+forward` command it shows and run it there.
 
 ### Agent OAuth logins
 
@@ -231,7 +254,7 @@ whose second run creates a duplicate (`run.launch`, `template.launch`,
 `workspace.add`, `member.invitation.create`), repeats an external side effect
 (`server.update`, `terminal.exec`, `github.connect`, `run.git.*`,
 `run.pr.*`, `dev.*`, `agent.login.api_key`), or fails where the first succeeded (`run.delete`,
-`run.pause`, `agent.remove`, `home.rename`). The full list is `noReplay`
+`run.pause`, `run.restore_branch`, `agent.remove`, `home.rename`). The full list is `noReplay`
 in `internal/localgw/backend.go`. Their lost response may follow a committed write,
 so uncertainty surfaces immediately. A subsequent explicit request can
 reconnect. A call with no answer after 60 seconds fails with `-32004`
@@ -359,6 +382,7 @@ unavailable identity service is reported as `-32004`.
 | `GET` | `/api/v1/run/<run_id>/patch` | `run.patch` |
 | `GET` | `/api/runs/<run_id>/terminal-history` | non-dashboard compatibility stream of the complete retained raw ANSI archive |
 | `POST` | `/api/runs/<run_id>/terminal-history` | legacy form compatibility for that raw archive; not a dashboard action |
+| `POST` | `/api/runs/<run_id>/parks/<checkout>/<manifest>` | form download of one [parked checkout](failure-handling.md#a-parked-checkout) as a raw disk image, for the session's own member |
 | `GET` | `/api/v1/disk` | `server.disk` |
 | `GET` | `/api/v1/capabilities` | what this gateway can do |
 | `GET` | `/ws/events` | event subscription (WebSocket) |
@@ -368,6 +392,7 @@ unavailable identity service is reported as `-32004`.
 | `GET` | `/ws/assistant` | the caller's assistant: `AssistantFrame` lines, each an item, a reset, or the whole `AssistantStatus` (WebSocket). A status frame follows the ack and every change of the state or the pending confirmations. Header `{"after_seq":0}`; the ack is an `ACPStreamResponse`. There is no control lease. Every end other than a revocation closes 1012 and the client resubscribes from its last seq |
 | `GET` | `/ws/terminal?tab=<tab>` | persistent member environment terminal (WebSocket); with `assistant_login=<agent>` instead, that agent's sign-in for the caller's assistant |
 | `GET` | `/ws/dev/browser/<run_id>` | observation-only binary browser frame stream |
+| `GET` | `/ws/dev/preview` | desktop session preview, local gateway only |
 | `GET` | `/api/v1/dev/<run_id>/artifacts/<artifact_id>` | transient capture bytes; add `?evidence_packet_id=<packet_id>` for the retained copy |
 | `GET` | `/api/v1/run/<run_id>/messages/<message_id>/attachments/<index>` | persisted chat image bytes; zero-based attachment index, requires View on the session |
 | `POST` | `/local/v1/<verb>` | client-machine verbs, on `cfd gui` only |
@@ -426,6 +451,12 @@ This broader access is why retention must be deliberate. Downloads stream
 bytes with the recorded content type and length, `Cache-Control: no-store`
 and attachment headers; they do not return base64 in a control response.
 
+`/ws/dev/preview` accepts `{"run_id":"<session-id>"}` from the session owner.
+One desktop at a time can host the shared preview. The acknowledgement gives
+that browser's `session_id`. The session's normal `dev.browser.*` operations
+and control leases apply. After a disconnect, read `dev.browser.status`
+again before taking control; the old page and input identifiers are stale.
+
 `/ws/dev/browser/<run_id>` accepts a JSON page target (`session_id`, `page_id`,
 `page_revision`) and returns a JSON acknowledgement or refusal. Each following
 binary message is one complete frame: two big-endian 32-bit lengths, JSON
@@ -450,8 +481,9 @@ who started each terminal in `started_by` (`run_agent` or `member`).
 Development control changes
 use `dev.control.*` and reconnect, not interactive primary-agent attach.
 
-`dev.port.list` takes `{"run_id":"..."}` and returns the TCP ports listening
-in the session's network namespace, lowest first:
+`dev.port.list` takes `{"run_id":"..."}`. Set `owned_only` to `true` for
+automatic discovery to stop when you hand the session off. It returns the TCP
+ports listening in the session's network namespace, lowest first:
 
 ```json
 {"ports":[{"port":5173,"address":"::1","process":"node"},
@@ -460,8 +492,8 @@ in the session's network namespace, lowest first:
 
 `address` is what the port is bound to. `process` is the owner's executable
 name, absent when the session's user cannot see the owner. A port bound more than
-once is listed once, by its widest binding: every interface before one
-address before loopback. The server reads the list with one `/bin/sh` exec in
+once is listed once, preferring the binding reached on the session's
+loopback. The server reads the list with one `/bin/sh` exec in
 the session sandbox, which needs `grep` and `ls` there, so the session must be live
 and not paused. Session agents cannot call it; they are inside that namespace.
 
@@ -810,7 +842,8 @@ longer steer the session (a lower role, a revoked grant, a new workspace
 owner, `steer_others`, protection, removal or a merge) loses the choice
 there for good, in any mode and on closed sessions too: at the next request,
 at the next read of the session while it runs, before the call that took the
-right returns (`cloudfield-server member role` included), right after a turn-on
+right returns, even if the caller's connection closes first
+(`cloudfield-server member role` included), right after a turn-on
 for every session it covers, and when the server starts. A choice that did
 not decide for a session while its member could not steer it there, because
 a choice of the session's own decided, is judged when it becomes the
@@ -877,6 +910,30 @@ Session snapshots carry `linear_issue` (`ENG-123`) and `linear_issue_url`
 has no link. The link is fixed at launch. A subsession gets the first Linear
 issue link in its own task, else its parent's link.
 
+With `branch-start` in `server.info`, `workspace.branches` takes
+`{"workspace_id":"...","query":"release","page":1}`. `query` and `page` are
+optional. It returns `branches` (each `name` and `workspace: true` for a
+workspace copy beside a mirror), open GitHub `pull_requests`, `next_page`
+when there is more and `error` for a failed lookup. Search `#42` for one PR.
+
+On `run.launch`, `from_branch` chooses the primary checkout's starting point.
+`from_workspace: true` reads it from the workspace instead of the mirror.
+Pass `continue_branch: true` to keep that name instead of creating a new
+branch. `pull_request` is a positive PR number on the workspace's adopted
+GitHub source. It continues the PR's head and takes no branch options.
+Pass `pull_request_repository` (`owner/repo`) with a PR you selected from
+`workspace.branches`. If the source changes, select the PR again. With only
+the number, the server looks it up on the current source.
+These selections are for direct dashboard and CLI launches, not the Assistant
+or connectors. A queued launch keeps the selected commit. Omit `cached_base`.
+
+Read `working_branch` on a session or repository for the checkout name
+(`HEAD` if detached). When absent it matches `branch`, the workspace backup.
+A switch can send `run.diff` with `working_branch` without changing files.
+`base_commit` is the starting commit. `base_branch` is the review target.
+`start_pr`, when present, gives `number`, `title`, `repository`, `base_branch`,
+`head_repository` and `head_branch` as they were at launch.
+
 `run.launch` takes an optional `branch`, the name of the session's branch in
 its workspace's repository. The server trims the space around it and uses it
 as given, case included, with no prefix or session id added; an extra
@@ -886,10 +943,12 @@ a branch name to `git check-ref-format`, starts with `-` or `refs/`, is longer
 than 200 bytes, is `main`, `master`, `HEAD`, the base branch or the mirrored
 base, or that an existing branch holds or nests with (`x` beside `x/y`) is
 `-32602`, such as
-`invalid branch name "fix/login": a branch of that name already exists`, and
+`cannot name the branch "fix/login": a branch of that name already exists. Choose another name.`,
+while a name that is not a branch name reads `invalid branch name "<name>": <why>`, and
 the launch starts nothing. A name holding any of
-``$ ` ; | & < > ( ) ' " ! # { }`` is refused the same way. Empty or blank
-lets the server name the branch.
+``$ ` ; | & < > ( ) ' " ! # { }`` is refused the same way. Each such refusal
+carries error data `{"reason":"invalid_branch_name","field":"branch"}`.
+Empty or blank lets the server name the branch.
 
 Servers before this release also sent `container_retained_until`,
 `cleanup_pending` and `cleanup_error`, and `run.retention` events, for the
@@ -916,14 +975,12 @@ clears, or, while an end or release waits after a failed boot or sandbox removal
 failure, with `retry_at`, when the end tries again (RFC 3339),
 `released_at`, when an open session lost
 its sandbox, `ended_before`, the status a resume reopened the session
-from, until a start succeeds, `released_for`, `disk` from the start of a
-removal at the session's disk limit, while the state is `releasing` and
-then `none`, with the size reached and the limit in `error` once it is
-`none` (such as `33.1 GB of 32.0 GB`), and `disk`, the sandbox's size at the server's last measure,
+from, until a start succeeds, and `disk`, the sandbox's size at the server's last measure,
 absent while it starts or has none: `bytes`, `limit_bytes` (absent with no
-limit), `allowance_bytes`, the size it started at over the limit and may
-keep, `parts` (`root`, `data`, `cache`, `state`, `checkouts`, `memory` and
-`base`, each absent when zero; `bytes` leaves out `base`) and `measured_at` (RFC 3339)
+limit), `allowance_bytes`, the size a VM sandbox started at over the limit and may
+keep, `bound_bytes`, the size at which a VM's writes fail, the limit or
+`allowance_bytes` plus 64 MiB (both absent with no limit and while the sandbox's writes do not fail: in a container, or a VM whose guest holds no limit), `parts` (`root`, `data`, `cache`, `state`, `checkouts`, `memory` and
+`base`, each absent when zero; `bytes` leaves out `memory` and `base`) and `measured_at` (RFC 3339)
 ([Disk limit per session](failure-handling.md#disk-limit-per-session)). A session this server holds no record of,
 such as an ended one whose end is done, reads `none`.
 
@@ -1083,6 +1140,33 @@ set, including an empty set after the last close. Clients must preserve
 events received after a snapshot request began when merging that response,
 so an older `run.get`/`run.list` response cannot resurrect closed input.
 
+Only the session owner signed in directly can use the
+[parked checkout](failure-handling.md#a-parked-checkout) methods. Other
+callers get `-32001`. A server without `parked-checkouts` returns `-32601`.
+
+- `run.parks` accepts `{"run_id":"..."}`. Its `parked` array lists the
+  saved images while the session has no sandbox. Each entry gives the
+  `checkout`, `manifest`, raw image `size` in bytes, `sha256`, capture time
+  `at`, `reason` and `readable` flag. An extra checkout also has a `repo`
+  name. If a release is waiting for a save to finish, `incomplete` reports
+  the last failure in `reason`, the next attempt in `retry_at` when
+  scheduled, and `retrying: true` during an attempt.
+- `run.parks.discard` accepts
+  `{"run_id":"...","parked":[{"checkout":"...","manifest":"..."}]}`.
+  Send the entire set shown to the owner. The server returns `{}` after
+  discarding that set. A changed set returns `-32003`. An active sandbox
+  returns `-32002`, and so does a checkout of the session still on the
+  server, as after a start that restored a disk and then failed. Each
+  error leaves the images in place.
+- `run.parks.retry` accepts `{"run_id":"..."}` and returns `{}` when the
+  retry starts. It returns `-32002` if there is no unfinished save.
+
+`POST /api/runs/<run_id>/parks/<checkout>/<manifest>` takes a form body of
+`token=<bearer>` and answers the image as
+`Content-Disposition: attachment; filename="parked-checkout-<checkout>.raw"`
+with its exact `Content-Length`. The server rebuilds the image and checks
+it against its digest before the first byte. A stream that ends short
+aborts the response.
 
 `run.discard` accepts `{"run_id":"..."}` and returns `{}`, with the `Kill`
 permission. It deletes every checkout the server keeps for the session,
@@ -1160,7 +1244,7 @@ many of them ended `failed` or `interrupted`.
 | `workspace_id`, `member_id` | Only that workspace's sessions, only that member's |
 | `active_only` | Only open sessions, and no `history` |
 | `archived` | A page of the archived sessions, and no current ones |
-| `query` | Only sessions holding every word in their title, task, branch, ID, agent or workspace name |
+| `query` | Only sessions holding every word in their title, task, current or backup branch, starting PR (`owner/repo#42`), ID, agent or workspace name |
 | `any` | With `query`, a search: the 100 sessions holding the most of its words, at least one, best first, and no `history` |
 | `before` | The workspace's next page of finished sessions, and no current ones |
 | `ids` | Exactly these sessions, at most 100, whatever their status, and no `history` |
@@ -1186,8 +1270,7 @@ final disposition (`merged`, `abandoned`, `failed`, or `interrupted`) can be
 archived, and archiving any other status returns `-32002` naming the session's
 real status. A `completed` session is also refused with `-32002`, naming what it
 holds, while its result awaits review or `run.close_check` would warn of live
-subsessions, a pull request not merged, sessions waiting on it or pending
-cleanup.
+subsessions or sessions waiting on it. Archiving does not close a pull request.
 Archiving an already-archived session is a no-op that leaves its timestamp
 unchanged; calling it with `"archived":false` restores the session. The response
 is a `RunResult` with `run.archived_at` set while archived and absent otherwise.
@@ -1279,7 +1362,7 @@ closes with the session adds its own `pull_request`, `unmerged_work` and
 | `protected` | The session is protected (`cfd protect`). |
 | `pull_request` | A pull request recorded for it was neither merged nor closed when Cloudfield last checked it; `url` links it. The check does not wait on GitHub: it starts the search for pull requests the agent opened with `gh`, at most once a minute and otherwise when that minute ends, and a later check reads what it records. |
 | `unmerged_work` | Its branch has commits past its base, `merged_pull_request` is false and no open pull request is recorded for its own repository. |
-| `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. |
+| `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. While its reported success stands, the reports and notices of its attached subsessions that have ended do not count: they do not wake a finished session, so they wait unread for its next turn. |
 | `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
 | `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `count`, `run_ids`. |
 
@@ -1296,6 +1379,31 @@ state `ending` with the step
 ([How a session ends](failure-handling.md#how-a-session-ends)). A close or
 kill of an open session that is ending is refused with `-32002` `the session
 is ending: Cloudfield is saving its work and removing its sandbox`.
+
+`run.review_finished` is [Mark all complete](failure-handling.md#mark-all-complete).
+`{"workspace_id":"..."}`, or `{}` for every workspace you reach, checks:
+it returns `{"runs":[{"run_id":"...","workspace_id":"...","title":"...","status_seq":N,"warnings":[...],"acknowledge":["messages#1"]}],"others":N}`,
+one row for each of your own sessions in Finished: review and, in `others`,
+the count of other members' sessions in the group; `"ready_only":true`
+lists only the sessions Needs you shows under Finished. `warnings` are
+`run.close_check`'s for `completed`, without the session's own
+`pull_request` and `unmerged_work`, plus kind `unpublished` for each branch
+Cloudfield has not published or kept a checkout for; a check that fails is
+the row's `error`. `acknowledge` has one entry for each warning: its kind,
+then `/` and the subsession it is about, then `#` and its count, if any.
+`{"close":[{"run_id":"...","status_seq":N,"acknowledge":["messages#1"]}, ...]}`,
+up to 200 sessions, each with the `status_seq` and, to close it despite its
+warnings, the `acknowledge` its check returned, closes them as `run.review`
+`complete` does. Each is checked again first; one that is not yours, no
+longer in Finished: review, paused, changed since `status_seq`, or has a
+warning not in `acknowledge`, such as a second message, is not closed and
+its row carries the `error`, with only `run_id` when it is no longer yours;
+a closed one has `"closed":true`. A close does not wait for the session's
+end, which goes on and records the acceptance; `"ending":true` marks one
+still ending. A connector without the control scope closes only sessions
+whose reported success awaits review, not those put off for later, as for
+`run.review`. The Cloudfield Assistant is refused (`-32001`); it marks
+sessions complete one at a time.
 
 The `push.*` methods manage Web Push for the caller's own browsers
 ([networking.md](networking.md#notifications)). `push.status` accepts an
@@ -1344,6 +1452,18 @@ ended Background session reopens as a Standard one of the same agent
 server, without the `sandbox` feature, reopens only a session that kept its
 sandbox, and only through `run.relaunch`.
 
+On a server with `max_awake_sessions` set
+([Awake sessions](environments.md#awake-sessions)), the resume of a paused
+or an ended session that finds none free is `-32004` with
+`"resume_waits": true` in the error's `data`: the server kept it and makes
+the call again when one is free. While it waits the session's snapshot
+carries `resume_waiting: true`, and a `run.resume.waiting` event with
+`{"waiting": true}` or `{"waiting": false}` says when the wait begins and
+ends. The error's `data` also carries the refusal alone as `waiting`.
+`run.pause` of the session stops the wait and answers `{}`. With
+`"stop_waiting": true` it only stops the wait: it pauses nothing, and
+answers `{}` when no resume waits. A server restart ends every wait.
+
 `run.wake` and `run.inject` never reopen an ended session: they answer
 `-32002` `<method>: session <id> has ended; resume it first with run.resume
 (cloudfield resume <id>)` and store nothing. A call that acts in the
@@ -1364,10 +1484,10 @@ it.
 ### `GET /api/v1/capabilities`
 
 ```json
-{"gateway":"local","methods":["*","run.repos","files.ops","files.search"],"ws":["events","attach","acp","assistant","terminal","dev/browser"],
+{"gateway":"local","methods":["*","run.repos","files.ops","files.search"],"ws":["events","attach","acp","assistant","terminal","dev/browser","dev/preview"],
  "local":["daemon.install","daemon.status","edge.claim","edge.join","edge.link","edge.login",
-          "edge.login.cancel","edge.logout","edge.servers","edge.status","forward.start",
-          "forward.status","forward.stop","git.identity","link.apply","link.repo",
+          "edge.login.cancel","edge.logout","edge.servers","edge.status","forward.site","forward.start",
+          "forward.status","forward.stop","forward.watch","git.identity","link.apply","link.repo",
           "link.reset","link.status","link.switch","pull","pull.switch","repo.fast-forward",
           "repo.push","sync.start","sync.status","sync.stop",
           "update.apply","update.check","update.status","workspace.selection"],
@@ -1510,8 +1630,9 @@ rather than after the room's moderation delay; its result's `outcome` is
 whose agent is not running (`conversation_error` on the run) answers
 `queued` too: the message wakes nothing and is delivered once the agent runs
 ([When the agent exits](terminal.md#when-the-agent-exits)). A `queued` message
-carries `agent_delivery: "queued"` until the agent takes it
-(`"delivered"`), or turns `not_sent` with `failure.code` `agent_refused`,
+carries `agent_delivery: "queued"` until the agent takes it (`"taken"`, then
+`"delivered"` once the agent accepts it), or turns `not_sent` with
+`failure.code` `agent_refused`,
 `agent_disconnected` (the agent's connection closed while it still waited, or
 a restarted server could not reattach to the agent), or, when it was held while the agent started and the server then
 could not hand it over, `session_unavailable`, `prompt_not_sent` or
@@ -1519,7 +1640,9 @@ could not hand it over, `session_unavailable`, `prompt_not_sent` or
 error when the connection closed after its prompt started a turn and before
 the agent accepted it. Each change publishes `workspace.room_message`
 ([enhanced-sessions.md](enhanced-sessions.md#permissions-and-input)).
-Repeating `run.inject` with that message's `idempotency_key` and `steer: true`
+Repeating `run.inject` with an `idempotency_key` the member already posted
+under to that session returns the stored message and wakes nothing.
+Repeating it with `steer: true`
 takes it off the agent's queue and adds it to the running turn. The result is
 the message: `agent_delivery: "delivered"` with `outcome` `injected` when the
 agent took it; still `"queued"` with `outcome` `sent` or `queued` when the turn
@@ -1529,11 +1652,12 @@ unchanged with no `outcome` when the agent no longer held it queued; or
 failed. A member without **Steer** on the session is denied (`-32001`) by the
 route's guard before the repeat is looked at, as for any `run.inject`. A
 repeat that sends nothing because its text or attachments differ from the
-stored message, the session is protected, the member does not control it, the
+stored message, the member does not control the session, the
 session is paused, still waking or starting, or the agent does not support
 steering returns the message as stored, still queued, with the reason in
-`not_delivered`. A server from before this returns the message
-unchanged, without `not_delivered`.
+`not_delivered`. A message that protecting the session cancelled comes back as
+stored, cancelled, with no `not_delivered`. A server from before this returns
+the message unchanged, without `not_delivered`.
 `run.room.list` and the `run.inject` result give a message queued behind a
 running turn `behind_turn_steerable` when its agent can take it into the turn
 this way, and `behind_turn_since`, the turn's start, once it has waited there
@@ -1552,7 +1676,16 @@ agent reported still in `pending_inputs`, or a caller that left or whose
 deadline passed before the write began), `unsupported_image`,
 `session_protected`, `steer_denied` or `access_revoked` (the sender lost
 **Steer** or membership before delivery), or `control_changed` (the session's
-control lease changed before delivery).
+control lease changed before delivery). Protecting a session cancels every
+message of another member that the agent has not taken yet, wherever it
+waits: each reads `cancelled`, with `failure.code` `session_protected`, as
+soon as protection is on; a message the agent already took reads `sent`.
+Messages already waiting from someone who may steer the protected session, an
+admin or its owner with the collaborator role, stay waiting; one whose sender
+can no longer steer it when the agent takes it is `not_sent` with
+`session_protected`. A message whose write to the agent a server exit
+interrupted reads `uncertain` after the restart, with `failure.code`
+`write_uncertain`: the agent may not have it.
 A message is `uncertain` when the write to the agent began and the server
 cannot say that the agent has it: an Enhanced agent that did not answer a
 message added to its running turn within the server's limit (15 seconds from
@@ -1566,11 +1699,18 @@ at once, with the error and no stored message; a message delivered after
 its delay is stored `not_sent` for it, as above.
 `sent` is the server's handover: for an Enhanced agent that says nothing for
 1.5 seconds after a prompt that starts a turn it is recorded without the
-agent's word. A message the agent held behind its turn, or that waited for
+agent's word. The server records the handover as `agent_delivery:
+"taken"` right before its write to the agent, and `"delivered"` once the
+Enhanced agent accepts the prompt, starting a turn with it or adding it to the
+running one, or once the message is typed into a Standard session's terminal;
+an agent that then refuses the message turns it `not_sent`. A message the
+agent held behind its turn, or that waited for
 the agent to start, and whose agent then disconnected is `uncertain` with
 `agent_disconnected` if its prompt had started a turn, and `not_sent` if not. A caller that leaves once the write
 to an Enhanced agent has begun does not cut it short; the write ends on the
 server's own limit.
+
+`run.capture.feedback` `{"run_id":"...","evidence_packet_id":"...","artifact_id":"...","pins":[{"x":12,"y":40,"note":"..."}],"note":"...","idempotency_key":"..."}` posts a person's notes on a capture retained in that session's packet as one `run.inject` message from them, result and refusals included ([Send notes on a capture](terminal.md#send-notes-on-a-capture)). It needs **Steer** on the session and the server option `assistant-actions`; with the option off it answers `-32001` `run.capture.feedback: notes on a capture need the server option assistant-actions, which is off`, and `server.info` lists the feature `assistant-actions` only while the option is on. Pins are capture pixels from the top left, at most 20, each note 1 to 500 bytes, and `note` at most 2,000 bytes; at least one pin or `note` is required (`-32602`, the limit named, such as `run.capture.feedback: pin 2 is at 1280,0, outside the 1280x800 capture`). A capture not retained in that session's packet, including one whose packet expired, answers `-32000` `run.capture.feedback: capture <id> is not retained in this session`, and an ended session `-32002`. The Assistant's tool socket and connectors are refused (`-32001`).
 
 `run.inject` also accepts `attachments`, an ordered array of at most eight
 references returned by `terminal.image` or `terminal.file`. Text may be empty
@@ -1579,8 +1719,9 @@ room message. Enhanced delivery resolves validated image bytes into ACP image
 blocks; their short `aether://room/<message_id>/<index>` URIs identify
 authorized previews, not public download URLs. Image bytes are not copied into
 the session item log. Each other file becomes a `resource_link` block whose
-`uri` is the `file://` URL of its container path, with `name`, `size` and a
-`mimeType` sniffed from its first 512 bytes; the agent reads the file itself,
+`name` is the absolute path in the sandbox and whose `uri` is that path as a
+`file://` URL. The block includes `size` and a `mimeType` sniffed from the
+first 512 bytes. The agent reads the file itself,
 and the session item log keeps that URI. An image attached for an agent
 without `prompt_images` refuses the message as **Not sent**; other files need
 no capability.
@@ -1621,8 +1762,9 @@ or the CLI defaults, not changes made later inside the terminal.
   starts no MCP server.
   A Standard Claude Code session uses `claude` directly.
 - oh-my-pi and pi run in RPC mode without tools or session persistence.
-- For other built-in agents the caller must explicitly set `use_assistant:
-  true` with the asker's consent on this question and have **Launch** as well
+- For any other agent, including custom and overridden CLIs, the caller must
+  explicitly set `use_assistant: true` with the asker's consent on this
+  question and have **Launch** as well
   as **Steer**. A separate tool-free CLI in a clean Assistant sandbox answers
   with the asker's Claude Code sign-in. Neither the
   session's account nor the Assistant's existing conversation is used.
@@ -1631,7 +1773,16 @@ Except for native Claude Code, the question includes recent text: in Enhanced,
 up to 32 KiB from the newest 256 main Chat messages since the last reset or
 switch from Standard; in Standard, the task, up to ten recent sent messages
 and the latest report, each cut to 2,000 characters. It also includes up to
-32 KiB of recent complete side exchanges. It never includes terminal output.
+32 KiB of recent complete side exchanges. It never includes terminal captures.
+
+Enhanced oh-my-pi and pi questions also include reported activity. To share
+this with the asker's Assistant, disclose it and set `include_activity: true`
+alongside `use_assistant: true` for that question. Without it the Assistant
+gets Chat text and side exchanges only. Activity includes the latest plan,
+background tasks, the latest report and up to 20 recent tool calls, including
+subagent calls, with status, exit code, paths and excerpts of command output
+and diffs. These can contain sensitive data. `include_activity` is not valid
+for Standard sessions or native answers.
 
 The call returns at once with the question `pending`. A `run.side_question`
 event `{id, state}` is published when it is stored and again when it is
@@ -1650,8 +1801,11 @@ the server does not read the second CLI's usage.
 A session answers one side question at a time: another while one is
 pending answers `-32003` `A side question is still being answered.` A
 session without a supported agent, or a request that selects the wrong
-answering agent, gets `-32002`. Repeating the same `idempotency_key` returns
-the stored question and asks nothing. `agent.list` carries `side_questions`
+answering agent, gets `-32002`. The member who asked, repeating the same
+`idempotency_key`, gets the stored question and asks nothing; the same key
+from a different member on that session answers `-32003`
+`run.side.ask: this idempotency key is in use on this session; send a new key`.
+`agent.list` carries `side_questions`
 for native Enhanced answers, `standard_side_questions` for native Standard
 answers and `assistant_side_questions` for answers requiring consent. A
 connector is refused both methods
@@ -1677,14 +1831,32 @@ harness, reason, since}` plus what answering it needs. A
 [stalled](failure-handling.md#stalled) session's item is a `needs-input` one
 that also carries `stalled`, the rule's name (`owed-wake`,
 `ready-not-queued` or `message-behind-turn`); its reason starts `Stalled: `
-and its `since` is when the server found the rule to hold. A session whose
-sandbox was removed at its
-[disk limit](failure-handling.md#disk-limit-per-session) is a `needs-input`
-item with `released_for` `disk` and the reason `Sandbox removed at its disk
-limit: <size> of <limit>`; only `run.resume` answers it. `kind` is one of
+and its `since` is when the server found the rule to hold. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
 `conversation`, `disconnected`,
-`blocked`, `needs-input`, `ready`, `failed` or `ended`. `conversation` is an
+`blocked`, `needs-input`, `ready`, `failed`, `ended`, `checkout-kept`,
+`checkout-refused` or `ask`. `checkout-kept` is an ended, unarchived session
+of the caller's whose checkout the server keeps (reason `Checkout kept for
+branch <branch>: <reason>`), in place of its `ended` or `ready` item;
+`run.resume` takes the checkout up and `run.discard` deletes it.
+`checkout-refused` is an open session of the caller's whose diff a refused
+object of its checkout stopped. Its reason is `Diff not current: <error>`,
+and its time is when the refusal began. While the session has a `failed` or
+`ready` item, that item is listed instead. `ask` is an
+open question a session asked the caller, one item per question beside the
+session's own item, listed only in a workspace with the questions setting
+on. It carries `question: {id, text, source, options, pick, reason,
+default, deadline, urgency, in_person, state, ended, to_parent, answers}`.
+`answers` is true when `question.answer` takes an answer now: while the
+session is live, or after it ended when the answer goes to its live parent
+(`to_parent`); otherwise `question.dismiss` closes it. Questions that took
+their default while nobody answered are not in `items` but in the result's
+`defaulted` array, as `ask` items with `state` `defaulted`, from the last
+24 hours or since `defaulted_since`. The server ignores `shown`; the
+Assistant's tool socket keeps the question versions of a reply marked
+`shown`, as `aether_needs_attention` marks the rows it returns, and raises
+an answer card for a replaced question only for one of those.
+`conversation` is an
 Enhanced session whose agent did not restore its conversation (reason
 `Conversation not restored: <the agent's error>`), listed to its owner and
 answered with `run.conversation`. `ready` is a finished session
@@ -1835,6 +2007,8 @@ The dashboard also calls these methods through the same route:
 | `run.held` | `RunIDParams` (`{"run_id":"..."}`) | `RunHeld` - `{"lines":["..."],"window_seconds":60,"periods":600,"throttled_periods":120,"limit_cpus":2,"cpu_waited_percent":38.2}`; refused exactly as `run.get` for a session the caller cannot reach. What held the session's VM back for CPU over about the last minute, read from its unit's cgroup every 10 s: `periods` and `throttled_periods` from `cpu.stat`, `limit_cpus` from `cpu.max` (absent without a limit), and `cpu_waited_percent`, the share of the window `cpu.pressure` counts as `some`, absent without pressure. `lines` are the sentences to show, empty when nothing held it back ([A session held back for CPU or memory](failure-handling.md#a-session-held-back-for-cpu-or-memory)). Until the server has 30 s of readings, while the session is paused or its VM asleep, from the first reading after the VM was frozen or stopped (at most 10 s later), and when the last reading is over 30 s old, there is no CPU line or figure, and never for a Docker session. A VM started again begins a new window. For memory, also while the VM is asleep: `frozen_since` while the memory brake keeps the VM frozen, or `frozen_before_restart` for one a server before this one froze; `memory_saved_at` while it sleeps saved to disk for memory; `last_frozen` and `last_memory_save` (`from`, `to`) for the last brake freeze and save for memory that ended within the last hour. Times are RFC 3339 |
 | `server.run_limits` | optional `cpus`, `memory_bytes`, `pids` (`0` clears one); setting any is admin only | `{"limits":{...},"default":{...},"effective":{...}}` - what an admin set, what an unset field gets (the flag or automatic value), and what a session with no override of its own gets. New containers only. `run.launch` takes `limits` `{cpus,memory_bytes,pids}` to override them for one session |
 | `server.live_session_limit` | optional `max_live_sessions_per_member` (`0` is no limit); super admin only, to read or set | `{"max_live_sessions_per_member":8,"most_live":5}` - the most live sessions, subsessions included, a member may have when they start or resume one (a handoff is not checked), and how many the member with the most owns now; an open session with no sandbox does not count. A launch or the resume of an ended session past it is refused with `-32002` and `<member> has 8 live sessions, the limit; close one or ask a super admin`, with `data` `{"holding":[{"run_id":"...","title":"..."}]}`, the member's sessions that hold a sandbox and the caller may kill, least recently used first, the title falling back to the task; the start of a sandbox for an open session fails as a start, with that message as its sandbox error ([environments.md](environments.md#live-sessions-per-member)) |
+| `server.awake_settings` | none to read, or `settings` with all eight fields to replace them; super admin only, on a server with the [`awake-settings` option](install.md#server-options) (without it `-32002` and the command that turns it on) | `{"settings":{"max_awake_sessions":2,"max_waiting_starts":0,"start_wait_seconds":0,"cpu_floor":0.5,"host_cpu_reserve":2,"session_slice_weight":0,"max_spares":0,"start_brakes":false},"effective":{...},"awake":1,"cores":16}` - the settings for [awake sessions](environments.md#awake-sessions). `effective` is `settings` under the [operator file](install.md#operator-managed-servers), where the server has one, with the default in place of each `0` that has one; `start_limits` (`{"minute":6,"hour":30,"day":120}`) are what `start_brakes` allows under the settings in force, on or off; `"managed":true` says the operator owns the settings, and a set is then refused with `-32001` `set by your operator`; `awake` the sessions awake now and `cores` the server's physical cores (with `"cores_are_threads":true` its logical CPUs, where the cores could not be counted). A negative number, a `start_wait_seconds` above 9223372036 or with a fraction, a CPU figure above `cores` or a `session_slice_weight` outside 1 to 10000 is `-32602`. Settings that are saved and that the server could not put in force answer `-32603` with the reason |
+| `server.awake` | none; needs the `awake-settings` option as above | `{"awake":2,"limit":2,"holding":[{"run_id":"...","title":"...","owner":"Ada","working":true,"may_pause":true}],"others":[{"owner":"Grace","count":1}]}` - the sessions awake now: in `holding` those the caller may read, the one awake longest first, with `working` (a turn, a request or an operation keeps it awake) and `may_pause` (the caller may pause it with `run.pause`); in `others` the rest, counted by owner. `limit` is `0` with no limit |
 | `server.sysbox.status` | none; admin only | `{"state":"on"\|"off"\|"unsupported"\|"installing"\|"failed","reason":"...","log":"..."}` - whether Docker lists `sysbox-runc`. `reason` explains `off`, `unsupported` and `failed`; `off` with a reason naming `sudo cloudfield-server sysbox install` means the server is not root. `log` is the last 8 KiB of installer output |
 | `server.sysbox.install` | none; admin only | the same status. Starts the installer in the background, one at a time; a call while one runs returns `installing`. Poll `server.sysbox.status` until `on`, `unsupported` or `failed`. The server then uses Sysbox for new containers at once. Never retried after a transport failure. While it runs, `server.update` answers `-32003` |
 | `account.usage` | `{"account_member_id":"<member-id>","refresh":false}` (`account_member_id` may be empty for the caller's account) | `{"account_member_id":"<member-id>","providers":[{"provider":"claude"\|"codex","status":"ok"\|"stale"\|"unauthenticated"\|"unsupported"\|"unavailable"\|"error","windows":[{"id":"...","label":"...","used_percent":12.5,"resets_at":"2026-09-18T13:00:00Z"}],"plan":"...","updated_at":"2026-09-18T11:59:00Z","checked_at":"2026-09-18T12:00:00Z","retry_at":"...","error":"..."},...]}` |
@@ -1880,17 +2054,17 @@ The dashboard also calls these methods through the same route:
 | `env.save` | none | `EnvSaveResult` (`{"image":"aether/member-<id>:<unix-seconds>"}`) - commits the running environment terminal and, once its file owners pass the [check](environments.md#saved-image-checks), makes it the member's image. Answers within 11 minutes |
 | `env.reset` | none | empty result; stops the environment, forgets and removes the saved and previous images |
 | `env.draft` | `{"overwrite":false}` | `{"draft":"#!/bin/sh\n...","written":true}` - runs read-only detection in the caller's environment, starting it if needed, and writes the [recipe](environments.md#recipe) to `~/.aether/environment.sh` unless one exists and `overwrite` is false; `written` says whether it did. Needs the Launch capability. Answers within 11 minutes |
-| `assistant.status` | none | `AssistantStatus` - `state` (`setup`, `idle`, `installing`, `starting`, `running`, `failed`), `agent`, each agent's readiness and reason, `error`, the conversation's `queue` (waiting and running entries, then the latest 50 that ended), the open `confirmations` (each with `state` `pending`, `approved` or `running`, the turn's `origin` `{door, client, connector_id}`, and `other_member` and `other_owner`, the owner's name, when the session belongs to another member, `private` when the card saves, forgets or sends a saved preference, so a notification shows only what kind of action it is, and `rule` when the card may become an [approval rule](assistant.md#approval-rules): `{"key":{...},"wording":"Always approve ...","suggested":true}`, `suggested` after three cards of that kind approved by hand in a row), `auto_approve`, `suggest_auto_approve`, `share_view` and `sign_in_recorded`, true once a sign-in for the assistant began for any agent. `installing` means a start is installing the agent in the assistant's container |
+| `assistant.status` | none | `AssistantStatus` - `state` (`setup`, `idle`, `installing`, `starting`, `running`, `failed`), `agent`, each agent's readiness and reason, `error`, the conversation's `queue` (waiting and running entries, then the latest 50 that ended), `asked_again` (each of the conversation's cards asked again for, by id, with when), the open `confirmations` (each with `state` `pending`, `approved` or `running`, the turn's `origin` `{door, client, connector_id}`, and `other_member` and `other_owner`, the owner's name, when the session belongs to another member, `private` when the card saves, forgets or sends a saved preference, so a notification shows only what kind of action it is, and `rule` when the card may become an [approval rule](assistant.md#approval-rules): `{"key":{...},"wording":"Always approve ...","suggested":true}`, `suggested` after three cards of that kind approved by hand in a row), `auto_approve`, `suggest_auto_approve`, `share_view` and `sign_in_recorded`, true once a sign-in for the assistant began for any agent. `installing` means a start is installing the agent in the assistant's container |
 | `assistant.start` | `{"agent":"claude"}` (optional) | `AssistantStatus` - starts the caller's assistant, an Enhanced session of their agent in the caller's assistant container, resuming the stored session. `agent` defaults to the stored agent, which is never replaced unasked: when it is not ready the call fails with `<Agent> is not ready: <reason>; sign in again or start with another agent` (`-32004`). With no stored agent it picks the first ready of `claude`, `codex`. Naming a different agent begins a new conversation |
-| `assistant.prompt` | `{"text":"...","idempotency_key":"...","view_context":{...},"door":"phone"}` (`view_context` and `door` optional) | `{"entry":AssistantQueueEntry}`; needs the Launch capability. The prompt joins the caller's queue, and a key the conversation already holds returns its entry instead. With nothing running or queued it is sent at once, starting the assistant when needed, and a failure to send is the error; otherwise `entry.state` is `queued` and it runs when the turns before it end. A sixth waiting prompt answers `-32002` `assistant: 5 prompts are already queued; wait or remove one`. `door` is `phone` or `desktop` when the Cloudfield app runs in that shell; anything else is `dashboard`, and it only labels the entry. An entry is `{id, state, text, origin: {door, client, connector_id}, error, message_id, created_at}`, `state` one of `queued`, `running`, `done`, `failed`, `interrupted` (a turn a restart lost, never rerun) and `removed`. `view_context` is `{"version":1,"captured_at":"...","route":{"name":"run","run_id":"...","view":"changes"},"open_file":{"kind":"workspace","path":"..."},"recent":[],"attachments":[{"kind":"check","run_id":"...","pr":42,"repository":"owner/name","check":"lint"}]}`. `route` is optional: a prompt whose page the member removed has none. Each attachment names what the message is about: `kind` (`workspace`, `run`, `pr`, `check`, `failure`) and any of `workspace_id`, `run_id`, `pr`, `repository`, `check` (at most 128 bytes, no control or format characters), `failure` and `seq`. Malformed ids, paths and fields are dropped, as is an attachment of unknown kind or naming no id; `recent` is cut to 8 pages and `attachments` to 6; the oldest pages, then `open_file`, then the last attachments go until it fits 4096 bytes, and an unknown `version` is dropped. It reaches the agent as a `cloudfield://view-context` resource (`aether://view-context` from a server before this release). With `share_view` off only `attachments` reach it, since the member picked them for this message. Otherwise its page part, never the attachments, becomes the caller's held view context, with `source` `prompt`; a prompt without `route` leaves the held view alone, as does a retry of a key already accepted |
+| `assistant.prompt` | `{"text":"...","idempotency_key":"...","view_context":{...},"door":"phone","ask_again":"<card id>"}` (`view_context`, `door` and `ask_again` optional) | `{"entry":AssistantQueueEntry}`; needs the Launch capability. The prompt joins the caller's queue, and a key the conversation already holds returns its entry instead. With nothing running or queued it is sent at once, starting the assistant when needed, and a failure to send is the error; otherwise `entry.state` is `queued` and it runs when the turns before it end. A sixth waiting prompt answers `-32002` `assistant: 5 prompts are already queued; wait or remove one`. `ask_again` names the caller's daily card that expired or can no longer run that the prompt asks again for: the prompt is queued and the card marked in one step, and `assistant.status` then lists it under `asked_again` with the time. Only the caller's own dashboard sends it; from a connector or the Assistant's tool socket it is refused with `-32001`. Another card answers `-32002` (`assistant: card <id> is <state>, so it cannot be asked again: ...`) or `-32000` `assistant: card <id> is no longer kept; ask the Assistant in your own words` when the server does not keep it for the caller, a card of an earlier conversation than the caller's `-32002` `assistant.prompt: card <id> is not asked again: it is from an earlier conversation; ask the Assistant in your own words`, and a card already asked `-32003` `assistant.prompt: card <id> was already asked again at <time>`, with that time in `data.asked_again_at`. A prompt that is not taken, or that is removed or fails before the agent had it, leaves the card unmarked. `door` is `phone` or `desktop` when the Cloudfield app runs in that shell; anything else is `dashboard`, and it only labels the entry. An entry is `{id, state, text, origin: {door, client, connector_id}, error, message_id, created_at}`, `state` one of `queued`, `running`, `done`, `failed`, `interrupted` (a turn a restart lost, never rerun) and `removed`. `view_context` is `{"version":1,"captured_at":"...","route":{"name":"run","run_id":"...","view":"changes"},"open_file":{"kind":"workspace","path":"..."},"recent":[],"attachments":[{"kind":"check","run_id":"...","pr":42,"repository":"owner/name","check":"lint"}]}`. `route` is optional: a prompt whose page the member removed has none. Each attachment names what the message is about: `kind` (`workspace`, `run`, `pr`, `check`, `failure`) and any of `workspace_id`, `run_id`, `pr`, `repository`, `check` (at most 128 bytes, no control or format characters), `failure` and `seq`. Malformed ids, paths and fields are dropped, as is an attachment of unknown kind or naming no id; `recent` is cut to 8 pages and `attachments` to 6; the oldest pages, then `open_file`, then the last attachments go until it fits 4096 bytes, and an unknown `version` is dropped. It reaches the agent as a `cloudfield://view-context` resource (`aether://view-context` from a server before this release). With `share_view` off only `attachments` reach it, since the member picked them for this message. Otherwise its page part, never the attachments, becomes the caller's held view context, with `source` `prompt`; a prompt without `route` leaves the held view alone, as does a retry of a key already accepted |
 | `assistant.view` | `{"view_context":{...}}` | empty result; replaces the caller's held view context, which the assistant reads with `aether_view_context` along with its `source` (`prompt` or `navigation`) and `age_seconds`, unless `share_view` is off. An update whose `captured_at` is before the held view's is dropped while that view is under 10 seconds old, so a late update never replaces the view a prompt just carried; after that the last one received wins, whatever the device's clock. One without `route` forgets the held view: the member removed the page from their draft. Kept in memory only |
 | `assistant.cancel` | none | empty result; cancels the turn in flight; the next queued prompt then runs |
 | `assistant.queue.remove` | `{"entry_id":"..."}` | empty result; removes one of the caller's queued prompts before it runs, or dismisses one that failed or was interrupted. One running or done is `not found`. The assistant's tool socket and connectors cannot call it |
 | `assistant.answer` | `{"request_id":"...","option_id":"...","values":{}}` | empty result; answers one of the harness's permission prompts or questions |
 | `assistant.confirm` | `{"confirmation_id":"...","approve":true}`, or `{"confirmation_id":"...","approve":true,"always":true}` | `{}`; decides a pending card. Its tool call gets the answer while it waits; otherwise the server runs an approved call itself. A card expires after 10 minutes, or 24 hours from a connector turn. A decided or expired card, or one a new conversation withdrew, is `not found`. `always` also saves the rule the card offers, built by the server from the card it stored, and returns it as `{"rule":AssistantRule}`; a card that offers none answers `-32002`. The assistant's own calls and connectors cannot use `always` (`-32001`) |
-| `assistant.rules` | none | `{"rules":[AssistantRule]}` - the caller's [approval rules](assistant.md#approval-rules), oldest first: `{"id":"rule-...","method":"run.launch","wording":"Always approve ...","summary":"<the card it came from>","created_at":"...","last_used_at":"...","uses":3,"inactive":"<reason>"}`; `inactive` is set when the rule's workspace is gone or its account is no longer shared with the caller. Refused to the assistant's own calls and to connectors (`-32001`); the tool socket does not serve it |
-| `assistant.rules.revoke` | `{"id":"rule-..."}` | empty result; deletes the caller's rule, which applies to the next card. `-32000` when the caller has no such rule. Refused like `assistant.rules` |
-| `assistant.reset` | none | `AssistantStatus` - stops the session, discards the conversation and deletes the agent's state in the assistant's home |
+| `assistant.rules` | none | `{"rules":[AssistantRule]}` - the caller's [approval rules](assistant.md#approval-rules), oldest first: `{"id":"rule-...","method":"run.launch","wording":"Always approve ...","summary":"<the card it came from>","created_at":"...","last_used_at":"...","uses":3,"inactive":"<reason>"}`; `inactive` is set when the rule's workspace is gone or its account is no longer shared with the caller. Refused to connectors and to the assistant's own calls (`-32001`), except that with `assistant-actions` on the tool socket serves the assistant each rule's `id` and `wording` |
+| `assistant.rules.revoke` | `{"id":"rule-..."}` | empty result; deletes the caller's rule, which applies to the next card. `-32000` when the caller has no such rule. Refused to connectors and to the assistant's own calls, except from a card you approve while `assistant-actions` is on |
+| `assistant.reset` | none, or `{"unreadable_only":true}` | `AssistantStatus` - stops the session, discards the conversation and deletes the agent's state in the assistant's home. With `unreadable_only` it does so only while the conversation cannot be read; otherwise it changes nothing and the status carries `"kept":true` |
 | `assistant.settings` | `{"auto_approve":true,"share_view":false}`, `{"suggestion":"later"}`, `{"suggestion":"never"}`, `{"model":"sonnet","model_agent":"claude"}` or `{"use_assistant":false}` (each optional; omitted reads) | `AssistantSettings` (`{"auto_approve":true,"suggest_auto_approve":false,"suggestion_off":false,"share_view":false,"approval_chosen":true,"model":"sonnet","model_agent":"claude","use_assistant":true}`) - the caller's own assistant settings. `approval_chosen` is set once the caller set `auto_approve` or answered the suggestion, and the dashboard then stops asking how the assistant should act. With `auto_approve` on, the assistant's confirmed tools run without a card, except on another member's session. `suggestion` answers the [suggestion](assistant.md#auto-approval) to turn it on; `suggestion_off` means it will not show again. `share_view` (default on) lets prompts and `assistant.view` carry the caller's view context; off forgets the one held. `model` is the model the assistant uses while its agent is `model_agent` ([Model](assistant.md#model)); it must be one `agent.models` lists for that agent, else the call fails with invalid params (`assistant: unknown model: claude does not offer "gpt-9"; it offers opus, sonnet`), and `""` clears both without that check, which leaves the agent's default. `use_assistant` false turns the caller's assistant off ([Turn it off](assistant.md#turn-it-off)): the call destroys its sandbox, its ready sandbox and an agent install's, stops its adapter and withdraws its pending cards, keeping its home, and runs to the end even if the request goes away; and `assistant.start` and `assistant.prompt` then fail with invalid state (`the assistant is off: turn on Settings → Assistant → Use the Assistant to use it`); true starts nothing. `assistant.status` carries the same `use_assistant`. The assistant's tool socket does not serve this method |
 | `assistant.account` | `{"agent":"claude"}` | `AssistantAccount` (`{"agent":"claude","state":"other","environment":"account <uuid>, organization <uuid>","email":"..."}`) - compares the account recorded for the assistant's sign-in with the caller's environment login. `state` is `unrecorded` (no start has recorded it yet), `same`, `other`, `expired` (the environment's Claude token is past its expiry) or `error` with `error`. It reads the login read-only and never refreshes it; see [Same account as your sessions](assistant.md#same-account-as-your-sessions). The assistant's tool socket does not serve this method |
 | `assistant.history` | `{"before_seq":0,"limit":1000}` | like `run.acp.history`. A `notice` item may carry an `action` record, below |
@@ -2096,6 +2270,15 @@ connection: a resent import would answer that the plan changed after
 adding the logins, and a resent export would make a second file, audit
 entry and notice.
 
+`run.saved_branches` takes `{"run_id":"..."}` and an optional `repo` for
+an extra repository. The session owner gets `branches`, each with `branch`
+and `commit`. `run.restore_branch` takes the same session and repository,
+the exact `branch` and `commit` pair, and `name` for a new workspace branch.
+It requires the owner's steering and push access. It returns the new
+`branch` and `commit`, never overwrites a branch or pushes upstream.
+If the connection drops before the reply, check `workspace.branches` for
+that name before retrying. The gateway does not replay the restore.
+
 ### Session branch and pull request methods
 
 These run native `git` and `gh` in a live session's sandbox, as the session's
@@ -2258,16 +2441,22 @@ arbitrary live-agent filesystem writers. `content` is text without NUL bytes.
 `files.upload` writes one file of any bytes, up to the same 64 MiB, to a
 session's checkout, the dashboard's **Upload files…**. It requires `run_id` and
 **Steer**, like a session-checkout `files.write`. Without `overwrite`, a path
-the checkout already has answers `-32003` `files.upload: file changed; reload
-before saving`. With `overwrite:true` an existing file is replaced, keeping its
-mode, at the revision the server read just before; a change between that read
-and the write answers the same `-32003`. A file over 64 MiB is not replaced
+the checkout already has answers `-32003` `files.upload: file already exists.
+Choose another name or set overwrite to true to replace it.` With
+`overwrite:true` the replacement keeps the file’s mode. A change during
+replacement answers `-32003` `files.upload: file changed during upload.
+Check the file and try again.` A file over 64 MiB is not replaced
 (`-32602`).
 
 `files.download` returns one file's bytes as base64, with the
 same **View** access and addressing as `files.read`: a session checkout with
-`run_id`, the workspace base branch without it. A file over 64 MiB answers
-`-32602` `files.download: <path> is <size> bytes, over the 64 MiB limit`.
+`run_id`, the workspace base branch without it. Both methods return `-32000`
+for a missing file in a session checkout. Other read failures in an existing
+checkout can return `-32004` `file could not be read. Try again; if it
+keeps failing, check the session is running.` A file over 64 MiB answers `-32602`
+`files.download: <path> is <size> bytes, over the 64 MiB limit.` followed by
+`For a live session, use cloudfield ssh <session-id> cat <path>.` or
+`Read the file from the base branch in your Git clone.`
 For a VM session whose VM is not running, such as one asleep, it reads the
 last snapshot the server recorded, as `files.read` does, and wakes nothing:
 a text file there has had the line-ending and `working-tree-encoding` rules
@@ -2722,7 +2911,17 @@ joiner characters among them) removed, each run of white space one space,
 at most 1 KiB. The
 dashboard shows it as plain text after "Reported by the session:", the CLI
 quotes it, and the server log quotes it with `%q`; nothing on the server
-acts on it. An older VM that sends no error has its `snapshot_error` shown
+acts on it. `not_current.refused` is true when a refusal of the session's
+objects stopped the diff, such as a check past its 2-hour ceiling or a
+cut-short loose object. It is never true while a check runs or waits to run
+again. A VM's snapshot sets it the same way. While a refusal stops the diff
+of any of an open session's repositories, the session's snapshot carries
+`checkout_refused` with its `error` and `reported`. Its `since` is the time
+the refusal began, which the server keeps across a restart and the
+session's sleep. The owner's Needs you lists the session as kind
+`checkout-refused` since that time
+([failure-handling.md](failure-handling.md#what-stays-after-a-session-ends)).
+An older VM that sends no error has its `snapshot_error` shown
 there instead. Memory notes, session context and file overlaps read the
 newest `run.diff` without `not_current`, so a VM session keeps its last
 verified file list while its diff is not current.
@@ -3009,6 +3208,8 @@ authority.
 | `sync.status` | `{}` | `{"sessions":[{"run_id":"...","state":"...","conflict":"..."\|null}]}` |
 | `daemon.install` | `{"server":"host:port","repo":"..."}` (`repo` defaults to the linked one) | `{"unit_path":"...","note":"..."}` |
 | `daemon.status` | `{}` | `{"installed":bool,"unit_path":"..."}` |
+| `forward.watch` | `{"run_id":"<run-id>"}` | Start discovering websites for a running session. |
+| `forward.site` | `{"target":"run:<run-id>","port":5173}` | Start or reuse a website forward. Use the returned `local_port` and `scheme` to open it. |
 | `forward.start` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"state":"active"}`; idempotent for the same target and port |
 | `forward.stop` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"state":"stopped"}` |
 | `forward.status` | `{}` | `{"forwards":[{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"conns":1}]}` sorted by target, then port |
@@ -3064,9 +3265,10 @@ does, with the same files in the config directory:
   to the same server (same address or server id) is saved into that named
   profile, and a link to another server is added as a new named link, called
   `name`, else the server id or address (suffixed `-2`, `-3` when taken), and
-  becomes `gui_server`. No existing link changes. They move the clone's `aether`
-  remote from the previous git host to the new one, and report a remote
-  that could not be moved as `remote_error` without failing the call. `server_id` must be a server id, and the
+  becomes `gui_server`. No existing link changes. When a direct link gains its server ID,
+  the gateway moves its clones’ Git remotes to the new host. Linking a
+  different server leaves those remotes in place. If a remote update fails,
+  the link still succeeds and `remote_error` gives the reason. `server_id` must be a server id, and the
   server's SSH host key is checked against it before anything is sent.
   `edge.claim` checks the host key against the id in the code before it
   sends the code, inside SSH. `addr` is an SSH address tried before the
@@ -3219,8 +3421,9 @@ the server snapshot from loading.
   generic SSH) the `known_hosts` file contents; the server generates and stores
   any deploy key.
   Results expose source, branch, status, observed/accepted commits, check
-  times, and the public key only. The source mirror dialog on the dashboard's
-  repository page calls these same methods.
+  times, and the public key only. **Workspace settings → Repository** calls
+  these same methods. **Connect and fetch** configures the source and fetches
+  its branch. **Use this commit** accepts the reviewed commit and generation.
   If refresh fails before observing a commit, `status` retains the last observed
   and accepted commits alongside the new status and `last_error`. Sources with no
   observation keep empty commit fields. Retention does not make the source
@@ -3342,8 +3545,8 @@ the server snapshot from loading.
   checkout or service manager. It leaves out `daemon.install`,
   `daemon.status`, `git.identity`, `link.repo`, `pull`,
   `pull.switch`, `repo.fast-forward`, `repo.push`, `sync.start`,
-  `sync.status` and `sync.stop` from `local`, and `forward.start`,
-  `forward.status` and `forward.stop` too: a forward listens on `127.0.0.1`,
+  `sync.status` and `sync.stop` from `local`, and all `forward.*` verbs
+  too: a forward listens on `127.0.0.1`,
   which every app on a phone can reach. `update.check` still reports the
   newest release, with `packaged` set, `can_self_update` false and no
   `asset`, so the dashboard can say an update exists, and `cfd update

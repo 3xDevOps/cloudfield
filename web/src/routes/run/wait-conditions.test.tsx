@@ -194,10 +194,11 @@ describe('waiting until', () => {
 
     const session = { spec: 'run:run_2:finished', kind: 'run_finished' as const, repo: undefined, number: undefined, run_id: 'run_2', state: 'resolved' as const, resolved_at: ago(minute), created_at: ago(20 * minute), next_check_at: undefined }
     rerender(<WaitConditions run={toRecord(run({ wait_conditions: [
-      wait({ ...session, id: 'wait_ended', outcome: 'abandoned', observed: { run_status: 'abandoned' }, summary: 'run run_2 ended abandoned' }),
+      wait({ ...session, id: 'wait_ended', revision: 3, outcome: 'abandoned', observed: { run_status: 'abandoned' }, summary: 'run run_2 ended abandoned' }),
       wait({ ...session, id: 'wait_closed', outcome: 'merged', observed: { run_status: 'merged' }, summary: 'run run_2 was closed as merged by "Bob"' }),
     ] }))} inset={false} client={fakeApi()} />)
     const [ended, closed] = screen.getAllByRole('listitem')
+    expect(ended!.textContent).toContain('Abandoned')
     expect(ended!.textContent).not.toContain('ended abandoned')
     expect(ended!.textContent).not.toContain('Session status')
     expect(closed!.textContent).toContain('closed as merged by "Bob"')

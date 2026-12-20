@@ -43,6 +43,8 @@ type reading struct {
 	// by the key of their notice.
 	run    *domain.Run
 	inputs map[string]*domain.RunInputRequest
+	// quiet is the stall the run waits in with no need announced.
+	quiet domain.Stall
 }
 
 // evaluate reads watch id's target as it stands and commits what it
@@ -131,6 +133,14 @@ func (s *Service) commit(ctx context.Context, w *store.Watch) error {
 	// leaves a delivered need without its clear.
 	if readErr == nil && r.ok && !slices.ContainsFunc(r.notices, func(n Notice) bool { return n.Condition == protocol.WatchNeedsYou }) {
 		if err := s.withdrawEnded(ctx, w, r.held); err != nil {
+			return err
+		}
+	}
+	if readErr == nil && r.ok {
+		if err := s.recordQuietStall(ctx, w, r); err != nil {
+			return err
+		}
+		if err := s.settleGoneNeeds(ctx, w, r); err != nil {
 			return err
 		}
 	}
@@ -263,6 +273,10 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 	if err != nil {
 		return reading{}, fmt.Errorf("read session %s: %w", w.RunID, err)
 	}
+	if err = s.seedStall(ctx, run); err != nil {
+		return reading{}, err
+	}
+	s.stalled(run)
 	var needs []need
 	var held bool
 	if slices.Contains(w.Conditions, protocol.WatchNeedsYou) {
@@ -271,6 +285,9 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 		}
 	}
 	r := reading{ok: true, title: push.RunTitle(run), final: run.Status.Final(), held: held, run: run, inputs: map[string]*domain.RunInputRequest{}}
+	if slices.Contains(w.Conditions, protocol.WatchNeedsYou) && len(needs) == 0 && !held {
+		r.quiet = s.quietStall(run)
+	}
 	link := RunLink(run.ID)
 	r.observed = protocol.WatchObserved{RunStatus: string(run.Status), Activity: string(run.Activity)}
 	if slices.Contains(w.Conditions, protocol.WatchNeedsYou) {
@@ -309,7 +326,7 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 			r.notices = append(r.notices, Notice{Condition: protocol.WatchFinished, Key: key, Title: r.title, Body: body, Link: link})
 		}
 	}
-	r.observed.Summary = cmp.Or(r.observed.Need, finished, runSummary(run))
+	r.observed.Summary = cmp.Or(r.observed.Need, finished, waitingFor(run), runSummary(run))
 	if prConditions := prConditionsOf(w.Conditions); len(prConditions) > 0 && s.pr != nil {
 		res, err := s.pr.Evaluate(ctx, PRCheck{Member: w.MemberID, Target: targetOf(w), Conditions: prConditions, Previous: prev, Since: w.CreatedAt})
 		if err != nil {
@@ -326,6 +343,17 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 		r.nextCheck = res.NextCheck
 	}
 	return r, nil
+}
+
+// waitingFor words a success that waits for its open subsessions, or "".
+func waitingFor(run *domain.Run) string {
+	switch {
+	case !run.WaitsForSubsessions(false):
+		return ""
+	case run.OpenSubsessions == 1:
+		return "Reported success; waiting for 1 open subsession"
+	}
+	return fmt.Sprintf("Reported success; waiting for %d open subsessions", run.OpenSubsessions)
 }
 
 func runSummary(run *domain.Run) string {
@@ -431,9 +459,13 @@ func inputKey(r *domain.RunInputRequest) string {
 // finished key last fired. A live reported success that then completes,
 // by its report or by a member accepting or closing it, keeps that key: it
 // is the same finish. The caller clears prev when the run went back to
-// work since, so a later finish is a new one.
+// work since, so a later finish is a new one. A success waiting for its
+// subsessions is no finish yet.
 func runFinish(run *domain.Run, prev string) (key, body string, ok bool) {
 	if run.Status == domain.RunCompleted && strings.HasPrefix(prev, "reported|live|") {
+		if run.OpenSubsessions > 0 {
+			return "", "", false
+		}
 		return prev, "Agent reported done", true
 	}
 	switch run.Status {
@@ -453,7 +485,7 @@ func runFinish(run *domain.Run, prev string) (key, body string, ok bool) {
 			return "completed|" + changedAt(run), "Completed", true
 		}
 	}
-	if run.Status != domain.RunCompleted && (!run.Status.Live() || run.Activity != domain.ActivityFinished) {
+	if run.Status != domain.RunCompleted && (!run.Status.Live() || run.Activity != domain.ActivityFinished) || run.OpenSubsessions > 0 {
 		return "", "", false
 	}
 	key = "reported|"

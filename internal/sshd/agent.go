@@ -152,7 +152,22 @@ func (s *Server) ListAgents(ctx context.Context, member, account domain.MemberID
 			if err != nil {
 				return protocol.AgentInfo{}, fmt.Errorf("check agent %q login: %w", profile.Name, err)
 			}
+			// CheckSharedLaunch checks the default login. The picker selects
+			// an account, not a login: an automatic added login can serve it.
+			if profile.Name == "claude" && (shared == scheduler.SharedLoginMissing || shared == scheduler.SharedLoginUnavailable || info.LoginBlocksLaunch) {
+				login, loginErr := s.cfg.Runs.StartLogin(ctx, "", member, account, profile.Name, domain.LaunchMode(info.DefaultMode), domain.PermissionDefault)
+				if loginErr != nil && !errors.Is(loginErr, permissions.ErrDenied) {
+					return protocol.AgentInfo{}, fmt.Errorf("check shared %q logins: %w", profile.Name, loginErr)
+				}
+				if login.Added() {
+					info.LoginFound, info.LoginProblem, info.LoginBlocksLaunch = new(true), "", false
+					return info, nil
+				}
+			}
 			info.LoginMissing = shared == scheduler.SharedLoginMissing
+			if info.LoginMissing && info.LoginFound != nil {
+				*info.LoginFound = false
+			}
 			info.OwnAccountOnly = shared == scheduler.SharedOwnDefinitionOnly
 			if shared == scheduler.SharedLoginUnavailable {
 				info.Unavailable = refusal
@@ -200,7 +215,7 @@ func (s *Server) ListAgents(ctx context.Context, member, account domain.MemberID
 // describeAgent describes a launch by member on account. A member's own
 // definition runs only on their own account, so it has no install command.
 func (s *Server) describeAgent(member, account domain.MemberID, profile harness.Profile, source, executable string) (protocol.AgentInfo, error) {
-	builtin := source == "shipped" && !s.cfg.Runs.AgentOverridden(profile.Name)
+	nativeSide := source == "shipped" && len(profile.SideQuestionArgs) > 0 && !s.cfg.Runs.AgentOverridden(profile.Name)
 	info := protocol.AgentInfo{
 		Name:                   profile.Name,
 		DisplayName:            profile.Label(),
@@ -209,9 +224,9 @@ func (s *Server) describeAgent(member, account domain.MemberID, profile harness.
 		Source:                 source,
 		Enhanced:               string(profile.EnhancedSupport()),
 		Switchable:             profile.Capabilities.ModeSwitch,
-		SideQuestions:          builtin && len(profile.SideQuestionArgs) > 0,
-		StandardSideQuestions:  builtin && len(profile.SideQuestionArgs) > 0,
-		AssistantSideQuestions: builtin && len(profile.SideQuestionArgs) == 0,
+		SideQuestions:          nativeSide,
+		StandardSideQuestions:  nativeSide,
+		AssistantSideQuestions: !nativeSide,
 		DefaultMode:            string(domain.LaunchTUI),
 		EnhancedDefault:        profile.Capabilities.EnhancedDefault,
 		EffortLevels:           profile.EffortLevels,

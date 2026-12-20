@@ -33,8 +33,10 @@ When the `main` shell exits, the environment stops, and opening it starts the
 same sandbox again. Each open replays the tab's scrollback and the terminal
 modes its program turned on, such as mouse reporting, so a full-screen program
 keeps working. A new shell keeps the scrollback but starts with those modes off
-and on the normal screen. If a program killed under a running shell leaves
-mouse movement printing text at the prompt, run `reset`.
+and on the normal screen. In new environments the default shell turns off
+mouse reporting when the prompt returns, even if a program was killed.
+If moving the mouse still prints text in an older environment or with a
+custom prompt, run `reset`.
 
 To stop the environment and every tab process, select **Stop environment…**
 or run `cloudfield terminal stop` on your computer.
@@ -101,6 +103,10 @@ it, does not give you input.
   again once nobody controls the session.
 - Phones and other members start as read-only mirrors. Tap or click **Take control**
   to type, and **Release** to go back to watching.
+- In **Chat**, clicking or tapping the message box or starting to type takes
+  control if nobody has it. Tabbing to the box doesn't ask for control.
+  If another person controls the session, you can still send a suggestion
+  without asking them to give up control.
 - A second tab of your own is a different client, not a second writer. The
   toolbar reads **Your other tab controls**; its tooltip says since when.
 - `cfd attach <session>` asks for control. `cfd attach --read-only <session>`
@@ -123,8 +129,15 @@ If a controller disconnects, its lease is held for 15 seconds. Only the same
 tab can reclaim it in that time. After that, anyone with permission can take it.
 
 The session owner or an admin can turn on protection. It immediately removes the
-current controller and cancels every queued message. While protected, other
-members cannot message the session.
+current controller and cancels every message of another member that the agent
+has not taken yet, wherever it waits: for the member in control, behind the
+running turn, or for the session's sandbox, agent or conversation. Each reads
+**Cancelled**, with why, as soon as protection is on; a message the agent
+already took reads **Sent**. Messages already waiting from someone who may
+steer the protected session, an admin or its owner with the collaborator role,
+stay waiting. They reach the agent unless their sender can no longer steer it
+when the agent takes them. While protected, only an admin or the owner with
+the collaborator role can send the session a new message.
 
 While you control a [subsession](teams.md#subsessions), mail from its parent waits
 and shows as `held`; it is delivered when you **Release** or leave the session
@@ -158,10 +171,11 @@ sandbox**, or **Sandbox starting** while one is built, alone: no
 controller and no control button. Above the terminal, a session with no
 sandbox shows the row **No sandbox since <time>** with **Resume**, which
 starts a new one on its branch; a key typed in the terminal starts one too,
-unless the session is paused, its last start failed, or its sandbox was
-removed at its [disk limit](failure-handling.md#disk-limit-per-session),
-which shows the row **Sandbox removed at its disk limit** instead. Without permission to steer, the line under the
-toolbar reads **You can watch this session but not type in it.**
+unless the session is paused or its last start failed. If the
+server [kept the checkout](failure-handling.md#a-kept-checkout), choose
+**Resume** in the session header. It starts a new sandbox with that checkout
+instead of a fresh copy of the branch. Without permission to steer, the
+line under the toolbar reads **You can watch this session but not type in it.**
 
 The **Tools** menu has **Find**, **Smaller text**, **Larger text**, **Reset
 text size** (on a phone, **Fit to width** in its place), **Copy selection**, **Copy screen**, **Paste** and **Upload
@@ -181,19 +195,35 @@ Talk to the agent in the **Chat** view's composer. Press **Enter** or
 eight files per message. Drop files over the conversation or composer to
 attach them.
 
+**People watching can see your draft** before you send it, including text
+already in the message box when they join. Only people watching this session
+can preview it. Don't put secrets in the box. Previews exclude attachments,
+`/btw` side questions, drafts over 64 KiB and text typed directly into the
+terminal. They don't enter the conversation history or go to the agent.
+
+Up to three drafts appear above the box beside their authors' avatars. Each
+shows up to three lines around the latest edit. A light sweeps across the
+text while the author types. Click a preview to read the whole draft, then
+click again to collapse it. Open the group of avatars to read more drafts.
+**Hide** moves a preview into that group just for you. Use **Show** in the
+group to pin any draft above the box. If three are pinned, the last moves
+into the group. If someone writes in two tabs, their latest edit takes
+precedence. Sending or clearing a draft removes its preview.
+
 - A message from the current controller reaches the agent's terminal at once
   (**Sends to the agent's terminal.**), also while the controller's dashboard
   reconnects, as it does when the message wakes a sleeping session. The owner
   of an uncontrolled session takes the lease first, then sends. A message you
   send without the lease, from the assistant, `cfd message` or a connector,
   also arrives at once while you are the controller, reconnecting or not.
-- A message from anyone else waits 45 seconds (**Delivers in 45 s unless the
-  controller decides sooner.**). It shows in the chat with a border in the
-  sender's color that empties clockwise as the 45 seconds run out. Under it the
-  controller gets **Deny** and **Approve**. While nobody controls the session,
-  anyone else who may steer gets **Take control to decide**, as you do on a
-  device other than the one you control it from. **Details → Needs you**
-  lists it too.
+- A message from anyone else waits 45 seconds. In Chat, a border in the
+  sender's color counts down on other people's messages. If nobody controls
+  the session, or you control it on another device, click **Take control to
+  decide** under the message. An active tab on another device gets a request
+  to hand over control. Once you have control, you can **Approve** or
+  **Deny** it right away, even if you sent it yourself. The same choices
+  appear in **Details → Needs you**. Taking control alone doesn't send the
+  message. Without a decision, it goes to the agent when the countdown ends.
 - The row ends as **Sent**, **Not sent**, **Delivery uncertain**, **Denied** or
   **Cancelled**. **Sent** means the terminal accepted the write, not that the
   agent read it.
@@ -211,9 +241,11 @@ attach them.
   there, it would become the answer. The row, the composer,
   `cfd message` and the Slack bot give the reason, `agent prompt was
   not sent: the agent is waiting for an answer in its terminal; answer it
-  there, then send the message again`. A message refused as you send it stays
-  in the composer as your draft. One that waited for the controller is refused
-  when it is approved or comes due, and its text stays only in its row. If
+  there, then send the message again`. The server checks this again right
+  before it types the message. A message refused as you send it stays
+  in the composer as your draft. One that waited for the controller or for
+  the agent to run is refused when it would be typed, and its text stays only
+  in its row. If
   Claude Code's report of an answer is lost, its terminal shows no question
   and messages stay refused until its main agent finishes a turn: type the
   message into the terminal to start one. A turn you interrupt, or one that
@@ -221,11 +253,39 @@ attach them.
   A prompt the agent does not report still gets the message typed into it:
   Claude Code's permission prompts, and every prompt of an agent without
   [status reporting](harnesses.md#status-reporting).
-- Standard Codex takes the message through its app-server instead, as a new
-  turn when idle or a steer added to the running turn
+- Standard Codex that Cloudfield starts on its app-server, a managed Codex
+  session, takes the message through that connection instead, as a new turn
+  when idle or a steer added to the running turn
   ([Codex](harnesses.md#codex)). **Sent** then means Codex accepted it.
+  After the start command, a chat message reaches a managed Codex session
+  only through Codex's own connection, to the one main conversation
+  Cloudfield can identify there; when it cannot identify exactly one, the
+  message is refused. Chat is never typed into the terminal. A subagent's
+  thread or a side chat is not a main conversation, and one whose last turn
+  failed still is. With two conversations loaded, the message is refused,
+  never guessed. The row and
+  `cfd message` give the reason, `agent prompt was not sent: Cloudfield
+  could not identify one main Codex conversation in this session, because
+  Codex has none or more than one loaded; keep one conversation open in the
+  terminal, wait a minute after leaving another, then send the message
+  again`. A
+  message that waited for the agent or the sandbox, or that arrives while
+  the connected Codex is still loading its conversation, keeps waiting for up to
+  120 seconds from the agent's start, kept across a server restart, then
+  is sent through the connection
+  or reads **Not sent** with that reason. A send whose reply is lost reads
+  **Delivery uncertain**, not **Not sent**. Cloudfield's own wakes and
+  report reminders to the session follow the same rule. Codex keeps a
+  conversation you started with `/new` and left without sending anything
+  loaded for as long as it runs. While it is loaded beside another,
+  Cloudfield refuses messages to the session. To clear it, open `/agents`
+  in Codex and archive the untitled conversation, or exit Codex and start
+  it again in the terminal, then wait a minute.
 - **Send to agent** in the **Changes** view sends your diff comments as one such
   message.
+- **Annotate** on a retained capture sends your notes on it as one such
+  message ([Send notes on a capture](#send-notes-on-a-capture)), on a
+  server with the option `assistant-actions` on.
 - `cfd message <session-id> "<text>"` (or `-` for stdin) prints the receipt:
   `delivered`, `queued for the member in control` with when it is delivered,
   or the reason it was denied or not sent. `--attach <path>` uploads a file from your computer and
@@ -249,11 +309,52 @@ attach them.
 A reported outcome leaves an interactive session open, so send a follow-up or type
 into its terminal. **Close** ends the session. Notes are for people only: the
 agent never sees them. Add one under **Details → Add a note for people on this
-session**.
+session**. If **Show older** fails, **Retry** asks for the same page of notes.
 
 Attachments (images up to 8 MiB, other files up to 64 MiB, eight per message)
 are stored under `$HOME/.aether/terminal-images/` and
 `$HOME/.aether/terminal-files/`, and the agent receives their path.
+
+### Send notes on a capture
+
+This is part of the server option `assistant-actions`
+([What the Assistant does on a card](assistant-actions.md)); with it off,
+**Annotate** does not show. A capture is a screenshot of a terminal or the app browser; once retained,
+it is listed under **More** > **Captures…**. Open the packet and press
+**Annotate** in the capture's header row, beside its source and time. In **Notes on this capture**, click (on a
+phone, tap) the picture to place a numbered pin and write what is wrong
+there; a press that moves places none, so on a phone a swipe pans a
+zoomed picture. **Add pin** places one at the centre of the part of the
+picture in view, or beside a pin already there. A new pin's note takes
+the focus; on a phone it scrolls into view first. Drag a pin, or focus it and use the arrow keys (Shift moves 10
+pixels), to move it, and press **Delete** or **Remove** to take it off. Add a
+**Note for the session** if you like, then press **Send to session**. The
+session gets one message from you:
+
+```text
+1. At x=<x>, y=<y>: <note>
+<note for the session>
+On capture <id> (evidence packet <id>, <width>x<height>, captured <time>, terminal <id>).
+```
+
+The terminal is named only for a capture of one. The message carries
+what the server wrote and what you typed, never the captured page's
+address. Coordinates are pixels of the capture, from its top left. The
+dialog then says what reached the session, with **Open session**: **Sent to
+<session>**, or **Queued for <session>** while the agent's turn runs, at
+the foot of the dialog with **Close**, the notes read-only; or
+**Delivery uncertain** with the reason, when the session may have it, so
+check before sending again. Uncertain notes keep that result, and post
+once, even after edits you undo. **Not sent** with the reason keeps your
+pins, and **Send to session** tries again as a new message. While notes
+send, the dialog stays open and nothing in it changes. The server refuses, and the
+dialog shows the refusal with your pins kept: more than 20 pins, an empty
+pin note or one over 500 bytes, a note for the session over 2,000 bytes,
+neither a pin nor a note, a pin outside the picture, a capture not retained
+in this session (`run.capture.feedback: capture <id> is not retained in
+this session`), an ended session, and anyone who may not message the
+session. Only a person sends notes this way; the Assistant and connectors
+cannot.
 
 ## When the agent exits
 
@@ -337,7 +438,8 @@ queued behind each other can.
 
 While the agent is not running, nothing is typed: a message is answered as
 queued, wakes nothing, and reaches the agent, in the order
-sent, once it runs; `cfd message` prints `queued until its agent runs` with
+sent, once it runs, unless the agent then waits for an answer in its
+terminal ([Messages and notes](#messages-and-notes)); `cfd message` prints `queued until its agent runs` with
 the reason and the commands, and the chat marks it **Waits for the agent**.
 A server restart keeps it waiting. If the session closes first, the message
 reads **Not sent**: send it again. **Take back** on your own waiting message
@@ -433,6 +535,10 @@ keep driving a shell you only read.
 - When the agent or a teammate controls it, the toolbar names them beside
   **Take control**. **Take control of this shell?** asks first. The agent can
   take a free shell but never one from a person.
+- Your Assistant takes a free shell only while it runs a card you approved,
+  for at most 2 minutes, and the toolbar reads **The Assistant controls this
+  shell.** **Take control** ends the card's steps
+  ([assistant-actions.md](assistant-actions.md#session-terminals)).
 - **Release** releases only that shell. Leaving the Terminal view releases it
   for you. Switching tabs or closing the page lets it lapse after 15 seconds.
 
@@ -695,6 +801,25 @@ lines it left out. It exits when the session ends.
 `cfd sessions <session-id>` shows how to answer a pending request. A
 Standard session has no conversation to follow, so `--follow` is refused
 there; `cfd attach <session-id> --read-only` watches its terminal.
+
+### Saved VM console
+
+After a VM stops unexpectedly, its session owner can read the last 64 KiB
+of the serial console for up to 7 days, even after starting a new sandbox:
+
+```sh
+cfd logs <session-id> --console
+cfd logs <session-id> --console --limit 50
+```
+
+`--limit` selects the last lines. This is a saved log, not a live stream:
+`--follow` does not apply. The next lost VM replaces it. Deleting the
+session removes it. A Docker sandbox has no VM console. If no console is
+available, [check the recorded cause](failure-handling.md#why-a-session-stopped)
+with `cfd sessions <session-id>`. Treat console output as private: programs
+in the guest can write to it.
+
+### Export a session
 
 **Export session** in a session's **More** menu downloads
 `<session-id>.md` for a live, finished or failed session: a header (title,

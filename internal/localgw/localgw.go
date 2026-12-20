@@ -42,8 +42,9 @@ func validForwardTarget(target string) bool {
 }
 
 type Config struct {
-	Port    int
-	Backend Backend
+	Connections bool
+	Port        int
+	Backend     Backend
 	// Static is the built SPA; nil means the embedded web/dist.
 	Static fs.FS
 	// CLI is the saved link config the /local/v1 verbs operate on.
@@ -110,18 +111,24 @@ func New(cfg Config) (*Gateway, error) {
 	g := &Gateway{
 		cfg:     cfg,
 		local:   newLocalState(cfg),
-		verbs:   localVerbsFor(cfg.Packaged != ""),
+		verbs:   localVerbsFor(cfg.Packaged != "", cfg.Connections),
 		token:   token,
 		exit:    make(chan struct{}),
 		rebuild: newRebuildState(),
 		ctx:     ctx,
 		cancel:  cancel,
 	}
+	ws := []string{"events", "attach", "acp", "assistant", "terminal", "dev/browser"}
+	preview, _ := cfg.Backend.(previewBackend)
+	enablePreview := preview != nil && cfg.Packaged == ""
+	if enablePreview {
+		ws = append(ws, "dev/preview")
+	}
 	core, err := webgate.New(webgate.Config{
 		Authorize: g.authorize,
 		Capabilities: protocol.GatewayCapabilities{
 			Gateway:   "local",
-			WS:        []string{"events", "attach", "acp", "assistant", "terminal", "dev/browser"},
+			WS:        ws,
 			Local:     g.verbs,
 			FreshPort: cfg.Port == 0,
 		},
@@ -132,6 +139,9 @@ func New(cfg Config) (*Gateway, error) {
 		return nil, err
 	}
 	g.core = core
+	if enablePreview {
+		core.HandleFunc("GET /ws/dev/preview", g.handlePreview(preview))
+	}
 	core.HandleFunc("POST /local/v1/{verb}", g.handleLocal)
 	// 405 like the core's own routes, not the core's 404.
 	core.HandleFunc("/local/", func(w http.ResponseWriter, _ *http.Request) {
@@ -228,6 +238,9 @@ func (g *Gateway) requestExit(code int) {
 // Close is safe before Start and safe to call twice.
 func (g *Gateway) Close() error {
 	g.cancel()
+	g.local.mu.Lock()
+	g.local.endPickups()
+	g.local.mu.Unlock()
 	g.local.forward.Close()
 	g.local.notices.CloseIdleConnections()
 	backendErr := g.cfg.Backend.Close()

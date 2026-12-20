@@ -92,6 +92,15 @@ export interface AttentionRequest {
   url?: string
   /** The ACP kind of the tool call a permission request is about, such as `execute` or `switch_mode`; absent from older servers. */
   tool_kind?: string
+  /** Set by the server on a carried session's request to its person (internal/carry): its options are the answers. */
+  carry?: boolean
+  /** A carried session's request's kind (internal/carry RequestKind), such as `merge` or `unconfined_start`. */
+  carry_kind?: string
+  /** A start request's title in parts, on a person's own read: the question, why the session cannot start carried, and
+   * the error of the start allowed before, which is text from git or a tool. */
+  carry_question?: string
+  carry_reason?: string
+  carry_failed?: string
 }
 
 /** In the order the server checks a session, as internal/protocol/attention.go lists them. */
@@ -107,7 +116,10 @@ export type AttentionKind =
   | 'ready'
   | 'failed'
   | 'ended'
+  | 'checkout-kept'
+  | 'checkout-refused'
   | 'ask'
+  | 'assistant_card'
 
 /**
  * A question a session asked its owner (an `ask` item), answered with `question.answer` by option id or in words.
@@ -133,12 +145,16 @@ export interface AttentionQuestion {
   to_parent?: boolean
   /** The viewer may answer it now; on a defaulted question, only when the server would admit a late answer. */
   answers?: boolean
+  /** The option, or 'none', the viewer's own Assistant recommends at this version. */
+  recommends?: string
   /** The session's checkout now; empty while the server cannot read it soundly. */
   current_revision?: string
   /** The checkout at current_revision has uncommitted changes. */
   current_dirty?: boolean
   /** Set while new pictures were asked for this version, by anyone. */
   pictures_requested?: { at: string; by_name: string }
+  /** Why the viewer's Assistant level did not answer it alone, from their waiting Assistant card that would. */
+  not_alone?: string
 }
 
 /** The checkout a person saw a decision against when confirming: the list's current_revision and current_dirty. */
@@ -226,6 +242,8 @@ export interface AttentionItem {
   request?: AttentionRequest
   message?: { id: string; body: string; from?: string }
   question?: AttentionQuestion
+  /** On an `assistant_card` item: the waiting card, whose title is `title` and whose target is `reason`. */
+  card?: { id: string; expires_at: string; not_alone?: string }
 }
 
 export interface RunInputRespondResult {
@@ -251,7 +269,7 @@ interface WaitObserved {
   run_status?: string
 }
 
-export type CloseWarningKind = 'protected' | 'pull_request' | 'unmerged_work' | 'messages' | 'awaited' | 'subsessions'
+export type CloseWarningKind = 'protected' | 'pull_request' | 'unmerged_work' | 'messages' | 'awaited' | 'subsessions' | 'unpublished'
 
 export type CloseOutcome = 'merged' | 'abandoned' | 'completed'
 
@@ -277,6 +295,34 @@ export interface RunCloseCheck {
   /** When the run's status, reason or activity last changed; absent from older servers. */
   idle_since?: string
   error?: { code: number; message: string }
+}
+
+/** One of the caller's sessions in Finished: review, from `run.review_finished`: left out while it has warnings or an error, unless acknowledged. */
+export interface RunReviewFinished {
+  run_id: string
+  workspace_id?: string
+  title?: string
+  status_seq: number
+  warnings: CloseWarning[]
+  /** What closing it despite its warnings acknowledges, one entry for each; send it back as shown. */
+  acknowledge?: string[]
+  error?: { code: number; message: string }
+  closed?: boolean
+  /** Closed, with its end still running. */
+  ending?: boolean
+}
+
+/** One session for `run.review_finished` to close, as its check showed it: `acknowledge` is the row's, for the warnings closed anyway. */
+export interface ReviewFinishedClose {
+  run_id: string
+  status_seq: number
+  acknowledge?: string[]
+}
+
+/** `others` counts the sessions of other members in the group, never included. */
+export interface RunReviewFinishedResult {
+  runs: RunReviewFinished[]
+  others: number
 }
 
 /** One item version, or with `session` one session, a context pack named (`knowledge.delivery`, docs/knowledge.md). */
@@ -422,6 +468,51 @@ export interface PublishRefusal {
   kept?: boolean
 }
 
+/** A carried tree's mark, as `assistant.carry.set` writes it. */
+export type CarryMark = 'carried' | 'ask_first' | 'taken_over'
+
+/**
+ * A session's carried state, sent to its owner only. `reason` says why a carried session is in `fallback`; `lifted_at`
+ * is when its tree was let merge; `version` is the mark's, 0 for none. `pre_setup` marks a live root session no mark
+ * carries that started before setup.
+ */
+export interface RunCarryState {
+  mode: 'confined' | 'fallback' | 'off'
+  reason?: string
+  lifted_at?: string
+  liftable?: boolean
+  mark?: CarryMark
+  version: number
+  pre_setup?: boolean
+  /** A live root session no mark carries, started after setup where the launch rule carries the owner's launches now. */
+  ordinary?: boolean
+  /** Sent while the server carries no session, for one that started as a carried session and still runs as one. */
+  still_carried?: boolean
+  /** The sessions of the tree below its root, which its mark covers too. */
+  subsessions?: number
+  /** Set while a Pause holds for the owner's Assistant: their own, the workspace's or the server's. */
+  paused?: boolean
+  /** Each Pause that holds, in this order. */
+  paused_by?: ('own' | 'workspace' | 'server')[]
+  /** The name of the workspace whose Pause holds. */
+  paused_workspace?: string
+  paused_elsewhere?: boolean
+  /** The session's newest sandbox started unconfined: it runs with the owner's GitHub login. */
+  unconfined?: boolean
+  /** Why the caller cannot change the mark now; absent when they can. */
+  locked?: string
+  /** The call came with no signed-in device: carry.lift refuses it, as locked says. */
+  no_device?: boolean
+}
+
+/** `assistant.carry.set`'s and `assistant.carry.adopt`'s answer for one session. */
+export interface RunCarry {
+  run_id: string
+  root_run_id: string
+  mark?: CarryMark
+  version: number
+}
+
 export interface Run {
   id: string
   /** Identifier of the Linear issue the run works on, such as ENG-123. */
@@ -449,6 +540,8 @@ export interface Run {
   child_purpose?: string
   /** A detached child keeps its lineage but no longer counts toward its parent. */
   detached?: boolean
+  /** Attached subsessions not ended yet: queued, starting or live in any state. A reported success waits for them before it reads Finished: review. */
+  open_subsessions?: number
   /** The run's own child-run setting; absent follows the owner's. */
   children?: RunChildrenSetting
   task: string
@@ -513,8 +606,12 @@ export interface Run {
   wait_conditions?: WaitCondition[]
   /** Last run.status reason, sanitized like the event payload. */
   reason?: string
+  /** Only on run.get. Evidence is private transcript text, not a status reason. */
+  last_interruption?: { at: string; reason: string; evidence?: string; console_until?: string }
   /** Decorated by the gateway from the scheduler; absent on legacy servers. */
   paused?: boolean
+  /** A person's Resume of the session waits for a free awake session; a pause stops the wait. */
+  resume_waiting?: boolean
   /** When idleness stopped the live session's container or saved its VM; absent while it is awake. */
   asleep_since?: string
   /** The sleeping session's VM keeps every process, which a wake brings back. */
@@ -541,6 +638,10 @@ export interface Run {
   cleanup_pending?: boolean
   /** The branches Cloudfield has not published, of a session that has ended or whose sandbox is `none` or `ending`. */
   publish_refusals?: PublishRefusal[]
+  /** An open session's diff that a refusal of its checkout's objects stopped, since that refusal began: a check past its ceiling or a cut-short loose object, never one that runs or waits to run again. */
+  checkout_refused?: NotCurrent
+  /** Sent to the session's owner only, while the server carries sessions. */
+  carry?: RunCarryState
   /** Holder of the run's control lease; '' means nobody, absent on older gateways. */
   controller_member_id?: string
   /** Latest holder of that lease, the current one included; absent until someone has held it since the server started, and on older gateways. */
@@ -552,6 +653,8 @@ export interface Run {
   /** The owner's answer to a reported success; absent on older gateways. */
   review?: RunReview
   review_changed_at?: string
+  working_branch?: string
+  start_pr?: BranchPR
   base_commit?: string
   base_branch?: string
   base_source?: string
@@ -577,24 +680,23 @@ export interface RunSandbox {
   ended_before?: RunStatus
   /** The sandbox's size at the server's last measure; absent before one and while it has none. */
   disk?: RunDisk
-  /** While `releasing` or `none`, a removal only a person's Resume undoes: `disk`, at its disk limit. Once `none`, `error` holds the size it reached and the limit, or that it held too many files to measure. */
-  released_for?: 'disk'
 }
 
 /**
- * What a sandbox takes of the server's disk, in bytes. `limit_bytes` is absent on a server with no limit.
- * `allowance_bytes` is set for a sandbox that started over the limit, such as with a kept checkout: it is removed only if
- * it grows past that. Over the limit without one, it is removed when it next sleeps.
+ * What a sandbox takes of the server's disk, in bytes. `limit_bytes` and `bound_bytes` are absent on a server with no
+ * limit. `allowance_bytes` is set for a sandbox that started over the limit, such as with a kept checkout, which may keep
+ * that size. `bound_bytes` is where the sandbox's writes fail: the limit, or a little past the allowance.
  */
 export interface RunDisk {
   bytes: number
   limit_bytes?: number
   allowance_bytes?: number
+  bound_bytes?: number
   parts: RunDiskParts
   measured_at: string
 }
 
-/** `bytes` by part: a container's writable layer is `root`, its /tmp `data`. `memory` is a VM's saved memory; `base`, a checkout base no other sandbox uses, is not in `bytes`. */
+/** `bytes` by part: a container's writable layer is `root`, its /tmp `data`. Neither `memory`, a VM's saved memory, nor `base`, a checkout base no other sandbox uses, is in `bytes`. */
 export interface RunDiskParts {
   root?: number
   data?: number
@@ -623,12 +725,39 @@ export interface RecordedPullRequest {
 }
 
 export interface RunRepo {
+  working_branch?: string
   workspace_id: string
   name: string
   path: string
   branch: string
   base_branch?: string
   primary: boolean
+}
+
+export interface BranchPR {
+  number: number
+  title: string
+  head_branch: string
+  base_branch: string
+  head_repository: string
+  repository: string
+}
+
+export interface WorkspaceBranches {
+  branches: { name: string; workspace?: boolean }[]
+  pull_requests?: BranchPR[]
+  next_page?: number
+  error?: string
+}
+
+export interface SavedBranch {
+  branch: string
+  commit: string
+}
+
+/** The actual checkout, not the server branch used by cloudfield pull. */
+export function workingBranch(run: { working_branch?: string; branch?: string }): string {
+  return run.working_branch || run.branch || ''
 }
 
 export interface Workspace {
@@ -1229,7 +1358,8 @@ export interface RoomMessage {
   decided_by?: string
   decided_at?: string
   delivered_at?: string
-  agent_delivery?: 'queued' | 'delivered'
+  /** `taken`: handed to the agent, which has not accepted it yet. */
+  agent_delivery?: 'queued' | 'taken' | 'delivered'
   /** When the agent's running turn began, on a steer queued behind it for ten minutes or more. */
   behind_turn_since?: string
   /** Set on a steer the agent's session holds behind its running turn when the agent can take it into that turn. */
@@ -1390,6 +1520,8 @@ export interface RunStatusPayload {
   finish_unopened?: boolean
   review?: RunReview
   review_changed_at?: string
+  /** While the session is held for its owner, when the hold began: the age a person reads for its status. */
+  held_since?: string
 }
 
 export interface RunReviewPayload {
@@ -1443,6 +1575,9 @@ export interface RunSleepPayload {
   sandbox?: RunSandbox
   /** Only the sandbox's measured size is new: nothing woke or fell asleep. */
   reread?: boolean
+}
+export interface RunResumeWaitingPayload {
+  waiting: boolean
 }
 export interface RunProtectedPayload {
   protected: boolean
@@ -1583,6 +1718,7 @@ export interface FileDiffStat {
 }
 
 export interface RunDiffPayload {
+  working_branch?: string
   /** The extra repo's workspace ID, absent for the run's own checkout. */
   repo?: string
   files: FileDiffStat[]
@@ -1615,6 +1751,8 @@ export interface NotCurrent {
   error: string
   /** The error a session's VM reported for its failed snapshot, as plain text. */
   reported?: string
+  /** The failure is a refusal of the checkout's objects that only a person ends. */
+  refused?: boolean
 }
 
 /**
@@ -2757,6 +2895,46 @@ export interface ServerLiveSessionLimit {
   most_live: number
 }
 
+/** The settings for sessions awake at once, from
+ * internal/protocol/run_limits.go. 0 keeps what the server does without
+ * the setting. */
+export interface AwakeSettings {
+  max_awake_sessions: number
+  max_waiting_starts: number
+  start_wait_seconds: number
+  cpu_floor: number
+  host_cpu_reserve: number
+  session_slice_weight: number
+  max_spares: number
+  start_brakes: boolean
+}
+
+/** server.awake_settings: `effective` has each default filled in, `awake`
+ * is the sessions awake now and `cores` what the CPU floor divides: the
+ * server's physical cores, or with `cores_are_threads` its logical CPUs. */
+export interface ServerAwakeSettings {
+  settings: AwakeSettings
+  effective: AwakeSettings
+  /** What `effective` would be with nothing saved: what an empty field leaves in force. */
+  defaults: AwakeSettings
+  awake: number
+  cores: number
+  cores_are_threads?: boolean
+  /** The operator owns the settings: `effective` is what to show, and a set is refused. */
+  managed?: boolean
+  /** The most new sessions that may begin in each window before `start_brakes` holds an unattended one, on or off. */
+  start_limits: { minute: number; hour: number; day: number }
+}
+
+/** server.awake: the awake sessions the caller may read, the one awake
+ * longest first, and the rest counted by owner. `limit` 0 is no limit. */
+export interface ServerAwake {
+  awake: number
+  limit: number
+  holding: { run_id: string; title: string; owner: string; working: boolean; may_pause: boolean }[]
+  others: { owner: string; count: number }[]
+}
+
 /** server.capacity, from internal/protocol/capacity.go: the one machine the
  * server runs on. A failed measurement leaves its figures zero and sets its
  * error. */
@@ -3563,6 +3741,30 @@ export const resumeBackgroundFeature = 'resume-background'
 
 /** The `server.info` feature of a server that serves run.discard and marks a refusal whose checkout it keeps with `kept`. */
 export const discardFeature = 'discard'
+
+/** The `server.info` feature of a server that parks a checkout it could not verify and serves run.parks to the session's own member. */
+export const parkedCheckoutsFeature = 'parked-checkouts'
+
+/** One checkout the server keeps whole as a raw disk image. `manifest` names the exact image; an action sends it back. */
+export interface ParkedCheckout {
+  checkout: string
+  /** The extra repository's name; absent for the session's own. */
+  repo?: string
+  manifest: string
+  size: number
+  sha256: string
+  at: string
+  reason: string
+  /** False for an image no reader could open: Resume then starts from the session's branch. */
+  readable: boolean
+}
+
+/** What run.parks answers: the parked checkouts of a session with no sandbox, and a release that waits on a park that did not finish. */
+export interface RunParks {
+  parked: ParkedCheckout[]
+  /** `reason` is the server's own error for the park that did not finish, safe to show the session's member. */
+  incomplete?: { retry_at?: string; retrying?: boolean; reason?: string }
+}
 
 /** The `server.info` feature of a server whose run.release frees an open session's sandbox; an older one refuses an open session. */
 export const releaseFeature = 'release'

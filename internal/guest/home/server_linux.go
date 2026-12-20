@@ -193,8 +193,12 @@ func (s *server) resolve(p string) (*entry, syscall.Errno) {
 	}
 	e := &entry{share: sh, root: sh.fd, dir: -1}
 	if sh.Subpath != "" {
+		resolve := uint64(unix.RESOLVE_BENEATH | unix.RESOLVE_NO_MAGICLINKS)
+		if sh.NoSymlinks {
+			resolve |= unix.RESOLVE_NO_SYMLINKS
+		}
 		fd, err := unix.Openat2(sh.fd, sh.Subpath, &unix.OpenHow{
-			Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_MAGICLINKS,
+			Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: resolve,
 		})
 		if err != nil {
 			return nil, errnoOf(err)

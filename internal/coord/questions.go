@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/memberevent"
@@ -189,7 +190,26 @@ func (s *Service) QuestionRecord(ctx context.Context, from domain.RunID, p proto
 			rec.CheckoutObservedAt = q.AnswerCheckoutObservedAt.UTC().Format(time.RFC3339)
 		}
 	}
+	readQuestion(&rec, s.cfg.CarriedReads.Reads(carry.Viewer{Member: self.MemberID, Run: from}).Line(ctx, q.RunID))
 	return rec, nil
+}
+
+// readQuestion puts line, when not empty, in place of what the session that
+// asked rec wrote in it: its text, its options' labels and their pictures'
+// captions and alt text.
+func readQuestion(rec *protocol.QuestionAnswerRecord, line string) {
+	if line == "" {
+		return
+	}
+	rec.Text = line
+	for i := range rec.Options {
+		rec.Options[i].Label = line
+		pictures := slices.Clone(rec.Options[i].Pictures)
+		for j := range pictures {
+			pictures[j].Caption, pictures[j].Alt = line, line
+		}
+		rec.Options[i].Pictures = pictures
+	}
 }
 
 // mailWakes reports whether mail starts a turn in run, which coord.ask to
@@ -449,6 +469,7 @@ func (s *Service) RunQuestions(ctx context.Context, runs []domain.RunID, default
 // member's consent for restricted actions (the liaison plan's reply rule).
 // The answer binds to a.Version, or to version 1 of a question without
 // pictures when a.Version is 0; store.ErrQuestionChanged refuses another.
+// An answer with a.OpenOnly closes only an open question.
 func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*store.Question, error) {
 	q, err := s.Question(ctx, a.ID)
 	if err != nil {
@@ -490,8 +511,11 @@ func (s *Service) AnswerQuestion(ctx context.Context, a store.QuestionAnswer) (*
 	if q.State == protocol.QuestionDefaulted {
 		to = protocol.QuestionAnsweredLate
 	}
+	if to == protocol.QuestionAnsweredLate && a.OpenOnly {
+		return q, fmt.Errorf("question %s took its default; an answer a level's grant passed closes only an open question: %w", q.ID, store.ErrQuestionClosed)
+	}
 	c := store.QuestionClose{ID: q.ID, To: to, Answer: answer, Kind: kind, OptionID: a.OptionID, Version: version, Key: a.Key,
-		AnsweredBy: a.By, AnsweredThrough: a.Through, AnsweredDevice: a.Device, At: s.now(), Delegate: a.Delegate}
+		AnsweredBy: a.By, AnsweredThrough: a.Through, AnsweredDevice: a.Device, At: s.now(), Delegate: a.Delegate, ReadBy: a.ReadBy}
 	outOfDate, parentOutOfDate := "", ""
 	if kind == protocol.AnswerKindWords {
 		c.Words = a.Text

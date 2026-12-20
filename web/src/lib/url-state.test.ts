@@ -11,6 +11,13 @@ afterEach(() => {
 })
 
 describe('route in the query string', () => {
+  it('keeps a memory path with a version in the settings entry', () => {
+    for (const entry of ['procedures/release-checklist.md@2', ':quarantined', 'team/shop/']) {
+      const route: Route = { name: 'settings', params: { section: 'memory', entry } }
+      expect(routeFromQuery(routeQuery(route))).toEqual(route)
+    }
+  })
+
   it.each<[Route, string]>([
     [{ name: 'board', params: {} }, ''],
     [{ name: 'run', params: { runId: 'run_1' } }, 'run=run_1'],
@@ -25,6 +32,7 @@ describe('route in the query string', () => {
     [{ name: 'templates', params: { template: 'dep-audit' } }, 'page=templates&id=dep-audit'],
     [{ name: 'needs-you', params: { question: 'q-a1b2c3d4e5' } }, 'page=needs-you&id=q-a1b2c3d4e5'],
     [{ name: 'needs-you', params: { tab: 'history' } }, 'page=needs-you&tab=history'],
+    [{ name: 'needs-you', params: { request: 'carry-a1b2c3d4e5' } }, 'page=needs-you&request=carry-a1b2c3d4e5'],
   ])('writes %o as "%s" and reads it back', (route, text) => {
     expect(query(route)).toBe(text)
     expect(routeFromQuery(new URLSearchParams(text))).toEqual(route)

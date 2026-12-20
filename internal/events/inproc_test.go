@@ -625,7 +625,8 @@ func TestEphemeralEventsReachLiveSubscribersOnly(t *testing.T) {
 		t.Fatalf("subscribe: %v", err)
 	}
 	first := publish(t, b, statusEvent("w1", "r1", domain.RunRunning))
-	typing := publish(t, b, Event{WorkspaceID: "w1", RunID: "r1", ActorID: "m1", Payload: TypingPayload{}})
+	draft := TypingPayload{Text: "unsent draft", Idle: true}
+	typing := publish(t, b, Event{WorkspaceID: "w1", RunID: "r1", ActorID: "m1", Payload: draft})
 	if typing.Seq != 0 || typing.Type != TypeTyping {
 		t.Fatalf("typing event = seq %d type %s, want seq 0 type %s", typing.Seq, typing.Type, TypeTyping)
 	}
@@ -635,7 +636,7 @@ func TestEphemeralEventsReachLiveSubscribersOnly(t *testing.T) {
 	}
 
 	got := collect(t, live, 3)
-	if got[1].Type != TypeTyping || got[1].ActorID != "m1" || got[1].RunID != "r1" {
+	if got[1].Type != TypeTyping || got[1].ActorID != "m1" || got[1].RunID != "r1" || got[1].Payload != draft {
 		t.Fatalf("live subscriber got %+v, want the typing event between the status events", got[1])
 	}
 

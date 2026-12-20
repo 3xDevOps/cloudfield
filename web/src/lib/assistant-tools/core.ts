@@ -36,8 +36,8 @@ export const core: Record<string, ToolRow> = {
     phrase: { verb: ['Open', 'Opened', 'Opening'], object: (a, n) => `a pull request for session ${runName(a, n)}` },
     target: prTarget,
   },
-  // The question the answer_id names decides: an agent's or a teammate's.
-  aether_answer: { methods: ['run.input.respond', 'run.room.post'], phrase: runVerb(['Answer', 'Answered', 'Answering']) },
+  // The question the answer_id names decides: an agent's or a teammate's, or a session's question.
+  aether_answer: { methods: ['run.input.respond', 'run.room.post', 'question.answer'], phrase: runVerb(['Answer', 'Answered', 'Answering']) },
   aether_decide_approval: {
     methods: 'run.input.respond',
     phrase: { verb: ['Decide', 'Decided', 'Deciding'], object: (a, n) => `an approval for session ${runName(a, n)}` },
@@ -67,6 +67,8 @@ export const core: Record<string, ToolRow> = {
     },
   },
   aether_forget: { methods: 'assistant.forget', phrase: { verb: ['Forget', 'Forgotten', 'Forgetting'], object: () => 'a preference' }, target: () => null },
+  aether_my_memory_write: { methods: 'assistant.my_memory.write' },
+  aether_my_memory_retire: { methods: 'assistant.my_memory.retire' },
   aether_memory_add: {
     methods: 'memory.add',
     phrase: { verb: ['Add', 'Added', 'Adding'], object: (a) => (text(a.input.kind) ? `a ${text(a.input.kind)} note` : 'a note') },
@@ -97,7 +99,17 @@ export const core: Record<string, ToolRow> = {
     },
   },
   aether_close_session: { phrase: runVerb(['Close', 'Closed', 'Closing']) },
-  aether_mark_reviewed: { phrase: runVerb(['Mark', 'Marked', 'Marking'], ' reviewed') },
+  aether_mark_reviewed: {
+    methods: 'run.review',
+    phrase: {
+      verb: (a) => (a.input.action === 'later' ? ['Put off review of', 'Put off review of', 'Putting off review of'] : ['Mark', 'Marked', 'Marking']),
+      object: (a, n) => {
+        const name = runName(a, n)
+        const quoted = name ? `"${name}"` : 'the session'
+        return a.input.action === 'complete' ? `${quoted} complete` : a.input.action === 'not-yet' ? `${quoted} not finished` : a.input.action === 'later' ? quoted : `${quoted} reviewed`
+      },
+    },
+  },
   aether_my_preferences: { phrase: { verb: ['Read', 'Read', 'Reading'], object: () => 'your preferences' }, target: () => null },
 
   aether_list_sessions: { read: ['session list', 'session lists'] },

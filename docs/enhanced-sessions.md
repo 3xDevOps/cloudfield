@@ -73,7 +73,10 @@ scheduler: harness "custom" has no command for mode "acp"
 ```
 
 The launch returns once the session's sandbox runs, without waiting for the
-agent to start. A message sent while the agent starts is held: `run.inject`
+agent to start. If you pause before the first conversation opens, **Resume**
+reuses the agent if the server connected to its keeper during startup.
+
+The server holds messages sent while the agent starts. `run.inject`
 answers `outcome: "queued"`, the message reads **Queued**, and the agent gets
 the task first, then each held message in the order sent. If the agent does
 not start, each held message reads `not_sent` with the error that stopped it
@@ -103,7 +106,7 @@ which fails the turn with its own error, for example `Claude Code 2.1.287
 does not support this model; version 2.1.290 or newer is required. Run
 'claude update'`. A model you
 pick later from the composer menu becomes the session's recorded model and survives a
-reopen, a server restart and a switch to Standard. A model id Cloudfield cannot
+**Resume**, a server restart and a switch to Standard. A model id Cloudfield cannot
 store (whitespace, a leading `-`, or over 128 bytes) shows a **Model not
 recorded** notice.
 
@@ -113,7 +116,7 @@ option, so the first turn already runs at it. Copilot reads
 flag instead. If the agent rejects the effort or advertises no effort option,
 the Chat view shows an **Effort not set** error notice, and a Background session
 driven over ACP fails rather than run at the default. An effort you pick later
-from the composer menu becomes the session's recorded effort and survives a reopen
+from the composer menu becomes the session's recorded effort and survives a **Resume**
 and a switch to Standard, like the model.
 
 To change either on a running Enhanced session from a shell:
@@ -428,7 +431,13 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   launched ("3 subagents and 1 workflow · 2 running, 1 failed"). It appears
   with the first one and starts folded. Click it for one row each, running
   ones first, opened above it so the bar stays where you clicked, and click a row to open that subagent or workflow beside the
-  chat.
+  chat. Once the session finishes and every subagent and workflow succeeded,
+  open the work header in Chat to see them again.
+- With omp, one `task` call can start several subagents. Each appears when
+  it starts, not while it waits for a slot. Open its row for the assignment,
+  tool previews and any nested agents omp reported. A background agent’s
+  report shows its submitted result or the last lines of its reply, not a
+  full transcript.
 - Under it, in the same box, while the agent keeps a to-do list, a folded
   bar shows how many are done and the one in progress ("To-dos 2/5 Run the
   tests"). Click it for the whole list, scrolled to the one in progress. It
@@ -448,6 +457,35 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   error with **Retry**.
 - `Esc` in an empty composer moves focus to the timeline. `Esc` again leaves the
   session.
+
+### Pictures, diagrams and math
+
+Ask any Enhanced agent to include a screenshot in its reply, for example
+`![Desktop preview](sandbox:/tmp/desktop.png)`. Click or tap a picture to
+open it full size. Click again or pinch to zoom. If it fails, check the
+path in **Copy the reply**, then choose **Retry**.
+
+- Relative paths and `/workspace/…` read the session's current checkout.
+  For `/tmp/…`, you need permission to steer the session and use its login.
+  Temporary images must be regular PNG, JPEG, GIF or WebP files up to 8 MiB,
+  not links. If the session is asleep, choose **Resume** to load them.
+  Sessions started before the image reader was installed need a
+  new sandbox. Ask the agent to copy the file into the checkout and link it
+  there before closing: closing removes `/tmp`.
+- Pictures the agent sends directly as ACP image blocks stay with the
+  conversation. Anyone who can read the chat can see them. The same formats
+  and size limit apply, up to 64 distinct images or 128 MiB per session.
+- Web images load from their site. For a private picture, use a session
+  path instead of publishing it.
+
+Ask for a `mermaid` code block to see a diagram, or for LaTeX between
+`$…$` for inline math and `$$…$$` for a separate equation. Chat renders both
+locally. Choose **Expand** to zoom a diagram. **Show source** reveals the
+original diagram or block equation.
+Unfinished or unsupported diagrams stay as code. Tables, task lists and
+fenced code also work.
+
+### After a turn
 
 A success or failure report from the agent does not close the session: the
 timeline shows **Done** or **Failed**, and you can keep sending messages.
@@ -495,6 +533,9 @@ set the agent's mode, and its model and effort together (**Fable 5.2 / High**). 
 as **43%**, and turns the needs-you colour from 90%; click it for the breakdown, and for
 **Compact** when the agent has a `/compact` command.
 
+People watching this session can [preview your draft](terminal.md#messages-and-notes)
+while it's in the message box. Click a teammate's preview to expand it.
+
 An unsent message stays with its session across pages, mode switches and reconnects.
 Reloading the page discards it. While the agent reconnects, the composer keeps
 its shape and Send stays disabled until it is back; an empty box and Send's
@@ -509,9 +550,11 @@ retry is refused with the server's error.
 
 Steering, answering, interrupting and changing options need control of the session.
 The owner's desktop tab takes it when it first shows Chat and nobody holds
-it. Without control you still get **Send**, and the message waits for the
-controller as in a Standard session ([Messages and
-notes](terminal.md#messages-and-notes)). From a shell,
+it. Clicking the box or starting to type takes control if it's free. If
+another person controls the session, **Send** makes a suggestion without
+requesting control. If they release control while your suggestion waits,
+click **Take control to decide** under your message, then **Approve** to
+skip the rest of the 45-second wait. From a shell,
 `cfd interrupt <session-id>` stops the turn and
 `cfd session set <session-id>` changes the model or effort
 ([Launch an Enhanced session](#launch-an-enhanced-session)): they work while
@@ -520,8 +563,9 @@ it they fail with that member's name.
 
 **Attach files** adds files to the composer, at most eight: images up to 8 MiB,
 other files up to 64 MiB. Drop files over the conversation or composer to
-attach them. Images go to the agent as image content and other files as a path
-in the container. If the agent does not advertise image support, remove the
+attach them. Images go to the agent as image content. For other files, the
+agent gets the full path under `$HOME/.aether/terminal-files/`, outside the
+checkout. If the agent does not advertise image support, remove the
 image before sending.
 An image sent while the agent starts shows **Not sent** if the agent turns out
 not to take images. Images attached in **New session** go to the agent as the
@@ -539,10 +583,11 @@ notes](terminal.md#messages-and-notes)).
 
 ### Side questions
 
-`/btw <question>` asks the agent something while it works. `Enter`, `Mod+Shift+Enter`
-or **Ask** sends it beside the conversation, never into it: the agent keeps
-working, and neither the question nor the answer enters its conversation. The
-answer uses the conversation so far, without tools.
+`/btw <question>` asks about the session while the agent works. `Enter`,
+`Mod+Shift+Enter` or **Ask** sends it beside the conversation, never into it.
+For example, `/btw What changed and which tests failed?` can use recorded
+results without waiting for the agent to write a progress update. The answer
+cannot run tools or inspect the checkout.
 
 A **Side questions** panel opens on the right with the question and
 **Answering…**, then the answer and **Copy the answer**, or the error that stopped
@@ -558,7 +603,7 @@ still being answered." Side questions are not counted in the session's
 [Insights](insights.md#cost) cost.
 
 Use the dashboard composer in Standard or Enhanced sessions with any
-built-in agent. Typing in the terminal itself still goes to the CLI.
+agent, including a custom CLI. Typing in the terminal itself still goes to the CLI.
 Standard sessions use the agent's launch model or CLI default for native
 answers. Changing models inside the terminal does not update that choice.
 
@@ -566,17 +611,26 @@ answers. Changing models inside the terminal does not update that choice.
   use the adapter's copy even when there is no standalone `claude` on `PATH`.
 - oh-my-pi (19.2.0 or newer) and pi (1.1.0 or newer) answer in a separate
   process with tools disabled. Older versions cannot make the same guarantees.
-- With Antigravity, Codex, Copilot, Cursor, Gemini and OpenCode, review what
-  will be shared and choose **Ask my Assistant** each time. This uses your
+- With any other agent, including a server override, review what will be
+  shared and choose **Ask my Assistant** each time. This uses your
   own [Claude Code Assistant](assistant.md#first-use) and its sign-in, not
   the session's account. Start it with Claude Code first. Cancel keeps the
   draft and sends nothing. The answer is visible to everyone who can view
   the session, not just the person whose Assistant answered.
 
-Except for Claude Code's own saved conversation, the context is recent Chat
-text in Enhanced, or the task, recent sent messages and latest report in
-Standard, plus earlier side questions and answers. No raw terminal contents,
-attachments, thoughts or tool output are sent.
+Except for Claude Code's saved conversation, answers use earlier side questions
+and answers plus the following information:
+
+- **Enhanced:** recent Chat messages and the activity the agent reported:
+  plans, background and subagent work, the latest report and up to 20 recent
+  tool calls with paths, exit codes and excerpts of output and code changes.
+  Output and code can contain sensitive information. Only approve sharing
+  with your Assistant if it can receive that information.
+- **Standard:** the task, recent sent messages and latest report. Cloudfield
+  does not read the terminal to reconstruct work.
+
+Neither snapshot includes thoughts, attachments or terminal captures. Missing
+or incomplete results mean the answer may not cover everything the agent did.
 
 ## Permissions and input
 
@@ -647,15 +701,18 @@ repeat `run.inject` with the message's `idempotency_key` and `steer: true`.
 Nothing is sent unless the agent's session still holds the message queued, so
 the agent gets it once, in the turn or at its end. A room row the agent can
 take this way carries `behind_turn_steerable`. The repeat needs what a new
-steer needs now: **Steer** on the session, the session unprotected, and control
-of it, or no controller and being its owner. Like every `run.inject`, it first
+steer needs now: **Steer** on the session, which on a protected session only an
+admin or its owner with the collaborator role has, and control of it, or no
+controller and being its owner. Like every `run.inject`, it first
 wakes a sleeping or saved session; a message kept while the VM was saved is
 then delivered into the turn of the agent that picks it up. A member without
 **Steer** is refused like any message to the session. Otherwise, when the
-session is protected or the member does not control it, the session is paused
+member does not control the session, the session is paused
 or has not come back from the wake yet, or the agent does not support
 steering, the call sends nothing: it returns the message as stored, still
-queued, with the reason in `not_delivered`. If the steer itself fails,
+queued, with the reason in `not_delivered`. A message that protecting the
+session cancelled comes back as stored, cancelled, with no `not_delivered`.
+If the steer itself fails,
 the agent may have the message: it reads `uncertain` with the error and is not
 queued again. `cfd message` sends each call under a new key, so it
 cannot deliver a queued message now.
@@ -777,7 +834,7 @@ decides, so a right lost and given back meanwhile does not end it.
   covers it.
 
 A session's own on lasts until someone turns it off, the server ends it, or
-the session is closed, after which a reopened session follows a parent's
+the session is closed, after which a session brought back with **Resume** follows a parent's
 choice or your setting if one covers it; an ask survives closing, but not a
 turn-on of your setting while the session runs (above). Your setting lasts until you
 turn it off. Both are kept on the server, so they survive a server restart;
@@ -849,7 +906,7 @@ Standard session whose agent reports its turns. The reason tells you how it ende
 | `turn interrupted` | `needs-you` | The connection that ran the turn ended first, as after a server restart. Send a message to continue |
 | `turn ended: <stop reason>` | `needs-you` | Any other ACP stop reason, such as `max_tokens` or `refusal`. Send a message to continue |
 | `enhanced turn failed: <error>` | `failed` | The agent failed the prompt but stayed connected |
-| `enhanced session ended: <cause>` | `disconnected` | The adapter exited. Reopening the session clears it |
+| `enhanced session ended: <cause>` | `disconnected` | The adapter exited. **Retry Enhanced** starts it again and clears it |
 | `enhanced session failed: <error>` | `disconnected` | The adapter could not start or open the session, or the agent lost its session twice within 5 minutes |
 
 ### Background work
@@ -918,7 +975,9 @@ server read the target and, once the wake is more than 5 minutes old, to read
 it again ([coordination.md](coordination.md#calls-across-a-server-restart)), ending with
 `Report when this turn's work is done, then reply as text: aether_report, or /usr/local/bin/aether-internal report where you have no aether_report tool.`
 Mail that arrives during a turn waits until the turn ends; the agent is not
-told mid-turn. Messages that arrive together
+told mid-turn. A turn that shows no progress for 10 minutes while mail waits
+puts the session under Needs you
+([`message-behind-turn`](failure-handling.md#stalled)). Messages that arrive together
 share one prompt, and each set of new unread messages starts at most one turn,
 even a turn the agent refuses. A session that opens afterwards gets the prompt
 again.
@@ -1051,19 +1110,15 @@ again. If the agent loses the conversation again within 5 minutes, Cloudfield st
 adapter and the session parks with
 `enhanced session failed: the agent lost its conversation again within 5 minutes: ...`.
 
-When a signal kills the agent's process itself, as the kernel does with
-signal 9 when the session runs out of memory and as `pkill node` does,
-Cloudfield starts the agent again and restores the conversation the same way,
-with no **Retry Enhanced**. The **Agent killed** notice names the signal,
-and for signal 9 the session's memory limit when the session ran out of
-memory at that limit in the two minutes before. A kill by the host's own
-out-of-memory killer names no limit. The turn in flight ends with **Turn
-interrupted**, and its commands and background tasks are gone: send the
-message again. An agent killed within 5 minutes of such a restart or of a
-lost conversation is not restarted again, and the session parks with
-`enhanced session ended: the agent's ACP server exited with code <n>; ...;
-it was killed within 5 minutes of its last restart, so Cloudfield did not
-restart it again`. A Background session is not restarted.
+When a signal kills the agent but its sandbox stays up, Cloudfield starts
+it again and restores the conversation. **Agent killed** names the signal.
+**Agent exited** gives the exit code when no signal was reported. A code
+from 129 to 191 can stand for a signal, so it also triggers the restart.
+Cloudfield shows [what it could establish](failure-handling.md#why-a-session-stopped)
+separately from the connection error. The interrupted turn's commands and
+background tasks are gone. Check what ran before sending the message again.
+A second such exit within 5 minutes of a restart or a lost conversation
+leaves the session **Disconnected**. A Background session is not restarted.
 
 Two cases park the session instead, and it still records its conversation:
 
@@ -1141,10 +1196,12 @@ A message sent while no conversation is open is answered as `sent` with
 reaches the agent, in the order sent, once one opens. A move to another
 account keeps it for the conversation the move restores, and a server
 restart keeps it waiting. If the session closes, stops or switches to
-Standard first, the message reads **Not sent**: send it again. The chat
-marks it **Waits for a conversation**, and **Take back** on your own waiting
-message withdraws it and puts its text back in the message box. The session does not fall asleep while it
-waits.
+Standard first, the message reads **Not sent**: send it again. Protecting the
+session cancels it at once, unless you may steer the protected session: an
+admin, or its owner with the collaborator role. The chat marks it **Waits for
+a conversation**,
+and **Take back** on your own waiting message withdraws it and puts its text
+back in the message box. The session does not fall asleep while it waits.
 
 A new conversation starts with nobody's choice only when restoring is
 impossible by design or the earlier one held nothing, and the session's
@@ -1170,7 +1227,13 @@ The first two get the brief, and so does the third when the session had a
 turn before it. A Background session has nobody to
 choose, so a failed restore ends it as failed with the agent's error.
 
-If the agent refuses a turn with `Authentication required`, Cloudfield shows
+Claude Code can keep using an old Anthropic Console profile after the
+sign-in changes, even across sleep. If a turn fails with `Credentials file
+not found` for that profile or Claude asks you to re-authenticate it,
+Cloudfield handles it like `Authentication required`. The original error
+stays in Chat. A missing profile alone does not mark the account signed out.
+
+On `Authentication required`, Cloudfield shows
 **Sign-in refused**, or **Agent signed out** when the login file cannot sign
 the agent in, restarts the adapter in the same container so it reads the
 account's login again, and restores the conversation. Agent mail is offered
@@ -1218,7 +1281,7 @@ available. The log shows the real error and the end of the adapter's stderr, and
 the session parks:
 
 ```text
-enhanced session failed: open the agent conversation: acphost: session/new: {"code":-32000,"message":"Authentication required"}
+enhanced session failed: open the agent conversation: acphost: session/new: {"code":-32000,"message":"Authentication required"}; Ada's Claude Code login may be signed out. Sign in: dashboard Agents page, or cloudfield agent login claude
 enhanced session ended: the agent's ACP server exited with code 1; stderr: ...
 ```
 

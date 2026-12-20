@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/wake"
 )
 
 func init() {
@@ -156,7 +158,7 @@ func (s *Server) grantSet(ctx context.Context, member domain.MemberID, raw json.
 }
 
 func (s *Server) grantRevoke(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
-	if perr := memberOnly(ctx, protocol.MethodGrantRevoke); perr != nil {
+	if perr := s.narrowFromAssistant(ctx, member, protocol.MethodGrantRevoke, raw); perr != nil {
 		return nil, perr
 	}
 	p, perr := decodeLaunchParams[protocol.GrantWorkspaceParams](raw)
@@ -167,12 +169,21 @@ func (s *Server) grantRevoke(ctx context.Context, member domain.MemberID, raw js
 	if perr != nil {
 		return nil, perr
 	}
-	g, err := s.cfg.Store.RevokeGrant(ctx, member, ws, grantWriter(ctx, member))
+	g, err := s.revokeGrant(ctx, member, ws, raw)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "you hold no grant in workspace " + string(ws)}
 	}
 	if err != nil {
 		return nil, rpcError(err)
+	}
+	if w := s.cfg.Services.Wake; w != nil {
+		named, wsErr := s.cfg.Store.GetWorkspace(ctx, ws)
+		if wsErr != nil {
+			return nil, rpcError(wsErr)
+		}
+		if err = w.Cancel(ctx, member, wake.Revoked(named.Name)); err != nil {
+			return nil, rpcError(err)
+		}
 	}
 	return protocol.GrantResult{Grant: grantWire(g)}, nil
 }
@@ -190,7 +201,24 @@ func (s *Server) ceilingGet(ctx context.Context, member domain.MemberID, raw jso
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return protocol.CeilingResult{Ceiling: ceilingWire(c)}, nil
+	res := protocol.CeilingResult{Ceiling: ceilingWire(c)}
+	pause, err := s.cfg.Store.GetScopePause(ctx, store.WorkspaceScope(ws))
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if pause != nil {
+		wire := scopePauseWire(pause)
+		res.Pause = &wire
+	}
+	server, err := s.cfg.Store.GetScopePause(ctx, store.ServerScope)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if server != nil {
+		wire := scopePauseWire(server)
+		res.ServerPause = &wire
+	}
+	return res, nil
 }
 
 func (s *Server) ceilingSet(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
@@ -205,11 +233,45 @@ func (s *Server) ceilingSet(ctx context.Context, member domain.MemberID, raw jso
 	if perr != nil {
 		return nil, perr
 	}
+	if (p.Level != "") == (p.Capabilities != nil) {
+		return nil, invalidParams("give level or capabilities, not both")
+	}
+	if p.Level != "" && !s.cfg.CarryAnswers {
+		return nil, carryOff(protocol.MethodCeilingSet)
+	}
+	level := store.Level(p.Level)
+	if p.Level != "" && level.Rank() < 0 {
+		return nil, invalidParams("unknown level " + p.Level + "; levels are " + joinLevels())
+	}
 	caps, perr := grantCapabilities(p.Capabilities)
 	if perr != nil {
 		return nil, perr
 	}
-	c, err := s.cfg.Store.SetCeiling(ctx, ws, caps, p.BaseVersion, grantWriter(ctx, member))
+	cur, err := s.cfg.Store.GetCeiling(ctx, ws)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if cur.Version != p.BaseVersion {
+		return nil, rpcError(fmt.Errorf("%w: the ceiling is at version %d, not %d", store.ErrConflict, cur.Version, p.BaseVersion))
+	}
+	steps := s.cfg.Store.StepsOn()
+	if p.Level != "" {
+		caps = store.Preset(level, steps)
+	}
+	raises := store.CapLevel(&store.Ceiling{Level: level, Capabilities: caps}, steps).Rank() > store.CapLevel(cur, steps).Rank() ||
+		slices.ContainsFunc(caps, func(c store.GrantCapability) bool { return !slices.Contains(cur.Capabilities, c) })
+	if raises {
+		if perr := liftNeedsDevice(ctx, protocol.MethodCeilingSet); perr != nil {
+			return nil, perr
+		}
+	}
+	w := grantWriter(ctx, member)
+	var c *store.Ceiling
+	if p.Level != "" {
+		c, err = s.cfg.Store.SetCeilingLevel(ctx, ws, level, p.BaseVersion, w)
+	} else {
+		c, err = s.cfg.Store.SetCeiling(ctx, ws, caps, p.BaseVersion, w)
+	}
 	if err != nil {
 		return nil, rpcError(err)
 	}
@@ -221,6 +283,12 @@ func (s *Server) delegatePause(ctx context.Context, member domain.MemberID, _ js
 	pause, err := s.cfg.Store.PauseDelegates(ctx, member, grantWriter(ctx, member))
 	if err != nil {
 		return nil, rpcError(err)
+	}
+	s.drives.endAll(member, errDrivePause)
+	if w := s.cfg.Services.Wake; w != nil {
+		if err = w.Cancel(ctx, member, wake.ErrPaused); err != nil {
+			return nil, rpcError(err)
+		}
 	}
 	return protocol.DelegatePauseResult{Pause: pauseWire(pause)}, nil
 }
@@ -246,14 +314,21 @@ func capabilityNames(caps []store.GrantCapability) []string {
 
 func grantWire(g *store.Grant) protocol.Grant {
 	return protocol.Grant{ID: g.ID, WorkspaceID: string(g.Workspace), Version: g.Version, Capabilities: capabilityNames(g.Capabilities),
-		ExpiresAt: g.ExpiresAt, Revoked: g.Revoked, WrittenVia: g.WrittenVia, UpdatedAt: g.UpdatedAt}
+		ExpiresAt: g.ExpiresAt, Revoked: g.Revoked, Level: string(g.Level), LevelVersion: g.LevelVersion, RuleID: g.RuleID,
+		WrittenVia: g.WrittenVia, UpdatedAt: g.UpdatedAt}
 }
 
 func ceilingWire(c *store.Ceiling) protocol.GrantCeiling {
 	return protocol.GrantCeiling{WorkspaceID: string(c.Workspace), Version: c.Version, Capabilities: capabilityNames(c.Capabilities),
-		WrittenBy: string(c.WrittenBy), UpdatedAt: c.UpdatedAt}
+		Level: string(c.Level), WrittenBy: string(c.WrittenBy), UpdatedAt: c.UpdatedAt}
 }
 
 func pauseWire(p *store.Pause) protocol.DelegatePause {
 	return protocol.DelegatePause{PausedAt: p.PausedAt, Via: p.Via}
+}
+
+// WakeCanceller stops the turn a member's Assistant started on its own,
+// for cause (wake.Consumer).
+type WakeCanceller interface {
+	Cancel(ctx context.Context, member domain.MemberID, cause error) error
 }

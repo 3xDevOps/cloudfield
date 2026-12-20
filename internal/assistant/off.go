@@ -11,6 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/wake"
 )
 
 // ErrOff refuses what would start a member's assistant while they have it
@@ -61,7 +62,10 @@ func (s *Service) SetSettings(ctx context.Context, id domain.MemberID, p protoco
 	if err != nil {
 		return out, err
 	}
-	if err = s.turnOff(ctx, id); err != nil {
+	if s.cfg.CancelWake != nil {
+		err = s.cfg.CancelWake(ctx, id, wake.ErrTurnedOff)
+	}
+	if err = errors.Join(err, s.turnOff(ctx, id)); err != nil {
 		return protocol.AssistantSettings{}, fmt.Errorf("the assistant is off, but stopping it failed: %w", err)
 	}
 	return out, nil
@@ -73,13 +77,14 @@ func (s *Service) SetSettings(ctx context.Context, id domain.MemberID, p protoco
 // m.raising: a call that read the switch before it was stored has stored
 // its card by then, and a later one raises none. Then, under m.op, a start that read the setting before
 // it changed has finished and is stopped, the cards nothing has started are
-// withdrawn and its containers destroyed again; every later start refuses. A failed step does
+// withdrawn and its containers destroyed again; every later start refuses. The
+// daily cards it withdrew each leave a line. A failed step does
 // not skip the others.
 func (s *Service) turnOff(ctx context.Context, id domain.MemberID) error {
 	first := s.cfg.Host.StopAssistantContainers(ctx, id)
 	m := s.member(id)
 	m.raising.Lock()
-	withdrawn := s.withdrawAll(ctx, m, ErrOff)
+	lines, withdrawn := s.withdrawAll(ctx, m, ErrOff)
 	m.raising.Unlock()
 	m.op.Lock()
 	defer m.op.Unlock()
@@ -93,8 +98,13 @@ func (s *Service) turnOff(ctx context.Context, id domain.MemberID) error {
 		errs = append(errs, fmt.Errorf("list the cards to withdraw: %w", err))
 	}
 	for _, row := range rows {
-		errs = append(errs, s.withdraw(ctx, m, row.ID, ErrOff))
+		moved, werr := s.withdrawCard(ctx, m, row.ID, ErrOff)
+		errs = append(errs, werr)
+		if moved {
+			lines = append(lines, withdrawnLines(row, ErrOff)...)
+		}
 	}
+	errs = append(errs, s.recordLinesLocked(ctx, m, lines))
 	return errors.Join(append(errs, s.cfg.Host.StopAssistantContainers(ctx, id))...)
 }
 

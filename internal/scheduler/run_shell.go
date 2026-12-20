@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sync"
 
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -58,7 +59,7 @@ func (s *Scheduler) EnsureRunShellTabReserved(ctx context.Context, run domain.Ru
 	key := ptyhost.RunShellSession(run, tab)
 	terminal := set.Terminals[tab]
 	if terminal == nil {
-		terminal, err = s.startRunTerminalLocked(ctx, run, set, live, protocol.DevTerminalStartParams{Name: tab, Cols: cols, Rows: rows}, false)
+		terminal, err = s.startRunTerminalLocked(ctx, run, set, live, protocol.DevTerminalStartParams{Name: tab, Cols: cols, Rows: rows}, control.PrincipalMember)
 		if err != nil {
 			return nil, err
 		}

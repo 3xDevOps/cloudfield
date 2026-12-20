@@ -133,6 +133,9 @@ type RunStatusPayload struct {
 	To   domain.RunStatus `json:"to"`
 	// Reason is an optional human-readable cause, e.g. "agent exited 1".
 	Reason string `json:"reason,omitempty"`
+	// ReasonRedacted marks a Reason a carried session wrote that the reader
+	// does not read: Reason is then the line that says who does.
+	ReasonRedacted bool `json:"reason_redacted,omitempty"`
 	// Warning is what an Enhanced session could not record for a member to
 	// see, shown beside Reason; only the scheduler sets it.
 	Warning string `json:"warning,omitempty"`
@@ -158,6 +161,9 @@ type RunStatusPayload struct {
 	// Review and ReviewChangedAt are the run's after this transition.
 	Review          domain.RunReview `json:"review,omitempty"`
 	ReviewChangedAt *time.Time       `json:"review_changed_at,omitempty"`
+	// HeldSince is, while the run is held for its owner, when the hold
+	// began: the age a person reads for its status.
+	HeldSince *time.Time `json:"held_since,omitempty"`
 }
 
 // RunStatusCause names what a live run's state was derived from.
@@ -221,6 +227,9 @@ func init() { registerPayload[WorkspaceDeletedPayload](TypeWorkspaceDeleted) }
 // RunTitlePayload reports the latest title for a run.
 type RunTitlePayload struct {
 	Title string `json:"title"`
+	// TitleRedacted marks a Title a carried session's agent set that the
+	// reader does not read: Title is then the line that names who does.
+	TitleRedacted bool `json:"title_redacted,omitempty"`
 }
 
 func (RunTitlePayload) EventType() Type { return TypeRunTitle }
@@ -235,11 +244,13 @@ func (RunProtectedPayload) EventType() Type { return TypeRunProtected }
 
 func init() { registerPayload[RunProtectedPayload](TypeRunProtected) }
 
-// RunChildrenPayload is a run's own child-run setting ("", "on" or "off")
-// and whether it is a child detached from its parent.
+// RunChildrenPayload is a run's own child-run setting ("", "on" or "off"),
+// whether it is a child detached from its parent, and how many of its
+// subsessions are open (domain.Run.OpenSubsessions).
 type RunChildrenPayload struct {
-	Children string `json:"children,omitempty"`
-	Detached bool   `json:"detached,omitempty"`
+	Children        string `json:"children,omitempty"`
+	Detached        bool   `json:"detached,omitempty"`
+	OpenSubsessions int    `json:"open_subsessions"`
 }
 
 func (RunChildrenPayload) EventType() Type { return TypeRunChildren }
@@ -399,6 +410,8 @@ type RunDiffPayload struct {
 	// differs from the previous snapshot's means a commit landed between them.
 	Head        string `json:"head,omitempty"`
 	HeadSubject string `json:"head_subject,omitempty"`
+	// Only a switch needs to report the checkout name. It can change without a new commit.
+	WorkingBranch string `json:"working_branch,omitempty"`
 	// Tree is the git tree recorded for this snapshot: the whole worktree's
 	// content at that instant. Empty when the tree could not be written, or
 	// on events from a server that predates snapshot trees.
@@ -419,7 +432,7 @@ type RunDiffPayload struct {
 	// failed: the event carries no stats or trees, and the previous
 	// snapshot no longer shows the checkout. The next snapshot that
 	// succeeds publishes without it. A VM's failed snapshot sends its
-	// error here; the server takes nothing else from it.
+	// error here; only a validated checkout name may accompany it.
 	NotCurrent *DiffNotCurrent `json:"not_current,omitempty"`
 }
 
@@ -431,6 +444,10 @@ type DiffNotCurrent struct {
 	// Reported is the error a session's VM reported for its failed
 	// snapshot, as plain text, shown as the session's own words.
 	Reported string `json:"reported,omitempty"`
+	// Refused marks a snapshot that a refusal of the checkout's objects
+	// stopped, which a person acts on (gitengine.Refused); a VM's guest
+	// sets it on what it sends.
+	Refused bool `json:"refused,omitempty"`
 }
 
 // DiffLeftOut is a file a snapshot left out and its size in bytes.
@@ -474,10 +491,13 @@ type PresencePayload struct {
 
 func (PresencePayload) EventType() Type { return TypePresence }
 
-// TypingPayload reports that the actor is typing in the envelope's run, or,
-// when Stopped, that they stopped because they sent or cleared their draft.
+// TypingPayload shares the actor's draft with live watchers. Idle renews a
+// resting draft; Stopped removes it. Older clients report activity alone.
 type TypingPayload struct {
-	Stopped bool `json:"stopped,omitempty"`
+	SourceID string `json:"source_id,omitempty"`
+	Text     string `json:"text,omitempty"`
+	Idle     bool   `json:"idle,omitempty"`
+	Stopped  bool   `json:"stopped,omitempty"`
 }
 
 func (TypingPayload) EventType() Type { return TypeTyping }
@@ -519,6 +539,9 @@ type TimelinePayload struct {
 	Message string `json:"message,omitempty"`
 	// Via is a steer's room message's, such as domain.ViaAssistant.
 	Via string `json:"via,omitempty"`
+	// AgentNamed marks a note whose Message names what the session's agent
+	// chose, such as a host it reached for or a branch it pushed.
+	AgentNamed bool `json:"agent_named,omitempty"`
 	// Report fields are populated only for TimelineReport. They are bounded
 	// projections; the durable report/evidence APIs remain authoritative.
 	ReportID     string   `json:"report_id,omitempty"`
@@ -527,6 +550,10 @@ type TimelinePayload struct {
 	Summary      string   `json:"summary,omitempty"`
 	NextAction   string   `json:"next_action,omitempty"`
 	EvidenceRefs []string `json:"evidence_refs,omitempty"`
+	// SummaryRedacted marks a report of a carried session the reader does
+	// not read: Summary is then the line that says who does, and the
+	// report's other text is left out. The live stream drops such an entry.
+	SummaryRedacted bool `json:"summary_redacted,omitempty"`
 }
 
 func (TimelinePayload) EventType() Type { return TypeTimeline }

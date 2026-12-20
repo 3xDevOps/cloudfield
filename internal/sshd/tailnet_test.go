@@ -18,6 +18,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // fakeWhoIs is a switchable WhoIsResolver: tests point it at the identity
@@ -288,6 +289,52 @@ func TestTailnetLoginRemoval(t *testing.T) {
 		_ = c.Close()
 		t.Fatal("the removed login still signs in")
 	}
+}
+
+type heldTailnetRemoval struct{ storetest.Unscoped }
+
+func (s heldTailnetRemoval) ClearMemberTailnetLogin(ctx context.Context, id domain.MemberID, login string) error {
+	err := s.Unscoped.ClearMemberTailnetLogin(ctx, id, login)
+	// Hold the reply until the connection's limit fires. Even a one-nanosecond
+	// timer can otherwise lose the race to a successful reply.
+	select {
+	case <-ctx.Done():
+		return err
+	case <-time.After(5 * time.Second):
+		return errors.New("connection still open during tailnet login removal")
+	}
+}
+
+func TestOwnTailnetLoginRemoveIsHeldToTheLimit(t *testing.T) {
+	t.Parallel()
+	whois := &fakeWhoIs{err: errors.New("not on the tailnet")}
+	e := newTestEnv(t, func(c *Config) {
+		c.WhoIs = whois
+		c.Store = heldTailnetRemoval{c.Store.(storetest.Unscoped)}
+		c.ownCloseLimit = time.Nanosecond
+	})
+	ctx := context.Background()
+	ada, err := e.store.GetMember(ctx, e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ada.TailnetLogin = "ada@example.com"
+	if err = e.db.UpdateMember(ctx, ada); err != nil {
+		t.Fatal(err)
+	}
+	whois.set(WhoIsIdentity{Login: "ada@example.com", NodeID: "node-1"}, nil)
+	byLogin, err := e.dialAs("aether", nil)
+	whois.set(WhoIsIdentity{}, errors.New("not on the tailnet"))
+	if err != nil {
+		t.Fatalf("tailnet login: %v", err)
+	}
+	t.Cleanup(func() { _ = byLogin.Close() })
+	err = controlClientOn(t, byLogin).Call(protocol.MethodMemberIdentityRemove,
+		protocol.MemberIdentityRemoveParams{MemberID: string(ada.ID), Provider: protocol.ProviderTailnet, Subject: "ada@example.com"}, nil)
+	if err == nil || errors.As(err, new(*protocol.Error)) {
+		t.Fatalf("removing the login of this connection = %v, want the connection closed by its limit", err)
+	}
+	waitClosed(t, byLogin)
 }
 
 // Acceptance 3: with tailscaled down (resolver errors) signed-in devices

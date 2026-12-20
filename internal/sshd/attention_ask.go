@@ -89,6 +89,9 @@ func (s *Server) workspaceAsks(ctx context.Context, ws *domain.Workspace, actor 
 			if err = s.markExpiredPictures(ctx, q, q.Options, expired); err != nil {
 				return nil, err
 			}
+			if err = s.assistantPictures(ctx, q, q.Options); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return a, nil
@@ -192,10 +195,14 @@ func askItem(run *domain.Run, q *store.Question, toParent, answers bool) protoco
 	return item
 }
 
+// wentAhead starts the reason of a question that took its default, before
+// the default's label.
+const wentAhead = "Went ahead on its default: "
+
 func askReason(run *domain.Run, q *store.Question) string {
 	switch {
 	case q.State == protocol.QuestionDefaulted:
-		return "Went ahead on its default: " + q.Label(q.Default)
+		return wentAhead + q.Label(q.Default)
 	case run.Status.Terminal():
 		return "Asked you before it ended"
 	case q.Source == store.QuestionFromNeedsInput:

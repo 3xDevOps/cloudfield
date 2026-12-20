@@ -21,12 +21,16 @@ type AssistantNotice struct {
 	WorkspaceID domain.WorkspaceID
 	TargetKind  string
 	RunID       domain.RunID
-	Condition   string
-	Key         string
-	Title       string
-	Body        string
-	Link        string
-	WatchLink   string
+	// SourceRun is the session whose text the notice holds, by which a
+	// reader reads it: RunID, or the session a pull request reads as
+	// written by (carry PullRequestWriter).
+	SourceRun domain.RunID
+	Condition string
+	Key       string
+	Title     string
+	Body      string
+	Link      string
+	WatchLink string
 }
 
 // ErrNotAnnounced is a notice written into the conversation whose toast
@@ -60,7 +64,9 @@ const followKeyPrefix = protocol.WatchServerKeyPrefix
 // until that stops holding, and a renewal does not take the run's need as
 // seen. A new held watch does, since the session's own notification
 // already told the member; the needs it takes as seen are recorded as
-// events here instead.
+// events here instead. A held watch is written only while the member owns
+// the run, adopted: store.ErrNotOwned when it changed hands since it was
+// read.
 func (s *Service) Follow(ctx context.Context, member domain.MemberID, run domain.RunID) (protocol.WatchResult, error) {
 	r, held, err := s.granted(ctx, member, run)
 	if err != nil {
@@ -100,7 +106,7 @@ func (s *Service) follow(ctx context.Context, member domain.MemberID, run domain
 			Target:         protocol.WatchTarget{Kind: protocol.WatchTargetRun, RunID: string(run)},
 			Source:         protocol.WatchSourceAssistant,
 			IdempotencyKey: key,
-		}, true)
+		}, true, held)
 		if err != nil {
 			return res, err
 		}
@@ -110,7 +116,7 @@ func (s *Service) follow(ctx context.Context, member domain.MemberID, run domain
 			key = followKeyPrefix + string(run) + "|" + res.Watch.ID
 			continue
 		case res.Watch.State == protocol.WatchExpired:
-			return s.renew(ctx, member, res.Watch.ID, !held)
+			return s.renew(ctx, member, res.Watch.ID, held)
 		case res.Watch.State == protocol.WatchDone:
 			r, err := s.store.GetRun(ctx, run)
 			if err != nil {
@@ -126,10 +132,11 @@ func (s *Service) follow(ctx context.Context, member domain.MemberID, run domain
 	}
 }
 
-// renew restarts member's expired assistant watch id for DefaultExpiry,
-// with baseline taking the need its run stands in now as seen, as a new
+// renew restarts member's expired assistant watch id for DefaultExpiry.
+// A held renewal is refused when member does not own its run now; one
+// that is not held takes the need its run stands in now as seen, as a new
 // watch would.
-func (s *Service) renew(ctx context.Context, member domain.MemberID, id string, baseline bool) (protocol.WatchResult, error) {
+func (s *Service) renew(ctx context.Context, member domain.MemberID, id string, held bool) (protocol.WatchResult, error) {
 	for range 4 {
 		w, err := s.owned(ctx, member, id)
 		if err != nil {
@@ -140,7 +147,8 @@ func (s *Service) renew(ctx context.Context, member domain.MemberID, id string, 
 		}
 		now := s.now()
 		w.State, w.EndedAt, w.UpdatedAt, w.ExpiresAt, w.NextCheckAt = protocol.WatchActive, nil, now, now.Add(DefaultExpiry), &now
-		if baseline {
+		w.Held = held
+		if !held {
 			if err = s.baseline(ctx, w); err != nil {
 				return protocol.WatchResult{}, err
 			}
@@ -193,7 +201,11 @@ func ownerPushed(w *store.Watch, run *domain.Run, n Notice, started time.Time) b
 	if strings.HasPrefix(n.Key, "input:") {
 		return true
 	}
-	if run.StatusChangedAt != nil && run.StatusChangedAt.Before(started) {
+	since := run.StatusChangedAt
+	if n.Condition == protocol.WatchFinished && strings.HasPrefix(n.Key, "reported|") && run.ReviewSince() != nil {
+		since = run.ReviewSince()
+	}
+	if since != nil && since.Before(started) {
 		return false
 	}
 	switch n.Condition {
@@ -295,8 +307,12 @@ func (s *Service) transcribe(ctx context.Context, n *store.WatchNotification) er
 	if st.Off {
 		err = errAssistantOff
 	} else if err = s.allowed(ctx, w); err == nil {
+		var source domain.RunID
+		if source, err = s.relaySource(ctx, w); err != nil {
+			return err
+		}
 		err = s.assistant.Transcribe(ctx, n.MemberID, AssistantNotice{
-			WatchID: w.ID, WorkspaceID: w.WorkspaceID, TargetKind: w.TargetKind, RunID: w.RunID,
+			WatchID: w.ID, WorkspaceID: w.WorkspaceID, TargetKind: w.TargetKind, RunID: w.RunID, SourceRun: source,
 			Condition: n.Condition, Key: n.Key, Title: w.TargetTitle, Body: n.Body, Link: n.Link, WatchLink: WatchLink(w.ID),
 		})
 	} else if !errors.Is(err, errRevoked) {

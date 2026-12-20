@@ -5,9 +5,11 @@ package scheduler
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"os"
@@ -21,6 +23,9 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
@@ -31,7 +36,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/mirror"
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/secretstore"
 	"github.com/3xDevOps/cloudfield/internal/signing"
@@ -74,10 +81,48 @@ type EgressProxy interface {
 	Prepare(context.Context) (map[string]string, error)
 }
 
+// Confiner decides at each sandbox start whether a carried session runs
+// confined, and keeps the decision once the sandbox exists.
+type Confiner interface {
+	Confine(ctx context.Context, run *domain.Run, ws *domain.Workspace, f carry.Facts) (carry.Confinement, error)
+	Record(ctx context.Context, run domain.RunID, c carry.Confinement) error
+	Wanted(ctx context.Context, run *domain.Run) (bool, error)
+	EverMarked(ctx context.Context, run domain.RunID) (bool, error)
+	// Sandbox is the stored confinement of run's newest sandbox; ok is
+	// false for an unconfined one.
+	Sandbox(ctx context.Context, run domain.RunID) (c carry.Confinement, ok bool, err error)
+	// InScope reports, from memory, whether run or its tree's root is
+	// carried or started a sandbox confined.
+	InScope(run domain.RunID) bool
+}
+
+// CarryStarts is the carry service's side of a start held to a carried
+// session: TakeStart uses up a start the owner allowed, RequestStart asks
+// them for one, RequestHeldStart asks for one when none was asked for a
+// held start, WithdrawStarts withdraws the requests of a held start
+// another start ended, and FailStart records the error of an allowed start
+// that failed on the request it took.
+type CarryStarts interface {
+	RequestStart(ctx context.Context, run domain.Run, why reason.Reason) (string, error)
+	RequestHeldStart(ctx context.Context, run domain.Run) error
+	TakeStart(ctx context.Context, run domain.RunID) (bool, error)
+	WithdrawStarts(ctx context.Context, run domain.RunID) error
+	FailStart(ctx context.Context, run domain.RunID, err error) error
+}
+
 type Config struct {
-	Store   store.Store
-	Runtime runtime.Runtime
-	Bus     events.Bus
+	AwakeChanged   func(AwakeChange)
+	AwakeAtStart   map[domain.RunID]domain.MemberID
+	Operator       *operator.Policy
+	DurableHistory bool
+	Store          store.Store
+	// Holds keeps the operator's holds on single sessions; nil runs
+	// without any.
+	Holds        store.HoldStore
+	Runtime      runtime.Runtime
+	Bus          events.Bus
+	StatePoints  StatePointStore
+	StateObjects *artifact.Folder
 	// WaitConditions reads the conditions agents' waiting reports name; nil
 	// leaves every reported wait unverified.
 	WaitConditions WaitConditions
@@ -116,6 +161,11 @@ type Config struct {
 	// Egress points a run of a workspace with egress control on at the egress
 	// proxy; nil fails such a launch.
 	Egress EgressProxy
+	// Carry confines carried sessions; nil confines none.
+	Carry Confiner
+	// CarryStarts asks the owner of a session held to a carried start that
+	// cannot be one to let it start as an ordinary session; nil asks nobody.
+	CarryStarts CarryStarts
 	// DefaultStandardImage is this build's image; a server update moves the
 	// standard image only when StandardImage still equals it.
 	DefaultStandardImage string
@@ -124,6 +174,19 @@ type Config struct {
 	StreamQuietGrace     time.Duration // default 5m; see Config.stallLimit
 	PollInterval         time.Duration
 	StopGrace            time.Duration // default 10s
+	// LimitNotices tells a session's agent of the limits the session runs
+	// into and answers run.size.
+	LimitNotices bool
+	// Helpers is how the scheduler reaches the helpers in session VMs, and
+	// PlaceHelpers lets a subsession run as one beside its parent, in the
+	// parent's VM, where placeHelper allows it; HelperRoom is how many
+	// helpers one VM holds. Without PlaceHelpers every subsession gets a
+	// VM of its own, and the helpers an earlier server placed are still
+	// ended through Helpers. HelperSlots keeps the helpers placed.
+	Helpers      HelperRuntime
+	PlaceHelpers bool
+	HelperRoom   int
+	HelperSlots  store.HelperSlotStore
 	// RunSleepAfter is how long an Enhanced session of an agent with
 	// harness.Capabilities.Sleep stays idle before its
 	// container is stopped; zero keeps every session awake. VMSleepAfter is
@@ -133,10 +196,23 @@ type Config struct {
 	RunSleepAfter time.Duration
 	VMSleepAfter  time.Duration
 	VMUnloadAfter time.Duration
+	// SleepWaiting lets a session VM that only waits fall asleep: one whose
+	// agent is disconnected, and an Enhanced one whose agent waits for a
+	// person's answer, halted in memory with the request kept.
+	SleepWaiting bool
 	// RunReleaseAfter is how long an open session goes without use before
 	// the end job releases its sandbox and leaves the session open; zero
 	// never releases one.
 	RunReleaseAfter time.Duration
+	// FinishedReleaseAfter and HelperReleaseAfter are how long the sandbox
+	// of a session whose agent reported finished, and of a subsession whose
+	// report its parent's agent read, waits before its timed release
+	// (timed_release.go); zero never releases one on that clock. A release
+	// needs proof of saved work and a return path through admission.
+	FinishedReleaseAfter time.Duration
+	HelperReleaseAfter   time.Duration
+	WorkProof            WorkProof
+	ReturnProof          ReturnProof
 	// DefaultBrowserImage is this build's browser image; its repository is
 	// swept of unused tags.
 	DefaultBrowserImage string
@@ -162,7 +238,7 @@ type Config struct {
 	RunMemoryBytes int64
 	RunPidsLimit   int64
 	// RunDiskBytes bounds what one session's sandbox takes of the server's
-	// disk, saved memory included: zero selects 32 GiB, and a negative value
+	// disk, saved memory left out: zero selects 32 GiB, and a negative value
 	// measures every sandbox without a bound.
 	RunDiskBytes int64
 	// SessionDisks reads what each session's container takes of the disk,
@@ -183,6 +259,12 @@ type Config struct {
 	// instructions and tool socket of their assistant container. Empty
 	// leaves the assistant unable to start.
 	AssistantDir string
+	// AssistantSandbox is the server's assistant-sandbox option: the
+	// assistant container has no network but AssistantEgress.
+	AssistantSandbox bool
+	// AssistantEgress serves each member's sandbox its agent's hosts; the
+	// sandbox needs it.
+	AssistantEgress AssistantEgress
 	// AssistantIssuer is where assistant sign-ins are checked; the zero
 	// value is the vendors' own sign-in services.
 	AssistantIssuer AssistantIssuer
@@ -196,6 +278,7 @@ type Config struct {
 	// Test-only overrides: turnTail of defaultTurnTail, agentSettle of
 	// tuiSettle,
 	// captureAnswer of captureAnswerWait,
+	// conversationCopy of conversationCopyLimit,
 	// harnessUpdateContext of context.WithTimeout for a harness update,
 	// hostMemory of the memory guard's /proc/meminfo read, wakeWaited,
 	// called when Wake's wait for a wake under way ends,
@@ -209,6 +292,7 @@ type Config struct {
 	reattachTimeout      time.Duration
 	turnTail             time.Duration
 	captureAnswer        time.Duration
+	conversationCopy     time.Duration
 	uncarriedCheck       time.Duration
 	harnessUpdateContext func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 	filesystemCapacity   func(string) (disk.Usage, error)
@@ -246,7 +330,23 @@ func defaultHarnesses() map[string]HarnessSpec {
 
 // Scheduler is the run lifecycle engine behind the sshd.RunController seam.
 type Scheduler struct {
+	images    checkoutImages
+	parks     checkoutParks
+	capture   workCapturer
+	captures  captureStore
+	parkIndex parkIndex
+
+	interruptionMu sync.Mutex // serializes replacement and expiry of dead VM consoles
+
 	setupStarts sync.Map // member whose cache lock is held to starting container ID
+	// leftHelpers holds, while recovery installs the runs, the helpers the
+	// stored places name beside each session. Guarded by mu.
+	leftHelpers map[domain.RunID][]domain.RunID
+	// recoveredConfined holds, while recovery installs a run, the stored
+	// confinement of its newest sandbox.
+	recoveredConfined sync.Map // domain.RunID to carry.Confinement
+	// linkat, when set, links a carried install in place of linkat(2).
+	linkat linkFunc
 
 	// owners serializes a handoff's transfer of a run with the first
 	// delivery of its launch's context pack (holdForLaunch). launchHolds
@@ -264,7 +364,9 @@ type Scheduler struct {
 	// ompFront serves session VMs' omp logins; nil without session VMs.
 	ompFront *ompbroker.Front
 
-	oom oomWatcher
+	oom        oomWatcher
+	held       cpuHolds
+	livePoints ctxlock.Mutex
 
 	// recoveryReady closes after startup reconciliation; room delivery waits
 	// for it so overdue steers cannot claim before recovered PTYs are injectable.
@@ -282,13 +384,24 @@ type Scheduler struct {
 	// container.
 	superCtx    context.Context
 	superCancel context.CancelFunc
-	wg          sync.WaitGroup
+	// operatorHolds are the sessions the operator holds, guarded by mu.
+	// operatorHoldMu orders the changes to it with their stored rows.
+	operatorHolds map[domain.RunID]store.RunHold
+	// holdEvictions counts the holds dropped with their deleted sessions,
+	// which tells a sweep that its read of the store is stale.
+	holdEvictions int
+	// holdSweepMu lets one sweep of the holds run at a time.
+	holdSweepMu    sync.Mutex
+	operatorHoldMu sync.Mutex
+	wg             sync.WaitGroup
 
 	// capacityGate protects admission probes/accounting, never lifecycle state.
 	capacityGate chan struct{}
 	// capacityCounts carries capacity events to countCapacityEvents.
 	capacityCounts chan capacityCount
 	reclaimMu      sync.Mutex
+	// releaseSweepMu serializes releaseIdle.
+	releaseSweepMu sync.Mutex
 	// reclaimSpent is the last pass that ran the whole ladder and left the
 	// filesystem short. Guarded by reclaimMu.
 	reclaimSpent reclaimPass
@@ -300,9 +413,14 @@ type Scheduler struct {
 	pressureSkipLog sync.Once
 	// memoryClaims is guarded by capacityGate.
 	memoryClaims []*memoryClaim
-	// startsClosed refuses every admission once a server update is
-	// committed (CloseStarts). Guarded by capacityGate.
-	startsClosed bool
+	// Only one start saves idle VMs at a time, under vmMemoryMu. Other
+	// probes need to count its claim without waiting for the saves.
+	savingFor atomic.Pointer[memoryClaim]
+	// startsClosed counts what refuses every admission: a server update
+	// that is committed (CloseStarts) and a sleep being checked
+	// (SleepHolds). Each reopens only its own. Guarded by capacityGate.
+	startsClosed int
+	rebooting    atomic.Bool
 
 	// members is what the spare sessions follow of each member, and
 	// sparesLeft the spares whose removal failed, both guarded by mu.
@@ -317,6 +435,15 @@ type Scheduler struct {
 	// sparesKept counts the spares members holds, for the memory brake,
 	// which reads it before it may take a lock.
 	sparesKept atomic.Int32
+	// maxSpares is the setting max_spares or its default, as last applied.
+	maxSpares atomic.Int32
+	// applyMu makes one ApplyAwakeSettings read the settings and put them
+	// into force before the next reads them.
+	applyMu sync.Mutex
+	// operatorApplied is the digest of the operator's policy whose
+	// settings ApplyOperator last put into force, under operatorMu.
+	operatorMu      sync.Mutex
+	operatorApplied string
 
 	// vmDiskMu serializes the disk guard's checks. vmDiskBase is each VM's
 	// disk use when the filesystem first fell below the reserve, held while
@@ -347,6 +474,7 @@ type Scheduler struct {
 	// vmMemoryWaking holds, under mu, while a wake the guard started runs.
 	vmMemoryWaking bool
 	vmCPU          vmCPURings
+	awake          awakeGate
 	vmFreezes      vmFreezes
 
 	mu   sync.Mutex
@@ -372,6 +500,10 @@ type Scheduler struct {
 	// pending holds runs whose row exists but whose provisioning has not reached
 	// runs yet; Delete waits on it and Kill records its request for the handoff.
 	pending map[domain.RunID]*pendingRun
+	// launchRows is held for reading from a launch's row write until the
+	// run is in pending, and for writing while recovery lists active runs,
+	// so recovery never lists a launch's row that pending does not name.
+	launchRows sync.RWMutex
 	// runShellLocks serialize shell lifecycle within one run.
 	runShellLocks map[domain.RunID]*sync.Mutex
 	// runShellReservationMu protects the cross-run reservation map. A Go map
@@ -386,10 +518,21 @@ type Scheduler struct {
 	assistantLoginLocks   map[domain.MemberID]*sync.Mutex
 	loginLocks            map[domain.MemberID]*sync.Mutex
 	terminals             map[domain.MemberID]*terminalSupervision
-	credentialUsers       map[*credentialUserReservation]struct{}
+	// environments maps a member to their environment's generation; any
+	// open, stop, exit, save or reset of it drops the entry.
+	environments    map[domain.MemberID]string
+	credentialUsers map[*credentialUserReservation]struct{}
 	// assistantReady holds each member's ready assistant container. Guarded
 	// by mu; an entry changes only under the member's assistantLock.
 	assistantReady map[domain.MemberID]*readyAssistant
+	// assistantNetworks holds the proxy listener of each member's running
+	// assistant container. Guarded by mu; an entry changes only under the
+	// member's assistantLock.
+	assistantNetworks map[domain.MemberID]io.Closer
+	// assistantDisks holds the last measure of each member's Assistant
+	// directory. Guarded by mu; an entry changes only under the member's
+	// assistantLock.
+	assistantDisks map[domain.MemberID]protocol.AssistantDisk
 	// unstartableImages maps a saved environment image that failed to start
 	// a session container to the cause. Guarded by mu.
 	unstartableImages map[string]string
@@ -450,13 +593,26 @@ type Scheduler struct {
 	// not open, until one opens or the run stops. parkedMu guards it and
 	// every entry; it is taken before s.mu and the Enhanced driver's lock,
 	// never under them.
-	parkedMu      sync.Mutex
-	parked        map[domain.RunID]*parked
-	holdChanged   func(domain.RunID, []string) error
-	itemLogs      acphost.ReadOnlyLogCache
-	usageFallback *UsageFallback
+	parkedMu sync.Mutex
+	parked   map[domain.RunID]*parked
+	// transfers are the hand-overs of a run's prompts from one of its
+	// holders to the next under way, and transfersEnded counts those of
+	// every run that ended. transferMu guards them; it is taken under a
+	// holder's lock, and no lock is taken under it.
+	transferMu     sync.Mutex
+	transfers      map[domain.RunID]*transfer
+	transfersEnded int
+	holdChanged    func(domain.RunID, []string) error
+	itemLogs       acphost.ReadOnlyLogCache
+	usageFallback  *UsageFallback
 	// sudoWait is sudoTimeout outside tests.
 	sudoWait time.Duration
+	// carry are the requests carried sessions raised to a person, by run,
+	// oldest first; guarded by mu.
+	carry map[domain.RunID][]carryInput
+	// carryLogin closes the GitHub login requests of a member who connected
+	// GitHub; nil when no session is carried.
+	carryLogin func(context.Context, domain.MemberID) error
 }
 
 // credentialUserReservation stops ownership changes to the member home and
@@ -504,7 +660,18 @@ type supervised struct {
 	runID       domain.RunID
 	workspaceID domain.WorkspaceID
 	containerID runtime.ID
-	task        string
+	// helper is set for a run that runs beside its session, in that
+	// session's VM, and has no sandbox of its own: containerID is then the
+	// helper's runtime ID. helpers holds the runs that are helpers beside
+	// this one, and helperHolds counts the launches that hold a place
+	// beside it and have not taken one yet.
+	helper      *helperSandbox
+	helpers     map[domain.RunID]struct{}
+	helperHolds int
+	// canCopy is what the sandbox's guest said of whether its checkout
+	// disk can make working copies; nil until it said.
+	canCopy *bool
+	task    string
 	// packed is the launch's reading of its workspace's knowledge switch,
 	// and launchPack the context pack its provision resolved, which its
 	// task or its Enhanced agent's first conversation carries.
@@ -533,6 +700,12 @@ type supervised struct {
 	// egress is the workspace's egress control when the run launched; an
 	// account move keeps it, since turning it off applies to new runs only.
 	egress bool
+	// confined is what the current sandbox start decided for a carried
+	// session; mutated only under Scheduler.mu.
+	confined carry.Confinement
+	// allowedStart is whether the current sandbox start took a start its
+	// owner allowed; mutated only under Scheduler.mu.
+	allowedStart bool
 	// Mutated only under Scheduler.mu. reason and activity are the row's
 	// since its last transition; cause is what chose activity and wait is
 	// the evidence behind the reported wait it shows.
@@ -544,11 +717,26 @@ type supervised struct {
 	// waitsFailingSince is when reads of the run's wait conditions started
 	// failing, zero after one succeeds. A restart forgets it.
 	waitsFailingSince time.Time
+	// guestFailingSince is when the sleep's probe of the run's VM began to
+	// fail to start in its guest, zero after any other answer. A restart
+	// forgets it.
+	guestFailingSince time.Time
 	startedAt         time.Time
+	pointPending      bool
+	nextPoint         time.Time
 	quietFrom         time.Time // a resume or restart; the stall clock starts no earlier
 	stallTurnAt       time.Time // when the Enhanced turn the last stall parked started
 	paused            bool
 	diskHeld          bool // the pause is the disk guard's, which ends it
+	// pauseNote is why the operator paused the session, shown while that
+	// pause lasts.
+	pauseNote string
+	// pausing is set while the record says paused and the runtime has not
+	// yet answered the pause: a restart that finds it freezes again.
+	pausing bool
+	// memberPausing counts the members' pauses of the session that wait
+	// or run: the pause one ends in is theirs.
+	memberPausing int
 	// memorySaved is the host memory of a working session VM the memory
 	// guard saved, which it wakes once that much is free again; zero for
 	// every other run.
@@ -660,10 +848,14 @@ type supervised struct {
 	// terminalReading is set while TerminalChanged's reader waits or reads,
 	// and terminalChanged by a call its current read may have missed.
 	terminalReading, terminalChanged bool
-	// agentStartedAt is when this server last started a Standard session's
-	// agent command, zero when it has not: the terminal takes no typed
-	// input until the settle time after it.
+	// agentStartedAt is when a server last started a Standard session's
+	// agent command, zero when none has: the terminal takes no typed input
+	// until the settle time after it.
 	agentStartedAt time.Time
+	// conversationReturned says this start wrote the kept files of the
+	// session's conversation into its new sandbox, which then has it. The
+	// files stay kept until the start is recorded as done.
+	conversationReturned bool
 	// conversationLeft says a person chose to leave the conversation the
 	// session recorded, as the timeline says, until another opens.
 	conversationLeft bool
@@ -733,6 +925,10 @@ type supervised struct {
 	idleShown    bool
 	idleReportID string
 	idleReportAt time.Time
+	// answeredAt is when the server last took a person's message for the
+	// agent after it asked a question: a question asked before it has its
+	// answer, though the agent may not have read it yet.
+	answeredAt time.Time
 	// workersReason is the reason Aether wrote for a parent waiting on its
 	// child runs, so a hook's reason that reads the same is never rewritten.
 	workersReason string
@@ -750,8 +946,8 @@ type supervised struct {
 	// reason that need replaced.
 	parkedSince time.Time
 	owedWake    string
-	// behindTurn names what has waited behind the run's quiet turn, as
-	// refreshActivities last read it.
+	// behindTurn is the reason naming what has waited behind the run's
+	// quiet turn, as refreshActivities last read it.
 	behindTurn string
 	// midTurn says the parked run's turn is still in progress (turnShown),
 	// as the last transition's raw reason had it.
@@ -868,7 +1064,8 @@ type supervised struct {
 	// this server is still attached to the agent of a VM it halted, so a
 	// wake reattaches nothing. asleepHalted, read only with asleepRunning,
 	// is set while that VM's CPUs are known to be stopped, so the memory
-	// brake leaves it thawed. saveFailedAt is the last failed save, which the sleep sweep waits
+	// brake leaves it thawed. asleepCard is set for a sleep that began with a
+	// request the agent waits on, whatever the settings say since. saveFailedAt is the last failed save, which the sleep sweep waits
 	// a full sleep delay after. saveRefusedAt is the last save bookSave did
 	// not let start, which the sleep sweep waits saveRefusedRetry after and
 	// the memory guard does not wait for.
@@ -879,9 +1076,14 @@ type supervised struct {
 	asleepRunning bool
 	asleepHeld    bool
 	asleepHalted  bool
-	saveFailedAt  time.Time
-	saveRefusedAt time.Time
-	memorySaving  int
+	asleepCard    bool
+	// asleepUnstopped is set while a sleeping container's stop failed and
+	// it is not yet seen exited: its processes may run on, so it still
+	// holds its awake session.
+	asleepUnstopped bool
+	saveFailedAt    time.Time
+	saveRefusedAt   time.Time
+	memorySaving    int
 	// frozenNotedAt is when the timeline last said the memory brake froze
 	// the session's VM. frozenSave is set while the memory guard saves the
 	// VM frozen, and admitting while a wake holding the lifecycle lock
@@ -899,25 +1101,45 @@ type supervised struct {
 	// holds.
 	lastUsed      time.Time
 	lastUsedSaved time.Time
+	// timed is the clock of the session's timed release, timedHold what
+	// last held its sandbox past its time and timedCheck when it is judged
+	// next.
+	// timedKept is the clock as last written, and timedBase the latest
+	// time it counted from when last judged.
+	timed      timedClock
+	timedHold  string
+	timedCheck time.Time
+	timedKept  timedClock
+	timedBase  time.Time
 	// releaseDue is why the host sweep marked the sandbox due for release,
 	// empty when it did not, and withdrawn the text of the request the last
 	// release withdrew, until a new sandbox's line says it.
 	releaseDue string
 	withdrawn  string
-	// disk is the disk guard's last measure of the sandbox. diskAdopted
-	// marks a sandbox this server did not start, which its first measure
-	// over the limit marks diskAtSleep: released at its next sleep, not
-	// at once. diskNoticed is set once the session was told it nears the
-	// limit, and diskAllowance is the size of a sandbox already over the
-	// limit at its first measure after its start, which it may keep.
-	// releasedFor is protocol.ReleasedForDisk once a release at the limit
-	// left the session with no sandbox, until a new one starts.
-	disk          diskMeasure
-	diskAdopted   bool
-	diskNoticed   bool
-	diskAllowance int64
-	diskAtSleep   bool
-	releasedFor   string
+	// disk is the disk guard's last measure of the sandbox. diskNoticed is
+	// set once the session was told it nears the limit, and diskFull once
+	// it was told its sandbox reached its bound, until it is under 80
+	// percent again. diskAllowance is the size of a sandbox already over
+	// the limit at its first measure after its start, which it may keep;
+	// diskAdopted marks a sandbox this server did not start, which gets no
+	// new one. diskOverrunFrom is the size the sandbox had when it was
+	// first measured past its bound's margin, until a sleep or the end of a
+	// pause.
+	// diskBudgetMu orders the disk budgets told the sandbox's
+	// guest and an end's lift of them. diskTold is set once its guest
+	// answered one, diskEnforced while it holds the last, and diskBudgetErr
+	// is the class of why it did not take the last (budgetFailure), empty
+	// once one landed.
+	disk            diskMeasure
+	diskAdopted     bool
+	diskNoticed     bool
+	diskFull        bool
+	diskAllowance   int64
+	diskOverrunFrom int64
+	diskBudgetMu    sync.Mutex
+	diskTold        bool
+	diskEnforced    bool
+	diskBudgetErr   string
 	// browserLeft marks a browser companion a sleep could not remove,
 	// which the next Browser call removes before it acts.
 	browserLeft bool
@@ -933,13 +1155,24 @@ type supervised struct {
 	// person asks, nothing builds again. releasedAt is when the sandbox was
 	// found gone. ending counts the kills and closes that stopped a build
 	// and have yet to end the session, during which none starts.
-	gone       bool
+	gone bool
+	// yielding marks the next sleep as one a start that waits asked for:
+	// it does not wait out the sleep delay.
+	yielding   bool
 	ending     int
 	starting   *startIntent
 	startStop  context.CancelCauseFunc
 	startClaim func()
 	startErr   string
-	releasedAt time.Time
+	// heldReason is the carry reason of startErr when it holds the start
+	// for the run's owner.
+	heldReason reason.Reason
+	// returnWaits is set while the last build was refused for room: the
+	// scheduler builds again in the session's turn, with no person asking.
+	returnWaits *returnWait
+	// returnRefused is when the build that waits was last refused.
+	returnRefused time.Time
+	releasedAt    time.Time
 	// personPaused is a person's pause. It outlives the sandbox, and only
 	// Resume ends it.
 	personPaused bool
@@ -993,17 +1226,19 @@ func (s *Scheduler) waitPending(ctx context.Context, run domain.RunID) error {
 }
 
 // startSupervision installs exactly one wait owner for a run already in
-// s.runs; two recovery paths may race to adopt the same sidecar.
+// s.runs that has a sandbox; two recovery paths may race to adopt the same
+// sidecar.
 func (s *Scheduler) startSupervision(entry *supervised) {
 	s.mu.Lock()
-	if s.runs[entry.runID] != entry || entry.waitStarted {
+	if s.runs[entry.runID] != entry || entry.waitStarted || entry.containerID == "" {
 		s.mu.Unlock()
 		return
 	}
 	entry.waitStarted = true
+	cid, gen := entry.containerID, entry.sleepGen
 	s.wg.Add(1)
 	s.mu.Unlock()
-	go s.superviseWait(entry)
+	go s.superviseWait(entry, cid, gen)
 }
 
 func (s *Scheduler) closeDone(entry *supervised) {
@@ -1043,6 +1278,8 @@ func New(cfg Config) (*Scheduler, error) {
 		cfg.RemoveAll = func(_ context.Context, path string) error { return os.RemoveAll(path) }
 	}
 	switch {
+	case (cfg.StateObjects == nil) != (cfg.StatePoints == nil):
+		return nil, errors.New("scheduler: state recovery requires both object storage and a point index")
 	case cfg.Store == nil:
 		return nil, errors.New("scheduler: config requires a Store")
 	case cfg.Runtime == nil:
@@ -1076,6 +1313,9 @@ func New(cfg Config) (*Scheduler, error) {
 	}
 	if cfg.captureAnswer <= 0 {
 		cfg.captureAnswer = captureAnswerWait
+	}
+	if cfg.conversationCopy <= 0 {
+		cfg.conversationCopy = conversationCopyLimit
 	}
 	if cfg.uncarriedCheck <= 0 {
 		cfg.uncarriedCheck = uncarriedCheckTimeout
@@ -1119,8 +1359,10 @@ func New(cfg Config) (*Scheduler, error) {
 		cfg:                  cfg,
 		harnesses:            harnesses,
 		capacityGate:         make(chan struct{}, 1),
+		awake:                awakeGate{admitted: map[*domain.AwakeSession]struct{}{}, waiting: map[domain.RunID]awakeWait{}},
 		capacityCounts:       make(chan capacityCount, capacityCountBacklog),
 		captureBootGate:      newBootGate(),
+		operatorHolds:        map[domain.RunID]store.RunHold{},
 		superCtx:             ctx,
 		superCancel:          cancel,
 		recoveryReady:        make(chan struct{}),
@@ -1137,6 +1379,29 @@ func New(cfg Config) (*Scheduler, error) {
 		slowChecks:           make(map[domain.RunID]int),
 		parked:               make(map[domain.RunID]*parked),
 	}
+	if len(cfg.AwakeAtStart) > 0 {
+		s.awake.known = make(map[domain.RunID]domain.AwakeSession, len(cfg.AwakeAtStart))
+		for run, member := range cfg.AwakeAtStart {
+			s.awake.known[run] = domain.AwakeSession{Run: run, Member: member, Since: time.Now().UTC()}
+		}
+		s.cfg.AwakeAtStart = nil
+	}
+	s.maxSpares.Store(domain.DefaultMaxSpares)
+	if cfg.ReturnProof == nil {
+		s.cfg.ReturnProof = s
+	}
+	if cfg.StateObjects != nil {
+		s.images, _ = cfg.Git.(checkoutImages)
+		s.parks, _ = cfg.StatePoints.(checkoutParks)
+		s.capture, _ = cfg.Git.(workCapturer)
+		s.captures, _ = cfg.StatePoints.(captureStore)
+	}
+	s.parkIndex, _ = cfg.Store.(parkIndex)
+	if cfg.WorkProof == nil && cfg.StateObjects != nil {
+		if verifier, ok := cfg.Git.(releaseVerifier); ok {
+			s.cfg.WorkProof = releaseWork{git: verifier, parks: s.parks, db: cfg.Store, budget: cfg.uncarriedCheck}
+		}
+	}
 	s.cfg.Git = refusalRecordingGit{GitEngine: cfg.Git, s: s}
 	if s.cfg.Ledger == nil {
 		s.cfg.Ledger = disk.NewLedger(s.dataFilesystem, cfg.MinFreeBytes, 0)
@@ -1149,6 +1414,16 @@ func New(cfg Config) (*Scheduler, error) {
 		slog.Warn("scheduler: remove the old one-VM-session records", "error", err)
 	}
 	s.useOMPBroker(cfg.OMPBrokers)
+	if cfg.Holds != nil {
+		holds, err := cfg.Holds.RunHolds(ctx)
+		if err != nil {
+			cancel()
+			return nil, fmt.Errorf("scheduler: read the operator's holds: %w", err)
+		}
+		for _, h := range holds {
+			s.operatorHolds[h.Run] = h
+		}
+	}
 	s.wg.Go(func() { s.countCapacityEvents(ctx, cfg.Store) })
 	return s, nil
 }
@@ -1202,6 +1477,10 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		_ = limits.Close()
 		return recoveryError(ctx, err)
 	}
+	// Before the spares are recovered, which the settings limit.
+	if err := s.ApplyAwakeSettings(ctx); err != nil {
+		slog.Warn("scheduler: apply the awake settings", "error", err)
+	}
 	s.recoverSpares(ctx)
 	if err := s.recoverTerminals(ctx); err != nil {
 		_ = limits.Close()
@@ -1211,8 +1490,11 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		_ = limits.Close()
 		return recoveryError(ctx, err)
 	}
+	// Reconcile usage and rank waiting returns before admitting starts.
+	s.noteAwake("recovery")
 	s.recoveryReadyOnce.Do(func() { close(s.recoveryReady) })
 	s.recovering.Store(false)
+	s.goMove(func() { s.sweepHolds(s.superCtx) })
 	s.goMove(func() { s.takeUpHalted(s.superCtx) })
 	// Only now is every container that may mount a login known.
 	if err := s.ReconcileLogins(ctx, ""); err != nil {
@@ -1251,6 +1533,8 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	}
 	sweep := time.NewTicker(interval)
 	defer sweep.Stop()
+	s.sweepConsoles(ctx)
+	s.sweepRecovery()
 	s.goRetryKept(ctx)
 	s.sweepCaches(ctx, false)
 	if s.cfg.cachesSwept != nil {
@@ -1267,24 +1551,32 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		case <-s.superCtx.Done():
 			return nil
 		case <-sweep.C:
+			s.goMove(func() { s.sweepHolds(s.superCtx) })
 			s.checkStalls(ctx)
+			s.queueLivePoints(time.Now())
 			s.sleepIdle(ctx)
+			s.settleUnstopped(ctx)
+			s.noteAwake("observed")
 			s.sweepSpares()
 			s.refreshActivities(ctx)
 			s.finishOverdueReports()
 			s.sweepRetained(ctx)
 			s.flushLastUsed(ctx)
 			s.releaseIdle(ctx)
+			s.cleanHelpers(ctx, time.Now().UTC())
 			s.drainOne(ctx)
 			s.drainEvidencePublications(ctx)
 			s.tickUpdates(ctx)
 			s.checkOOMKills(ctx)
+			s.retellLimits(ctx)
 			s.leaveRevokedAccounts(ctx, nil)
 			if s.reclaimMu.TryLock() {
 				s.reclaimDiskLocked(ctx, "", false)
 				s.reclaimMu.Unlock()
 			}
 		case <-gc.C:
+			s.sweepConsoles(ctx)
+			s.sweepRecovery()
 			s.goRetryKept(ctx)
 			s.cleanupTerminalSidecars(ctx)
 			s.sweepScratch(ctx)
@@ -1298,12 +1590,13 @@ func (s *Scheduler) Start(ctx context.Context) error {
 // so a stopped scheduler reports a clean shutdown while a real failure that
 // merely raced it still reaches Server.Run. A store read cut short by the
 // shutdown usually wraps ctx.Err(), but can surface as SQLITE_INTERRUPT when
-// the cancel lands as the query returns its first row.
+// the cancel lands as the query returns its first row. A write transaction
+// the shutdown rolled back reports sql.ErrTxDone at its commit.
 func recoveryError(ctx context.Context, err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return nil
 	}
-	if ctx.Err() != nil && store.IsInterrupted(err) {
+	if ctx.Err() != nil && (store.IsInterrupted(err) || errors.Is(err, sql.ErrTxDone)) {
 		return nil
 	}
 	return err
@@ -1336,7 +1629,8 @@ func (s *Scheduler) Close() error {
 		defer cancel()
 		return s.ReleaseReadyAssistantContainers(ctx)
 	})
-	return errors.Join(released, stoplog.Step("scheduler: session terminals", "each session terminal's attachment to close", s.DetachDevelopmentTerminals))
+	networks := stoplog.Step("scheduler: Assistant networks", "each member's Assistant proxy listener to close", s.closeAssistantNetworks)
+	return errors.Join(released, networks, stoplog.Step("scheduler: session terminals", "each session terminal's attachment to close", s.DetachDevelopmentTerminals))
 }
 
 func (s *Scheduler) ContainerAddr(ctx context.Context, run domain.RunID) (string, error) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"slices"
 	"sort"
@@ -47,6 +48,9 @@ type Usage struct {
 	// Sessions are taken per reading, largest first, and overlap every
 	// category above.
 	Sessions []Session
+
+	cappedWarnings   int
+	vanishedWarnings int
 }
 
 // Session is what one session holds of the disk: its sandbox at the
@@ -154,9 +158,9 @@ func componentTreeOwners(tree fs.FS, counted seen, owner func(string) (string, s
 	sort.SliceStable(top, func(i, j int) bool { return top[i].Name() == reposDir && top[j].Name() != reposDir })
 	var roots []string
 	for _, dir := range top {
-		// WalkDir stats its root and would follow even an in-tree symlink.
-		// ReadDir metadata does not follow links, so skip them before walking.
-		if dir.Type()&fs.ModeSymlink != 0 || only != nil && !slices.Contains(only, dir.Name()) {
+		// WalkDir opens its root to stat it. Skip links, sockets and other
+		// special files before that open can follow a link, fail or block.
+		if !dir.IsDir() && !dir.Type().IsRegular() || only != nil && !slices.Contains(only, dir.Name()) {
 			continue
 		}
 		roots = append(roots, dir.Name())
@@ -196,7 +200,7 @@ func componentTreeOwners(tree fs.FS, counted seen, owner func(string) (string, s
 					claimed, err = counted.claim(name, info)
 				}
 				if err == nil && claimed {
-					e.Bytes += n
+					e.Bytes = addCapped(e.Bytes, n)
 					switch kind {
 					case "repo":
 						u.RepoBytes += n
@@ -228,10 +232,17 @@ func componentTreeOwners(tree fs.FS, counted seen, owner func(string) (string, s
 				}
 			}
 			if err != nil {
-				e.Uncounted = e.Uncounted || errors.Is(err, errTooDeep) || errors.Is(err, errTooMany)
+				capped := errors.Is(err, errTooDeep) || errors.Is(err, errTooMany)
+				e.Uncounted = e.Uncounted || capped
 				e.Error = measurementError(err)
 				warning := kind + ": partial measurement: " + e.Error
 				if !warnings[warning] {
+					switch {
+					case capped:
+						u.cappedWarnings++
+					case errors.Is(err, fs.ErrNotExist):
+						u.vanishedWarnings++
+					}
 					warnings[warning] = true
 					u.Warnings = append(u.Warnings, warning)
 				}
@@ -337,11 +348,14 @@ func componentOwner(name string) (kind, key string) {
 		}
 		return "checkout", key
 	case transcriptsDir:
+		key = strings.TrimSuffix(key, ".items.jsonl.images")
 		key = strings.TrimSuffix(strings.TrimSuffix(key, ".items.jsonl"), ".cast")
 		key, _, _ = strings.Cut(key, ".~")
 		return "transcript", key
 	case "homes":
 		return "home", key
+	case "assistant":
+		return "assistant", key
 	case "home-caches":
 		return cachePoolOwner(rest)
 	case "evidence":
@@ -355,7 +369,8 @@ func componentOwner(name string) (kind, key string) {
 	case schedulerDir:
 		if run, ok := strings.CutPrefix(rest, vmDatabasesDir+"/"); ok {
 			run, _, _ = strings.Cut(run, "/")
-			return "vm-db", run
+			// A session's carried starts have a state disk of their own.
+			return "vm-db", strings.TrimSuffix(run, ".carried")
 		}
 		return "other", ""
 	case databaseFile, databaseFile + "-wal", databaseFile + "-shm", newDatabase, newDatabase + "-wal", newDatabase + "-shm":
@@ -416,13 +431,119 @@ func MeasureCachePools(cacheRoot string) (map[string]uint64, error) {
 	return pools, nil
 }
 
+// MeasureTree measures parent/name by its top-level entries: apparent
+// file sizes, what a VM database disk holds, a hard-linked file once.
+// Below each entry it reads no deeper than SessionDepth and no more than
+// SessionEntries entries; past either, uncounted is true and the sizes are
+// partial. A size past math.MaxInt64 counts as math.MaxInt64. A missing
+// tree is empty.
+func MeasureTree(parent, name string) (sizes map[string]int64, uncounted bool, err error) {
+	return measureTree(parent, name, "tree", "")
+}
+
+// MeasureStoredTree is MeasureTree by what each file holds on disk: a
+// sparse file counts the blocks it has written, not its length. The
+// top-level entry except, when set, is not read at all: a file linked
+// from inside it counts for the entry that also has it.
+func MeasureStoredTree(parent, name, except string) (sizes map[string]int64, uncounted bool, err error) {
+	return measureTree(parent, name, "vm", except)
+}
+
+// without is FS with entry missing from the listing of dir.
+type without struct {
+	fs.FS
+	dir, entry string
+}
+
+func (w without) ReadDir(name string) ([]fs.DirEntry, error) {
+	list, err := fs.ReadDir(w.FS, name)
+	if name == w.dir {
+		list = slices.DeleteFunc(list, func(e fs.DirEntry) bool { return e.Name() == w.entry })
+	}
+	return list, err
+}
+
+func measureTree(parent, name, kind, except string) (sizes map[string]int64, uncounted bool, err error) {
+	root, err := os.OpenRoot(parent)
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]int64{}, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = root.Close() }()
+	if _, err = root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
+		return map[string]int64{}, false, nil
+	}
+	tree := root.FS()
+	if except != "" {
+		tree = without{FS: tree, dir: name, entry: except}
+	}
+	u := componentTreeOwners(tree, newSeen(root), func(path string) (string, string) {
+		_, rest, _ := strings.Cut(path, "/")
+		part, _, _ := strings.Cut(rest, "/")
+		if part == vmDatabasesDir {
+			return "vm-db", part
+		}
+		return kind, part
+	}, []string{name})
+	sizes = make(map[string]int64)
+	for _, e := range u.Entries {
+		sizes[e.Key] = int64(min(addCapped(uint64(sizes[e.Key]), e.Bytes), math.MaxInt64))
+		uncounted = uncounted || e.Uncounted
+	}
+	var failed []string
+	for _, w := range u.Warnings {
+		if !strings.HasSuffix(w, errTooDeep.Error()) && !strings.HasSuffix(w, errTooMany.Error()) {
+			failed = append(failed, w)
+		}
+	}
+	if len(failed) != 0 {
+		return sizes, uncounted, errors.New(strings.Join(failed, "; "))
+	}
+	return sizes, uncounted, nil
+}
+
+// addCapped adds two sizes, holding at math.MaxUint64 where the sum would
+// wrap.
+func addCapped(a, b uint64) uint64 {
+	if a > math.MaxUint64-b {
+		return math.MaxUint64
+	}
+	return a + b
+}
+
 func cachePoolOwner(name string) (string, string) {
 	member, poolPath, _ := strings.Cut(name, "/")
 	pool, _, _ := strings.Cut(poolPath, "/")
-	if member != "" && (pool == "runs" || pool == "terminal") {
+	if member != "" && CachePoolName(pool) {
 		return "cache", member + "/" + pool
 	}
 	return "other", ""
+}
+
+// CarriedCachePrefix starts the name of a pool that only a member's confined
+// sessions in one workspace mount: the prefix and the workspace ID.
+const CarriedCachePrefix = "carried-"
+
+// CachePoolName reports whether pool names a member's cache pool: runs,
+// terminal, or CarriedCachePrefix and a workspace ID.
+func CachePoolName(pool string) bool {
+	if pool == "runs" || pool == "terminal" {
+		return true
+	}
+	ws, ok := strings.CutPrefix(pool, CarriedCachePrefix)
+	if !ok || ws == "" || len(ws) > 128 || ws[0] == '.' || ws[0] == '-' || strings.Contains(ws, "..") {
+		return false
+	}
+	for _, c := range []byte(ws) {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_', c == '.':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func measurementError(err error) string {

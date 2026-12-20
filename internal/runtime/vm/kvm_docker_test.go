@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // TestKVMDockerAnswersRightAfterLaunch launches a session on an image with
@@ -27,7 +28,7 @@ func TestKVMDockerAnswersRightAfterLaunch(t *testing.T) {
 		Image: image, CreationKey: key, Command: []string{"/bin/sh", "-c", "exec sleep infinity"}, User: "1000:1000", NestedDocker: true,
 		Env: map[string]string{"AETHER_RUN_ID": key, "HOME": "/home/aether"}, CPULimit: 1, MemoryLimitBytes: 1 << 30,
 	}
-	if _, err := e.create(t.Context(), key, spec, options{}); err != nil {
+	if _, err := e.create(t.Context(), key, spec, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	began := time.Now()

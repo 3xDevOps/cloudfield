@@ -11,18 +11,19 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // agentNotRunningReason leads the reason of a Standard session parked
 // because its terminal runs a login shell and not the agent.
-const agentNotRunningReason = "agent not running: "
+const agentNotRunningReason = domain.AgentNotRunningReasonPrefix
 
 const terminalReadTimeout = 10 * time.Second
 
 // shellWake marks the context of a wake whose caller starts the agent
-// itself: a Standard session it starts from its disk boots a login shell.
+// itself: a Standard session it starts from its disk boots a login shell,
+// and an Enhanced one opens no conversation.
 type shellWake struct{}
 
 // conversationReturns reports whether Cloudfield can bring the conversation
@@ -52,15 +53,18 @@ func (s *Scheduler) wentWithSandbox(run *domain.Run, profile harness.Profile) bo
 	return run.Permission == domain.PermissionIsolated && (len(profile.ConversationFiles) > 0 || len(profile.VMState) == 0 || !s.sessionVMs())
 }
 
-// forgetLost clears the conversation old that entry records once it went
-// with the session's sandbox. The timeline holds the id from the moment the
-// record no longer does.
-func (s *Scheduler) forgetLost(ctx context.Context, entry *supervised, run *domain.Run, old string) error {
+// lostWithSandbox is why an Isolated session's conversation does not
+// outlive its sandbox.
+const lostWithSandbox = "it was kept in this Isolated session's own copy of the home, which went with its sandbox"
+
+// forgetLost clears the conversation old that entry records once its next
+// sandbox cannot go on with it, and notes why. The timeline holds the id
+// from the moment the record no longer does.
+func (s *Scheduler) forgetLost(ctx context.Context, entry *supervised, run *domain.Run, old, why string) error {
 	if err := s.cfg.Store.SetRunAgentSession(ctx, run.ID, ""); err != nil {
 		return fmt.Errorf("clear the recorded conversation: %w", err)
 	}
-	s.publishTimeline(ctx, run.WorkspaceID, run.ID, "", events.TimelineNote,
-		"conversation "+old+" is gone: it was kept in this Isolated session's own copy of the home, which went with its sandbox")
+	s.publishAgentNote(ctx, run.WorkspaceID, run.ID, "", "conversation "+old+" is gone: "+why)
 	if err := s.acp.persist(entry, func() { entry.agentSessionID, entry.conversationLeft = "", true }); err != nil {
 		return fmt.Errorf("clear the recorded conversation: %w", err)
 	}
@@ -71,20 +75,20 @@ func (s *Scheduler) forgetLost(ctx context.Context, entry *supervised, run *doma
 // a sandbox that starts with none of its processes, a VM started from its
 // disks or a sandbox built anew. argv is the agent's command on the
 // conversation the session records, when Cloudfield can bring that back
-// (conversationReturns), with prompt as its first message where the command
-// takes one; open is what that command gives in the brief's slot, which the
+// (conversationReturns), with what prompt returns as its first message where
+// the command takes one, prompt being called only for such a command; open is what that command gives in the brief's slot, which the
 // caller finishes once the command started. Otherwise argv is nil and shell
 // is the line a login shell shows in the agent's place, and entry's record
 // says why no agent runs. A conversation that went with the sandbox entry
 // no longer has is cleared from the record first.
-func (s *Scheduler) terminalBoot(ctx context.Context, entry *supervised, run *domain.Run, profile harness.Profile, prompt string) (argv []string, open *standardOpen, shell string, err error) {
+func (s *Scheduler) terminalBoot(ctx context.Context, entry *supervised, run *domain.Run, profile harness.Profile, prompt func() string) (argv []string, open *standardOpen, shell string, err error) {
 	s.mu.Lock()
 	session, rebuilt := cmp.Or(entry.agentSessionID, run.HarnessSessionID), entry.noSandbox()
 	s.mu.Unlock()
 	lost := rebuilt && s.wentWithSandbox(run, profile)
 	returns, why := conversationReturns(profile, run.Harness, session, lost)
 	if lost && session != "" {
-		if err = s.forgetLost(ctx, entry, run, session); err != nil {
+		if err = s.forgetLost(ctx, entry, run, session, lostWithSandbox); err != nil {
 			return nil, nil, "", err
 		}
 		session = ""
@@ -102,7 +106,11 @@ func (s *Scheduler) terminalBoot(ctx context.Context, entry *supervised, run *do
 	if open, err = s.openStandard(ctx, run, profile); err != nil {
 		return nil, nil, "", err
 	}
-	return profile.ResumeCommand(session, prompt, run.Model, run.Effort), open, "", nil
+	var text string
+	if prompt != nil {
+		text = prompt()
+	}
+	return profile.ResumeCommand(session, text, run.Model, run.Effort), open, "", nil
 }
 
 // shellNotice is the line the supervisor prints above the login shell of a
@@ -198,7 +206,8 @@ func (s *Scheduler) syncTerminal(ctx context.Context, entry *supervised) (bool, 
 	}
 	// A reason recorded with no exit, as a boot's, is whole as it stands.
 	why := recorded
-	if code, exited := agentExit(state); exited {
+	code, exited := agentExit(state)
+	if exited {
 		why = fmt.Sprintf("the agent exited with code %d", code)
 	} else if why == "" {
 		why = "the terminal runs a shell"
@@ -207,6 +216,9 @@ func (s *Scheduler) syncTerminal(ctx context.Context, entry *supervised) (bool, 
 	}
 	if whyNot != "" {
 		why += "; " + whyNot
+	}
+	if exited && recorded != why {
+		s.noteInterruption(ctx, entry.workspaceID, entry.runID, runtime.Failure{Reason: fmt.Sprintf("The agent exited with code %d.", code)})
 	}
 	s.setConversationError(entry, why, returns)
 	if err := s.ReportAgentState(ctx, entry.runID, agentstatus.Report{
@@ -295,36 +307,52 @@ func (e *supervised) shellLocked() bool {
 // and cannot change, so its record answers. The caller must not hold
 // entry.lifecycleMu.
 func (s *Scheduler) takesTyped(ctx context.Context, entry *supervised) (bool, error) {
+	if standard, err := s.settleTyped(ctx, entry); err != nil || !standard {
+		return !standard, err
+	}
+	runs, agrees, err := s.readTyped(ctx, entry)
+	if err != nil || agrees {
+		return runs, err
+	}
+	return s.syncTerminalNow(ctx, entry)
+}
+
+// settleTyped reports whether entry is a Standard session and, for one,
+// waits until the agent's command has run for the settle time since the
+// server last started it.
+func (s *Scheduler) settleTyped(ctx context.Context, entry *supervised) (bool, error) {
 	s.mu.Lock()
 	standard := entry.launchMode == domain.LaunchTUI
 	wait := time.Until(entry.agentStartedAt.Add(s.cfg.agentSettle))
 	s.mu.Unlock()
-	if !standard {
+	if !standard || wait <= 0 {
+		return standard, nil
+	}
+	select {
+	case <-ctx.Done():
+		return true, fmt.Errorf("wait for the agent to start: %w", ctx.Err())
+	case <-time.After(wait):
 		return true, nil
 	}
-	if wait > 0 {
-		select {
-		case <-ctx.Done():
-			return false, fmt.Errorf("wait for the agent to start: %w", ctx.Err())
-		case <-time.After(wait):
-		}
-	}
+}
+
+// readTyped reads whether the agent's command runs in entry's terminal, and
+// whether the record agrees. It takes no lock but s.mu, briefly.
+func (s *Scheduler) readTyped(ctx context.Context, entry *supervised) (runs, agrees bool, err error) {
 	s.mu.Lock()
 	cid, paused, shell := entry.containerID, entry.paused, entry.conversationErr != ""
 	s.mu.Unlock()
 	if paused {
-		return !shell, nil
+		return !shell, true, nil
 	}
 	readCtx, cancel := context.WithTimeout(ctx, terminalReadTimeout)
 	state, err := s.supervisorState(readCtx, cid)
 	cancel()
 	if err != nil {
-		return false, fmt.Errorf("read what the agent's terminal runs: %w", err)
+		return false, false, fmt.Errorf("read what the agent's terminal runs: %w", err)
 	}
-	if runs := agentRuns(state); runs != shell {
-		return runs, nil
-	}
-	return s.syncTerminalNow(ctx, entry)
+	runs = agentRuns(state)
+	return runs, runs != shell, nil
 }
 
 // ControlHeldError refuses a start of a Standard session's agent while
@@ -449,8 +477,13 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 			if session != "" {
 				note += "; the earlier one was " + session
 			}
-			s.publishTimeline(ctx, run.WorkspaceID, run.ID, actor, events.TimelineNote, note)
+			s.publishAgentNote(ctx, run.WorkspaceID, run.ID, actor, note)
 		}
+		// As writeTerminal, before the swap, whose answer can be lost: an
+		// agent the server steers runs on its app-server.
+		s.mu.Lock()
+		entry.appServer = profile.Capabilities.Steer
+		s.mu.Unlock()
 		s.agentStarted(entry)
 		err = s.swapChild(ctx, cid, nonce, tuiSettle)
 	}
@@ -458,12 +491,21 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 	if err != nil {
 		// A lost swap acknowledgement can leave the new agent running.
 		// Only undo the boundary when we know the shell is still there.
-		if runs, syncErr := s.syncTerminal(ctx, entry); syncErr != nil {
+		runs, syncErr := s.syncTerminal(ctx, entry)
+		if syncErr != nil {
 			slog.Warn("scheduler: read the terminal after the agent failed to start", "run", entry.runID, "error", syncErr)
-		} else if !runs && startingFresh {
-			if werr := s.acp.persist(entry, func() { entry.sideBoundary = prior }); werr != nil {
-				slog.Warn("scheduler: restore the previous conversation boundary", "run", entry.runID, "error", werr)
+		}
+		switch {
+		case syncErr == nil && !runs:
+			if startingFresh {
+				if werr := s.acp.persist(entry, func() { entry.sideBoundary = prior }); werr != nil {
+					slog.Warn("scheduler: restore the previous conversation boundary", "run", entry.runID, "error", werr)
+				}
 			}
+		case profile.Capabilities.Steer:
+			// A terminal that cannot be read may run the agent; a dial
+			// that fails is tried again on the next send.
+			s.appServer.connect(entry, nil)
 		}
 		return err
 	}

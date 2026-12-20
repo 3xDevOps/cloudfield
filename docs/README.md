@@ -54,7 +54,10 @@ Press **Ctrl+K** (**Cmd+K** on macOS) to search for a command.
   [share decisions in team memory](memory.md).
 - **Developer nightly** - [Check which workspace rules reached a session](knowledge.md).
 - [Ask the assistant](assistant.md) about your work. It has its own sandbox
-  and sign-in.
+  and sign-in, and can [look at your sessions' needs while you are
+  away](assistant.md#while-you-are-away). With `-assistant-actions` on, see
+  [what the Assistant does on a card](assistant-actions.md).
+- **Developer nightly** - [Give the assistant a memory and your own rules](assistant-memory.md).
 - [Link a Linear issue](linear.md), [answer from Slack](slack.md) or
   [connect ChatGPT or Claude](connectors.md).
 - [Check usage](insights.md), [see who bills for agent use](insights.md#pricing-and-limits)
@@ -69,6 +72,8 @@ Press **Ctrl+K** (**Cmd+K** on macOS) to search for a command.
 - [Review isolation and permissions](security.md), [read the privacy policy](privacy.md)
   and [check open source notices](notices.md).
 - **Developer nightly builds for rapid iteration** - [Register another machine](machines.md).
+  This requires a newer build than v0.10.0.
+- **Developer nightly builds for rapid iteration** - [Stop an idle server and start it again on a connection](server-sleep.md).
   This requires a newer build than v0.10.0.
 
 ## Extend Cloudfield

@@ -58,6 +58,10 @@ test('an ended session shows the branch Cloudfield did not publish under its hea
   }])
 
   await expect(shown(page)).toBeVisible()
+  const summary = shown(page).getByRole('button', { name: /Branch not published.*over 512 MiB limit/ })
+  await expect(summary).toHaveAttribute('aria-expanded', 'false')
+  await expect(shown(page).locator('pre')).toBeHidden()
+  await summary.click()
   await expect(shown(page)).toContainText('its new commits are 584 MiB (612368384 bytes), over this workspace\'s 512 MiB bound.')
   await expect(shown(page).locator('pre')).toHaveText(command)
   await expect(shown(page).getByRole('button', { name: 'Copy command' })).toBeVisible()
@@ -67,19 +71,55 @@ test('an ended session shows the branch Cloudfield did not publish under its hea
 
 const stash = `gitengine: keep the checkout of session run-export-retry-1, which holds work its branch lacks: it holds work a commit cannot carry: a stash ("stash@{0}: On ${branch}: retry policy draft")`
 
+test('a checkout disclosure in the other tile opens on the first click and keeps one pair of actions', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 1920, height: 1100 })
+  await plant(page, aether, [{ branch, outcome: 'checkout-kept', kept: true, error: stash }], { status: 'merged' })
+  const main = page.getByRole('main')
+  await expect(shown(page, 'Checkout kept')).toBeVisible()
+  const area = (await main.getByRole('region', { name: /tile 1 of 1$/ }).boundingBox())!
+  const changes = (await main.getByRole('button', { name: 'Changes', exact: true }).boundingBox())!
+  await page.mouse.move(changes.x + changes.width / 2, changes.y + changes.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(area.x + area.width * 0.95, area.y + area.height / 2, { steps: 12 })
+  await page.mouse.up()
+  const first = main.getByRole('region', { name: /tile 1 of 2$/ })
+  const second = main.getByRole('region', { name: /tile 2 of 2$/ })
+  await expect(second.getByRole('button', { name: 'Discard…' })).toBeVisible()
+  await first.getByText('Checkout kept', { exact: true }).click()
+  await expect(first.getByRole('button', { name: 'Copy error' })).toBeVisible()
+  await expect(first.getByRole('button', { name: 'Discard…' })).toBeVisible()
+  await expect(main.getByRole('button', { name: 'Discard…' })).toHaveCount(1)
+  await expect(main.getByRole('button', { name: 'Resume', exact: true })).toHaveCount(1)
+})
+
 for (const open of [false, true]) {
   test(`a checkout the server keeps for ${open ? 'an open session with no sandbox' : 'an ended session'} offers Resume and Discard, and Discard lists the kept work before it deletes it`, async ({ page, aether }) => {
     const sent = await plant(page, aether, [{
       branch, outcome: 'checkout-kept', head: '5f3e2a1c9b', error: stash, kept: true, retry: false,
       retry_reason: 'Cloudfield keeps the session\'s checkout for what it holds, and publishing again does not change that. Resume the session to work in the checkout, or discard it.',
-    }], open ? { status: 'needs-attention', reason: 'agent exited', finished_at: null } : {})
+    }], open ? { status: 'needs-attention', reason: 'agent exited', finished_at: null } : { status: 'merged' })
 
     const box = shown(page, 'Checkout kept')
-    await expect(box).toContainText(`The session's checkout holds work that branch ${branch} lacks, so Cloudfield keeps it:`)
-    await expect(box.locator('pre')).toHaveText(stash.slice(stash.indexOf('it holds work')))
-    await expect(box).toContainText('Resume starts a new sandbox with this checkout. Discard deletes it and that work.')
+    const session = page.getByRole('main')
+    await expect(session.getByRole('button', { name: 'Resume', exact: true })).toHaveCount(1)
+    await expect(session.getByRole('button', { name: 'Discard…', exact: true })).toHaveCount(1)
+    if (!open) {
+      await expect(page.locator('[data-slot="pane-header"]').getByRole('status').filter({ hasText: /^Merged$/ })).toBeAttached()
+      const toggle = page.getByRole('button', { name: /^(Show|Hide) details$/ })
+      if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
+      await expect(page.getByRole('region', { name: 'Branch and pull requests' })).toBeVisible()
+      await expect(page.getByRole('region', { name: 'Needs you' })).toHaveCount(0)
+    }
+    const details = box.getByRole('button', { name: /Checkout kept.*local stash/ })
+    await expect(details).toHaveAttribute('aria-expanded', 'false')
+    await expect(box.locator('pre')).toBeHidden()
+    await details.click()
+    await expect(box).toContainText(`Backup: ${branch}`)
+    await expect(box.locator('pre')).toHaveText(stash)
+    await expect(box.getByRole('button', { name: 'Copy error' })).toBeVisible()
+    await details.click()
     await expect(box.getByRole('button', { name: 'Publish again' })).toHaveCount(0)
-    await box.getByRole('button', { name: 'Resume', exact: true }).click()
+    await session.getByRole('button', { name: 'Resume', exact: true }).click()
     await expect.poll(() => sent).toEqual(['run.resume {"run_id":"run-export-retry-1"}'])
 
     await box.getByRole('button', { name: 'Discard…' }).click()

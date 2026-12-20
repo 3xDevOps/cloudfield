@@ -372,10 +372,25 @@ func (p *fakePTY) setErr(err error) {
 
 type fakeRuns struct {
 	handoffOps map[string]bool
-	mu         sync.Mutex
+	// awake answers AwakeSessions, startOrder reorders StartOrder's
+	// answer and applyAwakeErr answers ApplyAwakeSettings.
+	awake         []domain.AwakeSession
+	startOrder    func([]domain.RunID) []domain.RunID
+	startWaits    []string
+	startLeft     []string
+	applyAwakeErr error
+	mu            sync.Mutex
 	// onHold, when set, runs as TryHoldOwnership tries a run, and the
 	// function it returns as the hold is released.
 	onHold func(domain.RunID) (func(), bool)
+	// acpReplayed, when set, is what ACPPendingReplayed answers: the
+	// requests of a session whose agent has not sent them again yet, which
+	// ACPPending does not list.
+	acpReplayed map[domain.RunID][]acphost.Request
+	// onSettle, when set, runs in SettleSleep.
+	onSettle func()
+	// onMove, when set, answers MoveHelperOut.
+	onMove func(domain.RunID) error
 	// onRevoke, when set, answers RevokeHandedOffPack.
 	onRevoke func(domain.RunID) error
 	// cleared lists the workspaces ClearWithdrawnPacks swept.
@@ -385,6 +400,8 @@ type fakeRuns struct {
 	// conversationErrs are the runs whose agent did not restore their
 	// conversation, as Sleep reports them.
 	conversationErrs map[domain.RunID]string
+	// asleep are the runs Sleep reports asleep, and since when.
+	asleep map[domain.RunID]time.Time
 	// woken are the runs WakeRun was asked to wake.
 	woken  []domain.RunID
 	opened map[domain.RunID]map[domain.RunInputRequest]time.Time
@@ -393,13 +410,10 @@ type fakeRuns struct {
 	// NoteUse was told a person used.
 	connected    []domain.RunID
 	used         []domain.RunID
+	worked       []domain.RunID
+	typed        []domain.RunID
 	loginProblem string
 	err          error
-	addr         string
-	addrErr      error
-	addrStarted  chan<- struct{}
-	addrRelease  <-chan struct{}
-	addrCanceled chan<- struct{}
 	// sandboxes are the runs Sandbox reports as other than awake.
 	sandboxes map[domain.RunID]scheduler.SandboxState
 	// building, when set, holds WakeRun and Resume until it is closed.
@@ -415,6 +429,8 @@ type fakeRuns struct {
 	terminalRelease <-chan struct{}
 	launchStarted   chan<- struct{}
 	launchRelease   <-chan struct{}
+	pauseStarted    chan<- struct{}
+	pauseRelease    <-chan struct{}
 	// reviewFrom, when set, is where Review reads the run it judges.
 	reviewFrom store.Store
 	// admitInto, when set, is where a launch writes its run row before it
@@ -423,6 +439,7 @@ type fakeRuns struct {
 	// failAdmitted, when set with admitInto, fails a launch after its run
 	// row is written.
 	failAdmitted    error
+	containerAddr   string
 	terminalAddr    string
 	terminalAddrErr error
 	terminalStopErr error
@@ -462,6 +479,11 @@ type fakeRuns struct {
 	// owned are the runs Owned reports.
 	owned    []domain.RunID
 	refusals map[domain.RunID][]protocol.PublishRefusal
+	// refusalsErr fails ReadPublishRefusals.
+	refusalsErr error
+	// reviewFinished, when set, answers ReviewFinished in place of a
+	// completed run.
+	reviewFinished func(run domain.RunID, awaiting []domain.RunReview, confirmed func(paused bool) error) (*domain.Run, error)
 	// republished lists each run RetryPublish tried; republishedTo is
 	// what the try leaves of its refusals.
 	republished   []domain.RunID
@@ -478,9 +500,12 @@ type fakeRuns struct {
 	acpPending     map[domain.RunID][]acphost.Request
 	sudo           map[domain.RunID][]domain.RunInputRequest
 	readImage      func(context.Context, domain.RunID, string) ([]byte, string, error)
+	readACPImage   func(domain.RunID, string) ([]byte, string, error)
 	// whileTerminalStopped, when set, runs inside WithStoppedTerminal
 	// before its callback.
 	whileTerminalStopped func()
+	// whileForgettingOMPAccount, when set, runs inside ForgetOMPAccount.
+	whileForgettingOMPAccount func(context.Context)
 	// startLogins are what StartLogin answers, one per call, then "".
 	startLogins []domain.LoginID
 	// perUse are the logins LoginUsageUnknown reports billed per use.
@@ -500,6 +525,12 @@ func (f *fakeRuns) PublishRefusals(_ context.Context, run *domain.Run) []protoco
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.refusals[run.ID]
+}
+
+func (f *fakeRuns) ReadPublishRefusals(_ context.Context, run *domain.Run) ([]protocol.PublishRefusal, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.refusals[run.ID], f.refusalsErr
 }
 
 func (f *fakeRuns) RetryPublish(_ context.Context, run *domain.Run) ([]protocol.PublishRefusal, error) {
@@ -539,6 +570,16 @@ func (f *fakeRuns) blockLaunch() (<-chan struct{}, chan struct{}) {
 	f.mu.Lock()
 	f.launchStarted = started
 	f.launchRelease = release
+	f.mu.Unlock()
+	return started, release
+}
+
+func (f *fakeRuns) blockPause() (<-chan struct{}, chan struct{}) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	f.mu.Lock()
+	f.pauseStarted = started
+	f.pauseRelease = release
 	f.mu.Unlock()
 	return started, release
 }
@@ -667,7 +708,7 @@ func (f *fakeRuns) LaunchWithOptions(ctx context.Context, workspace domain.Works
 	run := &domain.Run{
 		ID: "run_new", WorkspaceID: workspace, MemberID: member, AccountMemberID: account,
 		Task: task, Harness: harness, Mode: mode, Status: domain.RunQueued,
-		CreatedAt: time.Now().UTC(), Fallback: opts.Fallback, Limits: opts.Limits,
+		CreatedAt: time.Now().UTC(), Fallback: opts.Fallback, Limits: opts.Limits, InPerson: domain.InPersonFrom(ctx),
 	}
 	if opts.RequestedAccount != account {
 		run.RequestedAccountMemberID = opts.RequestedAccount
@@ -705,35 +746,15 @@ func (f *fakeRuns) LaunchWithOptions(ctx context.Context, workspace domain.Works
 	return run, nil
 }
 
-func (f *fakeRuns) ContainerAddr(ctx context.Context, run domain.RunID) (string, error) {
+func (f *fakeRuns) ContainerAddr(_ context.Context, run domain.RunID) (string, error) {
 	if err := f.record(fmt.Sprintf("container-addr:%s", run)); err != nil {
 		return "", err
 	}
 	f.mu.Lock()
-	started, release, canceled := f.addrStarted, f.addrRelease, f.addrCanceled
-	f.mu.Unlock()
-	if release != nil {
-		select {
-		case started <- struct{}{}:
-		default:
-		}
-		select {
-		case <-release:
-		case <-ctx.Done():
-			select {
-			case canceled <- struct{}{}:
-			default:
-			}
-			return "", ctx.Err()
-		}
-	}
-	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.addrErr != nil {
-		return "", f.addrErr
-	}
-	return f.addr, nil
+	return f.containerAddr, nil
 }
+
 func (f *fakeRuns) TerminalContainerAddr(_ context.Context, member domain.MemberID) (string, error) {
 	if err := f.record(fmt.Sprintf("terminal-container-addr:%s", member)); err != nil {
 		return "", err
@@ -751,22 +772,6 @@ func (f *fakeRuns) setTerminalAddr(addr string) {
 	defer f.mu.Unlock()
 	f.terminalAddr = addr
 }
-func (f *fakeRuns) setAddr(addr string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.addr = addr
-}
-func (f *fakeRuns) blockContainerAddr() (<-chan struct{}, chan struct{}, <-chan struct{}) {
-	started := make(chan struct{}, 1)
-	release := make(chan struct{})
-	canceled := make(chan struct{}, 1)
-	f.mu.Lock()
-	f.addrStarted = started
-	f.addrRelease = release
-	f.addrCanceled = canceled
-	f.mu.Unlock()
-	return started, release, canceled
-}
 
 func (f *fakeRuns) Kill(_ context.Context, run domain.RunID, actor domain.MemberID) error {
 	return f.record(fmt.Sprintf("kill:%s:%s", run, actor))
@@ -780,6 +785,16 @@ func (f *fakeRuns) TryHoldOwnership(run domain.RunID) (func(), bool) {
 		return func() {}, true
 	}
 	return onHold(run)
+}
+
+func (f *fakeRuns) MoveHelperOut(_ context.Context, run domain.RunID) error {
+	f.mu.Lock()
+	onMove := f.onMove
+	f.mu.Unlock()
+	if onMove == nil {
+		return nil
+	}
+	return onMove(run)
 }
 
 func (f *fakeRuns) RevokeHandedOffPack(_ context.Context, run domain.RunID) error {
@@ -812,6 +827,10 @@ func (f *fakeRuns) Revokes() []string {
 
 func (f *fakeRuns) Release(_ context.Context, run domain.RunID, actor domain.MemberID) error {
 	return f.record(fmt.Sprintf("release:%s:%s", run, actor))
+}
+
+func (f *fakeRuns) ReleaseSandbox(_ context.Context, run domain.RunID, actor domain.MemberID, sandbox string) error {
+	return f.record(fmt.Sprintf("release:%s:%s:%s", run, actor, sandbox))
 }
 
 func (f *fakeRuns) DeleteRun(_ context.Context, run domain.RunID, actor domain.MemberID) error {
@@ -871,7 +890,30 @@ func (f *fakeRuns) Review(ctx context.Context, run domain.RunID, actor domain.Me
 	}, nil
 }
 
+func (f *fakeRuns) ReviewFinished(_ context.Context, run domain.RunID, actor domain.MemberID, awaiting []domain.RunReview, confirmed func(paused bool) error) (*domain.Run, error) {
+	f.mu.Lock()
+	answer, paused := f.reviewFinished, f.paused[run]
+	f.mu.Unlock()
+	if answer != nil {
+		return answer(run, awaiting, confirmed)
+	}
+	if err := confirmed(paused); err != nil {
+		return nil, err
+	}
+	if err := f.record(fmt.Sprintf("review-finished:%s:%s", run, actor)); err != nil {
+		return nil, err
+	}
+	return &domain.Run{ID: run, MemberID: actor, Status: domain.RunCompleted, Review: domain.ReviewAccepted}, nil
+}
+
 func (f *fakeRuns) Pause(_ context.Context, run domain.RunID, actor domain.MemberID) error {
+	f.mu.Lock()
+	started, release := f.pauseStarted, f.pauseRelease
+	f.mu.Unlock()
+	if release != nil {
+		started <- struct{}{}
+		<-release
+	}
 	return f.record(fmt.Sprintf("pause:%s:%s", run, actor))
 }
 
@@ -908,6 +950,34 @@ func (f *fakeRuns) Machine(context.Context) scheduler.MachineStatus { return sch
 
 func (f *fakeRuns) VMs() domain.VMCounts { return domain.VMCounts{} }
 
+func (f *fakeRuns) AwakeSessions() []domain.AwakeSession { return f.awake }
+
+func (f *fakeRuns) StartWaits(_ context.Context, queue string, ask domain.StartAsk) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.startWaits = append(f.startWaits, queue+" "+string(ask.Run))
+	return nil
+}
+
+func (f *fakeRuns) StartLeft(queue string, run domain.RunID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.startLeft = append(f.startLeft, queue+" "+string(run))
+}
+
+func (f *fakeRuns) StartOrder(_ context.Context, _ string, asks []domain.StartAsk) ([]domain.RunID, error) {
+	ids := make([]domain.RunID, len(asks))
+	for i, ask := range asks {
+		ids[i] = ask.Run
+	}
+	if f.startOrder != nil {
+		return f.startOrder(ids), nil
+	}
+	return ids, nil
+}
+
+func (f *fakeRuns) ApplyAwakeSettings(context.Context) error { return f.applyAwakeErr }
+
 func (f *fakeRuns) FinalizeBranch(_ context.Context, run domain.RunID) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -942,7 +1012,11 @@ func (f *fakeRuns) Paused(run domain.RunID) bool {
 func (f *fakeRuns) Sleep(run domain.RunID) scheduler.SleepState {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return scheduler.SleepState{ConversationError: f.conversationErrs[run]}
+	state := scheduler.SleepState{ConversationError: f.conversationErrs[run]}
+	if since, ok := f.asleep[run]; ok {
+		state.AsleepSince = &since
+	}
+	return state
 }
 
 func (f *fakeRuns) OpenConversation(_ context.Context, run domain.RunID, actor domain.MemberID, anew bool) (bool, error) {
@@ -956,7 +1030,12 @@ func (f *fakeRuns) WakeRun(_ context.Context, run domain.RunID, _ domain.MemberI
 	f.build()
 	return f.releasing(run)
 }
-func (f *fakeRuns) SettleSleep(context.Context, domain.RunID) error { return nil }
+func (f *fakeRuns) SettleSleep(context.Context, domain.RunID) error {
+	if f.onSettle != nil {
+		f.onSettle()
+	}
+	return nil
+}
 
 func (f *fakeRuns) HoldRunAwake(_ context.Context, run domain.RunID) (func(), error) {
 	f.mu.Lock()
@@ -978,13 +1057,23 @@ func (f *fakeRuns) NoteUse(run domain.RunID) {
 	f.used = append(f.used, run)
 }
 
+func (f *fakeRuns) NoteWork(run domain.RunID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.worked = append(f.worked, run)
+}
+
 func (f *fakeRuns) uses() []domain.RunID {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.used)
 }
 
-func (f *fakeRuns) NoteTyping(domain.RunID) {}
+func (f *fakeRuns) NoteTyping(run domain.RunID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.typed = append(f.typed, run)
+}
 
 func (f *fakeRuns) Cause(domain.RunID, domain.RunActivity) events.RunStatusCause { return "" }
 func (f *fakeRuns) InputOpened(run domain.RunID) map[domain.RunInputRequest]time.Time {
@@ -1056,6 +1145,10 @@ func (f *fakeRuns) setPaused(run domain.RunID, paused bool) {
 
 func (f *fakeRuns) Inject(_ context.Context, run domain.RunID, actor domain.MemberID, prompt domain.AgentPrompt, _ bool, _ func(error)) (string, error) {
 	return "", f.record(fmt.Sprintf("inject:%s:%s:%s", run, actor, prompt.TextWithAttachments()))
+}
+
+func (f *fakeRuns) ReadACPImage(run domain.RunID, id string) ([]byte, string, error) {
+	return f.readACPImage(run, id)
 }
 
 func (f *fakeRuns) ReadImage(ctx context.Context, run domain.RunID, reference string) ([]byte, string, error) {
@@ -1200,7 +1293,11 @@ func (f *fakeRuns) StopTerminal(_ context.Context, member domain.MemberID) error
 	return f.terminalStopErr
 }
 
-func (f *fakeRuns) ForgetOMPAccount(context.Context, domain.MemberID) {}
+func (f *fakeRuns) ForgetOMPAccount(ctx context.Context, _ domain.MemberID) {
+	if f.whileForgettingOMPAccount != nil {
+		f.whileForgettingOMPAccount(ctx)
+	}
+}
 
 func (f *fakeRuns) SpareAhead(domain.MemberID, domain.WorkspaceID) {}
 

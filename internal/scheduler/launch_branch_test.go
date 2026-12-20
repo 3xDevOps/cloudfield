@@ -19,6 +19,9 @@ func refusedLaunch(t *testing.T, err error, why string) {
 	if !errors.As(err, &perr) || perr.Code != protocol.CodeInvalidParams || !strings.Contains(perr.Message, why) {
 		t.Fatalf("launch = %v, want invalid params saying %q", err, why)
 	}
+	if got, want := string(perr.Data), `{"reason":"invalid_branch_name","field":"branch"}`; got != want {
+		t.Fatalf("launch refusal data = %s, want %s", got, want)
+	}
 }
 
 // waitBranchSettled waits until the server has made run's branch name
@@ -70,6 +73,30 @@ func TestALaunchNamedBranchIsExactAndFinal(t *testing.T) {
 	}
 	if heads := runGit(t, bare, "for-each-ref", "--format=%(refname:short)", "refs/heads/"); heads != want+"\nmain" {
 		t.Fatalf("branches of the repository after the turn end:\n%s", heads)
+	}
+}
+
+func TestContinueBranchDoesNotMoveSharedWork(t *testing.T) {
+	e, bare := namingEnv(t)
+	ctx := t.Context()
+	base := runGit(t, bare, "rev-parse", "main")
+	runGit(t, bare, "branch", "release/next", base)
+	for _, working := range []string{"release/next", "main"} {
+		r := e.launchNamed(t, "work on the release", domain.LaunchOptions{Base: &domain.LaunchBase{Commit: base, Branch: "main", WorkingBranch: working}})
+		if r.WorkingBranch != working || r.Branch == working || r.Branch == "main" || runGit(t, r.Worktree, "branch", "--show-current") != working {
+			t.Fatalf("working branch = %q, backup = %q; want independent checkout of %q", r.WorkingBranch, r.Branch, working)
+		}
+		runGit(t, r.Worktree, "-c", "user.name=Editor", "-c", "user.email=editor@example.org", "commit", "--allow-empty", "-m", "local work")
+		tip := runGit(t, r.Worktree, "rev-parse", "HEAD")
+		if _, err := e.sched.cfg.Git.PublishRunBranch(ctx, r.ID); err != nil {
+			t.Fatal(err)
+		}
+		if runGit(t, bare, "rev-parse", r.Branch) != tip || runGit(t, bare, "rev-parse", working) != base {
+			t.Fatalf("saving moved the shared %s branch or missed the backup", working)
+		}
+		if _, err := e.sched.NameBranch(ctx, r.ID, "renamed", domain.BranchByAgent); err == nil {
+			t.Fatal("a continued branch was renamed by the agent")
+		}
 	}
 }
 

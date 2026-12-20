@@ -13,11 +13,13 @@ import (
 )
 
 // A session's final commit and the publish after it each get their own
-// budget, so a slow commit leaves the publish all of its own. The commit
+// budget, so a slow commit leaves the publish all of its own, and so does
+// the collect of its working copies before them. The commit
 // before a cleanup removes a checkout gets the commit's. Each check for
 // work a commit cannot carry gets its own too: git over the files a
 // session wrote can run for ever.
 const (
+	copyCollectTimeout    = time.Minute
 	finalCommitTimeout    = time.Minute
 	finalPublishTimeout   = time.Minute
 	uncarriedCheckTimeout = time.Minute
@@ -39,6 +41,9 @@ func (s *Scheduler) commitAndPublish(ctx context.Context, run domain.RunID, mess
 // each on its budget, and records their outcome.
 func (s *Scheduler) finalCommitPublish(ctx context.Context, run domain.RunID, message string) finalResult {
 	var res finalResult
+	collectCtx, cancel := context.WithTimeout(ctx, copyCollectTimeout)
+	s.collectCopies(collectCtx, run, message)
+	cancel()
 	commitCtx, cancel := context.WithTimeout(ctx, finalCommitTimeout)
 	res.committed, res.commitErr = s.commitAll(commitCtx, run, message)
 	cancel()
@@ -149,19 +154,19 @@ func finalFailures(main domain.PublishRefusal, err error) []domain.PublishRefusa
 	var rows []domain.PublishRefusal
 	for _, f := range gitengine.FinalFailures(err) {
 		row := f.PublishRefusal
-		row.Failure = boundedError(f.Err)
+		row.Failure = boundedError(gitengine.ReasonText(f.Err))
 		rows = append(rows, row)
 	}
 	if len(rows) == 0 && len(gitengine.PublishRefusals(err)) == 0 {
-		main.Failure = boundedError(err)
+		main.Failure = boundedError(gitengine.ReasonText(err))
 		rows = append(rows, main)
 	}
 	return rows
 }
 
-// boundedError is err's text cut to domain.PublishErrorLimit bytes.
-func boundedError(err error) string {
-	msg := err.Error()
+// boundedError is msg, why a row's commit, publish or checkout failed, cut
+// to domain.PublishErrorLimit bytes.
+func boundedError(msg string) string {
 	if len(msg) <= domain.PublishErrorLimit {
 		return msg
 	}

@@ -75,6 +75,10 @@ type RunController interface {
 	// and returns the release; it reports false at once while a launch
 	// gives the session's agent its first context.
 	TryHoldOwnership(run domain.RunID) (func(), bool)
+	// MoveHelperOut takes run, where it is a subsession beside its
+	// session, out of that session's VM before a handoff, and does nothing
+	// for any other run. The caller holds no lock of the handoff.
+	MoveHelperOut(ctx context.Context, run domain.RunID) error
 	// RevokeHandedOffPack takes the owner's context pack out of run's
 	// files, under the hold, before a handoff transfers it.
 	RevokeHandedOffPack(ctx context.Context, run domain.RunID) error
@@ -85,6 +89,17 @@ type RunController interface {
 	// counts its session VMs.
 	Machine(ctx context.Context) scheduler.MachineStatus
 	VMs() domain.VMCounts
+	// AwakeSessions lists the sessions that hold an awake session, and
+	// StartOrder the order free ones go to the starts that wait.
+	// ApplyAwakeSettings puts changed awake settings into force.
+	AwakeSessions() []domain.AwakeSession
+	StartOrder(ctx context.Context, queue string, asks []domain.StartAsk) ([]domain.RunID, error)
+	// StartWaits gives a start queue has just taken its place in that
+	// order, before the queue's next StartOrder.
+	StartWaits(ctx context.Context, queue string, ask domain.StartAsk) error
+	// StartLeft drops the place of a start queue no longer tries.
+	StartLeft(queue string, run domain.RunID)
+	ApplyAwakeSettings(ctx context.Context) error
 	HomeLockHolders(ctx context.Context, member domain.MemberID, target *os.File) ([]scheduler.HomeLock, []hostproc.Lock, error)
 	// CaptureLaunchBase captures a workspace's base now, for a launch that
 	// starts from it once the server has room.
@@ -137,6 +152,9 @@ type RunController interface {
 	// whose share was just removed, to another account, or stopping them.
 	RevokeAccount(owner, grantee domain.MemberID)
 	Release(ctx context.Context, run domain.RunID, actor domain.MemberID) error
+	// ReleaseSandbox is Release of sandbox, the instance run.get reported,
+	// refused once the session has another.
+	ReleaseSandbox(ctx context.Context, run domain.RunID, actor domain.MemberID, sandbox string) error
 	DeleteRun(ctx context.Context, run domain.RunID, actor domain.MemberID) error
 	Pause(ctx context.Context, run domain.RunID, actor domain.MemberID) error
 	Resume(ctx context.Context, run domain.RunID, actor domain.MemberID) error
@@ -166,6 +184,9 @@ type RunController interface {
 	// NoteUse records that a person used run just now, which holds off the
 	// release of its sandbox.
 	NoteUse(run domain.RunID)
+	// NoteWork records that bytes crossed a port forwarded into run's
+	// sandbox, which holds off its timed release.
+	NoteWork(run domain.RunID)
 	// NoteTyping records a member typing in the run's composer.
 	NoteTyping(run domain.RunID)
 	// Cause is what chose activity for the live run; empty when unknown or
@@ -188,6 +209,9 @@ type RunController interface {
 	// Liveness is the live or provisioning Enhanced run's turn phase, last
 	// agent progress and connection state; ok is false for any other run.
 	Liveness(run domain.RunID) (domain.RunLiveness, bool)
+	// CurrentTurn is when the turn the live run's agent is in started; ok
+	// is false while it is in none.
+	CurrentTurn(run domain.RunID) (time.Time, bool)
 	// Owned lists the runs the scheduler holds runtime state for, finished
 	// ones whose end has not removed their sandbox yet included.
 	Owned() ([]domain.RunID, error)
@@ -231,6 +255,7 @@ type RunController interface {
 	// zero reads from the newest.
 	ACPHistory(run domain.RunID, beforeSeq int64, limit int) (acphost.HistoryPage, error)
 	ACPItem(run domain.RunID, seq int64) (acphost.Item, error)
+	ReadACPImage(run domain.RunID, id string) ([]byte, string, error)
 	AgentSwitchable(ctx context.Context, member, account domain.MemberID, harness string) (bool, error)
 	AgentOverridden(name string) bool
 	// WakeRefusal is why a run of agent that waits for mail cannot run in
@@ -255,6 +280,12 @@ type RunController interface {
 	// Review records actor's complete or later on the run's outcome
 	// (protocol.RunReview*).
 	Review(ctx context.Context, run domain.RunID, actor domain.MemberID, action string, reportedOnly bool) (*domain.Run, error)
+	// ReviewFinished completes a run still in Finished: review, a live
+	// one only while its review is one of awaiting, and refuses any other
+	// or one confirmed refuses, asked with whether the run is paused under
+	// the lock the close is decided under. A run it returns still live is
+	// still ending.
+	ReviewFinished(ctx context.Context, run domain.RunID, actor domain.MemberID, awaiting []domain.RunReview, confirmed func(paused bool) error) (*domain.Run, error)
 	// RecordHandoffOperation credits the outgoing owner of a run as a
 	// steerer and refreshes the co-author list its container reads, once
 	// per handoff operation however often it is retried. Called after the
@@ -263,10 +294,17 @@ type RunController interface {
 	// PublishRefusals says which branches of a session with no sandbox, or
 	// one ending, Cloudfield has not published.
 	PublishRefusals(ctx context.Context, run *domain.Run) []protocol.PublishRefusal
+	// ReadPublishRefusals is PublishRefusals with the error of a failed
+	// read.
+	ReadPublishRefusals(ctx context.Context, run *domain.Run) ([]protocol.PublishRefusal, error)
 	// RetryPublish publishes the unpublished branches of run, which has no
 	// sandbox on this server, again now and answers those still
 	// unpublished.
 	RetryPublish(ctx context.Context, run *domain.Run) ([]protocol.PublishRefusal, error)
+	// RetryPublishAsShown is RetryPublish of the branches a card showed,
+	// refused when they read otherwise under the try's hold, or when the try
+	// would commit.
+	RetryPublishAsShown(ctx context.Context, run *domain.Run, shown []protocol.RepublishBranch) ([]protocol.PublishRefusal, error)
 	// DiscardKept deletes the checkouts Cloudfield keeps for run's
 	// unpublished branches, and the work only they hold, while run has no
 	// sandbox.
@@ -303,6 +341,13 @@ type RunController interface {
 	// DraftEnvironment returns a recipe drafted from what member's
 	// environment terminal holds, starting it if needed.
 	DraftEnvironment(ctx context.Context, member domain.MemberID) (string, error)
+	// DraftRunningEnvironment drafts a recipe as of at from member's
+	// running environment terminal, and starts nothing.
+	DraftRunningEnvironment(ctx context.Context, member domain.MemberID, at time.Time) (string, error)
+	// StopTerminalOf and ResetEnvironmentOf stop or reset member's
+	// environment only while it is still the generation its status named.
+	StopTerminalOf(ctx context.Context, member domain.MemberID, generation string) error
+	ResetEnvironmentOf(ctx context.Context, member domain.MemberID, generation string) error
 	// InstallAgent returns the end of the install command's output and its
 	// exit code.
 	InstallAgent(ctx context.Context, member domain.MemberID, command string) (string, int, error)

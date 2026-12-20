@@ -76,7 +76,7 @@ func (s *Server) filesTree(ctx context.Context, member domain.MemberID, params j
 	if reader == nil {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "files.tree: file browsing is not enabled"}
 	}
-	run, workspace, perr := s.resolveRepo(ctx, member, p.RunID, p.WorkspaceID, p.Repo)
+	run, workspace, perr := s.readRepo(ctx, member, p.RunID, p.WorkspaceID, p.Repo)
 	if perr != nil {
 		return nil, perr
 	}
@@ -112,6 +112,10 @@ func (s *Server) filesRead(ctx context.Context, member domain.MemberID, params j
 		return nil, perr
 	}
 	result.Writable = result.Writable && s.filesWritable(ctx, member, workspace, domain.RunID(p.RunID))
+	// The screen judges text, which binary content is not.
+	if result.Binary && fromAssistant(ctx) {
+		result.Content = nil
+	}
 	return protocol.FilesReadResult{
 		Content:   string(result.Content),
 		Truncated: result.Truncated,
@@ -132,7 +136,11 @@ func (s *Server) filesDownload(ctx context.Context, member domain.MemberID, para
 		return nil, perr
 	}
 	if result.Truncated {
-		return nil, invalidParams(fmt.Sprintf("%s: %s is %d bytes, over the 64 MiB limit", protocol.MethodFilesDownload, p.Path, result.Size))
+		hint := "Read the file from the base branch in your Git clone."
+		if p.RunID != "" {
+			hint = "For a live session, use cloudfield ssh <session-id> cat <path>."
+		}
+		return nil, invalidParams(fmt.Sprintf("%s: %s is %d bytes, over the 64 MiB limit. %s", protocol.MethodFilesDownload, p.Path, result.Size, hint))
 	}
 	return protocol.FilesDownloadResult{Content: result.Content, Size: result.Size}, nil
 }
@@ -190,7 +198,7 @@ func (s *Server) filesScope(ctx context.Context, member domain.MemberID, method,
 	if files == nil {
 		return fileChange{}, &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": file browsing is not enabled"}
 	}
-	checkout, workspace, perr := s.resolveRepo(ctx, member, runID, workspaceID, repo)
+	checkout, workspace, perr := s.readRepo(ctx, member, runID, workspaceID, repo)
 	if perr != nil {
 		return fileChange{}, perr
 	}
@@ -219,7 +227,7 @@ func (s *Server) readRepoFile(ctx context.Context, member domain.MemberID, metho
 	if reader == nil {
 		return gitengine.FileRead{}, "", &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": file browsing is not enabled"}
 	}
-	run, workspace, perr := s.resolveRepo(ctx, member, p.RunID, p.WorkspaceID, p.Repo)
+	run, workspace, perr := s.readRepo(ctx, member, p.RunID, p.WorkspaceID, p.Repo)
 	if perr != nil {
 		return gitengine.FileRead{}, "", perr
 	}
@@ -357,6 +365,13 @@ func (s *Server) writeRepoFile(ctx context.Context, member domain.MemberID, meth
 			}
 		}
 		if result, err = c.files.FilesWrite(ctx, c.workspace, c.checkout, c.ref, p.Path, content, p.Revision, m.GitIdentity(), signingKey); err != nil {
+			if method == protocol.MethodFilesUpload && errors.Is(err, gitengine.ErrRevisionConflict) {
+				message := "file already exists. Choose another name or set overwrite to true to replace it."
+				if overwrite {
+					message = "file changed during upload. Check the file and try again."
+				}
+				return &protocol.Error{Code: protocol.CodeConflict, Message: method + ": " + message}
+			}
 			return filesWriteError(method, p.RunID, err)
 		}
 		return nil
@@ -455,7 +470,7 @@ func (s *Server) filesDiff(ctx context.Context, member domain.MemberID, params j
 	if reader == nil {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "files.diff: file browsing is not enabled"}
 	}
-	checkout, _, perr := s.resolveRepo(ctx, member, p.RunID, "", p.Repo)
+	checkout, _, perr := s.readRepo(ctx, member, p.RunID, "", p.Repo)
 	if perr != nil {
 		return nil, perr
 	}
@@ -482,6 +497,12 @@ func filesReadError(method, run string, err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": " + guest.ErrGuestSearchOutdated.Error()}
 	}
 	gone := errors.Is(err, gitengine.ErrCheckoutNotFound) || errors.Is(err, gitengine.ErrRunMetadataNotFound)
+	if run != "" && !gone && (method == protocol.MethodFilesRead || method == protocol.MethodFilesDownload) {
+		if errors.Is(err, fs.ErrNotExist) {
+			return &protocol.Error{Code: protocol.CodeNotFound, Message: method + ": file not found. Check the path and try again."}
+		}
+		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": file could not be read. Try again; if it keeps failing, check the session is running."}
+	}
 	if (method == protocol.MethodFilesFind || method == protocol.MethodFilesSearch) &&
 		(run != "" && !gone || run == "" && !errors.Is(err, gitengine.ErrRepoNotFound)) {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: method + ": " + err.Error()}

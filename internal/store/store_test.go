@@ -163,6 +163,7 @@ func mustCreateRun(t *testing.T, db *DB, wid domain.WorkspaceID, mid domain.Memb
 		Harness:     "claude",
 		Mode:        domain.LaunchTUI,
 		Status:      status,
+		InPerson:    true,
 	}
 	if err := db.CreateRun(context.Background(), r); err != nil {
 		t.Fatalf("CreateRun: %v", err)
@@ -626,7 +627,6 @@ func TestRunCRUDRoundTripsEveryField(t *testing.T) {
 	r.Status = domain.RunMerged
 	r.Mode = domain.LaunchHeadless
 	r.Task = "updated task"
-	r.Protected = true
 	r.Harness = "codex"
 	r.StartedAt = &started
 	r.FinishedAt = &finished
@@ -1649,5 +1649,24 @@ func TestRunFinishUnopened(t *testing.T) {
 			byMember(domain.RunAbandoned, "killed")
 			unopened(false, "member kill of a working run")
 		})
+	}
+}
+
+func TestDurableCommitsOnEveryWriter(t *testing.T) {
+	db, err := OpenDurable(filepath.Join(t.TempDir(), "durable.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	for range 2 {
+		c, err := db.db.Conn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close() }()
+		var mode int
+		if err := c.QueryRowContext(t.Context(), "PRAGMA synchronous").Scan(&mode); err != nil || mode != 2 {
+			t.Fatalf("synchronous = %d, want FULL (2), err = %v", mode, err)
+		}
 	}
 }

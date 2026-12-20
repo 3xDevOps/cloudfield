@@ -138,6 +138,18 @@ type Target struct {
 	SteerOthers string
 }
 
+// RunTarget is run as the target of an action on it, in a workspace whose
+// steer-others policy is steerOthers.
+func RunTarget(run *domain.Run, steerOthers string) Target {
+	return Target{
+		Workspace:   run.WorkspaceID,
+		Extra:       run.ExtraWorkspaces(),
+		Owner:       run.MemberID,
+		Protected:   run.Protected,
+		SteerOthers: steerOthers,
+	}
+}
+
 // ErrDenied is the sentinel wrapped by every Check denial; the sshd maps
 // it to protocol.CodeDenied.
 var ErrDenied = errors.New("permission denied")

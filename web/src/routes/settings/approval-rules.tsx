@@ -7,6 +7,8 @@ import type { AssistantRule } from '@/lib/assistant-types'
 import { errorSentence } from '@/lib/format'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
+import { refreshAssistant } from '@/store/assistant-stream'
+import { useAssistantMemory } from '@/store/hooks'
 
 /** The member's approval rules, each revoked with one click; the server reads them on every card. */
 export function ApprovalRulesSection({ client }: { client: Api }) {
@@ -17,6 +19,7 @@ export function ApprovalRulesSection({ client }: { client: Api }) {
 
   const identity = useStore((s) => s.identityKey)
   const saves = useStore((s) => s.ruleSaves)
+  const memory = useAssistantMemory()
 
   useEffect(() => {
     let live = true
@@ -40,6 +43,7 @@ export function ApprovalRulesSection({ client }: { client: Api }) {
         setRules((held) => held?.filter((r) => r.id !== id) ?? null)
         // A read started before the revoke may still list the rule.
         setAttempt((n) => n + 1)
+        void refreshAssistant(useStore, client)
       },
       (err: unknown) => useStore.getState().identityKey === identity && setError(errorSentence(err)),
     ).finally(() => setRevoking(''))
@@ -48,6 +52,12 @@ export function ApprovalRulesSection({ client }: { client: Api }) {
   return (
     <SettingsSection title="Approval rules" id="approval-rules" scope="Your account">
       <p className="px-4 py-3 text-ui-sm text-muted">Each rule lets one kind of action run without a card. Rules matter only while Let the assistant act without asking is off; with it on, every action it covers runs without a card.</p>
+      {memory && (
+        <p className="px-4 py-3 text-ui-sm text-muted">
+          Rules in your own words are on the Rules page.{' '}
+          <Button variant="link" className="text-ui-sm" onClick={() => useStore.getState().navigate('settings', { section: 'rules' })}>Open</Button>
+        </p>
+      )}
       {rules === null && !error && <SettingRow label="Reading your rules…" />}
       {rules?.length === 0 && (
         <SettingRow label="No rules yet" help="Approve a card with Always approve to let the assistant do that kind of action without asking." />

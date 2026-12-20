@@ -80,6 +80,15 @@ model must cover it.
   prompt, so it starts no sandbox by itself (docs/coordination.md: "The
   server's own notices ... never start one"). Peer mail from
   `sendMessage` is never marked that way.
+- `acp_wake.go` `wakeEnhanced`: quiet mail (`quietMail`: `RunMessage.Quiet`
+  from `children.go` `NotifyQuiet`, and a subsession's mail to its parent
+  while `Config.SuccessStands` says the parent's success stands) counts as
+  unwoken only for a session in a turn that takes a steer. When that turn ends before the steer is
+  written, nothing is written and nothing is marked. Admission asks again
+  for mail that was loud, so mail a success reported while admission
+  waited made quiet is held the same way. The hook wait path
+  (`wakingMail`) leaves quiet mail out. With no quiet mail every step is as
+  the model has it.
 - `socket.go` `Release` deletes the session's wake state, and
   `wakeEnhanced` deletes it after a refusal from an earlier opening of
   the agent's session (`enhancedRefusals`).

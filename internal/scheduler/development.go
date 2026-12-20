@@ -86,13 +86,10 @@ func (s *Scheduler) ResolveLiveRun(ctx context.Context, id domain.RunID, allowPa
 		return live, nil
 	}
 	if e.noSandbox() && !e.killRequested && !e.finalizing {
-		starting, disk, held := e.starting != nil, e.releasedFor == protocol.ReleasedForDisk, e.startErr
+		starting := e.starting != nil
 		s.mu.Unlock()
-		switch {
-		case starting:
+		if starting {
 			return live, errSandboxStartingLive
-		case disk:
-			return live, fmt.Errorf("%w: "+diskRemovedRefusal, ErrNoLiveEnvironment, held)
 		}
 		return live, errSandboxNotLive
 	}
@@ -132,29 +129,53 @@ func (e *supervised) noSandboxRefusal() error {
 	return errNoSandbox
 }
 
+// forACard marks a call that reads a session for a card the member has not
+// approved yet.
+type forACard struct{}
+
+// ForACard marks ctx's development calls as reads for a card the member
+// has not approved: they are no use of the session.
+func ForACard(ctx context.Context) context.Context {
+	return context.WithValue(ctx, forACard{}, true)
+}
+
+// ReadsForACard reports whether ForACard marked ctx.
+func ReadsForACard(ctx context.Context) bool {
+	return ctx.Value(forACard{}) != nil
+}
+
+// noSandboxBuild marks a call that builds no sandbox for a session that has
+// none.
+type noSandboxBuild struct{}
+
+func withoutSandboxBuild(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noSandboxBuild{}, true)
+}
+
 // startingSandbox is what a call that cannot wait answers for run when its
 // session has no sandbox it can use, nil when it has one or is ending. The
 // call is the first use that starts the build, which goes on after it. It
 // starts none for a paused session, nor after a start that failed, which a
 // person's Resume tries again.
-func (s *Scheduler) startingSandbox(run domain.RunID) error {
+func (s *Scheduler) startingSandbox(ctx context.Context, run domain.RunID) error {
 	s.mu.Lock()
 	entry := s.runs[run]
 	if entry == nil || !entry.noSandbox() || entry.status.Terminal() || entry.finalizing || entry.killRequested || entry.ending > 0 {
 		s.mu.Unlock()
 		return nil
 	}
-	building, paused, failed, disk := entry.starting != nil, entry.personPaused, entry.startErr, entry.releasedFor == protocol.ReleasedForDisk
+	building, paused, failed := entry.starting != nil, entry.personPaused, entry.startErr
 	s.mu.Unlock()
 	switch {
 	case building:
 		return errSandboxStartingLive
 	case paused:
 		return ErrRunPaused
-	case disk:
-		return fmt.Errorf("%w: "+diskRemovedRefusal, ErrNoLiveEnvironment, failed)
 	case failed != "":
 		return fmt.Errorf("%w: the session's sandbox did not start; resume the session to try again: %s", ErrNoLiveEnvironment, failed)
+	}
+	if ctx.Value(noSandboxBuild{}) != nil {
+		return errSandboxNotLive
 	}
 	s.goMove(func() {
 		if err := s.wake(s.superCtx, entry); err != nil {
@@ -169,6 +190,7 @@ type developmentState struct {
 	manager  *browser.Manager
 	reason   error
 	locks    map[domain.RunID]*sync.Mutex
+	previews map[domain.RunID]*desktopPreview
 	reserved map[domain.RunID]bool
 	captures sync.Mutex
 	// sweepFailures is the last failure text sweepBrowsers reported per key.
@@ -179,7 +201,7 @@ func (s *Scheduler) developmentState() *developmentState {
 	s.developmentMu.Lock()
 	defer s.developmentMu.Unlock()
 	if s.development == nil {
-		d := &developmentState{locks: make(map[domain.RunID]*sync.Mutex), reserved: make(map[domain.RunID]bool), sweepFailures: make(map[string]string)}
+		d := &developmentState{locks: make(map[domain.RunID]*sync.Mutex), previews: make(map[domain.RunID]*desktopPreview), reserved: make(map[domain.RunID]bool), sweepFailures: make(map[string]string)}
 		d.manager, d.reason = browser.NewManager(filepath.Join(s.cfg.StateDir, "browser"), s.browserRuntime(), browser.Config{Image: s.cfg.BrowserImage, CPULimit: 1, MemoryLimitBytes: 3 << 29})
 		s.development = d
 	}
@@ -202,13 +224,14 @@ func (s *Scheduler) Capabilities(ctx context.Context, id domain.RunID) ([]string
 		return capabilities, nil
 	}
 	terminals := s.DevelopmentTerminalsAvailable() == nil
-	browserAvailable := s.developmentState().reason == nil
+	d := s.developmentState()
+	browserAvailable := d.reason == nil || d.preview(id) != nil
 	if terminals {
 		capabilities = append(capabilities, protocol.MethodDevTerminalList, protocol.MethodDevTerminalStart, protocol.MethodDevTerminalOutput, protocol.MethodDevTerminalScreen, protocol.MethodDevTerminalInput, protocol.MethodDevTerminalResize, protocol.MethodDevTerminalWait, protocol.MethodDevTerminalStop)
 	}
 	if browserAvailable {
 		capabilities = append(capabilities, protocol.MethodDevBrowserStatus, protocol.MethodDevBrowserOpen, protocol.MethodDevBrowserPages, protocol.MethodDevBrowserNavigate, protocol.MethodDevBrowserSnapshot, protocol.MethodDevBrowserInspect, protocol.MethodDevBrowserAction, protocol.MethodDevBrowserScreenshot, protocol.MethodDevBrowserViewport, protocol.MethodDevBrowserWait, protocol.MethodDevBrowserConsole, protocol.MethodDevBrowserNetwork, protocol.MethodDevBrowserReset, protocol.MethodDevBrowserClose, protocol.MethodDevArtifactList, protocol.MethodDevArtifactGet, protocol.MethodDevArtifactDelete)
-		if terminals {
+		if terminals && d.reason == nil {
 			capabilities = append(capabilities, protocol.MethodDevTerminalScreenshot)
 		}
 	}
@@ -250,6 +273,10 @@ func DevelopmentErrorCode(err error) int {
 		return protocol.CodeInvalidParams
 	case errors.Is(err, ErrBrowserInspectUnsupported):
 		return protocol.CodeMethodNotFound
+	case errors.Is(err, ErrDesktopPreview):
+		return protocol.CodeInvalidState
+	case errors.As(err, new(*NoLiveCapturesError)):
+		return protocol.CodeNotFound
 	case errors.As(err, &browserErr):
 		switch browserErr.Code {
 		case "invalid_request":
@@ -288,7 +315,7 @@ func (s *Scheduler) developmentAuthorization(ctx context.Context, id domain.RunI
 		if p.RunID != id || p.MemberID != "" {
 			return control.ErrInvalid
 		}
-	case control.PrincipalMember:
+	case control.PrincipalMember, control.PrincipalAssistant:
 		if p.MemberID == "" || p.RunID != "" {
 			return control.ErrInvalid
 		}
@@ -344,6 +371,13 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 	if err := auth(); err != nil {
 		return nil, err
 	}
+	if ReadsForACard(ctx) && (strings.HasPrefix(method, "dev.browser.") || method == protocol.MethodDevTerminalList) {
+		// A browser or terminal card shows the session as it is, so it is
+		// not made on one asleep, falling asleep or starting.
+		if err := s.awakeNow(id); err != nil {
+			return nil, err
+		}
+	}
 	// A call that starts work in the container wakes the run: a terminal, a
 	// browser operation, or taking control for one. The reads an open
 	// Browser tab polls, status, pages, console and network, neither wake a
@@ -353,7 +387,20 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 		protocol.MethodDevBrowserAction, protocol.MethodDevBrowserViewport, protocol.MethodDevBrowserReset,
 		protocol.MethodDevBrowserSnapshot, protocol.MethodDevBrowserInspect, protocol.MethodDevBrowserScreenshot,
 		protocol.MethodDevBrowserWait:
-		if err := s.startingSandbox(id); err != nil {
+		if ReadsForACard(ctx) {
+			// What a card reads before the person approves it wakes nothing,
+			// keeps nothing awake and is no use: it fails on a session
+			// asleep or falling asleep.
+			if err := s.awakeNow(id); err != nil {
+				return nil, err
+			}
+			break
+		}
+		if p.Kind == control.PrincipalAssistant {
+			// A card shows a session as it is; running it builds no sandbox.
+			ctx = withoutSandboxBuild(ctx)
+		}
+		if err := s.startingSandbox(ctx, id); err != nil {
 			return nil, err
 		}
 		awake, err := s.holdAwake(ctx, id)
@@ -365,10 +412,21 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 			s.mu.Lock()
 			if entry := s.runs[id]; entry != nil {
 				entry.browsedAt = time.Now().UTC()
-				// The agent's own browser calls are its turn's.
-				if p.Kind == control.PrincipalMember {
+				// The agent's own browser calls are its turn's; a person's
+				// Assistant runs a card the person approved.
+				if p.Kind != control.PrincipalRunAgent {
 					noteUseLocked(entry, entry.browsedAt)
 				}
+			}
+			s.mu.Unlock()
+		}
+	case protocol.MethodDevBrowserClose, protocol.MethodDevArtifactRetain, protocol.MethodDevArtifactDelete:
+		// A close, keep or delete wakes nothing; one a person approved on
+		// their Assistant's card is their use.
+		if p.Kind == control.PrincipalAssistant && !ReadsForACard(ctx) {
+			s.mu.Lock()
+			if entry := s.runs[id]; entry != nil {
+				noteUseLocked(entry, time.Now().UTC())
 			}
 			s.mu.Unlock()
 		}
@@ -380,6 +438,12 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 	}
 	var result any
 	var err error
+	handed := false
+	defer func() {
+		if !handed {
+			s.releaseInstalled(id, p, method, raw, result)
+		}
+	}()
 	switch {
 	case strings.HasPrefix(method, "dev.control."):
 		result, err = s.developmentControl(ctx, id, p, method, raw, auth)
@@ -392,9 +456,9 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 	case method == protocol.MethodDevArtifactRetain:
 		result, err = s.retainDevelopmentArtifacts(ctx, id, p, raw, auth)
 	case strings.HasPrefix(method, "dev.artifact."):
-		result, err = s.developmentArtifact(id, method, raw, auth)
+		result, err = s.developmentArtifact(id, p, method, raw, auth)
 	case method == protocol.MethodDevPortList:
-		result, err = s.developmentPorts(ctx, id, raw)
+		result, err = s.developmentPorts(ctx, id, p, raw)
 	default:
 		return nil, errors.New("unknown development method")
 	}
@@ -402,12 +466,38 @@ func (s *Scheduler) CallDevelopment(ctx context.Context, id domain.RunID, p cont
 		return nil, err
 	}
 	if err = auth(); err != nil {
-		return nil, err
+		return nil, &CallRanError{Err: err}
 	}
 	if _, err = protocol.MarshalDevResult(result); err != nil {
 		return nil, err
 	}
+	handed = true
 	return result, nil
+}
+
+// releaseInstalled gives up a lease the call installed, an acquire's or a
+// first browser open's, when the call fails or panics before its caller
+// holds the fence.
+func (s *Scheduler) releaseInstalled(id domain.RunID, p control.Principal, method string, raw json.RawMessage, result any) {
+	var surface protocol.DevSurface
+	var fence protocol.DevControlFence
+	switch r := result.(type) {
+	case protocol.DevControlAcquireResult:
+		if r.Controller == nil {
+			return
+		}
+		surface, fence = r.Surface, r.Controller.DevControlFence
+	case protocol.DevBrowserOpenResult:
+		var req protocol.DevBrowserOpenParams
+		if method != protocol.MethodDevBrowserOpen || json.Unmarshal(raw, &req) != nil || req.SessionID != "" || r.Control.ControlGeneration == 0 {
+			return
+		}
+		surface, fence = protocol.DevSurface{Kind: string(control.SurfaceBrowser), ID: "browser", Incarnation: r.Page.SessionID}, r.Control
+	default:
+		return
+	}
+	_ = s.cfg.Control.ReleaseSurface(string(id), control.Surface{Kind: control.SurfaceKind(surface.Kind), ID: surface.ID, Incarnation: surface.Incarnation},
+		p, fence.ControlSessionID, fence.ControlGeneration, func() error { return nil })
 }
 func controllerDTO(s *control.SurfaceSnapshot) *protocol.DevController {
 	if s == nil {
@@ -419,7 +509,7 @@ func controllerDTO(s *control.SurfaceSnapshot) *protocol.DevController {
 	}
 	return out
 }
-func (s *Scheduler) validateDevelopmentSurface(ctx context.Context, id domain.RunID, target protocol.DevSurface) (control.Surface, error) {
+func (s *Scheduler) validateDevelopmentSurface(ctx context.Context, id domain.RunID, p control.Principal, target protocol.DevSurface) (control.Surface, error) {
 	surface := control.Surface{Kind: control.SurfaceKind(target.Kind), ID: target.ID, Incarnation: target.Incarnation}
 	if _, err := s.ResolveLiveRun(ctx, id, false); err != nil {
 		return surface, err
@@ -438,11 +528,10 @@ func (s *Scheduler) validateDevelopmentSurface(ctx context.Context, id domain.Ru
 		if err != nil {
 			return surface, err
 		}
-		d := s.developmentState()
-		if d.reason != nil {
-			return surface, d.reason
+		status, _, err := s.activeBrowser(ctx, live, p, false)
+		if errors.Is(err, ErrDesktopPreview) {
+			return surface, err
 		}
-		status, _, err := d.manager.Reconcile(ctx, browser.Run{ID: string(id), ContainerID: live.ContainerID})
 		if target.ID != "browser" || browserIncarnation(status) != target.Incarnation || target.Incarnation == "" {
 			return surface, control.ErrStale
 		}
@@ -461,7 +550,7 @@ func (s *Scheduler) developmentControl(ctx context.Context, id domain.RunID, p c
 		if err := decodeDevelopment(raw, &req); err != nil {
 			return nil, err
 		}
-		surface, err := s.validateDevelopmentSurface(ctx, id, req.Surface)
+		surface, err := s.validateDevelopmentSurface(ctx, id, p, req.Surface)
 		if err != nil {
 			return nil, err
 		}
@@ -476,7 +565,7 @@ func (s *Scheduler) developmentControl(ctx context.Context, id domain.RunID, p c
 		if err := decodeDevelopment(raw, &req); err != nil {
 			return nil, err
 		}
-		surface, surfaceErr := s.validateDevelopmentSurface(ctx, id, req.Surface)
+		surface, surfaceErr := s.validateDevelopmentSurface(ctx, id, p, req.Surface)
 		if surfaceErr != nil {
 			return nil, surfaceErr
 		}
@@ -485,7 +574,7 @@ func (s *Scheduler) developmentControl(ctx context.Context, id domain.RunID, p c
 			if err != nil {
 				return nil, err
 			}
-			status, client, err := s.browserClient(ctx, live, false)
+			status, client, err := s.activeBrowser(ctx, live, p, false)
 			if err == nil {
 				if bindErr := s.bindBrowserInput(id, status, client); bindErr != nil {
 					return nil, bindErr
@@ -495,13 +584,21 @@ func (s *Scheduler) developmentControl(ctx context.Context, id domain.RunID, p c
 			}
 		}
 		current, displaced, acquireErr := s.cfg.Control.AcquireSurface(string(id), surface, p, req.ControlSessionID, req.Takeover, req.ExpectedGeneration, func() error {
-			if _, err := s.validateDevelopmentSurface(ctx, id, req.Surface); err != nil {
+			if _, err := s.validateDevelopmentSurface(ctx, id, p, req.Surface); err != nil {
 				return err
 			}
 			return auth()
 		})
 		if acquireErr != nil {
 			return nil, acquireErr
+		}
+		// Native input begins with the lease itself. Admit it now so a
+		// subsequent takeover fences it even without an intervening RPC.
+		if surface.Kind == control.SurfaceBrowser && p.Kind == control.PrincipalMember && strings.HasPrefix(surface.Incarnation, "preview-") {
+			if err := s.cfg.Control.AdmitSurface(string(id), surface, p, current.SessionID, current.Generation, auth); err != nil {
+				_ = s.cfg.Control.ReleaseSurface(string(id), surface, p, current.SessionID, current.Generation, func() error { return nil })
+				return nil, err
+			}
 		}
 		return protocol.DevControlAcquireResult{DevControlStatusResult: protocol.DevControlStatusResult{Surface: req.Surface, Controller: controllerDTO(&current)}, Displaced: controllerDTO(displaced)}, nil
 	case protocol.MethodDevControlRelease:
@@ -519,3 +616,11 @@ func (s *Scheduler) developmentControl(ctx context.Context, id domain.RunID, p c
 func (s *Scheduler) AuthorizeDevelopment(ctx context.Context, id domain.RunID, p control.Principal, authorize func() error) error {
 	return s.developmentAuthorization(ctx, id, p, authorize)
 }
+
+// CallRanError is a development call's failure after the call took effect,
+// in its readback or the authorization checked after it: what it changed
+// stays changed.
+type CallRanError struct{ Err error }
+
+func (e *CallRanError) Error() string { return e.Err.Error() }
+func (e *CallRanError) Unwrap() error { return e.Err }

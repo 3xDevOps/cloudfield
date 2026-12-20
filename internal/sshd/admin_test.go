@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -190,6 +191,96 @@ func TestMemberRemoveRechecksTheLastSuperAdminWhenDeleting(t *testing.T) {
 	if got, err := e.db.GetMember(context.Background(), second.ID); err != nil || got.Role != domain.RoleSuperAdmin {
 		t.Fatalf("last super admin after the refused removal = %+v, %v", got, err)
 	}
+}
+
+// A member removal's clean-up finishes when the caller's connection closes:
+// Ada removes herself, her connection closes before the slow clean-up goes
+// on, and that clean-up still runs.
+func TestMemberRemoveCleanUpFinishesWhenTheCallersConnectionCloses(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) { c.ownCloseLimit = time.Minute })
+	asSuperAdmin(t, e)
+	ctx := context.Background()
+	adaKey, ada := addMember(t, e, "Ada", domain.RoleSuperAdmin, false)
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := e.store.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: true, SetBy: ada.ID, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	client := e.dialWithTest(t, adaKey)
+	forgotten := closeBeforeForgetting(t, e, client, ada.ID)
+	_ = controlClientOn(t, client).Call(protocol.MethodMemberRemove, protocol.MemberRemoveParams{MemberID: string(ada.ID)}, nil)
+	select {
+	case <-forgotten:
+	case <-time.After(time.Minute):
+		t.Fatal("the removal's clean-up did not reach ForgetOMPAccount within a minute")
+	}
+	if a, err := e.store.RunAutoAllow(ctx, run.ID); err != nil || a.On || a.SetBy != ada.ID || a.Source != domain.AutoAllowSourceSteerLost {
+		t.Fatalf("Ada's Always allow choice after she removed herself: %+v, %v", a, err)
+	}
+}
+
+// A member removal takes access away before its slow clean-up: when that
+// clean-up starts, no open invitation naming the removed member's account
+// is left, though joining used up only one of two.
+func TestMemberRemoveDropsInvitationsBeforeTheCleanUp(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleViewer, CreatedAt: time.Now().Add(-time.Hour)})
+	inviteAccount(t, e, domain.Invitation{Provider: "github", Login: "octo", Role: domain.RoleCollaborator})
+	m, banner, err := e.signInAs(t, octo)
+	if err != nil {
+		t.Fatalf("octo: %v (banner %q)", err, banner)
+	}
+	e.runs.whileForgettingOMPAccount = func(ctx context.Context) {
+		if open, err := identities(t, e).ListInvitations(ctx); err != nil || len(open) != 0 {
+			t.Errorf("open invitations when the clean-up starts: %+v, %v", open, err)
+		}
+	}
+	if err := controlClient(t, e).Call(protocol.MethodMemberRemove, protocol.MemberRemoveParams{MemberID: m.ID}, nil); err != nil {
+		t.Fatalf("remove octo: %v", err)
+	}
+}
+
+// closeBeforeForgetting holds ForgetOMPAccount, which a merge and a member
+// removal call after their commit, while it closes client, the caller's
+// only connection, and waits for the server to let go of it; then it checks
+// that the clean-up it runs in goes on, under a deadline. The channel it
+// returns closes when ForgetOMPAccount has run.
+func closeBeforeForgetting(t *testing.T, e *testEnv, client *ssh.Client, caller domain.MemberID) <-chan struct{} {
+	t.Helper()
+	forgotten := make(chan struct{})
+	callerConnected := func() bool {
+		e.srv.mu.Lock()
+		defer e.srv.mu.Unlock()
+		for _, id := range e.srv.connIdentities {
+			if id.member == caller {
+				return true
+			}
+		}
+		return false
+	}
+	e.runs.whileForgettingOMPAccount = func(ctx context.Context) {
+		defer close(forgotten)
+		_ = client.Close()
+		for deadline := time.Now().Add(30 * time.Second); callerConnected(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Error("the server still held the caller's connection 30s after it closed")
+				return
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			t.Errorf("the clean-up's context ended with the caller's connection: %v", err)
+		}
+		if d, ok := ctx.Deadline(); !ok || time.Until(d) > cleanUpLimit {
+			t.Errorf("clean-up deadline = %v, %t; want one within %v", d, ok, cleanUpLimit)
+		}
+	}
+	return forgotten
 }
 
 func TestMemberRemoveCleansTerminalAndHome(t *testing.T) {

@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -40,6 +42,15 @@ type queueWorld struct {
 	crash func()
 	// wrap, when set before boot, stands between the service and db.
 	wrap func(Store) Store
+	// configure, when set before boot, changes the service's config.
+	configure func(*Config)
+	// caller, when set before boot, answers the service's calls in place
+	// of agentLister.
+	caller tools.Caller
+	// access is the server's assistant-access option.
+	access bool
+	// actions is the server's assistant-actions option.
+	actions bool
 }
 
 func newQueueWorld(t *testing.T) *queueWorld {
@@ -89,8 +100,16 @@ func (w *queueWorld) boot() {
 	if w.wrap != nil {
 		st = w.wrap(st)
 	}
-	svc := New(Config{Dir: w.dir, Store: st, Host: w.host,
-		Caller: func(domain.MemberID) tools.Caller { return agentLister{} }})
+	var caller tools.Caller = agentLister{}
+	if w.caller != nil {
+		caller = w.caller
+	}
+	cfg := Config{Dir: w.dir, Store: st, Host: w.host,
+		Caller: func(domain.MemberID) tools.Caller { return caller }, Access: w.access, Actions: w.actions}
+	if w.configure != nil {
+		w.configure(&cfg)
+	}
+	svc := New(cfg)
 	w.svc = svc
 	w.crash = func() {
 		svc.mu.Lock()
@@ -151,6 +170,41 @@ type mockHost struct {
 	removeErr  error
 	keepRecord bool
 	removed    bool
+	// launch, when set, is what AssistantAdapter returns.
+	launch *scheduler.AssistantLaunch
+	// onRequest, when set, gets each request an adapter receives.
+	onRequest func(method string, params json.RawMessage)
+	// install makes each start install the adapter first. startErr, when
+	// set, refuses each start before it makes a container.
+	install  bool
+	startErr error
+	// created counts the execs created, started or not.
+	created int
+	// sessions gives each adapter a session id of its own.
+	sessions bool
+	// removals counts StopAssistantContainers calls; removing, when set,
+	// runs in each before it removes anything.
+	removals int
+	removing func(context.Context) error
+	// write, when set, runs before each write to an adapter, and its error
+	// fails the write.
+	write func(p []byte) error
+	// attaching, when set, runs in each adapter's Attachment.
+	attaching func(*mockExec)
+	// titled, when set, answers each RecordAssistantTitle.
+	titled func(agent, sessionID string) error
+	// failPrompts, when set, makes each adapter fail every prompt after it.
+	failPrompts time.Duration
+}
+
+func (h *mockHost) RecordAssistantTitle(_ domain.MemberID, agent, sessionID string) error {
+	h.mu.Lock()
+	titled := h.titled
+	h.mu.Unlock()
+	if titled == nil {
+		return nil
+	}
+	return titled(agent, sessionID)
 }
 
 func (h *mockHost) AssistantContainerRemoved(context.Context, runtime.ID) (bool, error) {
@@ -168,6 +222,15 @@ func (h *mockHost) PrepareAssistantContainer(context.Context, domain.MemberID) e
 }
 
 func (h *mockHost) StopAssistantContainers(ctx context.Context, _ domain.MemberID) error {
+	h.mu.Lock()
+	h.removals++
+	removing := h.removing
+	h.mu.Unlock()
+	if removing != nil {
+		if err := removing(ctx); err != nil {
+			return err
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -201,28 +264,54 @@ func (h *mockHost) preparedCount() int {
 	return h.prepared
 }
 
-func (*mockHost) AssistantAdapter(string) (scheduler.AssistantLaunch, error) {
+func (h *mockHost) AssistantAdapter(string) (scheduler.AssistantLaunch, error) {
+	if h.launch != nil {
+		return *h.launch, nil
+	}
 	return scheduler.AssistantLaunch{Argv: []string{"acpmock"}, Mode: "auto"}, nil
 }
 
 func (*mockHost) AssistantLoginFound(domain.MemberID, string) (bool, error) { return true, nil }
 
-func (h *mockHost) StartAssistantExec(_ context.Context, _ domain.MemberID, _ string, spec runtime.ExecSpec, _ func()) (runtime.ManagedExec, error) {
+func (h *mockHost) StartAssistantExec(_ context.Context, _ domain.MemberID, _, model string, spec runtime.ExecSpec, installing func()) (runtime.ManagedExec, error) {
 	h.mu.Lock()
-	hold, holdSetOption := h.hold, h.holdSetOption
+	hold, holdSetOption, install, startErr := h.hold, h.holdSetOption, h.install, h.startErr
+	sessions, write, attaching, failPrompts := h.sessions, h.write, h.attaching, h.failPrompts
 	h.mu.Unlock()
+	if startErr != nil {
+		return nil, startErr
+	}
 	if hold != nil {
 		hold()
+	}
+	if install {
+		installing()
 	}
 	fix, err := acpmock.Load("claude")
 	if err != nil {
 		return nil, err
 	}
-	fix.LastModel, fix.HoldSetOption = &h.lastModel, holdSetOption
+	fix.LastModel, fix.HoldSetOption, fix.OnRequest, fix.FailPromptsAfter = &h.lastModel, holdSetOption, h.onRequest, failPrompts
 	agentIn, hostOut := io.Pipe()
 	hostIn, agentOut := io.Pipe()
 	e := &mockExec{agent: acpmock.New(fix), stdin: hostOut, stdout: hostIn, agentIn: agentIn, agentOut: agentOut, done: make(chan struct{}),
 		identity: runtime.ExecIdentity{ContainerID: "c", ExecID: spec.CreationKey, CreationKey: spec.CreationKey, ClaimToken: "t"}}
+	e.sessionID, e.write, e.model, e.attaching = fix.SessionID(), write, model, attaching
+	if sessions {
+		e.sessionID = uuid.NewString()
+		if fix.SessionNew, err = json.Marshal(map[string]string{"sessionId": e.sessionID}); err != nil {
+			return nil, err
+		}
+		e.agent = acpmock.New(fix)
+	}
+	h.mu.Lock()
+	h.created++
+	h.mu.Unlock()
+	if spec.Created != nil {
+		if err = spec.Created(e.identity); err != nil {
+			return nil, err
+		}
+	}
 	go func() {
 		e.agent.Serve(agentIn, agentOut)
 		_ = agentOut.Close()
@@ -242,7 +331,11 @@ func (h *mockHost) started() []*mockExec {
 }
 
 type mockExec struct {
-	identity runtime.ExecIdentity
+	identity  runtime.ExecIdentity
+	sessionID string
+	write     func(p []byte) error
+	// model is the model the adapter was started on.
+	model    string
 	agent    *acpmock.Agent
 	stdin    *io.PipeWriter
 	stdout   *io.PipeReader
@@ -255,20 +348,57 @@ type mockExec struct {
 	gone    atomic.Bool
 	// stopErr, when set, is what Stop returns, leaving the adapter running.
 	stopErr error
+	// attaching, when set, runs in Attachment, which answers nil once the
+	// adapter is detached, as the runtimes' do. detaches counts Detach calls.
+	attaching func(*mockExec)
+	detached  atomic.Bool
+	detaches  atomic.Int32
 }
 
-func (e *mockExec) Identity() runtime.ExecIdentity           { return e.identity }
-func (e *mockExec) Attachment() runtime.Attachment           { return e }
-func (e *mockExec) Stdin() io.WriteCloser                    { return e.stdin }
+func (e *mockExec) Identity() runtime.ExecIdentity { return e.identity }
+func (e *mockExec) Attachment() runtime.Attachment {
+	if e.attaching != nil {
+		e.attaching(e)
+	}
+	if e.detached.Load() {
+		return nil
+	}
+	return e
+}
+func (e *mockExec) Stdin() io.WriteCloser {
+	if e.write != nil {
+		return gatedStdin{e.stdin, e.write}
+	}
+	return e.stdin
+}
 func (e *mockExec) Stdout() io.Reader                        { return e.stdout }
 func (e *mockExec) Stderr() io.Reader                        { return strings.NewReader("") }
 func (e *mockExec) Resize(context.Context, uint, uint) error { return errors.New("no terminal") }
 func (e *mockExec) Close() error                             { return nil }
-func (e *mockExec) Detach() error                            { return nil }
+func (e *mockExec) Detach() error {
+	e.detaches.Add(1)
+	e.detached.Store(true)
+	return nil
+}
+
+type gatedStdin struct {
+	io.WriteCloser
+	before func(p []byte) error
+}
+
+func (g gatedStdin) Write(p []byte) (int, error) {
+	if err := g.before(p); err != nil {
+		return 0, err
+	}
+	return g.WriteCloser.Write(p)
+}
 
 func (e *mockExec) Status(context.Context) (runtime.ExecState, error) {
 	if e.gone.Load() {
 		return runtime.ExecState{}, e.goneErr
+	}
+	if e.stopErr != nil {
+		return runtime.ExecState{Running: true}, nil
 	}
 	select {
 	case <-e.done:
@@ -485,6 +615,52 @@ func TestQueueEndsWithItsConversation(t *testing.T) {
 	}
 }
 
+// holdsQueueRead holds the first read of the waiting prompts once armed,
+// as advance makes it after it read the conversation, until released.
+type holdsQueueRead struct {
+	Store
+	armed   atomic.Bool
+	held    chan struct{}
+	release chan struct{}
+}
+
+func (h *holdsQueueRead) AssistantQueue(ctx context.Context, member domain.MemberID, states ...string) ([]store.AssistantQueueEntry, error) {
+	if slices.Equal(states, []string{protocol.AssistantQueueQueued}) && h.armed.CompareAndSwap(true, false) {
+		close(h.held)
+		<-h.release
+	}
+	return h.Store.AssistantQueue(ctx, member, states...)
+}
+
+func TestAPromptSentAfterNewConversationIsNotRemoved(t *testing.T) {
+	w := newIdleWorld(t)
+	h := &holdsQueueRead{held: make(chan struct{}), release: make(chan struct{})}
+	w.wrap = func(st Store) Store { h.Store = st; return h }
+	w.start()
+	m := w.svc.member(w.member)
+	h.armed.Store(true)
+	advanced := make(chan error, 1)
+	go func() { advanced <- w.svc.advance(t.Context(), m, "") }()
+	<-h.held
+	if _, err := w.svc.Reset(t.Context(), w.member); err != nil {
+		t.Fatal(err)
+	}
+	after, err := w.svc.enqueue(t.Context(), m, "run echo after", "k0", nil, Door(protocol.AssistantDoorPhone), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(h.release)
+	if err = wait(t, advanced); err != nil {
+		t.Fatal(err)
+	}
+	if e := w.until(after.ID, protocol.AssistantQueueDone); e.Reply != "after\n" {
+		t.Fatalf("prompt sent after New conversation = %+v, want it run", e)
+	}
+	if got := w.sent(); !slices.Equal(got, []string{"run echo after"}) {
+		t.Fatalf("prompts the agent got = %q, want the one sent after New conversation", got)
+	}
+}
+
 func TestQueueLeavesAPromptQueuedWhenTheServiceCloses(t *testing.T) {
 	w := newQueueWorld(t)
 	m := w.svc.member(w.member)
@@ -682,7 +858,7 @@ func TestACallBeforeTheTurnsOriginIsSetIsUnattended(t *testing.T) {
 		close(release)
 		t.Fatal("the next adapter starts with no entry running, want the next entry's start")
 	}
-	sock := filepath.Join(scheduler.AssistantSocketDir(w.dir, w.member), socketName)
+	sock := filepath.Join(scheduler.AssistantSocketDir(w.dir, w.member), scheduler.AssistantToolSocket)
 	called := make(chan error, 1)
 	go func() {
 		called <- coordtransport.Call(t.Context(), sock, protocol.MethodRunPause, protocol.RunIDParams{RunID: string(run.ID)}, nil)

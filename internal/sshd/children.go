@@ -3,10 +3,12 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // ChildService is the human side of child runs.
@@ -48,6 +50,9 @@ func (s *Server) childSettings(ctx context.Context, member domain.MemberID, raw 
 	if perr != nil {
 		return nil, perr
 	}
+	if perr = subsessionsOnFromAssistant(ctx, p); perr != nil {
+		return nil, perr
+	}
 	if p.Enabled == nil && p.Choice == nil {
 		out, err := svc.Settings(ctx, member)
 		return childResult(out, err)
@@ -56,7 +61,7 @@ func (s *Server) childSettings(ctx context.Context, member domain.MemberID, raw 
 	return childResult(out, err)
 }
 
-func (s *Server) runChildren(ctx context.Context, _ domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+func (s *Server) runChildren(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	svc, perr := s.children()
 	if perr != nil {
 		return nil, perr
@@ -66,7 +71,24 @@ func (s *Server) runChildren(ctx context.Context, _ domain.MemberID, raw json.Ra
 		return nil, perr
 	}
 	out, err := svc.Children(ctx, domain.RunID(p.RunID))
-	return childResult(out, err)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
+	for i := range out.Children {
+		c := &out.Children[i]
+		var run *domain.Run
+		if c.Error != "" || c.Branch != "" && !reads.HidesNothing() {
+			if run, err = s.cfg.Store.GetRun(ctx, domain.RunID(c.RunID)); errors.Is(err, store.ErrNotFound) {
+				run, err = nil, nil
+			}
+			if err != nil {
+				return nil, rpcError(err)
+			}
+		}
+		reads.WireChild(ctx, c, run)
+	}
+	return out, nil
 }
 
 func (s *Server) runChildrenAllow(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
@@ -85,8 +107,41 @@ func (s *Server) runChildrenAllow(ctx context.Context, member domain.MemberID, r
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	if fromAssistant(ctx) {
+		if perr = s.assistantChildren(ctx, member, domain.RunID(p.RunID), p.Children); perr != nil {
+			return nil, perr
+		}
+	}
 	out, err := svc.Allow(ctx, actor, domain.RunID(p.RunID), p.Children)
 	return childResult(out, err)
+}
+
+// assistantChildren refuses the Assistant a change of run's subsessions
+// that could leave them on: on another member's session it only turns
+// them off, and on the member's own it never turns them on.
+func (s *Server) assistantChildren(ctx context.Context, member domain.MemberID, id domain.RunID, value string) *protocol.Error {
+	refuse := func(msg string) *protocol.Error { return denied(protocol.MethodRunChildrenAllow + ": " + msg) }
+	if value == domain.ChildrenOff {
+		return nil
+	}
+	run, err := s.cfg.Store.GetRun(ctx, id)
+	if err != nil {
+		return rpcError(err)
+	}
+	switch {
+	case run.MemberID != member:
+		return refuse(protocol.ChildrenOthersOffOnly)
+	case value == domain.ChildrenOn:
+		return refuse(protocol.ChildrenOnByHand)
+	}
+	settings, err := s.cfg.Store.ChildSettings(ctx, member)
+	if err != nil {
+		return rpcError(err)
+	}
+	if settings.Enabled {
+		return refuse(protocol.ChildrenDefaultOnByHand)
+	}
+	return nil
 }
 
 // workspaceChildLimits reads limits for a member who reaches the workspace

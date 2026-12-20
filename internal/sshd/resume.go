@@ -42,39 +42,121 @@ func (s *Server) resume(ctx context.Context, member domain.MemberID, params json
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	hold, admin, perr := s.admitHeld(ctx, member, id)
+	if perr != nil {
+		return nil, perr
+	}
+	if try := resumeTryFrom(ctx); try != nil {
+		if admin != try.wait.admin || (admin && (hold.Run != id || hold.Rev != try.wait.holdRev)) {
+			try.stale = true
+			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "the hold on the session changed"}
+		}
+	}
+	// An admin's resume ends the detector's hold it was let through only
+	// once it has worked, even if its caller has gone by then. One that
+	// did not end the hold leaves the session frozen.
+	endHold := func(context.Context) error { return nil }
+	if admin {
+		ctx = scheduler.WithAdminResume(ctx, hold)
+		actor := scheduler.HoldActor{Member: member, Hold: hold}
+		actor.Via, actor.ConnectorID, actor.Client = auditVia(ctx)
+		endHold = func(ctx context.Context) error {
+			return s.cfg.Holds.ReleaseOperatorHold(context.WithoutCancel(ctx), id, actor, "")
+		}
+	}
+	res, started, perr := s.resumeRun(ctx, member, run, p, method, endHold)
+	if perr == nil && !started {
+		if err = endHold(ctx); err != nil {
+			perr = rpcError(err)
+		}
+	}
+	if perr != nil {
+		if admin {
+			s.freezeHeld(ctx, id)
+		}
+		return nil, perr
+	}
+	return res, nil
+}
+
+func (s *Server) freezeHeld(ctx context.Context, run domain.RunID) {
+	if err := s.cfg.Holds.FreezeHeld(context.WithoutCancel(ctx), run); err != nil {
+		slog.Warn("sshd: freeze a held session after a resume that did not end its hold", "run", run, "error", err)
+	}
+}
+
+// resumeRun resumes run. It reports true when the sandbox starts after the
+// call returns: that start then ends the hold itself.
+func (s *Server) resumeRun(ctx context.Context, member domain.MemberID, run *domain.Run, p protocol.RunResumeParams, method string, endHold func(context.Context) error) (any, bool, *protocol.Error) {
+	id := run.ID
+	var err error
+	var perr *protocol.Error
 	if run.Status.Terminal() {
 		s.authorizationMu.Lock()
 		// Another resume may have reopened the session while this one waited
 		// for the lock: it is then resumed open, never waiting on that build.
 		if run, err = s.cfg.Store.GetRun(ctx, id); err == nil && run.Status.Terminal() {
 			defer s.authorizationMu.Unlock()
-			return s.reopen(ctx, member, run, p, method)
+			if perr = s.staleResume(ctx, run); perr != nil {
+				return nil, false, perr
+			}
+			if perr = readmitResume(ctx); perr != nil {
+				return nil, false, perr
+			}
+			var res any
+			res, perr = s.reopen(ctx, member, run, p, method)
+			return res, false, perr
 		}
 		s.authorizationMu.Unlock()
 		if err != nil {
-			return nil, rpcError(err)
+			return nil, false, rpcError(err)
 		}
 	}
+	if perr = s.staleResume(ctx, run); perr != nil {
+		return nil, false, perr
+	}
 	if p.AccountMemberID != "" || p.Login != "" {
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %s is open, and only the resume of an ended session takes a login; change an open session's login with %s",
+		return nil, false, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: session %s is open, and only the resume of an ended session takes a login; change an open session's login with %s",
 			method, id, protocol.MethodRunSubscriptionSwitch)}
 	}
 	if perr = s.admitAgentStart(ctx, member, id, method); perr != nil {
-		return nil, perr
+		return nil, false, perr
 	}
+	started := false
 	switch sandbox := s.cfg.Runs.Sandbox(id); {
 	case sandbox.State == protocol.SandboxStarting:
 	case released(sandbox):
-		s.goStart(id, func(ctx context.Context) error { return s.cfg.Runs.Resume(ctx, id, member) })
+		started = true
+		hold, admin := scheduler.AdminResume(ctx)
+		s.goStart(id, func(ctx context.Context) error {
+			if admin {
+				ctx = scheduler.WithAdminResume(ctx, hold)
+			}
+			startErr := s.cfg.Runs.Resume(ctx, id, member)
+			if startErr == nil {
+				startErr = endHold(ctx)
+			}
+			if startErr != nil && admin {
+				s.freezeHeld(ctx, id)
+			}
+			return startErr
+		})
 	default:
 		if err = s.cfg.Runs.Resume(ctx, id, member); err != nil {
-			return nil, s.agentStartError(ctx, err, id, method)
+			perr = s.agentStartError(ctx, err, id, method)
+			// A paused session's resume waits for the awake session it
+			// was refused; a sleeping one's wake waits in the scheduler.
+			if s.cfg.Runs.Paused(id) && s.keepResume(ctx, run, member, method, p, err) {
+				perr = waitingRefusal(perr)
+			}
+			return nil, false, perr
 		}
+		s.endResume(ctx, id, nil)
 	}
 	if run, err = s.cfg.Store.GetRun(ctx, id); err != nil {
-		return nil, rpcError(err)
+		return nil, false, rpcError(err)
 	}
-	return protocol.RunResult{Run: s.runSnapshot(run)}, nil
+	return protocol.RunResult{Run: s.runSnapshot(ctx, member, run)}, started, nil
 }
 
 // reopen resumes ended session run for member. The caller holds
@@ -98,9 +180,14 @@ func (s *Server) reopen(ctx context.Context, member domain.MemberID, run *domain
 	}
 	reopened, err := s.cfg.Runs.ResumeSession(ctx, run.ID, member, opts)
 	if err != nil {
-		return nil, rpcError(err)
+		perr := rpcError(err)
+		if s.keepResume(ctx, run, member, method, p, err) {
+			perr = waitingRefusal(perr)
+		}
+		return nil, perr
 	}
-	return protocol.RunResult{Run: s.runSnapshot(reopened)}, nil
+	s.endResume(ctx, run.ID, nil)
+	return protocol.RunResult{Run: s.runSnapshot(ctx, member, reopened)}, nil
 }
 
 // reopenAllowed refuses member's resume of ended session ended: they steer
@@ -185,20 +272,15 @@ func (s *Server) noSandbox(run domain.RunID) bool {
 // startSandbox starts the build of a sandbox for run, which has none, for a
 // call of member that does not wait for it, and returns why none starts:
 // empty once one is starting. Only a resume starts one for a paused
-// session, after a start that failed, or at the disk limit. During any
-// other release the scheduler records the start, and the build begins once
-// the release is done.
+// session, or after a start that failed. During a release the scheduler
+// records the start, and the build begins once the release is done.
 func (s *Server) startSandbox(run domain.RunID, member domain.MemberID) string {
 	switch sandbox := s.cfg.Runs.Sandbox(run); {
 	case sandbox.State == protocol.SandboxStarting:
 		return ""
-	case sandbox.State == protocol.SandboxReleasing && sandbox.ReleasedFor == protocol.ReleasedForDisk:
-		return "the session's sandbox is being removed at its disk limit; only a person's Resume starts a new one"
 	case sandbox.State == protocol.SandboxReleasing:
 	case s.cfg.Runs.Paused(run):
 		return "the session is paused; resume it to start its sandbox"
-	case sandbox.ReleasedFor == protocol.ReleasedForDisk:
-		return "the session's sandbox was removed at its disk limit (" + sandbox.Error + "); only a person's Resume starts a new one"
 	case sandbox.Error != "":
 		return "the session's sandbox did not start; resume the session to try again: " + sandbox.Error
 	}
@@ -256,4 +338,38 @@ func (s *Server) runWake(ctx context.Context, member domain.MemberID, params jso
 		}
 	}
 	return struct{}{}, nil
+}
+
+// OperatorHolds is the part of the scheduler that keeps the operator's
+// holds on single sessions.
+type OperatorHolds interface {
+	OperatorHold(run domain.RunID) (store.RunHold, bool)
+	ReleaseOperatorHold(ctx context.Context, run domain.RunID, admin scheduler.HoldActor, reason string) error
+	FreezeHeld(ctx context.Context, run domain.RunID) error
+}
+
+// admitHeld refuses a resume of a session the operator holds, except an
+// admin's of one a detector caused to be held: it then reports true and
+// that hold.
+func (s *Server) admitHeld(ctx context.Context, member domain.MemberID, run domain.RunID) (store.RunHold, bool, *protocol.Error) {
+	holds := s.cfg.Holds
+	if holds == nil {
+		return store.RunHold{}, false, nil
+	}
+	h, held := holds.OperatorHold(run)
+	if !held {
+		return store.RunHold{}, false, nil
+	}
+	refusal := &scheduler.HeldError{Hold: h}
+	if h.Source != store.HoldDetector {
+		return h, false, &protocol.Error{Code: protocol.CodeInvalidState, Message: refusal.Error()}
+	}
+	m, err := s.cfg.Store.GetMember(ctx, member)
+	if err != nil {
+		return h, false, rpcError(err)
+	}
+	if !m.Role.Admin() {
+		return h, false, &protocol.Error{Code: protocol.CodeDenied, Message: refusal.Error()}
+	}
+	return h, true, nil
 }

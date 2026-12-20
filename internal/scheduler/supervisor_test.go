@@ -886,3 +886,145 @@ func TestTheStateReadRefusesAFileThatIsNotRegular(t *testing.T) {
 		}
 	}
 }
+
+// The swap signals the session supervisor or nothing: with no supervisor
+// found it fails and says so. kill is a shell function here, so nothing is
+// signalled.
+func TestSwapSignalsOnlyTheSessionSupervisor(t *testing.T) {
+	t.Parallel()
+	for name, pidFile := range map[string]string{"no id file": "", "id 0": "0\n", "id 1": "1\n"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			state, log := filepath.Join(dir, "state"), filepath.Join(dir, "kills")
+			const previous = "n0 exited 0\n"
+			if err := os.WriteFile(state, []byte(previous), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if pidFile != "" {
+				if err := os.WriteFile(state+".pid", []byte(pidFile), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			script := `kill() { printf '%s\n' "$*" >> "$KILL_LOG"; return 1; }` + "\n" + swapScript
+			cmd := exec.Command("/bin/sh", "-c", script, "aether-swap", "n1", "0", state, shellquote.Quote(state))
+			cmd.Env = append(os.Environ(), "KILL_LOG="+log)
+			out, err := cmd.CombinedOutput()
+			kills, _ := os.ReadFile(log)
+			for line := range strings.Lines(string(kills)) {
+				if target := strings.Fields(line); len(target) > 0 && (target[len(target)-1] == "0" || target[len(target)-1] == "1") {
+					t.Errorf("the swap ran kill %s, want no signal without a supervisor", strings.TrimSpace(line))
+				}
+			}
+			if err == nil {
+				t.Errorf("the swap with no supervisor succeeded: %q", out)
+			}
+			if want := "the session supervisor could not be verified through " + state + ".pid or /proc: no process in /proc other than process 1 runs the supervisor's script with the line state_file=" + shellquote.Quote(state); !strings.HasPrefix(string(out), want) {
+				t.Errorf("the swap said %q, want the cause named", out)
+			}
+			if got, _ := os.ReadFile(state); string(got) != previous {
+				t.Errorf("the state file holds %q after the swap, want %q as before it", got, previous)
+			}
+		})
+	}
+}
+
+// A swap that cannot read command lines says so rather than that no process
+// is the supervisor.
+func TestSwapWithoutTrSaysItCannotVerifyTheSupervisor(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	bin, state := filepath.Join(dir, "bin"), filepath.Join(dir, "state")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"cat", "sleep", "rm"} {
+		path, err := exec.LookPath(tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(bin, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("/bin/sh", "-c", swapScript, "aether-swap", "n1", "0", state, shellquote.Quote(state))
+	cmd.Env = []string{"PATH=" + bin}
+	out, err := cmd.CombinedOutput()
+	if want := "the session supervisor could not be verified through " + state + ".pid or /proc: tr, which reads a process's command line, is not installed in the session\n"; err == nil || string(out) != want {
+		t.Errorf("the swap without tr: %v: %q, want %q", err, out, want)
+	}
+	if _, err := os.Stat(state); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the swap wrote the state file (%v)", err)
+	}
+}
+
+// The switch signals only a process that is the session's supervisor: one
+// that runs the supervisor's script, which holds its state file, as
+// /bin/sh -c <script> aether-run-supervisor. Not process 1, which on Docker is
+// the init that started it with the same arguments; not a shell that runs it
+// as a child, whose own script has no trap for the signal; not a process that
+// only names the state file. The process id file is a hint the command line
+// confirms. /proc is a directory of the test's in the script run here, and
+// kill a shell function.
+func TestSwapSignalsOnlyAProcessThatIsTheSessionSupervisor(t *testing.T) {
+	t.Parallel()
+	for name, pidFile := range map[string]string{
+		"no id file":                     "",
+		"id 0":                           "0\n",
+		"id 1":                           "1\n",
+		"id of a process that is not it": "5\n",
+		"id of an ended process":         "9\n",
+		"id of a process with the state file line as an argument": "4\n",
+		"id of a shell that runs it as a child":                   "3\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			proc, state, log := filepath.Join(dir, "proc"), filepath.Join(dir, "state"), filepath.Join(dir, "kills")
+			supervisor := strings.Join(supervisorCommand(filepath.Join(dir, "next"), state, "", "", nil), "\x00") + "\x00"
+			for pid, cmdline := range map[string]string{
+				"1": "/sbin/docker-init\x00--\x00" + supervisor,
+				"3": "/bin/sh\x00-c\x00\"$@\"; echo ended\x00aether-wrap\x00" + supervisor,
+				"4": "grep\x00-F\x00state_file=" + shellquote.Quote(state) + "\x00",
+				"5": "sleep\x003600\x00",
+				"7": supervisor,
+			} {
+				if err := os.MkdirAll(filepath.Join(proc, pid), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(proc, pid, "cmdline"), []byte(cmdline), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if pidFile != "" {
+				if err := os.WriteFile(state+".pid", []byte(pidFile), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			swap := strings.ReplaceAll(swapScript, "/proc/", proc+"/")
+			if swap == swapScript {
+				t.Fatal("the swap script does not read /proc/")
+			}
+			script := `kill() { printf '%s\n' "$*" >> "$KILL_LOG"; echo 'n1 started' > "$STATE"; }` + "\n" + swap
+			lookup := exec.Command("/bin/sh", "-c", script, "aether-swap", "", "0", state, shellquote.Quote(state))
+			lookup.Env = append(os.Environ(), "KILL_LOG="+log, "STATE="+state)
+			if out, err := lookup.CombinedOutput(); err != nil {
+				t.Fatalf("the lookup: %v: %q", err, out)
+			}
+			if _, err := os.Stat(log); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("the lookup signalled a process (%v)", err)
+			}
+			if _, err := os.Stat(state); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("the lookup wrote the state file (%v)", err)
+			}
+			cmd := exec.Command("/bin/sh", "-c", script, "aether-swap", "n1", "0", state, shellquote.Quote(state))
+			cmd.Env = append(os.Environ(), "KILL_LOG="+log, "STATE="+state)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("the swap: %v: %q", err, out)
+			}
+			if kills, _ := os.ReadFile(log); string(kills) != "-ALRM 7\n" {
+				t.Errorf("the swap ran kill %q, want only -ALRM 7", kills)
+			}
+		})
+	}
+}

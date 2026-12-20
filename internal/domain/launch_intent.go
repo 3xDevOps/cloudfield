@@ -59,7 +59,10 @@ type LaunchIntent struct {
 	// Device is the edge device the request's connection signed in with,
 	// if one: a launch whose device no longer admits it ends refused.
 	Device DeviceID
-	State  LaunchIntentState
+	// InPerson is whether the member asked for the launch in person
+	// (WithInPerson); its try starts as such a launch would.
+	InPerson bool
+	State    LaunchIntentState
 	// Refusal is the last refusal, as the caller got it; for a final state
 	// that is not started, why it ended.
 	Refusal string
@@ -74,10 +77,22 @@ type LaunchIntent struct {
 	EndedAt     *time.Time
 }
 
-// LaunchBase is a workspace base as a session records it.
+// LaunchBase pins the starting commit, including while waiting for room.
+// On a continued branch, Branch is the review target, not the checkout.
 type LaunchBase struct {
-	Commit    string
-	Branch    string
-	Source    string
-	CheckedAt time.Time
+	Commit        string
+	Branch        string
+	Source        string
+	CheckedAt     time.Time
+	WorkingBranch string
+	StartPR       *BranchPR
+}
+
+type BranchPR struct {
+	Number         int    `json:"number"`
+	Title          string `json:"title"`
+	Repository     string `json:"repository"`
+	HeadRepository string `json:"head_repository"`
+	BaseBranch     string `json:"base_branch"`
+	HeadBranch     string `json:"head_branch"`
 }

@@ -25,10 +25,9 @@ const (
 	// spareLife is how long after the last launch of its kind a spare is
 	// kept, which also bounds how long its agent has waited.
 	spareLife = 8 * time.Hour
-	// spareMemberLimit and spareHostLimit bound the spares one member and
+	// spareMemberLimit and the setting max_spares bound the spares one member and
 	// all members keep.
 	spareMemberLimit = 12
-	spareHostLimit   = 16
 	// spareDepth is how many spares a member keeps of one kind of launch,
 	// and spareBurstDepth how many for spareBurstLife after two launches of
 	// the kind came within spareBurst of each other: most launches come
@@ -156,7 +155,7 @@ func spareTargetOf(run *domain.Run, ws *domain.Workspace, opts domain.LaunchOpti
 	}
 	return target, run.Mode == domain.LaunchACP && run.ACP && !profile.ACPEffortArgs && len(profile.ModelLaunchEnv(run.Model)) == 0 &&
 		run.RequestedAccountMemberID == "" && run.AccountLogin == "" && !run.AccountLoginPerUse &&
-		len(run.Extras) == 0 && run.LinearIssueURL == "" && !opts.Intent && (opts.FromCommit == "") == !subsession &&
+		len(run.Extras) == 0 && run.LinearIssueURL == "" && opts.Base == nil && !opts.Intent && (opts.FromCommit == "") == !subsession &&
 		(!subsession || ws.Environment.SetupPolicy.Script == "")
 }
 
@@ -285,7 +284,7 @@ func (s *Scheduler) goSpares(member domain.MemberID) {
 		slog.Info("scheduler: removed a spare session for a newer kind of launch", "member", member, "run", evicted.run)
 		defer s.goRemoveSpare(evicted)
 	}
-	if next == nil || kept >= spareMemberLimit || int(s.sparesKept.Load()) >= spareHostLimit {
+	if next == nil || kept >= spareMemberLimit || s.sparesKept.Load() >= s.maxSpares.Load() {
 		s.mu.Unlock()
 		return
 	}
@@ -793,6 +792,15 @@ func (s *Scheduler) sweepSpares() {
 				over--
 				return true
 			})...)
+			// A lowered max_spares takes the spares past it.
+			over = int(s.sparesKept.Load() - s.maxSpares.Load())
+			gone = append(gone, s.takeSpares(slot, func(sp *spare) bool {
+				if over <= 0 || !sp.ready || sp.reserved {
+					return false
+				}
+				over--
+				return true
+			})...)
 		}
 		if len(m.slots) == 0 && m.launching == 0 {
 			delete(s.members, member)
@@ -816,7 +824,7 @@ func (s *Scheduler) sweepSpares() {
 // installed in the member's home, and the command that starts the agent.
 // plan is as BuildEnvironmentPlan returned it.
 func (s *Scheduler) specDigest(ctx context.Context, run *domain.Run, actor *domain.Member, plan *EnvironmentPlan) (string, error) {
-	limits, err := s.runLimits(ctx, run.Limits)
+	limits, err := s.runLimits(ctx, run)
 	if err != nil {
 		return "", err
 	}

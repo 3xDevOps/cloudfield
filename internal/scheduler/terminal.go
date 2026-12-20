@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -22,6 +23,17 @@ import (
 )
 
 const (
+	mouseOff       = `[?9;1000;1002;1003;1005;1006;1015;1016l`
+	terminalPrompt = `printf '\033` + mouseOff + `'`
+	terminalLogin  = "if [ -x /bin/bash ]; then exec /bin/bash -l; fi\n" + terminalSh
+	// BusyBox ash needs non-printing prompt delimiters for cursor movement.
+	terminalSh = `case "$PS1" in
+		'\w \$ ') PS1='\[\e` + mouseOff + `\]'"$PS1" ;;
+		*) PS1="$(printf '\033` + mouseOff + `')$PS1" ;;
+	esac
+	export PS1
+	exec /bin/sh -l`
+
 	terminalTabMain = "main"
 	maxTerminalTabs = 6
 	// terminalUnknownUser is a reservation sentinel, never a container
@@ -284,11 +296,14 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 		s.releaseTerminalReservation(terminalReservation)
 		return terminalStart{plan: plan}, fmt.Errorf("scheduler: apply terminal ownership: %w", ownershipErr)
 	}
-	limits, err := s.runLimits(ctx, domain.RunLimits{})
+	limits, err := s.runLimits(ctx, nil)
 	if err != nil {
 		s.releaseTerminalCoordination(member)
 		s.releaseTerminalReservation(terminalReservation)
 		return terminalStart{plan: plan}, err
+	}
+	if _, set := plan.Env["PROMPT_COMMAND"]; !set {
+		plan.Env["PROMPT_COMMAND"] = terminalPrompt
 	}
 	startedAt := time.Now().UTC()
 	spec := runtime.Spec{
@@ -297,7 +312,7 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 		Env:        plan.Env,
 		WorkingDir: plan.Home,
 		// Init hides child exec failures from Start, so select the shell inside the container.
-		Command:          []string{"/bin/sh", "-c", "if [ -x /bin/bash ]; then exec /bin/bash -l; else exec /bin/sh -l; fi"},
+		Command:          []string{"/bin/sh", "-c", terminalLogin},
 		TTY:              true,
 		Mounts:           plan.Mounts,
 		User:             plan.User,
@@ -341,6 +356,15 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 // made again, rather than being replaced and losing what it did not save.
 func terminalFingerprint(spec runtime.Spec, standardImage string) string {
 	spec.Image, spec.Name, spec.CreationKey, spec.Fingerprint = standardImage, "", "", ""
+	// Keep the previous shell fingerprint so adding prompt hooks does
+	// not replace a kept environment and discard unsaved changes.
+	if slices.Equal(spec.Command, []string{"/bin/sh", "-c", terminalLogin}) {
+		spec.Command = []string{"/bin/sh", "-c", "if [ -x /bin/bash ]; then exec /bin/bash -l; else exec /bin/sh -l; fi"}
+	}
+	if spec.Env["PROMPT_COMMAND"] == terminalPrompt {
+		spec.Env = maps.Clone(spec.Env)
+		delete(spec.Env, "PROMPT_COMMAND")
+	}
 	spec.Mounts = slices.Clone(spec.Mounts)
 	for i := range spec.Mounts {
 		if spec.Mounts[i].Kind == runtime.MountPinned {
@@ -387,8 +411,18 @@ func (s *Scheduler) startOrCreateTerminal(ctx context.Context, kept runtime.ID, 
 	return cid, spec.Image, err
 }
 
+// cleanupContext outlives ctx's cancellation but not its deadline: it ends
+// after terminalCleanupTimeout or at ctx's deadline, whichever is sooner.
+func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline := time.Now().Add(terminalCleanupTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	return context.WithDeadline(context.WithoutCancel(ctx), deadline)
+}
+
 func (s *Scheduler) destroyTerminalContainer(ctx context.Context, cid runtime.ID) error {
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalCleanupTimeout)
+	cleanupCtx, cancel := cleanupContext(ctx)
 	defer cancel()
 	if err := s.cfg.Runtime.Destroy(cleanupCtx, cid); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 		return err
@@ -456,6 +490,7 @@ func (s *Scheduler) destroyKeptTerminalLocked(ctx context.Context, member domain
 	if err := s.destroyTerminalContainer(ctx, cid); err != nil {
 		return false, fmt.Errorf("scheduler: destroy kept terminal: %w", err)
 	}
+	s.changeEnvironment(member)
 	return true, nil
 }
 
@@ -541,6 +576,7 @@ func (s *Scheduler) registerTerminal(terminal *domain.Terminal, reservation *cre
 		reservation.pending = false
 	}
 	s.terminals[terminal.Member] = sup
+	delete(s.environments, terminal.Member)
 	s.mu.Unlock()
 	s.wg.Add(1)
 	go s.superviseTerminal(sup)
@@ -857,6 +893,7 @@ func (s *Scheduler) cleanupExitedTerminalLocked(ctx context.Context, sup *termin
 	owned := s.terminals[sup.member] == sup
 	if owned {
 		delete(s.terminals, sup.member)
+		delete(s.environments, sup.member)
 	}
 	s.mu.Unlock()
 	// The staged CLI is released once the matching durable terminal row is
@@ -941,7 +978,7 @@ func (s *Scheduler) EnsureTerminalTab(ctx context.Context, member domain.MemberI
 		if !errors.As(err, &exitErr) || (exitErr.Code != 126 && exitErr.Code != 127) {
 			return fmt.Errorf("scheduler: exec terminal tab %q: %w", tab, err)
 		}
-		att, err = s.cfg.Runtime.ExecTTY(ctx, runtime.ID(terminal.ContainerID), []string{"/bin/sh", "-l"}, plan.Home, cols, rows)
+		att, err = s.cfg.Runtime.ExecTTY(ctx, runtime.ID(terminal.ContainerID), []string{"/bin/sh", "-c", terminalSh}, plan.Home, cols, rows)
 		if err != nil {
 			return fmt.Errorf("scheduler: exec terminal tab %q fallback: %w", tab, err)
 		}
@@ -950,18 +987,24 @@ func (s *Scheduler) EnsureTerminalTab(ctx context.Context, member domain.MemberI
 		_ = att.Close()
 		return fmt.Errorf("scheduler: start terminal tab %q: %w", tab, err)
 	}
+	s.changeEnvironment(member)
 	return nil
 }
 
 // TerminalStatus returns the current terminal and tab state for a member.
 func (s *Scheduler) TerminalStatus(ctx context.Context, member domain.MemberID) (domain.TerminalStatus, error) {
+	generation := s.environmentGeneration(member)
 	m, err := s.cfg.Store.GetMember(ctx, member)
 	if err != nil {
 		return domain.TerminalStatus{}, fmt.Errorf("scheduler: get member for terminal status: %w", err)
 	}
+	container, err := s.terminalContainer(ctx, member)
+	if err != nil {
+		return domain.TerminalStatus{}, err
+	}
 	row, err := s.cfg.Store.GetTerminal(ctx, member)
 	if errors.Is(err, store.ErrNotFound) {
-		return domain.TerminalStatus{SavedImage: m.Image}, nil
+		return domain.TerminalStatus{SavedImage: m.Image, Container: container, Generation: generation}, nil
 	}
 	if err != nil {
 		return domain.TerminalStatus{}, fmt.Errorf("scheduler: get terminal status: %w", err)
@@ -969,7 +1012,7 @@ func (s *Scheduler) TerminalStatus(ctx context.Context, member domain.MemberID) 
 	tabs := terminalTabs(s.cfg.PTY.ActiveSessions(terminalPrefix(member)), member)
 	sup, cleanupPending := s.terminalSnapshot(member)
 	running := !cleanupPending && (len(tabs) > 0 || sup != nil)
-	return domain.TerminalStatus{Running: running, Image: row.Image, SavedImage: m.Image, StartedAt: row.StartedAt, Tabs: tabs}, nil
+	return domain.TerminalStatus{Running: running, Image: row.Image, SavedImage: m.Image, StartedAt: row.StartedAt, Tabs: tabs, Container: container, Generation: generation}, nil
 }
 
 func terminalTabs(keys []ptyhost.SessionKey, member domain.MemberID) []string {
@@ -1019,25 +1062,13 @@ func (s *Scheduler) WithStoppedTerminal(ctx context.Context, member domain.Membe
 // The stopped container is kept; ResetEnvironment and member removal destroy it.
 func (s *Scheduler) stopTerminalLocked(ctx context.Context, member domain.MemberID) error {
 	s.stopTerminalGitHubOAuth(member)
-	row, err := s.cfg.Store.GetTerminal(ctx, member)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return fmt.Errorf("scheduler: get terminal to stop: %w", err)
+	cid, err := s.terminalContainer(ctx, member)
+	if err != nil {
+		return err
 	}
-	var sup *terminalSupervision
 	s.mu.Lock()
-	sup = s.terminals[member]
+	sup := s.terminals[member]
 	s.mu.Unlock()
-	cid := ""
-	if sup != nil {
-		cid = string(sup.containerID)
-	} else if row != nil {
-		cid = row.ContainerID
-	}
-	if cid == "" {
-		if sc, sidecarErr := s.readTerminalSidecar(member); sidecarErr == nil {
-			cid = sc.ContainerID
-		}
-	}
 	s.cfg.PTY.StopSessionsWithPrefix(ctx, terminalPrefix(member))
 	if cid != "" {
 		if stopErr := s.cfg.Runtime.Stop(ctx, runtime.ID(cid), s.cfg.StopGrace); stopErr != nil && !errors.Is(stopErr, runtime.ErrNotFound) {
@@ -1052,6 +1083,7 @@ func (s *Scheduler) stopTerminalLocked(ctx context.Context, member domain.Member
 	if current := s.terminals[member]; current == sup {
 		delete(s.terminals, member)
 	}
+	delete(s.environments, member)
 	s.mu.Unlock()
 	s.releaseTerminalReservation(sup)
 	return nil

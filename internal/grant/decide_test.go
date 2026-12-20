@@ -31,6 +31,56 @@ type fakeStore struct {
 	reads    int
 	// engagedErr is DelegateEngaged's fault.
 	engagedErr error
+	// scopeErr is GetScopePause's fault.
+	scopeErr error
+	// heldSince is the member's hold, and settingsErr AssistantSettings's
+	// fault.
+	heldSince   *time.Time
+	settingsErr error
+	// pausedIn are workspaces whose own Pause holds.
+	pausedIn map[domain.WorkspaceID]*store.ScopedPause
+	watch    *store.Watch
+	// tree is the carried tree row of run-1 for m1, in the carry scope
+	// when set; treeErr is its read's fault, and treeReads counts its reads.
+	tree      *store.CarriedTree
+	treeErr   error
+	treeReads int
+}
+
+func (f *fakeStore) InCarryScope(run domain.RunID) bool {
+	return (f.tree != nil || f.treeErr != nil) && run == "run-1"
+}
+
+func (f *fakeStore) CarriedTreeOf(_ context.Context, member domain.MemberID, run domain.RunID) (*store.CarriedTree, error) {
+	f.treeReads++
+	if f.treeErr != nil {
+		return nil, f.treeErr
+	}
+	if f.tree == nil || member != "m1" || run != "run-1" {
+		return nil, store.ErrNotFound
+	}
+	return f.tree, nil
+}
+
+func (f *fakeStore) GetWatch(_ context.Context, id string) (*store.Watch, error) {
+	f.reads++
+	if f.watch == nil || f.watch.ID != id {
+		return nil, store.ErrNotFound
+	}
+	return f.watch, nil
+}
+
+func (f *fakeStore) AssistantSettings(context.Context, domain.MemberID) (store.AssistantSettings, error) {
+	return store.AssistantSettings{HeldSince: f.heldSince}, f.settingsErr
+}
+
+// GetScopePause returns the server's Pause the authority holds.
+func (f *fakeStore) GetScopePause(_ context.Context, scope string) (*store.ScopedPause, error) {
+	f.reads++
+	if f.scopeErr != nil || scope != store.ServerScope || f.authority == nil {
+		return nil, f.scopeErr
+	}
+	return f.authority.ServerPause, nil
 }
 
 func (f *fakeStore) DelegateEngaged(context.Context, domain.MemberID) (bool, error) {
@@ -53,6 +103,11 @@ func (f *fakeStore) DelegateAuthority(_ context.Context, _ domain.MemberID, ws d
 	}
 	if slices.Contains(f.revokedIn, ws) {
 		return &store.Authority{Grant: &store.Grant{ID: "grant-" + string(ws), Version: 3, Revoked: true}, Ceiling: f.authority.Ceiling}, nil
+	}
+	if p := f.pausedIn[ws]; p != nil {
+		a := *f.authority
+		a.WorkspacePause = p
+		return &a, nil
 	}
 	return f.authority, nil
 }
@@ -91,7 +146,7 @@ func questionScopes(q *store.Question) []string {
 }
 
 func decider(f *fakeStore) *Decider {
-	return &Decider{Store: f, Scopes: scopes, QuestionScopes: questionScopes, Now: func() time.Time { return now }}
+	return &Decider{Store: f, Scopes: scopes, QuestionScopes: questionScopes, Now: func() time.Time { return now }, Holds: true}
 }
 
 func covered() *fakeStore {
@@ -213,10 +268,41 @@ func TestDecideComposition(t *testing.T) {
 	}
 }
 
+// TestOnlyACardAnswersALaterQuestionVersion: with assistant-actions on, a
+// grant never passes an answer to a question past version 1, or one naming
+// such a version; it runs only from a card a person approves. With the
+// option off the grant decides it as any other answer.
+func TestOnlyACardAnswersALaterQuestionVersion(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		version int
+		params  string
+	}{
+		"replaced question":     {2, answer},
+		"answer naming version": {1, `{"question_id":"q-1","option_id":"yes","version":2}`},
+	} {
+		f := covered()
+		f.question.Version = tc.version
+		call := Call{Origin: Origin{Name: "phone", Running: true}, Member: "m1", Method: protocol.MethodQuestionAnswer,
+			Params: json.RawMessage(tc.params), Confirmed: true}
+		on := decider(f)
+		on.Actions = true
+		got, err := on.Decide(t.Context(), call)
+		if err != nil || got.Kind != CardOnly || !strings.Contains(got.Reason, "runs only from a card you approve") {
+			t.Fatalf("%s: Decide = %+v, %v; want card only", name, got, err)
+		}
+		if got, err := decider(f).Decide(t.Context(), call); err != nil || got.Kind != Pass {
+			t.Fatalf("%s with assistant-actions off: Decide = %+v, %v; want the grant's pass, which the answer's own checks then refuse", name, got, err)
+		}
+	}
+}
+
 // TestDecideWithoutGrantsIsTodaysCheck: with no grant and no Pause every
 // call gets what the connector scope check gave it before grants. A call a
-// rule or auto-approval could pass reads one thing, whether grants apply;
-// other calls but question.answer read nothing.
+// rule or auto-approval could pass, and one with no running turn, reads
+// whether grants apply and the Pauses where it acts; so does a call in a
+// running turn that acts with no person's confirmation. Other calls but
+// question.answer read nothing.
 func TestDecideWithoutGrantsIsTodaysCheck(t *testing.T) {
 	t.Parallel()
 	methods := append(slices.Concat(restricted, []string{protocol.MethodMemoryAdd, "run.unknown"}), protocol.MethodQuestionAnswer)
@@ -234,20 +320,19 @@ func TestDecideWithoutGrantsIsTodaysCheck(t *testing.T) {
 				f := covered()
 				f.authority = &store.Authority{}
 				got, err := decider(f).Decide(t.Context(), Call{Origin: origin, Member: "m1", Method: method, Params: json.RawMessage(answer), Confirmed: confirmed})
-				want, reads := Rules, 0
-				if !origin.Running {
-					reads = 1
-				}
+				want, reads := Rules, !origin.Running
 				if origin.Connector && !slices.ContainsFunc(scopes(method), func(s string) bool { return slices.Contains(origin.Scopes, s) }) {
 					want = CardOnly
 				} else if confirmed && slices.Contains(RuleMethods, method) {
-					reads = 1
+					reads = true
+				} else if capability, _, _ := Capability(method, false); origin.Running && !confirmed && Acts(method) && !slices.Contains(released, capability) {
+					reads = true
 				}
 				if err != nil || got.Kind != want {
 					t.Fatalf("%s from %+v = %+v, %v; want kind %d", method, origin, got, err, want)
 				}
-				if method != protocol.MethodQuestionAnswer && f.reads != reads {
-					t.Fatalf("%s (confirmed %v) from %+v read the store %d times, want %d", method, confirmed, origin, f.reads, reads)
+				if method != protocol.MethodQuestionAnswer && (f.reads > 0) != reads {
+					t.Fatalf("%s (confirmed %v) from %+v read the store %d times, want reads %v", method, confirmed, origin, f.reads, reads)
 				}
 			}
 		}
@@ -305,7 +390,8 @@ func TestDecideUnattended(t *testing.T) {
 		{"rule may cover", protocol.MethodRunKill, own, false, nil, Park, "no running turn"},
 		{"nothing covers", protocol.MethodRunLaunch, `{"workspace_id":"ws-1"}`, false, func(f *fakeStore) { f.authority = &store.Authority{} }, Park, "no running turn"},
 		{"expired", protocol.MethodQuestionAnswer, answer, false, expired, Park, "no running turn"},
-		{"names no session or workspace", protocol.MethodWatchDelete, `{"watch_id":"w-1"}`, false, nil, Park, "no running turn"},
+		{"names no session or workspace", protocol.MethodWatchDelete, `{"watch_id":"w-1"}`, false, func(f *fakeStore) { f.watch = &store.Watch{ID: "w-1"} }, Park, "no running turn"},
+		{"unknown watch", protocol.MethodWatchDelete, `{"watch_id":"w-9"}`, false, nil, Refuse, "watch w-9"},
 		{"ungranted", protocol.MethodMemoryAdd, `{"workspace_id":"ws-1"}`, false, nil, Park, "no running turn"},
 		{"unknown session", protocol.MethodRunKill, `{"run_id":"run-9"}`, false, nil, Refuse, "session run-9"},
 		{"unknown question", protocol.MethodQuestionAnswer, `{"question_id":"q-9","option_id":"yes"}`, false, nil, Refuse, "question q-9"},
@@ -375,6 +461,48 @@ func TestResumeOfAnEndedSessionNeedsTheLaunchCapability(t *testing.T) {
 		got, err := decider(f).Decide(t.Context(), Call{Origin: Origin{Running: true}, Member: "m1", Method: protocol.MethodRunResume, Params: json.RawMessage(`{"run_id":"run-1"}`)})
 		if reason := string(want) + " is not granted in this release"; err != nil || got.Kind != Rules || got.Reason != reason {
 			t.Errorf("run.resume of a %s session = %+v, %v; want Rules with %q", status, got, err, reason)
+		}
+	}
+}
+
+// TestHeldCallsGetACard: while the hold that turning the Assistant off
+// wrote stands, a confirmed call from a running turn gets a card whatever
+// rule, grant or auto-approval covers it; an unconfirmed call is decided as
+// before, and a hold that cannot be read passes nothing.
+func TestHeldCallsGetACard(t *testing.T) {
+	t.Parallel()
+	since := now.Add(-time.Hour)
+	person := Origin{Name: "person", Running: true}
+	for _, c := range []Call{
+		{Origin: person, Member: "m1", Method: protocol.MethodRunLaunch, Params: json.RawMessage(`{"workspace_id":"ws-1"}`), Confirmed: true},
+		{Origin: person, Member: "m1", Method: protocol.MethodQuestionAnswer, Params: json.RawMessage(answer), Confirmed: true},
+	} {
+		f := covered()
+		before, err := decider(f).Decide(t.Context(), c)
+		if err != nil || before.Kind == CardOnly {
+			t.Fatalf("%s unheld = %+v, %v; want it decided without the hold", c.Method, before, err)
+		}
+		f.heldSince = &since
+		got, err := decider(f).Decide(t.Context(), c)
+		if err != nil || got.Kind != CardOnly || !strings.HasPrefix(got.Reason, "held since "+since.UTC().Format(time.RFC3339)+": ") {
+			t.Fatalf("%s held = %+v, %v; want a card with the hold time", c.Method, got, err)
+		}
+		unconfirmed := c
+		unconfirmed.Confirmed = false
+		f.heldSince = nil
+		want, _ := decider(f).Decide(t.Context(), unconfirmed)
+		f.heldSince = &since
+		if got, _ = decider(f).Decide(t.Context(), unconfirmed); got.Kind != want.Kind {
+			t.Fatalf("%s unconfirmed held = %+v, want %+v as unheld", c.Method, got, want)
+		}
+		off := decider(f)
+		off.Holds = false
+		if got, err = off.Decide(t.Context(), c); err != nil || got != before {
+			t.Fatalf("%s held with assistant-wake off = %+v, %v; want %+v, as unheld", c.Method, got, err, before)
+		}
+		f.settingsErr = errors.New("disk I/O error")
+		if got, err = decider(f).Decide(t.Context(), c); err == nil || got.Kind != CardOnly {
+			t.Fatalf("%s with an unreadable hold = %+v, %v; want a card and the error", c.Method, got, err)
 		}
 	}
 }

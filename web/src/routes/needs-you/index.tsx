@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { toast } from 'sonner'
-import { DecisionButtons } from '@/components/decision-buttons'
+import { DecisionButtons, type DecisionAnswers } from '@/components/decision-buttons'
 import { SysboxNudge } from '@/components/sysbox-nudge'
 import { deliveryLabel } from '@/components/palette/inject-dialog'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
@@ -14,10 +14,12 @@ import { ListRow } from '@/components/ui/list-row'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { Clamped, RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
+import { useMarkAllComplete } from '@/components/mark-all-complete'
 import { SectionLabel } from '@/components/ui/section-label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatusDot, type Tone } from '@/components/ui/status-dot'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { KeptCheckouts, useMayDiscard } from '@/components/unpublished-branches'
 import { Textarea } from '@/components/ui/textarea'
 import { ViewHeader } from '@/components/view-header'
 import { type Always, api } from '@/lib/api'
@@ -27,23 +29,25 @@ import { useDelayed } from '@/lib/hooks'
 import { redirectRoute } from '@/lib/url-state'
 import { useCanResume } from '@/lib/resume'
 import { memberName } from '@/lib/member-name'
-import { needsYouConditions, openAction, plainNeedsInputAction, replyAnswers, replyRefused, stallInReason, type PrimaryAction } from '@/lib/needs-you'
+import { needsYouConditions, openAction, plainNeedsInputAction, replyAnswers, replyRefused, stallInReason, stallOf, type PrimaryAction } from '@/lib/needs-you'
 import { groupOf, presentRun } from '@/lib/status'
 import type { AttentionItem, RoomPostResult, RunInputRespondResult } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { noLongerAnswers, ResumeButton, targetRoute, useRowResume } from '@/routes/board/card-action'
 import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
+import { leadLine } from '@/routes/needs-you/lead-line'
 import { asking, finished, freshAttention, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
 import { pinnedActions } from '@/components/focus/decision'
-import { decisionGroupOf, decisionGroups, isDecision } from '@/components/focus/decisions'
+import { decisionGroupOf, decisionGroups, isDecision, type DecisionGroup } from '@/components/focus/decisions'
 import { DecisionGroupCard, OpenDecision, useAnsweredGroups, useSentNote } from '@/components/focus/group'
 import { AnswerRefusals, answeredHere, AskCard } from '@/routes/needs-you/ask-card'
+import { AssistantCardRow } from '@/routes/needs-you/assistant-card-row'
 import { History } from '@/routes/needs-you/history'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { registerRoute } from '@/routes/registry'
 import { EdgeNoticeCard } from '@/routes/settings/remote-access-notice'
-import { useAgentAction } from '@/routes/run/agent-callout'
+import { useAgentAction, useMaySteer } from '@/routes/run/agent-callout'
 import { alwaysOffer, pageAnswerableKinds, toolRequest } from '@/routes/run/auto-allow'
 import { AlwaysAllowChoices, type AlwaysRead, readAfterAlways, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { choicePlan } from '@/routes/run/request-options'
@@ -54,6 +58,7 @@ import { useCapability, useIsSuperAdmin, useStale } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import { stateContextOf } from '@/store/selectors'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
+import { useHeldRuns } from '@/store/run-history'
 
 const tones: Partial<Record<AttentionItem['kind'], Tone>> = { failed: 'failed', conversation: 'disconnected', disconnected: 'disconnected', ready: 'review', ended: 'interrupted' }
 
@@ -101,6 +106,22 @@ const decisionOptions = (item: AttentionItem) => {
 function shownDetail(item: AttentionItem, reason = item.reason): string | undefined {
   const raw = item.kind === 'permission' ? item.request?.title : item.message?.body ?? item.request?.title
   return raw?.trim() && !reason.includes(raw) ? raw : undefined
+}
+
+/** A start request's question, why the session cannot start carried, and the error of the start allowed before. */
+function StartParts({ request }: { request: NonNullable<AttentionItem['request']> }) {
+  return (
+    <>
+      <p className="mt-1.5 break-words text-text">{request.carry_question}</p>
+      <p className="mt-1 break-words text-text">{request.carry_reason}</p>
+      {request.carry_failed && (
+        <>
+          <p className="mt-1.5 text-muted">The start you allowed before failed:</p>
+          <CodeBlock className="mt-1 break-words whitespace-pre-wrap">{request.carry_failed}</CodeBlock>
+        </>
+      )}
+    </>
+  )
 }
 
 /** The title the server gives a permission request whose tool call has none (internal/acphost/conn.go). */
@@ -220,6 +241,9 @@ function Decision({ item, onError }: { item: AttentionItem; onError: (error?: st
   const { allow, deny } = decisionOptions(item)!
   const request = item.request!
   const navigate = useStore((s) => s.navigate)
+  // The server's own dashboard has no signed-in device, which starting a carried session's held start needs.
+  const noDevice = useStore((s) => s.capabilities?.gateway === 'server')
+  const whyID = useId()
   // The permission's preview is in the session view, whatever tab the session last showed.
   const review = () => {
     const route = runRoute(item.run_id, 'session')
@@ -235,6 +259,21 @@ function Decision({ item, onError }: { item: AttentionItem; onError: (error?: st
     }
   }
   if (answered) return <Answered />
+  // A carried session's request names in its title all its answer acts on: the server's own labels answer it here.
+  if (request.carry) {
+    const start = request.carry_kind === 'unconfined_start'
+    const blocked = start && noDevice
+    const answers: DecisionAnswers = {
+      approve: [allow.label, `${allow.label}…`], deny: [deny.label, `${deny.label}…`], denyVariant: 'secondary',
+      approveVariant: blocked ? 'secondary' : start ? 'primary' : undefined, approveBlockedBy: blocked ? whyID : undefined,
+    }
+    return (
+      <div className="grid gap-2 coarse:gap-3 md:grid-cols-2">
+        <DecisionButtons decide={decide} answers={answers} />
+        {blocked && <p id={whyID} className="text-ui-sm text-muted md:col-start-2">Starting it needs the Cloudfield app or CLI on a signed-in device.</p>}
+      </div>
+    )
+  }
   // Yes is offered only where the card shows the whole action: never allow a call the person cannot see.
   if (toolRequest(request) === allow.id && pageAnswerableKinds.has(request.tool_kind ?? '') && shownDetail(item) && request.title !== untitled) return <ToolDecision item={item} allow={allow.id} deny={deny.id} onReview={review} onError={onError} onAnswered={() => setAnswered(true)} />
   // The card carries only a sudo command in full; a plan or other change of mode is reviewed where its preview is.
@@ -301,7 +340,7 @@ function keepInView(element: HTMLElement | null) {
 }
 
 /** `refused`: the row's need turned to one a message does not answer; a typed draft stays in sight, unsendable. */
-function Reply({ item, onError, refused = false, onOpen }: { item: AttentionItem; onError: (error?: string) => void; refused?: boolean; onOpen?: () => void }) {
+function Reply({ item, onError, refused = false, onOpen, extra, note }: { item: AttentionItem; onError: (error?: string) => void; refused?: boolean; onOpen?: () => void; extra?: React.ReactNode; note?: React.ReactNode }) {
   const [open, setOpen] = useState(false)
   const [body, setBody] = useState('')
   const [sent, setSent] = useState<{ text: string; key: string } | null>(null)
@@ -341,7 +380,8 @@ function Reply({ item, onError, refused = false, onOpen }: { item: AttentionItem
   }
   if (!open) {
     return (
-      <RequestActions>
+      <RequestActions extras={refused && note}>
+        {refused && extra}
         {refused ? <RequestAction label="Open" onClick={onOpen} /> : <RequestAction label="Reply…" onClick={() => setOpen(true)} />}
       </RequestActions>
     )
@@ -427,14 +467,11 @@ function ConversationAction({ run, label, onOpen }: { run: RunRecord; label: str
   )
 }
 
-/**
- * Resume where the session's rows offer it, in place of a plain Open: the card's title opens the session. A session
- * removed at its disk limit keeps Open beside it, since a Resume alone can fill the new sandbox the same way.
- */
+/** Resume where the session's rows offer it, in place of a plain Open: the card's title opens the session. */
 function OpenOrResume({ run, label, onOpen }: { run: RunRecord; label: string; onOpen: () => void }) {
   const resumes = useCanResume(run)
   const resume = useRowResume(run)
-  const opens = !resumes || label !== openAction.label || run.sandbox?.released_for === 'disk'
+  const opens = !resumes || label !== openAction.label
   return (
     <>
       {resumes && <RequestAction label={resume.label} disabled={resume.busy} onClick={resume.act} />}
@@ -443,7 +480,39 @@ function OpenOrResume({ run, label, onOpen }: { run: RunRecord; label: string; o
   )
 }
 
-function AttentionCard({ item }: { item: AttentionItem }) {
+/** The composer's Interrupt for a turn that messages wait behind, for whoever may steer the session while no other member controls it. */
+function InterruptTurn({ run, held, note, onError }: { run: RunRecord; held: boolean; note: string; onError: (error?: string) => void }) {
+  const maySteer = useMaySteer(run)
+  const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle')
+  if (!maySteer) return null
+  const interrupt = async () => {
+    setState('busy')
+    onError(undefined)
+    try {
+      await api.runInterrupt(run.id)
+      setState('done')
+    } catch (err) {
+      onError(`Interrupt failed: ${message(err)}`)
+      setState('idle')
+    }
+  }
+  return <RequestAction label={state === 'busy' ? 'Interrupting…' : 'Interrupt'} variant="danger" aria-describedby={note} disabled={held || state !== 'idle'} onClick={() => void interrupt()} />
+}
+
+/** A kept checkout's Discard, which asks first in the same dialog as the session's own Discard. */
+function DiscardKept({ run }: { run: RunRecord }) {
+  const may = useMayDiscard(run)
+  return may ? <RequestAction label="Discard…" onClick={() => useStore.getState().openPaletteDialog('discard', run.id)} /> : null
+}
+
+/** `focus` is the route that links to the card: each navigation to it, the same request again included, brings it into view and focus. */
+function AttentionCard({ item, focus }: { item: AttentionItem; focus?: object }) {
+  const ref = useRef<HTMLLIElement>(null)
+  useEffect(() => {
+    if (!focus) return
+    ref.current?.scrollIntoView?.({ block: 'center' })
+    ref.current?.focus({ preventScroll: true })
+  }, [focus])
   const navigate = useStore((s) => s.navigate)
   const run = useStore((s) => s.runs[item.run_id])
   const openAction = useOpen(item, run)
@@ -457,16 +526,24 @@ function AttentionCard({ item }: { item: AttentionItem }) {
   const reason = refused ? item.reason.replace(/ · reply to continue$/, '') : item.reason
   const viewer = useStore((s) => s.info?.member.id)
   // run.input.respond refuses while another member holds control: the request is theirs.
-  // A sudo request is answered by the owner or an admin whoever holds control.
-  const sudo = item.request?.id.startsWith('sudo-') === true
-  const holder = !sudo && run?.controller_member_id && run.controller_member_id !== viewer ? run.controller_member_id : undefined
+  // A sudo request is answered by the owner or an admin, and a carry request by the member it is for, whoever holds control.
+  const anyController = item.request?.id.startsWith('sudo-') === true || item.request?.carry === true
+  const holder = !anyController && run?.controller_member_id && run.controller_member_id !== viewer ? run.controller_member_id : undefined
   const holderName = useStore((s) => (holder ? memberName(s, holder) : undefined))
   const answers = item.kind === 'permission' || item.kind === 'question'
+  // run.interrupt refuses while another member holds control, as run.input.respond does. It stops the turn running
+  // now, so it is offered only while the loaded session itself still shows the stall.
+  const interrupts = refused && rule === 'message-behind-turn' && run?.state === 'needs-you' && stallOf(run) === rule
   const Inline = holder && answers ? undefined : refused ? undefined : inline(item, action?.kind === 'reply')
   const opens = action && action.kind === 'open' ? action.label : 'Open'
   const detail = shownDetail(item, reason)
+  const checkouts = item.kind === 'checkout-kept' ? run?.publish_refusals?.filter((r) => r.outcome === 'checkout-kept') : undefined
+  const noteID = useId()
+  // A carried session's start request is its owner's to answer, not an agent's permission: it is labelled as one, and
+  // says in full why it waits and since when.
+  const start = item.request?.carry_kind === 'unconfined_start'
   return (
-    <li>
+    <li ref={ref} tabIndex={-1} className="rounded-panel outline-none focus-visible:ring-2 focus-visible:ring-accent">
       <RequestCard
         aria-label={item.title}
         tone={tones[item.kind] ?? 'needs-you'}
@@ -476,10 +553,24 @@ function AttentionCard({ item }: { item: AttentionItem }) {
             <span className="line-clamp-2">{item.title}</span>
           </Button>
         )}
-        meta={item.since && <RelativeTime at={item.since} compact />}
-        description={(
+        lineage={leadLine(run)}
+        meta={!start && item.since && <RelativeTime at={item.since} compact />}
+        description={start ? (
           <>
-            <span className="text-text">{reason}</span>
+            <span className="text-text">Start request</span>
+            {item.since && <span className="text-muted"> · Waiting <RelativeTime at={item.since} compact /></span>}
+            {item.request?.carry_question ? <StartParts request={item.request} /> : detail && <p className="mt-1.5 break-words text-text">{detail}</p>}
+          </>
+        ) : (
+          <>
+            {item.kind === 'checkout-kept' ? (
+              <KeptCheckouts checkouts={checkouts?.length ? checkouts : [{ branch: '', error: reason.replace(/^Checkout kept for branch [^:]+: /, ''), note: '' }]} />
+            ) : (
+              <span className="text-text">
+                {/* A browser breaks lines after hyphens: a git command a reason names stays on one line, so it reads and copies whole. */}
+                {reason.split(/(git [a-z-]+(?: -[^\s,]+)+)/).map((part, i) => (i % 2 ? <span key={i} className="whitespace-nowrap">{part}</span> : part))}
+              </span>
+            )}
             {detail && (
               <Clamped className="mt-1.5 max-h-[5lh]"><CodeBlock className="whitespace-pre-wrap">{detail}</CodeBlock></Clamped>
             )}
@@ -488,13 +579,28 @@ function AttentionCard({ item }: { item: AttentionItem }) {
         footer={(
           <RequestFooter className="static">
             {holder && answers && <p className="text-ui-sm text-muted">{holderName} controls this session, so the request is theirs to answer.</p>}
-            {refused ? <InlineAnswer key={item.kind}>{(onError) => <Reply item={item} onError={onError} refused onOpen={openAction} />}</InlineAnswer>
+            {refused ? <InlineAnswer key={item.kind}>{(onError) => (
+              <Reply
+                item={item}
+                onError={onError}
+                refused
+                onOpen={openAction}
+                extra={interrupts && run && <InterruptTurn run={run} held={Boolean(holder)} note={noteID} onError={onError} />}
+                note={interrupts && (
+                  <div id={noteID} className="min-w-0 flex-1 text-ui-sm text-muted max-md:basis-full">
+                    <p>Interrupting the turn also stops the subagents it started.</p>
+                    {holder && <p>{holderName} controls this session, so its turn is theirs to interrupt.</p>}
+                  </div>
+                )}
+              />
+            )}</InlineAnswer>
               : Inline ? <InlineAnswer key={ask}>{(onError) => <Inline item={item} onError={onError} />}</InlineAnswer> : (
               <RequestActions>
                 {run && item.kind === 'conversation'
                   ? <ConversationAction run={run} label={action?.label ?? 'Open'} onOpen={openAction} />
                   : run ? <OpenOrResume run={run} label={opens} onOpen={openAction} />
                     : <RequestAction label={opens} onClick={openAction} />}
+                {run && item.kind === 'checkout-kept' && <DiscardKept run={run} />}
               </RequestActions>
             )}
           </RequestFooter>
@@ -566,6 +672,12 @@ function WentAhead(props: React.ComponentProps<typeof AskCard>) {
   return <AskCard {...props} sent={sent} />
 }
 
+function DecisionCard({ group }: { group: DecisionGroup }) {
+  const navigate = useStore((s) => s.navigate)
+  const run = useStore((s) => s.runs[group.item.run_id])
+  return <DecisionGroupCard group={group} onOpen={(question) => navigate('needs-you', { question })} lineage={leadLine(run)} />
+}
+
 /** A phone's shell keeps the list in step; a wider window reached by link does it here. */
 function Feed() {
   useAttentionFeed()
@@ -588,11 +700,15 @@ function NeedsYou() {
   const error = useAttention((s) => s.error)
   const asks = items ? asking(items) : []
   const done = items ? finished(items) : []
+  // The group lists each reported success awaiting review, not those put off for later.
+  const markAll = useMarkAllComplete({ readyOnly: true })
   const member = useStore((s) => s.info?.member.id)
   const looked = useLastLooked(member)
   const defaulted = useAttention((s) => s.defaulted)
   const went = wentAhead(defaulted, looked)
   const focus = useStore((s) => (s.route.name === 'needs-you' ? s.route.params.question : undefined))
+  // A start request's push links to it here, where it is answered.
+  const linked = useStore((s) => (s.route.name === 'needs-you' && s.route.params.request ? s.route : undefined))
   const { merges } = useAccountNeeds()
   const edge = useEdgeNeed()
   const edgeError = useStore((s) => s.edgeError)
@@ -613,6 +729,8 @@ function NeedsYou() {
   // Read only while the list shows: Past questions or a decision open in Focus hides what went ahead since the last look.
   useMarkLooked(opened || tab !== 'waiting' ? undefined : member, looked)
   const listed = [...asks, ...went].flatMap((item) => (item.question ? [item.question.id] : []))
+  // A load leaves out finished subsessions, whose questions still list here with their lead named.
+  useHeldRuns([...asks, ...went].flatMap((item) => (item.question ? [item.run_id] : [])))
   const link = focus && !opened ? (items === null ? (error ? 'failed' : 'loading') : !listed.includes(focus) && !answeredHere.has(focus) ? 'closed' : undefined) : undefined
   const answeredGroups = useAnsweredGroups(decisions)
   const readError = link === 'failed' ? (
@@ -687,15 +805,17 @@ function NeedsYou() {
       <AnswerRefusals listed={listed} />
       {answeredGroups.length > 0 && (
         <ul aria-label="Answered decisions" className="mb-3 flex flex-col gap-3">
-          {answeredGroups.map((group) => <DecisionGroupCard key={group.key} group={group} onOpen={(question) => navigate('needs-you', { question })} />)}
+          {answeredGroups.map((group) => <DecisionCard key={group.key} group={group} />)}
         </ul>
       )}
       {asks.length > 0 && (
         <ul aria-label="Needs you" className="flex flex-col gap-3">
           {asks.map((item) => {
             const group = decisionGroupOf(decisions, item.question?.id)
-            if (group) return group.item === item ? <DecisionGroupCard key={group.key} group={group} onOpen={(question) => navigate('needs-you', { question })} /> : null
-            return item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} /> : <AttentionCard key={item.run_id} item={item} />
+            if (group) return group.item === item ? <DecisionCard key={group.key} group={group} /> : null
+            return item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} />
+              : item.kind === 'assistant_card' && item.card ? <AssistantCardRow key={item.card.id} item={item} card={item.card} />
+                : <AttentionCard key={item.request?.carry ? item.request.id : item.run_id} item={item} focus={item.request?.carry === true && item.request.id === linked?.params.request ? linked : undefined} />
           })}
         </ul>
       )}
@@ -719,12 +839,16 @@ function NeedsYou() {
       )}
       {done.length > 0 && (
         <section aria-labelledby="needs-you-finished" className="mt-6">
-          <SectionLabel as="h2" id="needs-you-finished" className="px-1 pb-1">
-            Finished: review the result · {done.length}
-          </SectionLabel>
+          <div className="flex items-center gap-2 px-1 pb-1">
+            <SectionLabel as="h2" id="needs-you-finished" className="min-w-0">
+              Finished: review the result · {done.length}
+            </SectionLabel>
+            <div className="ml-auto flex">{markAll.button}</div>
+          </div>
           <ul>{done.map((item) => <FinishedItem key={item.run_id} item={item} />)}</ul>
         </section>
       )}
+      {markAll.dialog}
     </div>
     </>
   )

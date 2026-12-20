@@ -89,39 +89,47 @@ func (s *Server) workspaceEnvironmentGet(ctx context.Context, _ domain.MemberID,
 	return environmentResult(ws, secrets), nil
 }
 
+// checkEnvironmentSet refuses a change workspace.environment.set does not
+// take and returns the egress hosts it allows and denies, normalized.
+func (s *Server) checkEnvironmentSet(p protocol.WorkspaceEnvironmentSetParams) (allow, deny []string, perr *protocol.Error) {
+	if p.SetupScript != nil && len(*p.SetupScript) > protocol.MaxWorkspaceSetupScriptBytes {
+		return nil, nil, invalidParams(fmt.Sprintf("setup_script is larger than %d bytes", protocol.MaxWorkspaceSetupScriptBytes))
+	}
+	for _, v := range p.Set {
+		// The name is not echoed: a pasted NAME=value would put the value
+		// in the error.
+		if v.Name == "" || strings.ContainsAny(v.Name, "=\x00") {
+			return nil, nil, invalidParams(`a variable name must not be empty or contain "=" or NUL`)
+		}
+		if note := variableNote(v.Name); note != "" {
+			return nil, nil, invalidParams(v.Name + ": " + note)
+		}
+		if len(v.Value) > protocol.MaxWorkspaceVariableValueBytes {
+			return nil, nil, invalidParams(fmt.Sprintf("the value of %s is larger than %d bytes", v.Name, protocol.MaxWorkspaceVariableValueBytes))
+		}
+		if strings.ContainsRune(v.Value, 0) {
+			return nil, nil, invalidParams(fmt.Sprintf("the value of %s contains a NUL byte", v.Name))
+		}
+		if v.Secret && s.cfg.Secrets == nil {
+			return nil, nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "workspace secrets are not configured"}
+		}
+	}
+	if allow, perr = normalizeHosts(p.EgressAllow); perr != nil {
+		return nil, nil, perr
+	}
+	if deny, perr = normalizeHosts(p.EgressDeny); perr != nil {
+		return nil, nil, perr
+	}
+	return allow, deny, nil
+}
+
 // The timeline note names what changed and never a value.
 func (s *Server) workspaceEnvironmentSet(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.WorkspaceEnvironmentSetParams](params)
 	if perr != nil {
 		return nil, perr
 	}
-	if p.SetupScript != nil && len(*p.SetupScript) > protocol.MaxWorkspaceSetupScriptBytes {
-		return nil, invalidParams(fmt.Sprintf("setup_script is larger than %d bytes", protocol.MaxWorkspaceSetupScriptBytes))
-	}
-	for _, v := range p.Set {
-		// The name is not echoed: a pasted NAME=value would put the value
-		// in the error.
-		if v.Name == "" || strings.ContainsAny(v.Name, "=\x00") {
-			return nil, invalidParams(`a variable name must not be empty or contain "=" or NUL`)
-		}
-		if note := variableNote(v.Name); note != "" {
-			return nil, invalidParams(v.Name + ": " + note)
-		}
-		if len(v.Value) > protocol.MaxWorkspaceVariableValueBytes {
-			return nil, invalidParams(fmt.Sprintf("the value of %s is larger than %d bytes", v.Name, protocol.MaxWorkspaceVariableValueBytes))
-		}
-		if strings.ContainsRune(v.Value, 0) {
-			return nil, invalidParams(fmt.Sprintf("the value of %s contains a NUL byte", v.Name))
-		}
-		if v.Secret && s.cfg.Secrets == nil {
-			return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "workspace secrets are not configured"}
-		}
-	}
-	allow, perr := normalizeHosts(p.EgressAllow)
-	if perr != nil {
-		return nil, perr
-	}
-	deny, perr := normalizeHosts(p.EgressDeny)
+	allow, deny, perr := s.checkEnvironmentSet(p)
 	if perr != nil {
 		return nil, perr
 	}
@@ -136,6 +144,9 @@ func (s *Server) workspaceEnvironmentSet(ctx context.Context, member domain.Memb
 	secrets, err := s.workspaceSecrets(id)
 	if err != nil {
 		return nil, rpcError(err)
+	}
+	if perr = s.dailyWorkspaceEnvironment(ctx, member, params, p, secrets); perr != nil {
+		return nil, perr
 	}
 	saved := maps.Clone(secrets)
 	variables := maps.Clone(ws.Environment.Variables)

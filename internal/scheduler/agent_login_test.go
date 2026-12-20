@@ -1,12 +1,15 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,6 +19,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 const (
@@ -283,6 +287,54 @@ var consoleSignIns = map[string]map[string]string{
 	},
 }
 
+const mcpOnly = `{"mcpOAuth":{"tools":{"accessToken":"fixture-mcp"}}}`
+
+func TestClaudeShareNeedsASubscriptionBesideMCP(t *testing.T) {
+	t.Parallel()
+	for name, files := range consoleSignIns {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newShareEnv(t, nil)
+			for rel, body := range files {
+				writeHomeFile(t, e.ownerHome, rel, body)
+			}
+			writeHomeFile(t, e.ownerHome, claudeLogin, mcpOnly)
+			state, _, err := e.sched.CheckSharedLaunch(t.Context(), e.member.ID, e.owner.ID, "claude")
+			if err != nil || state != SharedLoginMissing {
+				t.Fatalf("share with only MCP credentials = %v, %v; want missing", state, err)
+			}
+			if _, err := e.launch(t, "claude"); err == nil || !strings.Contains(err.Error(), "sharing needs a subscription login") || e.containerCount() != 0 {
+				t.Fatalf("launch = %v; want a refusal before starting a sandbox", err)
+			}
+			writeHomeFile(t, e.ownerHome, claudeLogin, `{"mcpOAuth":{},"claudeAiOauth":{"accessToken":"fixture-access"}}`)
+			if _, err := e.launch(t, "claude"); err != nil {
+				t.Fatalf("share with a subscription beside MCP: %v", err)
+			}
+		})
+	}
+}
+
+func TestRefusalOnALostShareDoesNotSignOutTheConsoleOwner(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newFallbackEnv(t, enhancedClaude)
+	e.share(t)
+	rt.fixture.RefuseNext = new(atomic.Int32)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.owner.ID, "", "claude", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, run.ID)
+	writeHomeFile(t, e.ownerHome, claudeLogin, mcpOnly)
+	writeHomeFile(t, e.ownerHome, ".claude.json", `{"primaryApiKey":"fixture-key"}`)
+	rt.fixture.RefuseNext.Store(1)
+	refuse(t, e.testEnv, run.ID)
+	waitItems(t, e.sched, run.ID, "why the shared login cannot sign in", noticed("Sign-in refused", "sharing needs a subscription login"))
+	profile, _ := harness.Lookup("claude")
+	if problem, _, err := e.sched.LoginProblem(e.owner.ID, e.owner.ID, "claude", profile); err != nil || problem != "" {
+		t.Fatalf("owner's Console login after the borrower's refusal = %q, %v", problem, err)
+	}
+}
+
 // A member whose agent was refused for want of a sign-in, and who then
 // signs in through the Anthropic Console, is no longer told the agent
 // refused.
@@ -458,6 +510,21 @@ func TestRefusalAfterSigningInAgainRestartsTheAgent(t *testing.T) {
 	}
 }
 
+// Forward the close frame, but let the keeper report the adapter's exit
+// before the failed open can read it. The final ack waits on this write.
+type holdKeeperClose struct {
+	io.WriteCloser
+	release <-chan struct{}
+}
+
+func (w holdKeeperClose) Write(p []byte) (int, error) {
+	n, err := w.WriteCloser.Write(p)
+	if strings.TrimSpace(string(p)) == `{"t":"close"}` {
+		<-w.release
+	}
+	return n, err
+}
+
 // An agent that refuses to open its conversation parks the new session with
 // whose login is signed out and where to sign in, and the account shows it.
 func TestRefusedSessionOpenSaysHowToSignIn(t *testing.T) {
@@ -466,15 +533,50 @@ func TestRefusedSessionOpenSaysHowToSignIn(t *testing.T) {
 		cfg.Harnesses["claude"] = HarnessSpec{TUIArgs: []string{"fake-agent", "{task}"}, ACPArgs: []string{"acp-mock"}}
 	})
 	rt.fixture.RefuseSessions = true
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	var ahead *keeperAhead
+	e.rt.attachHook = func(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
+		run := e.runOf(t, id)
+		e.sched.acp.mu.Lock()
+		ahead = e.sched.acp.ahead[run]
+		e.sched.acp.mu.Unlock()
+		if ahead == nil {
+			return nil, errors.New("the launch did not start a keeper")
+		}
+		select {
+		case <-ahead.done:
+			if err := errors.Join(ahead.err, ahead.startErr); err != nil {
+				return nil, err
+			}
+		case <-time.After(waitTimeout):
+			return nil, errors.New("the keeper did not attach")
+		}
+		bridge := ahead.bridge.(*bridgeExec)
+		bridge.stdin = holdKeeperClose{bridge.stdin, release}
+		e.rt.mu.Lock()
+		e.rt.attachHook = nil
+		e.rt.mu.Unlock()
+		return e.rt.Attach(ctx, id)
+	}
 	writeClaudeLogin(t, e, signedIn())
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
+	waitFor(t, "the keeper to report the adapter's clean exit", func() bool {
+		exit := ahead.keeper.Exit()
+		return exit != nil && exit.Code == 0 && exit.Signal == 0
+	})
+	unblock()
 	waitReason(t, e, run.ID, acpFailedReason+`open the agent conversation: acphost: session/new: {"code":-32000,"message":"Authentication required"}; `+
 		"Ada's Claude Code login may be signed out. Sign in: "+claudeSignIn)
 	if problem, blocks := loginProblem(t, e); problem != refusedProblem || blocks {
 		t.Fatalf("LoginProblem = %q, %v, want %q", problem, blocks, refusedProblem)
+	}
+	if last := e.sched.LastInterruption(run.ID, true); last != nil {
+		t.Fatalf("clean exit after refusal recorded as an interruption: %+v", last)
 	}
 }
 

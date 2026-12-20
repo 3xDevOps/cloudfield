@@ -58,9 +58,13 @@ type Config struct {
 	Bus               events.Bus      // run.diff + git.branch; may be nil in tests
 	EventLog          events.EventLog // durable run.diff roots for legacy checkout detachment
 	OnBranchPublished func(run domain.RunID, commit string, at time.Time)
-	QuietPeriod       time.Duration // default 2s
-	MinInterval       time.Duration // default 10s
-	MaxInterval       time.Duration // default 60s
+	OnCheckoutBranch  func(context.Context, domain.RunID, domain.WorkspaceID, string) error
+	// Refusals, when set, keeps each checkout's refusal of its objects
+	// that stops its diff (refused.go).
+	Refusals    Refusals
+	QuietPeriod time.Duration // default 2s
+	MinInterval time.Duration // default 10s
+	MaxInterval time.Duration // default 60s
 	// MirrorFetch is an explicit test seam for local-file mirror remotes.
 	// Production leaves it nil; the built-in fetch accepts only HTTPS or SSH.
 	MirrorFetch MirrorFetchFunc
@@ -68,6 +72,10 @@ type Config struct {
 	// mirrors. Production leaves it nil to use the system resolver; tests
 	// provide this narrow seam to avoid external DNS.
 	MirrorResolve MirrorResolveFunc
+	// CarryGitWork has a check for work a commit cannot carry copy what it
+	// can of that work to the session's private archive, so the checkout
+	// need not be kept for it.
+	CarryGitWork bool
 	// RemoveCheckout deletes a run checkout tree; nil uses os.RemoveAll.
 	RemoveCheckout func(ctx context.Context, path string) error
 	// VM, when set, puts every new session checkout on a disk of the
@@ -136,6 +144,9 @@ type Engine struct {
 	// beforeIndexSeed, set by tests only, runs as a staging index is
 	// about to be seeded from the checkout's index.
 	beforeIndexSeed func()
+	// synced, set by tests only, sees each path syncUnder put on disk and
+	// can fail it.
+	synced func(path string) error
 	// repoInitMu serializes first-touch creation and configuration, including
 	// duplicate mirror imports and client transports. It does not cover fetches,
 	// pushes, checkouts, or other normal repository operations.
@@ -154,9 +165,11 @@ type Engine struct {
 	// observing counts, under mu, each run's checkout reads still running.
 	observing map[domain.RunID]int
 	// objectChecks holds, under mu, each run's record of its checkout's
-	// checked packs; checkTurns runs their checks in turn.
+	// checked packs; checkTurns runs their checks in turn, and retryTurns,
+	// apart from them, one check past its first limit at a time.
 	objectChecks map[domain.RunID]*objectCheck
 	checkTurns   checkTurns
+	retryTurns   retryTurns
 	// captureIDs keeps, under mu, the blob ids of files of at least
 	// hashChunk each run's last snapshot preflight read, by path, with the
 	// stat they were read at.

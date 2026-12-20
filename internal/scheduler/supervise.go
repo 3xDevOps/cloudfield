@@ -62,13 +62,11 @@ const finalizeTimeout = time.Minute
 
 const completedCommitPrefix = "cloudfield: "
 
-// superviseWait finalizes the run when its container exits. Cancelling the
+// superviseWait finalizes the run when its container cid, entry's at sleep
+// generation gen when the caller started this wait, exits. Cancelling the
 // supervision context ends supervision without touching the container or run.
-func (s *Scheduler) superviseWait(entry *supervised) {
+func (s *Scheduler) superviseWait(entry *supervised, cid runtime.ID, gen uint64) {
 	defer s.wg.Done()
-	s.mu.Lock()
-	cid, gen := entry.containerID, entry.sleepGen
-	s.mu.Unlock()
 	st, err := waitForExit(s.superCtx, func(ctx context.Context) (runtime.ExitStatus, error) {
 		return s.cfg.Runtime.Wait(ctx, cid)
 	})
@@ -266,7 +264,7 @@ func (s *Scheduler) retryDestroyPendingLocked(ctx context.Context, entry *superv
 		s.mu.Unlock()
 		return nil
 	}
-	cid := entry.containerID
+	cid, helper := entry.containerID, entry.helper != nil
 	s.mu.Unlock()
 	cause := cleanupLookupError
 	defer func() {
@@ -274,6 +272,16 @@ func (s *Scheduler) retryDestroyPendingLocked(ctx context.Context, entry *superv
 			s.recordCleanupError(entry, cause)
 		}
 	}()
+	if helper {
+		// A helper has no sandbox to destroy: its place in its session's
+		// VM is ended, and nothing of a start that failed is saved.
+		cause = cleanupRuntimeError
+		if err = s.endHelper(ctx, entry.runID); err != nil {
+			return fmt.Errorf("end the subsession's place beside session %s: %w", entry.helper.host, err)
+		}
+		cause = cleanupStateError
+		return s.finishDestroyPending(ctx, entry)
+	}
 	if cid == "" {
 		found, err := s.cfg.Runtime.FindByCreationKey(ctx, string(entry.runID))
 		if err != nil {

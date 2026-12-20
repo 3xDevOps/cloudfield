@@ -2073,7 +2073,10 @@ func TestRemoveRunTranscripts(t *testing.T) {
 		t.Fatalf("repaired checkpoint missing before removal: %v", err)
 	}
 	itemLog := h.ItemLogPath("run-1")
-	for _, path := range []string{current + ".next", castRetentionPath(current), castRetentionPath(current) + ".next", itemLog, itemLog + ".compact"} {
+	if err := os.Mkdir(itemLog+".images", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{current + ".next", castRetentionPath(current), castRetentionPath(current) + ".next", itemLog, itemLog + ".compact", filepath.Join(itemLog+".images", "reply")} {
 		if err := os.WriteFile(path, []byte("obsolete sidecar"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -2092,6 +2095,7 @@ func TestRemoveRunTranscripts(t *testing.T) {
 		castRetentionPath(current) + ".next",
 		itemLog,
 		itemLog + ".compact",
+		itemLog + ".images",
 		filepath.Join(dir, "run-shell-run-1-main.cast"),
 		filepath.Join(dir, "run-shell-run-1-main.screen"),
 		filepath.Join(dir, "run-shell-run-1-main.~123.cast"),
@@ -2520,6 +2524,11 @@ func (c *orderedGeometryConn) recorded() []string {
 // A runtime repaint emitted during Resize must be delivered only after the
 // accepted geometry event, while output that preceded the resize stays first.
 func TestResizeQueuesGeometryBeforeRepaint(t *testing.T) {
+	t.Run("buffered", func(t *testing.T) { testResizeRepaint(t, false) })
+	t.Run("durable", func(t *testing.T) { testResizeRepaint(t, true) })
+}
+
+func testResizeRepaint(t *testing.T, durable bool) {
 	tr, err := newCastWriter(filepath.Join(t.TempDir(), "cast"), 120, 30)
 	if err != nil {
 		t.Fatalf("newCastWriter: %v", err)
@@ -2530,6 +2539,7 @@ func TestResizeQueuesGeometryBeforeRepaint(t *testing.T) {
 	t.Cleanup(func() { _ = base.Close() })
 	att := &resizeOutputAtt{fakeAtt: base}
 	outputDone := make(chan struct{})
+	tr.durable = durable
 	var s *session
 	att.hook = func(_, rows uint) {
 		if rows != 30 {

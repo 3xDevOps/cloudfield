@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -46,12 +47,41 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	s.mu.Lock()
 	dashboardURL, dashboardErr := s.tailnetDashboardURL, s.tailnetDashboardErr
 	s.mu.Unlock()
-	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox, protocol.FeatureDiscard, protocol.FeatureResumeBackground, protocol.FeatureRelease}
+	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox, protocol.FeatureDiscard, protocol.FeatureResumeBackground, protocol.FeatureRelease, protocol.FeatureBranchStart}
+	if s.parkControls() != nil {
+		features = append(features, protocol.FeatureParkedCheckouts)
+	}
+	if s.cfg.Services.Approvals != nil {
+		features = append(features, protocol.FeatureDraftPreviews)
+	}
 	if s.dictationInstalled() {
 		features = append(features, protocol.FeatureDictation, protocol.FeatureDictationLive)
 	}
 	if s.cfg.Logins != nil && s.cfg.LoginSignIns != nil {
 		features = append(features, protocol.FeatureCodexLogins, protocol.FeatureLogins, protocol.FeatureLoginsPerUseUnshared, protocol.FeatureLoginsShareChoice)
+	}
+	if s.cfg.CarryAnswers {
+		features = append(features, protocol.FeatureCarryAnswers)
+	}
+	if s.cfg.AssistantActions {
+		features = append(features, protocol.FeatureAssistantActions)
+	}
+	if s.cfg.AwakeSettings {
+		features = append(features, protocol.FeatureAwakeSettings)
+	}
+	if s.cfg.AssistantMemory {
+		features = append(features, protocol.FeatureAssistantMemory)
+		if s.cfg.AssistantScreens {
+			features = append(features, protocol.FeatureAssistantScreens)
+		}
+	} else if rules := s.cfg.Services.MemberRules; rules != nil {
+		has, err := rules.HasMemberRules(ctx, member)
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		if has {
+			features = append(features, protocol.FeatureAssistantRules)
+		}
 	}
 	floor := s.minClient()
 	return protocol.ServerInfoResult{
@@ -71,6 +101,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 		MinClientHotfix:       floor.Hotfix,
 		Features:              features,
 		StagingGitUnconfined:  s.cfg.StagingGitUnconfined,
+		CarryAnswersNote:      s.cfg.CarryAnswersNote,
 	}, nil
 }
 
@@ -157,6 +188,35 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	if p.WorkspaceID == "" || p.Harness == "" {
 		return nil, invalidParams("workspace_id and harness are required")
 	}
+	if p.PullRequestRepository != "" && p.PullRequest == 0 {
+		return nil, invalidParams("pull_request_repository requires pull_request")
+	}
+	if p.FromBranch != "" || p.PullRequest != 0 || p.FromWorkspace || p.ContinueBranch {
+		id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+		switch {
+		case fromAssistant(ctx) || id.connector != "":
+			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "Choose the starting branch or pull request from the dashboard or cloudfield session."}
+		case p.CachedBase != "":
+			return nil, invalidParams("cached_base cannot override a selected branch or pull request")
+		case p.PullRequest != 0:
+			if p.PullRequest < 0 || p.FromBranch != "" || p.FromWorkspace || p.ContinueBranch || p.Branch != "" {
+				return nil, invalidParams("pull_request must be a positive number and cannot be combined with branch options")
+			}
+		case p.FromBranch == "":
+			return nil, invalidParams("from_branch is required to select a workspace branch or continue an existing branch")
+		case p.ContinueBranch && p.Branch != "":
+			return nil, invalidParams("choose a new branch name or continue the existing branch, not both")
+		}
+	}
+	if perr = s.launchAdditions(ctx, p); perr != nil {
+		return nil, perr
+	}
+	assistantCard := fromAssistant(ctx) && s.assistantActions()
+	if assistantCard {
+		if perr = s.assistantLaunchCard(ctx, member, params, p); perr != nil {
+			return nil, perr
+		}
+	}
 	mode := domain.LaunchMode(p.Mode)
 	if mode != "" && !mode.Valid() {
 		return nil, invalidParams("invalid mode: " + p.Mode)
@@ -205,7 +265,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	// A launch that waited for room is tried again with the client its
 	// first try recorded here.
 	switch {
-	case prompts == "":
+	case prompts == "" || assistantCard:
 		p.Client = ""
 	case attemptOf(ctx) == nil:
 		if p.Client, perr = autoAllowClient(ctx, protocol.MethodRunLaunch, p.Client); perr != nil {
@@ -248,6 +308,10 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 	wait := p.Wait && !fromAssistant(ctx)
 	p.Wait = false
 	attempt := attemptOf(ctx)
+	// A waiting launch's try is in person only as its stored request says.
+	if _, person := s.PersonPresent(ctx); person && attempt == nil {
+		ctx = domain.WithInPerson(ctx)
+	}
 	var earlier any
 	if explicitDefault {
 		given := p
@@ -317,8 +381,18 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		launched.LinearIssueURL = linkedIssue
 		launched.Limits = &protocol.RunLimits{CPUs: granted.CPUs, MemoryBytes: granted.MemoryBytes, Pids: granted.Pids}
 		var refused error
+		var selected *domain.LaunchBase
+		if attempt != nil {
+			selected = &attempt.intent.Base
+		} else if p.FromBranch != "" || p.PullRequest != 0 {
+			base, startErr := s.selectedStart(ctx, member, p)
+			if startErr != nil {
+				return nil, startErr
+			}
+			selected = &base
+		}
 		try := func(queue bool) (*domain.Run, *protocol.Error) {
-			return s.launchRun(ctx, caller, member, launched, mode, policy, attempt, queue, &refused, func(id domain.RunID) {
+			return s.launchRun(ctx, caller, member, launched, mode, policy, selected, attempt, queue, &refused, func(id domain.RunID) {
 				if created != nil {
 					created(id)
 				}
@@ -337,7 +411,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 			attempt.refused = refused
 		}
 		if launchErr != nil && wait && attempt == nil && scheduler.IsCapacityRefusal(refused) {
-			in, untried, waitErr := s.waitForRoom(ctx, member, key, p, granted, refused)
+			in, untried, waitErr := s.waitForRoom(ctx, member, key, p, granted, refused, selected)
 			if waitErr != nil {
 				return nil, waitErr
 			}
@@ -361,7 +435,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		return nil, perr
 	}
 	if waiting != nil {
-		res := protocol.RunLaunchResult{Waiting: wireWaiting(waiting)}
+		res := protocol.RunLaunchResult{Waiting: wireWaiting(waiting, s.awakeSettings(ctx).Wait())}
 		if waiting.Limits != nil {
 			res.Limits, res.LimitsAsked = limitsReceipt(*waiting.Limits, p.Limits)
 		}
@@ -376,7 +450,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		}
 		return nil, &protocol.Error{Code: childrenErr.Code, Message: fmt.Sprintf("%s; session %s was stopped, so launch again", childrenErr.Message, run.ID)}
 	}
-	res := protocol.RunLaunchResult{Run: s.runSnapshot(run), Replayed: replayed, SkippedFallbackAccounts: skipped}
+	res := protocol.RunLaunchResult{Run: s.runSnapshot(ctx, member, run), Replayed: replayed, SkippedFallbackAccounts: skipped}
 	res.Limits, res.LimitsAsked = limitsReceipt(run.Limits, p.Limits)
 	return res, nil
 }
@@ -385,7 +459,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 // starts, if any; queue sends it behind the launches already waiting; and
 // refused receives the launch's own error when the scheduler refuses it.
 func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, p protocol.RunLaunchParams, mode domain.LaunchMode, policy domain.AccountFallback,
-	attempt *launchAttempt, queue bool, refused *error, created func(domain.RunID), skipped *[]protocol.SkippedAccount) (*domain.Run, *protocol.Error) {
+	selected *domain.LaunchBase, attempt *launchAttempt, queue bool, refused *error, created func(domain.RunID), skipped *[]protocol.SkippedAccount) (*domain.Run, *protocol.Error) {
 	ctx = runtime.WithSteps(ctx)
 	workspaces := append([]domain.WorkspaceID{domain.WorkspaceID(p.WorkspaceID)}, workspaceIDs(p.ExtraWorkspaceIDs)...)
 	authorize := func() (LaunchAdmission, *protocol.Error) {
@@ -427,7 +501,7 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 	}
 	var warming sync.WaitGroup
 	// A waiting launch starts from the base it kept.
-	if mirrors := s.cfg.Services.Mirrors; mirrors != nil && p.CachedBase == "" && attempt == nil {
+	if mirrors := s.cfg.Services.Mirrors; mirrors != nil && p.CachedBase == "" && selected == nil {
 		// The launch's own base capture reports a refresh that fails.
 		warming.Go(func() { _ = mirrors.Warm(ctx, domain.WorkspaceID(p.WorkspaceID)) })
 	}
@@ -489,12 +563,13 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 	opts := domain.LaunchOptions{
 		Limits:     limits,
 		CachedBase: p.CachedBase, Model: p.Model, Effort: p.Effort, Permission: permission, PermissionPrompts: domain.PermissionPrompts(p.PermissionPrompts), PermissionPromptsClient: p.Client, RequestedAccount: requested, AccountLogin: chosen.Login, Fallback: policy,
-		Admitted: unlockAuthorization, Created: created, Queue: queue,
+		Admitted: unlockAuthorization, Created: created, Queue: queue, Base: selected,
 		ExtraWorkspaces: workspaceIDs(p.ExtraWorkspaceIDs), LinearIssueURL: p.LinearIssueURL, Branch: p.Branch,
 	}
 	if attempt != nil {
 		in := attempt.intent
-		opts.ReservedRunID, opts.Intent, opts.Base, opts.Retry, opts.Reclaim, opts.Queue, opts.CachedBase = in.ID, true, &in.Base, true, attempt.reclaim, false, ""
+		opts.ReservedRunID, opts.Intent, opts.Retry, opts.Reclaim, opts.Queue, opts.CachedBase = in.ID, true, true, attempt.reclaim, false, ""
+		opts.AskedAt = in.CreatedAt
 	}
 	run, err := launchWithOptions(ctx, s.cfg.Runs, domain.WorkspaceID(p.WorkspaceID), member, account, p.Task, p.Harness, mode, opts)
 	if err != nil {
@@ -523,23 +598,46 @@ func (s *Server) runGet(ctx context.Context, member domain.MemberID, params json
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	snap := []protocol.Run{s.runSnapshot(run)}
+	snap := []protocol.Run{s.runSnapshot(ctx, member, run)}
 	if err := s.fillWaitConditions(ctx, member, []*domain.Run{run}, snap); err != nil {
 		return nil, rpcError(err)
 	}
 	out := protocol.RunResult{Run: snap[0]}
+	out.Run.LastInterruption = s.lastInterruption(ctx, member, run)
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	for _, pr := range prs {
+		title, _ := reads.Text(ctx, run.ID, pr.Title)
 		out.PullRequests = append(out.PullRequests, protocol.RecordedPullRequest{Repo: string(pr.RepoWorkspace), Repository: pr.Repository,
-			Number: pr.Number, URL: pr.URL, State: pr.State, Title: pr.Title, HeadBranch: pr.HeadBranch, BaseBranch: pr.BaseBranch,
+			Number: pr.Number, URL: pr.URL, State: pr.State, Title: title, HeadBranch: reads.Head(ctx, run, pr.HeadBranch), BaseBranch: reads.PRBase(ctx, run, pr.BaseBranch),
 			Draft: pr.Draft != nil && *pr.Draft, MergedAt: pr.MergedAt, CheckedAt: pr.ObservedAt})
 	}
 	return out, nil
 }
 
-// runSnapshot decorates every run response, including mutation results. A
-// protection or launch response must not erase input learned from the stream.
-func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
-	out := protocol.RunFromDomain(run)
+// runSnapshot decorates every run response, including mutation results, as
+// member reads it. A protection or launch response must not erase input
+// learned from the stream.
+func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *domain.Run) protocol.Run {
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
+	shown := *run
+	reads.Hold(ctx, &shown)
+	out := protocol.RunFromDomain(&shown)
+	if len(run.Extras) > 0 {
+		name := string(run.WorkspaceID)
+		if ws, err := s.cfg.Store.GetWorkspace(context.Background(), run.WorkspaceID); err == nil {
+			name = ws.Name
+		}
+		out.Repos = protocol.RunRepos(run, name)
+	}
+	reads.WireRun(ctx, &out)
+	if s.cfg.CarryAnswersOn != nil && s.cfg.CarryAnswersOn(ctx) {
+		out.Carry = s.cfg.Carry.Reads(carry.Viewer{Member: member}).WireCarry(ctx, run)
+		if out.Carry != nil {
+			out.Carry.Locked, out.Carry.NoDevice = s.carryLocked(ctx, member, run), !signedInDevice(ctx)
+		}
+	} else {
+		out.Carry = s.cfg.Carry.Reads(carry.Viewer{Member: member}).WireStillCarried(ctx, run)
+	}
 	out.AutoAllow, out.AutoAllowOff, out.AutoAllowLostBy = s.runAutoAllow(context.Background(), run)
 	if run.AccountLogin.Added() {
 		logins, err := s.cfg.Store.ListAgentLogins(context.Background(), run.AccountMember(), run.Harness)
@@ -549,6 +647,7 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 			}
 		}
 	}
+	out.ResumeWaiting = s.resumeWaitsFor(run.ID)
 	if s.cfg.Runs != nil {
 		out.Paused = s.cfg.Runs.Paused(run.ID)
 		sandbox := s.cfg.Runs.Sandbox(run.ID)
@@ -570,7 +669,7 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 		opened := s.cfg.Runs.InputOpened(run.ID)
 		out.Cause = string(s.cfg.Runs.Cause(run.ID, run.Activity))
 		// The row may be older than the scheduler's answer.
-		if strings.HasPrefix(run.Reason, domain.WaitBrokenReasonPrefix) {
+		if strings.HasPrefix(run.Reason, domain.WaitBrokenReasonPrefix) || strings.HasPrefix(run.Reason, domain.BehindTurnReasonPrefix) {
 			out.Stalled = string(s.cfg.Runs.Stalled(run.ID, run.Activity))
 		}
 		out.Warning = s.cfg.Runs.Warning(run.ID, run.Activity)
@@ -578,13 +677,15 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 		if l, ok := s.cfg.Runs.Liveness(run.ID); ok {
 			out.Liveness = protocol.RunLivenessFromDomain(l)
 		}
-		out.PendingInputs = s.cfg.Runs.PendingInputs(run.ID)
+		out.TurnStartedAt = s.currentTurn(run.ID)
+		pending := s.cfg.Runs.PendingInputs(run.ID)
+		out.PendingInputs = reads.Inputs(ctx, run.ID, pending)
 		// Only a request this record lists counts, and none while the
 		// session is paused, which needs nobody. A Background run has no
 		// terminal to answer a question in, so only its permission
 		// requests wait on a person.
 		var oldest time.Time
-		for _, request := range out.PendingInputs {
+		for _, request := range pending {
 			at, ok := opened[request]
 			if ok && !out.Paused && (request.Kind == "permission" || run.Mode != domain.LaunchHeadless) && (oldest.IsZero() || at.Before(oldest)) {
 				oldest = at
@@ -597,18 +698,15 @@ func (s *Server) runSnapshot(run *domain.Run) protocol.Run {
 		out.Switching = string(s.cfg.Runs.Switching(run.ID))
 		out.PublishRefusals = s.cfg.Runs.PublishRefusals(context.Background(), run)
 	}
+	if run.Status.Live() {
+		out.CheckoutRefused = s.checkoutRefused(context.Background(), run.ID)
+	}
+	reads.WireRefusals(ctx, &out)
 	if s.cfg.Control != nil {
 		if holder, ok := s.cfg.Control.Status(string(run.ID)); ok {
 			out.ControllerMemberID = string(holder.MemberID)
 		}
 		out.LastControllerMemberID = string(s.cfg.Control.LastHolder(string(run.ID)))
-	}
-	if len(run.Extras) > 0 {
-		name := string(run.WorkspaceID)
-		if ws, err := s.cfg.Store.GetWorkspace(context.Background(), run.WorkspaceID); err == nil {
-			name = ws.Name
-		}
-		out.Repos = protocol.RunRepos(run, name)
 	}
 	return out
 }
@@ -629,6 +727,9 @@ func (s *Server) runKill(ctx context.Context, member domain.MemberID, params jso
 }
 
 func (s *Server) runRelease(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
+	if fromAssistant(ctx) {
+		return s.assistantRelease(ctx, member, params)
+	}
 	return s.runAct(ctx, member, params, s.cfg.Runs.Release)
 }
 
@@ -655,7 +756,7 @@ func (s *Server) runArchive(ctx context.Context, member domain.MemberID, params 
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return protocol.RunResult{Run: s.runSnapshot(run)}, nil
+	return protocol.RunResult{Run: s.runSnapshot(ctx, member, run)}, nil
 }
 
 // runSeen records that the caller opened a run. The guard resolves the run
@@ -669,11 +770,42 @@ func (s *Server) runSeen(ctx context.Context, member domain.MemberID, params jso
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return protocol.RunResult{Run: s.runSnapshot(run)}, nil
+	return protocol.RunResult{Run: s.runSnapshot(ctx, member, run)}, nil
 }
 
+// runPause pauses a session, and ends the wait of a resume of it: a pause
+// of a session that is paused already and whose resume waited only does
+// that.
 func (s *Server) runPause(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
-	return s.runAct(ctx, member, params, s.cfg.Runs.Pause)
+	p, perr := decodeParams[protocol.RunPauseParams](params)
+	if perr != nil {
+		return nil, perr
+	}
+	if p.RunID == "" {
+		return nil, invalidParams("run_id is required")
+	}
+	run := domain.RunID(p.RunID)
+	waited, err := s.stopResume(ctx, run)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	// A stop of the wait alone never pauses, so one sent after the
+	// session resumed leaves it at work.
+	if p.StopWaiting {
+		return struct{}{}, nil
+	}
+	err = s.cfg.Runs.Pause(ctx, run, member)
+	// The pause of a session that cannot be paused again, as it is paused
+	// or ended, was the stop of its resume that waited.
+	if waited && err != nil {
+		if row, rerr := s.cfg.Store.GetRun(ctx, run); s.cfg.Runs.Paused(run) || rerr == nil && row.Status.Terminal() {
+			return struct{}{}, nil
+		}
+	}
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	return struct{}{}, nil
 }
 
 const agentStartTheirs = "the shell in its agent's terminal is theirs to end"
@@ -788,7 +920,16 @@ func (s *Server) inject(ctx context.Context, rooms RoomService, member domain.Me
 	// A Standard session whose agent is not running holds the message as
 	// it is, asleep too. A session with no sandbox holds it for the agent
 	// its next sandbox starts, which is built once the message is stored.
-	wakes := run.Mode != domain.LaunchTUI || s.cfg.Runs.Sleep(run.ID).ConversationError == ""
+	// A repeat of a stored post wakes nothing; the room's insert guard
+	// still decides which post is stored.
+	stored := false
+	if lookup, ok := s.cfg.Store.(interface {
+		GetRoomMessageByIdempotency(context.Context, domain.MemberID, domain.RunID, string) (*store.RoomMessage, error)
+	}); ok {
+		_, err = lookup.GetRoomMessageByIdempotency(ctx, member, run.ID, p.IdempotencyKey)
+		stored = err == nil
+	}
+	wakes := !stored && (run.Mode != domain.LaunchTUI || s.cfg.Runs.Sleep(run.ID).ConversationError == "")
 	built := !s.noSandbox(run.ID)
 	if wakes && built {
 		if err = s.cfg.Runs.WakeRun(ctx, run.ID, member); err != nil {
@@ -847,7 +988,7 @@ func (s *Server) runClose(ctx context.Context, member domain.MemberID, params js
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return protocol.RunResult{Run: s.runSnapshot(run)}, nil
+	return protocol.RunResult{Run: s.runSnapshot(ctx, member, run)}, nil
 }
 
 func (s *Server) runReview(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
@@ -863,8 +1004,12 @@ func (s *Server) runReview(ctx context.Context, member domain.MemberID, params j
 	default:
 		return nil, invalidParams(`action must be "complete", "later" or "not-yet"`)
 	}
-	reportedOnly := p.Action == protocol.RunReviewComplete && connectorReviewReportedOnly(ctx)
+	reportedOnly := p.Action == protocol.RunReviewComplete && (fromAssistant(ctx) || connectorReviewReportedOnly(ctx))
 	run, err := s.cfg.Runs.Review(ctx, domain.RunID(p.RunID), member, p.Action, reportedOnly)
+	if errors.Is(err, scheduler.ErrReviewNotReported) && fromAssistant(ctx) {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+			"%s complete: session %s has no reported success awaiting review; the Assistant marks only a reported success reviewed", protocol.MethodRunReview, p.RunID)}
+	}
 	if errors.Is(err, scheduler.ErrReviewNotReported) {
 		id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
 		return nil, scopeRefusal(id, protocol.MethodRunReview+" complete of a session with no reported success awaiting review", scopeControl)
@@ -872,7 +1017,7 @@ func (s *Server) runReview(ctx context.Context, member domain.MemberID, params j
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return protocol.RunResult{Run: s.runSnapshot(run)}, nil
+	return protocol.RunResult{Run: s.runSnapshot(ctx, member, run)}, nil
 }
 
 func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
@@ -883,8 +1028,90 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 	if p.RunID == "" || p.ToMemberID == "" {
 		return nil, invalidParams("run_id and to_member_id are required")
 	}
+	to := domain.MemberID(p.ToMemberID)
+	// A subsession beside its session leaves that session's VM first, with
+	// none of this handler's locks held: the move takes lifecycle locks,
+	// which a change of account holds while it waits for authorizationMu.
+	// Every check is made again once it has left.
+	s.authorizationMu.Lock()
+	run, perr := s.handoffAdmitted(ctx, member, p)
+	s.authorizationMu.Unlock()
+	if perr != nil {
+		return nil, perr
+	}
+	if to != run.MemberID {
+		if err := s.cfg.Runs.MoveHelperOut(ctx, run.ID); err != nil {
+			code := protocol.CodeDenied
+			if errors.Is(err, scheduler.ErrHelperMoving) {
+				code = protocol.CodeUnavailable
+			}
+			return nil, &protocol.Error{Code: code, Message: protocol.MethodRunHandoff + ": " + err.Error()}
+		}
+	}
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
+	if run, perr = s.handoffAdmitted(ctx, member, p); perr != nil {
+		return nil, perr
+	}
+	from := run.MemberID
+	outbox, ok := s.cfg.Store.(store.HandoffOutboxStore)
+	if !ok {
+		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "run.handoff: durable handoff outbox is not configured"}
+	}
+	operationID := fmt.Sprintf("handoff-%s-%d-%d", run.ID, time.Now().UTC().UnixNano(), s.handoffSeq.Add(1))
+	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	// The order is authorizationMu, then the run's control, then a single
+	// try of its ownership. A launch holds that from reading the owner
+	// until its first delivery of the context pack, waits for it before
+	// any other lock, and takes neither of these while it holds it: the
+	// handoff never lands between the two, and never waits.
+	transfer := func() error {
+		release, held := s.cfg.Runs.TryHoldOwnership(run.ID)
+		if !held {
+			return errFirstDelivery
+		}
+		defer release()
+		if slots, ok := s.cfg.Store.(store.HelperSlotStore); ok {
+			if shares, err := slots.SharesVM(commitCtx, run.ID); err != nil {
+				return err
+			} else if shares {
+				return store.ErrSharedVM
+			}
+		}
+		// The new owner's agent never reads the previous owner's pack: it
+		// leaves the session's files before ownership moves.
+		if err := s.cfg.Runs.RevokeHandedOffPack(commitCtx, run.ID); err != nil {
+			return fmt.Errorf("take the context pack out of the session's files: %w", err)
+		}
+		return outbox.TransferRunWithHandoff(commitCtx, &store.HandoffOutbox{
+			ID: operationID, WorkspaceID: run.WorkspaceID, RunID: run.ID,
+			ActorID: member, FromMemberID: from, ToMemberID: to,
+			EvidenceState:    store.HandoffEvidencePending,
+			PublicationState: store.HandoffPublicationPending,
+		})
+	}
+	if s.cfg.Control != nil {
+		displaced, transferErr := s.cfg.Control.AdmitRevoke(p.RunID, control.RevocationRevoked, transfer)
+		if transferErr != nil {
+			return nil, handoffError(transferErr)
+		}
+		if displaced != nil {
+			s.cancelControlAttach(p.RunID, displaced.SessionID, displaced.Generation, errAttachControlRevoked)
+		}
+	} else if err := transfer(); err != nil {
+		return nil, handoffError(err)
+	}
+	// The ownership commit is the handoff's durable linearization point.
+	// Every post-transfer side effect is an outbox phase and may safely be
+	// retried after this handler or the whole server exits.
+	s.recordHandoffContext(commitCtx, operationID, run, member, from, to, outbox)
+	return struct{}{}, nil
+}
+
+// handoffAdmitted returns the session p names once member may hand it to
+// the member p names, as both read now. The caller holds authorizationMu.
+func (s *Server) handoffAdmitted(ctx context.Context, member domain.MemberID, p protocol.RunHandoffParams) (*domain.Run, *protocol.Error) {
 	actor, err := resolveActor(ctx, s.cfg.Store, member)
 	if err != nil {
 		return nil, rpcError(err)
@@ -939,65 +1166,14 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 		if lerr != nil {
 			return nil, rpcError(fmt.Errorf("%s: read the server's session limits: %w", protocol.MethodRunHandoff, lerr))
 		}
-		auto := s.cfg.RunLimits
-		server := domain.RunLimits{
-			CPUs:        cmp.Or(saved.CPUs, auto.CPUs),
-			MemoryBytes: cmp.Or(saved.MemoryBytes, auto.MemoryBytes),
-			Pids:        cmp.Or(saved.Pids, auto.Pids),
-		}
+		server := s.sessionBoot().Resolve(s.cfg.RunLimits, saved, domain.RunLimits{})
 		if run.Limits.CPUs > server.CPUs || run.Limits.MemoryBytes > server.MemoryBytes || run.Limits.Pids > server.Pids {
 			sessionText, serverText := limitsTexts(run.Limits, server)
 			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: cannot hand off to %s: the session's limits (%s) are above the server's (%s); only a super admin can take it",
 				protocol.MethodRunHandoff, recipient.DisplayName, sessionText, serverText)}
 		}
 	}
-	from := run.MemberID
-	outbox, ok := s.cfg.Store.(store.HandoffOutboxStore)
-	if !ok {
-		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "run.handoff: durable handoff outbox is not configured"}
-	}
-	operationID := fmt.Sprintf("handoff-%s-%d-%d", run.ID, time.Now().UTC().UnixNano(), s.handoffSeq.Add(1))
-	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	defer cancel()
-	// The order is authorizationMu, then the run's control, then a single
-	// try of its ownership. A launch holds that from reading the owner
-	// until its first delivery of the context pack, waits for it before
-	// any other lock, and takes neither of these while it holds it: the
-	// handoff never lands between the two, and never waits.
-	transfer := func() error {
-		release, held := s.cfg.Runs.TryHoldOwnership(run.ID)
-		if !held {
-			return errFirstDelivery
-		}
-		defer release()
-		// The new owner's agent never reads the previous owner's pack: it
-		// leaves the session's files before ownership moves.
-		if err := s.cfg.Runs.RevokeHandedOffPack(commitCtx, run.ID); err != nil {
-			return fmt.Errorf("take the context pack out of the session's files: %w", err)
-		}
-		return outbox.TransferRunWithHandoff(commitCtx, &store.HandoffOutbox{
-			ID: operationID, WorkspaceID: run.WorkspaceID, RunID: run.ID,
-			ActorID: member, FromMemberID: from, ToMemberID: to,
-			EvidenceState:    store.HandoffEvidencePending,
-			PublicationState: store.HandoffPublicationPending,
-		})
-	}
-	if s.cfg.Control != nil {
-		displaced, transferErr := s.cfg.Control.AdmitRevoke(p.RunID, control.RevocationRevoked, transfer)
-		if transferErr != nil {
-			return nil, handoffError(transferErr)
-		}
-		if displaced != nil {
-			s.cancelControlAttach(p.RunID, displaced.SessionID, displaced.Generation, errAttachControlRevoked)
-		}
-	} else if err := transfer(); err != nil {
-		return nil, handoffError(err)
-	}
-	// The ownership commit is the handoff's durable linearization point.
-	// Every post-transfer side effect is an outbox phase and may safely be
-	// retried after this handler or the whole server exits.
-	s.recordHandoffContext(commitCtx, operationID, run, member, from, to, outbox)
-	return struct{}{}, nil
+	return run, nil
 }
 
 const handoffReplayInterval = 5 * time.Second
@@ -1009,6 +1185,9 @@ var errFirstDelivery = errors.New("the session is still giving its first context
 func handoffError(err error) *protocol.Error {
 	if errors.Is(err, errFirstDelivery) {
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: errFirstDelivery.Error()}
+	}
+	if errors.Is(err, store.ErrSharedVM) {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodRunHandoff + ": the session shares its VM with a subsession, so it cannot change owner; hand it off after the subsession has ended, or cancel the subsession first"}
 	}
 	return rpcError(err)
 }
@@ -1195,6 +1374,9 @@ func (s *Server) runPull(ctx context.Context, member domain.MemberID, params jso
 	run, err := s.reachableRun(ctx, member, domain.RunID(p.RunID))
 	if err != nil {
 		return nil, rpcError(err)
+	}
+	if refusal := s.transcriptRefusal(ctx, member, run.ID); refusal != nil {
+		return nil, refusal
 	}
 	var workspace domain.WorkspaceID
 	var branch string

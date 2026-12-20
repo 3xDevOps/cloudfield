@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -19,6 +20,7 @@ import (
 
 func init() {
 	registerGuarded(protocol.MethodAttentionList, permissions.View, nil, (*Server).attentionList)
+	registerGuarded(protocol.MethodAttentionRequest, permissions.View, nil, (*Server).attentionRequest)
 }
 
 // attentionRun is what the dashboard's Needs you rows read about one run
@@ -36,13 +38,19 @@ type attentionRun struct {
 	// none is for want of a person's choice: an Enhanced agent did not
 	// restore it, or a Standard session's agent is not running.
 	conversationErr string
+	// refused is the refusal of the run's checkout that stops its diff.
+	refused *store.CheckoutRefusal
 	// opened is when each of inputs opened, and asked the one the item
 	// being built carries.
 	opened     map[domain.RunInputRequest]time.Time
 	asked      *domain.RunInputRequest
 	controller domain.MemberID
-	inputs     []domain.RunInputRequest
-	pending    []acphost.Request
+	// carry are the requests the carried session raised to a person.
+	carry   []carryRequest
+	inputs  []domain.RunInputRequest
+	pending []acphost.Request
+	// ending is whether the live run's end is under way.
+	ending bool
 	// open are the run's open room questions and queued steer requests,
 	// oldest first, read only when a room row can hold.
 	open []*store.RoomMessage
@@ -52,12 +60,16 @@ type attentionViewer struct {
 	id    domain.MemberID
 	admin bool
 	name  func(domain.MemberID) string
+	// person is a person's own read, neither the Assistant's nor a
+	// connector's.
+	person bool
 }
 
 // attentionList is the server port of the dashboard's Needs you rows
 // (needsYouConditions in web/src/lib/needs-you.ts): each run listed once,
 // under the first row that holds for the caller, worded as that row is,
-// and beside it each question it asked the caller (workspaceAsks).
+// and beside it each question it asked the caller (workspaceAsks) and each
+// carry request the caller may allow (carryItems).
 func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.AttentionListParams](raw)
 	if perr != nil {
@@ -91,12 +103,18 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			return nil, invalidParams("defaulted_since: " + err.Error())
 		}
 	}
+	kept, err := s.keptRuns(ctx)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	conn, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+	person := !fromAssistant(ctx) && conn.connector == ""
 	items := []protocol.AttentionItem{}
 	var defaulted []protocol.AttentionItem
 	asked := false
 	for _, ws := range workspaces {
 		role, _ := actor.RoleIn(ws.ID)
-		viewer := attentionViewer{id: member, admin: role == domain.RoleAdmin, name: names}
+		viewer := attentionViewer{id: member, admin: role == domain.RoleAdmin, name: names, person: person}
 		// Only an open session, or a success its owner has still to
 		// review, can hold a row; a question also one that ended.
 		runs, err := s.cfg.Store.ListCurrentRuns(ctx, store.RunFilter{Workspace: ws.ID}, false, nil)
@@ -122,6 +140,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			if item, ok := attentionItem(r, viewer); ok && (item.Kind != protocol.AttentionKindNeedsInput || !asks.replacesNeedsInput(run)) {
 				items = append(items, item)
 			}
+			items = append(items, carryItems(r, viewer)...)
 			open, late := asks.of(run)
 			items, defaulted = append(items, open...), append(defaulted, late...)
 		}
@@ -150,6 +169,14 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			}
 			items = append(items, item)
 		}
+		items = s.keptItems(ctx, ws.ID, actor, member, kept, items)
+	}
+	if p.WorkspaceID == "" {
+		cards, err := s.dailyCardItems(ctx, member, slices.Concat(items, defaulted))
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		items = append(items, cards...)
 	}
 	// A finished run asks nothing of anyone, so it follows every row that does.
 	slices.SortStableFunc(items, func(a, b protocol.AttentionItem) int {
@@ -165,11 +192,42 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	if revErr != nil {
 		return nil, rpcError(revErr)
 	}
+	if holdErr := s.withHolds(ctx, member, items); holdErr != nil {
+		return nil, rpcError(holdErr)
+	}
+	if recErr := s.markRecommends(ctx, member, items); recErr != nil {
+		return nil, rpcError(recErr)
+	}
+	if readErr := s.attentionReads(ctx, member, items, defaulted); readErr != nil {
+		return nil, rpcError(readErr)
+	}
 	result := protocol.AttentionListResult{Items: items, Defaulted: defaulted}
 	if asked {
 		result.ReadAt = readAt.UTC().Format(time.RFC3339Nano)
 	}
 	return result, nil
+}
+
+// attentionRequest is the request answer_id of session run_id as
+// attention.list lists it for the caller.
+func (s *Server) attentionRequest(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.AttentionRequestParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	if p.RunID == "" || p.AnswerID == "" {
+		return nil, invalidParams("run_id and answer_id are required")
+	}
+	listed, perr := s.attentionList(ctx, member, nil)
+	if perr != nil {
+		return nil, perr
+	}
+	for _, it := range listed.(protocol.AttentionListResult).Items {
+		if it.RunID == p.RunID && it.Request != nil && it.Request.ID == p.AnswerID {
+			return protocol.AttentionRequestResult{RunID: it.RunID, AnswerID: it.Request.ID, Kind: it.Kind, Title: it.Request.Title, Options: len(it.Request.Options)}, nil
+		}
+	}
+	return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "session " + p.RunID + " has no request " + p.AnswerID + " pending for you; it may be answered already"}
 }
 
 // endedShownFor bounds how long a session the server ended stays listed
@@ -189,13 +247,16 @@ func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.Atten
 	// own repository holds. An open pull request of another repository says
 	// nothing of this branch.
 	reason := lead + " before it finished · open it to see where it stopped"
+	if held, ok := carriedParentRefusal(run.Reason); ok {
+		reason = held
+	}
 	item := func() (protocol.AttentionItem, error) {
 		return protocol.AttentionItem{
 			Kind: protocol.AttentionKindEnded, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
-			Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt), Reason: reason,
+			Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusSince()), Reason: reason,
 		}, nil
 	}
-	if run.LastCommit == "" || run.LastCommit == run.BaseCommit {
+	if _, held := carriedParentRefusal(run.Reason); held || run.LastCommit == "" || run.LastCommit == run.BaseCommit {
 		return item()
 	}
 	prs, err := s.cfg.Store.RunPullRequests(ctx, run.ID)
@@ -249,9 +310,30 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 		r.stalled = s.cfg.Runs.Stalled(run.ID, run.Activity)
 		r.warning = s.cfg.Runs.Warning(run.ID, run.Activity)
 		r.conversationErr = s.cfg.Runs.Sleep(run.ID).ConversationError
+		r.ending = s.cfg.Runs.Sandbox(run.ID).State == protocol.SandboxEnding
 		r.opened = s.cfg.Runs.InputOpened(run.ID)
+		for _, in := range r.inputs {
+			if in.SessionID != domain.CarrySessionID || s.cfg.Carry == nil {
+				continue
+			}
+			req, err := s.cfg.Carry.Get(ctx, in.ID)
+			if err != nil {
+				return nil, err
+			}
+			if req.State != carry.RequestWaiting {
+				continue
+			}
+			r.carry = append(r.carry, carryRequest{input: in, req: req, since: carry.ShownSince(run, req.Kind, req.CreatedAt)})
+		}
 		if run.ACP && len(r.inputs) > 0 {
 			r.pending = s.cfg.Runs.ACPPending(run.ID)
+		}
+		refused, ok, err := s.cfg.Store.CheckoutRefusal(ctx, run.ID)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			r.refused = &refused
 		}
 	}
 	if s.cfg.Control != nil {
@@ -316,7 +398,7 @@ func (s *Server) memberNames(ctx context.Context, actor permissions.Actor) (func
 // attentionRow is one entry of needsYouConditions.
 type attentionRow struct {
 	kind  string
-	holds func(r *attentionRun) bool
+	holds func(r *attentionRun, viewer attentionViewer) bool
 	// resolvers are the members the row waits on.
 	resolvers  func(r *attentionRun) []domain.MemberID
 	admins     bool
@@ -336,16 +418,62 @@ func (r *attentionRun) live() bool {
 	return r.run.Status.Live()
 }
 
+// startAsked reports whether r is a session refused a start it can only
+// make carried while a request to start it waits on viewer: that request
+// is its one item.
+func (r *attentionRun) startAsked(viewer attentionViewer) bool {
+	return domain.CarriedRefusal(r.run.Reason) && slices.ContainsFunc(r.carry, func(c carryRequest) bool {
+		return c.req.Kind == carry.RequestStart && c.input.For == viewer.id
+	})
+}
+
 // firstInput is the agent's own first request of one of kinds, in the order
 // push.needOf announces them: the Slack sink finds the request it announced
 // in this list by id.
 func (r *attentionRun) firstInput(kinds ...string) *domain.RunInputRequest {
 	for i := range r.inputs {
-		if r.inputs[i].SessionID != domain.SudoSessionID && slices.Contains(kinds, r.inputs[i].Kind) {
+		if r.inputs[i].SessionID != domain.SudoSessionID && r.inputs[i].SessionID != domain.CarrySessionID &&
+			slices.Contains(kinds, r.inputs[i].Kind) {
 			return &r.inputs[i]
 		}
 	}
 	return nil
+}
+
+type carryRequest struct {
+	input domain.RunInputRequest
+	req   carry.Request
+	since time.Time
+}
+
+// carryItems are the items of r's carry requests the viewer may allow, one
+// per request, beside whatever row the run holds: a person can answer any
+// of them in any order.
+func carryItems(r *attentionRun, viewer attentionViewer) []protocol.AttentionItem {
+	var out []protocol.AttentionItem
+	for _, c := range r.carry {
+		if c.input.For != viewer.id {
+			continue
+		}
+		request := &protocol.AttentionRequest{ID: c.input.ID, Kind: c.input.Kind, Title: c.input.Title, Options: carryOptions(c.req.Kind), Carry: true, CarryKind: string(c.req.Kind)}
+		if viewer.person && c.req.Kind == carry.RequestStart {
+			request.CarryQuestion, request.CarryReason, request.CarryFailed = carry.StartParts(c.req, r.run)
+		}
+		out = append(out, protocol.AttentionItem{
+			Kind: protocol.AttentionKindPermission, RunID: string(r.run.ID), WorkspaceID: string(r.run.WorkspaceID),
+			Title: push.RunTitle(r.run), Harness: r.run.Harness, Reason: "Permission requested", Since: since(&c.since), Request: request,
+		})
+	}
+	return out
+}
+
+// carryOptions are the answers to a carried session's request of kind.
+func carryOptions(kind carry.RequestKind) []protocol.AttentionOption {
+	allow, deny := carry.Answers(kind)
+	return []protocol.AttentionOption{
+		{ID: domain.SudoAllow, Label: allow, Kind: "allow_once"},
+		{ID: domain.SudoDeny, Label: deny, Kind: "reject_once"},
+	}
 }
 
 func (r *attentionRun) sudoInput() *domain.RunInputRequest {
@@ -418,7 +546,7 @@ var attentionRows = []attentionRow{
 		kind:       protocol.AttentionKindPermission,
 		background: true,
 		admins:     true,
-		holds:      func(r *attentionRun) bool { return r.sudoInput() != nil },
+		holds:      func(r *attentionRun, _ attentionViewer) bool { return r.sudoInput() != nil },
 		resolvers:  owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Permission requested"
@@ -428,7 +556,7 @@ var attentionRows = []attentionRow{
 	{
 		kind:       protocol.AttentionKindPermission,
 		background: true,
-		holds:      func(r *attentionRun) bool { return r.firstInput("permission") != nil },
+		holds:      func(r *attentionRun, _ attentionViewer) bool { return r.firstInput("permission") != nil },
 		resolvers:  ownerOrController,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Permission: answer in the terminal"
@@ -440,7 +568,7 @@ var attentionRows = []attentionRow{
 	},
 	{
 		kind:      protocol.AttentionKindQuestion,
-		holds:     func(r *attentionRun) bool { return r.firstInput(questionKinds...) != nil },
+		holds:     func(r *attentionRun, _ attentionViewer) bool { return r.firstInput(questionKinds...) != nil },
 		resolvers: ownerOrController,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Question: answer in the terminal"
@@ -451,8 +579,10 @@ var attentionRows = []attentionRow{
 		},
 	},
 	{
-		kind:      protocol.AttentionKindQueuedMessage,
-		holds:     func(r *attentionRun) bool { return r.controller != "" && len(r.queuedMessages()) > 0 },
+		kind: protocol.AttentionKindQueuedMessage,
+		holds: func(r *attentionRun, _ attentionViewer) bool {
+			return r.controller != "" && len(r.queuedMessages()) > 0
+		},
 		resolvers: func(r *attentionRun) []domain.MemberID { return []domain.MemberID{r.controller} },
 		fill: func(r *attentionRun, viewer attentionViewer, item *protocol.AttentionItem) {
 			m := r.queuedMessages()[0]
@@ -469,7 +599,7 @@ var attentionRows = []attentionRow{
 	},
 	{
 		kind:      protocol.AttentionKindRoomQuestion,
-		holds:     func(r *attentionRun) bool { return r.run.UnansweredQuestions > 0 },
+		holds:     func(r *attentionRun, _ attentionViewer) bool { return r.run.UnansweredQuestions > 0 },
 		resolvers: owner,
 		fill: func(r *attentionRun, viewer attentionViewer, item *protocol.AttentionItem) {
 			open := r.openRoomQuestions()
@@ -488,7 +618,7 @@ var attentionRows = []attentionRow{
 	},
 	{
 		kind:      protocol.AttentionKindConversation,
-		holds:     func(r *attentionRun) bool { return r.conversationErr != "" },
+		holds:     func(r *attentionRun, _ attentionViewer) bool { return r.conversationErr != "" },
 		resolvers: owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Conversation not restored: " + r.conversationErr
@@ -500,7 +630,7 @@ var attentionRows = []attentionRow{
 	{
 		kind:       protocol.AttentionKindDisconnected,
 		background: true,
-		holds:      func(r *attentionRun) bool { return r.run.Activity == domain.ActivityDisconnected },
+		holds:      func(r *attentionRun, _ attentionViewer) bool { return r.run.Activity == domain.ActivityDisconnected },
 		resolvers:  owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Agent disconnected"
@@ -512,7 +642,7 @@ var attentionRows = []attentionRow{
 	{
 		kind:       protocol.AttentionKindBlocked,
 		background: true,
-		holds: func(r *attentionRun) bool {
+		holds: func(r *attentionRun, _ attentionViewer) bool {
 			return r.run.Activity == domain.ActivityNeedsYou && strings.HasPrefix(r.run.Reason, domain.BlockedReasonPrefix)
 		},
 		resolvers: owner,
@@ -523,17 +653,22 @@ var attentionRows = []attentionRow{
 	{
 		kind:       protocol.AttentionKindNeedsInput,
 		background: true,
-		holds:      func(r *attentionRun) bool { return r.run.Activity == domain.ActivityNeedsYou },
-		resolvers:  owner,
+		holds: func(r *attentionRun, viewer attentionViewer) bool {
+			return r.run.Activity == domain.ActivityNeedsYou && !r.startAsked(viewer)
+		},
+		resolvers: owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			reason, warning := r.run.Reason, warned(r.warning)
 			switch {
 			case turnCutShort(reason):
 				item.Reason = plainReason(reason) + warning + " · reply to continue"
+			// The reason says what to do, and it is not a reply: one would
+			// wait behind the same turn, and merging is not the agent's. A
+			// stall from an earlier release keeps the wait broken prefix.
+			case r.stalled == domain.StallMessageBehindTurn && strings.HasPrefix(reason, domain.BehindTurnReasonPrefix):
+				item.Stalled = string(r.stalled)
+				item.Reason = reason + warning
 			case (r.stalled == domain.StallMessageBehindTurn || r.stalled == domain.StallReadyNotQueued) && strings.HasPrefix(reason, waitBrokenPrefix):
-				// The reason says what to do, and it is not a reply: one
-				// would wait behind the same turn, and merging is not the
-				// agent's.
 				item.Stalled = string(r.stalled)
 				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warning
 			case r.stalled != "" && strings.HasPrefix(reason, waitBrokenPrefix):
@@ -541,9 +676,8 @@ var attentionRows = []attentionRow{
 				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warning + " · reply to continue"
 			case strings.HasPrefix(reason, waitBrokenPrefix):
 				item.Reason = "Wait broken: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warning + " · reply to continue"
-			case strings.HasPrefix(reason, domain.DiskLimitReasonPrefix):
-				item.Reason, item.ReleasedFor = plainReason(reason)+warning, protocol.ReleasedForDisk
-			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix):
+			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix), strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix),
+				strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix), strings.HasPrefix(reason, domain.DiskLimitReasonPrefix):
 				item.Reason = plainReason(reason) + warning
 			default:
 				item.Reason = "Open the session to see its request"
@@ -554,14 +688,13 @@ var attentionRows = []attentionRow{
 		kind:       protocol.AttentionKindReady,
 		background: true,
 		completed:  true,
-		holds: func(r *attentionRun) bool {
-			return !r.run.OutcomeHeld() && r.run.Review == domain.ReviewReady &&
-				(r.run.Status == domain.RunCompleted || r.live() && r.run.Activity == domain.ActivityFinished)
+		holds: func(r *attentionRun, _ attentionViewer) bool {
+			return r.run.Review == domain.ReviewReady && r.run.AwaitsReview(false) && (!r.live() || !r.ending)
 		},
 		resolvers: owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Finished: review the result"
-			if at := since(r.run.ReviewChangedAt); at != "" {
+			if at := since(r.run.ReviewSince()); at != "" {
 				item.Since = at
 			}
 		},
@@ -569,7 +702,7 @@ var attentionRows = []attentionRow{
 	{
 		kind:       protocol.AttentionKindFailed,
 		background: true,
-		holds: func(r *attentionRun) bool {
+		holds: func(r *attentionRun, _ attentionViewer) bool {
 			return !r.run.OutcomeHeld() && r.run.Activity == domain.ActivityFailed && r.run.OutcomeUnseen
 		},
 		resolvers: owner,
@@ -580,12 +713,23 @@ var attentionRows = []attentionRow{
 			}
 		},
 	},
+	// After the outcome rows: an outcome awaiting its owner comes first, as
+	// in push.
+	{
+		kind:       protocol.AttentionKindCheckoutRefused,
+		background: true,
+		holds:      func(r *attentionRun, _ attentionViewer) bool { return r.refused != nil },
+		resolvers:  owner,
+		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
+			item.Reason, item.Since = push.RefusedReason(r.refused.Error, r.refused.Reported), since(&r.refused.Since)
+		},
+	},
 }
 
 func (row attentionRow) applies(r *attentionRun, viewer attentionViewer) bool {
 	run := r.run
 	standing := r.live() && !r.held || row.completed && run.Status == domain.RunCompleted
-	if !standing || !row.background && run.Mode == domain.LaunchHeadless || !row.holds(r) {
+	if !standing || !row.background && run.Mode == domain.LaunchHeadless || !row.holds(r, viewer) {
 		return false
 	}
 	return row.admins && viewer.admin || slices.Contains(row.resolvers(r), viewer.id)
@@ -595,7 +739,7 @@ func (row attentionRow) item(r *attentionRun, viewer attentionViewer) protocol.A
 	run := r.run
 	item := protocol.AttentionItem{
 		Kind: row.kind, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
-		Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusChangedAt),
+		Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusSince()),
 	}
 	r.asked = nil
 	row.fill(r, viewer, &item)

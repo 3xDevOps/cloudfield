@@ -1,15 +1,19 @@
 package sshd
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -44,6 +48,11 @@ func mergeEnv(t *testing.T, mod func(*Config)) (*testEnv, *fakeWhoIs) {
 // holds.
 func tailnetDial(t *testing.T, e *testEnv, whois *fakeWhoIs, login string) *protocol.Client {
 	t.Helper()
+	return controlClientOn(t, tailnetConn(t, e, whois, login))
+}
+
+func tailnetConn(t *testing.T, e *testEnv, whois *fakeWhoIs, login string) *ssh.Client {
+	t.Helper()
 	whois.set(WhoIsIdentity{Login: login, NodeID: "node-" + login}, nil)
 	defer whois.set(WhoIsIdentity{}, errors.New("not on the tailnet"))
 	client, err := e.dialAs("tailnet", nil)
@@ -51,7 +60,7 @@ func tailnetDial(t *testing.T, e *testEnv, whois *fakeWhoIs, login string) *prot
 		t.Fatalf("tailnet dial as %s: %v", login, err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	return controlClientOn(t, client)
+	return client
 }
 
 func addTailnetMember(t *testing.T, e *testEnv, login string, role domain.Role) *domain.Member {
@@ -363,10 +372,15 @@ func TestMergeRefusals(t *testing.T) {
 
 // An open session whose sandbox was released does not hold a merge back: it
 // moves to the survivor and stays open. One that holds a sandbox does, and
-// the refusal names the way to free it.
+// the refusal names the way to free it. The absorbed member accepts on a
+// connection whose sign-in is checked every millisecond, and still gets
+// the reply.
 func TestMergeMovesOpenSessionsThatHoldNoSandbox(t *testing.T) {
 	t.Parallel()
-	e, whois := mergeEnv(t, nil)
+	e, whois := mergeEnv(t, func(c *Config) {
+		c.revalidateInterval = time.Millisecond
+		c.ownCloseLimit = time.Minute
+	})
 	ctx := context.Background()
 	viewerKey, viewer := addMember(t, e, "Vi", domain.RoleViewer, false)
 	vi := controlAs(t, e, viewerKey)
@@ -391,7 +405,7 @@ func TestMergeMovesOpenSessionsThatHoldNoSandbox(t *testing.T) {
 }
 
 // A merge ends the Always allow choices of the member it absorbs, who may
-// steer nothing after it, before member.merge.accept returns. The absorbed
+// steer nothing after it, before the merge's slow clean-up starts. The absorbed
 // member's own setting ends on the sessions it covered too, so they do not
 // answer under the survivor's setting once they are the survivor's.
 func TestMergeEndsTheAbsorbedMembersAlwaysAllowChoices(t *testing.T) {
@@ -421,6 +435,11 @@ func TestMergeEndsTheAbsorbedMembersAlwaysAllowChoices(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	e.runs.whileForgettingOMPAccount = func(ctx context.Context) {
+		if a, err := e.store.RunAutoAllow(ctx, run.ID); err != nil || a.On {
+			t.Errorf("Tina's choice when the slow clean-up starts: %+v, %v", a, err)
+		}
+	}
 	proposal := mustPropose(t, tc, mergeStart(t, admin), string(e.member.ID))
 	if _, err := mergeAccept(admin, proposal, true); err != nil {
 		t.Fatalf("member.merge.accept: %v", err)
@@ -430,6 +449,192 @@ func TestMergeEndsTheAbsorbedMembersAlwaysAllowChoices(t *testing.T) {
 	}
 	if a, err := e.store.RunAutoAllow(ctx, own.ID); err != nil || a.On || a.From != domain.AutoAllowSession || a.SetBy != tina.ID || a.Source != domain.AutoAllowSourceSteerLost {
 		t.Fatalf("Tina's own session her setting covered, now %s's whose setting is on: %+v, %v", e.member.ID, a, err)
+	}
+}
+
+// A merge's clean-up finishes when the caller's connection closes: the
+// absorbed member accepts, its connection closes before the slow clean-up
+// goes on, and that clean-up still runs.
+func TestMergeCleanUpFinishesWhenTheCallersConnectionCloses(t *testing.T) {
+	t.Parallel()
+	e, whois := mergeEnv(t, func(c *Config) { c.ownCloseLimit = time.Minute })
+	ctx := context.Background()
+	viKey, vi := addMember(t, e, "Vi", domain.RoleCollaborator, false)
+	client := e.dialWithTest(t, viKey)
+	forgotten := closeBeforeForgetting(t, e, client, vi.ID)
+	vc := controlClientOn(t, client)
+	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
+	tc := tailnetDial(t, e, whois, tina.TailnetLogin)
+	_, zed := addMember(t, e, "Zed", domain.RoleCollaborator, false)
+	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: zed.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+	if err := e.store.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: true, SetBy: vi.ID, SetAt: time.Now(),
+		Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = mergeAccept(vc, mustPropose(t, tc, mergeStart(t, vc), string(tina.ID)), false)
+	select {
+	case <-forgotten:
+	case <-time.After(time.Minute):
+		t.Fatal("the merge's clean-up did not reach ForgetOMPAccount within a minute")
+	}
+	if a, err := e.store.RunAutoAllow(ctx, run.ID); err != nil || a.On || a.SetBy != vi.ID || a.Source != domain.AutoAllowSourceSteerLost {
+		t.Fatalf("Vi's Always allow choice after Vi was merged into Tina: %+v, %v", a, err)
+	}
+}
+
+// The absorbed member's connection, whether it signed in with a device or
+// on the tailnet, stays open for its accept's reply until the limit, and
+// closes then though the reply is never written.
+func TestMergeAbsorbedCallersConnectionClosesAtTheLimit(t *testing.T) {
+	t.Parallel()
+	// The limit starts before the commit, so it must outlast a stalled
+	// test process until the clean-up is reached.
+	const limit = 15 * time.Second
+	for _, viaDevice := range []bool{true, false} {
+		t.Run(fmt.Sprintf("device=%t", viaDevice), func(t *testing.T) {
+			t.Parallel()
+			e, whois := mergeEnv(t, func(c *Config) {
+				c.revalidateInterval = 50 * time.Millisecond
+				c.ownCloseLimit = limit
+			})
+			viKey, vi := addMember(t, e, "Vi", domain.RoleCollaborator, false)
+			tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
+			absorbed, other, keep := e.dialWithTest(t, viKey), tailnetDial(t, e, whois, tina.TailnetLogin), tina.ID
+			if !viaDevice {
+				absorbed, other, keep = tailnetConn(t, e, whois, tina.TailnetLogin), controlAs(t, e, viKey), vi.ID
+			}
+			ac := controlClientOn(t, absorbed)
+			reached, stuck := make(chan struct{}), make(chan struct{})
+			t.Cleanup(func() { close(stuck) })
+			e.runs.whileForgettingOMPAccount = func(context.Context) {
+				close(reached)
+				<-stuck
+			}
+			proposal := mustPropose(t, other, mergeStart(t, ac), string(keep))
+			results := make(chan error, 1)
+			sent := time.Now()
+			go func() {
+				_, err := mergeAccept(ac, proposal, false)
+				results <- err
+			}()
+			select {
+			case <-reached:
+			case err := <-results:
+				t.Fatalf("accept ended before its clean-up: %v", err)
+			}
+			closed := make(chan struct{})
+			go func() {
+				_ = absorbed.Wait()
+				close(closed)
+			}()
+			select {
+			case <-closed:
+			case <-time.After(limit + 30*time.Second):
+				t.Fatal("the connection still open 30s after the limit")
+			}
+			if open := time.Since(sent); open < limit {
+				t.Fatalf("the connection closed %v after the accept was sent, before the %v limit, while its accept was still being answered", open, limit)
+			}
+			if err := <-results; err == nil {
+				t.Fatal("accept answered though its handler never finished")
+			}
+		})
+	}
+}
+
+// After an accept refused at its commit, an accept on the same connection
+// that ends its own sign-in still gets its reply: the refused one's limit
+// ended with its reply.
+func TestMergeAcceptAfterARefusedOneStillReplies(t *testing.T) {
+	t.Parallel()
+	// Each accept's reply must beat the limit in a stalled test process,
+	// and the second accept starts after the refused one's limit would
+	// have fired, had it kept running.
+	const limit = 15 * time.Second
+	e, whois := mergeEnv(t, func(c *Config) { c.ownCloseLimit = limit })
+	adaKey, _ := addMember(t, e, "Ada", domain.RoleSuperAdmin, false)
+	if _, err := e.db.SetMemberRole(context.Background(), e.member.ID, domain.RoleAdmin, ""); err != nil {
+		t.Fatal(err)
+	}
+	ada := controlAs(t, e, adaKey)
+	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
+	proposal := mustPropose(t, tailnetDial(t, e, whois, tina.TailnetLogin), mergeStart(t, ada), string(tina.ID))
+	_, err := mergeAccept(ada, proposal, false)
+	wantRefusal(t, err, "last super admin")
+	time.Sleep(limit)
+	if _, err := mergeAccept(ada, proposal, true); err != nil {
+		t.Fatalf("accept with keep_admin: %v", err)
+	}
+}
+
+// subscribedEvents subscribes to ws's events on client and returns a
+// channel that yields, once the stream ends, the lines read after the
+// subscription's answer.
+func subscribedEvents(t *testing.T, client *ssh.Client, ws domain.WorkspaceID) <-chan []string {
+	t.Helper()
+	stream := openSubsystem(t, client, protocol.SubsystemEvents, nil)
+	sub, _ := json.Marshal(protocol.SubscribeRequest{WorkspaceID: string(ws)})
+	if _, err := stream.Write(append(sub, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	r := bufio.NewReader(stream)
+	var ack protocol.SubscribeResponse
+	if readJSONLine(t, r, &ack); !ack.OK {
+		t.Fatalf("subscribe: %+v", ack)
+	}
+	ended := make(chan []string, 1)
+	go func() {
+		var lines []string
+		for {
+			line, err := protocol.ReadLine(r)
+			if err != nil {
+				ended <- lines
+				return
+			}
+			lines = append(lines, string(line))
+		}
+	}()
+	return ended
+}
+
+// A merge closes the absorbed member's connections before it ends that
+// member's Always allow choices: its open events stream gets nothing from
+// the merge.
+func TestMergeClosesTheAbsorbedMembersStreamsFirst(t *testing.T) {
+	t.Parallel()
+	e, whois := mergeEnv(t, nil)
+	ctx := context.Background()
+	tina := addTailnetMember(t, e, "tina@example.com", domain.RoleCollaborator)
+	if err := e.db.GrantWorkspace(ctx, e.ws.ID, tina.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, zed := addMember(t, e, "Zed", domain.RoleCollaborator, false)
+	for range 20 {
+		run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: zed.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning}
+		if err := e.store.CreateRun(ctx, run); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.store.SetRunAutoAllow(ctx, store.AutoAllowRow{RunID: run.ID, On: true, SetBy: tina.ID, SetAt: time.Now(),
+			Source: domain.AutoAllowSourceCard, Client: domain.AutoAllowClientDashboard}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	admin := controlClient(t, e)
+	proposal := mustPropose(t, tailnetDial(t, e, whois, tina.TailnetLogin), mergeStart(t, admin), string(e.member.ID))
+	events := subscribedEvents(t, tailnetConn(t, e, whois, tina.TailnetLogin), e.ws.ID)
+	if _, err := mergeAccept(admin, proposal, true); err != nil {
+		t.Fatalf("member.merge.accept: %v", err)
+	}
+	select {
+	case lines := <-events:
+		if len(lines) != 0 {
+			t.Fatalf("Tina's events stream got %q after the merge", lines)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("Tina's events stream still open 30s after the merge")
 	}
 }
 

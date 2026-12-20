@@ -6,6 +6,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,10 +21,14 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/adapter"
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/assistant"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/endpoint"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/connector"
+	"github.com/3xDevOps/cloudfield/internal/contextlevel"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -38,9 +43,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/preference"
 	"github.com/3xDevOps/cloudfield/internal/profile"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
+	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/quota"
 	"github.com/3xDevOps/cloudfield/internal/reachability"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -52,11 +60,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"github.com/3xDevOps/cloudfield/internal/serverunit"
 	"github.com/3xDevOps/cloudfield/internal/serverupdate"
+	"github.com/3xDevOps/cloudfield/internal/shadow"
 	"github.com/3xDevOps/cloudfield/internal/signing"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/stoplog"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/wake"
 	"github.com/3xDevOps/cloudfield/internal/watch"
 )
 
@@ -95,9 +105,14 @@ func releaseImageTag(buildVersion string) string {
 // Config configures a Server. The zero value serves from DefaultDataDir on
 // DefaultAddr with the Docker runtime and all port forwards denied.
 type Config struct {
+	Operator *operator.Policy
+	// OperatorMembership is operator-membership: operator.sock answers
+	// POST /v1/membership.
+	OperatorMembership bool
 	// DataDir is the server data directory (contract §1 layout); default
 	// /var/lib/aether.
-	DataDir string
+	DataDir        string
+	DurableCommits bool
 	// Addr is the SSH listen address; default ":2222".
 	Addr string
 	// WebPort serves the dashboard over HTTPS on the server's tailnet
@@ -111,6 +126,8 @@ type Config struct {
 	// AssistantIssuer is where assistant sign-ins are checked; the zero
 	// value is the vendors' own sign-in services.
 	AssistantIssuer scheduler.AssistantIssuer
+
+	AssistantConnections bool
 	// Usage overrides the vendor quota reader, primarily for tests.
 	Usage fallback.QuotaReader
 	// WaitConditions replaces the watch service as the reader of the
@@ -138,13 +155,44 @@ type Config struct {
 	// EdgeReviewer lets a connector authorized by the edge's reviewer
 	// account act as the member an admin bound it to.
 	EdgeReviewer bool
+	// ProvisioningFile is the provisioning file of a server a program
+	// made (docs/edge.md); empty is a server its administrator claims.
+	ProvisioningFile string
+	// AssistantAccess lets each member's assistant reach the reads behind
+	// the assistant-access option (docs/assistant.md#what-it-reads).
+	AssistantAccess bool
+	// AssistantCarryAnswers turns on step 1 of carried work: the setup
+	// questions and the member's answers to them (docs/assistant.md).
+	AssistantCarryAnswers bool
+	// AssistantActions lets each member's assistant offer, each on a card,
+	// the actions behind the assistant-actions option; it needs
+	// AssistantAccess.
+	AssistantActions bool
+	// AwakeSettings serves the settings for sessions awake at once, the
+	// awake-settings option.
+	AwakeSettings bool
 	// ConfigPath is the options file the server read at start; server.edge
 	// reads its edge-url again to tell a move waiting for a restart.
 	ConfigPath string
+	// AssistantSandbox and AssistantWake are the assistant-sandbox and
+	// assistant-wake options, read once at start.
+	AssistantSandbox bool
+	AssistantWake    bool
 	// CoordinationDisabled turns the conflict coordination kill switch off.
 	// The zero value keeps coordination enabled, which is the shipped
 	// default.
 	CoordinationDisabled bool
+	// AssistantMemory is -assistant-memory: the Assistant keeps memory and
+	// rules. Off, the server behaves as before release M1.
+	AssistantMemory bool
+	// AssistantScreens is -assistant-screens: the Assistant raises screens
+	// beyond the rule chip. It takes effect only while AssistantMemory is
+	// on.
+	AssistantScreens bool
+	// CarryGitWork is -carry-git-work: a removed sandbox's git work that a
+	// commit cannot hold goes to the session's private archive and comes
+	// back in its next sandbox. Off, its checkout is kept for that work.
+	CarryGitWork bool
 	// HarnessUpdateDisabled stops pre-launch harness updates. The zero
 	// value keeps them on, which is the shipped default.
 	HarnessUpdateDisabled bool
@@ -156,6 +204,14 @@ type Config struct {
 	// (the local tailscaled socket when present). The E2E suite stubs it
 	// so join and fallback scenarios need no real tailnet.
 	WhoIs sshd.WhoIsResolver
+	// LifecycleSocket is -lifecycle-socket: the unix socket that answers
+	// whether the server is ready and whether anything uses it, and stops
+	// it by Sleep once nothing has for SleepAfter (0 = DefaultSleepAfter).
+	// With it the server joins its edge only once it is ready. Empty opens
+	// no socket and never stops the server.
+	LifecycleSocket string
+	SleepAfter      time.Duration
+	Sleep           func()
 	// SelfUpdate overrides the server self-update service's release feed
 	// and restart mechanics; the zero value is the pinned GitHub releases
 	// and no host controls. Store, Bus, StateDir, and Database are the
@@ -193,11 +249,26 @@ type Config struct {
 	FirstEventGrace  time.Duration
 	StreamQuietGrace time.Duration
 	PollInterval     time.Duration
-	RunSleepAfter    time.Duration
-	VMSleepAfter     time.Duration
-	VMUnloadAfter    time.Duration
-	RunReleaseAfter  time.Duration
-	MinFreeDiskBytes int64
+	// LimitNotices is limit-notices: a session's agent is told of the
+	// limits the session runs into, and run.size answers.
+	LimitNotices bool
+	// SharedHelpers is shared-helpers: a session's VM runs its subsessions
+	// beside the session where the scheduler places them there, at most
+	// HelpersPerVM in one VM. Off, every subsession gets a VM of its own.
+	SharedHelpers   bool
+	HelpersPerVM    int
+	RunSleepAfter   time.Duration
+	VMSleepAfter    time.Duration
+	VMUnloadAfter   time.Duration
+	SleepWaiting    bool
+	RunReleaseAfter time.Duration
+	// FinishedReleaseAfter and HelperReleaseAfter release the sandbox of a
+	// session that long after its agent reported finished, and of a
+	// subsession that long after its parent's agent read its report (zero
+	// never does).
+	FinishedReleaseAfter time.Duration
+	HelperReleaseAfter   time.Duration
+	MinFreeDiskBytes     int64
 	// Run budgets apply to runs and member environments. Zero selects
 	// automatic up-to-8 CPUs, 8 GiB memory, and 4096 processes.
 	RunCPULimit    float64
@@ -206,6 +277,7 @@ type Config struct {
 	// RunDiskBytes bounds what one session's sandbox takes of the disk;
 	// zero selects 32 GiB and negative sets no bound.
 	RunDiskBytes int64
+	UsageMetrics bool
 
 	// ContainerRuntime is the OCI runtime of run and member environment
 	// containers: DefaultContainerRuntime picks sysbox-runc when Docker has
@@ -224,6 +296,10 @@ type Config struct {
 	// control channel. Only cmd/aether-server sets it; an embedded server
 	// never runs host installers.
 	SysboxInstaller bool
+
+	// Log keeps the newest records of this process's log for
+	// server.log.tail; nil answers that no log is kept.
+	Log sshd.LogReader
 }
 
 const DefaultContainerRuntime = runtime.RuntimeAuto
@@ -236,6 +312,7 @@ const (
 // Server is the assembled Aether server.
 type Server struct {
 	db        *store.DB
+	prefs     *preference.Service
 	log       *events.SQLiteLog
 	bus       *events.InProc
 	rt        runtime.Runtime
@@ -245,17 +322,27 @@ type Server struct {
 	gitView   *gitengine.View
 	pty       *ptyhost.Host
 	sched     *scheduler.Scheduler
+	carry     *carry.Service
+	carryGit  *endpoint.Handler
 	disk      *storageGauge
+	usage     *usageMeter
 	signing   *signing.Service
 	assistant *assistant.Service
-	control   *control.Service
-	evidence  *evidence.Service
-	adapters  *adapter.Manager
-	ssh       *sshd.Server
-	edge      *edgeagent.Agent
-	web       *servergw.Gateway
-	tailnet   servergw.Tailnet
-	services  []namedService
+	// wake starts the turns the Assistant takes on its own; nil with
+	// assistant-wake off.
+	wake     *wake.Consumer
+	control  *control.Service
+	evidence *evidence.Service
+	adapters *adapter.Manager
+	ssh      *sshd.Server
+	edge     *edgeagent.Agent
+	web      *servergw.Gateway
+	tailnet  servergw.Tailnet
+	services []namedService
+	// lifecycle serves Config.LifecycleSocket; nil without one. connector
+	// is the connector handler the edge serves, which it asks for holds.
+	lifecycle *lifecycle
+	connector sleepHolder
 
 	// controllerMu orders run.controller publishes: each reads the holder
 	// under it, so the last one published names the current holder.
@@ -334,6 +421,16 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if err = os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("server: create data dir: %w", err)
 	}
+	cfg.Operator, err = cfg.Operator.WithProvisioning(cfg.ProvisioningFile, cfg.DataDir, time.Now())
+	if err != nil {
+		return nil, fmt.Errorf("server: load signed limits: %w", err)
+	}
+	// Only the server's user reaches the directory the Assistant's sockets
+	// are under, whatever the data directory's own mode.
+	assistantDir := filepath.Join(cfg.DataDir, "assistant")
+	if err = keepAssistantDir(assistantDir); err != nil {
+		return nil, err
+	}
 	if cfg.GitView {
 		if s.gitView, err = gitengine.NewView("git", filepath.Join(cfg.DataDir, "checkouts")); err != nil {
 			if _, ok := errors.AsType[*gitengine.ViewError](err); ok {
@@ -342,14 +439,43 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return nil, err
 		}
 	}
-	if s.db, err = openStore(StorePath(cfg.DataDir)); err != nil {
+	openDB := openStore
+	if cfg.DurableCommits {
+		openDB = store.OpenDurable
+	}
+	if s.db, err = openDB(StorePath(cfg.DataDir)); err != nil {
 		return nil, err
 	}
+	s.db.SetAssistantMemory(cfg.AssistantMemory)
+	memoryNeverOn := false
+	if !cfg.AssistantMemory {
+		used, uerr := s.db.AssistantMemoryUsed(ctx)
+		if uerr != nil {
+			return nil, fmt.Errorf("server: %w", uerr)
+		}
+		memoryNeverOn = !used
+	}
+	// Carried answers take effect only where the Assistant checks the
+	// member's rules: assistant-memory is on, or its store was used. Where
+	// they do not, no step is on, so a level's grants pass nothing; every
+	// part takes this handle.
+	carryAnswers := cfg.AssistantCarryAnswers && !memoryNeverOn
+	if !carryAnswers {
+		s.db = s.db.WithStepsOn([]int{})
+	}
 	preferences := preference.New(s.db, filepath.Join(cfg.DataDir, "preference-tombstones"))
+	s.prefs = preferences
 	if _, err = preferences.Restore(ctx); err != nil {
 		return nil, err
 	}
-	if s.log, err = events.OpenSQLiteLog(StorePath(cfg.DataDir)); err != nil {
+	if cfg.AssistantMemory {
+		// A member whose preferences cannot be synced keeps them as they
+		// are; the others are synced and the server starts.
+		if syncErr := s.db.SyncAllPreferencesIntoMemory(ctx); syncErr != nil {
+			slog.Error("assistant memory: preferences not synced", "err", syncErr)
+		}
+	}
+	if s.log, err = events.OpenSQLiteLogWithDurability(StorePath(cfg.DataDir), cfg.DurableCommits); err != nil {
 		return nil, err
 	}
 	if s.bus, err = events.NewInProc(ctx, s.log); err != nil {
@@ -380,7 +506,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			for i, m := range members {
 				ids[i] = string(m.ID)
 			}
-			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases)
+			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases, cfg.SharedHelpers)
 			if vmErr != nil {
 				return nil, vmErr
 			}
@@ -404,13 +530,16 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	removeAgentFiles := runtime.Remover(s.rt, cfg.StandardImage)
 
 	if s.git, err = gitengine.New(gitengine.Config{
-		ReposDir:       filepath.Join(cfg.DataDir, "repos"),
-		CheckoutsDir:   filepath.Join(cfg.DataDir, "checkouts"),
-		Bus:            s.bus,
-		EventLog:       s.log,
-		RemoveCheckout: removeAgentFiles,
-		VM:             vmCheckouts,
-		View:           s.gitView,
+		ReposDir:         filepath.Join(cfg.DataDir, "repos"),
+		CheckoutsDir:     filepath.Join(cfg.DataDir, "checkouts"),
+		Bus:              s.bus,
+		EventLog:         s.log,
+		RemoveCheckout:   removeAgentFiles,
+		CarryGitWork:     cfg.CarryGitWork,
+		VM:               vmCheckouts,
+		View:             s.gitView,
+		Refusals:         s.db,
+		OnCheckoutBranch: s.db.RecordWorkingBranch,
 		OnBranchPublished: func(run domain.RunID, commit string, at time.Time) {
 			if s.sched == nil {
 				return
@@ -431,15 +560,16 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			if !ok {
 				return errors.New("server: this server has no session inboxes")
 			}
-			_, notifyErr := inbox.NotifyRun(ctx, run, run, body, "", key)
+			_, notifyErr := inbox.NotifyRun(ctx, run, run, "", body, "", key)
 			return notifyErr
 		},
 	}); err != nil {
 		return nil, err
 	}
 	if s.pty, err = ptyhost.New(ptyhost.Config{
-		TranscriptDir: filepath.Join(cfg.DataDir, "transcripts"),
-		Gate:          sshd.NewWriteGate(s.db),
+		DurableHistory: cfg.DurableCommits,
+		TranscriptDir:  filepath.Join(cfg.DataDir, "transcripts"),
+		Gate:           sshd.NewWriteGate(s.db),
 		OnTitle: func(key ptyhost.SessionKey, title string) {
 			forwardRunTitle(s.sched, key, title)
 		},
@@ -517,6 +647,16 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		}
 		egressProxy = s.egress[len(s.egress)-1]
 	}
+	// The Assistant's sandbox reaches the proxy only by its member's socket,
+	// so it needs no egress network.
+	var assistantEgress scheduler.AssistantEgress
+	if cfg.AssistantSandbox {
+		if len(s.egress) > 0 {
+			assistantEgress = s.egress[len(s.egress)-1]
+		} else {
+			assistantEgress = egress.New(nil, s.db.WithSpares(), s.bus)
+		}
+	}
 	var waitConditions scheduler.WaitConditions = storeWaitConditions{s.db}
 	if cfg.WaitConditions != nil {
 		waitConditions = cfg.WaitConditions
@@ -527,8 +667,42 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return s.disk.sessionDisks(ctx)
 		}
 	}
+	var statePoints scheduler.StatePointStore
+	var stateObjects *artifact.Folder
+	if cfg.CarryGitWork && cfg.DurableCommits && cfg.SessionRuntime == SessionRuntimeVM {
+		stateObjects, err = artifact.OpenLocal(cfg.DataDir)
+		if err != nil {
+			return nil, fmt.Errorf("server: open session recovery storage: %w", err)
+		}
+		stateObjects.Ledger = ledger
+		statePoints = s.db
+	}
+	openUsage, err := s.db.UsageAwake(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("server: read open usage intervals: %w", err)
+	}
+	var changed func(scheduler.AwakeChange)
+	if cfg.UsageMetrics {
+		s.usage = &usageMeter{dir: cfg.DataDir, db: s.db}
+		changed = s.usage.changed
+	} else {
+		now := time.Now().UTC()
+		for run, member := range openUsage {
+			if err = s.db.RecordAwake(ctx, store.AwakeChange{Run: run, Member: member, From: "awake", To: "none", Cause: "recording disabled", At: now}); err != nil {
+				return nil, fmt.Errorf("server: stop recording usage: %w", err)
+			}
+		}
+		openUsage = nil
+	}
 	if s.sched, err = scheduler.New(scheduler.Config{
+		AwakeChanged:   changed,
+		AwakeAtStart:   openUsage,
+		Operator:       cfg.Operator,
+		DurableHistory: cfg.DurableCommits,
+		StatePoints:    statePoints,
+		StateObjects:   stateObjects,
 		Store:          s.db.WithSpares(),
+		Holds:          s.db,
 		Runtime:        s.rt,
 		Bus:            s.bus,
 		WaitConditions: waitConditions,
@@ -560,10 +734,18 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		FirstEventGrace:      cfg.FirstEventGrace,
 		StreamQuietGrace:     cfg.StreamQuietGrace,
 		PollInterval:         cfg.PollInterval,
+		LimitNotices:         cfg.LimitNotices,
+		Helpers:              sharedHelpers(s.rt),
+		PlaceHelpers:         cfg.SharedHelpers,
+		HelperRoom:           cfg.HelpersPerVM,
+		HelperSlots:          s.db,
 		RunSleepAfter:        cfg.RunSleepAfter,
 		VMSleepAfter:         cfg.VMSleepAfter,
 		VMUnloadAfter:        cfg.VMUnloadAfter,
+		SleepWaiting:         cfg.SleepWaiting,
 		RunReleaseAfter:      cfg.RunReleaseAfter,
+		FinishedReleaseAfter: cfg.FinishedReleaseAfter,
+		HelperReleaseAfter:   cfg.HelperReleaseAfter,
 		MinFreeBytes:         cfg.MinFreeDiskBytes,
 		Ledger:               ledger,
 		RunCPULimit:          cfg.RunCPULimit,
@@ -572,14 +754,20 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		RunDiskBytes:         cfg.RunDiskBytes,
 		SessionDisks:         sessionDisks,
 		ServerBinary:         cfg.ServerBinary,
-		AssistantDir:         filepath.Join(cfg.DataDir, "assistant"),
+		AssistantDir:         assistantDir,
 		AssistantIssuer:      cfg.AssistantIssuer,
+		AssistantSandbox:     cfg.AssistantSandbox,
+		AssistantEgress:      assistantEgress,
 
 		HarnessUpdateDisabled: cfg.HarnessUpdateDisabled,
 		CaptureBootLimit:      captureBootLimit,
 	}); err != nil {
 		return nil, err
 	}
+	if s.carry, err = s.newCarry(ctx, carryAnswers); err != nil {
+		return nil, err
+	}
+	mem.SetCarriedReads(s.carry)
 	s.disk = newStorageGauge(Deps{DataDir: cfg.DataDir, Spares: s.db.WithSpares(), Runs: s.sched, Runtime: s.rt})
 	authMu := &ctxlock.Mutex{}
 	if s.evidence, err = evidence.New(evidence.Config{
@@ -610,14 +798,18 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	workspaces := &workspaceDeletion{store: s.db, runs: s.sched, git: s.git, bus: s.bus, secrets: secrets}
 	sshCfg := sshd.Config{
+		Operator:        cfg.Operator,
 		Addr:            cfg.Addr,
 		HostKeyPath:     HostKeyPath(cfg.DataDir),
 		Store:           s.db,
+		SessionVMs:      cfg.SessionRuntime == SessionRuntimeVM,
 		RunLimits:       scheduler.ResolveRunLimits(domain.RunLimits{CPUs: cfg.RunCPULimit, MemoryBytes: cfg.RunMemoryBytes, Pids: cfg.RunPidsLimit}),
 		Bus:             s.bus,
 		Git:             lazyGit{s.git},
 		PTY:             s.pty,
 		Runs:            s.sched,
+		Holds:           s.sched,
+		Carry:           s.carry,
 		Recovered:       s.sched.RecoveryReady(),
 		Control:         s.control,
 		Homes:           homes,
@@ -636,30 +828,119 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		DeleteWorkspace: workspaces.Delete,
 
 		StagingGitUnconfined: !cfg.GitView,
+		AssistantMemory:      cfg.AssistantMemory,
+		AssistantScreens:     cfg.AssistantMemory && cfg.AssistantScreens,
 	}
-	s.assistant = assistant.New(assistant.Config{
-		Dir:             filepath.Join(cfg.DataDir, "assistant"),
+	if cfg.AssistantScreens && !cfg.AssistantMemory {
+		slog.Warn("assistant-screens is on but assistant-memory is off; screens stay off until assistant-memory is on")
+	}
+	if err = s.db.AssistantOptionsAtStart(ctx, cfg.AssistantSandbox, cfg.AssistantWake); err != nil {
+		return nil, err
+	}
+	reach := wakeReach{db: s.db, control: s.control}
+	levels := &contextlevel.Resolver{Trees: s.db, Logins: s.db, Reaches: reach.ReachesWorkspace,
+		Holder: func(id domain.RunID) domain.MemberID {
+			snap, held := s.control.Status(string(id))
+			if !held {
+				return ""
+			}
+			return snap.MemberID
+		}}
+	memberEvents := &memberevent.Recorder{Store: s.db, Now: time.Now, Wake: cfg.AssistantWake, Level: eventLevel(levels), Held: s.db.AssistantHeld}
+	picks := &shadow.Recorder{Store: s.db, Reach: reach, Admit: shadow.LeaseAdmit(s.control)}
+	var wakeStatus func(context.Context, domain.MemberID) (*protocol.AssistantWakeStatus, error)
+	var cancelWake func(context.Context, domain.MemberID, error) error
+	if cfg.AssistantWake {
+		wakeStatus = func(ctx context.Context, member domain.MemberID) (*protocol.AssistantWakeStatus, error) {
+			return s.wake.Status(ctx, member)
+		}
+		cancelWake = func(ctx context.Context, member domain.MemberID, cause error) error {
+			return s.wake.Cancel(ctx, member, cause)
+		}
+	}
+	assistantCfg := assistant.Config{
+		DurableHistory:  cfg.DurableCommits,
+		Dir:             assistantDir,
 		Store:           s.db,
 		Runs:            s.sched,
 		Host:            s.sched,
 		Caller:          func(member domain.MemberID) tools.Caller { return s.ssh.AssistantLocal(member) },
 		Bus:             s.bus,
 		Preferences:     preferences,
+		Memory:          cfg.AssistantMemory,
+		Screens:         cfg.AssistantMemory && cfg.AssistantScreens,
 		ConnectorScopes: sshd.ConnectorScopes,
 		QuestionScopes:  sshd.QuestionAnswerScopes,
-		Events:          memberevent.New(s.db),
+		Events:          memberEvents,
+		Sandbox:         cfg.AssistantSandbox,
+		Wake:            cfg.AssistantWake,
 		ConnectorGrant: func(ctx context.Context, member domain.MemberID, id string) ([]string, error) {
 			return s.ssh.ConnectorGrantScopes(ctx, member, id)
 		},
-	})
+		Access:       cfg.AssistantAccess,
+		Actions:      cfg.AssistantActions,
+		CarryAnswers: carryAnswers,
+		Rules:        s.db,
+		Snapshots:    s.git,
+		WakeReads:    s.db,
+		Picks:        picks,
+		Contexts:     s.db,
+		Levels:       levels,
+		NoteWakeCall: func(ctx context.Context, batch string, t store.WakeTry, card string) (bool, error) {
+			if s.wake == nil {
+				return false, errWakeOff
+			}
+			return s.wake.NoteCall(ctx, batch, t, card)
+		},
+		WakeStatus: wakeStatus,
+		CancelWake: cancelWake,
+		BriefCounts: map[string][]assistant.BriefCount{protocol.AssistantBriefAtLimit: {
+			func(ctx context.Context, member domain.MemberID, since time.Time) (int, error) {
+				if s.wake == nil {
+					return 0, nil
+				}
+				return s.wake.AtLimit(ctx, member, since)
+			},
+		}},
+		AuditWrite: func(ctx context.Context, member domain.MemberID, method string, params json.RawMessage,
+			run func() (json.RawMessage, *protocol.Error)) (json.RawMessage, *protocol.Error) {
+			return s.ssh.AuditAssistantWrite(ctx, member, method, params, run)
+		},
+	}
+	// Rules saved while -assistant-memory was on keep loading and stay on
+	// the Rules page after it is switched off; with none saved, both answer
+	// as if M1 were not there.
+	memory := assistant.StoreMemory{DB: s.db}
+	assistantCfg.MemoryIndex = memory
+	assistantCfg.MemoryNeverOn = memoryNeverOn
+	sshCfg.Services.MemberRules = s.db
+	if cfg.AssistantMemory {
+		assistantCfg.MemoryStore = memory
+	}
+	s.assistant = assistant.New(assistantCfg)
 	sshCfg.Services.Assistant = s.assistant
+	sshCfg.RewriteMemoryFiles = s.assistant.RewriteMemoryFiles
+	sshCfg.RecordScreens = s.assistant.RecordScreens
 	sshCfg.Services.Disk = s.disk
+	sshCfg.Services.Log = cfg.Log
 	sshCfg.Services.Preferences = preferences
 	sshCfg.EdgeReviewer = cfg.EdgeReviewer
+	sshCfg.CarryAnswers = carryAnswers
+	if sshCfg.CarryAnswers {
+		sshCfg.Setup = sshd.StoreSetup{DB: s.db, Carry: s.sched.CarryReason, MemoryOn: cfg.AssistantMemory}
+		sshCfg.CarryAnswersOn = func(context.Context) bool { return true }
+	} else if cfg.AssistantCarryAnswers {
+		sshCfg.CarryAnswersNote = protocol.CarryAnswersNoRules
+		slog.Warn("server: " + protocol.CarryAnswersNoRules)
+	}
+	sshCfg.AssistantActions = cfg.AssistantActions
+	sshCfg.AwakeSettings = cfg.AwakeSettings
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage
 	if sshCfg.Services.Usage == nil {
-		sshCfg.Services.Usage = quota.New(homes, logins)
+		usage := quota.New(homes, logins)
+		usage.Disabled = func() bool { return cfg.Operator.Current().Settings.UsageReads == "off" }
+		sshCfg.Services.Usage = usage
 	}
 	// The name the edge agent announces; an unreadable one leaves refusals
 	// unnamed.
@@ -683,7 +964,28 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Workspaces: workspaces,
 		Assistant:  s.assistant,
 		Memory:     mem,
+
+		MemberEvents: memberEvents,
 	}); err != nil {
+		return nil, err
+	}
+	if cfg.AssistantWake {
+		notify, _ := sshCfg.Services.Push.(*push.Service)
+		if notify == nil {
+			return nil, errors.New("assistant-wake needs the push service")
+		}
+		runner := assistant.WakeRunner{S: s.assistant}
+		if s.wake, err = wake.New(wake.Config{Store: s.db, Runner: runner, Agents: runner, Contexts: wakeContexts{s.db}, Notify: notify,
+			Eligible: memberEvents, Pack: assistant.WakePack(s.carry), Handled: picks.Handled, HeldSince: heldSince(s.db),
+			Limits: store.DefaultBudgetLimits}); err != nil {
+			return nil, err
+		}
+		sshCfg.Services.Wake = s.wake
+	}
+	if err = s.wireCarry(&sshCfg); err != nil {
+		return nil, err
+	}
+	if err = s.wireCarryEndpoint(cfg, &sshCfg.Services); err != nil {
 		return nil, err
 	}
 	rooms := sshCfg.Services.Rooms
@@ -729,10 +1031,13 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		}
 	}
 	if cfg.EdgeURL != "" {
-		if s.edge, err = newEdgeAgent(cfg, s.db, s.ssh); err != nil {
+		if s.edge, s.connector, err = newEdgeAgent(cfg, s.db, s.ssh); err != nil {
 			return nil, err
 		}
 		s.ssh.SetEdgeOwner(s.edge)
+	}
+	if s.lifecycle, err = newLifecycle(s, cfg); err != nil {
+		return nil, err
 	}
 	if cfg.WebPort != 0 {
 		if cfg.WebPort < 0 || cfg.WebPort > 65535 {
@@ -912,11 +1217,11 @@ func HostKeyPath(dataDir string) string {
 	return filepath.Join(dataDir, "ssh", "host_ed25519_key")
 }
 
-func newEdgeAgent(cfg Config, db *store.DB, sshSrv *sshd.Server) (*edgeagent.Agent, error) {
+func newEdgeAgent(cfg Config, db *store.DB, sshSrv *sshd.Server) (*edgeagent.Agent, sleepHolder, error) {
 	hostKey := sshSrv.HostKey()
 	origin, err := edgeproto.Origin(cfg.EdgeURL)
 	if err != nil {
-		return nil, fmt.Errorf("server: edge-url: %w", err)
+		return nil, nil, fmt.Errorf("server: edge-url: %w", err)
 	}
 	mcp, err := connector.New(connector.Config{
 		BaseURL: origin + edgeproto.MCPPath(edgeproto.ServerID(hostKey.PublicKey())),
@@ -925,12 +1230,21 @@ func newEdgeAgent(cfg Config, db *store.DB, sshSrv *sshd.Server) (*edgeagent.Age
 		KeyPath: filepath.Join(cfg.DataDir, "connector", "hmac.key"),
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	holds, _ := mcp.(sleepHolder)
+	if cfg.LifecycleSocket != "" {
+		mcp = heldHTTP{next: mcp, ssh: sshSrv}
 	}
 	// NewHostNames turns true when an update's trial start commits, and is
 	// true at once for a start known not to be one.
-	return edgeagent.New(edgeagent.Config{EdgeURL: cfg.EdgeURL, DataDir: cfg.DataDir, HostKey: hostKey, SSH: sshSrv,
-		HTTP: mcp, Committed: cfg.SelfUpdate.NewHostNames})
+	agentCfg := edgeagent.Config{EdgeURL: cfg.EdgeURL, DataDir: cfg.DataDir, HostKey: hostKey, SSH: sshSrv,
+		HTTP: mcp, Committed: cfg.SelfUpdate.NewHostNames}
+	if cfg.ProvisioningFile != "" {
+		agentCfg.FirstOwner = sshSrv.FirstOwner(cfg.ProvisioningFile)
+	}
+	agent, err := edgeagent.New(agentCfg)
+	return agent, holds, err
 }
 
 // Store is the server's persistence layer.
@@ -974,9 +1288,15 @@ func (s *Server) Run(ctx context.Context) error {
 	if err := s.adapters.Start(ctx); err != nil {
 		return errors.Join(fmt.Errorf("server: adapter manager: %w", err), s.Close())
 	}
+	if s.lifecycle != nil {
+		if err := s.lifecycle.Start(); err != nil {
+			return errors.Join(err, s.Close())
+		}
+	}
 	if err := s.startServices(ctx); err != nil {
 		return errors.Join(err, s.Close())
 	}
+	s.carryGit.Start(ctx)
 	// Before the Assistant resumes: a call it then makes is not one a
 	// restart cut off.
 	if _, err := s.db.UncertainDelegateActions(ctx, time.Now()); err != nil {
@@ -1007,8 +1327,16 @@ func (s *Server) Run(ctx context.Context) error {
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
 	var wg sync.WaitGroup
+	if s.usage != nil {
+		wg.Go(func() {
+			if err := s.usage.serve(runCtx, s.sched, s.rt); err != nil && runCtx.Err() == nil {
+				errc <- fmt.Errorf("server: usage metrics: %w", err)
+				cancel()
+			}
+		})
+	}
 	wg.Add(2)
 	if s.edge != nil {
 		// The agent never ends the server: it retries an unreachable
@@ -1016,6 +1344,15 @@ func (s *Server) Run(ctx context.Context) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			if s.lifecycle != nil {
+				// A connection the edge held for this start is not sent
+				// to a server that cannot serve it yet.
+				select {
+				case <-runCtx.Done():
+					return
+				case <-s.sched.RecoveryReady():
+				}
+			}
 			s.edge.Run(runCtx)
 		}()
 	}
@@ -1035,6 +1372,13 @@ func (s *Server) Run(ctx context.Context) error {
 		go func() {
 			defer wg.Done()
 			s.serveWeb(runCtx)
+		}()
+	}
+	if s.wake != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = s.wake.Run(runCtx)
 		}()
 	}
 	wg.Add(1)
@@ -1079,6 +1423,7 @@ func (s *Server) Run(ctx context.Context) error {
 			slog.Warn("server: compact stored overlap events; the next start resumes", "error", err)
 		}
 	}()
+	wg.Go(func() { s.showCarryRequests(runCtx) })
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -1095,7 +1440,14 @@ func (s *Server) Run(ctx context.Context) error {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		expireKnowledge(runCtx, s.db)
+		ticker := time.NewTicker(sweepInterval)
+		defer ticker.Stop()
+		sweep(runCtx, s.db, s.assistant, ticker.C, time.Now)
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		expireMemory(runCtx, s.db, s.prefs)
 	}()
 	go func() {
 		defer wg.Done()
@@ -1139,8 +1491,16 @@ func (s *Server) Close() error {
 				errs = append(errs, err)
 			}
 		}
+		if s.lifecycle != nil {
+			step("lifecycle socket", "open lifecycle requests to be answered", s.lifecycle.Close)
+		}
 		if s.pty != nil {
 			step("terminals", "every kept terminal's attachment to close and its transcript to be written", s.pty.Close)
+		}
+		// A request the assistant holds, such as a memory flush, ends
+		// before the transports wait for their handlers.
+		if s.assistant != nil {
+			s.assistant.BeginClose()
 		}
 		if s.web != nil {
 			step("dashboard listener", "open dashboard requests, for 5 seconds at most", s.web.Close)

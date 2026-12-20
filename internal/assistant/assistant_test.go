@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/present"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -29,6 +30,7 @@ type memStore struct {
 	rules         []store.AssistantRule
 	cards         []store.AssistantCard
 	queue         []store.AssistantQueueEntry
+	present.Store
 }
 
 func newMemStore() *memStore {
@@ -155,10 +157,34 @@ func (m *memStore) ResetAssistantSession(_ context.Context, id domain.MemberID) 
 		row = &store.AssistantSession{MemberID: id}
 		m.rows[id] = row
 	}
-	row.Agent, row.HarnessSessionID, row.DefaultModel, row.Temporary = "", "", "", false
+	row.Agent, row.HarnessSessionID, row.DefaultModel, row.Temporary, row.OutsideRead = "", "", "", false, false
 	row.Generation++
 	m.keys = map[string]bool{}
 	return row.Generation, nil
+}
+
+func (m *memStore) RaiseAssistantSeqFloor(_ context.Context, id domain.MemberID, seq int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row := m.rows[id]
+	if row == nil {
+		row = &store.AssistantSession{MemberID: id}
+		m.rows[id] = row
+	}
+	row.LastSeq = max(row.LastSeq, seq)
+	return nil
+}
+
+func (m *memStore) MarkAssistantOutsideRead(_ context.Context, id domain.MemberID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row := m.rows[id]
+	if row == nil {
+		row = &store.AssistantSession{MemberID: id}
+		m.rows[id] = row
+	}
+	row.OutsideRead = true
+	return nil
 }
 
 func (m *memStore) SetAssistantTemporary(_ context.Context, id domain.MemberID, temporary bool) error {
@@ -283,13 +309,16 @@ func TestResetStartsANewGeneration(t *testing.T) {
 	log(3)
 	viewer := Epoch(0, 0)
 	m.op.Lock()
-	err := s.resetLocked(t.Context(), m)
+	err := s.resetLocked(t.Context(), m, ReplaceNewConversation)
 	m.op.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, statErr := os.Stat(s.logPath("m1")); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("log after reset: %v", statErr)
+		t.Fatalf("log after reset: %v, want it removed", statErr)
+	}
+	if row, _ := db.GetAssistantSession(t.Context(), "m1"); row == nil || row.LastSeq != 3 {
+		t.Fatalf("stored floor after reset = %+v, want 3", row)
 	}
 	if !slices.Equal(host.discarded, []domain.MemberID{"m1"}) {
 		t.Fatalf("agent state discarded for %v, want m1", host.discarded)
@@ -297,9 +326,12 @@ func TestResetStartsANewGeneration(t *testing.T) {
 	if generation, _ := s.Generation(t.Context(), "m1"); generation != 1 {
 		t.Fatalf("generation = %d, want 1", generation)
 	}
+	if err = s.ensureLog(t.Context(), "m1"); err != nil {
+		t.Fatal(err)
+	}
 	log(5)
 
-	stale, err := s.Subscribe(t.Context(), "m1", 3, viewer)
+	stale, err := s.Subscribe(t.Context(), "m1", 6, viewer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +339,10 @@ func TestResetStartsANewGeneration(t *testing.T) {
 	if len(stale.Replay) != 5 || stale.Epoch/EpochStride != 2 || stale.Epoch == viewer {
 		t.Fatalf("viewer of the old conversation got %d items at epoch %d, want everything at a new epoch", len(stale.Replay), stale.Epoch)
 	}
-	current, err := s.Subscribe(t.Context(), "m1", 3, stale.Epoch)
+	if stale.Replay[0].Seq != 4 {
+		t.Fatalf("the new conversation starts at seq %d, want 4 after the old one's", stale.Replay[0].Seq)
+	}
+	current, err := s.Subscribe(t.Context(), "m1", 6, stale.Epoch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +391,7 @@ func TestLateEndExecLeavesNewerRowAlone(t *testing.T) {
 	}
 
 	db.rows["m1"] = &store.AssistantSession{MemberID: "m1", Generation: 1}
-	if err := s.endExec(old(), "m1"); err != nil {
+	if err := s.endExec(old(), s.member("m1")); err != nil {
 		t.Fatal(err)
 	}
 	if row := db.rows["m1"]; row.HarnessSessionID != "" || row.Agent != "" || row.Generation != 1 {
@@ -364,7 +399,7 @@ func TestLateEndExecLeavesNewerRowAlone(t *testing.T) {
 	}
 
 	db.rows["m1"] = &store.AssistantSession{MemberID: "m1", Agent: "claude", HarnessSessionID: "new", ExecIdentity: "NEW"}
-	if err := s.endExec(old(), "m1"); err != nil {
+	if err := s.endExec(old(), s.member("m1")); err != nil {
 		t.Fatal(err)
 	}
 	if row := db.rows["m1"]; row.ExecIdentity != "NEW" {
@@ -372,7 +407,7 @@ func TestLateEndExecLeavesNewerRowAlone(t *testing.T) {
 	}
 
 	db.rows["m1"] = &store.AssistantSession{MemberID: "m1", ExecIdentity: "OLD"}
-	if err := s.endExec(old(), "m1"); err != nil {
+	if err := s.endExec(old(), s.member("m1")); err != nil {
 		t.Fatal(err)
 	}
 	if row := db.rows["m1"]; row.ExecIdentity != "" {

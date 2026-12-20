@@ -3,6 +3,7 @@ package gitengine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,11 +16,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
-// endCheckout ends run as the end job does: the final commit, the publish
+// endCheckout ends run1 as the end job does: the final commit, the publish
 // and the check for work a commit cannot carry, whose errors keep the
 // checkout through its records, then the removal, which it returns.
-func endCheckout(t *testing.T, e *Engine, ctx context.Context, run domain.RunID) error {
+func endCheckout(t *testing.T, e *Engine, ctx context.Context) error {
 	t.Helper()
+	const run domain.RunID = "run1"
 	_, _ = e.CommitAll(ctx, run, "wip: a task", domain.GitIdentity{Name: "Member", Email: "member@example.com"}, nil)
 	_, _ = e.PublishRunBranch(context.WithoutCancel(ctx), run)
 	_ = e.CheckUncarried(context.WithoutCancel(ctx), run)
@@ -168,9 +170,9 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 				runCheckoutGit(t, checkout, "checkout", "-q", "-b", "side")
 				commitRandom(t, checkout, "side.bin", 100)
 				runCheckoutGit(t, checkout, "checkout", "-q", branch)
+				write(t, checkout, "work.txt", "work\n")
 				return t.Context()
 			},
-			kept: `local branch "side"`,
 		},
 		{
 			name: "a linked worktree",
@@ -180,6 +182,15 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 				return t.Context()
 			},
 			kept: `linked worktree "wt" has uncommitted files`,
+		},
+		{
+			name: "a linked worktree named like the server's prefix",
+			work: func(t *testing.T, checkout, _ string) context.Context {
+				runCheckoutGit(t, checkout, "worktree", "add", "-q", "--detach", "gitengine: draft")
+				write(t, filepath.Join(checkout, "gitengine: draft"), "draft.txt", "not committed\n")
+				return t.Context()
+			},
+			kept: `linked worktree "gitengine: draft" has uncommitted files`,
 		},
 		{
 			name: "a rebase in progress",
@@ -343,7 +354,7 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 				}
 			}
 			ctx := tc.work(t, checkout, repo)
-			err = endCheckout(t, e, ctx, "run1")
+			err = endCheckout(t, e, ctx)
 			_, statErr := os.Stat(checkout)
 			if tc.kept == "" {
 				if err != nil || !errors.Is(statErr, os.ErrNotExist) {
@@ -357,8 +368,10 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 			if !errors.Is(err, ErrCheckoutKept) || !strings.Contains(err.Error(), tc.kept) || statErr != nil {
 				t.Fatalf("removal = %v with the checkout's stat %v; want it kept, naming %q", err, statErr, tc.kept)
 			}
-			if f := FinalFailures(err); len(f) != 1 || f[0].Outcome != domain.PublishCheckoutKept || f[0].Branch != branch {
-				t.Fatalf("kept checkouts = %+v, want run1's on %s", f, branch)
+			if f := FinalFailures(err); len(f) != 1 || f[0].Outcome != domain.PublishCheckoutKept || f[0].Branch != branch ||
+				f[0].Failure == "" || strings.HasPrefix(f[0].Failure, "gitengine: ") || strings.Contains(f[0].Failure, ": gitengine: ") ||
+				strings.Contains(f[0].Failure, "keep the checkout of session") || tc.kept != ErrCheckoutKept.Error() && !strings.Contains(f[0].Failure, tc.kept) {
+				t.Fatalf("kept checkouts = %+v, want run1's on %s, with why in a person's words", f, branch)
 			}
 			if err = e.DiscardRunCheckout(t.Context(), "run1"); err != nil {
 				t.Fatal(err)
@@ -367,6 +380,72 @@ func TestACheckoutIsDeletedOnlyWhenRuleFivePasses(t *testing.T) {
 				t.Fatalf("the discarded checkout is still there: %v", statErr)
 			}
 		})
+	}
+}
+
+func TestSavedSquashHistorySurvivesReuse(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "preview", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitRandom(t, checkout, "preview", 32)
+	first := commitRandom(t, checkout, "fix", 32)
+	if _, err = e.PublishRunBranch(ctx, "run1"); err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, checkout, "switch", "-c", "next", "origin/main")
+	runCheckoutGit(t, checkout, "merge", "--squash", branch)
+	runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit", "-m", "squash preview")...)
+	runCheckoutGit(t, checkout, "push", repo, "HEAD:main")
+	commitRandom(t, checkout, "ports", 16)
+	if err = endCheckout(t, e, ctx); err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, repo, "reflog", "expire", "--expire=now", "--all")
+	runCheckoutGit(t, repo, "gc", "--prune=now")
+	if err = e.RestoreBranch(ctx, "ws1", "run1", SavedBranch{branch, first}, "recover/preview"); err != nil {
+		t.Fatal(err)
+	}
+	if got := runCheckoutGit(t, repo, "log", "-2", "--format=%s", "recover/preview"); got != "fix\npreview" {
+		t.Fatalf("squashed original history lost: %q", got)
+	}
+}
+
+func TestMissingSessionBranchDoesNotPreventSavingSideBranches(t *testing.T) {
+	e, _, repo := boundEngine(t)
+	ctx := t.Context()
+	checkout, branch, err := e.CreateRunCheckout(ctx, "ws1", "run1", "main", "removed", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCheckoutGit(t, checkout, "switch", "-c", "side")
+	tip := commitRandom(t, checkout, "draft", 20)
+	runCheckoutGit(t, checkout, "switch", branch)
+	runCheckoutGit(t, repo, "update-ref", "-d", "refs/heads/"+branch)
+	if err = e.CheckUncarried(ctx, "run1"); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.RemoveRunCheckout(ctx, "run1"); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := e.SavedBranches(ctx, "ws1", "run1"); err != nil || len(saved) != 1 || saved[0].Commit != tip {
+		t.Fatalf("saved = %+v, %v; want %s", saved, err, tip)
+	}
+}
+
+// A check that could not run keeps the checkout for the check's failure as
+// a person reads it, without the server's steps before it.
+func TestACheckThatDidNotRunKeepsItsFailureReadable(t *testing.T) {
+	e := &Engine{cfg: Config{CheckoutsDir: t.TempDir()}}
+	cut := fmt.Errorf("gitengine: %w: file .git/objects/3d/aa is cut short", ErrObjectsRefused)
+	if err := e.recordUncarried("run1", nil, fmt.Errorf("gitengine: checkout reader of session run1: gitengine: read checkout objects/3d: %w", cut)); err != nil {
+		t.Fatal(err)
+	}
+	want := "it holds work a commit cannot carry: the check for work a commit cannot carry did not run: the server refused an object of the checkout: file .git/objects/3d/aa is cut short"
+	if got := ReasonText(e.keptMarks("run1")); got != want {
+		t.Fatalf("the checkout is kept for %q, want %q", got, want)
 	}
 }
 
@@ -452,9 +531,8 @@ func TestADiffWatchForgetsWhyTheCheckoutWasKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runCheckoutGit(t, checkout, "checkout", "-q", "-b", "side")
-	commitRandom(t, checkout, "side.bin", 100)
-	runCheckoutGit(t, checkout, "checkout", "-q", "-")
+	runCheckoutGit(t, checkout, "rm", "file.txt")
+	runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "stash")...)
 	if err = e.CheckUncarried(t.Context(), "run1"); err != nil {
 		t.Fatal(err)
 	}
@@ -463,7 +541,7 @@ func TestADiffWatchForgetsWhyTheCheckoutWasKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = os.Stat(filepath.Join(store, uncarriedFile)); err != nil {
-		t.Fatalf("no record of the side branch: %v", err)
+		t.Fatalf("no record of the stash: %v", err)
 	}
 	if err = e.StartDiffWatch(t.Context(), "ws1", "run1"); err != nil {
 		t.Fatal(err)

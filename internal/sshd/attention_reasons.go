@@ -3,6 +3,8 @@ package sshd
 import (
 	"regexp"
 	"strings"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // These mirror web/src/lib/reasons.ts, which words the reasons
@@ -42,7 +44,7 @@ var plainReasons = []struct {
 	{regexp.MustCompile(`(?s)^enhanced session ended: (.*)$`), func(g []string) string { return "Agent disconnected: " + g[0] }},
 	{regexp.MustCompile(`(?s)^enhanced turn failed: (.*)$`), func(g []string) string { return "Turn failed: " + g[0] }},
 	{regexp.MustCompile(`(?s)^agent exited (-?\d+)(.*)$`), func(g []string) string { return "Agent exited with code " + g[0] + g[1] }},
-	{regexp.MustCompile(`(?s)^disk limit: (.*)$`), func(g []string) string { return "Sandbox removed at its disk limit: " + g[0] }},
+	{regexp.MustCompile(`(?s)^sandbox did not start: (.*)$`), func(g []string) string { return "Sandbox did not start: " + g[0] }},
 	{regexp.MustCompile(`^worker finished$`), func([]string) string { return "Subsession finished" }},
 	{regexp.MustCompile(`^closed$`), func([]string) string { return "Closed" }},
 	{regexp.MustCompile(`^killed$`), func([]string) string { return "Stopped" }},
@@ -76,6 +78,13 @@ func plainReason(reason string) string {
 		}
 	}
 	return reason
+}
+
+// carriedParentRefusal returns the refusal a subsession's failed launch
+// gives when its carried parent keeps it to starting as a carried session.
+func carriedParentRefusal(reason string) (string, bool) {
+	rest, ok := strings.CutPrefix(reason, "provisioning: ")
+	return rest, ok && strings.HasPrefix(rest, domain.CarriedParentReasonPrefix)
 }
 
 // waitBrokenPrefix mirrors waitBrokenReasonPrefix in

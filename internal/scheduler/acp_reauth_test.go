@@ -1,13 +1,16 @@
 package scheduler
 
 import (
+	"context"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
@@ -42,6 +45,102 @@ func TestEnhancedAuthRefusalRestartsTheAgentAndResendsTheTurn(t *testing.T) {
 		row, err := e.db.GetRun(t.Context(), run.ID)
 		return err == nil && !strings.HasPrefix(row.Reason, acpTurnFailedReason)
 	})
+}
+
+func TestClaudeProfileLostOnMailWake(t *testing.T) {
+	t.Parallel()
+	e, rt, sr := newSaveEnv(t, true, withServerBinary(fakeServerBinary(t, "test cli")))
+	coord, _ := withCoordination(t, e)
+	home := homeOf(t, e)
+	for rel, body := range consoleSignIns["profile"] {
+		writeHomeFile(t, home, rel, body)
+	}
+	run := e.launchClaudeACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "first answer", turnEnded("end_turn", 1))
+	conversation := e.sched.AgentConversation(run.ID)
+	e.sleepRun(t, run.ID)
+	for rel := range consoleSignIns["profile"] {
+		if err := os.Remove(home + "/" + rel); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for rel, body := range consoleSignIns["API key"] {
+		writeHomeFile(t, home, rel, body)
+	}
+	// Claude streams the error before refusing: the wake already returned
+	// success, so the replacement needs to be told it still owes the mail.
+	if err := e.sched.WakeEnhanced(t.Context(), run.ID, acpmock.PromptMissingProfile); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "the actual profile error", noticed("Prompt failed", "credentials/default.json: Error: ENOENT"))
+	waitFor(t, "Claude to resume the conversation", func() bool {
+		return len(rt.all()) == 2 && e.sched.AgentConversation(run.ID) == conversation && e.sched.IdleEnhanced(run.ID)
+	})
+	if sr.restores != 1 || startedAnew(rt) != 1 || !rt.all()[0].exited() {
+		t.Fatal("want one VM wake and a fresh agent in the original conversation")
+	}
+	if problem, _ := loginProblem(t, e); problem != "" {
+		t.Fatalf("the stale process blamed the new sign-in: %s", problem)
+	}
+	coord.mu.Lock()
+	wakes := slices.Clone(coord.refusedWakes)
+	coord.mu.Unlock()
+	if !slices.Equal(wakes, []domain.RunID{run.ID}) {
+		t.Fatalf("refused mail wakes = %v, want only %s", wakes, run.ID)
+	}
+	if err := e.sched.WakeEnhanced(t.Context(), run.ID, "say pong"); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "answer after restart", turnEnded("end_turn", 2))
+	if got := sentPrompts(t, rt.all()[1]); !slices.Equal(got, []string{"say pong"}) {
+		t.Fatalf("prompts to replacement = %q, want only the new wake", got)
+	}
+	if err := e.sched.WakeEnhanced(t.Context(), run.ID, acpmock.PromptMissingProfile); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the refusal at the restart limit", func() bool {
+		row, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && row.Status == domain.RunNeedsAttention && strings.HasPrefix(row.Reason, acpTurnFailedReason) &&
+			strings.HasSuffix(row.Reason, "Start a new session, or if Ada's Claude Code login is signed out, sign in: "+claudeSignIn)
+	})
+	coord.mu.Lock()
+	defer coord.mu.Unlock()
+	if len(rt.all()) != 2 || !slices.Equal(coord.refusedWakes, []domain.RunID{run.ID, run.ID}) {
+		t.Fatalf("want the second wake still owed without a restart: %v, %d agents", coord.refusedWakes, len(rt.all()))
+	}
+}
+
+func TestClaudeProfileFailureThenRefusedRestore(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t)
+	writeClaudeLogin(t, e, signedIn())
+	run := e.launchClaudeACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "first answer", turnEnded("end_turn", 1))
+	rt.fixture.RefuseSessions = true
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptMissingProfile}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the new agent's explicit refusal on the account", func() bool {
+		problem, blocks := loginProblem(t, e)
+		return problem == refusedProblem && !blocks
+	})
+}
+
+func TestClaudeSignInRestartKeepsTheChildsAnswer(t *testing.T) {
+	shortProvisionalGrace(t)
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "test cli")))
+	c, _ := withCoordination(t, e)
+	parent := e.launchACP(t, "")
+	c.remind = func(ctx context.Context, run domain.RunID, _ string) error {
+		_, err := e.sched.Inject(ctx, run, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptMissingProfile}, false, nil)
+		return err
+	}
+	child := launchChildRun(t, e, parent, "claude", domain.LaunchACP)
+	waitItems(t, e.sched, child.ID, "the sign-in restart", noticeTitled("Sign-in refused"))
+	waitFor(t, "the answer forwarded to the parent", func() bool { return len(c.provisionalReports()) > 0 })
+	if got := c.provisionalReports(); len(got) != 1 || got[0].run != child.ID || !strings.Contains(got[0].message, "pong") || strings.Contains(got[0].message, "credentials/") {
+		t.Fatalf("want only the child's answer, got %+v", got)
+	}
 }
 
 // When the restarted agent still finds no sign-in, the failure shows with

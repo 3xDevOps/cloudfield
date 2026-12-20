@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,14 +10,18 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -71,10 +76,30 @@ func (s *Scheduler) adoptLiveSidecar(r *domain.Run, sc sidecar) *supervised {
 // supervision. Runs recover concurrently, so one slow reconnect does not
 // hold up the others.
 func (s *Scheduler) recoverRuns(ctx context.Context) error {
+	// Before any transfer starts, both raw images and flatten directories
+	// left by the previous server are disposable.
+	scratch, listErr := os.ReadDir(s.cfg.StateDir)
+	if listErr != nil {
+		return fmt.Errorf("scheduler: list checkout scratch: %w", listErr)
+	}
+	for _, f := range scratch {
+		suffix, ok := strings.CutPrefix(f.Name(), ".park-")
+		if !ok {
+			continue
+		}
+		if _, err := strconv.ParseUint(suffix, 10, 32); err != nil {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(s.cfg.StateDir, f.Name())); err != nil {
+			return fmt.Errorf("scheduler: remove checkout scratch: %w", err)
+		}
+	}
 	if err := s.copyAgentCosts(ctx); err != nil {
 		return err
 	}
+	s.launchRows.Lock()
 	active, err := s.cfg.Store.ListActiveRuns(ctx)
+	s.launchRows.Unlock()
 	if err != nil {
 		return fmt.Errorf("scheduler: recovery: %w", err)
 	}
@@ -90,13 +115,23 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: reconnecting sessions", "sessions", len(active), "at_once", runRecoveryConcurrency)
 	}
+	left, err := s.readLeftHelpers(ctx)
+	if err != nil {
+		return fmt.Errorf("scheduler: recovery: %w", err)
+	}
+	beside := map[domain.RunID]bool{}
+	for _, slot := range left {
+		beside[slot.Run] = true
+	}
 	began := time.Now()
 	var (
 		wg        sync.WaitGroup
 		recovered atomic.Int64
 	)
 	slots := make(chan struct{}, runRecoveryConcurrency)
-	for _, r := range active {
+	// A helper is taken up once the session it runs beside is.
+	var helpers []*domain.Run
+	recoverRun := func(r *domain.Run) {
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
@@ -105,11 +140,27 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 			}
 			s.mu.Lock()
 			_, alreadySupervised := s.runs[r.ID]
+			launching := s.pending[r.ID] != nil
 			s.mu.Unlock()
-			if alreadySupervised {
+			if alreadySupervised || launching {
 				return
 			}
 			slog.Info("scheduler: recovery: session started", "run", r.ID)
+			if c := s.confiner(); c != nil {
+				conf, confined, confErr := c.Sandbox(ctx, r.ID)
+				if confErr != nil {
+					// A run ever marked stays confined until a start decides again.
+					slog.Warn("scheduler: recovery: read the session's confinement", "run", r.ID, "error", confErr)
+					if confined, confErr = c.EverMarked(ctx, r.ID); confErr != nil {
+						slog.Warn("scheduler: recovery: read whether the session was carried", "run", r.ID, "error", confErr)
+					}
+					conf = carry.Confinement{Confined: confined}
+				}
+				if confined {
+					s.recoveredConfined.Store(r.ID, conf)
+					defer s.recoveredConfined.Delete(r.ID)
+				}
+			}
 			start := time.Now()
 			if sc, err := s.readSidecar(r.ID); err == nil && sc.AsleepSince == nil && !s.sleepFrozen(ctx, r, sc) {
 				defer s.needGuest(runtime.ID(sc.ContainerID))()
@@ -124,7 +175,24 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 			recovered.Add(1)
 		})
 	}
+	for _, r := range active {
+		if beside[r.ID] {
+			helpers = append(helpers, r)
+			continue
+		}
+		recoverRun(r)
+	}
 	wg.Wait()
+	// Every session is there now: one that is not has no VM that runs.
+	s.mu.Lock()
+	s.leftHelpers = nil
+	s.mu.Unlock()
+	for _, r := range helpers {
+		recoverRun(r)
+	}
+	wg.Wait()
+	s.endLeftStarts(ctx, left)
+	s.askHeld(ctx, active)
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: sessions done", "sessions", recovered.Load(), "took", time.Since(began).Round(time.Millisecond))
 	}
@@ -137,6 +205,7 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 		}
 	}
 	s.mu.Unlock()
+	s.confirmPauses(ctx)
 	s.refreshActivities(ctx)
 	s.cleanupTerminalSidecars(ctx)
 	s.logDrain(s.cleanupTerminalCreationKeyContainers(ctx))
@@ -246,6 +315,7 @@ func (s *Scheduler) adoptTerminalSidecar(ctx context.Context, run domain.RunID) 
 	if err != nil {
 		return err
 	}
+	s.nameHelperHost(ctx, run, &sc)
 	var lookupErr error
 	if sc.DestroyPending && sc.ContainerID == "" {
 		cid, findErr := s.cfg.Runtime.FindByCreationKey(ctx, string(run))
@@ -469,7 +539,7 @@ func (s *Scheduler) finishDestroyPending(ctx context.Context, entry *supervised)
 	}
 	// The caller has confirmed evidence and runtime cleanup. Keep this owner
 	// installed until its release activity is durable in the cache pool.
-	s.touchRunCache(entry.memberID)
+	s.touchRunCache(entry.memberID, entry.runID, entry.workspaceID)
 	s.mu.Lock()
 	if s.runs[entry.runID] != entry || !entry.destroyPending {
 		s.mu.Unlock()
@@ -578,6 +648,7 @@ func (s *Scheduler) captureRecovery(ctx context.Context, run domain.RunID, outco
 // agent would keep mutating the checkout. A crash between Runtime.Create and
 // the sidecar write is reconciled through the container's creation key.
 func (s *Scheduler) recoverUnstarted(ctx context.Context, r *domain.Run) {
+	s.endLeftStart(ctx, r.ID)
 	var (
 		cid       runtime.ID
 		sc        sidecar
@@ -654,7 +725,7 @@ func (s *Scheduler) interrupt(ctx context.Context, r *domain.Run) {
 	s.mu.Lock()
 	fresh, err := s.cfg.Store.GetRun(ctx, r.ID)
 	if err == nil {
-		if fresh.Status.Terminal() || s.runs[r.ID] != nil {
+		if fresh.Status.Terminal() || s.runs[r.ID] != nil || s.pending[r.ID] != nil {
 			s.mu.Unlock()
 			return
 		}
@@ -688,7 +759,11 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 		return
 	}
 	sc, err := s.readSidecar(r.ID)
+	if err == nil {
+		s.nameHelperHost(ctx, r.ID, &sc)
+	}
 	if err != nil && (r.SandboxReleasedAt == nil || !os.IsNotExist(err)) {
+		s.endLeftStart(ctx, r.ID)
 		s.interrupt(ctx, r)
 		return
 	}
@@ -710,6 +785,10 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 		}
 		return
 	}
+	if sc.HelperHost != "" && sc.ContainerID != "" {
+		s.recoverHelper(ctx, r, sc)
+		return
+	}
 	// A session whose sandbox was confirmed gone, or was being built, stays
 	// open: it lost no sandbox under this restart.
 	if (r.SandboxReleasedAt != nil || sc.Starting != nil) && s.recoverNoSandbox(ctx, r, &sc) {
@@ -722,6 +801,9 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 		s.recoverUnstarted(ctx, r)
 		return
 	}
+	// The session's own sandbox started its agent: it has the files kept of
+	// its conversation, which a later sandbox must not go back to.
+	s.dropKeptConversation(r.ID)
 	// A move to another account the previous process did not finish. With
 	// the move's own container, the run is on the new account and an
 	// Enhanced session gets the continuation it is owed. With the old container on a row already
@@ -769,6 +851,9 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 		s.finishRecoveredExit(ctx, r, sc)
 		return
 	case errors.Is(inspectErr, runtime.ErrNotFound):
+		if !sc.KillRequested && !r.Spare && sc.AsleepSince == nil {
+			s.sandboxExit(ctx, s.entryFromSidecar(r, sc), -1)
+		}
 		s.didNotSurvive(ctx, r, cid)
 		return
 	case inspectErr == nil:
@@ -804,7 +889,27 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 // entryFromSidecar decides whether a report still counts: it drops the one
 // an older server armed on an interactive run.
 func (s *Scheduler) finishRecoveredExit(ctx context.Context, r *domain.Run, sc sidecar) {
-	if sc.ExitCode > 128 && !sc.KillRequested && sc.UsageLimit == "" && s.entryFromSidecar(r, sc).reported == "" {
+	if sc.ExitCode > 128 && !sc.KillRequested && sc.UsageLimit == "" {
+		entry := s.entryFromSidecar(r, sc)
+		if entry.reported != "" {
+			s.finalizeObservedExit(ctx, r, sc)
+			return
+		}
+		s.sandboxExit(ctx, entry, sc.ExitCode)
+		// Removed without a boot, the VM would take the work of the helpers
+		// beside its session with it: the end boots it and parks theirs.
+		if slots, err := s.helpersOf(ctx, r.ID); err != nil || len(slots) > 0 {
+			sc.Ending = &endIntent{
+				Kind: endKindEnding, Outcome: domain.RunInterrupted, Reason: fmt.Sprintf("server restarted: container exited %d", sc.ExitCode),
+				Prefix: commitPrefix(domain.RunInterrupted), Step: protocol.SandboxStepSave,
+			}
+			s.mu.Lock()
+			if s.runs[r.ID] == nil && s.pending[r.ID] == nil {
+				s.adoptEnding(r, sc)
+			}
+			s.mu.Unlock()
+			return
+		}
 		s.didNotSurvive(ctx, r, runtime.ID(sc.ContainerID))
 		return
 	}
@@ -1210,6 +1315,24 @@ func containerHome(env []string) string {
 	return ""
 }
 
+// recoveredConfinement is the stored confinement recovery read for run
+// when it is that of sandbox, the one the record names, or when it names
+// no sandbox, as for a run taken as confined because it was ever marked.
+func (s *Scheduler) recoveredConfinement(run domain.RunID, sandbox string) carry.Confinement {
+	if v, ok := s.recoveredConfined.Load(run); ok {
+		if c := v.(carry.Confinement); c.Sandbox == "" || sandbox != "" && string(c.Sandbox) == sandbox {
+			return c
+		}
+	}
+	return carry.Confinement{}
+}
+
+// parkedOnStop reports whether r is parked on a stop only a start of its
+// sandbox or agent ends.
+func parkedOnStop(r *domain.Run) bool {
+	return r.ParkedOn(domain.GuestStoppedReasonPrefix) || r.ParkedOn(domain.SandboxNotStartedReasonPrefix) || r.ParkedOn(domain.AgentNotRunningReasonPrefix)
+}
+
 func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	started := time.Now().UTC()
 	if r.StartedAt != nil {
@@ -1252,12 +1375,15 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 			reportedAt = reportedAt.Add(-reportFinishDeadline)
 		}
 	}
-	var relaunched, idleAt, turnStarted time.Time
+	var relaunched, idleAt, answeredAt, turnStarted time.Time
 	if sc.RelaunchedAt != nil {
 		relaunched = *sc.RelaunchedAt
 	}
 	if sc.IdleReportAt != nil {
 		idleAt = *sc.IdleReportAt
+	}
+	if sc.IdleAnsweredAt != nil {
+		answeredAt = *sc.IdleAnsweredAt
 	}
 	if sc.TurnStartedAt != nil {
 		turnStarted = *sc.TurnStartedAt
@@ -1266,6 +1392,10 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	if mode == "" {
 		mode = r.Mode
 	}
+	// A start over a shell, or a switch, runs the command it writes there
+	// before the swap, which the record may not follow.
+	next, _ := os.ReadFile(filepath.Join(sc.CoordDir, coordtransport.NextCommandName))
+	startedOnAppServer := r.Harness == "codex" && sc.CoordDir != "" && bytes.Contains(next, []byte("codex-app-server"))
 	// A mode switch writes the sidecar before the run row.
 	acp := r.ACP
 	if mode.Interactive() {
@@ -1282,14 +1412,22 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	}
 	// A crash can leave the shown sidecar durable before the parked row.
 	// Reapply that pending outcome, but never mark an already reviewed one unseen.
-	// A broken wait's reason, or the turnEndedReason of an outranked one,
-	// stands in for a shown wait, never for another outcome.
+	// A broken wait's reason, the turnEndedReason of an outranked one, or a
+	// stop the server wrote, stands in for a shown wait, never for another
+	// outcome: the stop outranks the wait until the session starts again.
 	shownWait, _, _ := cutWaiting(sc.IdleReason)
+	behindShown := sc.Stalled == domain.StallMessageBehindTurn && sc.StalledReason == r.Reason
 	if sc.IdleShown && (r.Status != domain.RunNeedsAttention ||
 		r.Reason != publicRunStatusReason(sc.IdleReason) &&
-			(shownWait == "" || !strings.HasPrefix(r.Reason, waitBrokenReasonPrefix) && r.Reason != turnEndedReason)) {
+			(shownWait == "" || !strings.HasPrefix(r.Reason, waitBrokenReasonPrefix) && !behindShown && r.Reason != turnEndedReason && !parkedOnStop(r))) {
 		sc.IdleShown = false
 	}
+	// An older server parked a session at its disk limit with the size it
+	// reached as its start error, which no start failed.
+	if r.Reason == domain.DiskLimitReasonPrefix+sc.StartError {
+		sc.StartError = ""
+	}
+	timed := seedTimed(s.timedOn(), r, sc, time.Now().UTC(), s.cfg.PollInterval)
 	var asleepSince, lastUsedSaved time.Time
 	if sc.AsleepSince != nil {
 		asleepSince = *sc.AsleepSince
@@ -1312,7 +1450,9 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	}
 	switch {
 	case stalled == domain.StallMessageBehindTurn:
-		parkedSince, behind = time.Time{}, strings.TrimPrefix(r.Reason, waitBrokenReasonPrefix)
+		// A release before this one wrote the reason with other words; it
+		// stands as stored while the stall lasts, so it is not told again.
+		parkedSince, behind = time.Time{}, r.Reason
 	case stalled == domain.StallOwedWake:
 		parkedSince, owed = time.Time{}, strings.TrimPrefix(r.Reason, waitBrokenReasonPrefix)
 	case r.StatusChangedAt != nil && r.StatusChangedAt.After(parkedSince):
@@ -1331,8 +1471,13 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	if acp {
 		inputRestored = maps.Clone(inputOpened)
 	}
+	var helper *helperSandbox
+	if sc.HelperHost != "" {
+		helper = &helperSandbox{host: sc.HelperHost, links: sc.HelperLinks}
+	}
 	return &supervised{
-		runID: r.ID,
+		runID:  r.ID,
+		helper: helper,
 		// Older sidecars have no workspace scope; the row is the source of truth.
 		workspaceID:    r.WorkspaceID,
 		containerID:    runtime.ID(sc.ContainerID),
@@ -1341,6 +1486,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		loginMember:    domain.MemberID(sc.LoginMember),
 		loginID:        sc.LoginID,
 		account:        r.Account(),
+		confined:       s.recoveredConfinement(r.ID, sc.ContainerID),
 		verifiedLogins: sc.VerifiedLogins,
 		restricted:     sc.Restricted,
 		// Reattaching makes a full-screen agent repaint; without the saved
@@ -1358,9 +1504,11 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		idleShown:           sc.IdleShown,
 		idleReportID:        sc.IdleReportID,
 		idleReportAt:        idleAt,
+		answeredAt:          answeredAt,
 		launchMode:          mode,
 		acp:                 acp,
-		appServer:           sc.AppServer,
+		appServer:           sc.AppServer || mode == domain.LaunchTUI && startedOnAppServer,
+		agentStartedAt:      sc.AgentStartedAt,
 		serverTurn:          sc.ServerTurn,
 		idleWake:            sc.IdleWake,
 		harness:             r.Harness,
@@ -1383,6 +1531,8 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		betweenTurns:       sc.BetweenTurns,
 		paused:             sc.Paused,
 		diskHeld:           sc.DiskHeld,
+		pauseNote:          sc.PauseNote,
+		pausing:            sc.PauseUnconfirmed,
 		memorySaved:        sc.MemorySaved,
 		killRequested:      sc.KillRequested,
 		destroyPending:     sc.DestroyPending,
@@ -1421,19 +1571,21 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		done:               make(chan struct{}),
 		starting:           sc.Starting,
 		startErr:           sc.StartError,
+		returnWaits:        sc.ReturnWaits,
 		// A record an older server wrote has no person's pause of its own,
 		// nor an end, whose freeze is no pause.
 		personPaused:  sc.PersonPaused || sc.Paused && sc.AsleepSince == nil && !sc.DiskHeld && sc.Ending == nil,
 		endedBefore:   sc.EndedBefore,
 		end:           sc.Ending,
 		finalizing:    sc.Ending != nil,
-		lastUsed:      seedLastUsed(r, sc),
+		lastUsed:      latest(seedLastUsed(r, sc), timed.Used),
+		timed:         timed,
 		lastUsedSaved: lastUsedSaved,
 		withdrawn:     sc.Withdrawn,
 		diskAdopted:   true,
 		diskNoticed:   sc.DiskNoticed,
+		diskFull:      sc.DiskFull,
 		diskAllowance: sc.DiskAllowance,
-		diskAtSleep:   sc.DiskAtSleep,
-		releasedFor:   sc.ReleasedFor,
+		helpers:       leftHelperSet(s.leftHelpers[r.ID]),
 	}
 }

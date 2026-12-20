@@ -21,7 +21,7 @@ func TestIntegrationSharedAccountBorrowsInstallationDocker(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedHome(t, ownerHome, map[string]string{
-		".claude/.credentials.json":             "grace-login",
+		".claude/.credentials.json":             defaultLoginFile,
 		".local/lib/node_modules/tool/index.js": "grace-lib",
 		".local/share/opencode/auth.json":       "grace-opencode-login",
 		".ssh/id_ed25519":                       "grace-ssh-key",
@@ -47,7 +47,7 @@ func TestIntegrationSharedAccountBorrowsInstallationDocker(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	shared := launchShareRun(t, e, docker, cli, e.member.ID, owner.ID, "borrowed install", "grace-login")
+	shared := launchShareRun(t, e, docker, cli, e.member.ID, owner.ID, "borrowed install", defaultLoginFile)
 	if out := e.pty.session(shared.run.ID).output(); !strings.Contains(out, "harness-path:/root/.aether/account/bin/claude") {
 		t.Fatalf("the session did not execute Grace's claude through the borrowed bin; pty output = %q", out)
 	}

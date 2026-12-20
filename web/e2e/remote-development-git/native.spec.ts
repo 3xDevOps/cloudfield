@@ -75,7 +75,7 @@ test('selected paths preserve unrelated staging, report index failure, and retai
     await exec('docker', ['exec', '-w', '/workspace', container, 'rm', '-f', '.git/index.lock'])
   }
 
-  await page.getByRole('tab', { name: '2 · Push and pull request' }).click()
+  await page.getByRole('tab', { name: 'Push' }).click()
   // The fields open by themselves only when no destination could be chosen.
   const change = page.getByRole('button', { name: 'Change destination' })
   if ((await change.getAttribute('aria-expanded')) !== 'true') await change.click()
@@ -99,6 +99,7 @@ test('selected paths preserve unrelated staging, report index failure, and retai
   await pr.getByLabel('PR base branch', { exact: true }).fill('main')
   await pr.getByLabel('PR head repository (owner/name)', { exact: true }).fill('fork-owner/repository')
   await pr.getByLabel('PR head branch', { exact: true }).fill('reviewed-native')
+  await page.getByRole('checkbox', { name: 'Open a pull request' }).check()
   await page.getByRole('button', { name: 'Discover existing PR' }).click()
   // The push outcome under the first sentence carries no alert; the lookup's failure is the only one.
   await expect(page.getByRole('region', { name: 'Destination' }).getByRole('alert')).toBeVisible()

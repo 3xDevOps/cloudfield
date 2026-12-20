@@ -31,6 +31,8 @@ type agentInput struct {
 	// writer that records them.
 	promptTag, steerTag string
 	promptTurn          int64
+	// written is Config.OnPromptWritten.
+	written func(turn int64, err error)
 }
 
 // keeperWriter is a keeper attachment: it records what a request delivers
@@ -85,6 +87,9 @@ func (in *agentInput) Write(p []byte) (int, error) {
 			in.unsent = nil
 		}
 		in.mu.Unlock()
+		if in.written != nil && method == acp.AgentMethodSessionPrompt {
+			in.written(turn, err)
+		}
 	}
 	return n, err
 }
@@ -144,55 +149,57 @@ func (g gatedReader) Read(p []byte) (int, error) {
 // answer to each session/prompt.
 func (c *Conn) relay(dst *io.PipeWriter, src io.Reader) {
 	br := bufio.NewReaderSize(src, 64<<10)
-	lineStart := true
-	var line []byte
+	defer func() { _ = dst.Close() }()
 	for {
-		chunk, err := br.ReadSlice('\n')
-		if len(chunk) > 0 {
-			ended := chunk[len(chunk)-1] == '\n'
-			if lineStart {
-				if cap(line) > 64<<10 {
-					line = nil
-				}
-				line = line[:0]
+		line, err := br.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			line = bytes.Clone(line)
+			for errors.Is(err, bufio.ErrBufferFull) && len(line) < 12<<20 {
+				var more []byte
+				more, err = br.ReadSlice('\n')
+				line = append(line, more...)
 			}
-			if len(line) < maxLine {
-				line = append(line, chunk...)
-			}
-			if ended {
-				// Before the SDK sees the request, whose handler takes its id.
-				c.noteRequest(line)
-			}
-			// Matched before the SDK sees the answer, which can start the
-			// next prompt.
-			answered := ended && lineStart && c.w.answersPrompt(chunk)
-			if answered {
-				c.answers.Add(1)
-			}
-			_, werr := dst.Write(chunk)
-			if werr == nil && answered {
-				_, werr = dst.Write(answeredLine)
-			}
-			if werr != nil {
-				_ = dst.CloseWithError(werr)
-				return
-			}
-			lineStart = ended
 		}
-		switch {
-		case errors.Is(err, bufio.ErrBufferFull):
-		case errors.Is(err, io.EOF):
-			_ = dst.Close()
-			return
-		case err != nil:
+		if err != nil && !errors.Is(err, io.EOF) {
 			_ = dst.CloseWithError(err)
 			return
 		}
+		if len(line) == 0 {
+			return
+		}
+		// An 8 MiB image fits in 12 MiB of JSON, but not in the SDK's
+		// 10 MiB scanner after base64 encoding. Only bridge notifications.
+		if len(line) > 10<<20 {
+			var msg struct {
+				rpcHead
+				Params json.RawMessage `json:"params"`
+			}
+			if json.Unmarshal(line, &msg) != nil || len(msg.ID) != 0 || msg.Method != acp.ClientMethodSessionUpdate {
+				_ = dst.CloseWithError(bufio.ErrTooLong)
+				return
+			}
+			select {
+			case c.largeUpdate <- msg.Params:
+			case <-c.rpc.Done():
+				return
+			}
+			line = []byte(`{"jsonrpc":"2.0","method":"` + c.largeMarker + `"}` + "\n")
+		}
+		c.noteRequest(line)
+		answered := c.w.answersPrompt(line)
+		if answered {
+			c.answers.Add(1)
+		}
+		if _, err = dst.Write(line); err != nil {
+			return
+		}
+		if answered {
+			if _, err = dst.Write(answeredLine); err != nil {
+				return
+			}
+		}
 	}
 }
-
-// maxLine is the longest line the SDK reads.
-const maxLine = 10 << 20
 
 // noteRequest records the JSON-RPC id of an agent request that waits for a
 // person, for its handler.

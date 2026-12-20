@@ -3702,6 +3702,1247 @@ ALTER TABLE questions ADD COLUMN answer_out_of_date INTEGER NOT NULL DEFAULT 0
 ALTER TABLE questions ADD COLUMN answer_checkout_observed_at INTEGER
 	CHECK ((answer_checkout_observed_at IS NULL) = (answer_checkout = ''));
 `,
+	// v169: Team requests, read receipts and personal participation settings.
+	// A recipient may be absent. Removing a member clears both directions.
+	`
+CREATE TABLE peer_request (
+	id                TEXT PRIMARY KEY,
+	workspace_id      TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	from_member       TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	to_member         TEXT NOT NULL CHECK (to_member <> from_member),
+	origin            TEXT NOT NULL CHECK (origin <> ''),
+	approval          TEXT NOT NULL DEFAULT '',
+	card_id           TEXT NOT NULL DEFAULT '',
+	kind              TEXT NOT NULL CHECK (kind IN ('working_on','owner_of','status','may_i','decision','preference','why','prefers','doing','hold','ask_person','fyi')),
+	effective_kind    TEXT NOT NULL CHECK (effective_kind IN (kind, 'ask_person')),
+	subject           TEXT NOT NULL CHECK (json_type(subject) = 'object' AND length(CAST(subject AS BLOB)) <= 1024),
+	topic_tag         TEXT NOT NULL CHECK (length(topic_tag) BETWEEN 1 AND 64 AND topic_tag NOT GLOB '*[^a-z0-9-]*'),
+	note              TEXT NOT NULL DEFAULT '' CHECK (length(CAST(note AS BLOB)) <= 280 AND (note = '' OR kind IN ('ask_person','fyi','why','prefers','doing'))),
+	idempotency_key   TEXT NOT NULL CHECK (length(CAST(idempotency_key AS BLOB)) BETWEEN 1 AND 256),
+	payload_hash      BLOB NOT NULL CHECK (length(payload_hash) = 32),
+	state             TEXT NOT NULL CHECK (state IN ('pending','answered','unavailable','passed_to_person','person_answered','declined','expired')),
+	answered_by       TEXT NOT NULL DEFAULT '' CHECK (answered_by IN ('','server','responder','person')),
+	created_at        INTEGER NOT NULL,
+	expires_at        INTEGER,
+	closed_at         INTEGER,
+	reuse_of          TEXT REFERENCES peer_request(id) ON DELETE CASCADE,
+	recipient_visible INTEGER NOT NULL DEFAULT 0 CHECK (recipient_visible IN (0,1)),
+	revoked           INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0,1)),
+	delivery_stopped  INTEGER NOT NULL DEFAULT 0 CHECK (delivery_stopped IN (0,1)),
+	UNIQUE (from_member, idempotency_key),
+	CHECK ((state IN ('pending','passed_to_person')) = (closed_at IS NULL)),
+	CHECK ((closed_at IS NULL) = (expires_at IS NOT NULL)),
+	CHECK (expires_at > created_at),
+	CHECK ((state = 'answered') = (answered_by IN ('server','responder'))),
+	CHECK ((state = 'person_answered') = (answered_by = 'person')),
+	CHECK (reuse_of IS NULL OR (state = 'answered' AND reuse_of <> id))
+);
+CREATE INDEX peer_request_sender ON peer_request(from_member, created_at);
+CREATE INDEX peer_request_origin ON peer_request(from_member, origin);
+CREATE INDEX peer_request_pair ON peer_request(from_member, to_member, topic_tag, created_at);
+CREATE INDEX peer_request_payload ON peer_request(from_member, payload_hash, created_at);
+CREATE INDEX peer_request_reuse ON peer_request(reuse_of) WHERE reuse_of IS NOT NULL;
+CREATE INDEX peer_request_recipient ON peer_request(to_member, created_at);
+CREATE INDEX peer_request_workspace ON peer_request(workspace_id);
+CREATE INDEX peer_request_due ON peer_request(expires_at) WHERE expires_at IS NOT NULL;
+CREATE INDEX peer_request_age ON peer_request(created_at);
+
+CREATE TABLE peer_answer (
+	request_id  TEXT PRIMARY KEY REFERENCES peer_request(id) ON DELETE CASCADE,
+	answer_kind TEXT NOT NULL,
+	facts       TEXT NOT NULL CHECK (json_type(facts) = 'object' AND length(CAST(facts AS BLOB)) <= 4096),
+	cites       TEXT NOT NULL CHECK (json_type(cites) = 'array' AND json_array_length(cites) <= 5),
+	observed_at INTEGER NOT NULL
+);
+
+CREATE TABLE peer_read (
+	request_id TEXT NOT NULL REFERENCES peer_request(id) ON DELETE CASCADE,
+	seq        INTEGER NOT NULL,
+	method     TEXT NOT NULL,
+	target     TEXT NOT NULL,
+	version    TEXT NOT NULL,
+	as_member  TEXT NOT NULL,
+	at         INTEGER NOT NULL,
+	PRIMARY KEY (request_id, seq)
+);
+CREATE INDEX peer_read_source ON peer_read(method, target, version);
+
+CREATE TABLE peer_hold (
+	id           TEXT PRIMARY KEY,
+	request_id   TEXT NOT NULL UNIQUE REFERENCES peer_request(id) ON DELETE CASCADE,
+	owner_member TEXT NOT NULL,
+	asker_member TEXT NOT NULL CHECK (asker_member <> owner_member),
+	workspace_id TEXT NOT NULL,
+	target       TEXT NOT NULL CHECK (json_type(target) = 'object'),
+	created_at   INTEGER NOT NULL,
+	until        INTEGER NOT NULL CHECK (until > created_at AND until - created_at <= 86400000000000),
+	state        TEXT NOT NULL CHECK (state IN ('active','lifted','expired')),
+	lifted_by    TEXT NOT NULL DEFAULT '' CHECK ((state = 'lifted') = (lifted_by <> ''))
+);
+CREATE TRIGGER peer_revoke AFTER UPDATE OF revoked ON peer_request WHEN NEW.revoked = 1 AND OLD.revoked = 0
+BEGIN
+	DELETE FROM peer_answer WHERE request_id = NEW.id;
+	UPDATE peer_request SET revoked = 1 WHERE reuse_of = NEW.id;
+END;
+
+CREATE TRIGGER peer_remove AFTER DELETE ON members
+BEGIN
+	DELETE FROM peer_request WHERE to_member = OLD.id;
+END;
+CREATE VIEW peer_scope AS
+	SELECT id AS request_id, workspace_id FROM peer_request
+	UNION ALL
+	SELECT r.request_id, x.workspace_id FROM peer_read r JOIN run_repos x ON x.run_id = r.target
+	WHERE r.method IN ('run.list','run.get','workspace.timeline');
+CREATE TRIGGER peer_leave AFTER DELETE ON workspace_grants
+WHEN NOT EXISTS (SELECT 1 FROM workspaces WHERE id=OLD.workspace_id AND owner_member_id=OLD.member_id)
+	AND NOT EXISTS (SELECT 1 FROM members WHERE id=OLD.member_id AND role='super_admin')
+BEGIN
+	UPDATE peer_request SET revoked = 1 WHERE OLD.member_id IN (from_member, to_member)
+		AND id IN (SELECT request_id FROM peer_scope WHERE workspace_id=OLD.workspace_id);
+END;
+CREATE TRIGGER peer_role AFTER UPDATE OF role,pending,merged_into ON members
+WHEN NEW.role = 'viewer' OR NEW.pending OR NEW.merged_into <> '' OR (OLD.role = 'super_admin' AND NEW.role <> OLD.role)
+BEGIN
+	UPDATE peer_request SET revoked = 1 WHERE OLD.id IN (from_member, to_member)
+		AND (NEW.role = 'viewer' OR NEW.pending OR NEW.merged_into <> '' OR EXISTS (
+			SELECT 1 FROM peer_scope s WHERE s.request_id = peer_request.id
+			AND NOT EXISTS (SELECT 1 FROM workspaces WHERE id = s.workspace_id AND owner_member_id = NEW.id)
+			AND NOT EXISTS (SELECT 1 FROM workspace_grants WHERE workspace_id = s.workspace_id AND member_id = NEW.id)
+		));
+END;
+
+CREATE TABLE peer_member_policy (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	enrolled_at INTEGER NOT NULL,
+	mode TEXT NOT NULL CHECK (mode IN ('automatic','ask','off')),
+	responder INTEGER NOT NULL CHECK (responder = 0 OR (responder = 1 AND mode = 'automatic')),
+	revision INTEGER NOT NULL CHECK (revision > 0),
+	PRIMARY KEY (member_id, workspace_id)
+);
+CREATE INDEX peer_member_workspace ON peer_member_policy(workspace_id);
+CREATE TABLE peer_workspace_policy (
+	workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+	enabled INTEGER NOT NULL CHECK (enabled IN (0,1)),
+	revision INTEGER NOT NULL CHECK (revision > 0)
+);
+CREATE TABLE peer_mute (
+	recipient TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	asker TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE CHECK (recipient <> asker),
+	muted INTEGER NOT NULL CHECK (muted IN (0,1)),
+	revision INTEGER NOT NULL CHECK (revision > 0),
+	PRIMARY KEY (recipient, asker)
+);
+CREATE INDEX peer_mute_asker ON peer_mute(asker);
+`,
+	`
+CREATE TABLE connections (
+	id TEXT PRIMARY KEY,
+	generation INTEGER NOT NULL CHECK (generation > 0),
+	label TEXT NOT NULL,
+	transport TEXT NOT NULL CHECK (transport IN ('http','stdio')),
+	endpoint TEXT NOT NULL,
+	runner_ref TEXT NOT NULL,
+	auth_kind TEXT NOT NULL CHECK (auth_kind IN ('oauth','bearer','none')),
+	oauth_mode TEXT NOT NULL,
+	oauth_digest TEXT NOT NULL,
+	disabled INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE connection_members (
+	connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	generation INTEGER NOT NULL,
+	epoch TEXT NOT NULL,
+	state TEXT NOT NULL CHECK (state IN ('active','needs_signin')),
+	list_revision INTEGER NOT NULL DEFAULT 0,
+	listed_at INTEGER,
+	PRIMARY KEY (connection_id, member_id)
+);
+CREATE INDEX connection_members_member ON connection_members(member_id);
+
+CREATE TABLE connection_tools (
+	connection_id TEXT NOT NULL,
+	member_id TEXT NOT NULL,
+	name TEXT NOT NULL,
+	pin TEXT NOT NULL,
+	tool_revision INTEGER NOT NULL,
+	PRIMARY KEY (connection_id, member_id, name),
+	FOREIGN KEY (connection_id, member_id) REFERENCES connection_members ON DELETE CASCADE
+);
+
+CREATE TABLE connection_reviews (
+	connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+	name TEXT NOT NULL,
+	pin TEXT NOT NULL,
+	generation INTEGER NOT NULL,
+	review_revision INTEGER NOT NULL CHECK (review_revision > 0),
+	class TEXT NOT NULL CHECK (class IN ('read','write')),
+	reviewed_by TEXT NOT NULL,
+	reviewed_at INTEGER NOT NULL,
+	PRIMARY KEY (connection_id, name, pin)
+);
+
+CREATE TABLE connection_review_requests (
+	id TEXT PRIMARY KEY,
+	connection_id TEXT NOT NULL,
+	member_id TEXT NOT NULL,
+	generation INTEGER NOT NULL,
+	epoch TEXT NOT NULL,
+	name TEXT NOT NULL,
+	tool_revision INTEGER NOT NULL,
+	pin TEXT NOT NULL,
+	descriptor BLOB NOT NULL CHECK (length(descriptor) BETWEEN 1 AND 1048576),
+	expires_at INTEGER NOT NULL,
+	UNIQUE (connection_id, member_id, name),
+	FOREIGN KEY (connection_id, member_id, name) REFERENCES connection_tools ON DELETE CASCADE
+);
+CREATE INDEX connection_requests_expiry ON connection_review_requests(expires_at);
+`,
+	// v171: the member's assistant conversation called a read behind
+	// assistant-access, which keeps a connector from asking in it whether
+	// the option is on or not (store/assistant.go); a reset clears it.
+	`
+ALTER TABLE assistant_sessions ADD COLUMN outside_read INTEGER NOT NULL DEFAULT 0;
+`,
+	// v172: a carried session's sandboxes and whether each was confined,
+	// the lifts of a tree's merge floor, the branches the server forwarded,
+	// what the git endpoint and socket refused, the requests a carried
+	// session raises to its person (store/carry.go), and what GitHub
+	// Actions may write in each repository (store/carry_ci.go).
+	`
+CREATE TABLE carry_sandboxes (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	run_id TEXT NOT NULL,
+	sandbox TEXT NOT NULL,
+	confined INTEGER NOT NULL CHECK (confined IN (0, 1)),
+	reason TEXT NOT NULL DEFAULT '',
+	started_at INTEGER NOT NULL
+);
+CREATE INDEX idx_carry_sandboxes_newest ON carry_sandboxes(run_id, started_at);
+CREATE TABLE carry_lifts (
+	member_id TEXT NOT NULL,
+	root_run_id TEXT NOT NULL,
+	lifted_at INTEGER NOT NULL,
+	lifted_by TEXT NOT NULL,
+	lifted_device TEXT NOT NULL,
+	undone_at INTEGER,
+	undone_by TEXT,
+	undone_device TEXT,
+	PRIMARY KEY (member_id, root_run_id, lifted_at)
+);
+CREATE TABLE carry_forwards (
+	run_id TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	branch TEXT NOT NULL,
+	repository TEXT NOT NULL,
+	head TEXT NOT NULL,
+	forwarded_at INTEGER NOT NULL,
+	PRIMARY KEY (run_id, workspace_id, branch)
+);
+CREATE TABLE carry_refusals (
+	id TEXT PRIMARY KEY,
+	run_id TEXT NOT NULL,
+	tree_root TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('ref', 'tag', 'delete', 'push_option', 'rewrite', 'stale',
+		'workflow', 'default_branch', 'foreign_branch', 'forge_refused', 'forge_unreachable',
+		'no_login', 'mail', 'memory', 'method')),
+	ref TEXT NOT NULL DEFAULT '',
+	old TEXT NOT NULL DEFAULT '',
+	new TEXT NOT NULL DEFAULT '',
+	message TEXT NOT NULL,
+	at INTEGER NOT NULL
+);
+CREATE INDEX idx_carry_refusals_tree ON carry_refusals(tree_root, at);
+CREATE TABLE carry_requests (
+	id TEXT PRIMARY KEY,
+	run_id TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('force_push', 'merge', 'github_login', 'publish', 'protected')),
+	ref TEXT NOT NULL DEFAULT '',
+	old TEXT NOT NULL DEFAULT '',
+	new TEXT NOT NULL DEFAULT '',
+	pr_number INTEGER NOT NULL DEFAULT 0,
+	repository TEXT NOT NULL DEFAULT '',
+	head TEXT NOT NULL DEFAULT '',
+	base TEXT NOT NULL DEFAULT '',
+	login TEXT NOT NULL DEFAULT '',
+	merge_method TEXT NOT NULL DEFAULT '',
+	state TEXT NOT NULL CHECK (state IN ('waiting', 'allowed', 'denied', 'withdrawn', 'done', 'failed')),
+	created_at INTEGER NOT NULL,
+	decided_at INTEGER,
+	decided_by TEXT,
+	decided_device TEXT,
+	result TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_carry_requests_run ON carry_requests(run_id, state);
+CREATE TABLE carry_repo_ci (
+	repository TEXT PRIMARY KEY,
+	workflow_default TEXT NOT NULL CHECK (workflow_default IN ('read', 'write', 'unknown')),
+	explicit_write INTEGER NOT NULL,
+	unparsed INTEGER NOT NULL,
+	base_commit TEXT NOT NULL,
+	read_by TEXT NOT NULL,
+	read_at INTEGER NOT NULL,
+	error TEXT NOT NULL DEFAULT '',
+	stated TEXT NOT NULL DEFAULT '' CHECK (stated IN ('', 'read', 'write')),
+	stated_by TEXT NOT NULL DEFAULT '',
+	stated_at INTEGER
+);
+`,
+	// v173: each member's Assistant memory
+	// (store/assistant_memory.go). Creates only; member_preferences stays
+	// the source of truth until -assistant-memory syncs it in.
+	`
+CREATE TABLE assistant_memory (
+	rowid           INTEGER PRIMARY KEY,
+	id              TEXT NOT NULL UNIQUE,
+	member_id       TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	kind            TEXT NOT NULL CHECK (kind IN ('rule','decision','lesson','procedure','context','promise','private')),
+	slug            TEXT NOT NULL CHECK (length(slug) BETWEEN 1 AND 48 AND slug NOT GLOB '*[^a-z0-9-]*'
+	                                    AND slug NOT GLOB '-*' AND slug NOT GLOB '*-'),
+	rule_id         TEXT UNIQUE CHECK (rule_id IS NULL OR kind = 'rule'),
+	workspace_id    TEXT,
+	share           TEXT NOT NULL DEFAULT 'mine' CHECK (share IN ('private','mine','shareable')),
+	state           TEXT NOT NULL CHECK (state IN ('active','superseded','retired','quarantined')),
+	written_by      TEXT NOT NULL CHECK (written_by IN ('person','assistant','server')),
+	source_kind     TEXT NOT NULL CHECK (source_kind IN ('message','question','card','grant','session','lookup','setup','import','settings','wake')),
+	source_ref      TEXT NOT NULL DEFAULT '',
+	pref_origin     TEXT NOT NULL DEFAULT '',
+	person_only     INTEGER NOT NULL DEFAULT 0 CHECK (person_only IN (0,1)),
+	trust           TEXT NOT NULL CHECK (trust IN ('person','server','own','team','outside')),
+	confirmed       INTEGER NOT NULL CHECK (confirmed IN (0,1)),
+	touched_private INTEGER NOT NULL DEFAULT 0 CHECK (touched_private IN (0,1)),
+	kept_at         INTEGER,
+	said_at         INTEGER,
+	reason          TEXT NOT NULL DEFAULT '' CHECK (length(CAST(reason AS BLOB)) <= 500),
+	reason_by       TEXT NOT NULL DEFAULT '' CHECK (reason_by IN ('','person','assistant')),
+	until_at        INTEGER,
+	until_event     TEXT CHECK (until_event IS NULL OR until_event GLOB 'session_ended:*' OR until_event GLOB 'session_merged:*'),
+	supersedes      TEXT NOT NULL DEFAULT '',
+	superseded_by   TEXT NOT NULL DEFAULT '',
+	version         INTEGER NOT NULL CHECK (version >= 1),
+	body            TEXT NOT NULL CHECK (length(CAST(body AS BLOB)) BETWEEN 1 AND 8192),
+	erase_on_edit   INTEGER NOT NULL DEFAULT 0 CHECK (erase_on_edit IN (0,1)),
+	use_count       INTEGER NOT NULL DEFAULT 0,
+	last_used_at    INTEGER,
+	created_at      INTEGER NOT NULL,
+	updated_at      INTEGER NOT NULL,
+	CHECK ((kind = 'private') = (share = 'private')),
+	CHECK (share <> 'shareable' OR (touched_private = 0 AND state = 'active' AND workspace_id IS NOT NULL AND person_only = 0)),
+	CHECK (state <> 'quarantined' OR trust IN ('team','outside')),
+	CHECK (trust NOT IN ('team','outside') OR state <> 'active' OR kept_at IS NOT NULL),
+	CHECK (kind <> 'rule' OR trust = 'person'),
+	CHECK (kind <> 'decision' OR written_by = 'server'),
+	CHECK (until_at IS NULL OR until_event IS NULL),
+	CHECK (reason = '' OR reason_by <> '')
+);
+CREATE UNIQUE INDEX idx_assistant_memory_active ON assistant_memory(member_id, kind, slug) WHERE state = 'active';
+CREATE UNIQUE INDEX idx_assistant_memory_quarantined ON assistant_memory(member_id, kind, slug) WHERE state = 'quarantined';
+CREATE UNIQUE INDEX idx_assistant_memory_pref_origin ON assistant_memory(pref_origin) WHERE pref_origin <> '' AND state <> 'superseded';
+CREATE INDEX idx_assistant_memory_member ON assistant_memory(member_id, state, kind, updated_at);
+CREATE INDEX idx_assistant_memory_until ON assistant_memory(until_at) WHERE until_at IS NOT NULL AND state = 'active';
+CREATE INDEX idx_assistant_memory_event ON assistant_memory(member_id) WHERE until_event IS NOT NULL AND state = 'active';
+
+CREATE TABLE assistant_memory_versions (
+	entry_id        TEXT NOT NULL REFERENCES assistant_memory(id) ON DELETE CASCADE,
+	version         INTEGER NOT NULL,
+	change          TEXT NOT NULL CHECK (change IN ('create','edit','retire','restore','keep','share','unshare','supersede','expire','off','on')),
+	body            TEXT NOT NULL,
+	reason          TEXT NOT NULL DEFAULT '',
+	reason_by       TEXT NOT NULL DEFAULT '',
+	state           TEXT NOT NULL,
+	share           TEXT NOT NULL,
+	written_by      TEXT NOT NULL,
+	source_kind     TEXT NOT NULL,
+	source_ref      TEXT NOT NULL DEFAULT '',
+	trust           TEXT NOT NULL,
+	touched_private INTEGER NOT NULL DEFAULT 0,
+	workspace_id    TEXT,
+	until_at        INTEGER,
+	until_event     TEXT,
+	changed_by      TEXT NOT NULL CHECK (changed_by IN ('person','assistant','server')),
+	device          TEXT NOT NULL DEFAULT '',
+	created_at      INTEGER NOT NULL,
+	PRIMARY KEY (entry_id, version)
+);
+CREATE INDEX idx_assistant_memory_versions_age ON assistant_memory_versions(created_at);
+
+CREATE VIRTUAL TABLE assistant_memory_fts USING fts5(slug, body, tokenize = 'porter unicode61');
+INSERT INTO assistant_memory_fts (assistant_memory_fts, rank) VALUES ('secure-delete', 1);
+CREATE TRIGGER assistant_memory_fts_insert AFTER INSERT ON assistant_memory BEGIN
+	INSERT INTO assistant_memory_fts (rowid, slug, body) VALUES (new.rowid, replace(new.slug, '-', ' '), new.body);
+END;
+CREATE TRIGGER assistant_memory_fts_update AFTER UPDATE OF slug, body ON assistant_memory BEGIN
+	DELETE FROM assistant_memory_fts WHERE rowid = old.rowid;
+	INSERT INTO assistant_memory_fts (rowid, slug, body) VALUES (new.rowid, replace(new.slug, '-', ' '), new.body);
+END;
+CREATE TRIGGER assistant_memory_fts_delete AFTER DELETE ON assistant_memory BEGIN
+	DELETE FROM assistant_memory_fts WHERE rowid = old.rowid;
+END;
+
+CREATE TABLE assistant_memory_purges (
+	entry_id   TEXT PRIMARY KEY,
+	member_id  TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	kind       TEXT NOT NULL,
+	rule_id    TEXT NOT NULL DEFAULT '',
+	why        TEXT NOT NULL CHECK (why IN ('forget','drop','replay')),
+	versions   INTEGER NOT NULL,
+	device     TEXT NOT NULL DEFAULT '',
+	purged_at  INTEGER NOT NULL
+);
+
+ALTER TABLE assistant_settings ADD COLUMN memory_history INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE assistant_sessions ADD COLUMN private_read_session TEXT NOT NULL DEFAULT '';
+ALTER TABLE assistant_sessions ADD COLUMN memory_read_session TEXT NOT NULL DEFAULT '';
+`,
+	// v174: a member's rules (store/member_rules.go) and what happened to
+	// each, holding no words so a Forget clears words from member_rules
+	// alone. workspace_id and work_id have no foreign key: a deleted
+	// workspace's rule keeps its scope, unreached. Times are Unix
+	// nanoseconds.
+	`
+CREATE TABLE member_rules (
+	id               TEXT PRIMARY KEY,
+	member_id        TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	workspace_id     TEXT,
+	work_id          TEXT,
+	entry_id         TEXT UNIQUE,
+	words            TEXT NOT NULL CHECK (length(words) <= 500),
+	source           TEXT NOT NULL CHECK (source IN ('message', 'setup', 'settings', 'import')),
+	source_ref       TEXT NOT NULL DEFAULT '',
+	said_at          INTEGER NOT NULL,
+	reason           TEXT NOT NULL DEFAULT '' CHECK (length(reason) <= 300),
+	reason_by        TEXT NOT NULL DEFAULT '' CHECK (reason_by IN ('', 'person', 'assistant')),
+	until_at         INTEGER,
+	until_event      TEXT CHECK (until_event IS NULL OR until_event GLOB 'session_ended:*' OR until_event GLOB 'session_merged:*'),
+	direction        TEXT NOT NULL CHECK (direction IN ('narrow', 'widen')),
+	enforcement      TEXT NOT NULL CHECK (enforcement IN ('enforced', 'judged')),
+	predicate        TEXT CHECK (predicate IS NULL OR json_valid(predicate)),
+	state            TEXT NOT NULL CHECK (state IN ('active', 'superseded', 'retired', 'off')),
+	ended_reason     TEXT NOT NULL DEFAULT '' CHECK (ended_reason IN ('', 'edit', 'off', 'undo', 'lapsed', 'lifted', 'forgotten')),
+	held             INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
+	left_out         INTEGER NOT NULL DEFAULT 0 CHECK (left_out IN (0, 1)),
+	supersedes       TEXT REFERENCES member_rules(id),
+	from_preference  INTEGER NOT NULL DEFAULT 0 CHECK (from_preference IN (0, 1)),
+	keeps_history    INTEGER NOT NULL DEFAULT 1 CHECK (keeps_history IN (0, 1)),
+	grant_id         TEXT,
+	grant_version    INTEGER,
+	confirmed_via    TEXT NOT NULL DEFAULT '',
+	confirmed_device TEXT NOT NULL DEFAULT '',
+	applied_count    INTEGER NOT NULL DEFAULT 0 CHECK (applied_count >= 0),
+	last_applied_at  INTEGER,
+	reviewed_at      INTEGER,
+	created_at       INTEGER NOT NULL,
+	changed_at       INTEGER NOT NULL,
+	CHECK (direction = 'narrow' OR enforcement = 'enforced'),
+	CHECK ((enforcement = 'enforced') = (predicate IS NOT NULL)),
+	CHECK (until_at IS NULL OR until_event IS NULL),
+	CHECK (direction = 'narrow' OR grant_id IS NOT NULL),
+	CHECK ((grant_id IS NULL) = (grant_version IS NULL)),
+	CHECK (held = 0 OR (direction = 'narrow' AND enforcement = 'enforced' AND words = '' AND reason = '' AND entry_id IS NULL)),
+	CHECK (held = 1 OR ended_reason = 'forgotten' OR (words <> '' AND entry_id IS NOT NULL)),
+	CHECK (CASE state WHEN 'active' THEN ended_reason = '' WHEN 'superseded' THEN ended_reason = 'edit'
+		WHEN 'off' THEN ended_reason = 'off' ELSE ended_reason IN ('undo', 'lapsed', 'lifted', 'forgotten') END),
+	FOREIGN KEY (grant_id, grant_version) REFERENCES delegate_grant_versions(grant_id, version) ON DELETE CASCADE
+);
+CREATE INDEX member_rules_gate ON member_rules(member_id, state, enforcement);
+CREATE INDEX member_rules_supersedes ON member_rules(supersedes);
+
+CREATE TABLE member_rule_events (
+	id        INTEGER PRIMARY KEY,
+	rule_id   TEXT NOT NULL REFERENCES member_rules(id) ON DELETE CASCADE,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	kind      TEXT NOT NULL CHECK (kind IN ('saved', 'edited', 'off', 'on', 'undone', 'lapsed', 'held', 'lifted', 'dismissed')),
+	at        INTEGER NOT NULL,
+	via       TEXT NOT NULL,
+	device    TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX member_rule_events_rule ON member_rule_events(rule_id, id);
+`,
+	// v175: the screens the Assistant asked to show its member
+	// (store/present.go). A refused row keeps its refusal for its key.
+	`
+CREATE TABLE present_requests (
+	id              TEXT PRIMARY KEY,
+	member_id       TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	workspace_id    TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	kind            TEXT NOT NULL CHECK (kind IN ('recommend', 'decide', 'order', 'rule', 'open')),
+	idempotency_key TEXT NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 128),
+	payload_hash    TEXT NOT NULL,
+	subject         TEXT NOT NULL,
+	reason          TEXT NOT NULL,
+	body            TEXT NOT NULL,
+	state           TEXT NOT NULL CHECK (state IN ('shown', 'parked', 'refused', 'withdrawn', 'closed')),
+	refusal         TEXT NOT NULL DEFAULT '',
+	refusal_limit   TEXT NOT NULL DEFAULT '',
+	question_id     TEXT,
+	origin          TEXT NOT NULL CHECK (origin IN ('conversation', 'wake')),
+	context_level   TEXT NOT NULL CHECK (context_level IN ('person', 'server', 'own', 'team', 'outside')),
+	item_seq        INTEGER,
+	created_at      INTEGER NOT NULL,
+	closed_at       INTEGER,
+	UNIQUE (member_id, idempotency_key),
+	CHECK ((state = 'refused') = (refusal <> ''))
+);
+CREATE INDEX idx_present_requests_hour ON present_requests(member_id, created_at);
+`,
+	// v176: the refusal of a checkout's objects that stopped the diff of
+	// one of a session's repositories, kept while the checkout is, and
+	// when its owner was told of it and last pushed; since is NULL while
+	// the diff is current. A kept checkout's row says when its owner was
+	// told (store/checkout_refusals.go); one kept before this version is
+	// told already, so only checkouts kept after the upgrade are pushed.
+	// Times are nanoseconds.
+	`
+CREATE TABLE run_checkout_refusals (
+	run_id    TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	repo_key  TEXT NOT NULL,
+	since     INTEGER,
+	error     TEXT NOT NULL DEFAULT '',
+	reported  TEXT NOT NULL DEFAULT '',
+	told_at   INTEGER,
+	pushed_at INTEGER,
+	PRIMARY KEY (run_id, repo_key)
+);
+ALTER TABLE run_publish_refusals ADD COLUMN told_at INTEGER;
+UPDATE run_publish_refusals SET told_at = updated_at WHERE outcome = 'checkout-kept';
+`,
+	// v177: the assistant cards a push joined to a summary or queued for
+	// the digest are recorded too, with own 0: a restarted server neither
+	// tells of them again nor withdraws a notification they never had.
+	`
+ALTER TABLE push_cards ADD COLUMN own INTEGER NOT NULL DEFAULT 1 CHECK (own IN (0, 1));
+`,
+	// v178: a rule request the person dismissed before saving it is kept
+	// as dismissed, without its words or reason (store/present.go).
+	`
+CREATE TABLE present_requests_v178 (
+	id              TEXT PRIMARY KEY,
+	member_id       TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	workspace_id    TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	kind            TEXT NOT NULL CHECK (kind IN ('recommend', 'decide', 'order', 'rule', 'open')),
+	idempotency_key TEXT NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 128),
+	payload_hash    TEXT NOT NULL,
+	subject         TEXT NOT NULL,
+	reason          TEXT NOT NULL,
+	body            TEXT NOT NULL,
+	state           TEXT NOT NULL CHECK (state IN ('shown', 'parked', 'refused', 'withdrawn', 'closed', 'dismissed')),
+	refusal         TEXT NOT NULL DEFAULT '',
+	refusal_limit   TEXT NOT NULL DEFAULT '',
+	question_id     TEXT,
+	origin          TEXT NOT NULL CHECK (origin IN ('conversation', 'wake')),
+	context_level   TEXT NOT NULL CHECK (context_level IN ('person', 'server', 'own', 'team', 'outside')),
+	item_seq        INTEGER,
+	created_at      INTEGER NOT NULL,
+	closed_at       INTEGER,
+	UNIQUE (member_id, idempotency_key),
+	CHECK ((state = 'refused') = (refusal <> ''))
+);
+INSERT INTO present_requests_v178 SELECT id, member_id, workspace_id, kind, idempotency_key, payload_hash, subject, reason, body,
+	state, refusal, refusal_limit, question_id, origin, context_level, item_seq, created_at, closed_at FROM present_requests;
+DROP TABLE present_requests;
+ALTER TABLE present_requests_v178 RENAME TO present_requests;
+CREATE INDEX idx_present_requests_hour ON present_requests(member_id, created_at);
+`,
+	// v179: the seq floor no new Assistant item log of a member starts
+	// below (store/assistant.go).
+	`
+ALTER TABLE assistant_sessions ADD COLUMN last_seq INTEGER NOT NULL DEFAULT 0;
+`,
+	// v180: what a member's Assistant did without a card, one row per
+	// counted thing so a repeat counts once (store/assistant_budget.go),
+	// and the notices a member was sent about it, at most one per topic a
+	// day.
+	`
+CREATE TABLE assistant_budget_charges (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	kind TEXT NOT NULL,
+	ref TEXT NOT NULL,
+	tree_root TEXT NOT NULL DEFAULT '',
+	at INTEGER NOT NULL,
+	PRIMARY KEY (member_id, kind, ref)
+);
+CREATE INDEX idx_assistant_budget_charges_window ON assistant_budget_charges(member_id, kind, at);
+CREATE TABLE assistant_wake_notices (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	topic TEXT NOT NULL,
+	sent_at INTEGER NOT NULL,
+	PRIMARY KEY (member_id, topic)
+);
+`,
+	// v181: each member event's session tree and the context level its
+	// text brings ('' for one recorded with wakes off); when a member first
+	// sent their Assistant a prompt, which enrols them for wakes, set now
+	// for a member with a sent prompt or a card already; and why a
+	// member's wakes are held (store/assistant_wake.go).
+	`
+ALTER TABLE member_events ADD COLUMN tree_root TEXT NOT NULL DEFAULT '';
+ALTER TABLE member_events ADD COLUMN level TEXT NOT NULL DEFAULT ''
+	CHECK (level IN ('', 'person', 'server', 'own', 'team', 'outside'));
+ALTER TABLE assistant_sessions ADD COLUMN first_prompt_at INTEGER;
+INSERT INTO assistant_sessions (member_id, agent, harness_session_id, first_prompt_at, updated_at)
+	SELECT m.id, '', '', unixepoch() * 1000000000, unixepoch() FROM members m
+	WHERE EXISTS (SELECT 1 FROM assistant_prompt_keys k WHERE k.member_id = m.id)
+		OR EXISTS (SELECT 1 FROM assistant_queue q WHERE q.member_id = m.id AND q.sent = 1)
+		OR EXISTS (SELECT 1 FROM assistant_cards c WHERE c.member_id = m.id)
+	ON CONFLICT (member_id) DO UPDATE SET first_prompt_at = excluded.first_prompt_at;
+CREATE TABLE assistant_wake_holds (
+	member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+	reason TEXT NOT NULL CHECK (reason IN ('signed_out', 'unsupported', 'usage_limit')),
+	agent TEXT NOT NULL,
+	error TEXT NOT NULL,
+	since INTEGER NOT NULL,
+	until INTEGER
+);
+`,
+	// v182: a member's wake batches are kept per session tree and context
+	// level, and a batch of events returned for a retry waits for
+	// not_before. assistant_wakes is the one record of each wake turn,
+	// keyed by its batch (store/assistant_wake.go): sent_at is set once its
+	// prompt was sent, and only then may it be running, done or stopped. A
+	// member event's missed_at is when it first went to the member without a
+	// pick, to the inbox or over budget, and stays when it is settled later.
+	`
+ALTER TABLE member_events ADD COLUMN missed_at INTEGER;
+UPDATE member_events SET missed_at = COALESCE(handled_at, created_at) WHERE state IN ('inbox', 'over_budget');
+CREATE TRIGGER member_events_missed_on_insert AFTER INSERT ON member_events
+WHEN NEW.state IN ('inbox', 'over_budget')
+BEGIN
+	UPDATE member_events SET missed_at = COALESCE(NEW.handled_at, NEW.created_at) WHERE id = NEW.id;
+END;
+CREATE TRIGGER member_events_missed_on_move AFTER UPDATE OF state ON member_events
+WHEN NEW.state IN ('inbox', 'over_budget') AND NEW.missed_at IS NULL
+BEGIN
+	UPDATE member_events SET missed_at = COALESCE(NEW.handled_at, NEW.created_at) WHERE id = NEW.id;
+END;
+DROP INDEX idx_wake_batches_open;
+ALTER TABLE wake_batches ADD COLUMN tree_root TEXT NOT NULL DEFAULT '';
+ALTER TABLE wake_batches ADD COLUMN level TEXT NOT NULL DEFAULT ''
+	CHECK (level IN ('', 'person', 'server', 'own', 'team', 'outside'));
+ALTER TABLE wake_batches ADD COLUMN not_before INTEGER;
+CREATE UNIQUE INDEX idx_wake_batches_open ON wake_batches(member_id, tree_root, level) WHERE state = 'open';
+CREATE INDEX idx_wake_batches_closed ON wake_batches(closed_at) WHERE state = 'closed';
+CREATE TABLE assistant_wakes (
+	batch_id TEXT PRIMARY KEY REFERENCES wake_batches(id) ON DELETE CASCADE,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	state TEXT NOT NULL CHECK (state IN ('claimed', 'starting', 'running', 'done', 'failed',
+		'cancelled', 'interrupted', 'over_budget', 'stopped', 'skipped')),
+	agent TEXT NOT NULL DEFAULT '',
+	exec_identity TEXT NOT NULL DEFAULT '',
+	claimed_at INTEGER NOT NULL,
+	started_at INTEGER,
+	sent_at INTEGER,
+	ended_at INTEGER,
+	ended TEXT NOT NULL DEFAULT '',
+	end_reason TEXT NOT NULL DEFAULT '',
+	error TEXT NOT NULL DEFAULT '',
+	reply TEXT NOT NULL DEFAULT '',
+	in_row INTEGER NOT NULL DEFAULT 0,
+	stopped_calls INTEGER NOT NULL DEFAULT 0,
+	tool_calls INTEGER NOT NULL DEFAULT 0,
+	prompt_bytes INTEGER NOT NULL DEFAULT 0,
+	tried TEXT NOT NULL DEFAULT '[]',
+	cards TEXT NOT NULL DEFAULT '[]',
+	seen_at INTEGER,
+	attempt INTEGER NOT NULL DEFAULT 0,
+	claim_seq INTEGER NOT NULL DEFAULT 0,
+	stop_state TEXT NOT NULL DEFAULT '' CHECK (stop_state IN ('', 'cancelled', 'stopped')),
+	stop_reason TEXT NOT NULL DEFAULT '',
+	CHECK ((state IN ('running', 'done', 'stopped')) = (sent_at IS NOT NULL) OR state IN ('cancelled', 'interrupted', 'failed'))
+);
+CREATE INDEX idx_assistant_wakes_member ON assistant_wakes(member_id, claimed_at);
+CREATE UNIQUE INDEX idx_assistant_wakes_live ON assistant_wakes(member_id) WHERE state IN ('starting', 'running');
+CREATE TABLE assistant_wake_pushes (
+	batch_id TEXT NOT NULL REFERENCES assistant_wakes(batch_id) ON DELETE CASCADE,
+	topic TEXT NOT NULL,
+	used INTEGER NOT NULL DEFAULT 0,
+	noticed_at INTEGER,
+	PRIMARY KEY (batch_id, topic)
+);
+CREATE TABLE assistant_wake_revokes (
+	member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+	seq INTEGER NOT NULL,
+	workspace TEXT NOT NULL
+);
+`,
+	// v183: where the text an Assistant context holds came from
+	// (store/context_level.go). A context is a conversation at one
+	// generation or one wake turn; level and read_level only drop (5
+	// person, 4 server, 3 own, 2 team, 1 outside), and read_level drops
+	// only for tool results and agent tool calls. trees are the own trees
+	// read, kept while level is own. A drop is the first input that brought
+	// a level down to a value. A tree mark is another member's control of,
+	// or words into, a session tree, a session's earlier owner, or a tree
+	// from before marks were kept; it is never removed.
+	`
+CREATE TABLE assistant_contexts (
+	id TEXT PRIMARY KEY,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	kind TEXT NOT NULL CHECK (kind IN ('conversation', 'wake')),
+	generation INTEGER,
+	wake_id TEXT,
+	level INTEGER NOT NULL CHECK (level BETWEEN 1 AND 5),
+	read_level INTEGER NOT NULL CHECK (read_level BETWEEN 1 AND 5),
+	trees TEXT NOT NULL DEFAULT '[]',
+	several INTEGER NOT NULL DEFAULT 0 CHECK (several IN (0, 1)),
+	created_at INTEGER NOT NULL,
+	ended_at INTEGER,
+	CHECK ((kind = 'conversation') = (generation IS NOT NULL)),
+	CHECK ((kind = 'wake') = (wake_id IS NOT NULL)),
+	CHECK (level = 3 OR (trees = '[]' AND several = 0)),
+	UNIQUE (member_id, generation),
+	UNIQUE (wake_id)
+);
+CREATE INDEX idx_assistant_contexts_open ON assistant_contexts(member_id) WHERE ended_at IS NULL;
+CREATE TABLE assistant_context_drops (
+	context_id TEXT NOT NULL REFERENCES assistant_contexts(id) ON DELETE CASCADE,
+	kind TEXT NOT NULL CHECK (kind IN ('level', 'read')),
+	level INTEGER NOT NULL CHECK (level BETWEEN 1 AND 4),
+	method TEXT NOT NULL,
+	ref TEXT NOT NULL,
+	at INTEGER NOT NULL,
+	PRIMARY KEY (context_id, kind, level)
+);
+CREATE TABLE context_tree_marks (
+	root_run_id TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('control', 'message', 'owner', 'upgrade')),
+	member_id TEXT NOT NULL,
+	at INTEGER NOT NULL,
+	PRIMARY KEY (root_run_id, kind, member_id)
+);
+INSERT OR IGNORE INTO context_tree_marks (root_run_id, kind, member_id, at)
+	SELECT COALESCE(c.root_run_id, r.id), 'upgrade', r.member_id, unixepoch() * 1000000000
+	FROM runs r LEFT JOIN run_children c ON c.run_id = r.id WHERE r.spare = 0;
+CREATE TRIGGER context_tree_mark_owner AFTER UPDATE OF member_id ON runs
+	WHEN OLD.member_id <> NEW.member_id BEGIN
+	INSERT OR IGNORE INTO context_tree_marks (root_run_id, kind, member_id, at)
+		VALUES (COALESCE((SELECT root_run_id FROM run_children WHERE run_id = NEW.id), NEW.id), 'owner', OLD.member_id,
+			unixepoch() * 1000000000);
+END;
+`,
+	// v184: what the Assistant did in wake turns (store/shadow.go). One
+	// pick row per item a wake handled, whose hidden draw is written once
+	// and never updated; one call row per call a wake made on it; dry-run
+	// verdicts per call, authority level and condition version. Agreement
+	// is same or different only for a person's answer, never a standing
+	// choice, at the version picked from, on an item not revealed before.
+	// A call is written only from a wake context of its member, on an item
+	// that is the member's in the same transaction; on an item that closed
+	// meanwhile it is revealed with that close there. A call keeps the
+	// item version it was made at, and a park the need it answers. A
+	// permission request's close is logged for its member, so a call
+	// recorded after it is revealed too.
+	`
+CREATE TABLE assistant_picks (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	item_key TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	run_id TEXT NOT NULL DEFAULT '',
+	tree_id TEXT NOT NULL DEFAULT '',
+	item_version INTEGER NOT NULL DEFAULT 0,
+	hidden INTEGER NOT NULL CHECK (hidden IN (0, 1)),
+	pick TEXT NOT NULL DEFAULT '',
+	reason TEXT NOT NULL DEFAULT '',
+	call_id TEXT NOT NULL,
+	revealed_at INTEGER,
+	closed_as TEXT NOT NULL DEFAULT '' CHECK (closed_as IN ('', 'answered', 'answered_late', 'answered_by_standing', 'overruled',
+		'defaulted', 'dismissed', 'withdrawn', 'superseded', 'cancelled', 'approved', 'declined', 'expired')),
+	answer TEXT NOT NULL DEFAULT '',
+	answer_actor TEXT NOT NULL DEFAULT '',
+	answer_voucher TEXT NOT NULL DEFAULT '',
+	answer_version INTEGER NOT NULL DEFAULT 0,
+	seen INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1)),
+	agreement TEXT NOT NULL DEFAULT '' CHECK (agreement IN ('', 'same', 'different', 'none')),
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL,
+	PRIMARY KEY (member_id, item_key),
+	CHECK ((revealed_at IS NULL) = (closed_as = '')),
+	CHECK ((revealed_at IS NULL) = (agreement = '')),
+	CHECK (item_key NOT LIKE 'call:%' OR hidden = 0),
+	CHECK (agreement NOT IN ('same', 'different') OR (answer_actor = 'person' AND answer_voucher NOT LIKE 'always:%'
+		AND answer_version = item_version AND seen = 0 AND item_key NOT LIKE 'call:%'
+		AND closed_as IN ('answered', 'answered_late')))
+);
+CREATE INDEX idx_assistant_picks_open ON assistant_picks(member_id) WHERE revealed_at IS NULL;
+CREATE INDEX idx_assistant_picks_agreement ON assistant_picks(member_id, hidden, agreement, updated_at);
+CREATE INDEX idx_assistant_picks_updated ON assistant_picks(member_id, updated_at, item_key);
+CREATE TABLE shadow_calls (
+	id TEXT PRIMARY KEY,
+	member_id TEXT NOT NULL,
+	item_key TEXT NOT NULL,
+	item_version INTEGER NOT NULL,
+	need TEXT NOT NULL DEFAULT '',
+	wake_id TEXT NOT NULL,
+	context_id TEXT NOT NULL,
+	context_level TEXT NOT NULL CHECK (context_level IN ('person', 'server', 'own', 'team', 'outside')),
+	context_trees TEXT NOT NULL DEFAULT '[]',
+	level_verdict TEXT NOT NULL CHECK (level_verdict IN ('none', 'card')),
+	method TEXT NOT NULL,
+	params TEXT NOT NULL CHECK (length(CAST(params AS BLOB)) <= 16384),
+	door TEXT NOT NULL CHECK (door IN ('pass', 'park', 'refuse', 'recorded')),
+	card_id TEXT NOT NULL DEFAULT '',
+	pick TEXT NOT NULL DEFAULT '',
+	reason TEXT NOT NULL DEFAULT '',
+	evidence TEXT NOT NULL DEFAULT '[]',
+	evidence_dropped INTEGER NOT NULL DEFAULT 0,
+	cites TEXT NOT NULL DEFAULT '[]',
+	cites_dropped INTEGER NOT NULL DEFAULT 0,
+	loaded TEXT NOT NULL DEFAULT '[]',
+	facts TEXT NOT NULL,
+	facts_version INTEGER NOT NULL,
+	created_at INTEGER NOT NULL,
+	CHECK ((door = 'park') = (need <> '')),
+	FOREIGN KEY (member_id, item_key) REFERENCES assistant_picks(member_id, item_key) ON DELETE CASCADE
+);
+CREATE INDEX idx_shadow_calls_member ON shadow_calls(member_id, created_at);
+CREATE INDEX idx_shadow_calls_wake ON shadow_calls(member_id, wake_id);
+CREATE TABLE shadow_verdicts (
+	call_id TEXT NOT NULL REFERENCES shadow_calls(id) ON DELETE CASCADE,
+	authority_level INTEGER NOT NULL CHECK (authority_level IN (1, 2, 3)),
+	condition TEXT NOT NULL,
+	condition_version INTEGER NOT NULL CHECK (condition_version >= 1),
+	verdict TEXT NOT NULL CHECK (verdict IN ('pass', 'card', 'park', 'refuse', 'unknown')),
+	reason TEXT NOT NULL,
+	floor_refused INTEGER NOT NULL DEFAULT 0 CHECK (floor_refused IN (0, 1)),
+	evaluated_at INTEGER NOT NULL,
+	CHECK (floor_refused = 0 OR verdict <> 'pass'),
+	PRIMARY KEY (call_id, authority_level, condition, condition_version)
+);
+CREATE TABLE shadow_item_closes (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	item_key TEXT NOT NULL,
+	closed_as TEXT NOT NULL,
+	answer TEXT NOT NULL,
+	answer_actor TEXT NOT NULL,
+	answer_voucher TEXT NOT NULL,
+	answer_version INTEGER NOT NULL,
+	closed_at INTEGER NOT NULL,
+	PRIMARY KEY (member_id, item_key)
+);
+`,
+	// v185: an audit entry written before its call ran, whose outcome is
+	// recorded after it (store/audit.go FinishAudit); 1 until then.
+	`
+ALTER TABLE audit ADD COLUMN pending INTEGER NOT NULL DEFAULT 0 CHECK (pending IN (0, 1));
+`,
+	// v186: when the member last saw their brief (store/assistant_brief.go),
+	// unix seconds; 0 when never.
+	`
+ALTER TABLE assistant_settings ADD COLUMN brief_seen_at INTEGER NOT NULL DEFAULT 0;
+`,
+	// v187: the hold turning the Assistant off writes
+	// (store/assistant_hold.go): held_since in unix seconds, NULL when
+	// nothing is held; hold_generation is raised by every hold write. Every
+	// member stored off starts held.
+	`
+ALTER TABLE assistant_settings ADD COLUMN held_since INTEGER;
+ALTER TABLE assistant_settings ADD COLUMN hold_generation INTEGER NOT NULL DEFAULT 0;
+UPDATE assistant_settings SET held_since = unixepoch(), hold_generation = 1 WHERE assistant_off = 1;
+`,
+	// v188: the assistant-sandbox and assistant-wake options the server
+	// last started with (store/context_level.go), so a start that changes
+	// either lowers every open Assistant context.
+	`
+CREATE TABLE assistant_context_options (
+	id      INTEGER PRIMARY KEY CHECK (id = 1),
+	sandbox INTEGER NOT NULL CHECK (sandbox IN (0, 1)),
+	wake    INTEGER NOT NULL CHECK (wake IN (0, 1))
+);
+`,
+	// v189: what kind of input first brought an Assistant context to its
+	// level (store/context_level.go): '' a read, 'error' a call's error
+	// reply.
+	`
+ALTER TABLE assistant_contexts ADD COLUMN level_cause TEXT NOT NULL DEFAULT '' CHECK (level_cause IN ('', 'error'));
+`,
+	// v190: on a person-trust entry that is not a rule, a reason stays
+	// only when the member wrote it, in every stored version too; a rule
+	// keeps the reason the member saved it with.
+	`
+UPDATE assistant_memory SET reason = '', reason_by = ''
+	WHERE kind <> 'rule' AND trust = 'person' AND reason_by <> 'person' AND (reason <> '' OR reason_by <> '');
+UPDATE assistant_memory_versions SET reason = '', reason_by = ''
+	WHERE trust = 'person' AND reason_by <> 'person' AND (reason <> '' OR reason_by <> '')
+	AND entry_id IN (SELECT id FROM assistant_memory WHERE kind <> 'rule');
+`,
+	// v191: the status_seq at which a run entered its current status, or
+	// its current reason while it needs attention (store/runs.go); a report
+	// recorded at a lower sequence number is moved past. 0 until the run's
+	// next status change, on rows from before it too, which moves no report
+	// past. A report not yet settled whose session changed status after it
+	// was recorded is settled here as a reading of the session settles it.
+	`
+ALTER TABLE runs ADD COLUMN status_changed_seq INTEGER NOT NULL DEFAULT 0;
+UPDATE member_events AS e SET state = 'handled', handled_at = unixepoch() * 1000000000, batch_id = NULL
+	WHERE state IN ('open', 'inbox', 'woken', 'over_budget') AND substr(need_key, 1, 7) = 'report:'
+	AND EXISTS (SELECT 1 FROM visible_runs sr WHERE sr.id = e.run_id AND sr.status_changed_at > e.created_at);
+`,
+	// v192: keep the checkout branch separate from the workspace backup.
+	`
+ALTER TABLE runs ADD COLUMN working_branch TEXT NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN start_pr TEXT NOT NULL DEFAULT '';
+ALTER TABLE run_repos ADD COLUMN working_branch TEXT NOT NULL DEFAULT '';
+ALTER TABLE launch_intents ADD COLUMN working_branch TEXT NOT NULL DEFAULT '';
+ALTER TABLE launch_intents ADD COLUMN start_pr TEXT NOT NULL DEFAULT '';
+`,
+	// v193: when the member asked again for an ended daily card, 0 before;
+	// set with the prompt that asks, so a card is asked again once, and
+	// the card that prompt asks again for.
+	`
+ALTER TABLE assistant_cards ADD COLUMN asked_again_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE assistant_queue ADD COLUMN ask_again TEXT NOT NULL DEFAULT '';
+`,
+	// v194: the level a member saved for their Assistant and every change
+	// to it (store/assistant_level.go), the level and rule that wrote a
+	// grant or ceiling version, and the Pauses of a workspace's or the
+	// server's Assistants (store/delegate_scope.go), and the classes each
+	// widening rule lifts (store/member_rule_widen.go).
+	`
+CREATE TABLE assistant_levels (
+	member_id      TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+	level          TEXT NOT NULL CHECK (level IN ('ask_everything', 'answer_routine', 'keep_moving', 'carry')),
+	accepted_steps TEXT NOT NULL DEFAULT '[]',
+	version        INTEGER NOT NULL CHECK (version >= 1),
+	updated_at     INTEGER NOT NULL
+);
+CREATE TABLE assistant_level_changes (
+	member_id  TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	version    INTEGER NOT NULL,
+	from_level TEXT NOT NULL CHECK (from_level IN ('', 'ask_everything', 'answer_routine', 'keep_moving', 'carry')),
+	to_level   TEXT NOT NULL CHECK (to_level IN ('ask_everything', 'answer_routine', 'keep_moving', 'carry')),
+	words      TEXT NOT NULL CHECK (length(words) <= 500),
+	source_ref TEXT NOT NULL,
+	via        TEXT NOT NULL,
+	device     TEXT NOT NULL DEFAULT '',
+	at         INTEGER NOT NULL,
+	PRIMARY KEY (member_id, version)
+);
+ALTER TABLE delegate_grant_versions ADD COLUMN level TEXT NOT NULL DEFAULT ''
+	CHECK (level IN ('', 'ask_everything', 'answer_routine', 'keep_moving', 'carry'));
+ALTER TABLE delegate_grant_versions ADD COLUMN level_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE delegate_grant_versions ADD COLUMN rule_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE delegate_ceilings ADD COLUMN level TEXT NOT NULL DEFAULT ''
+	CHECK (level IN ('', 'ask_everything', 'answer_routine', 'keep_moving', 'carry'));
+CREATE TABLE delegate_scope_pauses (
+	scope        TEXT PRIMARY KEY,
+	workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+	paused_at    INTEGER NOT NULL,
+	paused_by    TEXT NOT NULL,
+	via          TEXT NOT NULL,
+	device       TEXT NOT NULL DEFAULT '',
+	CHECK ((scope = 'server' AND workspace_id IS NULL) OR (workspace_id IS NOT NULL AND scope = 'workspace:' || workspace_id))
+);
+CREATE TABLE member_rule_widenings (
+	rule_id TEXT PRIMARY KEY REFERENCES member_rules(id) ON DELETE CASCADE,
+	classes TEXT NOT NULL CHECK (json_valid(classes) AND json_array_length(classes) > 0)
+);
+`,
+	// v195: each member's setup answers and how they were saved
+	// (store/assistant_setup.go).
+	`
+CREATE TABLE assistant_setup (
+	member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+	version INTEGER NOT NULL CHECK (version >= 1),
+	form_version INTEGER NOT NULL CHECK (form_version >= 1),
+	path TEXT NOT NULL CHECK (path IN ('new', 'existing')),
+	outcome TEXT NOT NULL CHECK (outcome IN ('shown', 'defaults', 'answered', 'card_shown', 'kept')),
+	merge TEXT NOT NULL DEFAULT 'unasked' CHECK (merge IN ('unasked', 'ask', 'yes')),
+	chips TEXT NOT NULL DEFAULT '[]',
+	rule_ids TEXT NOT NULL DEFAULT '{}',
+	wording TEXT NOT NULL CHECK (length(wording) <= 8192),
+	wording_digest TEXT NOT NULL,
+	offers INTEGER NOT NULL DEFAULT 0,
+	via TEXT NOT NULL,
+	device TEXT NOT NULL DEFAULT '',
+	taken_at INTEGER,
+	shown_at INTEGER NOT NULL,
+	answered_at INTEGER,
+	changed_at INTEGER NOT NULL,
+	CHECK ((outcome IN ('card_shown', 'kept')) = (taken_at IS NULL)),
+	CHECK (outcome <> 'answered' OR answered_at IS NOT NULL)
+);
+`,
+	// v196: a carried session's owner may be asked to start it as an
+	// ordinary session; the pushes of that request are counted, the
+	// first one a device took is timed, and a start it let through that
+	// failed keeps its error.
+	`
+CREATE TABLE carry_requests_v196 (
+	id TEXT PRIMARY KEY,
+	run_id TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('force_push', 'merge', 'github_login', 'publish', 'protected', 'unconfined_start')),
+	ref TEXT NOT NULL DEFAULT '',
+	old TEXT NOT NULL DEFAULT '',
+	new TEXT NOT NULL DEFAULT '',
+	pr_number INTEGER NOT NULL DEFAULT 0,
+	repository TEXT NOT NULL DEFAULT '',
+	head TEXT NOT NULL DEFAULT '',
+	base TEXT NOT NULL DEFAULT '',
+	login TEXT NOT NULL DEFAULT '',
+	merge_method TEXT NOT NULL DEFAULT '',
+	state TEXT NOT NULL CHECK (state IN ('waiting', 'allowed', 'denied', 'withdrawn', 'done', 'failed')),
+	created_at INTEGER NOT NULL,
+	decided_at INTEGER,
+	decided_by TEXT,
+	decided_device TEXT,
+	result TEXT NOT NULL DEFAULT '',
+	pushes INTEGER NOT NULL DEFAULT 0,
+	first_pushed_at INTEGER,
+	failed TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO carry_requests_v196 (id, run_id, workspace_id, kind, ref, old, new, pr_number, repository, head, base, login,
+	merge_method, state, created_at, decided_at, decided_by, decided_device, result) SELECT id, run_id, workspace_id, kind, ref, old, new, pr_number, repository, head, base, login,
+	merge_method, state, created_at, decided_at, decided_by, decided_device, result FROM carry_requests;
+DROP TABLE carry_requests;
+ALTER TABLE carry_requests_v196 RENAME TO carry_requests;
+CREATE INDEX idx_carry_requests_run ON carry_requests(run_id, state);
+`,
+	// v197: the session trees a member carries, the needs whose push waits
+	// for what the Assistant may answer, the proposals to carry more,
+	// the tree owner each session that wrote while carried wrote for, and
+	// when a start of a session was first held for its owner, and why it
+	// was last held.
+	`
+CREATE TABLE carried_trees (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	root_run_id TEXT NOT NULL,
+	workspace_id TEXT NOT NULL,
+	state TEXT NOT NULL CHECK (state IN ('carried', 'ask_first', 'taken_over')),
+	source TEXT NOT NULL CHECK (source IN ('launch', 'adopt', 'person', 'proposal')),
+	set_by TEXT NOT NULL,
+	set_device TEXT NOT NULL DEFAULT '',
+	set_at INTEGER NOT NULL,
+	grant_id TEXT,
+	grant_version INTEGER,
+	version INTEGER NOT NULL CHECK (version >= 1),
+	PRIMARY KEY (member_id, root_run_id),
+	CHECK ((grant_id IS NULL) = (grant_version IS NULL)),
+	CHECK (source = 'launch' OR set_device <> '')
+);
+CREATE INDEX idx_carried_trees_root ON carried_trees(root_run_id);
+CREATE TABLE carry_holds (
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	need_key TEXT NOT NULL,
+	run_id TEXT NOT NULL,
+	tree_root TEXT NOT NULL,
+	item_version INTEGER NOT NULL DEFAULT 0,
+	arose_at INTEGER NOT NULL,
+	claim_by INTEGER NOT NULL,
+	cap_at INTEGER NOT NULL,
+	until_at INTEGER NOT NULL,
+	state TEXT NOT NULL CHECK (state IN ('holding', 'released', 'closed')),
+	released_at INTEGER,
+	released_why TEXT NOT NULL DEFAULT '',
+	released_error TEXT NOT NULL DEFAULT '',
+	pushed_at INTEGER,
+	PRIMARY KEY (member_id, need_key),
+	CHECK ((state = 'released') = (released_at IS NOT NULL)),
+	CHECK (until_at <= cap_at AND claim_by <= cap_at)
+);
+CREATE INDEX idx_carry_holds_due ON carry_holds(until_at) WHERE state = 'holding';
+CREATE TABLE carry_proposals (
+	id TEXT PRIMARY KEY,
+	member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	key TEXT NOT NULL,
+	effect TEXT NOT NULL CHECK (effect IN ('carry_tree', 'rule_off')),
+	effect_ref TEXT NOT NULL,
+	beside_key TEXT NOT NULL,
+	streak INTEGER NOT NULL CHECK (streak >= 5),
+	state TEXT NOT NULL CHECK (state IN ('shown', 'accepted', 'kept_asking', 'withdrawn')),
+	created_at INTEGER NOT NULL,
+	answered_at INTEGER,
+	answered_device TEXT NOT NULL DEFAULT '',
+	version INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX idx_carry_proposals_member ON carry_proposals(member_id, created_at);
+CREATE UNIQUE INDEX idx_carry_proposals_open ON carry_proposals(member_id, key) WHERE state = 'shown';
+ALTER TABLE runs ADD COLUMN carried_writer TEXT;
+ALTER TABLE runs ADD COLUMN held_for_owner_at INTEGER;
+ALTER TABLE runs ADD COLUMN held_reason TEXT NOT NULL DEFAULT '';
+`,
+	// v198: the run a message relays a notice about, whose tree decides
+	// which agents read it; a watch's relay written before takes its
+	// watched run, or for a pull request the first run that recorded it.
+	// And the carried writer of a deleted parent session, kept for the
+	// task and purpose it gave its subsessions.
+	`ALTER TABLE run_messages ADD COLUMN source_run TEXT;
+ALTER TABLE run_children ADD COLUMN parent_writer TEXT;
+UPDATE run_messages SET source_run = (
+	SELECT COALESCE(w.run_id, (SELECT p.run_id FROM run_pull_requests p
+		WHERE lower(p.repo) = lower(w.repo) AND p.number = w.pr_number ORDER BY p.rowid LIMIT 1))
+	FROM watches w WHERE w.id = run_messages.correlation_id)
+WHERE source_run IS NULL AND from_run = to_run AND idempotency_key LIKE 'relay:%';`,
+	// v199: when a member first saved their setup with its defaults, its
+	// answers or their settings kept; no later save moves or clears it.
+	// Whether a waiting launch was asked for by its member in person. The
+	// existing branch a session was started to continue, as its launch gave
+	// it; for a session started before, its checkout branch where a person
+	// gave its branch at launch (a continued branch or a pull request is
+	// always such a launch), which may be one its agent switched to since.
+	`ALTER TABLE assistant_setup ADD COLUMN set_up_at INTEGER;
+ALTER TABLE launch_intents ADD COLUMN in_person INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE runs ADD COLUMN continued_branch TEXT NOT NULL DEFAULT '';
+UPDATE runs SET continued_branch = working_branch
+	WHERE working_branch <> '' AND (start_pr <> '' OR branch_source = 'launch');`,
+	// v200: quiet marks mail that starts no turn in its recipient. A limit
+	// episode is a session's time at one limit of one kind: limit_value is
+	// bytes of memory or thousandths of a vCPU, count how often the session
+	// hit it, notice_id the one message that told its agent.
+	`
+ALTER TABLE run_messages ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE limit_episodes (
+	run_id       TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+	kind         TEXT NOT NULL CHECK (kind IN ('memory', 'cpu')),
+	limit_value  INTEGER NOT NULL,
+	count        INTEGER NOT NULL,
+	first_at     INTEGER NOT NULL,
+	last_at      INTEGER NOT NULL,
+	notice_id    TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (run_id, kind, limit_value)
+) WITHOUT ROWID;
+`,
+	// v201: verified session recovery points.
+	`
+CREATE TABLE state_points (
+	run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	generation INTEGER NOT NULL,
+	captured_at INTEGER NOT NULL,
+	manifest BLOB NOT NULL CHECK(length(manifest) = 32),
+	point BLOB NOT NULL,
+	PRIMARY KEY (run_id, generation, captured_at)
+);
+`,
+	// v202: sessions the server's operator holds (store/run_holds.go).
+	`
+CREATE TABLE run_holds (
+	run_id   TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	source   TEXT NOT NULL CHECK (source IN ('provider', 'detector')),
+	reason   TEXT NOT NULL,
+	held_at  INTEGER NOT NULL,
+	froze    INTEGER NOT NULL,
+	revision INTEGER NOT NULL
+);
+`,
+	// v203: the settings of sessions awake at once (store/awake_settings.go).
+	// 0 in a column keeps what the server does without the setting.
+	`
+CREATE TABLE awake_settings (
+	id                   INTEGER PRIMARY KEY CHECK (id = 1),
+	max_awake_sessions   INTEGER NOT NULL DEFAULT 0 CHECK (max_awake_sessions >= 0),
+	max_waiting_starts   INTEGER NOT NULL DEFAULT 0 CHECK (max_waiting_starts >= 0),
+	start_wait_seconds   INTEGER NOT NULL DEFAULT 0 CHECK (start_wait_seconds >= 0),
+	cpu_floor_millis     INTEGER NOT NULL DEFAULT 0 CHECK (cpu_floor_millis >= 0),
+	host_reserve_millis  INTEGER NOT NULL DEFAULT 0 CHECK (host_reserve_millis >= 0),
+	session_slice_weight INTEGER NOT NULL DEFAULT 0 CHECK (session_slice_weight = 0 OR session_slice_weight BETWEEN 1 AND 10000),
+	max_spares           INTEGER NOT NULL DEFAULT 0 CHECK (max_spares >= 0),
+	start_brakes         INTEGER NOT NULL DEFAULT 0 CHECK (start_brakes IN (0, 1)),
+	slice_weight_before  INTEGER NOT NULL DEFAULT 0 CHECK (slice_weight_before >= 0)
+);
+`,
+	// v204: one controller records one team's usage. Session deletion
+	// must not rewrite the record or the totals it contributed to.
+	`
+CREATE TABLE usage_v1 (
+	id INTEGER PRIMARY KEY,
+	record BLOB NOT NULL,
+	digest BLOB NOT NULL
+);
+CREATE TABLE usage_awake (
+	run TEXT PRIMARY KEY,
+	member TEXT NOT NULL
+);
+CREATE TABLE usage_daily (
+	day INTEGER PRIMARY KEY,
+	through INTEGER NOT NULL,
+	awake INTEGER NOT NULL,
+	peak INTEGER NOT NULL,
+	session_ns INTEGER NOT NULL,
+	builders INTEGER NOT NULL,
+	controller_bytes INTEGER,
+	session_bytes INTEGER,
+	disk_partial INTEGER NOT NULL DEFAULT 0
+);
+`,
+	// v205: parked checkout images.
+	`
+CREATE TABLE parked_checkouts (
+	run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	checkout TEXT NOT NULL,
+	manifest BLOB NOT NULL CHECK(length(manifest) = 32),
+	park BLOB NOT NULL,
+	selected INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (run_id, checkout, manifest)
+);
+CREATE UNIQUE INDEX selected_park ON parked_checkouts(run_id, checkout) WHERE selected = 1;
+`,
+	// v206: helpers that run beside their session in its VM
+	// (store/helper_slots.go). A removed helper gives its place back.
+	`
+CREATE TABLE helper_slots (
+	run_id       TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	host_run_id  TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	generation   INTEGER NOT NULL,
+	incarnation  TEXT NOT NULL,
+	state        TEXT NOT NULL CHECK (state IN ('starting', 'placed', 'ending', 'removed')),
+	place        INTEGER CHECK (place >= 0),
+	head         TEXT NOT NULL DEFAULT '',
+	kept_ref     TEXT NOT NULL DEFAULT '',
+	left_behind  INTEGER NOT NULL DEFAULT 0,
+	created_at   INTEGER NOT NULL,
+	updated_at   INTEGER NOT NULL,
+	CHECK ((state = 'removed') = (place IS NULL)),
+	CHECK (run_id <> host_run_id)
+);
+CREATE UNIQUE INDEX helper_slots_place ON helper_slots (host_run_id, place) WHERE place IS NOT NULL;
+`,
+	// v207: the receipts of a stopped sandbox's captured work, one set per
+	// session (store/captures_linux.go).
+	`
+CREATE TABLE captured_work (
+	run_id     TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	checkout   TEXT NOT NULL,
+	kind       TEXT NOT NULL CHECK (kind IN ('tree', 'carry', 'state')),
+	generation INTEGER NOT NULL,
+	wake       INTEGER NOT NULL CHECK (wake > 0),
+	manifest   BLOB NOT NULL CHECK (length(manifest) = 32),
+	receipt    BLOB NOT NULL,
+	released   INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0, 1)),
+	PRIMARY KEY (run_id, checkout, kind)
+) WITHOUT ROWID;
+`,
+	// v208: membership revisions. An identity's revision is replaced in
+	// the statement that binds it, moves it to another member, or changes
+	// its member's role, approval or merge state, so it commits or rolls
+	// back with that write. A merge also replaces the revisions the
+	// surviving member already had. ADD COLUMN takes no random default: the
+	// insert trigger fills new rows and the UPDATE fills existing ones.
+	`
+ALTER TABLE member_identities ADD COLUMN revision TEXT NOT NULL DEFAULT '';
+UPDATE member_identities SET revision = lower(hex(randomblob(16)));
+CREATE TRIGGER membership_revision_bind AFTER INSERT ON member_identities
+BEGIN
+	UPDATE member_identities SET revision = lower(hex(randomblob(16)))
+		WHERE provider = NEW.provider AND subject = NEW.subject;
+END;
+CREATE TRIGGER membership_revision_rebind AFTER UPDATE OF provider, subject, member_id ON member_identities
+WHEN NEW.provider <> OLD.provider OR NEW.subject <> OLD.subject OR NEW.member_id <> OLD.member_id
+BEGIN
+	UPDATE member_identities SET revision = lower(hex(randomblob(16)))
+		WHERE provider = NEW.provider AND subject = NEW.subject;
+END;
+CREATE TRIGGER membership_revision_member AFTER UPDATE OF role, pending, merged_into ON members
+WHEN NEW.role <> OLD.role OR NEW.pending <> OLD.pending OR NEW.merged_into <> OLD.merged_into
+BEGIN
+	UPDATE member_identities SET revision = lower(hex(randomblob(16)))
+		WHERE member_id = NEW.id OR (NEW.merged_into <> OLD.merged_into AND member_id = NEW.merged_into);
+END;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

@@ -75,7 +75,7 @@ func commitOn(t *testing.T, repo, from, branch, file string) string {
 
 func (s endedSession) reopen(t *testing.T) ReopenedCheckout {
 	t.Helper()
-	got, err := s.e.ReopenRunCheckout(t.Context(), &s.run, map[domain.WorkspaceID]string{"ws1": "https://git.example.test/acme/app.git"}, false)
+	got, err := s.e.ReopenRunCheckout(t.Context(), &s.run, map[domain.WorkspaceID]string{"ws1": "https://git.example.test/acme/app.git"}, false, false, "")
 	if err != nil {
 		t.Fatalf("ReopenRunCheckout: %v", err)
 	}
@@ -165,6 +165,32 @@ func TestAReopenCutShortByACrashIsMadeAgain(t *testing.T) {
 		t.Fatalf("reopen after the crash = %+v, want a new checkout at the tip", got)
 	}
 	s.checkedOut(t, s.commit)
+}
+
+func TestReopenExcludesIntegratedUpstreamWork(t *testing.T) {
+	s := newEndedSession(t, "run-rebased")
+	s.reopen(t)
+	checkout := s.checkedOut(t, s.commit)
+	integrated := commitOn(t, s.repo, s.fork, "main", "upstream.txt")
+	runCheckoutGit(t, checkout, "fetch", s.repo, "main:refs/remotes/origin/main")
+	runCheckoutGit(t, checkout, "-c", "user.name=Agent", "-c", "user.email=agent@example.com", "rebase", "origin/main")
+	rebased := runCheckoutGit(t, checkout, "rev-parse", "HEAD")
+	if _, err := s.e.PublishRunBranch(t.Context(), s.run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.e.RemoveRunCheckout(t.Context(), s.run.ID); err != nil {
+		t.Fatal(err)
+	}
+	latest := commitOn(t, s.repo, integrated, "main", "later.txt")
+	s.reopen(t)
+	s.checkedOut(t, rebased)
+	if tip := s.e.upstreamTip(checkout, "main"); tip != latest {
+		t.Fatalf("origin/main = %s, want %s", tip, latest)
+	}
+	patch, err := s.e.RunPatch(t.Context(), s.run.ID, PatchRequest{})
+	if err != nil || patch.Base != integrated || !strings.Contains(patch.Text, "work.txt") || strings.Contains(patch.Text, "upstream.txt") {
+		t.Fatalf("reopened changes = %+v, %v; want only the session edit", patch, err)
+	}
 }
 
 func TestReopenOfAMovedBranchStartsAtItsNewTip(t *testing.T) {
@@ -262,7 +288,7 @@ func TestReopenTakesEveryRepositoryOrNone(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.run.Extras = []domain.RunRepo{{WorkspaceID: "ws1", Name: "extra", Branch: "bad..branch", BaseBranch: "main", BaseCommit: s.fork, Key: key}}
-	if _, err = s.e.ReopenRunCheckout(ctx, &s.run, nil, false); err == nil || !strings.Contains(err.Error(), `repo "extra"`) {
+	if _, err = s.e.ReopenRunCheckout(ctx, &s.run, nil, false, false, ""); err == nil || !strings.Contains(err.Error(), `repo "extra"`) {
 		t.Fatalf("ReopenRunCheckout with a bad extra branch = %v", err)
 	}
 	main, err := s.e.checkoutPath(s.run.ID)
@@ -273,7 +299,7 @@ func TestReopenTakesEveryRepositoryOrNone(t *testing.T) {
 		t.Errorf("a failed reopen left the main repository's new checkout: %v", err)
 	}
 	s.run.Extras[0].Branch = branch
-	got, err := s.e.ReopenRunCheckout(ctx, &s.run, nil, false)
+	got, err := s.e.ReopenRunCheckout(ctx, &s.run, nil, false, false, "")
 	if err != nil || len(got) != 2 || got[0].At != s.commit || got[1] != (ReopenedCheckout{Key: key, How: ReopenAtTip, Path: extra, At: s.fork}) {
 		t.Fatalf("ReopenRunCheckout = %+v, %v; want both repositories at their tips", got, err)
 	}
@@ -302,7 +328,7 @@ func TestReopenReusesACheckoutStillOnDisk(t *testing.T) {
 	}
 	commitOn(t, repo, fork, branch, "pushed.txt")
 	run := domain.Run{ID: "run-kept", WorkspaceID: "ws1", Branch: branch, BaseBranch: "main", BaseCommit: fork}
-	got, err := e.ReopenRunCheckout(ctx, &run, nil, false)
+	got, err := e.ReopenRunCheckout(ctx, &run, nil, false, false, "")
 	if err != nil || len(got) != 1 || got[0].How != ReopenReused {
 		t.Fatalf("ReopenRunCheckout = %+v, %v; want the checkout reused", got, err)
 	}
@@ -350,9 +376,9 @@ func TestDroppingAReopenRemovesWhatItMade(t *testing.T) {
 // fakeDisks records the prepared disk each checkout disk is cut over.
 type fakeDisks struct{ cut, kept []string }
 
-func (d *fakeDisks) NewCheckoutDisk(_ context.Context, key string, _ int64, _ func(context.Context) (uint64, error), _ func(context.Context, string) error, path string) error {
+func (d *fakeDisks) NewCheckoutDisk(_ context.Context, key string, _ int64, _ func(context.Context) (uint64, error), _ func(context.Context, string) error, path string) (string, error) {
 	d.cut = append(d.cut, key)
-	return os.WriteFile(path, nil, 0o600)
+	return "prepared:" + key, os.WriteFile(path, nil, 0o600)
 }
 
 func (d *fakeDisks) KeepCheckoutDisk(_ context.Context, _, _, key string, _ int64, _ func(context.Context) (uint64, error), _ func(context.Context, string) error) error {

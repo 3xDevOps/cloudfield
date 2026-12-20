@@ -414,6 +414,21 @@ func TestAnAddedLoginIsMountedByItsShape(t *testing.T) {
 	}
 }
 
+func TestClaudeShareSkipsMCPOnlyDefaultForAddedLogin(t *testing.T) {
+	t.Parallel()
+	e := newLoginShareEnv(t)
+	e.share(t)
+	writeHomeFile(t, e.ownerHome, claudeLogin, mcpOnly)
+	writeHomeFile(t, e.ownerHome, ".claude.json", `{"primaryApiKey":"fixture-key"}`)
+	work := e.addLogin(t, e.owner.ID, "lgn-work000000", "work", workLogin)
+	if got, err := e.sched.StartLogin(t.Context(), e.ws.ID, e.member.ID, e.owner.ID, "claude", domain.LaunchTUI, ""); err != nil || got != work.Login {
+		t.Fatalf("teammate starts on %q, %v; want the shared login %q", got, err, work.Login)
+	}
+	if got, err := e.sched.StartLogin(t.Context(), e.ws.ID, e.owner.ID, e.owner.ID, "claude", domain.LaunchTUI, ""); err != nil || got != "" {
+		t.Fatalf("owner starts on %q, %v; want the private Console login", got, err)
+	}
+}
+
 // A teammate whose shared logins are all signed out is told so, login by
 // login, rather than that the account is not shared.
 func TestATeammateIsToldWhyNoSharedLoginServes(t *testing.T) {
@@ -499,6 +514,8 @@ func TestALoginTurnedOffAfterAdmissionDoesNotStart(t *testing.T) {
 // Code in empty, so an image's ENV cannot fill them, and its plan refuses
 // the login when a workspace variable added after admission would pay.
 func TestAnAddedLoginSessionLeavesNoVariableToPay(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("ANTHROPIC_BASE_URL", "")
 	e := newLoginShareEnv(t)
 	e.sched.cfg.Secrets = secretstore.New(t.TempDir())
 	ctx := t.Context()

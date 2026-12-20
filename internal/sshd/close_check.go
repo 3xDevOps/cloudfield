@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -100,16 +101,17 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 	if err != nil {
 		return nil, false, rpcError(err)
 	}
-	deps, err := s.cfg.Store.CloseDependents(ctx, id, time.Now().Add(-recentMail))
+	deps, err := s.cfg.Store.CloseDependents(ctx, id, time.Now().Add(-recentMail), run.SuccessStands())
 	if err != nil {
 		return nil, false, rpcError(err)
 	}
 	known := map[domain.RunID]*domain.Run{id: run}
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, actor.ID))
 	var out []protocol.CloseWarning
 	if run.Protected {
 		out = append(out, protectedWarning)
 	}
-	work, merged, err := s.workWarnings(ctx, run, outcome)
+	work, merged, err := s.workWarnings(ctx, reads, run, outcome)
 	if err != nil {
 		return nil, false, rpcError(err)
 	}
@@ -122,13 +124,9 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 	}
 	tree := func(w domain.RunID) bool { return w == id || slices.Contains(deps.Children, w) }
 	out = append(out, s.awaitedWarnings(ctx, actor, known, slices.DeleteFunc(deps.Awaiting, tree))...)
-	if len(deps.Children) > 0 {
-		children, labels := s.visibleRuns(ctx, actor, known, deps.Children, true)
-		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningSubsessions, Count: len(deps.Children), RunIDs: children,
-			Detail: fmt.Sprintf("%d %s close with it: %s", len(deps.Children), plural(len(deps.Children), "subsession", "subsessions"), labels)})
-	}
 	// A subsession closes as its parent does, so what closing it would
 	// affect is part of this close.
+	var childOut []protocol.CloseWarning
 	for _, childID := range deps.Children {
 		child, read := known[childID]
 		if !read {
@@ -144,7 +142,7 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 		if err != nil {
 			return nil, false, rpcError(err)
 		}
-		childWork, _, err := s.workWarnings(ctx, child, outcome)
+		childWork, _, err := s.workWarnings(ctx, reads, child, outcome)
 		if err != nil {
 			return nil, false, rpcError(err)
 		}
@@ -153,15 +151,25 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 		}
 		for _, w := range append(childWork, s.awaitedWarnings(ctx, actor, known, slices.DeleteFunc(waiters, tree))...) {
 			w.Subsession = string(childID)
-			out = append(out, w)
+			childOut = append(childOut, w)
 		}
 	}
-	return out, merged, nil
+	// Count names the open subsessions; an ended one is listed for the
+	// warnings of its own that close with the parent.
+	listed := slices.DeleteFunc(slices.Clone(deps.Children), func(c domain.RunID) bool {
+		return !slices.Contains(deps.Live, c) && !slices.ContainsFunc(childOut, func(w protocol.CloseWarning) bool { return w.Subsession == string(c) })
+	})
+	if len(listed) > 0 {
+		children, labels := s.visibleRuns(ctx, actor, known, listed, true)
+		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningSubsessions, Count: len(deps.Live), RunIDs: children,
+			Detail: fmt.Sprintf("%d %s close with it: %s", len(listed), plural(len(listed), "subsession", "subsessions"), labels)})
+	}
+	return append(out, childOut...), merged, nil
 }
 
 // workWarnings reads recorded pull request states as last observed; it
 // never asks GitHub, so a 50-run check stays fast.
-func (s *Server) workWarnings(ctx context.Context, run *domain.Run, outcome domain.RunStatus) ([]protocol.CloseWarning, bool, error) {
+func (s *Server) workWarnings(ctx context.Context, reads *carry.Reads, run *domain.Run, outcome domain.RunStatus) ([]protocol.CloseWarning, bool, error) {
 	prs, err := s.cfg.Store.RunPullRequests(ctx, run.ID)
 	if err != nil {
 		return nil, false, err
@@ -178,9 +186,14 @@ func (s *Server) workWarnings(ctx context.Context, run *domain.Run, outcome doma
 			Detail: fmt.Sprintf("Pull request %s#%d was %s, not merged, when Cloudfield last checked %s", pr.Repository, pr.Number, pr.State, observed)})
 	}
 	merged := s.workMerged(ctx, run, prs, true)
+	branch, _ := reads.Branch(ctx, run.ID, run.Branch, run.BranchSource)
+	base := reads.Base(ctx, run.ParentRunID, run.BaseBranch, run.BaseSource)
 	if outcome != domain.RunMerged && run.Status != domain.RunMerged && run.LastCommit != "" && run.LastCommit != run.BaseCommit && !open && !merged {
-		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningUnmergedWork,
-			Detail: "Commits on " + run.Branch + " are not merged into " + cmp.Or(run.BaseBranch, "its base branch")})
+		detail := "Commits on " + cmp.Or(branch, "its branch") + " are not merged into " + cmp.Or(base, "its base branch")
+		if working := run.WorkingBranch; working != "" && reads.Line(ctx, run.ID) == "" {
+			detail = "Merge not confirmed for work on " + working + ". Cloudfield backup: " + cmp.Or(branch, "its branch")
+		}
+		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningUnmergedWork, Detail: detail})
 	}
 	return out, merged, nil
 }
@@ -206,13 +219,21 @@ const (
 
 type landedByKey struct{}
 
+// fetchlessKey marks a check that only reads what the server holds, as a
+// card's does: it fetches no base branch.
+type fetchlessKey struct{}
+
 // workMerged reports that run's base branch holds its last commit's
-// changes, however they got there, or that a merged pull request recorded
-// for its own repository merged after that commit. With refresh, a base
+// changes, however they got there, or that a pull request for the session's
+// own branch merged after that commit. With refresh, a base
 // branch that does not hold them is fetched and read again. A repository
 // that cannot be read in time, or at all, leaves the work not merged.
 func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.RunPullRequest, refresh bool) bool {
-	if slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
+	refresh = refresh && ctx.Value(fetchlessKey{}) == nil
+	// On a shared branch someone else can merge the PR while the session's
+	// latest commit exists only on its backup. The recorded PR has no head
+	// SHA, so require independent evidence from the base branch below.
+	if run.StartPR == nil && run.WorkingBranch == "" && slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
 		return pr.RepoWorkspace == "" && pr.State == "merged" && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
 	}) {
 		return true
@@ -296,6 +317,7 @@ func (s *Server) awaitedWarnings(ctx context.Context, actor permissions.Actor, k
 // was deleted and is left out.
 func (s *Server) visibleRuns(ctx context.Context, actor permissions.Actor, known map[domain.RunID]*domain.Run, ids []domain.RunID, queued bool) ([]string, string) {
 	visible, labels := []string{}, []string{}
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, actor.ID))
 	for _, id := range ids {
 		r, read := known[id]
 		if !read {
@@ -315,7 +337,8 @@ func (s *Server) visibleRuns(ctx context.Context, actor permissions.Actor, known
 		case r == nil || !reachesRun(actor, r):
 			continue
 		case r.Title != "":
-			label += " (" + r.Title + ")"
+			title, _ := reads.Title(ctx, r.ID, r.Title)
+			label += " (" + title + ")"
 		}
 		visible, labels = append(visible, string(id)), append(labels, label)
 	}
@@ -334,8 +357,8 @@ func plural(n int, one, many string) string {
 
 // archiveHolds refuses to archive a completed session whose result still
 // awaits review, which would hide a standing need, or that still holds work a
-// close would warn about: live subsessions, a pull request not merged, or
-// sessions waiting on it. A Final session was closed past those warnings
+// close would interrupt: live subsessions or sessions waiting on it.
+// Archiving a session has no effect on its PRs. A Final session was closed past those warnings
 // already. The check runs before SetArchived takes its lock, so work that
 // appears in between is not seen.
 func (s *Server) archiveHolds(ctx context.Context, member domain.MemberID, id domain.RunID) *protocol.Error {
@@ -371,7 +394,7 @@ func (s *Server) archiveHolds(ctx context.Context, member domain.MemberID, id do
 
 func archiveHolding(kind string) bool {
 	switch kind {
-	case protocol.CloseWarningSubsessions, protocol.CloseWarningPullRequest, protocol.CloseWarningAwaited:
+	case protocol.CloseWarningSubsessions, protocol.CloseWarningAwaited:
 		return true
 	}
 	return false

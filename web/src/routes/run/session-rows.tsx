@@ -1,10 +1,12 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
+import { ScreenStep } from '@/components/assistant/screens/screen-step'
 import { MessageRow as AgentMessage } from '@/components/messages/message-row'
 import { MessageAttachments } from '@/components/messages/message-images'
 import { DecisionButtons, type DecisionAnswers } from '@/components/decision-buttons'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
+import { ChatImage } from '@/components/ui/chat-image'
 import { CopyButton } from '@/components/ui/copy-button'
 import { LinkedText, Markdown } from '@/components/ui/markdown'
 import { RelativeTime } from '@/components/ui/relative-time'
@@ -140,7 +142,7 @@ export interface RowContext {
   hasAgentTerminal: boolean
   openTerminal: () => void
   reveal: RunNavigation['reveal']
-  /** How the viewer settles another member's queued message, when they may. */
+  /** How the viewer settles a message waiting for the controller. */
   steer?: { decide: (messageID: string, approve: boolean) => Promise<void> } | { takeControl: () => void }
   /** Sends the viewer's message queued behind the agent's turn into that turn, when the viewer may steer it now. */
   deliverNow?: (message: RoomMessage) => Promise<void>
@@ -185,19 +187,13 @@ export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavi
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
   const maySteer = allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
   const control = useImplicitControl(run, agent)
-  // The server refuses every steer on a protected session, an admin's too.
-  const delivers = Boolean(room) && maySteer && !run.protected && control.canAct
+  const delivers = Boolean(room) && maySteer && control.canAct
   const takes = useCapability().hasMethod('run.room.take_back') && Boolean(room)
-  // A lease the viewer holds from another device is theirs to move here.
-  const free = useStore((s) => {
-    const holder = run.controller_member_id ?? s.roomStatus[run.id]?.controller?.member_id
-    return !holder || holder === s.info?.member.id
-  })
   const latest = useRef({ agent, nav, room })
   latest.current = { agent, nav, room }
   const steer = !room ? undefined
     : agent.localControl ? 'decide'
-      : free && agent.steerable && !agent.controlUnavailable && maySteer ? 'take-control'
+      : agent.takeForDecision && !agent.controlUnavailable && maySteer ? 'take-control'
         : undefined
   return useMemo(() => ({
     runID: run.id,
@@ -211,7 +207,7 @@ export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavi
     },
     reveal: (id) => latest.current.nav.reveal(id),
     steer: steer === 'decide' ? { decide: (id, approve) => latest.current.room!.decide(id, approve ? 'approve' : 'deny') }
-      : steer === 'take-control' ? { takeControl: () => latest.current.agent.session.takeControl() }
+      : steer === 'take-control' ? { takeControl: () => latest.current.agent.takeForDecision?.() }
         : undefined,
     deliverNow: delivers ? (m) => deliverQueued(run.id, m) : undefined,
     takeBack: takes ? (m) => takeBack(run.id, m, () => latest.current.nav.focusComposer()) : undefined,
@@ -277,7 +273,9 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
   const sender = yours ? 'Your' : own && !row.via && !row.door ? undefined : `${authorID ? name(authorID) : 'User'}${row.door ? ` via ${row.door}` : ''}`
   const author = sender && <SenderLine name={sender} via={row.via} own={yours} />
   const other = authorID !== undefined && authorID !== self
-  const asking = other && row.deliverAfter !== undefined
+  // The server cancelled it: the outline keeps the sender's colour off a failed row.
+  const refused = row.delivery === 'Cancelled' && !!row.failure
+  const asking = row.deliverAfter !== undefined
   const steer = asking ? ctx.steer : undefined
   const { deliverNow, takeBack } = ctx
   const held = useStore((s) => (authorID === self ? s.roomMessages[ctx.runID]?.find((m) => m.id === row.id && agentQueued(m)) : undefined))
@@ -295,7 +293,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
   return (
     <MessageRow
       author={author}
-      border={other ? { color, ...(asking && { from: row.at, until: row.deliverAfter }) } : undefined}
+      border={other ? (refused ? {} : { color, ...(asking && { from: row.at, until: row.deliverAfter }) }) : undefined}
       actions={((authorID && steer) || queued || takable || shownRefusal) && (
         <>
           {authorID && steer
@@ -313,7 +311,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
           {author && <span aria-hidden>·</span>}
           {row.delivery && (
             <>
-              <span className={cn('shrink-0', (row.delivery === 'Not sent' || row.delivery === 'Denied') && 'text-state-failed')}>
+              <span className={cn('shrink-0', (row.delivery === 'Not sent' || row.delivery === 'Denied' || refused) && 'text-state-failed')}>
                 {row.delivery === 'Queued' && row.deliverAfter ? <DeliveryCountdown deliverAfter={row.deliverAfter} /> : row.delivery}
               </span>
               <span aria-hidden>·</span>
@@ -339,11 +337,22 @@ function AnswerRow({ row }: { row: Extract<SessionRow, { kind: 'assistant' }> })
       actions={!row.streaming && (
         <>
           <RelativeTime at={row.at} />
-          <CopyButton text={row.text} label="Copy the reply" source={body} />
+          {row.text && <CopyButton text={row.text} label="Copy the reply" source={body} />}
         </>
       )}
     >
-      <div ref={body}><Markdown text={row.text} live={row.streaming} /></div>
+      <div ref={body} className="space-y-2">
+        {row.pictures?.map(({ offset, uri, error }, i, pictures) => {
+          const text = row.text.slice(pictures[i - 1]?.offset ?? 0, offset)
+          return (
+            <div key={i} className="space-y-2">
+              {text && <Markdown text={text} />}
+              {error ? <span className="text-ui-sm text-muted">Image unavailable: {error}</span> : <ChatImage src={uri} alt="Agent image" />}
+            </div>
+          )
+        })}
+        <Markdown text={row.text.slice(row.pictures?.at(-1)?.offset ?? 0)} live={row.streaming} />
+      </div>
     </AssistantRow>
   )
 }
@@ -406,6 +415,8 @@ function Row({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowConte
       return <EventRow tone={row.tone} trailing={<RelativeTime at={row.at} />}>{row.text}</EventRow>
     case 'agent-message':
       return <MailRow messageID={row.messageID} runID={ctx.runID} />
+    case 'screen':
+      return <ScreenStep screen={row.screen} />
   }
 }
 

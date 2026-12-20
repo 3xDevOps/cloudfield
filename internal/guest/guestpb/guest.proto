@@ -44,6 +44,13 @@ service Guest {
   // cache volume, as the helper's own trim does down to half the volume,
   // until the volume holds keep_bytes or no entry older than 2 hours is left.
   rpc TrimCache(TrimCacheRequest) returns (TrimCacheReply);
+  // DiskBudget gives the session its disk limit and the bytes the host
+  // measured its disks hold. Until the next call, for at most 30 seconds,
+  // the helper keeps the writes to the root, data and cache disks within
+  // what is left of the limit, and to each checkout disk within that plus
+  // 512 MiB, so a write past it fails with "No space left on device". A
+  // limit of 0 lifts it. It fails when a disk could not be held or let go.
+  rpc DiskBudget(DiskBudgetRequest) returns (DiskBudgetReply);
   // Browser starts, pauses, resumes or stops the development browser's
   // companion, which runs from the disk with serial "browser" in a root,
   // cgroup and IPC namespace of its own.
@@ -54,8 +61,64 @@ service Guest {
   // socket sends as stdout, Write sends to it, closing the input closes the
   // connection's write side, and Status reports exit code 0 once the
   // socket's peer closed the connection. NOT_FOUND reports a socket nobody
-  // listens on.
+  // listens on. A request that names a helper is refused with
+  // INVALID_ARGUMENT: ConnectHelper takes it.
   rpc Connect(ConnectRequest) returns (ConnectReply);
+  // ConnectHelper is Connect to the socket at path as the helper the
+  // request names sees it, only inside one of its root_private directories
+  // or its /tmp. FAILED_PRECONDITION reports a guest without helpers or a
+  // ref the guest does not hold, and INVALID_ARGUMENT a path outside those
+  // directories or one that holds a link. RemoveHelper hangs up the
+  // connections it made to that helper.
+  rpc ConnectHelper(ConnectRequest) returns (ConnectReply);
+  // StartHelper makes a session of its own inside this VM for a helper of
+  // the VM's session: trees cut from the session's checkouts, a cgroup,
+  // namespaces, a temporary directory and its own forwarded sockets. A
+  // repeat for the same incarnation returns the first call's result.
+  // FAILED_PRECONDITION reports a guest booted without helpers, a retired
+  // incarnation, or another incarnation of the run that still lives.
+  rpc StartHelper(StartHelperRequest) returns (StartHelperReply);
+  // FreezeHelper freezes or thaws the helper's processes alone. A thaw of
+  // a quiesced helper takes new processes again.
+  rpc FreezeHelper(FreezeHelperRequest) returns (FreezeHelperReply);
+  // QuiesceHelper refuses the helper new processes and freezes it, so its
+  // trees hold still while they are preserved.
+  rpc QuiesceHelper(QuiesceHelperRequest) returns (QuiesceHelperReply);
+  // SetHelperFiles replaces the files of a helper's session directory
+  // with the request's: it writes each one whole under its name and
+  // removes a file the request does not name. The helper's sockets and
+  // its other directories stay as they are. A frozen or quiesced helper
+  // takes the files too. INVALID_ARGUMENT reports a file outside the
+  // session directory, one named as a socket of the helper, or files past
+  // the size a start takes; FAILED_PRECONDITION a helper that is being
+  // removed or another incarnation.
+  rpc SetHelperFiles(SetHelperFilesRequest) returns (SetHelperFilesReply);
+  // CopyHelperHome copies the regular files of a quiesced helper's
+  // conversation directories from its layer into the VM's own
+  // directories, following no link on either side. A file goes where the
+  // VM has none, or where an earlier copy of this helper put one; a file
+  // the VM holds from anyone else is kept. A repeat with nothing changed
+  // writes nothing.
+  rpc CopyHelperHome(CopyHelperHomeRequest) returns (CopyHelperHomeReply);
+  // ReadHelperConversation streams the regular files of a quiesced
+  // helper's layer that match the request's patterns, following no link.
+  // It changes nothing in the VM. It fails, and the caller keeps nothing,
+  // when a file is not the home's owner's, a name is not UTF-8, or the
+  // files pass the copy's count or the read's byte limit.
+  rpc ReadHelperConversation(ReadHelperConversationRequest) returns (stream HomeFileChunk);
+  // WriteHomeFiles writes regular files beneath a home directory of the
+  // VM, as the directory's owner, files with mode 0600 and the directories
+  // it makes with 0700, following no link. It replaces no file: one that
+  // is there is kept and listed. The caller sends it before the session's
+  // agent starts.
+  rpc WriteHomeFiles(stream WriteHomeFilesChunk) returns (WriteHomeFilesReply);
+  // RemoveHelper kills every process of a quiesced helper, closes its
+  // sockets and removes its mounts and trees. It refuses while the git
+  // service has not parked every tree, and while a helper with
+  // conversation directories has no copy for its quiesce. A failure keeps
+  // the record and the trees for a repeat.
+  rpc RemoveHelper(RemoveHelperRequest) returns (RemoveHelperReply);
+  rpc HelperStats(HelperStatsRequest) returns (HelperStatsReply);
 }
 
 message InfoRequest {}
@@ -67,6 +130,15 @@ message InfoReply {
   string boot_id = 3;
   // boot_error is the first PID 1 duty that failed, empty when all succeeded.
   string boot_error = 4;
+  // capabilities names what this helper does beyond its protocol number.
+  // "helpers": it answers the Helper calls. "helper-keepers": a helper
+  // gets root_private directories and the guest answers ConnectHelper.
+  repeated string capabilities = 5;
+  // helper_lacks names what a helper beside the session does not get from
+  // this guest, each a reason to give a helper that needs it a VM of its
+  // own: "docker" (the nested Docker socket is hidden) and "live-diff" (the
+  // git service does not watch its trees).
+  repeated string helper_lacks = 6;
 }
 
 message Size {
@@ -91,6 +163,10 @@ message Process {
   // no_new_privileges keeps the process and its descendants from gaining
   // privileges through set-user-ID programs or file capabilities.
   bool no_new_privileges = 8;
+  // helper, when set, is the life of a helper started with StartHelper:
+  // the process runs in that helper's cgroup, namespaces and mounts, and
+  // is refused once the guest holds another life of the run.
+  HelperRef helper = 9;
 }
 
 message BootRequest {
@@ -269,6 +345,13 @@ message TrimCacheRequest {
 
 message TrimCacheReply {}
 
+message DiskBudgetRequest {
+  int64 limit_bytes = 1;
+  int64 used_bytes = 2;
+}
+
+message DiskBudgetReply {}
+
 message BrowserRequest {
   enum Action {
     START = 0;
@@ -291,6 +374,196 @@ message BrowserReply {}
 message ConnectRequest {
   string id = 1;
   string path = 2;
+  // helper names the helper ConnectHelper dials in. The guest resolves the
+  // path in the directory it keeps for the helper and follows no link.
+  HelperRef helper = 3;
 }
 
 message ConnectReply {}
+
+// HelperRef names one life of a helper: a call whose generation or
+// incarnation is not the record's is refused.
+message HelperRef {
+  string run_id = 1;
+  // generation is the VM's, as the server counts it.
+  uint64 generation = 2;
+  string incarnation = 3;
+}
+
+// HelperTree is a helper's own tree of the checkout parent_key: a linked
+// worktree named key, on branch, which the git service cuts at commit.
+message HelperTree {
+  string key = 1;
+  string parent_key = 2;
+  string commit = 3;
+  string branch = 4;
+}
+
+// HelperSocket is a socket of the helper's own: the helper finds it at
+// path, and its connections reach vsock port on the host.
+message HelperSocket {
+  uint32 port = 1;
+  string path = 2;
+}
+
+// HelperFile is a file the helper finds beside its sockets, read-only.
+message HelperFile {
+  string path = 1;
+  bytes data = 2;
+}
+
+message StartHelperRequest {
+  HelperRef helper = 1;
+  repeated HelperTree trees = 2;
+  repeated HelperSocket sockets = 3;
+  repeated HelperFile files = 4;
+  // uid and gid own the trees.
+  uint32 uid = 5;
+  uint32 gid = 6;
+  // private are directories of the VM the helper gets an empty one of its
+  // own over, which it may write. Everything else it sees of the VM,
+  // beyond its trees, /tmp and /dev/shm, is read-only to it. None is,
+  // holds or lies in /tmp, /dev/shm or a root_private directory once the
+  // VM's links are followed, nor does a layered directory.
+  repeated string private = 7;
+  // overlay are directories of the VM, such as the home, that the helper
+  // sees through a layer of its own: it reads what the VM has there and
+  // its writes stay in the layer, which goes with the helper. What the VM
+  // has mounted beneath one the helper sees read-only.
+  repeated string overlay = 8;
+  // seed are files, each inside a private directory, copied once from
+  // what the VM shows at that path into the helper's own directory.
+  repeated string seed = 9;
+  // loopbacks are ports of the helper's own 127.0.0.1, each relayed to
+  // one of the helper's sockets.
+  repeated HelperLoopback loopbacks = 10;
+  // through are files beneath an overlay directory that the helper writes
+  // as the session does, not into its layer: an agent's login files. Each
+  // is a regular file the VM has, reached without a link beneath the
+  // overlay directory; the guest refuses a start that names anything else
+  // and binds the file as it opened it.
+  repeated string through = 11;
+  // conversations are directories beneath an overlay directory that the
+  // helper's agent keeps its conversations in. The helper writes them in
+  // its layer; CopyHelperHome copies their files into the VM's own.
+  repeated string conversations = 12;
+  // root_private are directories directly beneath /run the helper gets an
+  // empty one of its own over, which root owns with mode 0700: an agent
+  // keeper listens there. PID 1 makes one the VM lacks with that owner and
+  // mode.
+  repeated string root_private = 13;
+}
+
+// HelperLoopback makes the guest listen on 127.0.0.1:port inside the
+// helper's network namespace and relay each connection to the helper's
+// socket at path, which must be one of StartHelperRequest.sockets.
+message HelperLoopback {
+  uint32 port = 1;
+  string path = 2;
+}
+
+message StartHelperReply {}
+
+message FreezeHelperRequest {
+  HelperRef helper = 1;
+  bool frozen = 2;
+}
+
+message FreezeHelperReply {}
+
+message QuiesceHelperRequest {
+  HelperRef helper = 1;
+}
+
+message QuiesceHelperReply {}
+
+message SetHelperFilesRequest {
+  HelperRef helper = 1;
+  // files are all the files of the helper's session directory.
+  repeated HelperFile files = 2;
+}
+
+message SetHelperFilesReply {}
+
+message CopyHelperHomeRequest {
+  HelperRef helper = 1;
+  // discard lets the copy stand for the helper's quiesce though something
+  // was refused or failed, so the helper can be removed without it.
+  bool discard = 2;
+}
+
+// CopyHelperHomeReply lists, by path in the VM, the files the VM's
+// directories hold from this helper, the files they held from someone
+// else and kept, and what was refused. A copy with a refusal does not
+// stand for the quiesce unless dropped says it was left behind.
+message CopyHelperHomeReply {
+  repeated string copied = 1;
+  repeated string kept = 2;
+  repeated HelperRefusedFile refused = 3;
+  bool dropped = 4;
+}
+
+message HelperRefusedFile {
+  string path = 1;
+  string reason = 2;
+}
+
+message ReadHelperConversationRequest {
+  HelperRef helper = 1;
+  // patterns are paths relative to the helper's home, each element a
+  // literal name or a pattern of path.Match. A file is read when one of
+  // them matches its path or a directory above it.
+  repeated string patterns = 2;
+}
+
+// HomeFileChunk is a part of one file. A chunk with a path starts the file
+// at that path, relative to the home; those that follow without one carry
+// more of it.
+message HomeFileChunk {
+  string path = 1;
+  bytes data = 2;
+}
+
+message WriteHomeFilesChunk {
+  // home is the directory the files go beneath, an absolute path in the
+  // VM, on the first chunk.
+  string home = 1;
+  HomeFileChunk file = 2;
+}
+
+// WriteHomeFilesReply lists, by path relative to the home, the files
+// written and those the home held already and kept.
+message WriteHomeFilesReply {
+  repeated string written = 1;
+  repeated string kept = 2;
+}
+
+message RemoveHelperRequest {
+  HelperRef helper = 1;
+}
+
+message RemoveHelperReply {}
+
+message HelperStatsRequest {}
+
+message HelperStatsReply {
+  repeated HelperSample helpers = 1;
+}
+
+// HelperSample is what one helper's cgroup and trees hold. The VM's own
+// totals are Stats's, which count the helpers too.
+message HelperSample {
+  string run_id = 1;
+  string incarnation = 2;
+  // cpu_usage_nanos is the CPU time the helper's cgroup used since it was
+  // made.
+  uint64 cpu_usage_nanos = 3;
+  uint64 memory_bytes = 4;
+  uint64 pids = 5;
+  // tree_bytes is the disk the helper's trees take, each with its own .git
+  // and without the objects it borrows, measured once a minute;
+  // tree_unix_nanos is when, 0 before the first measurement.
+  uint64 tree_bytes = 6;
+  int64 tree_unix_nanos = 7;
+  bool frozen = 8;
+}

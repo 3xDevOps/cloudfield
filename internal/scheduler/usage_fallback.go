@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/adapter"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -616,6 +617,30 @@ func (s *Scheduler) consumeUsageLimits(ctx context.Context, sub events.Subscript
 	}
 }
 
+// moveRefused leaves a run whose move removed its sandbox and then could
+// not start it again, for err, as a refused wake leaves one: open on the
+// account the move recorded, with no sandbox, needing its member. It
+// reports false, and leaves the move to end the run, when a stop or kill
+// came during the move or the run's sandbox cannot be started again.
+func (s *Scheduler) moveRefused(ctx context.Context, entry *supervised, run *domain.Run, from domain.Account, err error) bool {
+	s.mu.Lock()
+	if entry.killRequested || !resumable(run) {
+		s.mu.Unlock()
+		return false
+	}
+	entry.accountSwap = nil
+	entry.finalizing, entry.moving, entry.moveFrom, entry.replacing = false, false, "", false
+	entry.waitStarted, entry.waitYielded, entry.exitYielded = false, false, false
+	entry.usageLimit = ""
+	s.mu.Unlock()
+	s.publishAccount(ctx, run.ID, from)
+	_ = s.startFailed(ctx, entry, err)
+	// Unpark only after startFailed, so a prompt parked during the move
+	// waits for the next start.
+	s.unpark(run.ID)
+	return true
+}
+
 func (s *Scheduler) finalizeWithReason(entry *supervised, reason string) {
 	s.mu.Lock()
 	entry.failReason, entry.moving, entry.moveFrom = reason, false, ""
@@ -644,6 +669,12 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 	fromName := s.accountLabel(ctx, from, run.Harness)
 	stop := func(cause string) (usageOutcome, string) {
 		return usageNoFallback, m.cannotContinue(fromName, cause)
+	}
+	s.mu.Lock()
+	shared := entry.sharedVMRefusalLocked("change account")
+	s.mu.Unlock()
+	if shared != "" {
+		return stop(shared)
 	}
 	if run.Harness == "codex" && from.Login.Added() {
 		return stop("a named Codex login cannot change during a session. Start a new session to use another login")
@@ -1035,6 +1066,32 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		return usageFailed, failure(err)
 	}
 
+	ws, err := s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID)
+	if err != nil {
+		return failed(err)
+	}
+	home, err := s.cfg.Store.GetMember(ctx, run.HomeMember())
+	if err != nil {
+		return failed(err)
+	}
+	next := *run
+	next.AccountMemberID, next.AccountLogin = to.Member, to.Login
+	// A start refused here leaves the session where it is, in its sandbox,
+	// whose home overlay is mounted: the start decides again once it is gone.
+	wasConfined := s.sandboxConfined(run.ID)
+	if _, err = s.confine(ctx, &next, ws, home); err != nil {
+		s.mu.Lock()
+		entry.replacing, entry.accountSwap = false, nil
+		if werr := s.writeSidecar(entry.sidecar()); werr != nil {
+			slog.Warn("scheduler: persist the refused account move", "run", run.ID, "error", werr)
+		}
+		s.mu.Unlock()
+		if held, ok := errors.AsType[*carry.HeldError](err); ok {
+			return usageNoFallback, m.cannotCarry(fromName, held.Reason, held.Detail)
+		}
+		return usageNoFallback, m.cannotContinue(fromName, err.Error())
+	}
+
 	// The container's name and creation key are the run's, and its login is
 	// mounted at creation, so the old container goes before the new exists.
 	if stopErr := s.entryDriver(entry).Stop(ctx, run.ID); stopErr != nil {
@@ -1082,16 +1139,6 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		s.acp.switchNotice(run.ID, "info", "Continued on "+toName+"'s account", description)
 	}
 
-	ws, err := s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID)
-	if err != nil {
-		return failed(err)
-	}
-	home, err := s.cfg.Store.GetMember(ctx, run.HomeMember())
-	if err != nil {
-		return failed(err)
-	}
-	next := *run
-	next.AccountMemberID, next.AccountLogin = to.Member, to.Login
 	profile, _, err := s.launchProfile(ctx, home.ID, to.Member, run.Harness)
 	if err != nil {
 		return failed(err)
@@ -1121,13 +1168,39 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		}
 		next.MemberID = move.run.MemberID
 	}
+	if err = s.decideStart(ctx, entry, &next, ws, home); err != nil {
+		s.finishStandard(ctx, entry, move, err)
+		if _, held := errors.AsType[*carry.HeldError](err); held && s.moveRefused(ctx, entry, run, from, err) {
+			return usageContinued, ""
+		}
+		return failed(err)
+	}
+	carried := wasConfined
+	if !carried {
+		carried, err = s.checkoutCarried(ctx, run.ID)
+	}
+	if err == nil {
+		var origins map[domain.WorkspaceID]string
+		var resetAfter string
+		if origins, err = s.checkoutOrigins(ctx, &next, ws); err == nil {
+			resetAfter, err = s.checkoutResetAfter(ctx, run.ID)
+		}
+		if err == nil {
+			err = s.cfg.Git.ReoriginRunCheckout(ctx, &next, origins, carried, resetAfter)
+		}
+	}
+	if err != nil {
+		s.finishStandard(ctx, entry, move, err)
+		return failed(err)
+	}
 	_, err = s.startSandbox(ctx, entry, &next, home, profile, argv, move, func() (*EnvironmentPlan, error) {
 		plan, planErr := s.runPlan(ctx, entry, &next, ws, home, profile)
 		if planErr != nil {
 			return nil, planErr
 		}
 		s.mu.Lock()
-		plan.Egress = entry.egress
+		plan.OwnEgress = entry.egress
+		plan.Egress = plan.OwnEgress || plan.Confined
 		s.mu.Unlock()
 		return plan, nil
 	})

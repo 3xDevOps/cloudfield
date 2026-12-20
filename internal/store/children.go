@@ -42,6 +42,9 @@ type ChildStore interface {
 	// whose parent ended or was deleted, and completed children their
 	// closed parent left unreviewed.
 	ChildrenToSettle(ctx context.Context) ([]*domain.ChildReservation, error)
+	// WaitingParents counts the open subsessions of each run whose
+	// success, ready or put off for later, waits for them.
+	WaitingParents(ctx context.Context) (map[domain.RunID]int, error)
 	// ChildrenInSpell returns the attached started children of a live
 	// parent whose live run's states have all satisfied in since before
 	// cutoff, with when that spell began.
@@ -56,6 +59,9 @@ type ChildStore interface {
 	// UnfinishedChildren counts parent's attached children still queued,
 	// starting or not done, and their mail to parent unread since since.
 	UnfinishedChildren(ctx context.Context, parent domain.RunID, since time.Time) (unfinished, unread int, err error)
+	// OpenChildren lists parent's attached children that have not ended:
+	// queued, starting, or with a live run in any state.
+	OpenChildren(ctx context.Context, parent domain.RunID) ([]OpenChild, error)
 	ChildSettings(ctx context.Context, member domain.MemberID) (ChildSettings, error)
 	PutChildSettings(ctx context.Context, member domain.MemberID, settings ChildSettings) error
 	SetRunChildren(ctx context.Context, run domain.RunID, value string, setBy domain.MemberID) error
@@ -97,10 +103,19 @@ const childBusy = `(rc.state = 'launching' OR (rc.state = 'started' AND NOT ` + 
 	SELECT 1 FROM visible_runs r WHERE r.id = rc.run_id AND (r.status IN ('queued', 'provisioning')
 		OR (r.status IN ('running', 'needs-attention') AND r.activity IN ('', 'working', 'waiting-ci', 'waiting-tools', 'disconnected'))))))`
 
-// childUnfinished holds for a reservation its parent still waits on.
-const childUnfinished = `(rc.state IN ('queued', 'launching') OR (rc.state = 'started' AND NOT ` + childReported + ` AND EXISTS (
+// childUnfinished holds for a reservation its parent still waits on. A
+// child whose agent is not running, whose sandbox did not start, or whose
+// VM was stopped reports nothing until it is started again.
+var childUnfinished = `(rc.state IN ('queued', 'launching') OR (rc.state = 'started' AND NOT ` + childReported + ` AND EXISTS (
 	SELECT 1 FROM visible_runs r WHERE r.id = rc.run_id AND r.status IN ('queued', 'provisioning', 'running', 'needs-attention')
-		AND r.activity NOT IN ('finished', 'failed', 'answered'))))`
+		AND r.activity NOT IN ('finished', 'failed', 'answered') AND NOT ` + parkedOn(domain.AgentNotRunningReasonPrefix) + `
+		AND NOT ` + parkedOn(domain.SandboxNotStartedReasonPrefix) + ` AND NOT ` + parkedOn(domain.GuestStoppedReasonPrefix) + `)))`
+
+// parkedOn is domain.Run.ParkedOn for the run row r.
+func parkedOn(prefix string) string {
+	return fmt.Sprintf(`(r.status = 'needs-attention' AND r.activity NOT IN ('waiting-agents', 'waiting-ci', 'waiting-tools', 'answered') AND substr(r.reason, 1, %d) = '%s')`,
+		len(prefix), prefix)
+}
 
 func scanChild(row interface{ Scan(...any) error }) (*domain.ChildReservation, error) {
 	var (
@@ -163,7 +178,15 @@ func (d *DB) ReserveChild(ctx context.Context, c *domain.ChildReservation) (*dom
 		c.Fallback.Disabled, order, c.IdempotencyKey, c.RequestHash, c.State, createdAt, c.AccountLogin); err != nil {
 		return nil, false, fmt.Errorf("store: reserve subsession: %w", mapConstraint(err, ErrNotFound))
 	}
-	if err = tx.Commit(); err != nil {
+	d.scope.linkChild(c.RunID, c.RootRunID, c.ParentRunID)
+	adds := d.scope.begin()
+	if err = d.stampChild(ctx, tx, adds, c.RunID, treeLink{root: c.RootRunID, parent: c.ParentRunID}); err != nil {
+		adds.end(false)
+		return nil, false, err
+	}
+	err = tx.Commit()
+	adds.end(err == nil)
+	if err != nil {
 		return nil, false, fmt.Errorf("store: reserve subsession: %w", err)
 	}
 	return c, false, nil
@@ -369,6 +392,64 @@ func (d *DB) UnfinishedChildren(ctx context.Context, parent domain.RunID, since 
 		return 0, 0, fmt.Errorf("store: unfinished subsessions: %w", err)
 	}
 	return unfinished, unread, nil
+}
+
+// OpenChild is an attached child that has not ended. Unfinished is set
+// while its parent still waits on its report.
+type OpenChild struct {
+	RunID      domain.RunID
+	Unfinished bool
+}
+
+// openChild holds for the run_children row rc of an attached child that
+// has not ended: queued, starting, or with a live run in any state.
+const openChild = `rc.detached = 0 AND (rc.state IN ('queued', 'launching') OR (rc.state = 'started' AND EXISTS (
+	SELECT 1 FROM visible_runs o WHERE o.id = rc.run_id AND o.status NOT IN (` + terminalStatuses + `))))`
+
+func (d *DB) WaitingParents(ctx context.Context) (map[domain.RunID]int, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT rc.parent_run_id, COUNT(*) FROM run_children rc
+		JOIN visible_runs p ON p.id = rc.parent_run_id
+		WHERE p.review IN ('ready', 'later') AND `+openChild+`
+		GROUP BY rc.parent_run_id`)
+	if err != nil {
+		return nil, fmt.Errorf("store: sessions waiting for subsessions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	waiting := map[domain.RunID]int{}
+	for rows.Next() {
+		var parent domain.RunID
+		var open int
+		if err := rows.Scan(&parent, &open); err != nil {
+			return nil, fmt.Errorf("store: sessions waiting for subsessions: %w", err)
+		}
+		waiting[parent] = open
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: sessions waiting for subsessions: %w", err)
+	}
+	return waiting, nil
+}
+
+func (d *DB) OpenChildren(ctx context.Context, parent domain.RunID) ([]OpenChild, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT rc.run_id, `+childUnfinished+` FROM run_children rc
+		WHERE rc.parent_run_id = ? AND `+openChild+`
+		ORDER BY rc.created_at, rc.run_id`, parent)
+	if err != nil {
+		return nil, fmt.Errorf("store: open subsessions: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	var out []OpenChild
+	for rows.Next() {
+		var c OpenChild
+		if err := rows.Scan(&c.RunID, &c.Unfinished); err != nil {
+			return nil, fmt.Errorf("store: open subsessions: %w", err)
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: open subsessions: %w", err)
+	}
+	return out, nil
 }
 
 func (d *DB) ChildSettings(ctx context.Context, member domain.MemberID) (ChildSettings, error) {

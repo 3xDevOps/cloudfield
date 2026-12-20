@@ -15,6 +15,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -27,12 +28,32 @@ type sideMessage struct {
 
 // A Standard terminal may hold passwords or unsent input. Use only the
 // session task, messages delivered to the agent and its published summary.
-func (s *Scheduler) sidePrompt(ctx context.Context, run *domain.Run, question string, history []SideExchange) ([]byte, error) {
+// req.Reads is how the agent asked reads what the session wrote: where it
+// reads the line, the line stands for the conversation, its activity, the
+// summary and the earlier answers.
+func (s *Scheduler) sidePrompt(ctx context.Context, run *domain.Run, req SideQuestionRequest) ([]byte, error) {
+	line := req.Reads.Line(ctx, run.ID)
+	history := req.History
+	if line != "" {
+		history = slices.Clone(history)
+		for i := range history {
+			history[i].Response = line
+		}
+	}
+	var report store.LatestReport
+	if run.Mode == domain.LaunchTUI || line == "" && (req.Assistant == nil || req.IncludeActivity) {
+		var err error
+		report, err = s.cfg.Store.LatestReportOfAnyOutcome(ctx, run.ID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("read the last report: %w", err)
+		}
+	}
 	if run.Mode == domain.LaunchTUI {
 		since, _ := s.standardSideConversation(run.ID, run.HarnessSessionID)
 		var chat []sideMessage
 		if since.IsZero() {
-			chat = append(chat, sideMessage{"task", truncateRunes(run.Task, briefTextMax)})
+			task, _ := req.Reads.Task(ctx, run.ParentRunID, run.Task)
+			chat = append(chat, sideMessage{"task", truncateRunes(task, briefTextMax)})
 		}
 		messages, _, err := s.peopleWrote(ctx, run)
 		if err != nil {
@@ -43,17 +64,17 @@ func (s *Scheduler) sidePrompt(ctx context.Context, run *domain.Run, question st
 				chat = append(chat, sideMessage{"user", truncateRunes(m.Body, briefTextMax)})
 			}
 		}
-		report, err := s.cfg.Store.LatestReportOfAnyOutcome(ctx, run.ID)
-		if err == nil && !report.CreatedAt.Before(since) {
-			chat = append(chat, sideMessage{"latest report", truncateRunes(report.Summary, briefTextMax)})
-		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return nil, fmt.Errorf("read the last report: %w", err)
+		if report.Summary != "" && !report.CreatedAt.Before(since) {
+			chat = append(chat, sideMessage{"latest report", truncateRunes(cmp.Or(line, report.Summary), briefTextMax)})
 		}
-		return encodeSidePrompt(chat, question, history)
+		return encodeSidePrompt(chat, nil, req.Question, history)
+	}
+	if line != "" {
+		return encodeSidePrompt([]sideMessage{{"assistant", line}}, nil, req.Question, history)
 	}
 	var prompt []byte
 	err := s.withItemLog(run.ID, func(log *acphost.Log) (err error) {
-		prompt, err = chatSideInput(ctx, log, question, history)
+		prompt, err = chatSideInput(ctx, log, req, report)
 		return err
 	})
 	if err != nil {
@@ -62,7 +83,11 @@ func (s *Scheduler) sidePrompt(ctx context.Context, run *domain.Run, question st
 	return prompt, nil
 }
 
-func chatSideInput(ctx context.Context, log *acphost.Log, question string, history []SideExchange) ([]byte, error) {
+func chatSideInput(ctx context.Context, log *acphost.Log, req SideQuestionRequest, report store.LatestReport) ([]byte, error) {
+	var activity *sideActivity
+	if req.Assistant == nil || req.IncludeActivity {
+		activity = &sideActivity{}
+	}
 	var chat []sideMessage
 	var parts []string
 	var id string
@@ -73,8 +98,9 @@ func chatSideInput(ctx context.Context, log *acphost.Log, question string, histo
 			parts = parts[:0]
 		}
 	}
-	// Page past thoughts and tool output: a single command can fill several
-	// pages without adding a word to Chat. Message segments span pages too.
+	// A single command can fill several pages without adding a word to Chat.
+	// A tool's earlier snapshots can identify a credential file even after
+	// the Chat budget is exhausted. Stop both at the conversation boundary.
 	left := sideContextBytes
 scan:
 	for before := int64(math.MaxInt64); ; {
@@ -93,6 +119,16 @@ scan:
 			if item.Kind == acphost.KindReset || item.Notice != nil && item.Notice.Title == switchedFromStandard {
 				break scan
 			}
+			if activity != nil {
+				activity.add(item)
+				if report.Summary != "" && !item.Time.After(report.CreatedAt) {
+					activity.Report = truncateRunes(secretscreen.Text(report.Summary), briefTextMax)
+					report.Summary = ""
+				}
+			}
+			if left == 0 {
+				continue
+			}
 			m := item.Message
 			if item.Kind != acphost.KindMessage || m == nil || m.ParentID != "" || m.Text == "" || m.Role != "user" && m.Role != "assistant" {
 				continue
@@ -100,7 +136,8 @@ scan:
 			if len(chat) == 0 || id != m.MessageID || m.Role != chat[len(chat)-1].Role {
 				flush()
 				if len(chat) == 256 {
-					break scan
+					left = 0
+					continue
 				}
 				chat = append(chat, sideMessage{Role: m.Role})
 				id = m.MessageID
@@ -111,18 +148,21 @@ scan:
 				text = text[1:]
 			}
 			parts = append(parts, text)
-			if left == 0 {
-				break scan
-			}
+		}
+		if left == 0 && activity == nil {
+			break
 		}
 		before = items[0].Seq
 	}
 	flush()
 	slices.Reverse(chat)
-	return encodeSidePrompt(chat, question, history)
+	if activity != nil {
+		activity.finish()
+	}
+	return encodeSidePrompt(chat, activity, req.Question, req.History)
 }
 
-func encodeSidePrompt(chat []sideMessage, question string, history []SideExchange) ([]byte, error) {
+func encodeSidePrompt(chat []sideMessage, activity *sideActivity, question string, history []SideExchange) ([]byte, error) {
 	// Keep the most recent complete exchanges that fit alongside the chat.
 	left := sideContextBytes
 	for i, exchange := range slices.Backward(history) {
@@ -134,9 +174,10 @@ func encodeSidePrompt(chat []sideMessage, question string, history []SideExchang
 	}
 	data, err := json.Marshal(struct {
 		Conversation []sideMessage  `json:"conversation"`
+		Activity     *sideActivity  `json:"activity,omitempty"`
 		History      []SideExchange `json:"history,omitempty"`
 		Question     string         `json:"question"`
-	}{chat, history, question})
+	}{chat, activity, history, question})
 	if err != nil {
 		return nil, fmt.Errorf("encode the side question: %w", err)
 	}

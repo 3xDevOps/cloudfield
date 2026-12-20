@@ -72,6 +72,8 @@ export interface ServerOptions {
   githubProvider?: boolean
   /** More `aether-server serve` flags, such as a shorter `--first-event-grace`. */
   args?: string[]
+  /** More server environment, such as `AETHER_FAKE_ASSISTANT`. */
+  env?: Record<string, string>
 }
 
 
@@ -82,6 +84,8 @@ function githubProviderServer(): string {
     githubServerBinary = path.join(scratchDir(), 'github-provider-server.test')
     execFileSync('go', ['test', '-c', '-tags=integration', '-o', githubServerBinary, './internal/server'], {
       cwd: repoRoot,
+      // Without cgo, as make build compiles, so this reuses its packages.
+      env: { ...process.env, CGO_ENABLED: '0' },
       stdio: 'inherit',
     })
   }
@@ -134,6 +138,7 @@ export async function startServer(dir: string, options: ServerOptions = {}): Pro
         AETHER_E2E_GITHUB_IMAGE: options.standardImage ?? standardImage,
         AETHER_E2E_GITHUB_SERVER: binaries().server,
       } : {}),
+      ...options.env,
     },
   )
   const ready = async (started: Child) => {

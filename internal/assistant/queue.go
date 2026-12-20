@@ -36,6 +36,11 @@ var (
 
 	errAlreadySent = errors.New("this prompt was already sent")
 	errQueueReset  = errors.New("New conversation removed it")
+
+	errSessionEndedInTurn = errors.New("the assistant's session ended before the turn finished")
+
+	errNewConversationStarting = &protocol.Error{Code: protocol.CodeConflict,
+		Message: "assistant.prompt: a new conversation is starting; send this again in a moment"}
 )
 
 // Entry is one prompt of a member's queue: the entry the member sees, the
@@ -79,8 +84,15 @@ func (s *Service) Entry(ctx context.Context, member domain.MemberID, id string) 
 // conversation already holds returns that entry and queues nothing. When
 // nothing runs or waits before it, the prompt is sent at once and its
 // failure returned; a caller that leaves meanwhile does not stop it, and
-// gets the entry as queued.
+// gets the entry as queued. A prompt sent while a replacement that may save
+// to memory runs is refused, and nothing is queued.
 func (s *Service) Prompt(ctx context.Context, id domain.MemberID, text, key string, view *protocol.AssistantViewContext, origin Origin) (Entry, error) {
+	return s.prompt(ctx, id, text, key, view, origin, "")
+}
+
+// prompt is Prompt; a new entry with askAgain marks that card asked again
+// as it is queued.
+func (s *Service) prompt(ctx context.Context, id domain.MemberID, text, key string, view *protocol.AssistantViewContext, origin Origin, askAgain string) (Entry, error) {
 	if err := s.refuseOff(ctx, id); err != nil {
 		return Entry{}, err
 	}
@@ -100,11 +112,19 @@ func (s *Service) Prompt(ctx context.Context, id domain.MemberID, text, key stri
 		}
 		return a.entry, nil
 	}
-	entry, err := s.enqueue(ctx, m, text, key, view, origin)
+	var entry Entry
+	err := s.refuseConnectorAsk(ctx, m, origin)
+	if err == nil && m.replacing.Load() {
+		err = errNewConversationStarting
+	}
+	if err == nil {
+		entry, err = s.enqueue(ctx, m, text, key, view, origin, askAgain)
+	}
 	m.mu.Lock()
-	behind := m.running != ""
+	behind := m.running != "" || m.oneOff != nil
 	m.mu.Unlock()
-	// Behind a running entry it waits for that turn, not for this call.
+	// Behind a running entry or one-off it waits for that, not for this
+	// call.
 	if err == nil && entry.State == protocol.AssistantQueueQueued && !behind {
 		done, want := make(chan error, 1), entry.ID
 		if !s.spawn(func() { done <- s.advance(s.ctx, m, want) }) {
@@ -125,7 +145,7 @@ func (s *Service) Prompt(ctx context.Context, id domain.MemberID, text, key stri
 	return entry, err
 }
 
-func (s *Service) enqueue(ctx context.Context, m *member, text, key string, view *protocol.AssistantViewContext, origin Origin) (Entry, error) {
+func (s *Service) enqueue(ctx context.Context, m *member, text, key string, view *protocol.AssistantViewContext, origin Origin, askAgain string) (Entry, error) {
 	row, err := s.stored(ctx, m.id)
 	if err != nil {
 		return Entry{}, err
@@ -141,9 +161,12 @@ func (s *Service) enqueue(ctx context.Context, m *member, text, key string, view
 		}
 	}
 	held, created, err := s.cfg.Store.EnqueueAssistantPrompt(ctx, &store.AssistantQueueEntry{ID: "turn-" + strings.ToLower(rand.Text()), MemberID: m.id,
-		Generation: row.Generation, Key: key, Text: text, View: string(v), Origin: string(o)}, maxQueued)
+		Generation: row.Generation, Key: key, Text: text, View: string(v), Origin: string(o), AskAgain: askAgain}, maxQueued)
 	if errors.Is(err, store.ErrAssistantQueueFull) {
 		return Entry{}, ErrQueueFull
+	}
+	if errors.Is(err, store.ErrAskAgainEarlier) {
+		return Entry{}, err
 	}
 	if err != nil {
 		return Entry{}, fmt.Errorf("assistant: %w", err)
@@ -181,7 +204,9 @@ func (s *Service) advance(ctx context.Context, m *member, want string) error {
 			return wantErr
 		}
 		next := rows[0]
-		if next.Generation != conv.Generation {
+		// A newer entry means a reset came after conv was read; send checks
+		// the generation again under m.op.
+		if next.Generation < conv.Generation {
 			if _, err = s.cfg.Store.MoveAssistantQueueEntry(ctx, m.id, next.ID, []string{protocol.AssistantQueueQueued},
 				store.AssistantQueueMove{State: protocol.AssistantQueueRemoved, Error: errQueueReset.Error()}); err != nil {
 				return errors.Join(wantErr, fmt.Errorf("assistant: remove queued prompt %s: %w", next.ID, err))
@@ -247,6 +272,9 @@ func (s *Service) dispatch(ctx context.Context, m *member, e store.AssistantQueu
 	if err != nil {
 		return false, err
 	}
+	if err = s.refuseConnectorAsk(ctx, m, origin); err != nil {
+		return false, err
+	}
 	conv := m.conversation()
 	if err = m.waitForNotes(ctx, conv); err != nil {
 		return false, err
@@ -266,6 +294,7 @@ func (m *member) sending(live *session) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.sentOn, m.sentAfter = live, turn
+	live.connector = live.connector || m.origin.Door == protocol.AssistantDoorConnector
 }
 
 // endEntry moves m's running entry id to state, and stops counting it as
@@ -313,7 +342,7 @@ func (s *Service) onState(m *member, sess func() *acphost.Session) func(acphost.
 // sends the next.
 func (s *Service) turnIdle(m *member, sess *acphost.Session, st acphost.TurnState) {
 	m.mu.Lock()
-	id, sent, after := m.running, m.sentOn != nil && sess != nil && m.sentOn.acp == sess, m.sentAfter
+	id, sent, after, origin := m.running, m.sentOn != nil && sess != nil && m.sentOn.acp == sess, m.sentAfter, m.origin
 	m.mu.Unlock()
 	if id != "" && sent && st.Turn > after {
 		state, move := protocol.AssistantQueueDone, store.AssistantQueueMove{Sent: true}
@@ -330,7 +359,16 @@ func (s *Service) turnIdle(m *member, sess *acphost.Session, st acphost.TurnStat
 		}
 		var err error
 		if move.MessageID, move.Reply, err = s.turnReply(m.id); err != nil {
-			why := "read the turn's reply: " + err.Error()
+			err = fmt.Errorf("read the turn's reply: %w", err)
+		} else if origin.Door == protocol.AssistantDoorConnector {
+			// Withheld as the turn ends, so nothing changed since relaxes
+			// what a later poll of the turn shows.
+			if move.Reply, err = s.ConnectorReply(s.ctx, m.id, move.Reply); err != nil {
+				err = fmt.Errorf("withhold the reply from its connector: %w", err)
+			}
+		}
+		if err != nil {
+			why := err.Error()
 			if move.Error != "" {
 				why = move.Error + "; " + why
 			}
@@ -380,7 +418,7 @@ func (s *Service) sessionEnded(m *member, live *session) {
 	}
 	m.mu.Unlock()
 	if id != "" {
-		s.endEntry(m, id, protocol.AssistantQueueFailed, store.AssistantQueueMove{Error: "the assistant's session ended before the turn finished", Sent: true})
+		s.endEntry(m, id, protocol.AssistantQueueFailed, store.AssistantQueueMove{Error: errSessionEndedInTurn.Error(), Sent: true})
 	}
 	if err := s.advance(s.ctx, m, ""); err != nil && s.ctx.Err() == nil {
 		slog.Warn("assistant: send the next queued prompt", "member", m.id, "error", err)
@@ -392,7 +430,7 @@ func (s *Service) sessionEnded(m *member, live *session) {
 func (s *Service) turnReply(id domain.MemberID) (messageID, reply string, err error) {
 	var items []acphost.Item
 	for before := int64(math.MaxInt64); len(items) < replyScan; {
-		page, err := s.History(id, before, protocol.ACPHistoryMaxLimit)
+		page, err := s.history(s.member(id), before, protocol.ACPHistoryMaxLimit)
 		if err != nil {
 			return "", "", fmt.Errorf("read the transcript: %w", err)
 		}

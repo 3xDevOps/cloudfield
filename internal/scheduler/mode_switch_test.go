@@ -3,7 +3,9 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -43,8 +45,10 @@ type fakeSupervisor struct {
 	// held, when set, is sent to as a swap exec starts waiting on hold.
 	held chan struct{}
 	// faults fail the next swap execs in order: "down" before the swap
-	// reaches the supervisor, "lost" after it swapped.
+	// reaches the supervisor, "lost" after it swapped, "lost unread" as
+	// lost, and the state file reads fail while unread is set.
 	faults []string
+	unread bool
 	bodies []string
 	// state is what the supervisor's state file holds.
 	state string
@@ -62,6 +66,9 @@ func (f *fakeSupervisor) exec(_ runtime.ID, argv []string) (int, string, error) 
 	if len(argv) == 5 && argv[3] == "aether-state" || len(argv) == 6 && argv[3] == "aether-started" {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.unread {
+			return 0, "", errors.New("docker: connection reset")
+		}
 		return 0, f.state, nil
 	}
 	if len(argv) == 5 && argv[3] == "aether-terminal-job" {
@@ -69,7 +76,7 @@ func (f *fakeSupervisor) exec(_ runtime.ID, argv []string) (int, string, error) 
 		defer f.mu.Unlock()
 		return 0, f.job, nil
 	}
-	if len(argv) < 6 || argv[3] != "aether-swap" {
+	if len(argv) < 6 || argv[3] != "aether-swap" || argv[4] == "" {
 		return 0, "", nil
 	}
 	f.mu.Lock()
@@ -104,7 +111,8 @@ func (f *fakeSupervisor) exec(_ runtime.ID, argv []string) (int, string, error) 
 	if body == "" {
 		f.state = argv[4] + " shell\n"
 	}
-	if fault == "lost" {
+	if fault == "lost" || fault == "lost unread" {
+		f.unread = fault == "lost unread"
 		return 0, "", errors.New("docker: connection reset")
 	}
 	if body != "" && f.exitStatus != "" {
@@ -124,10 +132,11 @@ func admitNow(begin func() error) error { return begin() }
 
 type switchEnv struct {
 	*testEnv
-	rt    *acpRuntime
-	coord *fakeCoordinator
-	bin   string
-	sup   *fakeSupervisor
+	rt          *acpRuntime
+	coord       *fakeCoordinator
+	bin         string
+	sup         *fakeSupervisor
+	lookupFinds atomic.Bool
 }
 
 func newSwitchEnv(t *testing.T, opts ...func(*Config)) *switchEnv {
@@ -528,6 +537,199 @@ func TestSwitchToEnhancedRestoresTheTerminalWhenTheAdapterFails(t *testing.T) {
 	items := waitItems(t, e.sched, run.ID, "the failure notice", noticeTitled("Switch to Enhanced failed"))
 	if !strings.Contains(items[len(items)-1].Notice.Description, "exec: no such file") {
 		t.Fatalf("notice %+v", items[len(items)-1])
+	}
+}
+
+// withoutSupervisor runs every swap through the real swap script, on a state
+// file of the test's it returns, with tr failing, so the script finds no
+// supervisor, and kill a shell function, whose calls kills counts. With
+// lookupFinds set, a lookup alone finds the supervisor, as one that ended
+// just after it would.
+func (e *switchEnv) withoutSupervisor(t *testing.T) (string, *atomic.Int32) {
+	t.Helper()
+	state := filepath.Join(t.TempDir(), "state")
+	kills := new(atomic.Int32)
+	e.rt.fakeRuntime.mu.Lock()
+	defer e.rt.fakeRuntime.mu.Unlock()
+	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
+		if len(argv) != 8 || argv[3] != "aether-swap" || argv[4] == "" && e.lookupFinds.Load() {
+			return e.sup.exec(id, argv)
+		}
+		script := "tr() { return 127; }\nkill() { echo \"kill $*\" >&2; return 1; }\n" + argv[2]
+		out, err := exec.Command("/bin/sh", "-c", script, "aether-swap", argv[4], argv[5], state, shellquote.Quote(state)).CombinedOutput()
+		if strings.Contains(string(out), "kill") {
+			kills.Add(1)
+		}
+		got, readErr := os.ReadFile(state)
+		if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+			return 0, "", readErr
+		}
+		e.sup.setState(string(got))
+		e.rt.fakeRuntime.mu.Lock()
+		e.rt.execStderr = string(out)
+		e.rt.fakeRuntime.mu.Unlock()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return exit.ExitCode(), "", nil
+		}
+		return 0, "", err
+	}
+	return state, kills
+}
+
+// withSupervisor gives the swaps back to the fake supervisor.
+func (e *switchEnv) withSupervisor() {
+	e.rt.fakeRuntime.mu.Lock()
+	defer e.rt.fakeRuntime.mu.Unlock()
+	e.rt.execHandler = e.sup.exec
+}
+
+// notSwitched is the error of a switch that found no supervisor, up to the
+// script's own words.
+func notSwitched(mode, state string) string {
+	return "The mode was not switched: Cloudfield could not find this session's supervisor process. The session keeps running in its current mode. " +
+		"Detail: switch to " + mode + ": look for the session supervisor: exit 5: the session supervisor could not be verified through " + state + ".pid or /proc: "
+}
+
+// assertUnchanged checks that a switch that found no supervisor left
+// nothing behind: nothing was signalled, the context file is as before,
+// and the session holds no switch that idle release or sleep waits on.
+func (e *switchEnv) assertUnchanged(t *testing.T, run domain.RunID, kills *atomic.Int32, contextFile string) {
+	t.Helper()
+	if kills.Load() != 0 {
+		t.Error("the switch signalled a process")
+	}
+	if got := e.coord.fileBody(run, coordtransport.ContextName); got != contextFile {
+		t.Errorf("context file %q, want %q as before the switch", got, contextFile)
+	}
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	release, sleep := entry.changeHoldLocked(), heldAwakeLocked(entry)
+	e.sched.mu.Unlock()
+	if release != "" || sleep != "" {
+		t.Errorf("idle release is held by %q and sleep by %q, want neither", release, sleep)
+	}
+}
+
+// A switch from Standard that finds no supervisor changes nothing: the
+// agent's terminal is not signalled, the state file it writes is untouched,
+// so the terminal still reads as running the agent, a prompt reaches it, and
+// a later switch goes through.
+func TestSwitchToEnhancedThatFindsNoSupervisorChangesNothing(t *testing.T) {
+	t.Parallel()
+	e := newSwitchEnv(t)
+	run := e.launch(t, "fix the bug", domain.LaunchTUI)
+	if err := e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "tui-session"}); err != nil {
+		t.Fatal(err)
+	}
+	state, kills := e.withoutSupervisor(t)
+	before, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contextFile := e.coord.fileBody(run.ID, coordtransport.ContextName)
+
+	err = e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchACP, admitNow)
+	if err == nil || !strings.HasPrefix(err.Error(), notSwitched("Enhanced", state)) || strings.Contains(err.Error(), "\n") {
+		t.Errorf("switch error %v", err)
+	}
+	e.assertUnchanged(t, run.ID, kills, contextFile)
+	if _, statErr := os.Stat(state); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Errorf("the switch left a state file (%v), want none, as before it", statErr)
+	}
+	row, err := e.db.GetRun(t.Context(), run.ID)
+	if err != nil || row.Mode != domain.LaunchTUI || row.Status != before.Status || row.Reason != before.Reason {
+		t.Fatalf("row mode %q status %q reason %q (%v), want %q %q %q", row.Mode, row.Status, row.Reason, err, domain.LaunchTUI, before.Status, before.Reason)
+	}
+	if _, err = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "typed after the switch"}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if injects := e.pty.injected(); len(injects) != 1 || injects[0].message != "typed after the switch" {
+		t.Fatalf("PTY injects %+v, want the prompt in the agent's terminal", injects)
+	}
+
+	e.withSupervisor()
+	if err = e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchACP, admitNow); err != nil {
+		t.Fatalf("a later switch: %v", err)
+	}
+	if row, _ := e.db.GetRun(t.Context(), run.ID); row.Mode != domain.LaunchACP {
+		t.Fatalf("row mode %q after the later switch", row.Mode)
+	}
+}
+
+// A switch from Enhanced that finds no supervisor changes nothing either: it
+// looks before it stops the agent's ACP server, so the same agent process
+// runs on, and a turn in progress goes on to its end. A later switch goes
+// through.
+func TestSwitchToStandardThatFindsNoSupervisorChangesNothing(t *testing.T) {
+	t.Parallel()
+	e := newSwitchEnv(t)
+	run := e.launch(t, "", domain.LaunchACP)
+	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+	dir := t.TempDir()
+	release := filepath.Join(dir, "release")
+	// The turn's shell is not the test's child and outlives a failed or
+	// killed test unless it ends itself: on the release file, on the
+	// directory's removal at cleanup, or after about five minutes.
+	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o644) })
+	wait := "i=0; while [ ! -e " + shellquote.Quote(release) + " ] && [ -d " + shellquote.Quote(dir) + " ] && [ $i -lt 6000 ]; do i=$((i+1)); sleep 0.05; done; echo finished"
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptRunPrefix + wait}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	inTurn := func() bool {
+		sess := e.sched.acp.session(run.ID)
+		return sess != nil && sess.State().TurnInFlight
+	}
+	waitFor(t, "the turn", inTurn)
+	state, kills := e.withoutSupervisor(t)
+	contextFile := e.coord.fileBody(run.ID, coordtransport.ContextName)
+
+	err := e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow)
+	if err == nil || !strings.HasPrefix(err.Error(), notSwitched("Standard", state)) || strings.Contains(err.Error(), "\n") {
+		t.Errorf("switch error %v", err)
+	}
+	e.assertUnchanged(t, run.ID, kills, contextFile)
+	if execs := e.rt.all(); len(execs) != 1 || execs[0].exited() || !inTurn() {
+		t.Fatalf("adapters %+v, in turn %v; want the one agent process still in its turn", execs, inTurn())
+	}
+	if err = os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "the turn's end", func(items []acphost.Item) bool {
+		return assistantSaid("finished")(items) && turnEnded("end_turn", 1)(items)
+	})
+	if row, _ := e.db.GetRun(t.Context(), run.ID); row.Mode != domain.LaunchACP || !row.ACP {
+		t.Fatalf("row mode %q acp %v", row.Mode, row.ACP)
+	}
+
+	e.withSupervisor()
+	if err = e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow); err != nil {
+		t.Fatalf("a later switch: %v", err)
+	}
+	if row, _ := e.db.GetRun(t.Context(), run.ID); row.Mode != domain.LaunchTUI {
+		t.Fatalf("row mode %q after the later switch", row.Mode)
+	}
+}
+
+// A switch from Enhanced whose supervisor is found, but not by the swap
+// after the ACP server stopped, starts the server again on the same
+// conversation, and its error does not say the session kept running.
+func TestSwitchToStandardThatLosesTheSupervisorReopensEnhanced(t *testing.T) {
+	t.Parallel()
+	e := newSwitchEnv(t)
+	run := e.launch(t, "say pong", domain.LaunchACP)
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.lookupFinds.Store(true)
+	state, _ := e.withoutSupervisor(t)
+
+	err := e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow)
+	swap := "signal the session supervisor: exit 5: the session supervisor could not be verified through " + state + ".pid or /proc: "
+	if err == nil || !strings.HasPrefix(err.Error(), "switch to Standard: "+swap) || !strings.Contains(err.Error(), "\nstart the login shell: "+swap) {
+		t.Fatalf("switch error %v", err)
+	}
+	execs := e.rt.all()
+	if len(execs) != 2 || !execs[0].exited() || !slices.Contains(execs[1].agent.Methods(), acp.AgentMethodSessionResume) || e.sched.acp.session(run.ID) == nil {
+		t.Fatalf("adapters %+v, want the first stopped and a second resuming the conversation", execs)
 	}
 }
 

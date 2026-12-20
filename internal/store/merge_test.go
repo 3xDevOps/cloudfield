@@ -22,6 +22,10 @@ import (
 var memberRefs = map[string]bool{
 	"account_shares.owner_member_id":           true,
 	"account_shares.grantee_member_id":         true,
+	"connection_members.member_id":             false,
+	"connection_tools.member_id":               false,
+	"connection_review_requests.member_id":     false,
+	"connection_reviews.reviewed_by":           false,
 	"connectors.member_id":                     true,
 	"member_devices.member_id":                 true,
 	"member_identities.member_id":              true,
@@ -38,7 +42,9 @@ var memberRefs = map[string]bool{
 	"runs.home_member_id":                      true,
 	"runs.requested_account_member_id":         true,
 	"runs.children_set_by":                     true,
+	"runs.carried_writer":                      true,
 	"run_children.owner_member_id":             true,
+	"run_children.parent_writer":               true,
 	"questions.owner_member_id":                true,
 	"questions.answered_by":                    false,
 	"questions.pictures_requested_by":          true,
@@ -52,6 +58,15 @@ var memberRefs = map[string]bool{
 	"schedules.member_id":                      true,
 	"slack_links.member_id":                    true,
 	"audit.member_id":                          false,
+	"peer_request.from_member":                 false,
+	"peer_request.to_member":                   false,
+	"peer_read.as_member":                      false,
+	"peer_hold.owner_member":                   false,
+	"peer_hold.asker_member":                   false,
+	"peer_hold.lifted_by":                      false,
+	"peer_member_policy.member_id":             false,
+	"peer_mute.recipient":                      false,
+	"peer_mute.asker":                          false,
 	"assistant_sessions.member_id":             false,
 	"assistant_prompt_keys.member_id":          false,
 	"watches.member_id":                        true,
@@ -61,8 +76,14 @@ var memberRefs = map[string]bool{
 	"watch_pr_snapshots.member_id":             false,
 	"watches.wait_ended_by":                    false,
 	"member_preferences.member_id":             true,
+	"assistant_memory.member_id":               true,
+	"assistant_memory_purges.member_id":        true,
+	"member_rules.member_id":                   true,
+	"member_rule_events.member_id":             true,
+	"present_requests.member_id":               true,
 	"assistant_settings.member_id":             false,
 	"assistant_rules.member_id":                false,
+	"assistant_setup.member_id":                false,
 	"assistant_rules.account_member_id":        false,
 	"assistant_cards.member_id":                false,
 	"assistant_queue.member_id":                false,
@@ -108,6 +129,16 @@ var memberRefs = map[string]bool{
 	"workspaces.owner_member_id":               true,
 	"workspaces.questions_set_by":              false,
 	"host_members.member_id":                   false,
+	"carry_lifts.member_id":                    false,
+	"carry_lifts.lifted_by":                    false,
+	"carry_lifts.undone_by":                    false,
+	"carry_repo_ci.read_by":                    false,
+	"carry_repo_ci.stated_by":                  false,
+	"carry_requests.decided_by":                false,
+	"carried_trees.member_id":                  false,
+	"carried_trees.set_by":                     false,
+	"carry_holds.member_id":                    false,
+	"carry_proposals.member_id":                false,
 	"host_workspaces.allowed_by":               false,
 	"hosts.enabled_by":                         false,
 	"delegate_grants.member_id":                false,
@@ -116,18 +147,43 @@ var memberRefs = map[string]bool{
 	"delegate_pauses.member_id":                false,
 	"delegate_actions.member_id":               false,
 	"delegate_pauses.paused_by":                false,
+	"assistant_levels.member_id":               false,
+	"assistant_level_changes.member_id":        false,
+	"delegate_scope_pauses.paused_by":          false,
 	"member_events.member_id":                  false,
 	"wake_batches.member_id":                   false,
+	"assistant_budget_charges.member_id":       false,
+	"assistant_wake_notices.member_id":         false,
+	"assistant_wake_holds.member_id":           false,
+	"assistant_wake_revokes.member_id":         false,
+	"assistant_wakes.member_id":                false,
+	"assistant_contexts.member_id":             false,
+	"context_tree_marks.member_id":             false,
+	"assistant_picks.member_id":                false,
+	"shadow_calls.member_id":                   false,
+	"assistant_picks.answer_voucher":           false,
+	"shadow_item_closes.member_id":             false,
+	"shadow_item_closes.answer_voucher":        false,
 }
 
 // notMemberRefs are the columns a member-reference name pattern matches
 // that hold no member id.
 var notMemberRefs = map[string]string{
-	"member_merges.confirmed_by":         "describes the accepting connection",
-	"evidence_packets.publication_owner": "an enum, not a member",
-	"knowledge_items.superseded_by":      "an item id, not a member",
-	"memory.superseded_by":               "a note id, not a member",
-	"watches.owner_run_id":               "a run id, not a member",
+	"peer_request.answered_by":             "the kind of answer provider",
+	"member_merges.confirmed_by":           "describes the accepting connection",
+	"evidence_packets.publication_owner":   "an enum, not a member",
+	"knowledge_items.superseded_by":        "an item id, not a member",
+	"assistant_memory.superseded_by":       "an entry id, not a member",
+	"assistant_memory.written_by":          "person, assistant or server, not a member",
+	"assistant_memory.reason_by":           "person or assistant, not a member",
+	"assistant_memory_versions.written_by": "person, assistant or server, not a member",
+	"assistant_memory_versions.reason_by":  "person or assistant, not a member",
+	"assistant_memory_versions.changed_by": "person, assistant or server, not a member",
+	"member_rules.reason_by":               "person or assistant, not a member",
+	"memory.superseded_by":                 "a note id, not a member",
+	"watches.owner_run_id":                 "a run id, not a member",
+	"runs.held_for_owner_at":               "a time, not a member",
+	"carry_holds.claim_by":                 "a time, not a member",
 }
 
 // TestMergeClassifiesEveryMemberColumn fails when a column that can hold a
@@ -864,5 +920,66 @@ func TestMergeMovesLaunchReceiptsTheSurvivorDoesNotHold(t *testing.T) {
 	mustScan(t, db, &left, `SELECT COUNT(*) FROM run_launch_receipts WHERE member_id = ?`, absorbed.ID)
 	if left != 0 {
 		t.Errorf("the tombstone keeps %d launch receipts, want none", left)
+	}
+}
+
+// TestMergeKeepsTheSurvivorsLevel: after a merge the survivor's Assistant
+// level stays as it was, saved or not; the absorbed member's level is
+// removed, its changes stay as history, and a Pause it set stays set.
+func TestMergeKeepsTheSurvivorsLevel(t *testing.T) {
+	for _, survivorSaved := range []bool{true, false} {
+		db := openTestDB(t)
+		ctx := context.Background()
+		now := time.Now().UTC()
+		a := &domain.Member{DisplayName: "A", TailnetLogin: "a@", Color: "#3cb44b", Role: domain.RoleAdmin}
+		b := &domain.Member{DisplayName: "B", PublicKey: testKey(t, "b"), Color: "#ffe119", Role: domain.RoleCollaborator}
+		for _, m := range []*domain.Member{a, b} {
+			if err := db.CreateMember(ctx, m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if survivorSaved {
+			if _, err := applyLevel(t, db, levelChange(a.ID, LevelCarry)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := applyLevel(t, db, levelChange(b.ID, LevelAskEverything)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.PauseScope(ctx, ServerScope, GrantWriter{By: b.ID, Via: "cli"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.CreateMergeCode(ctx, a.ID, "code", now, now.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := db.PlanMerge(ctx, "code", b.ID, "", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pm, err := db.ProposeMerge(ctx, MergeProposal{CodeHash: "code", Proposer: b.ID, Keep: a.ID, Digest: plan.Digest, Now: now, Expires: now.Add(time.Minute)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.AcceptMerge(ctx, MergeAccept{ProposalID: pm.ProposalID, Caller: a.ID, Digest: plan.Digest, Now: now}); err != nil {
+			t.Fatal(err)
+		}
+		l, err := db.MemberLevel(ctx, a.ID)
+		switch {
+		case err != nil:
+			t.Fatal(err)
+		case survivorSaved && (l == nil || l.Level != LevelCarry || l.Version != 1):
+			t.Fatalf("survivor's level after the merge = %+v; want carry v1", l)
+		case !survivorSaved && l != nil:
+			t.Fatalf("survivor with no level has %+v after the merge; want none", l)
+		}
+		if l, err = db.MemberLevel(ctx, b.ID); err != nil || l != nil {
+			t.Fatalf("absorbed member's level after the merge = %+v, %v; want none", l, err)
+		}
+		if rows, _, herr := db.LevelHistory(ctx, b.ID, "", 0); herr != nil || len(rows) != 1 || rows[0].To != LevelAskEverything {
+			t.Fatalf("absorbed member's level changes = %+v, %v; want the one kept", rows, herr)
+		}
+		if p, perr := db.GetScopePause(ctx, ServerScope); perr != nil || p == nil || p.PausedBy != b.ID {
+			t.Fatalf("server Pause after the merge = %+v, %v; want it kept, set by %s", p, perr, b.ID)
+		}
 	}
 }

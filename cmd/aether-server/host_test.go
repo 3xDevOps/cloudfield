@@ -20,6 +20,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/hostbare/testprimary"
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/server"
@@ -33,7 +34,7 @@ func TestHostJoinCodeCommand(t *testing.T) {
 	dir := t.TempDir()
 	ctx := context.Background()
 	now := time.Now()
-	if err := hostJoinCode(ctx, &bytes.Buffer{}, dir, "server.example:2222", now); err == nil || !strings.Contains(err.Error(), "no Cloudfield server database") {
+	if err := hostJoinCode(ctx, &bytes.Buffer{}, dir, "server.example:2222", now, true); err == nil || !strings.Contains(err.Error(), "no Cloudfield server database") {
 		t.Fatalf("join-code without a database = %v", err)
 	}
 	path := server.StorePath(dir)
@@ -50,7 +51,7 @@ func TestHostJoinCodeCommand(t *testing.T) {
 	if _, err = raw.Exec(`DELETE FROM schema_migrations WHERE version = ?`, store.SchemaVersion()); err != nil {
 		t.Fatal(err)
 	}
-	err = hostJoinCode(ctx, &bytes.Buffer{}, dir, "server.example:2222", now)
+	err = hostJoinCode(ctx, &bytes.Buffer{}, dir, "server.example:2222", now, true)
 	if err == nil || !strings.Contains(err.Error(), "update the server first") {
 		t.Fatalf("join-code on an older database = %v", err)
 	}
@@ -63,12 +64,12 @@ func TestHostJoinCodeCommand(t *testing.T) {
 	_ = raw.Close()
 
 	for _, bad := range []string{"server.example", ":2222", "server.example:", "server.example:65536", "server.example:ssh"} {
-		if err = hostJoinCode(ctx, &bytes.Buffer{}, dir, bad, now); err == nil || !strings.Contains(err.Error(), "want the host:port") {
+		if err = hostJoinCode(ctx, &bytes.Buffer{}, dir, bad, now, true); err == nil || !strings.Contains(err.Error(), "want the host:port") {
 			t.Fatalf("address %q = %v", bad, err)
 		}
 	}
 	var out bytes.Buffer
-	if err = hostJoinCode(ctx, &out, dir, "server.example:2222", now); err != nil {
+	if err = hostJoinCode(ctx, &out, dir, "server.example:2222", now, true); err != nil {
 		t.Fatal(err)
 	}
 	id, err := serverID(dir)
@@ -125,9 +126,37 @@ func TestHostJoinRefusals(t *testing.T) {
 		{"no code", t.TempDir(), "server.example:2222", "", true, "join code"},
 	} {
 		var out bytes.Buffer
-		err := hostJoin(ctx, &out, strings.NewReader(c.stdin), c.dir, c.addr, c.yes, true)
+		err := hostJoin(ctx, &out, strings.NewReader(c.stdin), c.dir, c.addr, c.yes, true, false)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v; want %q", c.name, err, c.want)
+		}
+	}
+}
+
+// A join says whether the machine runs bare VMs for the server from then
+// on, and never does unless it was asked to.
+func TestHostJoinBareVMs(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		bare bool
+		want string
+	}{
+		{"asked", true, "this machine also runs bare VMs for the server, for team tlocal"},
+		{"not asked", false, ""},
+	} {
+		p := testprimary.Start(t, "127.0.0.1:0")
+		dir := t.TempDir()
+		var out bytes.Buffer
+		if err := hostJoin(t.Context(), &out, strings.NewReader(p.Code), dir, p.Addr(), true, true, c.bare); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if says := strings.Contains(out.String(), "bare VMs"); says != c.bare || !strings.Contains(out.String(), c.want) {
+			t.Errorf("%s: the join printed %q", c.name, out.String())
+		}
+		link, err := hostlink.ReadLink(dir)
+		if err != nil || link.BareVMs != c.bare || !link.Pinned() {
+			t.Errorf("%s: link = %+v, %v", c.name, link, err)
 		}
 	}
 }

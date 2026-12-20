@@ -1,12 +1,44 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { forwardCommand, openOnThisComputer, portAddress, runOnly } from '@/lib/ports'
+import { forwardCommand, openOnThisComputer, portAddress, runOnly, watchForwards } from '@/lib/ports'
 import type { DevPort } from '@/lib/types'
-import { fakeApi } from '@/test/fixtures'
+import { createRootStore } from '@/store'
+import { bob, fakeApi, run, runRecords, serverInfo } from '@/test/fixtures'
 
 const everywhere: DevPort = { port: 8000, address: '0.0.0.0', process: 'python3.12' }
 const loopback: DevPort = { port: 5173, address: '::1', process: 'node' }
 
 afterEach(() => vi.restoreAllMocks())
+
+describe('automatic website forwards', () => {
+  it('registers only live, awake sessions owned by this member, once per connection and again after waking', () => {
+    const store = createRootStore()
+    const client = fakeApi()
+    const stop = watchForwards(store, client)
+    store.setState({
+      info: serverInfo, hydrated: true, staleSince: 123,
+      capabilities: { gateway: 'local', methods: ['*'], local: ['forward.watch'], ws: ['events'] },
+      runs: runRecords(
+        run(), run({ id: 'other', member_id: bob.id }), run({ id: 'ended', status: 'completed' }),
+        run({ id: 'paused', paused: true }), run({ id: 'sleeping', asleep_since: serverInfo.time }),
+        run({ id: 'waking', waking: true }), run({ id: 'released', sandbox: { state: 'none' } }),
+      ),
+    })
+    store.getState().setConnection('live')
+    expect(client.localForwardWatch).not.toHaveBeenCalled()
+    store.setState({ staleSince: null })
+    store.getState().patchRun('run_1', { state: 'answered' })
+    expect(client.localForwardWatch).toHaveBeenCalledExactlyOnceWith('run_1')
+    store.getState().patchRun('sleeping', { asleep_since: undefined, waking: true })
+    expect(client.localForwardWatch).toHaveBeenCalledTimes(1)
+    store.getState().patchRun('sleeping', { waking: false, sandbox: { state: 'awake' } })
+    expect(client.localForwardWatch).toHaveBeenLastCalledWith('sleeping')
+    store.getState().setConnection('offline')
+    store.getState().patchRun('run_1', { status: 'completed' })
+    store.getState().setConnection('live')
+    expect(vi.mocked(client.localForwardWatch).mock.calls).toEqual([['run_1'], ['sleeping'], ['sleeping']])
+    stop()
+  })
+})
 
 describe('a run port', () => {
   it('is addressed as localhost unless it is bound to one other address', () => {

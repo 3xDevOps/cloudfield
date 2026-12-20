@@ -36,7 +36,19 @@ func (s *Server) runInputRespond(ctx context.Context, member domain.MemberID, ra
 		return nil, invalidParams("always does not apply to a sudo request, which is asked every time")
 	}
 	if strings.HasPrefix(p.RequestID, domain.SudoRequestPrefix) {
+		if perr = s.transcriptRefusal(ctx, member, domain.RunID(p.RunID)); perr != nil {
+			return nil, perr
+		}
 		if perr = s.decideSudo(ctx, member, domain.RunID(p.RunID), p.RequestID, p.OptionID); perr != nil {
+			return nil, perr
+		}
+		return protocol.RunInputRespondResult{Status: protocol.RunInputRespondAnswered}, nil
+	}
+	if strings.HasPrefix(p.RequestID, domain.CarryRequestPrefix) {
+		if p.Always != "" {
+			return nil, invalidParams("always does not apply to a carried session's request, which is asked every time")
+		}
+		if perr = s.decideCarry(ctx, member, domain.RunID(p.RunID), p.RequestID, p.OptionID); perr != nil {
 			return nil, perr
 		}
 		return protocol.RunInputRespondResult{Status: protocol.RunInputRespondAnswered}, nil
@@ -45,11 +57,16 @@ func (s *Server) runInputRespond(ctx context.Context, member domain.MemberID, ra
 	if perr != nil {
 		return nil, perr
 	}
-	if perr = s.connectorAnswerRefusal(ctx, run, p.RequestID); perr != nil {
+	if perr = s.transcriptRefusal(ctx, member, run); perr != nil {
 		return nil, perr
 	}
+	// First, so that the agent holds the request whose kind the scope
+	// check reads.
 	if err := s.cfg.Runs.SettleSleep(ctx, run); err != nil {
 		return nil, rpcError(err)
+	}
+	if perr = s.connectorAnswerRefusal(ctx, run, p.RequestID); perr != nil {
+		return nil, perr
 	}
 	always, perr := s.checkAlways(ctx, member, run, protocol.MethodRunInputRespond, p.RequestID, p.OptionID, p.Always, p.Client)
 	if perr != nil {
@@ -65,11 +82,13 @@ func (s *Server) runInputRespond(ctx context.Context, member domain.MemberID, ra
 			// Someone else's answer won, so this caller's always did not
 			// go with an answer they gave.
 			status = protocol.RunInputRespondAlreadyAnswered
+			s.revealAnswered(ctx, run, p.RequestID)
 			return nil
 		}
 		if err != nil {
 			return err
 		}
+		s.revealRequest(ctx, member, run, p.RequestID, p.OptionID, always != nil)
 		return s.applyAlways(ctx, member, run, always)
 	})
 	if perr != nil {

@@ -126,6 +126,7 @@ func newGitPairIn(t *testing.T, root string, server func(*gitService) guestpb.Gi
 	p.bus, p.diffs = bus, sub.Events()
 	p.host, err = gitengine.New(gitengine.Config{
 		ReposDir: filepath.Join(root, "repos"), CheckoutsDir: filepath.Join(root, "checkouts"), Bus: bus,
+		CarryGitWork: pairCarriesGitWork,
 		VM: &gitengine.VM{Guest: func(context.Context, domain.RunID) (*guest.Git, error) {
 			if p.gone.Load() {
 				return nil, fmt.Errorf("%w: %w", guest.ErrVMNotRunning, runtime.ErrNotFound)
@@ -151,7 +152,7 @@ func newGitPairIn(t *testing.T, root string, server func(*gitService) guestpb.Gi
 	p.checkout = filepath.Join(p.guestDir, string(testRun))
 	runGit(t, root, "clone", "--quiet", "--no-hardlinks", "--no-checkout", p.repo, p.checkout)
 	runGit(t, p.checkout, "checkout", "--quiet", "-b", gitengine.PreparedBranch, p.base)
-	if err := git.setup(ctx, []*guestpb.Checkout{{
+	if _, err := git.setup(ctx, []*guestpb.Checkout{{
 		Key: string(testRun), Workspace: string(testWorkspace), Branch: p.branch, Base: p.base, BaseBranch: "main",
 		Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid()),
 	}}); err != nil {
@@ -171,6 +172,7 @@ func (p *gitPair) serve(t *testing.T, server func(*gitService) guestpb.GitServer
 	if err != nil {
 		t.Fatal(err)
 	}
+	git.disks = filepath.Join(p.guestDir, "disks")
 	listener, err := net.Listen("unix", p.socket)
 	if err != nil {
 		t.Fatal(err)
@@ -192,15 +194,28 @@ func (p *gitPair) serve(t *testing.T, server func(*gitService) guestpb.GitServer
 // nextDiff waits for a run.diff event that ok accepts.
 func (p *gitPair) nextDiff(t *testing.T, ok func(events.RunDiffPayload) bool) events.RunDiffPayload {
 	t.Helper()
-	timeout := time.After(15 * time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	return p.waitDiff(t, ctx, ok)
+}
+
+func (p *gitPair) waitDiff(t *testing.T, ctx context.Context, ok func(events.RunDiffPayload) bool) events.RunDiffPayload {
+	t.Helper()
+	var last events.RunDiffPayload
 	for {
 		select {
-		case ev := <-p.diffs:
-			if payload, isDiff := ev.Payload.(events.RunDiffPayload); isDiff && ok(payload) {
-				return payload
+		case ev, open := <-p.diffs:
+			if !open {
+				t.Fatal("run.diff subscription closed")
 			}
-		case <-timeout:
-			t.Fatal("no matching run.diff event")
+			if payload, isDiff := ev.Payload.(events.RunDiffPayload); isDiff {
+				if ok(payload) {
+					return payload
+				}
+				last = payload
+			}
+		case <-ctx.Done():
+			t.Fatalf("no matching run.diff event: %v; last tree %q, left out %v, not current %+v", ctx.Err(), last.Tree, last.LeftOut, last.NotCurrent)
 		}
 	}
 }
@@ -213,6 +228,15 @@ func hasFile(name string) func(events.RunDiffPayload) bool {
 			}
 		}
 		return false
+	}
+}
+
+// An engine error the guest sends the server reads as a person reads it,
+// without the engine's prefixes.
+func TestAGitErrorIsSentAsAPersonReadsIt(t *testing.T) {
+	refused := fmt.Errorf("gitengine: checkout reader of session ses1: %w", fmt.Errorf("gitengine: %w: file .git/objects/ab/cd is cut short", gitengine.ErrObjectsRefused))
+	if got := status.Convert(gitStatus(refused)).Message(); got != gitengine.ErrObjectsRefused.Error()+": file .git/objects/ab/cd is cut short" {
+		t.Fatalf("the guest sends %q", got)
 	}
 }
 

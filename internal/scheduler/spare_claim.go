@@ -25,6 +25,25 @@ import (
 // ID: it gets errSpareMissed, and is launched again after AwaitSpare.
 func (s *Scheduler) claimFor(ctx context.Context, launch *domain.Run, reserved, parent domain.RunID, ws *domain.Workspace, actor *domain.Member, profile harness.Profile, opts domain.LaunchOptions) (*domain.Run, spareTarget, error) {
 	kind, spareable := spareTargetOf(launch, ws, opts, profile, parent != "")
+	if spareable && parent == "" {
+		// No spare is carried: a launch the launch rule carries goes on cold,
+		// where its insert marks it.
+		carried, err := s.cfg.Store.CarriedAtLaunch(ctx, launch)
+		if err != nil {
+			return nil, kind, fmt.Errorf("scheduler: decide whether the session is carried from its launch: %w", err)
+		}
+		spareable = !carried
+	}
+	if confiner := s.confiner(); spareable && confiner != nil {
+		// Every spare's sandbox started unconfined.
+		child := *launch
+		child.ParentRunID = parent
+		wanted, err := confiner.Wanted(ctx, &child)
+		if err != nil {
+			return nil, kind, fmt.Errorf("scheduler: decide whether the session runs as a carried session: %w", err)
+		}
+		spareable = !wanted
+	}
 	if reserved == "" && !spareable {
 		// A launch no spare can stand in for leaves the member's spare.
 		return nil, kind, nil
@@ -158,11 +177,11 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 		miss("name its branch: " + err.Error())
 		// A cold launch could not take the name either.
 		if errors.Is(err, gitengine.ErrBranchName) {
-			return nil, branchNameError(err)
+			return nil, launchBranchError(err)
 		}
 		return nil, nil
 	}
-	run.BranchSource = launch.BranchSource
+	run.BranchSource, run.InPerson = launch.BranchSource, launch.InPerson
 	if err = s.cfg.Store.ClaimSpareRun(ctx, run); err != nil {
 		miss("claim its session: " + err.Error())
 		// The limit refuses a cold launch too: the launch ends here, and
@@ -194,6 +213,7 @@ func (s *Scheduler) claimSpare(ctx context.Context, sp *spare, target spareTarge
 		err = s.transitionLocked(ctx, run.ID, run.WorkspaceID, domain.RunProvisioning, domain.RunRunning, plan.ImageNotice, actor.ID)
 	}
 	s.mu.Unlock()
+	s.noteUsage("claimed")
 	if err == nil {
 		// updateHarness writes the member's cache records, under their
 		// cache lock. It is never waited for: an update that is due and

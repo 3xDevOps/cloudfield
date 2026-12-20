@@ -19,11 +19,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/docs"
+	"github.com/3xDevOps/cloudfield/internal/contextlevel"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/secretscreen"
 	"github.com/3xDevOps/cloudfield/internal/templates"
 )
 
@@ -110,6 +113,12 @@ var tiers = map[string]string{
 	protocol.MethodWatchUpdate:          tierReversible,
 	protocol.MethodWatchDelete:          tierConfirmed,
 	protocol.MethodQuestionAnswer:       tierConfirmed,
+
+	protocol.MethodAssistantMyMemorySearch: tierRead,
+	protocol.MethodAssistantMyMemoryRead:   tierRead,
+	protocol.MethodAssistantMyMemoryWrite:  tierReversible,
+	protocol.MethodAssistantMyMemoryRetire: tierReversible,
+	protocol.MethodAssistantPresent:        tierReversible,
 }
 
 // Reversible reports whether the assistant may call method without a card
@@ -131,9 +140,70 @@ type Server struct {
 	Follow func(ctx context.Context, runID string)
 	// View is the member's latest view context.
 	View func() protocol.AssistantViewContextResult
+	// Refused, when set, refuses a call before any other check while it
+	// returns an error for its method.
+	Refused func(method string) *protocol.Error
 	// Delegates reports whether the member uses grants (store.DelegateEngaged);
 	// question.answer is refused to anyone else. Nil refuses it.
 	Delegates func(ctx context.Context) (bool, error)
+	// Access is the server's assistant-access option: with it off, the
+	// methods of accessTiers are not served.
+	Access bool
+	// Actions is the server's assistant-actions option: with it off, the
+	// methods of dailyMethods are not served.
+	Actions bool
+	// Marked reports whether the conversation read outside text: a read of
+	// accessTiers passed in it. Then every call that changes state shows
+	// its card. Nil marks none.
+	Marked func(ctx context.Context) bool
+	// AdmitRead admits a call of accessTiers in one step: it refuses one no
+	// turn the member started may make now, before any card, or returns
+	// passed, which marks the conversation it admitted the call in. A
+	// read's passed runs once its reply, a result or an error, was written
+	// to the socket. Nil refuses every one.
+	AdmitRead func(ctx context.Context, method string) (passed func(), refused *protocol.Error)
+	// Pictures reports whether the member's agent passes a tool's picture
+	// to its model; without it a reply keeps no picture field. Nil passes
+	// none.
+	Pictures func() bool
+	// Offered, when set, is every method this socket answers.
+	Offered []string
+	// Wake marks a socket of a turn the Assistant started on its own,
+	// whose calls its door decides: question.answer needs no grant here.
+	Wake bool
+	// Note, when set, counts each call that Confirm or the Caller did not
+	// decide (see Decided): refused nil for a read, else the refusal. An
+	// error from it is the call's answer.
+	Note func(ctx context.Context, method string, refused *protocol.Error) *protocol.Error
+	// Levels keeps the context the socket's calls read in, named by Ref:
+	// every reply lowers it by what it holds, read by Resolver, before it
+	// is returned. Nil keeps none.
+	Levels   contextlevel.Store
+	Ref      func() contextlevel.Ref
+	Resolver Resolver
+	// LevelGate makes a call that changes state ask first when the
+	// context's level says its words may not go where they would.
+	LevelGate bool
+	// Shown keeps the question versions aether_needs_attention returned to
+	// the Assistant in the conversation running; an answer to a replaced
+	// question gets a card only for one of them. Nil keeps none.
+	Shown ShownVersions
+}
+
+// ShownVersions is the question versions a conversation's reads returned.
+type ShownVersions interface {
+	Saw(id string, version int)
+	Seen(id string, version int) bool
+}
+
+type decidedKey struct{}
+
+// Decided marks the call ctx serves as counted where it was decided, so
+// dispatch does not count it again.
+func Decided(ctx context.Context) {
+	if d, ok := ctx.Value(decidedKey{}).(*atomic.Bool); ok {
+		d.Store(true)
+	}
 }
 
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
@@ -235,48 +305,152 @@ func (s *Server) dispatchWatched(ctx context.Context, conn net.Conn, r *bufio.Re
 	return result, rpcErr
 }
 
+// dispatch serves req. A read of accessTiers whose reply holds text the
+// read returned marks the conversation it was admitted in before dispatch
+// returns, so before any byte of the reply is written. Whatever reply or
+// error the call returns, from any stage, lowers the context first.
 func (s *Server) dispatch(ctx context.Context, req protocol.Request) (json.RawMessage, *protocol.Error) {
-	tier, allowed := tiers[req.Method]
-	if !allowed {
-		slog.Info("assistant tool", "method", req.Method, "tier", "none", "outcome", "method_not_found")
-		return nil, &protocol.Error{Code: protocol.CodeMethodNotFound, Message: fmt.Sprintf(
-			"method not found: %s; allowed methods: %s", req.Method, strings.Join(allowedMethods(), ", "))}
+	ctx = context.WithValue(ctx, servedKey{}, new(servedErrors))
+	result, rpcErr, ended := s.noted(ctx, req)
+	if lowerErr := s.lower(ctx, req, result, rpcErr); lowerErr != nil {
+		slog.Info("assistant tool", "method", req.Method, "outcome", "level_not_recorded")
+		return nil, lowerErr
 	}
-	if req.Method == protocol.MethodQuestionAnswer {
-		if rpcErr := s.answersQuestions(ctx, req); rpcErr != nil {
-			slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "no_grants")
-			return nil, rpcErr
+	if ended != "" && s.Follow != nil {
+		s.Follow(context.WithoutCancel(ctx), ended)
+	}
+	return result, rpcErr
+}
+
+func (s *Server) noted(ctx context.Context, req protocol.Request) (json.RawMessage, *protocol.Error, string) {
+	if s.Note == nil {
+		return s.serveCall(ctx, req)
+	}
+	decided := new(atomic.Bool)
+	result, rpcErr, ended := s.serveCall(context.WithValue(ctx, decidedKey{}, decided), req)
+	if decided.Load() {
+		return result, rpcErr, ended
+	}
+	refused := rpcErr
+	if tier, _ := s.tier(req.Method); tier == tierRead && slices.Contains(s.Offered, req.Method) {
+		refused = nil
+	}
+	if noteErr := s.Note(ctx, req.Method, refused); noteErr != nil {
+		return nil, noteErr, ended
+	}
+	return result, rpcErr, ended
+}
+
+// serveCall runs req and names the ended session a successful run.resume
+// reopened.
+func (s *Server) serveCall(ctx context.Context, req protocol.Request) (json.RawMessage, *protocol.Error, string) {
+	if s.Refused != nil {
+		if rpcErr := s.Refused(req.Method); rpcErr != nil {
+			slog.Info("assistant tool", "method", req.Method, "outcome", "refused")
+			return nil, rpcErr, ""
 		}
 	}
-	if rpcErr := refusedAnswerVersion(req); rpcErr != nil {
-		return nil, rpcErr
+	if s.Offered != nil && !slices.Contains(s.Offered, req.Method) {
+		slog.Info("assistant tool", "method", req.Method, "tier", "none", "outcome", "not_offered")
+		return nil, &protocol.Error{Code: protocol.CodeMethodNotFound,
+			Message: fmt.Sprintf("method not offered in this session: %s; offered: %s", req.Method, strings.Join(s.Offered, ", "))}, ""
+	}
+	tier, allowed := s.tier(req.Method)
+	if !allowed {
+		slog.Info("assistant tool", "method", req.Method, "tier", "none", "outcome", "method_not_found")
+		return nil, s.Reachable(req.Method, req.Params), ""
+	}
+	if req.Method == protocol.MethodDailyDrive {
+		if rpcErr := protocol.DailyDriveRefusal(req.Method, req.Params); rpcErr != nil {
+			slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "refused")
+			return nil, rpcErr, ""
+		}
+	}
+	if rpcErr := s.dailyAdditionOff(req.Method, req.Params); rpcErr != nil {
+		slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "refused")
+		return nil, rpcErr, ""
+	}
+	shape, screened := accessShape(req.Method)
+	admit := screened
+	if addition, used := s.dailyAdditionUsed(req.Method, req.Params); used {
+		var rpcErr *protocol.Error
+		if admit, rpcErr = s.admits(ctx, addition); rpcErr != nil {
+			return nil, &protocol.Error{Code: rpcErr.Code, Message: req.Method + ": " + rpcErr.Message}, ""
+		}
+		shape, screened = addition.shape, true
+	}
+	if shape.Picture != "" && (s.Pictures == nil || !s.Pictures()) {
+		shape.Fields = slices.DeleteFunc(slices.Clone(shape.Fields), func(f string) bool { return f == shape.Picture })
+	}
+	var admitted func()
+	if screened {
+		if admit {
+			passed, rpcErr := s.admitRead(ctx, req.Method)
+			if rpcErr != nil {
+				slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "refused")
+				return nil, rpcErr, ""
+			}
+			if tier == tierRead {
+				admitted = passed
+			}
+		}
+		params, err := secretscreen.Request(shape, req.Params)
+		if err != nil {
+			return nil, screenError(req.Method, err), ""
+		}
+		req.Params = params
+	}
+	if req.Method == protocol.MethodQuestionAnswer && !s.Wake && !s.Actions {
+		if rpcErr := s.answersQuestions(ctx, req); rpcErr != nil {
+			slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", "no_grants")
+			return nil, rpcErr, ""
+		}
+	}
+	if rpcErr := refusedAnswerVersion(req); rpcErr != nil && !s.Actions {
+		return nil, rpcErr, ""
+	}
+	if rpcErr := refusedOptionWithWords(req); rpcErr != nil {
+		return nil, rpcErr, ""
 	}
 	if rpcErr := refusedWatch(req); rpcErr != nil {
-		return nil, rpcErr
+		return nil, rpcErr, ""
 	}
 	if rpcErr := refusedLease(req); rpcErr != nil {
-		return nil, rpcErr
+		return nil, rpcErr, ""
 	}
 	relay, rpcErr := s.relayed(ctx, req)
 	if rpcErr != nil {
-		return nil, rpcErr
+		return nil, rpcErr, ""
 	}
 	asks, ended, rpcErr := s.pausesOrResumes(ctx, req)
 	if rpcErr != nil {
-		return nil, rpcErr
+		return nil, rpcErr, ""
 	}
-	if len(relay) > 0 || asks {
+	note := s.levelNote(ctx, req, tier)
+	if len(relay) > 0 || asks || note != "" || tier == tierReversible && s.marked(ctx) && !slices.Contains(OwnWrites, req.Method) {
 		tier = tierConfirmed
 	}
-	result, rpcErr := s.run(ctx, req, tier)
+	result, rpcErr := s.run(ctx, req, tier, note)
+	if req.Method == protocol.MethodAttentionList && rpcErr == nil {
+		s.sawVersions(req.Params, result)
+	}
+	if screened {
+		var returned bool
+		served := fromServedCall(ctx, rpcErr)
+		if result, rpcErr, returned = screenReply(req.Method, shape, req.Params, result, rpcErr); returned && admitted != nil {
+			admitted()
+		}
+		if served && returned {
+			servedError(ctx, rpcErr)
+		}
+	}
 	outcome := "ok"
 	if rpcErr != nil {
 		outcome = fmt.Sprintf("error %d", rpcErr.Code)
-	} else if ended != "" && s.Follow != nil {
-		s.Follow(context.WithoutCancel(ctx), ended)
+		ended = ""
 	}
 	slog.Info("assistant tool", "method", req.Method, "tier", tier, "outcome", outcome)
-	return result, rpcErr
+	return result, rpcErr, ended
 }
 
 // pausesOrResumes reports whether a run.pause or run.resume asks the member
@@ -350,7 +524,7 @@ func (s *Server) personAnswersQuestion(ctx context.Context, req protocol.Request
 	}
 	for _, it := range append(res.Items, res.Defaulted...) {
 		if q := it.Question; it.Kind == protocol.AttentionKindAsk && q != nil && q.ID == p.QuestionID {
-			return personAnswers(req.Method, q)
+			return personAnswers(req.Method, q, false, false)
 		}
 	}
 	return nil
@@ -377,6 +551,25 @@ func refusedAnswerVersion(req protocol.Request) *protocol.Error {
 	}
 	return &protocol.Error{Code: protocol.CodeInvalidParams, Message: req.Method + ": the Assistant answers no question with pictures or a later version, so it names no version; " +
 		"answer that question yourself in Needs you or with `cloudfield answer`"}
+}
+
+// refusedOptionWithWords refuses, before any card or door, a
+// question.answer or run.input.respond naming both an option and words.
+func refusedOptionWithWords(req protocol.Request) *protocol.Error {
+	if req.Method != protocol.MethodQuestionAnswer && req.Method != protocol.MethodRunInputRespond {
+		return nil
+	}
+	var p struct {
+		OptionID string `json:"option_id"`
+		Text     string `json:"text"`
+	}
+	switch {
+	case json.Unmarshal(req.Params, &p) != nil || p.OptionID == "" || p.Text == "":
+		return nil
+	case req.Method == protocol.MethodRunInputRespond:
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: req.Method + ": a request is answered by option_id alone; it takes no text"}
+	}
+	return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "one of option_id and text is required"}
 }
 
 // refusedWatch refuses, before any card is made, a watch.create the server
@@ -441,8 +634,8 @@ func (s *Server) relayed(ctx context.Context, req protocol.Request) ([]string, *
 	return nil, nil
 }
 
-func (s *Server) run(ctx context.Context, req protocol.Request, tier string) (json.RawMessage, *protocol.Error) {
-	params, reason, err := statedReason(req.Method, req.Params)
+func (s *Server) run(ctx context.Context, req protocol.Request, tier, note string) (json.RawMessage, *protocol.Error) {
+	params, reason, err := statedReason(req.Method, req.Params, s.Wake)
 	if err == nil {
 		params, err = Prepare(s.Member, req.Method, params)
 	}
@@ -456,10 +649,20 @@ func (s *Server) run(ctx context.Context, req protocol.Request, tier string) (js
 	case req.Method == protocol.MethodAssistantViewContext:
 		return s.serveView()
 	case tier == tierConfirmed:
-		if result, ok := s.replayTemplateLaunch(ctx, req); ok {
+		if result, ok, rpcErr := s.replayDailyAnswer(ctx, req); rpcErr != nil || ok {
+			return result, rpcErr
+		}
+		if result, ok := s.replayTemplateLaunch(ctx, req, note); ok {
 			return result, nil
 		}
-		c := protocol.AssistantConfirmation{Method: req.Method, Params: req.Params, CreatedAt: time.Now().UTC(), Reason: reason}
+		if req.Method == protocol.MethodAssistantRemember {
+			var pinned protocol.AssistantRememberCard
+			if rpcErr := s.call(ctx, protocol.MethodAssistantRememberCheck, req.Params, &pinned); rpcErr != nil {
+				return nil, rpcErr
+			}
+			req.Params, _ = json.Marshal(pinned)
+		}
+		c := protocol.AssistantConfirmation{Method: req.Method, Params: req.Params, CreatedAt: time.Now().UTC(), Reason: reason, LevelNote: note}
 		if rpcErr := s.Summarize(ctx, &c); rpcErr != nil {
 			return nil, rpcErr
 		}
@@ -502,6 +705,9 @@ func (s *Server) summarizeWith(ctx context.Context, c *protocol.AssistantConfirm
 	if c.Reason != "" {
 		c.Summary += fmt.Sprintf(". The assistant's reason: %q", c.Reason)
 	}
+	if c.Daily != nil && !dailyShowable(c) {
+		return cardCannotShow(c.Method)
+	}
 	return nil
 }
 
@@ -519,9 +725,11 @@ func (s *Server) Call(ctx context.Context, method string, params json.RawMessage
 // replayTemplateLaunch returns the run a keyed template.launch already
 // started, without a card: a retry after a lost reply must get it even when
 // the template has since changed or gone, which the card would refuse. It
-// launches nothing, so a key with no run falls through to the card.
-func (s *Server) replayTemplateLaunch(ctx context.Context, req protocol.Request) (json.RawMessage, bool) {
-	if req.Method != protocol.MethodTemplateLaunch {
+// launches nothing, so a key with no run falls through to the card, as
+// every call does in a marked conversation: the replay reserves the key
+// and follows the run before anyone approves.
+func (s *Server) replayTemplateLaunch(ctx context.Context, req protocol.Request, note string) (json.RawMessage, bool) {
+	if req.Method != protocol.MethodTemplateLaunch || note != "" || s.marked(ctx) {
 		return nil, false
 	}
 	var fields map[string]json.RawMessage
@@ -570,6 +778,9 @@ func (s *Server) summarize(ctx context.Context, req protocol.Request, c *protoco
 		c.Summary = "Save your environment as a new image; new sessions and terminals start from it"
 		return nil
 	case protocol.MethodRunLaunch:
+		if s.Actions {
+			return s.summarizeDailyLaunch(ctx, req, c)
+		}
 		return s.summarizeLaunch(ctx, req, c)
 	case protocol.MethodTemplateLaunch:
 		return s.summarizeTemplate(ctx, req, c)
@@ -591,6 +802,9 @@ func (s *Server) summarize(ctx context.Context, req protocol.Request, c *protoco
 	case protocol.MethodRunInputRespond:
 		return s.summarizeRespond(ctx, req, c)
 	case protocol.MethodQuestionAnswer:
+		if s.Actions {
+			return s.summarizeDailyAnswer(ctx, req, c)
+		}
 		return s.summarizeAnswer(ctx, req, c)
 	case protocol.MethodRunRoomPost:
 		p, err := protocol.DecodeParams[protocol.RunRoomPostParams](req.Params)
@@ -677,7 +891,7 @@ func (s *Server) summarizeAnswer(ctx context.Context, req protocol.Request, c *p
 		if it.Kind != protocol.AttentionKindAsk || q == nil || q.ID != p.QuestionID {
 			continue
 		}
-		if rpcErr := personAnswers(req.Method, q); rpcErr != nil {
+		if rpcErr := personAnswers(req.Method, q, s.Wake, s.Actions); rpcErr != nil {
 			return rpcErr
 		}
 		run, rpcErr := s.ownedRun(ctx, it.RunID, c)
@@ -701,9 +915,12 @@ func (s *Server) summarizeAnswer(ctx context.Context, req protocol.Request, c *p
 }
 
 // personAnswers refuses q, a question only a person answers, before any
-// card or grant suggestion.
-func personAnswers(method string, q *protocol.AttentionQuestion) *protocol.Error {
-	if q.Version > 1 || q.Group != nil || q.InPerson || (protocol.CoordQuestionChoice{Options: q.Options}).HasPictures() {
+// card or grant suggestion: a replaced one too unless later, which a card
+// pinned to the version read answers while assistant-actions is on. In a
+// turn the Assistant started on its own the in-person mark refuses
+// nothing: its door only records a pick.
+func personAnswers(method string, q *protocol.AttentionQuestion, wake, later bool) *protocol.Error {
+	if q.Version > 1 && !later || q.Group != nil || q.InPerson && !wake || (protocol.CoordQuestionChoice{Options: q.Options}).HasPictures() {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: question %s has pictures, a group, a later version or the in-person mark, "+
 			"so the Assistant cannot answer it; answer it yourself under Needs you or with `cloudfield answer`", method, q.ID)}
 	}
@@ -849,13 +1066,20 @@ func (n launchNames) options(order []string, off bool, extras []string, c *proto
 		out = ", falling back to " + named(accounts) + " in order"
 	}
 	if len(extras) > 0 {
-		repos := make([]string, len(extras))
-		for i, id := range extras {
-			repos[i] = fmt.Sprintf("%q", truncate(cmp.Or(n.workspaces[id], id)))
-		}
-		out += ", with repositories " + named(repos)
+		out += reposPrefix + named(n.repos(extras))
 	}
 	return out
+}
+
+const reposPrefix = ", with repositories "
+
+// repos names each extra repository a launch's card shows.
+func (n launchNames) repos(extras []string) []string {
+	repos := make([]string, len(extras))
+	for i, id := range extras {
+		repos[i] = fmt.Sprintf("%q", truncate(cmp.Or(n.workspaces[id], id)))
+	}
+	return repos
 }
 
 func (s *Server) summarizeLaunch(ctx context.Context, req protocol.Request, c *protocol.AssistantConfirmation) *protocol.Error {
@@ -948,10 +1172,16 @@ const maxReason = 200
 
 // statedReason takes the assistant's one-line reason for a launch off its
 // params: it is for the member's card, and the server refuses params it
-// does not know. Its reasons are cut to fit a card. A saved_defaults
-// field is taken off unread: the card reads the saved defaults itself.
-func statedReason(method string, params json.RawMessage) (json.RawMessage, string, error) {
-	if !slices.Contains([]string{protocol.MethodRunLaunch, protocol.MethodTemplateLaunch}, method) || len(params) == 0 || string(params) == "null" {
+// does not know. In a turn the Assistant started on its own, wake, an
+// answer's reason is taken off the same way, as its pick's reason. Its
+// reasons are cut to fit a card. A saved_defaults field is taken off
+// unread: the card reads the saved defaults itself.
+func statedReason(method string, params json.RawMessage, wake bool) (json.RawMessage, string, error) {
+	methods := []string{protocol.MethodRunLaunch, protocol.MethodTemplateLaunch}
+	if wake {
+		methods = append(methods, protocol.MethodQuestionAnswer, protocol.MethodRunInputRespond)
+	}
+	if !slices.Contains(methods, method) || len(params) == 0 || string(params) == "null" {
 		return params, "", nil
 	}
 	var fields map[string]json.RawMessage
@@ -1070,6 +1300,10 @@ func (s *Server) summarizeRelay(ctx context.Context, req protocol.Request, c *pr
 	relay, rpcErr := s.relayed(ctx, req)
 	if rpcErr != nil {
 		return rpcErr
+	}
+	if len(relay) == 0 {
+		c.Summary = ReversibleSummary(req.Method, req.Params, "", "")
+		return nil
 	}
 	var watched string
 	if req.Method == protocol.MethodWatchCreate {
@@ -1218,7 +1452,8 @@ func truncate(text string) string {
 // names one as the actor. It may name the agent accounts a call runs on or
 // reads, the accountFields, which the server checks member may use;
 // run.list takes member_id as a read filter, where "mine" selects member;
-// and run.handoff names the teammate it hands the run to.
+// run.handoff names the teammate it hands the run to; and a method of
+// namedMembers names the member its card names.
 func Prepare(member, method string, params json.RawMessage) (json.RawMessage, error) {
 	if len(params) == 0 || string(params) == "null" {
 		return params, nil
@@ -1229,7 +1464,7 @@ func Prepare(member, method string, params json.RawMessage) (json.RawMessage, er
 	}
 	for name := range fields {
 		if strings.Contains(strings.ToLower(name), "member_id") && !slices.Contains(accountFields[method], name) &&
-			(method != protocol.MethodRunList || name != "member_id") && (method != protocol.MethodRunHandoff || name != "to_member_id") {
+			(method != protocol.MethodRunList || name != "member_id") && (method != protocol.MethodRunHandoff || name != "to_member_id") && namedMembers[method] != name {
 			return nil, fmt.Errorf("%s is not accepted: calls act as the member this socket belongs to", name)
 		}
 	}
@@ -1249,6 +1484,10 @@ func Prepare(member, method string, params json.RawMessage) (json.RawMessage, er
 	}
 	return json.Marshal(fields)
 }
+
+// namedMembers is the param, by method behind assistant-actions, naming the
+// member a call acts on, whom its card names.
+var namedMembers = map[string]string{}
 
 // accountFields are the params, by method, that name an agent account to
 // launch on or read; the server refuses one not shared with the caller.
@@ -1313,15 +1552,6 @@ func docTopics() ([]string, error) {
 		}
 	}
 	return topics, nil
-}
-
-func allowedMethods() []string {
-	names := make([]string, 0, len(tiers))
-	for name := range tiers {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
 }
 
 // capReader fails the read past left bytes so one oversized line cannot

@@ -28,6 +28,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
@@ -157,6 +158,9 @@ type Config struct {
 	// methods, lets a parent and child message each other, and routes a
 	// child's reports to its parent.
 	Children ChildService
+	// Carry answers a confined session's carry.pr methods. Nil leaves them
+	// not found.
+	Carry CarryPR
 	// Development is independent of conflict policy. Nil advertises
 	// no development methods and leaves their dispatch unavailable.
 	Development DevelopmentService
@@ -196,12 +200,24 @@ type Config struct {
 	// Branches names a session's own branch (the scheduler); nil leaves
 	// run.branch.name unavailable.
 	Branches BranchNamer
+	// Sizes reads a session's size and limit episodes (the scheduler); nil
+	// leaves run.size not found.
+	Sizes SizeReader
+	// Copies serves a session's working copies (the scheduler); nil leaves
+	// run.copy.* not found.
+	Copies Copies
 	// Until keeps the conditions a waiting report registers with until.
 	// Nil refuses until.
 	Until UntilRegistry
 	// Sudo runs a Default run's sudo commands (the scheduler); nil leaves
 	// run.sudo unavailable.
 	Sudo SudoRunner
+	// CarryMail refuses a confined carried session's mail to a session that is
+	// not; nil refuses none.
+	CarryMail CarryMail
+	// CarriedReads hides from a session what a carried session outside its
+	// tree wrote; nil hides nothing.
+	CarriedReads *carry.Service
 	// Evidence captures and durably retains the run state before coord.report
 	// accepts an outcome. It is required for coord.report.
 	Evidence EvidenceCapture
@@ -220,6 +236,10 @@ type Config struct {
 	// scheduler); coord.ask to owner is refused where it does not. Nil
 	// says every run's does.
 	MailWakes func(domain.RunID) bool
+	// SuccessStands reports whether run's agent reported a success that a
+	// turn would set aside (the scheduler), asked at each wake for its
+	// subsessions' quiet mail (store.RunMessage.Quiet). Nil says none does.
+	SuccessStands func(ctx context.Context, run domain.RunID) bool
 	// CLI is the coordination command's name in run's container, for an
 	// error that tells run's agent to run it (the scheduler); nil says
 	// coordhooks.OldCLI, which every container has.

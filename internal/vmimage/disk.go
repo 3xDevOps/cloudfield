@@ -30,7 +30,7 @@ func (s *Store) HelperDisk(ctx context.Context, binary, path string) (Disk, erro
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if h := s.helper; h.info == nil || !os.SameFile(h.info, info) || h.info.Size() != info.Size() || !h.info.ModTime().Equal(info.ModTime()) {
-		sum, err := fileDigest(binary)
+		sum, err := fileDigest(ctx, binary)
 		if err != nil {
 			return Disk{}, err
 		}
@@ -92,6 +92,19 @@ func (s *Store) buildHelper(ctx context.Context, binary string, size int64, dir 
 // inode tables of a regular file zeroed, and lazy_journal_init keeps it from
 // allocating the journal's blocks to zero them.
 func mkfs(ctx context.Context, path string, size int64, label, srcDir string, extra ...string) error {
+	if err := sparseFile(path, size); err != nil {
+		return err
+	}
+	args := []string{"-q", "-F", "-t", "ext4", "-L", label, "-E", "lazy_journal_init=1"}
+	if srcDir != "" {
+		args = append(args, "-d", srcDir)
+	}
+	args = append(append(args, extra...), path)
+	return run(ctx, "mkfs.ext4", args...)
+}
+
+// sparseFile creates a file of size bytes at path that takes no blocks.
+func sparseFile(path string, size int64) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return fmt.Errorf("vmimage: create %s: %w", path, err)
@@ -100,12 +113,7 @@ func mkfs(ctx context.Context, path string, size int64, label, srcDir string, ex
 	if err = errors.Join(err, f.Close()); err != nil {
 		return fmt.Errorf("vmimage: size %s: %w", path, err)
 	}
-	args := []string{"-q", "-F", "-t", "ext4", "-L", label, "-E", "lazy_journal_init=1"}
-	if srcDir != "" {
-		args = append(args, "-d", srcDir)
-	}
-	args = append(append(args, extra...), path)
-	return run(ctx, "mkfs.ext4", args...)
+	return nil
 }
 
 // copyDisk copies the disk image src to a new file dst as bytes, sharing
@@ -131,15 +139,27 @@ func run(ctx context.Context, name string, args ...string) error {
 	return nil
 }
 
-func fileDigest(path string) (string, error) {
+func fileDigest(ctx context.Context, path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", fmt.Errorf("vmimage: read %s: %w", path, err)
 	}
 	defer func() { _ = f.Close() }()
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", fmt.Errorf("vmimage: read %s: %w", path, err)
+	// Even a sparse checkout hashes its full virtual size.
+	buf := make([]byte, 128<<10)
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		n, err := f.Read(buf)
+		_, _ = h.Write(buf[:n])
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", fmt.Errorf("vmimage: read %s: %w", path, err)
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }

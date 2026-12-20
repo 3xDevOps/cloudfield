@@ -8,8 +8,10 @@ import { Tooltip } from '@/components/ui/tooltip'
 import { copyText } from '@/lib/clipboard'
 import { timeAgo } from '@/lib/format'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
+import { targetLink } from '@/lib/watches'
 import { cn } from '@/lib/utils'
 import { Row, Section } from '@/routes/run/details'
+import { SavedBranches } from '@/routes/run/saved-branches'
 import type { RunNavigation } from '@/routes/run/header'
 import type { RepoPullRequests, RunPullRequest } from '@/routes/run/pull-request'
 import type { SessionPullRequest } from '@/routes/run/session-pull-requests'
@@ -18,7 +20,8 @@ import type { RunRecord } from '@/store/runs'
 export function RunBranches({ run, pullRequest, nav, inset }: { run: RunRecord; pullRequest: RunPullRequest; nav: RunNavigation; inset: boolean }) {
   const { repos, openChecks } = pullRequest
   return (
-    <Section id="details-branches" title={repos.length > 1 ? 'Branches and pull requests' : 'Branch and pull requests'} inset={inset}>
+    <Section id="details-branches" title={repos.length > 1 ? 'Branches and pull requests' : 'Branch and pull requests'} inset={inset}
+      action={repos.length === 1 && <Button variant="link" size="sm" className="ml-auto coarse:min-h-11" aria-label="Open changes" onClick={() => nav.go('changes')}>Changes</Button>}>
       {repos.map((group, index) => (
         <div key={group.key} className={cn('flex flex-col gap-2', index > 0 && 'border-t border-seam pt-2')}>
           {group.repo && (
@@ -30,9 +33,26 @@ export function RunBranches({ run, pullRequest, nav, inset }: { run: RunRecord; 
             </div>
           )}
           <RepoBranch run={run} group={group} openChecks={() => openChecks(group.key)} />
+          <SavedBranches key={run.id} run={run} repo={group.run.repo} />
         </div>
       ))}
     </Section>
+  )
+}
+
+function CopyBranch({ branch, backup }: { branch: string; backup?: boolean }) {
+  return (
+    <Button
+      variant="quiet"
+      size="sm"
+      hint="Copy branch name"
+      aria-label={`Copy ${backup ? 'Cloudfield backup' : 'branch'} ${branch}`}
+      className="min-w-0 max-w-full shrink items-start whitespace-normal text-left"
+      onClick={(event) => void copyText(branch, event.currentTarget)}
+    >
+      <span className="min-w-0 font-code [overflow-wrap:anywhere]">{branch}</span>
+      <Copy aria-hidden />
+    </Button>
   )
 }
 
@@ -41,24 +61,32 @@ function RepoBranch({ run, group, openChecks }: { run: RunRecord; group: RepoPul
   const open = group.pullRequests.filter((pr) => pr.state === 'open')
   const finished = group.pullRequests.filter((pr) => pr.state !== 'open')
   const shown = all || finished.length <= 4 ? finished : finished.slice(0, 3)
-  const branch = group.run.branch
+  const branch = group.checkout
+  const backup = group.run.branch
+  const start = group.run.repo ? undefined : run.start_pr
+  const commit = group.run.base_commit
   return (
     <>
       <dl className="text-ui-sm">
-        <Row label="Branch">
-          <Button variant="quiet" size="sm" hint="Copy branch name" aria-label={`Copy branch ${branch}`} className="max-w-full" onClick={(event) => void copyText(branch, event.currentTarget)}>
-            <span className="min-w-0 truncate font-code">{branch}</span>
-            <Copy aria-hidden />
-          </Button>
-          {group.checkout && <span className="block truncate text-muted">now on <span className="font-code">{group.checkout}</span></span>}
+        <Row label={branch === 'HEAD' ? 'Checkout' : 'Branch'}>
+          {branch === 'HEAD' ? <span>Detached HEAD</span> : branch ? <CopyBranch branch={branch} /> : 'No branch assigned'}
         </Row>
+        {start && (
+          <Row label="Started from">
+            <a className="break-all text-accent hover:underline" href={targetLink({ kind: 'pr', repo: start.repository, number: start.number })} target="_blank" rel="noreferrer" title={start.title}>{start.repository}#{start.number}</a>
+            <div className="break-all font-code">{start.head_repository}:{start.head_branch} → {start.base_branch}</div>
+          </Row>
+        )}
+        {!start && group.base && <Row label="Base"><span className="break-all font-code">{group.base}</span></Row>}
+        {commit && <Row label="Starting commit"><Code className="-ml-1" title={commit}>{commit.slice(0, 8)}</Code></Row>}
+        {backup && backup !== branch && <Row label="Backup"><CopyBranch branch={backup} backup /></Row>}
         {!group.run.repo && run.last_commit && run.last_commit_at && (
-          <Row label="Last commit"><Code title={run.last_commit}>{run.last_commit.slice(0, 8)}</Code> <span className="text-muted"><RelativeTime at={run.last_commit_at} /></span></Row>
+          <Row label="Last commit"><Code className="-ml-1" title={run.last_commit}>{run.last_commit.slice(0, 8)}</Code> <span className="text-muted"><RelativeTime at={run.last_commit_at} /></span></Row>
         )}
       </dl>
       {group.pullRequests.length > 0 && (
         <ul aria-label={group.repo ? `Pull requests in ${group.repo.name}` : 'Pull requests'} className="flex flex-col gap-1 coarse:gap-3">
-          {open.map((pr) => <OpenRow key={pr.url} pr={pr} base={group.base} openChecks={openChecks} />)}
+          {open.map((pr) => <OpenRow key={pr.url} pr={pr} branch={branch} base={group.base} openChecks={openChecks} />)}
           {shown.map((pr) => <FinishedRow key={pr.url} pr={pr} />)}
         </ul>
       )}
@@ -88,7 +116,8 @@ function Title({ pr, tip, className }: { pr: SessionPullRequest; tip?: string; c
   )
 }
 
-function OpenRow({ pr, base, openChecks }: { pr: SessionPullRequest; base: string; openChecks: () => void }) {
+function OpenRow({ pr, branch, base, openChecks }: { pr: SessionPullRequest; branch: string; base: string; openChecks: () => void }) {
+  const showBranch = pr.head_branch && pr.head_branch !== branch
   const into = pr.base_branch && pr.base_branch !== base ? pr.base_branch : undefined
   // On touch the title's tap area covers this line, so the checks are text there; the header and Changes open them.
   const coarse = useMediaQuery(coarsePointer)
@@ -99,10 +128,10 @@ function OpenRow({ pr, base, openChecks }: { pr: SessionPullRequest; base: strin
         <Title pr={pr} className="text-text" />
       </span>
       <span className="flex min-w-0 items-center pl-4 text-ui-sm text-muted">
-        {pr.head_branch && <span className="min-w-0 truncate font-code">{pr.head_branch}</span>}
+        {showBranch && <span className="min-w-0 truncate font-code">{pr.head_branch}</span>}
         <span className="shrink-0 whitespace-pre">
           {into && <> into <span className="font-code">{into}</span></>}
-          {(pr.head_branch || into) && ' · '}
+          {(showBranch || into) && ' · '}
         </span>
         {pr.checks && !coarse && <Button variant="quiet" size="sm" hint="Checks and review comments" aria-haspopup="dialog" onClick={openChecks}>{pr.checks.text}</Button>}
         {pr.checks && coarse && <span className="shrink-0 whitespace-nowrap">{pr.checks.text}</span>}

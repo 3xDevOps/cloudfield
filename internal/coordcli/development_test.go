@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -122,20 +124,41 @@ func TestDevelopmentSkillGitMarksPullRequestsWithRunID(t *testing.T) {
 	}
 }
 
+func TestDevelopmentSkillGitForACarriedSession(t *testing.T) {
+	for _, carried := range []bool{true, false} {
+		s := newCLISocket(t, func(protocol.Request) protocol.Response {
+			data, _ := json.Marshal(protocol.CoordStatusResult{RunID: "run-7", Carried: carried, Capabilities: []string{protocol.MethodDevTerminalStart}})
+			return protocol.Response{Result: data}
+		})
+		code, raw := runCLI(t, s.path, []string{"skill", "git"}, "")
+		if code != ExitOK || !strings.Contains(raw, "\n  Opened from Cloudfield session run-7\n") {
+			t.Fatalf("carried %v: %d %s", carried, code, raw)
+		}
+		if got := strings.Contains(raw, "This session is carried. GitHub is reached only through Cloudfield:\n- origin is http://git.cloudfield.internal/<workspace>.git."); got != carried {
+			t.Errorf("carried %v: carried text shown %v:\n%s", carried, got, raw)
+		}
+		if got := strings.Contains(raw, "Native Git and gh"); got == carried {
+			t.Errorf("carried %v: native git text shown %v:\n%s", carried, got, raw)
+		}
+	}
+}
+
 func TestSubsessionSkillFollowsChildStart(t *testing.T) {
 	for _, tc := range []struct {
 		capabilities []string
-		want, absent string
+		want         []string
+		absent       string
 	}{
-		{[]string{protocol.MethodChildOptions, protocol.MethodChildStart}, "--account picks the owner's account or one a teammate shared", "not available"},
-		{[]string{protocol.MethodChildOptions}, "not available to this session now", "--task-file"},
+		{[]string{protocol.MethodChildOptions, protocol.MethodChildStart},
+			[]string{"--account picks the owner's account or one a teammate shared", "One idle or waiting for over an hour, or stopped\n   on an error for a minute, is reported to your inbox"}, "not available"},
+		{[]string{protocol.MethodChildOptions}, []string{coordhooks.NoSubsessionLine}, "--task-file"},
 	} {
 		s := newCLISocket(t, func(protocol.Request) protocol.Response {
 			data, _ := json.Marshal(protocol.CoordStatusResult{RunID: "run", Capabilities: tc.capabilities})
 			return protocol.Response{Result: data}
 		})
 		code, raw := runCLI(t, s.path, []string{"skill", "subsessions"}, "")
-		if code != ExitOK || !strings.Contains(raw, tc.want) || strings.Contains(raw, tc.absent) {
+		if code != ExitOK || strings.Contains(raw, tc.absent) || slices.ContainsFunc(tc.want, func(want string) bool { return !strings.Contains(raw, want) }) {
 			t.Fatalf("skill subsessions with %v = %d %s", tc.capabilities, code, raw)
 		}
 	}

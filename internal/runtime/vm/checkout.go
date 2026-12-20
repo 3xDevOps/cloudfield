@@ -27,6 +27,13 @@ type CheckoutDisks interface {
 	// InstallVMCheckoutHead brings g the objects of the Head the checkout
 	// key's first boot puts its branch at, before Setup.
 	InstallVMCheckoutHead(ctx context.Context, key domain.RunID, g *guest.Git) error
+	// CheckoutReset records that the boot put the checkout key's Settings
+	// in place, and what that reset did.
+	CheckoutReset(key domain.RunID, reset guest.Reset) error
+	// RestoreVMCheckoutCarry gives the checkout key, on a disk a boot has
+	// yet to start its session on, the git work its last sandbox left
+	// that a commit could not hold, after Setup.
+	RestoreVMCheckoutCarry(ctx context.Context, key domain.RunID, g *guest.Git) error
 }
 
 // checkoutDisk is a worktree mount whose checkout lives on its own disk.
@@ -97,10 +104,13 @@ func (e *engine) checkoutIdentities(rec *record) ([]guest.Checkout, error) {
 		if err != nil {
 			return nil, fmt.Errorf("vm runtime: checkout at %s: %w", c.Target, err)
 		}
+		settings, exclude := now.Settings, now.Exclude
+		now.Settings, now.Exclude = "", ""
 		if ok && now != c.Checkout {
 			rec.CheckoutDisks[i].Checkout, moved = now, true
 		}
 		out[i] = rec.CheckoutDisks[i].Checkout
+		out[i].Settings, out[i].Exclude = settings, exclude
 	}
 	if moved {
 		return out, e.store(rec)
@@ -109,9 +119,14 @@ func (e *engine) checkoutIdentities(rec *record) ([]guest.Checkout, error) {
 }
 
 // Git returns the git service of the session VM of run, which serves while
-// the VM runs, also after the session's main process exited.
+// the VM runs, also after the session's main process exited. Under the
+// context of a rescue of run's checkouts it is the rescue VM's
+// (WithCheckoutRescue).
 func (r *Runtime) Git(ctx context.Context, run domain.RunID) (*guest.Git, error) {
 	key := string(run)
+	if g, ok := rescuedGit(ctx, key); ok {
+		return g, nil
+	}
 	if v, ok := r.remote.on(key); ok {
 		return r.remote.gitClient(ctx, v)
 	}

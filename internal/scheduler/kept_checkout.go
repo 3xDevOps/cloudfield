@@ -6,12 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -19,6 +19,9 @@ import (
 
 // errKeptBusy is why a session's kept checkout is left alone for now.
 var errKeptBusy = errors.New("it has a sandbox, or one is starting or ending")
+
+// keptCheckFailed starts the reason a checkout is kept whose check failed.
+const keptCheckFailed = "Cloudfield could not check this checkout for work a commit cannot carry"
 
 // sandboxNoneLocked reports a record whose session has no sandbox, and none
 // starting or ending. The caller holds Scheduler.mu.
@@ -119,14 +122,54 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evi
 			return fmt.Errorf("scheduler: session %s's checkout is kept: open session %s works in it", r.ID, a.ID)
 		}
 	}
-	if err = s.checkUncarried(ctx, r.ID); err != nil {
-		return fmt.Errorf("scheduler: check session %s's checkout for work a commit cannot carry: %w", r.ID, err)
+	s.mu.Lock()
+	var park *parkRequest
+	var captured *capturedRelease
+	if entry := s.runs[r.ID]; entry != nil && entry.end != nil {
+		park, captured = entry.end.Park, entry.end.Captured
+	}
+	s.mu.Unlock()
+	switch {
+	case park != nil:
+		if s.images == nil || s.parks == nil {
+			return errors.New("scheduler: cannot verify parked disks")
+		}
+		if err = s.checkParkSelection(ctx, r.ID, *park); err != nil {
+			return err
+		}
+	case captured != nil:
+		if !s.capturing() {
+			return errors.New("scheduler: cannot verify captured work")
+		}
+		// The VM is gone: the receipts its removal checked name the disks,
+		// and are all that the release keeps of them.
+		if err = s.captures.ReleaseCapture(ctx, r.ID, captured.Generation, captured.Wake, checkoutKeys(r)); err != nil {
+			return err
+		}
+	default:
+		if checkErr := s.checkUncarried(ctx, r.ID); checkErr != nil {
+			err = fmt.Errorf("scheduler: check session %s's checkout for work a commit cannot carry: %w", r.ID, checkErr)
+			held, listErr := s.cfg.Store.ListPublishRefusals(ctx, r.ID)
+			if listErr != nil {
+				return errors.Join(err, fmt.Errorf("scheduler: read session %s's unpublished branches: %w", r.ID, listErr))
+			}
+			kept := slices.DeleteFunc(held, func(h domain.PublishRefusal) bool { return h.Outcome != domain.PublishCheckoutKept || h.Key == r.ID })
+			failure := boundedError(keptCheckFailed + ": " + gitengine.ReasonText(checkErr))
+			s.recordKeptCheckouts(ctx, r, append(kept, domain.PublishRefusal{Key: r.ID, Outcome: domain.PublishCheckoutKept, Failure: failure}))
+			return err
+		}
+		if err = s.retireCheckoutSelection(ctx, r); err != nil {
+			return err
+		}
 	}
 	remove := func(cleanupCtx context.Context) error {
 		cleanupCtx, cancel := context.WithTimeout(cleanupCtx, checkoutCleanupTimeout)
 		defer cancel()
 		if devErr := s.deleteDevelopment(cleanupCtx, r.ID); devErr != nil {
 			return devErr
+		}
+		if park != nil || captured != nil {
+			return s.images.RemoveParkedCheckouts(cleanupCtx, r.ID, checkoutKeys(r))
 		}
 		if rmErr := s.cfg.Git.RemoveRunCheckout(cleanupCtx, r.ID); rmErr != nil {
 			return fmt.Errorf("scheduler: remove session checkout: %w", rmErr)
@@ -142,7 +185,7 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evi
 	for _, f := range gitengine.FinalFailures(err) {
 		if f.Outcome == domain.PublishCheckoutKept {
 			row := f.PublishRefusal
-			row.Failure = boundedError(f.Err)
+			row.Failure = boundedError(row.Failure)
 			kept = append(kept, row)
 		}
 	}
@@ -275,6 +318,11 @@ func (s *Scheduler) keptRuns(ctx context.Context) ([]domain.RunID, error) {
 	return runs, nil
 }
 
+// hourlyPassKey marks retryKept's context: a publish in it leaves the kept
+// checkout rows to the removal that follows in the same pass, so a reader
+// never finds a kept checkout gone and then kept anew.
+type hourlyPassKey struct{}
+
 // retryKept is goRetryKept's pass over run.
 func (s *Scheduler) retryKept(ctx context.Context, run domain.RunID) error {
 	r, release, err := s.holdKept(ctx, run)
@@ -287,6 +335,7 @@ func (s *Scheduler) retryKept(ctx context.Context, run domain.RunID) error {
 	if elsewhere(r) || !r.Status.Terminal() {
 		return nil
 	}
+	ctx = context.WithValue(ctx, hourlyPassKey{}, true)
 	if err = s.retryHeld(ctx, r); err != nil {
 		return err
 	}
@@ -333,6 +382,21 @@ func (s *Scheduler) DiscardKept(ctx context.Context, run domain.RunID, actor dom
 	if len(rows) == 0 {
 		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s has no kept checkout to discard", run)}
 	}
+	// Discard removes every checkout, even one without a refusal row.
+	// Commit the selection change first so a restart between removals
+	// cannot restore an earlier disk. The images stay available for export.
+	selected, err := s.selectedParks(ctx, run)
+	if err != nil {
+		return err
+	}
+	if len(selected) != 0 {
+		if s.parks == nil {
+			return errRecoveryOff
+		}
+		if err = s.parks.UnselectParks(ctx, run, slices.Collect(maps.Keys(selected))); err != nil {
+			return err
+		}
+	}
 	if err = s.cfg.Git.DiscardRunCheckout(ctx, run); err != nil {
 		return fmt.Errorf("scheduler: discard session %s's kept checkout: %w", run, err)
 	}
@@ -350,7 +414,7 @@ func (s *Scheduler) DiscardKept(ctx context.Context, run domain.RunID, actor dom
 		lost = append(lost, "branch "+row.Branch+": "+held)
 	}
 	s.publishRefusedMu.Unlock()
-	s.publishTimeline(ctx, r.WorkspaceID, run, actor, events.TimelineNote,
+	s.publishAgentNote(ctx, r.WorkspaceID, run, actor,
 		"Discarded the checkout Cloudfield kept for this session. What it held that the branches lack is gone:\n"+strings.Join(lost, "\n"))
 	return errors.Join(err, s.clearWorktree(ctx, r))
 }

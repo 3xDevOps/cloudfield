@@ -86,6 +86,7 @@ var connectorMethodScopes = map[string][]string{
 	protocol.MethodRunResume:           scopeWrite,
 	protocol.MethodRunWake:             scopeWrite,
 	protocol.MethodRunReview:           scopeWrite,
+	protocol.MethodRunReviewFinished:   scopeWrite,
 	protocol.MethodRunProtect:          scopeWrite,
 	protocol.MethodRunArchive:          scopeWrite,
 	protocol.MethodMemoryAdd:           scopeWrite,
@@ -145,22 +146,34 @@ func scopeRefusal(id connIdentity, method string, scopes []string) *protocol.Err
 
 // connectorAnswerRefusal refuses a connector's answer to request on run
 // unless it holds control for a permission request or write for any
-// other.
+// other. The request's kind is the one its agent holds it with, once a
+// session a restart or a wake reattached has its requests again; one the
+// agent does not hold needs both.
 func (s *Server) connectorAnswerRefusal(ctx context.Context, run domain.RunID, request string) *protocol.Error {
 	id, ok := ctx.Value(connIdentityKey{}).(connIdentity)
 	if !ok || id.connector == "" {
 		return nil
 	}
-	need := scopeWrite
 	if strings.HasPrefix(request, domain.SudoRequestPrefix) {
-		need = scopeControl
+		return scopeRefusal(id, protocol.MethodRunInputRespond, scopeControl)
 	}
-	for _, r := range s.cfg.Runs.ACPPending(run) {
-		if r.ID == request && r.Kind == acphost.RequestPermission {
-			need = scopeControl
+	pending, err := s.cfg.Runs.ACPPendingReplayed(ctx, run)
+	if err != nil {
+		return rpcError(err)
+	}
+	for _, r := range pending {
+		if r.ID != request {
+			continue
 		}
+		if r.Kind == acphost.RequestPermission {
+			return scopeRefusal(id, protocol.MethodRunInputRespond, scopeControl)
+		}
+		return scopeRefusal(id, protocol.MethodRunInputRespond, scopeWrite)
 	}
-	return scopeRefusal(id, protocol.MethodRunInputRespond, need)
+	if perr := scopeRefusal(id, protocol.MethodRunInputRespond, scopeControl); perr != nil {
+		return perr
+	}
+	return scopeRefusal(id, protocol.MethodRunInputRespond, scopeWrite)
 }
 
 // connectorReviewReportedOnly is whether the call is a connector's without

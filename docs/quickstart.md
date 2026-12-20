@@ -156,8 +156,8 @@ Optional - set the name and email your agents commit as with
 
 ## 4. Create a workspace
 
-A **workspace** is one repository, its **base branch** (the branch new sessions
-start from), and the sessions started from it. Only an admin or super admin can create one, and the creator owns it ([workspace access](teams.md#workspace-access)).
+A **workspace** is one repository, its **base branch** (the default starting
+point), and the sessions started from it. Only an admin or super admin can create one, and the creator owns it ([workspace access](teams.md#workspace-access)).
 
 Open the **dashboard**, the web app where you work with Cloudfield. The desktop
 app shows it, and so does `cloudfield gui`, which serves it in a browser tab from
@@ -188,14 +188,16 @@ Cloudfield saves the GitHub connection in your [home](environment-home.md)
 on the server. Sessions you launch use it to push, and the server uses
 it for later fetches. If the fetch fails, the workspace still exists:
 click **Retry fetch**, or **Source settings** to reconnect. **Settings → GitHub
-→ Add repository** adds another repository later.
+→ Add repository** adds another repository later. To connect one to an existing
+workspace, use **Workspace settings → Repository → Choose from GitHub**
+([connect a source](teams.md#source-mirror)).
 
 ### Other sources
 
 | Source | In **Add a workspace** |
 | --- | --- |
 | Public Git URL | **From a Git URL → Import repository**, then **Public HTTPS**. |
-| Private Git URL | Same form with **Read-only deploy key**. Install the public key it shows at the Git host, then **Verify** and **Adopt candidate**. |
+| Private Git URL | Same form with **Read-only deploy key**. Install the public key at the Git host, then **Continue to workspace settings → Fetch branch → Use this commit**. |
 | A clone on your computer | **From a local clone → Create from local clone**, then push the base branch. Needs the desktop app or `cloudfield gui` on that computer. Or [from the CLI](#from-the-cli). |
 
 **Developer nightly.** Linking a local clone adds the remote. Choose **Push now**
@@ -307,7 +309,11 @@ agent may change outside its checkout: `root`, `default` (the default) or
 The first session on a server pulls the environment image, so it starts slower. To
 let an agent hand parts of a task to other agents, see [subsessions](teams.md#subsessions).
 
-**Developer nightly.** The agent [names the branch](coordination.md#name-the-session-branch).
+**Developer nightly.** By default the agent [names a new branch](coordination.md#name-the-session-branch).
+In **New session**, select the branch beside **New branch** to start elsewhere.
+Use **Continue** to work on that branch, or select an open GitHub pull request
+by title or number. Launch only code you trust: setup scripts can run in your
+sandbox. [Branch choices and CLI examples](teams.md#working-on-branches).
 A launch can [wait for room](agents.md#6-launch-the-first-session).
 Ctrl-C while waiting cancels the launch.
 
@@ -339,6 +345,14 @@ dashboard shows each repo on the session page, and the per-session Git, pull req
 and **Changes** methods take a `repo` (the repo's workspace ID) to pick one;
 without it they act on the primary repo.
 
+**Changes** compares each repo with its base at launch. Open **Files** beside
+**Changes** to start in the same repo. You can then switch repos independently.
+The tree leaves out linked worktrees.
+
+`cloudfield files cat <workspace|session-id> <path>` writes the exact bytes
+to standard output. Redirect binary files to a file. Above 64 MiB the command
+fails without writing a partial file.
+
 A launch is all or nothing. If any repo cannot be checked out, no session starts
 and the error names that repo:
 
@@ -365,7 +379,7 @@ Open a session to see its views:
 | --- | --- |
 | **Chat** | An Enhanced session's messages, tool calls and approvals, with a message box |
 | **Terminal** | A Standard session's agent terminal, and extra shells in its container |
-| **Changes** | The diff against the base branch |
+| **Changes** | The session's edits, starting at the commit you launched from |
 | **Files** | The session's checkout. **Save** writes your edit into it. |
 | **Browser** | A Chromium on the server beside the session, where `localhost` is the session's own app |
 
@@ -423,6 +437,11 @@ the session is open. It pushes only commits. Check the pull request link.
 **Before closing**, check **Changes** against the pull request. Commit and publish
 any remaining changes you want reviewed with **Publish…**. Copy out files you need that
 Git ignores and anything you want to keep from `/tmp`.
+
+**Developer nightly.** To push without opening a pull request, clear
+**Open a pull request** and choose **Push branch**. To finish without
+merging, use **Mark complete** or `cloudfield close <session-id> --outcome completed`.
+Neither closing nor marking complete pushes upstream.
 
 After merging on GitHub, choose **More → Close session… → Close as merged** or run
 `cloudfield close <session-id> --outcome merged`. If you decided against
@@ -553,7 +572,7 @@ Do not stop a server that other people are using.
 | `device "<label>", signed in as <account>, is waiting for approval: this server is older ...` | The server runs a release that still approves each device. Its admin updates it, or runs the command the message prints on the server. |
 | `ssh: unable to authenticate, attempted methods [none], no supported methods remain`, then `a link by address signs in with your tailnet login alone; ...` | A link by address signs in by tailnet login only, and the server did not get one: this computer is off the server's tailnet, or the server has tailnet sign-in off. Sign in through the edge instead: `cfd login`, then `cfd servers` ([teams.md](teams.md#join-the-server)). |
 | `this server signs people in with GitHub, not SSH keys or invite codes: ...` | A client from before GitHub sign-in offered an SSH key or invite code. Update it, run `cfd login`, then `cfd servers` ([teams.md](teams.md#join-the-server)). A member who signed in by SSH key before asks a super admin to link them a GitHub account ([teams.md](teams.md#link-or-merge-sign-ins)). |
-| `gitengine: mirror no-candidate for branch "<branch>": revision <sha> is waiting for an admin to adopt it; ...`, or **The server's copy is pending** in the dashboard | The mirror's current revision was never adopted. Check that `<sha>` is the upstream commit you expect, then an admin runs the `cloudfield workspace mirror adopt` command the error ends with, or, on the workspace's **Repository** page, opens **Advanced → Review source mirror** and clicks **Adopt candidate**. |
+| `gitengine: mirror no-candidate for branch "<branch>": revision <sha> is waiting for an admin to adopt it; ...`, or **Review required** in the dashboard | A workspace admin must check the commit against the upstream branch. Open **Workspace settings → Repository → Review commit** and click **Use this commit**, or run the `cloudfield workspace mirror adopt` command at the end of the error. |
 | `gitengine: workspace branch "main" has no commit` | A local-only workspace has no base yet. Push one: `git push aether main`. |
 | `workspace "myproject" not found` or `--workspace is required when more than one workspace exists` | Pass a name that `cfd workspace list` prints. |
 | `[cloudfield] the agent exited with code 127. This terminal is now a shell in /workspace. ...` in a Standard session | The agent is not installed in your environment; set it up as in step 5. The session stays open in a shell. Any other code is the agent's own exit status. |

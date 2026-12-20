@@ -12,10 +12,14 @@ import (
 
 // backend is one identified member's in-process view of the server.
 type backend struct {
-	local *sshd.Local
+	local     *sshd.Local
+	dashboard func(context.Context) context.Context
 }
 
 func (b backend) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
+	if b.dashboard != nil {
+		ctx = b.dashboard(ctx)
+	}
 	return b.local.Call(ctx, method, params)
 }
 
@@ -55,7 +59,12 @@ func (b backend) Artifact(ctx context.Context, req protocol.DevArtifactDownloadR
 	return b.local.Artifact(ctx, req)
 }
 
+func (b backend) ParkExport(ctx context.Context, req protocol.ParkExportRequest) (io.ReadCloser, protocol.ParkExport, error) {
+	return b.local.ParkExport(ctx, req)
+}
+
 var (
+	_ webgate.ParkBackend        = backend{}
 	_ webgate.DevelopmentBackend = backend{}
 	_ webgate.ACPBackend         = backend{}
 	_ webgate.AssistantBackend   = backend{}

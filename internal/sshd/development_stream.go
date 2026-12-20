@@ -15,6 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/evidence"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -159,46 +160,70 @@ func (s *Server) serveDevelopmentArtifact(ctx context.Context, member domain.Mem
 	stopSource := context.AfterFunc(ctx, closeSource)
 	defer stopSource()
 	interrupt := func() { finish(1) }
-	if artifact.RunID != req.RunID || artifact.ID != req.ArtifactID || artifact.Bytes < 0 {
-		closeSource()
-		refuseDevelopmentStream(ch, &protocol.Error{Code: protocol.CodeDenied, Message: "capture identity mismatch"})
-		return
-	}
-	if err := authorize(ctx); err != nil {
+	if err = admitDevelopmentArtifact(ctx, req, artifact, authorize); err != nil {
 		closeSource()
 		refuseDevelopmentStream(ch, err)
 		return
 	}
-	if err := developmentStreamWrite(interrupt, func() error { return writeJSONLine(ch, protocol.DevStreamResponse{OK: true, Artifact: &artifact}) }); err != nil {
+	if err = developmentStreamWrite(interrupt, func() error { return writeJSONLine(ch, protocol.DevStreamResponse{OK: true, Artifact: &artifact}) }); err != nil {
 		return
 	}
+	var wrote error
+	err = readDevelopmentArtifact(ctx, artifact.Bytes, source, authorize, func(b []byte) error {
+		wrote = developmentStreamWrite(interrupt, func() error { _, werr := ch.Write(b); return werr })
+		return wrote
+	})
+	var revoked artifactRevoked
+	switch {
+	case wrote != nil:
+	case errors.As(err, &revoked):
+		finish(attachExitForError(revoked.err))
+	case err != nil:
+		finish(1)
+	default:
+		finish(0)
+	}
+}
+
+// admitDevelopmentArtifact refuses artifact unless it is the capture req
+// names and authorize, from openDevelopmentArtifact, still passes.
+func admitDevelopmentArtifact(ctx context.Context, req protocol.DevArtifactDownloadRequest, artifact protocol.DevArtifact, authorize func(context.Context) error) error {
+	if artifact.RunID != req.RunID || artifact.ID != req.ArtifactID || artifact.Bytes < 0 {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: "capture identity mismatch"}
+	}
+	return authorize(ctx)
+}
+
+// artifactRevoked is the authority a read of an artifact lost between two
+// of its chunks.
+type artifactRevoked struct{ err error }
+
+func (e artifactRevoked) Error() string { return e.err.Error() }
+func (e artifactRevoked) Unwrap() error { return e.err }
+
+var errArtifactShort = errors.New("capture image is shorter than its metadata")
+
+// readDevelopmentArtifact passes size bytes of source to write chunk by
+// chunk, running authorize before and after each read.
+func readDevelopmentArtifact(ctx context.Context, size int64, source io.Reader, authorize func(context.Context) error, write func([]byte) error) error {
 	buf := make([]byte, 32<<10)
-	remaining := artifact.Bytes
-	for remaining > 0 {
+	for remaining := size; remaining > 0; {
 		if err := authorize(ctx); err != nil {
-			finish(attachExitForError(err))
-			return
+			return artifactRevoked{err}
 		}
-		limit := min(int64(len(buf)), remaining)
-		n, err := io.ReadFull(source, buf[:limit])
-		if err != nil && !errors.Is(err, io.EOF) {
-			finish(1)
-			return
-		}
-		if n == 0 {
-			finish(1)
-			return
+		n, err := io.ReadFull(source, buf[:min(int64(len(buf)), remaining)])
+		if err != nil && !errors.Is(err, io.EOF) || n == 0 {
+			return errArtifactShort
 		}
 		if err := authorize(ctx); err != nil {
-			finish(attachExitForError(err))
-			return
+			return artifactRevoked{err}
 		}
-		if err := developmentStreamWrite(interrupt, func() error { _, err := ch.Write(buf[:n]); return err }); err != nil {
-			return
+		if err := write(buf[:n]); err != nil {
+			return err
 		}
 		remaining -= int64(n)
 	}
-	finish(0)
+	return nil
 }
 
 func (s *Server) openDevelopmentArtifact(ctx context.Context, member domain.MemberID, req protocol.DevArtifactDownloadRequest) (protocol.DevArtifact, io.ReadCloser, func(context.Context) error, error) {
@@ -216,6 +241,27 @@ func (s *Server) openDevelopmentArtifact(ctx context.Context, member domain.Memb
 	}
 	if strings.HasPrefix(req.ArtifactID, "room:") {
 		return protocol.DevArtifact{}, nil, nil, invalidParams("room image selectors are required")
+	}
+	if id, ok := strings.CutPrefix(req.ArtifactID, "reply:"); ok {
+		if req.EvidencePacketID != "" {
+			return protocol.DevArtifact{}, nil, nil, invalidParams("a reply image cannot select evidence")
+		}
+		run := domain.RunID(req.RunID)
+		authorize := func(ctx context.Context) error {
+			if err := s.checkMember(ctx, member); err != nil {
+				return err
+			}
+			return checkRunView(ctx, s.cfg.Store, member, run)
+		}
+		if err := authorize(ctx); err != nil {
+			return protocol.DevArtifact{}, nil, nil, err
+		}
+		data, mime, err := s.cfg.Runs.ReadACPImage(run, id)
+		if err != nil {
+			return protocol.DevArtifact{}, nil, nil, err
+		}
+		artifact := protocol.DevArtifact{ID: req.ArtifactID, RunID: req.RunID, ContentType: mime, Bytes: int64(len(data))}
+		return artifact, io.NopCloser(bytes.NewReader(data)), authorize, nil
 	}
 	if req.EvidencePacketID == "" {
 		run, principal, authorize, err := s.developmentAuthority(ctx, member, req.RunID)
@@ -237,6 +283,7 @@ func (s *Server) openDevelopmentArtifact(ctx context.Context, member domain.Memb
 		return protocol.DevArtifact{}, nil, nil, lookupErr
 	}
 	workspace := initial.WorkspaceID
+	assistant := fromAssistant(ctx)
 	// The retained packet, not the live development session, is the authority
 	// boundary. Reuse the evidence View policy and expiry on every recheck.
 	authorize := func(ctx context.Context) error {
@@ -264,11 +311,14 @@ func (s *Server) openDevelopmentArtifact(ctx context.Context, member domain.Memb
 		if permissionErr := permissions.Check(permissions.View, actor, target); permissionErr != nil {
 			return permissionErr
 		}
+		if refusal := s.transcriptRefusal(ctx, member, packet.RunID); refusal != nil {
+			return refusal
+		}
 		if packet.Availability == store.EvidenceExpired || (packet.ExpiresAt != nil && !time.Now().Before(*packet.ExpiresAt)) {
 			return collaborationRPCError(evidence.ErrExpired)
 		}
 		for _, capture := range packet.Captures {
-			if capture.ID == req.ArtifactID && capture.RunID == req.RunID {
+			if capture.ID == req.ArtifactID && capture.RunID == req.RunID && (!assistant || !scheduler.PreviewCapture(capture)) {
 				return nil
 			}
 		}

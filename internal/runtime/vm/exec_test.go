@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/devexec"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 func TestPipeExecutionClosesInputAndKeepsStdoutLossless(t *testing.T) {
@@ -273,6 +274,33 @@ func TestManagedExecAsksItsSupervisorWithoutAControlProcess(t *testing.T) {
 	}
 }
 
+func TestManagedExecIsClaimedBeforeCreatedAndStartedAfter(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	g := h.guest("run-a")
+	g.sockets = true
+	actions := func() []string {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return slices.Clone(g.actions)
+	}
+	var atCreated []string
+	_, err := h.engine.startManagedExec(t.Context(), "run-a", runtime.ExecSpec{Argv: []string{"keeper"}, CreationKey: "acp-1",
+		Created: func(runtime.ExecIdentity) error {
+			atCreated = actions()
+			return nil
+		}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(atCreated, []string{"claim"}) {
+		t.Fatalf("Created ran after the actions %q, want the claim alone", atCreated)
+	}
+	if got := actions(); !slices.Equal(got, []string{"claim", "start"}) {
+		t.Fatalf("the exec was asked %q, want claim then start", got)
+	}
+}
+
 func TestPausedVMsAreNotAskedForStats(t *testing.T) {
 	h := newHarness(t)
 	h.createStarted("run-a", sessionSpec("run-a"))
@@ -473,7 +501,7 @@ func TestARestoredVMReadsRunningBeforeItsGuestAnswers(t *testing.T) {
 
 func TestStartEndsWhenTheVMDiesDuringSetup(t *testing.T) {
 	h := newHarness(t)
-	if _, err := h.engine.create(t.Context(), "run-a", sessionSpec("run-a"), options{}); err != nil {
+	if _, err := h.engine.create(t.Context(), "run-a", sessionSpec("run-a"), options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
 	h.guest("run-a").bootHangs = true

@@ -17,6 +17,7 @@ import { shortcutLabel, useKeybindings } from '@/lib/keybindings'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { promptKey, settlePromptKey } from '@/store/assistant'
+import { dismissSetup } from '@/store/assistant-setup'
 import { assistantShareView, draftConflict, draftViewContext, flushViewSync, unsharedPart, viewContextKey } from '@/store/view-context'
 
 /** How long Stop waits on assistant.cancel before it gives the button back. */
@@ -26,6 +27,26 @@ const promptTimeout = 60_000
 
 function timedOut(err: unknown, method: string, ms: number): string {
   return err instanceof DOMException && err.name === 'TimeoutError' ? `${method} got no answer within ${ms / 1000} seconds` : message(err)
+}
+
+/**
+ * Sends `text` as a prompt of its own, as Send does but leaving the draft and its chips alone; the server queues it
+ * while a turn runs, and with `askAgain` marks that daily card asked again. Undefined once the server took it, else
+ * the failure, which shows as the composer's error.
+ */
+export async function sendPrompt(text: string, askAgain?: string): Promise<unknown> {
+  const state = useStore.getState()
+  const generation = state.assistantGeneration
+  const key = await promptKey(JSON.stringify([state.identityKey, text, null, askAgain ?? null]))
+  try {
+    await api.assistantPrompt(text, key, undefined, door(), AbortSignal.timeout(promptTimeout), askAgain)
+    return undefined
+  } catch (err) {
+    if (useStore.getState().assistantGeneration === generation) useStore.getState().setAssistantError(timedOut(err, 'assistant.prompt', promptTimeout))
+    return err
+  } finally {
+    settlePromptKey(key)
+  }
 }
 
 /** The Aether client the dashboard runs in, for the prompt's origin chip: the desktop app, or the Android app's WebView. It decides nothing. */
@@ -70,6 +91,7 @@ export function AssistantComposer({ textarea, running, dock }: {
       return
     }
     const generation = state.assistantGeneration
+    dismissSetup()
     state.setAssistantSending(true)
     state.setAssistantError(null)
     try {
@@ -164,7 +186,7 @@ export function AssistantComposer({ textarea, running, dock }: {
             }}
           />
         </div>
-        <div className="flex items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <DictationButton textarea={textarea} onInsert={setDraft} />
           {running && (
             <Button size="sm" variant="secondary" disabled={stopping} onClick={() => void stop()}>

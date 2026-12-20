@@ -86,7 +86,7 @@ func (s *Server) loginSignIns() (LoginSignIns, *protocol.Error) {
 // caller's logins of it.
 func (s *Server) agentLoginCaller(ctx context.Context, member domain.MemberID, agent string) ([]domain.AgentLogin, *protocol.Error) {
 	if agent != "claude" && agent != "codex" {
-		return nil, invalidParams("agent must be claude or codex")
+		return nil, invalidParams(fmt.Sprintf("only claude and codex have added logins, not %q", agent))
 	}
 	if agent == "codex" && !signInsInPerson(ctx) {
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "only the owner can manage named Codex logins"}
@@ -199,6 +199,9 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 	if perr != nil {
 		return nil, perr
 	}
+	if !p.Console && s.cfg.Operator.Current().Settings.KeysOnly(p.Agent, true, false) {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "added logins set by your operator"}
+	}
 	logins, perr := s.agentLoginCaller(ctx, member, p.Agent)
 	if perr != nil {
 		return nil, perr
@@ -295,7 +298,7 @@ func (s *Server) agentLoginCheck(ctx context.Context, member domain.MemberID, ra
 		return nil, perr
 	}
 	if p.Agent != "claude" && p.Agent != "codex" {
-		return nil, invalidParams("agent must be claude or codex")
+		return nil, invalidParams(fmt.Sprintf("only claude and codex have added logins, not %q", p.Agent))
 	}
 	if !signInsInPerson(ctx) {
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "only you can check your default login"}
@@ -391,7 +394,7 @@ func (s *Server) agentLoginRename(ctx context.Context, member domain.MemberID, r
 	}
 	if err := s.cfg.Store.RenameAgentLogin(ctx, member, p.Agent, login.ID, p.Name); err != nil {
 		if errors.Is(err, store.ErrConflict) {
-			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("you already have a login named %q", p.Name)}
+			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("you already have a login named %q; choose another name", p.Name)}
 		}
 		return nil, rpcError(err)
 	}
@@ -403,6 +406,9 @@ func (s *Server) agentLoginRename(ctx context.Context, member domain.MemberID, r
 // under the launch authorization lock and the scheduler's lock on the
 // member's logins. It does not sign the login out at Anthropic.
 func (s *Server) agentLoginRemove(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if perr := paysInPerson(ctx, protocol.MethodAgentLoginRemove); perr != nil {
+		return nil, perr
+	}
 	p, perr := decodeParams[protocol.AgentLoginParams](raw)
 	if perr != nil {
 		return nil, perr
@@ -459,6 +465,9 @@ func (s *Server) agentLoginRemove(ctx context.Context, member domain.MemberID, r
 }
 
 func (s *Server) agentLoginOrder(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if perr := paysInPerson(ctx, protocol.MethodAgentLoginOrder); perr != nil {
+		return nil, perr
+	}
 	p, perr := decodeParams[protocol.AgentLoginOrderParams](raw)
 	if perr != nil {
 		return nil, perr
@@ -479,7 +488,7 @@ func (s *Server) agentLoginOrder(ctx context.Context, member domain.MemberID, ra
 	}
 	if err := s.cfg.Store.OrderAgentLogins(ctx, member, p.Agent, ids); err != nil {
 		if errors.Is(err, store.ErrConflict) {
-			return nil, invalidParams("login_ids must name each of your logins once, default included")
+			return nil, invalidParams("name each of your logins once, default included, in the order you want them")
 		}
 		return nil, rpcError(err)
 	}
@@ -488,6 +497,9 @@ func (s *Server) agentLoginOrder(ctx context.Context, member domain.MemberID, ra
 }
 
 func (s *Server) agentLoginAutomatic(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if perr := paysInPerson(ctx, protocol.MethodAgentLoginAutomatic); perr != nil {
+		return nil, perr
+	}
 	p, perr := decodeParams[protocol.AgentLoginAutomaticParams](raw)
 	if perr != nil {
 		return nil, perr

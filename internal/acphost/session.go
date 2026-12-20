@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // ErrClosed is returned once the agent connection has ended.
@@ -39,6 +41,10 @@ var ErrUnsupportedImage = errors.New("acphost: agent does not support image prom
 // agent already took it, or it was settled otherwise. Nothing was sent.
 var ErrNotQueued = errors.New("acphost: the message is no longer queued behind the turn")
 
+// ErrNotTaken is a tagged prompt that Config.Take or Config.GiveBack did not
+// let through: none of it was written to the agent.
+var ErrNotTaken = fmt.Errorf("acphost: %w: the server did not hand the message to the agent", domain.ErrPromptNotSent)
+
 // RestoreError is why the agent did not restore the session Start was given.
 // No other session was started in its place.
 type RestoreError struct {
@@ -56,6 +62,8 @@ func (e *RestoreError) Unwrap() error { return e.Err }
 // prompt stays queued.
 var ErrNoSteering = errors.New("acphost: the agent does not support adding a message to its running turn; the message stays queued until the turn ends")
 
+var ErrReplyImageWrite = errors.New("store reply image")
+
 const subscriberBuffer = 1024
 
 // titleLookupPages bounds how far one title lookup follows session/list: every
@@ -64,7 +72,10 @@ const titleLookupPages = 10
 
 // Config describes the session to host.
 type Config struct {
-	LogPath string
+	DurableHistory bool
+	LogPath        string
+	// SaveImage stores a base64 image from an agent reply outside the log.
+	SaveImage func(string) (Content, error)
 	// Cwd is the agent's working directory inside its container.
 	Cwd string
 	// MCPServers is sent on session/new, session/resume and session/load.
@@ -102,6 +113,17 @@ type Config struct {
 	// Code's background task frames, and takes agent output that arrives
 	// with no prompt open for a turn the agent runs on its own.
 	ClaudeCode bool
+	// ClaudeOptions are sent as _meta.claudeCode.options when the session
+	// is created or restored, for Claude's adapter to start Claude Code
+	// with.
+	ClaudeOptions map[string]any
+	// QuestionRefusal, when set, answers each of Codex's request_user_input
+	// questions with this text instead of asking a person.
+	QuestionRefusal string
+	// Title, when set, names each session, new or restored, with
+	// session/set_title before its first prompt, so codex-acp runs no model
+	// turn to title it.
+	Title string
 	// ChildUpdates marks opencode acp: the session asks it for its child
 	// sessions' updates, holds the run while a child runs, and takes agent
 	// output that arrives with no prompt open while it waits on one for a
@@ -127,10 +149,27 @@ type Config struct {
 	// OnSpend reports the agent's running cost at each turn's end, and at
 	// once for a report with no turn open or a new session.
 	OnSpend func(Spend)
+	// OnPromptWritten, when set, is called once for each session/prompt
+	// written to the agent, as soon as the write returns, with the turn the
+	// prompt starts and the write's error.
+	OnPromptWritten func(turn int64, err error)
+	// OnMailWakeEnd reports a mail prompt's success or sign-in refusal,
+	// even when the agent streamed an update before refusing.
+	OnMailWakeEnd func(refused bool)
 	// OnCleared reports a prompt that asks the agent to start a new
 	// conversation under the same session ID, once it is sent, and after
 	// one was steered into a running turn, at every later turn's end.
 	OnCleared func()
+	// Take, when set, records that the prompt sent with WithTag(tag) is
+	// handed to the agent, right before each write of it to the agent; its
+	// error, which wraps ErrNotTaken, stops the write. GiveBack has one the
+	// agent did not get after all wait again, with the same error when it
+	// may not. Both are called under the session's lock and must not wait
+	// on the session. Confirm, called without that lock, records that the
+	// agent accepted a prompt Take let through: it started a turn with it
+	// or added it to the running one.
+	Take, GiveBack func(tag string) error
+	Confirm        func(tag string)
 	// OnPart, when set, is called as each request that opens the session
 	// returns, answered or not: initialize, then session_resume,
 	// session_load or session_new as Start sends them.
@@ -182,6 +221,8 @@ type TurnState struct {
 	TurnStartedAt time.Time
 	// Turn is the number of the last turn started when the state was set.
 	Turn int64
+	// Unrecorded is the first error recording an item of that turn.
+	Unrecorded error
 }
 
 // Receipt says what happened to a prompt.
@@ -352,6 +393,11 @@ type Session struct {
 	// which a queued prompt is told apart by.
 	warning         string
 	warnings, shown int
+	// unrecorded is TurnState.Unrecorded for the turn running.
+	unrecorded error
+	// Keeper acknowledgements are cumulative across turns. Once an append
+	// fails, no later marker may discard the missing frame.
+	historyErr error
 	// answers counts session/prompt answers the answer barrier passed,
 	// ended the turns whose end is recorded; turnEnded signals ended
 	// changing.
@@ -365,7 +411,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	log, err := OpenLog(cfg.LogPath)
+	log, err := OpenLogWithDurability(cfg.LogPath, cfg.DurableHistory)
 	if err != nil {
 		_ = w.Close()
 		return nil, err
@@ -394,6 +440,29 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	s.turnEnded = sync.NewCond(&s.mu)
 	s.ctx, s.stop = context.WithCancel(context.Background())
 	s.proj = newProjector(s.projectLocked, s.armFlush, s.activityLocked)
+	if cfg.SaveImage != nil {
+		s.proj.saveImage = func(data string) Content {
+			ref, err := cfg.SaveImage(data)
+			if err != nil {
+				s.logger.Warn("could not save agent image", "error", err)
+				// Report the reason without a server-side storage path.
+				var pathErr *fs.PathError
+				if cfg.DurableHistory && (errors.As(err, &pathErr) || errors.Is(err, ErrReplyImageWrite)) {
+					if s.historyErr == nil {
+						s.historyErr = ErrReplyImageWrite
+					}
+					if s.unrecorded == nil {
+						s.unrecorded = ErrReplyImageWrite
+					}
+				}
+				if errors.As(err, &pathErr) {
+					err = pathErr.Err
+				}
+				return Content{Type: "image", Text: err.Error()}
+			}
+			return ref
+		}
+	}
 	// An adapter an earlier server opened may not send assistant frames.
 	s.proj.framed = cfg.ClaudeCode && cfg.Adopt == nil
 	go s.notify.run()
@@ -459,6 +528,8 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	// tool calls whose results background task tracking reads.
 	s.conn.childSessions = !cfg.ClaudeCode && !cfg.HiddenSubagents
 	s.conn.childUpdates = cfg.ChildUpdates
+	s.conn.questionRefusal = cfg.QuestionRefusal
+	s.conn.w.written = cfg.OnPromptWritten
 	s.setSessionMeta()
 	open := s.open
 	if adopt != nil {
@@ -512,16 +583,28 @@ func (s *Session) open(ctx context.Context) error {
 // setSessionMeta sets the _meta the conversation is created or restored with.
 func (s *Session) setSessionMeta() {
 	s.conn.sessionMeta = nil
-	if s.cfg.SystemPrompt != "" || s.cfg.ClaudeCode {
+	if s.cfg.SystemPrompt != "" || s.cfg.ClaudeCode || s.cfg.ClaudeOptions != nil {
 		s.conn.sessionMeta = map[string]any{}
 	}
 	if s.cfg.SystemPrompt != "" {
 		s.conn.sessionMeta["systemPrompt"] = map[string]any{"append": s.cfg.SystemPrompt}
 	}
+	claude := map[string]any{}
+	options := maps.Clone(s.cfg.ClaudeOptions)
 	if s.cfg.ClaudeCode {
 		// Claude's adapter forwards a subagent's text and thinking only when
 		// asked; they arrive stamped with the subagent's parent link.
-		s.conn.sessionMeta["claudeCode"] = map[string]any{"emitRawSDKMessages": claudeFrames, "options": map[string]any{"forwardSubagentText": true}}
+		claude["emitRawSDKMessages"] = claudeFrames
+		if options == nil {
+			options = map[string]any{}
+		}
+		options["forwardSubagentText"] = true
+	}
+	if options != nil {
+		claude["options"] = options
+	}
+	if len(claude) > 0 {
+		s.conn.sessionMeta["claudeCode"] = claude
 	}
 }
 
@@ -564,6 +647,11 @@ func (s *Session) openConversation(ctx context.Context) error {
 			return errors.Join(restoreErr, err)
 		}
 	}
+	if s.cfg.Title != "" {
+		if _, err = call[json.RawMessage](s.conn, ctx, methodSessionSetTitle, map[string]string{"sessionId": res.SessionID, "title": s.cfg.Title}); err != nil {
+			return errors.Join(restoreErr, err)
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cfg.SessionID == "" || restoreErr != nil {
@@ -582,6 +670,7 @@ func (s *Session) openConversation(ctx context.Context) error {
 			Description: fmt.Sprintf("Conversation %s could not be restored: %v", s.cfg.SessionID, restoreErr),
 		}})
 	}
+	s.proj.omp = info.Name == "omp"
 	s.sessionOptionsLocked(res)
 	return nil
 }
@@ -662,6 +751,18 @@ func (s *Session) Cancel(ctx context.Context) error {
 // session that was not adopted.
 func (s *Session) Replayed() <-chan struct{} { return s.conn.replayDone() }
 
+// WaitsOnRequests reports a turn whose every pending or running tool call
+// waits on a person's answer to its own request.
+func (s *Session) WaitsOnRequests() bool {
+	asked := map[string]bool{}
+	for _, r := range s.conn.pendingRequests() {
+		asked[r.ToolCallID] = true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(asked) > 0 && !s.proj.toolsOpen(asked)
+}
+
 func (s *Session) Answer(requestID, optionID string, content map[string]any) error {
 	return s.conn.answer(requestID, optionID, content)
 }
@@ -711,12 +812,28 @@ func (s *Session) NoticeQueued(tag string, n Notice) (bool, error) {
 	return true, nil
 }
 
+// RecordScreen writes sc as a screen item of the current turn and returns
+// its sequence number.
+func (s *Session) RecordScreen(sc protocol.Screen) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.silent {
+		return 0, ErrClosed
+	}
+	it := Item{Kind: KindScreen, Screen: &sc, Turn: s.turn}
+	if err := s.appendHistoryLocked(&it); err != nil {
+		return 0, fmt.Errorf("acphost: record screen: %w", err)
+	}
+	s.fanoutLocked(it)
+	return it.Seq, nil
+}
+
 func (s *Session) recordLocked(n Notice) error {
 	if s.closed || s.silent {
 		return ErrClosed
 	}
 	it := Item{Kind: KindNotice, Notice: &n, Turn: s.turn}
-	if err := s.log.Append(&it); err != nil {
+	if err := s.appendHistoryLocked(&it); err != nil {
 		return fmt.Errorf("acphost: record notice: %w", err)
 	}
 	s.fanoutLocked(it)
@@ -746,7 +863,7 @@ func (s *Session) State() State {
 	st.Pending = s.conn.pendingRequests()
 	st.LastActivity = s.conn.LastActivity()
 	st.LastProgress, st.OpenedAt, st.TurnStartedAt = s.progressAt, s.openedAt, s.turnAt
-	st.ToolsOpen, st.Compacting = s.proj.toolsOpen(), s.compacting
+	st.ToolsOpen, st.Compacting = s.proj.toolsOpen(nil), s.compacting
 	st.Closed = s.closingLocked()
 	st.Turn = s.turn
 	quiet := time.Since(s.subagentAt)
@@ -846,9 +963,29 @@ func (s *Session) emitLocked(it Item) {
 	s.appendLocked(it)
 }
 
+func (s *Session) appendHistoryLocked(it *Item) error {
+	err := s.log.Append(it)
+	// Replaying an unencodable frame cannot make it fit. Record the gap
+	// itself so the keeper can advance past it after a successful sync.
+	if s.cfg.DurableHistory && errors.Is(err, errItemPayload) {
+		s.logger.Warn("acphost: truncated conversation item", "kind", it.Kind, "error", err)
+		*it = Item{Turn: it.Turn, Kind: KindNotice, Truncated: true, Notice: &Notice{
+			Severity: "warning", Title: "A conversation item could not be recorded in full",
+		}}
+		err = s.log.Append(it)
+	}
+	if err != nil && s.cfg.DurableHistory && s.historyErr == nil {
+		s.historyErr = err
+	}
+	return err
+}
+
 func (s *Session) appendLocked(it Item) {
-	if err := s.log.Append(&it); err != nil {
+	if err := s.appendHistoryLocked(&it); err != nil {
 		s.logger.Error("acphost: item not recorded", "kind", it.Kind, "err", err)
+		if s.unrecorded == nil {
+			s.unrecorded = err
+		}
 		return
 	}
 	switch {
@@ -872,12 +1009,13 @@ func (s *Session) fanoutLocked(it Item) {
 	}
 }
 
-func (s *Session) armFlush() { time.AfterFunc(textFlushInterval, s.flushText) }
+func (s *Session) armFlush() { time.AfterFunc(textFlushInterval, func() { s.flushText() }) }
 
-func (s *Session) flushText() {
+func (s *Session) flushText() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.proj.flushText()
+	return s.historyErr == nil
 }
 
 func (s *Session) activityLocked(kind, target string) {

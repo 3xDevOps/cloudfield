@@ -1,6 +1,7 @@
 import { toast } from 'sonner'
-import { api, ApiError, type Api, type ApiErrorData } from '@/lib/api'
+import { api, ApiError, type Api, type ApiErrorData, type TypingSignalParams } from '@/lib/api'
 import { edgeHost, errorSentence } from '@/lib/format'
+import { watchForwards } from '@/lib/ports'
 import { watchPush } from '@/lib/push'
 import { backoff, connectEvents, onWake } from '@/lib/stream'
 import { allowSnapshot, clearSnapshot, forgetTerminalHistory, keptInBrowser, paintSnapshot, refuseSnapshot, saveSnapshot } from '@/lib/snapshot-cache'
@@ -27,6 +28,7 @@ import type {
   RunPRPayload,
   RunModelPayload,
   RunProtectedPayload,
+  RunResumeWaitingPayload,
   RunRetentionPayload,
   RunReviewPayload,
   RunStatusPayload,
@@ -51,6 +53,7 @@ import { loadMergeProposals } from '@/store/members'
 import { loadEdge } from '@/store/edge'
 import { loadLinear } from '@/store/linear'
 import { pausedFromTimeline } from '@/store/board'
+import { interruptionPrefix } from '@/store/sessions'
 import { isReread } from '@/lib/events'
 import { laneEventTypes } from '@/store/lanes'
 import { scheduleBudgetRead, type BudgetPayload } from '@/store/cost'
@@ -61,6 +64,7 @@ import { inMessageScope, loadMessagePage, unreadMessageScopes } from '@/store/me
 import { watchOutcomeSeen } from '@/store/outcome-seen'
 import { serverUpdateApplying, type UnreachableKind } from '@/store/server'
 import { historyBudget } from '@/store/lanes'
+import { readCarryTree } from '@/store/carry-tree'
 
 /**
  * The local gateway reports a dead transport as 503 with the failing hop in the
@@ -154,7 +158,10 @@ function recordUnreachable(
   at: Partial<EdgePath> | undefined,
   retiredText?: string,
 ): void {
-  if (kind && accessRefusals.has(kind)) refuseSnapshot(store)
+  if (kind && accessRefusals.has(kind)) {
+    refuseSnapshot(store)
+    store.setState({ typing: {}, presence: [] })
+  }
   store.getState().setUnreachable(kind, at, retiredText)
   const linked = store.getState().linkStatus?.server_id
   if (!at?.server_id || !linked || at.server_id === linked) return
@@ -485,8 +492,11 @@ export async function applyEvent(
   signal?: AbortSignal,
 ): Promise<boolean> {
   if (ev.type === 'run.typing') {
-    if ((ev.payload as { stopped?: boolean } | null)?.stopped) store.getState().clearTyping(ev.run_id, ev.actor_id)
-    else store.getState().noteTyping(ev.run_id, ev.actor_id)
+    const state = store.getState()
+    if (signal?.aborted || !ev.run_id || !ev.actor_id || ev.actor_id === state.info?.member.id) return true
+    const payload = ev.payload as TypingSignalParams | null
+    if (payload?.stopped) state.clearTyping(ev.run_id, ev.actor_id, payload.source_id ?? '')
+    else state.noteTyping(ev.run_id, ev.actor_id, Date.now(), payload?.text, payload?.idle, payload?.source_id)
     return true
   }
   if (ev.seq > 0 && ev.seq <= store.getState().lastSeq) {
@@ -659,6 +669,9 @@ export async function applyEvent(
       if (refusalsMove && !(await readRun(store, client, ev.run_id, signal, { gone: true, held: true }))) return false
       break
     }
+    case 'run.resume.waiting':
+      store.getState().patchRun(ev.run_id, { resume_waiting: (ev.payload as RunResumeWaitingPayload).waiting })
+      break
     case 'run.protected': {
       const p = ev.payload as RunProtectedPayload
       if (!(await readRun(store, client, ev.run_id, signal))) return false
@@ -696,8 +709,23 @@ export async function applyEvent(
     case 'run.diff': {
       // Also signals that the run's cumulative patch text is behind.
       const p = ev.payload as RunDiffPayload
+      if (p.working_branch) {
+        // Re-read rather than apply a replayed checkout name over a newer snapshot.
+        if (!(await readRun(store, client, ev.run_id, signal, { gone: true, held: true }))) return false
+        store.getState().bumpWorkflowSignal('gitSeq', ev.run_id)
+      }
       if (p.repo) store.getState().noteRepoDiff(ev.run_id)
       else store.getState().noteDiffSnapshot(ev.run_id, diffSnapshot(ev.time, p))
+      // The record says whether a refusal stopped any of the session's diffs.
+      const held = store.getState().runs[ev.run_id]
+      const refused = p.not_current?.refused ? p.not_current : undefined
+      const moved =
+        Boolean(refused) !== Boolean(held?.checkout_refused) ||
+        (refused &&
+          (refused.since !== held?.checkout_refused?.since ||
+            refused.error !== held?.checkout_refused?.error ||
+            (refused.reported ?? '') !== (held?.checkout_refused?.reported ?? '')))
+      if (held && moved && !(await readRun(store, client, ev.run_id, signal, { gone: true, held: true }))) return false
       break
     }
     case 'workspace.budget':
@@ -778,6 +806,10 @@ export async function applyEvent(
       // A handoff publishes no run.status event, so the new owner arrives
       // with nothing else to carry it: re-read the run.
       const { kind, message } = (ev.payload as { kind?: string; message?: string } | null) ?? {}
+      // An agent may already be running again, with no change of status. A handoff changes who may read the console.
+      if (ev.run_id && (kind === 'handoff' || (kind === 'note' && message?.startsWith(interruptionPrefix)))) {
+        store.getState().bumpWorkflowSignal('interruptionSeq', ev.run_id)
+      }
       // Nor does an Always allow change: its note is the only signal. An automatic answer's note changes nothing on the run.
       // The sessions under it follow either change and get no entry of their own.
       if (kind === 'handoff' && ev.run_id && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
@@ -788,6 +820,9 @@ export async function applyEvent(
         'Cloudfield removed the checkout it kept ', 'Discarded the checkout Cloudfield kept ',
       ].some((start) => message?.startsWith(start))
       if (publishNote && ev.run_id && store.getState().runs[ev.run_id] && !(await readRun(store, client, ev.run_id, signal, { held: true }))) return false
+      // A lift or its undo, from any device, changes whether every session of the tree may merge: internal/carry tellTree.
+      const liftNote = kind === 'note' && (message?.endsWith(' let this session tree merge with their GitHub login.') || message?.endsWith(' stopped letting this session tree merge.'))
+      if (liftNote && ev.run_id && store.getState().runs[ev.run_id]) await readCarryTree(store, client, ev.run_id).catch(() => {})
       const automatic = kind === 'note' && !!message?.startsWith('allowed automatically')
       // An automatic answer on a session this page shows as asking means the page is behind: the right to steer of whoever
       // chose it came back, which no event says.
@@ -840,6 +875,10 @@ export async function applyEvent(
       // Needs you reads questions on the server; the event carries no text.
       store.getState().noteQuestionEvent()
       break
+    case 'assistant.cards':
+      // Needs you reads the viewer's Assistant cards on the server too.
+      store.getState().noteCardEvent()
+      break
     case 'run.side_question':
       // Nor does a side question's: an open panel reads its list again.
       if (ev.run_id) store.getState().noteSideQuestionEvent(ev.run_id, (ev.payload as { state?: SideQuestion['state'] } | null)?.state)
@@ -850,7 +889,6 @@ export async function applyEvent(
       const runID = ev.run_id
       const workspaceID = ev.workspace_id
       const payload = (ev.payload ?? {}) as { kind?: string; message_id?: string; state?: string; resolution?: string }
-      store.getState().clearTyping(runID, ev.actor_id)
       store.getState().noteRoomEvent()
       // A failed read leaves the event for the stream to recover; else the attention badge stays stale.
       if (runID && (payload.kind === 'question' || payload.kind === 'reply') && !(await readRun(store, client, runID, signal, { held: true }))) return false
@@ -1010,6 +1048,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
   paintSnapshot(store)
   const stopOutcomeSeen = watchOutcomeSeen(store, client)
   const stopPush = watchPush(store, client)
+  const stopForwards = watchForwards(store, client)
 
   // Listeners hear one change per drained burst rather than one per write.
   const drain = () => batchNotifications(store, async () => {
@@ -1261,6 +1300,7 @@ export function connect(store: RootStore, client: Api = api): () => void {
     stopHistory()
     stopOutcomeSeen()
     stopPush()
+    stopForwards()
     if (retryTimer) clearTimeout(retryTimer)
     stopStream()
   }

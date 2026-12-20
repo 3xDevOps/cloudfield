@@ -807,11 +807,117 @@ describe('new run', () => {
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ limits: { memory_bytes: 1.5 * 2 ** 30, pids: 256 } })))
   })
 
+  it('continues the default branch in isolation without sending a new name or reading the list', async () => {
+    useStore.setState({ info: { ...serverInfo, features: ['branch-start'] }, runs: runRecords(run({ working_branch: 'main' })) })
+    await open()
+    fireEvent.change(screen.getByLabelText('New branch name'), { target: { value: 'private/topic' } })
+    fireEvent.click(screen.getByRole('radio', { name: 'Continue' }))
+    expect(screen.queryByLabelText('New branch name')).toBeNull()
+    expect(screen.getByText(/Another live session uses this branch/).textContent).toContain('No automatic push.')
+    expect(api.workspaceBranches).not.toHaveBeenCalled()
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ from_branch: 'main', continue_branch: true })))
+    expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).not.toHaveProperty('branch')
+  })
+
+  it.each(['main', 'release'])('shows the adopted default and keeps an explicit new branch from %s', async (name) => {
+    useStore.setState({ info: { ...serverInfo, features: ['branch-start'] } })
+    vi.mocked(api.workspaceMirrorStatus).mockResolvedValueOnce({ enabled: true, branch: 'release' })
+    vi.mocked(api.workspaceBranches).mockResolvedValueOnce({ branches: [{ name: 'release' }, { name: 'main' }] })
+    await open()
+    await userEvent.click(await screen.findByRole('button', { name: 'Starting point: from release' }))
+    const original = await screen.findByRole('option', { name: 'main' })
+    const adopted = screen.getByRole('option', { name: 'release Default' })
+    await userEvent.click(name === 'main' ? original : adopted)
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ from_branch: name })))
+    expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).not.toHaveProperty('continue_branch')
+  })
+
+  it('keeps a paged workspace branch distinct from the mirrored name when retrying a waiting launch', async () => {
+    useStore.setState({ info: { ...serverInfo, features: ['branch-start', 'launch-wait'] } })
+    vi.mocked(api.workspaceBranches)
+      .mockResolvedValueOnce({ branches: [{ name: 'release' }], next_page: 2 })
+      .mockResolvedValueOnce({ branches: [{ name: 'release', workspace: true }] })
+    vi.mocked(api.runLaunchOrWait).mockRejectedValueOnce(new TypeError('Lost reply')).mockResolvedValueOnce({ run: run() })
+    await open()
+    await userEvent.click(screen.getByRole('button', { name: 'Starting point: from main' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Load more' }))
+    const option = await screen.findByRole('option', { name: 'release Workspace' })
+    expect(screen.getByRole('option', { name: 'release Source' })).toBeTruthy()
+    await userEvent.click(option)
+    fireEvent.change(screen.getByLabelText('New branch name'), { target: { value: ' fix/topic ' } })
+    fireEvent.click(launchButton())
+    await screen.findByText(/Lost reply/)
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunchOrWait).toHaveBeenCalledTimes(2))
+    const [first, retry] = vi.mocked(api.runLaunchOrWait).mock.calls
+    expect(first![0]).toMatchObject({ from_workspace: true, from_branch: 'release', branch: 'fix/topic' })
+    expect(first![0]).not.toHaveProperty('continue_branch')
+    expect(retry).toEqual(first)
+  })
+
+  it('restores a fork PR on a phone and retries against the reviewed repository without reopening search', async () => {
+    atViewport(390, { pointer: 'coarse' })
+    useStore.setState({ info: { ...serverInfo, features: ['branch-start', 'launch-wait'] }, identityKey: 'branch-start-test', launchDraft: draft({ branch: 'my-topic' }) })
+    vi.mocked(api.runLaunchOrWait).mockRejectedValueOnce(new TypeError('Lost reply')).mockResolvedValueOnce({ run: run() })
+    allowDraftStorage()
+    vi.mocked(api.workspaceBranches).mockImplementation(async (_, query) => ({
+      branches: [], pull_requests: query === '#42' ? [{ number: 42, title: 'Fix docs', repository: 'team/project', head_repository: 'dev/project', head_branch: 'topic', base_branch: 'release' }] : [],
+    }))
+    await open()
+    await userEvent.click(screen.getByRole('button', { name: 'Starting point: from main' }))
+    const input = await screen.findByLabelText('Search branches and pull requests')
+    await userEvent.type(input, '#42')
+    await screen.findByRole('option', { name: /#42 Fix docs/ })
+    await userEvent.keyboard('{Enter}')
+    const saved = readLaunchDraft('branch-start-test').draft
+    expect(saved?.start).toMatchObject({ number: 42, head_repository: 'dev/project', base_branch: 'release' })
+    cleanup()
+    vi.mocked(api.workspaceBranches).mockClear()
+    useStore.setState({ launchDraft: saved })
+    await open()
+    expect(screen.getByRole('button', { name: 'Starting point: Continue #42 dev/project:topic → team/project:release' })).toBeTruthy()
+    expect(api.workspaceBranches).not.toHaveBeenCalled()
+    fireEvent.click(launchButton())
+    await screen.findByText(/Lost reply/)
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunchOrWait).toHaveBeenCalledTimes(2))
+    const [first, retry] = vi.mocked(api.runLaunchOrWait).mock.calls
+    expect(first![0]).toMatchObject({ pull_request: 42, pull_request_repository: 'team/project' })
+    for (const key of ['branch', 'from_branch', 'from_workspace', 'continue_branch', 'head_branch', 'base_branch', 'title']) expect(first![0]).not.toHaveProperty(key)
+    expect(retry).toEqual(first)
+  })
+
+  it('requires a fresh selection for a PR draft missing its repository', async () => {
+    useStore.setState({ info: { ...serverInfo, features: ['branch-start'] }, launchDraft: draft({ start: { number: 42 } }) })
+    await open()
+    fireEvent.click(launchButton())
+    expect((await screen.findByRole('alert')).textContent).toContain('Choose the pull request again')
+    expect(api.runLaunch).not.toHaveBeenCalled()
+  })
+
+  it('accepts an exact branch after a lookup failure and clears it when the workspace changes', async () => {
+    useStore.setState({ info: { ...serverInfo, features: ['branch-start'] }, workspaces: { [workspace.id]: workspace, [otherWorkspace.id]: otherWorkspace } })
+    vi.mocked(api.workspaceBranches).mockRejectedValue(new Error('Upstream unavailable'))
+    await open()
+    await userEvent.click(screen.getByRole('button', { name: 'Starting point: from main' }))
+    await userEvent.type(await screen.findByLabelText('Search branches and pull requests'), 'exact/Topic')
+    await screen.findByText('Upstream unavailable')
+    await userEvent.click(screen.getByRole('option', { name: 'Use branch “exact/Topic”' }))
+    expect(useStore.getState().launchDraft?.start).toMatchObject({ name: 'exact/Topic' })
+    act(() => useStore.setState({ activeWorkspace: otherWorkspace.id }))
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ workspace_id: otherWorkspace.id })))
+    expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).not.toHaveProperty('from_branch')
+  })
+
   it('sends a typed branch name trimmed, none while blank, and shows the server refusing it', async () => {
     await open()
+    expect(screen.queryByRole('button', { name: /^Starting point:/ })).toBeNull()
     const field = screen.getByLabelText('New branch name') as HTMLInputElement
     expect(field.placeholder).toBe('Leave blank to let the agent name it')
-    expect(document.getElementById('launch-branch-help')?.textContent).toBe('A new branch off main, named exactly this. The agent cannot rename it.')
+    expect(document.getElementById('launch-branch-help')?.textContent).toBe('The agent will name a new branch off main.')
     await userEvent.type(screen.getByLabelText('Task'), 'fix the login redirect')
     await userEvent.type(field, '   ')
     await userEvent.click(launchButton())
@@ -819,7 +925,7 @@ describe('new run', () => {
     expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).not.toHaveProperty('branch')
     useStore.setState({ paletteDialog: 'launch' })
     cleanup()
-    const refusal = 'invalid branch name "main": it is a protected branch name'
+    const refusal = 'cannot name the branch "main": it is a protected branch name. Choose another name.'
     vi.mocked(api.runLaunch).mockRejectedValueOnce(new Error(refusal))
     await open()
     await userEvent.type(screen.getByLabelText('Task'), 'fix the login redirect')
@@ -828,6 +934,25 @@ describe('new run', () => {
     await waitFor(() => expect(api.runLaunch).toHaveBeenLastCalledWith(expect.objectContaining({ branch: 'main' })))
     expect((await screen.findByRole('alert')).textContent).toContain(refusal)
     await waitFor(() => expect(useStore.getState().launchDraft?.branch).toBe(' main '))
+  })
+
+  it('marks the branch name field when the refusal data names it, and clears the mark once the field is edited', async () => {
+    const refusal = 'cannot name the branch "main": it is a protected branch name. Choose another name.'
+    vi.mocked(api.runLaunch)
+      .mockRejectedValueOnce(Object.assign(new Error(refusal), { code: -32602 }))
+      .mockRejectedValueOnce(Object.assign(new Error(refusal), { code: -32602, data: { reason: 'invalid_branch_name', field: 'branch' } }))
+    await open()
+    const field = screen.getByLabelText('New branch name')
+    await userEvent.type(screen.getByLabelText('Task'), 'fix the login redirect')
+    await userEvent.type(field, 'main')
+    await userEvent.click(launchButton())
+    expect((await screen.findByRole('alert')).textContent).toContain(refusal)
+    expect(field.getAttribute('aria-invalid')).toBeNull()
+    await userEvent.click(launchButton())
+    await waitFor(() => expect(field.getAttribute('aria-invalid')).toBe('true'))
+    expect(screen.getByRole('alert').textContent).toContain(refusal)
+    await userEvent.type(field, '-2')
+    expect(field.getAttribute('aria-invalid')).toBeNull()
   })
 
   it('tells a member which typed limits are above the server limit, and still launches with them', async () => {
@@ -1201,7 +1326,7 @@ describe('new run', () => {
     atViewport(320, { pointer: 'coarse', height: 568 })
     const model = 'custom/' + 'long-id-'.repeat(14)
     const branch = 'invalid branch '.repeat(10)
-    const refusal = `invalid branch name "${branch.trim()}"`
+    const refusal = `cannot name the branch "${branch.trim()}": it is not a valid branch name. Choose another name.`
     vi.mocked(api.runLaunch).mockRejectedValueOnce(new Error(refusal))
     useStore.setState({ launchDraft: draft({ model }) })
     await open()
@@ -1477,7 +1602,8 @@ describe('new run', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe('Launch failedscheduler: harness "claude" has no command for mode "acp"')
-    expect(alert.scrollIntoView).toHaveBeenCalled()
+    // The scroll is a passive effect: React may run it a task after the commit that shows the alert.
+    await waitFor(() => expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(alert))
     expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp' })
     expect(useStore.getState().paletteDialog).toBe('launch')
     expect(launchButton().disabled).toBe(false)
@@ -1598,7 +1724,7 @@ describe('new run', () => {
     fireEvent.click(launchButton())
 
     const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('Ask an admin to adopt it with Review source mirror → Adopt candidate under Advanced on the workspace settings page.')
+    expect(alert.textContent).toContain('Ask a workspace admin to open Workspace settings → Repository → Review commit.')
     expect(within(alert).getByLabelText('Adopt command').textContent).toBe('cloudfield workspace mirror adopt')
     expect(within(alert).queryByRole('button', { name: 'Open workspace settings' })).toBeNull()
   })
@@ -1610,7 +1736,7 @@ describe('new run', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('gitengine: mirror no-candidate')
-    expect(alert.textContent).not.toContain('Adopt candidate')
+    expect(alert.textContent).not.toContain('Review commit')
     expect(within(alert).queryByRole('button')).toBeNull()
   })
 

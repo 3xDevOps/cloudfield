@@ -12,7 +12,7 @@ import { GitGraphView } from '@/components/workflow/git-graph'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { allowed } from '@/lib/permissions'
-import type { RoomMessage, RunGitLogResult, RunPRMergeMethod, RunPullRequest } from '@/lib/types'
+import { workingBranch, type RoomMessage, type RunGitLogResult, type RunPRMergeMethod, type RunPullRequest } from '@/lib/types'
 import { cn, focusRing } from '@/lib/utils'
 import { receipt, refusal, useAgentSend } from '@/routes/diff/agent-send'
 import { openPublish } from '@/routes/diff/publish-dialog'
@@ -73,7 +73,8 @@ function Conflicts({ log, head }: { log: RunGitLogResult; head: HeadRow }) {
         {head.state}
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 max-w-[90vw] p-2 text-ui-sm">
-        <p className="mb-1 text-muted">Conflicts with <span className="font-code">{log.base_ref}</span></p>
+        <p className="mb-1 font-code text-balance wrap-anywhere">{log.branch || 'HEAD'} @ {log.head.slice(0, 7)} vs {log.base_ref} @ {log.base.slice(0, 7)}</p>
+        <p className="mb-2 text-muted">Git found conflicts between these commits as last fetched. Uncommitted edits aren’t included.</p>
         <ul className="grid gap-0.5">
           {(log.conflicts ?? []).map((conflict) => <li key={conflict.path} className="font-code break-all text-text">{conflict.path}</li>)}
         </ul>
@@ -86,7 +87,8 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
   const caps = useCapability()
   const self = useSelf(run.workspace_id)
   const live = run.status === 'running' || run.status === 'needs-attention'
-  const tracked = usePullRequest(run, live && caps.hasMethod('run.git.status') && caps.hasMethod('run.pr.feedback'))
+  const tracksPR = live && caps.hasMethod('run.git.status') && caps.hasMethod('run.pr.feedback')
+  const tracked = usePullRequest(run, tracksPR)
   const reads = live && caps.hasMethod('run.git.log')
   const logged = useGitLog(run.id, reads)
   const [expanded, setExpanded] = useState(false)
@@ -100,43 +102,49 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
   const [queued, setQueued] = useState('')
   const delivered = useStore((s) => (sent ? s.roomMessages[run.id]?.find((entry) => entry.id === sent.id) : undefined))
 
-  const log = logged.log
-  const feedback = tracked.feedback
+  const log = reads && !logged.error ? logged.log : undefined
+  const expected = tracksPR ? tracked.asked?.expected : undefined
+  const moved = reads && expected && (log ? expected.branch !== log.branch || expected.head !== log.head : logged.reading)
+  const feedback = tracksPR && !moved ? tracked.feedback : undefined
   const pr = feedback?.pull_request ?? null
-  // A failed refresh keeps the last answer on screen, but not as a fact about now.
-  const current = logged.error ? undefined : log
   const judged = useMemo(
     () => (tracked.error && feedback ? { ...feedback, error: tracked.error, mergeable: undefined, merge_state_status: undefined } : feedback),
     [tracked.error, feedback],
   )
-  const ready = useMemo(() => readiness(current, judged), [current, judged])
+  const ready = useMemo(() => readiness(log, judged), [log, judged])
+  const direct = !pr && Boolean(run.working_branch || (log && log.branch !== run.branch))
   const laidOut = useRef<GitGraph | undefined>(undefined)
-  const full = useMemo(() => (log ? layoutGraph(log, expanded, laidOut.current) : headOnly), [log, expanded])
+  const full = useMemo(() => {
+    if (!log) return headOnly
+    const graphLog = direct && log.conflicts?.length ? { ...log, conflicts: [] } : log
+    return layoutGraph(graphLog, expanded, laidOut.current)
+  }, [log, expanded, direct])
   useEffect(() => {
     laidOut.current = full
   }, [full])
   const graph = compact && !open ? headOnly : full
-  const head = headRow(current, pr, ready)
   const conflicted = ready.items.find((entry) => entry.key === 'conflicts' && entry.state === 'blocked')
+  const head: HeadRow = direct
+    ? { label: 'Branch changes', state: conflicted ? `${conflicted.short} if merged` : '', tone: 'neutral' }
+    : headRow(log, pr, ready)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
   // The server checks steering as well as push before a merge, as for the agent's own checkout.
   const publish = live && allowed('push', self) && allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
-  const action = chooseAction(current, pr, ready, {
+  const action = moved ? null : chooseAction(log, pr, ready, {
     publish,
-    create: caps.hasMethod('run.git.status') && caps.hasMethod('run.pr.create'),
+    create: !direct && caps.hasMethod('run.git.status') && caps.hasMethod('run.pr.create'),
     merge: caps.hasMethod('run.pr.merge'),
-    prompt: live && send !== null && send.blocked === null,
+    prompt: !direct && live && send !== null && send.blocked === null,
   }, onChanges)
   useOfferPrimary(run.id, onChanges && action !== null)
-  const conflictPaths = (current?.conflicts ?? []).map((conflict) => conflict.path).join('\n')
-  useEffect(() => setSent(null), [conflictPaths])
+  useEffect(() => setSent(null), [log?.branch, log?.head, log?.base, pr?.number, pr?.base_branch, conflicted?.state])
   const dropped = useRef<number | undefined>(undefined)
   useEffect(() => () => clearTimeout(dropped.current), [])
   const said = sent ? receipt(delivered ?? sent, 'conflict list', agentName) : null
   const base = log?.base_ref || pr?.base_branch || run.base_branch
   const summary = [
     pr && feedback ? checkCounts(feedback.checks ?? []) : '',
-    log ? `${log.ahead} ahead · ${log.behind} behind ${log.base_ref}` : '',
+    log ? `${log.ahead} ahead · ${log.behind} behind ${log.base_ref || 'the starting commit'}` : '',
   ].filter(Boolean).join(' · ')
   const status =
     acting === 'merge' ? `Merging #${pr?.number} into ${base}…`
@@ -144,12 +152,13 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
         : queued && pr?.state === 'open' ? queued
           : said?.text ?? (logged.reading && !log ? 'Reading the branch…' : summary || (live ? 'Not checked yet' : 'The session is not live; its branch is not read.'))
   const announced = useAnnounced(status)
-  const errors = [logged.error, tracked.error, feedback?.error].filter((entry): entry is string => !!entry)
+  const errors = [reads && logged.error, tracksPR && tracked.error, feedback?.error, direct && log?.conflicts_error].filter((entry): entry is string => !!entry)
 
   if (!reads && !log && !pr && !errors.length) return null
 
   const resolve = () => {
-    if (!send || acting) return
+    if (!send || acting || !log) return
+    const seq = useStore.getState().gitSeq[run.id]
     setActing('resolve')
     setFailure(null)
     setSent(null)
@@ -160,7 +169,8 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
     dropped.current = window.setTimeout(() => settle('Control of the session did not arrive, so nothing was sent.'), implicitControlWindowMs + 500)
     send.dispatch(() => {
       clearTimeout(dropped.current)
-      void send.post(resolvePrompt(current, pr)).then(
+      if (useStore.getState().gitSeq[run.id] !== seq) return settle('The branch changed. Check the latest conflicts before sending.')
+      void send.post(resolvePrompt(log, pr)).then(
         (posted) => {
           if (posted.state !== 'sent' && posted.state !== 'queued') return settle(refusal(posted))
           setSent(posted)
@@ -248,8 +258,8 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
   const headContent = (
     <>
       <span className="min-w-0 truncate font-medium text-text">{head.label}</span>
-      {current?.conflicts?.length && conflicted && head.state === conflicted.short ? (
-        <Conflicts log={current} head={head} />
+      {ready.conflictLog && (direct || head.state === conflicted?.short) ? (
+        <Conflicts log={ready.conflictLog} head={head} />
       ) : (
         head.state && <span className={cn('ml-auto shrink-0 pl-2 text-ui-sm tabular-nums', toneClasses(head.tone).text)}>{head.state}</span>
       )}
@@ -273,7 +283,7 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
         ) : (
           <span className="flex min-w-0 items-center gap-1.5">
             <GitBranch aria-hidden className="size-3.5 shrink-0 text-muted" />
-            <span className="min-w-0 truncate font-code text-ui-sm text-text">{log?.branch || run.branch}</span>
+            <span className="min-w-0 truncate font-code text-ui-sm text-text">{log ? log.branch || 'HEAD' : workingBranch(run)}</span>
           </span>
         )}
         {word && (
@@ -303,12 +313,12 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
           <Reviews feedback={feedback} />
         </>
       ))}
-      {!compact && (log || pr) && <ReadinessList ready={ready} />}
+      {!compact && !direct && (pr || log) && <ReadinessList ready={ready} />}
       {[...errors, ...(failure ? [failure] : [])].map((error, index) => (
         <p key={index} role="alert" className="min-w-0 break-words whitespace-pre-wrap text-ui-sm text-state-failed">{error}</p>
       ))}
       <footer className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-        <p className={cn('min-w-0 flex-1 basis-40 break-words text-ui-sm', said?.tone === 'failed' ? 'text-state-failed' : 'text-muted')}>{status}</p>
+        <p className={cn('min-w-0 flex-1 basis-40 break-words text-ui-sm @max-[400px]/git:basis-full', said?.tone === 'failed' ? 'text-state-failed' : 'text-muted')}>{status}</p>
         {primary}
       </footer>
       <p aria-live="polite" className="sr-only">{announced}</p>

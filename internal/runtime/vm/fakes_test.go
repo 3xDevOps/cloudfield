@@ -333,6 +333,10 @@ type fakeUnits struct {
 	// the stop would.
 	lingers bool
 	pids    int
+	// versionTakes is how long ManagerVersion takes.
+	versionTakes time.Duration
+	// sliceOf is the slice of each unit started with a Slice property.
+	sliceOf sync.Map
 }
 
 // fakeRAM is the guest memory every fake snapshot saves: one range that
@@ -340,7 +344,23 @@ type fakeUnits struct {
 const fakeRAM = 16 * frameSize
 
 func (u *fakeUnits) cgroup(name string) string {
-	return filepath.Join(u.cgroups, runtime.SessionSlice, name)
+	slice := runtime.SessionSlice
+	if s, ok := u.sliceOf.Load(name); ok {
+		slice = s.(string)
+	}
+	return filepath.Join(u.cgroups, slicePath(slice), name)
+}
+
+// slicePath is where systemd puts a slice's control group: a-b.slice is
+// inside a.slice.
+func slicePath(slice string) string {
+	path := ""
+	for i, c := range slice {
+		if c == '-' {
+			path = filepath.Join(path, slice[:i]+".slice")
+		}
+	}
+	return filepath.Join(path, slice)
 }
 
 type startCall struct {
@@ -348,9 +368,18 @@ type startCall struct {
 	argv       []string
 	properties []string
 	launch     launch
+	// at is when the call came in.
+	at time.Time
 }
 
 func (u *fakeUnits) Start(_ context.Context, name string, argv, properties []string) error {
+	at := time.Now()
+	u.sliceOf.Delete(name)
+	for _, p := range properties {
+		if slice, ok := strings.CutPrefix(p, "Slice="); ok {
+			u.sliceOf.Store(name, slice)
+		}
+	}
 	data, err := os.ReadFile(filepath.Join(argv[len(argv)-1], launchFile))
 	if err != nil {
 		return err
@@ -385,7 +414,7 @@ func (u *fakeUnits) Start(_ context.Context, name string, argv, properties []str
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.started = append(u.started, startCall{name, argv, properties, l})
+	u.started = append(u.started, startCall{name, argv, properties, l, at})
 	if u.failNext {
 		u.failNext = false
 		for _, p := range properties {
@@ -471,7 +500,22 @@ func (u *fakeUnits) Stop(ctx context.Context, name string) error {
 	return os.RemoveAll(u.cgroup(name))
 }
 
-func (u *fakeUnits) ManagerVersion(context.Context) (int, error) { return 255, nil }
+func (u *fakeUnits) ManagerVersion(context.Context) (int, error) {
+	time.Sleep(u.versionTakes)
+	return 255, nil
+}
+
+// Property reads the CPUWeight SetProperty wrote, "[not set]" where none.
+func (u *fakeUnits) Property(_ context.Context, name, property string) (string, error) {
+	if property != "CPUWeight" {
+		return "", fmt.Errorf("fake units: show %s", property)
+	}
+	data, err := os.ReadFile(filepath.Join(u.cgroup(name), "cpu.weight"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "[not set]", nil
+	}
+	return strings.TrimSpace(string(data)), err
+}
 
 // SetProperty writes a MemoryMax to the unit's memory.max and a CPUWeight
 // to its cpu.weight, as systemd does.
@@ -678,11 +722,14 @@ type fakeHelper struct {
 	mu    sync.Mutex
 	boots []guest.BootSpec
 	procs map[string]*fakeProc
+	// actions lists the control actions the supervisors were asked.
+	actions []string
 	// bootErr and output program the next Boot and Spawn.
 	bootErr error
 	pingErr error
 	// pingHold, when set, holds Ping until it is closed.
 	pingHold chan struct{}
+	pingHeld bool
 	redials  atomic.Int32
 	output   map[string]string
 	ignoreTE bool
@@ -705,6 +752,10 @@ type fakeHelper struct {
 	// trims are the targets of each TrimCache, which answers trimErr.
 	trims   []uint64
 	trimErr error
+	// budgets are the limit and use of each DiskBudget, which answers
+	// budgetErr.
+	budgets   [][2]int64
+	budgetErr error
 	// unresponsive makes calls fail as a guest that stopped answering does.
 	unresponsive bool
 	stats        guest.Stats
@@ -730,11 +781,18 @@ type fakeHelper struct {
 	// slowConnects is how many of the next Connects get no answer before
 	// their context ends, and connects counts every Connect.
 	slowConnects, connects int
+	// helperSockets has the guest reach a helper's sockets, and
+	// helperConnects are the helpers it was asked to.
+	helperSockets  bool
+	helperConnects []guest.HelperRef
 }
 
 func (g *fakeHelper) Ping(ctx context.Context) (guest.Info, error) {
 	g.mu.Lock()
 	pingErr, hold := g.pingErr, g.pingHold
+	if hold != nil && pingErr == nil && ctx.Err() == nil {
+		g.pingHeld = true
+	}
 	g.mu.Unlock()
 	if pingErr != nil {
 		<-ctx.Done()
@@ -802,6 +860,7 @@ func (g *fakeHelper) Spawn(_ context.Context, spec guest.ProcessSpec) (process, 
 
 // control answers like dev-exec's control command; it holds g.mu.
 func (g *fakeHelper) control(key, execID, claim, action string) string {
+	g.actions = append(g.actions, action)
 	state := devexec.State{CreationKey: key, ExecID: execID, ClaimToken: claim}
 	supervisor := g.procs[execID]
 	if code, ok := g.finals[execID]; ok && supervisor == nil {
@@ -825,6 +884,19 @@ func (g *fakeHelper) control(key, execID, claim, action string) string {
 	}
 	data, _ := json.Marshal(state)
 	return string(data)
+}
+
+// ConnectHelper is Connect for a guest that reaches a helper's sockets,
+// and is counted as one too.
+func (g *fakeHelper) ConnectHelper(ctx context.Context, ref guest.HelperRef, id, path string) (process, error) {
+	g.mu.Lock()
+	if !g.helperSockets {
+		g.mu.Unlock()
+		return nil, errors.ErrUnsupported
+	}
+	g.helperConnects = append(g.helperConnects, ref)
+	g.mu.Unlock()
+	return g.Connect(ctx, id, path)
 }
 
 // Connect reaches a running supervisor's control socket once sockets is
@@ -957,6 +1029,13 @@ func (g *fakeHelper) TrimCache(_ context.Context, keepBytes uint64) error {
 	defer g.mu.Unlock()
 	g.trims = append(g.trims, keepBytes)
 	return g.trimErr
+}
+
+func (g *fakeHelper) DiskBudget(_ context.Context, limit, used int64) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.budgets = append(g.budgets, [2]int64{limit, used})
+	return g.budgetErr
 }
 
 func (g *fakeHelper) Close() error { return nil }

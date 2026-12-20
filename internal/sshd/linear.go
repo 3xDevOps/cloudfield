@@ -20,7 +20,8 @@ type LinearService interface {
 	Status(ctx context.Context, member domain.MemberID) (api.Status, error)
 	Connect(ctx context.Context, member domain.MemberID, key string) (api.Status, error)
 	Disconnect(member domain.MemberID) error
-	// DisconnectKey deletes member's key only while it is still key.
+	// DisconnectKey deletes member's key only while it is still key, and
+	// returns api.ErrKeyChanged while another key is saved.
 	DisconnectKey(member domain.MemberID, key string) error
 	Teams(ctx context.Context, member domain.MemberID) ([]api.Team, error)
 	Issues(ctx context.Context, member domain.MemberID, f api.IssuesFilter) ([]api.Issue, error)
@@ -61,9 +62,11 @@ func init() {
 			return protocolLinearStatus(status), nil
 		})(s, ctx, member, raw)
 	})
-	registerGuarded(protocol.MethodLinearDisconnect, permissions.View, nil, linearMethod(func(svc LinearService, _ context.Context, m domain.MemberID, _ struct{}) (any, error) {
-		return struct{}{}, svc.Disconnect(m)
-	}))
+	registerGuarded(protocol.MethodLinearDisconnect, permissions.View, nil, func(s *Server, ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+		return linearMethod(func(svc LinearService, ctx context.Context, m domain.MemberID, _ struct{}) (any, error) {
+			return s.linearDisconnect(ctx, svc, m, raw)
+		})(s, ctx, member, raw)
+	})
 	registerGuarded(protocol.MethodLinearTeams, permissions.View, nil, linearMethod(func(svc LinearService, ctx context.Context, m domain.MemberID, _ struct{}) (any, error) {
 		teams, err := svc.Teams(ctx, m)
 		out := protocol.LinearTeamsResult{Teams: make([]protocol.LinearTeam, 0, len(teams))}

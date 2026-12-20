@@ -24,6 +24,7 @@ export const eventLabel = {
   'run.model': 'Session model',
   'run.effort': 'Session effort',
   'run.sleep': 'Sleep',
+  'run.resume.waiting': 'Resume waiting',
   'run.archived': 'Archive',
   'run.outcome_seen': 'Result opened',
   'run.finish_opened': 'Result opened',

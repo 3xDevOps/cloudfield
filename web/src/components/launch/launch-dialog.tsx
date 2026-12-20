@@ -3,7 +3,8 @@ import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } fr
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { toast } from 'sonner'
 import { useDictating } from '@/components/dictation/state'
-import { launchDraftGatewayPending, type LaunchDraft } from '@/components/launch/draft'
+import { launchDraftGatewayPending, type BranchStart, type LaunchDraft } from '@/components/launch/draft'
+import { BranchPicker } from '@/components/launch/branch-picker'
 import { RefusalNotes, SignedOutNote } from '@/components/launch/agent-picker'
 import { AccountPicker, readiness, useAccountStatus } from '@/components/launch/account-picker'
 import { agentLabel } from '@/components/launch/modes'
@@ -44,7 +45,7 @@ import { cn, focusRing, randomID, surface } from '@/lib/utils'
 import { type RootState, sameIdentity, useStore } from '@/store'
 import { useChildSettings, useChildSettingsRead } from '@/store/children'
 import { rememberChoice, saveLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
-import { useCapability, useCommandName, useIsAdmin, useLoginsServer, useMainWidth, useSelf } from '@/store/hooks'
+import { useCapability, useCommandName, useIsWorkspaceAdmin, useLoginsServer, useMainWidth, useSelf } from '@/store/hooks'
 import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import { maxLaunchWidth, minLaunchWidth } from '@/store/ui'
@@ -138,6 +139,29 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const pending = offered && offered !== taken && offered.url !== link?.url ? offered : null
   const [task, setTask] = useState(restored?.task ?? prefill)
   const [branch, setBranch] = useState(restored?.branch ?? '')
+  const [startWorkspace, setStartWorkspace] = useState(restored?.workspace ?? workspaceID)
+  const [selectedStart, setSelectedStart] = useState<BranchStart | undefined>(restored?.start)
+  if (startWorkspace !== workspaceID) {
+    setStartWorkspace(workspaceID)
+    setSelectedStart(undefined)
+  }
+  const startOffered = features?.includes('branch-start')
+  const [resolvedBase, setResolvedBase] = useState<{ workspaceID: string; branch?: string }>()
+  useEffect(() => {
+    if (!open || !startOffered || !workspaceID) return
+    let stale = false
+    // Mirror status is local. Don't enumerate remote branches just to show the default.
+    void api.workspaceMirrorStatus(workspaceID).then((mirror) => {
+      if (!stale) setResolvedBase({ workspaceID, branch: mirror.enabled ? mirror.branch : workspace?.base_branch })
+    }, () => {
+      // A launch can still use the server default or an explicitly chosen branch.
+      if (!stale) setResolvedBase(undefined)
+    })
+    return () => { stale = true }
+  }, [open, startOffered, workspaceID, workspace?.base_branch])
+  const defaultBranch = !startOffered ? workspace?.base_branch : resolvedBase?.workspaceID === workspaceID ? resolvedBase.branch : undefined
+  const start = startOffered ? selectedStart : undefined
+  const continuing = start && ('number' in start || start.continue)
   const pictures = useLaunchImages()
   const imagesOffered = cap.hasMethod('terminal.image') && cap.hasMethod('run.inject')
   const offeredFollowUp = useStore((s) => s.paletteLaunchFollowUp)
@@ -172,10 +196,11 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   )
   const [error, setError] = useState<string | null>(null)
   const [setup, setSetup] = useState<string | null>(null)
+  const [branchRefused, setBranchRefused] = useState(false)
   const [holding, setHolding] = useState<ReturnType<typeof holdingSandboxes>>(null)
   const [holdingFreed, setHoldingFreed] = useState(false)
   const [unadopted, setUnadopted] = useState<{ workspace: string; command: string } | null>(null)
-  const isAdmin = useIsAdmin()
+  const isAdmin = useIsWorkspaceAdmin(unadopted?.workspace)
   const cli = useCommandName()
   const [launching, setLaunching] = useState(false)
   const late = usePastDeadline(launching)
@@ -293,6 +318,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     permission, childRuns, limits, harness, mode, model, effort, task,
     ...(link ? { linear: link } : {}),
     ...(branch ? { branch } : {}),
+    ...(selectedStart && { start: selectedStart }),
     ...(login ? { login } : {}),
     ...(codex.pick && { codexLogin: codex.pick }),
     ...(followUp ? { followUp } : {}),
@@ -305,7 +331,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     const failure = state.setLaunchDraft(current(), !launchDraftError)
     if (failure && !storageFailed.current) toast.error(`Draft could not be saved in this browser: ${failure}`)
     storageFailed.current = failure !== null
-  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, branch, link, login, codex.pick, followUp, reopened, launchDraftError])
+  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, branch, selectedStart, link, login, codex.pick, followUp, reopened, launchDraftError])
 
   const collapse = () => {
     setPickedWorkspace(workspaceID)
@@ -402,6 +428,8 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   }
 
   const launchRun = async () => {
+    if (selectedStart && !startOffered) throw new Error('This server cannot start from the branch or pull request in this draft. Update the server or start a new session.')
+    if (start && 'number' in start && !start.repository) throw new Error('This draft has no source repository. Choose the pull request again.')
     const trimmed = task.trim()
     const chosenModel = model.trim()
     const signedIn = sameIdentity()
@@ -426,7 +454,12 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       // Sent whenever the person picked one, their setting's value included, so it holds if the setting changes; untouched, the session follows the setting.
       ...(promptsOffered && prompts ? { permission_prompts: prompts, client: 'dashboard' as const } : {}),
       ...(link ? { linear_issue_url: link.url } : {}),
-      ...(branch.trim() ? { branch: branch.trim() } : {}),
+      ...(start && ('number' in start ? { pull_request: start.number, pull_request_repository: start.repository } : {
+        from_branch: start.name,
+        ...(start.workspace && { from_workspace: true }),
+        ...(start.continue && { continue_branch: true }),
+      })),
+      ...(!continuing && branch.trim() ? { branch: branch.trim() } : {}),
       ...(sharedAccount ? { account_member_id: account } : {}),
       ...(codex.pick
         ? { login: codex.pick.id, no_fallback: true }
@@ -475,6 +508,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       setLaunching(false)
       setError(message(err))
       setSetup(setupOutput(err))
+      setBranchRefused(err instanceof ApiError && err.data?.reason === 'invalid_branch_name')
       setHolding(holdingSandboxes(err))
       const command = adoptCommand(err)
       setUnadopted(command ? { workspace: workspaceID, command } : null)
@@ -622,7 +656,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         <Button type="button" size="sm" variant="secondary" onClick={() => openSignIn({ agent: loginAgent, mode: 'again', login: signedOut.id, name: signedOut.name })}>Sign in to {signedOut.name} again</Button>
       )) : unadopted && (isAdmin
         ? <Button type="button" size="sm" variant="secondary" onClick={() => { close(); navigate('workspace', { workspaceId: unadopted.workspace }) }}>Open workspace settings</Button>
-        : <span className="text-ui-sm text-text">Ask an admin to adopt it with Review source mirror → Adopt candidate under Advanced on the workspace settings page.</span>)}
+        : <span className="text-ui-sm text-text">Ask a workspace admin to open Workspace settings → Repository → Review commit.</span>)}
     >
       {unadopted && error.endsWith(' ' + unadopted.command) ? error.slice(0, -unadopted.command.length - 1) : error}
       {setup && <SetupOutput output={setup} />}{unadopted && <AdoptCommand command={unadopted.command} />}
@@ -631,7 +665,11 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   )
   const permissionChoice = permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />
   const childRunsChoice = childRunsOffered && <ChildRunsSwitch value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />
-  const branchChoice = <BranchField value={branch} onChange={(next) => { setError(null); setBranch(next) }} base={workspace?.base_branch} extras={reposOffered && pickedExtras.length > 0} disabled={launching} />
+  const branchStart = startOffered && workspace && (
+    <BranchPicker key={workspaceID} phone={phone} workspaceID={workspaceID} defaultBranch={defaultBranch} start={start} branch={branch.trim()} disabled={launching}
+      onChange={(next) => { setError(null); setSelectedStart(next) }} />
+  )
+  const branchChoice = !continuing && <BranchField value={branch} onChange={(next) => { setError(null); setBranch(next) }} base={start && 'name' in start ? start.name : defaultBranch} extras={reposOffered && pickedExtras.length > 0} refused={branchRefused && error !== null} disabled={launching} />
   const reposChoice = reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />
   const limitsChoice = limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />
   const launchLabel = (
@@ -675,6 +713,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         onAgent={(name) => { setError(null); choice.choose(name) }}
         workspaces={allWorkspaces}
         workspace={workspace}
+        branchStart={branchStart && <div className="grid min-w-0 gap-2">{branchStart}{branchChoice}</div>}
         onWorkspace={(id) => { setError(null); setPickedWorkspace(id) }}
         accountName={sharedAccount ? accountName : undefined}
         login={loginChoice || undefined}
@@ -689,7 +728,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
             {childRunsChoice}
             {reposChoice}
             {limitsChoice}
-            <div className={group}>{branchChoice}</div>
+            {!branchStart && <div className={group}>{branchChoice}</div>}
           </>
         }
         notes={notes}
@@ -733,7 +772,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       >
         <DialogHeader>
           <DialogTitle>New session</DialogTitle>
-          <DialogDescription className="sr-only">Starts an agent in its own sandbox on the workspace's base branch.</DialogDescription>
+          <DialogDescription className="sr-only">Starts an agent in its own sandbox.</DialogDescription>
         </DialogHeader>
         <form
           id="launch-form"
@@ -747,6 +786,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
             <AgentOptions choice={choice} onSetUp={setUp} onChoice={edited} disabled={launching} />
             {notes}
           </div>
+          {branchStart && <div className={group}>{branchStart}{branchChoice}</div>}
           <div className={group}>{accountChoice}</div>
           <div className={group}>
             {permissionChoice}
@@ -757,13 +797,13 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
             {reposChoice}
             {limitsChoice}
           </div>
-          <div className={group}>{branchChoice}</div>
+          {!branchStart && <div className={group}>{branchChoice}</div>}
           {failure}
         </form>
         {summary}
         <DialogFooter className="sm:items-center">
           <div className="min-w-0 max-sm:order-last sm:mr-auto">
-            <WorkspaceLine workspace={workspace} />
+            {branchStart ? <p aria-label="Target workspace" title={workspace.name} className="truncate text-ui-sm text-muted">In <span className="text-text">{workspace.name}</span></p> : <WorkspaceLine workspace={workspace} />}
           </div>
           {reopened
             ? <Button variant="ghost" className="text-state-failed hover:not-aria-disabled:text-state-failed" onClick={() => discard(false)}>Delete draft</Button>

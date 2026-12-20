@@ -102,12 +102,12 @@ func (s *Service) Need(ctx context.Context, run *domain.Run, n push.Need) error 
 
 // Clear shows run data only in its owner's linked DM, so an account
 // unlinked since hears nothing more.
-func (s *Service) Clear(ctx context.Context, id domain.RunID) error {
+func (s *Service) Clear(ctx context.Context, id domain.RunID, stays string) error {
 	last, err := s.cfg.Store.GetSlackMessage(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
-	if err != nil || last.NeedKey == "" {
+	if err != nil || last.NeedKey == "" || stays != "" && strings.HasPrefix(last.NeedKey, stays) {
 		return err
 	}
 	run, err := s.cfg.Store.GetRun(ctx, id)
@@ -131,12 +131,13 @@ func (s *Service) Clear(ctx context.Context, id domain.RunID) error {
 }
 
 // Notice posts a new message, which Slack notifies of, to the member's
-// linked DM; a member with no link hears nothing. A link the server
-// refuses for good is a push.Final error, which trying again cannot cure.
+// linked DM; a member with no link hears nothing: push.ErrNoRecipient. A
+// link the server refuses for good is a push.Final error, which trying
+// again cannot cure.
 func (s *Service) Notice(ctx context.Context, member domain.MemberID, n push.Notice) error {
 	link, err := s.cfg.Store.GetSlackLink(ctx, member)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil
+		return push.ErrNoRecipient
 	}
 	if err != nil {
 		return err

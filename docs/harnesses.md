@@ -74,7 +74,7 @@ What each agent can do (side questions require a developer nightly):
   stay awake. In a VM, every agent's sessions sleep
   ([Sessions in VMs](failure-handling.md#sessions-in-vms)).
 - **Side questions**: `yes` means the session's own agent can answer. In a
-  Standard or Enhanced session with any other built-in agent, `/btw <question>`
+  Standard or Enhanced session with any other agent, `/btw <question>`
   in the dashboard asks you before sending the question and session context
   to your own Claude Code Assistant instead
   ([Side questions](enhanced-sessions.md#side-questions)).
@@ -108,7 +108,7 @@ You do this once per agent, per person.
    and `exit` closes it. It never types into a tab already open, such as
    `main`, where an editor or an agent would take the command as input. At
    six tabs the server refuses the new one and the CLI stops with
-   `cloudfield: cli: terminal: terminal: at most 6 tabs` and how to close a
+   `cloudfield: at most 6 terminal tabs are open; close one and try again` and how to close a
    tab. Without a terminal (an agent's shell, CI), it runs the install
    on the server, waits up to 10 minutes, prints the end of the install log and
    `installed <name>`, then `sign in with: cloudfield agent login <name>`. A failed
@@ -270,7 +270,9 @@ server learns of it in two ways, for the account a session runs on:
   message is kept. It is forgotten when the login file or a Claude Code
   Console sign-in changes, which a token refresh also does, or a turn on the
   account ends normally, unless a workspace variable signed that turn
-  in. A server restart forgets it too.
+  in. A server restart forgets it too. If a teammate's session loses the
+  Claude subscription it borrowed, its refusal stays with that session:
+  it cannot use or check your own Anthropic Console sign-in.
 
 The other agents' files are only checked for presence, and a Standard session
 reports no refusal, so there a signed-out agent only shows in its own terminal
@@ -571,7 +573,10 @@ attaches the Codex terminal to it with `codex --remote`. Cloudfield follows the
 same session through that app-server: Codex reports the start and end of each
 turn, and mail and your messages from the dashboard or `cfd message` arrive
 as a new turn when Codex is idle, or as a steer added to the running turn. They
-show in the terminal as prompts, under Cloudfield's attribution banner. Press
+show in the terminal as prompts, under Cloudfield's attribution banner.
+Nothing is typed into the terminal: a message Cloudfield cannot hand to one
+main conversation through the app-server is refused
+([Messages and notes](terminal.md#messages-and-notes)). Press
 Esc in the terminal to stop a turn, or run `cfd interrupt <session-id>`,
 which stops it through the app-server. Cloudfield loads no hooks into Standard
 Codex, so remove any copy of its hooks from `~/.codex/hooks.json`: it would
@@ -975,6 +980,10 @@ reorders the agent's list, a directory new to the list takes the next unused
 number, and one the list drops is no longer mounted but stays on the disk.
 The disk lasts as long as the session: a resume and a
 move to another account find it again, and deleting the session removes it.
+A carried session's starts have a state disk of their own,
+`<data dir>/scheduler/vm-databases/<session id>.carried/disk.img`, which goes
+when the carried session's sandbox does; an ordinary start never mounts it,
+and a carried start never mounts the ordinary one.
 Before its VM is replaced, the guest writes out what it holds; a guest that
 does not answer within 5 seconds loses its last database writes. When the disk
 fills, the agent fails with SQLite's `database or disk is full`.
@@ -1198,7 +1207,7 @@ text reaches the agent depends on the agent:
 | Agent | Delivery |
 | --- | --- |
 | `claude`, `pi`, `omp` | `--append-system-prompt` |
-| `codex` | `-c developer_instructions=...`, passed to `codex app-server`, which replaces any `developer_instructions` in your `config.toml`. Cloudfield copies the top-level value of `~/.codex/config.toml` in first. A value in a Codex profile, a project `.codex/config.toml` or a workspace `CODEX_HOME` is replaced for that launch: put such instructions in `AGENTS.md` |
+| `codex` | `-c developer_instructions=...`, passed to `codex app-server`, which replaces any `developer_instructions` in your `config.toml`. Cloudfield copies the top-level value of `~/.codex/config.toml` in first. In a carried session ([security.md](security.md#carried-sessions)) this setting alone carries them, after the same screen as an instruction file; the session's own `~/.codex/config.toml` holds none. A value in a Codex profile, a project `.codex/config.toml` or a workspace `CODEX_HOME` is replaced for that launch: put such instructions in `AGENTS.md` |
 | `opencode`, `copilot` | An instructions file the agent loads through its config or `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` |
 | `gemini`, `cursor`, `antigravity` | After the task prompt. A launch with no task gets none |
 | Enhanced sessions | Over ACP ([Enhanced sessions](enhanced-sessions.md#instructions-and-the-session-log)) |
@@ -1216,7 +1225,9 @@ prints it from the server on a resume or a compaction.
 
 ### Custom and unlisted agents
 
-Any CLI can be a session's agent. Register one for yourself:
+Any CLI can be a session's agent. The dashboard can ask your Assistant
+[side questions](enhanced-sessions.md#side-questions) about its work without
+any special CLI support. Register one for yourself:
 
 ```sh
 cloudfield agent add mycli --standard "mycli {task}" --background "mycli -p {task}"

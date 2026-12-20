@@ -75,13 +75,18 @@ var ErrChanged = errors.New("templates: template changed")
 // effort and parameter defaults. An empty effort is left out, so templates
 // saved before effort existed keep their versions.
 func Version(t *store.Template) string {
+	return Digest(t)[:16]
+}
+
+// Digest is the whole SHA-256, in hex, of what Version identifies.
+func Digest(t *store.Template) string {
 	b, _ := json.Marshal(struct {
 		Task, Harness, Mode, Model string
 		Params                     map[string]string
 		Effort                     string `json:",omitempty"`
 	}{t.Task, t.Harness, string(t.Mode), t.Model, t.Params, t.Effort})
 	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:8])
+	return hex.EncodeToString(sum[:])
 }
 
 // Launcher is the scheduler seam: the one entry point every run comes
@@ -125,6 +130,14 @@ type timer struct {
 	spec string
 	rule cron.Schedule
 	next time.Time
+	// waits is set while the last fire was refused for want of an awake
+	// session: each scan tries it again until it starts, another refusal
+	// ends it or the next slot is due. reserved is the session that fire
+	// starts and asked when it was due, which keep its place among the
+	// starts that wait and end its wait.
+	waits    bool
+	reserved domain.RunID
+	asked    time.Time
 }
 
 // Launched is a template launch and the run carrying its immutable base
@@ -204,6 +217,17 @@ func (s *Service) List(ctx context.Context, workspace domain.WorkspaceID) ([]*st
 // parameters, and mode. An empty mode becomes headless: templates exist
 // for unattended work.
 func (s *Service) Save(ctx context.Context, t *store.Template) error {
+	if err := s.Check(ctx, t); err != nil {
+		return err
+	}
+	if err := s.store.SaveTemplate(ctx, t); err != nil {
+		return fmt.Errorf("templates: save %s: %w", t.Name, err)
+	}
+	return nil
+}
+
+// Check validates t as Save does, changing nothing but an empty mode.
+func (s *Service) Check(ctx context.Context, t *store.Template) error {
 	if t.Name == "" || t.Task == "" || t.Harness == "" {
 		return fmt.Errorf("%w: name, task, and agent are required", ErrInvalidDefinition)
 	}
@@ -236,9 +260,6 @@ func (s *Service) Save(ctx context.Context, t *store.Template) error {
 		}
 	}
 	if _, err := s.store.GetWorkspace(ctx, t.WorkspaceID); err != nil {
-		return fmt.Errorf("templates: save %s: %w", t.Name, err)
-	}
-	if err := s.store.SaveTemplate(ctx, t); err != nil {
 		return fmt.Errorf("templates: save %s: %w", t.Name, err)
 	}
 	return nil
@@ -278,15 +299,16 @@ func (s *Service) Launch(ctx context.Context, workspace domain.WorkspaceID, name
 	if current := Version(t); version != "" && version != current {
 		return nil, fmt.Errorf("%w: %s was saved again and is now version %s, not %s", ErrChanged, name, current, version)
 	}
-	return s.launch(ctx, t, member, params, created, false)
+	return s.launch(ctx, t, member, params, domain.LaunchOptions{Created: created})
 }
 
-func (s *Service) launch(ctx context.Context, t *store.Template, member domain.MemberID, params map[string]string, created func(domain.RunID), scheduled bool) (*Launched, error) {
+func (s *Service) launch(ctx context.Context, t *store.Template, member domain.MemberID, params map[string]string, opts domain.LaunchOptions) (*Launched, error) {
 	task, err := Render(t.Task, t.Params, params)
 	if err != nil {
 		return nil, fmt.Errorf("templates: launch %s: %w", t.Name, err)
 	}
-	run, err := s.runs.LaunchWithOptions(ctx, t.WorkspaceID, member, member, task, t.Harness, t.Mode, domain.LaunchOptions{Model: t.Model, Effort: t.Effort, LinearIssueURL: linear.FindIssueURL(task), Created: created, Scheduled: scheduled})
+	opts.Model, opts.Effort, opts.LinearIssueURL = t.Model, t.Effort, linear.FindIssueURL(task)
+	run, err := s.runs.LaunchWithOptions(ctx, t.WorkspaceID, member, member, task, t.Harness, t.Mode, opts)
 	if err != nil {
 		return nil, fmt.Errorf("templates: launch %s: %w", t.Name, err)
 	}

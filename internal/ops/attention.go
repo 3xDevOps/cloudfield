@@ -102,18 +102,20 @@ type attentionText struct {
 }
 
 var attentionLabels = map[string]string{
-	protocol.AttentionKindPermission:    "The agent asks permission",
-	protocol.AttentionKindQuestion:      "The agent asks a question",
-	protocol.AttentionKindQueuedMessage: "A message awaits your approval to deliver",
-	protocol.AttentionKindRoomQuestion:  "A teammate asked a question",
-	protocol.AttentionKindConversation:  "The session's agent has no conversation open, for the reason given, and messages wait: a person chooses Retry, Resume or Start a new conversation on its page",
-	protocol.AttentionKindDisconnected:  "Agent disconnected",
-	protocol.AttentionKindBlocked:       "The agent reports it is blocked",
-	protocol.AttentionKindNeedsInput:    "The agent needs your input",
-	protocol.AttentionKindReady:         "Finished: review the result. Not blocking; nothing waits on the user",
-	protocol.AttentionKindFailed:        "The agent reported failure",
-	protocol.AttentionKindEnded:         "The server ended the session before it finished; nobody has opened it since",
-	protocol.AttentionKindAsk:           "The session asks its owner a question",
+	protocol.AttentionKindPermission:      "The agent asks permission",
+	protocol.AttentionKindQuestion:        "The agent asks a question",
+	protocol.AttentionKindQueuedMessage:   "A message awaits your approval to deliver",
+	protocol.AttentionKindRoomQuestion:    "A teammate asked a question",
+	protocol.AttentionKindConversation:    "The session's agent has no conversation open, for the reason given, and messages wait: a person chooses Retry, Resume or Start a new conversation on its page",
+	protocol.AttentionKindDisconnected:    "Agent disconnected",
+	protocol.AttentionKindBlocked:         "The agent reports it is blocked",
+	protocol.AttentionKindNeedsInput:      "The agent needs your input",
+	protocol.AttentionKindReady:           "Finished: review the result. Not blocking; nothing waits on the user",
+	protocol.AttentionKindFailed:          "The agent reported failure",
+	protocol.AttentionKindEnded:           "The server ended the session before it finished; nobody has opened it since",
+	protocol.AttentionKindCheckoutKept:    "The server keeps the ended session's checkout for work its branch lacks: a person resumes the session or discards the checkout on its page",
+	protocol.AttentionKindCheckoutRefused: "The server refused part of this session's checkout, so its diff is out of date. The reason says what to do in the session.",
+	protocol.AttentionKindAsk:             "The session asks its owner a question",
 }
 
 // stalledLabels replace the kind's label on a stalled session's row, by the
@@ -125,16 +127,16 @@ var stalledLabels = map[string]string{
 	string(domain.StallMessageBehindTurn): "Stalled: a message waits behind a turn that shows no progress",
 }
 
-func attentionLabel(it protocol.AttentionItem) string {
-	if it.ReleasedFor != "" {
-		return "The session's sandbox was removed at its disk limit: messages wait, and none starts until a person resumes the session"
-	}
-	return cmp.Or(attentionLabels[it.Kind], it.Kind)
+func attentionLabel(kind string) string {
+	return cmp.Or(attentionLabels[kind], kind)
 }
 
-func attentionRowOf(it protocol.AttentionItem, l links, s Surface) attentionRow {
+// attentionRowOf is it as surface s lists it; with actions, the
+// Assistant answers a replaced question no person-only mark keeps from it,
+// by the version the row shows.
+func attentionRowOf(it protocol.AttentionItem, l links, s Surface, actions bool) attentionRow {
 	text := &attentionText{Title: clip(it.Title, maxReport), Reason: clip(it.Reason, maxText)}
-	row := attentionRow{Kind: it.Kind, Reason: attentionLabel(it), RunID: it.RunID, WorkspaceID: it.WorkspaceID,
+	row := attentionRow{Kind: it.Kind, Reason: attentionLabel(it.Kind), RunID: it.RunID, WorkspaceID: it.WorkspaceID,
 		Harness: it.Harness, Since: it.Since, Stalled: it.Stalled, URL: l.run(it.RunID), Untrusted: text}
 	if it.Stalled != "" {
 		row.Reason = cmp.Or(stalledLabels[it.Stalled], "Stalled: "+it.Stalled)
@@ -162,9 +164,9 @@ func attentionRowOf(it protocol.AttentionItem, l links, s Surface) attentionRow 
 	row.AnswerWith = answerWith(it)
 	switch q := it.Question; {
 	case q == nil:
-	case s == Assistant && (strings.HasPrefix(row.AnswerWith, personAnswers) || pinned(q) && strings.HasPrefix(row.AnswerWith, "aether_answer")):
+	case s == Assistant && (strings.HasPrefix(row.AnswerWith, personAnswers) || pinned(q) && !actions && strings.HasPrefix(row.AnswerWith, "aether_answer")):
 		row.AnswerWith = personAnswers + "; the Assistant may not answer it"
-	case s != Assistant && pinned(q):
+	case pinned(q) && (s != Assistant || actions):
 		row.Version, row.Pictures = q.Version, pictures(q)
 	}
 	return row
@@ -224,10 +226,7 @@ func answerWith(it protocol.AttentionItem) string {
 		}
 		return "aether_answer with option_id or answer"
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:
-		switch {
-		case it.ReleasedFor != "":
-			return "aether_resume_session"
-		case it.Stalled == string(domain.StallMessageBehindTurn):
+		if it.Stalled == string(domain.StallMessageBehindTurn) {
 			// A message would wait behind the same turn.
 			return dashboard + " (interrupt its turn)"
 		}
@@ -238,6 +237,18 @@ func answerWith(it protocol.AttentionItem) string {
 		return "aether_get_session, then aether_message_session or aether_stop_session with outcome"
 	}
 	return dashboard
+}
+
+// ShownAttention is items in the order aether_needs_attention lists them,
+// cut where it stops: a request blocks its agent and a sudo request
+// expires in minutes, so past the cap it must not fall behind other
+// items; a finished session blocks nothing, so it comes last. It sorts
+// items in place.
+func ShownAttention(items []protocol.AttentionItem) []protocol.AttentionItem {
+	slices.SortStableFunc(items, func(a, b protocol.AttentionItem) int {
+		return cmp.Compare(rank(a), rank(b))
+	})
+	return items[:min(len(items), maxAttention)]
 }
 
 func rank(it protocol.AttentionItem) int {
@@ -256,19 +267,15 @@ func needsAttention(ctx context.Context, c calls, in workspaceFilterInput) (stri
 	if err != nil {
 		return "", nil, err
 	}
-	items, err := attention(ctx, c.read, in.WorkspaceID)
-	if err != nil {
+	var res protocol.AttentionListResult
+	if err = c.read(ctx, protocol.MethodAttentionList, protocol.AttentionListParams{WorkspaceID: in.WorkspaceID, Shown: c.surface == Assistant}, &res); err != nil {
 		return "", nil, err
 	}
-	// A request blocks its agent and a sudo request expires in minutes, so
-	// past the cap it must not fall behind other items; a finished session
-	// blocks nothing, so it comes last.
-	slices.SortStableFunc(items, func(a, b protocol.AttentionItem) int {
-		return cmp.Compare(rank(a), rank(b))
-	})
-	rows := make([]attentionRow, 0, min(len(items), maxAttention))
-	for _, it := range items[:min(len(items), maxAttention)] {
-		row := attentionRowOf(it, l, c.surface)
+	items := res.Items
+	shown := ShownAttention(items)
+	rows := make([]attentionRow, 0, len(shown))
+	for _, it := range shown {
+		row := attentionRowOf(it, l, c.surface, c.actions)
 		row.Cut = cutOf(ctx, c.read, it, row)
 		rows = append(rows, row)
 	}

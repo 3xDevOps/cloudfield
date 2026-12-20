@@ -56,27 +56,31 @@ func (s *Service) handleChild(ctx context.Context, run domain.RunID, method stri
 
 // Notify appends a server-written message from one run to another, which
 // no route authorizes, and wakes the recipient. A retry with the same key
-// adds nothing.
+// adds nothing. The children service sends it from a subsession to its
+// parent, or from the parent to itself; the subsession's is stored quiet,
+// which wakes the parent only while its reported success does not stand
+// (Config.SuccessStands).
 func (s *Service) Notify(ctx context.Context, from, to domain.RunID, body, correlation, key string) error {
-	_, err := s.NotifyRun(ctx, from, to, body, correlation, key)
+	_, err := s.notifyRun(ctx, from, to, "", body, correlation, key, false, from != to)
 	return err
 }
 
 // NotifyStored is Notify for a notice the server sends on its own clock: a
 // recipient with no sandbox keeps it unread, and none is started for it.
 func (s *Service) NotifyStored(ctx context.Context, from, to domain.RunID, body, correlation, key string) error {
-	_, err := s.notifyRun(ctx, from, to, body, correlation, key, true)
+	_, err := s.notifyRun(ctx, from, to, "", body, correlation, key, true, from != to)
 	return err
 }
 
 // NotifyRun is Notify reporting whether the message is in the recipient's
 // inbox: false for a run that ended, which gets nothing. Each line of body
-// is kept.
-func (s *Service) NotifyRun(ctx context.Context, from, to domain.RunID, body, correlation, key string) (bool, error) {
-	return s.notifyRun(ctx, from, to, body, correlation, key, false)
+// is kept. A notice relayed about another run names it as source, and an
+// agent reads body only if it reads what source writes.
+func (s *Service) NotifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string) (bool, error) {
+	return s.notifyRun(ctx, from, to, source, body, correlation, key, false, false)
 }
 
-func (s *Service) notifyRun(ctx context.Context, from, to domain.RunID, body, correlation, key string, stored bool) (bool, error) {
+func (s *Service) notifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string, stored, quiet bool) (bool, error) {
 	target, err := s.cfg.Store.GetRun(ctx, to)
 	if err != nil {
 		return false, fmt.Errorf("notify session %s: %w", to, err)
@@ -85,8 +89,8 @@ func (s *Service) notifyRun(ctx context.Context, from, to domain.RunID, body, co
 		return false, nil
 	}
 	msg := &store.RunMessage{
-		WorkspaceID: target.WorkspaceID, FromRun: from, ToRun: to, Kind: store.RunMessageKindMessage,
-		Body: cleanNoticeText(body, protocol.CoordMaxBodyBytes), CorrelationID: correlation, IdempotencyKey: key,
+		WorkspaceID: target.WorkspaceID, FromRun: from, ToRun: to, SourceRun: source, Kind: store.RunMessageKindMessage,
+		Body: cleanNoticeText(body, protocol.CoordMaxBodyBytes), CorrelationID: correlation, IdempotencyKey: key, Quiet: quiet,
 	}
 	created, err := appendRunMessage(ctx, s.cfg.Mail, msg)
 	if err != nil {
@@ -103,6 +107,39 @@ func (s *Service) notifyRun(ctx context.Context, from, to domain.RunID, body, co
 		s.wakeInbox(to)
 	}
 	return true, nil
+}
+
+// NotifyQuiet writes run a server notice that starts no turn: no prompt,
+// idle wake or typed line follows it. Hooks announce it at the agent's next
+// tool call, a turn in flight that takes a steer is steered, and an inbox
+// read returns it. It returns the message's ID, empty for a run that ended.
+// A retry with the same key adds nothing and returns the first message.
+func (s *Service) NotifyQuiet(ctx context.Context, run domain.RunID, body, key string) (string, error) {
+	target, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return "", fmt.Errorf("notify session %s: %w", run, err)
+	}
+	if target.Status.Terminal() {
+		return "", nil
+	}
+	msg := &store.RunMessage{
+		WorkspaceID: target.WorkspaceID, FromRun: run, ToRun: run, Kind: store.RunMessageKindMessage,
+		Body: cleanNoticeText(body, protocol.CoordMaxBodyBytes), IdempotencyKey: key, Quiet: true,
+	}
+	created, err := appendRunMessage(ctx, s.cfg.Mail, msg)
+	if err != nil {
+		return "", fmt.Errorf("notify session %s: %w", run, err)
+	}
+	if created {
+		s.mu.Lock()
+		if waiter := s.inboxWaiters[run]; waiter != nil {
+			close(waiter.ch)
+			delete(s.inboxWaiters, run)
+		}
+		s.wakeEnhancedLocked(run)
+		s.mu.Unlock()
+	}
+	return msg.ID, nil
 }
 
 // cleanNoticeText turns control characters into spaces, keeping a

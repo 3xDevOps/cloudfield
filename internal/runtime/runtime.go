@@ -25,6 +25,11 @@ type ID string
 // FindByCreationKey when no container carries the key.
 var ErrNotFound = errors.New("runtime: container not found")
 
+// ErrValuesChanged reports a VM that no longer holds the values of its
+// named variables as they were written when it was made: it starts no
+// process, now or at a later try.
+var ErrValuesChanged = errors.New("runtime: the VM's kept values changed")
+
 // ErrUnstartableImage reports a container that cannot start because of its
 // image, not its settings: an older image may still start.
 var ErrUnstartableImage = errors.New("runtime: the image cannot start a container")
@@ -156,6 +161,14 @@ type StartPriorityRuntime interface {
 	EndStartPriority(ID)
 }
 
+// SliceWeightRuntime optionally sets the CPU weight of the slice every
+// session runs in, the share the sessions together get of a busy host.
+type SliceWeightRuntime interface {
+	SetSessionSliceWeight(ctx context.Context, weight int) error
+	// SessionSliceWeight is the slice's CPU weight now.
+	SessionSliceWeight(ctx context.Context) (int, error)
+}
+
 // HaltRuntime optionally stops a running container's CPUs and lets them run
 // on later. A halted container keeps its memory, its processes and every
 // connection the server holds into it, and answers nothing until Unhalt,
@@ -203,6 +216,17 @@ type CaptureRuntime interface {
 	EndCapture(ID)
 }
 
+// ColdCaptureRuntime optionally reports whether a container runs the main
+// process a BootForCapture started it with, which it records with the
+// container, so a server restart reads it too: its processes are none of
+// the session's, unlike those of a saved container it restored or a halted
+// one it ran again, and such a container is never saved. StopCold stops
+// one and ends it at once, keeping nothing up for its checkout.
+type ColdCaptureRuntime interface {
+	CaptureCold(ID) bool
+	StopCold(context.Context, ID, time.Duration) error
+}
+
 type captureKey struct{}
 
 // ForCapture marks ctx as the capture's own, which a container booted for
@@ -243,6 +267,10 @@ type Mount struct {
 	// Port, for a directory holding one socket, is where programs in a
 	// session VM also reach that socket: 127.0.0.1:Port. Docker ignores it.
 	Port uint16 `json:",omitempty"`
+	// NoSymlinks refuses Subpath when any part of it is a symlink, at every
+	// lookup a session VM makes. Docker resolves Subpath once, at container
+	// start, and ignores it.
+	NoSymlinks bool `json:",omitempty"`
 }
 
 // MountKind names what a mount holds.
@@ -371,6 +399,8 @@ type Spec struct {
 	// Egress starts the container on a network with no route out; the
 	// caller points Env at a proxy it can reach.
 	Egress bool
+	// Offline gives the container or VM no network device but loopback.
+	Offline bool
 	// Sudo lets User run sudo as root without a password. Without it the
 	// container gets no-new-privileges, so no setuid binary raises User.
 	Sudo bool
@@ -438,6 +468,9 @@ func (s Spec) Validate() error {
 		if !path.IsAbs(m.HostPath) || !path.IsAbs(m.ContainerPath) {
 			errs = append(errs, fmt.Errorf("extra worktree %q at %q must use absolute paths", m.HostPath, m.ContainerPath))
 		}
+	}
+	if s.Offline && s.Egress {
+		errs = append(errs, errors.New("an offline spec has no network to reach the egress proxy on"))
 	}
 	if s.WorkingDir != "" && !path.IsAbs(s.WorkingDir) {
 		errs = append(errs, fmt.Errorf("working dir %q must be absolute", s.WorkingDir))

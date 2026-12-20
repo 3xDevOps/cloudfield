@@ -272,7 +272,7 @@ func (s *Scheduler) holdSpare(sp *spare, made time.Time) error {
 	switch {
 	case slot != nil && len(slot.spares) >= s.spareDepthOf(slot):
 		return errors.New("its member keeps as many spares of its kind as they may")
-	case kept >= spareMemberLimit || int(s.sparesKept.Load()) >= spareHostLimit:
+	case kept >= spareMemberLimit || s.sparesKept.Load() >= s.maxSpares.Load():
 		return errors.New("its member or the server keeps as many spares as it may")
 	}
 	if slot == nil {

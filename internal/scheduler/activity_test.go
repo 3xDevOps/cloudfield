@@ -478,3 +478,31 @@ func TestCauseOnlyExplainsTheActivityAsked(t *testing.T) {
 		t.Fatalf("Cause(unknown session) = %q, want none", got)
 	}
 }
+
+// A session whose agent is not running is shown as that, ahead of a wait
+// inferred from its subsessions.
+func TestAnAgentNotRunningOutranksAWaitOnSubsessions(t *testing.T) {
+	t.Parallel()
+	var children *childStore
+	e := newReportingEnv(t, func(cfg *Config) {
+		children = &childStore{Store: cfg.Store}
+		cfg.Store = children
+		cfg.StallThreshold = time.Hour
+	})
+	ctx := t.Context()
+	run, _ := e.launchReporting(t)
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	children.workers.Store(1)
+	reason := agentNotRunningReason + "the agent exited with code 1"
+	if err := e.sched.ReportAgentState(ctx, run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: reason, SessionEnd: true}); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.refreshActivities(ctx)
+	row, err := e.db.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Activity != domain.ActivityWaiting || row.Reason != reason || !row.ParkedOn(domain.AgentNotRunningReasonPrefix) {
+		t.Fatalf("got %s %q; want it parked as an agent that is not running", row.Activity, row.Reason)
+	}
+}

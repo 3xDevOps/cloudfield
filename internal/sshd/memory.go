@@ -3,7 +3,9 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -16,10 +18,11 @@ type MemoryService interface {
 	Add(ctx context.Context, member domain.MemberID, p protocol.MemoryAddParams) (protocol.MemoryAddResult, error)
 	Search(ctx context.Context, member domain.MemberID, p protocol.MemorySearchParams) (protocol.MemorySearchResult, error)
 	Show(ctx context.Context, member domain.MemberID, p protocol.MemoryShowParams) (protocol.MemoryShowResult, error)
-	DescribeBrief(ctx context.Context, workspace domain.WorkspaceID, member, reader domain.MemberID) (protocol.MemoryBriefResult, error)
+	DescribeBrief(ctx context.Context, workspace domain.WorkspaceID, member domain.MemberID, reader carry.Viewer) (protocol.MemoryBriefResult, error)
 	Pin(ctx context.Context, member domain.MemberID, p protocol.MemoryPinParams) (protocol.MemoryPinResult, error)
 	Unpin(ctx context.Context, member domain.MemberID, p protocol.MemoryUnpinParams) (protocol.MemoryUnpinResult, error)
 	Remove(ctx context.Context, member domain.MemberID, p protocol.MemoryRmParams) (protocol.MemoryRmResult, error)
+	MayRemove(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID, id string) error
 	Typed(ctx context.Context, member domain.MemberID) ([]*store.KnowledgeItem, error)
 	Match(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID, text string) (*store.KnowledgeMatch, error)
 	Check(ctx context.Context, member domain.MemberID, p protocol.MemoryAddParams) (string, error)
@@ -57,7 +60,43 @@ func init() {
 	// Members only: the session socket does not serve it, so no session
 	// reads a pack before Release 1 of the knowledge layer is on.
 	registerMemoryOn(protocol.MethodKnowledgeContext, permissions.View, runTarget, MemoryService.KnowledgeContext)
-	registerMemoryOn(protocol.MethodKnowledgeDelivery, permissions.View, runTarget, MemoryService.KnowledgeDelivery)
+	registerGuarded(protocol.MethodKnowledgeDelivery, permissions.View, runTarget, (*Server).knowledgeDelivery)
+}
+
+// knowledgeDelivery is the newest context pack a session was given as the
+// caller reads it: each session the pack names by its task's first line,
+// which its parent session wrote (carry.Reads Task), and the pack's text,
+// which holds the tasks of the sessions of its tree, as what that session
+// wrote.
+func (s *Server) knowledgeDelivery(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	svc, perr := s.memory(protocol.MethodKnowledgeDelivery)
+	if perr != nil {
+		return nil, perr
+	}
+	p, perr := decodeParams[protocol.KnowledgeDeliveryParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	out, err := svc.KnowledgeDelivery(ctx, member, p)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
+	if reads == nil || out.Delivery == nil {
+		return out, nil
+	}
+	for i, l := range out.Delivery.Lines {
+		if !l.Session || l.Title == "" {
+			continue
+		}
+		run, err := s.cfg.Store.GetRun(ctx, domain.RunID(l.ID))
+		if err != nil {
+			return nil, rpcError(fmt.Errorf("%s: read session %s the pack names: %w", protocol.MethodKnowledgeDelivery, l.ID, err))
+		}
+		out.Delivery.Lines[i].Title, _ = reads.Task(ctx, run.ParentRunID, l.Title)
+	}
+	out.Delivery.Text, _ = reads.Text(ctx, domain.RunID(p.RunID), out.Delivery.Text)
+	return out, nil
 }
 
 // registerMemory serves one team memory method on a workspace behind cap.
@@ -122,7 +161,7 @@ func (s *Server) memoryBrief(ctx context.Context, caller domain.MemberID, raw js
 		}
 		member = m.ID
 	}
-	brief, err := svc.DescribeBrief(ctx, domain.WorkspaceID(p.WorkspaceID), member, caller)
+	brief, err := svc.DescribeBrief(ctx, domain.WorkspaceID(p.WorkspaceID), member, carryViewer(ctx, caller))
 	if err != nil {
 		return nil, rpcError(err)
 	}

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -44,11 +45,14 @@ func (d *DB) ClaimSpareRun(ctx context.Context, r *domain.Run) error {
 	if err = liveSessionLimit(ctx, tx, r.MemberID); err != nil {
 		return fmt.Errorf("store: claim spare session: %w", err)
 	}
+	if err = d.carriedAtClaim(ctx, tx, r.ID, r.InPerson); err != nil {
+		return fmt.Errorf("store: claim spare session: %w", err)
+	}
 	live, liveArgs := liveStatusArgs()
 	err = notFoundOnZeroRows(tx.ExecContext(ctx,
 		`UPDATE runs SET task = ?, model = ?, refused_model = '', model_error = '', effort = ?,
 		     fallback_disabled = ?, fallback_order = ?, harness_session_id = '',
-		     base_commit = ?, base_branch = ?, base_source = ?, base_checked_at = ?, via = ?, status = ?, reason = '', activity = '', status_seq = 1,
+		     base_commit = ?, base_branch = ?, base_source = ?, base_checked_at = ?, via = ?, status = ?, reason = '', activity = '', status_seq = 1, status_changed_seq = 0,
 		     created_at = ?, status_changed_at = ?, started_at = NULL, finished_at = NULL,
 		     outcome_unseen = 0, finish_unopened = 0, review = '', review_changed_at = NULL, branch = ?, branch_source = ?, spare = 0
 		 WHERE id = ? AND spare = 1 AND status IN (`+live+`)`,
@@ -70,6 +74,54 @@ func (d *DB) ClaimSpareRun(ctx context.Context, r *domain.Run) error {
 		return fmt.Errorf("store: claim spare session: commit: %w", err)
 	}
 	r.Status, r.CreatedAt, r.StatusChangedAt, r.HarnessSessionID, r.Spare = domain.RunQueued, ts, &ts, "", false
+	return nil
+}
+
+// ErrSpareCarried refuses the claim of a spare whose session would start
+// as a carried session: every spare's sandbox started unconfined.
+var ErrSpareCarried = errors.New("the session would run as a carried session, which a spare cannot")
+
+// carriedAtClaim returns ErrSpareCarried when spare id, claimed now for a
+// launch made in person or not, is a root the launch rule carries, or a subsession whose tree is carried for
+// its member while a launch rule is set or whose parent's newest sandbox
+// started confined. With no launch rule, or for a launch not made in
+// person, it reads nothing unless id is a subsession whose root or parent
+// is in the carry scope.
+func (d *DB) carriedAtClaim(ctx context.Context, tx *sql.Tx, id domain.RunID, inPerson bool) error {
+	if !inPerson || d.launch.f.Load() == nil {
+		if l, ok := d.scope.link(id); !ok || (!d.scope.holds(l.root) && !d.scope.holds(l.parent)) {
+			return nil
+		}
+	}
+	var (
+		r      domain.Run
+		parent sql.NullString
+	)
+	if err := tx.QueryRowContext(ctx, `SELECT r.member_id, r.workspace_id, r.home_member_id, r.adoption_needed,
+		(SELECT parent_run_id FROM run_children WHERE run_id = r.id AND detached = 0)
+		FROM runs r WHERE r.id = ?`, id).Scan(&r.MemberID, &r.WorkspaceID, &r.HomeMemberID, &r.AdoptionNeeded, &parent); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("read spare %s: %w", id, err)
+	}
+	r.ID, r.InPerson = id, inPerson
+	carried := false
+	if parent.Valid {
+		if err := tx.QueryRowContext(ctx, `SELECT (?3 AND `+markedIn("runs")+`)
+			OR COALESCE((SELECT confined FROM carry_sandboxes WHERE run_id = ?2 ORDER BY started_at DESC, rowid DESC LIMIT 1), 0) = 1`,
+			id, parent.String, d.launch.f.Load() != nil).Scan(&carried); err != nil {
+			return fmt.Errorf("read whether subsession %s is carried: %w", id, err)
+		}
+	} else if f := d.launchFor(&r); f != nil {
+		var err error
+		if _, _, carried, err = d.carriedNow(ctx, tx, f, &r); err != nil {
+			return fmt.Errorf("decide whether %s is carried: %w", id, err)
+		}
+	}
+	if carried {
+		return ErrSpareCarried
+	}
 	return nil
 }
 

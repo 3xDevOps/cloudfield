@@ -35,12 +35,17 @@ type Card struct {
 	Summary   string
 	CreatedAt time.Time
 	Private   bool
+	// SaysWhy means a private Summary already says what waits and why, so
+	// the push shows it as it is.
+	SaysWhy bool
 }
 
 // Cards is what the assistant knows about a member's approval cards.
 // CardState is a card's state and its summary as a push may show it.
 type Cards interface {
 	PendingCards(ctx context.Context, member domain.MemberID) ([]Card, error)
+	// CardMembers lists the members with a card that waits for a decision.
+	CardMembers(ctx context.Context) ([]domain.MemberID, error)
 	CardState(ctx context.Context, member domain.MemberID, id string) (state, summary string, err error)
 }
 
@@ -62,8 +67,11 @@ func cardLink(id string) string { return CardLink + "&card=" + url.QueryEscape(i
 // cardBody is what a card's push says: its summary, cut at a word to fit
 // one push with a pointer to the rest, and what a private one needs.
 func cardBody(c Card) string {
-	if c.Private {
+	if c.Private && !c.SaysWhy {
 		return c.Summary + ". Open to review."
+	}
+	if c.Private {
+		return c.Summary
 	}
 	if utf8.RuneCountInString(c.Summary) <= maxBodyRunes {
 		return c.Summary
@@ -95,7 +103,8 @@ func cardTopic(id string) string { return "card:" + id }
 
 // restoreCards takes up the cards a server before this one pushed, before
 // any event can announce one, and returns the members whose pushes may need
-// withdrawing.
+// withdrawing and those with a card waiting, which no server may have
+// told of yet.
 func (s *Service) restoreCards(ctx context.Context) []domain.MemberID {
 	if s.cards == nil {
 		return nil
@@ -108,10 +117,19 @@ func (s *Service) restoreCards(ctx context.Context) []domain.MemberID {
 	members := make([]domain.MemberID, 0, len(pushed))
 	for member, ids := range pushed {
 		_, known := s.knownCards(member)
-		for _, id := range ids {
-			known[id] = announced{pushed: true}
+		for id, own := range ids {
+			known[id] = announced{pushed: own}
 		}
 		members = append(members, member)
+	}
+	waiting, err := s.cards.CardMembers(ctx)
+	if err != nil {
+		slog.Warn("push: list the members with a waiting card", "error", err)
+	}
+	for _, member := range waiting {
+		if _, ok := pushed[member]; !ok {
+			members = append(members, member)
+		}
 	}
 	return members
 }
@@ -130,8 +148,8 @@ func (s *Service) knownCards(member domain.MemberID) (*sync.Mutex, map[string]an
 
 // cardsChanged withdraws the pushes of member's cards decided, expired or
 // withdrawn, and pushes their new pending cards once they have left every
-// dashboard alone, as needs wait. A card raised before the service started
-// was announced, if at all, by the server before this one.
+// dashboard alone, as needs wait. A card a server before this one told of
+// is not told of again.
 func (s *Service) cardsChanged(ctx context.Context, member domain.MemberID) {
 	if s.cards == nil {
 		return
@@ -167,9 +185,8 @@ func (s *Service) cardsChanged(ctx context.Context, member domain.MemberID) {
 		s.cardsAgain(ctx, member, wait)
 		return
 	}
-	started := s.startedAt()
 	for _, c := range pending {
-		if _, ok := known[c.ID]; ok || c.CreatedAt.Before(started) {
+		if _, ok := known[c.ID]; ok {
 			continue
 		}
 		pushed, err := s.announceCard(ctx, member, c)
@@ -179,12 +196,10 @@ func (s *Service) cardsChanged(ctx context.Context, member domain.MemberID) {
 			continue
 		}
 		known[c.ID] = announced{pushed: pushed, summary: cardBody(c)}
-		if pushed {
-			// A push that went out is recorded even when the server is
-			// stopping, so the next start can withdraw it.
-			if err := s.store.AddPushedCard(context.WithoutCancel(ctx), member, c.ID); err != nil {
-				slog.Warn("push: record a pushed card", "member", member, "card", c.ID, "error", err)
-			}
+		// A card told of is recorded even when the server is stopping, so
+		// the next start withdraws its push and tells of it no more.
+		if err := s.store.AddPushedCard(context.WithoutCancel(ctx), member, c.ID, pushed); err != nil {
+			slog.Warn("push: record an announced card", "member", member, "card", c.ID, "error", err)
 		}
 	}
 }

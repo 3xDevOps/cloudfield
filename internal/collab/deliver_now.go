@@ -3,7 +3,7 @@ package collab
 import (
 	"context"
 	"errors"
-	"fmt"
+	"log/slog"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/control"
@@ -12,14 +12,10 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// mayPostSteer is the protection and permission a steer request needs.
+// mayPostSteer is the permission a steer request needs: Steer on the
+// session, which on a protected session only its owner and admins hold.
 func mayPostSteer(run *domain.Run, actor *domain.Member, ws *domain.Workspace) error {
-	if run.Protected {
-		return fmt.Errorf("%w: protected sessions do not accept steering requests", permissions.ErrDenied)
-	}
-	return permissions.Check(permissions.Steer,
-		permissions.ActorOf(actor),
-		permissions.Target{Workspace: ws.ID, Extra: run.ExtraWorkspaces(), Owner: run.MemberID, Protected: run.Protected, SteerOthers: ws.SteerOthers})
+	return permissions.Check(permissions.Steer, permissions.ActorOf(actor), permissions.RunTarget(run, ws.SteerOthers))
 }
 
 // inControl reports whether actor's steer is delivered at once rather than
@@ -107,6 +103,10 @@ func (s *Service) deliverNow(ctx context.Context, in MessageInput, msg *store.Ro
 	if refused != nil {
 		result, err := s.observeExisting(ctx, stored)
 		result.NotDelivered = refused.Error()
+		if errors.Is(refused, acphost.ErrNotTaken) {
+			slog.Warn("collab: hand a message to the agent now", "message", msg.ID, "error", refused)
+			result.NotDelivered = notHandedOver
+		}
 		return result, err
 	}
 	if uncertain {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { AssistantMark, AssistantPick, recommended } from '@/components/assistant/screens/recommend-line'
 import { create } from 'zustand'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
@@ -7,6 +8,7 @@ import { CodeBlock } from '@/components/ui/code'
 import { IconTile } from '@/components/ui/icon-tile'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { Clamped, RequestCard } from '@/components/ui/request-card'
+import { leadLine } from '@/routes/needs-you/lead-line'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
@@ -138,12 +140,21 @@ const quoted = (text: string) => JSON.stringify(text.replace(/\p{Cc}/gu, ' ').sp
 
 /** What the person sees of a question besides its text: the session's pick, its default and when it is taken, how urgent it is, and who may answer. */
 function Facts({ question: q, wentAhead }: { question: AttentionQuestion; wentAhead: boolean }) {
+  const mine = recommended(q, q.recommends)
   return (
     <ul className="mt-2 flex flex-col gap-1 text-ui-sm text-muted">
       {q.pick && (
         <li>
           Its pick: <span className="text-text">{optionLabel(q, q.pick)}</span>
           {q.reason && <> · {q.reason}</>}
+        </li>
+      )}
+      {mine && (
+        <li className="flex items-center gap-1.5">
+          <AssistantMark />
+          {mine === 'none'
+            ? 'Your Assistant recommends none of the options'
+            : <span>Your Assistant recommends: <span className="text-text">{mine.label}</span></span>}
         </li>
       )}
       {q.default && wentAhead && <li>Went ahead with: <span className="text-text">{optionLabel(q, q.default)}</span></li>}
@@ -225,6 +236,7 @@ function Answer({ item, question: q, followUp, dismiss, onDone }: {
               onClick={() => choose(`option:${option.id}`, { option_id: option.id })}
             >
               {sending(`option:${option.id}`, `${verb}: ${option.label}`)}
+              {busy !== `option:${option.id}` && option.id === q.recommends && <>{' '}<AssistantPick /></>}
             </Button>
           ))}
         </div>
@@ -311,6 +323,7 @@ export function AskCard({ item, wentAhead = false, focused = false, onAnswerAgai
             <span className="line-clamp-2">{item.title}</span>
           </Button>
         )}
+        lineage={leadLine(run)}
         meta={item.since && <RelativeTime at={item.since} compact />}
         description={(
           <>
@@ -321,6 +334,7 @@ export function AskCard({ item, wentAhead = false, focused = false, onAnswerAgai
         )}
         footer={(
           <RequestFooter className="static">
+            {q.not_alone && !done && <p className="text-ui text-text">{q.not_alone}</p>}
             {holder && <p className="text-ui-sm text-muted">{holderName} controls this session, so the question is theirs to answer.</p>}
             {done && <p role="status" className="text-ui-sm text-muted">{done}</p>}
             {answers && <Answer key={q.id} item={item} question={q} followUp={q.ended === true && !q.to_parent} dismiss={q.ended === true && !wentAhead} onDone={setDone} />}

@@ -48,6 +48,10 @@ func (r *e2eRuns) ACPPending(run domain.RunID) []acphost.Request {
 	return slices.Clone(r.pending[run])
 }
 
+func (r *e2eRuns) ACPPendingReplayed(_ context.Context, run domain.RunID) ([]acphost.Request, error) {
+	return r.ACPPending(run), nil
+}
+
 func (r *e2eRuns) PendingInputs(run domain.RunID) []domain.RunInputRequest {
 	var out []domain.RunInputRequest
 	for _, p := range r.ACPPending(run) {
@@ -264,6 +268,9 @@ func (r *slackRef) Code(grant sshd.ConnectorGrant) (protocol.SlackLinkResult, er
 func (r *slackRef) Unlink(ctx context.Context, member domain.MemberID) (protocol.SlackLink, error) {
 	return r.s.Unlink(ctx, member)
 }
+func (r *slackRef) UnlinkShown(ctx context.Context, member domain.MemberID, shown func(protocol.SlackLink) bool, why, from string) (protocol.SlackUnlinkResult, error) {
+	return r.s.UnlinkShown(ctx, member, shown, why, from)
+}
 func (r *slackRef) Farewell(ctx context.Context, member domain.MemberID, devices []domain.DeviceID, why, from string) error {
 	working := false
 	if link, err := r.db.GetSlackLink(ctx, member); err == nil {
@@ -342,7 +349,7 @@ func TestAnEndingLinkSaysSoInSlackFirst(t *testing.T) {
 		t.Fatalf("last message = %q, want it to say the link ended, how, and what no longer arrives", got)
 	}
 	posted := len(h.slack.posts())
-	if err = h.svc.Notice(ctx, h.ada.ID, notice); err != nil || len(h.slack.posts()) != posted {
+	if err = h.svc.Notice(ctx, h.ada.ID, notice); !errors.Is(err, push.ErrNoRecipient) || len(h.slack.posts()) != posted {
 		t.Fatalf("an export's notice after the unlink = %v, %d new posts; want no link and no post", err, len(h.slack.posts())-posted)
 	}
 

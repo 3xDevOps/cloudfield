@@ -368,3 +368,60 @@ func mustLoad(t *testing.T, e *engine, key string) *record {
 	}
 	return rec
 }
+
+func TestWakeCountSurvivesAnEngineReload(t *testing.T) {
+	h := newHarness(t)
+	host := &Host{e: h.engine}
+	ctx := t.Context()
+	const key = "run-a"
+	h.createStarted(key, sessionSpec(key))
+	check := func(want uint64) {
+		t.Helper()
+		rec, err := h.engine.load(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, err := host.State(ctx, key)
+		if err != nil || state.WakeCount != want || rec.WakeCount != want || state.Boots != 1 {
+			t.Fatalf("record %d, state %d, boots %d, want wake %d: %v", rec.WakeCount, state.WakeCount, state.Boots, want, err)
+		}
+	}
+	check(1)
+	if err := host.Pause(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
+	if err := host.Resume(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	check(2)
+	if err := host.Save(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	check(2)
+	if err := host.Restore(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	check(3)
+}
+
+func TestWakeCountIsReservedBeforeThaw(t *testing.T) {
+	h := newHarness(t)
+	const key = "run-a"
+	h.createWithCheckoutDisk(key)
+	ctx := t.Context()
+	if err := h.engine.pause(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := h.engine.load(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.WakeCount = ^uint64(0)
+	if err := h.engine.store(rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.engine.resume(ctx, key); err == nil || !h.guest(key).isSessionFrozen() {
+		t.Fatal("ran a session without recording the wake")
+	}
+}

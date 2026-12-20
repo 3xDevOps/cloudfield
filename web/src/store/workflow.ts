@@ -1,4 +1,5 @@
 import type { Tone } from '@/components/ui/status-dot'
+import { branchLabel } from '@/lib/repos'
 import { stateLabel, stateTone, type PresentationState, type RunPresentation } from '@/lib/status'
 import { isLaunch } from '@/store/session-rows'
 import { workSummary } from '@/store/session-steps'
@@ -76,7 +77,7 @@ export interface RunFacts {
 }
 
 export function runFacts(
-  run: { task: string; title?: string; branch: string; created_at: string; started_at: string | null; finished_at: string | null },
+  run: { task: string; title?: string; branch: string; working_branch?: string; created_at: string; started_at: string | null; finished_at: string | null },
   shown: Pick<RunPresentation, 'state' | 'reason'>,
   label: string,
   needsYou: boolean,
@@ -88,7 +89,7 @@ export function runFacts(
     needsYou,
     startedAt: run.started_at ?? run.created_at,
     endedAt: run.finished_at ?? undefined,
-    branch: run.branch || undefined,
+    branch: branchLabel(run) || undefined,
   }
 }
 

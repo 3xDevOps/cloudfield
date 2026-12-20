@@ -77,6 +77,19 @@ type EvidenceRevision struct {
 // packetID is the idempotency key: a second capture for an existing packet
 // returns the already-retained revision without changing it.
 func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID string) (EvidenceRevision, error) {
+	return e.captureEvidence(ctx, run, packetID, "")
+}
+
+// CaptureReleaseEvidence retains a saved VM's release tree even when the
+// branch moved and the release commit is only in the session's archive.
+func (e *Engine) CaptureReleaseEvidence(ctx context.Context, run domain.RunID, packetID, commit string) (EvidenceRevision, error) {
+	if !validObjectID(commit) {
+		return EvidenceRevision{}, ErrInvalidObjectID
+	}
+	return e.captureEvidence(ctx, run, packetID, commit)
+}
+
+func (e *Engine) captureEvidence(ctx context.Context, run domain.RunID, packetID, release string) (EvidenceRevision, error) {
 	if err := ctx.Err(); err != nil {
 		return EvidenceRevision{}, err
 	}
@@ -121,7 +134,26 @@ func (e *Engine) CaptureEvidence(ctx context.Context, run domain.RunID, packetID
 		return EvidenceRevision{}, err
 	}
 	var tree string
-	if meta.VM {
+	if release != "" {
+		carry, archive, _, readErr := e.latestCarry(ctx, run, repo)
+		if readErr != nil {
+			return EvidenceRevision{}, readErr
+		}
+		if !meta.VM || carry.Capture == nil || carry.Head.ID != release || carry.Base != meta.Base {
+			return EvidenceRevision{}, ErrCaptureStale
+		}
+		store, checkout = archive, ""
+		if tree, err = e.git(ctx, archive, "rev-parse", "--verify", release+"^{tree}"); err != nil {
+			return EvidenceRevision{}, err
+		}
+		held, heldErr := e.heldBy(meta)
+		if heldErr != nil {
+			return EvidenceRevision{}, heldErr
+		}
+		if err = e.checkTreeBounds(ctx, store, nil, held, tree, MaxEvidenceInputBytes, ErrEvidenceStorageLimit); err != nil {
+			return EvidenceRevision{}, err
+		}
+	} else if meta.VM {
 		// These calls reach into the guest and acquire the per-run snapshot
 		// lock, so they hold no engine-wide mutex (set below) and no caller
 		// lock: a stalled VM then blocks only this run's evidence, not every
@@ -299,24 +331,33 @@ type evidencePrune struct {
 	again   bool
 }
 
-// RetryEvidencePrunes schedules a prune for every workspace whose pending
-// marker a failed gc or a server restart left behind.
+// RetryEvidencePrunes schedules pending prunes and collects expired source
+// pins, including after a restart.
 func (e *Engine) RetryEvidencePrunes() error {
 	entries, err := os.ReadDir(e.cfg.ReposDir)
 	if err != nil {
 		return fmt.Errorf("gitengine: list workspace repositories: %w", err)
 	}
 	var pending []domain.WorkspaceID
+	now := time.Now()
 	for _, entry := range entries {
 		ws, ok := strings.CutSuffix(entry.Name(), ".git")
 		if !ok || validateID(ws) != nil {
 			continue
 		}
-		_, statErr := os.Stat(filepath.Join(e.cfg.ReposDir, entry.Name(), evidencePrunePending))
+		repo := filepath.Join(e.cfg.ReposDir, entry.Name())
+		_, statErr := os.Stat(filepath.Join(repo, evidencePrunePending))
 		if statErr == nil {
 			pending = append(pending, domain.WorkspaceID(ws))
-		} else if !errors.Is(statErr, os.ErrNotExist) {
+			continue
+		}
+		if !errors.Is(statErr, os.ErrNotExist) {
 			return fmt.Errorf("gitengine: inspect pending evidence prune: %w", statErr)
+		}
+		if due, dueErr := sourcePinsDue(repo, now); dueErr != nil {
+			return dueErr
+		} else if due {
+			pending = append(pending, domain.WorkspaceID(ws))
 		}
 	}
 	e.mu.Lock()
@@ -448,6 +489,9 @@ func (e *Engine) pruneEvidence(ctx context.Context, ws domain.WorkspaceID) error
 	}
 	defer release()
 	if err = e.pinRecordedTreesOnce(ctx, repo); err != nil {
+		return err
+	}
+	if err = e.expireSourcePins(ctx, repo, time.Now()); err != nil {
 		return err
 	}
 	keep := filepath.Join(repo, evidencePruneKeep)

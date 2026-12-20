@@ -47,7 +47,7 @@ func TestPlanMountsRoutesEachMountAndForwardsSockets(t *testing.T) {
 	checkouts := []runtime.Mount{{HostPath: checkout, ContainerPath: "/workspace"}}
 	mounts := []runtime.Mount{
 		{HostPath: memberHome, ContainerPath: "/root", Overlay: filepath.Join(dir, "overlay")},
-		{HostPath: memberHome, Subpath: ".claude/.credentials.json", ContainerPath: "/root/.claude/.credentials.json", Kind: runtime.MountPinned},
+		{HostPath: memberHome, Subpath: ".claude/.credentials.json", ContainerPath: "/root/.claude/.credentials.json", Kind: runtime.MountPinned, NoSymlinks: true},
 		{HostPath: bin, ContainerPath: "/opt/aether/aether-server", ReadOnly: true, Kind: runtime.MountServerBinary},
 		{HostPath: coord, ContainerPath: "/run/aether", ReadOnly: true},
 		{HostPath: signing, ContainerPath: "/run/aether-signing", ReadOnly: true},
@@ -63,7 +63,7 @@ func TestPlanMountsRoutesEachMountAndForwardsSockets(t *testing.T) {
 		t.Errorf("virtio-fs shares = %+v", p.shares)
 	}
 	wantHome := []home.Share{
-		{Source: memberHome, ReadOnly: true}, {Source: memberHome, Subpath: ".claude/.credentials.json"}, {Source: coord, ReadOnly: true},
+		{Source: memberHome, ReadOnly: true}, {Source: memberHome, Subpath: ".claude/.credentials.json", NoSymlinks: true}, {Source: coord, ReadOnly: true},
 	}
 	if !slices.Equal(p.home, wantHome) {
 		t.Errorf("file service shares = %+v", p.home)

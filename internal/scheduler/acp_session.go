@@ -83,15 +83,27 @@ func (s *Scheduler) ACPSubscribe(run domain.RunID, afterSeq int64) (ACPStream, e
 	}
 	out.Replay, out.Reset, out.TruncatedBefore = replay.Items, replay.Reset, replay.TruncatedBefore
 	out.Epoch, out.Seq, out.OldestSeq = replay.Epoch, replay.Seq, replay.OldestSeq
+	if s.holdsCard(run) {
+		out.State = &acphost.State{Pending: acphost.PendingRequests(log)}
+	}
 	return out, nil
 }
 
-func (s *Scheduler) ACPPending(run domain.RunID) []acphost.Request {
-	sess := s.acp.session(run)
-	if sess == nil {
-		return nil
+// ACPPending lists the requests run's agent waits on. For a session that
+// sleeps with one while no agent session is attached, saved to disk or not
+// yet taken up after a restart, they are the ones its history shows
+// unanswered.
+func (s *Scheduler) ACPPending(run domain.RunID) (pending []acphost.Request) {
+	if sess := s.acp.session(run); sess != nil {
+		return sess.State().Pending
 	}
-	return sess.State().Pending
+	if s.holdsCard(run) {
+		_ = s.withItemLog(run, func(log *acphost.Log) error {
+			pending = acphost.PendingRequests(log)
+			return nil
+		})
+	}
+	return pending
 }
 
 func (s *Scheduler) ACPPendingReplayed(ctx context.Context, run domain.RunID) ([]acphost.Request, error) {
@@ -414,39 +426,58 @@ var errACPBusy = errors.New("scheduler: the Enhanced agent is busy")
 // which the server does on its own once: not after a start that failed, and
 // for a Standard session only when the boot starts its agent again.
 func (s *Scheduler) Wakeable(run domain.RunID) bool {
+	ok, err := s.WakeableWithin(s.superCtx, run)
+	if err != nil {
+		slog.Warn("scheduler: read whether a new sandbox would start the session's agent", "run", run, "error", err)
+	}
+	return ok
+}
+
+// WakeableWithin is Wakeable within ctx, with the error of a read that
+// left the answer unknown.
+func (s *Scheduler) WakeableWithin(ctx context.Context, run domain.RunID) (bool, error) {
 	s.mu.Lock()
 	entry := s.runs[run]
-	stored := entry != nil && (entry.shellLocked() || entry.personPaused || entry.gone && entry.startErr != "")
+	stored := entry != nil && (entry.shellLocked() || entry.personPaused || entry.gone && entry.startErr != "" || s.heldLocked(run) != nil)
 	rebuilt := entry != nil && entry.gone && entry.launchMode == domain.LaunchTUI
 	s.mu.Unlock()
 	switch {
 	case stored:
-		return false
+		return false, nil
 	case rebuilt:
-		return s.bootStartsAgent(entry)
+		return s.bootStartsAgentWithin(ctx, entry)
 	}
 	if s.asleepStandardVM(run) || s.TypedWake(run) {
-		return true
+		return true, nil
 	}
 	if s.attachedAppServer(run) {
-		return s.appServer.connected(run) != nil
+		return s.appServer.connected(run) != nil, nil
 	}
-	return s.IdleEnhanced(run)
+	return s.IdleEnhanced(run), nil
 }
 
 // bootStartsAgent reports whether the sandbox built next for entry's
 // Standard session boots its agent on the conversation the session records,
 // and not a login shell.
 func (s *Scheduler) bootStartsAgent(entry *supervised) bool {
-	ctx, cancel := context.WithTimeout(s.superCtx, terminalReadTimeout)
+	returns, err := s.bootStartsAgentWithin(s.superCtx, entry)
+	if err != nil {
+		slog.Warn("scheduler: read whether a new sandbox would start the session's agent", "run", entry.runID, "error", err)
+	}
+	return returns
+}
+
+// bootStartsAgentWithin is bootStartsAgent within ctx, with the error of
+// the read that left it unknown.
+func (s *Scheduler) bootStartsAgentWithin(ctx context.Context, entry *supervised) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, terminalReadTimeout)
 	defer cancel()
 	run, profile, session, err := s.recordedConversation(ctx, entry)
 	if err != nil {
-		slog.Warn("scheduler: read whether a new sandbox would start the session's agent", "run", entry.runID, "error", err)
-		return false
+		return false, err
 	}
 	returns, _ := conversationReturns(profile, run.Harness, session, s.wentWithSandbox(run, profile))
-	return returns
+	return returns, nil
 }
 
 // wakeNamed is prompt naming the command run's container has. Prompts name
@@ -571,14 +602,15 @@ func (s *Scheduler) attachedAppServer(run domain.RunID) bool {
 
 // IdleEnhanced counts an open Enhanced session that sleeps or has no
 // sandbox as idle: a prompt wakes it, or builds its sandbox. One a person
-// paused is never idle.
+// paused is never idle, nor is one that sleeps with a request its agent
+// waits on.
 func (s *Scheduler) IdleEnhanced(run domain.RunID) bool {
 	s.mu.Lock()
 	entry := s.runs[run]
 	// A move stops the agent it replaces, and its continuation goes first;
 	// its turn's end wakes again.
-	owed := entry != nil && (entry.moving || entry.personPaused || entry.accountSwap != nil && entry.accountSwap.Continuation != "")
-	asleep := entry != nil && entry.launchMode == domain.LaunchACP && (entry.sleeping || !entry.asleepSince.IsZero() || entry.gone)
+	owed := entry != nil && (entry.moving || entry.personPaused || entry.accountSwap != nil && entry.accountSwap.Continuation != "" || s.heldLocked(run) != nil)
+	asleep := entry != nil && entry.launchMode == domain.LaunchACP && (entry.sleeping || !entry.asleepSince.IsZero() || entry.gone) && !holdsCardLocked(entry) && (!entry.sleeping || len(entry.pendingInputs) == 0)
 	enhanced := entry != nil && entry.launchMode == domain.LaunchACP && !entry.paused && entry.switching == ""
 	s.mu.Unlock()
 	if owed {
@@ -635,6 +667,9 @@ func (s *Scheduler) WakeEnhanced(ctx context.Context, run domain.RunID, prompt s
 	}
 	if instructions.text != "" {
 		blocks = append(blocks, instructionsBlock(instructions.text))
+	}
+	if !strings.HasPrefix(prompt, coordhooks.ReportReminderLead) {
+		ctx = acphost.WithMailWake(ctx)
 	}
 	started, err := sess.PromptIdle(ctx, blocks, settle)
 	if err == nil && !started {

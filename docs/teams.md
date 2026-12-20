@@ -455,10 +455,16 @@ branch named `cloudfield` or `aether` once session branches under that name
 exist, in the server's repository or in the publish destination.
 `cfd pull <session>` brings a session's branches into the linked clones.
 
+Switching branches with `git switch` inside a session changes the local
+branch, not the name on the server. Cloudfield publishes the current `HEAD`
+to the same workspace branch. After a squash merge, the previous local
+branch may still point to the original commits. [Checkout cleanup](failure-handling.md#a-kept-checkout)
+checks those commits separately.
+
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Base branch | `main` | New sessions branch from it. Set with `--base` at creation |
-| Publish destination (**Publish changes to**) | The `origin` of the first clone linked | The git URL each session checkout gets as `origin`, where session branches are pushed for review |
+| Base branch | `main` | Default starting point for new sessions. Set with `--base` at creation |
+| Publish destination (**Publish changes to**) | The `origin` of the first clone linked | The default `origin` for session checkouts. A PR checkout only takes it if it matches the PR's head repository |
 | Source mirror | Off (local-only) | Follows an upstream repository read-only |
 | Message-others policy | `everyone` | Whether collaborators can message and stop each other's sessions |
 | Session branch prefix | `cloudfield/` | Starts the branch names of new sessions. Set with `--branch-prefix` ([rules](coordination.md#name-the-session-branch)) |
@@ -544,15 +550,23 @@ workspace repository has `fetch.fsckObjects` (or `transfer.fsckObjects`)
 on, a publish checks the session's objects as a fetch would, with the
 repository's `fetch.fsck.<msg-id>` severities. These severities also
 apply over the server's own when it checks a container checkout's objects
-([failure-handling.md](failure-handling.md)). A refused publish of one
-repository does not stop the others.
+([failure-handling.md](failure-handling.md)). During an ordinary publish,
+a refusal for one repository does not stop the others.
+
+When releasing a sleeping VM from a saved Git tree, the server stops at
+the first pack that exceeds the limit or fails the workspace's object
+checks and [parks every checkout](failure-handling.md#a-parked-checkout).
+Branches already published stay at their new commits. The refused
+branch stays at its previous commit. Use **Resume** to recover the files
+and correct the rejected changes. For a size refusal, reduce the changes
+or ask an operator to raise the limit.
 
 After a session ends, its refused commits stay with its checkout, in a VM
 or on the server's disk. When the publish a session makes as it ends is
-refused, its page shows a **Branch not published** box under its header
-for each repository not published, with a copy button on the command; the
-session's status and reason stay what its end set, and its timeline gets
-the same words:
+refused, its page shows one **Branch not published** row under the header
+(**N unpublished branches** if several failed). Expand it to see each repository,
+copy the command and check for any other work kept in a checkout. The
+session's status and reason stay what its end set. Its timeline reads:
 
 ```
 Cloudfield did not publish branch cloudfield/run-<task>-<id>: its new commits are 584 MiB (612368384 bytes), over this workspace's 512 MiB bound. To publish them, an operator raises the bound on the server, setting it to at least 612368384 bytes:
@@ -617,23 +631,27 @@ the publish's own refusal or error. A failed publish's error goes with
 the next publish that succeeds.
 
 The session's page shows each failed commit or publish in the same
-**Branch not published** box, with git's error as it was and **Copy error** beside it, and
+expandable row, with git's error as it was and **Copy error** beside it, and
 `cloudfield sessions <session-id>` lists each unpublished branch on an
 `unpublished` line, git's error below the table, and in
-`publish_refusals` with `--json`. **Publish again** on a box, or
+`publish_refusals` with `--json`. **Publish again** on the row, or
 `cloudfield republish <session-id>`, runs the hourly try now for every
 unpublished branch of the session that try covers and shows what is still
 not published; the command exits non-zero while any is. Whoever may close the
-session may ask, from the dashboard or the CLI; a connector and the
-assistant may not. The try runs for at most 5 minutes. A VM's failed
+session may ask, from the dashboard or the CLI, or approve the Assistant's
+card ([assistant-actions.md](assistant-actions.md#sessions)); a connector may
+not. The try runs for at most 5 minutes. A VM's failed
 commit, and a checkout the server keeps because it holds work its branch
 lacks ([A kept checkout](failure-handling.md#a-kept-checkout)), are not in that try:
-their box has no **Publish again** and says why, as does the CLI.
+the details say why, as does the CLI. **Publish again** only appears if
+there is a branch to retry.
 
-A parent's `aether-internal subsession fetch` of an ended subsession
-publishes the checkout of the branch it fetches as cleanup does, without
-waiting for the next try, and fails with that publish's error while it
-cannot.
+When an ended subsession keeps a checkout, the parent's
+`aether-internal subsession fetch` tries to publish it immediately and
+reports any publish error. If Cloudfield [released the subsession from a
+saved tree](failure-handling.md#a-kept-checkout), fetch uses the commit
+recorded at release. If the branch moved or was deleted, fetch looks in
+the subsession's private archive. It fails if the commit is unavailable.
 
 A session's end, and the hourly pass after it, remove a checkout only once
 the session's branch holds its HEAD, among the other checks of [A kept
@@ -723,7 +741,7 @@ git credentials belong in your environment home
 ([environment-home.md](environment-home.md)). The
 address is stored as given and every member who can read the workspace sees
 it: `workspace.list` returns it, the dashboard shows it, and it is the
-`origin` remote in every session's checkout, where its agent can read it.
+default `origin` remote in session checkouts, where agents can read it.
 `cfd link` copies your clone's `origin` when the workspace has none, so
 check `git remote get-url origin` first. The timeline note for a change says
 "workspace origin set" without the address when the address holds an `@`,
@@ -731,11 +749,79 @@ check `git remote get-url origin` first. The timeline note for a change says
 was ever set this way, rotate it: it reached every member who could read the
 workspace, the agents that ran in it, and anything that read its timeline.
 
+### Working on branches
+
+A workspace's base is a default, not a merge requirement. In **New session**,
+select the branch to search branches and open GitHub pull requests. For a
+mirrored repository, **Workspace** identifies a branch stored on Cloudfield,
+not a branch fetched from the source. Two branches can have the same name.
+
+| Goal | Choose | CLI flags for `cloudfield session` |
+| --- | --- | --- |
+| Propose changes to a release | **New branch** from `release/2.4` | `--from release/2.4` |
+| Keep your team's branch name | **New branch name** | `--branch fix/tax` |
+| Finish work on a shared branch | **Continue** on `orders` | `--continue-branch orders` |
+| Address PR feedback | Search for `#42` and select the PR | `--pr 42` |
+| Start from a Cloudfield backup instead of the source | Select the **Workspace** entry | `--from cloudfield/orders --from-workspace` |
+
+Each session gets a separate checkout, even when two people continue the same
+branch. The starting commit stays fixed while a launch waits for room. A PR
+start uses the open PR's head on an adopted GitHub source, including a fork,
+and keeps its review target. Choose only code you trust: workspace setup
+scripts run in the checkout. A [carried session](security.md) restricted to
+its own push branch needs a new branch.
+
+Click the current branch in the session header to see its starting commit,
+review base, pull requests and **Cloudfield backup** if the names differ.
+`git switch` changes the working branch. Cloudfield saves the checkout's
+current commit to the session's backup in the workspace, never to a shared
+branch just because you selected it. `cloudfield pull <session-id>` fetches
+that backup. [Resume](failure-handling.md#resuming-an-ended-session) restores
+the saved work, not a fresh copy of the remote branch.
+
+**Changes** shows work since the session started, not the entire PR. It
+excludes newer changes from the base when Git can separate them. Open the
+PR on GitHub to review changes made before launch.
+
+In **Changes → Publish…**, check the push URL and branch. **Push branch**
+updates the remote without creating a PR. Use **Open a pull request** to
+choose a base instead. A new branch targets its starting branch; a continued
+branch defaults to a push only. A PR update needs a remote for the PR's head
+repository. If the workspace destination doesn't match that repository,
+Cloudfield leaves `origin` unset on a new PR checkout. Check the PR's head
+on GitHub and add that remote in the session terminal, for example
+`git remote add origin git@github.com:alice/shop.git`. If a teammate pushed
+first, fetch and integrate their changes, then review and push again.
+Cloudfield does not force the push.
+
 ### Source mirror
 
 A local-only workspace lets collaborators push the base branch directly. A
-mirror makes an upstream repository own it instead. The workspace's admin
-configures one:
+mirror makes Cloudfield fetch that branch from a remote repository instead.
+
+To connect an existing workspace, open **Workspace settings → Repository**
+as a workspace admin:
+
+1. Click **Choose from GitHub**. Connect your account if asked, select a
+   repository and check **Source branch**. This branch starts new sessions;
+   the workspace file browser still shows the original base branch if it
+   differs. Or click **Use Git URL** for
+   public HTTPS or a read-only deploy key. Only a super admin can install a key.
+2. Click **Connect and fetch**. For a deploy key, click **Generate deploy key**,
+   install it without write access at the Git host, then click **Fetch branch**.
+3. If prompted, check the commit against the upstream branch and click
+   **Use this commit**. **Ready for sessions** means the branch is available.
+   If you closed the dialog, **Review commit** returns to this step.
+
+**Manage source** lets you fetch updates, change the source or disconnect it.
+Changing the source resets approval and replaces any deploy key. Revoke the old
+key at the Git host. **Publish destination** is separate: connecting a source
+never changes where new sessions push. Click **Set destination**, enter the
+HTTPS clone URL of a repository you can push to and click **Save destination**.
+To publish to the same HTTPS repository, click **Use source URL** instead of
+typing it. Use **Change destination** to edit or remove it later.
+
+From the CLI:
 
 ```sh
 cfd workspace mirror configure --workspace myproject \
@@ -874,7 +960,7 @@ more than one workspace exists`. `cfd sessions` lists sessions from every worksp
 | `cfd who` | Who is online and which sessions they watch |
 | `cfd attach [--read-only] <session>` | Attach to a session's terminal. Several people can attach at once |
 | `cfd message [--steer] [--attach <path>]... <session> "..."` | Message a session's agent. It shows as a banner in your color. `--attach` sends a file with it, `--steer` adds it to an Enhanced agent's running turn |
-| `cfd pause`, `resume`, `kill <session>` | Freeze a session, which keeps its memory, thaw it, or kill it. `cfd resume` also reopens an ended session in a new sandbox on its branch, an ended Background session as a Standard one; `--login <name>` or `--account <member-id>` moves it to another login, and `--on-its-own` resumes a subsession whose parent has ended ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)). A kill ends a session, a live one normally as abandoned, and `cfd close` ends one as merged or abandoned: either commits its work to its branch and removes its sandbox, and the transcript survives ([what stays](failure-handling.md#what-stays-after-a-session-ends)) |
+| `cfd pause`, `resume`, `kill <session>` | Freeze a session, which keeps its memory, thaw it, or kill it. `cfd resume` also reopens an ended session in a new sandbox on its branch, an ended Background session as a Standard one; `--login <name>` or `--account <member-id>` moves it to another login, and `--on-its-own` resumes a subsession whose parent has ended ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)). A kill ends a session, a live one normally as abandoned, and `cfd close` ends one as completed, merged or abandoned: either commits its work to its branch and removes its sandbox, and the transcript survives ([what stays](failure-handling.md#what-stays-after-a-session-ends)) |
 | `cfd free <session>` | Commit an open session's work to its branch and remove its sandbox now, as 48 hours without use would; the session stays open, and a message or `cfd resume` starts a new sandbox ([Idle release](failure-handling.md#idle-release)) |
 | `cfd discard <session> [--yes]` | Delete the checkout the server keeps for a session because it holds work the session's branches lack, and that work, after listing what is lost ([A kept checkout](failure-handling.md#a-kept-checkout)) |
 | `cfd interrupt <session>` | Stop the agent's current turn and keep the session open: an Enhanced session, or a Standard Codex one. Any other Standard agent stops on its own key after `cfd attach` |
@@ -927,7 +1013,9 @@ Choose one action and replace `<session>` with the session ID.
 | Action | Command |
 | --- | --- |
 | Close after merging | `cloudfield close <session> --outcome merged` |
-| Close without merging | `cloudfield close <session> --outcome abandoned` |
+| Finish without a merge | `cloudfield close <session> --outcome completed` |
+| Finish every session of yours in Finished: review ([Mark all complete](failure-handling.md#mark-all-complete)) | `cloudfield close --all-finished` |
+| Abandon the task | `cloudfield close <session> --outcome abandoned` |
 | Hide a finished session | `cloudfield archive <session>` |
 | Stop and delete a session and its records | `cloudfield delete <session>` |
 
@@ -1000,9 +1088,17 @@ When two sessions change the same file, `cfd sessions` shows it in the `OVERLAP`
 column, as `internal/billing/export.go +11 with Ada; +2 sessions`: the path
 of the first shared file, cut from the left to 48 characters, how many more
 the two share, and how many other sessions overlap. The dashboard
-puts a warning on both cards that opens the shared
-files. It warns and does not block. Changes merged in from `main` do not count,
-and neither do changes in a session's extra `--repo` repositories.
+shows **overlaps** on a session card and in **Changes**. Open it to see the
+other sessions, their working branches and bases, and the shared paths.
+Select a path to see the other session's changes. Two edits to the same file
+can merge cleanly. An overlap never blocks work. A failed diff drops stale
+overlaps until the next successful snapshot. Changes merged from the base
+and edits in extra `--repo` repositories do not count.
+
+The Git card separately checks for conflicts between committed work and the
+last fetched base. It cannot predict an uncommitted edit in another checkout.
+On a continued branch without a PR, **conflicts if merged** is informational.
+You don’t need to merge the workspace default to push a release branch.
 
 Agents in one workspace can also message each other. `cloudfield-internal status`
 inside a session lists the sessions it can reach, and protection and the message-others
@@ -1122,6 +1218,9 @@ lists exactly what is shared.
   logged in to claude with a login Cloudfield shares: ~/.claude.json
   holds an Anthropic Console sign-in, which stays in Grace's own sessions;
   sharing needs a subscription login at ~/.claude/.credentials.json`.
+  The file can still hold sign-ins for MCP servers after the subscription
+  is gone. Those do not sign Claude Code in. If another login is on for
+  shares and automatic, Cloudfield can use it instead.
 - Every member's containers mount their own Claude Code and Gemini login files
   in place, so a token refresh rewrites the file instead of replacing it. A
   server on Docker Engine older than 26.0 mounts none, and cannot share either.
@@ -1355,7 +1454,26 @@ dashboard, with its purpose, agent, model, account and state, and
 message, take over or stop it like any session. Its result reaches the parent's
 inbox, as does a notice when it has sat idle or waiting for over an hour, or
 stopped on an error such as a signed-out login for a minute, so the parent can
-wake or stop it. A subsession that reported success stays open until its
+wake or stop it. A subsession whose agent is not running is not woken by mail:
+its parent is told once that only its owner, or another member who may steer
+it, can start the agent again, and no longer waits on it. So is one whose
+sandbox did not start: Cloudfield does not start it on its own again, and its
+parent is told once that its owner, or another member who may steer it, can
+resume it. So is one whose VM Cloudfield stopped because it could not start
+a program: its parent is told once that a message to it, or its owner or
+another member who may steer it with Resume, starts it again from its disk,
+and no longer waits on it until it starts again. These notices name the
+owner by display name, or by member id when the server has no name for
+them. If a stopped subsession then stops in one of these three ways before
+it works again, its parent is told once more for each kind, with what starts
+it now. Each of these stops is recognised by the subsession's state, never by
+words in its reason, so a summary its agent reports never reads as one.
+A parent's success report is refused while any of its subsessions is open,
+even one that already reported: it collects each and ends it with
+`subsession cancel`, or reports another outcome
+([coordination.md](coordination.md#subsessions)). One started or resumed
+after that success report keeps the parent in **Waiting for 1 subsession**,
+not Finished: review, until it ends. A subsession that reported success stays open until its
 parent or a person ends it; after 48 hours without use its sandbox is
 released like any session's, and its parent's mail starts a new one
 ([Idle release](failure-handling.md#idle-release)). A

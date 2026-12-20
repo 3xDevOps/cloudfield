@@ -1,6 +1,7 @@
 // A person with two saved servers moves between them from the profile
 // menu, and from the full-window page when the one they are on stops.
 
+import { execFileSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
 
 import type { Page } from '@playwright/test'
@@ -8,7 +9,7 @@ import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
 import { scratchDir } from './harness/paths'
 import { startServer } from './harness/server'
-import { signInAdmin } from './harness/setup'
+import { seedWorkspace, signInAdmin } from './harness/setup'
 
 test('a stopped server does not lock a person out of their other saved server', async ({ page, aether }) => {
   const alice = await aether.member('alice')
@@ -74,6 +75,23 @@ test('a person whose only server stopped opens the sign-in screen from the error
     await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: /^admin, server lab, Live$/ }).click()
     await expect(page.getByRole('menuitemradio', { name: /^lab/ })).toBeChecked()
     await expect(page.getByRole('menuitemradio', { name: /^home/ })).not.toBeChecked()
+  } finally {
+    await lab.stop()
+    rmSync(labDir, { recursive: true, force: true })
+  }
+})
+
+test('each clone keeps the remote of its saved server', async ({ aether }) => {
+  const alice = await aether.member('alice')
+  const repo = await aether.seedRepo('project')
+  await seedWorkspace(alice, aether.server, repo)
+  const remote = () => execFileSync('git', ['-C', repo, 'remote', 'get-url', 'aether'], { encoding: 'utf8' }).trim()
+  const original = remote()
+  const labDir = scratchDir()
+  const lab = await startServer(labDir)
+  try {
+    await signInAdmin(alice, lab, 'lab')
+    expect(remote()).toBe(original)
   } finally {
     await lab.stop()
     rmSync(labDir, { recursive: true, force: true })

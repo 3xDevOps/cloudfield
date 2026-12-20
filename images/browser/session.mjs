@@ -15,6 +15,7 @@ export function boundedInteger(value, fallback, min, max) {
   requireValue(Number.isInteger(value) && value >= min && value <= max, `expected integer in ${min}..${max}`);
   return value;
 }
+const untracked = 'The browser cannot follow this page\'s address; reset the browser';
 const short = (value, max = 2048) => String(value ?? '').slice(0, max);
 const hotInputOperations = new Set(['pointer', 'key', 'touch', 'text', 'scroll']);
 const pointerPreservingOperations = new Set(['pointer', 'snapshot', 'inspect', 'wait', 'console', 'network']);
@@ -64,7 +65,7 @@ export class BrowserSession {
     const known = [...this.pages.values()].find((entry) => entry.page === page);
     if (known) return known;
     if (this.pages.size >= limits.pages) { void page.close().catch(() => {}); return null; }
-    const state = { page, id: randomUUID(), revision: 1, viewportID: randomUUID(), viewportChanged: Date.now() / 1000, title: '', titleRead: null, pointerX: null, pointerY: null, nodes: new Map(), console: [], network: [], discarded: { console: 0, network: 0 }, streams: new Set(), latestFrame: null, cdp: null, touches: new Map(), keys: new Set(), buttons: new Set() };
+    const state = { page, id: randomUUID(), revision: 1, viewportID: randomUUID(), viewportChanged: Date.now() / 1000, title: '', titleRead: null, titled: false, navigating: null, loads: 0, mainFrame: undefined, revisionURL: undefined, tracking: null, tracked: false, untracked: false, pointerX: null, pointerY: null, nodes: new Map(), console: [], network: [], discarded: { console: 0, network: 0 }, streams: new Set(), latestFrame: null, cdp: null, touches: new Map(), keys: new Set(), buttons: new Set() };
     this.pages.set(state.id, state);
     this.selected ||= state.id;
     const log = (kind, value) => {
@@ -76,16 +77,47 @@ export class BrowserSession {
     page.on('pageerror', (error) => log('console', { level: 'error', text: short(error.message) }));
     page.on('requestfailed', (request) => log('network', { url: short(request.url()), method: request.method(), text: short(request.failure()?.errorText) }));
     page.on('response', (response) => { if (response.status() >= 400) log('network', { url: short(response.url()), status: response.status(), method: response.request().method() }); });
-    page.on('framenavigated', (frame) => {
+    // A page loads from its main frame's navigation request until the new
+    // document commits, or the request ends without one.
+    page.on('request', (request) => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) state.navigating = request; });
+    page.on('requestfinished', (request) => { if (request === state.navigating) state.navigating = null; });
+    page.on('requestfailed', (request) => { if (request === state.navigating) state.navigating = null; });
+    page.on('framenavigated', () => {
       // Child-frame navigations also invalidate the composite DOM observation.
-      if (frame === page.mainFrame()) { state.title = ''; state.titleRead = null; }
       state.pointerX = state.pointerY = null;
-      state.revision++;
       state.viewportID = randomUUID();
       state.viewportChanged = Date.now() / 1000;
       this.invalidateFrames(state);
       void this.clearNodes(state).catch(() => {});
     });
+    // The revision a card pins moves when the main frame loads another
+    // document or its address changes within the document; a child frame
+    // or a history change to the same address leaves it. Until that is
+    // followed, the page reads as loading and takes no command; the
+    // revision then moves past anything read before.
+    state.tracking = Promise.resolve().then(() => this.cdp(state)).then(async (cdp) => {
+      cdp.on('Page.frameNavigated', ({ frame }) => {
+        if (frame.parentId) return;
+        state.mainFrame = frame.id;
+        state.revision++;
+        state.revisionURL = frame.url + (frame.urlFragment ?? '');
+        state.navigating = null;
+        state.title = '';
+        state.titled = false;
+        state.titleRead = null;
+      });
+      cdp.on('Page.navigatedWithinDocument', ({ frameId, url }) => {
+        if (frameId !== state.mainFrame || url === state.revisionURL) return;
+        state.revision++;
+        state.revisionURL = url;
+      });
+      await cdp.send('Page.enable');
+      const { frameTree } = await cdp.send('Page.getFrameTree');
+      state.mainFrame ??= frameTree.frame.id;
+      state.revisionURL ??= page.url();
+      state.revision++;
+      state.tracked = true;
+    }).catch(() => { state.untracked = true; });
     page.on('close', () => {
       void this.clearNodes(state).catch(() => {});
       this.invalidateFrames(state);
@@ -106,6 +138,26 @@ export class BrowserSession {
   invalidateFrames(state) {
     state.latestFrame = null;
     for (const stream of state.streams) stream.invalidate();
+  }
+  // A navigation a command started loads only while its caller waits: when
+  // the caller stops waiting, or the holder's input is released, its page
+  // stops loading rather than commit later.
+  async loading(state, signal, navigate) {
+    const stop = () => { void this.stopLoading(state); };
+    signal?.addEventListener('abort', stop, { once: true });
+    state.loads++;
+    try { return await navigate(); }
+    // Playwright gives up on its time limit while Chromium keeps loading.
+    catch (error) { await this.stopLoading(state); throw error; }
+    finally { state.loads--; signal?.removeEventListener('abort', stop); }
+  }
+  async stopLoading(state) {
+    await boundedRead((async () => (await this.cdp(state)).send('Page.stopLoading'))()).catch(() => {});
+  }
+  // Unlike releaseInput, not queued: it ends the navigation the queue waits on.
+  stopLoads(sessionID) {
+    if (sessionID !== this.sessionID) return;
+    for (const state of this.pages.values()) if (state.loads) void this.stopLoading(state);
   }
   // Host-only authority cleanup, serialized with /command by the companion.
   // A different context has already destroyed the named session's input; never
@@ -141,8 +193,14 @@ export class BrowserSession {
     requireValue(request && typeof request === 'object' && request.session_id === this.sessionID, 'Browser session changed; list pages again', 'stale_target');
     const state = this.pages.get(request.page_id);
     requireValue(state && !state.page.isClosed(), 'Page closed or unknown; list pages again', 'stale_target');
-    requireValue(request.page_revision === state.revision, 'Page navigated; list pages again for the current revision', 'stale_target');
+    requireValue(!state.untracked, untracked, 'unavailable');
+    requireValue(this.current(state, request.page_revision), 'Page navigated; list pages again for the current revision', 'stale_target');
     return state;
+  }
+  // An address event can follow the script that changed it, so the page's
+  // live address must also be the one its revision last moved with.
+  current(state, revision) {
+    return state.tracked && state.revision === revision && state.page.url() === state.revisionURL;
   }
   async node(state, request) {
     const node = state.nodes.get(request.node_id);
@@ -155,6 +213,7 @@ export class BrowserSession {
   }
   async nodeAction(state, request, action) {
     const node = await this.node(state, request);
+    this.target(request);
     try { return await action(node); }
     catch (error) {
       // A framework can replace the element after the initial connected check.
@@ -171,13 +230,13 @@ export class BrowserSession {
     requireValue(Number.isFinite(request.x) && Number.isFinite(request.y) && request.x >= 0 && request.y >= 0 && request.x < size.width && request.y < size.height, 'Input coordinates outside viewport');
   }
   metadata(state) {
-    return { session_id: this.sessionID, page_id: state.id, page_revision: state.revision, viewport_id: state.viewportID, url: short(state.page.url()), title: state.title, ...state.page.viewportSize() };
+    return { session_id: this.sessionID, page_id: state.id, page_revision: state.revision, viewport_id: state.viewportID, url: short(state.page.url()), title: state.title, loading: Boolean(state.navigating) || !state.titled || !state.tracked, ...state.page.viewportSize() };
   }
   observeTitle(state) {
     if (!state.titleRead) {
       const revision = state.revision;
       const pending = state.page.title().then((title) => {
-        if (revision === state.revision) state.title = short(title);
+        if (revision === state.revision) { state.title = short(title); state.titled = true; }
       }).catch(() => {}).finally(() => {
         if (state.titleRead === pending) state.titleRead = null;
       });
@@ -283,8 +342,15 @@ export class BrowserSession {
     await this.initialize();
     const timeout = boundedInteger(request.timeout_ms, 5000, 1, limits.operationTimeout);
     if (request.operation === 'pages') return this.list();
-    if (request.operation === 'reset') {
+    if (request.operation === 'reset' || request.operation === 'reset_page') {
       requireValue(request.session_id === this.sessionID, 'Browser session changed', 'stale_target');
+      requireValue(request.operation === 'reset_page' || (request.page_id === undefined && request.page_revision === undefined && request.host === undefined), 'A reset bound to a page is reset_page');
+      if (request.operation === 'reset_page') {
+        const state = this.pages.get(request.page_id);
+        let host = '';
+        try { host = new URL(state?.page.url()).host; } catch { host = ''; }
+        requireValue(state && !state.page.isClosed() && this.selected === request.page_id && this.current(state, request.page_revision) && host === (request.host ?? ''), 'Page changed before reset', 'stale_target');
+      }
       this.resetting = true;
       try {
         const old = this.context;
@@ -306,11 +372,13 @@ export class BrowserSession {
       const page = await this.context.newPage();
       const state = this.register(page);
       requireValue(state, 'Maximum open pages reached while a popup opened', 'resource_limit');
+      await boundedRead(state.tracking).catch(() => {});
+      requireValue(state.tracked, untracked, 'unavailable');
       await page.setViewportSize({ width, height });
       state.viewportID = randomUUID();
       state.viewportChanged = Date.now() / 1000;
       this.selected = state.id;
-      if (url !== 'about:blank') await page.goto(url, { timeout, waitUntil: 'domcontentloaded' });
+      if (url !== 'about:blank') await this.loading(state, signal, () => page.goto(url, { timeout, waitUntil: 'domcontentloaded' }));
       return { page: await this.describe(state) };
     }
     const state = this.target(request);
@@ -320,10 +388,10 @@ export class BrowserSession {
     switch (request.operation) {
       case 'select': this.selected = state.id; await page.bringToFront(); break;
       case 'close': await page.close(); return this.list();
-      case 'navigate': await page.goto(this.url(request.url), { ...options, waitUntil: 'domcontentloaded' }); break;
-      case 'back': await page.goBack({ ...options, waitUntil: 'domcontentloaded' }); break;
-      case 'forward': await page.goForward({ ...options, waitUntil: 'domcontentloaded' }); break;
-      case 'reload': await page.reload({ ...options, waitUntil: 'domcontentloaded' }); break;
+      case 'navigate': await this.loading(state, signal, () => page.goto(this.url(request.url), { ...options, waitUntil: 'domcontentloaded' })); break;
+      case 'back': await this.loading(state, signal, () => page.goBack({ ...options, waitUntil: 'domcontentloaded' })); break;
+      case 'forward': await this.loading(state, signal, () => page.goForward({ ...options, waitUntil: 'domcontentloaded' })); break;
+      case 'reload': await this.loading(state, signal, () => page.reload({ ...options, waitUntil: 'domcontentloaded' })); break;
       case 'snapshot': return this.snapshot(state, request, signal);
       case 'inspect': {
         this.viewport(state, request);
@@ -371,7 +439,7 @@ export class BrowserSession {
         break;
       }
       case 'text': requireValue(typeof request.text === 'string' && request.text.length <= limits.chars, 'Text exceeds limit'); await page.keyboard.insertText(request.text); break;
-      case 'scroll': this.viewport(state, request); requireValue(Number.isFinite(request.delta_x) && Number.isFinite(request.delta_y) && Math.abs(request.delta_x) <= 10000 && Math.abs(request.delta_y) <= 10000, 'Invalid scroll delta'); await page.mouse.move(request.x, request.y); await page.mouse.wheel(request.delta_x, request.delta_y); break;
+      case 'scroll': this.viewport(state, request); requireValue(Number.isFinite(request.delta_x) && Number.isFinite(request.delta_y) && Math.abs(request.delta_x) <= 10000 && Math.abs(request.delta_y) <= 10000, 'Invalid scroll delta'); await page.mouse.move(request.x, request.y); this.target(request); await page.mouse.wheel(request.delta_x, request.delta_y); break;
       case 'pointer': {
         const positioned = state.pointerX === request.x && state.pointerY === request.y;
         const revision = state.revision;
@@ -381,7 +449,10 @@ export class BrowserSession {
         this.viewport(state, request);
         requireValue(['move', 'down', 'up', 'click'].includes(request.action), 'Invalid pointer action');
         requireValue(!request.button || ['left', 'right', 'middle'].includes(request.button), 'Invalid pointer button');
-        if (!positioned || (request.action !== 'down' && request.action !== 'up')) await page.mouse.move(request.x, request.y);
+        if (!positioned || (request.action !== 'down' && request.action !== 'up')) {
+          await page.mouse.move(request.x, request.y);
+          this.target(request);
+        }
         const mouseOptions = { button: request.button || 'left', clickCount: boundedInteger(request.click_count, 1, 1, 3) };
         if (request.action === 'down' || request.action === 'click') state.buttons.add(mouseOptions.button);
         if (request.action === 'click') await page.mouse.click(request.x, request.y, mouseOptions);
@@ -396,6 +467,7 @@ export class BrowserSession {
         requireValue(['start', 'move', 'end', 'cancel'].includes(request.action), 'Invalid touch action');
         const id = boundedInteger(request.touch_id, 1, 1, 10);
         const cdp = await this.cdp(state);
+        this.target(request);
         if (request.action === 'start' || request.action === 'move') state.touches.set(id, { x: request.x, y: request.y, id });
         const points = request.action === 'cancel' ? [] : [...state.touches.values()].filter((point) => request.action !== 'end' || point.id !== id);
         await cdp.send('Input.dispatchTouchEvent', { type: { start: 'touchStart', move: 'touchMove', end: 'touchEnd', cancel: 'touchCancel' }[request.action], touchPoints: points });
@@ -426,15 +498,27 @@ export class BrowserSession {
           signal?.throwIfAborted();
           this.target(request);
           if (request.condition === 'url') matched = page.url().includes(request.text || '');
-          else if (request.condition === 'load') matched = await boundedRead(page.evaluate(() => document.readyState === 'complete'), Math.max(1, deadline - Date.now()));
-          else if (request.condition === 'text') matched = await boundedRead(page.evaluate((text) => document.body?.innerText.slice(0, 1000000).includes(text) ?? false, request.text || ''), Math.max(1, deadline - Date.now()));
-          else {
+          else if (request.condition === 'load' || request.condition === 'text') {
+            const read = request.condition === 'load'
+              ? page.evaluate(() => document.readyState === 'complete')
+              : page.evaluate((text) => document.body?.innerText.slice(0, 1000000).includes(text) ?? false, request.text);
+            try { matched = await boundedRead(read, Math.max(1, deadline - Date.now())); }
+            catch (error) {
+              // The read timer owns the remaining budget. Date.now() can still be a tick behind.
+              if (!(error instanceof BrowserError) || error.code !== 'timeout') throw error;
+              signal?.throwIfAborted();
+              break;
+            }
+          } else {
             const node = await this.node(state, request);
             matched = request.condition === 'visible' ? await node.isVisible() : await node.isHidden();
           }
           if (!matched) await delay(Math.min(100, Math.max(0, deadline - Date.now())), signal);
         } while (!matched && Date.now() < deadline);
-        return { page: await this.describe(state), matched, timed_out: !matched };
+        const described = await this.describe(state);
+        // A match holds only for the page it reports.
+        this.target(request);
+        return { page: described, matched, timed_out: !matched };
       }
       case 'console': case 'network': {
         const after = request.after ?? 0;
@@ -455,7 +539,7 @@ export class BrowserSession {
     requireValue(['http:', 'https:'].includes(url.protocol) || value === 'about:blank', 'Only HTTP(S) and about:blank URLs are supported');
     return url.href;
   }
-  async cdp(state) { state.cdp ||= await this.context.newCDPSession(state.page); return state.cdp; }
+  cdp(state) { state.cdp ||= this.context.newCDPSession(state.page); return state.cdp; }
   // Overlapping restarts would fail with "Screencast is already active".
   restartScreencast(state) {
     state.screencastRestart = (state.screencastRestart ?? Promise.resolve()).catch(() => {}).then(async () => {

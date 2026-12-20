@@ -1,5 +1,6 @@
 // Wire types of assistant.* and /ws/assistant (internal/protocol/assistant.go).
 
+import type { DailyCard } from '@/lib/daily-card'
 import type { SessionFrame } from '@/lib/session-types'
 import type { WatchTarget } from '@/lib/types'
 
@@ -43,6 +44,10 @@ export interface AssistantConfirmation {
   defaults?: { applied?: string[]; skipped?: { field: string; reason: string }[] }
   /** The approval rule approving with always saves, in the server's wording; absent when the card cannot become one. */
   rule?: AssistantRuleOffer
+  /** Why the member's Assistant level did not pass this call alone, in their words. */
+  not_alone?: string
+  /** The member's rule that made this call a card; its words and `line`, the card's line naming it, are written when the card is served. */
+  asked_by?: { rule_id?: string; overflow?: boolean; error?: string; path_read?: boolean; words?: string; held?: boolean; line?: string }
   /** Pending until decided; approved and running cards stay listed until their call's outcome is in the transcript. Absent from a server without durable cards. */
   state?: 'pending' | 'approved' | 'running'
   /** When an approved or running card was decided. */
@@ -51,6 +56,14 @@ export interface AssistantConfirmation {
   origin?: AssistantOrigin
   /** The card saves, forgets or sends a saved preference: notifications show only what kind of action it is. */
   private?: boolean
+  /** A daily action's card: drawn in place of the param rows. */
+  daily?: DailyCard
+  /** The server's digest of `daily`, echoed when approving so the server approves only the card drawn. */
+  daily_digest?: string
+  /** The card's reason, in the server's wording, when the conversation that made the call had read a private note. */
+  private_read?: string
+  /** Why the card asked where a rule, a grant or auto-approval would have passed it, in the server's wording. */
+  level_note?: string
 }
 
 /** One prompt of the member's queue; its id names the turn it runs. */
@@ -125,6 +138,10 @@ export interface AssistantActionRecord {
   created_at: string
   decided_at?: string
   finished_at?: string
+  /** A daily action's card, kept with how it ended. */
+  daily?: DailyCard
+  /** A fact of the card changed, so a new card could run. */
+  again?: boolean
 }
 
 export interface AssistantStatus {
@@ -135,6 +152,8 @@ export interface AssistantStatus {
   confirmations: AssistantConfirmation[]
   /** The conversation's prompts: waiting and running, then the latest that ended. Absent from a server without the queue. */
   queue?: AssistantQueueEntry[]
+  /** When the member asked again for each of the conversation's ended daily cards, by card id. */
+  asked_again?: Record<string, string>
   /** Confirmed tools run without a card, as if approved. */
   auto_approve: boolean
   /** The member approved enough cards by hand that the panel may suggest auto-approval. */
@@ -150,9 +169,40 @@ export interface AssistantStatus {
   sign_in_recorded?: boolean
   /** The member's Use the Assistant switch; absent from a server without it, which reads as on. */
   use_assistant?: boolean
+  /** What the hold written when the member turned the Assistant off keeps from passing; set while it stands and the Assistant is on. */
+  resume?: AssistantResume
 }
 
+/** One approval rule, grant or auto-approval that passes nothing until the member resumes. */
+export interface AssistantResumeItem {
+  kind: 'rule' | 'grant' | 'auto_approve'
+  id: string
+  version?: number
+  workspace_id?: string
+  wording: string
+  paused?: boolean
+  /** Why it passes nothing even once resumed. */
+  inactive?: string
+}
+
+/** `assistant.resume` sends `digest` back; a stale one is refused with the new list as the error's data. */
+export interface AssistantResume {
+  held_since: string
+  items: AssistantResumeItem[]
+  digest: string
+}
+
+/** The server's reason a resume item gives while the member's Pause stops it; it names the CLI's command as `cfd`. */
+export const resumePaused = 'paused until cfd grant resume'
+
+/** The reason of a read refused because the member's conversation cannot be read. */
+export const conversationUnreadable = 'conversation_unreadable'
+/** The reason of a New conversation over an unreadable conversation that did not finish. */
+export const newConversationUnfinished = 'new_conversation_unfinished'
+
 export interface AssistantSettings {
+  connections_enabled?: boolean
+  connections_removable?: boolean
   auto_approve: boolean
   suggest_auto_approve: boolean
   /** The suggestion will not show again. */
@@ -167,6 +217,8 @@ export interface AssistantSettings {
   model_agent?: string
   /** Absent from a server without the switch, which reads as on. */
   use_assistant?: boolean
+  /** Rules and entries from before memory keep versions on Edit; it cannot be turned back off. */
+  memory_history?: boolean
 }
 
 /** Fields left out are not changed; none reads the settings. */
@@ -182,6 +234,7 @@ export interface AssistantSettingsParams {
   model_agent?: string
   /** Off stops the assistant, ending a turn that runs, and refuses to start it until it is turned on. */
   use_assistant?: boolean
+  memory_history?: true
 }
 
 export interface AssistantStartParams {

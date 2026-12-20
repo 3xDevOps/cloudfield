@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -26,6 +27,9 @@ type InsightsStore interface {
 	// RunPullRequests lists the pull requests recorded for run, newest
 	// first.
 	RunPullRequests(ctx context.Context, run domain.RunID) ([]*RunPullRequest, error)
+	// PullRequestRuns lists the runs that recorded pull request number of
+	// repository, an owner/name in any case.
+	PullRequestRuns(ctx context.Context, repository string, number int) ([]domain.RunID, error)
 	// Insights aggregates q in one read snapshot.
 	Insights(ctx context.Context, q InsightsQuery) (*Insights, error)
 }
@@ -73,6 +77,11 @@ type InsightsQuery struct {
 	Now        time.Time
 	Buckets    []Interval
 	Days       []Interval
+	// ModelHidden reports whether the caller reads no model of run, a
+	// session with a carried writer; ByAgent counts such a session under
+	// no model. Nil hides none.
+	ModelHidden func(ctx context.Context, run domain.RunID) bool
+	hidden      []domain.RunID
 }
 
 // Insights is the aggregate of one InsightsQuery. Series has one entry per
@@ -172,7 +181,9 @@ type InsightsPullRequests struct {
 }
 
 type InsightsRun struct {
-	ID          domain.RunID
+	ID domain.RunID
+	// Parent is the session that started the run, empty for a root.
+	Parent      domain.RunID
 	Title       string
 	Task        string
 	WorkspaceID domain.WorkspaceID
@@ -262,9 +273,15 @@ func (d *DB) ObserveRunPullRequest(ctx context.Context, pr *RunPullRequest) erro
 	return nil
 }
 
+// pullRequestLinkSQL is the link of table's pull request row, built from its
+// repository and number: every row is a github.com pull request.
+func pullRequestLinkSQL(table string) string {
+	return `'https://github.com/' || ` + table + `.repo || '/pull/' || ` + table + `.number`
+}
+
 func (d *DB) RunPullRequests(ctx context.Context, run domain.RunID) ([]*RunPullRequest, error) {
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT repo_workspace_id, repo, number, url, state, title, head_branch, base_branch, draft, merged_at, checked_at FROM run_pull_requests
+		`SELECT repo_workspace_id, repo, number, `+pullRequestLinkSQL("run_pull_requests")+`, state, title, head_branch, base_branch, draft, merged_at, checked_at FROM run_pull_requests
 		 WHERE run_id = ? ORDER BY created_at DESC, rowid DESC`, run)
 	if err != nil {
 		return nil, fmt.Errorf("store: session pull requests: %w", err)
@@ -293,6 +310,14 @@ func (d *DB) RunPullRequests(ctx context.Context, run domain.RunID) ([]*RunPullR
 	return prs, nil
 }
 
+func (d *DB) PullRequestRuns(ctx context.Context, repository string, number int) ([]domain.RunID, error) {
+	runs, err := d.runIDs(ctx, `SELECT run_id FROM run_pull_requests WHERE lower(repo) = lower(?) AND number = ?`, repository, number)
+	if err != nil {
+		return nil, fmt.Errorf("store: pull request sessions: %w", err)
+	}
+	return runs, nil
+}
+
 func encodePullRequestTimes(pr *RunPullRequest) (int64, *int64, error) {
 	at, err := encodeTime(pr.ObservedAt)
 	if err != nil {
@@ -302,7 +327,39 @@ func encodePullRequestTimes(pr *RunPullRequest) (int64, *int64, error) {
 	return at, merged, err
 }
 
+// carriedWriters are the sessions with a carried writer recorded.
+func (d *DB) carriedWriters(ctx context.Context) ([]domain.RunID, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT id FROM visible_runs WHERE COALESCE(carried_writer, '') != ''`)
+	if err != nil {
+		return nil, fmt.Errorf("store: insights: read the carried sessions: %w", err)
+	}
+	var runs []domain.RunID
+	for rows.Next() {
+		var run domain.RunID
+		if err = rows.Scan(&run); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("store: insights: read the carried sessions: %w", err)
+		}
+		runs = append(runs, run)
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, fmt.Errorf("store: insights: read the carried sessions: %w", err)
+	}
+	return runs, nil
+}
+
 func (d *DB) Insights(ctx context.Context, q InsightsQuery) (*Insights, error) {
+	if q.ModelHidden != nil {
+		runs, err := d.carriedWriters(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, run := range runs {
+			if q.ModelHidden(ctx, run) {
+				q.hidden = append(q.hidden, run)
+			}
+		}
+	}
 	intervals := append([]Interval{{Start: q.From, End: q.To}, q.Previous}, q.Buckets...)
 	args, err := q.args(intervals)
 	if err != nil {
@@ -377,8 +434,13 @@ func (q InsightsQuery) args(intervals []Interval) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	hidden, err := json.Marshal(append([]domain.RunID{}, q.hidden...))
+	if err != nil {
+		return nil, err
+	}
 	return []any{
 		sql.Named("member", q.Member), sql.Named("workspace", q.Workspace), sql.Named("workspaces", string(reachable)),
+		sql.Named("model_hidden", string(hidden)),
 		sql.Named("from", from), sql.Named("to", to), sql.Named("now", now),
 		sql.Named("buckets", buckets), sql.Named("lo", lo), sql.Named("hi", hi),
 		sql.Named("days", days), sql.Named("day_lo", dayLo), sql.Named("day_hi", dayHi),
@@ -473,10 +535,10 @@ func insightsByWorkspace(ctx context.Context, tx *sql.Tx, q InsightsQuery, args 
 
 func insightsByAgent(ctx context.Context, tx *sql.Tx, q InsightsQuery, args []any, out *Insights) error {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT r.harness, r.model, `+insightsTallyCols+`
+		SELECT r.harness, CASE WHEN r.id IN (SELECT value FROM json_each(:model_hidden)) THEN '' ELSE r.model END AS shown, `+insightsTallyCols+`
 		FROM visible_runs r
 		WHERE `+q.ownerScope()+` AND `+insightsInRange+`
-		GROUP BY r.harness, r.model ORDER BY 3 DESC, r.harness, r.model`, args...)
+		GROUP BY r.harness, shown ORDER BY 3 DESC, r.harness, shown`, args...)
 	if err != nil {
 		return fmt.Errorf("store: insights: by agent: %w", err)
 	}
@@ -687,8 +749,8 @@ func insightsRecent(ctx context.Context, tx *sql.Tx, q InsightsQuery, args []any
 		where += " AND NOT EXISTS (SELECT 1 FROM run_repos rr WHERE rr.run_id = r.id AND rr.workspace_id NOT IN " + insightsReachable + ")"
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT r.id, r.title, r.task, r.workspace_id, r.status, r.reason, r.harness, r.model,
-			r.created_at, r.started_at, r.finished_at, COALESCE(p.url, ''), COALESCE(p.state, '')
+		SELECT r.id, COALESCE((SELECT parent_run_id FROM run_children WHERE run_id = r.id), ''), r.title, r.task, r.workspace_id, r.status, r.reason, r.harness, r.model,
+			r.created_at, r.started_at, r.finished_at, COALESCE(`+pullRequestLinkSQL("p")+`, ''), COALESCE(p.state, '')
 		FROM visible_runs r
 		LEFT JOIN run_pull_requests p ON p.rowid = (
 			SELECT p.rowid FROM run_pull_requests p WHERE p.run_id = r.id AND `+q.prScope()+` ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1)
@@ -703,7 +765,7 @@ func insightsRecent(ctx context.Context, tx *sql.Tx, q InsightsQuery, args []any
 			created, finished int64
 			started           *int64
 		)
-		if scanErr := row.Scan(&r.ID, &r.Title, &r.Task, &r.WorkspaceID, &r.Status, &r.Reason, &r.Harness, &r.Model,
+		if scanErr := row.Scan(&r.ID, &r.Parent, &r.Title, &r.Task, &r.WorkspaceID, &r.Status, &r.Reason, &r.Harness, &r.Model,
 			&created, &started, &finished, &r.PRURL, &r.PRState); scanErr != nil {
 			return nil, scanErr
 		}
@@ -720,6 +782,9 @@ func insightsRecent(ctx context.Context, tx *sql.Tx, q InsightsQuery, args []any
 	return nil
 }
 
+// Observing the PR a session started from is not an outcome of that session.
+const sessionPR = `p.repo || '#' || p.number <> ` + startingPRKey
+
 // insightsPullRequests counts recorded PRs of every run in scope: a PR is one
 // outcome however many agents or runs recorded it.
 func insightsPullRequests(ctx context.Context, tx *sql.Tx, q InsightsQuery, args []any, out *Insights) error {
@@ -727,7 +792,7 @@ func insightsPullRequests(ctx context.Context, tx *sql.Tx, q InsightsQuery, args
 		SELECT COUNT(DISTINCT p.repo || '#' || p.number) FILTER (WHERE p.created_at >= :from AND p.created_at < :to),
 			COUNT(DISTINCT p.repo || '#' || p.number) FILTER (WHERE p.state = 'merged' AND p.merged_at >= :from AND p.merged_at < :to)
 		FROM run_pull_requests p JOIN visible_runs r ON r.id = p.run_id
-		WHERE `+q.ownerScope()+` AND `+q.prScope(), args...,
+		WHERE `+q.ownerScope()+` AND `+q.prScope()+` AND `+sessionPR, args...,
 	).Scan(&out.PullRequests.Opened, &out.PullRequests.Merged)
 	if err != nil {
 		return fmt.Errorf("store: insights: pull requests: %w", err)
@@ -740,7 +805,7 @@ func insightsPullRequests(ctx context.Context, tx *sql.Tx, q InsightsQuery, args
 func insightsSuccess(ctx context.Context, tx *sql.Tx, q InsightsQuery, args []any, out *Insights) error {
 	err := tx.QueryRowContext(ctx, `
 		SELECT COUNT(*), COUNT(*) FILTER (WHERE r.status = 'merged' OR r.review = 'accepted' OR EXISTS (
-			SELECT 1 FROM run_pull_requests p WHERE p.run_id = r.id AND p.state = 'merged' AND `+q.prScope()+`))
+			SELECT 1 FROM run_pull_requests p WHERE p.run_id = r.id AND p.state = 'merged' AND `+q.prScope()+` AND `+sessionPR+`))
 		FROM visible_runs r WHERE `+q.ownerScope()+` AND `+insightsFinishedIn, args...,
 	).Scan(&out.Success.RunsFinished, &out.Success.RunsSucceeded)
 	if err != nil {

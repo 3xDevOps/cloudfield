@@ -13,7 +13,7 @@ import (
 func init() {
 	register(command{
 		name:    "pull",
-		short:   "fetch a session's branches into the linked clones (no merge)",
+		short:   "fetch a session's backup branches into the linked clones (no merge)",
 		usage:   "cloudfield pull <session-id>",
 		example: "cloudfield pull run-d6ay38tj8j",
 		run:     runPull,

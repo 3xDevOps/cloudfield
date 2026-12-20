@@ -32,6 +32,7 @@ const (
 	KindTurnEnd       Kind = "turn_end"
 	KindBackground    Kind = "background"
 	KindReset         Kind = "reset"
+	KindScreen        Kind = "screen"
 	KindUnknown       Kind = "unknown"
 )
 
@@ -73,26 +74,27 @@ type Item struct {
 	Kind      Kind      `json:"kind"`
 	Truncated bool      `json:"truncated,omitempty"`
 
-	Message       *Message        `json:"message,omitempty"`
-	ToolCall      *ToolCall       `json:"tool_call,omitempty"`
-	Plan          []PlanEntry     `json:"plan,omitempty"`
-	PlanParentID  string          `json:"plan_parent_id,omitempty"`
-	Request       *Request        `json:"request,omitempty"`
-	Mode          string          `json:"mode,omitempty"`
-	ConfigOptions json.RawMessage `json:"config_options,omitempty"`
-	Commands      json.RawMessage `json:"commands,omitempty"`
-	Usage         *Usage          `json:"usage,omitempty"`
-	Auth          json.RawMessage `json:"auth,omitempty"`
-	Title         string          `json:"title,omitempty"`
-	Notice        *Notice         `json:"notice,omitempty"`
-	StopReason    string          `json:"stop_reason,omitempty"`
-	Raw           json.RawMessage `json:"raw,omitempty"`
+	Message       *Message         `json:"message,omitempty"`
+	ToolCall      *ToolCall        `json:"tool_call,omitempty"`
+	Plan          []PlanEntry      `json:"plan,omitempty"`
+	PlanParentID  string           `json:"plan_parent_id,omitempty"`
+	Request       *Request         `json:"request,omitempty"`
+	Mode          string           `json:"mode,omitempty"`
+	ConfigOptions json.RawMessage  `json:"config_options,omitempty"`
+	Commands      json.RawMessage  `json:"commands,omitempty"`
+	Usage         *Usage           `json:"usage,omitempty"`
+	Auth          json.RawMessage  `json:"auth,omitempty"`
+	Title         string           `json:"title,omitempty"`
+	Notice        *Notice          `json:"notice,omitempty"`
+	Screen        *protocol.Screen `json:"screen,omitempty"`
+	StopReason    string           `json:"stop_reason,omitempty"`
+	Raw           json.RawMessage  `json:"raw,omitempty"`
 
 	// Autonomous marks the turn_start and turn_end of a turn the agent ran
 	// with no prompt from the host.
 	Autonomous bool `json:"autonomous,omitempty"`
-	// Origin is what the agent reported started an autonomous turn, such as
-	// Claude Code's "task-notification".
+	// Origin marks a mail prompt at turn start, or reports what started
+	// an autonomous turn at turn end, such as Claude's "task-notification".
 	Origin string `json:"origin,omitempty"`
 	// Tasks is a background item's full set of live background tasks; an
 	// empty set is written when the last one ends.

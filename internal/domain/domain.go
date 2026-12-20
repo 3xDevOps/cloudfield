@@ -137,10 +137,18 @@ const (
 // merge and is not queued: what unsticks it is not a message to the agent.
 const MergeOrQueueIt = ": merge or queue it"
 
-// InterruptOrWait ends the reason of a run with a message behind a turn that
-// shows no progress: what unsticks it is not a message, which would wait
-// behind the same turn.
-const InterruptOrWait = ": interrupt the turn, or wait for it"
+// BehindTurnReasonPrefix starts, and InterruptOrWait ends, the reason of a
+// run with a message behind a turn that shows no progress: what unsticks it
+// is not a message, which would wait behind the same turn.
+const (
+	BehindTurnReasonPrefix = "Stalled: "
+	InterruptOrWait        = ". Interrupt the turn, or wait for it."
+)
+
+// LegacyInterruptOrWait ended that reason, after WaitBrokenReasonPrefix, in
+// earlier releases; a run stalled across an upgrade keeps it until the stall
+// ends.
+const LegacyInterruptOrWait = ": interrupt the turn, or wait for it"
 
 // WaitNoticeLead starts the mail that tells a run its wait resolved.
 const WaitNoticeLead = "Cloudfield: your wait "
@@ -178,6 +186,14 @@ func (a RunActivity) ShowsSummary() bool {
 	return false
 }
 
+// ParkedOn reports whether r is parked on the stop whose reason Cloudfield
+// wrote starting with prefix: a stop is read from the run's status and
+// activity, never from words alone, since an agent's summary is the reason
+// of a run in an activity that shows it.
+func (r *Run) ParkedOn(prefix string) bool {
+	return r.Status == RunNeedsAttention && !r.Activity.ShowsSummary() && strings.HasPrefix(r.Reason, prefix)
+}
+
 // These start the reasons of a needs-you run an error stopped: an Enhanced
 // turn interrupted or ended early, a usage limit Aether does not resume
 // from, or a wait whose wake was never delivered.
@@ -188,9 +204,46 @@ const (
 	WaitBrokenReasonPrefix   = "wait broken: "
 )
 
-// DiskLimitReasonPrefix starts the reason of a session whose sandbox was
-// removed at its disk limit: only a person starts a new one.
+// DiskLimitReasonPrefix starts the reason of a session a person must act on
+// for its disk limit: its sandbox grew far past it and was paused, or an
+// older server removed it at the limit.
 const DiskLimitReasonPrefix = "disk limit: "
+
+// AgentNotRunningReasonPrefix starts the reason of a Standard session whose
+// terminal runs no agent: mail does not start one, only a person does.
+const AgentNotRunningReasonPrefix = "agent not running: "
+
+// SandboxNotStartedReasonPrefix starts the reason of a session whose sandbox
+// did not start: nothing starts one again until a person resumes it.
+const SandboxNotStartedReasonPrefix = "sandbox did not start: "
+
+// ResetFailed is in the error of a failed reset of a checkout's git
+// settings after a confined sandbox, which names paths its agent chose.
+const ResetFailed = "reset the git settings"
+
+// BaseFromRun is the base source of a session whose base is another
+// session's commit and branch: a subsession's, its parent's.
+const BaseFromRun = "run"
+
+// GuestStoppedReasonPrefix starts the reason of a session whose VM was
+// stopped, its disks kept, because it could no longer start a program.
+const GuestStoppedReasonPrefix = "VM stopped: "
+
+// CarriedOnlyReasonPrefix starts the reason of a session that ran as a
+// carried session and cannot start as one now: only a person starts it.
+const CarriedOnlyReasonPrefix = "This session ran as a carried session before and can only run that way."
+
+// CarriedParentReasonPrefix starts the start error of a subsession of a
+// carried session that cannot start as one.
+const CarriedParentReasonPrefix = "This session can only run as a carried session, as its parent does,"
+
+// CarriedRefusal reports whether reason is a refused start of a session
+// that can only run as a carried session, for its own or its parent's, as
+// the start error or after SandboxNotStartedReasonPrefix.
+func CarriedRefusal(reason string) bool {
+	reason = strings.TrimPrefix(reason, SandboxNotStartedReasonPrefix)
+	return strings.HasPrefix(reason, CarriedOnlyReasonPrefix) || strings.HasPrefix(reason, CarriedParentReasonPrefix)
+}
 
 // Stall names the fact that makes a live run stalled: nothing but a person
 // moves it. Empty on a run that is not stalled.
@@ -258,13 +311,40 @@ func (r *Run) NeedsAttention(paused bool) bool {
 
 // AwaitsReview is the one rule for Finished: review the result: a success
 // its agent reported that the owner has not marked complete, on a live
-// finished run or a completed one. It asks nothing of anyone, so it is never
-// NeedsAttention. A paused run, or a subsession (OutcomeHeld), never does.
+// finished run or a completed one, with no open subsession. It asks nothing
+// of anyone, so it is never NeedsAttention. A paused run, or a subsession
+// (OutcomeHeld), never does.
 func (r *Run) AwaitsReview(paused bool) bool {
+	return r.OpenSubsessions == 0 && r.reportedForReview(paused)
+}
+
+// WaitsForSubsessions reports whether a success that would be AwaitsReview
+// waits for its open subsessions to end first.
+func (r *Run) WaitsForSubsessions(paused bool) bool {
+	return r.OpenSubsessions > 0 && r.reportedForReview(paused)
+}
+
+func (r *Run) reportedForReview(paused bool) bool {
 	if paused || r.OutcomeHeld() || r.Review != ReviewReady && r.Review != ReviewLater {
 		return false
 	}
 	return r.Status == RunCompleted || r.Status.Live() && r.Activity == ActivityFinished
+}
+
+// SuccessStands reports whether the run is live and rests on a success
+// its agent reported that awaits review, whether or not it waits for
+// subsessions.
+func (r *Run) SuccessStands() bool {
+	return r.Status.Live() && r.reportedForReview(false)
+}
+
+// ReviewSince is when the run's success last became one to review: when
+// it was reported, or when its last open subsession ended after that.
+func (r *Run) ReviewSince() *time.Time {
+	if r.ReviewChangedAt != nil && r.SubsessionsEndedAt != nil && r.SubsessionsEndedAt.After(*r.ReviewChangedAt) {
+		return r.SubsessionsEndedAt
+	}
+	return r.ReviewChangedAt
 }
 
 // OutcomeHeld reports whether the run's reported outcome is for its parent
@@ -278,16 +358,38 @@ func (r *Run) OutcomeHeld() bool {
 // NeedKey identifies the standing the run is in: its status, state and
 // reason, and when it entered them. Opening the run keeps it, so a need is
 // announced once. Each success ready for review is its own standing, so one
-// reported again after a later is announced again.
+// reported again after a later, or back once its last open subsession
+// ended, is announced again.
 func (r *Run) NeedKey() string {
 	changed := ""
 	if r.StatusChangedAt != nil {
 		changed = strconv.FormatInt(r.StatusChangedAt.UnixNano(), 10)
 	}
-	if r.Review == ReviewReady && r.ReviewChangedAt != nil {
-		changed += "|" + strconv.FormatInt(r.ReviewChangedAt.UnixNano(), 10)
+	if at := r.ReviewSince(); r.Review == ReviewReady && at != nil {
+		changed += "|" + strconv.FormatInt(at.UnixNano(), 10)
 	}
 	return string(r.Status) + "|" + string(r.Activity) + "|" + r.Reason + "|" + changed
+}
+
+// StatusSince is when the run entered its status as a person reads its
+// age: for a session held for its owner and not started since, when a
+// start of it was first held, while each held start moves StatusChangedAt
+// and so NeedKey.
+func (r *Run) StatusSince() *time.Time {
+	if held := r.HeldSince(); held != nil {
+		return held
+	}
+	return r.StatusChangedAt
+}
+
+// HeldSince is when a start of the run was first held for its owner, for a
+// run still held, needing attention as a held start leaves it, and not
+// started since; nil otherwise.
+func (r *Run) HeldSince() *time.Time {
+	if r.Status == RunNeedsAttention && r.HeldForOwnerAt != nil && (r.StartedAt == nil || r.StartedAt.Before(*r.HeldForOwnerAt)) {
+		return r.HeldForOwnerAt
+	}
+	return nil
 }
 
 // BranchSource is who named a session's branch. Until one did, the name
@@ -387,6 +489,10 @@ func ValidEffort(effort string) error {
 	return fmt.Errorf("effort %q must be a single argument: no whitespace or control characters, not starting with \"-\", at most 32 bytes", effort)
 }
 
+// HelpersOff is why a subsession takes a VM of its own on a server that
+// runs none beside its session: the one reason such a server does not log.
+const HelpersOff = "helpers beside a session are off on this server"
+
 // LaunchOptions carries launch controls that are not part of the strict
 // Launch seam. Model is the run's agent model and Effort its effort or
 // thinking level; empty keeps the agent's default. CachedBase pins a retry to the exact accepted mirror commit
@@ -422,6 +528,9 @@ type LaunchOptions struct {
 	ReservedRunID RunID
 	// PromptParent supplies the attached parent whose prompt choice a child inherits at launch.
 	PromptParent RunID
+	// HelperHost, when set, is the session beside which the launch runs, as
+	// a helper in that session's VM, instead of in a VM of its own.
+	HelperHost RunID
 	// Retry marks a launch tried again unasked after the server had no
 	// room for it: it reclaims no disk, and its refusals are counted apart
 	// from first attempts.
@@ -441,6 +550,11 @@ type LaunchOptions struct {
 	// Queue refuses the launch without an admission of its own while
 	// launches wait for room, so it waits behind them.
 	Queue bool
+	// Unattended says no person waits for the launch, as a helper's start,
+	// and AskedAt is when a launch that waited was first asked for: a free
+	// awake session goes to a person's start first, then the oldest.
+	Unattended bool
+	AskedAt    time.Time
 	// LinearIssueURL is recorded on the run as its Linear issue.
 	LinearIssueURL string
 	// Branch is the name a person gave the session's branch; empty lets
@@ -945,6 +1059,12 @@ type TerminalStatus struct {
 	SavedImage string
 	StartedAt  time.Time
 	Tabs       []string
+	// Container is the container the terminal runs or keeps, empty for
+	// none: a reset or restart that replaces it changes it.
+	Container string
+	// Generation changes whenever the environment is opened, stopped,
+	// saved or reset.
+	Generation string
 }
 
 // Run is one agent execution: a task, an isolated worktree and branch, a
@@ -1007,6 +1127,11 @@ type Run struct {
 	Activity RunActivity
 	// StatusSeq increases on every change of status, reason or activity.
 	StatusSeq int64
+	// StatusChangedSeq is the StatusSeq at which the run entered its
+	// current status, or its current reason while it needs attention; 0
+	// until its first such change since it was created or claimed, or since
+	// the column existed. A report made at a lower StatusSeq is moved past.
+	StatusChangedSeq int64
 	// Branch is the session's branch in its workspace's repository: a name
 	// under cloudfield/, or aether/run-<slug>-<id> for sessions created
 	// before the rename and in a workspace with a branch named cloudfield,
@@ -1014,6 +1139,10 @@ type Run struct {
 	Branch string
 	// BranchSource is who named Branch.
 	BranchSource BranchSource
+	// WorkingBranch is the checkout's local name when it differs from the
+	// session's backup branch. HEAD means detached, never a push target.
+	WorkingBranch string
+	StartPR       *BranchPR
 	// LastCommit is the most recently published commit on the run branch.
 	LastCommit   string
 	LastCommitAt time.Time
@@ -1057,6 +1186,14 @@ type Run struct {
 	// it has one or is starting one. An ended run from before the column
 	// reads nil too.
 	SandboxReleasedAt *time.Time
+	// HeldForOwnerAt is when the current hold of the run for its owner
+	// began: the first start held since the run last ran; nil while none
+	// was.
+	HeldForOwnerAt *time.Time
+	// HeldReason is the carry reason code of the last start of the run held
+	// for its owner; empty while none was, or for a row held before it was
+	// recorded.
+	HeldReason string
 	// LastUsedAt is when a person last used the run, as the server last
 	// stored it; nil until its first write. An open run unused for long
 	// enough gives up its sandbox.
@@ -1083,6 +1220,11 @@ type Run struct {
 	RootRunID    RunID
 	ChildPurpose string
 	Detached     bool
+	// OpenSubsessions counts the run's attached subsessions that have not
+	// ended, and SubsessionsEndedAt is the latest end of one; both are read
+	// with the run, never stored.
+	OpenSubsessions    int
+	SubsessionsEndedAt *time.Time
 	// Children is the run's own child-run setting, ChildrenOn or
 	// ChildrenOff, or "" to follow the owner's. It counts only while
 	// ChildrenSetBy still owns the run.
@@ -1100,6 +1242,9 @@ type Run struct {
 	// Via is the connector client, such as ChatGPT, the run was launched
 	// through; empty for every other launch.
 	Via string
+	// InPerson is set on a run being launched by its member in person
+	// (WithInPerson); it is not stored.
+	InPerson bool `json:"-"`
 	// HarnessSessionID is the agent's own session id, which a driver records
 	// so a reopened run can resume the same conversation. Empty until a
 	// driver records one.
@@ -1136,6 +1281,27 @@ func WithVia(ctx context.Context, client string) context.Context {
 func ViaFrom(ctx context.Context) string {
 	via, _ := ctx.Value(viaKey{}).(string)
 	return via
+}
+
+type inPersonKey struct{}
+
+// WithInPerson marks ctx as a launch its member makes in person, at a
+// device of theirs: not a connector, the Assistant, a schedule or a
+// waiting launch's later try.
+func WithInPerson(ctx context.Context) context.Context {
+	return context.WithValue(ctx, inPersonKey{}, true)
+}
+
+// WithInPersonAs marks ctx as WithInPerson does when in is set, and as a
+// launch not made in person otherwise, whatever ctx said before.
+func WithInPersonAs(ctx context.Context, in bool) context.Context {
+	return context.WithValue(ctx, inPersonKey{}, in)
+}
+
+// InPersonFrom reports whether WithInPerson marked ctx.
+func InPersonFrom(ctx context.Context) bool {
+	in, _ := ctx.Value(inPersonKey{}).(bool)
+	return in
 }
 
 // ViaAgentMail is the Via of the room message the server writes to show a
@@ -1228,17 +1394,29 @@ func (b ServerBusy) Idle() bool {
 }
 
 type RunRepo struct {
-	WorkspaceID WorkspaceID
-	Name        string
-	Path        string
-	Branch      string
-	BaseBranch  string
-	BaseCommit  string
-	Worktree    string
-	Key         RunID
+	WorkspaceID   WorkspaceID
+	Name          string
+	Path          string
+	Branch        string
+	WorkingBranch string
+	BaseBranch    string
+	BaseCommit    string
+	Worktree      string
+	Key           RunID
 }
 
 const PrimaryRepoPath = "/workspace"
+
+// CarriedGitHost is the reserved host a confined sandbox reaches its git
+// endpoint at; a checkout's origin there is
+// http://git.cloudfield.internal/<workspace>.git.
+const CarriedGitHost = "git.cloudfield.internal"
+
+// CarriedOrigin reports whether origin is a checkout origin at
+// CarriedGitHost.
+func CarriedOrigin(origin string) bool {
+	return strings.HasPrefix(origin, "http://"+CarriedGitHost+"/")
+}
 
 const ExtraReposRoot = "/repos"
 

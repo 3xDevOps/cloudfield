@@ -232,7 +232,7 @@ func (s *Service) sendDigest(ctx context.Context, member domain.MemberID) error 
 	if err != nil {
 		return err
 	}
-	results, err := s.deliverPayload(ctx, member, payload, topicOf("digest:"+string(member)), urgencyNormal)
+	results, err := s.deliverPayload(ctx, member, payload, topicOf("digest:"+string(member)), urgencyNormal, nil)
 	if failed(results, err) {
 		s.mu.Lock()
 		s.digestAttempts[member]++
@@ -337,7 +337,7 @@ func (s *Service) queueNeed(ctx context.Context, run *domain.Run, n *need, kind 
 	}
 	return s.Queue(ctx, &store.DigestItem{
 		MemberID: n.member, Source: runSource, Key: n.key, Kind: kind, Workspace: workspace,
-		Title: RunTitle(run), Body: n.body, URL: link, RunID: run.ID,
+		Title: RunTitle(run), Body: lineBody(n), URL: link, RunID: run.ID,
 		Overnight: overnight, CreatedAt: queued,
 	})
 }

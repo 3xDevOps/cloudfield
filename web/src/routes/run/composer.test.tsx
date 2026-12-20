@@ -3,7 +3,7 @@ import type * as React from 'react'
 import { api } from '@/lib/api'
 import type * as apiModule from '@/lib/api'
 import type { GatewayCapabilities } from '@/lib/types'
-import { Composer } from '@/routes/run/composer'
+import { Composer, DraftFailure } from '@/routes/run/composer'
 import { saveComposerDraft } from '@/routes/run/composer-state'
 import { ResumeChoice } from '@/routes/run/resume-action'
 import { useStore } from '@/store'
@@ -89,7 +89,7 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
   it('keeps a live message box, whose Resume and send resumes, then sends', async () => {
     open()
     expect(screen.getByText('This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.').className).not.toContain('sr-only')
-    expect(screen.queryByRole('button', { name: 'Resume' }), 'the header and the finish box hold Resume').toBeNull()
+    expect(screen.queryByRole('button', { name: 'Resume' }), 'the header holds Resume').toBeNull()
     expect(box().getAttribute('placeholder')).toBe('Write a message to send when it resumes')
     expect(screen.getByRole('button', { name: /^Send/ })).toHaveProperty('disabled', true)
     fireEvent.change(box(), { target: { value: 'carry on with the tests' } })
@@ -100,6 +100,13 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
     await waitFor(() => expect(sent()).toHaveBeenCalled())
     expect(api.runResume).toHaveBeenCalledWith('run_1')
     expect(vi.mocked(api.runResume).mock.invocationCallOrder[0]).toBeLessThan(sent().mock.invocationCallOrder[0]!)
+  })
+
+  it.each(['checkout-kept', 'publish-failed'] as const)('keeps the resume description accessible without repeating a %s callout', (outcome) => {
+    open({ publish_refusals: [{ branch: 'preview', outcome, kept: true, head: '', size: 0, bound: 0, whole: true, note: '', error: 'local work' }] })
+    const hint = screen.getByText(/Resume starts a new sandbox with the checkout Cloudfield kept/)
+    expect(hint.className).toContain('sr-only')
+    expect(box().getAttribute('aria-describedby')).toContain(hint.id)
   })
 
   it('starts nothing while someone types', () => {
@@ -121,6 +128,14 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
     expect(box()).toHaveProperty('value', 'carry on')
     fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('gives an opened refusal more lines on a phone before it scrolls', () => {
+    const reason = "host capacity unavailable: runtime filesystems and host memory: Docker capacity filesystem discovery unavailable: local daemon identity could not be verified: lstat [redacted]: permission denied.\nthe server's operator can check Docker with: sudo systemctl status docker"
+    render(<DraftFailure runID="run_1" failure={`Resume failed: ${reason}`} />)
+    const words = screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === reason)
+    expect(words.className).toMatch(/(^| )max-h-\[4lh\]( |$)/)
+    expect(words.className).toMatch(/(^| )max-sm:max-h-\[12lh\]( |$)/)
   })
 
   it('asks before a subsession of an ended parent resumes, then sends', async () => {
@@ -223,28 +238,13 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
     expect(screen.getByRole('button', { name: 'Resume and send' }).className).toContain('bg-action')
   })
 
-  it('says sending resumes a session removed at its disk limit, starts nothing as the member types, and resumes, then sends', async () => {
-    const reached = '33.1 GB of 32.0 GB'
-    mount({ ...released, state: 'needs-you', reason: `disk limit: ${reached}`, sandbox: { state: 'none', released_at: '2026-08-14T10:30:00Z', error: reached, released_for: 'disk' } }, every, undefined, { post, errorFromComposer: false } as never)
+  it('gives a session an older server parked at its disk limit the box of any session with no sandbox, which typing starts', () => {
+    mount({ ...released, state: 'needs-you', reason: 'disk limit: 33.1 GB of 32.0 GB', sandbox: { state: 'none', released_at: '2026-08-14T10:30:00Z' } }, every, undefined, { post, errorFromComposer: false } as never)
     act(() => useStore.getState().acpStream('run_1', 'live'))
-    expect(box().getAttribute('placeholder')).toBe('Message the agent - sending resumes the session')
+    expect(box().getAttribute('placeholder')).toBe('Your message waits until the sandbox is up')
     fireEvent.change(box(), { target: { value: 'carry on with the tests' } })
-    expect(api.runWake).not.toHaveBeenCalled()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Resume and send' }))
-
-    await waitFor(() => expect(sent()).toHaveBeenCalled())
-    expect(api.runResume).toHaveBeenCalledWith('run_1')
-    expect(vi.mocked(api.runResume).mock.invocationCallOrder[0]).toBeLessThan(sent().mock.invocationCallOrder[0]!)
-  })
-
-  it('promises no start from typing while the sandbox is being removed at its disk limit', () => {
-    mount({ ...released, sandbox: { state: 'releasing', step: 'Saving work', released_for: 'disk' } }, every, undefined, { post, errorFromComposer: false } as never)
-    act(() => useStore.getState().acpStream('run_1', 'live'))
-    expect(box().getAttribute('placeholder')).toBe('Message the agent - sending resumes the session')
-    expect(screen.getByText('The old sandbox is being freed. Resume starts a new one on its branch.').className).not.toContain('sr-only')
-    fireEvent.change(box(), { target: { value: 'carry on' } })
-    expect(api.runWake).not.toHaveBeenCalled()
+    expect(api.runWake).toHaveBeenCalledWith('run_1')
+    expect(screen.getByRole('button', { name: 'Resume and send' })).toBeDefined()
   })
 
   it('keeps the draft and says why when the session does not resume', async () => {

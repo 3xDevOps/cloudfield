@@ -73,11 +73,7 @@ const (
 // State is none. EndedBefore is the status the session had before
 // run.resume reopened it, kept until a start succeeds: run.close then
 // writes that status back instead of a new end. Disk is the sandbox's size
-// at the server's last measure, absent while it has none. ReleasedFor, while
-// State is releasing or none, names a removal only a person's Resume
-// answers: ReleasedForDisk, at its disk limit. Once State is none, Error
-// holds the size the sandbox reached and the limit, or that it held too
-// many files to measure.
+// at the server's last measure, absent while it has none.
 type RunSandbox struct {
 	State       string   `json:"state"`
 	Step        string   `json:"step,omitempty"`
@@ -86,10 +82,10 @@ type RunSandbox struct {
 	ReleasedAt  *string  `json:"released_at,omitempty"`
 	EndedBefore string   `json:"ended_before,omitempty"`
 	Disk        *RunDisk `json:"disk,omitempty"`
-	ReleasedFor string   `json:"released_for,omitempty"`
+	// Instance names this one sandbox, in 32 hex digits: any sandbox that
+	// replaces it has another. Empty while none is created.
+	Instance string `json:"instance,omitempty"`
 }
-
-const ReleasedForDisk = "disk"
 
 // DiskSize is n bytes as Cloudfield words a sandbox's size, its disk limit
 // and their parts: in units of 2^30 bytes, as the dashboard counts them,
@@ -97,15 +93,18 @@ const ReleasedForDisk = "disk"
 func DiskSize(n int64) string { return fmt.Sprintf("%.1f GB", float64(n)/(1<<30)) }
 
 // RunDisk is what a sandbox takes of the server's disk, in bytes, as of
-// MeasuredAt (RFC 3339). LimitBytes is the most it may take before its work
-// is saved and it is removed, absent on a server with no limit.
-// AllowanceBytes is set for a sandbox that was over the limit when it
-// started, such as one that reattached a large kept checkout: it is removed
-// only if it grows past that size.
+// MeasuredAt (RFC 3339). LimitBytes is the server's disk limit per
+// sandbox, absent on a server with no limit. The other two are set only
+// while the sandbox's guest holds a budget, which fails its writes:
+// AllowanceBytes for a sandbox that was over the limit when it started,
+// such as one that reattached a large kept checkout, which may keep that
+// size, and BoundBytes, the size at which its writes fail, the limit or a
+// little past the allowance.
 type RunDisk struct {
 	Bytes          int64        `json:"bytes"`
 	LimitBytes     int64        `json:"limit_bytes,omitempty"`
 	AllowanceBytes int64        `json:"allowance_bytes,omitempty"`
+	BoundBytes     int64        `json:"bound_bytes,omitempty"`
 	Parts          RunDiskParts `json:"parts"`
 	MeasuredAt     string       `json:"measured_at"`
 }
@@ -113,8 +112,8 @@ type RunDisk struct {
 // RunDiskParts splits Bytes. Root, Data, Cache, State and Checkouts are a
 // VM's disks of those names; in a container Root is its writable layer,
 // Data its /tmp and Checkouts its checkout directories. Memory is a sleeping
-// VM's saved memory. Base, the checkout base no other sandbox uses, is
-// not in Bytes: it is not the session's own writes.
+// VM's saved memory and Base the checkout base no other sandbox uses;
+// neither is in Bytes, as neither is the session's own writes.
 type RunDiskParts struct {
 	Root      int64 `json:"root,omitempty"`
 	Data      int64 `json:"data,omitempty"`
@@ -149,6 +148,14 @@ type RunResumeParams struct {
 	AccountMemberID string `json:"account_member_id,omitempty"`
 	Login           string `json:"login,omitempty"`
 	Detach          bool   `json:"detach,omitempty"`
+}
+
+// RunPauseParams are run.pause's. StopWaiting only ends the wait of a Resume
+// of the session that waits for an awake session: it pauses nothing, and
+// answers {} when none waits.
+type RunPauseParams struct {
+	RunID       string `json:"run_id"`
+	StopWaiting bool   `json:"stop_waiting,omitempty"`
 }
 
 // MethodRunRoomTakeBack withdraws the caller's own message while it waits

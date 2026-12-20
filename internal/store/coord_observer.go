@@ -40,6 +40,43 @@ func (d *DB) ListUnackedRunMessageIDs(ctx context.Context, to domain.RunID, limi
 	return ids, rows.Err()
 }
 
+// QuietRunMessageIDsStore is an optional, read-only mailbox observation
+// seam, as UnackedRunMessageIDsStore is.
+type QuietRunMessageIDsStore interface {
+	ListQuietRunMessageIDs(ctx context.Context, ids []string, successStands bool) (map[string]struct{}, error)
+}
+
+var _ QuietRunMessageIDsStore = (*DB)(nil)
+
+// ListQuietRunMessageIDs returns those of ids that start no turn
+// (RunMessage.Quiet) in a recipient whose reported success stands or not,
+// as successStands says.
+func (d *DB) ListQuietRunMessageIDs(ctx context.Context, ids []string, successStands bool) (map[string]struct{}, error) {
+	quiet := map[string]struct{}{}
+	if len(ids) == 0 {
+		return quiet, nil
+	}
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, successStands)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT id FROM run_messages WHERE quiet = 1 AND (? OR from_run = to_run)
+		AND id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: quiet messages: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only rows
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("store: quiet messages: %w", err)
+		}
+		quiet[id] = struct{}{}
+	}
+	return quiet, rows.Err()
+}
+
 // OwedMail is mail a parked run was to be woken by and has not been shown.
 // Attached marks a recipient that is an attached subsession, whose mail
 // waits while a member controls it. Protected marks a recipient mail never
@@ -58,11 +95,14 @@ type OwedMail struct {
 	// NoticeTypedAt is when a wake notice a member held was last typed
 	// into the recipient's terminal, or claimed to be, zero when none was.
 	NoticeTypedAt time.Time
+	// Unread counts the mail OldestOwedMail would return, this one with it.
+	Unread int
 }
 
 // OldestOwedMail returns the oldest mail to run that arrived after since and
 // that no inbox read has returned, nil when there is none. It skips mail a
-// member dismissed the wake notice for.
+// member dismissed the wake notice for, and quiet mail, which owes no wake,
+// except a subsession's: the runs asked about have no success that stands.
 func (d *DB) OldestOwedMail(ctx context.Context, run domain.RunID, since time.Time) (*OwedMail, error) {
 	var after int64
 	if !since.IsZero() {
@@ -78,12 +118,12 @@ func (d *DB) OldestOwedMail(ctx context.Context, run domain.RunID, since time.Ti
 			EXISTS (SELECT 1 FROM run_children rc WHERE rc.run_id = m.to_run AND rc.detached = 0),
 			EXISTS (SELECT 1 FROM run_children rc WHERE rc.run_id = m.from_run AND rc.parent_run_id = m.to_run AND rc.detached = 0),
 			EXISTS (SELECT 1 FROM room_messages n WHERE n.run_id = m.to_run AND n.via = ?2 AND n.state = ?3),
-			COALESCE((SELECT MAX(n.updated_at) FROM room_messages n WHERE n.run_id = m.to_run AND n.via = ?2 AND n.state IN (?6, ?7)), 0)
+			COALESCE((SELECT MAX(n.updated_at) FROM room_messages n WHERE n.run_id = m.to_run AND n.via = ?2 AND n.state IN (?6, ?7)), 0),
+			(SELECT COUNT(*) FROM run_messages c WHERE c.to_run = ?1 AND `+owedMail("c")+`)
 		 FROM run_messages m JOIN visible_runs r ON r.id = m.to_run
-		 WHERE m.to_run = ?1 AND m.created_at > ?5 AND m.delivered_at IS NULL AND m.acked_at IS NULL AND m.retired_at IS NULL
-		   AND NOT EXISTS (SELECT 1 FROM room_messages n WHERE n.run_id = m.to_run AND n.via = ?2 AND n.state = ?4 AND n.created_at >= m.created_at)
+		 WHERE m.to_run = ?1 AND `+owedMail("m")+`
 		 ORDER BY m.created_at, m.rowid LIMIT 1`, run, domain.ViaAgentMail, RoomMessageQueued, RoomMessageDenied, after, RoomMessageSent, RoomMessageUncertain).
-		Scan(&m.From, &m.Key, &m.Body, &created, &m.Protected, &m.Attached, &m.FromChild, &m.NoticeHeld, &typed)
+		Scan(&m.From, &m.Key, &m.Body, &created, &m.Protected, &m.Attached, &m.FromChild, &m.NoticeHeld, &typed, &m.Unread)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -95,6 +135,13 @@ func (d *DB) OldestOwedMail(ctx context.Context, run domain.RunID, since time.Ti
 		m.NoticeTypedAt = decodeTime(typed)
 	}
 	return &m, nil
+}
+
+// owedMail is OldestOwedMail's condition on the run_messages row named
+// alias, with its arguments.
+func owedMail(alias string) string {
+	return fmt.Sprintf(`%[1]s.created_at > ?5 AND %[1]s.delivered_at IS NULL AND %[1]s.acked_at IS NULL AND %[1]s.retired_at IS NULL AND (%[1]s.quiet = 0 OR %[1]s.from_run <> %[1]s.to_run)
+		   AND NOT EXISTS (SELECT 1 FROM room_messages n WHERE n.run_id = %[1]s.to_run AND n.via = ?2 AND n.state = ?4 AND n.created_at >= %[1]s.created_at)`, alias)
 }
 
 // WaitNotice is an unacknowledged wake of one of a run's own waits: its

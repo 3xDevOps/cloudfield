@@ -53,6 +53,8 @@ func (f *actionServer) Call(_ context.Context, method string, params json.RawMes
 		}
 	case protocol.MethodRunKill:
 		return nil, &protocol.Error{Code: protocol.CodeConflict, Message: "session run-1 is not live: it finished at 12:04"}
+	case testDailyPartial:
+		return json.RawMessage(`{"created":true,"error":"mirror: the source refused the fetch"}`), nil
 	}
 	return json.RawMessage(`{}`), nil
 }
@@ -210,7 +212,7 @@ func TestRefusedCardsAreRecordedAndNeverRun(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- coordtransport.Call(t.Context(), sock, protocol.MethodEnvSave, nil, nil) }()
 	pendingCards(t, svc, m)
-	if err := svc.withdrawAll(t.Context(), m, errSessionEnded); err != nil {
+	if _, err := svc.withdrawAll(t.Context(), m, errSessionEnded); err != nil {
 		t.Fatal(err)
 	}
 	if err := wait(t, done); err == nil {
@@ -321,7 +323,7 @@ func TestReversibleWatchSummaryNamesWhatItCanRead(t *testing.T) {
 		{protocol.MethodWatchUpdate, `{"watch_id":7}`, "Watch (unreadable parameters)"},
 		{protocol.MethodWatchUpdate, `{"watch_id":"w-1","paused":false}`, "Resume watch w-1"},
 	} {
-		if got := reversibleSummary(tc.method, json.RawMessage(tc.params), "", ""); got != tc.want {
+		if got := tools.ReversibleSummary(tc.method, json.RawMessage(tc.params), "", ""); got != tc.want {
 			t.Errorf("%s %s = %q, want %q", tc.method, tc.params, got, tc.want)
 		}
 	}
@@ -416,6 +418,70 @@ func TestApprovedResumeRunsOnlyWhileItsCardStillReadsTheSame(t *testing.T) {
 	}
 }
 
+// TestApprovedReviewRunsOnlyOnTheReportItsCardShowed: an approved
+// run.review card runs only while the session still has the reported
+// success and the owner the card showed; a new title alone still runs it.
+func TestApprovedReviewRunsOnlyOnTheReportItsCardShowed(t *testing.T) {
+	const shown = `{"run":{"id":"run-2","member_id":"m2","workspace_id":"ws-1","title":"Docs","status":"completed","review":"ready","review_changed_at":"2026-12-15T04:00:00Z"}}`
+	for _, tc := range []struct {
+		name, later, refused string
+	}{
+		{name: "retitled", later: `{"run":{"id":"run-2","member_id":"m2","workspace_id":"ws-1","title":"Docs: done","status":"completed","review":"ready","review_changed_at":"2026-12-15T04:00:00Z"}}`},
+		{name: "new report", later: `{"run":{"id":"run-2","member_id":"m2","workspace_id":"ws-1","title":"Docs","status":"running","review":"ready","review_changed_at":"2026-12-15T05:00:00Z"}}`,
+			refused: "success reported 15 Dec 05:00:00 UTC"},
+		{name: "new owner", later: `{"run":{"id":"run-2","member_id":"m3","workspace_id":"ws-1","title":"Docs","status":"completed","review":"ready","review_changed_at":"2026-12-15T04:00:00Z"}}`,
+			refused: `It now reads: Mark session run-2 ("Docs"), owned by m3,`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, m, _ := newActionService(t)
+			svc.cfg.Access = true
+			fake := &changedServer{}
+			first := shown
+			fake.later.Store(&first)
+			svc.cfg.Caller = func(domain.MemberID) tools.Caller { return fake }
+			sock := filepath.Join(t.TempDir(), "a.sock")
+			ln, err := net.Listen("unix", sock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			served := make(chan error, 1)
+			go func() { served <- svc.toolServer(m).Serve(ctx, ln) }()
+			t.Cleanup(func() {
+				cancel()
+				if serveErr := <-served; serveErr != nil {
+					t.Errorf("Serve: %v", serveErr)
+				}
+			})
+			done := make(chan error, 1)
+			go func() {
+				done <- coordtransport.Call(t.Context(), sock, protocol.MethodRunReview, protocol.RunReviewParams{RunID: "run-2", Action: protocol.RunReviewComplete}, nil)
+			}()
+			card := pendingCards(t, svc, m)[0]
+			if want := `Mark session run-2 ("Docs"), owned by Dana, complete, which closes it; success reported 15 Dec 04:00:00 UTC`; card.Summary != want {
+				t.Fatalf("card %q, want %q", card.Summary, want)
+			}
+			fake.later.Store(&tc.later)
+			if err = svc.Confirm(t.Context(), m.id, card.ID, true); err != nil {
+				t.Fatal(err)
+			}
+			err = wait(t, done)
+			if tc.refused == "" {
+				if err != nil || !fake.ran(protocol.MethodRunReview) {
+					t.Fatalf("review = %v, ran %v; want it run", err, fake.ran(protocol.MethodRunReview))
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "The card changed after you approved it, so nothing was run") || !strings.Contains(err.Error(), tc.refused) {
+				t.Fatalf("review = %v, want it refused with the card as it now reads", err)
+			}
+			if fake.ran(protocol.MethodRunReview) {
+				t.Fatal("run.review ran after its card changed")
+			}
+		})
+	}
+}
+
 func TestPauseOfARunThatCannotBeReadIsRefusedWithoutRunning(t *testing.T) {
 	svc, m, _ := newActionService(t)
 	sock, fake := serveTools(t, svc, m)
@@ -476,7 +542,7 @@ func TestAnApprovalThatCannotBeReadOrCountedIsRecordedAsFailed(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("records = %+v, want both failures", got)
 	}
-	for i, want := range []string{"count the approval: database is locked", "read the auto-approval setting: disk I/O error"} {
+	for i, want := range []string{"count the approval: database is locked", "disk I/O error"} {
 		a := got[i][0]
 		if len(got[i]) != 1 || a.Outcome != protocol.AssistantActionFailed || !strings.Contains(a.Error, want) || a.Target.RunID != "run-1" || a.FinishedAt.IsZero() {
 			t.Fatalf("action %d = %+v, want one failed record with %q", i, got[i], want)
@@ -494,7 +560,7 @@ func TestAResetBetweenApprovalAndCallKeepsItsRecordsOutOfTheNewConversation(t *t
 		t.Fatal(err)
 	}
 	m.op.Lock()
-	err := svc.resetLocked(t.Context(), m)
+	err := svc.resetLocked(t.Context(), m, ReplaceNewConversation)
 	m.op.Unlock()
 	if err != nil {
 		t.Fatal(err)
@@ -533,7 +599,7 @@ type resetCaller struct {
 func (r resetCaller) Call(ctx context.Context, _ string, _ json.RawMessage) (json.RawMessage, *protocol.Error) {
 	r.m.op.Lock()
 	defer r.m.op.Unlock()
-	if err := r.svc.resetLocked(ctx, r.m); err != nil {
+	if err := r.svc.resetLocked(ctx, r.m, ReplaceNewConversation); err != nil {
 		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
 	}
 	return json.RawMessage(`{}`), nil
@@ -547,7 +613,7 @@ func TestRecordsOfADiscardedConversationAreDropped(t *testing.T) {
 	}()
 	pendingCards(t, svc, m)
 	m.op.Lock()
-	err := svc.resetLocked(t.Context(), m)
+	err := svc.resetLocked(t.Context(), m, ReplaceNewConversation)
 	m.op.Unlock()
 	if err != nil {
 		t.Fatal(err)
@@ -572,5 +638,42 @@ func TestRecordsOfADiscardedConversationAreDropped(t *testing.T) {
 	}
 	if got := actions(t, svc, m); len(got) != 1 {
 		t.Fatalf("records = %+v, want the pause made in the new conversation", got)
+	}
+}
+
+// cardFailCaller fails every call with a failure whose card shows more than
+// the Assistant is told: card.
+type cardFailCaller struct{ card string }
+
+func (f cardFailCaller) Call(context.Context, string, json.RawMessage) (json.RawMessage, *protocol.Error) {
+	return nil, protocol.DailyCardFailure(protocol.CodeConflict, "Stopped at step 2: the page left the host the card showed.", f.card)
+}
+
+// TestACardFailureShowsThePersonMoreThanTheAssistant: a failure of an
+// approved browser card whose card shows more is recorded with the card's
+// words, through the screen; the call returns the Assistant's.
+func TestACardFailureShowsThePersonMoreThanTheAssistant(t *testing.T) {
+	svc, m, _ := newActionService(t)
+	c := protocol.AssistantConfirmation{Method: protocol.MethodDailyDrive, Summary: "Use the browser",
+		Params: json.RawMessage(`{"action":"browser_steps","run_id":"r1","steps":[{"kind":"scroll","delta_y":10}]}`), CreatedAt: time.Now()}
+	if err := answerCard(t, svc, m, c, true); err != nil {
+		t.Fatal(err)
+	}
+	_, rpcErr := actionCaller{Caller: cardFailCaller{"Stopped at step 2: the page went to sso.example.test, not localhost:3000."}, s: svc, m: m}.Call(t.Context(), c.Method, c.Params)
+	if rpcErr == nil || rpcErr.Message != "Stopped at step 2: the page left the host the card showed." {
+		t.Fatalf("call = %+v, want the Assistant's words", rpcErr)
+	}
+	got := actions(t, svc, m)
+	if len(got) != 1 || got[0][len(got[0])-1].Error != "Stopped at step 2: the page went to sso.example.test, not localhost:3000." {
+		t.Fatalf("records = %+v, want the card's words", got)
+	}
+	if err := answerCard(t, svc, m, c, true); err != nil {
+		t.Fatal(err)
+	}
+	token := "ghp_" + strings.Repeat("Zx9Qw8Er7Ty6", 3)
+	_, _ = actionCaller{Caller: cardFailCaller{"Stopped at step 2: the page went to sso.example.test/?t=" + token + ", not localhost:3000."}, s: svc, m: m}.Call(t.Context(), c.Method, c.Params)
+	got = actions(t, svc, m)
+	if last := got[len(got)-1]; strings.Contains(last[len(last)-1].Error, token) || !strings.HasPrefix(last[len(last)-1].Error, "Stopped at step 2: the page went to") {
+		t.Fatalf("records = %+v, want the card's words through the screen", got)
 	}
 }

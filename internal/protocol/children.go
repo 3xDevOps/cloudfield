@@ -109,6 +109,9 @@ type ChildReport struct {
 	Outcome string `json:"outcome"`
 	Summary string `json:"summary"`
 	At      string `json:"at"`
+	// SummaryRedacted marks a summary of a carried session the caller does
+	// not read: Summary is then the line that says who does.
+	SummaryRedacted bool `json:"summary_redacted,omitempty"`
 }
 
 // Child is one child run as its parent and the dashboard see it.
@@ -129,8 +132,16 @@ type Child struct {
 	Report          *ChildReport `json:"report,omitempty"`
 	// Error is why the child was refused, or why a started child stopped on
 	// an error.
-	Error     string `json:"error,omitempty"`
-	CreatedAt string `json:"created_at"`
+	Error string `json:"error,omitempty"`
+	// PurposeRedacted and ErrorRedacted mark a field a carried session wrote
+	// that the caller does not read: the field is then the line that says
+	// who does.
+	PurposeRedacted bool `json:"purpose_redacted,omitempty"`
+	ErrorRedacted   bool `json:"error_redacted,omitempty"`
+	// BranchRedacted marks a branch the caller does not read (carry.Reads
+	// Branch): Branch is then empty.
+	BranchRedacted bool   `json:"branch_redacted,omitempty"`
+	CreatedAt      string `json:"created_at"`
 	// EndedAt is when the child's session ended, whatever its state: it
 	// reads no mail since.
 	EndedAt string `json:"ended_at,omitempty"`
@@ -225,6 +236,14 @@ type RunChildrenAllowParams struct {
 	RunID    string `json:"run_id"`
 	Children string `json:"children"`
 }
+
+// What run.children.allow from the Assistant refuses: anything that could
+// leave a session's subsessions on, which spend its owner's accounts.
+const (
+	ChildrenOthersOffOnly   = "on another member's session the Assistant only turns subsessions off; its owner changes them by hand"
+	ChildrenOnByHand        = "only you turn a session's subsessions on, from its More menu (Allow subsessions); the Assistant turns them off"
+	ChildrenDefaultOnByHand = "your subsession setting is on, so following it turns this session's subsessions on; only you do that, from its More menu; the Assistant turns them off"
+)
 
 type RunChildrenAllowResult struct {
 	Children string `json:"children"`

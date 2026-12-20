@@ -63,6 +63,9 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 	if cerr := permissions.Check(permissions.WorkspaceAdmin, actor, permissions.Target{Workspace: id}); cerr != nil {
 		return nil, checkError(protocol.MethodWorkspaceSettings, cerr)
 	}
+	if perr := s.dailySettings(ctx, member, params); perr != nil {
+		return nil, perr
+	}
 	if p.BranchPrefix != nil {
 		if err = s.cfg.Git.CheckBranchPrefix(ctx, id, *p.BranchPrefix); errors.Is(err, gitengine.ErrBranchPrefix) {
 			return nil, invalidParams(strings.TrimPrefix(err.Error(), "gitengine: "))
@@ -84,11 +87,10 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 		}
 	}
 	update := func() error { return s.cfg.Store.SetWorkspaceSteerOthers(ctx, id, policy) }
-	if s.cfg.Control == nil {
-		if updateErr := update(); updateErr != nil {
-			return nil, rpcError(updateErr)
+	apply := func() error {
+		if s.cfg.Control == nil {
+			return update()
 		}
-	} else {
 		updated := false
 		for _, run := range workspaceRuns {
 			if run.Status.Terminal() {
@@ -104,16 +106,24 @@ func (s *Server) workspaceSettings(ctx context.Context, member domain.MemberID, 
 				updated = true
 				return nil
 			}); updateErr != nil {
-				return nil, rpcError(updateErr)
+				return updateErr
 			}
 		}
 		if !updated {
-			if updateErr := update(); updateErr != nil {
-				return nil, rpcError(updateErr)
-			}
+			return update()
 		}
+		return nil
 	}
-	if sweepErr := s.endLostAutoAllow(ctx, protocol.MethodWorkspaceSettings); sweepErr != nil {
+	updateErr := apply()
+	sweepCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanUpLimit)
+	defer cancel()
+	// A write that reports an error may still be saved. The sweep ends only
+	// choices whose member lacks the right now, so it runs either way.
+	sweepErr := s.endLostAutoAllow(sweepCtx, protocol.MethodWorkspaceSettings)
+	if updateErr != nil {
+		return nil, rpcError(errors.Join(updateErr, sweepErr))
+	}
+	if sweepErr != nil {
 		return nil, rpcError(fmt.Errorf("%s: steer_others is changed, but %w", protocol.MethodWorkspaceSettings, sweepErr))
 	}
 	if others {
@@ -267,7 +277,9 @@ func (s *Server) runProtect(ctx context.Context, member domain.MemberID, params 
 		if rooms := s.cfg.Services.Rooms; rooms != nil {
 			// Protect can fail after protecting, on a publication.
 			if protectErr := rooms.Protect(ctx, id, member); protectErr != nil {
-				_, endErr := scheduler.AutoAllowNow(ctx, s.cfg.Store, s.cfg.Bus, id)
+				endCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanUpLimit)
+				defer cancel()
+				_, endErr := scheduler.AutoAllowNow(endCtx, s.cfg.Store, s.cfg.Bus, id)
 				return nil, collaborationRPCError(errors.Join(protectErr, endErr))
 			}
 		} else {
@@ -302,6 +314,8 @@ func (s *Server) runProtect(ctx context.Context, member domain.MemberID, params 
 			return nil, rpcError(updateErr)
 		}
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanUpLimit)
+	defer cancel()
 	// Protection takes the right to steer this session alone: every other
 	// session is judged by its own flag.
 	if _, endErr := scheduler.AutoAllowNow(ctx, s.cfg.Store, s.cfg.Bus, id); endErr != nil {
@@ -337,5 +351,5 @@ func (s *Server) runProtect(ctx context.Context, member domain.MemberID, params 
 	if len(publicationErrs) != 0 {
 		return nil, rpcError(errors.Join(publicationErrs...))
 	}
-	return protocol.RunResult{Run: s.runSnapshot(run)}, nil
+	return protocol.RunResult{Run: s.runSnapshot(ctx, member, run)}, nil
 }

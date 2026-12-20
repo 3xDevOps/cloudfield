@@ -118,9 +118,9 @@ func (e *MemoryPinBudgetError) Error() string {
 	return fmt.Sprintf("%s use %d of %d bytes; this note needs %d; unpin one first", whose, e.Used, e.Limit, e.Need)
 }
 
-const memoryCols = `m.id, m.workspace_id, m.kind, m.scope, m.source, m.source_ref, m.title, m.body, m.files,
+var memoryCols = `m.id, m.workspace_id, m.kind, m.scope, m.source, m.source_ref, m.title, m.body, m.files,
 	m.author_member_id, COALESCE(author.display_name, ''), COALESCE(NULLIF(author.merged_into, ''), m.author_member_id), m.run_id, m.harness, m.commit_sha,
-	COALESCE(pr.number, 0), COALESCE(pr.state, ''), COALESCE(pr.url, ''), m.superseded_by, m.invalid_at,
+	COALESCE(pr.number, 0), COALESCE(pr.state, ''), COALESCE(` + pullRequestLinkSQL("pr") + `, ''), m.superseded_by, m.invalid_at,
 	m.pinned_by, COALESCE(pinner.display_name, ''), m.pinned_at, m.created_at, m.updated_at`
 
 const memoryJoins = `
@@ -890,18 +890,22 @@ type MemoryPin struct {
 
 // MemoryBriefRun is a run that finished since the query's Since. Outcome
 // is its standing success or failure report, empty without one. Task is
-// the first line of its task.
+// the first line of its task. Parent is the session that started it,
+// empty for a root.
 type MemoryBriefRun struct {
 	ID         domain.RunID
+	Parent     domain.RunID
 	MemberName string
 	Harness    string
 	Status     domain.RunStatus
 	Outcome    CoordOutcome
 	Branch     string
-	PRNumber   int
-	PRState    string
-	FinishedAt time.Time
-	Task       string
+	// BranchSource is who named Branch.
+	BranchSource domain.BranchSource
+	PRNumber     int
+	PRState      string
+	FinishedAt   time.Time
+	Task         string
 }
 
 func (d *DB) ReadMemoryBrief(ctx context.Context, q MemoryBriefQuery) (*MemoryBrief, error) {
@@ -938,10 +942,10 @@ func (d *DB) ReadMemoryBrief(ctx context.Context, q MemoryBriefQuery) (*MemoryBr
 	if err != nil {
 		return nil, err
 	}
-	rows, err = tx.QueryContext(ctx, `SELECT r.id, COALESCE(member.display_name, ''), r.harness, r.status,
+	rows, err = tx.QueryContext(ctx, `SELECT r.id, COALESCE((SELECT parent_run_id FROM run_children WHERE run_id = r.id), ''), COALESCE(member.display_name, ''), r.harness, r.status,
 			COALESCE((SELECT outcome FROM coord_reports WHERE run_id = r.id AND state = 'finalized'
 				AND outcome IN ('success', 'failure') AND superseded_at IS NULL ORDER BY created_at DESC LIMIT 1), ''),
-			r.branch, COALESCE(pr.number, 0), COALESCE(pr.state, ''), r.finished_at,
+			r.branch, r.branch_source, COALESCE(pr.number, 0), COALESCE(pr.state, ''), r.finished_at,
 			r.task
 		FROM visible_runs r
 		LEFT JOIN members member ON member.id = r.member_id
@@ -955,7 +959,7 @@ func (d *DB) ReadMemoryBrief(ctx context.Context, q MemoryBriefQuery) (*MemoryBr
 	brief.Runs, err = collect(rows, func(row interface{ Scan(...any) error }) (*MemoryBriefRun, error) {
 		var r MemoryBriefRun
 		var finished int64
-		if scanErr := row.Scan(&r.ID, &r.MemberName, &r.Harness, &r.Status, &r.Outcome, &r.Branch,
+		if scanErr := row.Scan(&r.ID, &r.Parent, &r.MemberName, &r.Harness, &r.Status, &r.Outcome, &r.Branch, &r.BranchSource,
 			&r.PRNumber, &r.PRState, &finished, &r.Task); scanErr != nil {
 			return nil, scanErr
 		}
@@ -1054,6 +1058,12 @@ func (d *DB) reportMemory(ctx context.Context, report *CoordReport) (*Memory, er
 	// not push to the workspace.
 	if ownerPending || ownerRole == domain.RoleViewer || ownerRole == "" {
 		return nil, nil
+	}
+	// A carried session writes no team memory or knowledge, its reports'
+	// outcomes included (carry.RefuseMemory); FinalizeCoordReport checks
+	// again in the transaction that writes the outcome.
+	if owner, err := d.WroteCarried(ctx, report.RunID); err != nil || owner != "" {
+		return nil, err
 	}
 	body := report.Summary
 	if report.NextAction != "" {

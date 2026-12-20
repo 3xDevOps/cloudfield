@@ -53,6 +53,17 @@ const (
 
 // auditedMethods are audited whoever calls them.
 var auditedMethods = map[string]bool{
+	protocol.MethodConnectionAdd:            true,
+	protocol.MethodConnectionUpdate:         true,
+	protocol.MethodConnectionReview:         true,
+	protocol.MethodConnectionReviewRequest:  true,
+	protocol.MethodConnectionReviewWithdraw: true,
+	"connection.signin.start":               true,
+	"connection.signin.token":               true,
+	"connection.signin.finish":              true,
+	"connection.signin.cancel":              true,
+	"connection.signout":                    true,
+
 	protocol.MethodConnectorRevoke:      true,
 	protocol.MethodAccountShare:         true,
 	protocol.MethodAccountRevoke:        true,
@@ -88,6 +99,8 @@ var auditedMethods = map[string]bool{
 	protocol.MethodQuestionAnswer:          true,
 	protocol.MethodQuestionDismiss:         true,
 	protocol.MethodQuestionPicturesRequest: true,
+
+	protocol.MethodServerLogTail: true,
 }
 
 // questionAuditMethods are the audited methods whose entry names a
@@ -101,6 +114,64 @@ var assistantReads = map[string]bool{
 	protocol.MethodTerminalStatus: true,
 	protocol.MethodGrantGet:       true,
 	protocol.MethodCeilingGet:     true,
+
+	protocol.MethodFilesTree:             true,
+	protocol.MethodFilesRead:             true,
+	protocol.MethodFilesFind:             true,
+	protocol.MethodRunGitStatus:          true,
+	protocol.MethodRunEvidenceGet:        true,
+	protocol.MethodPresenceRoster:        true,
+	protocol.MethodQuestionHistory:       true,
+	protocol.MethodRunSideList:           true,
+	protocol.MethodRunRoomStatus:         true,
+	protocol.MethodScheduleList:          true,
+	protocol.MethodServerUpdateStatus:    true,
+	protocol.MethodServerDisk:            true,
+	protocol.MethodServerCapacity:        true,
+	protocol.MethodSystemStats:           true,
+	protocol.MethodRunHeld:               true,
+	protocol.MethodHostList:              true,
+	protocol.MethodServerEdge:            true,
+	protocol.MethodServerSysboxStatus:    true,
+	protocol.MethodCostReport:            true,
+	protocol.MethodBudgetGet:             true,
+	protocol.MethodAuditList:             true,
+	protocol.MethodWorkspaceAccessList:   true,
+	protocol.MethodNotifyPrefsGet:        true,
+	protocol.MethodSlackStatus:           true,
+	protocol.MethodConnectorList:         true,
+	protocol.MethodAgentLoginList:        true,
+	protocol.MethodMemberDeviceList:      true,
+	protocol.MethodMemoryBrief:           true,
+	protocol.MethodWorkspaceMirrorStatus: true,
+
+	protocol.MethodLinearStatus: true,
+	protocol.MethodLinearTeams:  true,
+	protocol.MethodLinearIssues: true,
+	protocol.MethodLinearIssue:  true,
+
+	protocol.MethodDevTerminalList:   true,
+	protocol.MethodDevTerminalOutput: true,
+	protocol.MethodDevTerminalScreen: true,
+	protocol.MethodDevTerminalWait:   true,
+	protocol.MethodDevBrowserStatus:  true,
+	protocol.MethodDevBrowserPages:   true,
+	protocol.MethodDevBrowserConsole: true,
+	protocol.MethodDevBrowserNetwork: true,
+	protocol.MethodDevControlStatus:  true,
+	protocol.MethodDevPortList:       true,
+
+	protocol.MethodPRDetails: true,
+
+	protocol.MethodAttentionRequest: true,
+
+	protocol.MethodServerLogTail: true,
+
+	protocol.MethodPRCheckLog: true,
+	protocol.MethodPRQueue:    true,
+
+	protocol.MethodDevArtifactList: true,
+	protocol.MethodCaptureImage:    true,
 }
 
 type auditNoteKey struct{}
@@ -118,6 +189,9 @@ type auditNote struct {
 	// never read the API key request, even to identify a replacement.
 	loginID       domain.LoginID
 	loginReplaced bool
+	connectionID  string
+	// pending is the entry auditIntent wrote before the call ran.
+	pending *store.AuditEntry
 }
 
 // noteChange marks the call behind ctx as having changed a connector, an
@@ -144,23 +218,118 @@ func noteWorkspace(ctx context.Context, ws domain.WorkspaceID) {
 // the result's, the guard's or an in-handler check's target, or the named
 // run's, kept only when the caller reaches it.
 // Recording happens after the call took effect, so a store failure is
-// logged rather than turned into the call's error.
+// logged rather than turned into the call's error; an Assistant's write
+// had its entry written pending before it ran (auditIntent), and this
+// records its outcome there.
 func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method string, params, result json.RawMessage, perr *protocol.Error, changed bool) {
+	e := s.auditEntry(ctx, member, method, params, result, perr, changed)
+	note, _ := ctx.Value(auditNoteKey{}).(*auditNote)
+	if note == nil || note.pending == nil {
+		if e != nil {
+			s.recordAudit(ctx, e)
+		}
+		return
+	}
+	if e == nil {
+		e = note.pending
+		if perr != nil {
+			e.Code = perr.Code
+		}
+	}
+	s.finishAudit(ctx, note.pending.Seq, e)
+}
+
+// auditWrite reports whether method can change state.
+func auditWrite(method string) bool {
+	scopes, listed := connectorMethodScopes[method]
+	return (!listed || !slices.Equal(scopes, scopeRead)) && !assistantReads[method]
+}
+
+// auditIntent writes the entry of an Assistant's write before the call
+// runs, pending, so that no write of the Assistant takes effect without
+// one; auditCall records its outcome after. The pending entry already
+// names what params and the grant name, as auditEntry finds them. A
+// failed write refuses the call.
+func (s *Server) auditIntent(ctx context.Context, member domain.MemberID, method string, params json.RawMessage) *protocol.Error {
+	note, _ := ctx.Value(auditNoteKey{}).(*auditNote)
+	as, ok := s.cfg.Store.(store.AuditStore)
+	if via, _, _ := auditVia(ctx); note == nil || !ok || via != ViaAssistant || !auditWrite(method) && !auditedMethods[method] || answerReplay(method, params) {
+		return nil
+	}
+	e := s.auditEntry(ctx, member, method, params, nil, nil, false)
+	if e == nil {
+		e = &store.AuditEntry{At: time.Now(), Member: member, Via: ViaAssistant, Method: method}
+	}
+	e.Pending = true
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditTimeout)
+	defer cancel()
+	if err := as.AddAudit(ctx, e); err != nil {
+		return &protocol.Error{Code: protocol.CodeInternal, Message: "audit: " + method + " did not run: its audit entry could not be written: " + err.Error()}
+	}
+	note.pending = e
+	return nil
+}
+
+// finishedCloses reports a run.review_finished that closed what it named:
+// each session it named has its own entry (auditFinishedClose).
+func finishedCloses(method string, params json.RawMessage, perr *protocol.Error) bool {
+	if method != protocol.MethodRunReviewFinished || perr != nil {
+		return false
+	}
+	var p protocol.RunReviewFinishedParams
+	return json.Unmarshal(params, &p) == nil && len(p.Close) > 0
+}
+
+// answerReplay reports a question.answer that asks only for the result its
+// key already had: a replay sends and changes nothing, and the answer it
+// returns has its own entry.
+func answerReplay(method string, params json.RawMessage) bool {
+	if method != protocol.MethodQuestionAnswer {
+		return false
+	}
+	var p struct {
+		ReplayOnly bool `json:"replay_only"`
+	}
+	return json.Unmarshal(params, &p) == nil && p.ReplayOnly
+}
+
+func (s *Server) auditEntry(ctx context.Context, member domain.MemberID, method string, params, result json.RawMessage, perr *protocol.Error, changed bool) *store.AuditEntry {
 	// A try of a waiting launch that found no room changed nothing, and
 	// the request that asked for it was recorded.
 	if a := attemptOf(ctx); a != nil && perr != nil && scheduler.IsCapacityRefusal(a.refused) {
 		select {
 		case <-a.created:
 		default:
-			return
+			return nil
 		}
 	}
+	if answerReplay(method, params) || finishedCloses(method, params, perr) {
+		return nil
+	}
 	via, connector, client := auditVia(ctx)
-	scopes, listed := connectorMethodScopes[method]
-	write := (!listed || !slices.Equal(scopes, scopeRead)) && !assistantReads[method]
+	write := auditWrite(method)
 	note, _ := ctx.Value(auditNoteKey{}).(*auditNote)
+	connectionMethod := strings.HasPrefix(method, "connection.")
+	if connectionMethod {
+		if perr == nil {
+			switch method {
+			case protocol.MethodConnectionAdd, protocol.MethodConnectionUpdate, protocol.MethodConnectionReview, protocol.MethodConnectionReviewRequest, protocol.MethodConnectionReviewWithdraw:
+				// The store records the authority change in its transaction.
+				return nil
+			case "connection.signin.start", "connection.signin.finish", "connection.signin.token", "connection.signout":
+				var outcome struct {
+					Status  string `json:"status"`
+					Changed bool   `json:"changed"`
+				}
+				if json.Unmarshal(result, &outcome) == nil && (outcome.Status == "active" || outcome.Changed) {
+					return nil
+				}
+			}
+		}
+		params, result = nil, nil
+	}
 	if !auditedMethods[method] && (note == nil || !note.always) && (!write || via == ViaDashboard || via == ViaCLI) {
-		return
+		return nil
 	}
 	var ids struct {
 		RunID       string `json:"run_id"`
@@ -195,9 +364,12 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 	_ = json.Unmarshal(result, &res)
 	// A sign-ins file that was returned had its entry written first.
 	if method == protocol.MethodMemberSignInsExport && res.SHA256 != "" {
-		return
+		return nil
 	}
 	target := cmp.Or(res.Run.ID, res.Item.ID, ids.RunID, ids.ID, ids.LoginID)
+	if connectionMethod && note != nil {
+		target = note.connectionID
+	}
 	workspace := cmp.Or(res.Run.WorkspaceID, res.Item.WorkspaceID)
 	if note != nil && workspace == "" {
 		workspace = string(note.workspace)
@@ -241,7 +413,7 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 		if json.Unmarshal(params, &in) == nil {
 			// A sign-ins import that went ahead had its entry written first.
 			if method == protocol.MethodMemberSignInsImport && !in.DryRun && perr == nil {
-				return
+				return nil
 			}
 			sum := sha256.Sum256(in.Content)
 			target = hex.EncodeToString(sum[:])
@@ -274,7 +446,16 @@ func (s *Server) auditCall(ctx context.Context, member domain.MemberID, method s
 	if p, ok := grants.PassOf(ctx); ok && via == ViaAssistant {
 		e.Origin, e.NeedKey, e.Approval, e.GrantID, e.GrantVersion = p.Origin, p.NeedKey, store.ApprovalGrant, p.GrantID, p.GrantVersion
 	}
-	s.recordAudit(ctx, e)
+	// A call whose caller went away is still recorded as run from its card.
+	cardCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditTimeout)
+	defer cancel()
+	if card := s.dailyCardOf(cardCtx, member, method, params); card != "" {
+		e.Approval, e.CardID = store.ApprovalCard, card
+		if perr == nil && protocol.DailyFailure(result) != "" {
+			e.Code = protocol.CodeInternal
+		}
+	}
+	return e
 }
 
 // auditVia is how the call behind ctx arrived, and the connector and its
@@ -298,6 +479,20 @@ func (s *Server) RecordConnectorEvent(ctx context.Context, method string, member
 		Method: method, Target: id, Security: true})
 }
 
+// finishAudit records e as the outcome of the pending entry seq. A failure
+// leaves the entry pending, which audit.list shows as not recorded.
+func (s *Server) finishAudit(ctx context.Context, seq int64, e *store.AuditEntry) {
+	as, ok := s.cfg.Store.(store.AuditStore)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditTimeout)
+	defer cancel()
+	if err := as.FinishAudit(ctx, seq, e); err != nil {
+		slog.Error("sshd: audit outcome not recorded", "seq", seq, "member", e.Member, "method", e.Method, "code", e.Code, "error", err)
+	}
+}
+
 func (s *Server) recordAudit(ctx context.Context, e *store.AuditEntry) {
 	as, ok := s.cfg.Store.(store.AuditStore)
 	if !ok {
@@ -316,6 +511,14 @@ func clipID(id string) string {
 		return id[:auditTargetMax]
 	}
 	return id
+}
+
+// personalAudit reports whether method's audit entries are about a
+// member's own rules, memory, rule requests or setup answers, which only
+// that member lists, whatever the reader's role.
+func personalAudit(method string) bool {
+	return strings.HasPrefix(method, "assistant.memory.") || strings.HasPrefix(method, "assistant.my_memory.") ||
+		method == protocol.MethodAssistantPresent || method == protocol.MethodAssistantSetupSave
 }
 
 func (s *Server) auditList(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
@@ -388,7 +591,7 @@ func (s *Server) auditList(ctx context.Context, member domain.MemberID, raw json
 			return nil, rpcError(err)
 		}
 		for _, e := range page {
-			if len(entries) < limit && shows(e) {
+			if len(entries) < limit && (e.Member == member || !personalAudit(e.Method)) && shows(e) {
 				entries = append(entries, e)
 			}
 		}
@@ -402,7 +605,10 @@ func (s *Server) auditList(ctx context.Context, member domain.MemberID, raw json
 		w := protocol.AuditEntry{Seq: e.Seq, At: e.At.UTC().Format(time.RFC3339), MemberID: string(e.Member), Via: e.Via,
 			ConnectorID: e.ConnectorID, Client: e.Client, Method: e.Method, WorkspaceID: e.WorkspaceID, Target: e.Target,
 			Outcome: "ok", Code: e.Code, Security: e.Security}
-		if e.Code != 0 {
+		switch {
+		case e.Pending:
+			w.Outcome = protocol.AuditOutcomeNotRecorded
+		case e.Code != 0:
 			w.Outcome = "error"
 		}
 		// Entries recorded before an unknown question's entry named no

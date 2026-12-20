@@ -19,6 +19,10 @@ type helper interface {
 	// the connection as a process; errors.ErrUnsupported reports a helper
 	// from before the call.
 	Connect(ctx context.Context, id, path string) (process, error)
+	// ConnectHelper is Connect to a socket as the session helper ref
+	// names sees it; errors.ErrUnsupported reports a guest that reaches no
+	// socket of one.
+	ConnectHelper(ctx context.Context, ref guest.HelperRef, id, path string) (process, error)
 	Stats(context.Context) (guest.Stats, error)
 	SyncClock(context.Context, time.Time) error
 	PowerOff(context.Context) error
@@ -29,6 +33,9 @@ type helper interface {
 	Flush(context.Context) error
 	CacheUse(context.Context) (guest.CacheUse, error)
 	TrimCache(ctx context.Context, keepBytes uint64) error
+	// DiskBudget fails with errors.ErrUnsupported from a helper from
+	// before the call.
+	DiskBudget(ctx context.Context, limit, used int64) error
 	StartBrowser(context.Context, guest.BrowserSpec) error
 	PauseBrowser(ctx context.Context, paused bool) error
 	StopBrowser(context.Context) error
@@ -64,6 +71,14 @@ func (c guestClient) Spawn(ctx context.Context, spec guest.ProcessSpec) (process
 
 func (c guestClient) Connect(ctx context.Context, id, path string) (process, error) {
 	p, err := c.Client.Connect(ctx, id, path)
+	if err != nil {
+		return nil, err
+	}
+	return guestProcess{p}, nil
+}
+
+func (c guestClient) ConnectHelper(ctx context.Context, ref guest.HelperRef, id, path string) (process, error) {
+	p, err := c.Client.ConnectHelper(ctx, ref, id, path)
 	if err != nil {
 		return nil, err
 	}

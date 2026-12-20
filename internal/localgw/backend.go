@@ -291,6 +291,8 @@ func callBound(method string) time.Duration {
 		return protocol.AgentLoginSignInOpenWithin + protocol.AgentLoginSignInProvision + protocol.AgentLoginSignInTimeout + callTimeout
 	case protocol.MethodAgentLoginCancel:
 		return protocol.AgentLoginCancelWait + callTimeout
+	case protocol.MethodAssistantReset:
+		return protocol.AssistantMemoryFlushTimeout + callTimeout
 	case protocol.MethodRunRepublish:
 		return protocol.RunRepublishTimeout + callTimeout
 	}
@@ -461,6 +463,15 @@ func linkKey(cfg cli.Config) string {
 // gateway_link names the link of the connection it would go out on: a relink
 // after the dialog opened could otherwise send it to another server.
 func checkBinding(method string, params json.RawMessage, cfg cli.Config) *protocol.Error {
+	if strings.HasPrefix(method, "connection.") {
+		var p struct {
+			GatewayLink string `json:"gateway_link"`
+		}
+		if !protocol.ConnectionObject(params) || json.Unmarshal(params, &p) != nil || p.GatewayLink != linkKey(cfg) {
+			return linkChanged()
+		}
+		return nil
+	}
 	if method != protocol.MethodMemberSignInsImport && method != protocol.MethodMemberSignInsExport && method != protocol.MethodAgentLoginAPIKey {
 		return nil
 	}
@@ -527,6 +538,7 @@ var noReplay = map[string]bool{
 	protocol.MethodRunResume:             true,
 	protocol.MethodRunConversation:       true,
 	protocol.MethodRunRelaunch:           true,
+	protocol.MethodRunRestoreBranch:      true,
 	protocol.MethodRunRoomTakeBack:       true,
 	protocol.MethodRunHandoff:            true,
 	protocol.MethodRunSubscriptionSwitch: true,
@@ -552,8 +564,30 @@ var noReplay = map[string]bool{
 	protocol.MethodPreferenceAdd:    true,
 	protocol.MethodPreferenceUpdate: true,
 	protocol.MethodPreferenceDelete: true,
+	// A replay after a write that landed is refused as a conflict, or
+	// undoes a Pause or resume made since.
+	protocol.MethodAssistantLevelSet:   true,
+	protocol.MethodCeilingSet:          true,
+	protocol.MethodDelegateScopePause:  true,
+	protocol.MethodDelegateScopeResume: true,
+
+	protocol.MethodAssistantMemoryEdit:           true,
+	protocol.MethodAssistantMemoryForget:         true,
+	protocol.MethodAssistantMemoryShare:          true,
+	protocol.MethodAssistantMemoryQuarantineKeep: true,
+	protocol.MethodAssistantMemoryQuarantineDrop: true,
+	protocol.MethodAssistantMemoryUndo:           true,
+	protocol.MethodAssistantMemoryReview:         true,
+	protocol.MethodMemberRulesAdd:                true,
+	protocol.MethodMemberRulesEdit:               true,
+	protocol.MethodMemberRulesSetState:           true,
+	protocol.MethodMemberRulesUndo:               true,
+	protocol.MethodMemberRulesLiftHold:           true,
+	protocol.MethodMemberRulesRemove:             true,
+	protocol.MethodMemberRulesDismiss:            true,
 	// A replay after a write that landed answers that the preview changed.
 	protocol.MethodMemberImport: true,
+	protocol.MethodMemoryPush:   true,
 	// A replayed sign-ins import answers that the plan changed after it
 	// added the logins; a replayed export makes a second file, audit entry
 	// and notice.
@@ -622,6 +656,11 @@ var noReplay = map[string]bool{
 	protocol.MethodAssistantQueueRemove: true,
 	protocol.MethodAssistantReset:       true,
 	protocol.MethodAssistantRuleRevoke:  true,
+	protocol.MethodAssistantCarrySet:    true,
+	protocol.MethodAssistantCarryAdopt:  true,
+	protocol.MethodCarryLift:            true,
+	protocol.MethodCarryLiftUndo:        true,
+	protocol.MethodAssistantSetupSave:   true,
 
 	protocol.MethodPushUnsubscribe:   true,
 	protocol.MethodPushTest:          true,
@@ -644,7 +683,7 @@ var noReplay = map[string]bool{
 // Call redials and retries once on a transport failure, except for methods
 // that may have committed a mutation before the response was lost.
 func (b *sshBackend) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
-	replaySafe := !noReplay[method] && !strings.HasPrefix(method, "dev.") && !strings.HasPrefix(method, "run.git.") && !strings.HasPrefix(method, "run.pr.")
+	replaySafe := !strings.HasPrefix(method, "connection.") && !noReplay[method] && !strings.HasPrefix(method, "dev.") && !strings.HasPrefix(method, "run.git.") && !strings.HasPrefix(method, "run.pr.")
 	result, err := b.callOnce(ctx, method, params, replaySafe && keptReads[method])
 	if err == nil {
 		return result, nil
@@ -774,6 +813,18 @@ func (b *sshBackend) Forward(target string, port uint32) (io.ReadWriteCloser, er
 	})
 }
 
+func (b *sshBackend) Preview(ctx context.Context, req protocol.DevRunParams) (io.ReadWriteCloser, protocol.DevStreamResponse, error) {
+	type previewResult struct {
+		stream io.ReadWriteCloser
+		ack    protocol.DevStreamResponse
+	}
+	out, err := stream(ctx, b, func(c *cli.Conn) (previewResult, error) {
+		conn, ack, err := c.Preview(ctx, req)
+		return previewResult{conn, ack}, err
+	})
+	return out.stream, out.ack, err
+}
+
 func (b *sshBackend) BrowserFrames(ctx context.Context, req protocol.DevBrowserStreamRequest) (io.ReadCloser, error) {
 	return stream(ctx, b, func(c *cli.Conn) (io.ReadCloser, error) { return c.BrowserFrames(ctx, req) })
 }
@@ -790,7 +841,20 @@ func (b *sshBackend) Artifact(ctx context.Context, req protocol.DevArtifactDownl
 	return out.stream, out.artifact, err
 }
 
+func (b *sshBackend) ParkExport(ctx context.Context, req protocol.ParkExportRequest) (io.ReadCloser, protocol.ParkExport, error) {
+	type export struct {
+		stream io.ReadCloser
+		meta   protocol.ParkExport
+	}
+	out, err := stream(ctx, b, func(c *cli.Conn) (export, error) {
+		source, meta, err := c.ParkExport(ctx, req)
+		return export{stream: source, meta: meta}, err
+	})
+	return out.stream, out.meta, err
+}
+
 var (
+	_ webgate.ParkBackend        = (*sshBackend)(nil)
 	_ webgate.DevelopmentBackend = (*sshBackend)(nil)
 	_ webgate.ACPBackend         = (*sshBackend)(nil)
 	_ webgate.AssistantBackend   = (*sshBackend)(nil)

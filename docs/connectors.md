@@ -451,7 +451,8 @@ errors. A session's `wait_conditions` keep the parsed spec, kind,
 repository, number, target session, state, outcome, observed checks and times
 outside it; each condition's summary, detail and the errors GitHub or delivery
 returned sit under `untrusted.wait_conditions`, by id. A list row's
-`waiting_until` holds the specs still pending. Untrusted text is cut to 200 characters for titles, check names, commit
+`waiting_until` holds the specs still pending; `open_subsessions` and `waiting` are set while a
+reported success waits for its open subsessions before it reads Finished: review. Untrusted text is cut to 200 characters for titles, check names, commit
 subjects, a list row's reason or last report, and a watch notice's title and body; 300 for each pull request review or
 comment; 2000 for a conversation item;
 12000 for a diff; and 600 for everything else, such as tasks, reports,
@@ -469,11 +470,8 @@ expires after 10 minutes, then the rest oldest first. A
 rule's name, with `since`, when the server found the rule to hold, and is
 answered with `aether_message_session`; a `message-behind-turn` item's
 `answer_with` names the dashboard instead, where its turn is interrupted,
-because a message would wait behind that turn. A session whose sandbox was
-removed at its [disk limit](failure-handling.md#disk-limit-per-session) is
-a `needs-input` item answered with `aether_resume_session`, since a message
-starts no new sandbox. `aether_session_changes` lists 20 commits and up to 10 diff
-files of 6000 bytes, 12000 in all, per page, and returns `next_commits_offset`
+because a message would wait behind that turn. `aether_session_changes`
+lists 20 commits and up to 10 diff files of 6000 bytes, 12000 in all, per page, and returns `next_commits_offset`
 and `next_diff_file` for the next page, `diff_clipped_files` with the numbers of
 files cut at 6000 bytes, and `diff_truncated: true` when the server cut the diff
 before paging, so files past the cut are missing. The diff is the worktree
@@ -613,7 +611,8 @@ conversation**. One held because the session has no sandbox, or because its
 Standard agent is not running, has `cause` `sandbox` or `agent_not_running`,
 and the answer says what brings it on. `deliver_after`
 is given for a `queued` message, `delivered_at` for a `sent` one, and
-`agent_delivery` for a `sent` one or an `uncertain` one the agent took. The
+`agent_delivery` for a `sent` one (`taken` until the agent accepts
+it) or an `uncertain` one the agent took. The
 record of an `uncertain` message cannot say whether it was delivered, unless
 it has `agent_delivery: "delivered"`, whose answer says not to send it again
 while its `write` stays `unknown`, and a prompt with its text in the session's
@@ -635,9 +634,11 @@ unprotect it with aether_session_lifecycle`, and the real error under
 reason recorded only before anything is written to the agent it says to send
 it again, with a new `idempotency_key` if you passed one. For any other
 reason it says that whether the message reached the agent is unknown and to
-send it again only on your word. The same text sent again without a key
-after a refusal is a new message, as before. A repeat within 60 seconds of
-one still `queued`, or `denied` or `cancelled`, returns that message and
+send it again only on your word. A message that protecting the session
+cancelled gets the refusal's answer, which says to send it again with a new
+`idempotency_key`. The same text sent again without a key after a refusal
+or that cancellation is a new message, as before. A repeat within 60 seconds of
+one still `queued`, or `denied` or otherwise `cancelled`, returns that message and
 says to ask you before the text is sent again. A failure that leaves it unknown whether the
 write happened, such as a timeout, ends with the key to retry with.
 
@@ -812,8 +813,8 @@ it lists `publish_refusals`, each with its `branch`, `outcome`, `head`,
 `retry` (whether publishing again tries it) and `retry_reason` (why not)
 and, for a refusal, `size`, `bound` and `command`, and the error of a failed
 commit or publish or a kept checkout under `untrusted.publish_errors`, by
-branch, since a commit hook can write it. Only a person publishes them
-again, from the dashboard or `cloudfield republish`; no connector can.
+branch, since a commit hook can write it. A person publishes them again
+from the dashboard or `cloudfield republish`; no connector can.
 For a session whose agent did not restore its conversation it says none is
 open, with the agent's error under `untrusted.conversation_error`, and
 `aether_needs_attention` lists it as `conversation`. Only a person retries
@@ -828,16 +829,16 @@ controls the session; only a person starts a new conversation
 ([When the agent exits](terminal.md#when-the-agent-exits)).
 
 For an open session with no sandbox it gives the step of a start under way,
-that the last start failed, or that Cloudfield saved its work and removed
-the sandbox at its disk limit (`sandbox.released_for` `disk`), with the
-error or the size and limit under `untrusted.sandbox_error`; nothing starts
-another until a person resumes the session, which `aether_resume_session`
-does ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
-While a release at the disk limit runs, `released_for` is already `disk`
-and it says a message waits for that Resume.
-For a measured sandbox it gives the size and the limit, and for one that
-started over the limit that it is removed only if it grows past that size;
-`disk` holds the measure's parts and time
+or that the last start failed, with the error under
+`untrusted.sandbox_error`; nothing starts another until a person resumes
+the session, which `aether_resume_session` does
+([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
+For a measured sandbox it gives the size and the limit; where the
+sandbox's writes fail at it, a VM whose guest holds the limit, that they
+fail with `No space left on device` once it is at that limit, and for one
+that started over the limit the size it may keep. `disk` holds the
+measure's parts and time, and there `disk.bound_bytes` the size at which
+writes fail
 ([Disk limit per session](failure-handling.md#disk-limit-per-session)).
 
 ### Progress evidence
@@ -940,6 +941,19 @@ for a stop without `outcome`, until the call repeats with
 affects first. A stop without `outcome` and without `acknowledge` is refused
 whether or not the session has warnings: `killing session <id> ends it
 abandoned: ...` says what a kill loses and names the pause.
+
+`aether_mark_reviewed` with `all: true` and `action: complete` is
+[Mark all complete](failure-handling.md#mark-all-complete): it completes every one of
+your own sessions in Finished: review that has no close warning, and lists
+the rest under `untrusted.warned` with their warnings. To close some of those
+anyway, call it again with `all: true`, `acknowledge: true` and their `run_id`
+values from `untrusted.warned` (such as `run-…@7@messages#1`) in `run_ids`;
+each is closed only as it was listed, and one that changed since is listed
+again. `run_ids` without `acknowledge`, or empty, is refused. If a call fails
+partway, the result lists what was closed, the sessions whose close is not
+known under `unconfirmed`, and those not tried under `not_attempted`. Without the control
+scope it does not close a live session put off for later. The Cloudfield
+Assistant does not offer `all`; it marks sessions complete one at a time.
 `acknowledge` is the caller's word that it showed them; the server keeps no
 record of a refusal and does not tie `acknowledge` to the warnings it
 returned, so a first call with `acknowledge: true` kills or closes at once.
@@ -1240,7 +1254,9 @@ device, Slack user, host or login it acted on (for an accepted merge, the absorb
 for a refused one, the proposal), and `ok` or `error` with the error code. It never holds tokens, messages or other parameters. How a call arrived
 is `connector` with the client and connector id, `assistant`, `dashboard` for
 the server-hosted dashboard, or `cli` for any SSH client, including the
-desktop app and `cfd gui`.
+desktop app and `cfd gui`. An Assistant's write is recorded before it runs;
+if its outcome was never recorded, for example because the server stopped
+during the call, the entry shows `not recorded`.
 
 ```sh
 cfd audit                                  # your entries, newest first

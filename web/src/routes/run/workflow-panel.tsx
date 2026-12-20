@@ -4,7 +4,10 @@ import { Button } from '@/components/ui/button'
 import { StatusDot } from '@/components/ui/status-dot'
 import { GitFlow } from '@/components/workflow/git-flow'
 import { WorkflowTree } from '@/components/workflow/workflow-tree'
+import { useClock } from '@/lib/clock'
+import { needsYou } from '@/lib/needs-you'
 import { headerStateName, runLabel, toneOf } from '@/lib/status'
+import { workingBranch } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { countChecks, usePullRequest } from '@/routes/diff/publish-pr'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
@@ -13,7 +16,9 @@ import { openAgent } from '@/routes/run/subagent-cards'
 import type { RunView } from '@/routes/run/views'
 import { useStore } from '@/store'
 import { SubsessionsNotice } from '@/routes/run/subsessions-notice'
-import { useChildRunFacts, useNeedsYouRuns, useRunPresentation } from '@/store/hooks'
+import { useChildRunFacts, useRunPresentation } from '@/store/hooks'
+import { useParks } from '@/store/parks'
+import { stateContextOf } from '@/store/selectors'
 import type { RunRecord } from '@/store/runs'
 import { noAgents } from '@/store/subagents'
 import { deriveRunWorkflow, runFacts, shareTree, type WorkflowNode } from '@/store/workflow'
@@ -21,9 +26,11 @@ import { deriveRunWorkflow, runFacts, shareTree, type WorkflowNode } from '@/sto
 export const workflowPanelID = 'run-workflow'
 
 function useRunWorkflow(run: RunRecord): WorkflowNode {
-  const shown = useRunPresentation(run)
+  const shown = useRunPresentation(run, 'header')
   const ids = useMemo(() => [run.id], [run.id])
-  const asks = useNeedsYouRuns(ids).has(run.id)
+  const now = useClock()
+  const condition = useStore((s) => needsYou(run, stateContextOf(s, now))?.id)
+  const asks = condition !== undefined && condition !== 'checkout-kept'
   const agents = useStore((s) => s.acpSessions[run.id]?.agents ?? noAgents)
   const childRuns = useChildRunFacts(ids)
   const previous = useRef<WorkflowNode | undefined>(undefined)
@@ -36,10 +43,10 @@ function useRunWorkflow(run: RunRecord): WorkflowNode {
 
 export function WorkflowChip({ run, open, onToggle }: { run: RunRecord; open: boolean; onToggle: (opener: HTMLElement) => void }) {
   const tree = useRunWorkflow(run)
-  const shown = useRunPresentation(run)
+  const shown = useRunPresentation(run, 'header')
   const checks = usePullRequest(run, false).feedback?.checks
   const { state } = tree
-  const label = headerStateName(run, shown)
+  const label = headerStateName(run, shown, useParks(run))
   const running = tree.counts?.running ?? 0
   const busy = state === 'waiting-ci' && checks && checks.length > 0
     ? `${countChecks(checks).passing} of ${checks.length} checks`
@@ -107,7 +114,7 @@ export function WorkflowPanel({ run, shown, agent, nav, onClose, onLeave, classN
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-2 [&>*]:shrink-0">
         <WorkflowTree root={tree} label="Session tree" onSelect={select} />
         <SubsessionsNotice run={run} className="px-1" />
-        {run.branch && !shown.includes('changes') && <GitFlow runId={run.id} compact go={nav.go} />}
+        {workingBranch(run) && !shown.includes('changes') && <GitFlow runId={run.id} compact go={nav.go} />}
       </div>
     </div>
   )

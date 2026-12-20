@@ -36,7 +36,7 @@ func (s *Scheduler) launchRun(ctx context.Context, workspace domain.WorkspaceID,
 	case opts.Base != nil:
 		base = *opts.Base
 	case opts.FromCommit != "":
-		base = domain.LaunchBase{Commit: opts.FromCommit, Branch: opts.FromBranch, Source: "run", CheckedAt: time.Now().UTC()}
+		base = domain.LaunchBase{Commit: opts.FromCommit, Branch: opts.FromBranch, Source: domain.BaseFromRun, CheckedAt: time.Now().UTC()}
 	default:
 		base, err = captureBase(ctx, bases, workspace, opts.CachedBase)
 	}
@@ -65,10 +65,13 @@ func (s *Scheduler) launchRun(ctx context.Context, workspace domain.WorkspaceID,
 		PromptPolicy:    prompts,
 		Limits:          opts.Limits,
 		Via:             domain.ViaFrom(ctx),
+		InPerson:        domain.InPersonFrom(ctx),
 		ACP:             acp,
 		Status:          domain.RunQueued,
 		BaseCommit:      base.Commit,
 		BaseBranch:      base.Branch,
+		WorkingBranch:   base.WorkingBranch,
+		StartPR:         base.StartPR,
 		BaseSource:      source,
 		BaseCheckedAt:   base.CheckedAt,
 		Fallback:        opts.Fallback,
@@ -87,13 +90,17 @@ func (s *Scheduler) launchRun(ctx context.Context, workspace domain.WorkspaceID,
 // anything of the session exists, and returns opts with the name as run's
 // repository takes it. A blank name lets the server name the branch.
 func (s *Scheduler) launchBranch(ctx context.Context, run *domain.Run, opts domain.LaunchOptions) (domain.LaunchOptions, error) {
+	if run.WorkingBranch != "" {
+		run.BranchSource = domain.BranchLaunch
+		return opts, nil
+	}
 	if strings.TrimSpace(opts.Branch) == "" {
 		opts.Branch = ""
 		return opts, nil
 	}
 	branch, err := s.cfg.Git.CheckLaunchBranch(ctx, run.WorkspaceID, run.BaseBranch, opts.Branch)
 	if err != nil {
-		return opts, branchNameError(err)
+		return opts, launchBranchError(err)
 	}
 	opts.Branch, run.BranchSource = branch, domain.BranchLaunch
 	return opts, nil

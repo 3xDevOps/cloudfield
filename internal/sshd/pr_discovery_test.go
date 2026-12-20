@@ -323,7 +323,7 @@ func TestAgentPullRequestBranchesAreReadOnceAndTenASearch(t *testing.T) {
 	gh.pr = githubservice.PullRequest{HeadRef: "fix", BaseRef: "main"}
 	e := newTestEnv(t, func(c *Config) {
 		c.Services.GitHub = gh
-		c.prSearchEvery = time.Second
+		c.prSearchEvery = 10 * time.Millisecond
 	})
 	run := agentPRSession(t, e, e.member.ID, "bbbb")
 	for n := 1; n <= prBranchReadsPerSearch+2; n++ {
@@ -334,13 +334,20 @@ func TestAgentPullRequestBranchesAreReadOnceAndTenASearch(t *testing.T) {
 		t.Helper()
 		before := len(gh.searches())
 		agentReport(t, e, run)
-		eventually(t, "the search's minute to end", func() bool {
+		deadline := time.Now().Add(defaultPRSearchEvery + time.Second)
+		for {
 			e.srv.prMu.Lock()
-			defer e.srv.prMu.Unlock()
-			_, searching := e.srv.prSearched[run.ID]
-			return !searching && len(gh.searches()) > before
-		})
-		return gh.searches()[before:]
+			again, searching := e.srv.prSearched[run.ID]
+			reads := gh.searches()
+			e.srv.prMu.Unlock()
+			if !searching && len(reads) > before {
+				return reads[before:]
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("waiting for the search to finish: searching %t, again %t, reads before %d, all reads %q", searching, again, before, reads)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
 	reads := func(numbers ...int) []string {
 		out := []string{fmt.Sprintf("search %s %s", e.member.ID, run.ID)}

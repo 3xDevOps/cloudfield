@@ -138,8 +138,15 @@ func (s *Scheduler) loginStamp(account domain.MemberID, agent string, profile ha
 // and everyone the account is shared with reads this.
 func (s *Scheduler) loginRefused(account domain.Account, agent, stamp string, cause error) {
 	message := "Authentication required"
-	if refused := (*acp.RequestError)(nil); errors.As(cause, &refused) && refused.Message != "" {
-		message = refused.Message
+	if refused := (*acp.RequestError)(nil); errors.As(cause, &refused) {
+		// A stale local profile says nothing about the account's current
+		// login. Its error (including the path) belongs to this session only.
+		if refused.Code != acp.NewAuthRequired(nil).Code {
+			return
+		}
+		if refused.Message != "" {
+			message = refused.Message
+		}
 	}
 	if runes := []rune(message); len(runes) > maxExitDetail {
 		message = string(runes[:maxExitDetail-3]) + "..."
@@ -196,9 +203,9 @@ func (s *Scheduler) workspaceVariables(ctx context.Context, workspace domain.Wor
 	return explicitEnvironment(profile, ws, secrets)
 }
 
-// signInKeys are the variables that sign agent in, in mode, whatever its
+// SignInKeys are the variables that sign agent in, in mode, whatever its
 // login, as the installed agent names them.
-func signInKeys(agent string, mode domain.LaunchMode) []string {
+func SignInKeys(agent string, mode domain.LaunchMode) []string {
 	switch {
 	case agent == "claude":
 		return []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID",
@@ -220,7 +227,7 @@ func signsIn(env map[string]string, agent string, mode domain.LaunchMode) bool {
 // when it is 1, true, yes or on, in any case, and signs in by workload
 // identity federation only when both its rule and its organization are set.
 func signingKey(env map[string]string, agent string, mode domain.LaunchMode) string {
-	keys := signInKeys(agent, mode)
+	keys := SignInKeys(agent, mode)
 	if i := slices.IndexFunc(keys, func(key string) bool {
 		switch {
 		case strings.HasPrefix(key, "CLAUDE_CODE_USE_"):
@@ -251,7 +258,7 @@ func EnvironmentPays(login domain.LoginID, payer string) error {
 // file. Empty when nothing does.
 func (s *Scheduler) loginPayer(ctx context.Context, workspace domain.WorkspaceID, home domain.MemberID, agent string, profile harness.Profile, mode domain.LaunchMode) (string, error) {
 	var env map[string]string
-	if signInKeys(agent, mode) != nil {
+	if SignInKeys(agent, mode) != nil {
 		var err error
 		if env, err = s.workspaceVariables(ctx, workspace, profile); err != nil {
 			return "", err
@@ -332,6 +339,9 @@ type runLogin struct {
 	profile harness.Profile
 	// name is the added login's, empty for the default login.
 	name string
+	// A session can outlive the subscription it borrowed. Its turns say
+	// nothing about a Console sign-in in the owner's home.
+	shareProblem string
 	// fileProblem is loginFileProblem's answer and stamp the login files'.
 	fileProblem string
 	stamp       string
@@ -364,6 +374,14 @@ func (s *Scheduler) runLogin(ctx context.Context, runID domain.RunID) runLogin {
 		if login.stamp, err = s.loginStamp(login.account.Member, login.agent, login.profile); err != nil {
 			return runLogin{}
 		}
+		if login.agent == "claude" && run.HomeMember() != login.account.Member && s.cfg.Homes != nil {
+			if _, err := s.accountLogins(ctx, login.account.Member, login.profile); err != nil {
+				return runLogin{shareProblem: err.Error()}
+			}
+			if login.fileProblem != "" {
+				return runLogin{shareProblem: "the shared Claude Code subscription is signed out: " + login.fileProblem}
+			}
+		}
 	}
 	login.known, login.owner, login.label = true, s.memberName(ctx, login.account.Member), cmp.Or(login.profile.Label(), run.Harness)
 	return login
@@ -387,6 +405,9 @@ const (
 // sign-in and returns what follows the refusal in the run's reason, whose
 // length cap keeps its end: whose login it is and where they sign in again.
 func (s *Scheduler) loginRefusedAdvice(login runLogin, cause error, how refusedHow) string {
+	if login.shareProblem != "" {
+		return login.shareProblem
+	}
 	if !login.known {
 		switch how {
 		case refusedRestarting:

@@ -118,7 +118,7 @@ func (s *needSink) Need(_ context.Context, _ *domain.Run, n push.Need) error {
 	return nil
 }
 
-func (s *needSink) Clear(context.Context, domain.RunID) error {
+func (s *needSink) Clear(context.Context, domain.RunID, string) error {
 	s.heard <- "clear"
 	return nil
 }
@@ -146,6 +146,12 @@ func (s *needSink) expect(t *testing.T, want string) {
 
 func startPush(t *testing.T, e *testEnv) *needSink {
 	t.Helper()
+	return startPushOn(t, e, e.sched)
+}
+
+// startPushOn is startPush reading runs' requests.
+func startPushOn(t *testing.T, e *testEnv, runs push.Runs) *needSink {
+	t.Helper()
 	costs, err := cost.New(cost.Config{Store: e.db, Bus: e.bus})
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +160,7 @@ func startPush(t *testing.T, e *testEnv) *needSink {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = costs.Close() })
-	svc, err := push.New(push.Config{Store: storetest.Unscoped{DB: e.db}, Bus: e.bus, Runs: e.sched, Budgets: costs,
+	svc, err := push.New(push.Config{Store: storetest.Unscoped{DB: e.db}, Bus: e.bus, Runs: runs, Budgets: costs,
 		KeyPath: filepath.Join(t.TempDir(), "vapid_key.pem"), Quiet: time.Millisecond})
 	if err != nil {
 		t.Fatal(err)

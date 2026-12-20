@@ -218,6 +218,18 @@ func replaceFile(dir, name string, body []byte) error {
 	return nil
 }
 
+// TempFile reports whether name is one replaceFile gives a file of a
+// session directory until it has it whole: a server that stops in between
+// leaves the file there. A reader of the directory passes such a name over.
+func TempFile(name string) bool {
+	rest, dotted := strings.CutPrefix(name, ".")
+	i := strings.LastIndexByte(rest, '-')
+	if !dotted || i < 1 || i == len(rest)-1 {
+		return false
+	}
+	return strings.Trim(rest[i+1:], "0123456789") == ""
+}
+
 // Release stops the run's listeners, removes its coordination directory, and
 // retires only that run's inbox. Outbound rows remain durable for peers that
 // still need to read them. Idempotent, and safe for a run never provisioned.
@@ -553,6 +565,14 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 		if resp.Error = s.refuseIsolated(ctx, run, req.Method); resp.Error != nil {
 			return resp
 		}
+		if resp.Error = s.refuseCarriedMail(ctx, run, req); resp.Error != nil {
+			return resp
+		}
+	}
+	text, served := socketMethods[req.Method]
+	if !served {
+		resp.Error = &protocol.Error{Code: protocol.CodeMethodNotFound, Message: "method not found: " + req.Method}
+		return resp
 	}
 	switch req.Method {
 	case protocol.MethodCoordStatus:
@@ -634,6 +654,24 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 			return resp
 		}
 		result, rpcErr = s.NameBranch(ctx, run, p)
+	case protocol.MethodRunSize:
+		result, rpcErr = s.Size(ctx, run)
+	case protocol.MethodRunCopyAdd:
+		p, perr := decodeParams[protocol.RunCopyAddParams](req.Method, req.Params)
+		if perr != nil {
+			resp.Error = perr
+			return resp
+		}
+		result, rpcErr = copyCall(s, run, req.Method, func(c Copies) (protocol.RunCopy, error) { return c.AddCopy(ctx, run, p) })
+	case protocol.MethodRunCopyList:
+		result, rpcErr = copyCall(s, run, req.Method, func(c Copies) (protocol.RunCopyListResult, error) { return c.ListCopies(ctx, run) })
+	case protocol.MethodRunCopyRemove:
+		p, perr := decodeParams[protocol.RunCopyRemoveParams](req.Method, req.Params)
+		if perr != nil {
+			resp.Error = perr
+			return resp
+		}
+		result, rpcErr = copyCall(s, run, req.Method, func(c Copies) (protocol.RunCopyRemoveResult, error) { return c.RemoveCopy(ctx, run, p) })
 	default:
 		if isMemoryMethod(req.Method) || isKnowledgeMethod(req.Method) {
 			result, rpcErr = s.handleMemory(ctx, run, req.Method, req.Params)
@@ -641,10 +679,15 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 			result, rpcErr = s.handleDevelopment(ctx, run, req.Method, req.Params)
 		} else if isChildMethod(req.Method) {
 			result, rpcErr = s.handleChild(ctx, run, req.Method, req.Params)
+		} else if isCarryMethod(req.Method) {
+			result, rpcErr = s.handleCarry(ctx, run, req.Method, req.Params)
 		} else {
 			resp.Error = &protocol.Error{Code: protocol.CodeMethodNotFound, Message: "method not found: " + req.Method}
 			return resp
 		}
+	}
+	if rpcErr == nil && text.project != nil {
+		result, rpcErr = s.readResult(ctx, run, req.Method, text, result)
 	}
 	if rpcErr != nil {
 		resp.Error = rpcError(req.Method, rpcErr)
@@ -703,23 +746,23 @@ func (s *Service) handleDevelopment(ctx context.Context, run domain.RunID, metho
 	return result, rpcError(method, err)
 }
 
+// developmentMethods is the run socket's development allowlist.
+var developmentMethods = []string{
+	protocol.MethodDevTerminalList, protocol.MethodDevTerminalStart,
+	protocol.MethodDevTerminalOutput, protocol.MethodDevTerminalScreen,
+	protocol.MethodDevTerminalScreenshot, protocol.MethodDevTerminalInput,
+	protocol.MethodDevTerminalResize, protocol.MethodDevTerminalWait, protocol.MethodDevTerminalStop,
+	protocol.MethodDevBrowserStatus, protocol.MethodDevBrowserOpen, protocol.MethodDevBrowserPages,
+	protocol.MethodDevBrowserNavigate, protocol.MethodDevBrowserSnapshot, protocol.MethodDevBrowserInspect, protocol.MethodDevBrowserAction,
+	protocol.MethodDevBrowserScreenshot, protocol.MethodDevBrowserViewport, protocol.MethodDevBrowserWait,
+	protocol.MethodDevBrowserConsole, protocol.MethodDevBrowserNetwork, protocol.MethodDevBrowserReset,
+	protocol.MethodDevBrowserClose, protocol.MethodDevControlStatus, protocol.MethodDevControlAcquire,
+	protocol.MethodDevControlRelease, protocol.MethodDevArtifactList, protocol.MethodDevArtifactGet,
+	protocol.MethodDevArtifactDelete, protocol.MethodDevArtifactRetain,
+}
+
 func isDevelopmentMethod(method string) bool {
-	switch method {
-	case protocol.MethodDevTerminalList, protocol.MethodDevTerminalStart,
-		protocol.MethodDevTerminalOutput, protocol.MethodDevTerminalScreen,
-		protocol.MethodDevTerminalScreenshot, protocol.MethodDevTerminalInput,
-		protocol.MethodDevTerminalResize, protocol.MethodDevTerminalWait, protocol.MethodDevTerminalStop,
-		protocol.MethodDevBrowserStatus, protocol.MethodDevBrowserOpen, protocol.MethodDevBrowserPages,
-		protocol.MethodDevBrowserNavigate, protocol.MethodDevBrowserSnapshot, protocol.MethodDevBrowserInspect, protocol.MethodDevBrowserAction,
-		protocol.MethodDevBrowserScreenshot, protocol.MethodDevBrowserViewport, protocol.MethodDevBrowserWait,
-		protocol.MethodDevBrowserConsole, protocol.MethodDevBrowserNetwork, protocol.MethodDevBrowserReset,
-		protocol.MethodDevBrowserClose, protocol.MethodDevControlStatus, protocol.MethodDevControlAcquire,
-		protocol.MethodDevControlRelease, protocol.MethodDevArtifactList, protocol.MethodDevArtifactGet,
-		protocol.MethodDevArtifactDelete, protocol.MethodDevArtifactRetain:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(developmentMethods, method)
 }
 
 // leavesRun reports whether method writes somewhere other runs read:

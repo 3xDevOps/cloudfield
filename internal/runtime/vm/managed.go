@@ -22,7 +22,12 @@ import (
 // startManagedExec runs the staged dev-exec supervisor through the helper,
 // as the Docker runtime runs it through docker exec: it waits for a claim
 // before it starts the command, so a lost reply cannot orphan the command.
-func (e *engine) startManagedExec(ctx context.Context, key string, spec runtime.ExecSpec, tty bool) (_ runtime.ManagedExec, resultErr error) {
+func (e *engine) startManagedExec(ctx context.Context, key string, spec runtime.ExecSpec, tty bool) (runtime.ManagedExec, error) {
+	return e.startExecIn(ctx, execPlace{key: key, id: runtime.ID(idPrefix + key)}, spec, tty)
+}
+
+func (e *engine) startExecIn(ctx context.Context, place execPlace, spec runtime.ExecSpec, tty bool) (_ runtime.ManagedExec, resultErr error) {
+	key := place.key
 	if spec.CreationKey == "" || len(spec.CreationKey) > 1024 || strings.ContainsRune(spec.CreationKey, 0) {
 		return nil, errors.New("runtime: valid single-use execution creation key is required")
 	}
@@ -61,15 +66,15 @@ func (e *engine) startManagedExec(ctx context.Context, key string, spec runtime.
 		}
 	}
 	argv := append([]string{coordtransport.CLIPath, devexec.Command, mode, spec.CreationKey, claim}, spec.Argv...)
-	execID, p, att, err := e.spawnManaged(ctx, key, "managed", guest.ProcessSpec{Argv: argv, Env: env, User: spec.User, Dir: spec.WorkingDir, TTY: size, Lossless: spec.Lossless || !tty})
+	execID, p, att, err := e.spawnManaged(ctx, key, "managed", guest.ProcessSpec{Argv: argv, Env: env, User: spec.User, Dir: spec.WorkingDir, TTY: size, Lossless: spec.Lossless || !tty, Helper: place.helper})
 	if err != nil {
 		return nil, fmt.Errorf("runtime: create managed execution: %w", err)
 	}
 	if !tty {
 		att = newPipeAttachment(e, key, p, att, spec.Lossless)
 	}
-	m := &managedExec{engine: e, key: key, tty: tty, proc: p, attachment: att, identity: runtime.ExecIdentity{
-		ContainerID: runtime.ID(idPrefix + key), ExecID: execID, CreationKey: spec.CreationKey, ClaimToken: claim, User: spec.User,
+	m := &managedExec{engine: e, key: key, helper: place.helper, tty: tty, proc: p, attachment: att, identity: runtime.ExecIdentity{
+		ContainerID: place.id, ExecID: execID, CreationKey: spec.CreationKey, ClaimToken: claim, User: spec.User,
 	}}
 	published := false
 	defer func() {
@@ -87,6 +92,14 @@ func (e *engine) startManagedExec(ctx context.Context, key string, spec runtime.
 			resultErr = errors.Join(resultErr, fmt.Errorf("runtime: cancelled execution cleanup: %w", stopErr))
 		}
 	}()
+	if spec.Created != nil {
+		if _, err := m.control(ctx, "claim", 0); err != nil {
+			return nil, err
+		}
+		if err := spec.Created(m.identity); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := m.control(ctx, "start", 0); err != nil {
 		return nil, err
 	}
@@ -101,6 +114,11 @@ func (e *engine) startManagedExec(ctx context.Context, key string, spec runtime.
 // execution has no attachment: callers reach a recovered command through its
 // keeper.
 func (e *engine) recoverExec(ctx context.Context, key string, identity runtime.ExecIdentity) (runtime.ManagedExec, error) {
+	return e.recoverExecIn(ctx, execPlace{key: key}, identity)
+}
+
+func (e *engine) recoverExecIn(ctx context.Context, place execPlace, identity runtime.ExecIdentity) (runtime.ManagedExec, error) {
+	key := place.key
 	if identity.ExecID == "" || identity.CreationKey == "" || identity.ClaimToken == "" {
 		return nil, fmt.Errorf("%w: incomplete identity", runtime.ErrExecUnavailable)
 	}
@@ -119,7 +137,7 @@ func (e *engine) recoverExec(ctx context.Context, key string, identity runtime.E
 		return nil, fmt.Errorf("%w: %w", runtime.ErrExecUnavailable, err)
 	}
 	p := h.Process(identity.ExecID)
-	m := &managedExec{engine: e, key: key, proc: p, identity: identity}
+	m := &managedExec{engine: e, key: key, helper: place.helper, proc: p, identity: identity}
 	_, err = p.Status(ctx)
 	if errors.Is(err, guest.ErrNotFound) {
 		if _, err = m.final(ctx); err != nil {
@@ -137,8 +155,11 @@ func (e *engine) recoverExec(ctx context.Context, key string, identity runtime.E
 }
 
 type managedExec struct {
-	engine   *engine
-	key      string
+	engine *engine
+	key    string
+	// helper, when its Run is set, is the helper beside key's session the
+	// command runs in.
+	helper   guest.HelperRef
 	tty      bool
 	proc     process
 	identity runtime.ExecIdentity
@@ -190,7 +211,7 @@ func (m *managedExec) controlSocket(ctx context.Context, action string, grace ti
 func (m *managedExec) askSocket(ctx context.Context, h helper, action string, grace time.Duration) (devexec.State, error) {
 	request := devexec.Request{Action: action, ExecID: m.identity.ExecID, ClaimToken: m.identity.ClaimToken, GraceMillis: grace.Milliseconds()}
 	for {
-		conn, err := connect(ctx, m.engine, m.key, h, devexec.ControlSocket(m.identity.CreationKey))
+		conn, err := connect(ctx, m.engine, execPlace{key: m.key, helper: m.helper}, h, devexec.ControlSocket(m.identity.CreationKey))
 		if err == nil {
 			state, exchangeErr := devexec.Exchange(ctx, conn, m.identity.CreationKey, request)
 			_ = conn.Close()
@@ -221,7 +242,7 @@ func (m *managedExec) control(ctx context.Context, action string, grace time.Dur
 		return state, err
 	}
 	_, p, att, err := m.engine.spawnManaged(ctx, m.key, "control", guest.ProcessSpec{
-		Argv: runtime.ExecControlArgv(m.identity, action, grace), User: m.identity.User, Lossless: true,
+		Argv: runtime.ExecControlArgv(m.identity, action, grace), User: m.identity.User, Lossless: true, Helper: m.helper,
 	})
 	if err != nil {
 		return devexec.State{}, fmt.Errorf("%w: helper %s: %w", runtime.ErrExecUnavailable, action, err)

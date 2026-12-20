@@ -8,9 +8,11 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/mirror"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 type extraCapture struct {
@@ -56,12 +58,26 @@ func (s *Scheduler) captureExtras(ctx context.Context, bases BaseCapture, repos 
 	return captured, nil
 }
 
+// A PR head can have the very same name as the upstream default branch.
+// Don't give Git a default push destination for it unless the workspace
+// already points at the head repository. Let the user choose a remote.
+func checkoutOrigin(run *domain.Run, ws *domain.Workspace, confined bool) string {
+	if pr := run.StartPR; pr != nil && !confined {
+		repo, ok := carry.GitHubRepository(ws.Origin)
+		if !ok || !protocol.SameRepository(repo, pr.HeadRepository) {
+			return gitengine.NoCheckoutOrigin
+		}
+	}
+	return carry.Origin(ws, confined)
+}
+
 // createCheckouts removes the checkouts it made, and the branches they made, when any fails, so a refused launch leaves none.
 // A non-empty named is the primary checkout's branch, as a person gave it.
 func (s *Scheduler) createCheckouts(ctx context.Context, run *domain.Run, ws *domain.Workspace, named string) (checkout, branch string, err error) {
 	// On a server that is not root, sessions run as the server's own user, so
 	// isolated checkouts get their own object copy too.
 	copyObjects := run.Permission != domain.PermissionIsolated || serverUnprivileged
+	confined := s.sandboxConfined(run.ID)
 	errs := make([]error, 1+len(run.Extras))
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -69,18 +85,26 @@ func (s *Scheduler) createCheckouts(ctx context.Context, run *domain.Run, ws *do
 			checkout, branch, errs[0] = s.cfg.Git.CreateSpareCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, ws.BranchPrefix, ws.Origin, copyObjects)
 			return
 		}
-		if named != "" {
-			checkout, branch, errs[0] = s.cfg.Git.CreateNamedRunCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, named, ws.Origin, copyObjects)
+		if run.WorkingBranch != "" {
+			if confined {
+				errs[0] = errors.New("a carried session can push only its own new branch; choose New branch instead of continuing an existing branch")
+				return
+			}
+			checkout, branch, errs[0] = s.cfg.Git.CreateContinuingCheckout(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, ws.BranchPrefix, run.WorkingBranch, checkoutOrigin(run, ws, confined), copyObjects)
 			return
 		}
-		checkout, branch, errs[0] = s.cfg.Git.CreateRunCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, ws.BranchPrefix, run.Task, ws.Origin, copyObjects)
+		if named != "" {
+			checkout, branch, errs[0] = s.cfg.Git.CreateNamedRunCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, named, carry.Origin(ws, confined), copyObjects)
+			return
+		}
+		checkout, branch, errs[0] = s.cfg.Git.CreateRunCheckoutAt(ctx, ws.ID, run.ID, run.BaseCommit, run.BaseBranch, ws.BranchPrefix, run.Task, carry.Origin(ws, confined), copyObjects)
 	})
 	for i := range run.Extras {
 		extra := &run.Extras[i]
 		wg.Go(func() {
 			extraWS, extraErr := s.cfg.Store.GetWorkspace(ctx, extra.WorkspaceID)
 			if extraErr == nil {
-				extra.Worktree, extra.Branch, extraErr = s.cfg.Git.CreateRunCheckoutAt(ctx, extra.WorkspaceID, extra.Key, extra.BaseCommit, extra.BaseBranch, extraWS.BranchPrefix, run.Task, extraWS.Origin, copyObjects)
+				extra.Worktree, extra.Branch, extraErr = s.cfg.Git.CreateRunCheckoutAt(ctx, extra.WorkspaceID, extra.Key, extra.BaseCommit, extra.BaseBranch, extraWS.BranchPrefix, run.Task, carry.Origin(extraWS, confined), copyObjects)
 			}
 			if extraErr != nil {
 				extraErr = fmt.Errorf("repo %q (workspace %s): %w", extra.Name, extra.WorkspaceID, extraErr)

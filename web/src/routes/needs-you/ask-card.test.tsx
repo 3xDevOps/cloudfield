@@ -56,6 +56,24 @@ async function showNeedsYou(items: AttentionItem[], defaulted: AttentionItem[] =
 }
 
 describe('a session\'s question in Needs you', () => {
+  it('shows what the viewer’s own Assistant recommends beside the session’s pick, by label or none', async () => {
+    const { cards } = await showNeedsYou([ask('run_a', question({ recommends: 'wait' })), ask('run_b', question({ id: 'q-2', recommends: 'none' }))])
+    const first = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))
+    expect(first.getByText('Your Assistant recommends:').textContent).toBe('Your Assistant recommends: Wait for the review')
+    const second = within(cards.getByRole('group', { name: 'session run_b: Merge #12 now?' }))
+    expect(second.getByText('Your Assistant recommends none of the options')).toBeDefined()
+    expect(first.getByRole('button', { name: 'Answer: Wait for the review Assistant’s pick' })).toBeDefined()
+    expect(second.queryByText('Assistant’s pick')).toBeNull()
+  })
+
+  it('takes a recommendation of none as the option whose own id is none', async () => {
+    const options = [{ id: 'none', label: 'Leave unchanged' }, { id: 'merge', label: 'Merge now' }]
+    const { cards } = await showNeedsYou([ask('run_a', question({ options, recommends: 'none' }))])
+    const card = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))
+    expect(card.getByText('Your Assistant recommends:').textContent).toBe('Your Assistant recommends: Leave unchanged')
+    expect(card.getByRole('button', { name: 'Answer: Leave unchanged Assistant’s pick' })).toBeDefined()
+  })
+
   it('shows the question, its pick, default and deadline, and answers with one button per option', async () => {
     const answer = vi.spyOn(api, 'questionAnswer').mockResolvedValue({ state: 'answered' })
     onTestFinished(() => answer.mockRestore())
@@ -70,6 +88,16 @@ describe('a session\'s question in Needs you', () => {
     fireEvent.click(answers.getByRole('button', { name: 'Answer: Wait for the review' }))
     await waitFor(() => expect(answer).toHaveBeenCalledWith('q-1', { option_id: 'wait' }))
     expect(await card.findByText('Answered')).toBeDefined()
+  })
+
+  it('says above its answers why the viewer\'s Assistant did not answer it alone', async () => {
+    const reason = 'Your level is Answer routine questions, so this one is yours.'
+    const { cards } = await showNeedsYou([ask('run_a', question({ not_alone: reason }))])
+    const card = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))
+    const line = card.getByText(reason)
+    const answers = card.getByRole('group', { name: 'Answers to session run_a' })
+    expect(line.compareDocumentPosition(answers) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(cards.getAllByText(reason)).toHaveLength(1)
   })
 
   it('names each answer apart from the app\'s own buttons, and wraps a long one whole on a phone', async () => {

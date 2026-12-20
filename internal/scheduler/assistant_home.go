@@ -1,17 +1,24 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 
+	"github.com/google/uuid"
+
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/signinfile"
@@ -130,6 +137,138 @@ func (s *Scheduler) prepareAssistantHome(ctx context.Context, member domain.Memb
 	return removed, nil
 }
 
+// AssistantTitler titles a session of a member's Assistant.
+type AssistantTitler interface {
+	RecordAssistantTitle(member domain.MemberID, agent, sessionID string) error
+}
+
+// StartAssistantSession opens a session of the member's Assistant as
+// acphost.Start does and titles it with titler before anything prompts it.
+// A title titler refuses closes the session.
+func StartAssistantSession(ctx context.Context, titler AssistantTitler, member domain.MemberID, agent string, r io.Reader, w io.WriteCloser, cfg acphost.Config) (*acphost.Session, error) {
+	sess, err := acphost.Start(ctx, r, w, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err = titler.RecordAssistantTitle(member, agent, sess.SessionID()); err != nil {
+		_ = sess.Close()
+		return nil, err
+	}
+	return sess, nil
+}
+
+// claudeAssistantProjects is the directory of the home where Claude Code
+// keeps the transcript of each session run in AssistantCwd: the cwd with
+// each "/" made "-".
+var claudeAssistantProjects = path.Join(".claude", "projects", strings.ReplaceAll(AssistantCwd, "/", "-"))
+
+// claudeTitleMark is in each transcript line that titles a session.
+var claudeTitleMark = []byte(`"type":"custom-title"`)
+
+// RecordAssistantTitle, with the sandbox on, titles the member's Claude Code
+// session sessionID AssistantSessionTitle in its transcript, unless a line
+// in the part of it claude-agent-sdk reads for the title has one already. claude-agent-acp adopts that title when a turn
+// ends and asks no model for one. Claude Code creates a new session's
+// transcript at its first prompt, appending to the file this one starts,
+// so it is called after session/new and before the first prompt.
+func (s *Scheduler) RecordAssistantTitle(member domain.MemberID, agent, sessionID string) error {
+	if !s.cfg.AssistantSandbox || agent != "claude" || fakeAssistant(agent) {
+		return nil
+	}
+	if id, err := uuid.Parse(sessionID); err != nil || id.String() != sessionID {
+		return fmt.Errorf("scheduler: Claude Code session %q is not a UUID", sessionID)
+	}
+	lock := s.assistantLock(member)
+	lock.Lock()
+	defer lock.Unlock()
+	root, err := os.OpenRoot(AssistantHomeDir(s.cfg.AssistantDir, member))
+	if err != nil {
+		return fmt.Errorf("scheduler: open the assistant home: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	if err = root.MkdirAll(claudeAssistantProjects, 0o700); err != nil {
+		return fmt.Errorf("scheduler: create the assistant's Claude Code projects: %w", err)
+	}
+	rel := path.Join(claudeAssistantProjects, sessionID+".jsonl")
+	notFile := fmt.Errorf("scheduler: the Claude Code transcript %s is not a regular file", rel)
+	// os.Root follows a symlink in the last element even with O_NOFOLLOW, so
+	// the entry is checked first and the open must find the same file, or
+	// create it where nothing was.
+	flag := os.O_RDWR | os.O_APPEND | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+	found, err := root.Lstat(rel)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		flag |= os.O_CREATE | os.O_EXCL
+	case err != nil:
+		return fmt.Errorf("scheduler: inspect the Claude Code transcript: %w", err)
+	case !found.Mode().IsRegular():
+		return notFile
+	}
+	f, err := root.OpenFile(rel, flag, 0o600)
+	if err != nil {
+		return fmt.Errorf("scheduler: open the Claude Code transcript: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	opened, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("scheduler: inspect the Claude Code transcript: %w", err)
+	}
+	if !opened.Mode().IsRegular() || found != nil && !os.SameFile(found, opened) {
+		return notFile
+	}
+	titled, last, err := transcriptTitled(f, opened.Size())
+	if err != nil {
+		return fmt.Errorf("scheduler: read the Claude Code transcript: %w", err)
+	}
+	if !titled {
+		var line []byte
+		line, err = json.Marshal(struct {
+			Type        string `json:"type"`
+			CustomTitle string `json:"customTitle"`
+			SessionID   string `json:"sessionId"`
+		}{"custom-title", AssistantSessionTitle, sessionID})
+		if err != nil {
+			return fmt.Errorf("scheduler: encode the session title: %w", err)
+		}
+		if last != 0 && last != '\n' {
+			line = append([]byte{'\n'}, line...)
+		}
+		if _, err = f.Write(append(line, '\n')); err != nil {
+			return fmt.Errorf("scheduler: title the Claude Code session: %w", err)
+		}
+	}
+	dirs := strings.Split(claudeAssistantProjects, "/")
+	owned := []string{rel}
+	for i := range dirs {
+		owned = append(owned, path.Join(dirs[:i+1]...))
+	}
+	if err = giveRootOwner(root, owned...); err != nil {
+		return fmt.Errorf("scheduler: hand the Claude Code transcript to the assistant's user: %w", err)
+	}
+	return nil
+}
+
+// claudeTitleWindow is how much of a transcript's start and of its end
+// claude-agent-sdk reads for the session's title.
+const claudeTitleWindow = 64 << 10
+
+// transcriptTitled reports whether the first or the last claudeTitleWindow
+// bytes of f, size bytes long, hold claudeTitleMark, and f's last byte.
+func transcriptTitled(f *os.File, size int64) (bool, byte, error) {
+	if size == 0 {
+		return false, 0, nil
+	}
+	head := make([]byte, min(size, claudeTitleWindow))
+	if _, err := f.ReadAt(head, 0); err != nil {
+		return false, 0, err
+	}
+	tail := make([]byte, len(head))
+	if _, err := f.ReadAt(tail, size-int64(len(tail))); err != nil {
+		return false, 0, err
+	}
+	return bytes.Contains(head, claudeTitleMark) || bytes.Contains(tail, claudeTitleMark), tail[len(tail)-1], nil
+}
+
 func (s *Scheduler) emptyAssistantDir(ctx context.Context, dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -208,6 +347,9 @@ func sanitizeAssistantLogin(root *os.Root, rel string, allow map[string][]string
 // made. Whose account it holds is checked at the next start. A sign-in in
 // the member's own home does not count; their runs can write it.
 func (s *Scheduler) AssistantLoginFound(member domain.MemberID, agent string) (bool, error) {
+	if fakeAssistant(agent) {
+		return true, nil
+	}
 	profile, ok := harness.Lookup(agent)
 	if !ok {
 		return false, fmt.Errorf("agent %q cannot run the assistant", agent)

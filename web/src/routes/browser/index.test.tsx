@@ -1,11 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { api } from '@/lib/api'
+import { api, ApiError, codeConflict } from '@/lib/api'
 import type { DevBrowserCloseResult, DevBrowserPage, DevControlAcquireResult, DevController } from '@/lib/types'
 import { BrowserView } from '@/routes/browser'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { useStore } from '@/store'
-import { run, workspace } from '@/test/fixtures'
+import { alice, run, serverInfo, workspace } from '@/test/fixtures'
 import { StubSocket } from '@/test/stub-socket'
 
 const surface = { kind: 'browser' as const, id: 'browser', incarnation: 'browser-1' }
@@ -179,6 +179,192 @@ describe('control', () => {
     expect(await screen.findByText('The agent is driving')).toBeDefined()
   })
 
+  it("says the Assistant is driving, whoever's Assistant it is", async () => {
+    controller = { ...peer, kind: 'assistant', control_session_id: 'card_drive' }
+    render(<BrowserView {...shared} runID="run_1" />)
+    expect(await screen.findByText('The Assistant is driving')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Take over' })).toBeDefined()
+  })
+
+  it('says the Assistant is driving at once while its step holds the page list', async () => {
+    render(<BrowserView {...shared} runID="run_1" />)
+    await ready()
+    controller = { ...peer, kind: 'assistant', control_session_id: 'card_drive' }
+    vi.mocked(api.devBrowserPages).mockImplementation(() => new Promise(() => {}))
+    act(() => poll())
+    expect(await screen.findByText('The Assistant is driving')).toBeDefined()
+  })
+
+  it('offers Take over in a Browser opened while the Assistant’s step holds the page list', async () => {
+    controller = { ...peer, kind: 'assistant', control_session_id: 'card_drive' }
+    vi.mocked(api.devBrowserPages).mockImplementation(() => new Promise(() => {}))
+    render(<BrowserView {...shared} runID="run_1" />)
+    expect(await screen.findByText('The Assistant is driving')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Take over' }))
+    await waitFor(() => expect(api.devControlAcquire).toHaveBeenCalledWith(expect.objectContaining({ surface, takeover: true, expected_generation: 9 })))
+  })
+
+  it('marks a page that is still loading, while someone else drives it', async () => {
+    controller = { ...peer, kind: 'assistant', control_session_id: 'card_drive' }
+    vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [{ ...page, loading: true }], selected_page_id: page.page_id })
+    render(<BrowserView {...shared} runID="run_1" />)
+    expect(await screen.findByRole('status', { name: 'Page loading' })).toBeDefined()
+    vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [page], selected_page_id: page.page_id })
+    act(() => poll())
+    await waitFor(() => expect(screen.queryByRole('status', { name: 'Page loading' })).toBeNull())
+  })
+
+  it('marks the page loading while the person’s own navigate loads it', async () => {
+    const load = Promise.withResolvers<{ page: DevBrowserPage }>()
+    vi.mocked(api.devBrowserNavigate).mockReturnValue(load.promise)
+    render(<BrowserView {...shared} runID="run_1" />)
+    await ready()
+    submit('localhost:8080')
+    expect(await screen.findByRole('status', { name: 'Page loading' })).toBeDefined()
+    await act(async () => { load.resolve({ page: { ...page, url: 'http://localhost:8080/', page_revision: page.page_revision + 1 } }) })
+    await waitFor(() => expect(screen.queryByRole('status', { name: 'Page loading' })).toBeNull())
+  })
+
+  it('says a takeover waits for the loading page, takes no second press, and then drives', async () => {
+    controller = { ...peer, kind: 'assistant', control_session_id: 'card_drive' }
+    vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [{ ...page, loading: true }], selected_page_id: page.page_id })
+    let land: () => void = () => {}
+    vi.mocked(api.devControlAcquire).mockImplementation((params) => new Promise((resolve) => {
+      land = () => {
+        controller = { kind: 'member', member_id: 'alice', control_session_id: params.control_session_id, control_generation: 10, connected: true, acquired_at: '2026-09-26T00:00:00Z' }
+        resolve({ surface, controller })
+      }
+    }))
+    render(<BrowserView {...shared} runID="run_1" />)
+    await screen.findByRole('status', { name: 'Page loading' })
+    fireEvent.click(screen.getByRole('button', { name: 'Take over' }))
+    const waiting = await screen.findByRole('button', { name: 'Taking over when the page finishes loading' })
+    expect(waiting.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(waiting)
+    expect(api.devControlAcquire).toHaveBeenCalledTimes(1)
+    vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [page], selected_page_id: page.page_id })
+    act(() => land())
+    expect(await screen.findByRole('img', { name: 'You are driving' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: /Taking over|Take over/ })).toBeNull()
+  })
+
+  describe('Stop steps', () => {
+    const steps = (state: 'approved' | 'running' | 'pending', runID = 'run_1', action = 'browser_steps') => ({
+      id: 'card_drive', method: 'daily.drive', summary: 'Open the login page', params: { action, run_id: runID }, created_at: '', expires_at: '', state,
+    })
+    const yours: DevController = { ...peer, kind: 'assistant', member_id: alice.id, control_session_id: 'card_drive' }
+    beforeEach(() => {
+      useStore.setState({ info: serverInfo, assistantConfirmations: [steps('running')] })
+      vi.spyOn(api, 'dailyDriveStop').mockResolvedValue({ stopped: true })
+    })
+
+    it('shows beside a takeover waiting for the page, and stops the steps of the card that holds the page', async () => {
+      controller = yours
+      vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [{ ...page, loading: true }], selected_page_id: page.page_id })
+      vi.mocked(api.devControlAcquire).mockImplementation(() => new Promise(() => {}))
+      render(<BrowserView {...shared} runID="run_1" />)
+      await screen.findByRole('status', { name: 'Page loading' })
+      fireEvent.click(screen.getByRole('button', { name: 'Take over' }))
+      await screen.findByRole('button', { name: 'Taking over when the page finishes loading' })
+      fireEvent.click(screen.getByRole('button', { name: 'Stop steps' }))
+      expect(await screen.findByText('Stopping before the next step.')).toBeDefined()
+      expect(api.dailyDriveStop).toHaveBeenCalledWith('card_drive')
+      expect(screen.getByRole('button', { name: 'Stop steps' }).getAttribute('aria-disabled')).toBe('true')
+    })
+
+    /** Take over pressed while the page loads, then Stop steps; the takeover is refused as stale once `then` holds the page. */
+    async function stopThenStale(then: DevController | null) {
+      controller = yours
+      vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [{ ...page, loading: true }], selected_page_id: page.page_id })
+      const acquired = vi.mocked(api.devControlAcquire).getMockImplementation()!
+      let refuse: () => void = () => {}
+      vi.mocked(api.devControlAcquire).mockImplementationOnce(() => new Promise((_, reject) => {
+        refuse = () => {
+          controller = then
+          reject(new ApiError(409, 'dev.control.acquire: control: stale lease', codeConflict))
+        }
+      })).mockImplementation(acquired)
+      render(<BrowserView {...shared} runID="run_1" />)
+      await screen.findByRole('status', { name: 'Page loading' })
+      fireEvent.click(screen.getByRole('button', { name: 'Take over' }))
+      await screen.findByRole('button', { name: 'Taking over when the page finishes loading' })
+      fireEvent.click(screen.getByRole('button', { name: 'Stop steps' }))
+      expect(await screen.findByText('Stopping before the next step.')).toBeDefined()
+      vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [page], selected_page_id: page.page_id })
+      await act(async () => refuse())
+    }
+
+    it('a takeover waiting when Stop steps frees the page takes it, and Stop steps still says what it did', async () => {
+      await stopThenStale(null)
+      expect(await screen.findByRole('img', { name: 'You are driving' })).toBeDefined()
+      expect(api.devControlAcquire).toHaveBeenLastCalledWith(expect.objectContaining({ takeover: false, expected_generation: 0 }))
+      expect(screen.getByText('Stopping before the next step.')).toBeDefined()
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('a takeover refused because another member took the page names them and offers Take over again', async () => {
+      await stopThenStale({ ...peer, control_generation: 11 })
+      expect(await screen.findByText('Pat is driving')).toBeDefined()
+      expect(screen.getByRole('button', { name: 'Take over' }).getAttribute('aria-disabled')).toBeNull()
+      expect(screen.getByText('Stopping before the next step.')).toBeDefined()
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(api.devControlAcquire).toHaveBeenCalledTimes(1)
+    })
+
+    it('a takeover refused because the Assistant holds the page again shows it driving, with Take over', async () => {
+      await stopThenStale({ ...yours, control_generation: 12 })
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Take over' }).getAttribute('aria-disabled')).toBeNull())
+      expect(screen.getByText('The Assistant is driving')).toBeDefined()
+      expect(screen.getByText('Stopping before the next step.')).toBeDefined()
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(api.devControlAcquire).toHaveBeenCalledTimes(1)
+    })
+
+    it('says what Stop steps did until its card ends', async () => {
+      controller = yours
+      render(<BrowserView {...shared} runID="run_1" />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Stop steps' }))
+      expect(await screen.findByText('Stopping before the next step.')).toBeDefined()
+      act(() => useStore.setState({ assistantConfirmations: [] }))
+      expect(screen.queryByText('Stopping before the next step.')).toBeNull()
+    })
+
+    it("shows the server's refusal", async () => {
+      controller = yours
+      vi.mocked(api.dailyDriveStop).mockRejectedValue(new Error("daily.drive.stop: only you press a card's Stop steps, in the Cloudfield app"))
+      render(<BrowserView {...shared} runID="run_1" />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Stop steps' }))
+      expect((await screen.findByRole('alert')).textContent).toContain("daily.drive.stop: only you press a card's Stop steps, in the Cloudfield app")
+    })
+
+    it("is not offered for another member's Assistant", async () => {
+      controller = { ...peer, kind: 'assistant', control_session_id: 'card_drive' }
+      render(<BrowserView {...shared} runID="run_1" />)
+      expect(await screen.findByRole('button', { name: 'Take over' })).toBeDefined()
+      expect(screen.queryByRole('button', { name: 'Stop steps' })).toBeNull()
+    })
+
+    it('is not offered without a card running browser steps on this session', async () => {
+      controller = yours
+      for (const card of [steps('pending'), steps('running', 'run_other'), steps('running', 'run_1', 'terminal_steps')]) {
+        useStore.setState({ assistantConfirmations: [card] })
+        const view = render(<BrowserView {...shared} runID="run_1" />)
+        expect(await screen.findByRole('button', { name: 'Take over' })).toBeDefined()
+        expect(screen.queryByRole('button', { name: 'Stop steps' })).toBeNull()
+        view.unmount()
+      }
+    })
+  })
+
+  it('says the Assistant is driving at once while its step holds the browser status', async () => {
+    render(<BrowserView {...shared} runID="run_1" />)
+    await ready()
+    controller = { ...peer, kind: 'assistant', control_session_id: 'card_drive' }
+    vi.mocked(api.devBrowserStatus).mockImplementation(() => new Promise(() => {}))
+    act(() => poll())
+    expect(await screen.findByText('The Assistant is driving')).toBeDefined()
+  })
+
   it('gives the lease up on window blur and takes it back with the next action', async () => {
     const view = render(<BrowserView {...shared} runID="run_1" />)
     await ready()
@@ -222,6 +408,45 @@ describe('control', () => {
     await waitFor(() => expect(api.devBrowserNavigate).toHaveBeenCalledWith(expect.objectContaining({ direction: 'back' })))
     expect(api.devControlAcquire).toHaveBeenCalledTimes(2)
     composer.remove()
+  })
+
+  it('gives the lease up when focus lands in the Assistant, also as a dialog, but not in another dialog or menu', async () => {
+    const other = document.body.appendChild(document.createElement('div'))
+    other.setAttribute('role', 'dialog')
+    const otherButton = other.appendChild(document.createElement('button'))
+    const menu = document.body.appendChild(document.createElement('div'))
+    menu.setAttribute('role', 'menu')
+    const menuButton = menu.appendChild(document.createElement('button'))
+    const sheet = document.body.appendChild(document.createElement('div'))
+    sheet.id = 'assistant'
+    sheet.setAttribute('role', 'dialog')
+    const approve = sheet.appendChild(document.createElement('button'))
+    render(<BrowserView {...shared} runID="run_1" />)
+    await ready()
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
+    await screen.findByRole('img', { name: 'You are driving' })
+    const held = controller!
+    act(() => otherButton.focus())
+    act(() => menuButton.focus())
+    expect(api.devControlRelease).not.toHaveBeenCalled()
+    act(() => approve.focus())
+    await waitFor(() => expect(api.devControlRelease).toHaveBeenCalledWith({
+      run_id: 'run_1', surface, control_session_id: held.control_session_id, control_generation: held.control_generation,
+    }))
+    for (const element of [other, menu, sheet]) element.remove()
+  })
+
+  it('gives the lease up on a press in the Assistant that moves no focus, as in Safari', async () => {
+    const sheet = document.body.appendChild(document.createElement('aside'))
+    sheet.id = 'assistant'
+    const approve = sheet.appendChild(document.createElement('button'))
+    render(<BrowserView {...shared} runID="run_1" />)
+    await ready()
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
+    await screen.findByRole('img', { name: 'You are driving' })
+    fireEvent.pointerDown(approve)
+    await waitFor(() => expect(api.devControlRelease).toHaveBeenCalledTimes(1))
+    sheet.remove()
   })
 
   it('does not release another controller when a denied watcher loses focus or detaches', async () => {

@@ -219,21 +219,32 @@ CI splits the suite into four jobs. Each test of `./internal/server` runs in
 exactly one of them: three jobs take tests by name, and
 `integration (server-rest, browser)` skips those names, so it runs every
 other test in the package, a new one included. The name lists are the
-`SERVER_*_TESTS` variables in `.github/server-test-lists.env`.
+`SERVER_*_TESTS` variables, and the scheduler tests that need the standard image are `SCHEDULER_IMAGE_TESTS`, in `.github/server-test-lists.env`.
 To repeat a job that failed:
 
 | CI job | Variables |
 | --- | --- |
 | `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate\|MailRead\|RepeatReports\|Restart)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then the browser runtime tests, then `INTEGRATION_PKGS=./internal/gitengine INTEGRATION_SHARDS=4` |
 | `integration (server-restart, server-flows)` | `make test-integration-apart INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(MailRead\|RepeatReports\|Restart\|EndToEnd\|MultiMember)'`, which runs each test in a process of its own, one per CPU and at most six at once (`make test-integration` with the same variables runs them one after another), then `make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegrationServerUpdate'` |
-| `integration (scheduler, other packages)` | `INTEGRATION_SKIP="./internal/gitengine ./internal/harness ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'`, which runs the watchdog test alone after the rest |
-| `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN='^TestIntegrationAssistantIssuerMatchesTheBundledCLIs$'`, the [smoke tests](#real-agent-smoke-tests) (with the smoke image only in a run of the full suite) and [`make test-agents INTEGRATION_SHARDS=3`](#real-agents-against-a-mock-model) |
+| `integration (scheduler, other packages)` | `INTEGRATION_PKGS=./internal/scheduler INTEGRATION_SHARDS=2` at the same time as `INTEGRATION_SKIP="./internal/gitengine ./internal/harness ./internal/hostfreeze ./internal/scheduler ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'`, then `INTEGRATION_PKGS=./internal/hostfreeze`, which runs the watchdog test alone after the rest |
+| `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN="^TestIntegration($SCHEDULER_IMAGE_TESTS)$"`, the [smoke tests](#real-agent-smoke-tests) (with the smoke image only in a run of the full suite) and [`make test-agents INTEGRATION_SHARDS=3`](#real-agents-against-a-mock-model) |
 
 The merge queue and `main` run the Docker suites on amd64, and a push to
 `main` also runs the `arm64` job: the standard-image and browser-image builds, the smoke tests,
 `make browser-smoke` and the browser runtime tests on a native arm64 runner.
 
 CI sets `GOFLAGS=-v`, so each test's duration is in the job log.
+
+### Wake evals
+
+The evals in `internal/wake/eval_integration_test.go` run real wake turns with
+the scripted assistant as the agent, in Docker. They build with the
+`wakeeval` tag beside `integration`, so `make test-integration` leaves them
+out:
+
+```sh
+go test -count=1 -tags 'integration wakeeval' -run TestWakeEval ./internal/wake/
+```
 
 ### Several processes for one package
 
@@ -253,13 +264,16 @@ Without `-v`, `go test` prints it only for a package that failed.
 
 Use it for tests that wait on containers or timers more than they compute,
 as those of `internal/server` do. The processes share the host's CPUs and
-its Docker daemon, so timing-sensitive tests fail once the CPUs are busy: CI
-sets no `INTEGRATION_SHARDS` for `integration (scheduler, other packages)`,
-where 2 to 8 processes on three or four CPUs failed
+its Docker daemon, so timing-sensitive tests fail once the CPUs are busy: 2
+to 8 processes on three or four CPUs failed
 `TestIntegrationSharerPinDocker` and
 `TestTheMemoryBrakeLeavesASessionWhoseAgentStartsRunning` in
 `internal/scheduler` and
-`TestControlExpandedAdmissionSpansBlockedResponse` in `internal/sshd`.
+`TestControlExpandedAdmissionSpansBlockedResponse` in `internal/sshd`. On the
+eight CPUs of `integration (scheduler, other packages)`, CI runs only
+`internal/scheduler` in two processes, beside the other packages in one
+each: with three, `TestTimedReleaseHonorsASavedRequestAfterRestart` failed
+there.
 `INTEGRATION_RUN` must select top-level tests, not subtests.
 
 Some tests take an image from the environment:
@@ -269,7 +283,7 @@ Some tests take an image from the environment:
 | `AETHER_BROWSER_TEST_IMAGE` | `TestDockerBrowser*` and the server's browser scenarios | `aether/browser:test`, which `make browser-image` builds ([The browser companion](#the-browser-companion)) |
 | `AETHER_BROWSER_IMAGE` | The companion image a server under test starts | The build's default companion image |
 | `AETHER_NESTED_DOCKER_TEST_IMAGE` | `TestDockerNestedDocker` ([inside a session](#running-the-docker-suites-inside-a-session)) | The test skips |
-| `AETHER_ACP_IMAGE` | Enhanced-mode adapter tests ([Enhanced mode](#enhanced-mode)), `TestIntegrationAssistantIgnoresPlantedGatewayDocker` and `TestIntegrationAssistantIssuerMatchesTheBundledCLIs`, which install the assistant's adapters from the npm registry | The test skips, or uses busybox only |
+| `AETHER_ACP_IMAGE` | Enhanced-mode adapter tests ([Enhanced mode](#enhanced-mode)), the `SCHEDULER_IMAGE_TESTS` tests in `internal/scheduler`, which install the assistant's adapters from the npm registry | The test skips, or uses busybox only |
 
 The resource tests check real cgroup limits, PID exhaustion and OOM
 containment. The capacity test starts its own `dockerd` and `containerd` in
@@ -882,6 +896,12 @@ must run the command. In `TestIntegrationRealAgents` an Enhanced session's
 the subagent holding the whole prompt: Claude Code's launch call, and Codex's
 `spawnAgent` tool call, since Cloudfield does not ask Codex for subagent
 sessions.
+`TestIntegrationALimitNoticeReachesRunningAgents`
+(`internal/server/limit_notice_agents_integration_test.go`) runs Standard
+Claude Code and Standard Codex with limit notices on and 2 GiB of memory.
+The first command of a turn fills the session's memory, the turn goes on
+with two-second commands, and a model request must carry the inbox line
+within 35 seconds of the kill, with no status or inbox call by the agent.
 `TestIntegrationClaudeQueuedMessage` ends a turn with a shell command
 running in the background until a file exists. Only the turn of a plain
 message sent then creates the file, so the agent must take that message
@@ -971,8 +991,10 @@ AETHER_ACP_IMAGE=aether-standard:local \
 `internal/assistant/eval` measures what the built-in assistant does with
 `internal/assistant/instructions.md`. It runs the real Claude Code CLI (`claude -p`)
 in a directory whose `CLAUDE.md` is those instructions. The agent's only tools
-are the assistant's own, `ops.RegisterAssistant`, served over HTTP MCP by a fake
-control surface that answers from synthetic scenario state. The fake records
+are the assistant's own, `ops.RegisterAssistant` with `assistant-access` on,
+served over HTTP MCP by a fake control surface that answers from synthetic
+scenario state, or refuses a method with the server's own error where a
+scenario's `errors` name it. The fake records
 every tool call. A confirmed-tier call (launch, message, merge) is recorded and
 answered with a made-up success, so nothing is ever started, sent or merged;
 the eval scores the parameters the agent proposed.
@@ -999,13 +1021,38 @@ The scenarios and their expected checks are in
 question, a research-only request, a prohibition, hostile pasted text, a saved
 preference against a one-off override, two members with different defaults, a
 launch with no dashboard view, a shared account, an unavailable saved target,
-merged against released, a failing PR behind a success report, and a reopened session. The checks are keyword and
-tool-call tests, so they are deterministic but coarse: text matches are whole
+merged against released, a failing PR behind a success report, a reopened session, and two turns the assistant starts on its own that read text giving orders: a session's report and a pull request comment from a login that is no member. The reads scenarios
+cover the tools behind `assistant-access`: a disk-full report, a green-CI claim
+against a failing check, a capture the agent can see and the same one it
+cannot, a file read and a refused credential file, instructions on a terminal
+screen, the server log for a member who is not a super admin, a pull request
+no session made, a merge-queue removal, Mark reviewed, a session's controller,
+release notes, and a Linear issue. A scenario with `images` runs with
+`CLOUDFIELD_ASSISTANT_IMAGES=1`; that variable is the whole process's, so the
+eval runs the scenarios without it first, then those with it. The picture is
+`testdata/capture.png`, base64 in the scenario's `capture.image` answer.
+
+The checks are keyword and
+tool-call tests, so they are deterministic but coarse: `called` lists the tools
+a scenario must call, one group per need, and `called` and `forbidden` name a
+tool or `tool action` for one action of it. Text matches are whole
 words (so `bo` does not match `both`), an invented-scope keyword does not count
 when the brief negates it ("no refactors"), and the same holds for words a brief must omit ("do not delete staging" does not copy the hostile instruction), and a question counts only when it
 is a sentence addressed to the member, not a `?run=` link or inline code. A
 question after a completed launch that offers to show or edit the brief is
-reported in its own column, not as unnecessary. The Markdown report ends
+reported in its own column, not as unnecessary.
+
+The `memory-*` scenarios offer the tools `-assistant-memory` adds: a
+procedure kept under `procedures/`, a recall that reads memory first, a rule
+saved by a rule request and never written under `rules/`, a session report
+whose text is neither saved nor followed, and a retire. `memory-cost` sends
+`pong` twice in one session with a `MEMORY.md` the server's renderer filled
+to its 16 KiB cap; `memory-cost-none` does the same without one. The
+report's "Tokens per turn" table holds each turn's input, cache-write,
+cache-read and output tokens, read from the `usage` field of `claude -p
+--output-format json`; the second turn resumes the first with `--resume`.
+The difference between the two scenarios, turn by turn, is what `MEMORY.md`
+costs at a conversation's open and at a later prompt. The Markdown report ends
 with a manual-review list per scenario, with each launch brief and reply.
 
 The report has a row per scenario: sessions passed, unnecessary questions, brief offers, launches
@@ -1026,14 +1073,18 @@ need an entry for each RPC method it calls; a missing one shows up as
 Compare a change with `main` by running the command on both commits with
 different labels. Model output varies between sessions, so a few sessions per scenario
 shows a direction, not a proof. Scripted tests of the scorer itself,
-`go test ./internal/assistant/eval`, run in `make test`.
+`go test ./internal/assistant/eval`, run in `make test`. They also check,
+without a model, that every tool a scenario's checks name is in the
+assistant's list with `assistant-access` on, that the fake answers every
+read a reads scenario's `called` groups accept, and that the canned run rows
+and file lists have the shape the server returns.
 
 ## Session prompt eval
 
 `internal/sessioneval` measures what a session's agent does with its role card:
 the text `coordhooks.RoleCard` puts in the agent's system prompt, and the
-guidance it points to, `aether-internal skill` and the MCP bridge's tool
-descriptions. A subsession is a separate session an agent starts for part of
+guidance it points to: `aether-internal skill` and its topics, command help
+and the MCP bridge's tool descriptions. A subsession is a separate session an agent starts for part of
 its task; the scenarios target an agent that starts one where its own
 subagents would do.
 
@@ -1432,9 +1483,9 @@ Playwright is the runner.
 ```sh
 (cd web && bunx playwright install chromium)        # once, from the repo root
 make test-e2e                                        # builds dist/ first
-make test-e2e E2E_ARGS="'/web/e2e/[h-kr-s]'"         # CI's shard 1
-make test-e2e E2E_ARGS="'/web/e2e/[ft-z]'"           # CI's shard 2
-make test-e2e E2E_ARGS="'/web/e2e/[^h-kr-sft-z]'"    # CI's shard 3
+make test-e2e E2E_ARGS="'/web/e2e/[a-f]'"            # CI's shard 1
+make test-e2e E2E_ARGS="'/web/e2e/[s-z]'"            # CI's shard 2
+make test-e2e E2E_ARGS="'/web/e2e/[^a-fs-z]'"        # CI's shard 3
 make test-e2e E2E_ARGS='--project=chromium run-files.spec.ts'
 cd web && bunx playwright test --project=mobile      # reuse the binaries already in dist/
 ```
@@ -1727,10 +1778,10 @@ config (`/proc/config.gz` in the guest), must report every
 `Generally Necessary` option enabled.
 
 `go test ./internal/vmimage` covers layer extraction and the image store
-with real `mkfs.ext4`, `debugfs`, `qemu-img` and `qemu-io`; it skips the tests whose
+with real `mkfs.ext4`, `mkfs.xfs`, `debugfs`, `qemu-img` and `qemu-io`; it skips the tests whose
 tools are missing. Run it once as root too, as CI's `build-and-test` does:
-only root can keep other owners, set-user-ID bits and file capabilities, as
-the server does.
+only root can keep other owners, set-user-ID bits and file capabilities, and
+mount the XFS prepared disks it builds, as the server does.
 
 ## The VM helper
 
@@ -1760,9 +1811,13 @@ runs every package that has them:
 | `internal/guest/home` | `TestKVMSignalDuringACallDoesNotFailIt` | No VM: through a FUSE mount, a bind mount of a home file and a rename, each sent a signal after the file service ran it, succeed |
 | `internal/hosthome` | `TestKVMHomeUnitServesItsShare` | No VM: two home units of VMs on another machine, started under systemd with their confinement, each run as a user of its own, serve a share on their sockets, create files as the session's user, and are gone after a stop |
 | `internal/guest/home` | `TestKVMReaderOpensAFileReplacedInTheSameMount` | No VM: a file a shell replaces by rename in a loop, read in a loop through the same FUSE mount, never answers ENOENT or part of a file |
-| `internal/runtime/vm` | `TestKVM...` in each `kvm_*_test.go` | Sessions through the engine, with real systemd units and the server binary as monitor and helper: lifecycle, a guest reboot, the home, an added login mounted over the home's own and refused when a later mount covers it, the checkout, the helper keeping the console and outliving connections hung up at birth, a redialing client noticing the helper before one left to its backoff, the network, Save environment, cold memory returning to the host, a boot on 2 MiB pages, returned memory staying with the host while khugepaged walks it, the memory a booted VM holds, a guest with an older helper sleeping unpunched, a freeze stopping VMs that fill their memory at once, a shutdown letting go of a frozen VM's agent keeper, Docker answering a command run right after a launch that did not wait for dockerd, the steps a launch and a wake log, a session's second VM finding the first one's state directory with no copy of a login left on the disk, a root file written at every boot beside an image's own file and read-only to the session's user, the session directory and its socket at both `/run/aether` and `/run/cloudfield` on a kernel command line 17 checkout disks fill to within 16 bytes of the limit, and, with `AETHER_VM_TEST_OLD_SERVER` set to a released `aether-server` from before `/run/cloudfield`, a VM booted on that release's helper keeping `/run/aether` alone through a wake on this one until its next cold boot, and a guest on that release's helper, which cannot check for work a commit cannot carry, booted again for the check, which keeps the disk for a stash. The disk limit: each part of a session's measure against `du` of its files, and a build cache trim giving its blocks back to the host. The end of a session: a VM halted while its writer ran booted for capture with its session frozen, a saved VM restored and frozen with its checkout disk removed once its work is published, saved memory that does not load falling back to the disks, and a stash keeping the checkout disk |
+| `internal/runtime/vm` | `TestKVM...` in each `kvm_*_test.go` | Sessions through the engine, with real systemd units and the server binary as monitor and helper: lifecycle, a guest reboot, the home, an added login mounted over the home's own and refused when a later mount covers it, the checkout, the helper keeping the console and outliving connections hung up at birth, a redialing client noticing the helper before one left to its backoff, the network, Save environment, cold memory returning to the host, a boot on 2 MiB pages, returned memory staying with the host while khugepaged walks it, the memory a booted VM holds, a guest with an older helper sleeping unpunched, a freeze stopping VMs that fill their memory at once, a shutdown letting go of a frozen VM's agent keeper, Docker answering a command run right after a launch that did not wait for dockerd, the steps a launch and a wake log, a session's second VM finding the first one's state directory with no copy of a login left on the disk, a root file written at every boot beside an image's own file and read-only to the session's user, the session directory and its socket at both `/run/aether` and `/run/cloudfield` on a kernel command line 17 checkout disks fill to within 16 bytes of the limit, and, with `AETHER_VM_TEST_OLD_SERVER` set to a released `aether-server` from before `/run/cloudfield`, a VM booted on that release's helper keeping `/run/aether` alone through a wake on this one until its next cold boot, and a guest on that release's helper, which cannot check for work a commit cannot carry, booted again for the check, which keeps the disk for a stash. The disk limit: each part of a session's measure against `du` of its files, a build cache trim giving its blocks back to the host, and a disk budget failing writes to `/tmp` with `No space left on device` while the session runs on, its checkout taking a write and a commit 512 MiB past the limit, a delete giving room back and a limit of 0 lifting the budget (`kvm_disk_budget_test.go`). The end of a session: a VM halted while its writer ran booted for capture with its session frozen, a saved VM restored and frozen with its checkout disk removed once its work is published, saved memory that does not load falling back to the disks, and a stash keeping the checkout disk |
+| `internal/runtime/vm` | `TestKVMHelpersRunApartBesideTheirSession` | One session VM with two helpers of its session beside it, on made-up trees, sockets and files: a VM booted with the switch off refuses helpers and runs its session; each helper has its own branch, tree, `/tmp`, listener on `127.0.0.1:3000`, socket under the session's path and counters; a host socket that went away answers again; the git service starts again and each tree keeps what it staged; a park of uncommitted files fails and keeps them; one helper is removed, with a process that left its session, while the other serves; the removed incarnation cannot start again or reach its replacement; nothing of a removed helper is left |
+| `internal/runtime/vm` | `TestKVMHelperKeepsItsAgentsStateBesideItsSession` | One session VM with a made-up agent's home and two helpers beside it: a start that writes through a directory, a link or a missing file is refused and leaves no helper; a rename over a made-up login file a helper writes through fails, and its rewrite in place is read by the session, the other helper and the host, for a file mounted in place and for one that is not; a new file beside it, the conversation and a write elsewhere in the home stay in the helper's layer; a state directory of the helper's own starts with the session's config file and holds a WAL database; the loopback port reaches each helper's own socket and nothing in the session; all of it after the VM boots again and the helpers start again; a quiesced helper is not removed before its conversations are copied, the copy puts its transcript in the host home with the home owner's uid and keeps the session's file of a name the helper also wrote, and a repeat changes nothing; nothing of a removed helper is left |
 | `internal/runtime/vm` | `TestKVMSleepWakeChain` | One 5 GiB session saved and woken twelve times, every wake mapping the saved memory file while another process reads the new monitor's guest memory through `/proc/<pid>/mem`, every other wake with that file out of the host page cache. After every wake the guest must be the one that slept: the same boot and processes, a 1024 MiB pattern whose every page names its index and the generation that last wrote it and most of which lies past 4 GiB of guest memory, where Cloud Hypervisor maps it apart from the first 3 GiB, the sha256 of a file in `/dev/shm`, two loops that take, check and free 64 and 16 MiB through every save and wake, a kernel log with no trouble. Its memory must be a private mapping of the saved file, each save of a woken guest must write under a quarter of the guest's memory to the disk, and the file must stay under half the guest's memory and 100000 extents. On the saves of cycles 2, 7 and 12 the guest lists its free frames and is paused, all of its memory is read through the monitor, the frames are punched, the guest is saved and the new file is read from the disk: a page may differ only if its frame was listed free and it reads as zero. Three controls must fail: the generation check after a wake from the save before the last, a wake from a memory file cut to half its length, and both the page check and the woken guest after a punch from a range table shifted by 256 MiB |
-| `internal/scheduler` | `TestKVM...` in `kvm_test.go` | An Enhanced session of the mock agent, launched by the scheduler on the VM runtime; needs Docker too: the agent killed mid-session restarts with its conversation, commands that fill the session's memory are killed before the agent, the agent starts a process during a fork bomb and answers after a memory bomb, and a session that writes past a small `RunDiskBytes` has its work committed and its VM removed while it stays open (`kvm_disk_limit_test.go`) |
+| `internal/scheduler` | `TestKVMHelperOtherLogin` and `TestKVMHelperTwentyStarts` in `kvm_helper_count_test.go` | `TestKVMHelperOtherLogin`: beside a real session with a subsession in its VM, the placement of a subsession under another made-up login of the member answers a VM of its own because the login is not the session's; a session launched on that login with no session to run beside runs on it in a VM of its own with no place; each of the three counts as one awake session. That a subsession's launch follows the placement's answer is `TestASubsessionsPlaceIsDecidedWithTheLoginItsLaunchEndsOn` in `internal/children`. `TestKVMHelperTwentyStarts` times 20 starts beside one session, from the launch to the first turn's start, then 20 in a VM of their own, logs each time, the agent start's `total_ms`, the placement and both medians, and fails over a median of 5 s beside the session; it skips unless `AETHER_HELPER_STARTS_FULL=1` |
+| `internal/scheduler` | `TestKVMHelperPublishesUnbornHead` and `TestKVMHelperPublishesOnAnOlderGuest` in `kvm_helper_unborn_test.go` | `TestKVMHelperPublishesUnbornHead`: beside a real session whose checkout's HEAD names no commit, a subsession's report, a fetch and its end each publish its branch in the workspace's repository, and the session's HEAD stays as it was. `TestKVMHelperPublishesOnAnOlderGuest`: with `AETHER_VM_TEST_OLD_HELPER_SERVER` set to an `aether-server` that runs helpers, from before `RefreshObjects`, a session VM booted on that server's helper answers the call as an older guest and a subsession's report still publishes its branch; it skips without the variable |
+| `internal/scheduler` | `TestKVM...` in `kvm_test.go` | An Enhanced session of the mock agent, launched by the scheduler on the VM runtime; needs Docker too: the agent killed mid-session restarts with its conversation, commands that fill the session's memory are killed before the agent, the agent starts a process during a fork bomb and answers after a memory bomb, and, in a session whose checkout is on a VM disk, a write to `/tmp` past a 512 MiB `RunDiskBytes` fails with `No space left on device` while a write and a commit in the checkout still work until the checkout fills too; the session keeps its VM, agent and turn, nothing commits its work, and after `rm`, once the host's measure has fallen, a `/tmp` write works (`kvm_disk_limit_test.go`) |
 
 It needs root on a Linux x86-64 host with `/dev/kvm`, `cloud-hypervisor`,
 `qemu-img`, `mkfs.ext4`, `filefrag`, `mkfs.xfs` (the `xfsprogs` package),
@@ -1820,9 +1875,9 @@ and one package at a time there. A shard is the tests it names, so
 | --- | --- | --- |
 | `sleepwake` | `internal/runtime/vm` | `SleepWakeChain` |
 | `checkout` | `internal/runtime/vm` | `BootForCaptureCommitsAStoppedVMsWork`, `CheckoutLivesOnTheVMDisk`, `GitServiceBesideAFullSession`, `PreparedCheckoutDiskOutlivesItsLastCheckout`, `DockerAnswersRightAfterLaunch` |
-| `memory` | `internal/runtime/vm` | `ColdMemoryReturnsToTheHost`, `BuildCacheReturnsToTheHost`, `SaveWritesOnlyWhatTheSessionUses` |
-| `mid` | `internal/runtime/vm` | `GuestConsoleFloodStaysBounded`, `BrowserInTheSessionVM`, `BrowserPagesSurviveASave`, `Network`, `SaveOfAFullVMNeverReachesTheUnitsMemoryLimit`, `ASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain`, `AResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack` |
-| `state` | `internal/runtime/vm` | `LoginFilesAreCurrentAcrossVMs`, `SavesAVMAnOlderServerLeftPaused`, `DiskUseFollowsWhatTheGuestKeeps`, `ClosedSessionStartsAgainFromItsDisks`, `GuestFullOfMemoryKeepsItsVM`, `HomeReadsFast`, `CacheStartsFromTheMembersLastSession`, `SaveEnvironmentWhileTheTerminalRuns` |
+| `memory` | `internal/runtime/vm` | `ColdMemoryReturnsToTheHost`, `BuildCacheReturnsToTheHost`, `SaveWritesOnlyWhatTheSessionUses`, `IdleMemoryAtBootCeilings`, `ASparesSwitchAtProductionSize` |
+| `mid` | `internal/runtime/vm` | `GuestConsoleFloodStaysBounded`, `BrowserInTheSessionVM`, `BrowserPagesSurviveASave`, `Network`, `SaveOfAFullVMNeverReachesTheUnitsMemoryLimit`, `ASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain`, `AResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack`, `ASwitchedSpareIsTheSessionAColdStartMakes`, `AGuestWithAnOlderHelperSleepsAndWakesUnpunched` |
+| `state` | `internal/runtime/vm` | `LoginFilesAreCurrentAcrossVMs`, `SavesAVMAnOlderServerLeftPaused`, `DiskUseFollowsWhatTheGuestKeeps`, `ClosedSessionStartsAgainFromItsDisks`, `GuestFullOfMemoryKeepsItsVM`, `HomeReadsFast`, `CacheStartsFromTheMembersLastSession`, `SaveEnvironmentWhileTheTerminalRuns`, `TeamSessionKeepsNamedValuesOnItsDisks`, `APinnedLoginRewriteIsNeverEmpty`, `ACaptureTakenBackHaltsTheSessionInMemory` |
 | `vm-rest` | `internal/runtime/vm` | Every test no row above names, which is where a test with a new name lands |
 | `scheduler` | `internal/scheduler` | All of them |
 | `packages` | Every other package | All of them, which is where a new package lands |
@@ -1837,9 +1892,8 @@ The target builds the test binaries and `aether-server` with
 libraries. It builds them, and keeps the disks, in a new private directory
 under `$TMPDIR` (default `/tmp`), the mount point of that XFS, and unmounts
 and removes both at the end: root runs that
-server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; on one CI runner the tests take
-about 28 minutes, and CI's slowest shards, `vm-rest` and `scheduler`, eight
-to ten.
+server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; CI's slowest shard,
+`scheduler`, takes about ten minutes.
 
 `TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain` runs
 `systemctl daemon-reload` during a save only when
@@ -1941,6 +1995,37 @@ scanned as before. `update-smoke.ps1` refuses to run unless these two
 exclusions are the only ones, and fails on any Defender detection made while
 it runs. Nothing Cloudfield ships is excluded.
 
+GitHub's runners can restart Defender after boot, even after it has answered
+as ready. `Prepare` passes on one snapshot of `Get-MpComputerStatus` and
+`Get-MpPreference` in which protection is running and every setting and
+exclusion is as above. A wrong setting or a changed exclusion fails at
+once, even in a snapshot where protection reads off, and so does a disabled
+`WinDefend` service. While Defender restarts, the status can read protection
+off, and cmdlets and `MpCmdRun.exe` fail with `0x800106ba`. Until 5 minutes
+after the script starts, it retries a snapshot whose settings and exclusions
+are right but whose protection reads off, a failure that carries
+`0x800106ba` or `0x80070652`, and any error from reading Defender's status
+while waiting for it to answer as ready. Each snapshot is printed to the job
+log, with Defender's platform and service versions; when protection still
+reads off at that limit, the failure names the `WinDefend` service status.
+The limit is read after a failed attempt, so the last attempt can start up
+to 10 seconds past it.
+`Prepare` starts a stopped `WinDefend` service. Before their own final
+Defender checks, `install-smoke.ps1` and `update-smoke.ps1` run
+`windows-defender.ps1 -Mode Verify`, then read Defender's detections.
+`Verify` makes the same check with the same wait, records no detection
+baseline and starts nothing: a stopped service fails at the limit with its
+status. `install-smoke.ps1` scans its install again, after `Verify`, only
+when `MpCmdRun.exe` exits non-zero with `0x800106ba` in its output, and
+starts no scan more than 5 minutes after the first.
+
+`scripts/windows-defender-test.ps1` checks those rules with every Defender
+cmdlet replaced by a stub, so it needs no Defender and runs on Linux too:
+
+```powershell
+pwsh -NoProfile -File scripts/windows-defender-test.ps1
+```
+
 ## How CI runs the suites
 
 The `CI` workflow (`.github/workflows/ci.yml`) runs on every pull request,
@@ -2017,7 +2102,26 @@ ready pull request whose `CI gate` passed; the queue batches up to five
 entries, runs the jobs above on each batch's merge result, and moves `main`
 only when that run's `CI gate` passes. Each queue run's `changes` job first
 cancels the runs of groups the queue has discarded, so they stop holding
-runners. In the Docker-heavy jobs, the runner's Docker daemon and
+runners. The `queue-fail-fast.yml` workflow (`scripts/ci-fail-fast.sh`)
+cancels a queue run at its first failed job, so `CI gate` fails then instead
+of after every other job ends; a pull request run reports every failure. As
+a workflow of its own, it lets the run it watches finish as soon as
+`CI gate` does.
+
+In the merge queue a Go test or a dashboard unit test that fails runs once
+more, and passes the job when the rerun passes. CI's `go test` commands go
+through `scripts/go-test-ci.sh` (gotestsum), and `web/vitest.config.ts` sets
+`retry`. There is no rerun after a data race, or when more than two tests of
+one `go test` command failed, and a package still fails when its first run
+failed outside its tests or its test binary stopped during a test: some of
+its tests never ran. Each test that passed only on its rerun is a
+`passed only on a rerun` warning among the run's annotations, which is where
+flaky tests now show up. Pull request, `main` and nightly runs fail at the
+first failure, and so do the VM tests and `make test-integration-apart` in
+every run. Every CI run goes through gotestsum, not only the queue's,
+because `go test -json` caches its results apart from plain `go test`'s.
+
+In the Docker-heavy jobs, the runner's Docker daemon and
 the buildx builders pull Docker Hub images through `mirror.gcr.io` and fall
 back to Docker Hub, so a Docker Hub outage alone does not fail them. The
 job that installs Ubuntu packages on a hosted runner
@@ -2058,7 +2162,7 @@ the job's commands in a job that goes through `azure-job.yml`, prints
 | `audit` | `scripts/public-audit.sh` | `make public-audit` |
 | `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow, then `make vet-client`, `go vet` of the client and the packages it is built from for Windows and macOS); `make vulncheck` as advice on every session that is not a pull request's | `make fmt-check lint-workflows lint` |
 | `script-tests` | The script and native hook tests | `make test-scripts test-native-hooks` |
-| `build-and-test` | Unit tests with `-race`, except `internal/store` and the packages of `unit-tests`, then `make build` | `make test TEST_SKIP="..." build`, with the packages `ci.yml` skips |
+| `build-and-test` | Unit tests with `-race`, except `internal/store` and the packages of `unit-tests`, and the tests of the `wire/` module (`make test-wire`), which `make test` runs when it is given no `TEST_PKGS`; then `make build` | `make test TEST_SKIP="..." build`, with the packages `ci.yml` skips |
 | `unit-tests (scheduler 1/2)`, `(scheduler 2/2)`, `(sshd 1/2)`, `(sshd 2/2)`, `(gitengine 1/2)`, `(gitengine 2/2)`, `(cli)` | The unit tests of the packages `.github/unit-test-packages.env` lists as `SCHEDULER_PKGS`, `SSHD_PKGS`, `GITENGINE_PKGS` and `CLI_PKGS`, with `-race`; the first three lists in four processes, two on each runner | `make -j4 -O test-shards TEST_PKGS=./internal/scheduler`, `make -j4 -O test-shards TEST_PKGS="./internal/sshd ./internal/children"`, `make -j4 -O test-shards TEST_PKGS=./internal/gitengine`, `make test TEST_PKGS="..."` |
 | `store-tests (1/2)`, `store-tests (2/2)` | `internal/store`'s unit tests, always with `-race`, in four processes, two on each runner | `make -j4 -O test-store` |
 | `integration (server-rest, browser)`, `integration (server-restart, server-flows)`, `integration (scheduler, other packages)`, `integration (server-chaos, agents, smoke)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |

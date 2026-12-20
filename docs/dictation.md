@@ -21,14 +21,16 @@ session's message box and in the assistant's, and in the corner of the **New
 session** task box. Tap it, speak, and tap it again; or hold it while you speak
 and let go. The browser asks for the microphone on the first press. While it
 records, the button turns red and shows a level meter and the elapsed time.
-Escape discards the recording, and recording stops by itself at 2 minutes.
+Escape, or the **Cancel dictation** button (×) beside it, discards the
+recording, and recording stops by itself at 2 minutes.
 Words appear about once a second while you speak; the words since your last
 pause may still change until the next one, and the rest arrive within about a
 second of stopping.
 
 The text goes where your cursor was when you started, replacing any selected
 text, and is never sent on its own: read it, edit it, then press **Send**. A
-failure shows on the button as the browser or server reported it, such as
+failure shows in a notice above the message box, or below the **New session**
+task box, as the browser or server reported it, such as
 `Microphone: NotAllowedError: Permission denied` when microphone access is
 blocked, or the server's `run: sudo cloudfield-server dictation install` when
 dictation is not installed. Browsers offer the microphone only on `https` pages

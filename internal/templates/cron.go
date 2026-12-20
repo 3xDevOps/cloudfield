@@ -35,28 +35,16 @@ func (s *Service) Schedules(ctx context.Context, workspace domain.WorkspaceID) (
 // somebody else. Unless replaceAny, it replaces only a schedule member
 // created and returns store.ErrScheduleOwner for another member's.
 func (s *Service) SaveSchedule(ctx context.Context, workspace domain.WorkspaceID, template, spec string, member domain.MemberID, replaceAny bool) (*ScheduleInfo, error) {
-	// robfig/cron v3.0.1 panics on a zone prefix with no space after it.
-	if (strings.HasPrefix(spec, "TZ=") || strings.HasPrefix(spec, "CRON_TZ=")) && !strings.Contains(spec, " ") {
-		return nil, fmt.Errorf("%w: cron %q: a time-zone prefix needs a space and a rule after it, such as \"CRON_TZ=Europe/Berlin 0 9 * * *\"", ErrInvalidDefinition, spec)
-	}
-	rule, err := cron.ParseStandard(spec)
+	rule, _, err := s.Rule(spec)
 	if err != nil {
-		return nil, fmt.Errorf("%w: cron %q: %s", ErrInvalidDefinition, spec, err)
-	}
-	// Field-valid but calendar-impossible rules ("0 0 31 4 *") parse
-	// fine and then have no next slot at all. Rejecting them here is the
-	// only place a person sees the mistake.
-	if rule.Next(s.now()).IsZero() {
-		return nil, fmt.Errorf("%w: cron %q never occurs", ErrInvalidDefinition, spec)
+		return nil, err
 	}
 	t, err := s.store.GetTemplate(ctx, workspace, template)
 	if err != nil {
 		return nil, fmt.Errorf("templates: schedule %s: %w", template, err)
 	}
-	// A fire supplies no parameters, so a schedule is only honest for a
-	// template that renders from its defaults alone.
-	if _, err = Render(t.Task, t.Params, nil); err != nil {
-		return nil, fmt.Errorf("%w: template %q cannot fire unattended: %s", ErrInvalidDefinition, template, err)
+	if _, err = Unattended(t); err != nil {
+		return nil, err
 	}
 	sc := &store.Schedule{TemplateID: t.ID, Cron: spec, MemberID: member}
 	if err := s.store.SaveSchedule(ctx, sc, replaceAny); err != nil {
@@ -64,6 +52,38 @@ func (s *Service) SaveSchedule(ctx context.Context, workspace domain.WorkspaceID
 	}
 	sc.WorkspaceID, sc.Template = t.WorkspaceID, t.Name
 	return &ScheduleInfo{Schedule: sc, Next: s.seed(sc.ID, spec, rule)}, nil
+}
+
+// Unattended is the task a schedule of t runs. A fire supplies no
+// parameters, so a schedule is only honest for a template that renders
+// from its defaults alone.
+func Unattended(t *store.Template) (string, error) {
+	task, err := Render(t.Task, t.Params, nil)
+	if err != nil {
+		return "", fmt.Errorf("%w: template %q cannot fire unattended: %s", ErrInvalidDefinition, t.Name, err)
+	}
+	return task, nil
+}
+
+// Rule parses spec as SaveSchedule does and returns the instant it would
+// fire next on the scheduler's clock.
+func (s *Service) Rule(spec string) (cron.Schedule, time.Time, error) {
+	// robfig/cron v3.0.1 panics on a zone prefix with no space after it.
+	if (strings.HasPrefix(spec, "TZ=") || strings.HasPrefix(spec, "CRON_TZ=")) && !strings.Contains(spec, " ") {
+		return nil, time.Time{}, fmt.Errorf("%w: cron %q: a time-zone prefix needs a space and a rule after it, such as \"CRON_TZ=Europe/Berlin 0 9 * * *\"", ErrInvalidDefinition, spec)
+	}
+	rule, err := cron.ParseStandard(spec)
+	if err != nil {
+		return nil, time.Time{}, fmt.Errorf("%w: cron %q: %s", ErrInvalidDefinition, spec, err)
+	}
+	// Field-valid but calendar-impossible rules ("0 0 31 4 *") parse
+	// fine and then have no next slot at all. Rejecting them here is the
+	// only place a person sees the mistake.
+	next := rule.Next(s.now())
+	if next.IsZero() {
+		return nil, time.Time{}, fmt.Errorf("%w: cron %q never occurs", ErrInvalidDefinition, spec)
+	}
+	return rule, next, nil
 }
 
 // DeleteSchedule removes a template's cron rule, leaving the template. A
@@ -145,11 +165,14 @@ func (s *Service) scan(ctx context.Context, fire bool) error {
 		// A zero next is a rule with no reachable slot; it is never due,
 		// or it would be due on every scan forever.
 		if t.next.IsZero() || now.Before(t.next) {
+			if t.waits {
+				due = append(due, sc)
+			}
 			continue
 		}
 		// One fire per due schedule per scan, and the next slot is
 		// computed from now: overdue slots are dropped, not queued.
-		t.next = following(t.rule, t.next, now)
+		t.next, t.waits = following(t.rule, t.next, now), false
 		due = append(due, sc)
 	}
 	for id := range before {
@@ -175,8 +198,33 @@ func (s *Service) scan(ctx context.Context, fire bool) error {
 // is re-checked against their current row first: a cron fire never reaches
 // the RPC boundary, so this is the only place that check can happen.
 func (s *Service) fire(ctx context.Context, sc *store.Schedule, at time.Time) {
-	if err := s.store.MarkScheduleFired(ctx, sc.ID, at); err != nil {
-		slog.Warn("templates: record schedule fire", "schedule", sc.ID, "error", err)
+	// waited says this is another try of a fire that waits; waits, set
+	// below, that it waits on.
+	waits := false
+	s.mu.Lock()
+	tm := s.timers[sc.ID]
+	waited := tm != nil && tm.waits
+	opts := domain.LaunchOptions{Scheduled: true, AskedAt: at}
+	if waited {
+		opts.ReservedRunID, opts.AskedAt = tm.reserved, tm.asked
+	}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		if s.timers[sc.ID] == tm && tm != nil {
+			tm.waits, tm.reserved, tm.asked = waits, opts.ReservedRunID, opts.AskedAt
+		}
+		s.mu.Unlock()
+	}()
+	if !waited {
+		if err := s.store.MarkScheduleFired(ctx, sc.ID, at); err != nil {
+			slog.Warn("templates: record schedule fire", "schedule", sc.ID, "error", err)
+		}
+		var err error
+		if opts.ReservedRunID, err = store.NewRunID(); err != nil {
+			slog.Warn("templates: name the session of a schedule fire", "schedule", sc.ID, "error", err)
+			return
+		}
 	}
 	t, err := s.store.GetTemplate(ctx, sc.WorkspaceID, sc.Template)
 	if err != nil {
@@ -189,7 +237,15 @@ func (s *Service) fire(ctx context.Context, sc *store.Schedule, at time.Time) {
 			fmt.Sprintf("schedule for template %q skipped: %s", t.Name, err))
 		return
 	}
-	launched, err := s.launch(ctx, t, sc.MemberID, nil, nil, true)
+	launched, err := s.launch(ctx, t, sc.MemberID, nil, opts)
+	if waits = errors.Is(err, domain.ErrNoAwakeSession); waits {
+		if !waited {
+			slog.Info("templates: schedule fire waits", "schedule", sc.ID, "template", t.Name, "reason", err)
+			s.publish(ctx, t.WorkspaceID, "", sc.MemberID,
+				fmt.Sprintf("schedule for template %q waits to start: %s", t.Name, err))
+		}
+		return
+	}
 	if err != nil {
 		slog.Warn("templates: schedule fire failed", "schedule", sc.ID, "template", t.Name, "error", err)
 		s.publish(ctx, t.WorkspaceID, "", sc.MemberID,

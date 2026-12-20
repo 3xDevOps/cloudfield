@@ -20,8 +20,9 @@ import { api } from '@/lib/api'
 import { useClock, useSecondClock } from '@/lib/clock'
 import { canResumeEnded } from '@/lib/commands'
 import { clockTime, errorSentence, formatDuration } from '@/lib/format'
-import { agentNotRunning, isPaused } from '@/lib/needs-you'
+import { agentNotRunning, isPaused, keptCheckout } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
+import type { RunParks } from '@/lib/types'
 import { focusRingShown } from '@/lib/utils'
 import { AgentCallout } from '@/routes/run/agent-callout'
 import { noSandboxHint } from '@/routes/run/composer-state'
@@ -29,6 +30,7 @@ import { useResumeAction } from '@/routes/run/resume-action'
 import { typingWakes } from '@/routes/run/typing'
 import { sameIdentity, useStore } from '@/store'
 import { useCapability, useSandboxServer, useSelf } from '@/store/hooks'
+import { useParks } from '@/store/parks'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
 // The session's record carries no time a start or an end began, so the elapsed time counts from when this page first saw it.
@@ -131,7 +133,7 @@ function CloseAsBefore({ run }: { run: RunRecord }) {
  * An open session with no sandbox where no message box is on screen, the Terminal view: since when, that a key typed in
  * the terminal starts one where it does, and Resume, plain beside the header's.
  */
-function NoSandbox({ run, typing }: { run: RunRecord; typing: boolean }) {
+function NoSandbox({ run, typing, parks }: { run: RunRecord; typing: boolean; parks?: RunParks }) {
   const now = useClock()
   const { action } = useResumeAction(run)
   const [open, setOpen] = useState(false)
@@ -151,33 +153,8 @@ function NoSandbox({ run, typing }: { run: RunRecord; typing: boolean }) {
         </div>
         {action && <Button size="sm" variant="secondary" disabled={action.disabled} onClick={action.act}>{action.label}</Button>}
       </div>
-      <p id={aboutID} hidden={!open} className="pb-1 pl-5.5 text-ui-sm text-muted">{noSandboxHint(run, false)}</p>
+      <p id={aboutID} hidden={!open} className="pb-1 pl-5.5 text-ui-sm text-muted">{noSandboxHint(run, false, parks)}</p>
     </Callout>
-  )
-}
-
-/** A sandbox Cloudfield removed at its disk limit: how far it grew, where the work went, and Resume, which only a person's press starts. */
-function DiskLimitRow({ run, reached, opensUp }: { run: RunRecord; reached: string; opensUp: boolean }) {
-  const { action } = useResumeAction(run)
-  return (
-    <CalloutRow
-      tone="needs-you"
-      title="Sandbox removed at its disk limit"
-      inline={reached}
-      opensUp={opensUp}
-      actions={action && (
-        <Button size="sm" variant="secondary" disabled={action.disabled} hint="Starts a new sandbox on the session's branch" onClick={action.act}>
-          {action.label}
-        </Button>
-      )}
-    >
-      <p className="break-words">The sandbox held {reached}.</p>
-      <p className="mt-1 text-muted">
-        Cloudfield saved the work{!run.publish_refusals?.length && <> to <Code>{run.branch}</Code></>} and removed the sandbox, with its /tmp, build cache and installed packages.
-        The session stays open, and a message waits until a person resumes it.
-        {action ? ' Resume starts a new sandbox on the branch.' : ' A member who may steer the session can resume it.'}
-      </p>
-    </CalloutRow>
   )
 }
 
@@ -256,10 +233,12 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
   const [error, setError] = useState<string>()
   const [open, setOpen] = useState(false)
   const aboutID = useId()
+  const parks = useParks(run)
   const since = run.asleep_since
   // A failure belongs to one sleep; the next one starts clean.
   useEffect(() => setError(undefined), [since])
-  if (run.sandbox?.state === 'releasing') return <EndingLine run={run} resumesAfter={false} resume={noComposer} />
+  // The parked checkout banner says where an unfinished park stands, and this line would call it under way.
+  if (run.sandbox?.state === 'releasing') return parks?.incomplete ? null : <EndingLine run={run} resumesAfter={false} resume={noComposer} />
   if (run.sandbox?.state === 'ending') {
     return <EndingLine run={run} resumesAfter={maySteer && !canResumeEnded(run, cap) && canResumeEnded({ mode: run.mode, status: 'abandoned' }, cap)} />
   }
@@ -267,10 +246,9 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
   if (isTerminal(run.status)) return null
   if (run.sandbox?.state === 'starting') return <StartingLine run={run} />
   if (run.sandbox?.state === 'none') {
-    if (run.sandbox.released_for === 'disk') return <DiskLimitRow run={run} reached={run.sandbox.error!} opensUp={opensUp} />
     if (run.sandbox.error) return <StartFailed run={run} failure={run.sandbox.error} maySteer={maySteer} opensUp={opensUp} />
     // Beside a message box the box offers Resume and says why.
-    return noComposer ? <NoSandbox run={run} typing={maySteer && typingWakes(run, paused, true) !== undefined} /> : null
+    return noComposer && !keptCheckout(run) ? <NoSandbox run={run} parks={parks} typing={maySteer && typingWakes(run, paused, true) !== undefined} /> : null
   }
   const waking = run.waking === true || busy
   const failure = error ?? run.wake_error

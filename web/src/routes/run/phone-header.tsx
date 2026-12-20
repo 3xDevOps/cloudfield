@@ -24,11 +24,14 @@ import { defaultView, runViewLabel, type RunView } from '@/routes/run/views'
 import { useStore } from '@/store'
 import { diffTotals } from '@/store/diff'
 import { useRunPresentation } from '@/store/hooks'
+import { useParks } from '@/store/parks'
 import type { RunRecord } from '@/store/runs'
 
 const tabViews = ['session', 'terminal', 'changes'] as const
 // A Standard session's agent runs only in its terminal, so its tabs lead with Terminal.
 const standardTabs: RunView[] = ['terminal', 'session', 'changes']
+// A drawn button keeps the 48px bar's padding above and below it; its touch target stays 44px tall.
+const barButton = 'relative coarse:h-9 coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2'
 
 /** A text field, the composer or the terminal's input, has focus on a touch screen with the keyboard up. */
 export function useKeyboardFold(): boolean {
@@ -44,7 +47,7 @@ function leave() {
   else redirectRoute(useStore, { name: 'sessions', params: {} })
 }
 
-export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, primary, beside, detailsOpen, onDetails, onWorkflow, sideQuestions, extra, pullRequest }: {
+export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, primary, beside, detailsOpen, onDetails, onWorkflow, sideQuestions, extra, branch, pullRequest }: {
   run: RunRecord
   view: RunView
   views: RunView[]
@@ -59,10 +62,12 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
   onWorkflow: (opener: HTMLElement | null) => void
   sideQuestions?: ExtraItem
   extra: ExtraItem[]
+  branch?: React.ReactNode
   /** Kept to the Changes tab, where it cannot crowd the tabs. */
   pullRequest: React.ReactNode
 }) {
-  const shown = useRunPresentation(run)
+  const shown = useRunPresentation(run, 'header')
+  const parks = useParks(run)
   const assistant = useAssistantAvailable()
   // Chat shows an open request's own card, whose answer is the screen's one filled button.
   const autoAllow = useAutoAllowSupported()
@@ -84,7 +89,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
     { id: 'search', label: 'Search…', Icon: Search, onSelect: () => useStore.getState().togglePalette(true) },
     ...(assistant ? [{ id: 'assistant', label: 'Assistant', Icon: Sparkles, onSelect: () => useStore.getState().setAssistantOpen(true) }] : []),
   ]
-  const state = run.switching ? `Switching to ${modeLabel[run.switching] ?? run.switching}…` : headerStateName(run, shown)
+  const state = run.switching ? `Switching to ${modeLabel[run.switching] ?? run.switching}…` : headerStateName(run, shown, parks)
   const account = useRunAccountLine(run)
   const payer = useRunPayer(run)
 
@@ -108,8 +113,8 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
             {!keyboard && <RunLinearIssue run={run} compact className="coarse:h-auto coarse:px-0" />}
           </p>
         </div>
-        {beside && !keyboard && <Button size="sm" variant="secondary" disabled={beside.disabled} onClick={beside.act}>{beside.label}</Button>}
-        {primary && !keyboard && <Button size="sm" variant={asking && view === 'session' ? 'secondary' : 'primary'} disabled={primary.disabled} onClick={primary.act}>{primary.label}</Button>}
+        {beside && !keyboard && <Button size="sm" variant="secondary" className={barButton} disabled={beside.disabled} onClick={beside.act}>{beside.label}</Button>}
+        {primary && !keyboard && <Button size="sm" variant={asking && view === 'session' ? 'secondary' : 'primary'} className={barButton} disabled={primary.disabled} onClick={primary.act}>{primary.label}</Button>}
         <RunActions run={run} compact views={[...elsewhere, ...panels]} extra={extra} />
       </header>
       {account && !keyboard && <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 break-words pr-3 pb-1 pl-9 text-ui-sm text-muted coarse:pl-13">{account}{payer && <PerUseBadge title={payer.title} />}</p>}
@@ -117,20 +122,21 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
       <div className={keyboard ? 'sr-only' : 'flex h-11 shrink-0 items-stretch border-b border-seam'}>
         <TabsList aria-label="Session views" className="h-11 min-w-0 flex-1 gap-0 coarse:h-11">
           {tabs.map((item) => (
-            <TabsTrigger key={item} value={item} className="min-w-0 flex-1 justify-center px-2">
-              {runViewLabel[item]}
+            <TabsTrigger key={item} value={item} className="min-w-0 flex-1 flex-col justify-center gap-0 px-2">
+              <span className="max-w-full truncate">{runViewLabel[item]}</span>
               {item === 'changes' && notCurrent && (
-                <span className="text-ui-sm font-normal text-state-failed max-[399px]:sr-only">not current</span>
+                <span className="max-w-full truncate text-ui-sm font-normal text-state-failed max-[399px]:sr-only">not current</span>
               )}
               {item === 'changes' && totals && (totals.additions > 0 || totals.deletions > 0) && (
-                <span aria-hidden className={cn('text-ui-sm font-normal text-muted tabular-nums', tabs.length > 3 && 'max-[399px]:hidden')}>+{totals.additions} −{totals.deletions}</span>
+                <span aria-hidden className={cn('max-w-full truncate text-ui-sm font-normal text-muted tabular-nums', tabs.length > 3 && 'max-[399px]:hidden')}>+{totals.additions} −{totals.deletions}</span>
               )}
             </TabsTrigger>
           ))}
         </TabsList>
+        {!keyboard && branch}
       </div>
       {!keyboard && view === 'changes' && pullRequest && (
-        <div className="flex h-11 shrink-0 items-center border-b border-seam px-2 [&>[role=group]]:ml-0 [&>[role=group]]:pl-0">{pullRequest}</div>
+        <div className="flex h-11 shrink-0 items-center overflow-x-auto border-b border-seam px-2 [&>[role=group]]:ml-0 [&>[role=group]]:pl-0">{pullRequest}</div>
       )}
       <ConnectionLine className="border-b border-seam px-4 py-1" />
     </>

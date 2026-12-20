@@ -36,7 +36,11 @@ const (
 	// PromptAskPermissionTwice is PromptAskPermission twice in one turn:
 	// the second request opens once the first is answered.
 	PromptAskPermissionTwice = "ask permission twice"
-	// PromptWait makes the turn run until session/cancel arrives.
+	// PromptAskBesideTool is PromptAskPermission while another tool call
+	// runs, which completes once the request is answered.
+	PromptAskBesideTool = "ask permission beside a tool"
+	// PromptWait makes the turn run until session/cancel arrives, also
+	// with run instructions appended after a blank line.
 	PromptWait = "wait"
 	// PromptChatter runs the turn until session/cancel arrives, sending
 	// only usage and command updates, every ChatterInterval: no progress.
@@ -65,6 +69,8 @@ const (
 	PromptAskAsync = "ask an async question"
 	// PromptRefuse makes the agent refuse the prompt with authRequired.
 	PromptRefuse = "refuse"
+	// PromptMissingProfile reproduces Claude's streamed Console login error.
+	PromptMissingProfile = "missing Anthropic profile"
 	// PromptUsageLimit makes the agent fail the prompt as Claude's adapter
 	// does when the account's usage limit is reached
 	// (acphost/testdata/claude_usage_limit.jsonl).
@@ -90,6 +96,7 @@ const (
 	// PromptRelease ends the turn, and BackgroundDelay later ends HeldTaskID
 	// and runs its follow-up turn.
 	PromptRelease = "release background"
+	PromptPalette = "Show the dusk palette and how to export it."
 	// PromptDemo plays a paced turn with a thought, a plan, reads, a
 	// command with output, an edit with a diff and a markdown answer.
 	PromptDemo = "demo"
@@ -176,7 +183,7 @@ type Fixture struct {
 	// List holds successive session/list results; the last one repeats.
 	List []json.RawMessage `json:"list"`
 	// RefusePrompts makes the agent refuse every prompt with authRequired,
-	// and RefuseSessions every session/new.
+	// and RefuseSessions every conversation open.
 	RefusePrompts  bool `json:"-"`
 	RefuseSessions bool `json:"-"`
 	// RefuseModes makes the agent refuse every session/set_mode, as
@@ -211,6 +218,20 @@ type Fixture struct {
 	// OnInitialize, when set, runs as the agent answers initialize, as
 	// late as a booting adapter would.
 	OnInitialize func() `json:"-"`
+	// OnRequest, when set, gets each request's method and params as the
+	// agent receives it.
+	OnRequest func(method string, params json.RawMessage) `json:"-"`
+	// Assistant plays the scripted assistant: it starts the stdio MCP
+	// servers each session/new, session/resume and session/load names, and
+	// runs a prompt's call and raw lines (see assistant.go).
+	Assistant bool `json:"-"`
+	// Script holds the scripted assistant's lines for prompts it did not
+	// type itself, such as a server-written wake prompt (see LoadScript).
+	Script []ScriptEntry `json:"-"`
+	// CodexCalls makes the scripted assistant report its MCP calls as
+	// codex-acp 2.13.0 does: titled "<server>: <tool>", with no tool name,
+	// the input as {server, tool, arguments} and the result as {result, error}.
+	CodexCalls bool `json:"-"`
 }
 
 func Load(name string) (Fixture, error) {
@@ -253,6 +274,10 @@ type Agent struct {
 	// on the wire.
 	turn       context.Context
 	cancelTurn context.CancelFunc
+	// bridges and socket serve the scripted assistant (Fixture.Assistant).
+	bridges []bridge
+	socket  string
+	meta    json.RawMessage
 }
 
 func New(fix Fixture) *Agent {
@@ -280,6 +305,7 @@ func (a *Agent) Serve(r io.Reader, w io.Writer) {
 	close(open)
 	close(a.ready)
 	<-a.conn.Done()
+	a.closeBridges()
 	_ = in.Close()
 }
 
@@ -359,6 +385,9 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 	a.mu.Lock()
 	a.methods = append(a.methods, method)
 	a.mu.Unlock()
+	if a.fix.OnRequest != nil {
+		a.fix.OnRequest(method, params)
+	}
 	var p struct {
 		SessionID string `json:"sessionId"`
 		Cwd       string `json:"cwd"`
@@ -384,6 +413,9 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 			return nil, acp.NewAuthRequired(nil)
 		}
 		time.Sleep(a.fix.SessionNewDelay)
+		if rerr := a.assistantSession(ctx, params); rerr != nil {
+			return nil, rerr
+		}
 		a.mu.Lock()
 		a.session, a.cwd, a.frames = a.fix.SessionID(), p.Cwd, frames
 		a.mu.Unlock()
@@ -392,8 +424,14 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 		}
 		return a.fix.SessionNew, nil
 	case acp.AgentMethodSessionResume, acp.AgentMethodSessionLoad:
+		if a.fix.RefuseSessions {
+			return nil, acp.NewAuthRequired(nil)
+		}
 		if a.fix.LoseSessions != nil && a.fix.LoseSessions.Load() {
 			return nil, acp.NewInternalError(map[string]any{"details": "Session not found"})
+		}
+		if rerr := a.assistantSession(ctx, params); rerr != nil {
+			return nil, rerr
 		}
 		a.mu.Lock()
 		a.session, a.cwd, a.frames = p.SessionID, p.Cwd, frames
@@ -611,12 +649,21 @@ func (a *Agent) setTimers(ctx context.Context) *acp.RequestError {
 
 func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError) {
 	a.mu.Lock()
-	cancelled := a.turn.Done()
+	turn := a.turn
 	cancelTurn := a.cancelTurn
 	a.mu.Unlock()
+	cancelled := turn.Done()
 	defer cancelTurn()
 	if a.fix.RefusePrompts || (a.fix.RefuseNext != nil && a.fix.RefuseNext.Add(-1) >= 0) {
 		return nil, acp.NewAuthRequired(nil)
+	}
+	if a.fix.Assistant {
+		if a.assistantTurn(ctx, turn, text) {
+			if turn.Err() != nil {
+				return map[string]any{"stopReason": "cancelled"}, nil
+			}
+			return map[string]any{"stopReason": "end_turn"}, nil
+		}
 	}
 	if a.fix.FailPromptsAfter > 0 {
 		select {
@@ -628,6 +675,9 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 	}
 	if strings.HasPrefix(text, PromptDemoAsk) {
 		return a.demo(ctx, cancelled, true, true), nil
+	}
+	if strings.HasPrefix(text, PromptWait+"\n\n") {
+		text = PromptWait
 	}
 	switch text {
 	case PromptAskPermission, PromptAskPermissionTwice:
@@ -641,6 +691,13 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 			}
 		}
 		return map[string]any{"stopReason": "end_turn"}, nil
+	case PromptAskBesideTool:
+		a.update(ctx, demoTool("long-tool", "execute", "make build", "in_progress", nil))
+		if rerr := a.askPermission(ctx); rerr != nil {
+			return nil, rerr
+		}
+		a.update(ctx, demoTool("long-tool", "execute", "make build", "completed", nil))
+		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptSetTimers:
 		if rerr := a.setTimers(ctx); rerr != nil {
 			return nil, rerr
@@ -648,6 +705,11 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptRefuse:
 		return nil, acp.NewAuthRequired(nil)
+	case PromptMissingProfile:
+		const file = "/root/.config/anthropic/credentials/default.json"
+		const message = "API Error: Credentials file not found at " + file + ": Error: ENOENT: no such file or directory, open '" + file + "'"
+		a.text(ctx, message)
+		return nil, &acp.RequestError{Code: -32603, Message: "Internal error: " + message, Data: map[string]any{"errorKind": "unknown"}}
 	case PromptUsageLimit:
 		return nil, &acp.RequestError{Code: -32603, Message: "Internal error: You've hit your weekly limit · resets Oct 14, 9am (UTC)",
 			Data: map[string]any{"errorKind": "rate_limit"}}
@@ -686,6 +748,11 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 			return nil, acp.NewInternalError(map[string]any{"error": err.Error()})
 		}
 		a.text(ctx, "async: "+res.Action)
+		return map[string]any{"stopReason": "end_turn"}, nil
+	case PromptPalette:
+		if err := a.palette(ctx); err != nil {
+			return nil, acp.NewInternalError(map[string]any{"error": err.Error()})
+		}
 		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptDemo, PromptDemoEdit:
 		return a.demo(ctx, cancelled, text == PromptDemoEdit, false), nil

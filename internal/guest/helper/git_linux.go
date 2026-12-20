@@ -2,6 +2,7 @@ package helper
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -107,6 +109,10 @@ func serveGit() error {
 	if err != nil {
 		return err
 	}
+	svc.disks = disksDir
+	if cfg.Helpers {
+		svc.slots = slotPaths{records: slotRecordsDir, disks: disksDir, trees: slotTreesDir}
+	}
 	listener, err := vsock.Listen(guest.GitPort, nil)
 	if err != nil {
 		return fmt.Errorf("listen on vsock port %d: %w", guest.GitPort, err)
@@ -183,7 +189,8 @@ func mountCheckout(m guest.CheckoutMount) error {
 		return err
 	}
 	disk := filepath.Join(disksDir, m.Key)
-	if err := mountOnce(mountSpec{device, disk, "ext4", 0, guestDiskOptions}); err != nil {
+	fstype, options := checkoutFS(device)
+	if err := mountOnce(mountSpec{device, disk, fstype, 0, options}); err != nil {
 		return err
 	}
 	for _, target := range []string{filepath.Join(gitDir, m.Key), m.Target} {
@@ -191,7 +198,29 @@ func mountCheckout(m guest.CheckoutMount) error {
 			return err
 		}
 	}
-	return nil
+	copies := filepath.Join(disk, copiesDir)
+	if _, err := os.Stat(copies); err != nil {
+		return nil
+	}
+	return bindCopies(copies, m.Target+copiesSuffix)
+}
+
+// checkoutFS is the filesystem on the checkout disk at device and the
+// options it mounts with: XFS where its superblock starts with XFS's magic,
+// else ext4, whose mount then says what is wrong with the disk. Two disks
+// made from one prepared disk share its UUID, which XFS mounts once only
+// without nouuid.
+func checkoutFS(device string) (fstype, options string) {
+	f, err := os.Open(device)
+	if err != nil {
+		return "ext4", guestDiskOptions
+	}
+	defer func() { _ = f.Close() }()
+	magic := make([]byte, 4)
+	if _, err = f.ReadAt(magic, 0); err == nil && string(magic) == "XFSB" {
+		return "xfs", guestDiskOptions + ",nouuid"
+	}
+	return "ext4", guestDiskOptions
 }
 
 // gitService runs the server's git engine over the VM's checkouts. Its
@@ -204,6 +233,18 @@ type gitService struct {
 	// targets are where the session sees each checkout; the checkout's
 	// owner cannot reach dir.
 	targets map[string]string
+	// slots is where the helpers' records and trees are; its records are
+	// empty in a guest booted without helpers.
+	slots slotPaths
+	// cutting serializes Cut and Park.
+	cutting sync.Mutex
+	// disks is where each checkout's disk is mounted, which holds its
+	// working copies.
+	disks string
+	// copying serializes the calls on working copies, which showCopies
+	// shows the session.
+	copying    copyLock
+	showCopies func(copies, shown string) error
 	// syncFS syncs the filesystem a directory is on.
 	syncFS func(dir string) error
 
@@ -231,7 +272,7 @@ type gitWatch struct {
 // which mounts placed there.
 func newGitService(cfg gitengine.Config, mounts []guest.CheckoutMount) (*gitService, error) {
 	s := &gitService{
-		dir: cfg.CheckoutsDir, targets: map[string]string{}, syncFS: syncFilesystem,
+		dir: cfg.CheckoutsDir, targets: map[string]string{}, syncFS: syncFilesystem, showCopies: bindCopies,
 		watches: map[string]*gitWatch{}, watched: map[string]chan struct{}{}, workspaces: map[string]domain.WorkspaceID{},
 	}
 	for _, m := range mounts {
@@ -259,40 +300,113 @@ func newGitService(cfg gitengine.Config, mounts []guest.CheckoutMount) (*gitServ
 // Setup gives each checkout on its first boot the run branch, records its
 // identity and starts its watch, all before the session's first process.
 func (s *gitService) Setup(ctx context.Context, req *guestpb.SetupRequest) (*guestpb.SetupReply, error) {
-	if err := s.setup(ctx, req.GetCheckouts()); err != nil {
+	resets, err := s.setup(ctx, req.GetCheckouts())
+	if err != nil {
 		return nil, status.Errorf(codes.FailedPrecondition, "set up checkouts: %v", err)
 	}
-	return &guestpb.SetupReply{}, nil
+	return &guestpb.SetupReply{Resets: resets}, nil
 }
 
-func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) error {
+func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) ([]*guestpb.CheckoutReset, error) {
+	var resets []*guestpb.CheckoutReset
 	for _, c := range checkouts {
 		id := guest.Checkout{
 			Key: c.GetKey(), Workspace: c.GetWorkspace(), Branch: c.GetBranch(), Base: c.GetBase(),
 			BaseBranch: c.GetBaseBranch(), Origin: c.GetOrigin(), UID: int(c.GetUid()), GID: int(c.GetGid()), Spare: c.GetSpare(), Head: c.GetHead(),
 		}
 		if !guest.ValidCheckoutKey(id.Key) {
-			return fmt.Errorf("checkout key %q is invalid", id.Key)
+			return nil, fmt.Errorf("checkout key %q is invalid", id.Key)
 		}
 		if err := ownCheckout(filepath.Join(s.dir, id.Key), id.UID, id.GID); err != nil {
-			return fmt.Errorf("checkout %s: %w", id.Key, err)
+			return nil, fmt.Errorf("checkout %s: %w", id.Key, err)
 		}
 		dir, ok := s.targets[id.Key]
 		if !ok {
 			dir = filepath.Join(s.dir, id.Key)
 		}
+		if settings := c.GetSettings(); len(settings) > 0 {
+			reset, err := gitengine.ResetCarriedGit(dir, id.Base, gitengine.FreshSettings{Config: settings, Exclude: c.GetExclude(), Token: c.GetResetToken(), Agent: c.GetResetAgent()}, func(inCheckout bool, input []byte, args ...string) (string, error) {
+				if !inCheckout {
+					args = append([]string{"-C", "/"}, args...)
+				}
+				return gitengine.ResetGitCall(ctx, args, func(ctx context.Context) (string, error) {
+					return ownerGitOutput(ctx, dir, bytes.NewReader(input), args...)
+				})
+			})
+			if err != nil {
+				return nil, fmt.Errorf("checkout %s: %s: %w", id.Key, domain.ResetFailed, err)
+			}
+			resets = append(resets, &guestpb.CheckoutReset{Key: id.Key, Removed: reset.Removed, Notes: reset.Notes})
+		} else if c.GetResetToken() != "" {
+			if err := gitengine.RemoveResetPlan(dir); err != nil {
+				return nil, fmt.Errorf("checkout %s: %w", id.Key, err)
+			}
+		}
 		if err := prepareBranch(ctx, dir, id); err != nil {
-			return fmt.Errorf("checkout %s: %w", id.Key, err)
+			return nil, fmt.Errorf("checkout %s: %w", id.Key, err)
+		}
+		if err := reorigin(ctx, dir, id.Origin); err != nil {
+			return nil, fmt.Errorf("checkout %s: %w", id.Key, err)
 		}
 		if err := s.engine.AdoptCheckout(id); err != nil {
-			return err
+			return nil, err
 		}
 		if err := s.engine.WatchCheckout(ctx, domain.WorkspaceID(id.Workspace), domain.RunID(id.Key)); err != nil {
-			return fmt.Errorf("checkout %s: %w", id.Key, err)
+			return nil, fmt.Errorf("checkout %s: %w", id.Key, err)
 		}
 		s.mu.Lock()
 		s.workspaces[id.Key] = domain.WorkspaceID(id.Workspace)
 		s.mu.Unlock()
+	}
+	return resets, nil
+}
+
+// reorigin points a booted checkout's origin at origin when one of the two
+// is the carried endpoint and they differ, on every boot, adding it when
+// the checkout has none, and removes an origin at the endpoint when origin
+// is empty: a kept disk carries the origin of the sandbox before. Any
+// other origin stays what the session made it. A boot at the carried
+// endpoint also drops the checkout's redirects (gitengine.DropRedirects).
+func reorigin(ctx context.Context, dir, origin string) error {
+	if origin == gitengine.NoCheckoutOrigin {
+		origin = ""
+	}
+	if domain.CarriedOrigin(origin) {
+		if err := gitengine.DropRedirects(dir, func(args ...string) (string, error) { return ownerGitOutput(ctx, dir, nil, args...) }); err != nil {
+			return fmt.Errorf("reset redirects: %w", err)
+		}
+	}
+	current, err := ownerGitOutput(ctx, dir, nil, "remote", "get-url", "origin")
+	if err != nil {
+		remotes, listErr := ownerGitOutput(ctx, dir, nil, "remote")
+		if listErr != nil {
+			return fmt.Errorf("list remotes: %w", listErr)
+		}
+		if slices.Contains(strings.Fields(remotes), "origin") {
+			return fmt.Errorf("read origin: %w", err)
+		}
+		current = ""
+	}
+	current = strings.TrimSpace(current)
+	if current == origin || !domain.CarriedOrigin(origin) && !domain.CarriedOrigin(current) {
+		return nil
+	}
+	if origin == "" {
+		if _, err = ownerGitOutput(ctx, dir, nil, "remote", "remove", "origin"); err != nil {
+			return fmt.Errorf("remove origin: %w", err)
+		}
+		return nil
+	}
+	verb := "set-url"
+	if current == "" {
+		verb = "add"
+	}
+	if _, err = ownerGitOutput(ctx, dir, nil, "remote", verb, "origin", origin); err != nil {
+		msg := strings.ReplaceAll(err.Error(), origin, "<origin>")
+		if current != "" {
+			msg = strings.ReplaceAll(msg, current, "<origin>")
+		}
+		return fmt.Errorf("set origin: %s", msg)
 	}
 	return nil
 }
@@ -322,20 +436,12 @@ func prepareBranch(ctx context.Context, dir string, id guest.Checkout) error {
 	}
 	git := func(args ...string) (string, error) {
 		out, gitErr := ownerGitOutput(ctx, dir, nil, args...)
-		// The origin may hold a credential, and this error becomes the session's failure reason.
-		if gitErr != nil && id.Origin != "" {
-			gitErr = errors.New(strings.ReplaceAll(gitErr.Error(), id.Origin, "<origin>"))
-		}
 		return strings.TrimSpace(out), gitErr
 	}
-	steps := [][]string{
-		{"config", "cloudfield.base", id.Base},
-		{"config", "cloudfield.branch", id.Branch},
-		{"config", "cloudfield.workspace", id.Workspace},
+	if err = gitengine.SetCheckoutOrigin(git, id.Origin, id.BaseBranch, id.Base); err != nil {
+		return err
 	}
-	if id.Origin != "" {
-		steps = append(steps, []string{"remote", "set-url", "origin", id.Origin})
-	}
+	steps := gitengine.VMCheckoutSettings(id)
 	// The index holds the stat data of the server that made the disk, so
 	// git reads every file to tell that none changed. A spare does that
 	// here, while nobody waits, and not in the Switch of its claim.
@@ -357,7 +463,11 @@ func prepareBranch(ctx context.Context, dir string, id guest.Checkout) error {
 	if err != nil {
 		return err
 	}
-	if _, err = git("checkout", "--quiet", "-B", id.Branch, id.Head); err != nil {
+	checkout := []string{"checkout", "--quiet", "-B", id.Branch, id.Head}
+	if id.Branch == "HEAD" {
+		checkout = []string{"checkout", "--quiet", "--detach", id.Head}
+	}
+	if _, err = git(checkout...); err != nil {
 		return err
 	}
 	if _, err = reconvert(git, changed, id.Head); err != nil {
@@ -682,6 +792,16 @@ func (s *gitService) Head(ctx context.Context, req *guestpb.HeadRequest) (*guest
 	return &guestpb.HeadReply{Commit: head}, nil
 }
 
+func (s *gitService) RefreshObjects(ctx context.Context, req *guestpb.RefreshObjectsRequest) (*guestpb.RefreshObjectsReply, error) {
+	if _, err := s.workspace(req.GetKey()); err != nil {
+		return nil, err
+	}
+	if err := s.engine.RefreshCheckoutObjects(ctx, domain.RunID(req.GetKey())); err != nil {
+		return nil, gitStatus(err)
+	}
+	return &guestpb.RefreshObjectsReply{}, nil
+}
+
 func (s *gitService) Observe(ctx context.Context, req *guestpb.ObserveRequest) (*guestpb.ObserveReply, error) {
 	if _, err := s.workspace(req.GetKey()); err != nil {
 		return nil, err
@@ -701,6 +821,11 @@ func (s *gitService) Uncarried(ctx context.Context, req *guestpb.UncarriedReques
 	if err != nil {
 		return nil, gitStatus(err)
 	}
+	copies, err := s.uncarriedCopies(ctx, req.GetKey())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list the working copies: %v", err)
+	}
+	found = append(found, copies...)
 	reply := &guestpb.UncarriedReply{}
 	for _, w := range found {
 		reply.Work = append(reply.Work, &guestpb.UncarriedWork{Kind: w.Kind, Name: w.Name, Commit: w.Commit})
@@ -708,13 +833,70 @@ func (s *gitService) Uncarried(ctx context.Context, req *guestpb.UncarriedReques
 	return reply, nil
 }
 
-// gitStatus keeps the reason of an engine error the server has a name for.
+// carryPartBytes is about how many bytes of names and ids one part of a
+// Carry listing holds.
+const carryPartBytes = 1 << 20
+
+func (s *gitService) Carry(req *guestpb.CarryRequest, stream grpc.ServerStreamingServer[guestpb.CarryReply]) error {
+	if _, err := s.workspace(req.GetKey()); err != nil {
+		return err
+	}
+	listing, err := s.engine.ListCarry(stream.Context(), domain.RunID(req.GetKey()))
+	if err != nil {
+		return gitStatus(err)
+	}
+	part, size := &guestpb.CarryReply{HeadRef: listing.HeadRef, Head: listing.Head}, 0
+	sent := func(added int) error {
+		if size += added; size < carryPartBytes {
+			return nil
+		}
+		full := part
+		part, size = &guestpb.CarryReply{}, 0
+		return stream.Send(full)
+	}
+	// part changes as parts are sent, so each entry finds its list anew.
+	refs := func(list func(*guestpb.CarryReply) *[]*guestpb.CarriedRef, in []guest.CarriedRef) error {
+		for _, r := range in {
+			to := list(part)
+			*to = append(*to, &guestpb.CarriedRef{Name: r.Name, Id: r.ID})
+			if sendErr := sent(len(r.Name) + len(r.ID)); sendErr != nil {
+				return sendErr
+			}
+		}
+		return nil
+	}
+	if err = refs(func(p *guestpb.CarryReply) *[]*guestpb.CarriedRef { return &p.Refs }, listing.Refs); err != nil {
+		return err
+	}
+	if err = refs(func(p *guestpb.CarryReply) *[]*guestpb.CarriedRef { return &p.Worktrees }, listing.Worktrees); err != nil {
+		return err
+	}
+	if err = refs(func(p *guestpb.CarryReply) *[]*guestpb.CarriedRef { return &p.Operations }, listing.Operations); err != nil {
+		return err
+	}
+	if err = refs(func(p *guestpb.CarryReply) *[]*guestpb.CarriedRef { return &p.Staged }, listing.Staged); err != nil {
+		return err
+	}
+	for _, id := range listing.Stashes {
+		part.Stashes = append(part.Stashes, id)
+		if err = sent(len(id)); err != nil {
+			return err
+		}
+	}
+	return stream.Send(part)
+}
+
+// gitStatus keeps the reason of an engine error the server has a name for,
+// and sends the error as a person reads it (gitengine.ReasonText).
 func gitStatus(err error) error {
 	if reason := gitengine.GitReason(err); reason != "" {
-		return guest.GitStatus(&guest.GitError{Reason: reason, Message: err.Error()})
+		return guest.GitStatus(&guest.GitError{Reason: reason, Message: gitengine.ReasonText(err)})
 	}
 	if _, ok := status.FromError(err); ok {
 		return err
 	}
-	return guest.GitStatus(err)
+	if failure := (*guest.GitError)(nil); errors.As(err, &failure) {
+		return guest.GitStatus(err)
+	}
+	return status.Error(codes.Internal, gitengine.ReasonText(err))
 }

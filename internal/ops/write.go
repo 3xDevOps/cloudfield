@@ -46,6 +46,7 @@ type connectorLaunchInput struct {
 	TemplateVersion string `json:"template_version,omitempty" jsonschema:"refused if the template changed"`
 	Mode            string `json:"mode,omitempty" jsonschema:"default acp if installed"`
 	Model           string `json:"model,omitempty"`
+	Effort          string `json:"effort,omitempty" jsonschema:"one of the agent's effort_levels"`
 	Children        string `json:"children,omitempty" jsonschema:"may it start subsessions; default your setting"`
 	Permission      string `json:"permission,omitempty" jsonschema:"default your saved tier"`
 	Prompts         string `json:"permission_prompts,omitempty" jsonschema:"ask or allow ACP tool requests. Agent bypass stays on. Omit for user setting."`
@@ -76,12 +77,15 @@ type answerInput struct {
 	// IdempotencyKey repeats a teammate answer safely; an agent's
 	// question takes one answer, so a repeat finds nothing pending.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	Reason         string `json:"reason,omitempty" jsonschema:"one line on why, kept with your pick"`
 }
 
 type reviewInput struct {
-	RunID       string `json:"run_id"`
-	Action      string `json:"action"`
-	Acknowledge bool   `json:"acknowledge,omitempty"`
+	RunID       string   `json:"run_id,omitempty"`
+	Action      string   `json:"action"`
+	Acknowledge bool     `json:"acknowledge,omitempty"`
+	All         bool     `json:"all,omitempty"`
+	RunIDs      []string `json:"run_ids,omitempty"`
 }
 
 type decideInput struct {
@@ -91,6 +95,7 @@ type decideInput struct {
 	Action   string `json:"action,omitempty" jsonschema:"the item's untrusted.text, word for word"`
 	Digest   string `json:"digest,omitempty" jsonschema:"for a long item, instead of action: from aether_read_request"`
 	Always   bool   `json:"always,omitempty" jsonschema:"with allow: also allow later requests to use a tool, in this session and every subsession under it, without asking"`
+	Reason   string `json:"reason,omitempty" jsonschema:"one line on why, kept with your pick"`
 }
 
 type stopInput struct {
@@ -101,7 +106,7 @@ type stopInput struct {
 
 const idempotencyRule = " Reuse idempotency_key on a retry; "
 
-const closeRule = " Refused with any close warnings; show them to the user, then retry with acknowledge true."
+const closeRule = " Refused on close warnings; show them to the user, then retry with acknowledge true."
 
 // killRule follows closeRule in the description of the op that kills.
 const killRule = " A kill without acknowledge is refused, with what it loses."
@@ -112,15 +117,15 @@ var writeOps = []Op{
 			idempotencyRule+"without one, a repeat within 60s, of a template still starting or a launch waiting for room, returns the first, unless it sets permission_prompts or the first is an Enhanced session still starting. state waiting has no session yet: repeat the call.", launchRun).
 		enum("mode", "tui", "headless", "acp").enum("children", "on", "off").
 		enum("permission", string(domain.PermissionRoot), string(domain.PermissionDefault), string(domain.PermissionIsolated)).enum("saved_defaults", savedApply, savedIgnore).
-		enum("permission_prompts", protocol.PermissionPromptsAsk, protocol.PermissionPromptsAllow).hints(false, true).hide(Connector, "reason").hide(Assistant, "permission_prompts", "branch").
+		enum("permission_prompts", protocol.PermissionPromptsAsk, protocol.PermissionPromptsAllow).hints(false, true).hide(Connector, "reason", "effort").dailyOnly("permission_prompts", "branch", "effort").
 		waiting().offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodAccountList, protocol.MethodLaunchDefaultsGet, protocol.MethodAgentList, protocol.MethodRunList,
 		protocol.MethodRunGet, protocol.MethodRunLaunch, protocol.MethodTemplateLaunch),
 	opOf("aether_message_session", "Message session", ScopeWrite, false, nextRuns,
 		"Use this when the user wants to tell a session's agent something, which cannot be taken back; it waits up to 45s if another member controls the session."+
-			idempotencyRule+"aether_get_session with it later reads the message's state, such as accepted while delivery runs. Without one, a repeat within 60s of a message not refused is sent once.", messageRun).hints(true, true).
+			idempotencyRule+"aether_get_session with it later reads the message's state. Without one, a repeat within 60s of a message not refused is sent once.", messageRun).hints(true, true).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunInject),
 	opOf("aether_answer", "Answer question", ScopeWrite, true, nextAttention,
-		"Use this when an aether_needs_attention item's answer_with is aether_answer: option_id (and values) for an agent's question, else answer.", answer).hints(true, true).
+		"Use this when an aether_needs_attention item's answer_with is aether_answer: option_id (and values) for an agent's question, else answer.", answer).hints(true, true).inWake("reason").
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodRunRoomPost, protocol.MethodRunInputRespond, protocol.MethodRunGet,
 		protocol.MethodRunRoomList, protocol.MethodQuestionAnswer),
 	opOf("aether_pause_session", "Pause session", ScopeWrite, true, nextRuns,
@@ -131,15 +136,17 @@ var writeOps = []Op{
 			"or a Standard session's stopped agent started on its recorded conversation.", pauseRun(protocol.MethodRunResume, "Resumed")).hints(false, true).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunResume, protocol.MethodRunGet),
 	opOf("aether_mark_reviewed", "Mark session reviewed", ScopeWrite, true, nextRuns,
-		"Use this when the user has checked a session's reported success: complete accepts it and closes the session, later puts it off, not-yet says the work is not finished."+closeRule, markReviewed).
+		"Use this when the user has checked a session's reported success: complete accepts and closes it, later puts it off, not-yet says the work is not finished."+closeRule, markReviewed).
 		enum("action", protocol.RunReviewComplete, protocol.RunReviewLater, protocol.RunReviewNotYet).hints(true, false).
-		calling(protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodRunCloseCheck, protocol.MethodRunReview),
+		offer(TierConfirmed).behindAccess().hide(Assistant, "all", "run_ids").
+		calling(protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodRunCloseCheck, protocol.MethodRunReview).
+		onConnector(" all takes every own one; warned ones return for run_ids.", protocol.MethodRunReviewFinished),
 }
 
 var controlOps = []Op{
 	opOf("aether_decide_approval", "Decide approval", ScopeControl, true, nextAttention,
 		"Use this when the user allows or denies a permission item from aether_needs_attention; an allowed action cannot be taken back. always only when the user asks for it in those words.", decideApproval).
-		enum("decision", "allow", "deny").hints(true, true).hide(Assistant, "always", "digest").
+		enum("decision", "allow", "deny").hints(true, true).hide(Assistant, "always", "digest").inWake("reason").
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodServerInfo, protocol.MethodRunInputRespond),
 	opOf("aether_stop_session", "Kill or close session", ScopeControl, true, nextRuns,
 		"Use this when the user wants a session ended: its work is committed to its branch and its sandbox removed; aether_resume_session reopens it in a new one. Without outcome it is killed and ends abandoned, never a way to park one; with outcome it closes as merged or abandoned."+closeRule+killRule, stopRun).
@@ -318,11 +325,11 @@ func waitingForRoom(tool, key string, w *protocol.LaunchWaiting) (string, any, e
 
 // recentLaunch is the member's run in the workspace, created within
 // duplicateWindow and not stopped, with the same task, agent, mode, model,
-// account, fallback policy, extra repositories, child-run setting,
+// effort, account, fallback policy, extra repositories, child-run setting,
 // permission tier, launch prompt policy and Linear issue. A given branch
 // matches only a session given the same name at launch; an omitted one only
-// a session whose name was not given at launch. An omitted mode or model
-// matches any; an omitted account is self, the member's own.
+// a session whose name was not given at launch. An omitted mode, model or
+// effort matches any; an omitted account is self, the member's own.
 func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self string, now time.Time, features []string, prompts string) (protocol.Run, bool, error) {
 	choices := slices.Contains(features, protocol.FeatureAutoAllow)
 	defaultsSupported := slices.Contains(features, protocol.FeaturePermissionPromptDefaults)
@@ -361,7 +368,7 @@ func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self 
 			}
 			r.Task = full.Task
 		}
-		if r.Harness == in.Harness && r.Task == in.Task && (in.Mode == "" || r.Mode == in.Mode) && (in.Model == "" || r.Model == in.Model || r.RefusedModel == in.Model) &&
+		if r.Harness == in.Harness && r.Task == in.Task && (in.Mode == "" || r.Mode == in.Mode) && (in.Model == "" || r.Model == in.Model || r.RefusedModel == in.Model) && (in.Effort == "" || r.Effort == in.Effort) &&
 			cmp.Or(in.AccountMemberID, self) == cmp.Or(r.RequestedAccountMemberID, r.AccountMemberID) &&
 			slices.Equal(in.FallbackAccountMemberIDs, r.FallbackAccountMemberIDs) && in.NoFallback == r.NoFallback && in.Children == r.Children && linked == r.LinearIssueURL &&
 			(r.BranchSource == string(domain.BranchLaunch)) == (in.Branch != "") && (in.Branch == "" || in.Branch == r.Branch) &&
@@ -395,6 +402,11 @@ func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self 
 }
 
 func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, any, error) {
+	// The Assistant's branch passes only on its card, so a blank one is not
+	// read as none.
+	if c.surface == Assistant && in.Branch != "" && strings.TrimSpace(in.Branch) == "" {
+		return "", nil, invalid("branch is blank; leave it out to let the session name its branch")
+	}
 	in.Branch = strings.TrimSpace(in.Branch)
 	switch {
 	case in.Template != "":
@@ -425,7 +437,7 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 		return "", nil, invalid("permission_prompts: server %s has no Always allow and asks every time; its administrator updates it", info.ServerVersion)
 	}
 	l := links(info.DashboardURL)
-	params := protocol.RunLaunchParams{WorkspaceID: in.WorkspaceID, Task: in.Task, Harness: in.Harness, Mode: in.Mode, Model: in.Model,
+	params := protocol.RunLaunchParams{WorkspaceID: in.WorkspaceID, Task: in.Task, Harness: in.Harness, Mode: in.Mode, Model: in.Model, Effort: in.Effort,
 		AccountMemberID: in.AccountMemberID, FallbackAccountMemberIDs: in.FallbackAccountMemberIDs, NoFallback: in.NoFallback,
 		ExtraWorkspaceIDs: in.ExtraWorkspaceIDs, Children: in.Children, Permission: in.Permission, IdempotencyKey: in.IdempotencyKey,
 		LinearIssueURL: in.LinearIssueURL, PermissionPrompts: in.Prompts, Branch: in.Branch}
@@ -498,14 +510,14 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 	return fmt.Sprintf("Launched session %s (%s) on %s.", res.Run.ID, res.Run.Status, accountName(receipt)), out, nil
 }
 
-// withReason adds the assistant's stated reason to a launch's params, for
-// the member's confirmation card; the assistant's socket takes it off
-// before the call reaches the server.
+// withReason adds the assistant's stated reason to a call's params, for
+// the member's confirmation card or its recorded pick; the assistant's
+// socket takes it off before the call reaches the server.
 func withReason(params any, reason string) any {
 	if reason == "" {
 		return params
 	}
-	// params are a launch's own params struct, which always encodes as an
+	// params are a method's own params struct, which always encodes as an
 	// object.
 	b, _ := json.Marshal(params)
 	var fields map[string]json.RawMessage
@@ -592,9 +604,10 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 	if params.IdempotencyKey == "" {
 		params.IdempotencyKey, dup, done = messageKey(info.Member.ID, params, time.Now())
 	}
-	// A refusal lets a keyless repeat through as a new message.
+	// A refusal, or a cancellation the server gave a reason, lets a keyless
+	// repeat through as a new message.
 	ended := func(res protocol.RunRoomPostResult, err error) {
-		refused := err == nil && res.Message.State == protocol.RoomMessageNotSent
+		refused := err == nil && (res.Message.State == protocol.RoomMessageNotSent || res.Message.State == protocol.RoomMessageCancelled && res.Message.Failure != nil)
 		done(err == nil && !refused, refused)
 	}
 	var res protocol.RunRoomPostResult
@@ -638,7 +651,7 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 		return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 			"idempotency_key %s belongs to a %s in session %s, so nothing was sent to its agent; send the message with another key", params.IdempotencyKey, kind, in.RunID)}
 	}
-	if m.State == protocol.RoomMessageNotSent {
+	if m.State == protocol.RoomMessageNotSent || m.State == protocol.RoomMessageCancelled && m.Failure != nil {
 		code, next := "no reason recorded", "aether_get_session shows the session's state; "
 		if m.Failure != nil {
 			// The result is shared with the calls that joined this delivery.
@@ -660,8 +673,11 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 			}
 		}
 		again := "send it again"
-		if in.IdempotencyKey != "" {
+		switch {
+		case in.IdempotencyKey != "":
 			again += " with a new idempotency_key, since " + in.IdempotencyKey + " returns this refusal"
+		case m.State == protocol.RoomMessageCancelled:
+			again += " with a new idempotency_key"
 		}
 		said := fmt.Sprintf("message to session %s was not sent (%s; the error is under untrusted.failure); %s%s", in.RunID, code, next, again)
 		if !neverReached(m.Failure) {
@@ -728,13 +744,20 @@ func acceptedMessage(l links, runID, key string) (string, any) {
 		map[string]any{"run_id": runID, "state": "accepted", "write": writePending, "idempotency_key": key, "url": l.run(runID), "next": next}
 }
 
-func pendingItem(ctx context.Context, read Call, runID, id string) (protocol.AttentionItem, error) {
-	items, err := attention(ctx, read, "")
-	if err != nil {
+// pendingItem is the caller's pending item id of run runID; with late, a
+// question that took its default lately, which a late answer still
+// reaches, too.
+func pendingItem(ctx context.Context, read Call, runID, id string, late bool) (protocol.AttentionItem, error) {
+	var res protocol.AttentionListResult
+	if err := read(ctx, protocol.MethodAttentionList, protocol.AttentionListParams{}, &res); err != nil {
 		return protocol.AttentionItem{}, err
 	}
+	items := res.Items
+	if late {
+		items = append(items, res.Defaulted...)
+	}
 	for _, it := range items {
-		if it.RunID == runID && attentionRowOf(it, "", Connector).AnswerID == id {
+		if it.RunID == runID && attentionRowOf(it, "", Connector, false).AnswerID == id {
 			return it, nil
 		}
 	}
@@ -764,9 +787,17 @@ func invalid(format string, args ...any) error {
 }
 
 func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
-	it, err := pendingItem(ctx, c.read, in.RunID, in.AnswerID)
+	// With assistant-actions on, the Assistant's late answer runs on a card
+	// that says it is late.
+	it, err := pendingItem(ctx, c.read, in.RunID, in.AnswerID, c.actions)
 	var perr *protocol.Error
-	if errors.As(err, &perr) && perr.Code == protocol.CodeNotFound && in.IdempotencyKey != "" && in.Answer != "" {
+	notPending := errors.As(err, &perr) && perr.Code == protocol.CodeNotFound
+	if notPending && c.surface == Assistant && c.actions {
+		if text, result, ok, rerr := replayAnswer(ctx, c, in); ok || rerr != nil {
+			return text, result, rerr
+		}
+	}
+	if notPending && in.IdempotencyKey != "" && in.Answer != "" {
 		return answerAgain(ctx, c, in, err)
 	}
 	if err != nil {
@@ -789,8 +820,8 @@ func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
 			return "", nil, invalid("an agent's question takes option_id, one of the item's options")
 		}
 		var res protocol.RunInputRespondResult
-		if err := c.act(ctx, protocol.MethodRunInputRespond, protocol.RunInputRespondParams{RunID: in.RunID, RequestID: in.AnswerID,
-			OptionID: in.OptionID, Values: in.Values}, &res); err != nil {
+		if err := c.act(ctx, protocol.MethodRunInputRespond, withReason(protocol.RunInputRespondParams{RunID: in.RunID, RequestID: in.AnswerID,
+			OptionID: in.OptionID, Values: in.Values}, in.Reason), &res); err != nil {
 			return "", nil, controlHeld(err)
 		}
 		return fmt.Sprintf("Session %s's question: %s.", in.RunID, res.Status), map[string]any{"run_id": in.RunID, "status": res.Status}, nil
@@ -798,21 +829,51 @@ func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
 		if (in.OptionID == "") == (in.Answer == "") || in.Values != nil {
 			return "", nil, invalid("a session's question takes option_id, one of the item's options, or answer, in words")
 		}
-		if personOnly(it.Question) {
+		// A turn the Assistant started on its own only records its pick on
+		// an in-person question; the person still answers it.
+		if personOnly(it.Question) && (!c.wake || pinned(it.Question)) {
 			return "", nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf(
 				"question %s has pictures, a group or the in-person mark, so only a person answers it: under Needs you in the Cloudfield dashboard, or with `cloudfield answer`", in.AnswerID)}
 		}
-		if in.Version == 0 && pinned(it.Question) && c.surface != Assistant {
+		if in.Version == 0 && pinned(it.Question) && (c.surface != Assistant || c.actions) {
 			return "", nil, invalid("question %s has a later version, so aether_answer takes version, the one its aether_needs_attention item lists", in.AnswerID)
 		}
 		var res protocol.QuestionAnswerResult
-		if err := c.act(ctx, protocol.MethodQuestionAnswer, protocol.QuestionAnswerParams{QuestionID: in.AnswerID, OptionID: in.OptionID, Text: in.Answer,
-			Version: in.Version, IdempotencyKey: cmp.Or(in.IdempotencyKey, fmt.Sprintf("connector-answer-%s-v%d", in.AnswerID, in.Version))}, &res); err != nil {
+		if err := c.act(ctx, protocol.MethodQuestionAnswer, withReason(protocol.QuestionAnswerParams{QuestionID: in.AnswerID, OptionID: in.OptionID, Text: in.Answer,
+			Version: in.Version, IdempotencyKey: cmp.Or(in.IdempotencyKey, fmt.Sprintf("connector-answer-%s-v%d", in.AnswerID, in.Version)), RunID: in.RunID}, in.Reason), &res); err != nil {
 			return "", nil, controlHeld(err)
 		}
 		return fmt.Sprintf("Session %s's question %s: %s.", in.RunID, in.AnswerID, res.State), map[string]any{"run_id": in.RunID, "question_id": in.AnswerID, "state": res.State}, nil
 	}
 	return "", nil, invalid("this item is a %s, which is answered with %s", it.Kind, answerWith(it))
+}
+
+// replayAnswer returns the result of the Assistant's first answer to a
+// session's question that is no longer pending, which the server returns
+// for the same answer and version without answering again, or the
+// server's word that its delivery did not surely land; ok is false and
+// err nil when it recorded none.
+func replayAnswer(ctx context.Context, c calls, in answerInput) (string, any, bool, error) {
+	if (in.OptionID == "") == (in.Answer == "") || in.Values != nil {
+		return "", nil, false, nil
+	}
+	var res protocol.QuestionAnswerResult
+	err := c.act(ctx, protocol.MethodQuestionAnswer, protocol.QuestionAnswerParams{QuestionID: in.AnswerID, OptionID: in.OptionID, Text: in.Answer,
+		Version: in.Version, ReplayOnly: true, RunID: in.RunID}, &res)
+	var perr *protocol.Error
+	if errors.As(err, &perr) && perr.Code == protocol.CodeUnavailable {
+		return "", nil, false, err
+	}
+	if err != nil {
+		return "", nil, false, nil
+	}
+	out := map[string]any{"run_id": in.RunID, "question_id": in.AnswerID, "state": res.State}
+	text := fmt.Sprintf("Session %s's question %s: %s.", in.RunID, in.AnswerID, res.State)
+	if res.Delivery != "" {
+		out["delivery"] = res.Delivery
+		text = fmt.Sprintf("Session %s's question %s: %s; the answer has not reached the session yet: it is %s.", in.RunID, in.AnswerID, res.State, res.Delivery)
+	}
+	return text, out, true, nil
 }
 
 // answerAgain repeats a keyed teammate answer whose question is no longer
@@ -894,12 +955,6 @@ func acted(ctx context.Context, read Call, l links, id, did string) (string, any
 	case r.Sandbox.State == protocol.SandboxEnding:
 		out["sandbox"] = r.Sandbox.State
 		sandbox = "; Cloudfield is saving its work and removing its sandbox, and aether_get_session says when that is done"
-	case r.Sandbox.State == protocol.SandboxReleasing && r.Sandbox.ReleasedFor == protocol.ReleasedForDisk && did == "Resumed":
-		out["sandbox"] = r.Sandbox.State
-		sandbox = "; Cloudfield is saving its work and removing its sandbox at its disk limit, and a new one starts once that is done"
-	case r.Sandbox.ReleasedFor == protocol.ReleasedForDisk:
-		out["sandbox"] = r.Sandbox.State
-		sandbox = "; its sandbox reached its disk limit and is removed, so messages wait and none starts until a person resumes it, as aether_resume_session does"
 	case r.Sandbox.State == protocol.SandboxReleasing:
 		out["sandbox"] = r.Sandbox.State
 		sandbox = "; Cloudfield is saving its work and removing its sandbox, and a new one starts once that is done"
@@ -932,6 +987,9 @@ func pauseRun(method, did string) func(context.Context, calls, runIDInput) (stri
 // markReviewed completes only a run whose reported success awaits review:
 // run.review complete closes any live run, which is control's to do.
 func markReviewed(ctx context.Context, c calls, in reviewInput) (string, any, error) {
+	if in.All {
+		return markAllReviewed(ctx, c, in)
+	}
 	if in.Action == protocol.RunReviewComplete {
 		r, err := getRunRecord(ctx, c.read, in.RunID)
 		if err != nil {
@@ -946,6 +1004,144 @@ func markReviewed(ctx context.Context, c calls, in reviewInput) (string, any, er
 		}
 	}
 	return runAction(ctx, c, protocol.MethodRunReview, in.RunID, "Marked reviewed ("+in.Action+")", protocol.RunReviewParams{RunID: in.RunID, Action: in.Action})
+}
+
+// markAllReviewed completes the caller's own sessions in Finished: review
+// without close warnings and returns the warned ones, each with run_id the
+// shownID of what was shown; acknowledged, it closes the run_ids chosen of
+// those, a session that changed since being shown again instead. The
+// server checks each again as it closes.
+func markAllReviewed(ctx context.Context, c calls, in reviewInput) (string, any, error) {
+	switch {
+	case in.Action != protocol.RunReviewComplete || in.RunID != "":
+		return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "all takes action complete and no run_id"}
+	case in.RunIDs != nil && len(in.RunIDs) == 0:
+		return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "run_ids is empty: name the warned sessions the user chose, or leave it out to close every session without warnings"}
+	case in.Acknowledge && len(in.RunIDs) == 0:
+		return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "all with acknowledge closes run_ids, the warned sessions the user chose; none were given"}
+	case !in.Acknowledge && len(in.RunIDs) > 0:
+		return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "all with run_ids closes the warned sessions the user chose, and needs acknowledge true; without run_ids it closes every session without warnings"}
+	}
+	var chosen []protocol.ReviewFinishedClose
+	for _, id := range in.RunIDs {
+		shown, ok := parseShownID(id)
+		if !ok {
+			return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("run_ids entry %q is not a run_id listed under untrusted.warned", id)}
+		}
+		chosen = append(chosen, shown)
+	}
+	var check protocol.RunReviewFinishedResult
+	if err := c.act(ctx, protocol.MethodRunReviewFinished, protocol.RunReviewFinishedParams{}, &check); err != nil {
+		return "", nil, err
+	}
+	var closes []protocol.ReviewFinishedClose
+	var warned []protocol.RunReviewFinished
+	others := 0
+	if in.Acknowledge {
+		rows := map[string]protocol.RunReviewFinished{}
+		for _, row := range check.Runs {
+			rows[row.RunID] = row
+		}
+		for _, shown := range chosen {
+			// One not listed now goes to the server, which says why.
+			row, ok := rows[shown.RunID]
+			if ok && (row.Error != nil || row.StatusSeq != shown.StatusSeq || !slices.Equal(row.Acknowledge, shown.Acknowledge)) {
+				warned = append(warned, row)
+				continue
+			}
+			closes = append(closes, shown)
+		}
+	} else {
+		others = check.Others
+		for _, row := range check.Runs {
+			if row.Error != nil || len(row.Warnings) > 0 {
+				warned = append(warned, row)
+			} else {
+				closes = append(closes, row.Shown(false))
+			}
+		}
+	}
+	for i := range warned {
+		warned[i].RunID = shownID(warned[i])
+	}
+	closed, ending, failed := []string{}, []string{}, []protocol.RunReviewFinished{}
+	unconfirmed, unattempted := []string{}, []string{}
+	var stopped error
+	for start := 0; start < len(closes); start += protocol.MaxReviewFinishedRuns {
+		batch := closes[start:min(start+protocol.MaxReviewFinishedRuns, len(closes))]
+		var res protocol.RunReviewFinishedResult
+		if stopped = c.act(ctx, protocol.MethodRunReviewFinished, protocol.RunReviewFinishedParams{Close: batch}, &res); stopped != nil {
+			for _, shown := range closes[start:] {
+				if len(unconfirmed) < len(batch) {
+					unconfirmed = append(unconfirmed, shown.RunID)
+				} else {
+					unattempted = append(unattempted, shown.RunID)
+				}
+			}
+			break
+		}
+		for _, row := range res.Runs {
+			switch {
+			case !row.Closed:
+				failed = append(failed, row)
+			case row.Ending:
+				ending = append(ending, row.RunID)
+				fallthrough
+			default:
+				closed = append(closed, row.RunID)
+			}
+		}
+	}
+	said := fmt.Sprintf("Marked %d complete.", len(closed))
+	switch n := len(ending); {
+	case n == 1:
+		said += " 1 is still closing."
+	case n > 1:
+		said += fmt.Sprintf(" %d are still closing.", n)
+	}
+	if len(failed) > 0 {
+		said += fmt.Sprintf(" %d were not closed; their errors are under untrusted.not_closed.", len(failed))
+	}
+	if stopped != nil {
+		said += fmt.Sprintf(" Closing stopped: %v. Whether the %d under unconfirmed closed is not known; the %d under not_attempted were not tried.", stopped, len(unconfirmed), len(unattempted))
+	}
+	if len(warned) > 0 {
+		said += fmt.Sprintf(" %d have close warnings and were left out, listed under untrusted.warned; show them to the user, then retry with acknowledge true and the run_ids they choose.", len(warned))
+	}
+	if others > 0 {
+		said += fmt.Sprintf(" %d sessions of other members are not included.", others)
+	}
+	out := map[string]any{"closed": closed, "ending": ending, "others": others,
+		"untrusted": map[string]any{"not_closed": failed, "warned": warned}}
+	if stopped != nil {
+		out["unconfirmed"], out["not_attempted"] = unconfirmed, unattempted
+	}
+	return said, out, nil
+}
+
+// shownID names a warned session as it was shown: its id, status_seq and
+// acknowledge, which a retry closes it as.
+func shownID(row protocol.RunReviewFinished) string {
+	return row.RunID + "@" + strconv.FormatInt(row.StatusSeq, 10) + "@" + strings.Join(row.Acknowledge, "+")
+}
+
+func parseShownID(id string) (protocol.ReviewFinishedClose, bool) {
+	parts := strings.Split(id, "@")
+	if len(parts) != 3 || parts[0] == "" {
+		return protocol.ReviewFinishedClose{}, false
+	}
+	seq, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil || seq < 0 {
+		return protocol.ReviewFinishedClose{}, false
+	}
+	shown := protocol.ReviewFinishedClose{RunID: parts[0], StatusSeq: seq}
+	if parts[2] != "" {
+		shown.Acknowledge = strings.Split(parts[2], "+")
+		if slices.Contains(shown.Acknowledge, "") {
+			return protocol.ReviewFinishedClose{}, false
+		}
+	}
+	return shown, true
 }
 
 // killLoses is what a kill refuses with until it is acknowledged.
@@ -1064,8 +1260,10 @@ type readRequestInput struct {
 }
 
 // readRequest returns a pending permission request's text a part at a time.
+// The assistant reads it with attention.request, which its tool socket
+// screens; a connector from attention.list.
 func readRequest(ctx context.Context, c calls, in readRequestInput) (string, any, error) {
-	it, err := pendingItem(ctx, c.read, in.RunID, in.AnswerID)
+	it, err := requestItem(ctx, c, in)
 	if err != nil {
 		return "", nil, err
 	}
@@ -1090,10 +1288,27 @@ func readRequest(ctx context.Context, c calls, in readRequestInput) (string, any
 	if len(text) <= maxText {
 		return fmt.Sprintf("All of session %s's request. aether_decide_approval takes its text as action.", in.RunID), out, nil
 	}
+	if to == len(text) && c.surface == Assistant {
+		return fmt.Sprintf("The end of session %s's request. Show the user all of it; they decide it in the Cloudfield dashboard.", in.RunID), out, nil
+	}
 	if to == len(text) {
 		return fmt.Sprintf("The end of session %s's request. Show the user all of it; aether_decide_approval takes this digest.", in.RunID), out, nil
 	}
 	return fmt.Sprintf("Part of session %s's request, %d of %d characters so far. Call again with after set to this digest.", in.RunID, to, len(text)), out, nil
+}
+
+// requestItem is the pending item readRequest reads, as much of it as
+// readRequest needs.
+func requestItem(ctx context.Context, c calls, in readRequestInput) (protocol.AttentionItem, error) {
+	if c.surface != Assistant {
+		return pendingItem(ctx, c.read, in.RunID, in.AnswerID, false)
+	}
+	var res protocol.AttentionRequestResult
+	if err := c.read(ctx, protocol.MethodAttentionRequest, protocol.AttentionRequestParams{RunID: in.RunID, AnswerID: in.AnswerID}, &res); err != nil {
+		return protocol.AttentionItem{}, err
+	}
+	return protocol.AttentionItem{RunID: res.RunID, Kind: res.Kind,
+		Request: &protocol.AttentionRequest{ID: res.AnswerID, Title: res.Title, Options: make([]protocol.AttentionOption, res.Options)}}, nil
 }
 
 func at(url string) string {
@@ -1104,7 +1319,7 @@ func at(url string) string {
 }
 
 func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, error) {
-	it, err := pendingItem(ctx, c.read, in.RunID, in.AnswerID)
+	it, err := pendingItem(ctx, c.read, in.RunID, in.AnswerID, false)
 	if err != nil {
 		return "", nil, err
 	}
@@ -1115,7 +1330,8 @@ func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, 
 	allow := in.Decision == "allow"
 	switch {
 	case it.Kind == protocol.AttentionKindPermission && it.Request != nil && len(it.Request.Options) > 0:
-		// The assistant has no aether_read_request to read a long one with.
+		// The assistant may read a long one with aether_read_request, but
+		// only the member decides it.
 		if c.surface == Assistant && len([]rune(it.Request.Title)) > maxText {
 			return "", nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
 				"session %s's request is longer than the assistant shows; decide it in the Cloudfield dashboard%s", in.RunID, at(l.run(in.RunID)))}
@@ -1171,7 +1387,7 @@ func decideApproval(ctx context.Context, c calls, in decideInput) (string, any, 
 			params.Always = protocol.AlwaysSession
 		}
 		var res protocol.RunInputRespondResult
-		if err := c.act(ctx, protocol.MethodRunInputRespond, params, &res); err != nil {
+		if err := c.act(ctx, protocol.MethodRunInputRespond, withReason(params, in.Reason), &res); err != nil {
 			return "", nil, controlHeld(err)
 		}
 		if res.Status == protocol.RunInputRespondAlreadyAnswered {

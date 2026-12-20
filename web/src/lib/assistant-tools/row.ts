@@ -11,8 +11,8 @@ export interface Phrase {
 export interface ToolRow {
   /** The RPC methods an acting tool may call, by its input where it says which: what a pending card and an action record name. */
   methods?: string | string[] | ((input: Record<string, unknown>) => string | undefined)
-  /** A read tool's noun, singular and plural. */
-  read?: [string, string]
+  /** A read tool's noun, singular and plural, by its input where that tells what it reads. */
+  read?: [string, string] | ((input: Record<string, unknown>) => [string, string])
   phrase?: Phrase
   /** The target the call's own result names, ahead of any link: `null` for none, `undefined` to look further. */
   target?: (input: Record<string, unknown>, result: Record<string, unknown>) => ActionTarget | null | undefined

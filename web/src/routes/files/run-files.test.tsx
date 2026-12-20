@@ -66,16 +66,17 @@ describe('a run’s Files view', () => {
   it('reads the selected repo of a multi-repo run through the primary workspace', async () => {
     const client = checkout()
     const multi = run({
+      working_branch: 'feat/web',
       repos: [
         { workspace_id: workspace.id, name: workspace.name, path: '/workspace', branch: 'aether/run-1-checkout', primary: true },
-        { workspace_id: 'wsp_api', name: 'api', path: '/repos/api', branch: 'aether/run-1-api', primary: false },
+        { workspace_id: 'wsp_api', name: 'api', path: '/repos/api', branch: 'aether/run-1-api', working_branch: 'feat/api', primary: false },
       ],
     })
     act(() => useStore.getState().setRuns([multi]))
     render(<RunFiles run={multi} shown client={client} />, { wrapper: RouteParams })
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'api' }))
     await waitFor(() => expect(client.filesTree).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: 'run_1', repo: 'wsp_api', path: '' }))
-    expect(await screen.findByRole('tree', { name: 'aether/run-1-api' })).toBeDefined()
+    expect(await screen.findByRole('tree', { name: 'feat/api' })).toBeDefined()
     fireEvent.click(await screen.findByRole('treeitem', { name: 'README.txt' }))
     await screen.findByRole('textbox', { name: 'Edit README.txt' })
     expect(client.filesRead).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: 'run_1', repo: 'wsp_api', path: 'README.txt' })

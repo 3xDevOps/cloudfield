@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -43,6 +44,10 @@ func ownerGit(ctx context.Context, dir string, stdin io.Reader, args ...string) 
 	return err
 }
 
+// gitEndGrace is how long git has to end once its call did, before it is
+// killed.
+const gitEndGrace = 5 * time.Second
+
 // ownerGitOutput is ownerGit that returns what git printed.
 func ownerGitOutput(ctx context.Context, dir string, stdin io.Reader, args ...string) (string, error) {
 	info, err := os.Stat(dir)
@@ -54,6 +59,10 @@ func ownerGitOutput(ctx context.Context, dir string, stdin io.Reader, args ...st
 	cmd.Env = append([]string{"PATH=" + defaultPath, "HOME=/", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"}, gitengine.ConfigEnv(gitLimits)...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: st.Uid, Gid: st.Gid, NoSetGroups: true}}
 	cmd.Stdin = stdin
+	// Git that is told to end removes the lock files it holds; killed, it
+	// leaves them, and the next write of the same ref is refused.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = gitEndGrace
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -67,12 +76,18 @@ func (s *gitService) Stage(ctx context.Context, req *guestpb.StageRequest) (*gue
 	if _, err := s.workspace(req.GetKey()); err != nil {
 		return nil, err
 	}
-	evidence := req.GetPurpose() == guestpb.StageRequest_PURPOSE_EVIDENCE
-	tree, head, err := s.engine.StageCheckout(fromOldServer(ctx), domain.RunID(req.GetKey()), evidence)
+	if req.GetPurpose() == guestpb.StageRequest_PURPOSE_EVIDENCE {
+		tree, head, err := s.engine.StageCheckout(fromOldServer(ctx), domain.RunID(req.GetKey()), true)
+		if err != nil {
+			return nil, gitStatus(err)
+		}
+		return &guestpb.StageReply{Tree: tree, Head: head}, nil
+	}
+	tree, head, before, err := s.engine.StageCommit(fromOldServer(ctx), domain.RunID(req.GetKey()))
 	if err != nil {
 		return nil, gitStatus(err)
 	}
-	return &guestpb.StageReply{Tree: tree, Head: head}, nil
+	return &guestpb.StageReply{Tree: tree, Head: head, Staged: before.Tree, StagedError: before.Problem}, nil
 }
 
 // unpackLimit is git's own transfer.unpackLimit.
@@ -158,6 +173,11 @@ func (s *gitService) Install(stream grpc.ClientStreamingServer[guestpb.InstallCh
 		tx.WriteString("prepare\ncommit\n")
 		if err := ownerGit(ctx, dir, strings.NewReader(tx.String()), "update-ref", "--stdin", "-m", first.GetReflogMessage()); err != nil {
 			return gitStatus(err)
+		}
+	}
+	for _, stash := range first.GetStashes() {
+		if err := ownerGit(ctx, dir, nil, "stash", "store", "--quiet", "--message", stash.GetMessage(), stash.GetCommit()); err != nil {
+			return gitStatus(fmt.Errorf("store stash %s: %w", stash.GetCommit(), err))
 		}
 	}
 	if tree := first.GetIndex(); tree != "" {

@@ -13,6 +13,67 @@ import {
 } from '@/test/fixtures'
 
 const record = (over: Parameters<typeof run>[0] = {}): RunRecord => toRecord(run(over))
+const keptRefusal = { branch: 'cloudfield/run_1', outcome: 'checkout-kept', head: '', size: 0, whole: true, bound: 0, error: 'a stash holds work', note: '', retry: false, kept: true } as const
+
+describe('a checkout the server keeps', () => {
+  const ended = (over: Partial<Run> = {}) =>
+    record({ status: 'interrupted', state: '', finish_unopened: true, status_changed_at: '2026-08-14T10:10:00Z', publish_refusals: [keptRefusal], ...over })
+
+  it('stands in for the ended row, since the session ended, offering the session', () => {
+    const kept = ended()
+    const hit = needsYou(kept, stateContext())
+    expect(hit?.id).toBe('checkout-kept')
+    expect(hit?.since(kept, stateContext())).toBe('2026-08-14T10:10:00Z')
+    expect(hit?.action(kept)).toEqual({ kind: 'open', label: 'Open' })
+    expect(groupOf(presentRun(kept, stateContext()))).toBe('needs-you')
+    expect(needsYou(ended({ status: 'completed', review: 'ready' }), stateContext())?.id).toBe('checkout-kept')
+  })
+
+  it.each([
+    ['its checkout is no longer kept', { publish_refusals: [{ ...keptRefusal, kept: false }] }],
+    ['only a branch is unpublished', { publish_refusals: [{ ...keptRefusal, outcome: 'publish-failed' }] }],
+    ['it is archived', { archived_at: '2026-08-14T10:15:00Z', finish_unopened: false }],
+    ["it is someone else's", { member_id: bob.id }],
+    ['it is open again', { status: 'running', state: 'working' }],
+  ] satisfies [string, Partial<Run>][])('is not listed when %s', (_, over) => {
+    expect(needsYou(ended(over), stateContext())?.id).not.toBe('checkout-kept')
+  })
+})
+
+describe("an open session's diff a refusal stopped", () => {
+  const refused = (over: Partial<Run> = {}) =>
+    record({ checkout_refused: { since: '2026-08-14T10:05:00Z', error: 'the 2048-byte pack\'s check passed its 2h0m0s maximum' }, ...over })
+
+  it('is listed for its owner since the refusal began, opening its changes', () => {
+    const stopped = refused()
+    const hit = needsYou(stopped, stateContext())
+    expect(hit?.id).toBe('checkout-refused')
+    expect(hit?.since(stopped, stateContext())).toBe('2026-08-14T10:05:00Z')
+    expect(hit?.target(stopped)).toBe('changes')
+    expect(groupOf(presentRun(stopped, stateContext()))).toBe('needs-you')
+  })
+
+  it.each([
+    ['no refusal stopped it', { checkout_refused: undefined }],
+    ["it is someone else's", { member_id: bob.id }],
+    ['it ended', { status: 'interrupted', state: '' }],
+    ['its agent reported a success that awaits review', { status: 'needs-attention', state: 'finished', review: 'ready' }],
+  ] satisfies [string, Partial<Run>][])('is not listed when %s', (_, over) => {
+    expect(needsYou(refused(over), stateContext())?.id).not.toBe('checkout-refused')
+  })
+
+  it('comes after a failure its owner has not seen', () => {
+    expect(needsYou(refused({ status: 'needs-attention', state: 'failed', outcome_unseen: true }), stateContext())?.id).toBe('failed')
+  })
+
+  it.each([
+    ['a failure its owner saw', { status: 'needs-attention', state: 'failed', outcome_unseen: false }],
+    ['a success its owner reviewed', { status: 'needs-attention', state: 'finished', review: 'accepted' }],
+    ['a success that waits for its open subsession', { status: 'needs-attention', state: 'finished', review: 'ready', open_subsessions: 1 }],
+  ] satisfies [string, Partial<Run>][])('is listed beside %s', (_, over) => {
+    expect(needsYou(refused(over), stateContext())?.id).toBe('checkout-refused')
+  })
+})
 
 it.each(['tui', 'acp'] as const)('keeps actual requests ahead of a reported %s outcome', (mode) => {
   const parked = record({
@@ -141,6 +202,12 @@ const rows: {
     reason: 'Agent asks: Which database?',
   },
   {
+    id: 'checkout-refused',
+    run: record({ checkout_refused: { since: '2026-08-14T10:05:00Z', error: 'the 2048-byte pack\'s check passed its 2h0m0s maximum', reported: 'git fsck: missing blob' } }),
+    ctx: {},
+    reason: 'Diff not current: the 2048-byte pack\'s check passed its 2h0m0s maximum Reported by the session: git fsck: missing blob',
+  },
+  {
     id: 'failed',
     run: record({
       mode: 'acp', acp: true, status: 'needs-attention', state: 'failed',
@@ -149,6 +216,12 @@ const rows: {
     ctx: {},
     reason: 'Turn failed: acphost: session/prompt: EOF',
     state: 'failed',
+  },
+  {
+    id: 'checkout-kept',
+    run: record({ status: 'merged', state: '', publish_refusals: [keptRefusal] }),
+    ctx: {},
+    reason: 'Checkout kept for branch cloudfield/run_1: a stash holds work',
   },
   {
     id: 'ended',
@@ -378,6 +451,17 @@ describe('needs you conditions', () => {
     expect(presentRun({ ...parked, reason: 'agent exited 1' }, stateContext()).reason).toBe('Agent exited with code 1')
   })
 
+  it('sends a disconnected Enhanced session to Chat, which has Retry Enhanced, and a Standard one to its terminal', () => {
+    const enhanced = record({ mode: 'acp', acp: true, status: 'needs-attention', state: 'disconnected', reason: "enhanced session ended: the agent's ACP server exited with code 137" })
+    const condition = needsYou(enhanced, stateContext())!
+    expect(condition.id).toBe('disconnected')
+    expect(condition.action(enhanced)).toEqual({ kind: 'open', label: 'Open chat' })
+    expect(condition.target(enhanced)).toBe('chat')
+    const standard = record({ status: 'needs-attention', state: 'disconnected', reason: 'agent exited 1' })
+    expect(condition.action(standard)).toEqual({ kind: 'open', label: 'Open terminal' })
+    expect(condition.target(standard)).toBe('terminal')
+  })
+
   it.each(['agent idle', 'turn cancelled', 'turn interrupted', 'turn ended: refusal', 'needs input: Which database?'])(
     'does not need anyone while an Enhanced session is running after %s',
     (reason) => {
@@ -446,17 +530,20 @@ describe('needs you conditions', () => {
       expect(shown(parked({ stalled: 'owed-wake', reason: mail }))).toEqual(['Stalled: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue', 'Reply'])
       expect(shown(parked({ stalled: 'ready-not-queued', reason: 'wait broken: a pull request this session waits on can merge and is not queued: merge or queue it' })))
         .toEqual(['Stalled: a pull request this session waits on can merge and is not queued: merge or queue it', 'Reply'])
-      expect(shown(parked({ stalled: 'message-behind-turn', cause: 'stall', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it' })))
-        .toEqual(['Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it', 'Open'])
+      expect(shown(parked({ stalled: 'message-behind-turn', cause: 'stall', reason: 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.' })))
+        .toEqual(['Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.', 'Open'])
       expect(shown(parked({ stalled: 'some-later-rule', reason: 'wait broken: the deploy is held' }))).toEqual(['Stalled: the deploy is held', 'Open'])
       expect(shown(parked({ mode: 'headless', stalled: 'owed-wake', reason: mail }))).toEqual(['Stalled: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn', 'Open'])
     })
 
     it('reads a broken wait that ends with a rule\'s instruction as that rule, and nothing else', () => {
+      expect(shown(parked({ cause: 'stall', reason: 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.' })))
+        .toEqual(['Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.', 'Open'])
+      // As an earlier release stored it.
       expect(shown(parked({ cause: 'stall', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it' })))
         .toEqual(['Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it', 'Open'])
-      expect(shown(parked({ cause: 'report', reason: 'needs input: the build hangs: interrupt the turn, or wait for it' })))
-        .toEqual(['Agent asks: the build hangs: interrupt the turn, or wait for it', 'Reply'])
+      expect(shown(parked({ cause: 'report', reason: 'needs input: the build hangs. Interrupt the turn, or wait for it.' })))
+        .toEqual(['Agent asks: the build hangs. Interrupt the turn, or wait for it.', 'Reply'])
     })
 
     it('reads a broken wait the server does not call stalled as before', () => {
@@ -489,6 +576,11 @@ describe('needs you conditions', () => {
     const shown = presentRun(parked, stateContext())
     expect(shown).toMatchObject({ state: 'needs-you', reason: 'Open the session to see its request' })
     expect(shown.needsYou?.action(parked)).toEqual({ kind: 'open', label: 'Open' })
+  })
+
+  it("words a session whose sandbox did not start with the runtime's error", () => {
+    const parked = record({ status: 'needs-attention', state: 'needs-you', reason: 'sandbox did not start: fake runtime: no room to start' })
+    expect(presentRun(parked, stateContext())).toMatchObject({ state: 'needs-you', reason: 'Sandbox did not start: fake runtime: no room to start' })
   })
 })
 

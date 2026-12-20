@@ -80,7 +80,7 @@ func (s *Scheduler) recordAgentSession(ctx context.Context, entry *supervised) {
 	}
 	// The record follows the agent, and the timeline keeps what it held.
 	if earlier != "" && earlier != session {
-		s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, "the agent's conversation is now "+session+"; the earlier one was "+earlier)
+		s.publishAgentNote(ctx, entry.workspaceID, entry.runID, "", "the agent's conversation is now "+session+"; the earlier one was "+earlier)
 	}
 }
 
@@ -392,7 +392,7 @@ func (s *Scheduler) publishPendingInputLocked(ctx context.Context, entry *superv
 	if _, err := s.cfg.Bus.Publish(ctx, events.Event{
 		WorkspaceID: entry.workspaceID,
 		RunID:       entry.runID,
-		Payload:     events.RunInputPayload{PendingInputs: entry.inputs()},
+		Payload:     events.RunInputPayload{PendingInputs: s.inputsLocked(entry)},
 	}); err != nil {
 		return fmt.Errorf("scheduler: publish session input: %w", err)
 	}
@@ -431,7 +431,7 @@ func (s *Scheduler) InputState(run domain.RunID) ([]domain.RunInputRequest, bool
 	if entry.exitObserved || entry.destroyPending {
 		return []domain.RunInputRequest{}, held
 	}
-	return entry.inputs(), held
+	return s.inputsLocked(entry), held
 }
 
 // inputs is a new slice of the run's sudo requests, then its agent's. The
@@ -480,11 +480,14 @@ func (s *Scheduler) InputOpened(run domain.RunID) map[domain.RunInputRequest]tim
 	defer s.mu.Unlock()
 	entry := s.runs[run]
 	if entry == nil || entry.status.Terminal() || entry.exitObserved || entry.destroyPending ||
-		len(entry.sudo)+len(entry.pendingInputs) == 0 {
+		len(entry.sudo)+len(entry.pendingInputs)+len(s.carry[run]) == 0 {
 		return nil
 	}
-	out := make(map[domain.RunInputRequest]time.Time, len(entry.sudo)+len(entry.pendingInputs))
+	out := make(map[domain.RunInputRequest]time.Time, len(entry.sudo)+len(entry.pendingInputs)+len(s.carry[run]))
 	for _, request := range entry.sudo {
+		out[request.input] = request.opened
+	}
+	for _, request := range s.carry[run] {
 		out[request.input] = request.opened
 	}
 	for _, request := range entry.pendingInputs {

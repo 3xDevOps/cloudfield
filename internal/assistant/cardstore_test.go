@@ -206,3 +206,15 @@ func pendingCount(t *testing.T, svc *Service, m *member) int {
 }
 
 func promptErr(_ Entry, err error) error { return err }
+
+func (m *memStore) AskedAgainCards(_ context.Context, member domain.MemberID, generation int64) (map[string]time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	asked := map[string]time.Time{}
+	for _, c := range m.cards {
+		if c.MemberID == member && c.Generation == generation && !c.AskedAgainAt.IsZero() {
+			asked[c.ID] = c.AskedAgainAt
+		}
+	}
+	return asked, nil
+}

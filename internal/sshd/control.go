@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const (
@@ -75,6 +78,11 @@ func (s *Server) serveControlFrame(ctx context.Context, member domain.MemberID, 
 		return true
 	}
 	slot := &afterResponse{}
+	defer func() {
+		if slot.unmark != nil {
+			slot.unmark()
+		}
+	}()
 	ctx = context.WithValue(ctx, frameReleaseKey{}, func(maxLine int) {
 		if len(line) <= maxLine {
 			input.releaseSlot()
@@ -252,7 +260,8 @@ func respond(w io.Writer, resp protocol.Response, slot *afterResponse) error {
 // because it re-executes the binary, and a member merge because it closes
 // the caller's connection: a client that never saw the result could not
 // tell either from a dropped connection.
-type afterResponse struct{ fn func() }
+// unmark, set by markOwnClose, runs once the response is written or dropped.
+type afterResponse struct{ fn, unmark func() }
 
 type afterResponseKey struct{}
 
@@ -304,7 +313,7 @@ func (s *Server) dispatch(ctx context.Context, member domain.MemberID, method st
 		}
 	}
 	handler, ok := methodHandlers[method]
-	if !ok {
+	if !ok || s.cfg.ConnectionSignIn == nil && strings.HasPrefix(method, "connection.") {
 		return nil, &protocol.Error{Code: protocol.CodeMethodNotFound, Message: "method not found: " + method}
 	}
 	// Re-validate the caller per request. Pending members may call only
@@ -328,8 +337,25 @@ func (s *Server) dispatch(ctx context.Context, member domain.MemberID, method st
 		s.auditCall(ctx, member, method, params, nil, perr, false)
 		return nil, perr
 	}
+	if s.cfg.Operator.Current().Managed {
+		switch method {
+		case protocol.MethodServerUpdate, protocol.MethodServerReleaseChannelSet, protocol.MethodServerAutoUpdateSet,
+			protocol.MethodHostSet, protocol.MethodHostRemove, protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet, protocol.MethodServerSysboxInstall:
+			perr := &protocol.Error{Code: protocol.CodeDenied, Message: method + ": set by your operator"}
+			s.auditCall(ctx, member, method, params, nil, perr, false)
+			return nil, perr
+		}
+	}
+
 	note := new(auditNote)
 	ctx = context.WithValue(ctx, auditNoteKey{}, note)
+	if strings.HasPrefix(method, "connection.") {
+		via, _, _ := auditVia(ctx)
+		ctx = store.WithConnectionAuditVia(ctx, via)
+	}
+	if perr := s.auditIntent(ctx, member, method, params); perr != nil {
+		return nil, perr
+	}
 	result, rpcErr := handler(s, ctx, member, params)
 	if rpcErr != nil {
 		rpcErr = s.freeableHolding(ctx, member, rpcErr)
@@ -347,6 +373,9 @@ func (s *Server) dispatch(ctx context.Context, member domain.MemberID, method st
 type methodHandler func(s *Server, ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error)
 
 var methodHandlers = map[string]methodHandler{}
+
+// Methods returns the name of every method the control channel serves.
+func Methods() []string { return slices.Sorted(maps.Keys(methodHandlers)) }
 
 // registerMethod adds a control-channel handler. Call from init() so later
 // waves can add methods without editing a central map.

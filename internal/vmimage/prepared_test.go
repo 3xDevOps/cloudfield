@@ -2,6 +2,7 @@ package vmimage
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -10,13 +11,19 @@ import (
 
 func noNeed(context.Context) (uint64, error) { return 0, nil }
 
+// ext4Only makes s build prepared disks as ext4, as after XFS failed.
+func ext4Only(s *Store) {
+	s.xfsOff = errors.New("this test builds ext4")
+}
+
 func TestPreparedDiskLeavesItsJournalUnallocated(t *testing.T) {
 	needTools(t, "mkfs.ext4", "qemu-img")
 	s := openStore(t, nil)
+	ext4Only(s)
 	fill := func(_ context.Context, dir string) error {
 		return os.WriteFile(filepath.Join(dir, "f"), []byte("x"), 0o644)
 	}
-	if err := s.NewCheckoutDisk(t.Context(), "k", 128<<30, noNeed, fill, filepath.Join(t.TempDir(), "disk.qcow2")); err != nil {
+	if _, err := s.NewCheckoutDisk(t.Context(), "k", 128<<30, noNeed, fill, filepath.Join(t.TempDir(), "disk.qcow2")); err != nil {
 		t.Fatal(err)
 	}
 	var st syscall.Stat_t
@@ -31,6 +38,7 @@ func TestPreparedDiskLeavesItsJournalUnallocated(t *testing.T) {
 func TestKeptPreparedDiskOutlivesTheSweepUntilAnotherTakesItsSlot(t *testing.T) {
 	needTools(t, "mkfs.ext4")
 	s := openStore(t, nil)
+	ext4Only(s)
 	fill := func(_ context.Context, dir string) error {
 		return os.WriteFile(filepath.Join(dir, "f"), []byte("x"), 0o644)
 	}

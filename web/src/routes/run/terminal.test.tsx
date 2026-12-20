@@ -1346,7 +1346,7 @@ describe('terminal view', () => {
     view.unmount()
   })
 
-  it('starts a new sandbox at the first key typed into the last screen of a session whose sandbox was or is being released, unless paused or at its disk limit', async () => {
+  it('starts a new sandbox at the first key typed into the last screen of a session whose sandbox was or is being released, unless paused', async () => {
     const opened = vi.spyOn(Terminal.prototype, 'open')
     const press = async (over: Partial<Run>) => {
       opened.mockClear()
@@ -1370,8 +1370,7 @@ describe('terminal view', () => {
     expect(await press({ sandbox: { state: 'releasing', step: 'Saving work' } })).toEqual([['run_1']])
     expect(await press({ conversation_error: 'the agent exited with code 0', sandbox: { state: 'none', released_at: '2026-08-14T10:30:00Z' } })).toEqual([['run_1']])
     expect(await press({ paused: true, sandbox: { state: 'none', released_at: '2026-08-14T10:30:00Z' } })).toEqual([])
-    expect(await press({ sandbox: { state: 'releasing', step: 'Saving work', released_for: 'disk' } })).toEqual([])
-    expect(await press({ sandbox: { state: 'none', released_at: '2026-08-14T10:30:00Z', error: '33.1 GB of 32.0 GB', released_for: 'disk' } })).toEqual([])
+    expect(await press({ state: 'needs-you', reason: 'disk limit: 33.1 GB of 32.0 GB', sandbox: { state: 'none', released_at: '2026-08-14T10:30:00Z' } }), 'parked at its disk limit by an older server').toEqual([['run_1']])
   })
 
   it('keeps a refused Resume of an ended session above its terminal until Dismiss', async () => {
@@ -1381,6 +1380,8 @@ describe('terminal view', () => {
     fireEvent.click(within(document.querySelector<HTMLElement>('[data-slot="pane-header"]')!).getByRole('button', { name: 'Resume' }))
     const alert = await within(screen.getByRole('tabpanel', { name: 'Terminal' })).findByRole('alert')
     expect(within(alert).getByRole('button', { name: 'Resume failed · disk is 92% full' })).toBeDefined()
+    // Four lines on a phone too: the terminal needs the room more than a composer.
+    expect(within(alert).getByText('disk is 92% full', { selector: 'p' }).className).not.toContain('12lh')
     fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }))
     expect(within(screen.getByRole('tabpanel', { name: 'Terminal' })).queryByRole('alert')).toBeNull()
     view.unmount()

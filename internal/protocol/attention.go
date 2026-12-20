@@ -9,6 +9,9 @@ const (
 	// MethodAttentionList lists what needs the caller: the dashboard's Needs
 	// you rows. It needs View.
 	MethodAttentionList = "attention.list"
+	// MethodAttentionRequest reads one request attention.list lists for
+	// the caller, its text whole. It needs View.
+	MethodAttentionRequest = "attention.request"
 	// MethodRunInputRespond answers an enhanced run's pending permission
 	// request or question without a control lease. It needs Steer, and is
 	// refused while another member holds the run's control.
@@ -42,10 +45,23 @@ const (
 	// AttentionKindEnded is a session the server ended, failed with no
 	// report from its agent or interrupted, that no member has opened since.
 	AttentionKindEnded = "ended"
+	// AttentionKindCheckoutKept is an ended session whose checkout the
+	// server keeps for work its branch lacks: run.resume takes it up, and
+	// run.discard deletes it. It stands in for the session's ended or ready
+	// row.
+	AttentionKindCheckoutKept = "checkout-kept"
+	// AttentionKindCheckoutRefused is an open session whose diff stopped
+	// being current because the server refused an object of its checkout;
+	// the reason says what to do in the session.
+	AttentionKindCheckoutRefused = "checkout-refused"
 	// AttentionKindAsk is a question a session asked its owner
 	// (question.answer), listed by question, beside the session's own row.
 	// Only workspaces with the questions setting on list it.
 	AttentionKindAsk = "ask"
+	// AttentionKindAssistantCard is a card of an action behind the
+	// assistant-actions option waiting for its member, listed to that
+	// member only; Card names it, and opening it is the way to decide it.
+	AttentionKindAssistantCard = "assistant_card"
 )
 
 // AttentionListParams narrows the list to one workspace; empty lists every
@@ -54,6 +70,10 @@ const (
 type AttentionListParams struct {
 	WorkspaceID    string `json:"workspace_id,omitempty"`
 	DefaultedSince string `json:"defaulted_since,omitempty"`
+	// Shown marks a read whose rows aether_needs_attention returns to the
+	// Assistant; its tool socket keeps their question versions as read.
+	// The server ignores it.
+	Shown bool `json:"shown,omitempty"`
 }
 
 // AttentionListResult.Defaulted lists the ask items of the caller's
@@ -68,6 +88,22 @@ type AttentionListResult struct {
 	ReadAt string `json:"read_at,omitempty"`
 }
 
+// AttentionRequestParams name a session and the id of its request.
+type AttentionRequestParams struct {
+	RunID    string `json:"run_id"`
+	AnswerID string `json:"answer_id"`
+}
+
+// AttentionRequestResult is the request's item kind, its text and how
+// many options answer it.
+type AttentionRequestResult struct {
+	RunID    string `json:"run_id"`
+	AnswerID string `json:"answer_id"`
+	Kind     string `json:"kind"`
+	Title    string `json:"title"`
+	Options  int    `json:"options"`
+}
+
 // AttentionDefaultedFor is how far back Defaulted reaches without
 // DefaultedSince.
 const AttentionDefaultedFor = 24 * time.Hour
@@ -77,9 +113,7 @@ const AttentionDefaultedFor = 24 * time.Hour
 // field matching Kind carries what answering needs: Request for permission
 // and question, Message for room-question and
 // queued-message, Question for ask. Stalled names the fact behind a stalled session's item
-// (domain.Stall). ReleasedFor, on a needs-input item, names a removal of
-// the session's sandbox that only a person's Resume answers:
-// ReleasedForDisk.
+// (domain.Stall).
 type AttentionItem struct {
 	Kind        string             `json:"kind"`
 	RunID       string             `json:"run_id"`
@@ -89,10 +123,34 @@ type AttentionItem struct {
 	Reason      string             `json:"reason"`
 	Since       string             `json:"since,omitempty"`
 	Stalled     string             `json:"stalled,omitempty"`
-	ReleasedFor string             `json:"released_for,omitempty"`
 	Request     *AttentionRequest  `json:"request,omitempty"`
 	Message     *AttentionMessage  `json:"message,omitempty"`
 	Question    *AttentionQuestion `json:"question,omitempty"`
+	Hold        *AttentionHold     `json:"hold,omitempty"`
+	Card        *AttentionCard     `json:"card,omitempty"`
+}
+
+// AttentionHold is the push of the caller's own item while it waits on
+// what their Assistant may answer, and after. State is holding or
+// released. Until, while holding, is the latest the push goes, in RFC
+// 3339. Waited is the seconds from when the need arose to its release,
+// Why the release in server words, and Error the error a wake ended
+// with, as it was after credential redaction.
+type AttentionHold struct {
+	State  string `json:"state"`
+	Until  string `json:"until,omitempty"`
+	Waited int    `json:"waited,omitempty"`
+	Why    string `json:"why,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// AttentionCard is an assistant_card item's card, opened at
+// /?assistant=1&card=<ID> until ExpiresAt (RFC 3339).
+type AttentionCard struct {
+	ID        string `json:"id"`
+	ExpiresAt string `json:"expires_at"`
+	// NotAlone is the card's AssistantConfirmation.NotAlone.
+	NotAlone string `json:"not_alone,omitempty"`
 }
 
 // AttentionQuestion is an ask item's question, answered with
@@ -126,9 +184,17 @@ type AttentionQuestion struct {
 	Ended           bool                  `json:"ended,omitempty"`
 	ToParent        bool                  `json:"to_parent,omitempty"`
 	Answers         bool                  `json:"answers,omitempty"`
+	// Recommends is the option, or "none", the caller's own Assistant
+	// recommended at this version while the question is open. It is set
+	// only for the member's own apps and their Assistant.
+	Recommends string `json:"recommends,omitempty"`
 	// PicturesRequested is set once new pictures were asked for this
 	// version.
 	PicturesRequested *QuestionPicturesRequested `json:"pictures_requested,omitempty"`
+	// NotAlone is the AssistantConfirmation.NotAlone of the viewer's own
+	// waiting card that answers this question, which the question's row
+	// stands for.
+	NotAlone string `json:"not_alone,omitempty"`
 }
 
 // AttentionRequest is an enhanced run's pending request, answered with
@@ -147,6 +213,21 @@ type AttentionRequest struct {
 	// ToolKind is the ACP kind of the tool call a permission request is
 	// about, such as execute or switch_mode.
 	ToolKind string `json:"tool_kind,omitempty"`
+	// Carry marks a carried session's request to its person: its options
+	// are its answers, given by the member it is for whoever controls the
+	// session.
+	Carry bool `json:"carry,omitempty"`
+	// CarryKind is a carried session's request's kind: force_push, merge,
+	// publish, protected, github_login or unconfined_start.
+	CarryKind string `json:"carry_kind,omitempty"`
+	// CarryQuestion, CarryReason and CarryFailed are a start request's
+	// title in parts, sent only to a person's own read: the question, why
+	// the session cannot start carried, and the error of the start its
+	// owner allowed before, empty when none failed. CarryFailed is text
+	// from git or a tool, shown as text.
+	CarryQuestion string `json:"carry_question,omitempty"`
+	CarryReason   string `json:"carry_reason,omitempty"`
+	CarryFailed   string `json:"carry_failed,omitempty"`
 }
 
 // AttentionOption.Kind is the ACP permission option kind: allow_once,

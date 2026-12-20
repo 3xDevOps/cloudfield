@@ -9,6 +9,8 @@
 // session/resume and session/load, as an agent does whose conversation
 // files are gone.
 // Run as claude-agent-acp --cli or omp --mode=rpc it answers side questions.
+// With --assistant it plays the scripted assistant (acpmock.Fixture.Assistant),
+// with the script in acpmock.ScriptFile beside the binary, if there is one.
 package main
 
 import (
@@ -69,7 +71,7 @@ func main() {
 			return
 		}
 	default:
-		if len(os.Args) > 1 {
+		if len(os.Args) > 1 && os.Args[1] != "--assistant" {
 			name = os.Args[1]
 		}
 	}
@@ -77,6 +79,13 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+	fix.Assistant = slices.Contains(os.Args[1:], "--assistant")
+	if fix.Assistant {
+		if fix.Script, err = loadScript(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	}
 	fix.Timing = os.Stderr
 	if ms, _ := strconv.Atoi(os.Getenv("ACP_MOCK_SESSION_NEW_MS")); ms > 0 {
@@ -93,6 +102,14 @@ func main() {
 		}
 	}
 	acpmock.New(fix).Serve(os.Stdin, os.Stdout)
+}
+
+func loadScript() ([]acpmock.ScriptEntry, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("acp-mock: find own binary: %w", err)
+	}
+	return acpmock.LoadScript(filepath.Join(filepath.Dir(self), acpmock.ScriptFile))
 }
 
 func terminal() {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -94,6 +95,14 @@ type Info struct {
 	BootID string
 	// BootError is the first PID 1 duty that failed, empty when none did.
 	BootError string
+	// Helpers reports a guest that answers the Helper calls, and
+	// HelperLacks what a helper does not get from it (HelperLacksDocker and
+	// the constants beside it).
+	Helpers     bool
+	HelperLacks []string
+	// HelperKeepers reports a guest that gives a helper root directories
+	// and connects to a socket in one, so it can run an agent keeper.
+	HelperKeepers bool
 }
 
 // Size is a terminal's geometry.
@@ -121,6 +130,10 @@ type ProcessSpec struct {
 	// its descendants: no set-user-ID program or file capability raises
 	// them.
 	NoNewPrivileges bool
+	// Helper, when its Run is set, is the life of a helper StartHelper
+	// made: the process runs in that helper's cgroup, namespaces and
+	// mounts.
+	Helper HelperRef
 }
 
 // BootSpec starts a session: dockerd when NestedDocker is set and the image
@@ -311,6 +324,11 @@ func (c *Client) Ping(ctx context.Context) (Info, error) {
 		Version:   truncate(reply.GetVersion()),
 		BootID:    truncate(reply.GetBootId()),
 		BootError: truncate(reply.GetBootError()),
+		Helpers:   slices.Contains(reply.GetCapabilities(), HelpersCapability),
+	}
+	info.HelperKeepers = info.Helpers && slices.Contains(reply.GetCapabilities(), HelperKeepersCapability)
+	for _, lack := range reply.GetHelperLacks() {
+		info.HelperLacks = append(info.HelperLacks, truncate(lack))
 	}
 	if info.Protocol != Protocol {
 		return info, fmt.Errorf("%w: helper %s speaks protocol %d, this server %d", ErrIncompatible, info.Version, info.Protocol, Protocol)
@@ -373,7 +391,21 @@ func (c *Client) Spawn(ctx context.Context, spec ProcessSpec) (*Process, error) 
 // ErrNoSocket reports a socket nobody listens on, and errors.ErrUnsupported
 // a helper from before the call: a VM keeps the helper it booted with.
 func (c *Client) Connect(ctx context.Context, id, path string) (*Process, error) {
-	_, err := c.api.Connect(ctx, &guestpb.ConnectRequest{Id: id, Path: path})
+	return c.connect(ctx, c.api.Connect, &guestpb.ConnectRequest{Id: id, Path: path})
+}
+
+// ConnectHelper is Connect to the socket at path as the helper ref names
+// sees it, which lies in one of its HelperSpec.RootPrivate directories or
+// its /tmp. A guest whose helper has no ConnectHelper call answers it with
+// errors.ErrUnsupported; one booted without helpers, which reports no
+// HelperKeepersCapability either, with FAILED_PRECONDITION.
+func (c *Client) ConnectHelper(ctx context.Context, ref HelperRef, id, path string) (*Process, error) {
+	return c.connect(ctx, c.api.ConnectHelper, &guestpb.ConnectRequest{Id: id, Path: path, Helper: ref.proto()})
+}
+
+func (c *Client) connect(ctx context.Context, call func(context.Context, *guestpb.ConnectRequest, ...grpc.CallOption) (*guestpb.ConnectReply, error), req *guestpb.ConnectRequest) (*Process, error) {
+	id, path := req.GetId(), req.GetPath()
+	_, err := call(ctx, req)
 	switch status.Code(err) {
 	case codes.OK:
 		return c.Process(id), nil
@@ -483,6 +515,22 @@ func (c *Client) TrimCache(ctx context.Context, keepBytes uint64) error {
 		return fmt.Errorf("guest: trim the cache: the VM's helper predates it: %w", errors.ErrUnsupported)
 	}
 	return fmt.Errorf("guest: trim the cache: %w", err)
+}
+
+// DiskBudget gives the helper the session's disk limit and the bytes the
+// host measured its disks hold; a limit of 0 lifts it. A helper from
+// before the call fails with errors.ErrUnsupported.
+func (c *Client) DiskBudget(ctx context.Context, limit, used int64) error {
+	_, err := retry(ctx, func() (*guestpb.DiskBudgetReply, error) {
+		return c.api.DiskBudget(ctx, &guestpb.DiskBudgetRequest{LimitBytes: limit, UsedBytes: used})
+	})
+	switch status.Code(err) {
+	case codes.OK:
+		return nil
+	case codes.Unimplemented:
+		return fmt.Errorf("guest: set the disk budget: the VM's helper predates it: %w", errors.ErrUnsupported)
+	}
+	return fmt.Errorf("guest: set the disk budget: %w", status.Error(status.Code(err), truncate(status.Convert(err).Message())))
 }
 
 // PowerOff flushes the VM's disks and powers it off. It returns once the
@@ -682,6 +730,9 @@ func retry[T any](ctx context.Context, call func() (T, error)) (T, error) {
 
 func (s ProcessSpec) proto() *guestpb.Process {
 	p := &guestpb.Process{Id: s.ID, Argv: s.Argv, Env: s.Env, User: s.User, Dir: s.Dir, Lossless: s.Lossless, NoNewPrivileges: s.NoNewPrivileges}
+	if s.Helper.Run != "" {
+		p.Helper = s.Helper.proto()
+	}
 	if s.TTY != nil {
 		p.Terminal = s.TTY.proto()
 	}

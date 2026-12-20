@@ -169,7 +169,12 @@ func (d *DB) GrantWorkspace(ctx context.Context, ws domain.WorkspaceID, member, 
 }
 
 func (d *DB) RevokeWorkspaceGrant(ctx context.Context, ws domain.WorkspaceID, member, by domain.MemberID) error {
-	res, err := d.db.ExecContext(ctx,
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: revoke workspace grant: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	res, err := tx.ExecContext(ctx,
 		`DELETE FROM workspace_grants WHERE workspace_id = ?1 AND member_id = ?3
 		 AND EXISTS (SELECT 1 FROM members m WHERE m.id = ?3 AND `+grantAuthority+`)`, ws, by, member)
 	if err != nil {
@@ -180,7 +185,16 @@ func (d *DB) RevokeWorkspaceGrant(ctx context.Context, ws domain.WorkspaceID, me
 		return fmt.Errorf("store: revoke workspace grant: %w", err)
 	}
 	if n > 0 {
+		if err = unshareLeftWorkspaceTx(ctx, tx, member, ws); err != nil {
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return fmt.Errorf("store: revoke workspace grant: %w", err)
+		}
 		return nil
+	}
+	if err = tx.Rollback(); err != nil {
+		return fmt.Errorf("store: revoke workspace grant: %w", err)
 	}
 	var granted bool
 	if err = d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM workspace_grants WHERE workspace_id = ? AND member_id = ?)`,

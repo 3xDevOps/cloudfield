@@ -10,7 +10,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 const hookWriteTimeout = 3 * time.Second
@@ -82,8 +81,7 @@ func (s *Service) serveHookWait(ctx context.Context, conn net.Conn, run domain.R
 			if admitCtx.Err() != nil || s.isRunClosing(run) {
 				return errWakeSuppressed
 			}
-			mail := s.cfg.Mail.(store.UnackedRunMessageIDsStore)
-			ids, err := mail.ListUnackedRunMessageIDs(admitCtx, run, protocol.CoordMaxUnread)
+			ids, err := s.wakingMail(admitCtx, run)
 			if err != nil {
 				return err
 			}

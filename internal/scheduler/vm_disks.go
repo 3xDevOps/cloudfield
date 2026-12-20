@@ -61,7 +61,8 @@ func (s *Scheduler) watchVMDisks(ctx context.Context) {
 func (s *Scheduler) guardVMDisks(ctx context.Context) {
 	s.vmDiskMu.Lock()
 	defer s.vmDiskMu.Unlock()
-	s.limitDisks(ctx)
+	told := s.limitDisks(ctx)
+	defer told.Wait()
 	vms, ok := s.cfg.Runtime.(runtime.DiskUseRuntime)
 	if !ok {
 		return
@@ -105,8 +106,7 @@ func (s *Scheduler) guardVMDisks(ctx context.Context) {
 	}
 	use := make(map[runtime.ID]int64, len(parts))
 	for id, p := range parts {
-		// The hold follows the guest's writes; a save moves the rest.
-		use[id] = p.Own() - p.Memory
+		use[id] = p.Own()
 	}
 	if !s.vmDiskLow {
 		s.vmDiskLow, s.vmDiskBase = true, use
@@ -190,7 +190,7 @@ func (s *Scheduler) releaseHeldVMs(ctx context.Context) {
 	s.mu.Unlock()
 	for _, e := range held {
 		s.mu.Lock()
-		resumable := e.paused && e.asleepSince.IsZero() && !e.finalizing && !e.status.Terminal() && !e.noSandbox()
+		resumable := e.paused && e.asleepSince.IsZero() && !e.finalizing && !e.status.Terminal() && !e.noSandbox() && s.heldLocked(e.runID) == nil
 		waiting := s.cfg.Now().Before(e.diskRetryAt)
 		s.mu.Unlock()
 		if !resumable {

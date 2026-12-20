@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -60,11 +62,13 @@ func TestOneFailedUnattendedStartWaitsForAPerson(t *testing.T) {
 			e.sched.cfg.Store = &claimHookStore{Store: was, claim: func(*domain.Run) error { return limit }}
 			return func() { e.sched.cfg.Store = was }, limit.Error()
 		},
-		// The store as it scopes access: the member was never granted the
-		// workspace there.
+		// The store as it scopes access, with the member's grant revoked.
 		"a revoked account": func(e *testEnv) (func(), string) {
 			was := e.sched.cfg.Store
 			e.sched.cfg.Store = e.db
+			if err := e.db.RevokeWorkspaceGrant(e.t.Context(), e.ws.ID, e.member.ID, ""); err != nil {
+				e.t.Fatal(err)
+			}
 			return func() { e.sched.cfg.Store = was }, "has no access to workspace"
 		},
 	} {
@@ -217,7 +221,8 @@ func bootEnv(t *testing.T) (*switchEnv, domain.RunID) {
 
 // The oldest message held for a terminal session rides the command its new
 // sandbox boots, behind the line about the new sandbox, and counts as
-// delivered once the agent kept running; the rest are typed after it.
+// delivered once the agent kept running; the rest are typed after it. The
+// line names the agent's branches, so its timeline note is tagged AgentNamed.
 func TestTheBootPromptOfATerminalResumeIsDeliveredOnceTheAgentRuns(t *testing.T) {
 	t.Parallel()
 	e, run := bootEnv(t)
@@ -227,9 +232,11 @@ func TestTheBootPromptOfATerminalResumeIsDeliveredOnceTheAgentRuns(t *testing.T)
 			t.Fatalf("message %q = %q; want it queued", text, outcome)
 		}
 	}
+	sub := e.subscribe(t)
 	if err := e.sched.Resume(t.Context(), run, e.member.ID); err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
+	agentNote(t, sub, run, "This session now runs in a new sandbox.")
 	container := e.rt.byName(string(run))
 	if container == nil {
 		t.Fatal("Resume built no sandbox")
@@ -242,8 +249,75 @@ func TestTheBootPromptOfATerminalResumeIsDeliveredOnceTheAgentRuns(t *testing.T)
 		t.Fatalf("the message that rode the boot is settled %v with %v; want it delivered", ok, err)
 	}
 	waitFor(t, "the next message typed", func() bool { return slices.Equal(e.typed(run), []string{"then push"}) })
-	if err, ok := d.got("then push"); !ok || err != nil {
-		t.Fatalf("the message behind it is settled %v with %v; want it delivered", ok, err)
+	waitFor(t, "the next message settled", func() bool { _, settled := d.got("then push"); return settled })
+	if err, _ := d.got("then push"); err != nil {
+		t.Fatalf("the message behind it is settled with %v; want it delivered", err)
+	}
+}
+
+// A resume whose check that the agent started cannot be read counts the
+// message on its command as delivered: it is not typed into the agent, which
+// may have it, a second time.
+func TestAnUnreadableStartedCheckDoesNotTypeTheBootPromptAgain(t *testing.T) {
+	t.Parallel()
+	e, run := bootEnv(t)
+	e.rt.mu.Lock()
+	e.rt.execHandler = func(cid runtime.ID, argv []string) (int, string, error) {
+		if len(argv) == 6 && argv[3] == "aether-started" {
+			return 0, "", errors.New("docker: connection reset")
+		}
+		return e.sup.exec(cid, argv)
+	}
+	e.rt.mu.Unlock()
+	r, err := e.db.GetRun(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, send, _ := protectedRoomAs(t, e.testEnv, r, e.member.ID)
+	first, next := queuedSend(t, send, "run the tests again"), queuedSend(t, send, "then push")
+	resume(t, e, run)
+	rodeTheCommand(t, e.testEnv, first)
+	waitCause(t, e.testEnv, next, "", store.AgentDelivered)
+	if typed := e.typed(run); !slices.Equal(typed, []string{"then push"}) {
+		t.Fatalf("typed %q into the agent; want only the message behind the one on the command", typed)
+	}
+}
+
+// A build stopped while it checks that the agent started gives the message
+// on its command back, as a failed start does: it waits for the sandbox and
+// the next start carries it.
+func TestAStartStoppedDuringItsStartedCheckGivesTheBootPromptBack(t *testing.T) {
+	t.Parallel()
+	e, r, id := startWithMessage(t)
+	e.rt.mu.Lock()
+	e.rt.execHandler = func(cid runtime.ID, argv []string) (int, string, error) {
+		if len(argv) == 6 && argv[3] == "aether-started" {
+			e.sched.mu.Lock()
+			stop := e.sched.runs[r.ID].startStop
+			e.sched.mu.Unlock()
+			stop(context.DeadlineExceeded)
+			return 0, "", context.Canceled
+		}
+		return e.sup.exec(cid, argv)
+	}
+	e.rt.mu.Unlock()
+	if err := e.sched.Resume(t.Context(), r.ID, e.member.ID); err == nil {
+		t.Fatal("Resume of a build stopped during its started-check succeeded")
+	}
+	waitCause(t, e.testEnv, id, store.CauseSandbox, store.AgentQueued)
+	if cause := e.sched.Awaiting(r.ID, id); cause != store.CauseSandbox {
+		t.Fatalf("after the stopped build the message is held for %q; want the sandbox", cause)
+	}
+	e.rt.mu.Lock()
+	e.rt.execHandler = e.sup.exec
+	e.rt.mu.Unlock()
+	resume(t, e, r.ID)
+	if !bootCommandHolds(t, e, r.ID, "run the tests again") {
+		t.Fatalf("the next sandbox boots %q; want the given-back message on its command", e.rt.byName(string(r.ID)).spec.Command)
+	}
+	rodeTheCommand(t, e.testEnv, id)
+	if typed := e.typed(r.ID); len(typed) != 0 {
+		t.Fatalf("typed %q into the agent; want the message only on the command", typed)
 	}
 }
 
@@ -381,9 +455,10 @@ func TestAHeldMessageReachesTheEnhancedAgentOnceItsSandboxIsUp(t *testing.T) {
 	})
 	failedStart(t, e, run.ID)
 	var d delivery
-	outcome, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "carry on", MessageID: "m1"}, false, d.of("carry on"))
-	if err != nil || outcome != acphost.OutcomeQueued || e.sched.Awaiting(run.ID, "m1") != store.CauseSandbox {
-		t.Fatalf("message to a session with no sandbox = %q, %v, held for %q; want it queued for the sandbox", outcome, err, e.sched.Awaiting(run.ID, "m1"))
+	m1 := e.sending(t, run.ID, "carry on")
+	outcome, err := e.sched.Inject(ctx, run.ID, e.member.ID, domain.AgentPrompt{Text: "carry on", MessageID: m1}, false, d.of("carry on"))
+	if err != nil || outcome != acphost.OutcomeQueued || e.sched.Awaiting(run.ID, m1) != store.CauseSandbox {
+		t.Fatalf("message to a session with no sandbox = %q, %v, held for %q; want it queued for the sandbox", outcome, err, e.sched.Awaiting(run.ID, m1))
 	}
 	e.sched.unpark(run.ID)
 	time.Sleep(50 * time.Millisecond)

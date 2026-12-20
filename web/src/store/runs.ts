@@ -70,7 +70,8 @@ export function toRecord(snapshot: Run, previous?: RunRecord): RunRecord {
           finish_unopened: snapshot.finish_unopened === true && previous.finish_unopened === true,
         }
       : snapshot
-  const { status_changed_at: snapshotAt, subsessions: _, ...wire } = run
+  // Like recorded pull requests, interruption evidence belongs to the open session, never the saved list snapshot.
+  const { status_changed_at: snapshotAt, subsessions: _, last_interruption: _interruption, ...wire } = run
   const carry = previous && previous.status === run.status
   // A snapshot can be older than the events already applied, so it never moves
   // a same-status run's change time backwards. The wire has whole seconds and
@@ -466,7 +467,7 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
         deletingRuns: pruneRuns(s.deletingRuns, other),
       }
     }),
-  applyRunStatus: (runID, { to, reason, warning, state, cause, stalled, wait, status_seq, outcome_unseen = false, finish_unopened = false, review = '', review_changed_at }, time) =>
+  applyRunStatus: (runID, { to, reason, warning, state, cause, stalled, wait, status_seq, outcome_unseen = false, finish_unopened = false, review = '', review_changed_at, held_since }, time) =>
     set((s) => {
       const current = s.runs[runID]
       if (!current || status_seq <= current.status_seq) return {}
@@ -482,8 +483,8 @@ export const createRunsSlice: SliceCreator<RunsSlice> = (set) => ({
         stalled,
         wait,
         status_seq,
-        stateChangedAt: changed ? time : current.stateChangedAt,
-        stateChangedAtEstimated: !changed && current.stateChangedAtEstimated,
+        stateChangedAt: held_since ?? (changed ? time : current.stateChangedAt),
+        stateChangedAtEstimated: !held_since && !changed && current.stateChangedAtEstimated,
         outcome_unseen,
         finish_unopened,
         review,

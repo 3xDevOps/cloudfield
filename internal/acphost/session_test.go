@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -218,6 +219,59 @@ func TestUnsupportedImagesNeverStartQueueOrSteer(t *testing.T) {
 				t.Fatalf("unsupported image sent an extra prompt: %d", prompts)
 			}
 		})
+	}
+}
+
+func TestReplyImageErrorStaysInTheReplyWithoutHostPaths(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "claude"))
+	m.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
+		m.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{
+			"type": "image", "mimeType": "image/png", "data": "eA==",
+		}})
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{SaveImage: func(string) (Content, error) {
+		return Content{}, &fs.PathError{Op: "write", Path: "/private/transcript", Err: fs.ErrPermission}
+	}})
+	if _, err := s.Prompt(t.Context(), textPrompt("draw"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitIdle(t)
+	for _, msg := range ofKind(items(t, s), KindMessage) {
+		if msg.Message.Role == "assistant" && len(msg.Message.Attachments) == 1 && msg.Message.Attachments[0].Text == fs.ErrPermission.Error() {
+			return
+		}
+	}
+	t.Fatal("expected the storage refusal without its server path")
+}
+
+func TestLargeReplyImageKeepsTurnOrder(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	const size = 4 * (((8 << 20) + 2) / 3)
+	m.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
+		m.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{
+			"type": "image", "mimeType": "image/png", "data": strings.Repeat("A", size-1) + "=",
+		}})
+		m.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "Done."}})
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{SaveImage: func(data string) (Content, error) {
+		if len(data) != size {
+			t.Errorf("image ended at %d bytes", len(data))
+		}
+		return Content{Type: "image", URI: "aether://reply/large"}, nil
+	}})
+	if _, err := s.Prompt(t.Context(), textPrompt("draw"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-rec.idle:
+	case <-time.After(30 * time.Second):
+		t.Fatal("large image blocked the turn")
+	}
+	messages := ofKind(items(t, s), KindMessage)
+	if len(messages) < 3 || len(messages[1].Message.Attachments) != 1 || messages[1].Message.Attachments[0].URI != "aether://reply/large" || messages[2].Message.Text != "Done." {
+		t.Fatalf("lost image or following text: %d message items", len(messages))
 	}
 }
 
@@ -2011,4 +2065,101 @@ func TestDelegationInputLabelsALaunch(t *testing.T) {
 			t.Fatalf("%s subagent = %+v, want %+v", id, got[id], w)
 		}
 	}
+}
+
+func TestDurableHistoryHoldsCumulativeKeeperAck(t *testing.T) {
+	log, err := OpenLogWithDurability(filepath.Join(t.TempDir(), "items.jsonl"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{log: log, cfg: Config{DurableHistory: true}, proj: newProjector(nil, nil, nil)}
+	if err := s.Record(Notice{Title: "recorded"}); err != nil || !s.flushText() {
+		t.Fatalf("recorded item held: %v", err)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Record(Notice{Title: "missing"}); !errors.Is(err, ErrLogClosed) {
+		t.Fatalf("append: %v", err)
+	}
+	if s.flushText() {
+		t.Fatal("acknowledged missing item")
+	}
+	s.unrecorded = nil
+	if s.flushText() {
+		t.Fatal("next turn acknowledged across a gap")
+	}
+}
+
+func TestDurableHistoryRefusesPromptBeforeSendingOnLogFailure(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	m.onPrompt = func(*mockAgent, promptCall) (any, *acp.RequestError) {
+		t.Error("agent received an unrecorded prompt")
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, _ := startMock(t, m, Config{DurableHistory: true})
+	if err := s.log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Prompt(t.Context(), textPrompt("work"), false, nil); !errors.Is(err, ErrLogClosed) {
+		t.Fatalf("prompt error = %v", err)
+	}
+}
+
+func TestDurableImageFailureHoldsKeeperAck(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "claude"))
+	m.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
+		m.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{
+			"type": "image", "mimeType": "image/png", "data": "eA==",
+		}})
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, rec := startMock(t, m, Config{DurableHistory: true, SaveImage: func(string) (Content, error) {
+		return Content{}, ErrReplyImageWrite
+	}})
+	if _, err := s.Prompt(t.Context(), textPrompt("draw"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitIdle(t)
+	if s.flushText() {
+		t.Fatal("acknowledged a missing image")
+	}
+}
+
+func TestDurableHistoryRefusesIdlePromptBeforeStartingAnotherTurn(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	m.onPrompt = func(*mockAgent, promptCall) (any, *acp.RequestError) {
+		t.Error("agent received a prompt after a history error")
+		return map[string]any{"stopReason": "end_turn"}, nil
+	}
+	s, _ := startMock(t, m, Config{DurableHistory: true})
+	before, _, _ := s.log.state()
+	s.mu.Lock()
+	s.historyErr = fs.ErrPermission
+	s.mu.Unlock()
+	if sent, err := s.PromptIdle(t.Context(), textPrompt("reminder"), nil); sent || !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("sent = %t, err = %v", sent, err)
+	}
+	if after, _, open := s.log.state(); open || after.Seq != before.Seq {
+		t.Fatalf("refused prompt changed the log: %d to %d, open = %t", before.Seq, after.Seq, open)
+	}
+}
+
+func TestDurableHistoryRecordsAnOversizedItemOnce(t *testing.T) {
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	s, rec := startMock(t, m, Config{DurableHistory: true})
+	if err := s.Record(Notice{Title: "large", Description: strings.Repeat("x", MaxItemBytes)}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.flushText() {
+		t.Fatal("the keeper cannot advance past the truncated item")
+	}
+	notices := ofKind(items(t, s), KindNotice)
+	if len(notices) == 0 || !notices[len(notices)-1].Truncated {
+		t.Fatal("no record of the oversized item")
+	}
+	if _, err := s.Prompt(t.Context(), textPrompt("next"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitIdle(t)
 }

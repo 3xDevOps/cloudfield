@@ -24,13 +24,15 @@ const (
 // Facts is what the policy step routes on: typed fields only, never text.
 // Own is false for another member's session or one they received and have
 // not adopted; Inside is whether a grant covers the capability the need
-// takes (Capability); UsageLimit is Event.UsageLimit.
+// takes (Capability); UsageLimit is Event.UsageLimit. Eligibility is set
+// with wakes on, and then routes in place of Inside.
 type Facts struct {
-	Kind       string
-	Own        bool
-	Inside     bool
-	UsageLimit bool
-	Payload    store.MemberEventPayload
+	Kind        string
+	Own         bool
+	Inside      bool
+	UsageLimit  bool
+	Payload     store.MemberEventPayload
+	Eligibility *Eligibility
 }
 
 // Route is where the policy step puts an event: its state, and why.
@@ -52,12 +54,26 @@ func Decide(f Facts) Route {
 		return Route{store.MemberEventDropped, "not the member's own session, or received and not adopted"}
 	case p.Finished, f.Kind == KindCard, p.Urgency == protocol.QuestionUrgencyFYI:
 		return Route{store.MemberEventDigest, "finished or for information"}
+	case f.Eligibility != nil:
+		return wakeRoute(f)
 	case p.InPerson:
 		return Route{store.MemberEventInbox, "for a person"}
 	case f.Inside:
 		return Route{store.MemberEventOpen, "inside a grant and needs judgement"}
 	}
 	return Route{store.MemberEventInbox, "outside any grant"}
+}
+
+// wakeRoute routes an own, unsettled need with wakes on: what a grant
+// covers is not asked, and a question for a person waits for a pick too.
+func wakeRoute(f Facts) Route {
+	if !f.Eligibility.Wake {
+		return Route{store.MemberEventInbox, f.Eligibility.Reason}
+	}
+	if _, ok := Capability(f); !ok {
+		return Route{store.MemberEventInbox, "only a person lifts a usage limit"}
+	}
+	return Route{store.MemberEventOpen, "waits for a turn your Assistant starts on its own to prepare a pick"}
 }
 
 // Capability is the capability a delegate needs to act on the need f
@@ -100,7 +116,7 @@ func Priority(f Facts) int {
 // reasonPrefixes are the reason prefixes of a session that needs a person.
 var reasonPrefixes = []string{
 	domain.NeedsInputReasonPrefix, domain.BlockedReasonPrefix, domain.UsageLimitReasonPrefix,
-	domain.StoppedShortReasonPrefix, domain.WaitBrokenReasonPrefix, domain.InterruptedReason,
+	domain.StoppedShortReasonPrefix, domain.WaitBrokenReasonPrefix, domain.BehindTurnReasonPrefix, domain.InterruptedReason,
 }
 
 // ReasonPrefix is the prefix of reasonPrefixes reason starts with, "" for

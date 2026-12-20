@@ -48,6 +48,43 @@ func TestRunActivityChangeRecordsTransition(t *testing.T) {
 	}
 }
 
+func TestStartingPRIsSearchableButNotASessionOutcome(t *testing.T) {
+	db := openTestDB(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	r := &domain.Run{
+		WorkspaceID: mustCreateWorkspace(t, db).ID, MemberID: mustCreateMember(t, db).ID,
+		Task: "investigate", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunAbandoned, FinishedAt: &now,
+		Branch: "backup/investigation", WorkingBranch: "feature/billing", BaseCheckedAt: now,
+		StartPR: &domain.BranchPR{Repository: "Acme/App", Number: 42, HeadBranch: "feature/billing", BaseBranch: "release"},
+	}
+	if err := db.CreateRun(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	page, err := db.ListFinishedRuns(ctx, RunFilter{Query: "acme/app#42 billing backup/"}, false, nil, 10)
+	if err != nil || len(page.Page) != 1 || page.Page[0].ID != r.ID {
+		t.Fatalf("history search = %+v, %v", page, err)
+	}
+	pr := &RunPullRequest{RunID: r.ID, Repository: "acme/app", Number: 42, State: "merged", MergedAt: &now, ObservedAt: now}
+	if err = db.ObserveRunPullRequest(ctx, pr); err != nil {
+		t.Fatal(err)
+	}
+	prs, err := db.RunPullRequests(ctx, r.ID)
+	if err != nil || len(prs) != 1 || prs[0].State != "merged" {
+		t.Fatalf("merged starting PR = %+v, %v", prs, err)
+	}
+	day := Interval{Start: now.Add(-time.Hour), End: now.Add(time.Hour)}
+	q := InsightsQuery{From: day.Start, To: day.End, Now: now, Buckets: []Interval{day}, Days: []Interval{day},
+		Previous: Interval{Start: day.Start.Add(-2 * time.Hour), End: day.Start}}
+	got, err := db.Insights(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.PullRequests.Opened != 0 || got.PullRequests.Merged != 0 || got.Success.RunsFinished != 1 || got.Success.RunsSucceeded != 0 {
+		t.Fatalf("an abandoned investigation received credit: %+v, %+v", got.PullRequests, got.Success)
+	}
+}
+
 func TestInsightsOutcomes(t *testing.T) {
 	ctx := context.Background()
 	db := openTestDB(t)

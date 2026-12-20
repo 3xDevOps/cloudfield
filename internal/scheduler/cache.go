@@ -36,14 +36,40 @@ type CacheRetentionInfo struct {
 	Protected     bool
 }
 
+// cacheOwnership holds the owners a sweep keeps caches for: runs by
+// cacheKey, so a pool is kept only for a run that mounts it, and the
+// terminal and legacy caches by member.
 type cacheOwnership struct {
-	runs     map[domain.MemberID]bool
+	runs     map[string]bool
 	terminal map[domain.MemberID]bool
 	legacy   map[domain.MemberID]bool
 }
 
 func newCacheOwnership() cacheOwnership {
-	return cacheOwnership{make(map[domain.MemberID]bool), make(map[domain.MemberID]bool), make(map[domain.MemberID]bool)}
+	return cacheOwnership{make(map[string]bool), make(map[domain.MemberID]bool), make(map[domain.MemberID]bool)}
+}
+
+// storedRunPools are the pools of its member a run with no live entry
+// may mount, read from the store: its workspace's carried pool while its
+// newest sandbox is confined, the runs pool for a run never marked, and
+// both when it was marked or the store cannot say.
+func (s *Scheduler) storedRunPools(ctx context.Context, run *domain.Run) []string {
+	both := []string{memberhome.CachePoolRuns, memberhome.CarriedCachePool(run.WorkspaceID)}
+	confiner := s.confiner()
+	if confiner == nil {
+		return both[:1]
+	}
+	_, confined, err := confiner.Sandbox(ctx, run.ID)
+	switch {
+	case err != nil:
+		return both
+	case confined:
+		return both[1:]
+	}
+	if marked, err := confiner.EverMarked(ctx, run.ID); err != nil || marked {
+		return both
+	}
+	return both[:1]
 }
 
 // cacheOwnershipSnapshot is one batch of durable ownership and one short live
@@ -59,7 +85,9 @@ func (s *Scheduler) cacheOwnershipSnapshot(ctx context.Context) (cacheOwnership,
 		if run.SandboxReleasedAt != nil {
 			continue
 		}
-		owners.runs[run.HomeMember()] = true
+		for _, pool := range s.storedRunPools(ctx, run) {
+			owners.runs[cacheKey(run.HomeMember(), pool)] = true
+		}
 		owners.legacy[run.HomeMember()] = true
 		owners.legacy[run.AccountMember()] = true
 	}
@@ -94,7 +122,9 @@ func (s *Scheduler) cacheOwnershipSnapshot(ctx context.Context) (cacheOwnership,
 		if !run.Status.Terminal() && run.SandboxReleasedAt != nil && sc.Starting == nil {
 			continue
 		}
-		owners.runs[run.HomeMember()] = true
+		for _, pool := range s.storedRunPools(ctx, run) {
+			owners.runs[cacheKey(run.HomeMember(), pool)] = true
+		}
 		owners.legacy[run.HomeMember()] = true
 		owners.legacy[run.AccountMember()] = true
 	}
@@ -145,7 +175,14 @@ func (s *Scheduler) addLiveCacheOwners(owners *cacheOwnership) {
 		if run.noSandbox() && run.starting == nil {
 			continue
 		}
-		owners.runs[run.memberID], owners.legacy[run.memberID] = true, true
+		// A start not yet decided may mount either pool.
+		if run.confined.Confined || run.starting != nil {
+			owners.runs[cacheKey(run.memberID, memberhome.CarriedCachePool(run.workspaceID))] = true
+		}
+		if !run.confined.Confined {
+			owners.runs[cacheKey(run.memberID, memberhome.CachePoolRuns)] = true
+		}
+		owners.legacy[run.memberID] = true
 		owners.legacy[run.loginMember] = true
 	}
 	for member := range s.terminals {
@@ -166,7 +203,7 @@ func cacheKey(member domain.MemberID, pool string) string { return string(member
 
 func cacheRetention(info memberhome.CacheInfo, owners cacheOwnership, ownershipErr error) CacheRetentionInfo {
 	out := CacheRetentionInfo{Error: info.CleanupError}
-	protected := owners.runs[info.Member]
+	protected := owners.runs[cacheKey(info.Member, info.Pool)]
 	if info.Pool == memberhome.CachePoolTerminal {
 		protected = owners.terminal[info.Member]
 	}
@@ -201,8 +238,18 @@ func (s *Scheduler) CacheRetentions(ctx context.Context) (map[string]CacheRetent
 	return out, ownerErr
 }
 
-func (s *Scheduler) touchRunCache(member domain.MemberID) {
-	s.touchCache(member, memberhome.CachePoolRuns)
+// runCachePool is the pool of its member's caches run's sandbox uses: the
+// workspace's carried pool while the sandbox is confined, else the runs
+// pool. Every place that picks a run's pool goes through it.
+func (s *Scheduler) runCachePool(run domain.RunID, ws domain.WorkspaceID) string {
+	if s.sandboxConfined(run) {
+		return memberhome.CarriedCachePool(ws)
+	}
+	return memberhome.CachePoolRuns
+}
+
+func (s *Scheduler) touchRunCache(member domain.MemberID, run domain.RunID, ws domain.WorkspaceID) {
+	s.touchCache(member, s.runCachePool(run, ws))
 }
 func (s *Scheduler) touchTerminalCache(member domain.MemberID) {
 	s.touchCache(member, memberhome.CachePoolTerminal)
@@ -427,7 +474,10 @@ func (s *Scheduler) sweepCaches(ctx context.Context, pressure bool) {
 		if ctx.Err() != nil {
 			return
 		}
-		used := bytes[cacheKey(member, memberhome.CachePoolRuns)] + bytes[cacheKey(member, memberhome.CachePoolTerminal)]
+		var used uint64
+		for _, pool := range pools {
+			used += bytes[cacheKey(member, pool)]
+		}
 		excess := uint64(math.MaxUint64)
 		if !pressure {
 			if used <= memberCacheCap {

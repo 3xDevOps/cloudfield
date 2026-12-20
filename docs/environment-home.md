@@ -71,6 +71,11 @@ image, workspace or profile sets them:
 | `YARN_CACHE_FOLDER` | `/aether-cache/yarn` |
 | `npm_config_store_dir` (pnpm) | `/aether-cache/pnpm` |
 
+Your sessions share one cache pool, and your Environment terminals another.
+A [carried session](security.md#carried-sessions) uses a third, one per
+workspace, which no other sandbox mounts. Each pool counts in your total
+and follows the rules below.
+
 You do not need to clean them. Every hour, while a member's caches hold more
 than 20 GiB, Cloudfield deletes their least recently used Go build cache
 (`go-build`) files until the member is back under. It deletes no other
@@ -85,21 +90,24 @@ caches on a disk of its own that holds at most 32 GiB, which the rule above
 does not reach. Its VM has its own: every 10 minutes, while that disk is more
 than half full, it deletes the least recently used Go build cache files until
 the disk is back to half, again sparing those used in the last hour, and
-down to 8 GiB once the session's sandbox nears its
+down to 8 GiB once the session's sandbox nears or reaches its
 [disk limit](failure-handling.md#disk-limit-per-session). Deleting
 a file that came with the member's caches makes room on the session's disk
 but frees no disk space on the server. Once other tools' caches fill more
 than half the disk, the session keeps only the Go build files it used in the
-last 2 hours. On a full cache disk `go test`, `go vet`, a module download and
-`npm install` fail with `no space left on device`, `bun add` fails with
+last 2 hours. On a full cache disk, or at the disk limit, `go test`,
+`go vet`, a module download and `npm install` fail with
+`no space left on device`, `bun add` fails with
 `error: Fail extracting tarball from <package>`, and `go build` works without
 caching.
 
 Caches no session or environment is using are removed whole, oldest first, hourly
 and before refusing work for disk pressure: after 7 days unused, above 4 GiB
 per pool, or once all caches together pass 16 GiB. Other tools' caches break
-when single files disappear, so they shrink only this way. A cache path you
-set yourself is never cleaned. Logins, CLIs and keys stay in the home.
+when single files disappear, so they shrink only this way. A pool is in use
+only while a session that mounts it is open: an ordinary session keeps your
+sessions' pool, a carried one its workspace's carried pool. A cache path
+you set yourself is never cleaned. Logins, CLIs and keys stay in the home.
 
 A session in a VM writes that disk as its own copy-on-write layer over a
 copy of the member's caches, which the member's VM sessions share. The layer

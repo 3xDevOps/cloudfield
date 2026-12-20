@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import { Bell, Bot, Brain, Cable, Eye, Gauge, Globe, Monitor, Network, Rocket, Server, ServerCog, Settings, Sparkles } from '@/components/icons'
+import { Bell, Bot, Brain, Cable, Eye, Gauge, Globe, Monitor, Network, Rocket, Server, ServerCog, Settings, Shield, Sparkles } from '@/components/icons'
 import type { Capability } from '@/lib/capability'
 
 export type CategoryID =
@@ -10,6 +10,7 @@ export type CategoryID =
   | 'notifications'
   | 'watches'
   | 'memory'
+  | 'rules'
   | 'assistant'
   | 'children'
   | 'usage'
@@ -23,11 +24,17 @@ export type Gates = {
   admin: boolean
   superAdmin: boolean
   assistant: boolean
+  connections?: 'tools' | 'removal'
   onboarding: boolean
   member: boolean
   workspace: boolean
   autoUpdate: boolean
   branchPrefix: boolean
+  carryAnswers?: boolean
+  memory: boolean
+  rules: boolean
+  /** The server's awake-settings option; absent is off. */
+  awakeSettings?: boolean
 }
 
 export type Category = {
@@ -55,7 +62,8 @@ export const categories: Category[] = [
   { id: 'connections', group: 'You', title: 'Connections', purpose: 'Services Cloudfield works with on your behalf.', Icon: Cable },
   { id: 'notifications', group: 'You', title: 'Notifications', purpose: 'Where and how often Cloudfield pushes to you.', Icon: Bell },
   { id: 'watches', group: 'You', title: 'Watches', purpose: 'Sessions and pull requests the server watches for you, and what it told you.', Icon: Eye },
-  { id: 'memory', group: 'You', title: 'Memory', purpose: 'Private preferences the assistant uses.', Icon: Brain },
+  { id: 'memory', group: 'You', title: 'Memory', purpose: 'What your Assistant remembers for you.', Icon: Brain },
+  { id: 'rules', group: 'You', title: 'Rules', purpose: 'Your own words that change what your Assistant asks you about.', Icon: Shield },
   { id: 'assistant', group: 'You', title: 'Assistant', purpose: 'Whether you use the built-in assistant, its model and what it may do without asking.', Icon: Sparkles },
   { id: 'children', group: 'You', title: 'Subsessions', purpose: 'Whether agents in your sessions may start other agents, and on which accounts.', Icon: Network },
   { id: 'usage', group: 'You', title: 'Usage', purpose: 'Subscription usage of your agent accounts.', Icon: Gauge },
@@ -76,6 +84,7 @@ export const entries: SettingEntry[] = [
   { id: 'saved-launch-defaults', category: 'launch', label: 'Saved defaults', help: 'The agent, mode, model, account and fallback a launch starts from.', keywords: 'launch defaults agent mode model account fallback remember preselect shared', visible: (g) => g.member && g.cap.hasMethod('launch.defaults.get') },
   { id: 'agents-list', category: 'agents', label: 'Agent sign-in', help: 'Set up an agent or sign in to its default login.', keywords: 'agents claude code codex opencode github copilot gemini cursor antigravity pi oh-my-pi omp login log in sign in again signin signed out auth setup install cli account', visible: (g) => g.cap.hasMethod('agent.list') },
   { id: 'connectors', category: 'connections', label: 'ChatGPT and Claude', help: 'Connect ChatGPT or Claude to Cloudfield over MCP.', keywords: 'mcp connector chatgpt claude plugin oauth pairing code revoke' },
+  { id: 'assistant-connections', category: 'connections', label: 'Tools for your Assistant', help: 'Sign in to a tool server and review its tools.', keywords: 'mcp sign out oauth', visible: (g) => g.connections === 'tools' },
   { id: 'linear', category: 'connections', label: 'Linear', help: 'Connect Linear with a personal API key to list your issues and start sessions from them.', keywords: 'linear issues tickets api key', visible: (g) => g.cap.hasMethod('linear.status') },
   { id: 'github', category: 'connections', label: 'GitHub', help: 'Connect GitHub to choose repositories and let sessions publish changes.', keywords: 'github oauth repository import', visible: (g) => g.admin && g.cap.hasMethod('github.oauth.status') },
   { id: 'push', category: 'notifications', label: 'Notify this device when a session needs me', help: 'Push notifications on this device.', keywords: 'notification alert phone browser push' },
@@ -84,11 +93,18 @@ export const entries: SettingEntry[] = [
   { id: 'quiet-hours', category: 'notifications', label: 'Quiet hours', help: 'Hold pushes overnight and send one digest when they end.', keywords: 'quiet hours night sleep do not disturb mute time zone', visible: (g) => g.cap.hasMethod('notify.prefs.get') },
   { id: 'slack', category: 'notifications', label: 'Slack', help: 'Get a direct message in Slack when a session needs you.', keywords: 'slack dm message' },
   { id: 'watch-list', category: 'watches', label: 'Watches', help: 'What the server watches for you, its state and every notice it sent.', keywords: 'watch follow notify subscribe session pull request ci merged review', visible: (g) => g.member && g.cap.hasMethod('watch.list') },
-  { id: 'preferences-enabled', category: 'memory', label: 'Use my preferences in the assistant', help: 'Turn off to stop the assistant reading or saving preferences.', keywords: 'memory remember preferences assistant private', visible: (g) => g.member && g.assistant && g.cap.hasMethod('preference.list') },
-  { id: 'preference-list', category: 'memory', label: 'What the assistant remembers about me', help: 'Add, edit, turn off or forget your private preferences.', keywords: 'memory remember preferences forget private assistant', visible: (g) => g.member && g.cap.hasMethod('preference.list') },
+  { id: 'preferences-enabled', category: 'memory', label: 'Use my preferences in the assistant', help: 'Turn off to stop the assistant reading or saving preferences.', keywords: 'memory remember preferences assistant private', visible: (g) => g.member && g.assistant && g.cap.hasMethod('preference.list') && !g.memory },
+  { id: 'preference-list', category: 'memory', label: 'What the assistant remembers about me', help: 'Add, edit, turn off or forget your private preferences.', keywords: 'memory remember preferences forget private assistant', visible: (g) => g.member && g.cap.hasMethod('preference.list') && !g.memory },
+  { id: 'memory-enabled', category: 'memory', label: 'Use my memory in the Assistant', help: 'Turn off to stop your Assistant reading or writing memory. Rules still apply.', keywords: 'memory remember assistant private', visible: (g) => g.member && g.memory && g.assistant },
+  { id: 'memory-browser', category: 'memory', label: 'What your Assistant remembers', help: 'Read, edit, share and forget what your Assistant remembers.', keywords: 'memory remember forget share private history entries folders quarantined', visible: (g) => g.member && g.memory },
+  { id: 'memory-search', category: 'memory', label: 'Search memory', help: 'Search memory.', keywords: 'memory search find', visible: (g) => g.member && g.memory },
   { id: 'export-import', category: 'memory', label: 'Export and import', help: 'One file with your preferences, the team-memory notes you typed and your environment recipe.', keywords: 'export import download backup move file portable json recipe environment', visible: (g) => g.member && g.cap.hasMethod('member.export') },
+  { id: 'rule-list', category: 'rules', label: 'Rules', help: 'Your rules, with Off, Edit and History.', keywords: 'rules ask me before never without me enforced judged lapsed restriction lift', visible: (g) => g.member && (g.memory || g.rules) },
+  { id: 'rule-add', category: 'rules', label: 'Add a rule', help: 'Type a rule your Assistant applies from your words.', keywords: 'rules add ask me before', visible: (g) => g.member && g.memory },
   { id: 'assistant-use', category: 'assistant', label: 'Use the Assistant', help: 'Off hides the assistant everywhere but here and starts nothing for it.', keywords: 'assistant turn on turn off enable disable show assistant hide panel button shortcut', visible: (g) => g.assistant },
+  { id: 'saved-connection-signins', category: 'assistant', label: 'Saved sign-ins', help: 'Sign out of a tool server.', keywords: 'mcp connections', visible: (g) => g.connections === 'removal' },
   { id: 'assistant-model', category: 'assistant', label: 'Model', help: 'The model the assistant answers with, or its agent’s default.', keywords: 'model claude codex opus sonnet llm', visible: (g) => g.assistant },
+  { id: 'how-i-work', category: 'assistant', label: 'How I work', help: 'How much your Assistant does without asking, and what it always asks you first.', keywords: 'level carry setup ask first rules', visible: (g) => g.assistant && g.carryAnswers === true },
   { id: 'auto-approve', category: 'assistant', label: 'Let the assistant act without asking', help: 'Launch, message and stop your runs without an approval card.', keywords: 'auto approve approval card', visible: (g) => g.assistant },
   { id: 'approval-rules', category: 'assistant', label: 'Approval rules', help: 'The kinds of action the assistant does without asking, and Revoke for each.', keywords: 'always approve rule revoke approval card', visible: (g) => g.assistant && g.cap.hasMethod('assistant.rules') },
   { id: 'child-runs', category: 'children', label: 'Let my sessions start subsessions', help: 'Agents in your sessions start other agents, such as a reviewer on another model.', keywords: 'subsessions delegate subagent review agent', visible: (g) => g.member && g.cap.hasMethod('child.settings') },
@@ -104,6 +120,7 @@ export const entries: SettingEntry[] = [
   { id: 'disk', category: 'server', label: 'Disk and performance', help: 'CPU, memory, disk and Docker storage.', keywords: 'disk storage cpu memory insights system' },
   { id: 'run-limits', category: 'server', label: 'Session limits', help: 'Memory, CPU and process ceiling for every session.', keywords: 'memory cpu pids processes limit ceiling resources oom', visible: (g) => g.superAdmin && g.cap.hasMethod('server.run_limits') },
   { id: 'live-session-limit', category: 'server', label: 'Live sessions per member', help: 'How many live sessions and subsessions a member may have when they start or reopen one.', keywords: 'limit cap sessions subsessions member saturate', visible: (g) => g.superAdmin && g.cap.hasMethod('server.live_session_limit') },
+  { id: 'awake-sessions', category: 'server', label: 'Awake sessions', help: 'How many sessions run at once, the CPU kept for each, and how starts past that wait.', keywords: 'awake limit cap cpu floor reserve weight waiting wait spares starts queue sleep', visible: (g) => g.superAdmin && !!g.awakeSettings && g.cap.hasMethod('server.awake_settings') },
   { id: 'docker', category: 'server', label: 'Docker inside sessions', help: 'Lets agents build and run containers inside their sessions.', keywords: 'sysbox docker compose buildx container', visible: (g) => g.superAdmin && g.cap.hasMethod('server.sysbox.status') },
   { id: 'workspace-settings', category: 'server', label: 'Workspace settings and budget', help: "The active workspace's settings, on its page.", keywords: 'budget limit workspace repository', link: { name: 'workspace', params: (active) => ({ workspaceId: active }) }, visible: (g) => g.workspace && g.cap.hasMethod('workspace.settings') },
   { id: 'branch-prefix', category: 'server', label: 'Session branch prefix', help: "The start of new sessions' branch names, in the active workspace's settings.", keywords: 'branch name prefix git cloudfield', link: { name: 'workspace', params: (active) => ({ workspaceId: active }) }, visible: (g) => g.branchPrefix && g.cap.hasMethod('workspace.settings') },

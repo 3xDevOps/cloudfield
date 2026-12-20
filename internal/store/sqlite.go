@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -23,6 +24,42 @@ import (
 type DB struct {
 	db     *sql.DB
 	spares bool
+	launch *launchMark
+	scope  *carryScope
+	// carriedSince is when the migration that creates carried_trees ran.
+	carriedSince time.Time
+	// stepsOn is the Assistant's steps switched on that level writes use;
+	// nil is step 1 only.
+	stepsOn []int
+	memory  *memorySettings
+	// ruleEntries keeps the rules/ entry of each member rule.
+	ruleEntries ruleEntries
+	stmts       *statements
+}
+
+// statements holds queries prepared once for every handle on a database:
+// compiling the run snapshot query costs several times more than running it.
+type statements struct {
+	mu      sync.Mutex
+	byQuery map[string]*sql.Stmt
+}
+
+func newStatements() *statements {
+	return &statements{byQuery: map[string]*sql.Stmt{}}
+}
+
+func (d *DB) prepared(ctx context.Context, query string) (*sql.Stmt, error) {
+	d.stmts.mu.Lock()
+	defer d.stmts.mu.Unlock()
+	if stmt, ok := d.stmts.byQuery[query]; ok {
+		return stmt, nil
+	}
+	stmt, err := d.db.PrepareContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	d.stmts.byQuery[query] = stmt
+	return stmt, nil
 }
 
 var _ Store = (*DB)(nil)
@@ -30,7 +67,9 @@ var _ Store = (*DB)(nil)
 // WithSpares returns a handle on the same database whose run snapshot reads,
 // GetRun and the run lists, include spare runs. Only the scheduler, which
 // owns spares, takes this handle.
-func (d *DB) WithSpares() *DB { return &DB{db: d.db, spares: true} }
+func (d *DB) WithSpares() *DB {
+	return &DB{db: d.db, spares: true, launch: d.launch, scope: d.scope, carriedSince: d.carriedSince, memory: d.memory, ruleEntries: d.ruleEntries, stepsOn: d.stepsOn, stmts: d.stmts}
+}
 
 // Open opens (creating if necessary) the SQLite database at path, enables
 // foreign keys and WAL, and applies any pending migrations. The file is
@@ -45,9 +84,18 @@ func (d *DB) WithSpares() *DB { return &DB{db: d.db, spares: true} }
 // Deletes overwrite the freed content (secure_delete), so a forgotten
 // preference does not linger in free pages.
 //
-// Commits do not fsync (synchronous NORMAL): the store and the event log
-// share one write lock, so a commit must not hold it across an fsync.
+// By default commits use NORMAL to avoid holding the shared write lock
+// across a sync on every commit.
 func Open(path string) (*DB, error) {
+	return open(path, "NORMAL")
+}
+
+// OpenDurable syncs the WAL at each commit on every writer connection.
+func OpenDurable(path string) (*DB, error) {
+	return open(path, "FULL")
+}
+
+func open(path, synchronous string) (*DB, error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("store: create %s: %w", path, err)
@@ -56,7 +104,7 @@ func Open(path string) (*DB, error) {
 		return nil, fmt.Errorf("store: create %s: %w", path, closeErr)
 	}
 	dsn := "file:" + url.PathEscape(path) +
-		"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=secure_delete(1)&_txlock=immediate"
+		"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(" + synchronous + ")&_pragma=secure_delete(1)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
@@ -64,11 +112,24 @@ func Open(path string) (*DB, error) {
 	// database/sql keeps 2 idle connections by default, so a burst of
 	// concurrent reads reopens SQLite connections and reapplies the pragmas.
 	db.SetMaxIdleConns(16)
-	if err := migrate(db); err != nil {
+	if err = migrate(db); err != nil {
 		db.Close() //nolint:errcheck // migrate error takes precedence
 		return nil, err
 	}
-	return &DB{db: db}, nil
+	scope, err := readCarryScope(db)
+	if err != nil {
+		db.Close() //nolint:errcheck // the read error takes precedence
+		return nil, fmt.Errorf("store: open %s: %w", path, err)
+	}
+	since, err := readCarriedSince(db)
+	if err != nil {
+		db.Close() //nolint:errcheck // the read error takes precedence
+		return nil, fmt.Errorf("store: open %s: %w", path, err)
+	}
+	d := &DB{db: db, launch: &launchMark{}, scope: scope, carriedSince: since, memory: &memorySettings{}, stmts: newStatements()}
+	d.RegisterMemoryPurgeHook(holdRulesForPurgeTx)
+	d.RegisterMemoryHoldCheck(rulesKeepRestrictionTx)
+	return d, nil
 }
 
 // OpenReadOnly opens the database at path for reading alone: it creates
@@ -83,7 +144,7 @@ func OpenReadOnly(path string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
-	return &DB{db: db}, nil
+	return &DB{db: db, launch: &launchMark{}, memory: &memorySettings{}, stmts: newStatements()}, nil
 }
 
 // Close closes the underlying database.

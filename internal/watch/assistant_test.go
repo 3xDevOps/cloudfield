@@ -290,6 +290,10 @@ func TestOwnersRunNotificationCoversOnlyWhatItPushes(t *testing.T) {
 		{"its pull request merged", own(nil), Notice{Condition: protocol.WatchPRMerged, Key: "merged"}, false},
 		{"a need entered before the server started", own(func(r *domain.Run) { r.StatusChangedAt = &before }), need, false},
 		{"a success parked before the server started", own(func(r *domain.Run) { r.StatusChangedAt = &before }), reported, false},
+		{"a success back from its subsessions after the server started", own(func(r *domain.Run) {
+			after := started.Add(time.Minute)
+			r.StatusChangedAt, r.ReviewChangedAt, r.SubsessionsEndedAt = &before, &before, &after
+		}), reported, true},
 		{"a question asked before the server started", own(func(r *domain.Run) { r.StatusChangedAt = &before }),
 			Notice{Condition: protocol.WatchNeedsYou, Key: "input:s|question|q1"}, true},
 	} {
@@ -453,7 +457,7 @@ func TestAFollowLeavesAnotherClientsWatchUnderItsKeyAlone(t *testing.T) {
 		Target:         runTarget(run),
 		Source:         protocol.WatchSourceDashboard,
 		IdempotencyKey: followKeyPrefix + string(run.ID),
-	}, true)
+	}, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}

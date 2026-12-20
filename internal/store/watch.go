@@ -292,15 +292,21 @@ func (d *DB) CreateWatch(ctx context.Context, w *Watch) error {
 	if err != nil {
 		return fmt.Errorf("store: create watch: %w", err)
 	}
-	_, err = d.db.ExecContext(ctx,
+	res, err := d.db.ExecContext(ctx,
 		`INSERT INTO watches (id, member_id, workspace_id, target_kind, run_id, repo, pr_number,
 		   idempotency_key, created_at, target_title, conditions, label, state, error, failures, observed, fired,
-		   updated_at, expires_at, last_check_at, next_check_at, ended_at, source, relay_to, adopted)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		append([]any{id, w.MemberID, nullable(w.WorkspaceID), w.TargetKind, nullable(w.RunID), w.Repo,
-			w.Number, nullable(w.IdempotencyKey), created}, args...)...)
+		   updated_at, expires_at, last_check_at, next_check_at, ended_at, source, relay_to, adopted, held)
+		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		 WHERE NOT ? OR `+runOwnedNow,
+		append(append([]any{id, w.MemberID, nullable(w.WorkspaceID), w.TargetKind, nullable(w.RunID), w.Repo,
+			w.Number, nullable(w.IdempotencyKey), created}, args...), w.Held, w.Held, w.RunID, w.MemberID)...)
 	if err != nil {
 		return fmt.Errorf("store: create watch: %w", mapConstraint(err, ErrNotFound))
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("store: create watch: %w", err)
+	} else if n == 0 {
+		return fmt.Errorf("store: create a held watch on session %s for %s: %w", w.RunID, w.MemberID, ErrNotOwned)
 	}
 	w.ID, w.Version = id, 1
 	return nil
@@ -359,20 +365,31 @@ func (d *DB) UpdateWatch(ctx context.Context, w *Watch) error {
 	return d.updateWatch(ctx, d.db, w)
 }
 
-func (d *DB) updateWatch(ctx context.Context, db execer, w *Watch) error {
+func (d *DB) updateWatch(ctx context.Context, db interface {
+	execer
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}, w *Watch) error {
 	args, err := watchArgs(w)
 	if err != nil {
 		return fmt.Errorf("store: update watch: %w", err)
 	}
-	res, err := db.ExecContext(ctx, `UPDATE watches SET `+watchSet+`, held = CASE WHEN ? IN ('done', 'expired') THEN 0 ELSE held END,
-		version = version + 1 WHERE id = ? AND version = ?`,
-		append(args, w.State, w.ID, w.Version)...)
+	res, err := db.ExecContext(ctx, `UPDATE watches SET `+watchSet+`,
+		held = CASE WHEN ? IN ('done', 'expired') THEN 0 WHEN ? THEN 1 ELSE held END,
+		version = version + 1 WHERE id = ? AND version = ? AND (NOT ? OR held = 1 OR `+watchRunOwned+`)`,
+		append(args, w.State, w.Held, w.ID, w.Version, w.Held)...)
 	if err != nil {
 		return fmt.Errorf("store: update watch: %w", err)
 	}
 	if n, err := res.RowsAffected(); err != nil {
 		return fmt.Errorf("store: update watch: %w", err)
 	} else if n == 0 {
+		var current bool
+		if err = db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM watches WHERE id = ? AND version = ?)`, w.ID, w.Version).Scan(&current); err != nil {
+			return fmt.Errorf("store: update watch: %w", err)
+		}
+		if current {
+			return fmt.Errorf("store: hold watch %s on session %s for %s: %w", w.ID, w.RunID, w.MemberID, ErrNotOwned)
+		}
 		return fmt.Errorf("store: update watch %s at version %d: %w", w.ID, w.Version, ErrConflict)
 	}
 	w.Version++

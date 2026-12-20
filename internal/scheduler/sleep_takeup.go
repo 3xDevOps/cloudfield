@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"time"
@@ -34,7 +35,7 @@ func (s *Scheduler) takeUpHalted(ctx context.Context) {
 	s.mu.Lock()
 	var halted []*supervised
 	for _, e := range s.runs {
-		if e.asleepRunning && e.asleepHalted && !e.asleepHeld {
+		if e.asleepRunning && e.asleepHalted && !e.asleepHeld && s.heldLocked(e.runID) == nil {
 			halted = append(halted, e)
 		}
 	}
@@ -82,9 +83,9 @@ func (s *Scheduler) takeUpHaltedRun(ctx context.Context, entry *supervised, vms 
 	defer entry.lifecycleMu.Unlock()
 	s.mu.Lock()
 	cid := entry.containerID
-	acpDriven, enhanced := entry.acp && !entry.appServer, entry.acp && entry.launchMode == domain.LaunchACP
+	acpDriven, enhanced, card := entry.acp && !entry.appServer, entry.acp && entry.launchMode == domain.LaunchACP, entry.asleepCard
 	if s.runs[entry.runID] != entry || !entry.asleepRunning || !entry.asleepHalted || entry.asleepHeld || entry.sleeping || entry.waking != nil ||
-		entry.memorySaving > 0 || entry.memorySaved > 0 || entry.killRequested || entry.finalizing || s.guestsNeeded[cid] > 0 {
+		entry.memorySaving > 0 || entry.memorySaved > 0 || entry.killRequested || entry.finalizing || s.guestsNeeded[cid] > 0 || s.heldLocked(entry.runID) != nil {
 		s.mu.Unlock()
 		return false, nil
 	}
@@ -106,6 +107,15 @@ func (s *Scheduler) takeUpHaltedRun(ctx context.Context, entry *supervised, vms 
 			err = s.acp.openRestored(ctx, entry, openTakeUp)
 		}
 		runtime.Step(ctx, "reattach")
+	}
+	// A request the sleep kept is pending again only once the guest, which
+	// halts next, has sent it again.
+	if sess := s.acp.session(entry.runID); err == nil && sess != nil && card {
+		select {
+		case <-sess.Replayed():
+		case <-ctx.Done():
+			err = fmt.Errorf("wait for the agent's unanswered requests: %w", ctx.Err())
+		}
 	}
 	haltErr := vms.Halt(context.WithoutCancel(ctx), cid)
 	runtime.Step(ctx, "halt")

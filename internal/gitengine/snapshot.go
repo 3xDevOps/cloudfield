@@ -819,6 +819,7 @@ func (e *Engine) removeRunHistory(ctx context.Context, run domain.RunID) error {
 		return err
 	}
 	e.stopDiffWatch(run, false)
+	e.forgetChecks(run)
 	// Unpinning rewrites packed-refs, which an evidence prune's gc locks.
 	e.repoMaintenanceMu.Lock()
 	defer e.repoMaintenanceMu.Unlock()
@@ -843,6 +844,9 @@ func (e *Engine) removeRunHistory(ctx context.Context, run domain.RunID) error {
 	e.mu.Lock()
 	delete(e.captureIDs, run)
 	e.mu.Unlock()
+	if err = e.forgetForkPoint(ctx, run); err != nil {
+		return fmt.Errorf("gitengine: forget the fork point of session %s: %w", run, err)
+	}
 	if metaErr := os.Remove(meta); metaErr != nil && !errors.Is(metaErr, os.ErrNotExist) {
 		return fmt.Errorf("gitengine: remove session metadata for %s: %w", run, metaErr)
 	}
@@ -868,7 +872,7 @@ func (e *Engine) removeRunHistory(ctx context.Context, run domain.RunID) error {
 	if removeErr != nil {
 		return fmt.Errorf("gitengine: remove snapshot store for session %s: %w", run, removeErr)
 	}
-	return nil
+	return e.forgetNotCurrent(ctx, run)
 }
 
 // requireSnapshotTree checks that id names a tree object the run's snapshot

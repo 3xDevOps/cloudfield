@@ -1,9 +1,11 @@
 import { useCallback, useContext, useLayoutEffect, useReducer, useRef, useState, type Ref } from 'react'
 import type * as React from 'react'
-import { ArrowUpRight, Camera, Copy, Eye, MessageSquarePlus, MessagesSquare, Network, PanelRight, ScrollText, Users } from '@/components/icons'
+import { ArrowUpRight, Camera, Copy, Eye, GitBranch, GitCommitHorizontal, MessageSquarePlus, MessagesSquare, Network, PanelRight, ScrollText, Users } from '@/components/icons'
 import { permissionLabel, permissions } from '@/components/launch/permission-control'
 import { ReasonWarning } from '@/components/reason-warning'
 import { RunActions, type MenuPoint } from '@/components/run-actions'
+import { Slot } from '@/components/slots'
+import { ParkedCheckouts } from '@/components/parked-checkouts'
 import { UnpublishedBranches } from '@/components/unpublished-branches'
 import { narrowBelow } from '@/components/tiles/area'
 import { ConnectionLine } from '@/components/shell/connection'
@@ -52,6 +54,7 @@ import type { FrameTile } from '@/routes/run'
 import { useStore } from '@/store'
 import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
 import { useHeaderPrimary, useNeedsYouRuns, useRunPresentation, useRunSince } from '@/store/hooks'
+import { useParks } from '@/store/parks'
 import type { RunRecord } from '@/store/runs'
 import type { NavigateOptions } from '@/store/ui'
 import { agentState } from '@/store/subagents'
@@ -140,7 +143,7 @@ const dockViews: RunView[] = ['changes', 'files', 'trace']
  * The header's filled action, and Resume plain beside it when the session asks for another one, such as Review, or while
  * the message box on screen, Chat's or the docked one, holds a message, whose Resume and send is then the filled one.
  */
-export function useHeaderActions(run: RunRecord, shown: RunView[], agent: AgentTerminal, nav: RunNavigation): { primary: FrameAction | null; beside: FrameAction | null } {
+export function useHeaderActions(run: RunRecord, shown: RunView[], agent: AgentTerminal, nav: RunNavigation) {
   const needed = usePrimaryAction(run, shown, agent, nav)
   const docked = !useIsMobile() && run.acp === true && agent.steerable && dockViews.includes(shown[0])
   const resume = useResumeAction(run, shown.includes('session') || docked || (!run.acp && shown.includes('terminal')))
@@ -173,7 +176,7 @@ function WaitLine({ run }: { run: RunRecord }) {
  * else pays truncate, or under 800px folds the per-use badge that stands for it to its coins.
  */
 export function StateLine({ run, agentName, narrow, compact, squeeze, accountFolded = false, controls, chip }: { run: RunRecord; agentName: string; narrow: boolean; compact: boolean; squeeze: boolean; accountFolded?: boolean; controls: boolean; chip?: React.ReactNode }) {
-  const presented = useRunPresentation(run)
+  const presented = useRunPresentation(run, 'header')
   const asks = useNeedsYouRuns([run.id]).has(run.id)
   const presentation = run.switching
     ? { state: 'working' as const, reason: `Switching to ${modeLabel[run.switching] ?? run.switching}…` }
@@ -186,11 +189,12 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
   )
   const since = useRunSince(run, state)
   const words = stateWords(presentation, since, useClock())
-  const name = headerStateName(run, presentation)
+  const name = headerStateName(run, presentation, useParks(run))
   const detail = [
     subagents > 0 && !chip && `${subagents} ${subagents === 1 ? 'subagent' : 'subagents'} running`,
-    words.label !== stateName(presentation) && words.label,
-    words.detail?.startsWith(`${name}: `) ? words.detail.slice(name.length + 2).replace(/^open the agent conversation: /, '') : words.detail,
+    words.label !== stateName(presentation) && words.label !== name && words.label,
+    // Completed already says what Marked complete or Finished would.
+    state !== 'completed' && (words.detail?.startsWith(`${name}: `) ? words.detail.slice(name.length + 2).replace(/^open the agent conversation: /, '') : words.detail),
   ]
     .filter(Boolean)
     .join(' · ')
@@ -490,11 +494,17 @@ export function RunHeader({
   const squeeze = runLoginName(run) !== '' || !!run.account_login_per_use
   const accountOwner = useRunAccountOwner(run)
   const { primary, beside } = useHeaderActions(run, shown, agent, nav)
+  const focused = useContext(FrameFocusContext)
+  const unpublished = (
+    <>
+      <UnpublishedBranches run={run} controls={controls} className="border-b border-seam px-4 py-1" />
+      <ParkedCheckouts run={run} controls={controls} className="border-b border-seam px-4 py-1" />
+    </>
+  )
   const modeSwitch = useModeSwitch(run, agent, agentEntry)
   const subscriptionSwitch = useSubscriptionSwitch(run, agent)
   const editor = useOpenInEditor(run)
   const childRunsItems = useChildRunsItems(run)
-  const focused = useContext(FrameFocusContext)
   const reducedMotion = useReducedMotion()
   const shared = useSharedPresence(run, agent)
   const { asker } = useTakeoverParty(agent)
@@ -502,6 +512,26 @@ export function RunHeader({
   useHeaderPrimary(focused && Boolean(primary))
   const panelViews = panelOrder.filter((item) => views.includes(item) && isPanelView(run, item))
   const pullRequestShown = controls && !narrow && Boolean(pullRequest.status)
+  const { checkout, base } = pullRequest.repos[0]!
+  const detached = checkout === 'HEAD'
+  const branchName = detached ? 'Detached HEAD' : checkout
+  const prefix = mobile ? '' : branchName.slice(0, Math.min(branchName.indexOf('/') + 1, 12))
+  const branch = controls && checkout && (
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-label={`Branch details: ${branchName}`}
+      hint={`${branchName}${base ? ` · Base: ${base}` : ''} · Show branch details`}
+      onClick={() => nav.reveal('details-branches')}
+      className={mobile ? 'relative mr-1 max-w-[35vw] self-center border border-seam coarse:h-9 coarse:px-2 coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2' : 'min-w-0 max-w-[min(30cqw,26rem)] shrink @max-[860px]/views:max-w-28 @max-[660px]/views:px-1.5'}
+    >
+      {detached ? <GitCommitHorizontal aria-hidden /> : <GitBranch aria-hidden />}
+      <span className="flex min-w-0 font-code @max-[660px]/views:hidden">
+        {prefix && <span className="shrink-0">{prefix}</span>}
+        <span className="min-w-0 truncate [direction:rtl]"><span dir="ltr">{branchName.slice(prefix.length)}</span></span>
+      </span>
+    </Button>
+  )
   const presence = controls && run.mode === 'acp' && shared
   // The viewer's own login gives way first, then the watchers, the words, the multiplayer controls' words a step at a time,
   // the Side questions toggle, the pull request, the panel switches, which people use most, and last whose account pays
@@ -565,12 +595,14 @@ export function RunHeader({
           onWorkflow={onWorkflow}
           sideQuestions={sideItem}
           extra={extra}
+          branch={branch}
           pullRequest={pullRequest.status}
         />
         {!keyboard && <WaitLine run={run} />}
         {!keyboard && <ReasonWarning warning={run.warning} className="border-b border-seam px-4 py-1" />}
         {!keyboard && <RunLineage run={run} />}
-        <UnpublishedBranches run={run} className="border-b border-seam px-4 py-2" />
+        {!keyboard && <Slot name="run:strip" run={run} />}
+        {unpublished}
         {dialogs}
       </>
     )
@@ -602,6 +634,7 @@ export function RunHeader({
         {/* One element whether or not this tile has the controls, so a switch that moves them to another tile keeps its focus. */}
         {/* It holds the row's end padding, which Chromium leaves out of an overflowing row's scrollWidth. */}
         <div {...(controls && { role: 'toolbar', 'aria-label': 'Session actions' })} className="flex shrink-0 items-center gap-1 pr-2">
+          {branch}
           {pullRequestShown && !pullRequestFolded && pullRequest.status}
           {controls && beside && <Button size="sm" variant="secondary" disabled={beside.disabled} onClick={beside.act}>{beside.label}</Button>}
           {controls && primary && <Button size="sm" variant={focused ? 'primary' : 'secondary'} disabled={primary.disabled} onClick={primary.act}>{primary.label}</Button>}
@@ -666,7 +699,8 @@ export function RunHeader({
         {run.mode === 'acp' && <PresenceErrors run={run} agent={agent} />}
       </div>
       <RunLineage run={run} />
-      <UnpublishedBranches run={run} className="border-b border-seam px-4 py-2" />
+      <Slot name="run:strip" run={run} />
+      {unpublished}
       <div aria-hidden={!controls || undefined} className="contents">
         <ConnectionLine className="border-b border-seam px-4 py-1" />
       </div>

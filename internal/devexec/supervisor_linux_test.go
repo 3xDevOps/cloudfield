@@ -596,6 +596,35 @@ func TestSupervisorStopRepeatsTheHangUpUntilTheShellExits(t *testing.T) {
 	}
 }
 
+func TestSupervisorClaimBindsTheExecutionBeforeStart(t *testing.T) {
+	ran := filepath.Join(t.TempDir(), "ran")
+	p := startSupervisor(t, "/bin/sh", "-c", "touch "+ran)
+	claim := p.request
+	claim.Action = "claim"
+	if _, err := Control(t.Context(), p.key, claim); err != nil {
+		t.Fatal(err)
+	}
+	other := p.request
+	other.ExecID = "other-exec"
+	if _, err := Control(t.Context(), p.key, other); err == nil {
+		t.Fatal("another execution started a claimed supervisor")
+	}
+	status := p.request
+	status.Action = "status"
+	if state, err := Control(t.Context(), p.key, status); err != nil || state.ExecID != p.request.ExecID || state.Running {
+		t.Fatalf("status of a claimed execution = %+v, %v", state, err)
+	}
+	stop := p.request
+	stop.Action = "stop"
+	if _, err := Control(t.Context(), p.key, stop); err != nil {
+		t.Fatal(err)
+	}
+	p.exited(t, 125)
+	if _, err := os.Stat(ran); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the command of an execution stopped before start ran: %v", err)
+	}
+}
+
 func TestSupervisorMissingCommandReportsFinalExit(t *testing.T) {
 	p := startSupervisor(t, filepath.Join(t.TempDir(), "absent-command"))
 	state, err := Control(t.Context(), p.key, p.request)

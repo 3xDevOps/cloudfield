@@ -67,10 +67,10 @@ export function useNeedsYouByWorkspace(): Record<string, number> {
   return useMemo(() => needsYouByWorkspace(ctx), [ctx])
 }
 
-export function useRunPresentation(run: RunRecord): RunPresentation {
+export function useRunPresentation(run: RunRecord, surface?: 'header'): RunPresentation {
   const now = useClock()
   const key = useStore((s) => {
-    const shown = presentRun(run, stateContextOf(s, now))
+    const shown = presentRun(run, stateContextOf(s, now), surface)
     return JSON.stringify([shown.state, shown.reason, shown.next, shown.cause, shown.wait])
   })
   return useMemo(() => {
@@ -206,6 +206,26 @@ export function useWorkspaceAccessServer(): boolean {
 
 export function useSandboxServer(): boolean {
   return useStore((s) => !!s.info?.features?.includes(sandboxFeature))
+}
+
+/** Whether the server keeps the Assistant's memory and rules (release switch `-assistant-memory`). */
+export function useAssistantMemory(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('assistant-memory'))
+}
+
+/** Whether the server's awake-settings option is on: the Awake sessions settings and a waiting launch's list of awake sessions. */
+export function useAwakeSettings(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('awake-settings'))
+}
+
+/** Whether the server's assistant-actions option is on: the Assistant's daily actions and the person's own parts of them, such as Annotate. */
+export function useAssistantActions(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('assistant-actions'))
+}
+
+/** Whether rules saved while memory was on still apply after it was switched off: the Rules page stays, read-mostly. */
+export function useAssistantRules(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('assistant-rules'))
 }
 
 /** Whether the server keeps added logins: it serves agent.login.* and honours login on run.launch. */
