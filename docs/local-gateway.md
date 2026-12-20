@@ -979,7 +979,7 @@ from, until a start succeeds, and `disk`, the sandbox's size at the server's las
 absent while it starts or has none: `bytes`, `limit_bytes` (absent with no
 limit), `allowance_bytes`, the size a VM sandbox started at over the limit and may
 keep, `bound_bytes`, the size at which a VM's writes fail, the limit or
-`allowance_bytes` plus 64 MiB (absent with no limit and for a container, whose writes do not fail), `parts` (`root`, `data`, `cache`, `state`, `checkouts`, `memory` and
+`allowance_bytes` plus 64 MiB (both absent with no limit and while the sandbox's writes do not fail: in a container, or a VM whose guest holds no limit), `parts` (`root`, `data`, `cache`, `state`, `checkouts`, `memory` and
 `base`, each absent when zero; `bytes` leaves out `memory` and `base`) and `measured_at` (RFC 3339)
 ([Disk limit per session](failure-handling.md#disk-limit-per-session)). A session this server holds no record of,
 such as an ended one whose end is done, reads `none`.

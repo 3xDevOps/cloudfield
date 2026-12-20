@@ -1461,15 +1461,24 @@ root included, so that the free space a writer finds is:
 | The root, data and cache disks | What is left |
 | The state disk | Not held |
 
-A session can so pass its limit by at most 512 MiB, and only by writes in a
-checkout.
+Each filesystem's growth is counted at each pass, so writers on different
+disks can each take the same remaining bytes between two passes: a
+session can pass its limit by up to what was left times the number of its
+other disks, less the nearer it is to the limit. That is accepted: the
+limit is a policy number, and the server's own low-disk guard keeps the
+host's disk from filling.
 
 For a session whose main process (`Boot`'s user) is not root, the reserve
 also covers the blocks ext4 keeps for root, which the git service, running
-as root, can still use. A reserve is never set below the
+as root, can still use. For one whose main process is root it does not,
+so a process of another user, such as a database in a container writing a
+volume, is refused that share's worth earlier. A reserve is never set below the
 one the filesystem had when the helper first read it. A limit of 0, which
-the server sends before the commit at a session's end, puts that value
-back. A write past what is left fails with `No space left on device`;
+the server sends once a session's agent stopped and before the commit at
+its end, puts that value back, and so does the helper on its own for a
+budget the server has not renewed for 30 seconds, so a server that stopped
+watching never leaves the session's writes failing. A call whose reserve
+could not be written or put back fails. A write past what is left fails with `No space left on device`;
 deleting, renaming, overwriting in place and truncating still work, and
 `df` shows what is left as available. The server's figure trails the
 guest by the writes still in its page cache and by the deletes discard has

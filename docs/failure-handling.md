@@ -87,7 +87,7 @@ Quoted server errors on v0.10.0 may use the older executable name
 | A Standard or Enhanced session in a VM is idle for `--run-sleep-after` (5 minutes) | As above. | Pauses the whole VM in memory with every process in it, freeing its CPU. After `--vm-unload-after` (1 hour) asleep, or sooner when the host is short of memory, saves it to disk, freeing its memory. | Nothing. The next message wakes it, from memory or from disk ([Sessions in VMs](#sessions-in-vms)). |
 | An open Standard or Enhanced session goes unused for `--run-release-after` (48 hours) | **Freeing the sandbox. Saving work.**, then **No sandbox since &lt;time&gt;**. The session keeps its status and its place under **Needs you**. Timeline note `Released this session's sandbox: nobody had used the session since <time>. ...`. | Commits and publishes its work as an end does, then removes the container or VM with the files git ignores and the processes in it. A turn, queued prompts or background work the agent waits for hold it. | Nothing. The next message, mail or **Resume** starts a new sandbox on its branch ([Idle release](#idle-release)). |
 | A session's sandbox reaches 80% of `--run-disk` (32 GiB) | Timeline note `This session's sandbox holds <size> of its <limit> disk limit: <largest parts>. ...`; the agent gets the same text as mail. | Once per sandbox. In a VM, deletes the least recently used Go build cache entries until 8 GiB are left. | Delete what the work no longer needs ([Disk limit per session](#disk-limit-per-session)). |
-| A session's sandbox in a VM reaches `--run-disk` | Writes in the session fail with `No space left on device`; `df -h` there shows what is left. Timeline note `This session's sandbox is at its <limit> disk limit: <largest parts>. ...`; the agent gets the same text as mail. | Nothing is stopped, committed or removed: the session, its turn and its sandbox keep running. Each checkout keeps 512 MiB more for a commit. Trims the Go build cache to 8 GiB. A session in a container is not held. | Delete files the work no longer needs, or raise `--run-disk` ([Disk limit per session](#disk-limit-per-session)). |
+| A session's sandbox in a VM reaches `--run-disk` | Writes in the session fail with `No space left on device`; `df -h` there shows what is left. Timeline note `This session's sandbox is at its <limit> disk limit: <largest parts>. ...`; the agent gets the same text as mail. | Nothing is stopped or committed: the session, its turn and its sandbox keep running. Each checkout keeps 512 MiB more for a commit. Trims the Go build cache to 8 GiB. A session in a container is not held. | Delete files the work no longer needs, or raise `--run-disk` ([Disk limit per session](#disk-limit-per-session)). |
 | An agent goes silent | `needs-attention`, reason `stalled: no output or file changes for <duration>`, state **Waiting**. An Enhanced session is **Possibly stalled**: `stalled: possibly — no progress for <duration>, <phase>, transport open`. | Keeps the session supervised. It returns to `running` as soon as the agent writes output, makes progress or changes a file. | Attach (`cfd attach <session-id>`) or send a message. See [Picking a stall threshold](#picking-a-stall-threshold). |
 | A Standard agent exits | **Agent not running**, with `the agent exited with code <n>`. The terminal is a login shell in `/workspace`, and messages wait. | Opens a shell in place of the agent, lists the session under Needs you and sends its owner a push, `Agent not running: the agent exited with code <n>`. A subsession's parent is told once, a minute later, and stops waiting on it. It does not restart the agent on its own. | **Resume** or **Start a new conversation** on the session's page, or `cfd resume <session-id>` ([When the agent exits](terminal.md#when-the-agent-exits)). |
 | A Background agent exits | `completed`, or `failed` with `agent exited <code>: <last line of output>`. | Commits and publishes the branch, then removes the container. | Read the full output in the session's transcript. |
@@ -2921,32 +2921,44 @@ free is what is left of the limit:
 - `df -h` in the session shows what is left as `Avail`.
 - Each checkout disk keeps 512 MiB past the limit, so a commit and small
   edits in the checkout still fit when `/tmp`, a cache or the root disk
-  filled the limit. Apart from root's share below, a session passes its
-  limit by at most that, and only by writes in a checkout.
+  filled the limit.
+- The guest counts each disk's growth four times a second, so writers on
+  different disks can each take the same remaining bytes between two
+  counts. A session can pass its limit by up to what was left times the
+  number of its other disks, less the nearer it is to the limit. The limit
+  is a policy number, not a guard for the server: the server's own
+  low-disk guard keeps its disk from filling.
 - Where the session's agent does not run as root, root in the session,
   such as a command run with `sudo` or nested Docker's daemon, can also
-  write the share ext4 keeps for root, 5% of each disk.
+  write the share ext4 keeps for root, 5% of each disk. Where the agent
+  runs as root, the other way round: a process of another user, such as a
+  database in a container writing a volume, is refused that share's worth
+  earlier.
 - The state disk, which holds the agent's state, counts but is not held.
 - The server's figure trails the guest by writes still in its page cache
   and by deletes not yet passed to the host, so what is left can be off by
   those until the next measure.
 
-Before the end of a session or a [release](#idle-release) saves its work,
-the server lifts the limit, so its own commit is not refused. A VM whose
-guest an older Cloudfield started cannot hold the limit until the VM next
-starts from its disks, not from saved memory; the server logs `scheduler:
-disk guard: this sandbox's guest predates disk budgets; its writes do not
-fail at its limit until it next boots` once, and still removes nothing.
+Once the agent of a session that ends or is [released](#idle-release) has
+stopped, the server lifts the limit, so its own commit is not refused. The
+guest drops a limit the server has not renewed for 30 seconds, so a server
+that is down or stopped watching the session never leaves its writes
+failing. A VM whose guest an older Cloudfield started cannot hold the
+limit until the VM next starts from its disks, not from saved memory; the
+server logs `scheduler: disk guard: this sandbox's guest predates disk
+budgets; its writes do not fail at its limit until it next boots` once,
+and such a session is told only what it holds, as a container is.
 
 **At 80% of the limit**, once per sandbox and only while it is awake (a
 sleeping one at its next wake), Cloudfield:
 
 - notes on the timeline `This session's sandbox holds <size> of its <limit>
   disk limit: <its three largest parts>. At the limit writes fail with "No
-  space left on device" until files are deleted; nothing is removed. df -h
-  shows what is left.`, or in a container, whose writes do not fail, `This
-  session's sandbox holds <size> of its <limit> disk limit: <its three
-  largest parts>. Delete what the work no longer needs.`;
+  space left on device" until files are deleted; the session keeps
+  running. df -h shows what is left.`, or where writes do not fail, in a
+  container or a VM whose guest holds no limit, `This session's sandbox
+  holds <size> of its <limit> disk limit: <its three largest parts>.
+  Delete what the work no longer needs.`;
 - sends the agent the same text as mail from its own session, except with
   `--conflict-coordination=false`;
 - in a VM, has the guest delete the least recently used Go build cache
@@ -2955,7 +2967,7 @@ sleeping one at its next wake), Cloudfield:
 **At the limit**, in a VM that holds it, Cloudfield notes on the timeline
 `This session's sandbox is at its <limit> disk limit: <its three largest
 parts>. Writes fail with "No space left on device" until files are
-deleted. Nothing was stopped or removed.`, mails the agent the same text
+deleted. The session keeps running.`, mails the agent the same text
 and trims the Go build cache as at 80%. It does so once, and again only
 after the sandbox fell under 80% and came back. A container gets only the
 80% notice; none of its writes fail.
@@ -2987,9 +2999,10 @@ session whose sandbox was released: a message, mail or **Resume** starts a
 new one on its branch ([A new sandbox](#a-new-sandbox)).
 
 **Where the size shows.** The session's **Sandbox size** row in Details,
-with the limit, the parts and when it was measured, which reads `At its
-limit: writes in the session fail with "No space left on device" until
-files are deleted. Nothing is removed.` once it reached it; the `SANDBOX`
+with the limit, the parts and when it was measured. Where writes fail at
+the limit, it reads `At the limit, writes fail until files are deleted.`
+from 80% and `Writes fail with "No space left on device" until files are
+deleted. The session keeps running.` once the sandbox reached it; the `SANDBOX`
 column of `cfd sessions`, such as `awake 12.5 GB`; the `disk` line of `cfd
 sessions <session-id>`; `aether_get_session`; and **Sessions by size** in
 **Insights › System › Storage**, which lists kept checkouts too.
@@ -3950,7 +3963,7 @@ sudo systemctl restart cloudfield-server
 | `--run-cpus` | 8, or the host's CPU count if lower | CPU ceiling per session and environment. | Lower to share a small host. |
 | `--run-memory` | 8 GiB | Memory ceiling per session and environment, in bytes. Swap adds a quarter of it, in a container from the host's swap and in a VM from a swap file on its data disk. | Raise when sessions hit out-of-memory kills. |
 | `--run-pids` | `4096` | Process and thread ceiling per container. | Raise for builds that start many processes. |
-| `--run-disk` | 32 GiB | Disk ceiling per session sandbox, in bytes, saved memory left out. At it writes in a VM session fail with `No space left on device` until files are deleted; nothing is stopped or removed ([Disk limit per session](#disk-limit-per-session)). Negative sets no limit and still measures. | Raise for sessions whose builds need more; lower on a small disk. |
+| `--run-disk` | 32 GiB | Disk ceiling per session sandbox, in bytes, saved memory left out. At it writes in a VM session fail with `No space left on device` until files are deleted, and the session keeps running ([Disk limit per session](#disk-limit-per-session)). Negative sets no limit and still measures. | Raise for sessions whose builds need more; lower on a small disk. |
 | `--agent-update` | `true` | Update a shipped agent in the member's home, in the background, when a session launches. | Turn off on a host without internet access, or to hold a version. |
 
 The CPU, memory and process ceilings apply to containers created after the
