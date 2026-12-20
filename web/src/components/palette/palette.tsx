@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { FolderGit2 } from '@/components/icons'
 import { Avatar } from '@/components/ui/avatar'
 import { StatusMark } from '@/components/ui/status-dot'
+import { WorkspaceIcon } from '@/components/ui/workspace-icon'
 import {
   CommandEmpty,
   CommandGroup,
@@ -259,7 +259,7 @@ export function PaletteBody({
                   go('board')
                 }}
               >
-                <span aria-hidden className="flex shrink-0"><Avatar name={member.display_name} color={member.color} /></span>
+                <span aria-hidden className="flex shrink-0"><Avatar name={member.display_name} member={member} /></span>
                 <span className="min-w-0 flex-1 truncate">{you ? 'Show only your sessions' : `Show only ${member.display_name}'s sessions`}</span>
               </CommandItem>
               {runs.filter(({ run }) => ownedBy(ctx, run, member.id)).slice(0, personRunLimit).map((row) => runItem(row, `${member.display_name} ${runLabel(row.run)} ${row.run.id}`))}
@@ -284,7 +284,7 @@ export function PaletteBody({
               value={value}
               onSelect={() => go('workspace', { workspaceId: w.id })}
             >
-              <FolderGit2 />
+              <WorkspaceIcon workspace={w} className="size-4" />
               <span className="min-w-0 flex-1 truncate">{w.name}</span>
               <span className="max-w-32 truncate text-ui-sm text-muted">{w.base_branch}</span>
             </CommandItem>

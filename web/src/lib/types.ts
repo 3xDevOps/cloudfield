@@ -748,6 +748,8 @@ export interface Workspace {
   branch_prefix?: string
   /** The knowledge switch (docs/knowledge.md); sent only when on. */
   knowledge?: boolean
+  /** The version of its GitHub owner's picture, served at /workspace/{id}/icon; absent without one. */
+  icon?: string
 }
 
 /** workspace.access.list: the owner and every member granted the workspace. */
@@ -786,7 +788,14 @@ export interface WorkspaceEnvironment {
 export interface Member {
   id: string
   display_name: string
+  /** Readable on both themes; the light theme's, and the dark theme's when `color_dark` is absent. */
   color: string
+  /** The dark theme's colour; absent from a server that draws one colour. */
+  color_dark?: string
+  /** The member picked their colour; otherwise the server draws it. */
+  color_chosen?: boolean
+  /** The version of their GitHub picture, served at /member/{id}/picture; absent without one. */
+  picture?: string
   role: 'viewer' | 'collaborator' | 'admin' | 'super_admin'
   pending?: boolean
   /** The name commits made in this member's runs are authored as; absent

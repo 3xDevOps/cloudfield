@@ -776,6 +776,10 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     ),
     memberRemove: vi.fn(async () => ({})),
     memberColor: vi.fn(async () => alice),
+    memberColorAutomatic: vi.fn(async () => alice),
+    memberPictureRefresh: vi.fn(async () => alice),
+    memberPicture: vi.fn<Api['memberPicture']>(async () => needsOverride('memberPicture')),
+    workspaceIcon: vi.fn<Api['workspaceIcon']>(async () => needsOverride('workspaceIcon')),
     memberRename: vi.fn(async (display_name: string) => ({ ...alice, display_name })),
     memberGit: vi.fn(async (name: string, email: string) => ({
       ...alice,

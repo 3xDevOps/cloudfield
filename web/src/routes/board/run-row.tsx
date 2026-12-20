@@ -77,7 +77,7 @@ export const RunRow = memo(function RunRow({ card, agentName }: { card: BoardCar
               ))}
               {card.workspaceName && <span className="max-w-1/3 shrink-0 truncate text-muted">{card.workspaceName}</span>}
               {card.childRuns && <span className="shrink-0 text-muted"><ChildRunCounts summary={card.childRuns} /></span>}
-              {facts.owner && <Avatar name={facts.owner.name} color={facts.owner.color} className="@3xl:hidden" />}
+              {facts.owner && <Avatar name={facts.owner.name} member={facts.owner.member} className="@3xl:hidden" />}
               <SessionChanges runId={run.id} className="tabular-nums @lg:hidden" />
             </div>
           </div>
@@ -88,7 +88,7 @@ export const RunRow = memo(function RunRow({ card, agentName }: { card: BoardCar
           <span className={cn('flex min-w-0 items-center gap-1.5 text-ui-sm text-muted', listColumns.owner)}>
             {facts.owner && (
               <>
-                <Avatar name={facts.owner.name} color={facts.owner.color} />
+                <Avatar name={facts.owner.name} member={facts.owner.member} />
                 <span className="truncate" aria-hidden>{facts.owner.name}</span>
               </>
             )}

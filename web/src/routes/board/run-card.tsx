@@ -49,7 +49,7 @@ export function useSessionFacts(card: BoardCard) {
     sentence: stateTitle({ state, reason, next: card.next, cause: card.cause, wait }, since, now),
     action: homeAction(card, resumes),
     resumes,
-    owner: mine ? undefined : { name: card.owner?.display_name ?? run.member_id, color: card.owner?.color },
+    owner: mine ? undefined : { name: card.owner?.display_name ?? run.member_id, member: card.owner },
   }
 }
 
@@ -145,7 +145,7 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
               </CardControls>
             </span>
             <span className="ml-auto flex shrink-0 items-center gap-2 empty:hidden">
-              {facts.owner && <Avatar name={facts.owner.name} color={facts.owner.color} size="header" />}
+              {facts.owner && <Avatar name={facts.owner.name} member={facts.owner.member} size="header" />}
               <SessionActions card={card} facts={facts} onReply={() => setReplying(run.id, true)} />
             </span>
           </div>

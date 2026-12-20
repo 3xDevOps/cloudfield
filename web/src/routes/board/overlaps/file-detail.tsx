@@ -72,7 +72,7 @@ function SessionBlock({ run, path, edit, agentName }: { run: RunRecord; path: st
       </div>
       <div className="flex min-w-0 flex-col gap-1 pl-5.5 text-ui-sm text-muted">
         <span className="flex min-w-0 items-center gap-1.5">
-          {!mine && <Avatar name={owner?.display_name ?? who} color={owner?.color} />}
+          {!mine && <Avatar name={owner?.display_name ?? who} member={owner} />}
           <span className="truncate">{who}</span>
           <span aria-hidden className="text-icon-faint">/</span>
           <AgentGlyph agent={run.harness} className="size-3.25 shrink-0" />

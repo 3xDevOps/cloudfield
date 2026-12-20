@@ -90,7 +90,7 @@ function RunAgent({ runID }: { runID?: string }) {
 /** The member who acted; otherwise the session's agent, or the server for an event of neither. */
 function MemberAvatar({ id, runID }: { id: string; runID?: string }) {
   const member = useStore((s) => resolveMember(s, id).member)
-  return member ? <Avatar name={member.display_name} color={member.color} size="header" /> : <RunAgent runID={runID} />
+  return member ? <Avatar name={member.display_name} member={member} size="header" /> : <RunAgent runID={runID} />
 }
 
 export const VisitRow = memo(function VisitRow({ visit }: { visit: Visit }) {

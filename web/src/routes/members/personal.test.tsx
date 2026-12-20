@@ -222,6 +222,74 @@ describe('profile dialog', () => {
     expect(reopened.getByRole('alert').textContent).toBe('display_name is taken')
   })
 
+  describe('on a server that draws colours and fetches pictures', () => {
+    const drawn = (member: Partial<Member> = {}) => {
+      const self = { ...alice, color: '#4a7bd0', color_dark: '#63afff', ...member }
+      seed({ members: { [alice.id]: self, [bob.id]: bob }, info: { ...serverInfo, member: self, features: ['automatic-color', 'member-pictures'] } })
+    }
+    const colour = () => within(screen.getByRole('region', { name: 'Your colour' }))
+
+    it('offers Automatic, from your picture, as the default, and a picked colour makes it your own', async () => {
+      const client = fakeApi({ memberColor: vi.fn(async () => ({ ...alice, color: '#078872', color_chosen: true })) })
+      drawn()
+      render(<ProfileDialog open onOpenChange={() => {}} client={client} />)
+      expect(colour().getByRole('radio', { name: 'Automatic, from your picture' }).getAttribute('aria-checked')).toBe('true')
+      expect(colour().queryByRole('button', { name: 'Set colour #e6194b' })).toBeNull()
+      expect(colour().queryByRole('button', { name: 'Set colour #078872' })).toBeNull()
+
+      fireEvent.click(colour().getByRole('radio', { name: 'Choose your own' }))
+      expect(client.memberColor).not.toHaveBeenCalled()
+      fireEvent.click(colour().getByRole('button', { name: 'Set colour #078872' }))
+      expect(client.memberColor).toHaveBeenCalledWith('#078872')
+      expect(useStore.getState().members[alice.id]).toMatchObject({ color: '#078872', color_dark: undefined, color_chosen: true })
+      await waitFor(() => expect(pressed('Set colour #078872')).toBe('true'))
+      expect(colour().getByRole('radio', { name: 'Choose your own' }).getAttribute('aria-checked')).toBe('true')
+    })
+
+    it('hands a chosen colour back to the server, and takes it back with the error when refused', async () => {
+      const client = fakeApi({ memberColorAutomatic: vi.fn().mockRejectedValue(new ApiError(200, 'member.color: automatic needs a newer server', -32602)) })
+      drawn({ color: '#078872', color_dark: undefined, color_chosen: true })
+      render(<ProfileDialog open onOpenChange={() => {}} client={client} />)
+      expect(pressed('Set colour #078872')).toBe('true')
+
+      fireEvent.click(colour().getByRole('radio', { name: 'Automatic, from your picture' }))
+      expect(client.memberColorAutomatic).toHaveBeenCalledTimes(1)
+      expect(client.memberColor).not.toHaveBeenCalled()
+      expect((await colour().findByRole('alert')).textContent).toBe('automatic needs a newer server')
+      expect(useStore.getState().members[alice.id].color_chosen).toBe(true)
+      expect(colour().getByRole('radio', { name: 'Choose your own' }).getAttribute('aria-checked')).toBe('true')
+    })
+
+    it('refreshes your picture from GitHub, busy while it asks, and shows GitHub\'s error word for word', async () => {
+      const first = held<Member>()
+      const client = fakeApi({
+        memberPictureRefresh: vi.fn().mockReturnValueOnce(first.promise).mockRejectedValueOnce(new ApiError(200, 'member.picture.refresh: GitHub answered 503 Service Unavailable', -32004)),
+      })
+      drawn()
+      render(<ProfileDialog open onOpenChange={() => {}} client={client} />)
+      const picture = within(screen.getByRole('region', { name: 'Picture' }))
+      expect(picture.getByText('No picture from GitHub yet.')).toBeDefined()
+
+      fireEvent.click(picture.getByRole('button', { name: 'Refresh from GitHub' }))
+      expect(picture.getByRole('button', { name: 'Refresh from GitHub' }).getAttribute('aria-busy')).toBe('true')
+      await act(async () => first.answer.resolve({ ...alice, color: '#c4506b', color_dark: '#ff7e9b', picture: '0123456789ab' }))
+      expect(picture.getByRole('button', { name: 'Refresh from GitHub' }).getAttribute('aria-busy')).toBeNull()
+      expect(useStore.getState().members[alice.id]).toMatchObject({ picture: '0123456789ab', color_dark: '#ff7e9b' })
+      expect(picture.getByText('From GitHub. Change it there; the server keeps a copy.')).toBeDefined()
+
+      fireEvent.click(picture.getByRole('button', { name: 'Refresh from GitHub' }))
+      expect((await picture.findByRole('alert')).textContent).toBe('GitHub answered 503 Service Unavailable')
+    })
+  })
+
+  it('keeps the six colours and shows no picture on a server without drawn colours or pictures', () => {
+    seed()
+    render(<ProfileDialog open onOpenChange={() => {}} client={fakeApi()} />)
+    expect(screen.queryByRole('region', { name: 'Picture' })).toBeNull()
+    expect(screen.queryByRole('radio', { name: 'Automatic, from your picture' })).toBeNull()
+    expect(within(screen.getByRole('region', { name: 'Your colour' })).getAllByRole('button', { name: /^Set colour / })).toHaveLength(6)
+  })
+
   it('edits the git identity your agents commit as', () => {
     seed()
     render(<ProfileDialog open onOpenChange={() => {}} client={fakeApi()} />)

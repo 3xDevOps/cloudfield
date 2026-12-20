@@ -83,7 +83,7 @@ export function Who({ face, name, you, line }: { face: ReactNode; name: string; 
 }
 
 export function Face({ member, presence }: { member: Member; presence?: Presence }) {
-  return <Avatar name={member.display_name} color={member.color} presence={presence} size="header" className="size-7.5" />
+  return <Avatar name={member.display_name} member={member} presence={presence} size="header" className="size-7.5" />
 }
 
 interface Stat {

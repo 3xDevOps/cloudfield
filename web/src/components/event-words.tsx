@@ -389,6 +389,7 @@ const describers: Record<EventType, (p: Payload, event: Event) => ReactNode> = {
     </span>
   ),
   'coord.message.acked': () => 'An agent read its message',
+  'workspace.icon.changed': (p) => (p.icon ? 'The workspace icon changed' : 'The workspace icon was removed'),
   'member.changed': (p, e) => <MemberRenamed member={p.member_id} actor={e.actor_id} name={p.display_name} />,
   'member.merged': (p) => <>Merged a member into <Who id={p.survivor_id} object /></>,
   'member.device': (p) => deviceWords[text(p.status)] ?? 'A device changed',

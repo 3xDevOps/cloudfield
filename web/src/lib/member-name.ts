@@ -22,3 +22,8 @@ export function memberName(s: Names, id: string): string {
 export function memberNameOr(s: Names, id: string, snapshot?: string): string {
   return resolveMember(s, id).member ? memberName(s, id) : snapshot || id
 }
+
+/** A member's colour for the theme on screen, as a CSS colour: `color` on the light theme, `color_dark` on the dark one when the server sends it. */
+export function memberColor(member?: Pick<Member, 'color' | 'color_dark'>): string | undefined {
+  return member?.color_dark ? `light-dark(${member.color}, ${member.color_dark})` : member?.color || undefined
+}

@@ -597,7 +597,7 @@ export function ShellTerminal({ shells, tabs, onCaptures }: {
       {processRunning && !activeHasControl && controlledBy && !mobile && (
         <span className="flex min-w-0 items-center gap-1.5 px-1 text-ui-sm text-muted">
           {owner?.kind === 'member' && owner.member_id
-            ? <Avatar name={controlledBy} color={resolveMember({ members, mergedInto }, owner.member_id).member?.color} control />
+            ? <Avatar name={controlledBy} member={resolveMember({ members, mergedInto }, owner.member_id).member} control />
             : owner?.kind === 'assistant' ? <Sparkles aria-hidden className="size-3.5 shrink-0 text-state-working" /> : <AgentGlyph agent={harness} className="text-state-working" />}
           <span className="min-w-0 truncate">{controlledBy} controls</span>
         </span>
@@ -605,7 +605,7 @@ export function ShellTerminal({ shells, tabs, onCaptures }: {
       {processRunning && activeHasControl && self.id && (
         <span className="hidden shrink-0 items-center gap-1.5 px-1 text-ui-sm text-muted @xs/head:flex">
           <span role="img" aria-label="You control" className="grid place-items-center">
-            <Avatar name={memberName({ members, mergedInto }, self.id)} color={resolveMember({ members, mergedInto }, self.id).member?.color} control />
+            <Avatar name={memberName({ members, mergedInto }, self.id)} member={resolveMember({ members, mergedInto }, self.id).member} control />
           </span>
           <span aria-hidden className="hidden @md/head:inline">You control</span>
         </span>

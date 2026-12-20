@@ -84,7 +84,7 @@ export function SidebarFooter({ client = api }: { client?: Api }) {
  */
 export function AccountMenu({ compact = false, client = api }: { compact?: boolean; client?: Api }) {
   const self = useStore((s) => s.info?.member)
-  const color = useStore((s) => (s.info ? s.members[s.info.member.id]?.color : undefined))
+  const member = useStore((s) => (s.info ? s.members[s.info.member.id] : undefined))
   const version = useStore((s) => s.info?.server_version)
   const theme = useStore((s) => s.theme)
   const setTheme = useStore((s) => s.setTheme)
@@ -117,7 +117,7 @@ export function AccountMenu({ compact = false, client = api }: { compact?: boole
   )
 
   const face = (size: string) => self ? (
-    <Avatar name={name} color={color} presence={presence} size="header" className={size} />
+    <Avatar name={name} member={member} presence={presence} size="header" className={size} />
   ) : (
     <span aria-hidden className={cn('grid shrink-0 place-items-center rounded-full border-[1.5px] border-seam text-muted', size)}>
       <User className="size-3" />

@@ -1055,8 +1055,11 @@ model`, and an `--effort` it does not take fails with the error in
 ### Attribution
 
 Each member has a color, shown on session rows, message banners and timeline dots.
-Change yours with `cfd member color <#rrggbb>` and your display name under
-**Profile → Display name**. Every privileged act (message, stop, approve, hand
+Change yours under **Profile → Colour** or with `cfd member color <#rrggbb>`, and
+your display name under **Profile → Display name**. On a server that draws colors,
+**Profile → Colour** offers **Automatic, from your picture** or **Choose your own**,
+and **Profile → Picture** has **Refresh from GitHub**, which asks GitHub for your
+picture now and shows GitHub's error if it fails. Every privileged act (message, stop, approve, hand
 off, change settings) is recorded in the timeline with who did it.
 
 Set your git identity under **Profile → Git identity**, or `cfd member git

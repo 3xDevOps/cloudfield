@@ -64,7 +64,7 @@ export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwne
                 <Slot name="card:meta" run={run} compact />
               </CardControls>
             </span>
-            {showOwner && <Avatar name={owner} color={card.owner?.color} size="header" />}
+            {showOwner && <Avatar name={owner} member={card.owner} size="header" />}
             <SessionActions card={card} facts={facts} onReply={() => setReplying(true)} />
             {fold && (
               <CardControls className="shrink-0">

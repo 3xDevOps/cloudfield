@@ -83,9 +83,9 @@ its page in the same pull request. Never build a second copy of a part that has 
 | --- | --- | --- | --- |
 | Status mark, state badge, state line, unread stroke | `StatusMark`, `StateBadge`, `StateLine`, `UnreadMark` (`status-dot.tsx`); a session's mark comes from `markOf` or `stateMark` in `web/src/lib/status.ts` | `tone`; `mark` (else the tone's own); `still`; `size` 12 or 14; `label` when it is the one copy of the word; `folded` on a badge with no room for its word | [status-identity.md](status-identity.md#status-marks) |
 | Status pill and panel | `StatusPill`, `StatusPanel`, `StatusWatch` (`web/src/components/shell/status-pill.tsx`, `status-panel.tsx`) | `StatusPill` `compact` keeps the numbers alone | [screens.md](screens.md#the-status-pill) |
-| Avatar | `Avatar` (`avatar.tsx`) | `name`, `color`, `presence` (`away`, `offline`), a size | [status-identity.md](status-identity.md#member-avatars) |
+| Avatar | `Avatar` (`avatar.tsx`) | `name`; `member` (its `id`, `color`, `color_dark` and `picture`), never a colour; `presence` (`away`, `offline`); `control`; a size | [status-identity.md](status-identity.md#member-avatars) |
 | Agent logo | `AgentGlyph` (`agent-glyph.tsx`) | The agent's registry key | [status-identity.md](status-identity.md#agent-logos) |
-| Workspace icon | `WorkspaceIcon` (`workspace-icon.tsx`), the letter tile | `name`; `all` for All workspaces | [status-identity.md](status-identity.md#workspace-icons) |
+| Workspace icon | `WorkspaceIcon` (`workspace-icon.tsx`): the owner's picture, else the letter tile | `workspace` (its `id`, `name` and `icon`); `all` for All workspaces | [status-identity.md](status-identity.md#workspace-icons) |
 | Icons | `web/src/components/icons.ts` | | [foundations.md](foundations.md#icons) |
 | Helpers | `cn()`, `focusRing`, `focusRingInset`, `focusRingShown`, `fieldFocus`, `surface`, `field` in `web/src/lib/utils.ts` | | [layout.md](layout.md#focus-and-keyboard) |
 
