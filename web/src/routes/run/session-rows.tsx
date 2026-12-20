@@ -433,7 +433,7 @@ function RowBody({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowC
   switch (row.kind) {
     case 'user':
       if (row.via === agentMailVia) return <MailWakeRow row={row} ctx={ctx} />
-      return isReportReminder(row.body) ? <ReminderNote row={row} runID={ctx.runID} /> : <UserRow row={row} ctx={ctx} name={name} />
+      return !row.authorID && isReportReminder(row.body) ? <ReminderNote row={row} runID={ctx.runID} /> : <UserRow row={row} ctx={ctx} name={name} />
     case 'note':
       return (
         <NoteMessage authorID={row.authorID} authorName={row.authorName} via={row.via} question={row.question} at={row.at} body={row.body} status={row.pending ? 'Sending…' : undefined} />

@@ -276,6 +276,7 @@ test('handoff includes eligible members only and returns focus to More', async (
   await selectMore('Hand off…')
   const dialog = within(await screen.findByRole('dialog'))
   expect(dialog.getAllByRole('button', { name: /^Hand off to / })).toHaveLength(1)
+  expect(dialog.getByText('Hand off to Bob').className).toMatch(/\bbreak-words\b/)
   fireEvent.click(dialog.getByRole('button', { name: 'Hand off to Bob' }))
   await waitFor(() => expect(api.runHandoff).toHaveBeenCalledWith(record.id, bob.id))
   await waitFor(() => expect(document.activeElement).toBe(more))

@@ -23,3 +23,9 @@ it('splits the brief into its parts by line, each with its own bytes, adding up 
   expect(parts.closing).toMatch(/^0 live sessions/)
   expect(parts.frame + parts.workspace + parts.member + parts.recent).toBe(parts.total)
 })
+
+it('keeps a pin title that holds "): " whole, after the pinner', () => {
+  const title = 'Build (CI): use bun'
+  const parts = parseBrief({ text: `Pinned:\n- note-c convention (Dana): ${title}`, context: { pins: [{ id: 'note-c', title, scope: 'workspace' }] } })
+  expect(parts.pins.map(({ whose, title }) => [whose, title])).toEqual([['Dana', title]])
+})

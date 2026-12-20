@@ -297,17 +297,17 @@ never "Nothing here."
 Set up dialog, a step list down a launch.
 
 - Each step leads with a mark in a 14px box: done is the Check in a ring in `--state-done`, current the Working mark
-  (turning, still under reduced motion), failed the Cross in `--state-failed`, and a step not reached its number in
-  `text-ui-xs` `--icon-faint`. No hollow circle and no dot.
+  held still (the step waits on the person, not on work), failed the Cross in `--state-failed`, and a step not reached
+  its number in `text-ui-xs` `--icon-faint`. No hollow circle and no dot.
 - Labels: the current step in `text-ui` 500 `text-text`, done steps in `text-muted`, steps not reached in
   `--icon-faint`. A result line under a label in `text-ui-sm` `text-muted` says what the step found; a failed step's
   line is the real error in `text-state-failed`.
 - A step list runs down, its marks joined by a 1px `--seam` line; the current step may hold rows of detail under it. A
   step bar runs across, its steps joined by a 24px `--seam` line; a step already reached is a button that goes back.
 - A wizard's step bar puts a result line under every step: "In progress" on the current one, "Not started" on one not
-  reached, and what a reached step found ("project on main", "Claude Code ready"). A step reached but skipped keeps its
-  number and its line says "Skipped". When the bar does not fit, it scrolls sideways with faded ends and keeps the
-  current step in view.
+  reached, and what a reached step found ("project on main", "Claude Code ready"). A step reached but skipped, or left
+  without what it asks for, keeps its number and its line says "Skipped". When the bar does not fit, it scrolls
+  sideways with faded ends and keeps the current step in view.
 - The current step has `aria-current="step"`; each mark's state is in the step's accessible name ("Agent, done").
 
 ## Code and diffs

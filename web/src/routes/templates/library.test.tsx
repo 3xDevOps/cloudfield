@@ -192,4 +192,15 @@ describe('template library', () => {
     expect(await screen.findByRole('option', { name: `Template ${template.name}` })).toBeDefined()
     expect(screen.queryByRole('alert')).toBeNull()
   })
+
+  it('wraps a long model name in the panel rather than cutting off its end', async () => {
+    const model = 'us.anthropic.claude-sonnet-4-5-20250929-v1:0'
+    const client = fakeApi({ scheduleList: vi.fn(async () => []), templateList: vi.fn(async () => [{ ...template, model }]) })
+    seed()
+    render(<Templates client={client} />)
+
+    const value = await within(await screen.findByRole('region', { name: template.name })).findByText(model)
+    expect(value.classList.contains('truncate')).toBe(false)
+    expect(value.classList.contains('break-words')).toBe(true)
+  })
 })

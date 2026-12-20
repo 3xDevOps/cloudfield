@@ -24,6 +24,7 @@ test('the retain fold opens from its button', async () => {
   fireEvent.click(fold)
   expect(fold.getAttribute('aria-expanded')).toBe('true')
   expect(screen.getByRole('button', { name: 'Refresh captures' })).toBeTruthy()
+  expect(document.querySelector('[data-slot=collapsible-content]')!.className).not.toMatch(/\boverflow-hidden\b/)
 })
 
 test('a retained capture offers Annotate only while the server option assistant-actions is on', async () => {

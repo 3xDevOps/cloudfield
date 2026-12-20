@@ -27,7 +27,7 @@ export type BriefParts = {
   closing: string
 }
 
-const pinLine = /^- (\S+) (\w+) \((.*)\): (.*)$/
+const pinLine = /^- (\S+) (\w+) \((.*?)\): (.*)$/
 
 /** Splits the server's brief into its parts by the line prefixes `internal/memory/brief.go` writes; the bytes are each line's own. */
 export function parseBrief({ text, context }: MemoryBriefResult): BriefParts {

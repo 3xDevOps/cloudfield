@@ -790,6 +790,17 @@ describe('Finished footer', () => {
     expect(within(line).getByText('Diff not current')).toBeDefined()
     expect(line.querySelector('time')).not.toBeNull()
   })
+
+  it('wraps the facts that do not fit a narrow list row, and truncates what the session does in place', () => {
+    atBoardWidth(600)
+    seed([stopped])
+    renderBoard()
+
+    const line = screen.getByRole('button', { name: 'waiting on you' }).closest('h3')!.parentElement!.nextElementSibling as HTMLElement
+    expect(line.className.split(' ')).toEqual(expect.arrayContaining(['flex-wrap', 'min-h-4.5']))
+    expect(line.className.split(' ')).not.toContain('h-4.5')
+    expect(within(line).getByText(/Which port/).className.split(' ')).toEqual(expect.arrayContaining(['basis-0', 'grow', 'max-w-max']))
+  })
 })
 
 describe('summary row and columns', () => {
@@ -812,6 +823,20 @@ describe('summary row and columns', () => {
     })
     act(() => useStore.setState({ singleKeyShortcuts: false }))
     expect(screen.queryByText('next that needs you')).toBeNull()
+  })
+
+  it('counts the failures of the archived sessions while Finished shows them', async () => {
+    const filedFailure = run({ ...failed, id: 'run_filed_failure', task: 'broke last year', finished_at: '2020-08-10T10:20:00Z', archived_at: '2020-08-14T10:00:00Z' })
+    seed([merged, filedFailure])
+    useStore.setState({ runsLeft: { [workspace.id]: runsLeft({ finished: 3, failed: 3, archived: 1, archivedFailed: 1, archivedRead: true }) } })
+    renderBoard()
+    expect(screen.getByRole('button', { name: '3 failed' })).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show archived (2)' }))
+    await userEvent.click(screen.getByRole('button', { name: '2 failed' }))
+    const list = within(await screen.findByRole('dialog', { name: 'Sessions that failed' }))
+    expect(list.getByRole('button', { name: /broke last year/ })).toBeDefined()
+    expect(list.getByText('1 more not loaded. Show older reads them.')).toBeDefined()
   })
 
   it('lists a merge proposal under the needs you count, and leaves the count out when nothing needs you', async () => {

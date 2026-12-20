@@ -1,7 +1,8 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, renderHook, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { api } from '@/lib/api'
 import type { ConfigOption } from '@/lib/session-types'
-import { OptionPills } from '@/routes/run/composer-menus'
+import { OptionPills, useFileSuggestions } from '@/routes/run/composer-menus'
 
 const mode: ConfigOption = { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'plan', options: [{ value: 'plan', name: 'Plan mode' }, { value: 'default', name: 'Default' }] }
 const model: ConfigOption = { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'fable', options: [{ value: 'fable', name: 'Fable 5.2' }, { value: 'opus', name: 'Opus 5.5' }] }
@@ -18,6 +19,19 @@ function mount(options: ConfigOption[], onSet = vi.fn(async () => true)) {
 const openPicker = () => userEvent.click(screen.getByRole('button', { name: /^Model/ }))
 const level = (name: string) => screen.getByRole('radio', { name })
 const description = (name: string) => document.getElementById(level(name).getAttribute('aria-describedby')!)!
+
+describe('useFileSuggestions', () => {
+  it('names each entry by its own name, so a narrow list does not cut every row to the shared folder', async () => {
+    vi.spyOn(api, 'filesTree').mockResolvedValue({ entries: [{ name: 'composer-box.tsx', kind: 'file', size: 1 }, { name: 'fonts', kind: 'dir', size: 0 }] })
+    const { result } = renderHook(() => useFileSuggestions('ws_1', 'run_1', 'web/src/routes/'))
+    await waitFor(() => expect(result.current).toHaveLength(2))
+    expect(api.filesTree).toHaveBeenCalledWith({ workspace_id: 'ws_1', run_id: 'run_1', path: 'web/src/routes' })
+    expect(result.current.map(({ label, insert }) => [label, insert])).toEqual([
+      ['composer-box.tsx', '@web/src/routes/composer-box.tsx '],
+      ['fonts/', '@web/src/routes/fonts/'],
+    ])
+  })
+})
 
 describe('OptionPills', () => {
   it('names the model and the effort on one pill', () => {

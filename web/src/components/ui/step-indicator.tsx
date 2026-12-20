@@ -2,9 +2,10 @@ import { StatusMark } from '@/components/ui/status-dot'
 import { cn, focusRingInset } from '@/lib/utils'
 
 /**
- * A step bar: the steps before `current` are done, the current one turns, or is crossed out with `failed`; any other
- * step shows its number, as does a done step that was `skipped`, which reads skipped wherever it sits. With `onJump`, every step up to `reached` other than
- * the current one is a button that goes to it. `results` puts a line under each label.
+ * A step bar: the steps before `current` are done, the current one holds the Working mark still, or is crossed out
+ * with `failed`; any other step shows its number, as does a done step in `skipped`, which reads skipped wherever it
+ * sits. With `onJump`, every step up to `reached` other than the current one is a button that goes to it. `results`
+ * puts a line under each label.
  */
 export function StepIndicator({
   steps,
@@ -21,7 +22,7 @@ export function StepIndicator({
   failed?: boolean
   results?: string[]
   reached?: number
-  skipped?: number
+  skipped?: number[]
   onJump?: (step: number) => void
   className?: string
 }) {
@@ -30,7 +31,7 @@ export function StepIndicator({
       {steps.map((step, index) => {
         const now = index === current
         const passed = !now && (index < current || (reached !== undefined && index <= reached))
-        const skip = !now && index === skipped
+        const skip = !now && !!skipped?.includes(index)
         const done = index < current && !skip
         const cross = now && failed
         const result = results?.[index]
@@ -39,7 +40,7 @@ export function StepIndicator({
             <span className="flex min-w-0 items-center gap-2">
               {done ? <StatusMark tone="done" mark="check" />
                 : cross ? <StatusMark tone="failed" />
-                : now ? <StatusMark tone="working" />
+                : now ? <StatusMark tone="working" still />
                 : <span aria-hidden className="grid size-3.5 shrink-0 place-items-center text-ui-xs text-muted tabular-nums">{index + 1}</span>}
               <span className={cn('truncate text-ui', now ? 'font-medium text-text' : 'text-muted', cross && 'text-state-failed')}>
                 {step}

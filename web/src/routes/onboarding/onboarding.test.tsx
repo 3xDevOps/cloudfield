@@ -281,6 +281,7 @@ describe('onboarding wizard', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Continue to Agent' }))
     expect(currentStep()).toContain('Agent')
+    expect(within(screen.getByRole('list', { name: 'Steps' })).getByRole('button', { name: /^1\. Repository, skipped/ }).textContent).toBe('1Repository, skippedSkipped')
   })
 
   it('keeps the error and its retry, without access advice, when checking again fails', async () => {
@@ -1827,8 +1828,15 @@ describe('onboarding wizard', () => {
     expect(steps()[2]).toBe('3First sessionNot started')
   })
 
+  it('holds the current step still while it waits on the person', () => {
+    seed()
+    render(<OnboardingRoute params={{}} client={fakeApi()} />)
+
+    expect(screen.getByRole('listitem', { current: 'step' }).querySelector('[class*="animate-"]')).toBeNull()
+  })
+
   it('names a skipped step skipped after a jump back before it', async () => {
-    seed({ onboardingStep: 'First session', onboardingFurthest: 'First session', onboardingAgentSkipped: true })
+    seed({ onboardingStep: 'First session', onboardingFurthest: 'First session', onboardingAgentSkipped: true, onboardingWorkspace: workspace.id })
     render(<OnboardingRoute params={{}} client={fakeApi()} />)
     const steps = screen.getByRole('list', { name: 'Steps' })
     fireEvent.click(within(steps).getByRole('button', { name: /Repository, visited/ }))

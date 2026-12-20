@@ -314,6 +314,20 @@ describe('Needs you cards', () => {
     expect(cards.getAllByText(/Which port\?/)).toHaveLength(1)
   })
 
+  it('keeps a typed reply when its card is put off with Later', async () => {
+    const post = vi.spyOn(api, 'runRoomPost').mockResolvedValue({ message: roomMessage({ kind: 'reply', body: 'Use port 8080', state: 'sent' }) })
+    onTestFinished(() => post.mockRestore())
+    const cards = await showNeedsYou([{
+      ...base, kind: 'room-question', run_id: 'run_q', title: 'pick a port', reason: 'Bob asked you: Which port?',
+      message: { id: 'msg_q', body: 'Which port?', from: 'mem_bob' },
+    }])
+    fireEvent.change(cards.getByRole('textbox', { name: 'Reply to pick a port' }), { target: { value: 'Use port 8080' } })
+    fireEvent.click(cards.getByRole('button', { name: /^Later/ }))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(post).not.toHaveBeenCalled()
+    expect(cards.getByRole('textbox', { name: 'Reply to pick a port' })).toHaveProperty('value', 'Use port 8080')
+  })
+
   it('answers an Enhanced question form, sending values only with Accept', async () => {
     const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue({ status: 'answered' })
     onTestFinished(() => respond.mockRestore())

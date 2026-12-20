@@ -300,6 +300,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     focused,
   })
   const covered = Boolean(bench.geo?.covered)
+  const hidden = bench.big ? !bench.peek : covered
   // At phone width the frame reports to no tile, so it reports again once it has one back.
   useLayoutEffect(() => onCovered(covered), [covered, onCovered])
   const uncover = () => {
@@ -352,6 +353,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   useEffect(() => {
     if (!focused || !params.focus || (bench.order.length > 0 && !bench.current())) return
     if (covered) uncover()
+    else if (bench.big) bench.setPeek(true)
     if (params.focus === 'composer') setComposeRequested(true)
     else if (params.focus === 'request') requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(dockedRequestID(run.id))?.focus()))
     // Served once: a tile focused again would otherwise take the keyboard back. The address never carried it.
@@ -384,7 +386,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
       if (mobile) setDetails(!detailsOpen)
       else bench.toggle('details')
     },
-    'focus-composer': () => (dockedTextarea.current && !covered ? dockedTextarea.current.focus() : nav.focusComposer()),
+    'focus-composer': () => (dockedTextarea.current && !hidden ? dockedTextarea.current.focus() : nav.focusComposer()),
   } : {})
   useKeybindings('browser', {
     'browser-address': browser && focused ? (event) => {
@@ -405,8 +407,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   )
 
   const mainPane = (
-    // A workbench that covers all of the chat leaves none of it to reach.
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" inert={covered}>
+    // A workbench that covers all of the chat, or a panel expanded over it, leaves none of it to reach until it peeks.
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" inert={hidden}>
       {/* Isolated, so no layer of a view rises over the card's head or the panels. */}
       <div ref={paneRef} data-main-pane="" className="relative isolate min-h-0 min-w-0 flex-1">
         {visited.has('session') && (

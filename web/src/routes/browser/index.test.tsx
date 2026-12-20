@@ -910,6 +910,28 @@ describe('closing and resetting', () => {
     expect(reset).not.toHaveBeenCalled()
   })
 
+  it('gives the keyboard back to a page’s close button on a cancel, and to Browser actions once the page closed', async () => {
+    const docs = { ...page, page_id: 'page-2', title: 'Docs' }
+    vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [page, docs], selected_page_id: page.page_id })
+    const listed = Promise.withResolvers<Awaited<ReturnType<typeof api.devBrowserPages>>>()
+    const close = vi.spyOn(api, 'devBrowserClose').mockImplementation(async () => {
+      vi.mocked(api.devBrowserPages).mockReturnValue(listed.promise)
+      return { closed: true }
+    })
+    render(<BrowserView {...shared} runID="run_1" />)
+    const closeApp = await screen.findByRole('button', { name: 'Close App' })
+    fireEvent.click(closeApp)
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(document.activeElement).toBe(closeApp))
+    fireEvent.click(closeApp)
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Close page' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(close).toHaveBeenCalledTimes(1)
+    await act(async () => { listed.resolve({ pages: [docs], selected_page_id: docs.page_id }) })
+    await waitFor(() => expect(screen.queryByRole('tablist', { name: 'Pages' })).toBeNull())
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Browser actions' }))
+  })
+
   it.each(['session', 'generation', 'page', 'revision', 'blur'] as const)('refuses a close after its captured %s changes', async (changed) => {
     const close = vi.spyOn(api, 'devBrowserClose')
     const dialog = await openConfirmation('Close page…')

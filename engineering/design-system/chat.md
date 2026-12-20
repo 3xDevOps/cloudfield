@@ -25,7 +25,8 @@ tray the shell draws nothing of its own.
    trailing ones, then the model pill and the context ring above Dictate, never the send slot.
 4. Tray: a 36px strip in the shell under the box: the session's working branch in code font with Copy (never under
    96px), To-dos `n of m` with the current one in `text-text`, subagents, and at the trailing end the changed files
-   with `+a -d`, then Review. An item is a 26px ghost button: its mark or icon, the words in `text-ui-sm` `text-muted`,
+   with `+a -d`, then Review, which keep their whole width while the branch and the to-do truncate. An item is a 26px
+   ghost button: its mark or icon, the words in `text-ui-sm` `text-muted`,
    the count in `text-text` 500, and a chevron that turns up while its list is open. Each item opens its list above the items, inside the shell, one at a
    time. A changes note (the diff is not current, or could not be read) takes a line in `--state-failed` above the
    items, with Review or Retry. The tray shows under Chat only, also under the gate.
@@ -52,9 +53,9 @@ tray the shell draws nothing of its own.
   above Stop and Send). A failure is a failed callout above the box with the real error and Dismiss; an empty result
   ("No speech was recognized.") is a neutral one. Words heard so far show greyed in the box until the recording ends.
 - Suggestions: `/` and `@` open a list 8px above the box (`bg-raised`, `rounded-panel`, `shadow-overlay`), headed
-  Commands or Files in `text-eyebrow`. Rows are 32px: a 14px icon in `text-icon-faint`, the command or path in
-  `text-ui-sm` code in `text-text`, its description in `text-muted`; the picked row is on `bg-hover` with an Enter
-  keycap.
+  Commands or Files in `text-eyebrow`. Rows are 32px: a 14px icon in `text-icon-faint`, the command, or the file or
+  folder name within the typed folder, in `text-ui-sm` code in `text-text`, its description in `text-muted`; the picked
+  row is on `bg-hover` with an Enter keycap. Picking a file inserts its whole path.
 - Drop: dragged files show an overlay inset 6px with a 1.5px dashed edge, an upload icon and one line on what a drop
   does. A drop that attaches turns the edge `--accent-mark` with an accent wash (`--tone-wash`); a refused one keeps a
   `--control-border` edge and no wash. Over the whole chat the overlay lays an 80% `--canvas` scrim and sets its line
@@ -82,9 +83,9 @@ work folded; only blocks that arrive later play the entrance ([motion.md](motion
   `bg-soft` block with `rounded-control` corners, never a bar on its left.
 - An outcome row closes the turn: 30px, `text-ui-sm` `text-muted`, the outcome's mark (the Check in a ring when it
   finished) and "Finished in 38s / 2:42 PM", then Copy and Open in Trace as 26px ghost buttons, over a `--seam` line. A
-  long outcome, such as a failure's reason, wraps in full; the mark, time and buttons stay on its first line. Under a
-  460px chat card Open in Trace keeps only its icon. A reply in the middle of a turn shows its time and Copy on hover
-  and focus.
+  long outcome, such as a failure's reason, wraps in full; the mark and buttons stay on its first line and the time
+  follows the reason. Under a 460px chat card Open in Trace keeps only its icon. A reply in the middle of a turn shows
+  its time and Copy on hover and focus.
 
 ### Work and steps
 
@@ -157,9 +158,10 @@ expanded where the request is what the view is about (Home's preview panel, the 
   `--seam` ring, `rounded-panel`, 4px padding, rows 2px apart and `rounded-control`. A row is at least 36px (44px on a
   coarse pointer): a 20px keycap with its digit for the first four, the answer in `text-ui` 500 with its tags (Its pick,
   Assistant, the default's countdown "Default in 3:57" as a peach tag), and one line in `text-ui-sm` `text-muted`; hover
-  `bg-hover`, a press scales it to 0.985. The row is named by its answer alone; its line describes it. A row answers on
-  a click, or on its digit when its card holds the keys. Always allow is its own framed row under the group, holding its
-  scope as a segmented control (This session, All my sessions) and a "How it works" fold.
+  `bg-hover`, a press scales it to 0.985. The row is named by its answer alone; its tags and line describe it. A row
+  answers on a click, or on its digit when its card holds the keys, and only then names the digit as its shortcut.
+  Always allow is its own framed row under the group, holding its scope as a segmented control (This session, All my
+  sessions) and a "How it works" fold.
 - **Listed**, in the Needs you list ([screens.md](screens.md#needs-you)): `bg-canvas` with the card's lit edge and ring
   (`shadow-card`), and the 1.5px `--state-needs-you` ring with the overlay's lift only on the card the keys act on
   (`listedRequest`). The head names the session; the state badge at its trailing end names what is asked. The footer has

@@ -819,6 +819,10 @@ test('a comment pins under its line, can be edited and deleted, and brings the r
   expect(screen.getByRole('region', { name: 'cmd/main.go' }).querySelector('header')!.textContent).toContain('1 comment')
   // Drawn at the foot of the list, but reached by Tab before the files.
   expect(screen.getByRole('group', { name: 'Review' }).compareDocumentPosition(screen.getByRole('region', { name: 'cmd/main.go' }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  // The room under the tray is kept by what scrolls into view, not the list, so Tab into the tray scrolls nothing.
+  expect(screen.getByRole('group', { name: 'Review' }).closest('.overflow-y-auto')!.className).not.toContain('scroll-pb')
+  expect(card.className).toContain('scroll-mb-14')
+  expect(gutter('cmd/main.go', '+new line').className).toContain('scroll-mb-14')
 
   fireEvent.click(within(card).getByRole('button', { name: 'Edit comment' }))
   fireEvent.change(editor(), { target: { value: 'use the existing helper' } })
@@ -1235,6 +1239,8 @@ test('a large patch is not refetched on a new snapshot; the strip offers New cha
 
   act(() => useStore.getState().noteDiffSnapshot(active.id, { time: '2026-08-14T10:03:00Z', files: [{ path: 'newer.txt', additions: 1, deletions: 0 }] }))
   const refresh = await screen.findByRole('button', { name: 'Load new changes' })
+  // A phone-wide toolbar wraps its actions instead of pushing Publish past the edge.
+  expect(refresh.parentElement!.className).toContain('flex-wrap')
   expect(api.runPatch).not.toHaveBeenCalled()
   expect(screen.queryByRole('region', { name: 'newer.txt' })).toBeNull()
 

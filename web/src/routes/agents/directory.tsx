@@ -45,7 +45,7 @@ export function Directory({ agents, notice, headline, mark, detail, settingsPane
     <div className={cn('min-h-full w-full', detail && '@min-[900px]/agents:grid @min-[900px]/agents:h-full @min-[900px]/agents:grid-cols-[minmax(0,1fr)_min(50%,40rem)]')}>
       <div className={cn('min-w-0', detail && 'hidden @min-[900px]/agents:block @min-[900px]/agents:overflow-y-auto')}>
         <AgentsColumn>
-          {notice}
+          {!detail && notice}
           {first && catalog}
           {!first && (
             <section className="flex min-w-0 flex-col gap-2.5">
@@ -66,7 +66,7 @@ export function Directory({ agents, notice, headline, mark, detail, settingsPane
           {settingsPanel}
         </AgentsColumn>
       </div>
-      {detail && <div className="min-w-0 px-4 pb-6 sm:px-6 @min-[900px]/agents:overflow-y-auto @min-[900px]/agents:border-l @min-[900px]/agents:border-seam">{detail}</div>}
+      {detail && <div className="min-w-0 px-4 pb-6 sm:px-6 @min-[900px]/agents:overflow-y-auto @min-[900px]/agents:border-l @min-[900px]/agents:border-seam">{notice && <div className="pt-4">{notice}</div>}{detail}</div>}
     </div>
   )
 }

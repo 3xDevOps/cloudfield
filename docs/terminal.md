@@ -523,8 +523,8 @@ keep their number until they end. A shell the agent started carries the agent's
 glyph, and its tab says **Started by the agent**.
 
 At most four shells started by people and four started by the agent run at
-once. At the limit, **+ Shell** is dimmed, its tooltip says why, and the
-server refuses with:
+once. At the limit, **+ Shell** is dimmed and says why: in its tooltip, or on
+a touch screen in words beside it. The server refuses with:
 
 ```
 shell limit reached: people have 4 shells running in this session; stop one to start another

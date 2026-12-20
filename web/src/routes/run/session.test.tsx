@@ -1204,6 +1204,8 @@ describe('the Enhanced session view', () => {
     const accept = await screen.findByRole('button', { name: 'Accept' })
     expect((accept as HTMLButtonElement).disabled).toBe(true)
     const port = screen.getByRole('spinbutton', { name: 'Port Optional' })
+    expect(port.getAttribute('aria-required')).toBeNull()
+    expect(screen.getByRole('combobox', { name: 'Database' }).getAttribute('aria-required')).toBe('true')
     await userEvent.type(port, '5')
     await userEvent.clear(port)
     await pickOption(screen.getByRole('combobox', { name: 'Database' }), 'sqlite')

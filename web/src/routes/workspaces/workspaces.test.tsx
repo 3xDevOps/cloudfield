@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { WorkspacesRoute } from '@/routes/workspaces'
 import { useStore, type RootState } from '@/store'
 import { applyEvent } from '@/store/sync'
-import { alice, bob, fakeApi, otherWorkspace, serverInfo, vera, workspace } from '@/test/fixtures'
+import { alice, bob, budget, fakeApi, otherWorkspace, serverInfo, vera, workspace } from '@/test/fixtures'
 
 function seed(extra: Partial<RootState> = {}) {
   useStore.setState({
@@ -66,6 +66,17 @@ describe('workspaces view', () => {
 
     expect(await screen.findByRole('list', { name: 'Workspace list' })).toBeDefined()
     expect(workspaceListFull).toHaveBeenCalledTimes(2)
+  })
+
+  it('says No budget only once the budget read answers without one', async () => {
+    seed({ budgets: {} })
+    render(<WorkspacesRoute params={{}} client={fakeApi()} />)
+    await screen.findByRole('list', { name: 'Workspace list' })
+
+    const row = within(screen.getByText(workspace.name).closest('li')!)
+    expect(row.queryByText('No budget')).toBeNull()
+    act(() => useStore.getState().setBudget(budget(workspace.id)))
+    expect(row.getByText('No budget')).toBeDefined()
   })
 
   it('shows placeholder rows until the workspace list arrives', async () => {

@@ -618,6 +618,12 @@ describe('a workflow', () => {
     expect(inspector.queryByText('No activity yet.')).toBeNull()
   })
 
+  it('wraps a long phase title instead of cutting it', async () => {
+    const title = 'Reproduce the flaky login test on every runner'
+    const inspector = await inspect([item('turn_start', 1), flow('running', { ...progress, phases: [{ index: 1, title }, { index: 2, title: 'Fix' }] })])
+    expect(inspector.getByText(title).closest('.truncate, .h-6')).toBeNull()
+  })
+
   it('reads the rows a stopped workflow left behind as stopped and not started', async () => {
     const inspector = await inspect([item('turn_start', 1), flow('stopped', progress)])
     expect(stats(inspector)).toEqual(['Agents done 2 of 5', 'Failed 1', 'Stopped 1', 'Not started 1', 'Tokens 41K'])

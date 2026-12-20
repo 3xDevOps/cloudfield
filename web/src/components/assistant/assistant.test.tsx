@@ -357,6 +357,14 @@ describe('states', () => {
     expect(header.getByText('Ready')).toBeDefined()
   })
 
+  it('folds a state word it has no room for instead of cutting it', async () => {
+    useStore.setState({ assistantWidth: 360 })
+    vi.mocked(api.assistantStatus).mockResolvedValue(status({ state: 'running' }))
+    const aside = await openPanel()
+    const header = within(aside.querySelector<HTMLElement>('[data-slot="pane-header"]')!)
+    expect((await header.findByText('Generating…')).className).toContain('sr-only')
+  })
+
   it('hides New conversation until there is a conversation', async () => {
     vi.mocked(api.assistantStatus).mockResolvedValue(status({ state: 'setup', agent: undefined }))
     const aside = await openPanel()
@@ -1393,6 +1401,22 @@ describe('approval rules', () => {
     acpOpen()
     await waitFor(() => expect(useStore.getState().acpSessions[assistantSessionID]).toBeDefined())
     expect(within(aside).getByRole('group', { name: 'How should your assistant act?' })).toBe(question)
+  })
+
+  it('keeps a choice being saved, and its error, when the first message moves it above the composer', async () => {
+    vi.mocked(api.assistantStatus).mockResolvedValue(status({ approval_chosen: false }))
+    let fail!: (err: Error) => void
+    vi.mocked(api.assistantSettings).mockReturnValue(new Promise((_, reject) => { fail = reject }))
+    const aside = await openPanel()
+    acpOpen()
+    const question = await within(aside).findByRole('group', { name: 'How should your assistant act?' })
+    await userEvent.click(within(question).getByRole('button', { name: 'Ask before acting' }))
+    assistantSocket().items(item('turn_start', 1), say(1, 'user', 'What is running?'))
+    await within(aside).findByText('What is running?')
+    const moved = within(aside).getByRole('group', { name: 'How should your assistant act?' })
+    expect(within(moved).getByRole('button', { name: 'Saving…' })).toHaveProperty('disabled', true)
+    await act(async () => fail(new Error('assistant.settings: store: put assistant settings: disk I/O error')))
+    expect(await within(moved).findByRole('alert')).toHaveProperty('textContent', expect.stringContaining('disk I/O error'))
   })
 
   it('asks once without the auto-approval suggestion beside it, and not from a failed status', async () => {

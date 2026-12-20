@@ -74,7 +74,7 @@ export interface Answer {
   key: string
   /** The words on the row; the agent's own for its options. */
   label: string
-  /** The accessible name, where it says more than the words, such as "Answer: Postgres"; tags and the note stay out of it. */
+  /** The accessible name, where it says more than the words, such as "Answer: Postgres"; the tags and the note describe it instead. */
   name?: string
   tags?: React.ReactNode
   /** One line on what the answer does. */
@@ -107,8 +107,8 @@ export function AnswerRows({ label, answers, keys = false, className }: { label:
               type="button"
               data-slot="answer-row"
               aria-label={answer.name ?? answer.label}
-              aria-keyshortcuts={digit ? String(digit) : undefined}
-              aria-describedby={[answer.describedBy, answer.note && `${id}-${index}`].filter(Boolean).join(' ') || undefined}
+              aria-keyshortcuts={keys && digit ? String(digit) : undefined}
+              aria-describedby={[answer.describedBy, answer.tags && `${id}-${index}-tags`, answer.note && `${id}-${index}`].filter(Boolean).join(' ') || undefined}
               disabled={answer.disabled || stale}
               title={stale ? 'Reconnect to act' : undefined}
               onClick={answer.onPick}
@@ -123,7 +123,7 @@ export function AnswerRows({ label, answers, keys = false, className }: { label:
               <span className="flex min-w-0 flex-1 flex-col gap-px">
                 <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui font-medium text-text">
                   <TextSwap mode="crossfade" layerClassName="break-words">{answer.label}</TextSwap>
-                  {answer.tags}
+                  {answer.tags && <span id={`${id}-${index}-tags`} className="contents">{answer.tags}</span>}
                 </span>
                 {answer.note && <span id={`${id}-${index}`} className="text-ui-sm break-words text-muted">{answer.note}</span>}
               </span>

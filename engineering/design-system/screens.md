@@ -19,13 +19,14 @@ Every session in the chosen workspace by state, so a person sees what needs them
   as first crumb, the view switch (Board, List, Map, Lanes), the owner filter.
 - **Summary row**, 12px under the toolbar and shared by every view: the Needs you and failed counts as
   [filter chips](controls.md#filter-chips) with a chevron ("4 need you", "1 failed") that list what they count, merge
-  proposals among what needs you; picking one opens it where it is answered, or on Map brings it into view. Then the
-  Working mark with "3 working / 1 paused" in `text-ui-sm` `text-muted`, the `U` keycap with "next that needs you"
-  while single-key shortcuts are on, then the view's own options at the trailing end: on Map the session count, Show
-  older, Show archived and the workspace scope; on Lanes the session count, Show archived, Show, Show finished, Legend,
-  the grouping, the workspace scope and the time window. Its controls are 28px tall and its selects fit their value,
-  so the row keeps its height from view to view; under 1024px of row the "next that needs you" words and the Lanes
-  session count give way first. It is Home's own row, not a frame status bar.
+  proposals among what needs you, archived failures while Show archived is on; picking one opens it where it is
+  answered, or on Map brings it into view. Then the Working mark with "3 working / 1 paused" in `text-ui-sm`
+  `text-muted`, the `U` keycap with "next that needs you" while single-key shortcuts are on, then the view's own
+  options at the trailing end: on Map the session count, Show older, Show archived and the workspace scope; on Lanes
+  the session count, Show archived, Show, Show finished, Legend, the grouping, the workspace scope and the time
+  window. Its controls are 28px tall and its selects fit their value, so the row keeps its height from view to view;
+  under 1024px of row the "next that needs you" words and the Lanes session count give way first. It is Home's own
+  row, not a frame status bar.
 - **Board:** columns Needs you, Working, Finished, 12px under the summary row and 8px apart; every column folds. A
   [card](surfaces.md#cards): agent logo and title (two lines at most); what it asks or does, the live step shimmering;
   the [state badge](status-identity.md#state-badge) only where it adds to the column, age, `+a -d`, the owner's avatar
@@ -48,9 +49,10 @@ Every session in the chosen workspace by state, so a person sees what needs them
   the owner when not yours, `+a -d`, the age, then any overlap count, the action and Resume, all visible at rest; a
   control never sits under the title, where a finger-sized target would cover it. Columns drop as the list
   narrows: Agent under 1024px, Owner under 768px, Changes and Age under 512px; what a dropped column held (the agent
-  logo, the owner's avatar, `+a -d`, the age) joins the line under the title. Groups (Needs you, Finished: review,
-  Working, Finished) fold with a chevron, their menu still on the folded head; Finished starts folded. Under 648px of
-  page, Board draws this list.
+  logo, the owner's avatar, `+a -d`, the age) joins the line under the title. There what the session does truncates
+  first, and a fact that still does not fit wraps to a third line, never under the action. Groups (Needs you, Finished:
+  review, Working, Finished) fold with a chevron, their menu still on the folded head; Finished starts folded. Under
+  648px of page, Board draws this list.
 - **Map** draws owner frames of session trees in a `--chrome` well; each session is the board card at a fixed size,
   its badge always shown, the model and workspace after the age (truncated first), an overlap count as its icon and
   number, with its subsessions' fold. Zoom out, the zoom, zoom in and Fit float at the canvas's bottom
@@ -83,9 +85,9 @@ Everything waiting on you, one card per request, worked through from the top.
   the session's pick first, tagged Its pick with its reason as the row's line; the Assistant's pick and the default's
   countdown ("Default in 3:57", peach) are tags. A field "Or answer in words…" follows. A reply is a field that is
   always open. Cards that answer nothing here (Open, Resume, Open card) show those as Small `secondary` buttons. While
-  another member controls the session a soft-filled note with a lock says so, in place of the answers. A question
-  without its rows (held, or went ahead) says its pick with the reason, the Assistant's pick and the default as muted
-  lines under its text.
+  another member controls the session a soft-filled note with a lock says so, in place of the answers. Where no row
+  carries them (held, went ahead, or on the default it went ahead with) a question says its pick with the reason, the
+  Assistant's pick and the default as muted lines under its text. An answered card adds none.
 - **Keys:** the card the keys act on carries the 1.5px peach ring and the lift; it is the first card until the person
   moves. `J` and `K` move to the next or previous card and focus it, `1` to `4` pick its rows, `Esc` puts it off to the
   end of the list and never answers. Each card ends with **Later**, which does the same; the card in hand shows its
@@ -329,8 +331,9 @@ Write the task, pick agent, model, mode and workspace, launch.
   launch, joined by ` / `: the access level ("Default access", Root access in `--state-warning` with its triangle),
   permission prompts other than Default, whose account, the picked login, "Billed per use" with `Coins` when the
   launch can start on or move to a login billed per use, a starting point other than the default ("on orders",
-  "Continue #12"), a typed branch name, extra repos ("+1 repo"), session limits and a changed Subsessions. Folded by
-  default; it opens itself when the server refuses the branch name and for a restored draft with a starting point. Inside, in
+  "Continue #12"), a typed branch name, extra repos ("+1 repo"), session limits and a changed Subsessions, on one line
+  that ends in an ellipsis when it runs out of room. Folded by default; it opens itself when the server refuses the
+  branch name and for a restored draft with a starting point. Inside, in
   groups split by a `--seam` line: the starting point and New branch name (Optional); Account, Login with "Move to
   another login when one runs out", Fallback and Save as default; Permission as
   [choice cards](forms.md#radios-and-choice-cards) that keep their consequence, and Permission prompts; Subsessions
@@ -392,7 +395,7 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
 - **Sign-in dialog:** 640px, a [step bar](surfaces.md#steps) (Name, Sign in, Done), a spinner beside every wait, the
   sign-in link and Paste code in a well over the terminal.
 - **States:** loading is a skeleton of the card; a failed list read is a failed callout with Retry above Agent
-  settings; no agents is the empty state with **Add agent…**.
+  settings, or at the top of the logins while they are open; no agents is the empty state with **Add agent…**.
 
 ## Activity
 
@@ -575,7 +578,7 @@ Cloudfield's own chat helper: it reads sessions and acts for you, with your appr
   a page that would keep under 560px and is a full-width sheet on a phone. **Assistant** in the sidebar or `⌘⇧Space`
   opens it. Its mark is lucide Sparkles ([status-identity.md](status-identity.md#the-assistant)).
 - **Header:** the mark in a 20px tile, "Assistant", a [state badge](status-identity.md#state-badge) (Ready takes the
-  answered mark; Waiting for you whenever a card or request waits; folded under 340px of panel, 440px under a finger,
+  answered mark; Waiting for you whenever a card or request waits; folded under 380px of panel, 480px under a finger,
   its word then in a tooltip), the agent's name beside it in `text-icon-faint`; the two take only the room the title
   and buttons leave, the name truncating first. Then Actions, Temporary chat (pressed while on), New conversation, a
   1px `--seam` divider and Close, so Close stands apart.

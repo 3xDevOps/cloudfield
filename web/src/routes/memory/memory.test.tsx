@@ -361,6 +361,20 @@ describe('memory page', () => {
     expect(screen.getByRole('button', { name: 'Older' })).toHaveProperty('disabled', true)
   })
 
+  it.each(['timeline', 'map'])('shows a failed first read on %s instead of loading forever, and Retry reads again', async (tab) => {
+    seed()
+    useStore.setState({ route: { name: 'memory', params: { tab } } })
+    let fail = true
+    render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => {
+      if (fail) throw new ApiError(500, 'memory.search: database is locked')
+      return { items: [agentNote], next_cursor: '' }
+    }) })} />)
+    const alert = (await screen.findByText('memory.search: database is locked')).closest<HTMLElement>('[role=alert]')!
+    fail = false
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('button', { name: /^Reattach races the lease sweeper/ })).toBeDefined()
+  })
+
   it('offers no writes to a viewer', async () => {
     seed(vera)
     render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items: [agentNote] })), memoryShow: vi.fn(async () => ({ item: agentNote })) })} />)
