@@ -80,8 +80,8 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
   const notCurrent = useStore((s) => (s.diffs[run.id]?.snapshots[0] ?? s.diffs[run.id]?.persisted)?.notCurrent)
   const order = defaultView(run) === 'terminal' ? standardTabs : tabViews
   const tabs = order.filter((item) => views.includes(item) || item === view)
-  // Tabs past the third can sit wholly beyond the strip's edge, so the menu offers them too.
-  const elsewhere: ExtraItem[] = tabs.slice(3).map((item) => ({ id: `view-${item}`, label: runViewLabel[item], Icon: runViewIcon[item], onSelect: () => nav.go(item) }))
+  // Tabs past the second can sit beyond the strip's edge beside a long branch, so the menu offers them too.
+  const elsewhere: ExtraItem[] = tabs.slice(2).map((item) => ({ id: `view-${item}`, label: runViewLabel[item], Icon: runViewIcon[item], onSelect: () => nav.go(item) }))
   const strip = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (!keyboard) strip.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })

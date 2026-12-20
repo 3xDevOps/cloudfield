@@ -3,7 +3,8 @@
 // every button and link has a name. The pages are the routes the app
 // registers in web/src/routes, the Settings pages its phone nav lists and
 // the views a session's tabs offer, so a new page is scanned without an edit
-// here.
+// here. A page's view switch and actions sit on its content's side edges up
+// to the 768px phone limit.
 
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -111,3 +112,34 @@ for (const width of [360, 412]) {
     }
   })
 }
+
+test('a page\'s view switch and actions line up with its content', async ({ page, aether }) => {
+  test.setTimeout(5 * 60 * 1000)
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  let compared = 0
+  for (const width of [412, 700]) {
+    await page.setViewportSize({ width, height: 800 })
+    for (const route of registeredRoutes().filter((name) => name !== 'run')) {
+      await page.goto(`${alice.url}&page=${route}${route === 'workspace' ? `&id=${workspaces[0].id}` : ''}`)
+      await expect(page.locator('#main h1').first()).toBeAttached()
+      await page.waitForTimeout(1500)
+      const edges = await page.evaluate(() => {
+        const row = document.querySelector<HTMLElement>('#main header[data-slot=pane-header]')
+        const body = document.querySelector<HTMLElement>('#main [data-slot=page-body]')
+        if (!row?.checkVisibility() || !body?.checkVisibility()) return null
+        const inner = (element: HTMLElement) => {
+          const box = element.getBoundingClientRect()
+          const style = getComputedStyle(element)
+          return [Math.round(box.left + parseFloat(style.paddingLeft)), Math.round(box.right - parseFloat(style.paddingRight))]
+        }
+        return { row: inner(row), body: inner(body) }
+      })
+      if (!edges) continue
+      compared++
+      expect.soft(edges.row, `page ${route} at ${width}px`).toEqual(edges.body)
+    }
+  }
+  expect(compared).toBeGreaterThan(0)
+})

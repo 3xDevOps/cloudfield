@@ -230,13 +230,13 @@ describe('the phone view tabs', () => {
     expect(tabs()).toEqual(['Terminal', 'Chat', 'Changes', 'Files'])
   })
 
-  it('offers the views past the first three tabs in the menu too', async () => {
+  it('offers the views past the first two tabs in the menu too', async () => {
     header(enhanced, 'session', [...every])
     fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
     const menu = await screen.findByRole('menu')
     const items = within(menu).getAllByRole('menuitem').map((item) => item.textContent)
-    expect(items).toEqual(expect.arrayContaining(['Trace', 'Files', 'Browser']))
-    expect(items).not.toContain('Terminal')
+    expect(items).toEqual(expect.arrayContaining(['Terminal', 'Trace', 'Files', 'Browser']))
+    expect(items).not.toContain('Changes')
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Browser' }))
     expect(nav.go).toHaveBeenCalledWith('browser')
   })

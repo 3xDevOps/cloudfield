@@ -55,7 +55,7 @@ test('a phone protects a run from More and reads its changes', async ({
   await expect(pane).toContainText('agent-ready', { timeout: 3 * 60 * 1000 })
 
   // Browser is a tab before any browser has started for the run, and is also
-  // offered under More, since a tab past the third can start off-screen.
+  // offered under More, since a tab past the second can start off-screen.
   // Choosing a view stops its tab clear of the strip's 22px fades.
   await actions.tap()
   await menu.getByRole('menuitem', { name: 'Browser' }).tap()

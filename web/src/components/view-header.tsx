@@ -61,10 +61,10 @@ export function ViewHeader({
   const heading = <h1 tabIndex={-1} className="sr-only">{title}</h1>
   if (mobile && !titleAdornment && !actions) return heading
   if (mobile) {
-    // The top bar names the page, so this row holds the view switch and the actions, on the content's 16px edges;
+    // The top bar names the page, so this row holds the view switch and the actions, on the content's side edges;
     // their 44px touch targets need room above and below.
     return (
-      <header data-slot="pane-header" className="flex h-13 shrink-0 items-center gap-1.5 bg-canvas px-4">
+      <header data-slot="pane-header" className="flex h-13 shrink-0 items-center gap-1.5 bg-canvas px-4 sm:px-6">
         {heading}
         {titleAdornment}
         {actions && (

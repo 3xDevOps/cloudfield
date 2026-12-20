@@ -314,9 +314,9 @@ Under 768px of window width the app takes its phone layout.
   shows whole.
 - **Every other page** starts with a 44px bar on `--chrome` over a `--seam` line: the page's name in `text-ui` at weight
   500 (then the workspace's name in `text-ui-sm` `--text-muted` when the page belongs to one workspace and there are
-  several), the status pill and Search. The page's view switch and actions follow in a 52px row on the content's 16px
-  edges, so their 44px targets keep 4px above and below. The page's large title is left out: the bar already names the
-  page. A Settings page is the exception the Settings template describes.
+  several), the status pill and Search. The page's view switch and actions follow in a 52px row on the content's side
+  edges (16px, 24px from 640px wide), so their 44px targets keep 4px above and below. The page's large title is left
+  out: the bar already names the page. A Settings page is the exception the Settings template describes.
 - **More** is a bottom sheet: the workspace switcher with its counts, Search, every page as a 52px tile in two columns
   (`bg-soft` with `shadow-button`, the current page `bg-selection`), server pages for admins among them, the update
   line, then your account button, whose menu holds your servers and your team. A tile's name wraps onto a second line
@@ -327,7 +327,7 @@ Under 768px of window width the app takes its phone layout.
   views as one tab row that scrolls sideways with faded edges: every view the session offers, in the order Chat,
   Changes, Terminal, Trace, Files, Browser; a Standard session leads with Terminal. Each tab keeps its whole label on
   one line, Changes with its counts after the word, and the chosen tab scrolls into sight clear of the faded edges. The
-  tabs past the third are also in the session's menu, since they can start wholly off-screen. The branch sits at the
+  tabs past the second are also in the session's menu: a long branch can push them off-screen. The branch sits at the
   row's right end. **Session details**, **Session tree** and **Side questions** open as sheets from the session's menu.
   The composer is pinned to the bottom. With the keyboard up the header shrinks to one row and the view tabs hide.
 - The workbench does not exist on a phone: each tool panel is a view. Layout, Move and resize lines are gone.
