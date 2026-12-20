@@ -196,13 +196,13 @@ func TestMemberColorsMigration(t *testing.T) {
 	}
 	var color, colorLight string
 	var chosen bool
-	if err := db.db.QueryRow(`SELECT color, color_light, color_chosen FROM members WHERE id = 'm-x'`).Scan(&color, &colorLight, &chosen); err != nil {
+	if err = db.db.QueryRow(`SELECT color, color_light, color_chosen FROM members WHERE id = 'm-x'`).Scan(&color, &colorLight, &chosen); err != nil {
 		t.Fatal(err)
 	}
 	if color != "#ffe119" || colorLight != "" || chosen {
 		t.Errorf("merged member = %s %q %v, want its row as it was", color, colorLight, chosen)
 	}
-	if err := db.Close(); err != nil {
+	if err = db.Close(); err != nil {
 		t.Fatal(err)
 	}
 	db, err = Open(path)

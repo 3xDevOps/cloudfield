@@ -40,7 +40,7 @@ func TestMemberColor(t *testing.T) {
 
 	// Self recolor: allowed, normalized to lowercase with #, chosen on both themes.
 	var res protocol.MemberColorResult
-	if err := bobC.Call(protocol.MethodMemberColor, protocol.MemberColorParams{Color: "F58231"}, &res); err != nil {
+	if err = bobC.Call(protocol.MethodMemberColor, protocol.MemberColorParams{Color: "F58231"}, &res); err != nil {
 		t.Fatalf("self member.color: %v", err)
 	}
 	if res.Member.ID != string(bob.ID) || res.Member.Color != "#f58231" || res.Member.ColorLight != "#f58231" || !res.Member.ColorChosen {
@@ -57,7 +57,7 @@ func TestMemberColor(t *testing.T) {
 
 	// Back to automatic: the server draws a color per theme.
 	var auto protocol.MemberColorResult
-	if err := bobC.Call(protocol.MethodMemberColor, protocol.MemberColorParams{Automatic: true}, &auto); err != nil {
+	if err = bobC.Call(protocol.MethodMemberColor, protocol.MemberColorParams{Automatic: true}, &auto); err != nil {
 		t.Fatalf("automatic member.color: %v", err)
 	}
 	if auto.Member.ColorChosen || auto.Member.ColorLight == "" || auto.Member.Color == "#f58231" {

@@ -653,7 +653,7 @@ type AccountMemberParams struct {
 }
 
 // MemberColorParams: empty MemberID means the caller; anyone else requires
-// the admin role. Color is the member's chosen color on both themes;
+// a super admin. Color is the member's chosen color on both themes;
 // Automatic, without Color, hands the choice back to the server.
 type MemberColorParams struct {
 	MemberID  string `json:"member_id,omitempty"`

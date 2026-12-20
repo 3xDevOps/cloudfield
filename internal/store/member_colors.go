@@ -126,8 +126,8 @@ func migrateMemberColors(ctx context.Context, tx *sql.Tx) error {
 	}
 	members, err := collect(rows, func(row interface{ Scan(...any) error }) (*domain.Member, error) {
 		var m domain.Member
-		if err := row.Scan(&m.ID, &m.Color); err != nil {
-			return nil, err
+		if serr := row.Scan(&m.ID, &m.Color); serr != nil {
+			return nil, serr
 		}
 		if chosenBefore(m.Color) {
 			m.Color, _ = attribution.Normalize(m.Color)

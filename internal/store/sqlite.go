@@ -700,9 +700,9 @@ func insertMember(ctx context.Context, tx *sql.Tx, m *domain.Member) error {
 	}
 	colors := &domain.Member{ID: domain.MemberID(id), Color: m.Color, ColorLight: m.ColorLight}
 	if m.Color == "" {
-		members, err := listMembers(ctx, tx)
-		if err != nil {
-			return fmt.Errorf("store: create member: %w", err)
+		members, lerr := listMembers(ctx, tx)
+		if lerr != nil {
+			return fmt.Errorf("store: create member: %w", lerr)
 		}
 		drawColors(append(members, colors), func(o *domain.Member, _ attribution.Theme) bool { return o == colors })
 	}
