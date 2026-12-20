@@ -29,7 +29,6 @@ interface DockProps {
   /** 'parent' bounds the dock by its immediate parent, 'viewport' by the window; 'fill' fills the parent with no resize or collapse. */
   containment?: DockContainment
   actions?: React.ReactNode
-  persistentActions?: React.ReactNode
   children: React.ReactNode
 }
 
@@ -60,7 +59,6 @@ export function Dock({
   onToggleCollapse,
   containment = 'viewport',
   actions,
-  persistentActions,
   children,
 }: DockProps) {
   const fill = containment === 'fill'
@@ -269,8 +267,8 @@ export function Dock({
       )}
       <div
         ref={headerRef}
-        hidden={fill && tabs.length === 0 && !onAddTab && !actions && !persistentActions}
-        className="flex min-h-(--panel-head-height) shrink-0 flex-wrap items-center gap-x-1 border-b border-seam px-1.5 coarse:min-h-11"
+        hidden={fill && tabs.length === 0 && !onAddTab && !actions}
+        className="flex min-h-(--panel-head-height) shrink-0 flex-wrap items-center gap-x-1 border-b border-seam px-1.5 coarse:py-1"
       >
         <div className="flex min-w-0 shrink items-center gap-0.5">
           <div
@@ -375,7 +373,6 @@ export function Dock({
           )}
         </div>
         <div ref={attachSlot} className="contents" />
-        {persistentActions}
         {!collapsed && actions && (
           <div className="flex min-w-0 max-w-[52%] shrink-0 items-center justify-end gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-[640px]:order-3 max-[640px]:max-w-full max-[640px]:basis-full max-[640px]:justify-end max-[640px]:border-t max-[640px]:border-seam max-[640px]:py-1">
             {actions}

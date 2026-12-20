@@ -181,8 +181,8 @@ instead of a fresh copy of the branch. Without permission to steer, the
 line under the toolbar reads **You can watch this session but not type in it.**
 
 **Find**, **Copy selection**, **Paste**, **Upload image** and the text size
-sit on the toolbar; a narrow toolbar keeps **Find** and moves the rest into
-**Terminal tools**. That menu has all of them: **Find**, **Smaller
+sit on the toolbar; a narrow toolbar moves them into **Terminal tools**,
+**Find** last. That menu has all of them: **Find**, **Smaller
 text**, **Larger text**, **Reset text size** (on a phone, **Fit to width** in
 its place), **Copy selection**, **Copy screen**, **Paste** and **Upload
 image…**. Sessions add **Captures…**. Find floats over the top of the output
@@ -523,8 +523,8 @@ keep their number until they end. A shell the agent started carries the agent's
 glyph, and its tab says **Started by the agent**.
 
 At most four shells started by people and four started by the agent run at
-once. At the limit, **+ Shell** is dimmed and reads **At most 4 shells**, and
-the server refuses with:
+once. At the limit, **+ Shell** is dimmed, its tooltip says why, and the
+server refuses with:
 
 ```
 shell limit reached: people have 4 shells running in this session; stop one to start another

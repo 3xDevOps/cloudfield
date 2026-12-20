@@ -453,7 +453,10 @@ describe('environment terminal dock', () => {
     const saveButton = await screen.findByRole('button', { name: 'Save environment' })
     expect(screen.getByText('Installs here reach agents after you save.')).toBeDefined()
     fireEvent.click(saveButton)
-    expect((screen.getByRole('button', { name: 'Saving…' }) as HTMLButtonElement).disabled).toBe(true)
+    // A busy button keeps its label and width, so Stop… beside it does not move.
+    const busy = screen.getByRole('button', { name: 'Save environment' })
+    expect(busy.getAttribute('aria-busy')).toBe('true')
+    fireEvent.click(busy)
 
     save.resolve({ image: 'aether/member-1:123' })
     await waitFor(() =>
@@ -665,11 +668,12 @@ describe('environment terminal dock', () => {
     expect(screen.getAllByRole('button', { name: 'Save environment' })).toHaveLength(1)
   })
 
-  it('keeps its actions in the tab row when it fills a view without a header', async () => {
+  it('keeps its actions and its state in the dock when it fills a view without a header', async () => {
     vi.mocked(api.terminalStatus).mockResolvedValue({ running: true, tabs: ['main'] })
     render(<TerminalDock containment="fill" />)
     const dock = within(await screen.findByRole('region', { name: 'Environment terminal' }))
     expect(await dock.findByRole('button', { name: 'Save environment' })).toBeDefined()
+    expect(dock.getByText('Running')).toBeDefined()
     expect(dock.getByText('Installs here reach agents after you save.')).toBeDefined()
   })
 

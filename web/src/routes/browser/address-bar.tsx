@@ -63,7 +63,7 @@ export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpe
 
   return (
     <form
-      className="min-w-24 flex-1 @md:relative"
+      className="min-w-10 flex-1 @md:relative"
       onSubmit={(event) => {
         event.preventDefault()
         submit(draft ?? shown)

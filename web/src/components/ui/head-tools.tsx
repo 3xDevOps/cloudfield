@@ -45,7 +45,7 @@ export function HeadTools({ label, away, className, children, ...props }: { labe
     )
   }
   return (
-    <div role="toolbar" aria-label={label} className={cn('@container/head relative flex h-(--panel-head-height) shrink-0 items-center gap-1 border-b border-seam px-1.5 coarse:h-11', className)} {...props}>
+    <div role="toolbar" aria-label={label} className={cn('@container/head relative flex h-(--panel-head-height) shrink-0 items-center gap-1 border-b border-seam px-1.5 coarse:h-13', className)} {...props}>
       {children}
     </div>
   )

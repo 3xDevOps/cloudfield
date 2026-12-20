@@ -491,10 +491,9 @@ export function TerminalDock({
             variant="primary"
             busy={saving}
             onClick={() => void save()}
-            disabled={saving}
           >
             <Save aria-hidden />
-            {saving ? 'Saving…' : 'Save environment'}
+            Save environment
           </Button>
         )}
         {((dock.status?.running && capability.hasLocal('forward.start')) || dock.status?.saved_image) && (
@@ -536,16 +535,18 @@ export function TerminalDock({
     )
   )
   const hint = dock.status?.running && !dock.status.saved_image ? 'Installs here reach agents after you save.' : undefined
-  const inRow = containment === 'fill' && !header
+  const badge = dock.status?.running ? <StateBadge tone="working" still>Running</StateBadge>
+    : dock.status?.saved_image ? <StateBadge tone="neutral" mark="pause">Stopped</StateBadge> : null
+  const started = dock.status?.running && dock.status.started_at && <span className="shrink-0">started <RelativeTime at={dock.status.started_at} /></span>
   const line = dock.status && (
     <span className="flex min-w-0 items-center gap-2">
-      {dock.status.running
-        ? <StateBadge tone="working" still>Running</StateBadge>
-        : dock.status.saved_image && <StateBadge tone="neutral" mark="pause">Stopped</StateBadge>}
-      {dock.status.running && dock.status.started_at && <span className="shrink-0">started <RelativeTime at={dock.status.started_at} /></span>}
+      {badge}
+      {started}
       {hint && <span className="min-w-0 truncate">{hint}</span>}
     </span>
   )
+  // A page with no head of its own (the phone's) shows the state in the row under the tabs.
+  const stateInRow = containment === 'fill' && !header
 
   return (
     <>
@@ -571,12 +572,15 @@ export function TerminalDock({
           setCollapsed(!dock.collapsed)
           if (expanding && activeTab !== null) focusTerminal()
         }}
-        actions={header || inRow ? undefined : actions}
-        persistentActions={inRow ? actions : undefined}
+        actions={header ? undefined : actions}
       >
         <div className="flex h-full min-h-0 flex-col overflow-hidden">
-          {hint && !header && (
-            <p className="shrink-0 border-b border-seam bg-chrome px-3 py-1 text-ui-sm text-muted">{hint}</p>
+          {!header && (hint || (stateInRow && badge)) && (
+            <p className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-seam bg-chrome px-3 py-1 text-ui-sm text-muted">
+              {stateInRow && badge}
+              {stateInRow && started}
+              {hint && <span>{hint}</span>}
+            </p>
           )}
           <div className="min-h-0 flex-1 overflow-hidden">
             {loading ? (

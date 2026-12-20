@@ -48,10 +48,13 @@ import { UnreadMark } from '@/components/ui/status-dot'
 let tabControlSession: string | undefined
 
 const fitDelay = 250
-const compactBelow = 480
-// The viewport chip and the Shared preview switch fit beside the toolbar's other controls from here on; under it,
-// Browser actions holds them.
-const wideAbove = 672
+// The head toolbar's own width, counted in mouse-sized controls, decides what folds into Browser actions: under
+// `narrowBelow` Annotate, Screenshot and Open in my browser; under `compactBelow` Forward and Console and network too.
+const narrowBelow = 360
+const compactBelow = 468
+// From here the viewport chip fits beside the rest, and from `wideWithSwitchFrom` the Desktop | Server browser switch too.
+const wideFrom = 580
+const wideWithSwitchFrom = 760
 
 const stateTitles: Record<string, string> = {
   creating: 'Starting the browser',
@@ -146,6 +149,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const pick = useRef<BrowserPick>(null)
   const annotateToggle = useRef<HTMLButtonElement>(null)
   const [paneRef, pane] = useElementSize<HTMLDivElement>()
+  const [barRef, bar] = useElementSize<HTMLDivElement>()
   const address = useRef<HTMLInputElement>(null)
   const guests = useRef<HTMLDivElement>(null)
   const hosting = useRef<PreviewHost | null>(null)
@@ -707,13 +711,15 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const waiting = useDelayed(!status && !readError)
   if (!run) return <MissingRun runId={runID} tiled />
   const loading = pending === 'load'
-  const compact = pane.width > 0 && pane.width < compactBelow
-  // A phone's row has no room for one more 44px button: Annotate starts from
-  // Browser actions there, and while it is on its toggle takes the place of
-  // Keyboard, which a page being annotated has no use for.
-  const tight = compact && coarse
+  const switchShown = Boolean(bridge && (local || (site && !status?.session_id?.startsWith('preview-'))))
+  // A touch control is half as wide again as a mouse one.
+  const room = bar.width / (coarse ? 1.5 : 1)
+  // Narrow, Annotate starts from Browser actions, and while it is on its toggle
+  // takes the place of Keyboard, which a page being annotated has no use for.
+  const narrow = bar.width > 0 && room < narrowBelow
+  const compact = bar.width > 0 && room < compactBelow
+  const wide = bar.width === 0 || room >= (switchShown ? wideWithSwitchFrom : wideFrom)
   const missingSite = local && page && isRunLocal(page.url) && ports?.forwards && !site
-  const wide = pane.width === 0 || pane.width >= wideAbove
   const shownNotice = confirmation ? null : notice ?? (status && readError ? { tone: 'failed' as const, text: readError }
     : missingSite ? { tone: 'info' as const, text: 'This site is not forwarded. Check Ports, then reload when it is available.' } : null)
   const ViewportIcon = chosen?.Icon ?? MonitorSmartphone
@@ -730,14 +736,13 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   )
 
   const selfMember = resolveMember({ members, mergedInto }, self ?? '').member
-  const switchShown = Boolean(bridge && (local || (site && !status?.session_id?.startsWith('preview-'))))
   const shareHere = () => { if (!local && page) void perform(async () => { await openPage(page.url, true) }, 'load') }
   const PlaceIcon = local ? Monitor : Server
   // The page's ring and the driver row take the driver's identity: a person's colour, or the working colour for an agent.
   const driverColour = other?.kind === 'member' ? driverMember?.color : 'var(--state-working)'
 
   return <div data-browser={runID} className="flex h-full min-h-0 min-w-0 flex-col">
-    <HeadTools label="Browser" data-browser={runID} className="relative gap-0.5">
+    <HeadTools ref={barRef} label="Browser" data-browser={runID} className="relative gap-0.5">
       <Button variant="ghost" size="icon" label="Back" hint={`Back / ${shortcutLabel('browser-back')}`} aria-disabled={!page || undefined} onClick={() => navigate('back')}><ArrowLeft /></Button>
       {!compact && <Button variant="ghost" size="icon" label="Forward" hint={`Forward / ${shortcutLabel('browser-forward')}`} aria-disabled={!page || undefined} onClick={() => navigate('forward')}><ArrowRight /></Button>}
       <Button variant="ghost" size="icon" label={loading ? 'Loading' : 'Reload'} hint={loading ? 'Loading' : `Reload / ${shortcutLabel('browser-reload')}`} aria-disabled={!page || loading || undefined} onClick={() => navigate('reload')}>
@@ -757,15 +762,15 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
             <MenuContent align="end">{viewportItems}</MenuContent>
           </Menu>
         )} />
-      {external && !tight && <a className={buttonVariants({ size: 'icon', variant: 'ghost' })} href={external.href} target="_blank" rel="noreferrer"
+      {external && !narrow && <a className={buttonVariants({ size: 'icon', variant: 'ghost' })} href={external.href} target="_blank" rel="noreferrer"
         aria-label="Open in my browser" title={`Open ${external.href} in my browser`}><ExternalLink /></a>}
       <PortsControl runID={runID} ports={ports} available={Boolean(status?.available || (bridge && ports?.forwards?.some((item) => item.scheme)))} onOpen={openPort} />
-      {!(tight && annotating) && <Button variant="ghost" size="icon" label="Keyboard" className="hidden coarse:inline-flex" aria-disabled={!page || undefined} onClick={() => surfaceHandle.current?.focus()}><Keyboard /></Button>}
-      {(!tight || annotating) && (
+      {!(narrow && annotating) && <Button variant="ghost" size="icon" label="Keyboard" className="hidden coarse:inline-flex" aria-disabled={!page || undefined} onClick={() => surfaceHandle.current?.focus()}><Keyboard /></Button>}
+      {(!narrow || annotating) && (
         <Button ref={annotateToggle} variant="ghost" size="icon" label="Annotate" hint={unannotatable || `Annotate for the agent / ${shortcutLabel('browser-annotate')}`}
           aria-pressed={annotating} aria-disabled={!page || (unannotatable !== '' && !annotating) || undefined} onClick={() => annotate(!annotating)}><MessageSquarePlus /></Button>
       )}
-      {!tight && <Button variant="ghost" size="icon" label="Screenshot" aria-disabled={!page || undefined} onClick={() => { if (page) screenshot() }}><Camera /></Button>}
+      {!narrow && <Button variant="ghost" size="icon" label="Screenshot" aria-disabled={!page || undefined} onClick={() => { if (page) screenshot() }}><Camera /></Button>}
       {!compact && (
         <Button variant="ghost" size="sm" aria-label="Console and network" hint={unseenLogs ? `Console and network: ${unseenLogs} new` : 'Console and network'}
           aria-pressed={logsOpen} aria-disabled={!page || undefined} className="min-w-7 gap-1 px-1.5 aria-pressed:bg-selection aria-pressed:text-text" onClick={() => { if (page) setLogsOpen(!logsOpen) }}>
@@ -803,9 +808,10 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
             <MenuSeparator />
           </>}
           {compact && <MenuItem icon={<ArrowRight />} disabled={!page} onSelect={() => navigate('forward')}>Forward</MenuItem>}
-          {tight && !annotating && <MenuItem icon={<MessageSquarePlus />} disabled={!page} onSelect={() => annotate(true)}>Annotate</MenuItem>}
+          {narrow && !annotating && <MenuItem icon={<MessageSquarePlus />} disabled={!page} onSelect={() => annotate(true)}>Annotate</MenuItem>}
           <MenuItem icon={<Plus />} disabled={!status?.available} onSelect={newPage}>New page</MenuItem>
           <MenuItem icon={<Camera />} disabled={!page} onSelect={screenshot}>Screenshot</MenuItem>
+          {narrow && external && <MenuItem icon={<ExternalLink />} onSelect={() => window.open(external.href, '_blank', 'noopener,noreferrer')}>Open in my browser</MenuItem>}
           {compact && <MenuItem icon={<Bug />} disabled={!page} onSelect={() => setLogsOpen(!logsOpen)}>{logsOpen ? 'Hide console and network' : unseenLogs ? `Console and network (${unseenLogs} new)` : 'Console and network'}</MenuItem>}
           {switchShown && !wide && <>
             <MenuSeparator />
@@ -878,57 +884,60 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
         </span>
       </div>
     )}
-    {shownNotice && (
-      <div role={shownNotice.tone === 'failed' ? 'alert' : 'status'} className={cn('flex shrink-0 animate-fade-in items-start gap-2 border-b border-seam py-1.5 pr-1.5 pl-2.5 text-ui-sm text-text motion-reduce:animate-none', shownNotice.tone === 'failed' && 'bg-state-failed/(--tone-wash)')}>
-        {shownNotice.tone === 'failed' ? <CircleX aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-failed" /> : <Info aria-hidden className="mt-0.5 size-3.5 shrink-0 text-icon-faint" />}
-        <span className="min-w-0 flex-1 break-words py-px">{shownNotice.text}</span>
-        {notice && <Button variant="ghost" size="icon-sm" label="Dismiss" onClick={() => setNotice(null)}><X /></Button>}
-      </div>
-    )}
     <FeedbackBar run={run} agent={agent} agentName={agentName} />
-    <div ref={paneRef} style={other && page ? { '--driver': driverColour } as React.CSSProperties : undefined}
-      className={cn('relative min-h-0 min-w-0 flex-1', other && page && 'after:pointer-events-none after:absolute after:inset-0 after:z-10 after:outline-[1.5px] after:-outline-offset-[1.5px] after:outline-(--driver) after:outline-solid')}>
-      {bridge && <div ref={guests} className="absolute inset-0 overflow-hidden pointer-events-none" />}
-      {page && local ? (
-        <PreviewSurface ref={surfaceHandle} host={local} runID={runID} page={page} control={fence} free={!other}
-          paused={pending !== null} acquire={ensureControl} pick={annotating && !unannotatable ? pick : undefined}
-          onBlocked={() => setNotice({ tone: 'info', text: `${driver}. Take control to use the page.` })}
-          onError={(text) => { setNotice({ tone: 'failed', text }); void refresh() }} />
-      ) : page ? (
-        <BrowserSurface key={`${page.session_id}:${page.page_id}`} ref={surfaceHandle} runID={runID} page={page} control={fence}
-          free={!other} acquire={ensureControl} paused={pending !== null || resizing} pick={annotating && !unannotatable ? pick : undefined}
-          onBlocked={() => setNotice({ tone: 'info', text: `${driver}. Take control to use the page.` })}
-          onError={(text) => { setNotice({ tone: 'failed', text }); void refresh() }}
-          onNavigated={() => void refresh()} onPage={updatePage} />
-      ) : (
-        <div className="h-full overflow-y-auto">
-          {!status ? (readError
-            ? <EmptyState icon={<CircleAlert />} title="Browser unavailable"><span role="alert" className="break-words">{readError}</span></EmptyState>
-            : waiting && <div className="grid h-full place-items-center"><Spinner label="Checking the browser" className="size-5" /></div>
-          ) : loading || status.state === 'creating' ? (
-            <EmptyState title={<span className="inline-flex items-center gap-2"><Spinner />{stateTitles.creating}</span>}>{hosting.current ? 'Opening a shared preview on this computer.' : 'The first page takes longer: the server is starting a browser beside the session.'}</EmptyState>
-          ) : status.available || (bridge && ports?.forwards?.some((item) => item.scheme)) ? (
-            <OpenAPage runID={runID} ports={ports} onOpen={openPort} />
-          ) : (
-            <EmptyState
-              icon={status.state === 'paused' ? <Pause /> : status.state === 'session_lost' ? <Unplug /> : <CircleAlert />}
-              title={stateTitles[status.state] ?? 'Browser unavailable'}
-              action={surface && status.state !== 'paused' && <Button variant="secondary" onClick={() => void ask('reset')}>Reset browser…</Button>}
-            >
-              {status.reason && <span role="alert" className="break-words">{status.reason}</span>}
-            </EmptyState>
-          )}
+    {/* The fit size takes in the notice row, so a notice scales the page down a little instead of resizing it for everyone. */}
+    <div ref={paneRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {shownNotice && (
+        <div role={shownNotice.tone === 'failed' ? 'alert' : 'status'} className={cn('flex shrink-0 animate-fade-in items-start gap-2 border-b border-seam py-1.5 pr-1.5 pl-2.5 text-ui-sm text-text motion-reduce:animate-none', shownNotice.tone === 'failed' && 'bg-state-failed/(--tone-wash)')}>
+          {shownNotice.tone === 'failed' ? <CircleX aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-failed" /> : <Info aria-hidden className="mt-0.5 size-3.5 shrink-0 text-icon-faint" />}
+          <span className="min-w-0 flex-1 break-words py-px">{shownNotice.text}</span>
+          {notice && <Button variant="ghost" size="icon-sm" label="Dismiss" onClick={() => setNotice(null)}><X /></Button>}
         </div>
       )}
-      {annotating && page && (
-        <AnnotateLayer key={`notes:${page.session_id}:${page.page_id}`} ref={pick} runID={runID} page={page} surface={surfaceHandle} picking={!unannotatable}
-          onUnavailable={(reason) => {
-            setRefused({ session: page.session_id, reason })
-            annotate(false)
-            setNotice({ tone: 'failed', text: reason })
-          }}
-          onNotice={(text) => setNotice({ tone: 'info', text })} onCaptures={onCaptures} />
-      )}
+      <div style={other && page ? { '--driver': driverColour } as React.CSSProperties : undefined}
+        className={cn('relative min-h-0 min-w-0 flex-1', other && page && 'after:pointer-events-none after:absolute after:inset-0 after:z-10 after:outline-[1.5px] after:-outline-offset-[1.5px] after:outline-(--driver) after:outline-solid')}>
+        {bridge && <div ref={guests} className="absolute inset-0 overflow-hidden pointer-events-none" />}
+        {page && local ? (
+          <PreviewSurface ref={surfaceHandle} host={local} runID={runID} page={page} control={fence} free={!other}
+            paused={pending !== null} acquire={ensureControl} pick={annotating && !unannotatable ? pick : undefined}
+            onBlocked={() => setNotice({ tone: 'info', text: `${driver}. Take control to use the page.` })}
+            onError={(text) => { setNotice({ tone: 'failed', text }); void refresh() }} />
+        ) : page ? (
+          <BrowserSurface key={`${page.session_id}:${page.page_id}`} ref={surfaceHandle} runID={runID} page={page} control={fence}
+            free={!other} acquire={ensureControl} paused={pending !== null || resizing} pick={annotating && !unannotatable ? pick : undefined}
+            onBlocked={() => setNotice({ tone: 'info', text: `${driver}. Take control to use the page.` })}
+            onError={(text) => { setNotice({ tone: 'failed', text }); void refresh() }}
+            onNavigated={() => void refresh()} onPage={updatePage} />
+        ) : (
+          <div className="h-full overflow-y-auto">
+            {!status ? (readError
+              ? <EmptyState icon={<CircleAlert />} title="Browser unavailable"><span role="alert" className="break-words">{readError}</span></EmptyState>
+              : waiting && <EmptyState icon={<Spinner />} title="Checking the browser" />
+            ) : loading || status.state === 'creating' ? (
+              <EmptyState icon={<Spinner />} title={stateTitles.creating}>{hosting.current ? 'Opening a shared preview on this computer.' : 'The first page takes longer: the server is starting a browser beside the session.'}</EmptyState>
+            ) : status.available || (bridge && ports?.forwards?.some((item) => item.scheme)) ? (
+              <OpenAPage runID={runID} ports={ports} onOpen={openPort} />
+            ) : (
+              <EmptyState
+                icon={status.state === 'paused' ? <Pause /> : status.state === 'session_lost' ? <Unplug /> : <CircleAlert />}
+                title={stateTitles[status.state] ?? 'Browser unavailable'}
+                action={surface && status.state !== 'paused' && <Button variant="secondary" onClick={() => void ask('reset')}>Reset browser…</Button>}
+              >
+                {status.reason && <span role="alert" className="break-words">{status.reason}</span>}
+              </EmptyState>
+            )}
+          </div>
+        )}
+        {annotating && page && (
+          <AnnotateLayer key={`notes:${page.session_id}:${page.page_id}`} ref={pick} runID={runID} page={page} surface={surfaceHandle} picking={!unannotatable}
+            onUnavailable={(reason) => {
+              setRefused({ session: page.session_id, reason })
+              annotate(false)
+              setNotice({ tone: 'failed', text: reason })
+            }}
+            onNotice={(text) => setNotice({ tone: 'info', text })} onCaptures={onCaptures} />
+        )}
+      </div>
     </div>
     {logsOpen && page && <LogStrip runID={runID} logs={logs} onClose={() => setLogsOpen(false)} />}
     <AlertDialog open={confirmation !== null} onOpenChange={(open) => { if (!open && !inFlight.current) setConfirmation(null) }}>

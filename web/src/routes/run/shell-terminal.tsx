@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
 import { api } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
-import { resolveMember } from '@/lib/member-name'
+import { memberName, resolveMember } from '@/lib/member-name'
 import { cn } from '@/lib/utils'
 import type { DevController, DevControlFence, DevTerminalTarget } from '@/lib/types'
 import { phoneScreen, useMediaQuery } from '@/lib/hooks'
@@ -600,6 +600,14 @@ export function ShellTerminal({ shells, tabs, onCaptures }: {
             ? <Avatar name={controlledBy} color={resolveMember({ members, mergedInto }, owner.member_id).member?.color} control />
             : owner?.kind === 'assistant' ? <Sparkles aria-hidden className="size-3.5 shrink-0 text-state-working" /> : <AgentGlyph agent={harness} className="text-state-working" />}
           <span className="min-w-0 truncate">{controlledBy} controls</span>
+        </span>
+      )}
+      {processRunning && activeHasControl && self.id && (
+        <span className="hidden shrink-0 items-center gap-1.5 px-1 text-ui-sm text-muted @xs/head:flex">
+          <span role="img" aria-label="You control" className="grid place-items-center">
+            <Avatar name={memberName({ members, mergedInto }, self.id)} color={resolveMember({ members, mergedInto }, self.id).member?.color} control />
+          </span>
+          <span aria-hidden className="hidden @md/head:inline">You control</span>
         </span>
       )}
       {processRunning && (activeHasControl

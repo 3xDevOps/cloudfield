@@ -37,16 +37,16 @@ test('a reload keeps the session terminal under this tab and sends it one size',
   await page.goto(`${alice.url}&run=${run.id}`)
   const presence = page.getByRole('group', { name: 'Session presence' })
   await expect(page.locator('.xterm-rows:visible')).toContainText('agent-ready', { timeout: 120_000 })
-  await expect(presence).toHaveText(/^You control/)
+  await expect(presence.getByText('You control', { exact: true })).toBeVisible()
   await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('aether.snapshot.v1:')))).toBe(true)
 
   sizes.length = 0
   await page.reload()
   await expect(page.locator('.xterm-rows:visible')).toContainText('agent-ready', { timeout: 60_000 })
-  await expect(presence).toHaveText(/^You control/)
+  await expect(presence.getByText('You control', { exact: true })).toBeVisible()
   // Let a resize that a layout change after the ack would cause reach the socket.
   await page.waitForTimeout(1500)
-  await expect(presence).toHaveText(/^You control/)
+  await expect(presence.getByText('You control', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Take control' })).toHaveCount(0)
   expect([...new Set(sizes)]).toHaveLength(1)
 })
@@ -232,6 +232,6 @@ test.describe('a session that kept no sandbox', () => {
     release()
     await expect(terminal).toContainText(`agent resumed conversation ${conversation}`, { timeout: 120_000 })
     await expect(terminal).toContainText('This session now runs in a new sandbox.')
-    await expect(presence).toHaveText(/^You control/)
+    await expect(presence.getByText('You control', { exact: true })).toBeVisible()
   })
 })

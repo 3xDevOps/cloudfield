@@ -121,6 +121,7 @@ it('opens a new shell already asking for control', async () => {
   expect(socket.frames()[0]).toMatchObject({ incarnation: 'shell-1', write: true })
   expect(await screen.findByRole('tab', { name: 'Shell 1' })).toBeTruthy()
   expect(await screen.findByRole('button', { name: 'Release' })).toBeTruthy()
+  expect(screen.getByRole('img', { name: 'You control' })).toBeTruthy()
   view.unmount()
 })
 

@@ -784,6 +784,59 @@ describe('the viewport', () => {
   })
 })
 
+describe('a narrow panel', () => {
+  it('folds by the toolbar’s own width, which the panel’s buttons share', async () => {
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly report: ResizeObserverCallback) {}
+      observe(target: Element) {
+        const width = target.getAttribute('role') === 'toolbar' ? 300 : 900
+        this.report([{ target, contentRect: { width, height: 600 } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver)
+      }
+      unobserve() {}
+      disconnect() {}
+    })
+    render(<BrowserView {...shared} runID="run_1" />)
+    await ready()
+    for (const name of ['Forward', 'Annotate', 'Screenshot', 'Console and network']) expect(screen.queryByRole('button', { name })).toBeNull()
+    const actions = await menu('Browser actions')
+    for (const name of ['Forward', 'Annotate', 'Screenshot', 'Console and network']) expect(actions.getByRole('menuitem', { name })).toBeDefined()
+    expect(actions.getByRole('menuitemradio', { name: 'Fit the pane' })).toBeDefined()
+  })
+
+  it('keeps the shared page’s size while a notice shows', async () => {
+    const measures: Array<() => void> = []
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly report: ResizeObserverCallback) {}
+      observe(target: Element) {
+        // A notice row takes 30px from whatever is under it.
+        const measure = () => {
+          const notice = document.querySelector('[role=alert]')
+          this.report([{ target, contentRect: { width: 900, height: notice && !target.contains(notice) ? 570 : 600 } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver)
+        }
+        measures.push(measure)
+        measure()
+      }
+      unobserve() {}
+      disconnect() {}
+    })
+    vi.spyOn(api, 'devBrowserViewport').mockImplementation(async (params) => {
+      const fitted = { ...page, width: params.width, height: params.height, viewport_id: `viewport-${params.width}` }
+      vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [fitted], selected_page_id: page.page_id })
+      return { page: fitted }
+    })
+    vi.spyOn(api, 'devBrowserScreenshot').mockRejectedValue(new Error('Capture quota reached'))
+    render(<BrowserView {...shared} runID="run_1" />)
+    await ready()
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
+    await waitFor(() => expect(api.devBrowserViewport).toHaveBeenCalledWith(expect.objectContaining({ width: 900, height: 600 })))
+    fireEvent.click((await menu('Browser actions')).getByRole('menuitem', { name: 'Screenshot' }))
+    expect(await screen.findByText('Capture quota reached')).toBeDefined()
+    act(() => { for (const measure of measures) measure() })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 600)) })
+    expect(vi.mocked(api.devBrowserViewport).mock.calls.map(([params]) => params.height)).toEqual([600])
+  })
+})
+
 describe('pages', () => {
   const popup: DevBrowserPage = { ...page, page_id: 'page-2', title: 'Authentication popup', url: 'http://localhost:3000/popup' }
 

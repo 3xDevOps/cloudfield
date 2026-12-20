@@ -120,7 +120,7 @@ function TerminalTools({
 
   return (
     <div className="flex shrink-0 items-center gap-0.5">
-      <Button variant="ghost" size="icon" label={readingSurface ? 'Find in recorded output' : 'Find'} hint={`Find / ${keys.find}`} aria-pressed={controller.findOpen} onClick={find}>
+      <Button variant="ghost" size="icon" label={readingSurface ? 'Find in recorded output' : 'Find'} hint={`Find / ${keys.find}`} aria-pressed={controller.findOpen} className="hidden @3xs/head:inline-flex" onClick={find}>
         <Search />
       </Button>
       <Button variant="ghost" size="icon" label="Copy selection" className="hidden @lg/head:inline-flex" aria-disabled={!terminal || undefined} onClick={() => { if (terminal) copy() }}>
@@ -383,7 +383,8 @@ export function TerminalPane({
         {controlAppearance && (
           <ControlLight appearance={replaying || readingSurface ? 'hidden' : controlAppearance} takeoverProgress={takeoverProgress} />
         )}
-        {tabs && <div className="flex min-w-0 flex-1 items-center gap-0.5">{tabs}</div>}
+        {/* Sized by its content, so the tabs and the presence words share a shortfall. */}
+        {tabs && <div className="flex min-w-0 flex-auto items-center gap-0.5">{tabs}</div>}
         {!tabs && <div className="min-w-0 flex-1" />}
         <TerminalTools controller={controller} image={image} phone={phone} fit={fit} readingSurface={readingSurface} onCaptures={onCaptures} />
         {toolbarEnd}

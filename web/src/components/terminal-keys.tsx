@@ -209,7 +209,7 @@ export function TerminalKeys({
   const modifier = (key: ModifierKey, label: string) => (
     <KeyButton
       state={modifiers[key]}
-      className="flex-1"
+      className="flex-[1.2]"
       onPress={() => tapModifier(key)}
     >
       {label}

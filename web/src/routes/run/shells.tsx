@@ -3,6 +3,7 @@ import { Check, ChevronDown, Plus, SquareTerminal, X } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { FadeStrip } from '@/components/ui/fade-strip'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
 import { api } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
@@ -323,7 +324,7 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
   return (
     <>
       {open.length > 0 && (
-        <div role="tablist" aria-label="Terminals" className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
+        <FadeStrip role="tablist" aria-label="Terminals" className="flex flex-initial touch-pan-x items-center gap-0.5">
           {agent && (
             <Button
               {...tab('', 0)}
@@ -390,7 +391,7 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
               </div>
             )
           })}
-        </div>
+        </FadeStrip>
       )}
       {shells.canOpen && (
         <>
@@ -407,10 +408,11 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
             }}
           >
             <Plus />
-            Shell
+            <span className="hidden @sm/head:inline">Shell</span>
           </Button>
           {shells.atLimit && (
-            <span role="status" className="shrink-0 px-1 text-ui-sm text-muted">
+            // The disabled + Shell says why in its tooltip; the head keeps its room for the tabs.
+            <span role="status" className="sr-only">
               At most {maxOwnShells} shells{dock.terminals.some(agentStarted) && ' besides the agent’s'}
             </span>
           )}
