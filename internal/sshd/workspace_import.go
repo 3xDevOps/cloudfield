@@ -90,6 +90,9 @@ func (s *Server) workspaceImport(ctx context.Context, member domain.MemberID, pa
 	})
 	configured, err := svc.Configure(ctx, workspace.ID, request)
 	s.setIcon(ctx, workspace.ID)
+	if iconed, gerr := s.cfg.Store.GetWorkspace(ctx, workspace.ID); gerr == nil {
+		result.Workspace = protocol.WorkspaceFromDomain(iconed)
+	}
 	if err != nil {
 		return s.workspaceImportResult(ctx, svc, result, configured, err), nil
 	}

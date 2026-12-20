@@ -14,6 +14,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	mirrorservice "github.com/3xDevOps/cloudfield/internal/mirror"
 	"github.com/3xDevOps/cloudfield/internal/pictures"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -166,6 +167,29 @@ func TestWorkspaceOriginAnswersWithItsNewIcon(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("no workspace.icon.changed after origin %q", c.origin)
 		}
+	}
+}
+
+// Importing a workspace from a GitHub repository answers with its owner's
+// icon when the server already has the owner's picture.
+func TestWorkspaceImportAnswersWithItsIcon(t *testing.T) {
+	t.Parallel()
+	var svc *pictures.Service
+	e, _, _, _ := workspaceImportEnv(t, true, func(c *Config, _ *mirrorservice.Config) {
+		svc = pictures.New(c.Store.(pictures.Store), c.Bus, offline{})
+		c.Services.Pictures = svc
+	})
+	t.Cleanup(func() { _ = svc.Close() })
+	if _, err := e.db.StoreOwnerPicture(t.Context(), "upstream", &store.Picture{GitHubID: 2, SHA256: strings.Repeat("b", 64),
+		ContentType: "image/png", Bytes: []byte("png of upstream"), CheckedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	var imported protocol.WorkspaceImportResult
+	if err := controlClient(t, e).Call(protocol.MethodWorkspaceImport, workspaceImportParams("iconed"), &imported); err != nil {
+		t.Fatal(err)
+	}
+	if imported.Workspace.Icon != "bbbbbbbbbbbb" {
+		t.Fatalf("import answered %+v, want icon bbbbbbbbbbbb", imported.Workspace)
 	}
 }
 
