@@ -25,7 +25,9 @@ import (
 // the session runs on, and its checkout, which takes 512 MiB past the
 // limit, still takes a write and a commit until it too is full. A delete
 // gives /tmp room again, and once /tmp is full again a limit of 0 lets the
-// write through that it refused. Every write is bounded in size and time, so one the guest
+// write through that it refused. On an XFS checkout a working copy made at
+// the limit fails as a write does, leaving nothing, and is made once files
+// are deleted. Every write is bounded in size and time, so one the guest
 // lets through or that stalls ends the test, which then logs the guest's
 // disks and the host's room.
 func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
@@ -47,7 +49,7 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 		if !t.Failed() {
 			return
 		}
-		_, out, errOut, err := run("df -k / /tmp /workspace; grep -H . /sys/fs/ext4/*/reserved_clusters; dmesg | tail -40")
+		_, out, errOut, err := run("df -k / /tmp /workspace; stat -f /workspace; grep -H . /sys/fs/ext4/*/reserved_clusters; dmesg | tail -40")
 		t.Logf("the guest's disks: %v\n%s%s", err, out, errOut)
 		for _, dir := range []string{filepath.Dir(h.e.path(key, consoleLog)), filepath.Dir(os.Getenv("TMPDIR"))} {
 			var st unix.Statfs_t
@@ -125,12 +127,40 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 
 	sh("head -c 33554432 /dev/urandom > room.bin && rm room.bin && echo edit >> src/0/f0.txt && " +
 		"git add src && git -c user.name=Agent -c user.email=agent@localhost commit -qm 'at the limit'")
-	if wrote := fill("fill"); wrote >= 1792<<20 {
-		t.Errorf("the checkout took %d MiB past the limit; want its 512 MiB commit room and no more", wrote>>20)
+	// The checkout is XFS where the runner has mkfs.xfs, held by its
+	// reserved block pool, and ext4 elsewhere.
+	checkoutFS := sh("stat -f -c %T .")
+	const commitRoom = 512 << 20
+	if wrote := fill("fill"); wrote >= 1792<<20 || checkoutFS == "xfs" && (wrote > commitRoom+64<<20 || wrote < commitRoom/2) {
+		t.Errorf("the %s checkout took %d MiB past the limit; want about its 512 MiB commit room", checkoutFS, wrote>>20)
 	} else {
-		t.Logf("the checkout took %d MiB past the limit", wrote>>20)
+		t.Logf("the %s checkout took %d MiB past the limit", checkoutFS, wrote>>20)
+	}
+	// A copy at the limit fails as any write does and leaves nothing; once
+	// files are deleted, it is made.
+	if checkoutFS == "xfs" {
+		if _, err = r.AddCopy(t.Context(), id, "full", ""); err == nil || !strings.Contains(err.Error(), "no space left on device") {
+			t.Errorf("a copy at the limit: %v; want no space left on device", err)
+		}
+		if left := sh("ls -A /workspace-copies 2>/dev/null || true"); strings.Contains(left, "full") {
+			t.Errorf("the refused copy left %q", left)
+		}
 	}
 	sh("rm fill /tmp/fill && head -c 1048576 /dev/zero > /tmp/again")
+	if checkoutFS == "xfs" {
+		// The guest's budget loop gives the room back within a renewal.
+		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(time.Second) {
+			if _, err = r.AddCopy(t.Context(), id, "full", ""); err == nil || time.Now().After(deadline) {
+				break
+			}
+		}
+		if err != nil {
+			t.Fatalf("a copy once files were deleted: %v", err)
+		}
+		if _, err = r.RemoveCopy(t.Context(), id, "full", false); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	// With /tmp full again and the budget told what the host then holds, a
 	// 64 MiB write is refused, and the lift alone lets it through.
