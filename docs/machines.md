@@ -331,7 +331,7 @@ for, and so which lines can fail:
 | `swap` | no swap is on | `/proc/swaps` |
 | `mitigations` | the kernel command line turns no CPU mitigation off | `/proc/cmdline` |
 | `microcode` | every processor's microcode is at or above the minimum for its model | `/proc/cpuinfo` |
-| `disk-encryption` | the filesystem that holds the session VMs (`<data-dir>/vm`, or the data directory before that exists) is on an encrypted block device | `/sys/dev/block/<device>/dm/uuid`, then the devices under it |
+| `disk-encryption` | the filesystem that holds the session VMs (`<data-dir>/vm`, or the data directory before that exists) is on a LUKS or plain dm-crypt device, directly or through other layers; a dm-integrity or dm-verity device is such a layer and does not count | `/sys/dev/block/<device>/dm/uuid`, then the devices under it |
 | `kvm` | `/dev/kvm` opens | `/dev/kvm` |
 | `clock` | the kernel says a time service has set the clock | `adjtimex` |
 

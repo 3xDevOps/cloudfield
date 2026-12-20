@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -359,6 +360,12 @@ func (h Host) diskEncryption(dataDir string) (bool, string) {
 // maxDeviceDepth bounds the walk down a stack of block devices.
 const maxDeviceDepth = 16
 
+// encrypting are the prefixes of the device-mapper UUIDs that cryptsetup
+// gives a dm-crypt device. Its other CRYPT- devices, dm-integrity and
+// dm-verity among them, do not encrypt: they and a type not named here
+// are walked through as any other layer.
+var encrypting = []string{"CRYPT-LUKS1-", "CRYPT-LUKS2-", "CRYPT-PLAIN-"}
+
 // unencrypted walks down from the block device dev and returns the first
 // device it reaches without passing a dm-crypt device, or "" when every
 // path down passes one.
@@ -374,7 +381,7 @@ func (h Host) unencrypted(dev string, depth int) (string, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	if strings.HasPrefix(uuid, "CRYPT-") {
+	if slices.ContainsFunc(encrypting, func(prefix string) bool { return strings.HasPrefix(uuid, prefix) }) {
 		return "", nil
 	}
 	slaves, err := os.ReadDir(h.path(base + "/slaves"))
