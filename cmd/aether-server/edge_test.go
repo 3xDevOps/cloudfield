@@ -827,7 +827,7 @@ func previousSchema(t *testing.T, path string) {
 	}
 	defer raw.Close() //nolint:errcheck // test database
 	if _, err = raw.Exec(`DELETE FROM schema_migrations WHERE version = (SELECT MAX(version) FROM schema_migrations);
-		ALTER TABLE members DROP COLUMN color_light;
+		ALTER TABLE members DROP COLUMN color_dark;
 		ALTER TABLE members DROP COLUMN color_chosen`); err != nil {
 		t.Fatal(err)
 	}

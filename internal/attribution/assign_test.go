@@ -12,9 +12,11 @@ import (
 )
 
 // team is one case of testdata/assign.json: members in join order, and
-// the colors the TypeScript version of Assign drew for them in each
-// theme. The candidates came from small synthetic pictures: two-tone
-// random ones, blue skies, red, green and blue.
+// the colors Assign draws for them in each theme. The dark ones are those
+// the TypeScript version drew; it reads a light color on the light panel
+// only, so the light ones are this version's. The candidates came from
+// small synthetic pictures: two-tone random ones, blue skies, red, green
+// and blue.
 type team struct {
 	Name    string
 	Members []MemberInput
@@ -64,8 +66,8 @@ func hue(hex string) float64 {
 func hueGap(a, b float64) float64 { return min(math.Abs(a-b), 360-math.Abs(a-b)) }
 
 // Go and JavaScript may round the last bit of a float differently, so a
-// channel may differ by one.
-func TestAssignMatchesTheTypeScriptVersion(t *testing.T) {
+// dark channel may differ by one.
+func TestAssignMatchesTheTestVectors(t *testing.T) {
 	for _, tm := range loadTeams(t) {
 		for _, theme := range Themes {
 			got := Assign(tm.Members, theme)
@@ -167,16 +169,50 @@ func TestAHandPickedColorIsKeptAndOthersAvoidIt(t *testing.T) {
 	}
 }
 
+// readOn is the panels a theme's colors read on: a Light color is the one
+// a client that knows only one color shows on both themes.
+func readOn(theme Theme) []Theme {
+	if theme == Light {
+		return Themes
+	}
+	return []Theme{Dark}
+}
+
 func TestEveryColorIsReadableOnItsPanel(t *testing.T) {
 	hex := regexp.MustCompile(`^#[0-9a-f]{6}$`)
 	teams := loadTeams(t)
-	for _, members := range [][]MemberInput{teams["skies"].Members, teams["random 7"].Members[:12], teams["random 99"].Members, teams["eight without pictures"].Members} {
+	many := make([]MemberInput, 60)
+	for i := range many {
+		many[i].ID = "member-" + strconv.Itoa(i)
+	}
+	for _, members := range [][]MemberInput{teams["skies"].Members, teams["random 7"].Members[:12], teams["random 99"].Members, teams["eight without pictures"].Members, many} {
 		for _, theme := range Themes {
 			for _, c := range Assign(members, theme) {
 				if !hex.MatchString(c) {
 					t.Errorf("%s: %q is not #rrggbb", theme, c)
-				} else if ratio := contrast(c, panels[theme]); ratio < minContrast {
-					t.Errorf("%s: %s has contrast %.2f", theme, c, ratio)
+					continue
+				}
+				for _, panel := range readOn(theme) {
+					if ratio := contrast(c, panels[panel]); ratio < minContrast {
+						t.Errorf("%s: %s has contrast %.2f on the %s panel", theme, c, ratio, panel)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Assign draws every color as a tier's shade of a whole-degree hue, so
+// these are every color it can draw.
+func TestEveryShadeOfEveryHueIsReadable(t *testing.T) {
+	for hue := range 360 {
+		for _, theme := range Themes {
+			for _, shade := range tiers[theme] {
+				c := paint(theme, shade, float64(hue))
+				for _, panel := range readOn(theme) {
+					if ratio := contrast(c, panels[panel]); ratio < minContrast {
+						t.Errorf("%s hue %d %+v: %s has contrast %.2f on the %s panel", theme, hue, shade, c, ratio, panel)
+					}
 				}
 			}
 		}

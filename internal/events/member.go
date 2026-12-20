@@ -11,13 +11,13 @@ type MemberChangedPayload struct {
 	MemberID    domain.MemberID `json:"member_id"`
 	DisplayName string          `json:"display_name"`
 	Color       string          `json:"color,omitempty"`
-	ColorLight  string          `json:"color_light,omitempty"`
+	ColorDark   string          `json:"color_dark,omitempty"`
 	ColorChosen bool            `json:"color_chosen,omitempty"`
 }
 
 // MemberChanged is the payload reporting m as it is now.
 func MemberChanged(m *domain.Member) MemberChangedPayload {
-	return MemberChangedPayload{MemberID: m.ID, DisplayName: m.DisplayName, Color: m.Color, ColorLight: m.ColorLight,
+	return MemberChangedPayload{MemberID: m.ID, DisplayName: m.DisplayName, Color: m.Color, ColorDark: m.ColorDark,
 		ColorChosen: m.ColorChosen}
 }
 

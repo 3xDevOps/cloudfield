@@ -887,12 +887,13 @@ type Member struct {
 	// operation except server.info is denied until a GitHub account linked
 	// to them signs in.
 	Pending bool
-	// Color is the member's #rrggbb color on the dark theme and in the
-	// terminal, ColorLight theirs on the light theme. The server draws
-	// both, each readable on its theme and apart from everyone else's,
-	// unless the member chose one (ColorChosen), which holds on both.
+	// Color is the member's #rrggbb color, readable on both themes, so a
+	// client that knows no other shows it on either; the light theme and
+	// the terminal use it. ColorDark is a brighter one for the dark theme.
+	// The server draws both, each apart from everyone else's, unless the
+	// member chose one (ColorChosen), which holds on both.
 	Color       string
-	ColorLight  string
+	ColorDark   string
 	ColorChosen bool
 	Role        Role
 	// Access is the workspaces the member owns and was granted. GetMember
