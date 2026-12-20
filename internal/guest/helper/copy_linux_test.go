@@ -408,8 +408,8 @@ func TestCopiesShareTheCheckoutsBlocksOnXFS(t *testing.T) {
 	if c.GetPath() != main+"-copies/one" || c.GetBranch() != "main-one" || c.GetUncommitted() || c.GetOwnBytes() > 1<<20 {
 		t.Fatalf("the new copy is %v", c)
 	}
-	if got, err := os.ReadFile(filepath.Join(c.GetPath(), "node_modules", "big")); err != nil || string(got) != string(big) {
-		t.Fatalf("the copy's ignored file differs: %v", err)
+	if got, readErr := os.ReadFile(filepath.Join(c.GetPath(), "node_modules", "big")); readErr != nil || string(got) != string(big) {
+		t.Fatalf("the copy's ignored file differs: %v", readErr)
 	}
 	f, err := os.OpenFile(filepath.Join(c.GetPath(), "node_modules", "big"), os.O_WRONLY, 0)
 	if err == nil {
@@ -426,8 +426,8 @@ func TestCopiesShareTheCheckoutsBlocksOnXFS(t *testing.T) {
 	if !list.GetClones() || len(list.GetCopies()) != 1 || list.GetCopies()[0].GetOwnBytes() < 4<<20 || list.GetCopies()[0].GetOwnBytes() > 8<<20 {
 		t.Fatalf("the list is %v, want one copy that holds its 4 MiB alone", list)
 	}
-	if got, err := os.ReadFile(filepath.Join(main, "node_modules", "big")); err != nil || string(got) != string(big) {
-		t.Fatalf("a write in the copy changed the checkout: %v", err)
+	if got, readErr := os.ReadFile(filepath.Join(main, "node_modules", "big")); readErr != nil || string(got) != string(big) {
+		t.Fatalf("a write in the copy changed the checkout: %v", readErr)
 	}
 	for _, again := range []*guestpb.CopyAddRequest{{Key: copyKey, Name: "one"}, {Key: copyKey, Name: "two", Branch: "main"}} {
 		if _, err = s.CopyAdd(ctx, again); status.Code(err) != codes.AlreadyExists {

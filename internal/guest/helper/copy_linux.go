@@ -517,7 +517,8 @@ func copyHeads(ctx context.Context, dir string) ([]copyHead, error) {
 	if len(heads) > maxCopyBranches {
 		return nil, fmt.Errorf("it has more than %d branches", maxCopyBranches)
 	}
-	if at, err := ownerGitOutput(ctx, dir, nil, "rev-parse", "--symbolic-full-name", "HEAD"); err != nil || strings.TrimSpace(at) != "HEAD" {
+	at, err := ownerGitOutput(ctx, dir, nil, "rev-parse", "--symbolic-full-name", "HEAD")
+	if err != nil || strings.TrimSpace(at) != "HEAD" {
 		return heads, err
 	}
 	head, err := ownerGitOutput(ctx, dir, nil, "rev-parse", "--verify", "HEAD^{commit}")

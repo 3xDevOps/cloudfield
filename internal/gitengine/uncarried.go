@@ -243,13 +243,14 @@ func checkoutOperationsIn(gitDir *os.Root, dir, where string) ([]UncarriedWork, 
 
 // checkoutRefs reads the refs of the git folder gitDir under root, such as
 // refs/heads, by their names below it, and their commits, a loose ref over
-// a packed one, leaving out any whose value is not a commit id, and those
-// at or below one of the names in skip, which are not read.
-func checkoutRefs(gitDir *os.Root, root string, skip ...string) (map[string]string, error) {
-	return checkoutRefsWithin(gitDir, root, maxUncarriedRefs, skip)
+// a packed one, leaving out any whose value is not a commit id.
+func checkoutRefs(gitDir *os.Root, root string) (map[string]string, error) {
+	return checkoutRefsWithin(gitDir, root, maxUncarriedRefs, nil)
 }
 
-// checkoutRefsWithin is checkoutRefs that reads at most limit entries.
+// checkoutRefsWithin is checkoutRefs that reads at most limit entries and
+// leaves out those at or below one of the names in skip, which are not
+// read.
 func checkoutRefsWithin(gitDir *os.Root, root string, limit int, skip []string) (map[string]string, error) {
 	refs := map[string]string{}
 	packed, err := readGitFile(gitDir, "packed-refs", maxCheckoutPackedRefsBytes)
