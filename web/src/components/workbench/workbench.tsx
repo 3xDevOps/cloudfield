@@ -330,7 +330,8 @@ export function useWorkbench(config: BenchConfig) {
     /** Over the tile strip, at the workbench's right or bottom edge, or over another tile, the tile drag takes over. */
     const away = (x: number, y: number) => {
       const box = root.getBoundingClientRect()
-      if (y < frame.getBoundingClientRect().top || x > box.right - EDGE || y > box.bottom - EDGE) return true
+      const over = x >= box.left && x <= box.right && y >= box.top && y <= box.bottom
+      if (y < frame.getBoundingClientRect().top || (over && (x > box.right - EDGE || y > box.bottom - EDGE))) return true
       return [...document.querySelectorAll('[data-tile]')].some((tile) => {
         const at = tile.getBoundingClientRect()
         return tile !== own && x >= at.left && x < at.right && y >= at.top && y < at.bottom
