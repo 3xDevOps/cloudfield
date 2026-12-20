@@ -188,7 +188,8 @@ func mountCheckout(m guest.CheckoutMount) error {
 		return err
 	}
 	disk := filepath.Join(disksDir, m.Key)
-	if err := mountOnce(mountSpec{device, disk, "ext4", 0, guestDiskOptions}); err != nil {
+	fstype, options := checkoutFS(device)
+	if err := mountOnce(mountSpec{device, disk, fstype, 0, options}); err != nil {
 		return err
 	}
 	for _, target := range []string{filepath.Join(gitDir, m.Key), m.Target} {
@@ -197,6 +198,24 @@ func mountCheckout(m guest.CheckoutMount) error {
 		}
 	}
 	return nil
+}
+
+// checkoutFS is the filesystem on the checkout disk at device and the
+// options it mounts with: XFS where its superblock starts with XFS's magic,
+// else ext4, whose mount then says what is wrong with the disk. Two disks
+// made from one prepared disk share its UUID, which XFS mounts once only
+// without nouuid.
+func checkoutFS(device string) (fstype, options string) {
+	f, err := os.Open(device)
+	if err != nil {
+		return "ext4", guestDiskOptions
+	}
+	defer func() { _ = f.Close() }()
+	magic := make([]byte, 4)
+	if _, err = f.ReadAt(magic, 0); err == nil && string(magic) == "XFSB" {
+		return "xfs", guestDiskOptions + ",nouuid"
+	}
+	return "ext4", guestDiskOptions
 }
 
 // gitService runs the server's git engine over the VM's checkouts. Its

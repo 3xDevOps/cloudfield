@@ -77,7 +77,7 @@ func newCheckoutHost(t *testing.T) *checkoutHost {
 	h.newGit = func() (*gitengine.Engine, error) {
 		return gitengine.New(gitengine.Config{
 			ReposDir: h.repos, CheckoutsDir: filepath.Join(dir, "checkouts"), Bus: bus,
-			VM: &gitengine.VM{Disks: images, Guest: vms.Git},
+			VM: &gitengine.VM{Disks: h.e.cfg.Images.(*vmimage.Store), Guest: vms.Git},
 		})
 	}
 	if h.git, err = h.newGit(); err != nil {
@@ -213,6 +213,9 @@ func TestKVMCheckoutLivesOnTheVMDisk(t *testing.T) {
 	h.boot(t, other, filepath.Join(filepath.Dir(h.repos), "checkouts", other), "1001:1001")
 	if owner := h.sh(t, other, "stat -c %u:%g /workspace /workspace/src/0/f0.txt /workspace/.git/index | sort -u"); owner != "1001:1001" {
 		t.Errorf("the checkout of a session started again as 1001:1001 is owned by %q", owner)
+	}
+	if fs := h.sh(t, other, "stat -f -c %T /workspace"); fs != "xfs" {
+		t.Errorf("the checkout is on %s, want xfs", fs)
 	}
 
 	key := prefix + "-a"
@@ -741,7 +744,7 @@ func TestKVMPreparedCheckoutDiskOutlivesItsLastCheckout(t *testing.T) {
 	base := h.workspace(t, ws, files)
 	prefix := fmt.Sprintf("run-vmkp-%x", time.Now().Unix())
 	built := h.session(t, ws, prefix+"-a", base)
-	prepared := filepath.Join(filepath.Dir(h.repos), "vm", "images", "prepared", "checkout-"+string(ws)+"-"+base+"-1000-1000", "disk.raw")
+	prepared := filepath.Join(filepath.Dir(h.repos), "vm", "images", "prepared", "checkout-"+string(ws)+"-"+base+"-1000-1000.xfs", "disk.raw")
 	before, err := os.Stat(prepared)
 	if err != nil {
 		t.Fatal(err)
