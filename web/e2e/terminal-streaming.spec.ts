@@ -531,7 +531,7 @@ test('scrolling reaches every retained page and prepends without moving visible 
     await expect.poll(async () => (await visibleHistory(scroller)).rows[0]?.index)
       .toBeGreaterThan(earliest.rows[0].index)
 
-    // Recorded output must not intercept Find's pointer targets.
+    // Find floats over recorded output, which must not intercept its pointer targets; the line it jumped to here stays clear of it.
     await page.keyboard.press('Control+Shift+F')
     const find = page.getByRole('textbox', { name: 'Find in terminal', exact: true })
     await find.click()
@@ -539,11 +539,17 @@ test('scrolling reaches every retained page and prepends without moving visible 
     await page.getByRole('button', { name: 'Find previous', exact: true }).click()
     await expect.poll(async () => (await visibleHistory(scroller)).rows[0]?.text)
       .toContain('EARLIEST-LONG')
+    const findBar = page.getByRole('search', { name: 'Find terminal output', exact: true })
+    const matched = scroller.locator('[data-history-row]').filter({ hasText: 'EARLIEST-LONG' })
     await expect.poll(async () => {
-      const field = await find.boundingBox()
-      const history = await scroller.boundingBox()
-      return field !== null && history !== null && history.y >= field.y + field.height
+      const bar = await findBar.boundingBox()
+      const line = await matched.boundingBox()
+      return bar !== null && line !== null && (line.x + line.width <= bar.x || line.y >= bar.y + bar.height)
     }).toBe(true)
+    expect(await find.evaluate((field) => {
+      const box = field.getBoundingClientRect()
+      return field.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+    })).toBe(true)
     await page.getByRole('button', { name: 'Close find', exact: true }).click()
     await expect(find).toBeHidden()
     await expect(scroller).toBeFocused()

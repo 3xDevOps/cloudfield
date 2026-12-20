@@ -271,7 +271,7 @@ test('a toast wears the floating surface, and a failed one its tone, with a Dism
   render(<Toaster />)
   act(() => {
     toast('Branch pulled')
-    toast.error('Pause failed: the server did not answer')
+    toast.error('Pause failed: the server did not answer', { action: { label: 'Retry', onClick: () => {} } })
   })
   const card = (await screen.findByText('Branch pulled')).closest('[data-sonner-toast]')!
   expect(card.className).toContain('bg-raised')
@@ -280,6 +280,9 @@ test('a toast wears the floating surface, and a failed one its tone, with a Dism
   expect(failed.getAttribute('data-type')).toBe('error')
   expect(failed.className).toContain('data-[type=error]:shadow-overlay-failed!')
   expect(within(failed as HTMLElement).getByRole('button', { name: 'Dismiss' })).toBeDefined()
+  // Drawn at 22px, it takes a finger's 44px on a touch screen, under an action it reaches past.
+  expect(within(failed as HTMLElement).getByRole('button', { name: 'Dismiss' }).className).toContain('coarse:after:-inset-2.75')
+  expect(within(failed as HTMLElement).getByRole('button', { name: 'Retry' }).className.split(' ')).toContain('relative')
   // Sonner moves a toast under the finger with its own transition off; the entrance's must not take over.
   expect(card.className).toContain('data-[swiping=true]:transition-none!')
 })
