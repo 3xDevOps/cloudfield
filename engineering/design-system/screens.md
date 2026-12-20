@@ -180,15 +180,26 @@ Where a finished session gets its decision.
 
 ### Trace
 
-Turns, tool calls, subagents and subsessions on one time axis: who did what, how long it took, what it cost.
+Turns, tool calls, subagents and subsessions on one time axis: who did what and how long it took.
 
-- **Session tree** on the left: who started whom, each with state, time, cost, context and branch. Picking one scopes
-  the timeline to it ("Only Map the public API routes ×"; `Esc` goes back).
-- **Middle:** the lenses Timeline | Context | Cost ("Why it failed" first for a failed session); filters with counts and
-  Find a step; the [trace waterfall](surfaces.md#trace-waterfall) under a stats strip (Duration, Turns, Tool calls,
-  Subagents, Errors, Tokens, Cost). The picked step opens beside it: What came in, What it did, What went out.
-- **States:** a skeleton while connecting; "Jump to now / 2 new" when scrolled away; "Whole session `Esc`" while zoomed;
-  a read error with Retry; "≥" before figures from partial history. Lenses draw only what agents report.
+- **Stats strip:** Duration, Turns, Tool calls, Subagents (when there are any), Errors, Tokens, Cost. Errors with
+  failures is a `danger` pill that steps through them, opening each failed span in turn.
+- **Notices** sit under the strip, one per fact: a read error as a failed callout with Retry; loading, not loaded with
+  Load earlier, expired history and older subsessions as quiet rows.
+- **Axis header:** "18 of 55 spans", Whole session with its `Esc` keycap while zoomed, Expand all and Collapse all as
+  icon buttons; then the time ticks. Under it the [trace waterfall](surfaces.md#trace-waterfall).
+- **The picked span** opens in a popover under its bar, a bottom sheet on a phone: its kind's icon, name and kind line
+  ("Tool call / Bash") with its state badge beside them, a well of facts, the context meter, a failed callout with the
+  stop reason or exit code, the answer, and Command and Path as code wells with Copy. Its main way out (Open
+  subsession, Open subagent or Show in Chat) is the ink button; Zoom to this span sits beside it, `Shift+Enter` in its
+  tooltip.
+- **Workflow:** a subagent that ran a workflow script shows, in its inspector, a stat row (Agents done "3 of 5",
+  Running, Failed, Tokens) over a 4px bar of the same shares and one note that workflow agents report a status and a
+  short result; then the agents, grouped by phase in a [step list](surfaces.md#steps), each a ringed box that opens to
+  its prompt, result or error; then the Log and Script folds.
+- **States:** a skeleton of span rows while connecting; "No turns yet" before the first turn; "Switching to Standard…";
+  "Jump to now / 2 new" when scrolled away from the live end; "≥" before figures from partial history. Under 561px the
+  names take most of each row, durations move beside them and the slowest span shows a snail.
 
 ### Browser
 

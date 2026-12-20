@@ -62,11 +62,14 @@ export interface Span {
   answer?: string
   /** On the run: why its status history could not be read. */
   laneError?: string
+  /** On the run and its subsessions: the agent, for its logo. */
+  harness?: string
 }
 
 export interface WorkerSource {
   runID: string
   label: string
+  harness: string
   start: number
   end: number | null
   status: SpanStatus
@@ -84,6 +87,7 @@ export interface TraceSources {
   statusEvents: Event[] | null
   statusError?: string | null
   workers?: WorkerSource[]
+  harness?: string
 }
 
 const time = (item: SessionItem) => Date.parse(item.time)
@@ -387,6 +391,7 @@ export function deriveTrace(sources: TraceSources): Span {
       children: [],
       size: 0,
       runID: worker.runID,
+      harness: worker.harness,
     })).sort(byStart)
     children.push(sized({
       id: 'workers',
@@ -411,6 +416,7 @@ export function deriveTrace(sources: TraceSources): Span {
     children,
     lane: lane(sources, start),
     laneError: sources.statusError ?? undefined,
+    harness: sources.harness,
   })
 }
 

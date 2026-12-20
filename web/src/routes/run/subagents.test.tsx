@@ -511,6 +511,9 @@ const progress: WorkflowProgress = {
 const flow = (status: 'running' | 'completed' | 'failed' | 'stopped', workflow?: WorkflowProgress, extra: Record<string, unknown> = {}) =>
   tool(1, 'w1', 'other', 'Workflow', 'completed', { tool_name: 'Workflow', raw_input: { script: 'await agent("x")' }, task: { id: 't1', type: 'local_workflow', status, workflow }, ...extra })
 
+/** The workflow's stat row, each figure after its label. */
+const stats = (inspector: ReturnType<typeof within>) => inspector.getAllByRole('term').map((term: HTMLElement) => `${term.textContent} ${term.nextElementSibling?.textContent}`)
+
 async function inspect(items: SessionItem[]) {
   open('w1')
   acpSocket().open({}, items)
@@ -578,9 +581,9 @@ describe('a workflow', () => {
   it('lists its agents under their phases, with the failed one open', async () => {
     const inspector = await inspect([item('turn_start', 1), flow('running', progress)])
     expect(inspector.getByRole('heading', { name: 'fix-flaky-tests' })).toBeDefined()
-    expect(inspector.getByText('2 of 5 agents done · 1 running · 1 failed · 1 queued · 41K tokens')).toBeDefined()
-    expect(inspector.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['1. Reproduce · 1 of 1 done', '2. Fix · 0 of 3 done'])
-    expect(inspector.getAllByRole('listitem').map((row) => within(row).getAllByRole('button')[0]!.getAttribute('aria-label'))).toEqual([
+    expect(stats(inspector)).toEqual(['Agents done 2 of 5', 'Running 1', 'Failed 1', 'Queued 1', 'Tokens 41K'])
+    expect(inspector.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['Reproduce 1 of 1 done', 'Fix 0 of 3 done'])
+    expect([...screen.getByRole('dialog', { name: 'Subagent' }).querySelectorAll('[data-slot=agent-card]')].map((card) => card.getAttribute('aria-label'))).toEqual([
       'Warm cache, Done', 'Run suite, general-purpose, Done', 'Patch retry, Running', 'Bisect login, Failed', 'Verify, Queued',
     ])
     expect(within(inspector.getByRole('button', { name: 'Warm cache, Done' })).getByText('Reused a cached result')).toBeDefined()
@@ -593,7 +596,8 @@ describe('a workflow', () => {
     expect(failed.getAttribute('aria-expanded')).toBe('true')
     expect(within(failed).getByText('attempt 2')).toBeDefined()
     expect(within(failed).queryByText('Open')).toBeNull()
-    expect(inspector.getByText('sonnet · 4 tool calls · 1K tokens · Workflow agents report status and a short result, not a transcript.')).toBeDefined()
+    expect(inspector.getByText('sonnet / 4 tool calls / 1K tokens')).toBeDefined()
+    expect(inspector.getAllByText('Workflow agents report status and a short result, not a transcript.')).toHaveLength(1)
     expect(inspector.getByText('Bisect the login failure')).toBeDefined()
     expect(inspector.getAllByText('exit 1: bad revision')).toHaveLength(1)
     await userEvent.click(failed)
@@ -604,7 +608,7 @@ describe('a workflow', () => {
     await userEvent.click(suite)
     expect(inspector.getByText('Result')).toBeDefined()
 
-    await userEvent.click(inspector.getByRole('button', { name: 'Log · last 2 lines' }))
+    await userEvent.click(inspector.getByRole('button', { name: 'Log / last 2 lines' }))
     expect(inspector.getByText(/phase 2 started/)).toBeDefined()
     expect(inspector.queryByText('await agent("x")')).toBeNull()
     await userEvent.click(inspector.getByRole('button', { name: 'Script' }))
@@ -614,14 +618,14 @@ describe('a workflow', () => {
 
   it('reads the rows a stopped workflow left behind as stopped and not started', async () => {
     const inspector = await inspect([item('turn_start', 1), flow('stopped', progress)])
-    expect(inspector.getByText('2 of 5 agents done · 1 failed · 1 stopped · 1 not started · 41K tokens')).toBeDefined()
+    expect(stats(inspector)).toEqual(['Agents done 2 of 5', 'Failed 1', 'Stopped 1', 'Not started 1', 'Tokens 41K'])
     expect(within(inspector.getByRole('button', { name: 'Patch retry, Stopped' })).getByText('Stopped')).toBeDefined()
     expect(within(inspector.getByRole('button', { name: 'Verify, Not started' })).getByText('Not started')).toBeDefined()
   })
 
   it('says a running workflow is starting until it reports an agent, and a finished one launched none', async () => {
     const inspector = await inspect([item('turn_start', 1), flow('running', { name: 'fix-flaky-tests' })])
-    expect(inspector.getByText('Starting. Agents appear here as the script launches them.')).toBeDefined()
+    expect(inspector.getByText('Agents appear here as the script launches them.')).toBeDefined()
     acpSocket().items(flow('completed', { name: 'fix-flaky-tests' }))
     expect(await inspector.findByText('This workflow launched no agents.')).toBeDefined()
   })

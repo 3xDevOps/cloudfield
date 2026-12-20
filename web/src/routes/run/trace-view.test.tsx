@@ -3,7 +3,9 @@ import type * as apiModule from '@/lib/api'
 import { api } from '@/lib/api'
 import type { SessionItem } from '@/lib/session-types'
 import type { Event, Run, TimelinePage, TimelineQuery } from '@/lib/types'
+import { useSecondClock } from '@/lib/clock'
 import { useTraceAnnouncement } from '@/routes/run/trace-announce'
+import { TraceStatsStrip } from '@/routes/run/trace-chrome'
 import { TraceView } from '@/routes/run/trace-view'
 import { useStore } from '@/store'
 import type { Span, SpanKind, SpanStatus } from '@/store/trace'
@@ -90,11 +92,12 @@ describe('TraceView', () => {
     act(() => call.focus())
     fireEvent.keyDown(call, { key: 'Enter' })
     const detail = await screen.findByRole('dialog', { name: 'Ran npm test c3 details' })
-    expect(within(detail).getByText('Tool call · Bash')).toBeDefined()
+    expect(within(detail).getByText('Tool call / Bash')).toBeDefined()
     expect(within(detail).getByRole('button', { name: 'Copy command' })).toBeDefined()
     fireEvent.click(within(detail).getByRole('button', { name: /Zoom to this span/ }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(screen.getByRole('button', { name: 'Whole session' })).toBeDefined()
+    expect(screen.getByText('Esc').className).toContain('coarse:hidden')
     const row = screen.getByRole('treeitem', { name: /^Ran npm test c3/ })
     const escape = fireEvent.keyDown(row, { key: 'Escape' })
     expect(escape).toBe(false)
@@ -171,9 +174,48 @@ describe('TraceView', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeDefined()
   })
 
-  it('says when the agent has not started a turn', () => {
+  it('says when the agent has not started a turn, with no grid or now line behind it', () => {
     show([])
-    expect(screen.getByText('The agent has not started a turn yet.')).toBeDefined()
+    expect(screen.getByRole('heading', { name: 'No turns yet' })).toBeDefined()
+    expect(screen.queryByTestId('trace-now')).toBeNull()
+  })
+
+  it('drops the durations of bars a zoom leaves past the track, and edges every bar in forced colours', async () => {
+    sizedViewport(600, 30, 800)
+    show(twoTurns(), { status: 'completed', finished_at: '2026-10-06T10:00:20Z' })
+    await act(async () => {})
+    const later = () => screen.getByRole('treeitem', { name: /^Ran npm test c3/ })
+    expect(within(later()).getByText('1.0s')).toBeDefined()
+    expect(later().querySelector('[data-bar]')!.className).toContain('forced-colors:outline-solid')
+    const failed = screen.getByRole('treeitem', { name: /^Ran npm test c1/ })
+    act(() => failed.focus())
+    fireEvent.keyDown(failed, { key: 'Enter', shiftKey: true })
+    expect(within(later()).queryByText('1.0s')).toBeNull()
+    expect(within(screen.getByRole('treeitem', { name: /^Ran npm test c1/ })).getByText('1.0s')).toBeDefined()
+  })
+
+  it('puts the stats in two rows when one row would cut off their labels', () => {
+    const strip = (width: number) => (
+      <TraceStatsStrip
+        root={{ kind: 'run', start: 0, end: 54_000 } as Span}
+        stats={{ turns: 14, tools: 15, subagents: 4, errors: [] }}
+        cost={{ input: 20_000, output: 7_100, cost: 0.34 }}
+        costError={undefined}
+        costCapped={false}
+        partial={false}
+        live={false}
+        now={0}
+        wide
+        width={width}
+        onErrors={() => {}}
+      />
+    )
+    const view = render(strip(1000))
+    const list = view.container.querySelector('dl')!
+    expect(list.style.gridTemplateColumns).toBe('repeat(7, minmax(0px, 1fr))')
+    view.rerender(strip(607))
+    expect(list.style.gridTemplateColumns).toBe('repeat(4, minmax(0px, 1fr))')
+    expect(screen.getByText('Cost').parentElement!.style.gridColumn).toBe('span 2')
   })
 
   it('renders only the rows in view past 200', async () => {
@@ -244,6 +286,37 @@ describe('TraceView following the end', () => {
     layout.view = 60
     act(() => layout.reports.forEach((report) => report()))
     expect(layout.top).toBe(scroller.scrollHeight)
+  })
+
+  it('counts the spans that started since the person scrolled away on Jump to now', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.parse('2026-10-06T10:00:05.500Z'))
+    try {
+      show(live())
+      atEnd(40)
+      expect(screen.getByRole('button', { name: 'Jump to now' })).toBeDefined()
+      append(run2(1, 'c2', 'completed'))
+      expect(screen.getByRole('button', { name: /^Jump to now/ }).textContent).toBe('Jump to now/ 1 new')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('counts from when the person scrolled away, not from the clock that stood still while the session slept', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.parse('2026-10-06T09:00:00Z'))
+      renderHook(() => useSecondClock(true)).unmount()
+      vi.setSystemTime(Date.parse('2026-10-06T10:00:05.500Z'))
+      const view = show(live(), { status: 'completed', finished_at: '2026-10-06T10:00:05Z' })
+      atEnd(40)
+      act(() => useStore.getState().upsertRun(run({ mode: 'acp', acp: true, created_at: '2026-10-06T10:00:00Z', started_at: '2026-10-06T10:00:00Z', status_seq: 1 })))
+      view.rerender(<TraceView run={useStore.getState().runs.run_1!} nav={nav} />)
+      append(run2(1, 'c2', 'completed'))
+      expect(screen.getByRole('button', { name: /^Jump to now/ }).textContent).toBe('Jump to now/ 1 new')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('leaves a person who scrolled up a little where they are when a call updates in place', () => {
