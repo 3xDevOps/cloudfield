@@ -145,7 +145,7 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
   return (
     <Dialog open onOpenChange={(next) => !running && !next && onCancel()}>
       <DialogContent
-        className="max-w-[min(480px,calc(100%-2rem))] grid-rows-[auto_minmax(0,1fr)_auto]"
+        className="grid-rows-[auto_minmax(0,1fr)_auto]"
         showCloseButton={!running}
         onOpenAutoFocus={(event) => {
           event.preventDefault()
@@ -208,7 +208,7 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
                             <label htmlFor={id} className="truncate text-ui">{label(row)}</label>
                             <CloseWarningLines check={row} run={runs[row.run_id]} onLeave={onCancel} />
                             <span className={cn('flex gap-2 text-ui-sm', on ? 'text-text' : 'text-muted')}>
-                              <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-needs-you" />
+                              <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-warning" />
                               {on ? 'Closing anyway.' : 'Check to close anyway.'}
                             </span>
                           </div>
@@ -243,8 +243,7 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
             {result ? 'Close' : 'Cancel'}
           </Button>
           {!result && (
-            <Button disabled={running || !check || n === 0} aria-busy={running} onClick={onConfirm}>
-              {running && <Spinner className="size-3 text-current" />}
+            <Button busy={running} disabled={!check || n === 0} onClick={onConfirm}>
               Mark {n} complete
             </Button>
           )}
