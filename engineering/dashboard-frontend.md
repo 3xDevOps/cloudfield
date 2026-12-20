@@ -4928,8 +4928,8 @@ The changes bar (`changes-bar.tsx`) is the tray's trailing item, "14 files
 +612 −140" (named "14 files changed +612 −140"), and **Review**. The tray
 (`session-tray.tsx`, `data-slot="composer-tray"`) sits in the composer's
 shell under the message box: the working branch with Copy, then to-dos,
-subagents and changes, on a grid whose first row holds the open list, the
-second a changes note, the third the items. Opening one item's list closes
+subagents and changes, on a grid whose first row holds the open list and
+the second the items. Opening one item's list closes
 the other two (`toggleSessionBar`, `session-bars.ts`), since three open
 lists are taller than a phone, and the list opens above the items, so no
 item moves. It counts the session's whole worktree against
@@ -4944,8 +4944,9 @@ once opened. Expanded, it lists each file with its status letter and
 `+a −d`, at most 192px tall (30% of the viewport on a phone). A file opens
 the Changes view at that file; **Review** opens its **All changes**. A
 `truncated` snapshot shows no line counts, because they are only a floor.
-A snapshot with `not_current` replaces the bar with one `state-failed` row,
-"Diff not current since 14:02: " and the server's error, beside **Review**,
+A snapshot with `not_current` hides the bar; a failed callout above the
+composer (`ChangesNote`, so the message box does not move) reads
+"Diff not current since 14:02: " and the server's error, with **Review**,
 until a snapshot succeeds; under it, `not_current.reported`, the error a
 session's VM gave for its failed snapshot, follows "Reported by the
 session:" as plain text in muted monospace in its own element (`SessionReported`). The phone
@@ -4953,7 +4954,7 @@ header's Changes tab says "not current"
 in place of its totals. The bar is hidden while nothing has changed and once the session is merged or
 abandoned, which removes its checkout, and while the Changes
 [panel](#panels) is open beside Chat in the same tile; a
-failed read shows the server's error with **Retry**. Conversation rows carry no file lists: each edit's diff stays in its edit step.
+failed read shows the server's error with **Retry** in that callout. Conversation rows carry no file lists: each edit's diff stays in its edit step.
 
 For a session with `acp: true` (Enhanced, or Background over ACP) the rows come
 from its [session item log](../docs/enhanced-sessions.md#instructions-and-the-session-log) instead.
