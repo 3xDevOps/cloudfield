@@ -17,8 +17,8 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Field, text area | `Input` (`input.tsx`), `Textarea` (`textarea.tsx`), in `FormField` (`form-field.tsx`) with `Label` (`label.tsx`) | `FormField`: `label`, `optional`, `help`, `error` (replaces the help) | [forms.md](forms.md#fields) |
 | Search field | `SearchField` (`input.tsx`) | The input's props; `className` places the box; `children` sit at its trailing end | [forms.md](forms.md#fields) |
 | Time field | None yet | | [forms.md](forms.md#fields) |
-| Select | `Select`, `SelectTrigger`, `SelectContent`, `SelectItem` (`select.tsx`) | | [forms.md](forms.md#selects-and-comboboxes) |
-| Popover and its field trigger | `Popover`, `PopoverContent`, `PopoverFieldTrigger` (`popover.tsx`) | | [surfaces.md](surfaces.md#popovers) |
+| Select | `Select`, `SelectTrigger`, `SelectContent`, `SelectItem` (`select.tsx`) | `SelectTrigger`: `look`: `field`, `pill`; `SelectItem`: `description`, `detail` | [forms.md](forms.md#selects-and-comboboxes) |
+| Popover and its field trigger | `Popover`, `PopoverContent`, `PopoverFieldTrigger` (`popover.tsx`) | `PopoverFieldTrigger`: `look`: `field`, `pill` | [surfaces.md](surfaces.md#popovers) |
 | Checkbox | `Checkbox` (`checkbox.tsx`) | | [forms.md](forms.md#checkboxes) |
 | Radio, choice card | `RadioGroup`, `Radio`, `ChoiceCard`, `RadioMark` (`radio.tsx`) | `ChoiceCard`: `label`, `description`, or a fuller body as children; `RadioMark` alone inside another surface that is the radio item | [forms.md](forms.md#radios-and-choice-cards) |
 | Switch | `Switch` (`switch.tsx`) | `size`: `compact` in list rows and dense panels | [forms.md](forms.md#switches) |

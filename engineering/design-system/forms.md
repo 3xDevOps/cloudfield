@@ -97,6 +97,11 @@ keys differ by browser.
   why it is off (Not installed on this server). A disabled option stays, with its reason. The chosen one has a check at
   the right.
 - Option icons are icons from the set or real logos, never a colour dot.
+- In a composer's tools row a picker is a pill (`look="pill"` on `SelectTrigger` and `PopoverFieldTrigger`): 30px,
+  `rounded-control`, no fill until hover or open, which take `bg-hover`; its icon or logo, the value in `text-ui`, and a
+  12px chevron in `--icon-faint`. It is as wide as its value, at most 256px, and truncates it; its list is as wide as
+  its options need, not as wide as the pill, and the pill carries an `aria-label` naming what it picks (Agent, Model,
+  Mode). When the row wraps, its leading and trailing buttons stay on the first line.
 
 A combobox is a select with search, for long lists and for picking several. Typing in the trigger filters the list.
 Chosen values show as input chips in the trigger; a single choice is one removable chip. The list's footer counts the

@@ -27,13 +27,15 @@ test('a run starts in Enhanced unless Standard is picked', async ({ page, aether
     await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
     const dialog = page.getByRole('dialog', { name: 'New session' })
     await expect(dialog.getByRole('combobox', { name: 'Agent' })).toContainText('Claude Code')
-    const modes = dialog.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio')
-    await expect(modes.first()).toHaveAccessibleName('Enhanced')
-    await expect(modes.first()).toBeChecked()
-    if (pick) await dialog.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: pick }).click()
+    const mode = dialog.getByRole('combobox', { name: 'Mode' })
+    await expect(mode).toHaveText('Enhanced')
+    if (pick) {
+      await mode.click()
+      await page.getByRole('option', { name: pick }).click()
+      await expect(mode).toHaveText(pick)
+    }
     await dialog.getByLabel('Task').fill(task)
     await dialog.getByRole('button', { name: 'Launch', exact: true }).click()
-    // The panel does not block the view, so a run that appears first must not start the next launch inside it.
     await expect(dialog).toBeHidden()
     await expect(page.getByRole('heading', { name: task, exact: true }).first()).toBeVisible()
   }

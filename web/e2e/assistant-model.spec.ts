@@ -157,12 +157,9 @@ for (const width of [1440, 360]) {
     await page.getByRole('button', { name: 'New session' }).or(page.getByRole('button', { name: 'New', exact: true })).first().click()
     const dialog = page.getByRole('dialog', { name: 'New session' })
     const model = dialog.getByRole('combobox', { name: 'Model' })
-    // A phone keeps Model under More options.
-    const more = dialog.getByRole('button', { name: /^More options/ })
-    await expect(model.or(more).first()).toBeVisible()
-    if (await more.isVisible()) await more.click()
+    await expect(model).toBeVisible()
     await listed
-    await expect(model).toHaveText(process.env.AETHER_SHOT_LABEL === 'before' ? 'Agent default' : 'Agent default · Opus 5.5')
+    await expect(model).toHaveText(process.env.AETHER_SHOT_LABEL === 'before' ? 'Agent default' : 'Agent default / Opus 5.5')
     if (process.env.AETHER_SCREENSHOT_DIR) {
       await model.scrollIntoViewIfNeeded()
       await page.screenshot({ path: `${process.env.AETHER_SCREENSHOT_DIR}/launch-model-${width}-${process.env.AETHER_SHOT_LABEL ?? 'after'}.png` })

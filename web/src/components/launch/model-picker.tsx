@@ -35,19 +35,20 @@ export function useModelSelection(harness: string, value: string, accountMemberI
   const models = entry?.result?.models ?? []
   const selected = models.find((model) => model.id === value)
   const defaultLabel = entry?.result?.default_label
-  const label = value ? (selected?.name || value) : defaultLabel ? `Agent default · ${defaultLabel}` : 'Agent default'
+  const label = value ? (selected?.name || value) : defaultLabel ? `Agent default / ${defaultLabel}` : 'Agent default'
   return { ...entry, models, selected, label, supported, refresh: () => load(true) }
 }
 
 const sourceNotes: Record<string, string> = { cache: "From the agent's cache" }
 
 /** A model for `harness`: "" is the agent's own default, and any typed id is accepted. */
-export function ModelPicker({ harness, accountMemberID, value, onChange, disabled = false, align, plainDefault = false, className, ...trigger }: {
+export function ModelPicker({ harness, accountMemberID, value, onChange, disabled = false, align, plainDefault = false, look, className, ...trigger }: {
   harness: string
   accountMemberID?: string
   value: string
   onChange: (model: string) => void
   disabled?: boolean
+  look?: 'field' | 'pill'
   /** Which edge of the trigger the list lines up with. */
   align?: 'start' | 'end'
   /** The closed field reads a plain "Agent default", without the model the agent names as its default now. */
@@ -82,8 +83,8 @@ export function ModelPicker({ harness, accountMemberID, value, onChange, disable
 
   return (
     <Popover modal open={open && !disabled} onOpenChange={(next) => { setOpen(next); if (!next) setSearch('') }}>
-      <PopoverFieldTrigger disabled={disabled} className={className} {...trigger}>
-        <span className={cn('min-w-0 flex-1 truncate', !value && !plainDefault && !result?.default_label && 'text-muted')}>
+      <PopoverFieldTrigger look={look} disabled={disabled} className={className} {...trigger}>
+        <span className={cn('min-w-0 flex-1 truncate', !value && !plainDefault && !result?.default_label && 'text-muted', look === 'pill' && 'font-medium')}>
           {!value && plainDefault ? 'Agent default' : label}
         </span>
       </PopoverFieldTrigger>

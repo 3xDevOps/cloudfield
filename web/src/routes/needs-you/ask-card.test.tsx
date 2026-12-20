@@ -174,7 +174,7 @@ describe('a session\'s question in Needs you', () => {
     expect(paletteLaunchTask).toContain('My answer: option merge, "Merge now"')
     expect(paletteLaunchFollowUp).toEqual({ question: 'q-1', workspace: workspace.id })
     expect(dismiss).not.toHaveBeenCalled()
-    useStore.getState().closePaletteDialog()
+    act(() => useStore.getState().closePaletteDialog())
     fireEvent.click(card.getByRole('button', { name: 'Dismiss' }))
     await waitFor(() => expect(dismiss).toHaveBeenCalledWith('q-1'))
     expect(await card.findByText('Dismissed')).toBeDefined()

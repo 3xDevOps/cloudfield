@@ -112,9 +112,6 @@ export function onboardingStepIndex(step: OnboardingStep): number {
 export const minSidebarWidth = 220
 export const maxSidebarWidth = 420
 const defaultSidebarWidth = 258
-export const minLaunchWidth = 360
-export const maxLaunchWidth = 720
-const defaultLaunchWidth = 416
 
 export type LaunchDefaults = Record<string, { mode: LaunchMode; model?: string; at: number }>
 
@@ -140,7 +137,6 @@ export interface UiSlice {
   theme: Theme
   textSize: TextSize
   sidebarWidth: number
-  launchWidth: number
   /** Where a session's panels sit beside its chat, the same in every session on this device. */
   runBench: BenchLayout
   /** The layouts a person saved from the workbench's Layout menu. */
@@ -214,7 +210,6 @@ export interface UiSlice {
   setTheme: (theme: Theme) => void
   setTextSize: (size: TextSize) => void
   setSidebarWidth: (width: number) => void
-  setLaunchWidth: (width: number) => void
   setRunBench: (layout: BenchLayout) => void
   setSavedBenches: (layouts: BenchLayout[]) => void
   setSidebarDrawerOpen: (open: boolean) => void
@@ -267,7 +262,6 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   theme: 'dark',
   textSize: 'default',
   sidebarWidth: defaultSidebarWidth,
-  launchWidth: defaultLaunchWidth,
   runBench: defaultLayout,
   savedBenches: [],
   sidebarCollapsed: false,
@@ -314,7 +308,6 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
     set({
       sidebarWidth: Math.min(maxSidebarWidth, Math.max(minSidebarWidth, width)),
     }),
-  setLaunchWidth: (width) => set({ launchWidth: Math.min(maxLaunchWidth, Math.max(minLaunchWidth, width)) }),
   setRunBench: (runBench) => set({ runBench }),
   setSavedBenches: (savedBenches) => set({ savedBenches }),
   setTerminalDockHeight: (height) => set({ terminalDockHeight: clampDockHeight(height) }),

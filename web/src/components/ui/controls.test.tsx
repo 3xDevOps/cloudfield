@@ -6,6 +6,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { CountBadge } from '@/components/ui/count-badge'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
+import { Kbd } from '@/components/ui/kbd'
 import { Radio, RadioGroup } from '@/components/ui/radio'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { Switch } from '@/components/ui/switch'
@@ -141,6 +142,14 @@ test('a busy button keeps its label, puts a spinner in its icon\'s place and ign
   expect(onClick).not.toHaveBeenCalled()
   const save = screen.getByRole('button', { name: 'Save' })
   expect(save.firstElementChild?.getAttribute('data-slot')).toBe('spinner')
+})
+
+test('a busy button with no icon puts the spinner over its trailing keycap, so its width holds', () => {
+  render(<Button busy>Launch<Kbd aria-hidden>⌘↵</Kbd></Button>)
+  const launch = screen.getByRole('button', { name: 'Launch' })
+  expect(launch.firstChild?.textContent).toBe('Launch')
+  const spot = launch.querySelector('[data-slot=spinner]')!.parentElement!
+  expect(spot.querySelector('.invisible [data-slot=kbd]')).not.toBeNull()
 })
 
 test('the Needs you count reads 99+ past 99 and pops only as it rises', () => {

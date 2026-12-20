@@ -40,9 +40,7 @@ import { createWorkflowSignalsSlice, type WorkflowSignalsSlice } from '@/store/w
 import { createEndedItemsSlice, type EndedItemsSlice } from '@/store/ended-items'
 import {
   createUiSlice,
-  maxLaunchWidth,
   maxSidebarWidth,
-  minLaunchWidth,
   minSidebarWidth,
   normalizeBoardMapFolded,
   normalizeBoardMapViewports,
@@ -110,7 +108,6 @@ const persistedUi = (s: RootState) => ({
   theme: s.theme,
   textSize: s.textSize,
   sidebarWidth: s.sidebarWidth,
-  launchWidth: s.launchWidth,
   runBench: s.runBench,
   savedBenches: s.savedBenches,
   sidebarCollapsed: s.sidebarCollapsed,
@@ -286,7 +283,6 @@ export function createRootStore() {
             savedRunPanels: normalizeSavedRunPanels(stored.savedRunPanels),
             savedFileTabs: normalizeSavedFileTabs(stored.savedFileTabs),
             sidebarWidth: Math.min(maxSidebarWidth, Math.max(minSidebarWidth, Number(stored.sidebarWidth) || current.sidebarWidth)),
-            launchWidth: Math.min(maxLaunchWidth, Math.max(minLaunchWidth, Number(stored.launchWidth) || current.launchWidth)),
             runBench: stored.runBench ? normalize(stored.runBench, benchPanels) : current.runBench,
             savedBenches: Array.isArray(stored.savedBenches) ? stored.savedBenches.map((layout) => normalize(layout, benchPanels)) : [],
             // A card's notification opens the panel whatever was stored.

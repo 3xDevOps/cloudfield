@@ -22,6 +22,7 @@ test('Add a login… in the launch dialog adds one and comes back with it picked
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
   const launch = page.getByRole('dialog', { name: 'New session' })
+  await launch.getByRole('button', { name: /^More options/ }).click()
   const picker = launch.getByRole('combobox', { name: 'Login' })
   await expect(picker).toHaveText('Automatic', { timeout: 60_000 })
   await picker.click()
@@ -39,7 +40,7 @@ test('Add a login… in the launch dialog adds one and comes back with it picked
   await expect(page.getByRole('heading', { name: 'Added team' })).toBeHidden()
 
   await expect(launch.getByRole('combobox', { name: 'Login' })).toHaveText('team')
-  await expect(launch.getByRole('combobox', { name: 'Agent' })).toContainText(/Claude Code.*Ready/)
+  await expect(launch.getByRole('combobox', { name: 'Agent' })).toHaveText('Claude Code')
   await expect(launch.getByText('Moves to your first other automatic login with usage left when this one runs out.')).toBeVisible()
 })
 

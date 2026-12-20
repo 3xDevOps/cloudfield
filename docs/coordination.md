@@ -1358,7 +1358,7 @@ The name is final at the first of these; a later call is refused with
 - the session ended, also when it is resumed or reopened after.
 
 A person can name the branch at launch instead: `cfd session --branch
-<name>`, **New branch name** in the dashboard's launch panel, or `branch` on
+<name>`, **New branch name** under **More options** in **New session**, or `branch` on
 `run.launch`. The session is created on exactly that name, with the space
 around it trimmed and its case kept; no prefix is added, and the name is
 final at once. A name that is not a valid branch name, is `main`, `master`,

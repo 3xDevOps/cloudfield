@@ -1675,6 +1675,7 @@ describe('onboarding wizard', () => {
     await pickOption(within(step).getByRole('combobox', { name: 'Agent' }), 'Claude Code')
     expect(within(step).getByRole('radiogroup', { name: 'Mode' })).toBeDefined()
     expect(step.textContent).toContain('about 5 s in Enhanced')
+    expect(within(step).getByText('Task', { selector: 'label' }).className).not.toContain('sr-only')
     fireEvent.change(screen.getByLabelText('Task'), {
       target: { value: 'write a result file' },
     })

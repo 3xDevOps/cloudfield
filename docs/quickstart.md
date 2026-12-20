@@ -290,8 +290,8 @@ on their computer and approve the code at github.com/login/device.
 
 In **First session** or **New session**, select your workspace, **Codex**
 and **Enhanced**. Keep the default [permission](security.md#permission-tiers).
-In **Task**, enter "Add a one-sentence project summary to README.md. Leave
-it for me to review." Click **Launch**.
+In the task box ("What should the agent do?"), enter "Add a one-sentence
+project summary to README.md. Leave it for me to review." Click **Launch**.
 
 Or run this on your computer, replacing `myproject` with your workspace name.
 

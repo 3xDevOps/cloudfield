@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Plus } from '@/components/icons'
+import { FilePen, Plus } from '@/components/icons'
 import { type LastLaunch, quickLaunch, savedRefused, useLastLaunch } from '@/components/launch/quick-launch'
 import { modeLabel } from '@/components/launch/modes'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
@@ -22,7 +22,29 @@ export function NewSessionButton({ compact = false }: { compact?: boolean }) {
   const openDialog = useStore((s) => s.openPaletteDialog)
   const singleKeys = useStore((s) => s.singleKeyShortcuts)
   if (!canLaunch({ cap, role })) return null
-  return <SplitNewRun blocked={blocked ?? null} shortcut={singleKeys ? shortcutLabel('launch') : undefined} onOpen={() => openDialog('launch')} compact={compact} />
+  return (
+    <>
+      <SplitNewRun blocked={blocked ?? null} shortcut={singleKeys ? shortcutLabel('launch') : undefined} onOpen={() => openDialog('launch')} compact={compact} />
+      {compact && <ResumeDraftButton compact />}
+    </>
+  )
+}
+
+/** In the sidebar it takes a line of its own, so New session keeps its label down to the narrowest sidebar. */
+export function ResumeDraftButton({ compact = false, className }: { compact?: boolean; className?: string }) {
+  const kept = useStore((s) => s.launchDraft !== null && s.paletteDialog !== 'launch')
+  const openDialog = useStore((s) => s.openPaletteDialog)
+  if (!kept) return null
+  return compact ? (
+    <Button variant="secondary" size="icon" label="Resume new session draft" className="size-7" onClick={() => openDialog('launch')}>
+      <FilePen />
+    </Button>
+  ) : (
+    <Button variant="secondary" className={cn('h-(--row-height) w-full justify-start gap-2 pr-1.5 pl-2.25 text-ui-sm', className)} onClick={() => openDialog('launch')}>
+      <FilePen className="size-3.75" />
+      <span className="truncate">Resume new session draft</span>
+    </Button>
+  )
 }
 
 export function SplitNewRun({ blocked, shortcut, onOpen, compact = false }: {

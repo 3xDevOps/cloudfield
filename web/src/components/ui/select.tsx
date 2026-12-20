@@ -1,7 +1,7 @@
 import { Select as SelectPrimitive } from 'radix-ui'
 import type * as React from 'react'
 import { Check, ChevronDown, ChevronUp } from '@/components/icons'
-import { cn, field, focusRing, surface } from '@/lib/utils'
+import { cn, field, focusRing, pill, surface } from '@/lib/utils'
 
 export function Select({
   onValueChange,
@@ -26,18 +26,20 @@ export function SelectValue({
   return <SelectPrimitive.Value data-slot="select-value" {...props} />
 }
 
+/** `look="pill"` draws the trigger as a ghost pill in a composer's tools row, sized to its value. */
 export function SelectTrigger({
   className,
   children,
+  look = 'field',
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Trigger>) {
+}: React.ComponentProps<typeof SelectPrimitive.Trigger> & { look?: 'field' | 'pill' }) {
   return (
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
       className={cn(
-        field,
+        look === 'field' ? cn(field, 'flex justify-between gap-2 data-[state=open]:shadow-field-focus') : pill,
         focusRing,
-        'flex items-center justify-between gap-2 text-left data-[state=open]:shadow-field-focus',
+        'items-center text-left',
         '[&>span]:min-w-0 [&>span]:flex-1 [&>span]:truncate data-[placeholder]:text-icon-faint',
         className,
       )}
@@ -45,7 +47,7 @@ export function SelectTrigger({
     >
       {children}
       <SelectPrimitive.Icon asChild>
-        <ChevronDown className="size-3.5 shrink-0 text-icon-faint" />
+        <ChevronDown className={cn('shrink-0 text-icon-faint', look === 'field' ? 'size-3.5' : 'size-3')} />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   )

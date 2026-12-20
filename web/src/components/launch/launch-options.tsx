@@ -4,7 +4,8 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { WorkspaceIcon } from '@/components/ui/workspace-icon'
 import { accessLabel, asFallback, type Readiness, ReadinessText } from '@/components/launch/account-picker'
 import { heldLimits, limitsText, type LimitsDraft, loweredText, parseLimits, RunLimitsFields } from '@/components/launch/run-limits'
 import { AgentsError, offersAgents, SubsessionAgents } from '@/components/launch/subsession-agents'
@@ -100,14 +101,14 @@ export function FallbackOptions({
             <span className="min-w-0">
               <span className="font-medium">Fallback accounts</span>{' '}
               <span className="text-muted">
-                · {ownOnly ? <>None · <span className="whitespace-nowrap">your logins only</span></> : <>{params.fallback_account_member_ids ? 'In your order' : 'Most usage left first'} · <span className="whitespace-nowrap">after your logins</span></>}
+                {ownOnly ? <>None, <span className="whitespace-nowrap">your logins only</span></> : <>{params.fallback_account_member_ids ? 'In your order' : 'Most usage left first'}, <span className="whitespace-nowrap">after your logins</span></>}
               </span>
             </span>
           </>
         ) : (
           <>
             <span className="shrink-0 font-medium">Fallback</span>
-            <span className="shrink-0 text-muted">· {params.no_fallback ? 'Off' : params.fallback_account_member_ids ? 'Ordered' : 'Automatic'} · if</span>
+            <span className="shrink-0 text-muted">{params.no_fallback ? 'Off' : params.fallback_account_member_ids ? 'Ordered' : 'Automatic'}, if</span>
             <span className="min-w-0 truncate text-muted">{owner}</span>
             <span className="shrink-0 text-muted">runs out</span>
           </>
@@ -162,15 +163,15 @@ export function FallbackOptions({
 
 export type ChildRunsChoice = '' | 'on' | 'off'
 
-/** Whether this run may start child runs; it follows the member setting until flipped, and only a flip is sent. */
-export function ChildRunsSwitch({ value, onChange, enabled, settings, readError, unavailable, disabled }: {
+/** Whether this run may start child runs; it follows the member setting until changed, and only a change is sent. */
+export function ChildRunsOption({ value, onChange, enabled, settings, readError, unavailable, disabled }: {
   value: ChildRunsChoice
   onChange: (value: ChildRunsChoice) => void
   /** The member setting, unknown until read. */
   enabled: boolean | undefined
-  /** The member's whole setting, whose agents the switch offers while on. */
+  /** The member's whole setting, whose agents the option offers while on. */
   settings?: ChildSettings | null
-  /** Why the setting could not be read; the switch then sets this run alone. */
+  /** Why the setting could not be read; the box then sets this run alone. */
   readError?: string | null
   /** Why this run cannot start child runs whatever the setting says. */
   unavailable?: string
@@ -179,26 +180,29 @@ export function ChildRunsSwitch({ value, onChange, enabled, settings, readError,
   const on = !unavailable && (value ? value === 'on' : enabled === true)
   return (
     <div className="flex flex-col gap-1">
-      <div className="flex min-h-7 items-center justify-between gap-3 coarse:min-h-11">
-        <Label htmlFor="launch-child-runs">Subsessions</Label>
-        <Switch
+      <div className="flex min-h-7 items-center gap-2.5 coarse:min-h-11">
+        <Checkbox
           id="launch-child-runs"
           aria-describedby="launch-child-runs-help"
           checked={on}
           disabled={disabled || !!unavailable || (enabled === undefined && !readError)}
-          onCheckedChange={(next) => onChange(enabled !== undefined && next === enabled ? '' : next ? 'on' : 'off')}
+          onCheckedChange={(checked) => {
+            const next = checked === true
+            onChange(enabled !== undefined && next === enabled ? '' : next ? 'on' : 'off')
+          }}
         />
+        <Label htmlFor="launch-child-runs">Subsessions</Label>
       </div>
-      <p id="launch-child-runs-help" className="text-ui-sm text-muted">
+      <p id="launch-child-runs-help" className="pl-6.5 text-ui-sm text-muted">
         {unavailable ?? (enabled === undefined ? (readError ? `Could not read your setting: ${readError}` : 'Reading your subsessions setting…') : value ? 'Lets the agent start other agents. This session only.' : 'Lets the agent start other agents.')}
       </p>
       {on && settings && offersAgents(settings) && (
         <>
-          <div className="flex min-h-7 items-center justify-between gap-3 coarse:min-h-11">
+          <div className="flex min-h-7 items-center gap-3 pl-6.5 coarse:min-h-11">
             <Label htmlFor="launch-child-agents" className="text-muted">Subsession agents</Label>
             <SubsessionAgents id="launch-child-agents" settings={settings} disabled={disabled} />
           </div>
-          <AgentsError settings={settings} />
+          <div className="pl-6.5"><AgentsError settings={settings} /></div>
         </>
       )}
     </div>
@@ -219,7 +223,10 @@ export function BranchField({ value, onChange, base, extras, refused, disabled }
 }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <Label htmlFor="launch-branch">New branch name</Label>
+      <div className="flex items-baseline gap-1.5">
+        <Label htmlFor="launch-branch">New branch name</Label>
+        <span className="text-ui-sm text-muted">Optional</span>
+      </div>
       <Input
         id="launch-branch"
         aria-describedby="launch-branch-help"
@@ -238,6 +245,44 @@ export function BranchField({ value, onChange, base, extras, refused, disabled }
         {extras && ' Extra repos keep automatic names.'}
       </p>
     </div>
+  )
+}
+
+/** The workspace a session launches in, as a pill in New session's tools row, with the branch it starts from. */
+export function WorkspacePicker({ workspaces, value, onChange, branch, disabled }: {
+  workspaces: Workspace[]
+  value: string
+  onChange: (id: string) => void
+  branch?: string
+  disabled?: boolean
+}) {
+  const chosen = workspaces.find((item) => item.id === value)
+  return (
+    <Select value={chosen ? value : ''} onValueChange={onChange} disabled={disabled}>
+      <SelectTrigger look="pill" aria-label="Workspace">
+        <SelectValue placeholder="Pick a workspace">
+          {chosen && (
+            <span className="flex min-w-0 items-center gap-1.5">
+              <WorkspaceIcon name={chosen.name} />
+              <span className="min-w-0 truncate font-medium">{chosen.name}</span>
+              {branch && (
+                <span className="flex min-w-0 shrink-[3] items-center gap-1 text-muted">
+                  <GitBranch aria-hidden className="size-3" />
+                  <code className="min-w-0 truncate font-code text-ui-sm">{branch}</code>
+                </span>
+              )}
+            </span>
+          )}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent className="w-72 max-w-[calc(100vw-16px)]">
+        {workspaces.map((item) => (
+          <SelectItem key={item.id} value={item.id} textValue={item.name} detail={<code className="font-code">{item.base_branch}</code>}>
+            <span className="flex min-w-0 items-center gap-2"><WorkspaceIcon name={item.name} /><span className="min-w-0 truncate">{item.name}</span></span>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   )
 }
 
@@ -274,7 +319,7 @@ export function RunLimitsOption({ value, onChange, effective, disabled }: {
   const summary = held ? limitsText(held) : ''
   const lowered = parsed.limits && ceiling ? loweredText(parsed.limits, ceiling) : ''
   const help = lowered
-    ? `This session gets ${lowered}: that is the server limit. A super admin can raise it in Settings → Server → Session limits.`
+    ? `This session gets ${lowered}: that is the server limit. A super admin can raise it in Settings > Server > Session limits.`
     : !holds
       ? 'Empty fields use the server limit, shown in grey.'
       : superAdmin
@@ -284,7 +329,7 @@ export function RunLimitsOption({ value, onChange, effective, disabled }: {
     <Collapsible defaultOpen={summary !== ''}>
       <CollapsibleTrigger>
         <span className="font-medium">Session limits</span>
-        {summary && <span className="min-w-0 truncate text-muted">· {summary}</span>}
+        {summary && <span className="min-w-0 truncate text-muted">{summary}</span>}
       </CollapsibleTrigger>
       <CollapsibleContent className="flex flex-col gap-2 pt-2 pl-5">
         <RunLimitsFields idPrefix="launch-limit" value={value} onChange={onChange} placeholders={effective} disabled={disabled} />
