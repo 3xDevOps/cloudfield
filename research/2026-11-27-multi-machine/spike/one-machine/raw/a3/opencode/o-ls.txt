@@ -1,0 +1,117 @@
+/home/cf/a3/home-opencode/.local/share/opencode:
+total 284
+drwxrwxr-x 5 cf cf   4096 Dec  3 04:49 .
+drwxrwxr-x 3 cf cf   4096 Dec  3 04:49 ..
+drwxrwxr-x 2 cf cf   4096 Dec  3 04:49 log
+-rw-r--r-- 1 cf cf 270336 Dec  3 04:49 opencode.db
+drwxrwxr-x 2 cf cf   4096 Dec  3 04:49 repos
+drwxrwxr-x 3 cf cf   4096 Dec  3 04:49 snapshot
+
+/home/cf/a3/home-opencode/.local/share/opencode/log:
+total 16
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:49 .
+drwxrwxr-x 5 cf cf 4096 Dec  3 04:49 ..
+-rw-rw-r-- 1 cf cf 6442 Dec  3 04:49 opencode.log
+
+/home/cf/a3/home-opencode/.local/share/opencode/repos:
+total 8
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:49 .
+drwxrwxr-x 5 cf cf 4096 Dec  3 04:49 ..
+
+/home/cf/a3/home-opencode/.local/share/opencode/snapshot:
+total 12
+drwxrwxr-x 3 cf cf 4096 Dec  3 04:49 .
+drwxrwxr-x 5 cf cf 4096 Dec  3 04:49 ..
+drwxrwxr-x 3 cf cf 4096 Dec  3 04:49 global
+
+/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global:
+total 12
+drwxrwxr-x 3 cf cf 4096 Dec  3 04:49 .
+drwxrwxr-x 3 cf cf 4096 Dec  3 04:49 ..
+drwxrwxr-x 7 cf cf 4096 Dec  3 04:49 352548bf7f604ca4ceb707f1ef69e52aa8ec9874
+
+/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874:
+total 44
+drwxrwxr-x 7 cf cf 4096 Dec  3 04:49 .
+drwxrwxr-x 3 cf cf 4096 Dec  3 04:49 ..
+-rw-rw-r-- 1 cf cf   23 Dec  3 04:49 HEAD
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:49 branches
+-rw-rw-r-- 1 cf cf  281 Dec  3 04:49 config
+-rw-rw-r-- 1 cf cf   73 Dec  3 04:49 description
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:49 hooks
+-rw-rw-r-- 1 cf cf  274 Dec  3 04:49 index
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:49 info
+drwxrwxr-x 5 cf cf 4096 Dec  3 04:49 objects
+drwxrwxr-x 4 cf cf 4096 Dec  3 04:49 refs
+
+/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/branches:
+total 8
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:49 .
+drwxrwxr-x 7 cf cf 4096 Dec  3 04:49 ..
+
+/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/hooks:
+total 72
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:49 .
+drwxrwxr-x 7 cf cf 4096 Dec  3 04:49 ..
+-rwxrwxr-x 1 cf cf  478 Dec  3 04:49 applypatch-msg.sample
+-rwxrwxr-x 1 cf cf  896 Dec  3 04:49 commit-msg.sample
+-rwxrwxr-x 1 cf cf 4726 Dec  3 04:49 fsmonitor-watchman.sample
+-rwxrwxr-x 1 cf cf  189 Dec  3 04:49 post-update.sample
+-rwxrwxr-x 1 cf cf  424 Dec  3 04:49 pre-applypatch.sample
+-rwxrwxr-x 1 cf cf 1643 Dec  3 04:49 pre-commit.sample
+-rwxrwxr-x 1 cf cf  416 Dec  3 04:49 pre-merge-commit.sample
+-rwxrwxr-x 1 cf cf 1374 Dec  3 04:49 pre-push.sample
+-rwxrwxr-x 1 cf cf 4898 Dec  3 04:49 pre-rebase.sample
+-rwxrwxr-x 1 cf cf  544 Dec  3 04:49 pre-receive.sample
+-rwxrwxr-x 1 cf cf 1492 Dec  3 04:49 prepare-commit-msg.sample
+-rwxrwxr-x 1 cf cf 2783 Dec  3 04:49 push-to-checkout.sample
+-rwxrwxr-x 1 cf cf 2308 Dec  3 04:49 sendemail-validate.sample
+-rwxrwxr-x 1 cf cf 3650 Dec  3 04:49 update.sample
+
+/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/info:
+total 12
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:49 .
+drwxrwxr-x 7 cf cf 4096 Dec  3 04:49 ..
+-rw-rw-r-- 1 cf cf  240 Dec  3 04:49 exclude
+
+/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects:
+total 20
+drwxrwxr-x 5 cf cf 4096 Dec  3 04:49 .
+drwxrwxr-x 7 cf cf 4096 Dec  3 04:49 ..
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:49 4b
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:49 info
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:49 pack
+
+/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/4b:
+total 12
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:49 .
+drwxrwxr-x 5 cf cf 4096 Dec  3 04:49 ..
+-r--r--r-- 1 cf cf   15 Dec  3 04:49 825dc642cb6eb9a060e54bf8d69288fbee4904
+
+/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/info:
+total 12
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:49 .
+drwxrwxr-x 5 cf cf 4096 Dec  3 04:49 ..
+-rw-rw-r-- 1 cf cf   30 Dec  3 04:49 alternates
+
+/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/objects/pack:
+total 8
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:49 .
+drwxrwxr-x 5 cf cf 4096 Dec  3 04:49 ..
+
+/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/refs:
+total 16
+drwxrwxr-x 4 cf cf 4096 Dec  3 04:49 .
+drwxrwxr-x 7 cf cf 4096 Dec  3 04:49 ..
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:49 heads
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:49 tags
+
+/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/refs/heads:
+total 8
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:49 .
+drwxrwxr-x 4 cf cf 4096 Dec  3 04:49 ..
+
+/home/cf/a3/home-opencode/.local/share/opencode/snapshot/global/352548bf7f604ca4ceb707f1ef69e52aa8ec9874/refs/tags:
+total 8
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:49 .
+drwxrwxr-x 4 cf cf 4096 Dec  3 04:49 ..

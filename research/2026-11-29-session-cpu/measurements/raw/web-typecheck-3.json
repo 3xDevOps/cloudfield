@@ -1,0 +1,40 @@
+{
+ "label": "web-typecheck-3",
+ "command": [
+  "bun",
+  "run",
+  "typecheck"
+ ],
+ "exit": 0,
+ "nproc": 1,
+ "env": {
+  "GOCACHE": "/aether-cache/go-build"
+ },
+ "wall_s": 27.5,
+ "user_s": 22.8,
+ "sys_s": 1.7,
+ "cpu_over_wall": 0.89,
+ "max_rss_mib": 1539,
+ "machine_stat_delta_s": {
+  "user": 21.94,
+  "nice": 0.0,
+  "system": 2.37,
+  "idle": 0.0,
+  "iowait": 0.16,
+  "irq": 0.0,
+  "softirq": 0.0,
+  "steal": 3.07
+ },
+ "psi_cpu_delta_s": {
+  "some": 15.12,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 0.54,
+  "full": 0.17
+ },
+ "psi_memory_delta_s": {
+  "some": 0.03,
+  "full": 0.0
+ }
+}

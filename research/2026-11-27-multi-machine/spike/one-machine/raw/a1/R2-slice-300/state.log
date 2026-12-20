@@ -1,0 +1,124 @@
+1796275931.518509166 before S status=[Working fake] ticks_in_checkout=49 ticks_in_server_log=50 history=2 snapshot_last=[tick 48] frozen=0
+1796275932.656867045 before E status=[Working claude] ticks_in_checkout=47 ticks_in_server_log=47 history=0 snapshot_last=[] frozen=0
+1796275933.620845976 before B status=[Working fake] ticks_in_checkout=46 ticks_in_server_log=46 history=0 snapshot_last=[] frozen=0
+1796275934.786718848 before BA status=[Working codex] ticks_in_checkout=43 ticks_in_server_log=43 history=0 snapshot_last=[] frozen=0
+1796275991.588982698 frozen+56 S status=[Working fake] ticks_in_checkout=- ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796275991.666453682 frozen+56 E status=[Working claude] ticks_in_checkout=- ticks_in_server_log=49 history=2 snapshot_last=[tick 47] frozen=1
+1796275991.729474091 frozen+56 B status=[Working fake] ticks_in_checkout=- ticks_in_server_log=47 history=0 snapshot_last=[] frozen=1
+1796275991.791018570 frozen+56 BA status=[Working codex] ticks_in_checkout=- ticks_in_server_log=43 history=0 snapshot_last=[] frozen=1
+1796276011.883667583 frozen+76 S status=[Working fake] ticks_in_checkout=- ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796276011.944564975 frozen+76 E status=[Working claude] ticks_in_checkout=- ticks_in_server_log=49 history=2 snapshot_last=[tick 47] frozen=1
+1796276012.006718672 frozen+76 B status=[Working fake] ticks_in_checkout=- ticks_in_server_log=47 history=0 snapshot_last=[] frozen=1
+1796276012.070629448 frozen+76 BA status=[Working codex] ticks_in_checkout=- ticks_in_server_log=43 history=0 snapshot_last=[] frozen=1
+1796276032.161705920 frozen+96 S status=[Working fake] ticks_in_checkout=- ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796276032.237083102 frozen+96 E status=[Working claude] ticks_in_checkout=- ticks_in_server_log=49 history=2 snapshot_last=[tick 47] frozen=1
+1796276032.306947367 frozen+96 B status=[Working fake] ticks_in_checkout=- ticks_in_server_log=47 history=0 snapshot_last=[] frozen=1
+1796276032.361312626 frozen+96 BA status=[Working codex] ticks_in_checkout=- ticks_in_server_log=43 history=0 snapshot_last=[] frozen=1
+1796276052.471339604 frozen+116 S status=[Working fake] ticks_in_checkout=- ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796276052.542594737 frozen+116 E status=[Disconnected claude] ticks_in_checkout=- ticks_in_server_log=49 history=2 snapshot_last=[tick 47] frozen=1
+1796276052.608657379 frozen+116 B status=[Working fake] ticks_in_checkout=- ticks_in_server_log=47 history=0 snapshot_last=[] frozen=1
+1796276052.671609693 frozen+116 BA status=[Working codex] ticks_in_checkout=- ticks_in_server_log=43 history=0 snapshot_last=[] frozen=1
+1796276072.780002138 frozen+137 S status=[Working fake] ticks_in_checkout=- ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796276072.847109771 frozen+137 E status=[Disconnected claude] ticks_in_checkout=- ticks_in_server_log=49 history=2 snapshot_last=[tick 47] frozen=1
+1796276072.915309432 frozen+137 B status=[Working fake] ticks_in_checkout=- ticks_in_server_log=47 history=0 snapshot_last=[] frozen=1
+1796276072.975920693 frozen+137 BA status=[Working codex] ticks_in_checkout=- ticks_in_server_log=43 history=0 snapshot_last=[] frozen=1
+1796276093.068622096 frozen+157 S status=[Working fake] ticks_in_checkout=- ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796276093.141232079 frozen+157 E status=[Disconnected claude] ticks_in_checkout=- ticks_in_server_log=49 history=2 snapshot_last=[tick 47] frozen=1
+1796276093.207475544 frozen+157 B status=[Working fake] ticks_in_checkout=- ticks_in_server_log=47 history=0 snapshot_last=[] frozen=1
+1796276093.270549172 frozen+157 BA status=[Working codex] ticks_in_checkout=- ticks_in_server_log=43 history=0 snapshot_last=[] frozen=1
+1796276113.362569272 frozen+177 S status=[Working fake] ticks_in_checkout=- ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796276113.440449150 frozen+177 E status=[Disconnected claude] ticks_in_checkout=- ticks_in_server_log=49 history=2 snapshot_last=[tick 47] frozen=1
+1796276113.500293440 frozen+177 B status=[Working fake] ticks_in_checkout=- ticks_in_server_log=47 history=0 snapshot_last=[] frozen=1
+1796276113.564453084 frozen+177 BA status=[Working codex] ticks_in_checkout=- ticks_in_server_log=43 history=0 snapshot_last=[] frozen=1
+1796276133.663169409 frozen+198 S status=[Working fake] ticks_in_checkout=- ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796276133.730918974 frozen+198 E status=[Disconnected claude] ticks_in_checkout=- ticks_in_server_log=49 history=2 snapshot_last=[tick 47] frozen=1
+1796276133.799940342 frozen+198 B status=[Working fake] ticks_in_checkout=- ticks_in_server_log=47 history=0 snapshot_last=[] frozen=1
+1796276133.857676395 frozen+198 BA status=[Working codex] ticks_in_checkout=- ticks_in_server_log=43 history=0 snapshot_last=[] frozen=1
+1796276153.954566526 frozen+218 S status=[Working fake] ticks_in_checkout=- ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796276154.029960125 frozen+218 E status=[Disconnected claude] ticks_in_checkout=- ticks_in_server_log=49 history=2 snapshot_last=[tick 47] frozen=1
+1796276154.101236476 frozen+218 B status=[Working fake] ticks_in_checkout=- ticks_in_server_log=47 history=0 snapshot_last=[] frozen=1
+1796276154.165483217 frozen+218 BA status=[Working codex] ticks_in_checkout=- ticks_in_server_log=43 history=0 snapshot_last=[] frozen=1
+1796276174.264105977 frozen+238 S status=[Working fake] ticks_in_checkout=- ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796276174.333980978 frozen+238 E status=[Disconnected claude] ticks_in_checkout=- ticks_in_server_log=49 history=2 snapshot_last=[tick 47] frozen=1
+1796276174.397542564 frozen+238 B status=[Working fake] ticks_in_checkout=- ticks_in_server_log=47 history=0 snapshot_last=[] frozen=1
+1796276174.457424996 frozen+238 BA status=[Working codex] ticks_in_checkout=- ticks_in_server_log=43 history=0 snapshot_last=[] frozen=1
+1796276194.556944761 frozen+259 S status=[Working fake] ticks_in_checkout=- ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796276194.639238591 frozen+259 E status=[Disconnected claude] ticks_in_checkout=- ticks_in_server_log=49 history=2 snapshot_last=[tick 47] frozen=1
+1796276194.701511625 frozen+259 B status=[Working fake] ticks_in_checkout=- ticks_in_server_log=47 history=0 snapshot_last=[] frozen=1
+1796276194.775838990 frozen+259 BA status=[Working codex] ticks_in_checkout=- ticks_in_server_log=43 history=0 snapshot_last=[] frozen=1
+1796276214.875003386 frozen+279 S status=[Working fake] ticks_in_checkout=- ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796276214.939424255 frozen+279 E status=[Disconnected claude] ticks_in_checkout=- ticks_in_server_log=49 history=2 snapshot_last=[tick 47] frozen=1
+1796276215.006769611 frozen+279 B status=[Working fake] ticks_in_checkout=- ticks_in_server_log=47 history=0 snapshot_last=[] frozen=1
+1796276215.077083254 frozen+279 BA status=[Working codex] ticks_in_checkout=- ticks_in_server_log=43 history=0 snapshot_last=[] frozen=1
+1796276236.260834519 before-thaw S status=[Working fake] ticks_in_checkout=- ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796276236.333554589 before-thaw E status=[Disconnected claude] ticks_in_checkout=- ticks_in_server_log=49 history=2 snapshot_last=[tick 47] frozen=1
+1796276236.404929801 before-thaw B status=[Working fake] ticks_in_checkout=- ticks_in_server_log=47 history=0 snapshot_last=[] frozen=1
+1796276236.472380507 before-thaw BA status=[Working codex] ticks_in_checkout=- ticks_in_server_log=43 history=0 snapshot_last=[] frozen=1
+1796276246.597149754 thaw+10 S status=[Working fake] ticks_in_checkout=63 ticks_in_server_log=62 history=3 snapshot_last=[tick 53] frozen=0
+1796276247.813477043 thaw+10 E status=[Disconnected claude] ticks_in_checkout=60 ticks_in_server_log=49 history=3 snapshot_last=[tick 50] frozen=0
+1796276248.800711701 thaw+10 B status=[Working fake] ticks_in_checkout=59 ticks_in_server_log=58 history=2 snapshot_last=[tick 48] frozen=0
+1796276249.521491367 thaw+10 BA status=[Working codex] ticks_in_checkout=56 ticks_in_server_log=43 history=2 snapshot_last=[tick 44] frozen=0
+1796276270.447228512 thaw+30 S status=[Working fake] ticks_in_checkout=85 ticks_in_server_log=84 history=3 snapshot_last=[tick 53] frozen=0
+1796276271.467190801 thaw+30 E status=[Disconnected claude] ticks_in_checkout=83 ticks_in_server_log=49 history=3 snapshot_last=[tick 50] frozen=0
+1796276272.543378220 thaw+30 B status=[Working fake] ticks_in_checkout=82 ticks_in_server_log=81 history=2 snapshot_last=[tick 48] frozen=0
+1796276273.542122224 thaw+30 BA status=[Working codex] ticks_in_checkout=79 ticks_in_server_log=43 history=2 snapshot_last=[tick 44] frozen=0
+1796276304.529661419 restart2+30 S status=[Working fake] ticks_in_checkout=117 ticks_in_server_log=116 history=4 snapshot_last=[tick 110] frozen=0
+1796276305.687546313 restart2+30 E status=[Working claude] ticks_in_checkout=115 ticks_in_server_log=115 history=4 snapshot_last=[tick 107] frozen=0
+1796276306.844213739 restart2+30 B status=[Working fake] ticks_in_checkout=114 ticks_in_server_log=112 history=3 snapshot_last=[tick 105] frozen=0
+1796276308.068063985 restart2+30 BA status=[Working codex] ticks_in_checkout=111 ticks_in_server_log=111 history=3 snapshot_last=[tick 101] frozen=0
+1796276339.213589823 restart2+60 S status=[Working fake] ticks_in_checkout=149 ticks_in_server_log=149 history=4 snapshot_last=[tick 110] frozen=0
+1796276340.381195208 restart2+60 E status=[Working claude] ticks_in_checkout=147 ticks_in_server_log=148 history=4 snapshot_last=[tick 107] frozen=0
+1796276341.670952570 restart2+60 B status=[Working fake] ticks_in_checkout=147 ticks_in_server_log=146 history=3 snapshot_last=[tick 105] frozen=0
+1796276342.990081963 restart2+60 BA status=[Working codex] ticks_in_checkout=144 ticks_in_server_log=144 history=3 snapshot_last=[tick 101] frozen=0
+1796276374.235141673 restart2+90 S status=[Working fake] ticks_in_checkout=182 ticks_in_server_log=182 history=5 snapshot_last=[tick 167] frozen=0
+1796276375.598652349 restart2+90 E status=[Working claude] ticks_in_checkout=180 ticks_in_server_log=181 history=5 snapshot_last=[tick 164] frozen=0
+1796276377.033463223 restart2+90 B status=[Working fake] ticks_in_checkout=180 ticks_in_server_log=179 history=4 snapshot_last=[tick 163] frozen=0
+1796276378.338807807 restart2+90 BA status=[Working codex] ticks_in_checkout=177 ticks_in_server_log=177 history=4 snapshot_last=[tick 158] frozen=0
+1796276409.476601816 restart2+120 S status=[Working fake] ticks_in_checkout=215 ticks_in_server_log=200 history=5 snapshot_last=[tick 167] frozen=0
+1796276410.782722967 restart2+120 E status=[Working claude] ticks_in_checkout=213 ticks_in_server_log=214 history=5 snapshot_last=[tick 164] frozen=0
+1796276412.151200705 restart2+120 B status=[Working fake] ticks_in_checkout=214 ticks_in_server_log=200 history=4 snapshot_last=[tick 163] frozen=0
+1796276413.838068237 restart2+120 BA status=[Working codex] ticks_in_checkout=210 ticks_in_server_log=211 history=4 snapshot_last=[tick 158] frozen=0
+1796276445.164160022 restart2+150 S status=[Working fake] ticks_in_checkout=249 ticks_in_server_log=200 history=6 snapshot_last=[tick 224] frozen=0
+1796276446.793780729 restart2+150 E status=[Working claude] ticks_in_checkout=247 ticks_in_server_log=248 history=6 snapshot_last=[tick 220] frozen=0
+1796276447.978125517 restart2+150 B status=[Working fake] ticks_in_checkout=248 ticks_in_server_log=200 history=5 snapshot_last=[tick 220] frozen=0
+1796276449.259137435 restart2+150 BA status=[Working codex] ticks_in_checkout=244 ticks_in_server_log=244 history=5 snapshot_last=[tick 216] frozen=0
+1796276480.658914167 restart2+180 S status=[Working fake] ticks_in_checkout=283 ticks_in_server_log=200 history=7 snapshot_last=[tick 282] frozen=0
+1796276482.426036393 restart2+180 E status=[Working claude] ticks_in_checkout=281 ticks_in_server_log=281 history=7 snapshot_last=[tick 278] frozen=0
+1796276483.948014163 restart2+180 B status=[Working fake] ticks_in_checkout=281 ticks_in_server_log=200 history=6 snapshot_last=[tick 278] frozen=0
+1796276485.487958621 restart2+180 BA status=[Working codex] ticks_in_checkout=278 ticks_in_server_log=278 history=6 snapshot_last=[tick 273] frozen=0
+1796276516.997138624 restart2+210 S status=[Working fake] ticks_in_checkout=316 ticks_in_server_log=200 history=7 snapshot_last=[tick 282] frozen=0
+1796276523.265520381 restart2+210 E status=[Working claude] ticks_in_checkout=319 ticks_in_server_log=319 history=7 snapshot_last=[tick 278] frozen=0
+1796276524.604594205 restart2+210 B status=[Working fake] ticks_in_checkout=320 ticks_in_server_log=200 history=6 snapshot_last=[tick 278] frozen=0
+1796276525.979836678 restart2+210 BA status=[Working codex] ticks_in_checkout=316 ticks_in_server_log=316 history=6 snapshot_last=[tick 273] frozen=0
+1796276557.044411936 restart2+240 S status=[Working fake] ticks_in_checkout=354 ticks_in_server_log=200 history=8 snapshot_last=[tick 339] frozen=0
+1796276558.447087429 restart2+240 E status=[Working claude] ticks_in_checkout=351 ticks_in_server_log=352 history=8 snapshot_last=[tick 334] frozen=0
+1796276559.939119631 restart2+240 B status=[Working fake] ticks_in_checkout=352 ticks_in_server_log=200 history=7 snapshot_last=[tick 335] frozen=0
+1796276561.082869389 restart2+240 BA status=[Working codex] ticks_in_checkout=349 ticks_in_server_log=349 history=7 snapshot_last=[tick 330] frozen=0
+1796276592.260694318 restart2+270 S status=[Working fake] ticks_in_checkout=387 ticks_in_server_log=200 history=8 snapshot_last=[tick 339] frozen=0
+1796276593.665837446 restart2+270 E status=[Working claude] ticks_in_checkout=384 ticks_in_server_log=384 history=8 snapshot_last=[tick 334] frozen=0
+1796276594.853585379 restart2+270 B status=[Working fake] ticks_in_checkout=385 ticks_in_server_log=200 history=7 snapshot_last=[tick 335] frozen=0
+1796276596.340060250 restart2+270 BA status=[Working codex] ticks_in_checkout=382 ticks_in_server_log=382 history=7 snapshot_last=[tick 330] frozen=0
+1796276627.905529924 restart2+300 S status=[Working fake] ticks_in_checkout=421 ticks_in_server_log=200 history=9 snapshot_last=[tick 396] frozen=0
+1796276629.441762183 restart2+300 E status=[Working claude] ticks_in_checkout=418 ticks_in_server_log=418 history=9 snapshot_last=[tick 391] frozen=0
+1796276630.580490485 restart2+300 B status=[Working fake] ticks_in_checkout=419 ticks_in_server_log=200 history=8 snapshot_last=[tick 392] frozen=0
+1796276631.957760831 restart2+300 BA status=[Working codex] ticks_in_checkout=415 ticks_in_server_log=416 history=8 snapshot_last=[tick 387] frozen=0
+1796276663.404240035 restart2+330 S status=[Working fake] ticks_in_checkout=453 ticks_in_server_log=200 history=10 snapshot_last=[tick 453] frozen=0
+1796276665.274778060 restart2+330 E status=[Working claude] ticks_in_checkout=451 ticks_in_server_log=452 history=10 snapshot_last=[tick 449] frozen=0
+1796276666.432124223 restart2+330 B status=[Working fake] ticks_in_checkout=453 ticks_in_server_log=200 history=9 snapshot_last=[tick 449] frozen=0
+1796276667.826412088 restart2+330 BA status=[Working codex] ticks_in_checkout=450 ticks_in_server_log=450 history=9 snapshot_last=[tick 445] frozen=0
+1796276699.077590125 restart2+360 S status=[Working fake] ticks_in_checkout=480 ticks_in_server_log=196 history=11 snapshot_last=[tick 480] frozen=0
+1796276700.088512827 restart2+360 E status=[Waiting claude] ticks_in_checkout=480 ticks_in_server_log=480 history=11 snapshot_last=[tick 480] frozen=0
+1796276701.126642134 restart2+360 B status=[Completed fake] ticks_in_checkout= ticks_in_server_log=199 history=10 snapshot_last=[tick 480] frozen=
+1796276701.252345852 restart2+360 BA status=[Working codex] ticks_in_checkout=480 ticks_in_server_log=480 history=9 snapshot_last=[tick 445] frozen=0
+1796276732.270361955 restart2+390 S status=[Working fake] ticks_in_checkout=480 ticks_in_server_log=196 history=11 snapshot_last=[tick 480] frozen=0
+1796276733.087975541 restart2+390 E status=[Waiting claude] ticks_in_checkout=480 ticks_in_server_log=480 history=11 snapshot_last=[tick 480] frozen=0
+1796276733.894688769 restart2+390 B status=[Completed fake] ticks_in_checkout= ticks_in_server_log=199 history=10 snapshot_last=[tick 480] frozen=
+1796276733.993329938 restart2+390 BA status=[Working codex] ticks_in_checkout=480 ticks_in_server_log=480 history=10 snapshot_last=[tick 480] frozen=0
+1796276764.805802953 restart2+420 S status=[Working fake] ticks_in_checkout=480 ticks_in_server_log=196 history=11 snapshot_last=[tick 480] frozen=0
+1796276765.641231105 restart2+420 E status=[Waiting claude] ticks_in_checkout=480 ticks_in_server_log=480 history=11 snapshot_last=[tick 480] frozen=0
+1796276766.476758307 restart2+420 B status=[Completed fake] ticks_in_checkout= ticks_in_server_log=199 history=10 snapshot_last=[tick 480] frozen=
+1796276766.594822542 restart2+420 BA status=[Working codex] ticks_in_checkout=480 ticks_in_server_log=480 history=10 snapshot_last=[tick 480] frozen=0
+1796276797.662833375 restart2+450 S status=[Working fake] ticks_in_checkout=480 ticks_in_server_log=196 history=11 snapshot_last=[tick 480] frozen=0
+1796276798.474979694 restart2+450 E status=[Waiting claude] ticks_in_checkout=480 ticks_in_server_log=480 history=11 snapshot_last=[tick 480] frozen=0
+1796276799.200999952 restart2+450 B status=[Completed fake] ticks_in_checkout= ticks_in_server_log=199 history=10 snapshot_last=[tick 480] frozen=
+1796276799.315440213 restart2+450 BA status=[Working codex] ticks_in_checkout=480 ticks_in_server_log=480 history=10 snapshot_last=[tick 480] frozen=0

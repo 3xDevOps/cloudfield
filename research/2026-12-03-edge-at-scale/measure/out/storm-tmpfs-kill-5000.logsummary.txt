@@ -1,0 +1,45 @@
+log: storm-tmpfs-kill-5000.edge.log
+servers enrolled (lines): 6242
+enrollments refused (lines): 17346
+
+per minute: enrolled refused
+04:20 1410 0
+04:21 3590 0
+04:22 1094 2590
+04:23 110 10137
+04:24 27 1752
+04:25 11 2867
+
+refusal reasons (server ids and addresses removed):
+  12387 "relay: claim state of <id>: edgestore: read block of server <id>: context deadline exceeded"
+   4929 "relay: claim state of <id>: edgestore: enroll server: context deadline exceeded"
+     26 "relay: send to server <id>: failed to write msg: failed to write frame: failed to flush: write tcp <addr>: write: broken pipe"
+      3 "relay: send to server <id>: failed to write msg: use of closed network connection"
+      1 "relay: send challenge: failed to write msg: failed to write frame: failed to flush: write tcp <addr>: write: broken pipe"
+
+goroutine dump: 13533 goroutines; frames by count:
+  11742 github.com/3xDevOps/cloudfield/internal/edge/service.(*Service).Handler.func3
+  11742 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveControl-fm
+  11742 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).serveControl
+  10500 github.com/3xDevOps/cloudfield/internal/edge/relay.(*Relay).enroll
+  10498 github.com/3xDevOps/cloudfield/internal/edge/service.relayDirectory.Enroll
+  10498 github.com/3xDevOps/cloudfield/internal/edge/service.(*Service).ServerConnected
+  10364 database/sql.(*DB).retry
+  10169 modernc.org/sqlite/lib._sqlite3BtreeBeginTrans
+  10169 modernc.org/sqlite/lib._btreeBeginTrans
+  10042 database/sql.withLock
+  10027 modernc.org/sqlite/lib._unixShmLock
+  10027 modernc.org/sqlite/lib._sqlite3OsShmLock
+   9916 modernc.org/sqlite/lib._sqlite3VdbeExec
+   9916 modernc.org/sqlite/lib._sqlite3Step
+   9916 modernc.org/sqlite/lib.Xsqlite3_step
+   9808 github.com/3xDevOps/cloudfield/internal/edge/store.(*Store).EnrollServer
+   9808 database/sql.(*DB).exec
+   9808 database/sql.(*DB).ExecContext.func1
+   9808 database/sql.(*DB).ExecContext
+   9790 database/sql.(*DB).execDC
+   9702 database/sql.ctxDriverExec
+   9702 database/sql.(*DB).execDC.func2()
+   9516 modernc.org/sqlite/lib._pthreadMutexEnter
+   9516 modernc.org/sqlite/lib.Xsqlite3_mutex_enter
+   5057 modernc.org/sqlite/lib._walTryBeginRead

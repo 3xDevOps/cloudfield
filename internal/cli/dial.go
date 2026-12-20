@@ -1,0 +1,251 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
+
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
+)
+
+// ClientBanner is the SSH banner of every Aether client. The server reads
+// the version and build from it to refuse a client older than its release.
+func ClientBanner() string { return "SSH-2.0-Aether " + selfupdate.BannerVersion(selfupdate.Running()) }
+
+const dialTimeout = 10 * time.Second
+
+// Conn is a live SSH connection to an aether-server.
+type Conn struct {
+	client *ssh.Client
+	cfg    Config
+	// hostKey is the key the handshake checked against known_hosts. A link
+	// with a server id records none: it accepts only the key deriving the id.
+	hostKey ssh.PublicKey
+
+	endOnce sync.Once
+	end     chan struct{}
+	// endErr is why the connection ended, set before end closes.
+	endErr error
+}
+
+// Dial connects to the server of cfg: a link with a server id through
+// DialLinked, and a link by address alone with the tailnet login the
+// server reads from the connection, verifying the host against
+// known_hosts (TOFU on first contact).
+func Dial(cfg Config) (*Conn, error) {
+	return DialContext(context.Background(), cfg)
+}
+
+// DialContext is Dial ended by ctx: cancelling it closes the connection
+// mid-handshake.
+func DialContext(ctx context.Context, cfg Config) (*Conn, error) {
+	if cfg.ServerID != "" {
+		client, err := DialLinked(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		return &Conn{client: client, cfg: cfg}, nil
+	}
+	if cfg.Addr == "" {
+		return nil, errors.New("cli: server address required")
+	}
+	cb, err := hostKeyCallback(cfg.knownHostsPath())
+	if err != nil {
+		return nil, err
+	}
+	var (
+		hostKey ssh.PublicKey
+		signIn  AddressSignIn
+	)
+	conf := &ssh.ClientConfig{
+		User: cfg.user(),
+		HostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+			hostKey = key
+			return cb(hostname, remote, key)
+		},
+		BannerCallback: signIn.Banner,
+		Timeout:        dialTimeout,
+	}
+	nc, err := (&net.Dialer{Timeout: dialTimeout, Control: dialControl}).DialContext(ctx, "tcp", cfg.Addr)
+	if err != nil {
+		return nil, fmt.Errorf("cli: dial %s: %w", cfg.Addr, err)
+	}
+	cc, chans, reqs, err := handshake(ctx, nc, cfg.Addr, conf)
+	if err != nil {
+		_ = nc.Close()
+		return nil, signIn.Explain(fmt.Errorf("cli: ssh handshake with %s: %w", cfg.Addr, err))
+	}
+	return &Conn{client: ssh.NewClient(cc, chans, reqs), cfg: cfg, hostKey: hostKey}, nil
+}
+
+// AddressSignIn collects what a server says while a link by address signs
+// in, so a failed handshake can be explained with it.
+type AddressSignIn struct{ said []string }
+
+// Banner is the ssh.ClientConfig BannerCallback.
+func (a *AddressSignIn) Banner(message string) error {
+	a.said = append(a.said, bannerLines(message)...)
+	return nil
+}
+
+// Explain adds to err, a failed handshake, what the server said and, for a
+// refused sign-in, how to sign in instead.
+func (a *AddressSignIn) Explain(err error) error {
+	if len(a.said) > 0 {
+		err = &refusalError{err: err, said: a.said}
+	}
+	// x/crypto/ssh gives a refused sign-in no type, only this text.
+	if strings.Contains(err.Error(), "unable to authenticate") {
+		name := SelfCommand()
+		err = fmt.Errorf("%w\na link by address signs in with your tailnet login alone; to sign in with GitHub instead, run %s login, then %s servers", err, name, name)
+	}
+	return err
+}
+
+// handshake runs the SSH handshake over nc until ctx ends, which closes nc.
+// The connection it returns remembers when nc last delivered bytes.
+func handshake(ctx context.Context, nc net.Conn, addr string, conf *ssh.ClientConfig) (ssh.Conn, <-chan ssh.NewChannel, <-chan *ssh.Request, error) {
+	stop := context.AfterFunc(ctx, func() { _ = nc.Close() })
+	read := &readClock{Conn: nc}
+	conf.ClientVersion = ClientBanner()
+	cc, chans, reqs, err := ssh.NewClientConn(read, addr, conf)
+	if !stop() {
+		if err == nil {
+			_ = cc.Close()
+		}
+		return nil, nil, nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return &clockedConn{Conn: cc, read: read}, chans, reqs, nil
+}
+
+type readClock struct {
+	net.Conn
+	last atomic.Int64
+}
+
+func (r *readClock) Read(p []byte) (int, error) {
+	n, err := r.Conn.Read(p)
+	if n > 0 {
+		r.last.Store(time.Now().UnixNano())
+	}
+	return n, err
+}
+
+type clockedConn struct {
+	ssh.Conn
+	read *readClock
+}
+
+// LastRead is when the server last sent anything on the connection: a
+// keepalive reply or any channel's data. A busy connection on a slow link
+// keeps delivering bytes while a keepalive reply queues behind them.
+func (c *Conn) LastRead() time.Time {
+	clocked, ok := c.client.Conn.(*clockedConn)
+	if !ok {
+		return time.Time{}
+	}
+	return time.Unix(0, clocked.read.last.Load())
+}
+
+// Ping waits for the server to answer a keepalive until ctx ends. A
+// connection whose network went away without a reset never answers, and
+// every channel opened on it waits as long; the caller closes it.
+func (c *Conn) Ping(ctx context.Context) error {
+	answered := make(chan error, 1)
+	go func() {
+		_, _, err := c.client.SendRequest("keepalive@openssh.com", true, nil)
+		answered <- err
+	}()
+	select {
+	case err := <-answered:
+		return err
+	case <-ctx.Done():
+		return fmt.Errorf("cli: keepalive unanswered: %w", ctx.Err())
+	}
+}
+
+// Close tears down the SSH connection.
+func (c *Conn) Close() error { return c.client.Close() }
+
+// ended closes once the SSH connection has ended.
+func (c *Conn) ended() <-chan struct{} {
+	c.endOnce.Do(func() {
+		c.end = make(chan struct{})
+		go func() {
+			c.endErr = c.client.Wait()
+			close(c.end)
+		}()
+	})
+	return c.end
+}
+
+func hostKeyCallback(path string) (ssh.HostKeyCallback, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("cli: known_hosts dir: %w", err)
+	}
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			return nil, fmt.Errorf("cli: create known_hosts: %w", err)
+		}
+	}
+	cb, err := knownhosts.New(path)
+	if err != nil {
+		return nil, fmt.Errorf("cli: known_hosts: %w", err)
+	}
+	return func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+		err := cb(hostname, remote, key)
+		if err == nil {
+			return nil
+		}
+		var ke *knownhosts.KeyError
+		if !errors.As(err, &ke) {
+			return err
+		}
+		if len(ke.Want) == 0 {
+			return appendKnownHost(path, hostname, remote, key)
+		}
+		hosts := []string{knownhosts.Normalize(hostname)}
+		if remote != nil && knownhosts.Normalize(remote.String()) != hosts[0] {
+			hosts = append(hosts, knownhosts.Normalize(remote.String()))
+		}
+		fixes := make([]string, len(hosts))
+		for i, host := range hosts {
+			fixes[i] = "ssh-keygen -R " + shellquote.Quote(host) + " -f " + shellquote.Quote(path)
+		}
+		return fmt.Errorf("%w: the server's host key is not the one %s holds for it. If the server was reinstalled, remove the old key with %s, then link again; otherwise do not connect",
+			err, path, strings.Join(fixes, " and "))
+	}, nil
+}
+
+func appendKnownHost(path, hostname string, remote net.Addr, key ssh.PublicKey) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("cli: update known_hosts: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	addrs := []string{hostname}
+	if remote != nil {
+		addrs = append(addrs, remote.String())
+	}
+	line := knownhosts.Line(addrs, key)
+	if _, err := fmt.Fprintln(f, line); err != nil {
+		return fmt.Errorf("cli: update known_hosts: %w", err)
+	}
+	fmt.Fprintf(os.Stderr, "cloudfield: trusting new host %s (%s) - added to %s\n",
+		hostname, ssh.FingerprintSHA256(key), path)
+	return nil
+}

@@ -1,0 +1,233 @@
+== before 1796274504.815200843
+-- S
+run        run-438v3sjmab
+status     Working
+state      running
+agent      fake
+mode       standard
+-- E
+run        run-e376d71xbq
+status     Working
+state      running
+agent      claude
+mode       enhanced
+-- B
+run        run-y73pyg7dmv
+status     Working
+state      running
+agent      fake
+mode       background
+-- BA
+run        run-p6f10edfyj
+status     Working
+state      running
+agent      codex
+mode       background
+== thaw+20 1796274827.221481844
+-- S
+run        run-438v3sjmab
+status     Working
+state      running
+agent      fake
+mode       standard
+-- E
+run        run-e376d71xbq
+status     Disconnected
+reason     enhanced session failed: reattach to the agent's keeper: recover the keeper exec: runtime: managed exe ... on error: desc = "transport: Error while dialing: vsock connect to port 1024: read unix @->/var/lib/aether/vm/run-e376d71xbq/vsock.sock: i/o timeout"
+state      needs-attention
+agent      claude
+mode       enhanced
+run-e376d71xbq disconnected: Enhanced could not start: reattach to the agent's keeper: recover the keeper exec: runtime: managed exe ... on error: desc = "transport: Error while dialing: vsock connect to port 1024: read unix @->/var/lib/aether/vm/run-e376d71xbq/vsock.sock: i/o timeout"
+  since 2026-12-03T05:09:46.314140268Z
+  open the session in the Cloudfield dashboard
+-- B
+run        run-y73pyg7dmv
+status     Working
+state      running
+agent      fake
+mode       background
+-- BA
+run        run-p6f10edfyj
+status     Working
+state      running
+agent      codex
+mode       background
+== thaw+80 1796274909.343510219
+-- S
+run        run-438v3sjmab
+status     Working
+state      running
+agent      fake
+mode       standard
+-- E
+run        run-e376d71xbq
+status     Disconnected
+reason     enhanced session failed: reattach to the agent's keeper: recover the keeper exec: runtime: managed exe ... on error: desc = "transport: Error while dialing: vsock connect to port 1024: read unix @->/var/lib/aether/vm/run-e376d71xbq/vsock.sock: i/o timeout"
+state      needs-attention
+agent      claude
+mode       enhanced
+run-e376d71xbq disconnected: Enhanced could not start: reattach to the agent's keeper: recover the keeper exec: runtime: managed exe ... on error: desc = "transport: Error while dialing: vsock connect to port 1024: read unix @->/var/lib/aether/vm/run-e376d71xbq/vsock.sock: i/o timeout"
+  since 2026-12-03T05:09:46.314140268Z
+  open the session in the Cloudfield dashboard
+-- B
+run        run-y73pyg7dmv
+status     Working
+state      running
+agent      fake
+mode       background
+-- BA
+run        run-p6f10edfyj
+status     Working
+state      running
+agent      codex
+mode       background
+== thaw+140 1796274971.178187940
+-- S
+run        run-438v3sjmab
+status     Working
+state      running
+agent      fake
+mode       standard
+-- E
+run        run-e376d71xbq
+status     Disconnected
+reason     enhanced session failed: reattach to the agent's keeper: recover the keeper exec: runtime: managed exe ... on error: desc = "transport: Error while dialing: vsock connect to port 1024: read unix @->/var/lib/aether/vm/run-e376d71xbq/vsock.sock: i/o timeout"
+state      needs-attention
+agent      claude
+mode       enhanced
+run-e376d71xbq disconnected: Enhanced could not start: reattach to the agent's keeper: recover the keeper exec: runtime: managed exe ... on error: desc = "transport: Error while dialing: vsock connect to port 1024: read unix @->/var/lib/aether/vm/run-e376d71xbq/vsock.sock: i/o timeout"
+  since 2026-12-03T05:09:46.314140268Z
+  open the session in the Cloudfield dashboard
+-- B
+run        run-y73pyg7dmv
+status     Completed
+reason     agent exited; results committed
+state      completed
+agent      fake
+mode       background
+-- BA
+run        run-p6f10edfyj
+status     Working
+state      running
+agent      codex
+mode       background
+== thaw+200 1796275032.513212459
+-- S
+run        run-438v3sjmab
+status     Working
+state      running
+agent      fake
+mode       standard
+-- E
+run        run-e376d71xbq
+status     Disconnected
+reason     enhanced session failed: reattach to the agent's keeper: recover the keeper exec: runtime: managed exe ... on error: desc = "transport: Error while dialing: vsock connect to port 1024: read unix @->/var/lib/aether/vm/run-e376d71xbq/vsock.sock: i/o timeout"
+state      needs-attention
+agent      claude
+mode       enhanced
+run-e376d71xbq disconnected: Enhanced could not start: reattach to the agent's keeper: recover the keeper exec: runtime: managed exe ... on error: desc = "transport: Error while dialing: vsock connect to port 1024: read unix @->/var/lib/aether/vm/run-e376d71xbq/vsock.sock: i/o timeout"
+  since 2026-12-03T05:09:46.314140268Z
+  open the session in the Cloudfield dashboard
+-- B
+run        run-y73pyg7dmv
+status     Completed
+reason     agent exited; results committed
+state      completed
+agent      fake
+mode       background
+-- BA
+run        run-p6f10edfyj
+status     Working
+state      running
+agent      codex
+mode       background
+== thaw+260 1796275093.905181423
+-- S
+run        run-438v3sjmab
+status     Working
+state      running
+agent      fake
+mode       standard
+-- E
+run        run-e376d71xbq
+status     Disconnected
+reason     enhanced session failed: reattach to the agent's keeper: recover the keeper exec: runtime: managed exe ... on error: desc = "transport: Error while dialing: vsock connect to port 1024: read unix @->/var/lib/aether/vm/run-e376d71xbq/vsock.sock: i/o timeout"
+state      needs-attention
+agent      claude
+mode       enhanced
+run-e376d71xbq disconnected: Enhanced could not start: reattach to the agent's keeper: recover the keeper exec: runtime: managed exe ... on error: desc = "transport: Error while dialing: vsock connect to port 1024: read unix @->/var/lib/aether/vm/run-e376d71xbq/vsock.sock: i/o timeout"
+  since 2026-12-03T05:09:46.314140268Z
+  open the session in the Cloudfield dashboard
+-- B
+run        run-y73pyg7dmv
+status     Completed
+reason     agent exited; results committed
+state      completed
+agent      fake
+mode       background
+-- BA
+run        run-p6f10edfyj
+status     Working
+state      running
+agent      codex
+mode       background
+== thaw+320 1796275155.130226734
+-- S
+run        run-438v3sjmab
+status     Working
+state      running
+agent      fake
+mode       standard
+-- E
+run        run-e376d71xbq
+status     Disconnected
+reason     enhanced session failed: reattach to the agent's keeper: recover the keeper exec: runtime: managed exe ... on error: desc = "transport: Error while dialing: vsock connect to port 1024: read unix @->/var/lib/aether/vm/run-e376d71xbq/vsock.sock: i/o timeout"
+state      needs-attention
+agent      claude
+mode       enhanced
+run-e376d71xbq disconnected: Enhanced could not start: reattach to the agent's keeper: recover the keeper exec: runtime: managed exe ... on error: desc = "transport: Error while dialing: vsock connect to port 1024: read unix @->/var/lib/aether/vm/run-e376d71xbq/vsock.sock: i/o timeout"
+  since 2026-12-03T05:09:46.314140268Z
+  open the session in the Cloudfield dashboard
+-- B
+run        run-y73pyg7dmv
+status     Completed
+reason     agent exited; results committed
+state      completed
+agent      fake
+mode       background
+-- BA
+run        run-p6f10edfyj
+status     Working
+state      running
+agent      codex
+mode       background
+== thaw+380 1796275216.543342008
+-- S
+run        run-438v3sjmab
+status     Working
+state      running
+agent      fake
+mode       standard
+-- E
+run        run-e376d71xbq
+status     Disconnected
+reason     enhanced session failed: reattach to the agent's keeper: recover the keeper exec: runtime: managed exe ... on error: desc = "transport: Error while dialing: vsock connect to port 1024: read unix @->/var/lib/aether/vm/run-e376d71xbq/vsock.sock: i/o timeout"
+state      needs-attention
+agent      claude
+mode       enhanced
+run-e376d71xbq disconnected: Enhanced could not start: reattach to the agent's keeper: recover the keeper exec: runtime: managed exe ... on error: desc = "transport: Error while dialing: vsock connect to port 1024: read unix @->/var/lib/aether/vm/run-e376d71xbq/vsock.sock: i/o timeout"
+  since 2026-12-03T05:09:46.314140268Z
+  open the session in the Cloudfield dashboard
+-- B
+run        run-y73pyg7dmv
+status     Completed
+reason     agent exited; results committed
+state      completed
+agent      fake
+mode       background
+-- BA
+run        run-p6f10edfyj
+status     Working
+state      running
+agent      codex
+mode       background

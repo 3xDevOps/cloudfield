@@ -1,0 +1,44 @@
+File: edgescale-prof
+Build ID: e991ea00fed9f8a6bcec4a60ece52330c9daa6f8
+Type: cpu
+Time: 2026-12-03 04:12:27 UTC
+Duration: 30.29s, Total samples = 9.35s (30.87%)
+Showing nodes accounting for 5.36s, 57.33% of 9.35s total
+Dropped 574 nodes (cum <= 0.05s)
+Showing top 35 nodes out of 425
+      flat  flat%   sum%        cum   cum%
+     1.38s 14.76% 14.76%      1.38s 14.76%  internal/runtime/syscall/linux.Syscall6
+     0.97s 10.37% 25.13%      0.97s 10.37%  runtime.futex
+     0.96s 10.27% 35.40%      0.96s 10.27%  runtime.asyncPreempt
+     0.13s  1.39% 36.79%      0.64s  6.84%  runtime.mallocgc
+     0.11s  1.18% 37.97%      0.11s  1.18%  runtime.(*randomOrder).start (inline)
+     0.10s  1.07% 39.04%      0.10s  1.07%  runtime.getGCMask (inline)
+     0.09s  0.96% 40.00%      0.13s  1.39%  runtime.(*mcache).prepareForSweep
+     0.09s  0.96% 40.96%      0.09s  0.96%  runtime.tryDeferToSpanScan
+     0.09s  0.96% 41.93%      0.09s  0.96%  runtime.usleep
+     0.08s  0.86% 42.78%      0.09s  0.96%  runtime.(*limiterEvent).stop
+     0.08s  0.86% 43.64%      0.14s  1.50%  runtime.(*stkframe).getStackMap
+     0.08s  0.86% 44.49%      0.08s  0.86%  runtime.lock2
+     0.07s  0.75% 45.24%      0.07s  0.75%  modernc.org/memory.(*Allocator).UintptrMalloc
+     0.07s  0.75% 45.99%      0.07s  0.75%  runtime.mallocgcTinySC2
+     0.06s  0.64% 46.63%      1.42s 15.19%  modernc.org/sqlite/lib._yy_reduce
+     0.06s  0.64% 47.27%      0.06s  0.64%  runtime.(*gcControllerState).releaseNextGCMarkWorker
+     0.06s  0.64% 47.91%      0.06s  0.64%  runtime.(*listHeadManual).pop
+     0.06s  0.64% 48.56%      0.07s  0.75%  runtime.casgstatus
+     0.06s  0.64% 49.20%      0.24s  2.57%  runtime.exitsyscall
+     0.06s  0.64% 49.84%      0.06s  0.64%  runtime.memmove
+     0.06s  0.64% 50.48%      0.06s  0.64%  runtime.procyieldAsm
+     0.06s  0.64% 51.12%      0.06s  0.64%  runtime.xRegSave
+     0.05s  0.53% 51.66%      0.05s  0.53%  runtime.(*timers).wakeTime (inline)
+     0.05s  0.53% 52.19%      0.05s  0.53%  runtime.findfunc
+     0.05s  0.53% 52.73%      0.73s  7.81%  runtime.futexwakeup
+     0.05s  0.53% 53.26%      0.09s  0.96%  runtime.scanObject
+     0.05s  0.53% 53.80%      1.49s 15.94%  runtime.schedule
+     0.05s  0.53% 54.33%      0.05s  0.53%  runtime.write1
+     0.04s  0.43% 54.76%      0.32s  3.42%  modernc.org/libc.(*TLS).Alloc
+     0.04s  0.43% 55.19%      0.07s  0.75%  modernc.org/sqlite/lib._sqlite3FunctionSearch
+     0.04s  0.43% 55.61%      0.07s  0.75%  modernc.org/sqlite/lib._yy_find_shift_action
+     0.04s  0.43% 56.04%      1.20s 12.83%  runtime.findRunnable
+     0.04s  0.43% 56.47%      0.11s  1.18%  runtime.makechan
+     0.04s  0.43% 56.90%      0.29s  3.10%  runtime.makeslice
+     0.04s  0.43% 57.33%      0.06s  0.64%  runtime.mallocgcSmallNoScanSC6

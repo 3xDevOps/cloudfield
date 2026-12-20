@@ -1,0 +1,20 @@
+== storm -name storm-tmpfs-kill-1000 -n 1000 -mode kill -runs 3 -data-root /dev/shm
+== storm -name storm-tmpfs-kill-3000 -n 3000 -mode kill -runs 2 -data-root /dev/shm
+== storm -name storm-tmpfs-kill-5000 -n 5000 -mode kill -runs 2 -data-root /dev/shm
+== storm -name storm-tmpfs-drain-3000 -n 3000 -mode drain -runs 2 -data-root /dev/shm
+== storm -name storm-ext4-kill-300 -n 300 -mode kill -runs 2 -ramp 40
+== storm -name storm-ext4-kill-1000 -n 1000 -mode kill -runs 2 -ramp 40
+== storm -name storm-ext4-drain-1000 -n 1000 -mode drain -runs 2 -ramp 40
+== done
+== storm -name storm-tmpfs-kill-2000 -procs 2 -cpus 6,7 -n 2000 -mode kill -runs 3 -data-root /dev/shm
+== storm -name storm-tmpfs-kill-3000-again -procs 2 -cpus 6,7 -n 3000 -mode kill -runs 3 -data-root /dev/shm
+== enroll -name enroll-ext4-record -record -procs 2 -cpus 6,7 -n 300 -conc 16 -runs 3
+edgescale: server 14: read ready: failed to get reader: received close frame: status = StatusPolicyViolation and reason = "relay: claim state of lzipkzthvul5s3stj5oeysafoy: edgestore: enroll server: database is locked (5) (SQLITE_BUSY)"
+FAILED: enroll -name enroll-ext4-record -record -procs 2 -cpus 6,7 -n 300 -conc 16 -runs 3
+== enroll -name enroll-tmpfs-record -record -procs 2 -cpus 6,7 -n 5000 -conc 256 -runs 3 -data-root /dev/shm
+edgescale: server 27: read ready: failed to get reader: context deadline exceeded
+FAILED: enroll -name enroll-tmpfs-record -record -procs 2 -cpus 6,7 -n 5000 -conc 256 -runs 3 -data-root /dev/shm
+== storm -name storm-ext4-kill-300-record -procs 2 -cpus 6,7 -record -n 300 -mode kill -runs 2 -ramp 20
+== storm -name storm-ext4-kill-1000-record -procs 2 -cpus 6,7 -record -n 1000 -mode kill -runs 1 -ramp 20
+== storm -name storm-tmpfs-kill-3000-record -procs 2 -cpus 6,7 -record -n 3000 -mode kill -runs 2 -data-root /dev/shm
+== done 2

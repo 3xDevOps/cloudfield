@@ -1,0 +1,653 @@
+280313 04:52:21.326695 openat(AT_FDCWD</home/cf/a3/proj>, "/etc/ld.so.cache", O_RDONLY|O_CLOEXEC) = 3</etc/ld.so.cache>
+280313 04:52:21.327019 close(3</etc/ld.so.cache>) = 0
+280313 04:52:21.327113 openat(AT_FDCWD</home/cf/a3/proj>, "/lib/x86_64-linux-gnu/libc.so.6", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libc.so.6>
+280313 04:52:21.328058 close(3</usr/lib/x86_64-linux-gnu/libc.so.6>) = 0
+280313 04:52:21.328151 openat(AT_FDCWD</home/cf/a3/proj>, "/lib/x86_64-linux-gnu/libpthread.so.0", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libpthread.so.0>
+280313 04:52:21.328773 close(3</usr/lib/x86_64-linux-gnu/libpthread.so.0>) = 0
+280313 04:52:21.328866 openat(AT_FDCWD</home/cf/a3/proj>, "/lib/x86_64-linux-gnu/libdl.so.2", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libdl.so.2>
+280313 04:52:21.329496 close(3</usr/lib/x86_64-linux-gnu/libdl.so.2>) = 0
+280313 04:52:21.329586 openat(AT_FDCWD</home/cf/a3/proj>, "/lib/x86_64-linux-gnu/libm.so.6", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libm.so.6>
+280313 04:52:21.330207 close(3</usr/lib/x86_64-linux-gnu/libm.so.6>) = 0
+280313 04:52:21.331657 open("/proc/sys/vm/overcommit_memory", O_RDONLY) = 3</proc/sys/vm/overcommit_memory>
+280313 04:52:21.331841 close(3</proc/sys/vm/overcommit_memory>) = 0
+280313 04:52:21.331932 open("/sys/kernel/mm/transparent_hugepage/enabled", O_RDONLY) = 3</sys/kernel/mm/transparent_hugepage/enabled>
+280313 04:52:21.332117 close(3</sys/kernel/mm/transparent_hugepage/enabled>) = 0
+280313 04:52:21.334401 fcntl(0</dev/null>, F_DUPFD_CLOEXEC, 1023) = 1023</dev/null>
+280313 04:52:21.334501 close(1023</dev/null>) = 0
+280313 04:52:21.334836 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/maps", O_RDONLY|O_CLOEXEC) = 3</proc/280313/maps>
+280313 04:52:21.335482 close(3</proc/280313/maps>) = 0
+280313 04:52:21.347645 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/sys/vm/mmap_min_addr", O_RDONLY) = 3</proc/sys/vm/mmap_min_addr>
+280313 04:52:21.347917 close(3</proc/sys/vm/mmap_min_addr>) = 0
+280313 04:52:21.348273 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/maps", O_RDONLY|O_CLOEXEC) = 3</proc/280313/maps>
+280313 04:52:21.348885 close(3</proc/280313/maps>) = 0
+280313 04:52:21.349584 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/devices/system/cpu/online", O_RDONLY|O_CLOEXEC) = 3</sys/devices/system/cpu/online>
+280313 04:52:21.349766 close(3</sys/devices/system/cpu/online>) = 0
+280313 04:52:21.349943 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/cgroup", O_RDONLY|O_CLOEXEC) = 3</proc/280313/cgroup>
+280313 04:52:21.350128 close(3</proc/280313/cgroup>) = 0
+280313 04:52:21.350219 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/user.slice/user-1000.slice/session-1199.scope/cpu.max", O_RDONLY|O_CLOEXEC) = 3</sys/fs/cgroup/user.slice/user-1000.slice/session-1199.scope/cpu.max>
+280313 04:52:21.350406 close(3</sys/fs/cgroup/user.slice/user-1000.slice/session-1199.scope/cpu.max>) = 0
+280313 04:52:21.350495 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/user.slice/user-1000.slice/cpu.max", O_RDONLY|O_CLOEXEC) = 3</sys/fs/cgroup/user.slice/user-1000.slice/cpu.max>
+280313 04:52:21.350675 close(3</sys/fs/cgroup/user.slice/user-1000.slice/cpu.max>) = 0
+280313 04:52:21.350765 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/user.slice/cpu.max", O_RDONLY|O_CLOEXEC) = 3</sys/fs/cgroup/user.slice/cpu.max>
+280313 04:52:21.350945 close(3</sys/fs/cgroup/user.slice/cpu.max>) = 0
+280313 04:52:21.351032 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/cpu.max", O_RDONLY|O_CLOEXEC) = -1 ENOENT (No such file or directory)
+280313 04:52:21.354091 openat(AT_FDCWD</home/cf/a3/proj>, "/etc/localtime", O_RDONLY|O_CLOEXEC) = 5</usr/share/zoneinfo/Etc/UTC>
+280313 04:52:21.354528 close(5</usr/share/zoneinfo/Etc/UTC>) = 0
+280313 04:52:21.354679 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/cgroup", O_RDONLY|O_CLOEXEC) = 5</proc/280313/cgroup>
+280313 04:52:21.354828 close(5</proc/280313/cgroup>) = 0
+280313 04:52:21.354904 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/user.slice/user-1000.slice/session-1199.scope/memory.max", O_RDONLY|O_CLOEXEC) = 5</sys/fs/cgroup/user.slice/user-1000.slice/session-1199.scope/memory.max>
+280313 04:52:21.355057 close(5</sys/fs/cgroup/user.slice/user-1000.slice/session-1199.scope/memory.max>) = 0
+280313 04:52:21.355134 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/user.slice/user-1000.slice/session-1199.scope/memory.high", O_RDONLY|O_CLOEXEC) = 5</sys/fs/cgroup/user.slice/user-1000.slice/session-1199.scope/memory.high>
+280313 04:52:21.355270 close(5</sys/fs/cgroup/user.slice/user-1000.slice/session-1199.scope/memory.high>) = 0
+280313 04:52:21.355345 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/user.slice/user-1000.slice/memory.max", O_RDONLY|O_CLOEXEC) = 5</sys/fs/cgroup/user.slice/user-1000.slice/memory.max>
+280313 04:52:21.355495 close(5</sys/fs/cgroup/user.slice/user-1000.slice/memory.max>) = 0
+280313 04:52:21.355570 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/user.slice/user-1000.slice/memory.high", O_RDONLY|O_CLOEXEC) = 5</sys/fs/cgroup/user.slice/user-1000.slice/memory.high>
+280313 04:52:21.355718 close(5</sys/fs/cgroup/user.slice/user-1000.slice/memory.high>) = 0
+280313 04:52:21.355793 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/user.slice/memory.max", O_RDONLY|O_CLOEXEC) = 5</sys/fs/cgroup/user.slice/memory.max>
+280313 04:52:21.355941 close(5</sys/fs/cgroup/user.slice/memory.max>) = 0
+280313 04:52:21.356017 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/user.slice/memory.high", O_RDONLY|O_CLOEXEC) = 5</sys/fs/cgroup/user.slice/memory.high>
+280313 04:52:21.356166 close(5</sys/fs/cgroup/user.slice/memory.high>) = 0
+280313 04:52:21.356243 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/memory.max", O_RDONLY|O_CLOEXEC) = -1 ENOENT (No such file or directory)
+280313 04:52:21.356324 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/fs/cgroup/memory.high", O_RDONLY|O_CLOEXEC) = -1 ENOENT (No such file or directory)
+280313 04:52:21.358247 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 5</proc/280313/statm>
+280313 04:52:21.358474 close(5</proc/280313/statm>) = 0
+280313 04:52:21.467841 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 5</proc/280313/statm>
+280313 04:52:21.468081 close(5</proc/280313/statm>) = 0
+280313 04:52:21.470905 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 5</proc/280313/statm>
+280313 04:52:21.471111 close(5</proc/280313/statm>) = 0
+280313 04:52:21.473091 openat(AT_FDCWD</home/cf/a3/proj>, "/sys/devices/system/cpu/online", O_RDONLY|O_CLOEXEC) = 5</sys/devices/system/cpu/online>
+280313 04:52:21.473284 close(5</sys/devices/system/cpu/online>) = 0
+280313 04:52:21.480619 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 5</proc/280313/statm>
+280313 04:52:21.480845 close(5</proc/280313/statm>) = 0
+280313 04:52:21.497948 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 5</proc/280313/statm>
+280313 04:52:21.498176 close(5</proc/280313/statm>) = 0
+280313 04:52:21.521448 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 5</proc/280313/statm>
+280313 04:52:21.521672 close(5</proc/280313/statm>) = 0
+280313 04:52:21.524891 fcntl(1</home/cf/a3/out/o6-logout.out>, F_DUPFD_CLOEXEC, 0) = 5</home/cf/a3/out/o6-logout.out>
+280313 04:52:21.525084 fcntl(5</home/cf/a3/out/o6-logout.out>, F_GETFL) = 0x8001 (flags O_WRONLY|O_LARGEFILE)
+280313 04:52:21.525159 fcntl(5</home/cf/a3/out/o6-logout.out>, F_GETFL) = 0x8001 (flags O_WRONLY|O_LARGEFILE)
+280313 04:52:21.525233 fcntl(5</home/cf/a3/out/o6-logout.out>, F_SETFL, O_WRONLY|O_NONBLOCK|O_LARGEFILE) = 0
+280313 04:52:21.544816 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/280313/statm>
+280313 04:52:21.545013 close(6</proc/280313/statm>) = 0
+280313 04:52:21.551988 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/280313/statm>
+280313 04:52:21.552227 close(6</proc/280313/statm>) = 0
+280313 04:52:21.556849 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/280313/statm>
+280313 04:52:21.557046 close(6</proc/280313/statm>) = 0
+280313 04:52:21.564711 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/280313/statm>
+280313 04:52:21.564941 close(6</proc/280313/statm>) = 0
+280313 04:52:21.573303 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/280313/statm>
+280313 04:52:21.573538 close(6</proc/280313/statm>) = 0
+280319 04:52:21.578742 mkdir("/home/cf/a3/home-opencode/.local/share/opencode", 0777) = -1 EEXIST (File exists)
+280319 04:52:21.578840 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280319 04:52:21.578900 mkdir("/home/cf/a3/home-opencode/.local/share/opencode/repos", 0777) = -1 EEXIST (File exists)
+280319 04:52:21.578966 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280319 04:52:21.579017 mkdir("/home/cf/a3/home-opencode/.cache/opencode/bin", 0777) = -1 EEXIST (File exists)
+280319 04:52:21.579118 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280319 04:52:21.579165 mkdir("/home/cf/a3/home-opencode/.local/share/opencode/log", 0777) = -1 EEXIST (File exists)
+280319 04:52:21.579234 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280319 04:52:21.579280 mkdir("/tmp/opencode", 0777) = -1 EEXIST (File exists)
+280319 04:52:21.579355 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280319 04:52:21.579394 mkdir("/home/cf/a3/home-opencode/.config/opencode", 0777) = -1 EEXIST (File exists)
+280319 04:52:21.579476 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280320 04:52:21.579628 mkdir("/home/cf/a3/home-opencode/.local/state/opencode", 0777) = -1 EEXIST (File exists)
+280320 04:52:21.579735 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280313 04:52:21.579800 openat(AT_FDCWD</home/cf/a3/proj>, "/", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = 6</>
+280313 04:52:21.579932 openat(AT_FDCWD</home/cf/a3/proj>, "/home/", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = 7</home>
+280313 04:52:21.580031 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = 8</home/cf>
+280313 04:52:21.580133 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = 9</home/cf/a3>
+280313 04:52:21.580245 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/proj", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = 10</home/cf/a3/proj>
+280313 04:52:21.580480 close(6</>)      = 0
+280313 04:52:21.580593 close(7</home>)  = 0
+280313 04:52:21.580680 close(8</home/cf>) = 0
+280313 04:52:21.580766 close(9</home/cf/a3>) = 0
+280313 04:52:21.580855 close(10</home/cf/a3/proj>) = 0
+280313 04:52:21.584439 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/280313/statm>
+280313 04:52:21.584715 close(6</proc/280313/statm>) = 0
+280313 04:52:21.585797 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/version", O_RDONLY|O_NOCTTY|O_LARGEFILE|O_CLOEXEC) = 6</proc/version>
+280313 04:52:21.586019 close(6</proc/version>) = 0
+280313 04:52:21.594676 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/280313/statm>
+280313 04:52:21.594949 close(6</proc/280313/statm>) = 0
+280313 04:52:21.604456 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/280313/statm>
+280313 04:52:21.604698 close(6</proc/280313/statm>) = 0
+280313 04:52:21.609487 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/280313/statm>
+280313 04:52:21.609665 close(6</proc/280313/statm>) = 0
+280313 04:52:21.612758 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/280313/statm>
+280313 04:52:21.612988 close(6</proc/280313/statm>) = 0
+280313 04:52:21.615107 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/280313/statm>
+280313 04:52:21.615311 close(6</proc/280313/statm>) = 0
+280313 04:52:21.617666 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/280313/statm>
+280313 04:52:21.617895 close(6</proc/280313/statm>) = 0
+280313 04:52:21.619779 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/280313/statm>
+280313 04:52:21.619970 close(6</proc/280313/statm>) = 0
+280313 04:52:21.623991 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 6</proc/280313/statm>
+280313 04:52:21.624187 close(6</proc/280313/statm>) = 0
+280313 04:52:21.640645 close(6<socket:[648810]>) = 0
+280313 04:52:21.641501 fcntl(2</home/cf/a3/out/o6-logout.out>, F_DUPFD_CLOEXEC, 0) = 6</home/cf/a3/out/o6-logout.out>
+280313 04:52:21.641607 fcntl(6</home/cf/a3/out/o6-logout.out>, F_GETFL) = 0x8801 (flags O_WRONLY|O_NONBLOCK|O_LARGEFILE)
+280313 04:52:21.642936 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.643046 close(7</proc/280313/statm>) = 0
+280313 04:52:21.649774 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.649906 close(7</proc/280313/statm>) = 0
+280313 04:52:21.652962 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.653084 close(7</proc/280313/statm>) = 0
+280313 04:52:21.656645 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.656876 close(7</proc/280313/statm>) = 0
+280313 04:52:21.661831 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.662063 close(7</proc/280313/statm>) = 0
+280313 04:52:21.689022 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.689328 close(7</proc/280313/statm>) = 0
+280313 04:52:21.697342 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.697642 close(7</proc/280313/statm>) = 0
+280313 04:52:21.699705 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.699983 close(7</proc/280313/statm>) = 0
+280313 04:52:21.702799 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.703088 close(7</proc/280313/statm>) = 0
+280313 04:52:21.705092 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.705335 close(7</proc/280313/statm>) = 0
+280313 04:52:21.707613 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.707838 close(7</proc/280313/statm>) = 0
+280313 04:52:21.711299 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.711597 close(7</proc/280313/statm>) = 0
+280313 04:52:21.716275 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.716579 close(7</proc/280313/statm>) = 0
+280313 04:52:21.725153 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.725410 close(7</proc/280313/statm>) = 0
+280313 04:52:21.729787 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.730028 close(7</proc/280313/statm>) = 0
+280313 04:52:21.735974 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.736181 close(7</proc/280313/statm>) = 0
+280313 04:52:21.738719 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.738899 close(7</proc/280313/statm>) = 0
+280313 04:52:21.741577 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.741781 close(7</proc/280313/statm>) = 0
+280313 04:52:21.745538 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.745692 close(7</proc/280313/statm>) = 0
+280313 04:52:21.748764 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.748959 close(7</proc/280313/statm>) = 0
+280313 04:52:21.753586 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.753715 close(7</proc/280313/statm>) = 0
+280313 04:52:21.755449 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.755571 close(7</proc/280313/statm>) = 0
+280313 04:52:21.758749 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.758879 close(7</proc/280313/statm>) = 0
+280313 04:52:21.763048 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.763170 close(7</proc/280313/statm>) = 0
+280313 04:52:21.767060 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.767189 close(7</proc/280313/statm>) = 0
+280313 04:52:21.772042 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.772163 close(7</proc/280313/statm>) = 0
+280313 04:52:21.778566 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.778687 close(7</proc/280313/statm>) = 0
+280313 04:52:21.789057 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.789307 close(7</proc/280313/statm>) = 0
+280313 04:52:21.789569 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/proj", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = 7</home/cf/a3/proj>
+280313 04:52:21.789812 close(7</home/cf/a3/proj>) = 0
+280313 04:52:21.789899 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = 7</home/cf/a3>
+280313 04:52:21.790138 close(7</home/cf/a3>) = 0
+280313 04:52:21.790222 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = 7</home/cf>
+280313 04:52:21.790451 close(7</home/cf>) = 0
+280313 04:52:21.790534 openat(AT_FDCWD</home/cf/a3/proj>, "/home", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = 7</home>
+280313 04:52:21.790771 close(7</home>)  = 0
+280313 04:52:21.790856 openat(AT_FDCWD</home/cf/a3/proj>, "/", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = 7</>
+280313 04:52:21.791097 close(7</>)      = 0
+280313 04:52:21.798177 openat(AT_FDCWD</home/cf/a3/proj>, "/locales/C.json", O_RDONLY|O_NOCTTY|O_LARGEFILE|O_CLOEXEC) = -1 ENOENT (No such file or directory)
+280313 04:52:21.801910 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.802077 close(7</proc/280313/statm>) = 0
+280313 04:52:21.826923 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.827155 close(7</proc/280313/statm>) = 0
+280313 04:52:21.832066 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.832285 close(7</proc/280313/statm>) = 0
+280313 04:52:21.837533 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/share/opencode/auth.json", O_RDONLY|O_NOCTTY|O_LARGEFILE|O_CLOEXEC) = 7</home/cf/a3/home-opencode/.local/share/opencode/auth.json>
+280313 04:52:21.837781 close(7</home/cf/a3/home-opencode/.local/share/opencode/auth.json>) = 0
+280313 04:52:21.838460 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.838677 close(7</proc/280313/statm>) = 0
+280313 04:52:21.843673 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.843878 close(7</proc/280313/statm>) = 0
+280313 04:52:21.849673 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.849871 close(7</proc/280313/statm>) = 0
+280313 04:52:21.854157 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 7</proc/280313/statm>
+280313 04:52:21.854294 close(7</proc/280313/statm>) = 0
+280319 04:52:21.856711 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/share/opencode/log/opencode.log", O_WRONLY|O_CREAT|O_APPEND|O_LARGEFILE|O_CLOEXEC, 0666) = 7</home/cf/a3/home-opencode/.local/share/opencode/log/opencode.log>
+280319 04:52:21.856829 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280313 04:52:21.881097 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 8</proc/280313/statm>
+280313 04:52:21.881222 close(8</proc/280313/statm>) = 0
+280313 04:52:21.887418 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/share/opencode/opencode.db", O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC, 0644) = 8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>
+280313 04:52:21.887636 openat(AT_FDCWD</home/cf/a3/proj>, "/dev/urandom", O_RDONLY|O_CLOEXEC) = 9</dev/urandom>
+280313 04:52:21.887705 close(9</dev/urandom>) = 0
+280313 04:52:21.887896 fcntl(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741824, l_len=1}) = 0
+280313 04:52:21.887939 fcntl(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=1073741826, l_len=510}) = 0
+280313 04:52:21.887973 fcntl(8</home/cf/a3/home-opencode/.local/share/opencode/opencode.db>, F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=1073741824, l_len=1}) = 0
+280313 04:52:21.888174 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/share/opencode/opencode.db-wal", O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC, 0644) = 9</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-wal>
+280313 04:52:21.888320 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm", O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC, 0644) = 10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>
+280313 04:52:21.888413 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_GETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=128, l_len=1, l_pid=0}) = 0
+280313 04:52:21.888447 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=128, l_len=1}) = 0
+280313 04:52:21.888481 ftruncate(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, 3) = 0
+280313 04:52:21.888520 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=128, l_len=1}) = 0
+280313 04:52:21.888581 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=120, l_len=1}) = 0
+280313 04:52:21.888639 pwrite64(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, "\0", 1, 4095) = 1
+280313 04:52:21.888682 pwrite64(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, "\0", 1, 8191) = 1
+280313 04:52:21.888719 pwrite64(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, "\0", 1, 12287) = 1
+280313 04:52:21.888756 pwrite64(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, "\0", 1, 16383) = 1
+280313 04:52:21.888790 pwrite64(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, "\0", 1, 20479) = 1
+280313 04:52:21.888824 pwrite64(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, "\0", 1, 24575) = 1
+280313 04:52:21.888857 pwrite64(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, "\0", 1, 28671) = 1
+280313 04:52:21.888891 pwrite64(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, "\0", 1, 32767) = 1
+280313 04:52:21.888961 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=121, l_len=2}) = 0
+280313 04:52:21.889025 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=124, l_len=1}) = 0
+280313 04:52:21.889058 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=124, l_len=1}) = 0
+280313 04:52:21.889090 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=125, l_len=1}) = 0
+280313 04:52:21.889123 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=125, l_len=1}) = 0
+280313 04:52:21.889157 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=126, l_len=1}) = 0
+280313 04:52:21.889191 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=126, l_len=1}) = 0
+280313 04:52:21.889226 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=127, l_len=1}) = 0
+280313 04:52:21.889268 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=127, l_len=1}) = 0
+280313 04:52:21.889303 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=121, l_len=2}) = 0
+280313 04:52:21.889335 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=120, l_len=1}) = 0
+280313 04:52:21.889371 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_len=1}) = 0
+280313 04:52:21.889728 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_len=1}) = 0
+280313 04:52:21.892389 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.892518 close(11</proc/280313/statm>) = 0
+280313 04:52:21.896506 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_WRLCK, l_whence=SEEK_SET, l_start=121, l_len=1}) = 0
+280313 04:52:21.896575 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=121, l_len=1}) = 0
+280313 04:52:21.897105 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_len=1}) = 0
+280313 04:52:21.897207 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_len=1}) = 0
+280313 04:52:21.898146 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_len=1}) = 0
+280313 04:52:21.898235 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_len=1}) = 0
+280313 04:52:21.898490 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_RDLCK, l_whence=SEEK_SET, l_start=123, l_len=1}) = 0
+280313 04:52:21.898615 fcntl(10</home/cf/a3/home-opencode/.local/share/opencode/opencode.db-shm>, F_SETLK, {l_type=F_UNLCK, l_whence=SEEK_SET, l_start=123, l_len=1}) = 0
+280313 04:52:21.899778 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.899908 close(11</proc/280313/statm>) = 0
+280313 04:52:21.903541 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.903665 close(11</proc/280313/statm>) = 0
+280313 04:52:21.906833 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.906958 close(11</proc/280313/statm>) = 0
+280313 04:52:21.911341 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.911463 close(11</proc/280313/statm>) = 0
+280313 04:52:21.913153 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.913292 close(11</proc/280313/statm>) = 0
+280313 04:52:21.915106 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.915225 close(11</proc/280313/statm>) = 0
+280313 04:52:21.916823 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.916950 close(11</proc/280313/statm>) = 0
+280313 04:52:21.918285 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.918416 close(11</proc/280313/statm>) = 0
+280313 04:52:21.921063 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.921188 close(11</proc/280313/statm>) = 0
+280321 04:52:21.922639 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280313 04:52:21.924082 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.924204 close(11</proc/280313/statm>) = 0
+280313 04:52:21.925062 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.925171 close(11</proc/280313/statm>) = 0
+280313 04:52:21.926006 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.926111 close(11</proc/280313/statm>) = 0
+280313 04:52:21.927319 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.927444 close(11</proc/280313/statm>) = 0
+280313 04:52:21.928495 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.928612 close(11</proc/280313/statm>) = 0
+280313 04:52:21.930146 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.930283 close(11</proc/280313/statm>) = 0
+280313 04:52:21.931011 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.931114 close(11</proc/280313/statm>) = 0
+280313 04:52:21.931955 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.932060 close(11</proc/280313/statm>) = 0
+280313 04:52:21.933034 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.933144 close(11</proc/280313/statm>) = 0
+280313 04:52:21.934065 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.934175 close(11</proc/280313/statm>) = 0
+280313 04:52:21.935068 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.935190 close(11</proc/280313/statm>) = 0
+280313 04:52:21.936312 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.936429 close(11</proc/280313/statm>) = 0
+280313 04:52:21.937590 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.937713 close(11</proc/280313/statm>) = 0
+280313 04:52:21.938994 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.939109 close(11</proc/280313/statm>) = 0
+280313 04:52:21.940066 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.940170 close(11</proc/280313/statm>) = 0
+280313 04:52:21.941133 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.941242 close(11</proc/280313/statm>) = 0
+280313 04:52:21.942113 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.942219 close(11</proc/280313/statm>) = 0
+280313 04:52:21.942941 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.943050 close(11</proc/280313/statm>) = 0
+280313 04:52:21.943851 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.943952 close(11</proc/280313/statm>) = 0
+280313 04:52:21.945123 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.945228 close(11</proc/280313/statm>) = 0
+280313 04:52:21.949504 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.949578 close(11</proc/280313/statm>) = 0
+280313 04:52:21.951618 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.951787 close(11</proc/280313/statm>) = 0
+280313 04:52:21.954644 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.955068 close(11</proc/280313/statm>) = 0
+280313 04:52:21.975168 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.975305 close(11</proc/280313/statm>) = 0
+280313 04:52:21.975741 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.975854 close(11</proc/280313/statm>) = 0
+280313 04:52:21.976602 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.976854 close(11</proc/280313/statm>) = 0
+280313 04:52:21.977816 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.978044 close(11</proc/280313/statm>) = 0
+280313 04:52:21.978425 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.978648 close(11</proc/280313/statm>) = 0
+280313 04:52:21.979304 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.979529 close(11</proc/280313/statm>) = 0
+280313 04:52:21.979886 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.980107 close(11</proc/280313/statm>) = 0
+280313 04:52:21.980488 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.980692 close(11</proc/280313/statm>) = 0
+280313 04:52:21.981088 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.981312 close(11</proc/280313/statm>) = 0
+280313 04:52:21.981691 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.981912 close(11</proc/280313/statm>) = 0
+280313 04:52:21.982360 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.982582 close(11</proc/280313/statm>) = 0
+280313 04:52:21.983891 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.984045 close(11</proc/280313/statm>) = 0
+280313 04:52:21.986900 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.987061 close(11</proc/280313/statm>) = 0
+280313 04:52:21.989109 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.989282 close(11</proc/280313/statm>) = 0
+280313 04:52:21.989972 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.990123 close(11</proc/280313/statm>) = 0
+280313 04:52:21.990678 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.990819 close(11</proc/280313/statm>) = 0
+280313 04:52:21.991989 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.992232 close(11</proc/280313/statm>) = 0
+280313 04:52:21.993487 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.993715 close(11</proc/280313/statm>) = 0
+280313 04:52:21.994629 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.994859 close(11</proc/280313/statm>) = 0
+280313 04:52:21.995897 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.996104 close(11</proc/280313/statm>) = 0
+280313 04:52:21.997162 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.997397 close(11</proc/280313/statm>) = 0
+280313 04:52:21.997978 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.998205 close(11</proc/280313/statm>) = 0
+280313 04:52:21.998816 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:21.999042 close(11</proc/280313/statm>) = 0
+280313 04:52:21.999875 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.000104 close(11</proc/280313/statm>) = 0
+280313 04:52:22.002127 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.002369 close(11</proc/280313/statm>) = 0
+280313 04:52:22.003012 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.003236 close(11</proc/280313/statm>) = 0
+280313 04:52:22.004579 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.004805 close(11</proc/280313/statm>) = 0
+280313 04:52:22.005515 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.005742 close(11</proc/280313/statm>) = 0
+280313 04:52:22.006407 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.006637 close(11</proc/280313/statm>) = 0
+280313 04:52:22.007315 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.007539 close(11</proc/280313/statm>) = 0
+280313 04:52:22.008533 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.008671 close(11</proc/280313/statm>) = 0
+280313 04:52:22.009543 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.009680 close(11</proc/280313/statm>) = 0
+280313 04:52:22.010550 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.010687 close(11</proc/280313/statm>) = 0
+280313 04:52:22.011525 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.011655 close(11</proc/280313/statm>) = 0
+280313 04:52:22.012661 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.012799 close(11</proc/280313/statm>) = 0
+280313 04:52:22.013763 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.013897 close(11</proc/280313/statm>) = 0
+280313 04:52:22.014674 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.014807 close(11</proc/280313/statm>) = 0
+280313 04:52:22.015617 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.015741 close(11</proc/280313/statm>) = 0
+280313 04:52:22.016806 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.017070 close(11</proc/280313/statm>) = 0
+280313 04:52:22.018730 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.019001 close(11</proc/280313/statm>) = 0
+280313 04:52:22.020306 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.020551 close(11</proc/280313/statm>) = 0
+280313 04:52:22.021529 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.021755 close(11</proc/280313/statm>) = 0
+280313 04:52:22.022767 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.022982 close(11</proc/280313/statm>) = 0
+280313 04:52:22.024354 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.024472 close(11</proc/280313/statm>) = 0
+280313 04:52:22.026572 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.026719 close(11</proc/280313/statm>) = 0
+280313 04:52:22.027866 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.027997 close(11</proc/280313/statm>) = 0
+280313 04:52:22.030442 write(6</home/cf/a3/out/o6-logout.out>, "\33[0m", 4) = 4
+280313 04:52:22.030541 write(6</home/cf/a3/out/o6-logout.out>, "\n", 1) = 1
+280319 04:52:22.031113 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/share/opencode/auth.json", O_RDONLY|O_NOCTTY|O_LARGEFILE|O_CLOEXEC) = 11</home/cf/a3/home-opencode/.local/share/opencode/auth.json>
+280319 04:52:22.031417 close(11</home/cf/a3/home-opencode/.local/share/opencode/auth.json>) = 0
+280319 04:52:22.031512 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280321 04:52:22.032575 mkdir("/home/cf/a3/home-opencode/.local/state/opencode/locks", 0777) = -1 EEXIST (File exists)
+280321 04:52:22.032651 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280313 04:52:22.033663 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.033891 close(11</proc/280313/statm>) = 0
+280313 04:52:22.034216 write(5</home/cf/a3/out/o6-logout.out>, "\342\224\214  Remove credential\n", 23) = 23
+280319 04:52:22.034907 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.cache/opencode/models.json", O_RDONLY|O_NOCTTY|O_LARGEFILE|O_CLOEXEC) = -1 ENOENT (No such file or directory)
+280319 04:52:22.035008 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280321 04:52:22.035410 mkdir("/home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock", 0700) = 0
+280321 04:52:22.035492 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280313 04:52:22.207992 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.208203 close(11</proc/280313/statm>) = 0
+280313 04:52:22.262154 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.262401 close(11</proc/280313/statm>) = 0
+280313 04:52:22.265644 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.265841 close(11</proc/280313/statm>) = 0
+280313 04:52:22.269215 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.269421 close(11</proc/280313/statm>) = 0
+280313 04:52:22.272843 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.273059 close(11</proc/280313/statm>) = 0
+280313 04:52:22.275837 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.276058 close(11</proc/280313/statm>) = 0
+280313 04:52:22.276620 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.276842 close(11</proc/280313/statm>) = 0
+280313 04:52:22.277332 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.277552 close(11</proc/280313/statm>) = 0
+280313 04:52:22.278050 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.278277 close(11</proc/280313/statm>) = 0
+280313 04:52:22.279509 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.279732 close(11</proc/280313/statm>) = 0
+280313 04:52:22.280215 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.280430 close(11</proc/280313/statm>) = 0
+280313 04:52:22.280939 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.281159 close(11</proc/280313/statm>) = 0
+280313 04:52:22.281810 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.282010 close(11</proc/280313/statm>) = 0
+280313 04:52:22.282502 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.282723 close(11</proc/280313/statm>) = 0
+280313 04:52:22.283537 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.283724 close(11</proc/280313/statm>) = 0
+280313 04:52:22.285267 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.285466 close(11</proc/280313/statm>) = 0
+280313 04:52:22.286082 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.286301 close(11</proc/280313/statm>) = 0
+280313 04:52:22.286768 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.286978 close(11</proc/280313/statm>) = 0
+280313 04:52:22.287467 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.287692 close(11</proc/280313/statm>) = 0
+280313 04:52:22.289036 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.289278 close(11</proc/280313/statm>) = 0
+280313 04:52:22.290289 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.290492 close(11</proc/280313/statm>) = 0
+280313 04:52:22.290966 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.291162 close(11</proc/280313/statm>) = 0
+280313 04:52:22.291659 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.291859 close(11</proc/280313/statm>) = 0
+280313 04:52:22.296882 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.297462 close(11</proc/280313/statm>) = 0
+280313 04:52:22.316375 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.316537 close(11</proc/280313/statm>) = 0
+280313 04:52:22.317420 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.317550 close(11</proc/280313/statm>) = 0
+280313 04:52:22.318729 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.318857 close(11</proc/280313/statm>) = 0
+280313 04:52:22.319709 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.319837 close(11</proc/280313/statm>) = 0
+280313 04:52:22.321181 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.321312 close(11</proc/280313/statm>) = 0
+280313 04:52:22.322002 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.322129 close(11</proc/280313/statm>) = 0
+280313 04:52:22.322659 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.322792 close(11</proc/280313/statm>) = 0
+280313 04:52:22.323224 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.323353 close(11</proc/280313/statm>) = 0
+280313 04:52:22.324232 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.324374 close(11</proc/280313/statm>) = 0
+280313 04:52:22.326046 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.326172 close(11</proc/280313/statm>) = 0
+280313 04:52:22.327413 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.327540 close(11</proc/280313/statm>) = 0
+280313 04:52:22.329488 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.329705 close(11</proc/280313/statm>) = 0
+280313 04:52:22.336477 write(5</home/cf/a3/out/o6-logout.out>, "\33[?25l", 6) = 6
+280313 04:52:22.336600 write(5</home/cf/a3/out/o6-logout.out>, "\342\224\202\n\342\227\206  Select provider\n\n\342\224\202  Search: _\n\342\224\202  \342\227\217 OpenAI\33[90m (oauth)\n\342\224\202  \342\206\221/\342\206\223 to select \342\200\242 Enter: confirm \342\200\242 Type: to search\n\342\224\224", 135) = 135
+280313 04:52:22.336724 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 11</proc/280313/statm>
+280313 04:52:22.337002 close(11</proc/280313/statm>) = 0
+280320 04:52:22.338409 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock/heartbeat", O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC, 0666) = 11</home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock/heartbeat>
+280320 04:52:22.338539 ftruncate(11</home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock/heartbeat>, 0) = 0
+280320 04:52:22.338622 close(11</home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock/heartbeat>) = 0
+280320 04:52:22.338699 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280319 04:52:22.339067 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock/meta.json", O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC, 0666) = 11</home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock/meta.json>
+280319 04:52:22.339172 write(11</home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock/meta.json>, "{\n  \"token\": \"330083ae-b73a-4a9f-814c-694138c52e8e\",\n  \"pid\": 280313,\n  \"hostname\": \"<host>\",\n  \"createdAt\": \"2026-12-03T04:52:22.338Z\"\n}", 150) = 150
+280319 04:52:22.339263 ftruncate(11</home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock/meta.json>, 150) = 0
+280319 04:52:22.339349 close(11</home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock/meta.json>) = 0
+280319 04:52:22.339423 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280320 04:52:22.340539 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280329 04:52:22.344106 connect(13<socket:[648814]>, {sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+280329 04:52:22.344714 close(13<socket:[648814]>) = 0
+280329 04:52:22.344798 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280313 04:52:22.428623 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:22.428926 close(13</proc/280313/statm>) = 0
+280313 04:52:22.562533 write(12<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280329 04:52:22.562758 connect(13<socket:[648815]>, {sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+280329 04:52:22.563401 close(13<socket:[648815]>) = 0
+280329 04:52:22.563497 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280313 04:52:22.939369 write(12<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280329 04:52:22.939593 connect(13<socket:[648816]>, {sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (Operation now in progress)
+280329 04:52:22.940209 close(13<socket:[648816]>) = 0
+280329 04:52:22.940307 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280319 04:52:22.941947 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock/meta.json", O_RDONLY|O_NOCTTY|O_LARGEFILE|O_CLOEXEC) = 13</home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock/meta.json>
+280319 04:52:22.942245 close(13</home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock/meta.json>) = 0
+280319 04:52:22.942341 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280320 04:52:22.942775 unlinkat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock", 0) = -1 EISDIR (Is a directory)
+280320 04:52:22.942875 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock", O_RDONLY|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY) = 13</home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock>
+280320 04:52:22.943074 unlinkat(13</home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock>, "meta.json", 0) = 0
+280320 04:52:22.943183 unlinkat(13</home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock>, "heartbeat", 0) = 0
+280320 04:52:22.943371 close(13</home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock>) = 0
+280320 04:52:22.943464 unlinkat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/state/opencode/locks/09da5f0e80253fdb1c082a451ce03a5807c548f0.lock", AT_REMOVEDIR) = 0
+280320 04:52:22.943576 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280313 04:52:23.367823 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:23.368121 close(13</proc/280313/statm>) = 0
+280319 04:52:23.933020 write(7</home/cf/a3/home-opencode/.local/share/opencode/log/opencode.log>, "timestamp=2026-12-03T04:52:22.943Z level=ERROR run=8efd6fd0 message=\"Failed to fetch models.dev\" cause=\"Cause([Fail(HttpClientError: Transport error (GET https:"..., 288) = 288
+280319 04:52:23.933137 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280313 04:52:25.378449 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:25.378771 close(13</proc/280313/statm>) = 0
+280313 04:52:26.379346 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:26.379653 close(13</proc/280313/statm>) = 0
+280313 04:52:27.373554 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:27.373855 close(13</proc/280313/statm>) = 0
+280313 04:52:28.374576 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:28.374872 close(13</proc/280313/statm>) = 0
+280313 04:52:29.384317 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:29.384612 close(13</proc/280313/statm>) = 0
+280313 04:52:30.375519 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:30.375817 close(13</proc/280313/statm>) = 0
+280313 04:52:31.377858 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:31.378150 close(13</proc/280313/statm>) = 0
+280313 04:52:32.410876 --- SIGPWR {si_signo=SIGPWR, si_code=SI_TKILL, si_pid=280313, si_uid=1000} ---
+280313 04:52:32.411206 --- SIGPWR {si_signo=SIGPWR, si_code=SI_TKILL, si_pid=280313, si_uid=1000} ---
+280313 04:52:32.411652 --- SIGPWR {si_signo=SIGPWR, si_code=SI_TKILL, si_pid=280313, si_uid=1000} ---
+280313 04:52:32.411976 --- SIGPWR {si_signo=SIGPWR, si_code=SI_TKILL, si_pid=280313, si_uid=1000} ---
+280330 04:52:32.423193 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280330 04:52:32.423496 close(13</proc/280313/statm>) = 0
+280330 04:52:32.423608 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280318 04:52:32.948095 +++ exited with 0 +++
+280316 04:52:32.948108 +++ exited with 0 +++
+280313 04:52:33.375991 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:33.377976 close(13</proc/280313/statm>) = 0
+280313 04:52:34.381636 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:34.381946 close(13</proc/280313/statm>) = 0
+280313 04:52:35.383430 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:35.383562 close(13</proc/280313/statm>) = 0
+280313 04:52:36.380237 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:36.380383 close(13</proc/280313/statm>) = 0
+280313 04:52:37.379964 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:37.380094 close(13</proc/280313/statm>) = 0
+280313 04:52:38.380573 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:38.380864 close(13</proc/280313/statm>) = 0
+280313 04:52:39.388920 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:39.389235 close(13</proc/280313/statm>) = 0
+280313 04:52:40.387001 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:40.387306 close(13</proc/280313/statm>) = 0
+280313 04:52:41.383173 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:41.383412 close(13</proc/280313/statm>) = 0
+280317 04:52:42.293967 +++ exited with 0 +++
+280313 04:52:42.383285 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:42.383621 close(13</proc/280313/statm>) = 0
+280330 04:52:42.424751 +++ exited with 0 +++
+280313 04:52:43.385527 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:43.385823 close(13</proc/280313/statm>) = 0
+280313 04:52:44.388165 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:44.388460 close(13</proc/280313/statm>) = 0
+280313 04:52:45.385999 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:45.386312 close(13</proc/280313/statm>) = 0
+280313 04:52:46.391475 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:46.391781 close(13</proc/280313/statm>) = 0
+280313 04:52:47.390466 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:47.390776 close(13</proc/280313/statm>) = 0
+280313 04:52:48.388262 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:48.388403 close(13</proc/280313/statm>) = 0
+280313 04:52:49.392352 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:49.392645 close(13</proc/280313/statm>) = 0
+280313 04:52:50.391259 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:50.391401 close(13</proc/280313/statm>) = 0
+280313 04:52:51.389656 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:51.389948 close(13</proc/280313/statm>) = 0
+280313 04:52:52.392069 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:52:52.392342 close(13</proc/280313/statm>) = 0
+280326 04:53:02.390818 +++ exited with 0 +++
+280322 04:53:02.390960 +++ exited with 0 +++
+280327 04:53:02.391067 +++ exited with 0 +++
+280328 04:53:02.391605 +++ exited with 0 +++
+280325 04:53:02.391634 +++ exited with 0 +++
+280324 04:53:02.391744 +++ exited with 0 +++
+280323 04:53:02.392007 +++ exited with 0 +++
+280343 04:53:06.199908 +++ exited with 0 +++
+280346 04:53:06.200355 +++ exited with 0 +++
+280314 04:53:06.202754 +++ exited with 0 +++
+280353 04:53:21.208768 +++ exited with 0 +++
+280320 04:53:22.340374 openat(AT_FDCWD</home/cf/a3/proj>, "/home/cf/a3/home-opencode/.local/share/opencode/tool-output", O_RDONLY|O_LARGEFILE|O_CLOEXEC|O_DIRECTORY) = -1 ENOENT (No such file or directory)
+280320 04:53:22.340462 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8) = 8
+280313 04:53:22.397949 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:53:22.398182 close(13</proc/280313/statm>) = 0
+280369 04:53:32.396322 +++ exited with 0 +++
+280373 04:53:32.396888 +++ exited with 0 +++
+280372 04:53:32.396893 +++ exited with 0 +++
+280371 04:53:32.396894 +++ exited with 0 +++
+280370 04:53:32.396938 +++ exited with 0 +++
+280375 04:53:32.397158 +++ exited with 0 +++
+280374 04:53:32.397934 +++ exited with 0 +++
+280378 04:53:47.274264 +++ exited with 0 +++
+280368 04:53:52.342804 +++ exited with 0 +++
+280313 04:53:52.394726 openat(AT_FDCWD</home/cf/a3/proj>, "/proc/self/statm", O_RDONLY) = 13</proc/280313/statm>
+280313 04:53:52.395030 close(13</proc/280313/statm>) = 0
+280398 04:54:02.393231 +++ exited with 0 +++
+280400 04:54:02.393272 +++ exited with 0 +++
+280397 04:54:02.393411 +++ exited with 0 +++
+280395 04:54:02.393581 +++ exited with 0 +++
+280394 04:54:02.393827 +++ exited with 0 +++
+280399 04:54:02.393878 +++ exited with 0 +++
+280396 04:54:02.394678 +++ exited with 0 +++
+280377 04:54:13.327777 +++ exited with 0 +++
+280393 04:54:13.328688 +++ exited with 0 +++
+280313 04:54:21.324185 --- SIGTERM {si_signo=SIGTERM, si_code=SI_USER, si_pid=280309, si_uid=1000} ---
+280313 04:54:21.324243 write(4<anon_inode:[eventfd]>, "\1\0\0\0\0\0\0\0", 8 <unfinished ...>
+280401 04:54:21.324285 +++ exited with 0 +++
+280329 04:54:21.324288 --- SIGCONT {si_signo=SIGCONT, si_code=SI_USER, si_pid=280309, si_uid=1000} ---
+280313 04:54:21.324629 <... write resumed>) = 8
+280313 04:54:21.330040 --- SIGTERM {si_signo=SIGTERM, si_code=SI_USER, si_pid=280313, si_uid=1000} ---
+280320 04:54:21.330321 +++ killed by SIGTERM +++
+280319 04:54:21.330325 +++ killed by SIGTERM +++
+280321 04:54:21.330618 +++ killed by SIGTERM +++
+280329 04:54:21.330665 +++ killed by SIGTERM +++
+280315 04:54:21.343688 +++ killed by SIGTERM +++
+280313 04:54:21.343693 +++ killed by SIGTERM +++

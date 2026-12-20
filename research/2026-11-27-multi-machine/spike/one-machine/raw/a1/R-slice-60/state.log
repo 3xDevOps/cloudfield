@@ -1,0 +1,20 @@
+1796274195.846010467 before S ticks_in_checkout=38 ticks_in_server_log=38 effective_frozen=0
+1796274196.367989980 before E ticks_in_checkout=35 ticks_in_server_log=35 effective_frozen=0
+1796274196.909601165 before B ticks_in_checkout=34 ticks_in_server_log=34 effective_frozen=0
+1796274197.323327766 before BA ticks_in_checkout=aether: "" does not name a session: a session id holds only lowercase letters, digits and hyphens ticks_in_server_log=0 effective_frozen=
+1796274277.416108515 thaw+20 S ticks_in_checkout=59 ticks_in_server_log=59 effective_frozen=0
+1796274277.884696845 thaw+20 E ticks_in_checkout=57 ticks_in_server_log=57 effective_frozen=0
+1796274278.318177754 thaw+20 B ticks_in_checkout=55 ticks_in_server_log=55 effective_frozen=0
+1796274278.706395144 thaw+20 BA ticks_in_checkout=aether: "" does not name a session: a session id holds only lowercase letters, digits and hyphens ticks_in_server_log=0 effective_frozen=
+1796274338.746938198 thaw+80 S ticks_in_checkout=119 ticks_in_server_log=119 effective_frozen=0
+1796274339.077000569 thaw+80 E ticks_in_checkout=117 ticks_in_server_log=117 effective_frozen=0
+1796274339.572963545 thaw+80 B ticks_in_checkout=115 ticks_in_server_log=115 effective_frozen=0
+1796274339.978625030 thaw+80 BA ticks_in_checkout=aether: "" does not name a session: a session id holds only lowercase letters, digits and hyphens ticks_in_server_log=0 effective_frozen=
+1796274400.041484571 thaw+140 S ticks_in_checkout=150 ticks_in_server_log=150 effective_frozen=0
+1796274400.391949387 thaw+140 E ticks_in_checkout=150 ticks_in_server_log=150 effective_frozen=0
+1796274400.727235470 thaw+140 B ticks_in_checkout=Connection closed by UNKNOWN port 65535 ticks_in_server_log=150 effective_frozen=
+1796274400.784493761 thaw+140 BA ticks_in_checkout=aether: "" does not name a session: a session id holds only lowercase letters, digits and hyphens ticks_in_server_log=0 effective_frozen=
+1796274460.832150632 thaw+200 S ticks_in_checkout=150 ticks_in_server_log=150 effective_frozen=0
+1796274461.281343666 thaw+200 E ticks_in_checkout=150 ticks_in_server_log=150 effective_frozen=0
+1796274461.614138243 thaw+200 B ticks_in_checkout=Connection closed by UNKNOWN port 65535 ticks_in_server_log=150 effective_frozen=
+1796274461.674752415 thaw+200 BA ticks_in_checkout=aether: "" does not name a session: a session id holds only lowercase letters, digits and hyphens ticks_in_server_log=0 effective_frozen=

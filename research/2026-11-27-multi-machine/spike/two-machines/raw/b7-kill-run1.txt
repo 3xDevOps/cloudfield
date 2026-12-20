@@ -1,0 +1,47 @@
+{"error":"","launch":{"ms":677.628,"vm":"b7-x"}}
+{"error":"","launch":{"ms":670.154,"vm":"b7-y"}}
+sampler for 120 s
+05:40:16.223 spike-host freeze-group
+05:40:21.328 group: populated 1 frozen 1  freeze=1
+  b7-x: unit active; populated 1 frozen 1 
+  b7-y: unit active; populated 1 frozen 1 
+05:40:22.516 kill every process of b7-x through cgroup.kill
+05:40:26.576 group: populated 1 frozen 0  freeze=1
+  b7-x: unit inactive; no cgroup
+  b7-y: unit active; populated 1 frozen 1 
+2026-12-03T05:38:45.875702+00:00 Stopping aether-vm-b7-x.service - /var/lib/aether/spike-bin/aether-server vm-monitor /var/lib/aether/spike-host/vm/b7-x...
+2026-12-03T05:38:45.924290+00:00 aether-vm-b7-x.service: Deactivated successfully.
+2026-12-03T05:38:45.924468+00:00 Stopped aether-vm-b7-x.service - /var/lib/aether/spike-bin/aether-server vm-monitor /var/lib/aether/spike-host/vm/b7-x.
+2026-12-03T05:38:45.924632+00:00 aether-vm-b7-x.service: Consumed 1.523s CPU time, 163.8M memory peak, 0B memory swap peak.
+2026-12-03T05:38:52.242258+00:00 Starting aether-vm-b7-x.service - /var/lib/aether/spike-bin/aether-server vm-monitor /var/lib/aether/spike-host/vm/b7-x...
+2026-12-03T05:38:52.259072+00:00 Started aether-vm-b7-x.service - /var/lib/aether/spike-bin/aether-server vm-monitor /var/lib/aether/spike-host/vm/b7-x.
+2026-12-03T05:38:54.647043+00:00 Stopping aether-vm-b7-x.service - /var/lib/aether/spike-bin/aether-server vm-monitor /var/lib/aether/spike-host/vm/b7-x...
+2026-12-03T05:38:54.684901+00:00 aether-vm-b7-x.service: Deactivated successfully.
+2026-12-03T05:38:54.685083+00:00 Stopped aether-vm-b7-x.service - /var/lib/aether/spike-bin/aether-server vm-monitor /var/lib/aether/spike-host/vm/b7-x.
+2026-12-03T05:39:58.031623+00:00 Starting aether-vm-b7-x.service - /var/lib/aether/spike-bin/aether-server vm-monitor /var/lib/aether/spike-host/vm/b7-x...
+2026-12-03T05:39:58.050488+00:00 Started aether-vm-b7-x.service - /var/lib/aether/spike-bin/aether-server vm-monitor /var/lib/aether/spike-host/vm/b7-x.
+2026-12-03T05:40:07.152383+00:00 Stopping aether-vm-b7-x.service - /var/lib/aether/spike-bin/aether-server vm-monitor /var/lib/aether/spike-host/vm/b7-x...
+2026-12-03T05:40:07.199024+00:00 aether-vm-b7-x.service: Deactivated successfully.
+2026-12-03T05:40:07.199219+00:00 Stopped aether-vm-b7-x.service - /var/lib/aether/spike-bin/aether-server vm-monitor /var/lib/aether/spike-host/vm/b7-x.
+2026-12-03T05:40:09.244252+00:00 Starting aether-vm-b7-x.service - /var/lib/aether/spike-bin/aether-server vm-monitor /var/lib/aether/spike-host/vm/b7-x...
+2026-12-03T05:40:09.261596+00:00 Started aether-vm-b7-x.service - /var/lib/aether/spike-bin/aether-server vm-monitor /var/lib/aether/spike-host/vm/b7-x.
+2026-12-03T05:40:22.529284+00:00 aether-vm-b7-x.service: Main process exited, code=killed, status=9/KILL
+2026-12-03T05:40:22.529387+00:00 aether-vm-b7-x.service: Failed with result 'signal'.
+== 05:40:27 the primary: list, then thaw
+"key":"b7-x","gen":1,"seq":14,"snapshot":false,"state":{"key":"b7-x","booted":true,"exited":false,"saved":false,"unit_active":false,"frozen":false}}
+"key":"b7-x","gen":1,"seq":14,"snapshot":false,"state":{"key":"b7-x","booted":true,"exited":false,"saved":false,"unit_active":false,"frozen":false}}
+{"attempts":[{"at":"2026-12-03T05:40:29.283309964Z","result":{"op_id":"b5d2666b4ab147a8","status":"done","host_ms":11.297,"snapshot":false}}],"error":"","result":{"op_id":"b5d2666b4ab147a8","status":"done","host_ms":11.297,"snapshot":false}}
+05:40:30.329 group: populated 1 frozen 0  freeze=0
+  b7-x: unit inactive; no cgroup
+  b7-y: unit active; populated 1 frozen 0 
+{"error":"","ms":4.808,"vm":"b7-y"}
+--- sampler
+05:40:12.612 frozen 0 freeze=0 x:frozen 0
+05:40:16.244 frozen 1 freeze=1 x:frozen 1
+05:40:22.540 frozen 0 freeze=1 x:gone
+05:40:29.295 frozen 0 freeze=0 x:gone
+--- freeze log (last 8)
+{"at":"2026-12-03T05:31:17.898000151Z","by":"agent","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":71074.234,"last_answer":"2026-12-03T05:30:06.823760097Z","started_ms_after_answer":71074.19,"wrote_ms_after_answer":71074.22}
+{"at":"2026-12-03T05:33:28.996349796Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"error":"","result":{"op_id":"c1b98c64e324dd65","status":"done","host_ms":8.467,"steps":[{"name":"total","ms":8.4}],"snapshot":false}}
+{"error":"","result":{"op_id":"92dcdbc4e10103d3","status":"done","host_ms":57.57,"steps":[{"name":"total","ms":57.5}],"snapshot":false}}

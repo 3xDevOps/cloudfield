@@ -1,0 +1,47 @@
+1796273133.358 127.0.0.1:18081 POST /oauth/token token 1, held 0.0 s
+1796273133.358 127.0.0.1:18081 POST /oauth/token -> 200
+1796273133.843 chatgpt.com GET /backend-api/ps/plugins/installed?limit=200 -> 404
+1796273133.845 chatgpt.com POST /backend-api/ps/mcp -> 404
+1796273133.845 chatgpt.com POST /backend-api/codex/analytics-events/events -> 404
+1796273133.845 chatgpt.com GET /backend-api/wham/accounts/check -> 404
+1796273133.845 chatgpt.com GET /backend-api/ps/plugins/installed?limit=200&includeDownloadUrls=true -> 404
+1796273133.846 chatgpt.com GET /backend-api/ps/plugins/suggested/codex?scope=GLOBAL&includeInstalled=false -> 404
+1796273133.853 chatgpt.com POST /backend-api/ps/mcp -> 404
+1796273133.854 chatgpt.com GET /backend-api/ps/plugins/installed?limit=200 -> 404
+1796273133.856 chatgpt.com GET /backend-api/wham/accounts/check -> 404
+1796273133.913 chatgpt.com GET /backend-api/ps/plugins/suggested/codex?scope=GLOBAL&includeInstalled=false -> 404
+1796273133.930 chatgpt.com GET /backend-api/wham/settings/user -> 404
+1796273134.094 chatgpt.com POST /backend-api/codex/analytics-events/events -> 404
+1796273134.340 ab.chatgpt.com POST /otlp/v1/metrics -> 404
+1796273134.482 127.0.0.1:18081 POST /oauth/token token 2, held 0.0 s
+1796273134.482 127.0.0.1:18081 POST /oauth/token -> 200
+1796273134.494 127.0.0.1:18081 POST /oauth/token token 3, held 0.0 s
+1796273134.494 127.0.0.1:18081 POST /oauth/token -> 200
+1796273134.728 chatgpt.com GET /backend-api/ps/plugins/installed?limit=200&includeDownloadUrls=true -> 404
+1796273134.728 chatgpt.com GET /backend-api/ps/plugins/installed?limit=200 -> 404
+1796273134.730 chatgpt.com GET /backend-api/ps/plugins/installed?limit=200&includeDownloadUrls=true -> 404
+1796273134.733 chatgpt.com GET /backend-api/wham/accounts/check -> 404
+1796273134.734 chatgpt.com GET /backend-api/ps/plugins/installed?limit=200 -> 404
+1796273134.735 chatgpt.com GET /backend-api/ps/plugins/installed?limit=200 -> 404
+1796273134.736 chatgpt.com GET /backend-api/wham/accounts/check -> 404
+1796273134.740 chatgpt.com GET /backend-api/ps/plugins/installed?limit=200 -> 404
+1796273134.788 chatgpt.com GET /backend-api/wham/accounts/check -> 404
+1796273134.792 chatgpt.com GET /backend-api/wham/accounts/check -> 404
+1796273134.802 chatgpt.com GET /backend-api/ps/plugins/suggested/codex?scope=GLOBAL&includeInstalled=false -> 404
+1796273134.815 chatgpt.com GET /backend-api/ps/plugins/suggested/codex?scope=GLOBAL&includeInstalled=false -> 404
+1796273134.855 chatgpt.com POST /backend-api/ps/mcp -> 404
+1796273134.859 chatgpt.com GET /backend-api/ps/plugins/suggested/codex?scope=GLOBAL&includeInstalled=false -> 404
+1796273134.863 chatgpt.com POST /backend-api/ps/mcp -> 404
+1796273134.863 chatgpt.com POST /backend-api/ps/mcp -> 404
+1796273134.867 chatgpt.com GET /backend-api/ps/plugins/suggested/codex?scope=GLOBAL&includeInstalled=false -> 404
+1796273134.869 chatgpt.com POST /backend-api/ps/mcp -> 404
+1796273134.878 chatgpt.com POST /backend-api/codex/analytics-events/events -> 404
+1796273134.884 chatgpt.com POST /backend-api/codex/analytics-events/events -> 404
+1796273134.994 chatgpt.com GET /backend-api/ps/plugins/suggested/codex?scope=GLOBAL&includeInstalled=false -> 404
+1796273134.999 chatgpt.com GET /backend-api/ps/plugins/suggested/codex?scope=GLOBAL&includeInstalled=false -> 404
+1796273135.007 chatgpt.com GET /backend-api/wham/settings/user -> 404
+1796273135.017 chatgpt.com GET /backend-api/wham/settings/user -> 404
+1796273135.123 chatgpt.com POST /backend-api/codex/analytics-events/events -> 404
+1796273135.140 chatgpt.com POST /backend-api/codex/analytics-events/events -> 404
+1796273135.150 ab.chatgpt.com POST /otlp/v1/metrics -> 404
+1796273135.174 ab.chatgpt.com POST /otlp/v1/metrics -> 404

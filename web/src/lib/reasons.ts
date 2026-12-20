@@ -1,0 +1,90 @@
+// Mirrors needsInputReasonPrefix in internal/scheduler/reported.go.
+export const needsInputPrefix = 'needs input: '
+export const stalledPrefix = 'stalled:'
+// Mirrors stalledReason in internal/scheduler/liveness.go.
+export const possibleStallPrefix = 'stalled: possibly — '
+// Mirrors agentNotRunningReason in internal/scheduler/terminal_agent.go.
+export const agentNotRunningPrefix = 'agent not running: '
+// Mirrors domain.DiskLimitReasonPrefix.
+export const diskLimitPrefix = 'disk limit: '
+// Mirrors domain.GuestStoppedReasonPrefix.
+export const guestStoppedPrefix = 'VM stopped: '
+// Mirrors domain.SandboxNotStartedReasonPrefix.
+export const sandboxNotStartedPrefix = 'sandbox did not start: '
+
+// Mirrors the reason strings internal/scheduler, internal/agentstatus and internal/coord write.
+const stopReasons: Record<string, string> = {
+  max_tokens: 'the reply reached its token limit',
+  max_turn_requests: 'too many model requests in one turn',
+  refusal: 'the agent refused',
+}
+
+const stoppedBecause = (stop: string) => `Stopped: ${stopReasons[stop] ?? stop}`
+
+const turnEnds: Record<string, string> = {
+  end_turn: 'The agent finished its turn',
+  cancelled: 'The turn was cancelled',
+}
+
+// Phases as stalledReason writes them, dashes spaced: domain.TurnPhase in internal/domain/liveness.go.
+const stallPhases: Record<string, string> = {
+  setup: 'while the session was starting',
+  'awaiting first event': "while awaiting the model's first reply",
+  streaming: 'since the agent last replied',
+  'tool running': 'while a tool was running',
+  'awaiting input': 'while a request waited for an answer',
+  'between turns': 'between turns',
+}
+
+const savedResults = "the subsession's saved results"
+
+const plainReasons: [RegExp, (...groups: string[]) => string][] = [
+  [/^(.*); retained container$/, (rest) => plainReason(rest)],
+  [/^agent reported success$/, () => 'Agent reported success'],
+  [/^agent reported failure$/, () => 'Agent reported failure'],
+  [/^agent exited; results committed$/, () => 'Agent exited and its changes were committed'],
+  // Only a restore (acphost.RestoreError): a launch whose agent did not start carries the same prefix.
+  [/^enhanced session failed: open the agent conversation: (restore conversation .*)$/s, (why) => `Conversation not restored: ${why}`],
+  [/^enhanced session failed: (.*)$/s, (why) => `Enhanced could not start: ${why}`],
+  [/^enhanced session ended: (.*)$/s, (why) => `Agent disconnected: ${why}`],
+  [/^enhanced turn failed: (.*)$/s, (why) => `Turn failed: ${why}`],
+  [/^agent exited (-?\d+)(.*)$/s, (code, rest) => `Agent exited with code ${code}${rest}`],
+  [/^agent not running: (.*)$/s, (why) => `Agent not running: ${why}`],
+  [/^disk limit: (.*)$/s, (why) => `Sandbox removed at its disk limit: ${why}`],
+  [/^sandbox did not start: (.*)$/s, (why) => `Sandbox did not start: ${why}`],
+  [/^worker finished$/, () => 'Subsession finished'],
+  [/^closed$/, () => 'Closed'],
+  [/^killed$/, () => 'Stopped'],
+  [/^retained container expired$/, () => 'Its sandbox was removed when it expired'],
+  [/^retained container reclaimed for disk space$/, () => 'Its sandbox was removed early to free disk space'],
+  [/^retained container unavailable$/, () => 'Its sandbox is no longer available'],
+  [/^server restarted: container exited (-?\d+)$/, (code) => `Its sandbox had stopped with exit code ${code} when the server restarted`],
+  [/^(?:agent idle|turn ended without a report)$/, () => 'Turn ended without a report'],
+  [/^no update for ([^\s:]+)(: .*)?$/s, (span, summary = '') => `No update for ${span}${summary}`],
+  [/^waiting for (\d+) (?:worker|child run|subsession)(s?)$/, (count, plural) => `Waiting for ${count} subsession${plural}`],
+  [/^(\d+) unread (?:worker|child|subsession) message(s?)$/, (count, plural) => `${count} unread subsession message${plural}`],
+  [/^agent resumed$/, () => 'Agent resumed'],
+  [/^agent failed$/, () => 'Agent failed'],
+  [/^stalled: no output or file changes for (.+)$/, (span) => `No output or file changes for ${span}`],
+  [/^stalled: possibly — no progress for (\S+), (.+), transport (\w+)$/, (span, phase, transport) => `No progress for ${span.replace(/([hm])0s$/, '$1').replace(/h0m$/, 'h')} ${stallPhases[phase] ?? phase}; connection ${transport}`],
+  [/^blocked: (.*)$/s, (why) => `Blocked: ${why}`],
+  [/^needs input: (.*)$/s, (question) => `Agent asks: ${question}`],
+  [/^working in background(: \d+ tasks?)?$/, (count = '') => `Working in background${count}`],
+  [/^turn cancelled$/, () => 'Turn cancelled'],
+  [/^turn interrupted$/, () => 'Turn interrupted'],
+  [/^turn ended: (\w+)$/, (stop) => (stop in stopReasons ? stoppedBecause(stop) : turnEnds[stop] ?? `The agent's turn ended (${stop})`)],
+  [/^the agent's turn ended: (\w+)$/, (stop) => (stop in stopReasons ? stoppedBecause(stop) : turnEnds[stop] ?? `The agent's turn ended (${stop})`)],
+  [/^send the task to the agent: (.*)$/s, (err) => `Could not send the task to the agent: ${err}`],
+  [/^review retained evidence$/, () => `Review ${savedResults}`],
+  [/^resolve the blocker using the retained evidence$/, () => `Resolve the blocker using ${savedResults}`],
+  [/^retained evidence (?:is )?unavailable(.*)$/s, (rest) => `The subsession's saved results are unavailable${rest}`],
+]
+
+export function plainReason(reason: string): string {
+  for (const [pattern, words] of plainReasons) {
+    const match = pattern.exec(reason)
+    if (match) return words(...match.slice(1))
+  }
+  return reason
+}
+

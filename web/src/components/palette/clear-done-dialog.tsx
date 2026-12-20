@@ -1,0 +1,115 @@
+import { useEffect, useState } from 'react'
+import { toast } from 'sonner'
+import { api } from '@/lib/api'
+import { errorSentence } from '@/lib/format'
+import { readArchiveHolds, readCloseChecks } from '@/lib/close-check'
+import type { RunCloseCheck } from '@/lib/types'
+import type { StateContext } from '@/lib/needs-you'
+import { clearDonePlan, runClearDone } from '@/lib/commands'
+import { idleArchivePlan, idleRows } from '@/lib/idle-archive'
+import { ClearDoneConfirm } from '@/routes/board/clear-done-dialog'
+import { finishedRuns, workspaceRuns } from '@/routes/board/selectors'
+import { useStore } from '@/store'
+import { stateContextOf } from '@/store/selectors'
+import { useCapability, useSelf } from '@/store/hooks'
+import { readFinishedSince } from '@/store/run-history'
+
+// Each plan is snapshotted when its confirmation opens, so the count the
+// member confirms is the set that is acted on even as runs keep changing.
+
+function scope(): [string, StateContext] {
+  const s = useStore.getState()
+  return [s.activeWorkspace, stateContextOf(s, Date.now())]
+}
+
+export function ClearDoneDialog() {
+  const cap = useCapability()
+  const self = useSelf(useStore((s) => s.activeWorkspace))
+  const close = useStore((s) => s.closePaletteDialog)
+  const removeRun = useStore((s) => s.removeRun)
+  const build = () => {
+    const [workspace, ctx] = scope()
+    return { plan: clearDonePlan(finishedRuns(workspace, ctx), cap, self), idle: idleArchivePlan(workspaceRuns(workspace, ctx), ctx, cap, self) }
+  }
+  const [{ plan, idle }, setPlans] = useState(build)
+  // The store holds the newest finished rows, and Archive takes every finished session: the rest are read before the plan counts them.
+  const [read, setRead] = useState(false)
+  useEffect(() => {
+    let live = true
+    const [workspace] = scope()
+    const history = Object.keys(useStore.getState().runsLeft).filter((id) => !workspace || id === workspace)
+    Promise.all(history.map((id) => readFinishedSince(useStore, id, -Infinity))).then(
+      () => {
+        if (!live) return
+        setPlans(build())
+        setRead(true)
+      },
+      (err: unknown) => {
+        if (!live) return
+        toast.error(errorSentence(err))
+        close()
+      },
+    )
+    return () => {
+      live = false
+    }
+    // Once, for the scope the dialog opened on.
+  }, [])
+  const [held, setHeld] = useState<Map<string, RunCloseCheck>>()
+  const [rows, setRows] = useState<ReturnType<typeof idleRows>>()
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [running, setRunning] = useState(false)
+
+  useEffect(() => {
+    if (!read) return
+    let live = true
+    const completed = plan.eligible.filter((run) => run.status === 'completed')
+    setHeld(completed.length === 0 ? new Map() : undefined)
+    if (completed.length > 0) void readArchiveHolds(completed.map((run) => run.id)).then((next) => live && setHeld(next))
+    return () => {
+      live = false
+    }
+  }, [plan, read])
+
+  // A session with a close warning, or whose outcome is unknown, is listed unchecked, so closing it is the member's explicit choice.
+  useEffect(() => {
+    let live = true
+    setRows(idle.done.length === 0 ? { idle: [], recent: [] } : undefined)
+    if (idle.done.length > 0) {
+      void readCloseChecks(idle.done.map(({ run }) => run.id)).then((checks) => {
+        if (!live) return
+        const next = idleRows(idle.done, checks, Date.now())
+        setRows(next)
+        setSelected(new Set(next.idle.filter((row) => row.clean).map((row) => row.run.id)))
+      })
+    }
+    return () => {
+      live = false
+    }
+  }, [idle])
+
+  const confirm = async () => {
+    if (!held || !rows) return
+    setRunning(true)
+    const closing = rows.idle.filter((row) => selected.has(row.run.id))
+    const closes = new Map(closing.map((row) => [row.run.id, { outcome: row.outcome, asked: row.asked }]))
+    await runClearDone([...plan.eligible.filter((run) => !held.has(run.id)), ...closing.map((row) => row.run)], { api, removeRun }, closes)
+    setRunning(false)
+    close()
+  }
+
+  return (
+    <ClearDoneConfirm
+      plan={plan}
+      held={held}
+      idle={rows}
+      excluded={[...idle.excluded, ...(rows?.recent ?? [])]}
+      selected={selected}
+      running={running}
+      onSelect={setSelected}
+      onRecheck={() => setPlans(build())}
+      onConfirm={() => void confirm()}
+      onCancel={close}
+    />
+  )
+}

@@ -1,0 +1,14 @@
+== x1-login-apikey 2026-12-03T04:45:30+00:00: /home/cf/a3/bin/codex login --with-api-key
+   exit=0 trace_lines=90
+== x2-exec 2026-12-03T04:45:30+00:00: /home/cf/a3/bin/codex exec --skip-git-repo-check hello
+   exit=0 trace_lines=10443
+== x3-resume 2026-12-03T04:45:32+00:00: /home/cf/a3/bin/codex exec --skip-git-repo-check resume --last again
+   exit=0 trace_lines=8071
+== x4-refresh 2026-12-03T04:45:33+00:00: /home/cf/a3/bin/codex exec --skip-git-repo-check hello
+   exit=0 trace_lines=7071
+== x5-refresh-twice-a 2026-12-03T04:45:34+00:00: /home/cf/a3/bin/codex exec --skip-git-repo-check hello
+== x5-refresh-twice-b 2026-12-03T04:45:34+00:00: /home/cf/a3/bin/codex exec --skip-git-repo-check hello
+   exit=0 trace_lines=6973
+   exit=0 trace_lines=7078
+== x6-logout 2026-12-03T04:45:35+00:00: /home/cf/a3/bin/codex logout
+   exit=0 trace_lines=630

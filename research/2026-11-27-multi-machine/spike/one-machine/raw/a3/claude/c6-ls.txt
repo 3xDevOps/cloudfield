@@ -1,0 +1,8 @@
+total 28
+drwxrwxr-x 7 cf cf 4096 Dec  3 04:45 .
+drwxrwxr-x 4 cf cf 4096 Dec  3 04:45 ..
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:45 backups
+drwx------ 3 cf cf 4096 Dec  3 04:45 plugins
+drwxrwx--- 3 cf cf 4096 Dec  3 04:45 projects
+drwx------ 2 cf cf 4096 Dec  3 04:45 sessions
+drwxrwxr-x 2 cf cf 4096 Dec  3 04:45 telemetry

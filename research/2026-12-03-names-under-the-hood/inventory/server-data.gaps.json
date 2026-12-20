@@ -1,0 +1,151 @@
+{
+  "missed": [
+    {
+      "name": "aether.mirror.base, aether.mirror.generation, aether.mirror.active-generation (git config in each workspace bare repo), transfer.hideRefs value refs/aether, and the refs/aether/mirror/, refs/aether/incoming/, refs/aether/evidence/, refs/aether/history/, refs/aether/inflight/ ref namespaces",
+      "kind": "git-config",
+      "members": [
+        "aether.mirror.base",
+        "aether.mirror.generation",
+        "aether.mirror.active-generation",
+        "transfer.hideRefs = refs/aether",
+        "refs/aether/mirror/",
+        "refs/aether/incoming/<random hex>",
+        "refs/aether/evidence/",
+        "refs/aether/history/, refs/aether/inflight/, refs/aether/inflight/parent|tree|upstream, refs/aether/published (snapshot retention)"
+      ],
+      "defined_at": [
+        "internal/gitengine/mirror.go:130-133 (config keys and mirrorRefPrefix)",
+        "internal/gitengine/mirror.go:508 (refs/aether/incoming/)",
+        "internal/gitengine/evidence.go:21 (evidenceRefRoot)",
+        "internal/gitengine/snapshot_retention.go:17-21",
+        "internal/gitengine/engine.go:343-349 (transfer.hideRefs refs/aether added to every workspace bare repo)",
+        "internal/server/server.go:385 (ReposDir = <data-dir>/repos)"
+      ],
+      "written_by": [
+        "server: gitengine.configureWorkspaceRepo and the mirror code run git config / update-ref in the bare repo under <data-dir>/repos/<workspace> (internal/gitengine/mirror.go:172-179, engine.go:333-349)"
+      ],
+      "readers": [
+        {
+          "program": "server (same code, on every workspace touch and mirror adoption)",
+          "evidence": "internal/gitengine/mirror.go:210-246,515-531",
+          "can_follow_a_rename": "yes for new code, but the values already stored in every bare repo are read under the old key; the code would need to read both keys and migrate"
+        },
+        {
+          "program": "update hook installed in each bare repo (hooks/update) which runs git config --local --get aether.mirror.base and matches refs/aether/*",
+          "evidence": "internal/gitengine/engine.go:304-318 (hook text), :354-366 (rewritten only when the file differs)",
+          "can_follow_a_rename": "yes: the server rewrites the hook when a workspace is touched; until then the old hook runs against whichever key names exist"
+        },
+        {
+          "program": "git upload-pack / receive-pack (transfer.hideRefs)",
+          "evidence": "internal/gitengine/engine.go:333-349",
+          "can_follow_a_rename": "yes, the server rewrites config; the old value must be replaced not just added to"
+        },
+        {
+          "program": "an older server binary after rollback (reads the keys under the old names only)",
+          "evidence": "not verified; follows from the key names being read by mirror.go on main",
+          "can_follow_a_rename": "no: a rolled-back binary would not see keys renamed by a newer one"
+        }
+      ],
+      "already_has_cloudfield_twin": "none. The hook already accepts refs/heads/cloudfield/run-* beside refs/heads/aether/run-* (engine.go:297-300) but nothing of the mirror/refs/aether names has a twin",
+      "where_a_person_meets_it": "A person pushing to a workspace sees the rejection text 'aether: rejected write to protected ref <ref>: mirror refs are owned by the Cloudfield server' (engine.go:312, 316-317, hook output). An operator running git config -l or git for-each-ref inside <data-dir>/repos/<workspace>. Clients do not list refs/aether because of transfer.hideRefs.",
+      "class_guess": "b (only programs), with a person-visible rejection message",
+      "third_party_tooling": "plausible, not verified: an operator's backup or inspection script that reads git config in the bare repos",
+      "notes": "Persisted in the repos directory, one set per workspace, so renaming means a per-repo migration (config keys and refs) with an old-binary read path. mirrorGenerationConfig is a durable high-water mark (mirror.go:131), losing it would reset adoption. See also client-user.json for refs/aether as clients see it."
+    },
+    {
+      "name": "aether-evidence-prune (marker file in a workspace bare repo)",
+      "kind": "file",
+      "defined_at": ["internal/gitengine/evidence.go:25"],
+      "written_by": ["server: internal/gitengine/evidence.go:265 (os.WriteFile of an empty file in the bare repo); removed at :389"],
+      "readers": [
+        {
+          "program": "server, at start: scans <data-dir>/repos/* for the file to finish pending gc",
+          "evidence": "internal/gitengine/evidence.go:300",
+          "can_follow_a_rename": "yes if the scan also accepts the old name; a marker left under the old name would otherwise leave refs unpruned"
+        }
+      ],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "no way found beyond ls of <data-dir>/repos/<workspace> as an operator; it exists only while a prune is pending (30 s delay, evidence.go:27)",
+      "class_guess": "b (only programs)",
+      "third_party_tooling": "none plausible",
+      "notes": "Comment says it is a file so it survives restarts (evidence.go:23-24): a rename must tolerate a restart between write and remove."
+    },
+    {
+      "name": "User=aether and tailscale set --operator=aether (the unprivileged server user the unit tells an operator to create)",
+      "kind": "identifier",
+      "defined_at": [
+        "internal/serversetup/unit.go:66 and :68 (comment text written into /etc/systemd/system/aether-server.service)",
+        "packaging/systemd/aether-server.service:24-26",
+        "docs/slack.md:62-63 (sudo -u aether cloudfield-server slack setup)"
+      ],
+      "written_by": ["nothing creates a user named aether on the server; the unit comment and docs/slack.md tell the operator to"],
+      "readers": [
+        {
+          "program": "systemd (User=), tailscaled (--operator), sudo -u",
+          "evidence": "docs/slack.md:62-63 for sudo -u aether; unit comment for the rest",
+          "can_follow_a_rename": "yes for new text; an operator who followed it has a real OS user named aether, which only the operator can rename"
+        }
+      ],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "systemctl cat aether-server shows the comment; docs/slack.md tells the operator to run sudo -u aether cloudfield-server slack setup",
+      "class_guess": "a (a person types it, only if they chose to run unprivileged)",
+      "third_party_tooling": "plausible, not verified: sudoers or tailscale operator settings of an operator who ran unprivileged",
+      "notes": "The shipped unit runs as root (unit comments 1 and 2 explain why). Data under /var/lib/aether would be owned by that user if one was set up, so a data-directory move must keep ownership."
+    },
+    {
+      "name": "/tmp/aether-codex/app-server.sock (Codex app-server socket inside a session)",
+      "kind": "path",
+      "defined_at": ["internal/codexapp/launch.go:30"],
+      "written_by": ["aether-server codex launch subcommand run inside the session (cmd/aether-server/main.go:90 calls codexapp.Launch); Codex links it to its own socket under /tmp/codex-daemon-<uid> (launch.go:27-28)"],
+      "readers": [
+        {
+          "program": "the bridge exec (codexapp.Bridge, cmd/aether-server/main.go:92) and the server's Codex driver",
+          "evidence": "internal/scheduler/codex_driver.go:37-53",
+          "can_follow_a_rename": "yes, both ends ship in the same binary; a session started before an update keeps the old path until it ends"
+        }
+      ],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "a person who opens a terminal in a Codex session and lists /tmp sees aether-codex",
+      "class_guess": "b (only programs)",
+      "third_party_tooling": "none plausible",
+      "notes": "Not in sessions-containers.json as of this pass (grep for aether-codex finds nothing in any inventory file)."
+    },
+    {
+      "name": "http://aether-browser (placeholder HTTP host for the browser companion over its unix socket)",
+      "kind": "hostname",
+      "defined_at": ["internal/browser/client.go:55"],
+      "written_by": ["server browser client builds every request URL on it"],
+      "readers": [
+        {
+          "program": "the browser companion's HTTP server (images/browser server.mjs) sees it as the Host header",
+          "evidence": "not verified: whether server.mjs reads or checks the Host header",
+          "can_follow_a_rename": "unknown"
+        }
+      ],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "no way found; it is not resolved by DNS (the transport dials the socket, not verified here)",
+      "class_guess": "b (only programs)",
+      "third_party_tooling": "none plausible",
+      "notes": "Check images/browser/server.mjs for a Host check before renaming; the image is versioned separately from the server."
+    }
+  ],
+  "wrong_claims": [
+    {
+      "name": "aether.db",
+      "claim": "readers list internal/disk/disk.go:86 only (databaseFile = \"aether.db\")",
+      "what_the_code_shows": "internal/disk/disk.go:260 also resolves by name: case databaseFile, databaseFile + \"-wal\", databaseFile + \"-shm\" classifies files in the data directory for the disk report. The three SQLite file names are matched there, so a database rename must change this reader or the report miscategorises the files. Incomplete rather than false."
+    },
+    {
+      "name": "AETHER_* variables the server reads (server-side)",
+      "claim": "the record lists AETHER_PACKAGED, AETHER_KEEP_OLD and AETHER_NO_UPDATE_CHECK among variables the server reads",
+      "what_the_code_shows": "internal/selfupdate/check.go:298 and cmd/aether/gui.go:99, cmd/aether/update.go:71 read AETHER_PACKAGED, and selfupdate.go:260 reads AETHER_KEEP_OLD, in the client; only AETHER_NO_UPDATE_CHECK is read by the server (cmd/aether-server/vm.go:158, internal/serverupdate/check.go:102). The record itself says so for two of them in members, so the name and the 'server reads' heading disagree. The server's own reads are AETHER_BROWSER_IMAGE (main.go:317), AETHER_AGENT_DEFINITIONS (main.go:323), AETHER_FAKE_AGENT (launch.go:914) and AETHER_NO_UPDATE_CHECK. All four go through envname.Getenv, so the 'all have a CLOUDFIELD twin' claim holds for them."
+    },
+    {
+      "name": "AETHER_* variables the server reads (server-side)",
+      "claim": "docs/install.md:48 says env-file variables keep their old names, so /etc/aether/aether-server.env needs old names",
+      "what_the_code_shows": "internal/envname/envname.go:36-38 reads CLOUDFIELD_X first, else AETHER_X, for the server reads above; docs/install.md:48 says the file keeps old names so a rolled-back binary still reads them. A CLOUDFIELD_ name in the env file would work with the current binary. The claim is a documented convention, not a code constraint."
+    }
+  ],
+  "tokens_checked": 259,
+  "method": "tokens.py in /tmp/nuh/gap-server-data extracted every distinct token matching the case-insensitive aether pattern from tracked non-test files under cmd/aether-server, internal/serversetup, serverupdate, disk, server, store, packaging, scripts/install.sh, scripts/deploy.sh, docs/install.md and docs/operations (none exists; docs/failure-handling.md and edge docs were grepped separately), excluding testdata, plans and Go import paths: 259 distinct tokens. A second run over all of internal/, cmd/aether-server, packaging/systemd, scripts and docs gave 1412 tokens; the ones not in the first set were compared by grep against every inventory/*.json file. Names with no record anywhere (aether.mirror.*, refs/aether/mirror|incoming|evidence|history|inflight and transfer.hideRefs in bare repos, aether-evidence-prune, User=aether, aether-codex socket, http://aether-browser) were read in code and recorded as missed. Eight-plus claims of server-data.json were spot-checked against commit 204dfacdd with git show: DefaultDataDir, StorePath, snapshotPath, DefaultConfigPath, EnvironmentFile line, links.go newNames, vm tap/unit/proxy names, omp user and path, DefaultVMKernel, SSH banner prefix and subsystems, migrate.go columns, serverunit Alias, apply.go and docs lines. All defined_at lines existed; the only discrepancies are the three above. The 'no SyslogIdentifier' claim was confirmed by grep. Not checked: line numbers inside the long text-leftover members list, and whether other inventories' records agree with each other."
+}

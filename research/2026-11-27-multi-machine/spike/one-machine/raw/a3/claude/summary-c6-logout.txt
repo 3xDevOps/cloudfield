@@ -1,0 +1,57 @@
+~/.claude.json.lock
+   04:45:08.388 mkdir = 0
+   04:45:08.404 rmdir = 0
+   04:45:08.421 mkdir = 0
+   04:45:08.431 rmdir = 0
+~/.claude/backups
+   04:45:08.392 mkdir = -1 EEXIST (File exists)
+   04:45:08.422 mkdir = -1 EEXIST (File exists)
+   04:45:08.422 close
+~/.claude.json.tmp.275779.9a85ed770e25
+   04:45:08.395 openat O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 7
+   04:45:08.395 write x1 1115 bytes (pid 275785)
+   04:45:08.396 fchmod(0100600) = 0
+   04:45:08.396 fsync() = 0
+   04:45:08.404 rename ~/.claude.json.tmp.275779.9a85ed770e25 -> ~/.claude.json = 0
+~/.claude.json
+   04:45:08.404 rename ~/.claude.json.tmp.275779.9a85ed770e25 -> ~/.claude.json = 0
+   04:45:08.431 rename ~/.claude.json.tmp.275779.f93833c10930 -> ~/.claude.json = 0
+~/.claude
+   04:45:08.405 mkdir = -1 EEXIST (File exists)
+~/.claude/.storage-write.lock
+   04:45:08.406 mkdir = 0
+   04:45:08.407 rmdir = 0
+~/.claude/.credentials.json
+   04:45:08.407 unlink = 0
+~/.claude/state/hybrid-settings.json
+   04:45:08.408 unlink = -1 ENOENT (No such file or directory)
+~/.claude/remote-settings-helper-consent
+   04:45:08.414 unlink = -1 ENOENT (No such file or directory)
+~/.claude/remote-settings.json.signature.json
+   04:45:08.415 unlink = -1 ENOENT (No such file or directory)
+~/.claude/remote-settings.json.synced-at
+   04:45:08.416 unlink = -1 ENOENT (No such file or directory)
+~/.claude/remote-settings.json
+   04:45:08.416 unlink = -1 ENOENT (No such file or directory)
+~/.claude/policy-limits.json.signature.json
+   04:45:08.418 unlink = -1 ENOENT (No such file or directory)
+~/.claude/policy-limits.json
+   04:45:08.418 unlink = -1 ENOENT (No such file or directory)
+~/.claude/policy-limits.json.stamp.json
+   04:45:08.419 unlink = -1 ENOENT (No such file or directory)
+~/.claude.json.tmp.275779.f93833c10930
+   04:45:08.423 openat O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 7
+   04:45:08.424 fchmod(0100600) = 0
+   04:45:08.424 fsync() = 0
+   04:45:08.424 write x1 1115 bytes (pid 275783)
+   04:45:08.431 rename ~/.claude.json.tmp.275779.f93833c10930 -> ~/.claude.json = 0
+~/.claude/state/repeat-command-days.json
+   04:45:08.431 unlink = -1 ENOENT (No such file or directory)
+~/.claude/state/repeat-command-mark.json
+   04:45:08.431 unlink = -1 ENOENT (No such file or directory)
+~/.claude/telemetry
+   04:45:08.443 mkdir = -1 EEXIST (File exists)
+~/.claude/telemetry/1p_failed_events.353ccf1c-ace1-4cd6-93f9-8029645eaeda.f40a2850-5dae-447e-9ab9-728832036ec8.json
+   04:45:08.443 openat O_WRONLY|O_CREAT|O_APPEND|O_LARGEFILE|O_CLOEXEC = 9
+   04:45:08.443 write x1 11542 bytes (pid 275784)
+   04:45:08.444 close

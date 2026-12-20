@@ -1,0 +1,34 @@
+== S run-hgv1ya54cs
+run        run-hgv1ya54cs
+status     Working
+workspace  demo (ws-sgy5tytjw9)
+branch     cloudfield/run-ticks-150-hgv1ya54cs
+state      running
+agent      fake
+mode       standard
+== E run-svetb35se6
+run        run-svetb35se6
+status     Waiting
+reason     turn ended without a report
+workspace  demo (ws-sgy5tytjw9)
+branch     cloudfield/run-run-sh-workspace-agent-sh-ticks-svetb35se6
+state      needs-attention
+agent      claude
+mode       enhanced
+== B run-nb046zdy1e
+run        run-nb046zdy1e
+status     Completed
+reason     agent exited; results committed
+workspace  demo (ws-sgy5tytjw9)
+branch     cloudfield/run-ticks-150-nb046zdy1e
+state      completed
+agent      fake
+mode       background
+== BA run-cpb2t9cscw
+run        run-cpb2t9cscw
+status     Working
+workspace  demo (ws-sgy5tytjw9)
+branch     cloudfield/run-run-sh-workspace-agent-sh-ticks-cpb2t9cscw
+state      running
+agent      codex
+mode       background

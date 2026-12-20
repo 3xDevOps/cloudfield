@@ -1,0 +1,818 @@
+[
+  {
+    "name": "aether-edge (the binary and command)",
+    "kind": "binary",
+    "defined_at": ["Makefile:211", "Makefile:542", "images/edge/Dockerfile:34", "images/edge/Dockerfile:44", "images/edge/Dockerfile:51", "images/edge/Dockerfile:52", "packaging/systemd/aether-edge.service:11", "cmd/aether-edge/main.go:91", "docs/edge.md:1024"],
+    "written_by": ["make build / make release-binaries (Makefile:211, 542)", "images/edge/Dockerfile:34 (go build -o /out/aether-edge), copied to /usr/local/bin/aether-edge at :44", "an operator copying aether-edge-linux-<arch> to /usr/local/bin/aether-edge (docs/edge.md:1024)"],
+    "readers": [
+      {"program": "systemd (ExecStart of aether-edge.service)", "evidence": "packaging/systemd/aether-edge.service:11", "can_follow_a_rename": "no for units already installed on a host: the unit is a copy under /etc/systemd/system and nothing updates it"},
+      {"program": "scripts/edge-update.sh (installed copy on each edge host): docker exec <service> aether-edge healthcheck|version|backup, docker run <image> ... release-check|schema|restore", "evidence": "scripts/edge-update.sh:330, 339, 345, 568, 647 (docker exec \"$service\" aether-edge ...); :281 (release-check); :211 (run_on_data)", "can_follow_a_rename": "no: the updater runs the binary by this name inside whatever image digest is pinned, including previous and rollback images built before any rename; the installed script copy is not self-updating (docs/edge.md:2232 shows a manual curl of the script)"},
+      {"program": "Docker (image ENTRYPOINT and HEALTHCHECK baked into every published image)", "evidence": "images/edge/Dockerfile:51-52", "can_follow_a_rename": "no: already-published image layers keep the old entrypoint and healthcheck path"},
+      {"program": "operators and their scripts: docker exec aether-edge aether-edge servers list, sudo -u aether-edge aether-edge relays list, backup cron lines", "evidence": "docs/edge.md:1098, 1726, 2008-2009 (our docs tell people to run these)", "can_follow_a_rename": "no for a person's own cron jobs and aliases"},
+      {"program": "promote-edge.yml (builds and runs ./cmd/aether-edge release-check)", "evidence": ".github/workflows/promote-edge.yml:180-182, 257", "can_follow_a_rename": "yes: in repo"}
+    ],
+    "already_has_cloudfield_twin": "none: install.sh links only aether->cloudfield and aether-server->cloudfield-server (scripts/install.sh:720); no cloudfield-edge exists in Makefile, packaging or Dockerfile (git grep cloudfield-edge finds nothing outside CLOUDFIELD_EDGE_* variables)",
+    "where_a_person_meets_it": "An edge operator runs `aether-edge serve`, `docker exec aether-edge aether-edge servers list`, `aether-edge backup`, `aether-edge healthcheck`, and sees `aether-edge: ...` prefixes on every stderr error and slog line (cmd/aether-edge/main.go:66,78,85,190,210-259), in `journalctl -u aether-edge` and in `aether-edge -h` usage (main.go:91). Hosted-edge users never see it.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: operator shell aliases, cron/backup lines, monitoring healthchecks that docker exec the binary. Our docs tell people to run it by name (docs/edge.md:1098, 1726, 2008-2009).",
+    "notes": "The plan keeps the name because the updater calls it inside images (docs/plans/2026-11-15-cloudfield-rename.md, Decision 2). A rename needs the updater to try both names against old digests, and the image to ship both names (a second ENTRYPOINT-compatible file or link) so the old updater still finds aether-edge in a new image."
+  },
+  {
+    "name": "cmd/aether-edge",
+    "kind": "source-dir",
+    "defined_at": ["cmd/aether-edge/main.go:1", "Makefile:211", "Makefile:544", "images/edge/Dockerfile:22", "images/edge/Dockerfile:34", ".github/workflows/promote-edge.yml:180"],
+    "written_by": ["repository"],
+    "readers": [
+      {"program": "go build in Makefile, Dockerfile, promote-edge.yml; .gitignore (/aether-edge at .gitignore:35)", "evidence": "Makefile:211,544; images/edge/Dockerfile:22,34; .github/workflows/promote-edge.yml:180; .gitignore:35", "can_follow_a_rename": "yes: all in repo"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "A contributor sees it in the source tree and in `go build ./cmd/aether-edge`.",
+    "class_guess": "b",
+    "third_party_tooling": "not verified; a fork's CI could hard-code it",
+    "notes": "Source-only. Moving it touches the Dockerfile COPY line and every go build line above."
+  },
+  {
+    "name": "aether-edge-linux-<arch> (release asset names)",
+    "kind": "file",
+    "members": ["aether-edge-linux-amd64", "aether-edge-linux-arm64"],
+    "defined_at": ["Makefile:542", ".github/workflows/release-build.yml:1090", "docs/edge.md:1021", "docs/edge.md:1024", "docs/edge.md:2041", "docs/install.md:370"],
+    "written_by": ["Makefile:542-544 (make release-binaries)", "release-build.yml:1090 lists them for upload"],
+    "readers": [
+      {"program": "operators following docs/edge.md (curl -fLO \"$base/aether-edge-linux-<arch>\", checksum, install)", "evidence": "docs/edge.md:1021-1024, 2041", "can_follow_a_rename": "no for pasted commands in a person's runbook"},
+      {"program": "release manifest assets map (checked by cmd/aether-edge release-check)", "evidence": "cmd/aether-edge/releasecheck_test.go:47 shows the asset key; production reader of the key not traced here", "can_follow_a_rename": "unknown: not traced which code requires these asset keys"}
+    ],
+    "already_has_cloudfield_twin": "none found",
+    "where_a_person_meets_it": "On the GitHub release page and in the docs/edge.md install steps (curl -fLO ...aether-edge-linux-<arch>).",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: provisioning scripts and Ansible roles that download the asset by name; docs/edge.md:1021 is the documented form",
+    "notes": "The plan lists the 15 release binary file names as staying aether. Old release tags keep their old asset names forever, so a doc that points at a tag needs the name of that tag."
+  },
+  {
+    "name": "ghcr.io/3xdevops/aether-edge (image path)",
+    "kind": "image",
+    "defined_at": ["scripts/edge-update.sh:18", "internal/selfupdate/manifest.go:126", ".github/workflows/promote-edge.yml:47", ".github/workflows/release-build.yml:349", ".github/workflows/release-build.yml:427", "packaging/edge/compose.yaml:10", "packaging/edge/compose.relay.yaml:10", "docs/edge.md:922", "docs/edge.md:1048", "docs/edge.md:1629"],
+    "written_by": ["release-build.yml (pushes <tag>-<arch> and index tags: lines 349, 376, 427-463)", "promote-edge.yml moves :stable/:beta/:nightly channel tags (IMAGE at :47)", "nightly-prune.sh prunes nightlies (scripts/nightly-prune.sh, not read in detail)"],
+    "readers": [
+      {"program": "scripts/edge-update.sh on every edge host (docker pull / run / compose by digest)", "evidence": "scripts/edge-update.sh:18, 211, 281, 647", "can_follow_a_rename": "no: the installed script copy hard-codes the path; it would pull the old path until a host gets a new script"},
+      {"program": "each host's compose.yaml (a copy of packaging/edge/compose.yaml)", "evidence": "packaging/edge/compose.yaml:10; docs/edge.md:1629", "can_follow_a_rename": "no: operator-owned copy"},
+      {"program": "release manifest and the edge's own selfupdate code (EdgeImage const)", "evidence": "internal/selfupdate/manifest.go:126", "can_follow_a_rename": "yes for new builds; old servers/edges that embed the const keep the old path"},
+      {"program": "docker run -d --name aether-edge ... ghcr.io/3xdevops/aether-edge:<tag>@sha256 (operators)", "evidence": "docs/edge.md:1068-1078", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "none found: no ghcr.io/3xdevops/cloudfield-edge reference in git grep",
+    "where_a_person_meets_it": "An operator reads it in compose.yaml, `docker ps`, `docker pull`, `docker images`, and the GitHub Packages page.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: Watchtower-style updaters, registry mirrors, image allow-lists, Kubernetes manifests of third parties running the edge; docs/edge.md:1048-1078 tell people to pull this path",
+    "notes": "The attestations and digests are bound to the repository path ghcr.io/3xdevops/aether-edge (promote-edge.yml:301-340 attests subject-name IMAGE). A second image path needs a second set of attestations, and edge-update.sh must verify either. The nightly pruner also names the image."
+  },
+  {
+    "name": "aether-edge (key in the signed release manifest images map)",
+    "kind": "identifier",
+    "members": ["aether-browser", "aether-edge", "aether-standard"],
+    "defined_at": ["internal/selfupdate/manifest.go:129", "internal/selfupdate/manifest.go:145", "internal/selfupdate/manifest.go:146", "internal/edge/cmd/release-edge/main.go:86", ".github/workflows/release-build.yml:987"],
+    "written_by": ["release-build.yml:987 passes -image aether-edge=<digest> to release-manifest", "internal/edge/cmd/release-edge/main.go:86 reads images[\"aether-edge\"]"],
+    "readers": [
+      {"program": "every installed server and edge that reads the signed aether-release.json (Validate checks Edge.ImageDigest == Images[\"aether-edge\"])", "evidence": "internal/selfupdate/manifest.go:145-146", "can_follow_a_rename": "no: older binaries validate the manifest by this key; a manifest lacking it is invalid to them"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "A person reading aether-release.json from a release sees the key; an error `edge: image digest ... is not the aether-edge image ...` names it (manifest.go:146).",
+    "class_guess": "c",
+    "third_party_tooling": "plausible, not verified: scripts that jq the manifest for images.aether-edge",
+    "notes": "The manifest is signed and consumed by already-released binaries (plan: aether-release.json stays). A rename needs the manifest to carry both keys until the oldest supported reader is past them."
+  },
+  {
+    "name": "org.opencontainers.image.title=aether-edge, .description=\"Aether edge: GitHub sign-in and relay for Aether servers\", .source=https://github.com/3xDevOps/Aether",
+    "kind": "label",
+    "members": ["org.opencontainers.image.title", "org.opencontainers.image.description", "org.opencontainers.image.source"],
+    "defined_at": ["images/edge/Dockerfile:40", "images/edge/Dockerfile:41", "images/edge/Dockerfile:42", ".github/workflows/release-build.yml:353"],
+    "written_by": ["Dockerfile LABEL; release-build.yml:353 sets title through docker/metadata-action"],
+    "readers": [
+      {"program": "docker inspect, GitHub Packages page (links the package to a repository by .source), registries", "evidence": "images/edge/Dockerfile:42", "can_follow_a_rename": "no for published images: labels are baked into image layers"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`docker inspect ghcr.io/3xdevops/aether-edge:<tag>` and the package page show 'Aether edge: GitHub sign-in and relay for Aether servers' and the old repository URL.",
+    "class_guess": "a",
+    "third_party_tooling": "not verified",
+    "notes": "Description is prose a person sees and sits on main; it changes only in new images. The source label is the repository URL (capital A, redirects after the repository rename); GitHub links the package to a repo by it (not verified here)."
+  },
+  {
+    "name": "aether-edge (Compose service name and container name)",
+    "kind": "container-name",
+    "defined_at": ["packaging/edge/compose.yaml:9", "packaging/edge/compose.yaml:11", "packaging/edge/compose.relay.yaml:9", "packaging/edge/compose.relay.yaml:11", "scripts/edge-update.sh:19", "docs/edge.md:1068", "docs/edge.md:1098", "docs/edge.md:1832", "docs/edge.md:2009"],
+    "written_by": ["operator's compose.yaml, copied from packaging/edge/compose*.yaml", "docker run --name aether-edge (docs/edge.md:1068)"],
+    "readers": [
+      {"program": "scripts/edge-update.sh: service=aether-edge used both as the Compose service key (compose config ... .services[$s]) and as the container for docker exec", "evidence": "scripts/edge-update.sh:19, 170-205, 330, 568", "can_follow_a_rename": "no: both the installed script and the operator's compose.yaml must agree; the script has no setting for the service name"},
+      {"program": "operators: docker exec aether-edge ..., docker logs aether-edge, --network container:aether-edge", "evidence": "docs/edge.md:1098, 1635, 2009", "can_follow_a_rename": "no for personal scripts"},
+      {"program": "Traefik (container-label provider reads labels on this container)", "evidence": "packaging/edge/compose.yaml:49-53", "can_follow_a_rename": "yes if the operator edits labels"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`docker ps` and `docker compose ps` show aether-edge; operators type it in docker exec/logs.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: monitoring (cAdvisor, Uptime Kuma Docker checks), log shippers filtering by container name, backup jobs (docs/edge.md:2009 is the documented form)",
+    "notes": "The plan (What stays aether) keeps container/service names. A rename must be done in step with the installed updater; the updater's `service` variable (edge-update.sh:19) is not configurable. Also `docker exec \"$service\"` needs container_name == service."
+  },
+  {
+    "name": "/opt/aether-edge (Compose directory) and its .env (AETHER_EDGE_DIGEST file); Compose project name aether-edge",
+    "kind": "path",
+    "members": ["/opt/aether-edge", "/opt/aether-edge/.env", "/opt/aether-edge/compose.yaml", "Compose project name"],
+    "defined_at": ["scripts/edge-update.sh:86", "scripts/edge-update.sh:87", "packaging/edge/aether-edge-update.env.example:15", "packaging/edge/aether-edge-update.env.example:16", "packaging/edge/compose.relay.yaml:2", "docs/edge.md:1624", "docs/edge.md:2108"],
+    "written_by": ["operator creates the directory (docs/edge.md:1624, 2108); edge-update.sh rewrites .env (scripts/edge-update.sh:440-443)"],
+    "readers": [
+      {"program": "scripts/edge-update.sh default compose_dir and digest_file", "evidence": "scripts/edge-update.sh:86-87", "can_follow_a_rename": "yes via CLOUDFIELD_EDGE_UPDATE_COMPOSE_DIR / _DIGEST_FILE on a host that sets it, but the default in an installed script is fixed"},
+      {"program": "Docker Compose: project name, container volume and network prefixes derive from the directory name (Docker behaviour; no COMPOSE_PROJECT_NAME is set in our files: git grep finds only scripts/edge-update-test.sh:432)", "evidence": "no COMPOSE_PROJECT_NAME in packaging/edge or scripts/edge-update.sh; Compose default behaviour not run here", "can_follow_a_rename": "unknown: renaming the directory changes the project name, so Compose would treat the running container as a different project (not run)"}
+    ],
+    "already_has_cloudfield_twin": "Settings twin exists for the location (CLOUDFIELD_EDGE_UPDATE_COMPOSE_DIR, scripts/edge-update.sh:86); the default path has none",
+    "where_a_person_meets_it": "`cd /opt/aether-edge` per docs/edge.md:1624 and 2108; `docker compose ps` project name.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: backup jobs of /opt, Ansible roles; docs/edge.md:2108 tells operators to write the .env there",
+    "notes": "The .env file holds the digest line AETHER_EDGE_DIGEST (see that record). Renaming the directory while the container runs changes the Compose project and may orphan or duplicate the container; not run here."
+  },
+  {
+    "name": "traefik.http.routers.aether-edge.* and traefik.http.services.aether-edge.* (labels)",
+    "kind": "label",
+    "members": ["traefik.http.routers.aether-edge.rule", "traefik.http.routers.aether-edge.entrypoints", "traefik.http.routers.aether-edge.tls.certresolver", "traefik.http.services.aether-edge.loadbalancer.server.port"],
+    "defined_at": ["packaging/edge/compose.yaml:50", "packaging/edge/compose.yaml:51", "packaging/edge/compose.yaml:52", "packaging/edge/compose.yaml:53"],
+    "written_by": ["operator's compose.yaml (copy of the example)"],
+    "readers": [
+      {"program": "Traefik", "evidence": "packaging/edge/compose.yaml:49-53", "can_follow_a_rename": "yes: the router/service names are free-form and local to the operator's Traefik"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "In the operator's Traefik dashboard (router `aether-edge@docker`) and compose.yaml.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: Traefik middlewares/other routers that reference aether-edge@docker",
+    "notes": "Names are arbitrary labels; renaming them in the example does not affect hosts that already copied it."
+  },
+  {
+    "name": "aether-edge.service (systemd unit)",
+    "kind": "unit",
+    "defined_at": ["packaging/systemd/aether-edge.service:1", "packaging/systemd/aether-edge.service:2", "packaging/systemd/aether-edge.service:3", "docs/edge.md:1027", "docs/edge.md:1856", "docs/edge.md:1857", "docs/edge.md:2031", "docs/edge.md:2042"],
+    "written_by": ["operator downloads it to /etc/systemd/system/aether-edge.service (docs/edge.md:1027)"],
+    "readers": [
+      {"program": "systemd; operators: systemctl enable --now / restart / stop aether-edge, journalctl -u aether-edge", "evidence": "docs/edge.md:1856-1857, 2031-2042", "can_follow_a_rename": "no for existing hosts: a rename means a new unit file, enable, and stopping the old unit; the data directory is the unit's StateDirectory (see /var/lib/aether-edge)"},
+      {"program": "cmd/aether-edge error text names it: `sudo systemctl stop aether-edge`", "evidence": "cmd/aether-edge/data.go:200", "can_follow_a_rename": "yes: in repo"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`sudo systemctl status aether-edge`, `journalctl -u aether-edge -f`; the unit's Description line reads 'Aether edge (sign-in service and relay)' and Documentation= points to https://github.com/3xDevOps/Aether/blob/main/docs/edge.md (aether-edge.service:2-3).",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: monitoring on the unit state, drop-ins at /etc/systemd/system/aether-edge.service.d/ (docs/edge.md:1001 and 1194 tell operators to create drop-ins with `systemctl edit aether-edge`, which are stored under the unit name)",
+    "notes": "Drop-ins created by `systemctl edit` live in a directory named after the unit; a rename orphans them. Unit text is hashed in packaging/edge/upgrade.json:11 (tripwire) and listed in internal/edge/cmd/release-edge/main.go:31. Unit has Description/Documentation prose with the old name."
+  },
+  {
+    "name": "aether-edge-update.service, aether-edge-update-recover.service, aether-edge-update.timer",
+    "kind": "unit",
+    "members": ["aether-edge-update.service", "aether-edge-update-recover.service", "aether-edge-update.timer"],
+    "defined_at": ["packaging/systemd/aether-edge-update.service:2", "packaging/systemd/aether-edge-update.service:21", "packaging/systemd/aether-edge-update-recover.service:2", "packaging/systemd/aether-edge-update.timer:2", "docs/edge.md:2099", "docs/edge.md:2108"],
+    "written_by": ["operator copies the three units to /etc/systemd/system (docs/edge.md:2101-2103)"],
+    "readers": [
+      {"program": "systemd; operators: systemctl enable --now aether-edge-update.timer aether-edge-update-recover.service; OnFailure= drop-ins", "evidence": "docs/edge.md:2111-2113; packaging/systemd/aether-edge-update.service:5-6", "can_follow_a_rename": "no for installed hosts"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`systemctl list-timers`, `systemctl status aether-edge-update`, `journalctl -u aether-edge-update`; Description lines read 'Aether edge automatic update ...' (units line 2) and Documentation= URLs use https://github.com/3xDevOps/Aether/...",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: OnFailure= notify units that reference aether-edge-update.service; documented in the unit comment at aether-edge-update.service:5-6",
+    "notes": "ExecStopPost calls /usr/local/sbin/aether-edge-update --recover (service:21), so the unit and script names are coupled. StateDirectory=aether-edge-update creates /var/lib/aether-edge-update."
+  },
+  {
+    "name": "aether-edge-update (command, /usr/local/sbin/aether-edge-update, scripts/edge-update.sh)",
+    "kind": "binary",
+    "defined_at": ["scripts/edge-update.sh:8", "scripts/edge-update.sh:37", "packaging/systemd/aether-edge-update.service:11", "packaging/systemd/aether-edge-update.service:21", "packaging/systemd/aether-edge-update-recover.service:11", "docs/edge.md:2099", "docs/edge.md:2111"],
+    "written_by": ["operator copies scripts/edge-update.sh to /usr/local/sbin/aether-edge-update (docs/edge.md:2099-2100, 2232)"],
+    "readers": [
+      {"program": "the update service and timer, the recover service, operators (`sudo aether-edge-update --check|--rollback|--recover`)", "evidence": "packaging/systemd/aether-edge-update.service:11,21; docs/edge.md:2111", "can_follow_a_rename": "no: the installed script is a copy; the script does not update itself (docs/edge.md:2232 shows a manual download)"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`sudo aether-edge-update --check`, `--rollback`; log lines begin `edge-update:` (scripts/edge-update.sh:28).",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: cron or ansible calling it; docs tell operators to run it by name (docs/edge.md:2111, 2121)",
+    "notes": "Host copies of this script are not refreshed by promotions, so a script rename must keep the old path as a link in the same release that adds the new, and promotions must keep verifying under identities the oldest installed script accepts (see signer identity record)."
+  },
+  {
+    "name": "/etc/aether-edge-update.env",
+    "kind": "file",
+    "defined_at": ["scripts/edge-update.sh:76", "packaging/edge/aether-edge-update.env.example:1", "docs/edge.md:2100"],
+    "written_by": ["operator, from packaging/edge/aether-edge-update.env.example (docs/edge.md:2100-2101)"],
+    "readers": [
+      {"program": "scripts/edge-update.sh (default config path; overridable with CLOUDFIELD_EDGE_UPDATE_CONFIG / AETHER_EDGE_UPDATE_CONFIG)", "evidence": "scripts/edge-update.sh:76", "can_follow_a_rename": "partially: the default path in an installed script is fixed; the config path can be redirected by environment"}
+    ],
+    "already_has_cloudfield_twin": "Only the pointer variable has a twin (CLOUDFIELD_EDGE_UPDATE_CONFIG, scripts/edge-update.sh:76); the default file name has none",
+    "where_a_person_meets_it": "Operator edits /etc/aether-edge-update.env (docs/edge.md:2100-2102).",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: config-management templates",
+    "notes": "The file's own keys are AETHER_EDGE_UPDATE_* (see variable record); the script reads CLOUDFIELD_ names in the file too (scripts/edge-update.sh:69-91)."
+  },
+  {
+    "name": "/var/lib/aether-edge-update and /run/aether-edge-update/releases",
+    "kind": "path",
+    "members": ["/var/lib/aether-edge-update", "/var/lib/aether-edge-update/state", "/var/lib/aether-edge-update/previous", "/var/lib/aether-edge-update/releases", "/run/aether-edge-update/releases (in-container mount point)"],
+    "defined_at": ["scripts/edge-update.sh:84", "scripts/edge-update.sh:280", "scripts/edge-update.sh:281", "packaging/edge/aether-edge-update.env.example:17", "packaging/systemd/aether-edge-update.service:12"],
+    "written_by": ["systemd StateDirectory=aether-edge-update creates it (aether-edge-update.service:12)", "scripts/edge-update.sh writes state, previous, releases/<tag>.json(.sig)"],
+    "readers": [
+      {"program": "scripts/edge-update.sh across runs (state file is sourced by the script, scripts/edge-update.sh:132; previous at :672ff)", "evidence": "scripts/edge-update.sh:84, 132, 281", "can_follow_a_rename": "no for the persisted directory: it holds the previous release record used by --rollback and the kept release manifests"},
+      {"program": "cmd/aether-edge release-check inside the image reads /run/aether-edge-update/releases", "evidence": "scripts/edge-update.sh:280-283", "can_follow_a_rename": "no: an old image's release-check does not care about the host path but the mount point is in the updater's docker run line"}
+    ],
+    "already_has_cloudfield_twin": "variable twin CLOUDFIELD_EDGE_UPDATE_STATE only (scripts/edge-update.sh:84)",
+    "where_a_person_meets_it": "Operators see it in `ls /var/lib/aether-edge-update` or when --rollback prints `no previous release recorded in $state_dir/previous` (scripts/edge-update.sh:672).",
+    "class_guess": "b",
+    "third_party_tooling": "plausible, not verified: backup of /var/lib",
+    "notes": "Persisted rollback state: a rename must move or read both locations so an in-progress rollback is not lost. systemd creates the directory with mode 0700 (service:13)."
+  },
+  {
+    "name": "/etc/aether-edge/ (aether-edge.env, github-client-secret)",
+    "kind": "path",
+    "members": ["/etc/aether-edge", "/etc/aether-edge/aether-edge.env", "/etc/aether-edge/github-client-secret"],
+    "defined_at": ["packaging/systemd/aether-edge.service:12", "packaging/systemd/aether-edge.service:15", "packaging/systemd/aether-edge.service:20", "packaging/edge/aether-edge.env.example:1", "docs/edge.md:1029", "docs/edge.md:1030", "docs/edge.md:1039", "docs/edge.md:1832", "docs/edge.md:2021"],
+    "written_by": ["operator (docs/edge.md:1029-1039)"],
+    "readers": [
+      {"program": "systemd EnvironmentFile= and LoadCredential=", "evidence": "packaging/systemd/aether-edge.service:12,20", "can_follow_a_rename": "no: unit lines are in the operator's installed unit copy"},
+      {"program": "operator backups and edits", "evidence": "docs/edge.md:2021 (`keep /etc/aether-edge/`)", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`sudoedit /etc/aether-edge/aether-edge.env` (docs/edge.md:1034, 1832).",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: config management, secret-rotation scripts; our docs tell operators to back it up (docs/edge.md:2021)",
+    "notes": "The directory also holds the GitHub OAuth client secret (not read here). The plan keeps these paths and the env file's AETHER_* names until the release that reads both is the oldest a rollback can reach (plan row 'Variables in a host's env files')."
+  },
+  {
+    "name": "/var/lib/aether-edge (edge data directory, and subpaths backups/, reviewer.json)",
+    "kind": "path",
+    "members": ["/var/lib/aether-edge", "/var/lib/aether-edge/backups", "/var/lib/aether-edge/reviewer.json", "edge.db", "edge_key"],
+    "defined_at": ["cmd/aether-edge/options.go:463", "packaging/systemd/aether-edge.service:32", "images/edge/Dockerfile:35", "images/edge/Dockerfile:49", "scripts/edge-update.sh:20", "scripts/edge-update.sh:201", "scripts/edge-update.sh:211", "packaging/edge/compose.yaml:44", "packaging/edge/compose.relay.yaml:27", "packaging/edge/aether-edge.env.example:80", "docs/edge.md:1028", "docs/edge.md:1159", "docs/edge.md:2300"],
+    "written_by": ["systemd StateDirectory=aether-edge (service:32) or an image VOLUME (Dockerfile:49) or the compose bind (compose.yaml:44)", "aether-edge serve writes edge.db and edge_key", "aether-edge backup writes backups/"],
+    "readers": [
+      {"program": "aether-edge serve/relay/backup/restore/schema/servers/accounts (default --data)", "evidence": "cmd/aether-edge/options.go:457-463", "can_follow_a_rename": "yes via AETHER_EDGE_DATA / CLOUDFIELD_EDGE_DATA or --data, but old images read only AETHER_EDGE_DATA and would open the default"},
+      {"program": "scripts/edge-update.sh: docker run -v $data_dir:/var/lib/aether-edge; finds the host dir from the compose bind whose target is /var/lib/aether-edge; backups=/var/lib/aether-edge/backups", "evidence": "scripts/edge-update.sh:20, 201-203, 211, 668", "can_follow_a_rename": "no: the in-container target path is hard-coded in the installed script and in every old image's VOLUME"},
+      {"program": "systemd: StateDirectory ownership (User=aether-edge)", "evidence": "packaging/systemd/aether-edge.service:23-24, 32-33", "can_follow_a_rename": "no without moving the data"}
+    ],
+    "already_has_cloudfield_twin": "CLOUDFIELD_EDGE_DATA is read by the edge (cmd/aether-edge/main.go:111 via envname.Getenv; options.go:460). The edge refuses to start with --retired-pairs when only the twin picks a different directory, because a rolled-back older image would open the default (cmd/aether-edge/options.go:585-593)",
+    "where_a_person_meets_it": "Operators see the path in error text (`data directory /var/lib/aether-edge (uid 0 ...) is not writable ...` docs/edge.md:1104; cmd/aether-edge/owner_unix.go:48), in compose binds, `ls /var/lib/aether-edge`.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: file-level backups of /var/lib/aether-edge; docs/edge.md:2007 uses /var/backups/aether-edge for copies",
+    "notes": "Holds edge.db (every account, device token, owner record) and edge_key (the edge's signing key, pinned by every enrolled server). Moving it while the edge runs breaks the single-process lock (cmd/aether-edge/data.go:37 errLocked). In-container path is baked into images and into the updater's docker run line; the plan keeps the paths."
+  },
+  {
+    "name": "/usr/local/bin/aether-edge (install path)",
+    "kind": "path",
+    "defined_at": ["packaging/systemd/aether-edge.service:11", "images/edge/Dockerfile:44", "images/edge/Dockerfile:51", "docs/edge.md:1024", "docs/edge.md:2041"],
+    "written_by": ["operator `sudo install -m 0755 aether-edge-linux-<arch> /usr/local/bin/aether-edge` (docs/edge.md:1024)", "image build (Dockerfile:44)"],
+    "readers": [
+      {"program": "aether-edge.service ExecStart; image HEALTHCHECK/ENTRYPOINT", "evidence": "packaging/systemd/aether-edge.service:11; images/edge/Dockerfile:51-52", "can_follow_a_rename": "no for installed units and published images"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`which aether-edge`; upgrade step `sudo install ... /usr/local/bin/aether-edge` (docs/edge.md:2041).",
+    "class_guess": "a",
+    "third_party_tooling": "not verified",
+    "notes": "Same constraint as the binary record."
+  },
+  {
+    "name": "aether-edge (Unix user and group)",
+    "kind": "identifier",
+    "defined_at": ["packaging/systemd/aether-edge.service:23", "packaging/systemd/aether-edge.service:24", "docs/edge.md:1028", "docs/edge.md:2007", "docs/edge.md:1726", "cmd/aether-edge/owner_unix.go:24"],
+    "written_by": ["operator `sudo useradd --system --home-dir /var/lib/aether-edge ... aether-edge` (docs/edge.md:1028)"],
+    "readers": [
+      {"program": "systemd User=/Group=; operators `sudo -u aether-edge aether-edge ...`; edge error text suggests `sudo -u aether-edge aether-edge servers list`", "evidence": "packaging/systemd/aether-edge.service:23-24; docs/edge.md:1726; cmd/aether-edge/owner_unix.go:24", "can_follow_a_rename": "no for existing hosts: file ownership of /var/lib/aether-edge and /etc/aether-edge secrets is by uid, but the unit names the user"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`ls -l /var/lib/aether-edge` shows owner aether-edge; `sudo -u aether-edge ...` in docs.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: sudoers rules naming the user",
+    "notes": "Inside the image the process runs as 65532:65532 (images/edge/Dockerfile:47)."
+  },
+  {
+    "name": "/var/backups/aether-edge",
+    "kind": "path",
+    "defined_at": ["docs/edge.md:2007", "docs/edge.md:2008"],
+    "written_by": ["operator and cron (docs only)"],
+    "readers": [
+      {"program": "operator's own backup job", "evidence": "docs/edge.md:2007-2009", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "Docs example for `aether-edge backup /var/backups/aether-edge/`.",
+    "class_guess": "a",
+    "third_party_tooling": "docs/edge.md:2007-2009 tell operators to back up here",
+    "notes": "Doc-only path; not read by any program of ours."
+  },
+  {
+    "name": "AETHER_EDGE_* settings of aether-edge serve and aether-edge relay",
+    "kind": "env",
+    "members": ["AETHER_EDGE_LISTEN", "AETHER_EDGE_PROXY_LISTEN", "AETHER_EDGE_TRUSTED_PROXIES", "AETHER_EDGE_DEV_LISTEN", "AETHER_EDGE_SIGNIN_ORIGIN", "AETHER_EDGE_RELAY_ORIGIN", "AETHER_EDGE_ACME_EMAIL", "AETHER_EDGE_ACME_DIRECTORY", "AETHER_EDGE_EGRESS_BUDGET", "AETHER_EDGE_OPENAI_CHALLENGE", "AETHER_EDGE_REVIEWER_ACCOUNT_FILE", "AETHER_EDGE_GITHUB_CLIENT_ID", "AETHER_EDGE_GITHUB_CLIENT_SECRET", "AETHER_EDGE_GITHUB_CLIENT_SECRET_FILE", "AETHER_EDGE_ORIGIN_PAIRS", "AETHER_EDGE_RETIRING_PAIRS", "AETHER_EDGE_RETIRED_PAIRS", "AETHER_EDGE_REGIONAL_RELAYS", "AETHER_EDGE_DATA", "AETHER_EDGE_METRICS_LISTEN", "AETHER_EDGE_REGIONAL_ORIGIN", "AETHER_EDGE_PUBLIC_KEY"],
+    "defined_at": ["cmd/aether-edge/options.go:76", "cmd/aether-edge/options.go:78", "cmd/aether-edge/options.go:81", "cmd/aether-edge/options.go:85", "cmd/aether-edge/options.go:91", "cmd/aether-edge/options.go:93", "cmd/aether-edge/options.go:95", "cmd/aether-edge/options.go:97", "cmd/aether-edge/options.go:99", "cmd/aether-edge/options.go:101", "cmd/aether-edge/options.go:103", "cmd/aether-edge/options.go:106", "cmd/aether-edge/options.go:107", "cmd/aether-edge/options.go:109", "cmd/aether-edge/options.go:113", "cmd/aether-edge/options.go:116", "cmd/aether-edge/options.go:120", "cmd/aether-edge/options.go:201", "cmd/aether-edge/options.go:460", "cmd/aether-edge/options.go:490", "cmd/aether-edge/relay.go:82", "cmd/aether-edge/relay.go:84"],
+    "written_by": ["operator in /etc/aether-edge/aether-edge.env (packaging/edge/aether-edge.env.example:9-102), compose environment: (packaging/edge/compose.yaml:18-38; compose.relay.yaml:20-24), docker run -e (docs/edge.md:1072-1082)", "packaging/systemd/aether-edge.service:21 sets AETHER_EDGE_GITHUB_CLIENT_SECRET_FILE"],
+    "readers": [
+      {"program": "aether-edge serve (parseOptions through envname.Getenv)", "evidence": "cmd/aether-edge/main.go:111; internal/envname/envname.go:17-31 (CLOUDFIELD_ value wins when non-empty, else AETHER_)", "can_follow_a_rename": "yes: already reads both"},
+      {"program": "aether-edge relay (parseRelayOptions via envname.Get)", "evidence": "cmd/aether-edge/relay.go:66-84", "can_follow_a_rename": "yes: already reads both"},
+      {"program": "aether-edge healthcheck / relays / servers / accounts / retiring / schema / backup / restore (envname.Getenv for AETHER_EDGE_DATA and AETHER_EDGE_METRICS_LISTEN)", "evidence": "cmd/aether-edge/main.go:43-50", "can_follow_a_rename": "yes: already read both"},
+      {"program": "an edge image older than v0.8.7 (rollback target), which reads AETHER_EDGE_* only", "evidence": "cmd/aether-edge/options.go:575-611 (olderImageServes refuses a retired host when a CLOUDFIELD_EDGE_ name would be shadowed after a rollback)", "can_follow_a_rename": "no: old images are fixed"},
+      {"program": "scripts/edge-update.sh reads one: the compose service's environment for AETHER_EDGE_ORIGIN_PAIRS or CLOUDFIELD_EDGE_ORIGIN_PAIRS", "evidence": "scripts/edge-update.sh:676-681", "can_follow_a_rename": "yes: already reads both"}
+    ],
+    "already_has_cloudfield_twin": "yes, every one: CLOUDFIELD_EDGE_<same suffix> through internal/envname (internal/envname/envname.go:17-31; cmd/aether-edge/options.go:575-579; cmd/aether-edge/relay.go:64-66). The shipped examples, compose files and docs still write AETHER_EDGE_* only (packaging/edge/aether-edge.env.example:9-102; packaging/edge/compose.yaml:18-38; docs/edge.md:1154-1173), and docs name CLOUDFIELD_EDGE_ only in three places (docs/edge.md:1401, 1404, 1656).",
+    "where_a_person_meets_it": "An operator edits /etc/aether-edge/aether-edge.env or compose environment: and types these names; errors repeat them (`set it or AETHER_EDGE_SIGNIN_ORIGIN`, cmd/aether-edge/options.go:162; `--public-key ... AETHER_EDGE_PUBLIC_KEY`, relay.go:126).",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: Ansible/Terraform templates and secret managers that write the env file; docs/edge.md:1154-1173 and packaging examples are the documented source",
+    "notes": "Set explicitly: when both names are set the CLOUDFIELD_ value wins silently (internal/envname/envname.go:5-6), so a unit's `Environment=AETHER_EDGE_GITHUB_CLIENT_SECRET_FILE=%d/...` (service:21) is shadowed by a CLOUDFIELD_EDGE_GITHUB_CLIENT_SECRET_FILE in the env file. Rollback past v0.8.7 reads AETHER_ only, so the docs keep AETHER_ until that rollback window closes (plan: Compatibility rows). Error messages in cmd/aether-edge/relay.go:46-60 name each variable under the name it is set."
+  },
+  {
+    "name": "AETHER_EDGE_UPDATE_* settings of aether-edge-update",
+    "kind": "env",
+    "members": ["AETHER_EDGE_UPDATE_CONFIG", "AETHER_EDGE_UPDATE_CHANNEL", "AETHER_EDGE_UPDATE_STATE", "AETHER_EDGE_UPDATE_COMPOSE_DIR", "AETHER_EDGE_UPDATE_DIGEST_FILE", "AETHER_EDGE_UPDATE_RELAY_URL", "AETHER_EDGE_UPDATE_SERVER_TOLERANCE", "AETHER_EDGE_UPDATE_SERVER_WAIT", "AETHER_EDGE_UPDATE_PUBLIC_WAIT"],
+    "defined_at": ["scripts/edge-update.sh:76", "scripts/edge-update.sh:79", "scripts/edge-update.sh:84", "scripts/edge-update.sh:86", "scripts/edge-update.sh:87", "scripts/edge-update.sh:88", "scripts/edge-update.sh:89", "scripts/edge-update.sh:90", "scripts/edge-update.sh:91", "packaging/edge/aether-edge-update.env.example:8-20"],
+    "written_by": ["operator in /etc/aether-edge-update.env (packaging/edge/aether-edge-update.env.example:8-20)"],
+    "readers": [
+      {"program": "scripts/edge-update.sh (installed copy)", "evidence": "scripts/edge-update.sh:69-91 (CLOUDFIELD_EDGE_<x> wins when non-empty, else AETHER_EDGE_<x>)", "can_follow_a_rename": "yes for a host whose script is at or after the twin-reading release; no for an older installed copy, which reads AETHER_ only"}
+    ],
+    "already_has_cloudfield_twin": "yes: CLOUDFIELD_EDGE_UPDATE_* for each member (scripts/edge-update.sh:76-91); the example env file and docs still show AETHER_EDGE_UPDATE_* (packaging/edge/aether-edge-update.env.example:8-20; docs/edge.md:2102-2121)",
+    "where_a_person_meets_it": "Operator edits /etc/aether-edge-update.env; the script's messages name whichever variable is set (setting(), scripts/edge-update.sh:69-72), and the example/unit comments show AETHER_ names (packaging/systemd/aether-edge-update.service:16-17).",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: systemd drop-ins with Environment= lines, config management",
+    "notes": "The script sources the env file as shell; the file is operator-owned and persists. Error messages name the variable as set by the operator (scripts/edge-update.sh:69-72)."
+  },
+  {
+    "name": "AETHER_EDGE_DIGEST (Compose .env line and interpolation variable)",
+    "kind": "env",
+    "defined_at": ["scripts/edge-update.sh:189", "scripts/edge-update.sh:191", "scripts/edge-update.sh:222", "scripts/edge-update.sh:440", "scripts/edge-update.sh:443", "packaging/edge/compose.yaml:10", "packaging/edge/compose.relay.yaml:10", "docs/edge.md:1628", "docs/edge.md:2108", "docs/edge.md:2115", "docs/edge.md:2186"],
+    "written_by": ["operator writes the first line (docs/edge.md:2108)", "scripts/edge-update.sh rewrites it on every switch (:440-443)"],
+    "readers": [
+      {"program": "scripts/edge-update.sh reads `^AETHER_EDGE_DIGEST=` from the digest file (sed)", "evidence": "scripts/edge-update.sh:189, 440", "can_follow_a_rename": "no: a fixed grep with no CLOUDFIELD_ alternative"},
+      {"program": "docker compose interpolation of ${AETHER_EDGE_DIGEST:?...} in the operator's compose.yaml", "evidence": "packaging/edge/compose.yaml:10; compose.relay.yaml:10", "can_follow_a_rename": "no for operator copies"}
+    ],
+    "already_has_cloudfield_twin": "none: the only AETHER_EDGE_* name in the updater's reading that has no CLOUDFIELD_ alternative (scripts/edge-update.sh:189 and :440 match AETHER_EDGE_DIGEST only)",
+    "where_a_person_meets_it": "`echo 'AETHER_EDGE_DIGEST=sha256:<digest>' | sudo tee /opt/aether-edge/.env` (docs/edge.md:2108); updater errors `no AETHER_EDGE_DIGEST=sha256:<digest> line in <file>` (scripts/edge-update.sh:191).",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: deploy tooling that writes the digest into .env. Docs tell operators to write it (docs/edge.md:1628, 2108, 2186)",
+    "notes": "The updater rewrites this file, keeping other lines (grep -v '^AETHER_EDGE_DIGEST=' at :440), so a rename must handle a file with either spelling and rewrite in the spelling the compose file interpolates. The compose file and updater must change together; hosts have independent copies."
+  },
+  {
+    "name": "aether_edge_* (Prometheus metric names)",
+    "kind": "metric",
+    "members": ["aether_edge_servers{state}", "aether_edge_splices", "aether_edge_mcp_waiting", "aether_edge_relayed_bytes_total", "aether_edge_egress_month_bytes", "aether_edge_throttled", "aether_edge_draining", "aether_edge_github_errors_total", "aether_edge_servers_by_protocol{version}", "aether_edge_servers_by_origin{origin}", "aether_edge_device_logins_total{origin}", "aether_edge_connector_requests_total{origin,protocol}", "aether_edge_regional_relay_up{relay}", "aether_edge_servers_by_regional_relay{relay}", "aether_edge_carried_connections{relay}", "aether_edge_handoffs_total{relay}", "aether_edge_retired_requests_total{origin,kind}", "aether_edge_refusals_total{reason}", "aether_edge_regional_waiting (regional relay only)"],
+    "defined_at": ["cmd/aether-edge/metrics.go:295-398", "cmd/aether-edge/relay.go:200-211"],
+    "written_by": ["aether-edge serve /metrics (cmd/aether-edge/metrics.go:295-398)", "aether-edge relay /metrics (cmd/aether-edge/relay.go:200-211): splices, regional_waiting, relayed_bytes_total, draining"],
+    "readers": [
+      {"program": "a Prometheus (or compatible) scraper and its alert rules and dashboards on the operator's side", "evidence": "docs/edge.md:1883-1892 tell operators to alert on aether_edge_throttled, aether_edge_servers{state=\"claimed\"}, aether_edge_refusals_total{reason=...}", "can_follow_a_rename": "no: stored time series and alert rules key on the name; a rename starts new series and silences old alerts"},
+      {"program": "aether-edge's own healthcheck and relays list read JSON/readiness endpoints, not metric names (not traced to confirm; no Go code outside metrics.go/relay.go mentions aether_edge_ per git grep)", "evidence": "git grep aether_edge_ over *.go outside cmd/aether-edge shows none in non-test code", "can_follow_a_rename": "yes for our code"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`curl http://127.0.0.1:9464/metrics` on the edge host, a Grafana panel, an alert rule; docs/edge.md:1249-1252, 1667-1670, 1743-1748, 1886-1892 and docs/edge-retire.md:923-929 print them.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible: Prometheus rules, Grafana dashboards, uptime tooling; docs/edge.md:1883-1892 explicitly tell operators to alert on these names",
+    "notes": "19 distinct names (aether_edge_splices, _relayed_bytes_total and _draining appear in both serve and relay output). A rename must emit both names for a window, or operators lose alerts silently. Two names carry origin labels whose values are hostnames."
+  },
+  {
+    "name": "packaging/nginx/aether-edge.conf.example -> /etc/nginx/conf.d/aether-edge.conf, log_format aether_edge, nginx variables $aether_edge_connection and $aether_edge_logged_uri",
+    "kind": "file",
+    "members": ["/etc/nginx/conf.d/aether-edge.conf", "log_format aether_edge", "$aether_edge_connection", "$aether_edge_logged_uri"],
+    "defined_at": ["packaging/nginx/aether-edge.conf.example:1", "packaging/nginx/aether-edge.conf.example:9", "packaging/nginx/aether-edge.conf.example:17", "packaging/nginx/aether-edge.conf.example:22", "packaging/nginx/aether-edge.conf.example:32", "packaging/nginx/aether-edge.conf.example:52", "docs/edge.md:966", "docs/edge.md:971", "docs/edge.md:1839", "docs/edge.md:2022"],
+    "written_by": ["operator `curl ... | sudo tee /etc/nginx/conf.d/aether-edge.conf` (docs/edge.md:1839-1841)"],
+    "readers": [
+      {"program": "nginx", "evidence": "packaging/nginx/aether-edge.conf.example:22,32,52", "can_follow_a_rename": "yes: names are local to the operator's nginx; the log_format name matters to any log shipper that parses by format name (not verified)"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "Operator's /etc/nginx/conf.d/ listing and access_log lines naming the aether_edge format; docs/edge.md:971 names the format.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: log parsers keyed on the format name; docs/edge.md:2022 tells operators to keep the file",
+    "notes": "Test fixture internal/edge/edgetest/testdata/upgrade/nginx.conf copies the file's headers (comment at line 3). Names are local; low risk."
+  },
+  {
+    "name": "Aether-Edge-Version (HTTP header)",
+    "kind": "header",
+    "defined_at": ["internal/edge/proto/api.go:87"],
+    "written_by": ["clients: internal/edge/client/dial.go:107; internal/edge/client/edgeclient.go:299", "servers: internal/edge/agent/home.go:149; internal/edge/agent/trust.go:30", "the edge on every API answer: internal/edge/service/api.go:28; internal/edge/relay/connect.go:116; internal/edge/service/retired.go:314", "scripts/edge-update.sh:315 (curl -H 'Aether-Edge-Version: 1' $relay_url/v1/edge)"],
+    "readers": [
+      {"program": "the edge: a request without a numeric value gets 400 `missing or invalid Aether-Edge-Version header`", "evidence": "internal/edge/service/api.go:33-37", "can_follow_a_rename": "yes for the edge, but the edge must keep accepting the old name forever: old clients, old servers and installed updater scripts send only this header"},
+      {"program": "clients treat an answer lacking it as not from an edge (login, retiring notice, dial)", "evidence": "internal/edge/client/edgeclient.go:231, 242, 266; internal/edge/client/retiring.go:51; internal/edge/client/dial.go:153", "can_follow_a_rename": "no for released clients: an edge that answers only a new name looks like a non-edge to them"},
+      {"program": "installed edge-update.sh (reads /v1/edge via curl with the header)", "evidence": "scripts/edge-update.sh:315", "can_follow_a_rename": "no: installed copy"},
+      {"program": "operators and docs: curl -H 'Aether-Edge-Version: 1' https://<relay-host>/v1/edge", "evidence": "docs/edge.md:107, 1623, 1864; packaging/edge/compose.relay.yaml:21", "can_follow_a_rename": "no for copied commands"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "Operators run `curl -sS -H 'Aether-Edge-Version: 1' https://<relay-host>/v1/edge` (docs/edge.md:1623, 1864) and see it in `curl -i` output; without it they get the 400 error above.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: health probes (load balancers, uptime tools) that curl /v1/edge; docs/edge.md:107, 1864 tell operators to run that curl",
+    "notes": "Both directions matter: new clients to old edges need the old header, old clients to new edges need the old header accepted. Safe path: send both, answer both."
+  },
+  {
+    "name": "Aether-Edge-Client-Addr (HTTP header)",
+    "kind": "header",
+    "defined_at": ["internal/edge/proto/api.go:93"],
+    "written_by": ["the edge on every request relayed to a server: internal/edge/relay/http.go:50-54 (drops any client-sent value, sets it)"],
+    "readers": [
+      {"program": "the server's connector handler (rate limits by client prefix)", "evidence": "internal/connector/authorize.go:415-416: if the header does not parse, clientPrefix returns an empty prefix", "can_follow_a_rename": "no for released servers: a server reading the old name gets an empty prefix from an edge that sets only a new name"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found for a person; an operator capturing traffic between the edge and a server would see it.",
+    "class_guess": "b",
+    "third_party_tooling": "not verified",
+    "notes": "Replacement is security-sensitive: the edge must keep stripping a client-supplied copy of both spellings (relay/http.go:50 lists the names it drops)."
+  },
+  {
+    "name": "Aether-Edge-Relay-Origin (HTTP header)",
+    "kind": "header",
+    "defined_at": ["internal/edge/proto/api.go:99"],
+    "written_by": ["the edge on every relayed HTTP request: internal/edge/relay/http.go:56"],
+    "readers": [
+      {"program": "the server's edge agent: binds connector tokens and URLs to the relay origin it names; answers 421 on an unknown origin", "evidence": "internal/edge/agent/http.go:35-40", "can_follow_a_rename": "no for released servers (docs/edge.md:1223 documents that servers before protocol 6 ignore it)"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found; documented in docs/edge.md:1223.",
+    "class_guess": "b",
+    "third_party_tooling": "not verified",
+    "notes": "Used by the multi-address-pair routing (protocol 6, VersionRelayOrigin, internal/edge/proto/edgeproto.go:24)."
+  },
+  {
+    "name": "Aether-Edge-Regional-Relay and Aether-Edge-Regional-Pass (HTTP headers)",
+    "kind": "header",
+    "members": ["Aether-Edge-Regional-Relay", "Aether-Edge-Regional-Pass"],
+    "defined_at": ["internal/edge/proto/api.go:107", "internal/edge/proto/api.go:108"],
+    "written_by": ["clients send Regional-Relay: accept (internal/edge/client/dial.go:109)", "the edge answers with both (internal/edge/relay/connect.go:173-174)"],
+    "readers": [
+      {"program": "the edge reads Regional-Relay from the client's request", "evidence": "internal/edge/relay/connect.go:159", "can_follow_a_rename": "no: released clients send the old name"},
+      {"program": "released clients read both from the edge's 200 answer", "evidence": "internal/edge/client/dial.go:152-153", "can_follow_a_rename": "no: a client that does not find the old names treats the answer as not an edge route"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "Documented at docs/edge.md:1518-1526; visible with curl -i against /v1/connect/<server id>; no everyday way.",
+    "class_guess": "b",
+    "third_party_tooling": "not verified",
+    "notes": "Pass value is a signed token under the regional-pass context (see context records)."
+  },
+  {
+    "name": "Aether-Edge-Browser (HTTP header)",
+    "kind": "header",
+    "defined_at": ["internal/edge/proto/connector.go:52"],
+    "written_by": ["the edge on /mcp/authorize requests to the server: internal/edge/relay/http.go:347", "the consent form's POST carries it in its own header (docs/edge.md:773-775)"],
+    "readers": [
+      {"program": "the server's connector authorize handler: refuses with `the edge sent no Aether-Edge-Browser to bind it to your browser` when absent", "evidence": "internal/connector/authorize.go:223, 232", "can_follow_a_rename": "no for released servers: an edge sending a new name only makes every connector sign-in fail on them"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "A person meets only the error text above when a connector sign-in goes wrong; docs/edge.md:770, 774 describe it.",
+    "class_guess": "a",
+    "third_party_tooling": "not verified",
+    "notes": "The error text with the header name is shown to a user (Show the real error rule), so the name is person-visible in that failure."
+  },
+  {
+    "name": "Aether-Edge-Retiring (HTTP header)",
+    "kind": "header",
+    "defined_at": ["internal/edge/proto/notice.go:24"],
+    "written_by": ["the edge on every answer from a retiring pair: internal/edge/service/service.go:513; internal/edge/relay/http.go:359, 598"],
+    "readers": [
+      {"program": "released clients (`aether` retiring notice; observe() on every response)", "evidence": "internal/edge/client/retiring.go:55", "can_follow_a_rename": "no for released clients: they would show no retiring notice"},
+      {"program": "operators with curl (docs/edge.md:1342)", "evidence": "docs/edge.md:1342", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "Via the client's retiring notice (not the header text); the header itself is visible with curl -i on a retiring pair (docs/edge.md:1342).",
+    "class_guess": "b",
+    "third_party_tooling": "not verified",
+    "notes": "The header carries an unsigned hint; the signed notice list is in the control handshake (notices context)."
+  },
+  {
+    "name": "__Host-aether_edge_session, __Host-aether_edge_signin, __Host-aether_edge_browser (cookies)",
+    "kind": "cookie",
+    "members": ["__Host-aether_edge_session", "__Host-aether_edge_signin", "__Host-aether_edge_browser"],
+    "defined_at": ["internal/edge/service/web.go:22", "internal/edge/service/web.go:23", "internal/edge/service/web.go:26"],
+    "written_by": ["internal/edge/service/oauth.go:103, 199 (signin, session)", "internal/edge/service/universal.go:147 (browser)", "cleared at account.go:147, pages.go:75, oauth.go:113 and retired.go:330"],
+    "readers": [
+      {"program": "the edge reading the browser's cookie on each request", "evidence": "internal/edge/service/web.go:141 (session); oauth.go:161 (signin); universal.go:140 (browser)", "can_follow_a_rename": "yes but at a price: browsers hold the old names; a reader of only the new name treats everyone as signed out (session), loses in-flight GitHub sign-ins (signin) and the connector browser binding (browser)"},
+      {"program": "browsers (cookie jar)", "evidence": "internal/edge/service/web.go:114-125 sets Secure, HttpOnly, SameSite=Lax, Path=/", "can_follow_a_rename": "no: persisted copies in each browser until they expire or are cleared"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "Browser devtools > Application > Cookies on the edge's sign-in and relay hosts. Visible only to a person who opens devtools.",
+    "class_guess": "b",
+    "third_party_tooling": "not verified; plausible: browser extensions or proxies that match the cookie name",
+    "notes": "Session cookie value is a token whose hash is in edge.db; max-age is edgeproto.SessionIdle (oauth.go:199). Reading both names for a window would avoid signing everyone out. The plan keeps the cookies to avoid signing everyone out for nothing. The __Host- prefix requires Secure, Path=/ and no Domain, so a rename must keep the prefix."
+  },
+  {
+    "name": "aether-edge-enroll-v1\\x00 (context string)",
+    "kind": "context-string",
+    "defined_at": ["internal/edge/proto/enroll.go:18", "internal/edge/proto/enroll.go:114", "internal/edge/proto/enroll.go:131"],
+    "written_by": ["servers: edgeproto.SignEnrollment signs context||origin||\\x00||server id||\\x00||nonce with the server's SSH host key (internal/edge/agent/session.go:257)"],
+    "readers": [
+      {"program": "the edge: VerifyEnrollment recomputes the message from the origin the edge expects and the server's host key", "evidence": "internal/edge/relay/control.go:195; internal/edge/proto/enroll.go:174-196", "can_follow_a_rename": "no for released servers: they sign under the old context; the edge would refuse their hello with ErrEnrollmentSignature unless it tries both"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found; failure shows as an enrollment signature error in an edge close reason.",
+    "class_guess": "c",
+    "third_party_tooling": "not verified",
+    "notes": "Not stored: signed per handshake over a fresh nonce. Both sides must agree per protocol Version, so a change needs a new protocol version or dual-verification in the edge; servers older than the change cannot be re-signed."
+  },
+  {
+    "name": "aether-edge-grant-v1\\x00 (context string)",
+    "kind": "context-string",
+    "defined_at": ["internal/edge/proto/grant.go:38", "internal/edge/proto/grant.go:99"],
+    "written_by": ["the edge: SignGrant over the JSON of a Grant (account, device key, conn id, kind, 60 s lifetime) with the edge key (internal/edge/relay/connect.go:298)"],
+    "readers": [
+      {"program": "servers: VerifyGrant under the pinned edge key before serving a relayed SSH or claim connection", "evidence": "internal/edge/agent/relay.go:43; internal/edge/proto/grant.go:176-178", "can_follow_a_rename": "no for released servers (verify only the old context)"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found; a failure surfaces as a grant signature error on the server.",
+    "class_guess": "c",
+    "third_party_tooling": "not verified",
+    "notes": "Not stored; lifetime GrantTTL = 60 s (grant.go:31). An edge must keep signing with the old context for old servers; it cannot know a server's version before the hello (the server announces its protocol version in the hello: not traced here)."
+  },
+  {
+    "name": "aether-edge-connector-assertion-v1\\x00 (context string)",
+    "kind": "context-string",
+    "defined_at": ["internal/edge/proto/connector.go:75", "internal/edge/proto/connector.go:138"],
+    "written_by": ["the edge: SignConnectorAssertion over the JSON of a ConnectorAssertion (account, server, client id, PKCE challenge, redirect URI, nonce; 5 minutes) (internal/edge/service/universal.go:333)"],
+    "readers": [
+      {"program": "servers: Server.VerifyConnectorAssertion -> edgeproto.VerifyConnectorAssertion at the connector authorize step", "evidence": "internal/sshd/connector.go:98-107; internal/connector/authorize.go:235", "can_follow_a_rename": "no for released servers"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found; a failure shows on the connector consent page as a signature error.",
+    "class_guess": "c",
+    "third_party_tooling": "not verified",
+    "notes": "TTL 5 minutes (internal/edge/proto/connector.go:73). Not stored."
+  },
+  {
+    "name": "aether-edge-notices-v1\\x00 (context string)",
+    "kind": "context-string",
+    "defined_at": ["internal/edge/proto/notice.go:26", "internal/edge/proto/notice.go:122", "internal/edge/proto/notice.go:127"],
+    "written_by": ["the edge: SignNotices over context||server id||origin||nonce||notices with the edge key (internal/edge/relay/relay.go:387-391)"],
+    "readers": [
+      {"program": "servers: VerifyNotices before storing the edge's notices (retiring pairs)", "evidence": "internal/edge/agent/session.go:309, 330; internal/edge/proto/notice.go:151", "can_follow_a_rename": "no for released servers; they would ignore the notice list"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found; the verified notice later shows as an `edge status` / retiring notice line.",
+    "class_guess": "c",
+    "third_party_tooling": "not verified",
+    "notes": "Verified notices are stored by the server in <data>/edge/notices.json (internal/edge/agent/state.go:43-44), but the signature is checked at receipt, not on reload (not traced to confirm)."
+  },
+  {
+    "name": "aether-edge-regional-pass-v1\\x00 (context string)",
+    "kind": "context-string",
+    "defined_at": ["internal/edge/proto/regionalpass.go:18", "internal/edge/proto/regionalpass.go:65"],
+    "written_by": ["the edge: SignRegionalPass over a RegionalPass (relay, conn id, side, 60 s) (internal/edge/relay/connect.go:314-316)"],
+    "readers": [
+      {"program": "a regional relay: VerifyRegionalPass with the edge's public key", "evidence": "internal/edge/regional/regional.go:178", "can_follow_a_rename": "no for a regional relay on an older release"},
+      {"program": "servers: VerifyRegionalPass when the edge hands them a pass", "evidence": "internal/edge/agent/relay.go:55", "can_follow_a_rename": "no for released servers"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found.",
+    "class_guess": "c",
+    "third_party_tooling": "not verified",
+    "notes": "Regional relays are on operators' own hosts and updated by the updater on its own schedule (docs/edge.md:2137ff), so edge and relay can differ in release."
+  },
+  {
+    "name": "aether-edge-browser-v1\\x00 (hash input for the browser binding)",
+    "kind": "context-string",
+    "defined_at": ["internal/edge/proto/connector.go:57"],
+    "written_by": ["the edge computes sha256(context||server id||\\x00||cookie) as the Aether-Edge-Browser value (internal/edge/service/universal.go:150)"],
+    "readers": [
+      {"program": "servers compare the header value from the authorize request with the one in the consent POST; they never recompute it (internal/connector/authorize.go:223-232)", "evidence": "git grep BrowserBinding( in non-test code shows only universal.go:150", "can_follow_a_rename": "yes: only the edge computes it; a change invalidates only an in-progress consent (5 minutes)"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found.",
+    "class_guess": "b",
+    "third_party_tooling": "not verified",
+    "notes": "Safe to change: no peer recomputes it."
+  },
+  {
+    "name": "aether-edge-csrf (HMAC message)",
+    "kind": "context-string",
+    "defined_at": ["internal/edge/service/web.go:135"],
+    "written_by": ["the edge: csrfToken = HMAC(key=session token, msg=\"aether-edge-csrf\")"],
+    "readers": [
+      {"program": "the edge recomputing the token on a form POST", "evidence": "internal/edge/service/web.go:131-137", "can_follow_a_rename": "yes: only the edge computes and checks it; a change invalidates pages open in a browser at that moment"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found.",
+    "class_guess": "b",
+    "third_party_tooling": "not verified",
+    "notes": "Not stored."
+  },
+  {
+    "name": "aether-device-approval-v1\\x00 (context string)",
+    "kind": "context-string",
+    "defined_at": ["internal/store/device.go:24", "internal/store/device.go:35"],
+    "written_by": ["the server's store derives the approval code SHA-256(context||authorized_keys line) at device registration (internal/store/device.go:251)"],
+    "readers": [
+      {"program": "the server's database column member_devices.approval_code, looked up by the code a person types", "evidence": "internal/store/device.go:313-322 (GetDeviceByApprovalCode queries approval_code = ?)", "can_follow_a_rename": "yes for new devices; codes already stored stay as written. Only insertDevice calls ApprovalCode (device.go:251), so no later recompute disagrees"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "The 8-character code XXXX-XXXX a waiting device shows and an approver types in `aether device approve <code>` (internal/edge/proto/refused.go:186); the context itself is invisible.",
+    "class_guess": "b",
+    "third_party_tooling": "not verified",
+    "notes": "Outside the edge but listed in the plan. The code is persisted in the DB when the device row is created, so existing rows are unaffected by changing the context."
+  },
+  {
+    "name": "aether-connector-<purpose>-v1\\x00 (HMAC context for the connector's signed forms)",
+    "kind": "context-string",
+    "defined_at": ["internal/connector/connector.go:512"],
+    "written_by": ["the server's connector handler: sign(\"consent\", payload) (internal/connector/authorize.go:212)"],
+    "readers": [
+      {"program": "the same server process when the consent form is posted back", "evidence": "internal/connector/authorize.go:322 (open(\"consent\", signed)); internal/connector/connector.go:491, 504", "can_follow_a_rename": "yes: signer and checker are one program; at most an open consent page fails after the server updates"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found.",
+    "class_guess": "b",
+    "third_party_tooling": "not verified",
+    "notes": "The old plan listed internal/connector/connector.go:361 as a context; on main the context is at :512 (line numbers moved). Only purpose found is \"consent\" (git grep h.sign( / h.open( in non-test code)."
+  },
+  {
+    "name": "SSH-2.0-Aether <version> (client SSH banner)",
+    "kind": "identifier",
+    "defined_at": ["internal/cli/dial.go:23", "internal/sshd/clientgate.go:20", "internal/sshd/clientgate.go:21"],
+    "written_by": ["every client that dials a server: cli.ClientBanner (internal/cli/dial.go:23, set at :124 as ClientVersion; also internal/syncd/syncd.go:361)"],
+    "readers": [
+      {"program": "the server: parseClientBanner reads prefix \"SSH-2.0-Aether \" and the version/build after it (selfupdate.ParseBannerVersion)", "evidence": "internal/sshd/clientgate.go:36-43; internal/sshd/server.go:689", "can_follow_a_rename": "no for released servers: a client with any other banner is treated as legacy"},
+      {"program": "released servers' client gate", "evidence": "internal/sshd/clientgate.go:65-78: a legacy client counts as v0.0.0-0; upgradeRequired refuses when the server's floor is ahead of it", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "none: the server accepts only the Aether prefix (clientgate.go:20); there is no Cloudfield prefix. The server's own banner is the library default (no ServerVersion set; git grep shows none in non-test code)",
+    "where_a_person_meets_it": "`ssh -v` or a packet capture shows `SSH-2.0-Aether v0.8.x`; no CLI command prints it.",
+    "class_guess": "c",
+    "third_party_tooling": "plausible, not verified: firewalls/IDS matching the banner, scripts that probe it",
+    "notes": "Mismatch behavior, from code: new client to old server works while the prefix stays; a client whose banner lacks \"SSH-2.0-Aether \" is a legacy client to the server, so every subsystem except aether-control and every control method except server.info and server.update.status answers upgrade-required (internal/sshd/session.go:129-131; control.go:301-302; clientgate.go:29-32), whenever the server's own release is parseable. So a renamed banner must be recognised by the new server and the old prefix still sent by clients until the oldest server drops it."
+  },
+  {
+    "name": "SSH subsystem names aether-control, aether-events, aether-attach, aether-acp, aether-assistant, aether-terminal, aether-dev-browser, aether-dev-artifact, aether-sync, aether-run-ssh",
+    "kind": "subsystem",
+    "members": ["aether-control", "aether-events", "aether-attach", "aether-acp", "aether-assistant", "aether-terminal", "aether-dev-browser", "aether-dev-artifact", "aether-sync", "aether-run-ssh"],
+    "defined_at": ["internal/protocol/protocol.go:19", "internal/protocol/protocol.go:21", "internal/protocol/protocol.go:23", "internal/protocol/acp.go:7", "internal/protocol/assistant.go:447", "internal/protocol/protocol.go:28", "internal/protocol/development_stream.go:12", "internal/protocol/development_stream.go:13", "internal/protocol/protocol.go:26", "internal/protocol/run_ssh.go:9"],
+    "written_by": ["clients open them: internal/cli/channel.go:160-258; internal/cli/development.go:64-69; internal/cli/runssh.go:61"],
+    "readers": [
+      {"program": "the server: a switch on the requested name in the session handler; an unknown name gets a failure reply (`reply(req, false)`)", "evidence": "internal/sshd/session.go:96-127", "can_follow_a_rename": "no for released servers: a client asking an unknown subsystem name is refused with no explanation"},
+      {"program": "released clients (they ask the old names)", "evidence": "internal/cli/channel.go:160-258", "can_follow_a_rename": "no: a new server must keep answering the old names"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found in normal use; the name appears in a failed channel request in `ssh -v`, docs mention aether-control in code comments (internal/protocol/client.go:13).",
+    "class_guess": "c",
+    "third_party_tooling": "not verified; plausible: none outside our clients",
+    "notes": "The plan counts 10 subsystem names and keeps them; confirmed 10 on main. Names are not persisted. Relayed connections through the edge carry the same SSH and the same names (the edge relays bytes)."
+  },
+  {
+    "name": "aether-refusal/1 (SSH authentication banner line)",
+    "kind": "identifier",
+    "defined_at": ["internal/edge/proto/refused.go:55", "internal/edge/proto/refused.go:248"],
+    "written_by": ["the server: Refused.Banner() writes `aether-refusal/1 <JSON>` then prose as the SSH auth banner (internal/edge/proto/refused.go:250-254)"],
+    "readers": [
+      {"program": "the client: ParseRefusedBanner reads the first line; without the prefix the banner is shown as prose", "evidence": "internal/edge/proto/refused.go:261-265", "can_follow_a_rename": "no for released clients: they would show the raw prefix and JSON line instead of the structured refusal"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "A client that does not parse it (old or third-party ssh) prints the line `aether-refusal/1 {...}` before the prose (refused.go:247-249).",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: a plain `ssh` user hitting a refusal sees it",
+    "notes": "Not in the plan's list of names that stay aether."
+  },
+  {
+    "name": "SSH user name \"aether\" (default of clients, and the user field in relayed connections)",
+    "kind": "identifier",
+    "defined_at": ["internal/cli/config.go:191", "internal/cli/channel.go:336", "internal/cli/edge.go:252", "internal/cli/link.go:149"],
+    "written_by": ["clients when no user is configured"],
+    "readers": [
+      {"program": "the server's SSH handshake; whether it requires the value is not verified (identity comes from the key; the edge path compares conn.User() with the account string, internal/sshd/edge.go:135, 154, 174)", "evidence": "not verified for the direct path", "can_follow_a_rename": "unknown"},
+      {"program": "git remotes built as ssh://aether@<addr>/<workspace>.git", "evidence": "internal/cli/channel.go:331-338 (GitURL)", "can_follow_a_rename": "no for remotes already written into checkouts"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "In `git remote -v` of a checkout (ssh://aether@host/<id>.git) and `ssh aether@host`.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: ~/.ssh/config entries with User aether",
+    "notes": "Outside the edge but on the connection path; the owning area should decide. Included because the task named internal/cli/dial.go."
+  },
+  {
+    "name": "SSH permission extensions aether-member-id, aether-device-id, aether-bootstrap-key, aether-invite-code, aether-invite-key",
+    "kind": "identifier",
+    "members": ["aether-member-id", "aether-device-id", "aether-bootstrap-key", "aether-invite-code", "aether-invite-key"],
+    "defined_at": ["internal/sshd/server.go:35", "internal/sshd/server.go:42", "internal/sshd/server.go:48", "internal/sshd/server.go:49", "internal/sshd/edge.go:25"],
+    "written_by": ["the server's authentication callbacks put them in ssh.Permissions.Extensions (internal/sshd/edge.go:240-241)"],
+    "readers": [
+      {"program": "the same server process after authentication", "evidence": "internal/sshd/edge.go:229-230", "can_follow_a_rename": "yes: in-process only; never leaves the server (not verified that none is sent on the wire; Permissions.Extensions are not transmitted by golang.org/x/crypto/ssh, a library fact not checked here)"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found.",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible",
+    "notes": "Included for completeness; safe to change."
+  },
+  {
+    "name": "https://github.com/3xDevOps/aether/edge-promotion/v1 (promotion attestation predicate type)",
+    "kind": "identifier",
+    "defined_at": ["scripts/edge-update.sh:21", ".github/workflows/promote-edge.yml:307", ".github/workflows/promote-edge.yml:317", ".github/workflows/promote-edge.yml:334"],
+    "written_by": ["promote-edge.yml attests the promotion with this predicate-type (actions/attest, :301-310) and pushes it to the registry"],
+    "readers": [
+      {"program": "scripts/edge-update.sh on every edge host: cosign verify-attestation --type $promotion_type", "evidence": "scripts/edge-update.sh:240-242", "can_follow_a_rename": "no: installed copy; and every promotion ever made carries this type in the registry"},
+      {"program": "promote-edge.yml's own verification steps (gh attestation verify --predicate-type; cosign verify-attestation --type)", "evidence": ".github/workflows/promote-edge.yml:317, 334", "can_follow_a_rename": "yes: in repo"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "In `aether-edge-update --check` failure help text (scripts/edge-update.sh:220 prints the cosign command with the type) and when an operator verifies by hand.",
+    "class_guess": "c",
+    "third_party_tooling": "plausible, not verified: operators verifying promotions by hand with cosign, as scripts/edge-update.sh:220 prints",
+    "notes": "The plan calls it an opaque string that does not follow the repository (plan: What stays aether). New promotions need attestations under the old type for hosts that have not updated their script; both attestations can be attached to one digest."
+  },
+  {
+    "name": "Promotion signer identity: ^https://github\\.com/3xDevOps/(aether|cloudfield)/\\.github/workflows/promote-edge\\.yml@refs/heads/main$ and 3xDevOps/aether in edge-attestation.sh",
+    "kind": "identifier",
+    "defined_at": ["scripts/edge-update.sh:24", "scripts/edge-attestation.sh:12", "scripts/edge-attestation.sh:36", "scripts/edge-attestation.sh:58", ".github/workflows/promote-edge.yml:336"],
+    "written_by": ["Sigstore certificate identity of the promote-edge.yml run: https://github.com/$GITHUB_REPOSITORY/.github/workflows/promote-edge.yml@refs/heads/main (promote-edge.yml:336), so it follows the repository name"],
+    "readers": [
+      {"program": "scripts/edge-update.sh (at this commit accepts either repository name)", "evidence": "scripts/edge-update.sh:22-24", "can_follow_a_rename": "yes for a host that installed a script at or after this commit; an older installed copy accepts the repository's old name only and would refuse promotions signed under the new name (plan row 'Edge update signer')"},
+      {"program": "scripts/edge-attestation.sh in CI: accepts a build attested under either name, because releases built before the rename must still verify", "evidence": "scripts/edge-attestation.sh:36-40, 58", "can_follow_a_rename": "yes: in repo"}
+    ],
+    "already_has_cloudfield_twin": "yes: the regex already alternates aether|cloudfield (scripts/edge-update.sh:24); edge-attestation.sh loops over \"$repo\" and 3xDevOps/aether (:36)",
+    "where_a_person_meets_it": "An operator sees it only in a refused promotion (cosign error naming the identity) or when running the printed cosign command (scripts/edge-update.sh:220).",
+    "class_guess": "c",
+    "third_party_tooling": "plausible, not verified: operators verifying by hand with their own identity regex",
+    "notes": "Repository name drives it, not a product name. The identity is whatever repository runs promote-edge.yml (currently 3xDevOps/cloudfield per go.mod and the Dockerfile ldflags). A host that never refreshes its script is the constraint: the plan (Phase 4) records that no promotion had run when it was written, so no host had been refused one then."
+  },
+  {
+    "name": "https://github.com/3xDevOps/Aether/... (Documentation= URLs in units, image source label)",
+    "kind": "other",
+    "defined_at": ["packaging/systemd/aether-edge.service:3", "packaging/systemd/aether-edge-update.service:3", "packaging/systemd/aether-edge-update-recover.service:3", "packaging/systemd/aether-edge-update.timer:3", "images/edge/Dockerfile:42"],
+    "written_by": ["repository files; copied to hosts by operators"],
+    "readers": [
+      {"program": "systemctl status / systemctl help print Documentation= lines; GitHub redirects the old repository path (redirect not verified here)", "evidence": "packaging/systemd/aether-edge.service:3", "can_follow_a_rename": "no for installed copies"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`systemctl status aether-edge` prints the Documentation: line with the old repository name; `docker inspect` shows the source label.",
+    "class_guess": "a",
+    "third_party_tooling": "not verified",
+    "notes": "Prose-like but a URL. Each unit's Description= also says 'Aether edge ...' (aether-edge.service:2, aether-edge-update.service:2, -recover:2, timer:2), which a person sees in `systemctl status`."
+  },
+  {
+    "name": "packaging/edge/aether-edge.env.example, packaging/edge/aether-edge-update.env.example, packaging/systemd/aether-edge*.service/.timer, packaging/nginx/aether-edge.conf.example (packaged file names)",
+    "kind": "file",
+    "members": ["packaging/edge/aether-edge.env.example", "packaging/edge/aether-edge-update.env.example", "packaging/systemd/aether-edge.service", "packaging/systemd/aether-edge-update.service", "packaging/systemd/aether-edge-update-recover.service", "packaging/systemd/aether-edge-update.timer", "packaging/nginx/aether-edge.conf.example"],
+    "defined_at": ["internal/edge/cmd/release-edge/main.go:30", "internal/edge/cmd/release-edge/main.go:31", "packaging/edge/upgrade.json:10", "packaging/edge/upgrade.json:11", "docs/edge.md:1027", "docs/edge.md:1030", "docs/edge.md:1839"],
+    "written_by": ["repository"],
+    "readers": [
+      {"program": "operators download them by URL from a release tag (curl .../systemd/aether-edge.service etc.)", "evidence": "docs/edge.md:1027, 1030, 1839", "can_follow_a_rename": "no for runbooks that pin a tag: each tag keeps the names it had"},
+      {"program": "release-edge hashes two of them into the release's upgrade manifest (tripwire: a changed unit or env example forces a manual-step review)", "evidence": "internal/edge/cmd/release-edge/main.go:30-31; packaging/edge/upgrade.json:10-11", "can_follow_a_rename": "yes: in repo, but a rename shows as changed files and so trips the tripwire for that release"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "In the docs/edge.md install commands and the repository tree.",
+    "class_guess": "b",
+    "third_party_tooling": "plausible, not verified: config management that downloads these by path from a tag",
+    "notes": "Renaming changes the hashes in packaging/edge/upgrade.json, which the release process checks (manual-step tripwire per docs/edge.md, not read in detail)."
+  },
+  {
+    "name": "aether://claim and aether://join (deep links emitted by the edge)",
+    "kind": "scheme",
+    "members": ["aether://claim?edge=...&server=...#<secret>", "aether://join?edge=...&server=...&invitation=..."],
+    "defined_at": ["internal/edge/proto/join.go:52", "internal/edge/proto/join.go:60", "internal/edge/proto/join.go:88", "internal/edge/service/pages.go:232"],
+    "written_by": ["the edge's join page (pages.go:232; join.js appends the secret fragment, per the comment at pages.go:218-220)", "the claim-link formatter (join.go:52)"],
+    "readers": [
+      {"program": "the CLI: ParseClaimLink accepts scheme aether only; ParseJoinLink accepts aether, https, http (so `aether link cloudfield://...` is refused)", "evidence": "internal/edge/proto/join.go:60, 88", "can_follow_a_rename": "yes for new CLI; released CLIs parse aether only"},
+      {"program": "desktop and Android apps register both aether:// and cloudfield://", "evidence": "desktop/electron-builder.yml:36-38 (comment); android/app/src/main/AndroidManifest.xml:62-77 (scheme=aether and scheme=cloudfield); the apps' own parsing of cloudfield:// not verified", "can_follow_a_rename": "yes for new apps; old installed apps register aether only (the edge keeps emitting aether:// for them, plan row 'Link scheme')"}
+    ],
+    "already_has_cloudfield_twin": "partial: apps register cloudfield:// as well (AndroidManifest.xml:71-77); the edge, the CLI parsers (join.go:60, 88) and the join page still use aether://",
+    "where_a_person_meets_it": "The edge's join page (pages.go:232) opens aether://join in the app; `aether link --claim ...` accepts the claim link; links pasted in chat show the scheme.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: password managers or chat clients that linkify the scheme",
+    "notes": "Links in messages already sent stay in the old scheme and must keep working; the edge cannot know which app the browser will open."
+  },
+  {
+    "name": "edge.onaether.dev and auth.onaether.dev (hosted edge hostnames)",
+    "kind": "hostname",
+    "defined_at": ["internal/edge/client/edgeclient.go:35", "docs/edge.md:8", "docs/edge.md:49", "docs/edge.md:50", "docs/connectors.md:98", "docs/connectors.md:112", "docs/install.md:546", "docs/chatgpt-plugin.md:20", "docs/claude-connector.md:11", "docs/privacy.md:305", "docs/legal/privacy-connectors.md:23", "docs/legal/terms-connectors.md:17"],
+    "written_by": ["compiled constant FormerURL = https://edge.onaether.dev (edgeclient.go:35)", "servers enrolled there have it as edge-url in /etc/aether/server.conf (docs/edge.md:117)", "clients signed in there hold it in edge-tokens.json (internal/edge/client/store.go:30)"],
+    "readers": [
+      {"program": "internal/edge/client Hosted(): recognises both default and former hosted origins; resolves a client at whichever origin holds a token", "evidence": "internal/edge/client/edgeclient.go:41-43, 117-136", "can_follow_a_rename": "no: servers and clients already enrolled use the old address; the edge keeps serving it (docs/edge.md:8, 49-50)"},
+      {"program": "servers (enrollment signs over the origin; connector tokens bind to <edge address>/mcp)", "evidence": "internal/edge/proto/enroll.go:114 (message includes the origin); docs/connectors.md:98-112", "can_follow_a_rename": "yes through `cloudfield-server edge move` (docs/edge.md:117-121), by operator action per server"},
+      {"program": "Claude and ChatGPT directory listings (connector address), and legal pages", "evidence": "docs/legal/privacy-connectors.md:23; docs/connectors.md:98; docs/chatgpt-plugin.md:20", "can_follow_a_rename": "no: owned by third-party listings and pasted connector settings"}
+    ],
+    "already_has_cloudfield_twin": "yes: edge.cloudfield.ai and auth.cloudfield.ai are the defaults (edgeclient.go:34 DefaultURL); the edge serves both pairs (docs/edge.md:49-50, 8)",
+    "where_a_person_meets_it": "`cloudfield-server edge status` prints `edge  https://edge.onaether.dev` for a server enrolled there (docs/edge.md:104-105); connectors added before the move show the old connector URL; docs/connectors.md:98-112.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible: Claude/ChatGPT connectors registered at the old /mcp address; docs/connectors.md:98 tells people those keep working",
+    "notes": "Not retired while the hosted edge exists; plan Decision 12 says kept until the owner names a date. docs/edge-retire.md:1137 links a runbook (docs/plans/2026-11-27-retire-onaether-runbook.md). Remaining in code: only edgeclient.go:35. Remaining in docs: the lines listed. scripts/install.sh no longer names it (scripts/install.sh:769 uses edge.cloudfield.ai)."
+  },
+  {
+    "name": "\"aether edge\" and \"aether device key\" (SSH private key comments)",
+    "kind": "other",
+    "members": ["aether edge (comment in the edge's edge_key file)", "aether device key (comment in the client's edge-device-key file)"],
+    "defined_at": ["internal/edge/service/key.go:74", "internal/edge/client/store.go:119"],
+    "written_by": ["the edge when it first creates edge_key (key.go:74)", "the CLI when it first signs in to an edge (store.go:119)"],
+    "readers": [
+      {"program": "anyone opening the OpenSSH key files; the comment is ignored by key parsing (ssh.ParseRawPrivateKey; not verified here)", "evidence": "internal/edge/service/key.go:74; internal/edge/client/store.go:119", "can_follow_a_rename": "no for files already written: persisted in each key file"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "`cat ~/.config/aether/edge-device-key` shows the comment inside the encoded block only after decoding (`ssh-keygen -y -f` does not print it for a private file; not verified); effectively invisible.",
+    "class_guess": "b",
+    "third_party_tooling": "none plausible",
+    "notes": "Persisted in files that must not be rewritten (edge_key is the edge's identity). Changing the string affects new keys only."
+  },
+  {
+    "name": "Command names `aether`, `aether-server`, `aether-edge` inside text the edge emits (pages and messages)",
+    "kind": "other",
+    "members": ["aether login", "aether link", "aether mcp", "aether device approve", "aether device list", "aether member transfer", "aether member unlink", "aether-server setup", "aether-server edge claim-code|trust|leave|status", "aether-server update", "aether-server device approve|review", "aether-edge accounts|servers|restore"],
+    "defined_at": ["internal/edge/service/templates/device.html:3", "internal/edge/service/templates/devices.html:18", "internal/edge/service/templates/join.html:5", "internal/edge/service/templates/servers.html:20", "internal/edge/service/templates/choose.html:8", "internal/edge/service/templates/account.html:25", "internal/edge/service/pages.go:130", "internal/edge/service/pages.go:153", "internal/edge/service/account.go:24", "internal/edge/proto/refused.go:186", "internal/edge/proto/refused.go:187", "internal/edge/proto/refused.go:236", "internal/edge/relay/http.go:68", "internal/edge/relay/http.go:177", "internal/edge/client/login.go:112", "internal/edge/client/store.go:81", "internal/edge/agent/agent.go:289", "internal/edge/agent/state.go:413"],
+    "written_by": ["the edge's web pages and API errors; the server's slog warnings; the client's error text"],
+    "readers": [
+      {"program": "a person who copies the command into a shell", "evidence": "e.g. internal/edge/service/templates/device.html:3 says the code that `aether login` printed", "can_follow_a_rename": "yes if the cloudfield command exists on that machine; install.sh links cloudfield and cloudfield-server beside aether and aether-server (scripts/install.sh:720), so both work where install.sh ran"},
+      {"program": "a script or test that matches the message text (edge-image-smoke.sh greps option errors; plausible for monitoring on log text)", "evidence": "scripts/edge-image-smoke.sh:83, 205", "can_follow_a_rename": "yes: in repo"}
+    ],
+    "already_has_cloudfield_twin": "partial: commands `cloudfield` and `cloudfield-server` exist (scripts/install.sh:720); no `cloudfield-edge`. docs/edge.md already prints cloudfield commands in many places (e.g. docs/edge.md:1874) while pages and code strings still print aether commands, so the same screen can mix them (join.html:3 says 'Connect page of the Cloudfield app' and then `aether link`)",
+    "where_a_person_meets_it": "The edge's /device, /devices, /servers, /join, /connectors/choose and /account pages; `aether login` expiry errors; server log lines `edge: ... run aether-server edge claim-code`.",
+    "class_guess": "a",
+    "third_party_tooling": "plausible, not verified: log alerts matching message text",
+    "notes": "Prose on main that a person sees: record as leftovers. Line list is the edge area only; CLI and server commands elsewhere belong to other areas. Count in templates: 6 command mentions in 6 templates (git grep -i aether over internal/edge/service/templates)."
+  },
+  {
+    "name": "edge.cloudfield.ai / auth.cloudfield.ai defaults and DNS",
+    "kind": "hostname",
+    "defined_at": ["internal/edge/client/edgeclient.go:34", "internal/edge/agent/agent.go:27", "cmd/aether/login.go:30", "cmd/aether-server/setup.go:367", "scripts/install.sh:769"],
+    "written_by": ["compiled defaults (edgeclient.DefaultURL)"],
+    "readers": [
+      {"program": "new setups: cloudfield-server setup/install, `aether login` default edge", "evidence": "cmd/aether-server/setup.go:367; cmd/aether/login.go:30; scripts/install.sh:769", "can_follow_a_rename": "n/a (already new)"}
+    ],
+    "already_has_cloudfield_twin": "this is the twin of the onaether record",
+    "where_a_person_meets_it": "Setup prompts and `cloudfield-server edge status`.",
+    "class_guess": "a",
+    "third_party_tooling": "not applicable",
+    "notes": "No DNS TXT record names, OAuth issuer/audience/client-id strings or JWT/token prefixes containing the name were found in internal/edge or cmd/aether-edge: connector issuer is the canonical relay origin (internal/edge/proto/connector.go:87, 106), well-known paths are /.well-known/oauth-protected-resource/mcp and /.well-known/oauth-authorization-server/mcp and /.well-known/openai-apps-challenge (internal/edge/proto/connector.go:30-34, api.go:44-45), account ids use prefix acct_ (identity.go:92), SSH users use claim:/join: prefixes (claim.go:52, join.go:116). Included as the contrast record; I did not find a DNS TXT use in code."
+  }
+]

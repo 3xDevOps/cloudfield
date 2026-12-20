@@ -1,0 +1,1 @@
+{"at":"2026-12-03T03:24:42Z","kind":"env","v":{"args":"storm -name storm-tmpfs-drain -n 10000 -mode drain -runs 3 -out /workspace/research/2026-12-03-edge-at-scale/measure/out -data-root /dev/shm","go":"go1.27.0","gomaxprocs":5,"kernel":"6.18.63-aether","loadavg":"43.95 19.04 10.51 3/1876 22244","nproc":5}}

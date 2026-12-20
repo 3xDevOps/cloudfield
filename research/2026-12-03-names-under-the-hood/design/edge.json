@@ -1,0 +1,892 @@
+[
+ {
+  "name": "aether-edge command",
+  "members": [
+   "aether-edge binary in the image",
+   "/usr/local/bin/aether-edge",
+   "ENTRYPOINT and HEALTHCHECK",
+   "usage, version line, aether-edge: stderr and log prefixes",
+   "hints naming sudo -u aether-edge aether-edge"
+  ],
+  "class": "a",
+  "where_met": "Edge operators type it in docker exec and sudo -u lines and read aether-edge: on every error and journal line",
+  "advice": "rename",
+  "advice_reason": "Image ships cloudfield-edge and aether-edge forever; installed updaters and rollback images need the old name inside the container",
+  "risk": "medium",
+  "cost_prs": 1,
+  "moves_with": [
+   "aether-edge-linux-<arch> release files",
+   "systemd host layout",
+   "edge_key comment"
+  ],
+  "release_step": "2",
+  "release_step_reason": "E1 ships at N; docs switch once N is stable so readers on older edges are not told a missing name",
+  "release_note": "The edge command is now cloudfield-edge; aether-edge stays as a second name in every image. Container logs say cloudfield-edge:.",
+  "owner_decision": "On systemd hosts the real file stays /usr/local/bin/aether-edge with cloudfield-edge a link (pick, as decision 3), or the real file is cloudfield-edge (a downgrade by old docs then silently keeps the newer binary)",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.json: aether-edge (the binary and command)",
+   "edge.json: /usr/local/bin/aether-edge (install path)",
+   "edge.gaps.json: aether-edge: and aether: (stderr prefixes) [aether-edge: part]",
+   "release-history.json: aether-edge (binary, systemd unit, container, user, paths, compose service)",
+   "releases-updater.gaps.json: OCI config baked into the published aether-edge image [entrypoint]"
+  ]
+ },
+ {
+  "name": "aether-edge-linux-<arch> release files",
+  "members": [
+   "aether-edge-linux-amd64",
+   "aether-edge-linux-arm64"
+  ],
+  "class": "a",
+  "where_met": "GitHub release page and the systemd install commands in docs/edge.md",
+  "advice": "rename",
+  "advice_reason": "No program downloads these by name, so publishing cloudfield-edge-linux-<arch> beside them strands nobody",
+  "risk": "low",
+  "cost_prs": 1,
+  "moves_with": [
+   "aether-edge command"
+  ],
+  "release_step": "1",
+  "release_step_reason": "Extra release files need nothing released first",
+  "release_note": "Releases also publish the edge as cloudfield-edge-linux-<arch>.",
+  "owner_decision": "How long the old two files are published: until the owner names a date (pick), two stable releases, or never renamed (decision 6 as written). Overlaps group releases-updater",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.json: aether-edge-linux-<arch> (release asset names)",
+   "release-history.json: aether-release.json (and .sig, checksums.txt) and the release file names [edge files]"
+  ]
+ },
+ {
+  "name": "ghcr.io/3xdevops/aether-edge image path",
+  "members": [
+   "ghcr.io/3xdevops/aether-edge",
+   "org.opencontainers.image.title=aether-edge",
+   "manifest edge.image",
+   "EdgeImage constant"
+  ],
+  "class": "a",
+  "where_met": "docker ps, docker images, compose.yaml image line, the package page, release-check output",
+  "advice": "rename",
+  "advice_reason": "Publish, attest, promote and prune at both paths with the same digest; the updater reads the path from the Compose file; installed updaters keep pulling the old path",
+  "risk": "high",
+  "cost_prs": 2,
+  "moves_with": [
+   "Compose host layout",
+   "updater names"
+  ],
+  "release_step": "3",
+  "release_step_reason": "E7/E8 at N; compose example switches after N is stable; hosts switch by hand after that",
+  "release_note": "The edge image is also published as ghcr.io/3xdevops/cloudfield-edge; the old path keeps receiving every release.",
+  "owner_decision": "Dual publication with no end date (pick) or leave the path; moving outright is rejected because installed updaters would sit on their last release with no message",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.json: ghcr.io/3xdevops/aether-edge (image path)",
+   "edge.json: org.opencontainers.image.title=aether-edge ... [title]",
+   "release-history.json: ghcr.io/3xdevops/aether-standard, aether-browser, aether-edge (registry images) [edge]",
+   "installed-system.json: ghcr.io/3xdevops/aether-standard (session image), also aether-browser, aether-edge [edge]",
+   "releases-updater.json: ghcr.io/3xdevops/aether-edge and its channel tags"
+  ]
+ },
+ {
+  "name": "Compose host layout",
+  "members": [
+   "Compose service and container_name aether-edge",
+   "/opt/aether-edge and the Compose project name",
+   "AETHER_EDGE_DIGEST in .env",
+   "traefik routers/services aether-edge",
+   "aether-edge-data volume (docker run example)",
+   "http://aether-edge:8443 upstream"
+  ],
+  "class": "a",
+  "where_met": "docker ps, cd /opt/aether-edge, .env, Traefik dashboard, docker volume ls",
+  "advice": "rename",
+  "advice_reason": "New installs get the new layout; the updater from N finds either layout; existing hosts move by documented opt-in steps; the volume keeps its name",
+  "risk": "medium",
+  "cost_prs": 1,
+  "moves_with": [
+   "updater names",
+   "image path",
+   "nginx example and packaging file names"
+  ],
+  "release_step": "2",
+  "release_step_reason": "Docs show the new layout only after the updater that reads both (E4) is in a stable release",
+  "release_note": "New edges install to /opt/cloudfield-edge with the service cloudfield-edge; existing edges keep working as they are, and docs/edge.md shows how to move.",
+  "owner_decision": "How existing hosts move: documented opt-in steps (pick), an updater mode that rewrites the Compose file, or no move offered",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.json: aether-edge (Compose service name and container name)",
+   "edge.json: /opt/aether-edge (Compose directory) and its .env (AETHER_EDGE_DIGEST file); Compose project name aether-edge",
+   "edge.json: traefik.http.routers.aether-edge.* and traefik.http.services.aether-edge.* (labels)",
+   "edge.json: AETHER_EDGE_DIGEST (Compose .env line and interpolation variable)",
+   "edge.gaps.json: aether-edge-data (Docker named volume in the docker run example)",
+   "edge.gaps.json: http://aether-edge:8443 (reverse-proxy upstream)"
+  ]
+ },
+ {
+  "name": "updater names",
+  "members": [
+   "aether-edge-update command and /usr/local/sbin/aether-edge-update",
+   "aether-edge-update.service, .timer, aether-edge-update-recover.service",
+   "/etc/aether-edge-update.env",
+   "/var/lib/aether-edge-update",
+   "/run/aether-edge-update/releases (helper container mount)"
+  ],
+  "class": "a",
+  "where_met": "sudo aether-edge-update --check/--rollback, journalctl, systemctl list-timers, recovery docs that delete the state file",
+  "advice": "rename",
+  "advice_reason": "Updater from N reads new names with old fallbacks, holds both locks, adopts the old state when idle or held, and runs under its old name through a link",
+  "risk": "high",
+  "cost_prs": 1,
+  "moves_with": [
+   "Compose host layout"
+  ],
+  "release_step": "2",
+  "release_step_reason": "E4 at N; docs and unit names switch in E10 once N is stable",
+  "release_note": "The edge updater is now cloudfield-edge-update; an updater from this release also runs under its old name and picks up the old state directory by itself.",
+  "owner_decision": "Same as Compose host layout (documented opt-in move, pick)",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.json: aether-edge-update.service, aether-edge-update-recover.service, aether-edge-update.timer",
+   "edge.json: aether-edge-update (command, /usr/local/sbin/aether-edge-update, scripts/edge-update.sh)",
+   "edge.json: /etc/aether-edge-update.env",
+   "edge.json: /var/lib/aether-edge-update and /run/aether-edge-update/releases",
+   "release-history.json: aether-edge-update (installed updater copy, env, state, timer units)",
+   "releases-updater.json: aether-edge-update (command), its systemd units, config and state paths"
+  ]
+ },
+ {
+  "name": "systemd host layout",
+  "members": [
+   "aether-edge.service",
+   "user and group aether-edge",
+   "/etc/aether-edge (aether-edge.env, github-client-secret)",
+   "/var/lib/aether-edge on a systemd host",
+   "/run/credentials/aether-edge.service",
+   "aether-edge.service.d drop-ins",
+   "/var/backups/aether-edge (docs only)"
+  ],
+  "class": "a",
+  "where_met": "systemctl status aether-edge, ls -l /var/lib/aether-edge, sudoedit /etc/aether-edge/aether-edge.env",
+  "advice": "rename",
+  "advice_reason": "New unit cloudfield-edge.service with Alias=aether-edge.service and AETHER_EDGE_DATA pointing at the new directory; the edge refuses a new identity when the other directory holds a key; existing hosts move by documented steps",
+  "risk": "high",
+  "cost_prs": 1,
+  "moves_with": [
+   "aether-edge command",
+   "settings variables"
+  ],
+  "release_step": "2",
+  "release_step_reason": "E5 at N; docs in E10 once N is stable",
+  "release_note": "New systemd installs of the edge use cloudfield-edge.service, /etc/cloudfield-edge and /var/lib/cloudfield-edge; systemctl ... aether-edge still reaches the unit, and docs/edge.md shows how to move an existing host.",
+  "owner_decision": "Same as Compose host layout (documented opt-in move, pick)",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.json: aether-edge.service (systemd unit)",
+   "edge.json: /etc/aether-edge/ (aether-edge.env, github-client-secret)",
+   "edge.json: /var/lib/aether-edge (edge data directory, and subpaths backups/, reviewer.json) [host side]",
+   "edge.json: aether-edge (Unix user and group)",
+   "edge.json: /var/backups/aether-edge",
+   "edge.gaps.json: /run/credentials/aether-edge.service/ (systemd credentials directory) and the systemctl edit aether-edge drop-in"
+  ]
+ },
+ {
+  "name": "settings variables",
+  "members": [
+   "AETHER_EDGE_* (22 serve and relay settings)",
+   "AETHER_EDGE_UPDATE_* (9 updater settings)"
+  ],
+  "class": "a",
+  "where_met": "Env files, Compose environment:, and error messages",
+  "advice": "rename",
+  "advice_reason": "Both names are read since v0.8.7; examples, errors and docs switch to CLOUDFIELD_EDGE_*; the updater refuses --rollback to a release below v0.8.7 when CLOUDFIELD_ names are set",
+  "risk": "low",
+  "cost_prs": 1,
+  "moves_with": [],
+  "release_step": "1",
+  "release_step_reason": "Readers of both names are already released and stable",
+  "release_note": "Edge settings are documented as CLOUDFIELD_EDGE_*; AETHER_EDGE_* keeps working.",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.json: AETHER_EDGE_* settings of aether-edge serve and aether-edge relay",
+   "edge.json: AETHER_EDGE_UPDATE_* settings of aether-edge-update",
+   "releases-updater.json: AETHER_EDGE_UPDATE_* settings, AETHER_EDGE_DIGEST and the Aether-Edge-Version header the edge updater sends [variables]"
+  ]
+ },
+ {
+  "name": "aether_edge_* metrics",
+  "members": [
+   "19 names in cmd/aether-edge/metrics.go and relay.go"
+  ],
+  "class": "a",
+  "where_met": "curl 127.0.0.1:9464/metrics, alert rules and dashboards that docs/edge.md:1886-1892 tell operators to write",
+  "advice": "rename",
+  "advice_reason": "Write both spellings for a window, then drop the old with a blocking manual step so no alert goes quiet unnoticed; doubles the edge's own series during the window",
+  "risk": "medium",
+  "cost_prs": 2,
+  "moves_with": [],
+  "release_step": "1",
+  "release_step_reason": "Dual emission ships alone; dropping the old names is later, on the owner's date",
+  "release_note": "Edge metrics are also written as cloudfield_edge_*; move your alerts before the aether_edge_* names stop in a later release, which will hold automatic updates until you confirm.",
+  "owner_decision": "Window: both names for two stable releases then drop with a blocking step (pick), both forever, or a hard switch",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.json: aether_edge_* (Prometheus metric names)",
+   "release-history.json: aether_edge_* metrics",
+   "connectors-listings.gaps.json: aether_edge_refusals_total (metric) ... [metric part]"
+  ]
+ },
+ {
+  "name": "nginx example and packaging file names",
+  "members": [
+   "packaging/nginx/aether-edge.conf.example -> /etc/nginx/conf.d/aether-edge.conf",
+   "log_format aether_edge",
+   "$aether_edge_connection, $aether_edge_logged_uri",
+   "packaging/edge/aether-edge.env.example, aether-edge-update.env.example",
+   "packaging/systemd/aether-edge*"
+  ],
+  "class": "a",
+  "where_met": "Operator's /etc/nginx/conf.d and the curl lines in the install steps",
+  "advice": "rename",
+  "advice_reason": "Local names no program of the project reads; renamed for new installs, tags keep their files",
+  "risk": "low",
+  "cost_prs": 0,
+  "moves_with": [
+   "Compose host layout",
+   "systemd host layout"
+  ],
+  "release_step": "2",
+  "release_step_reason": "Rides the docs switch E10",
+  "release_note": "The nginx example is now cloudfield-edge.conf with the log format cloudfield_edge; existing copies need no change.",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.json: packaging/nginx/aether-edge.conf.example -> /etc/nginx/conf.d/aether-edge.conf, log_format aether_edge, nginx variables",
+   "edge.json: packaging/edge/aether-edge.env.example, ... (packaged file names)"
+  ]
+ },
+ {
+  "name": "Aether-Edge-Version in a documented curl",
+  "members": [
+   "Aether-Edge-Version"
+  ],
+  "class": "a",
+  "where_met": "curl lines in docs/edge.md:107,1623,1864 and compose.relay.yaml:21; 400 missing or invalid Aether-Edge-Version header",
+  "advice": "fix copy",
+  "advice_reason": "GET /v1/edge stops requiring the header and docs drop it; the wire name stays because every released client, server and updater sends and expects it",
+  "risk": "low",
+  "cost_prs": 1,
+  "moves_with": [],
+  "release_step": "1",
+  "release_step_reason": "Edge change ships alone; docs/edge.md:107 waits for the hosted edge to run it",
+  "release_note": "curl https://<relay-host>/v1/edge no longer needs a header.",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.json: Aether-Edge-Version (HTTP header)",
+   "release-history.json: Aether-Edge-* HTTP headers [Version]"
+  ]
+ },
+ {
+  "name": "edge_key comment 'aether edge'",
+  "members": [
+   "comment in <data>/edge_key"
+  ],
+  "class": "a",
+  "where_met": "sudo ssh-keygen -lf /var/lib/aether-edge/edge_key (docs/edge.md:1865-1866) prints it; verified with OpenSSH 9.6",
+  "advice": "rename",
+  "advice_reason": "New keys get 'cloudfield edge'; existing keys are the edge's identity and are not rewritten",
+  "risk": "low",
+  "cost_prs": 0,
+  "moves_with": [
+   "aether-edge command"
+  ],
+  "release_step": "1",
+  "release_step_reason": "Rides E5",
+  "release_note": "New edge keys carry the comment cloudfield edge.",
+  "owner_decision": "Existing keys: leave (pick) or document ssh-keygen -c, which rewrites the key file",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.json: \"aether edge\" and \"aether device key\" (SSH private key comments) [edge key]"
+  ]
+ },
+ {
+  "name": "hosted hostnames edge.onaether.dev and auth.onaether.dev",
+  "members": [
+   "edge.onaether.dev",
+   "auth.onaether.dev",
+   "FormerURL constant",
+   "edge.cloudfield.ai / auth.cloudfield.ai (already new)"
+  ],
+  "class": "a",
+  "where_met": "cloudfield-server edge status on a server still enrolled there; connectors registered there",
+  "advice": "rename",
+  "advice_reason": "Already migrated (new default, edge move, both pairs served); retirement runs from docs/plans/2026-11-27-retire-onaether-runbook.md",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "later",
+  "release_step_reason": "Waits for the owner's retirement run (runbook date 2026-12-15, not run when written)",
+  "release_note": "None beyond the retirement runbook's.",
+  "owner_decision": "The retirement run and its date are the owner's (runbook exists)",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.json: edge.onaether.dev and auth.onaether.dev (hosted edge hostnames)",
+   "edge.json: edge.cloudfield.ai / auth.cloudfield.ai defaults and DNS",
+   "release-history.json: onaether.dev hostnames (edge.onaether.dev, auth.onaether.dev) and edge defaults"
+  ]
+ },
+ {
+  "name": "Aether-Edge-Browser in a consent failure",
+  "members": [
+   "Aether-Edge-Browser"
+  ],
+  "class": "a",
+  "where_met": "Only in the server's refusal 'the edge sent no Aether-Edge-Browser to bind it to your browser'",
+  "advice": "leave",
+  "advice_reason": "The error must name the header a proxy dropped; a second wire name is forgeable through older edges that strip only names they know",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "Leaving it",
+  "release_note": "",
+  "owner_decision": "Rename with a protocol bump and per-edge-version reading (rejected: security review and protocol change for one rare error)",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.json: Aether-Edge-Browser (HTTP header)",
+   "release-history.json: Aether-Edge-* HTTP headers [Browser]"
+  ]
+ },
+ {
+  "name": "in-container data path /var/lib/aether-edge",
+  "members": [
+   "VOLUME /var/lib/aether-edge",
+   "default of --data",
+   "Compose bind target",
+   "updater run_on_data, resolve_data, backups and recorded backup paths"
+  ],
+  "class": "a",
+  "where_met": "The ./data:/var/lib/aether-edge line in compose.yaml and data-directory errors",
+  "advice": "leave",
+  "advice_reason": "An installed updater would run a new image's schema check on an empty default directory and restore an old backup over the live database",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "No fix reaches installed updater copies",
+  "release_note": "",
+  "owner_decision": "Leave (pick), or change the default and require operators to update the updater before any image from that release runs",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.json: /var/lib/aether-edge (edge data directory, and subpaths backups/, reviewer.json) [in-container]",
+   "releases-updater.gaps.json: OCI config baked into the published aether-edge image [volume]"
+  ]
+ },
+ {
+  "name": "cmd/aether-edge source directory",
+  "members": [
+   "cmd/aether-edge"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "Source only; the binary's name comes from go build -o",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "Only go build, the Dockerfile and workflows name it",
+  "how_to_see_it": "Read the source tree",
+  "source_records": [
+   "edge.json: cmd/aether-edge"
+  ]
+ },
+ {
+  "name": "images.aether-edge key in aether-release.json",
+  "members": [
+   "aether-edge key of the images map"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "Read only by CI generators; no installed binary reads the images map",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "Only release-edge and release-manifest read it (internal/edge/cmd/release-edge/main.go:86; ImageRelease.Validate)",
+  "how_to_see_it": "Download aether-release.json and read it",
+  "source_records": [
+   "edge.json: aether-edge (key in the signed release manifest images map)",
+   "releases-updater.gaps.json: image keys passed to release-edge by the release workflow"
+  ]
+ },
+ {
+  "name": "relay-to-server and client wire headers",
+  "members": [
+   "Aether-Edge-Client-Addr",
+   "Aether-Edge-Relay-Origin",
+   "Aether-Edge-Regional-Relay",
+   "Aether-Edge-Regional-Pass",
+   "Aether-Edge-Retiring"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "Released clients and servers read only these names; second names on edge-to-server headers are forgeable through older edges",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "Wire names between edge, servers and clients",
+  "how_to_see_it": "curl -i against the edge, or capture traffic between edge and server",
+  "source_records": [
+   "edge.json: Aether-Edge-Client-Addr (HTTP header)",
+   "edge.json: Aether-Edge-Relay-Origin (HTTP header)",
+   "edge.json: Aether-Edge-Regional-Relay and Aether-Edge-Regional-Pass (HTTP headers)",
+   "edge.json: Aether-Edge-Retiring (HTTP header)",
+   "release-history.json: Aether-Edge-* HTTP headers [others]"
+  ]
+ },
+ {
+  "name": "edge cookies",
+  "members": [
+   "__Host-aether_edge_session",
+   "__Host-aether_edge_signin",
+   "__Host-aether_edge_browser"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "Renaming signs everyone out and drops in-flight sign-ins",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "Only the edge and browsers read them",
+  "how_to_see_it": "Browser developer tools, Application, Cookies",
+  "source_records": [
+   "edge.json: __Host-aether_edge_session, __Host-aether_edge_signin, __Host-aether_edge_browser (cookies)",
+   "release-history.json: edge cookies __Host-aether_edge_session / _signin / _browser"
+  ]
+ },
+ {
+  "name": "signing contexts",
+  "members": [
+   "aether-edge-enroll-v1",
+   "aether-edge-grant-v1",
+   "aether-edge-connector-assertion-v1",
+   "aether-edge-notices-v1",
+   "aether-edge-regional-pass-v1"
+  ],
+  "class": "c",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "Released servers and regional relays verify signatures only under these",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "Signatures exchanged with released peers are made under them",
+  "how_to_see_it": "Read the source",
+  "source_records": [
+   "edge.json: aether-edge-enroll-v1\\x00 (context string)",
+   "edge.json: aether-edge-grant-v1\\x00 (context string)",
+   "edge.json: aether-edge-connector-assertion-v1\\x00 (context string)",
+   "edge.json: aether-edge-notices-v1\\x00 (context string)",
+   "edge.json: aether-edge-regional-pass-v1\\x00 (context string)",
+   "release-history.json: signing context strings"
+  ]
+ },
+ {
+  "name": "hash and HMAC inputs",
+  "members": [
+   "aether-edge-browser-v1",
+   "aether-edge-csrf",
+   "aether-device-approval-v1",
+   "aether-connector-<purpose>-v1"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "Computed and checked by one program; nobody sees them",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "Internal inputs of one program each",
+  "how_to_see_it": "Read the source",
+  "source_records": [
+   "edge.json: aether-edge-browser-v1\\x00 (hash input for the browser binding)",
+   "edge.json: aether-edge-csrf (HMAC message)",
+   "edge.json: aether-device-approval-v1\\x00 (context string)",
+   "edge.json: aether-connector-<purpose>-v1\\x00 (HMAC context for the connector's signed forms)"
+  ]
+ },
+ {
+  "name": "SSH client banner SSH-2.0-Aether",
+  "members": [
+   "SSH-2.0-Aether <version>"
+  ],
+  "class": "c",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "A released server gates any other banner as a legacy client, and the client sends it before it can learn the server's version",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "Released servers recognise only this prefix (internal/sshd/clientgate.go:20)",
+  "how_to_see_it": "Packet capture of a client connection; no log prints it",
+  "source_records": [
+   "edge.json: SSH-2.0-Aether <version> (client SSH banner)",
+   "release-history.json: SSH banner SSH-2.0-Aether and the aether-* SSH subsystem names [banner]"
+  ]
+ },
+ {
+  "name": "SSH subsystem names",
+  "members": [
+   "aether-control",
+   "aether-events",
+   "aether-attach",
+   "aether-acp",
+   "aether-assistant",
+   "aether-terminal",
+   "aether-dev-browser",
+   "aether-dev-artifact",
+   "aether-sync",
+   "aether-run-ssh"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "Released servers answer only these; no person sees them",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "Released servers dispatch on them (internal/sshd/session.go:96-127)",
+  "how_to_see_it": "ssh -v on a failed channel request, or packet capture",
+  "source_records": [
+   "edge.json: SSH subsystem names aether-control, ...",
+   "release-history.json: SSH banner SSH-2.0-Aether and the aether-* SSH subsystem names [subsystems]"
+  ]
+ },
+ {
+  "name": "SSH permission extensions",
+  "members": [
+   "aether-member-id",
+   "aether-device-id",
+   "aether-bootstrap-key",
+   "aether-invite-code",
+   "aether-invite-key"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "In-process only",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "Never leave the server process",
+  "how_to_see_it": "Read the source",
+  "source_records": [
+   "edge.json: SSH permission extensions aether-member-id, ..."
+  ]
+ },
+ {
+  "name": "aether-refusal/1 banner line",
+  "members": [
+   "aether-refusal/1"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "Only the project's client reaches the relayed path, and every client since v0.7.0-alpha.6 parses it",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "Released clients parse the line by this prefix",
+  "how_to_see_it": "A client older than v0.7.0-alpha.6, or a hand-written SSH client through the relay",
+  "source_records": [
+   "edge.json: aether-refusal/1 (SSH authentication banner line)"
+  ]
+ },
+ {
+  "name": "aether device key comment",
+  "members": [
+   "comment in the client's edge-device-key"
+  ],
+  "class": "b",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "Comment only; docs never show the file",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "Ignored when the key is read",
+  "how_to_see_it": "ssh-keygen -lf ~/.config/aether/edge-device-key",
+  "source_records": [
+   "edge.json: \"aether edge\" and \"aether device key\" (SSH private key comments) [device key]"
+  ]
+ },
+ {
+  "name": "promotion predicate type",
+  "members": [
+   "https://github.com/3xDevOps/aether/edge-promotion/v1"
+  ],
+  "class": "c",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "Every promotion ever made carries it and installed updaters verify only it",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "An opaque attestation type, fixed in installed updater copies",
+  "how_to_see_it": "The cosign command the updater prints (scripts/edge-update.sh:220) and docs/edge.md:1137",
+  "source_records": [
+   "edge.json: https://github.com/3xDevOps/aether/edge-promotion/v1 (promotion attestation predicate type)",
+   "release-history.json: promotion predicate type ... and the signer identity 3xDevOps/aether [type]",
+   "releases-updater.json: https://github.com/3xDevOps/aether/edge-promotion/v1"
+  ]
+ },
+ {
+  "name": "promotion signer identity",
+  "members": [
+   "3xDevOps/(aether|cloudfield) in edge-update.sh and edge-attestation.sh"
+  ],
+  "class": "c",
+  "where_met": "",
+  "advice": "leave",
+  "advice_reason": "Already accepts the new name; the old one verifies promotions made before the repository rename",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "Running and rollback digests may carry promotions signed under the old repository name",
+  "how_to_see_it": "A refused promotion's cosign error",
+  "source_records": [
+   "edge.json: Promotion signer identity",
+   "release-history.json: promotion predicate type ... and the signer identity 3xDevOps/aether [signer]"
+  ]
+ },
+ {
+  "name": "leftover text in the edge area",
+  "members": [
+   "136 lines: docs/edge.md 46, docs/edge-retire.md 47, Dockerfile labels 2, unit Description/Documentation 8, edge code and templates 33"
+  ],
+  "class": "leftover-text",
+  "where_met": "Edge pages, errors, logs, systemctl status, docker inspect, docs",
+  "advice": "fix copy",
+  "advice_reason": "Prose and printed commands; fixed by the copy sweep (E12), many once the CLI and server names are in stable",
+  "risk": "none",
+  "cost_prs": 1,
+  "moves_with": [],
+  "release_step": "1",
+  "release_step_reason": "Copy only",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.json: Command names aether, aether-server, aether-edge inside text the edge emits (pages and messages)",
+   "edge.json: https://github.com/3xDevOps/Aether/... (Documentation= URLs in units, image source label)",
+   "edge.json: org.opencontainers.image.title=aether-edge, .description=..., .source=... [description, source]",
+   "installed-system.json: CLI and server prose that still prints aether [edge lines]"
+  ]
+ },
+ {
+  "name": "edge.aether.invalid",
+  "members": [
+   "<server id>.edge.aether.invalid"
+  ],
+  "class": "a",
+  "where_met": "git remote -v",
+  "advice": "see group git",
+  "advice_reason": "Owned by group git",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "Designed in group git",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.gaps.json: <server id>.edge.aether.invalid"
+  ]
+ },
+ {
+  "name": "aether:// claim and join links",
+  "members": [
+   "aether://claim",
+   "aether://join"
+  ],
+  "class": "a",
+  "where_met": "join page, claim links",
+  "advice": "see group apps",
+  "advice_reason": "Owned by group apps",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "Designed in group apps",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.json: aether://claim and aether://join (deep links emitted by the edge)"
+  ]
+ },
+ {
+  "name": "SSH user aether",
+  "members": [
+   "aether"
+  ],
+  "class": "a",
+  "where_met": "git remote URL",
+  "advice": "see group git",
+  "advice_reason": "The token is the git remote's user; designed with it",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "Designed in group git",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.json: SSH user name \"aether\" (default of clients, and the user field in relayed connections)"
+  ]
+ },
+ {
+  "name": "aether_* MCP tool names named in docs/edge.md",
+  "members": [
+   "aether_launch_session",
+   "aether_ask_assistant"
+  ],
+  "class": "a",
+  "where_met": "connector tool lists; docs/edge.md:896-897",
+  "advice": "see group connectors-listings",
+  "advice_reason": "The edge reads no tool name",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "Designed in group connectors-listings",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.gaps.json: aether_* MCP tool names that docs/edge.md tells operators about"
+  ]
+ },
+ {
+  "name": "aether-release.json read by the edge",
+  "members": [
+   "aether-release.json",
+   "aether-release.json.sig"
+  ],
+  "class": "c",
+  "where_met": "release page, updater error text",
+  "advice": "see group releases-updater",
+  "advice_reason": "release-check downloads it by name; the updater keeps <tag>.json copies",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "Designed in group releases-updater",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.gaps.json: aether-release.json and aether-release.json.sig"
+  ]
+ },
+ {
+  "name": "aether: CLI stderr prefix",
+  "members": [
+   "aether: <message>"
+  ],
+  "class": "a",
+  "where_met": "CLI output when it falls back to the edge",
+  "advice": "see group client-user",
+  "advice_reason": "Printed by the CLI, not the edge",
+  "risk": "none",
+  "cost_prs": 0,
+  "moves_with": [],
+  "release_step": "never",
+  "release_step_reason": "Designed in group client-user",
+  "release_note": "",
+  "owner_decision": "",
+  "stays_reason": "",
+  "how_to_see_it": "",
+  "source_records": [
+   "edge.gaps.json: aether-edge: and aether: (stderr prefixes of edge and client output) [aether: part]"
+  ]
+ }
+]

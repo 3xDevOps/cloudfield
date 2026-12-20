@@ -1,0 +1,96 @@
+package store
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+func checkPeerOff(t *testing.T, db *DB) {
+	t.Helper()
+	for _, table := range []string{"peer_request", "peer_read", "peer_answer", "peer_hold", "peer_member_policy", "peer_workspace_policy", "peer_mute", "assistant_queue", "push_cards", "push_digest"} {
+		var n int
+		if err := db.db.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%s: got %d rows, %v, want none", table, n, err)
+		}
+	}
+}
+
+func TestPeerFirstStartOff(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "first.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	checkPeerOff(t, db)
+	ws := mustCreateWorkspace(t, db)
+	member := mustCreateMember(t, db)
+	mustCreateRun(t, db, ws.ID, member.ID, domain.RunRunning)
+	checkPeerOff(t, db)
+}
+
+func TestPeerMigrationPreservesMembersWithTeamOff(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "upgrade.db")
+	old := &DB{db: openLegacy(t, path, 168), launch: &launchMark{}, scope: newCarryScope()}
+	ws := mustCreateWorkspace(t, old)
+	on, off := mustCreateMember(t, old), mustCreateTeammate(t, old)
+	never := &domain.Member{DisplayName: "Casey", Role: domain.RoleCollaborator, PublicKey: testKey(t, "casey")}
+	if err := old.CreateMember(t.Context(), never); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []*domain.Member{on, off, never} {
+		runID := "run-" + string(m.ID)
+		if _, err := old.db.Exec(`INSERT INTO runs
+			(id, workspace_id, member_id, account_member_id, home_member_id, task, harness, mode, status, branch, worktree, created_at)
+			VALUES (?, ?, ?, ?, ?, 'pick', 'claude', 'acp', 'running', ?, ?, 1)`, runID, ws.ID, m.ID, m.ID, m.ID, runID, runID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := old.db.Exec(`INSERT INTO questions
+			(id, run_id, workspace_id, owner_member_id, source, idempotency_key, text, urgency, state, created_at)
+			VALUES (?, ?, ?, ?, 'ask', 'pick', 'Choose a color', 'blocking', 'open', 1)`,
+			"question-"+string(m.ID), runID, ws.ID, m.ID); err != nil {
+			t.Fatal(err)
+		}
+		if m != never {
+			if _, err := old.db.Exec(`INSERT INTO assistant_settings (member_id, assistant_off, share_view, updated_at)
+				VALUES (?, ?, 0, 1)`, m.ID, m == off); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := old.db.Exec(`INSERT INTO assistant_sessions (member_id, agent, harness_session_id, updated_at)
+		VALUES (?, 'claude', 'example', 1)`, on.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		db, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkPeerOff(t, db)
+		var runs, questions, settings, sessions, cards int
+		err = db.db.QueryRow(`SELECT (SELECT count(*) FROM runs),
+			(SELECT count(*) FROM questions q JOIN runs r ON q.run_id = r.id
+			 WHERE q.state = 'open' AND r.status = 'running' AND q.owner_member_id = r.member_id
+			 AND q.id = 'question-' || r.member_id AND r.workspace_id = ?),
+			(SELECT count(*) FROM assistant_settings),
+			(SELECT count(*) FROM assistant_sessions WHERE member_id = ? AND harness_session_id = 'example'),
+			(SELECT count(*) FROM assistant_cards)`, ws.ID, on.ID).Scan(&runs, &questions, &settings, &sessions, &cards)
+		if err != nil || runs != 3 || questions != 3 || settings != 2 || sessions != 1 || cards != 0 {
+			t.Fatalf("runs=%d open=%d settings=%d sessions=%d cards=%d: %v", runs, questions, settings, sessions, cards, err)
+		}
+		for _, m := range []*domain.Member{on, off, never} {
+			got, readErr := db.AssistantSettings(t.Context(), m.ID)
+			if readErr != nil || got.Off != (m == off) || got.ShareView != (m == never) {
+				t.Fatalf("settings for %s: %+v, %v", m.ID, got, readErr)
+			}
+		}
+		if err = db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

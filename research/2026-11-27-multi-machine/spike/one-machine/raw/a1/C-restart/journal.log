@@ -1,0 +1,23 @@
+Dec 03 04:15:24 <host> systemd[1]: Stopping aether-server.service - Aether agent development server...
+Dec 03 04:15:25 <host> aether-server[218376]: 2026/12/03 04:15:25 INFO connection closed run=run-9a68z18tv9 cause="peer connection closed"
+Dec 03 04:15:26 <host> aether-server[218376]: 2026/12/03 04:15:26 INFO connection closed run=run-425fwq1ctw cause="peer connection closed"
+Dec 03 04:15:26 <host> systemd[1]: aether-server.service: Deactivated successfully.
+Dec 03 04:15:26 <host> systemd[1]: Stopped aether-server.service - Aether agent development server.
+Dec 03 04:15:26 <host> systemd[1]: aether-server.service: Consumed 16.735s CPU time.
+Dec 03 04:15:26 <host> systemd[1]: Started aether-server.service - Aether agent development server.
+Dec 03 04:15:26 <host> aether-server[244922]: 2026/12/03 04:15:26 WARN vm runtime: build the browser's disk image=aether/browser:test error="runtime: save image aether/browser:test: Error response from daemon: No such image: aether/browser:test"
+Dec 03 04:15:26 <host> aether-server[244922]: aether-server dev (unknown) serving SSH on :2222 (data dir /var/lib/aether) from /etc/aether/server.conf
+Dec 03 04:15:26 <host> aether-server[244922]: 2026/12/03 04:15:26 INFO scheduler: recovery: reconnecting sessions sessions=4 at_once=4
+Dec 03 04:15:26 <host> aether-server[244922]: 2026/12/03 04:15:26 INFO scheduler: recovery: session started run=run-425fwq1ctw
+Dec 03 04:15:26 <host> aether-server[244922]: 2026/12/03 04:15:26 INFO scheduler: recovery: session started run=run-rqh6887vf4
+Dec 03 04:15:26 <host> aether-server[244922]: 2026/12/03 04:15:26 INFO scheduler: recovery: session started run=run-9a68z18tv9
+Dec 03 04:15:26 <host> aether-server[244922]: 2026/12/03 04:15:26 INFO scheduler: recovery: session started run=run-97dyncqqkb
+Dec 03 04:15:26 <host> aether-server[244922]: 2026/12/03 04:15:26 INFO scheduler: recovery: session done run=run-rqh6887vf4 took=77ms
+Dec 03 04:15:26 <host> aether-server[244922]: 2026/12/03 04:15:26 INFO scheduler: recovery: session done run=run-97dyncqqkb took=92ms
+Dec 03 04:15:27 <host> aether-server[244922]: 2026/12/03 04:15:27 INFO scheduler: recovery: session done run=run-9a68z18tv9 took=1.065s
+Dec 03 04:15:28 <host> aether-server[244922]: 2026/12/03 04:15:28 INFO scheduler: recovery: session done run=run-425fwq1ctw took=2.252s
+Dec 03 04:15:28 <host> aether-server[244922]: 2026/12/03 04:15:28 INFO scheduler: recovery: sessions done sessions=4 took=2.252s
+Dec 03 04:15:28 <host> aether-server[244922]: 2026/12/03 04:15:28 INFO connection closed run=run-425fwq1ctw cause="peer connection closed"
+Dec 03 04:15:28 <host> aether-server[244922]: 2026/12/03 04:15:28 WARN scheduler: end the background run's container run=run-425fwq1ctw code=1 stderr="/bin/sh: 1: kill: Operation not permitted\n\n" error=<nil>
+Dec 03 04:17:49 <host> aether-server[244922]: 2026/12/03 04:17:49 WARN sshd: stop ssh execution; will retry run=run-97dyncqqkb exec=managed-b549e872aa91ae26 error="runtime: managed execution unavailable: command exit record unavailable: runtime: managed execution unavailable: helper status: vm runtime: exec in VM run-97dyncqqkb: it is not running"
+Dec 03 04:18:04 <host> aether-server[244922]: 2026/12/03 04:18:04 ERROR sshd: ssh execution left running run=run-97dyncqqkb exec=managed-b549e872aa91ae26 error="runtime: managed execution unavailable: guest: status managed-b549e872aa91ae26: rpc error: code = Canceled desc = grpc: the client connection is closing"

@@ -1,0 +1,33 @@
+storm-ext4-drain-1000 first enrollment at 40/s: recovered=True seconds=26.951339905 enrolled=1000
+storm-ext4-drain-1000 run 1 drain record=False: recovered=True enrolled 1000 of 1000; from listening p50 5.3 p90 7.3 p99 7.7 all 7.7 s; edge CPU 8.6 s; peak RSS 131 MiB, threads 294, fds 1741; failed dials 0; enrolled at each minute []
+storm-ext4-drain-1000 run 2 drain record=False: recovered=True enrolled 1000 of 1000; from listening p50 4.3 p90 4.8 p99 5.2 all 5.3 s; edge CPU 5.6 s; peak RSS 67 MiB, threads 19, fds 1096; failed dials 0; enrolled at each minute []
+storm-ext4-kill-1000-record first enrollment at 20/s: recovered=True seconds=51.570553921 enrolled=1000
+storm-ext4-kill-1000-record run 1 kill record=True: recovered=True enrolled 1000 of 1000; from listening p50 20.3 p90 28.6 p99 41.2 all 45.8 s; edge CPU 31.0 s; peak RSS 223 MiB, threads 975, fds 2962; failed dials 1000; enrolled at each minute []
+storm-ext4-kill-1000 first enrollment at 40/s: recovered=True seconds=28.48744975 enrolled=1000
+storm-ext4-kill-1000 run 1 kill record=False: recovered=True enrolled 1000 of 1000; from listening p50 5.9 p90 6.8 p99 7.2 all 7.3 s; edge CPU 8.2 s; peak RSS 192 MiB, threads 649, fds 2446; failed dials 1444; enrolled at each minute []
+storm-ext4-kill-1000 run 2 kill record=False: recovered=True enrolled 1000 of 1000; from listening p50 4.7 p90 5.1 p99 5.4 all 5.7 s; edge CPU 6.2 s; peak RSS 170 MiB, threads 449, fds 2396; failed dials 965; enrolled at each minute []
+storm-ext4-kill-300-record first enrollment at 20/s: recovered=True seconds=18.320635309 enrolled=300
+storm-ext4-kill-300-record run 1 kill record=True: recovered=True enrolled 300 of 300; from listening p50 4.4 p90 10.1 p99 11.1 all 11.4 s; edge CPU 7.1 s; peak RSS 76 MiB, threads 261, fds 792; failed dials 307; enrolled at each minute []
+storm-ext4-kill-300-record run 2 kill record=True: recovered=True enrolled 300 of 300; from listening p50 4.0 p90 9.4 p99 11.9 all 12.6 s; edge CPU 4.3 s; peak RSS 68 MiB, threads 213, fds 703; failed dials 300; enrolled at each minute []
+storm-ext4-kill-300 first enrollment at 40/s: recovered=True seconds=12.935679455 enrolled=300
+storm-ext4-kill-300 run 1 kill record=False: recovered=True enrolled 300 of 300; from listening p50 0.8 p90 2.5 p99 4.4 all 4.7 s; edge CPU 2.6 s; peak RSS 33 MiB, threads 10, fds 305; failed dials 357; enrolled at each minute []
+storm-ext4-kill-300 run 2 kill record=False: recovered=True enrolled 300 of 300; from listening p50 2.2 p90 2.5 p99 3.1 all 3.8 s; edge CPU 4.6 s; peak RSS 66 MiB, threads 163, fds 633; failed dials 327; enrolled at each minute []
+storm-tmpfs-drain-3000 first enrollment at 200/s: recovered=True seconds=42.636797563 enrolled=3000
+storm-tmpfs-drain-3000 run 1 drain record=False: recovered=False enrolled 1019 of 3000; from listening p50 - p90 - p99 - all - s; edge CPU 189.5 s; peak RSS 1900 MiB, threads 1191, fds 18837; failed dials 303; enrolled at each minute [957, 997]
+storm-tmpfs-kill-1000 first enrollment at 200/s: recovered=True seconds=13.134122255 enrolled=1000
+storm-tmpfs-kill-1000 run 1 kill record=False: recovered=True enrolled 1000 of 1000; from listening p50 1.1 p90 4.7 p99 5.2 all 8.1 s; edge CPU 5.3 s; peak RSS 71 MiB, threads 18, fds 1097; failed dials 1534; enrolled at each minute []
+storm-tmpfs-kill-1000 run 2 kill record=False: recovered=True enrolled 1000 of 1000; from listening p50 1.8 p90 6.3 p99 6.3 all 6.4 s; edge CPU 7.0 s; peak RSS 90 MiB, threads 150, fds 1339; failed dials 933; enrolled at each minute []
+storm-tmpfs-kill-1000 run 3 kill record=False: recovered=True enrolled 1000 of 1000; from listening p50 1.9 p90 3.7 p99 4.6 all 4.7 s; edge CPU 4.0 s; peak RSS 92 MiB, threads 156, fds 1266; failed dials 1007; enrolled at each minute []
+storm-tmpfs-kill-2000 first enrollment at 200/s: recovered=True seconds=16.4862869 enrolled=2000
+storm-tmpfs-kill-2000 run 1 kill record=False: recovered=True enrolled 2000 of 2000; from listening p50 12.2 p90 23.9 p99 31.6 all 32.2 s; edge CPU 32.5 s; peak RSS 397 MiB, threads 986, fds 4805; failed dials 2000; enrolled at each minute []
+storm-tmpfs-kill-2000 run 2 kill record=False: recovered=True enrolled 2000 of 2000; from listening p50 49.9 p90 71.7 p99 85.6 all 116.0 s; edge CPU 113.7 s; peak RSS 683 MiB, threads 1518, fds 7587; failed dials 3827; enrolled at each minute [1809]
+storm-tmpfs-kill-2000 run 3 kill record=False: recovered=True enrolled 2000 of 2000; from listening p50 10.3 p90 38.9 p99 51.3 all 53.7 s; edge CPU 57.4 s; peak RSS 459 MiB, threads 1139, fds 5174; failed dials 2184; enrolled at each minute []
+storm-tmpfs-kill-3000-again first enrollment at 200/s: recovered=True seconds=38.080391838 enrolled=3000
+storm-tmpfs-kill-3000-again run 1 kill record=False: recovered=False enrolled 1217 of 3000; from listening p50 - p90 - p99 - all - s; edge CPU 192.9 s; peak RSS 1587 MiB, threads 1503, fds 15992; failed dials 2346; enrolled at each minute [1027, 1101]
+storm-tmpfs-kill-3000-record first enrollment at 200/s: recovered=True seconds=21.619735248 enrolled=3000
+storm-tmpfs-kill-3000-record run 1 kill record=True: recovered=False enrolled 336 of 3000; from listening p50 - p90 - p99 - all - s; edge CPU 180.8 s; peak RSS 2143 MiB, threads 1269, fds 22351; failed dials 3381; enrolled at each minute [275, 292]
+storm-tmpfs-kill-3000 first enrollment at 200/s: recovered=True seconds=23.915544897 enrolled=3000
+storm-tmpfs-kill-3000 run 1 kill record=False: recovered=True enrolled 3000 of 3000; from listening p50 9.7 p90 20.5 p99 22.0 all 24.1 s; edge CPU 26.5 s; peak RSS 434 MiB, threads 1328, fds 6156; failed dials 3948; enrolled at each minute []
+storm-tmpfs-kill-3000 run 2 kill record=False: recovered=True enrolled 3000 of 3000; from listening p50 55.0 p90 138.1 p99 157.7 all 169.5 s; edge CPU 180.7 s; peak RSS 1111 MiB, threads 1643, fds 11941; failed dials 2838; enrolled at each minute [1530, 2971]
+storm-tmpfs-kill-5000 first enrollment at 200/s: recovered=True seconds=49.079650194 enrolled=5000
+storm-tmpfs-kill-5000 run 1 kill record=False: recovered=False enrolled 1242 of 5000; from listening p50 - p90 - p99 - all - s; edge CPU 214.1 s; peak RSS 2374 MiB, threads 1183, fds 23396; failed dials 4702; enrolled at each minute [1183, 1231]

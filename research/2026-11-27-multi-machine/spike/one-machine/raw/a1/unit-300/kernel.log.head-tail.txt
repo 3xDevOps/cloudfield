@@ -1,0 +1,402 @@
+full file: 2539786 bytes, dropped; first and last 200 lines follow
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:25:36 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:25:36 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:25:37 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:25:37 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:25:38 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:25:38 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:25:39 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:25:39 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:25:39 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:25:39 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:25:39 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:25:39 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:25:39 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:25:39 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:25:39 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:25:39 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:25:39 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:25:39 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:25:39 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:25:39 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:25:39 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:25:39 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:25:39 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:25:39 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:25:39 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:25:39 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:25:39 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:25:39 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:25:39 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:25:39 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:25:39 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:25:39 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:25:39 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:25:39 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:25:39 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:25:39 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:25:39 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:25:39 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:25:39 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:25:39 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+[...]
+Dec 03 03:33:35 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:33:35 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:33:35 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:33:35 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:33:35 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:33:36 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:33:36 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:33:37 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:33:37 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:33:38 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:33:38 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: SMC operation failed: 0x1
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: Error when setting up HWC: -71
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: Failed to establish HWC: -71
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: mana_gd_setup failed (error -71)
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: gdma probe failed: err = -71
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: Start MANA recovery mode
+Dec 03 03:33:39 <host> kernel: mana 7870:00:00.0: probe with driver mana failed with error -71
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: MANA service: GC not setup, rescanning
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: [1414:00ba] type 00 class 0x020000 PCIe Endpoint
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: enabling Extended Tags
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: 0.000 Gb/s available PCIe bandwidth, limited by Unknown x0 link at 7870:00:00.0 (capable of 504.112 Gb/s with 32.0 GT/s PCIe x16 link)
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: BAR 0 [mem 0xfc4000000-0xfc7ffffff 64bit pref]: assigned
+Dec 03 03:33:39 <host> kernel: pci 7870:00:00.0: BAR 4 [mem 0xfc8000000-0xfc800ffff 64bit pref]: assigned

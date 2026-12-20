@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mock: Settings › Memory with Export and Import</title>
+<link rel="stylesheet" href="mock.css">
+</head>
+<!-- ?screen=page | export | import. Test data only. -->
+<body data-screen="page">
+<div class="app">
+  <header class="top-bar">
+    <div class="desktop-row desktop-only">
+      <img src="../../../web/public/cloudfield-mark.svg" alt="Cloudfield">
+      <nav><ul>
+        <li class="list-row"><i data-icon="layout-grid"></i>Board</li>
+        <li class="list-row"><i data-icon="history"></i>Activity</li>
+        <li class="list-row"><i data-icon="chart-column"></i>Insights</li>
+        <li class="list-row"><i data-icon="book-marked"></i>Memory</li>
+        <li class="list-row"><i data-icon="folder-tree"></i>Files</li>
+        <li class="list-row"><i data-icon="square-terminal"></i>Environment</li>
+        <li class="list-row"><i data-icon="bot"></i>Agents</li>
+        <li class="list-row"><i data-icon="file-text"></i>Templates</li>
+      </ul></nav>
+    </div>
+    <div class="phone-row phone-only">
+      <p>Settings</p>
+      <span class="btn ghost icon"><i data-icon="search"></i></span>
+    </div>
+  </header>
+
+  <div class="shell-body">
+    <aside class="sidebar desktop-only">
+      <div class="head">
+        <span class="switcher"><span class="medium">api</span><span class="text-ui-sm muted">main</span></span>
+        <span class="btn ghost icon"><i data-icon="search"></i></span>
+        <span class="btn ghost icon"><i data-icon="panel-left"></i></span>
+      </div>
+      <div class="launch">
+        <span class="btn primary"><i data-icon="plus"></i>New session</span>
+        <span class="btn secondary icon"><i data-icon="sparkles"></i></span>
+      </div>
+      <div class="runs"></div>
+      <div class="admin">
+        <div class="list-row"><i data-icon="folder-git-2"></i><span class="label">Manage workspaces</span></div>
+        <div class="list-row"><i data-icon="users"></i><span class="label">Members</span></div>
+        <div class="list-row selected"><i data-icon="settings"></i><span class="label">Settings</span></div>
+      </div>
+      <div class="footer"><div class="list-row"><span class="avatar">A</span><span class="label">Alice</span></div></div>
+    </aside>
+
+    <main class="main">
+      <div class="pane-header desktop-only"><h1 class="title">Settings</h1></div>
+      <div class="settings">
+        <nav class="settings-nav desktop-only">
+          <div class="field">Search settings</div>
+          <div>
+            <p class="group-label">You</p>
+            <div class="list-row"><i data-icon="settings"></i>General</div>
+            <div class="list-row"><i data-icon="rocket"></i>Launch</div>
+            <div class="list-row"><i data-icon="bot"></i>Agents</div>
+            <div class="list-row"><i data-icon="cable"></i>Connections</div>
+            <div class="list-row"><i data-icon="bell"></i>Notifications</div>
+            <div class="list-row"><i data-icon="eye"></i>Watches</div>
+            <div class="list-row selected"><i data-icon="brain"></i>Memory</div>
+            <div class="list-row"><i data-icon="sparkles"></i>Assistant</div>
+            <div class="list-row"><i data-icon="network"></i>Subsessions</div>
+            <div class="list-row"><i data-icon="gauge"></i>Usage</div>
+          </div>
+          <div>
+            <p class="group-label">This computer</p>
+            <div class="list-row"><i data-icon="monitor"></i>This computer</div>
+          </div>
+          <div>
+            <p class="group-label">Server</p>
+            <div class="list-row"><i data-icon="server-cog"></i>Server</div>
+            <div class="list-row"><i data-icon="server"></i>Machines</div>
+            <div class="list-row"><i data-icon="globe"></i>Remote access</div>
+          </div>
+        </nav>
+
+        <section class="content">
+          <div class="page-body">
+            <div class="page-head">
+              <span class="btn ghost sm back phone-only"><i data-icon="chevron-left"></i>Settings</span>
+              <h2 class="title">Memory</h2>
+              <p class="muted">Private preferences the assistant uses.</p>
+            </div>
+
+            <div class="stack-4">
+              <div class="stack-1 muted">
+                <p>Only you can see these. Teammates, admins, your sessions and connected apps can't. Server operators can read the server database.</p>
+                <p>The assistant uses them when they fit; what you say in a message always wins.</p>
+              </div>
+
+              <section class="stack-2">
+                <div class="row-2"><h3 class="text-ui-sm medium muted">Export and import</h3></div>
+                <div class="panel">
+                  <div class="setting-row">
+                    <div class="words">
+                      <p>One file with your preferences, the team-memory notes you typed and your environment recipe.</p>
+                    </div>
+                    <div class="control stack-control">
+                      <span class="btn secondary sm">Export…</span>
+                      <span class="btn secondary sm">Import…</span>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <section class="stack-2">
+                <div class="row-2"><h3 class="text-ui-sm medium muted">Assistant</h3><span class="badge">Your account</span></div>
+                <div class="panel">
+                  <div class="setting-row">
+                    <div class="words">
+                      <p class="medium">Use my preferences in the assistant</p>
+                      <p class="text-ui-sm muted">On. The assistant reads these when they fit and saves new ones when you ask it to remember.</p>
+                    </div>
+                    <span class="checkbox checked"><i data-icon="check" data-stroke="2.5"></i></span>
+                  </div>
+                </div>
+              </section>
+
+              <section class="stack-3">
+                <div class="stack-2">
+                  <p class="medium">Add a preference</p>
+                  <div class="field area">Prefer table output</div>
+                  <div class="pills"><span class="pill checked">All my workspaces</span><span class="pill">This workspace</span></div>
+                  <span class="btn primary sm disabled" style="align-self:flex-start">Add</span>
+                </div>
+                <div class="field">Search preferences</div>
+                <ul class="inset-list">
+                  <li class="pref">
+                    <div class="words">
+                      <p class="medium">Prefer table output for lists</p>
+                      <p class="meta"><span class="badge">All my workspaces</span><span>You said in the assistant · Dec 1</span></p>
+                      <p class="meta"><span>Updated 2 days ago</span><span>· Last used 3 hours ago</span></p>
+                    </div>
+                    <div class="row-actions desktop-only"><span class="btn ghost sm">Edit</span><span class="btn ghost sm">Turn off</span><span class="btn ghost sm">Forget</span></div>
+                    <span class="btn ghost icon phone-only"><i data-icon="ellipsis"></i></span>
+                  </li>
+                  <li class="pref">
+                    <div class="words">
+                      <p class="medium">Always open pull requests as drafts</p>
+                      <p class="meta"><span class="badge">All my workspaces</span><span>Added in Settings</span></p>
+                      <p class="meta"><span>Updated 5 days ago</span><span>· Last used yesterday</span></p>
+                    </div>
+                    <div class="row-actions desktop-only"><span class="btn ghost sm">Edit</span><span class="btn ghost sm">Turn off</span><span class="btn ghost sm">Forget</span></div>
+                    <span class="btn ghost icon phone-only"><i data-icon="ellipsis"></i></span>
+                  </li>
+                  <li class="pref">
+                    <div class="words">
+                      <p class="medium">Run the unit tests before saying a change is done</p>
+                      <p class="meta"><span class="badge">api</span><span>You said in the assistant</span></p>
+                      <p class="meta"><span>Updated 6 days ago</span><span>· Last used 2 days ago</span></p>
+                    </div>
+                    <div class="row-actions desktop-only"><span class="btn ghost sm">Edit</span><span class="btn ghost sm">Turn off</span><span class="btn ghost sm">Forget</span></div>
+                    <span class="btn ghost icon phone-only"><i data-icon="ellipsis"></i></span>
+                  </li>
+                  <li class="pref">
+                    <div class="words">
+                      <p class="medium">Keep commit summaries under 60 characters</p>
+                      <p class="meta"><span class="badge">web</span><span>Added in Settings</span></p>
+                      <p class="meta"><span>Updated 2 weeks ago</span><span>· Not used yet</span></p>
+                    </div>
+                    <div class="row-actions desktop-only"><span class="btn ghost sm">Edit</span><span class="btn ghost sm">Turn off</span><span class="btn ghost sm">Forget</span></div>
+                    <span class="btn ghost icon phone-only"><i data-icon="ellipsis"></i></span>
+                  </li>
+                  <li class="pref">
+                    <div class="words">
+                      <p class="medium off">Answer in short bullet points</p>
+                      <p class="meta"><span class="badge">All my workspaces</span><span class="badge">Off</span><span>Added in Settings</span></p>
+                      <p class="meta"><span>Updated 3 weeks ago</span><span>· Last used 3 weeks ago</span></p>
+                    </div>
+                    <div class="row-actions desktop-only"><span class="btn ghost sm">Edit</span><span class="btn ghost sm">Turn on</span><span class="btn ghost sm">Forget</span></div>
+                    <span class="btn ghost icon phone-only"><i data-icon="ellipsis"></i></span>
+                  </li>
+                </ul>
+              </section>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <nav class="tab-bar">
+    <ul>
+      <li><span class="glyph"><i data-icon="bell"></i></span>Needs you</li>
+      <li><span class="glyph"><i data-icon="list"></i></span>Sessions</li>
+      <li><span class="glyph filled"><i data-icon="plus"></i></span>New</li>
+      <li><span class="glyph"><i data-icon="sparkles"></i></span>Assistant</li>
+      <li><span class="glyph"><i data-icon="ellipsis"></i></span>More</li>
+    </ul>
+  </nav>
+</div>
+
+<div class="scrim"></div>
+
+<div class="dialog" id="export" role="dialog" aria-labelledby="export-title">
+  <span class="btn ghost icon-sm close"><i data-icon="x"></i></span>
+  <div class="header">
+    <h2 class="title" id="export-title">Export</h2>
+    <p class="muted">One readable file with what Cloudfield remembers for you. Only you can make it.</p>
+  </div>
+  <div class="body">
+    <ul class="inset-list">
+      <li class="check-row">
+        <span class="checkbox checked"><i data-icon="check" data-stroke="2.5"></i></span>
+        <div class="words"><p class="medium">Preferences</p></div>
+        <span class="count">12</span>
+      </li>
+      <li class="check-row">
+        <span class="checkbox checked"><i data-icon="check" data-stroke="2.5"></i></span>
+        <div class="words"><p class="medium">Your team-memory notes</p><p class="text-ui-sm muted">Notes you typed, in workspaces you reach.</p></div>
+        <span class="count">31 in 2 workspaces</span>
+      </li>
+      <li class="check-row">
+        <span class="checkbox"><i data-icon="check" data-stroke="2.5"></i></span>
+        <div class="words"><p class="medium">Agent instruction files</p><p class="text-ui-sm muted">CLAUDE.md, commands, skills. Not settings.</p></div>
+        <span class="count">2 files, 14 KB</span>
+      </li>
+      <li class="check-row">
+        <span class="checkbox"><i data-icon="check" data-stroke="2.5"></i></span>
+        <div class="words"><p class="medium">Agent memory files</p><p class="text-ui-sm muted">What Claude Code wrote down; may quote your repositories and teammates.</p></div>
+        <span class="count">86 files, 225 KB</span>
+      </li>
+      <li class="check-row">
+        <span class="checkbox checked"><i data-icon="check" data-stroke="2.5"></i></span>
+        <div class="words"><p class="medium">Environment recipe</p></div>
+        <span class="count">1 script, 1.2 KB</span>
+      </li>
+    </ul>
+    <div class="stack-1">
+      <div class="disclosure"><i data-icon="chevron-right"></i>Left out<span class="muted">· 2</span></div>
+      <div class="code-block"><p>left out skills/deploy/notes.md: secret detected at 0:27 (generic-api-key)</p><p>left out settings.json: not on the allow list</p></div>
+    </div>
+  </div>
+  <!-- Outside the scrolling body, so it is in view whatever the list's length. -->
+  <p class="text-ui-sm muted">Never included: agent logins, tokens, signing keys, workspace secrets, notes other members wrote.</p>
+  <div class="footer">
+    <span class="btn secondary">Cancel</span>
+    <span class="btn primary">Download cloudfield-export-2026-12-03.json (38 KB)</span>
+  </div>
+</div>
+
+<div class="dialog" id="import" role="dialog" aria-labelledby="import-title">
+  <span class="btn ghost icon-sm close"><i data-icon="x"></i></span>
+  <div class="header">
+    <h2 class="title" id="import-title">Import</h2>
+    <p class="muted">From cloudfield-export-2026-12-03.json, exported 2026-12-03 on another server. Nothing is saved until you select Import.</p>
+  </div>
+  <div class="body">
+    <section class="stack-2">
+      <div class="plan-head"><h3 class="text-ui-sm medium muted">Preferences</h3><span class="text-ui-sm muted">2 to add, 2 skipped</span></div>
+      <ul class="inset-list">
+        <li class="plan-row"><div class="words"><span class="text">Prefer table output for lists</span></div><span class="badge done">add</span></li>
+        <li class="plan-row"><div class="words"><span class="text">Keep commit summaries under 60 characters</span></div><span class="badge done">add</span></li>
+        <li class="plan-row skipped"><div class="words"><span class="text">Always open pull requests as drafts</span></div><span class="badge">already saved (skipped)</span></li>
+        <li class="plan-row skipped"><div class="words"><span class="text">Write guides in the second person</span><span class="badge">workspace docs</span></div><span class="badge">skipped: no workspace named docs that you reach</span></li>
+      </ul>
+    </section>
+    <section class="stack-2">
+      <div class="plan-head"><h3 class="text-ui-sm medium muted">Team-memory notes → workspace api</h3><span class="text-ui-sm muted">2 to add, 1 skipped</span></div>
+      <ul class="inset-list">
+        <li class="plan-row"><div class="words"><span class="text">Use bun in web/; never npm.</span></div><span class="badge done">add as your note</span></li>
+        <li class="plan-row"><div class="words"><span class="text">Run make lint before pushing.</span><span class="badge">was pinned for you</span></div><span class="badge done">add as your note</span></li>
+        <li class="plan-row skipped"><div class="words"><span class="text">Integration tests need Docker running.</span></div><span class="badge">already a note (skipped)</span></li>
+      </ul>
+      <p class="text-ui-sm muted">Imported notes are yours, unpinned, and readable by everyone in the workspace.</p>
+    </section>
+    <section class="stack-2">
+      <div class="plan-head"><h3 class="text-ui-sm medium muted">Environment recipe</h3><span class="text-ui-sm muted">1 script, 1.2 KB</span></div>
+      <div class="code-block"><p>#!/usr/bin/env bash</p><p>set -euo pipefail</p><p>sudo apt-get install -y postgresql-client</p><p>npm install -g pnpm</p></div>
+      <p class="text-ui-sm muted">Not run. Read it, then run it in your environment terminal and save.</p>
+    </section>
+  </div>
+  <div class="footer">
+    <span class="btn secondary">Cancel</span>
+    <span class="btn primary">Import 5 items</span>
+  </div>
+</div>
+
+<script src="icons.js"></script>
+<script>
+  document.body.dataset.screen = new URLSearchParams(location.search).get('screen') ?? 'page'
+</script>
+</body>
+</html>

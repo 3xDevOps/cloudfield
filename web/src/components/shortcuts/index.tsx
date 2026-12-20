@@ -1,0 +1,185 @@
+import { Fragment } from 'react'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { useAssistantAvailable } from '@/components/assistant/button'
+import { Kbd } from '@/components/ui/kbd'
+import { SectionLabel } from '@/components/ui/section-label'
+import { useReturnFocus } from '@/lib/hooks'
+import type { KeyScope } from '@/lib/key-scope'
+import {
+  formatKeys,
+  isSingleKey,
+  keybindings,
+  listed,
+  shortcutLabel,
+  useKeybindings,
+} from '@/lib/keybindings'
+import { useStore } from '@/store'
+
+const scopeNames: Record<KeyScope, string> = {
+  global: 'Everywhere',
+  run: 'In a session',
+  browser: 'In a session’s Browser',
+  card: 'On a focused board card',
+  request: 'On a request card',
+  composer: 'In the composer',
+  launch: 'In New session',
+}
+
+/** The keybinding table, grouped by scope, minus what does nothing here. */
+function bindingGroups(singleKeys: boolean): { name: string; entries: [string, string][] }[] {
+  return (Object.keys(scopeNames) as KeyScope[])
+    .map((scope) => ({
+      name: scopeNames[scope],
+      entries: keybindings
+        .filter((binding) => binding.scope === scope && listed(binding))
+        .filter((binding) => singleKeys || !isSingleKey(binding))
+        .filter((binding) => !/^tile-focus-[2-9]$/.test(binding.id))
+        .map((binding): [string, string] => [`${shortcutLabel(binding.id)}${binding.id === 'tile-focus-1' ? ' to 9' : ''}`, binding.label]),
+    }))
+    .filter((group) => group.entries.length > 0)
+}
+
+// Keys the focused control owns itself, outside the table; the assistant's resize handle only while it shows.
+const localGroups = (assistant: boolean): { name: string; entries: [string, string][] }[] => [
+  {
+    name: 'When a tab strip or a resize handle has focus',
+    entries: [
+      [
+        'Left / Right, Home / End',
+        'Move along a tab strip; Enter or Space opens the focused tab',
+      ],
+      [
+        'Arrow keys',
+        `Resize ${assistant ? 'the sidebar, the assistant' : 'the sidebar'} or a terminal 16px a press; Home and End are its limits, Enter collapses the sidebar`,
+      ],
+    ],
+  },
+  {
+    name: 'Sidebar (on a session that has focus)',
+    entries: [[formatKeys('$mod+Enter'), 'Open the session to the side of the focused tile']],
+  },
+  {
+    name: 'Changes (on a line number that has focus)',
+    entries: [
+      ['Up / Down', 'Move between the lines of a file'],
+      ['Shift+Up / Down', 'Select a range of lines'],
+      ['Enter', 'Comment on the line or the range'],
+      [formatKeys('$mod+Enter'), 'Pin the comment being written; Esc closes an empty one'],
+    ],
+  },
+  {
+    name: 'Files (anywhere on the Files page; in a session, while focus is in Files)',
+    entries: [
+      [formatKeys('$mod+P'), 'Go to a file by its name'],
+      [formatKeys('$mod+Shift+F'), 'Find text in every file of the location'],
+      [formatKeys('$mod+S'), 'Save the open file'],
+      [formatKeys('Alt+KeyZ'), 'Turn word wrap on or off in the editor'],
+    ],
+  },
+  {
+    name: 'Terminal (in the terminal that has focus)',
+    entries: [
+      ['Copy', 'Ctrl+Shift+C - a plain Ctrl+C copies too when text is selected'],
+      ['Paste', 'Ctrl+Shift+V - plain Ctrl+V works as well'],
+      ['Find', 'Ctrl+Shift+F - Enter for the next match, Shift+Enter back, Esc closes'],
+      [
+        'Zoom',
+        `${formatKeys('$mod+=')} and ${formatKeys('$mod+-')} resize every terminal; ` +
+          `${formatKeys('$mod+0')} restores the default`,
+      ],
+    ],
+  },
+]
+
+function ShortcutKeys({ value }: { value: string }) {
+  return (
+    <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1 pt-px text-ui-xs text-muted" aria-label={value}>
+      {value.split(' then ').map((press, index) => (
+        <Fragment key={`${press}-${index}`}>
+          {index > 0 && <span>then</span>}
+          <Kbd>{press}</Kbd>
+        </Fragment>
+      ))}
+    </span>
+  )
+}
+
+function ShortcutRow({ value, description }: { value: string; description: string }) {
+  return (
+    <div
+      role="listitem"
+      className="grid min-w-0 grid-cols-[minmax(0,14rem)_minmax(0,1fr)] items-start gap-x-3 gap-y-0.5 rounded-control px-2 py-1 odd:bg-chrome/30 max-[479px]:grid-cols-1"
+    >
+      <ShortcutKeys value={value} />
+      <span className="min-w-0 text-ui leading-5 text-muted">
+        {description}
+      </span>
+    </div>
+  )
+}
+
+function ShortcutGroup({
+  name,
+  entries,
+}: {
+  name: string
+  entries: [string, string][]
+}) {
+  return (
+    <section className="space-y-1" aria-labelledby={`shortcut-${name}`}>
+      <SectionLabel as="h3" id={`shortcut-${name}`} className="px-2">
+        {name}
+      </SectionLabel>
+      <div role="list" className="space-y-px">
+        {entries.map(([value, description]) => (
+          <ShortcutRow key={value} value={value} description={description} />
+        ))}
+      </div>
+    </section>
+  )
+}
+
+export function ShortcutsDialog() {
+  const open = useStore((s) => s.shortcutsOpen)
+  const setOpen = useStore((s) => s.setShortcutsOpen)
+  const singleKeys = useStore((s) => s.singleKeyShortcuts)
+  const assistant = useAssistantAvailable()
+  useKeybindings('global', { shortcuts: () => setOpen(true) })
+  const returnFocus = useReturnFocus()
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent
+        className="max-w-[min(680px,calc(100%-48px))] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0"
+        onCloseAutoFocus={returnFocus.onCloseAutoFocus}
+        onOpenAutoFocus={(event) => {
+          returnFocus.onOpenAutoFocus()
+          event.preventDefault()
+          ;(event.currentTarget as HTMLElement).focus()
+        }}
+      >
+        <DialogHeader className="min-w-0 border-b px-3 py-3 pr-10 sm:px-4">
+          <DialogTitle>Keyboard shortcuts</DialogTitle>
+          <DialogDescription>
+            Single keys work when no field is focused. Shortcuts with Ctrl or Cmd also work in the terminal. Every command is in the command palette ({shortcutLabel('palette')}).
+            {!singleKeys && ' Single-key shortcuts are off in Settings > Appearance.'}
+          </DialogDescription>
+        </DialogHeader>
+        <div
+          tabIndex={0}
+          className="min-h-0 min-w-0 space-y-2 overflow-y-auto px-2 py-2 outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-seam sm:px-3"
+        >
+          {[...bindingGroups(singleKeys), ...localGroups(assistant)].map((group) => (
+            <ShortcutGroup key={group.name} {...group} />
+          ))}
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}

@@ -1,0 +1,11 @@
+log: storm-ext4-drain-1000.edge.log
+servers enrolled (lines): 3000
+enrollments refused (lines): 0
+
+per minute: enrolled refused
+04:38 1000 0
+04:39 1000 0
+04:40 89 0
+04:41 911 0
+
+refusal reasons (server ids and addresses removed):

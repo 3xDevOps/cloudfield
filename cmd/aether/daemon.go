@@ -1,0 +1,173 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+
+	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/localops"
+	"github.com/3xDevOps/cloudfield/internal/syncd"
+)
+
+func init() {
+	register(command{
+		name:  "daemon",
+		short: "run or install the local git sync daemon",
+		usage: "cloudfield daemon run [--repo <path>] [--workspace <name>] [--base <branch>] [--remote <name>]\n" +
+			"    [--server <host:port>] [--server-id <id>] [--edge-url <url>] [--known-hosts <file>] [--user <name>]\n" +
+			"cloudfield daemon install [--repo <path>] [--workspace <name>] [--base <branch>] [--remote <name>]\n" +
+			"    [--server <host:port>] [--server-id <id>] [--edge-url <url>] [--known-hosts <file>] [--user <name>]",
+		example: "cloudfield daemon run --repo ~/src/app --workspace app\n" +
+			"cloudfield daemon install --repo ~/src/app --workspace app",
+		run: daemonCmd,
+	})
+}
+
+func daemonCmd(args []string) error {
+	if len(args) < 1 {
+		return errors.New(named("usage: cloudfield daemon <run|install> [flags]"))
+	}
+	switch args[0] {
+	case "run":
+		return daemonRun(args[1:])
+	case "install":
+		return daemonInstall(args[1:])
+	default:
+		return fmt.Errorf("unknown daemon command %q (want run or install)", args[0])
+	}
+}
+
+// daemonFlags declares the flags shared by `daemon run` and
+// `daemon install` on fs and returns the bound Config.
+func daemonFlags(fs *flag.FlagSet) *syncd.Config {
+	cfg := &syncd.Config{}
+	fs.StringVar(&cfg.Server, "server", "", "cloudfield-server SSH address, host:port (default: the linked server)")
+	fs.StringVar(&cfg.ServerID, "server-id", "", "server id of an edge link; pins the host key and authenticates with the device key from cloudfield login")
+	fs.StringVar(&cfg.EdgeURL, "edge-url", "", "edge URL of an edge link, tried after --server when both are set")
+	// Units an earlier release installed for a link with a chosen key still pass it.
+	fs.String("key", "", "ignored: an SSH key signs nobody in")
+	fs.StringVar(&cfg.KnownHostsPath, "known-hosts", "", "known_hosts file for host key verification (default ~/.ssh/known_hosts)")
+	fs.StringVar(&cfg.User, "user", "", "SSH username (default cloudfield)")
+	fs.StringVar(&cfg.RepoPath, "repo", ".", "local git repository to sync")
+	fs.StringVar(&cfg.Remote, "remote", "", "git remote name for the server (default: the clone's remote for this server)")
+	fs.StringVar(&cfg.BaseBranch, "base", "main", "local base branch pushed to the server")
+	fs.StringVar(&cfg.WorkspaceID, "workspace", "", "only react to branch events of this workspace (default all)")
+	return cfg
+}
+
+func daemonServer(cfg *syncd.Config) error {
+	if cfg.Server != "" || cfg.ServerID != "" {
+		return nil
+	}
+	linked, err := cli.Load()
+	if err != nil {
+		return fmt.Errorf("pass --server or --server-id, or link this computer first: %w", err)
+	}
+	cfg.Server, cfg.ServerID = linked.Addr, linked.ServerID
+	if linked.ServerID != "" {
+		cfg.EdgeURL = cmp.Or(cfg.EdgeURL, linked.EdgeURL)
+	}
+	cfg.KnownHostsPath = cmp.Or(cfg.KnownHostsPath, linked.KnownHosts)
+	return nil
+}
+
+func daemonRun(args []string) error {
+	fs := newFlagSet("daemon run")
+	cfg := daemonFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return &exitStatusError{code: 2, err: fmt.Errorf("unexpected argument %q", fs.Arg(0))}
+	}
+	if err := daemonServer(cfg); err != nil {
+		return fmt.Errorf("daemon run: %w", err)
+	}
+	repo, err := filepath.Abs(cfg.RepoPath)
+	if err != nil {
+		return err
+	}
+	cfg.RepoPath = repo
+	daemonRemote(cfg, os.Stderr)
+	d, err := syncd.New(*cfg)
+	if err != nil {
+		return &exitStatusError{code: 2, err: err}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	server := cfg.Server
+	if cfg.ServerID != "" {
+		server = "server " + cfg.ServerID
+	}
+	fmt.Fprintf(os.Stderr, named("cloudfield daemon: syncing %s with %s (remote %q)\n"), cfg.RepoPath, server, cfg.Remote)
+	err = d.Run(ctx)
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
+}
+
+func daemonInstall(args []string) error {
+	fs := newFlagSet("daemon install")
+	cfg := daemonFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if err := daemonServer(cfg); err != nil {
+		return fmt.Errorf("daemon install: %w", err)
+	}
+	if cfg.Server != "" {
+		if err := syncd.ValidateServerAddr(cfg.Server); err != nil {
+			return err
+		}
+	}
+	repo, err := filepath.Abs(cfg.RepoPath)
+	if err != nil {
+		return err
+	}
+	out, err := exec.Command("git", "-C", repo, "rev-parse", "--is-inside-work-tree").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "true" {
+		return fmt.Errorf("--repo %s is not inside a git work tree: %s", repo, strings.TrimSpace(string(out)))
+	}
+	path, activate, err := localops.InstallDaemonUnit(*cfg)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("wrote %s\nactivate it with:\n  %s\n", path, activate)
+	return nil
+}
+
+// daemonRemote sets the remote the daemon fetches from and pushes to. With
+// no --remote it is the clone's remote for the server, as
+// localops.CheckoutRemote picks it, else aether. A --remote aether or
+// cloudfield the clone lacks falls back to the remote CheckoutRemote picks,
+// which is never a cloudfield remote that points elsewhere. A clone whose
+// remotes cannot be read keeps the name, and each sync shows git's error.
+func daemonRemote(cfg *syncd.Config, log io.Writer) {
+	if cfg.Remote != "" && cfg.Remote != "aether" && cfg.Remote != "cloudfield" {
+		return
+	}
+	remote, err := localops.CheckoutRemote(cli.Config{Addr: cfg.Server, ServerID: cfg.ServerID}, cfg.RepoPath)
+	switch {
+	case err != nil:
+		cfg.Remote = cmp.Or(cfg.Remote, "aether")
+		_, _ = fmt.Fprintf(log, named("cloudfield daemon: %v; using remote %s\n"), err, cfg.Remote)
+	case cfg.Remote == "":
+		cfg.Remote = cmp.Or(remote.Name, "aether")
+	case remote.Name != "" && remote.Name != cfg.Remote && !localops.RemoteExists(cfg.RepoPath, cfg.Remote):
+		_, _ = fmt.Fprintf(log, named("cloudfield daemon: %s has no remote %s; using %s\n"), cfg.RepoPath, cfg.Remote, remote.Name)
+		cfg.Remote = remote.Name
+	}
+}

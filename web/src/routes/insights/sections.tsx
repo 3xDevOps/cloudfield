@@ -1,0 +1,267 @@
+import { useState, type ReactNode } from 'react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
+import { Card, CardControls, CardTitle } from '@/components/ui/card'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { FailureCallout } from '@/components/ui/failure-callout'
+import { RelativeTime } from '@/components/ui/relative-time'
+import { Skeleton } from '@/components/ui/skeleton'
+import { StatTile } from '@/components/ui/stat-tile'
+import { money } from '@/lib/format'
+import { useDelayed } from '@/lib/hooks'
+import type { InsightsResult, InsightsRun, InsightsSuccessCount } from '@/lib/types'
+import { useStore } from '@/store'
+import { ActivityChart } from '@/routes/insights/activity-chart'
+import { agentLabel, duration, outcome, percent, plural, sinceLabel, tokens, type SectionLoad } from '@/routes/insights/model'
+
+export function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="flex min-w-0 flex-col gap-2">
+      <h2 className="text-title">{title}</h2>
+      {children}
+    </section>
+  )
+}
+
+function fraction(count: InsightsSuccessCount, unit: string): string {
+  return count.finished === 0 ? `No ${unit}s finished` : `${count.succeeded} of ${plural(count.finished, unit)} merged a pull request or were marked complete`
+}
+
+function Tiles({ result, agentNames }: { result: InsightsResult; agentNames: Record<string, string> }) {
+  const { success, outcomes, cost } = result
+  const rate = percent(success.runs.succeeded, success.runs.finished)
+  const top = cost.by_agent[0]
+  return (
+    <div className="@container">
+      <div className="grid grid-cols-1 gap-3 @min-[30rem]:grid-cols-2 @min-[64rem]:grid-cols-3">
+        <StatTile label="Sessions completed" value={plural(outcomes.runs.done, 'session')}>
+          <span>{plural(outcomes.runs.failed, 'session')} failed, {plural(outcomes.runs.abandoned, 'session')} abandoned</span>
+        </StatTile>
+        <StatTile label="Success rate" value={rate === null ? '—' : `${rate}%`}>
+          <span>{fraction(success.runs, 'session')}</span>
+        </StatTile>
+        <StatTile label="Total tokens used" value={tokens(cost.total_tokens)}>
+          {top && cost.total_tokens > 0 ? (
+            <span>{agentNames[top.harness] ?? top.harness} used {percent(top.total_tokens, cost.total_tokens)}% of the {tokens(cost.total_tokens)}</span>
+          ) : (
+            <span>{outcomes.runs.done + outcomes.runs.failed + outcomes.runs.abandoned > 0 ? 'No tokens reported' : 'No sessions ended'}</span>
+          )}
+          {cost.unmetered_runs > 0 && <span>{plural(cost.unmetered_runs, 'session')} did not report tokens</span>}
+        </StatTile>
+      </div>
+    </div>
+  )
+}
+
+export function StatsSection({
+  title,
+  load,
+  onRetry,
+  team,
+  agentNames,
+}: {
+  title: string
+  load: SectionLoad
+  onRetry: () => void
+  team: boolean
+  agentNames: Record<string, string>
+}) {
+  const skeleton = useDelayed(load.kind === 'loading')
+  return (
+    <Section title={title}>
+      {load.kind === 'loading' && skeleton && (
+        <div aria-hidden className="@container flex flex-col gap-3">
+          <div className="grid grid-cols-2 gap-3 @min-[64rem]:grid-cols-3">
+            {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-28 rounded-panel" />)}
+          </div>
+          <Skeleton className="h-52" />
+        </div>
+      )}
+      {load.kind === 'unsupported' && <Callout tone="neutral" role="status">This server does not report insights. Update the server to see them.</Callout>}
+      {load.kind === 'failed' && <FailureCallout error={load.message} onRetry={onRetry} />}
+      {load.kind === 'ready' && (
+        <>
+          <Tiles result={load.result} agentNames={agentNames} />
+          <ActivityChart result={load.result} team={team} />
+        </>
+      )}
+    </Section>
+  )
+}
+
+function FinishedRow({ run, workspace, agent, prError }: { run: InsightsRun; workspace: string; agent: string; prError?: string }) {
+  const navigate = useStore((s) => s.navigate)
+  const { label, tone } = outcome(run)
+  const title = run.title || 'Untitled session'
+  const pr = /\/pull\/(\d+)/.exec(run.pr_url)?.[1]
+  return (
+    <Card>
+      <div className="flex min-w-0 items-start justify-between gap-2">
+        <CardTitle onOpen={() => navigate('run', { runId: run.run_id })}>{title}</CardTitle>
+        <RelativeTime at={run.finished_at} title={run.finished_at} className="shrink-0 text-ui-sm tabular-nums text-muted" />
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm text-muted">
+        <Badge tone={tone}>{label}</Badge>
+        <span>{workspace}</span>
+        <span aria-hidden>·</span>
+        <span>{agent}</span>
+        <span aria-hidden>·</span>
+        <span className="tabular-nums">{duration(run.duration_seconds)}</span>
+        {run.pr_url && (
+          <CardControls>
+            <a href={run.pr_url} target="_blank" rel="noreferrer" title={prError && `Could not refresh this pull request: ${prError}`} className="text-accent hover:underline">
+              {pr ? `PR #${pr}` : 'Pull request'}{run.pr_state && ` (${run.pr_state})`}
+            </a>
+          </CardControls>
+        )}
+      </div>
+    </Card>
+  )
+}
+
+export function FinishedList({
+  runs,
+  workspaceOf,
+  agentNames,
+  prErrors,
+}: {
+  runs: InsightsRun[]
+  workspaceOf: (id: string) => string
+  agentNames: Record<string, string>
+  prErrors: Record<string, string>
+}) {
+  const [all, setAll] = useState(false)
+  const shown = all ? runs : runs.slice(0, 10)
+  return (
+    <Section title="Finished work">
+      {runs.length === 0 && <p className="text-ui text-muted">No sessions ended in the last 7 days.</p>}
+      {runs.length > 0 && (
+        <ul className="flex min-w-0 flex-col gap-2">
+          {shown.map((run) => (
+            <li key={run.run_id}>
+              <FinishedRow run={run} workspace={workspaceOf(run.workspace_id)} agent={agentLabel(run.harness, run.model, agentNames)} prError={prErrors[run.run_id]} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {shown.length < runs.length && (
+        <Button variant="secondary" className="self-start" onClick={() => setAll(true)}>Show all {runs.length}</Button>
+      )}
+      {runs.length >= 50 && <p className="text-ui-sm text-muted">The 50 most recent sessions that ended in the last 7 days.</p>}
+    </Section>
+  )
+}
+
+function Bars({ rows }: { rows: { key: string; name: string; launched: number; finished: number; failed: number }[] }) {
+  const max = Math.max(1, ...rows.map((r) => Math.max(r.launched, r.finished)))
+  if (rows.length === 0) return <p className="text-ui text-muted">Nothing launched.</p>
+  return (
+    <ul className="flex min-w-0 flex-col gap-2">
+      {rows.map((row) => (
+        <li key={row.key} className="flex min-w-0 flex-col gap-1">
+          <div className="flex min-w-0 items-baseline justify-between gap-2 text-ui-sm">
+            <span className="min-w-0 truncate text-text">{row.name}</span>
+            <span className="shrink-0 tabular-nums text-muted">
+              {row.launched} launched · {row.finished} finished · {row.failed} failed
+            </span>
+          </div>
+          <svg aria-hidden viewBox="0 0 100 4" preserveAspectRatio="none" className="h-1.5 w-full">
+            <rect width="100" height="4" rx="1" className="fill-chrome" />
+            <rect width={(row.launched / max) * 100} height="4" rx="1" className="fill-icon-faint" />
+            <rect width={(row.finished / max) * 100} height="4" rx="1" className="fill-state-done" />
+          </svg>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export function Breakdown({ result, agentNames }: { result: InsightsResult; agentNames: Record<string, string> }) {
+  return (
+    <div className="grid min-w-0 grid-cols-1 gap-6 md:grid-cols-2">
+      <Section title="By workspace">
+        <Bars rows={result.by_workspace.map((w) => ({ ...w, key: w.workspace_id }))} />
+      </Section>
+      <Section title="By agent">
+        <Bars rows={result.by_agent.map((a) => ({ ...a, key: `${a.harness}/${a.model}`, name: agentLabel(a.harness, a.model, agentNames) }))} />
+      </Section>
+    </div>
+  )
+}
+
+function Figure({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex min-w-0 flex-col">
+      <dt className="text-ui-sm text-muted">{label}</dt>
+      <dd className="text-ui font-medium tabular-nums">{value}</dd>
+    </div>
+  )
+}
+
+export function Time({ result }: { result: InsightsResult }) {
+  const d = result.durations
+  const since = result.coverage.state_times_since
+  return (
+    <Section title="Time">
+      {d.runs_measured === 0 ? (
+        <p className="text-ui text-muted">No sessions ended in this period, so there is nothing to measure.</p>
+      ) : (
+        <>
+          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <Figure label="Median session" value={duration(d.median_run_seconds)} />
+            <Figure label="Slowest 10% take over" value={duration(d.p90_run_seconds)} />
+            {d.state_runs_measured > 0 && (
+              <>
+                <Figure label="Agent working, median" value={duration(d.median_working_seconds)} />
+                <Figure label="Waiting on you, median" value={duration(d.median_waiting_seconds)} />
+                <Figure label="Your response time, median" value={duration(d.median_response_seconds)} />
+              </>
+            )}
+          </dl>
+          <p className="text-ui-sm text-muted">
+            Session time is from start to end for {plural(d.runs_measured, 'session')} that ended in this period.
+            {d.state_runs_measured < d.runs_measured && (since
+              ? ` Working and waiting time is measured for ${d.state_runs_measured} of ${d.runs_measured} sessions; Cloudfield records this from ${sinceLabel(since)} on.`
+              : ' Working and waiting time is not recorded yet; Cloudfield measures it for sessions from now on.')}
+          </p>
+        </>
+      )}
+    </Section>
+  )
+}
+
+export function Usage({ result }: { result: InsightsResult }) {
+  const navigate = useStore((s) => s.navigate)
+  const { cost } = result
+  const runs = cost.metered_runs + cost.unmetered_runs
+  const amount = cost.unmetered_runs > 0 ? `at least ${money.format(cost.cost_usd)}` : money.format(cost.cost_usd)
+  return (
+    <Collapsible>
+      <CollapsibleTrigger>Usage</CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className="flex min-w-0 flex-col gap-2 px-1 pt-2">
+          {runs === 0 ? (
+            <p className="text-ui text-muted">No sessions ended in this period.</p>
+          ) : cost.metered_runs === 0 ? (
+            <p className="text-ui text-muted">No cost reported for {plural(runs, 'session')} (headless Claude reports cost; other agents do not).</p>
+          ) : (
+            <>
+              <p className="text-ui">
+                <span className="font-medium tabular-nums">{amount}</span>
+                <span className="text-muted"> metered for {cost.metered_runs} of {plural(runs, 'session')} (headless Claude reports cost; other agents do not)</span>
+              </p>
+              <p className="text-ui-sm tabular-nums text-muted">
+                {plural(cost.input_tokens, 'input token')} · {plural(cost.output_tokens, 'output token')}
+              </p>
+            </>
+          )}
+          <p className="text-ui-sm text-muted">
+            Cost is reported, not enforced: nothing here stops a session.{' '}
+            <Button variant="quiet" onClick={() => navigate('settings', { section: 'usage' })}>Subscription quota is in Settings › Usage</Button>
+          </p>
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}

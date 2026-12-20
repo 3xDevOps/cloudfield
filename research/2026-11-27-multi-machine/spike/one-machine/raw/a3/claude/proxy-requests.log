@@ -1,0 +1,24 @@
+1796273105.158 platform.claude.com POST /v1/oauth/token token 1, held 0.0 s
+1796273105.159 platform.claude.com POST /v1/oauth/token -> 200
+1796273105.163 api.anthropic.com GET /api/oauth/profile -> 404
+1796273105.184 api.anthropic.com GET /api/oauth/profile -> 404
+1796273105.184 api.anthropic.com POST /api/eval/sdk-zAZezfDKGoZuXXKe -> 404
+1796273105.420 api.anthropic.com GET /api/claude_cli/bootstrap?entrypoint=sdk-cli&model=claude-opus-5-5 -> 404
+1796273105.420 api.anthropic.com GET /api/directory/server-urls -> 404
+1796273105.635 api.anthropic.com POST /api/event_logging/v2/batch -> 404
+1796273105.645 api.anthropic.com POST /api/event_logging/v2/batch -> 404
+1796273105.938 platform.claude.com POST /v1/oauth/token token 2, held 0.0 s
+1796273105.939 platform.claude.com POST /v1/oauth/token -> 200
+1796273105.944 api.anthropic.com GET /api/oauth/profile -> 404
+1796273105.965 api.anthropic.com GET /api/oauth/profile -> 404
+1796273105.971 api.anthropic.com POST /api/eval/sdk-zAZezfDKGoZuXXKe -> 404
+1796273106.223 api.anthropic.com GET /api/claude_cli/bootstrap?entrypoint=sdk-cli&model=claude-opus-5-5 -> 404
+1796273106.223 api.anthropic.com GET /api/directory/server-urls -> 404
+1796273106.418 api.anthropic.com POST /api/event_logging/v2/batch -> 404
+1796273106.428 api.anthropic.com POST /api/event_logging/v2/batch -> 404
+1796273107.354 api.anthropic.com POST /api/eval/sdk-zAZezfDKGoZuXXKe -> 404
+1796273107.354 api.anthropic.com GET /api/oauth/profile -> 404
+1796273107.601 api.anthropic.com GET /api/claude_cli/bootstrap?entrypoint=sdk-cli&model=claude-opus-5-5 -> 404
+1796273107.602 api.anthropic.com GET /api/directory/server-urls -> 404
+1796273107.874 api.anthropic.com POST /api/event_logging/v2/batch -> 404
+1796273107.883 api.anthropic.com POST /api/event_logging/v2/batch -> 404

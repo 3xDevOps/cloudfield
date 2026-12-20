@@ -1,0 +1,112 @@
+== 04:26:48 1. agent without restart, two VMs
+active
+{"error":"","launch":{"ms":725.816,"vm":"b8-a"}}
+/bin/sh: 1: cannot create /dev/tcp/<external-ip>/443 2>/dev/null; then r=ok; else r=fail; fi; echo $(date +%s) $r >> /dev/shm/net.log; sleep 1; done: Directory nonexistent
+tail: cannot open '/dev/shm/net.log' for reading: No such file or directory
+exit 1 
+{"error":"","launch":{"ms":667.067,"vm":"b8-b"}}
+/bin/sh: 1: cannot create /dev/tcp/<external-ip>/443 2>/dev/null; then r=ok; else r=fail; fi; echo $(date +%s) $r >> /dev/shm/net.log; sleep 1; done: Directory nonexistent
+tail: cannot open '/dev/shm/net.log' for reading: No such file or directory
+exit 1 
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-a","answered":true,"ms":4.8}
+fence: off
+timer: success active 
+== 04:27:13 2. kill the agent; wait for the timer's freeze
+{"last_answer":"2026-12-03T04:27:13.593845101Z","killed":"2026-12-03T04:27:14.597704622Z","frozen_seen":"2026-12-03T04:27:43.680018856Z"}
+group: populated 1 frozen 1  freeze=1
+vm: populated 1 frozen 1  freeze=0
+{"vm":"b8-a","answered":false,"waited_ms":3003}
+fence: off
+timer: success active 
+== 04:27:47 3. the brake's per-VM thaw on b8-a
+group: populated 1 frozen 1  freeze=1
+vm: populated 1 frozen 1  freeze=0
+{"vm":"b8-a","answered":false,"waited_ms":3002}
+fence: off
+timer: success active 
+group: populated 1 frozen 1  freeze=1
+vm: populated 1 frozen 1  freeze=0
+{"vm":"b8-b","answered":false,"waited_ms":3003}
+fence: off
+timer: success active 
+== 04:27:56    the primary meanwhile
+{"error":"guest: info: rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: vsock connect to port 1024: read unix @-\u003e/var/lib/aether/spike-primary/tunnel/b8-a.sock: read: connection reset by peer\"","ms":3001.13,"vm":"b8-a"}
+== 04:28:10 4. the agent comes back (starts with the group frozen)
+active
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-a","answered":true,"ms":4.3}
+fence: off
+timer: success active 
+{"error":"","ms":4.136,"vm":"b8-a"}
+guest now 1796272105.083802376, last tick before this 1796272105.060801562
+tail: cannot open '/dev/shm/net.log' for reading: No such file or directory
+exit 1 
+{"error":"","ms":3.313,"vm":"b8-b"}
+guest now 1796272107.270851581, last tick before this 1796272107.210167207
+tail: cannot open '/dev/shm/net.log' for reading: No such file or directory
+exit 1 
+== 04:28:27 5. cut the link for 45 s, agent alive
+ok delay_ms=0.0 cut=true stalled=false connections=1
+group: populated 1 frozen 1  freeze=1
+vm: populated 1 frozen 1  freeze=0
+{"vm":"b8-a","answered":false,"waited_ms":3003}
+fence: off
+timer: success active 
+ok delay_ms=0.0 cut=false stalled=false connections=0
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-a","answered":true,"ms":6.5}
+fence: off
+timer: success active 
+{"error":"","ms":4.731,"vm":"b8-a"}
+== 04:29:28 5b. stall the link for 40 s (connections open, nothing passes), agent alive
+ok delay_ms=0.0 cut=false stalled=true connections=1
+group: populated 1 frozen 1  freeze=1
+vm: populated 1 frozen 1  freeze=0
+{"vm":"b8-a","answered":false,"waited_ms":3003}
+fence: off
+timer: success active 
+ok delay_ms=0.0 cut=false stalled=false connections=2
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-a","answered":true,"ms":3.7}
+fence: off
+timer: success active 
+{"error":"","ms":4.166,"vm":"b8-a"}
+== 04:30:24 6. fallback: an unconfirmable freeze (stand-in), agent killed
+{"last_answer":"2026-12-03T04:30:28.349386162Z","killed":"2026-12-03T04:30:29.999794672Z","frozen_seen":""}
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-a","answered":true,"ms":13.6}
+fence: on
+timer: success active 
+Stopping 'spike-freeze.service', but its triggering units are still active:
+spike-freeze.timer
+active
+group: populated 1 frozen 0  freeze=0
+vm: populated 1 frozen 0  freeze=0
+{"vm":"b8-a","answered":true,"ms":4.5}
+fence: off
+timer: success active 
+tail: cannot open '/dev/shm/net.log' for reading: No such file or directory
+exit 1 
+== 04:32:12 freeze log
+{"at":"2026-12-03T04:26:49.604363416Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"at":"2026-12-03T04:27:43.673409426Z","by":"timer","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":30079.545,"last_answer":"2026-12-03T04:27:13.593845101Z","started_ms_after_answer":30074.021,"wrote_ms_after_answer":30074.33}
+{"at":"2026-12-03T04:28:11.990514779Z","by":"agent-start","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":58396.666,"last_answer":"2026-12-03T04:27:13.593845101Z","started_ms_after_answer":58396.634,"wrote_ms_after_answer":58396.653}
+{"at":"2026-12-03T04:28:12.019783904Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"at":"2026-12-03T04:28:58.06938515Z","by":"timer","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":30070.715,"last_answer":"2026-12-03T04:28:27.998664809Z","started_ms_after_answer":30070.388,"wrote_ms_after_answer":30070.701}
+{"at":"2026-12-03T04:29:18.776101553Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"at":"2026-12-03T04:29:58.827702735Z","by":"timer","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":30074.562,"last_answer":"2026-12-03T04:29:28.753137608Z","started_ms_after_answer":30074.233,"wrote_ms_after_answer":30074.549}
+{"at":"2026-12-03T04:30:00.752641266Z","by":"agent","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":31999.497,"last_answer":"2026-12-03T04:29:28.753137608Z","started_ms_after_answer":31999.421,"wrote_ms_after_answer":31999.454}
+{"at":"2026-12-03T04:30:14.369617326Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"at":"2026-12-03T04:31:03.425133214Z","by":"timer","error":"frozen 1 not seen in 5s","event":"unconfirmed","fake_unconfirmed":true,"last_answer":"2026-12-03T04:30:28.349386162Z","started_ms_after_answer":30072.812,"wrote_ms_after_answer":30072.816}
+{"at":"2026-12-03T04:31:03.437445697Z","by":"timer","event":"fenced","ms_after_answer":35088.058}
+{"at":"2026-12-03T04:32:00.949703223Z","by":"agent-start","event":"frozen","fake_unconfirmed":false,"frozen_ms_after_answer":92600.311,"last_answer":"2026-12-03T04:30:28.349386162Z","started_ms_after_answer":92599.986,"wrote_ms_after_answer":92600.297}
+{"at":"2026-12-03T04:32:00.985101545Z","by":"primary","error":"\u003cnil\u003e","event":"thawed"}
+{"error":"","result":{"op_id":"8c1fc604375036eb","status":"done","host_ms":58.658,"steps":[{"name":"total","ms":58.6}],"snapshot":false}}
+{"error":"","result":{"op_id":"c07eea2f26176ba1","status":"done","host_ms":67.439,"steps":[{"name":"total","ms":67.4}],"snapshot":false}}
+== 04:32:16 done; the agent is left running WITHOUT restart

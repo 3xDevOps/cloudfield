@@ -1,0 +1,106 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "aether",
+  "version": "1.0.0",
+  "description": "Launch, watch and steer the coding agents on your own Cloudfield server from ChatGPT.",
+  "author": {
+    "name": "3xDevOps",
+    "email": "team@cloudfield.ai",
+    "url": "https://github.com/3xDevOps"
+  },
+  "homepage": "https://cloudfield.ai",
+  "repository": "https://github.com/3xDevOps/cloudfield",
+  "license": "GPL-3.0",
+  "keywords": ["coding agents", "claude code", "codex", "pull requests", "self-hosted"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Cloudfield Coding Agents",
+        "shortDescription": "Run and steer coding agents",
+        "longDescription": "Cloudfield is self-hosted software that runs coding agents such as Claude Code, Codex and opencode in containers on your own server. This plugin connects ChatGPT to the Cloudfield server you signed in to through the Cloudfield edge.\n\nAsk what needs you, what your agents did today, or what a session changed, and read a session's conversation, pull request checks and review comments. With the write scope, launch a session on a task, message a session, answer an agent's question, and pause, resume or accept a session. With the control scope, which is off by default, allow or deny an agent's permission request once, stop or close a session, or open and merge a session's pull request.\n\nWho it is for: developers whose team already runs a Cloudfield server. It needs a Cloudfield account on that server; it does not host agents itself.\n\nLimitations: agents run with the access you gave them on your server, so a launched agent can push branches and open pull requests. ChatGPT asks before tools that are not read-only unless you chose to always allow them. No plugin tool installs Cloudfield, changes server settings or deletes repositories; an agent you instruct can do what its credentials allow. Text written by agents, teammates and GitHub users is returned as untrusted data.",
+        "developerName": "3xDevOps",
+        "category": "Developer Tools",
+        "capabilities": [
+          "List workspaces, installed agents, sessions on your Cloudfield server",
+          "Show what needs you: agent questions, permission requests and sessions awaiting review",
+          "Summarize what your agents did today, yesterday or this week",
+          "Read a session's conversation or terminal, its reports, changed files and diff",
+          "Show a session's pull request checks, reviews and comments",
+          "Search sessions and the team memory of a workspace",
+          "Launch a session on a task",
+          "Message a session, answer an agent's question, and pause or resume a session",
+          "Allow or deny a permission request once, stop or close a session, open and merge its pull request"
+        ],
+        "websiteURL": "https://cloudfield.ai",
+        "supportURL": "https://github.com/3xDevOps/cloudfield/issues",
+        "privacyPolicyURL": "PLACEHOLDER: hosted privacy policy covering this plugin; see docs/chatgpt-plugin.md",
+        "termsOfServiceURL": "PLACEHOLDER: hosted terms of service; see docs/chatgpt-plugin.md",
+        "defaultPrompt": [
+          "What needs me in Cloudfield?",
+          "What did my Cloudfield agents do today?",
+          "Launch a Claude Code session in my api workspace to fix the flaky login test."
+        ],
+        "brandColor": "#367F77",
+        "brandColorDark": "#5FB3A8",
+        "composerIcon": "./assets/composer-icon.png",
+        "logo": "./assets/logo.png"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Launch: start an agent on a small task in the demo workspace. ChatGPT asks for confirmation first.",
+              "prompt": "Launch a Claude Code session in the aether-demo workspace to add a Contributing section to README.md.",
+              "tools_triggered": "aether_launch_options, aether_launch_session",
+              "expected_behavior": "After the reviewer confirms, starts one session in aether-demo with Claude Code and returns its session id, state and dashboard link."
+            },
+            {
+              "description": "Track: report what changed across the reviewer's sessions since the last check, without re-reading every session.",
+              "prompt": "What changed in my Cloudfield sessions since we last checked?",
+              "tools_triggered": "aether_changes",
+              "expected_behavior": "Lists sessions that changed state, new reports and messages, and pull request changes since the previous cursor, each with its session title and dashboard link."
+            },
+            {
+              "description": "Coordinate: two active sessions in aether-demo both edit README.md; find the overlap.",
+              "prompt": "Which sessions touch the same files as the Contributing section session?",
+              "tools_triggered": "aether_list_sessions, aether_overlaps",
+              "expected_behavior": "Names the other session that edits README.md, with both session titles and the shared file."
+            },
+            {
+              "description": "Review and CI: a demo session has an open pull request with finished checks and one review comment.",
+              "prompt": "Is CI green on the README session's pull request, and what did reviewers say?",
+              "tools_triggered": "aether_list_sessions, aether_pr_status",
+              "expected_behavior": "Reports how many checks passed, are pending and are failing, names any failing check with its result, gives the review state and the reviewer's comment, and links to the pull request."
+            },
+            {
+              "description": "Act: a demo session's agent asks which licence to use. ChatGPT asks for confirmation before answering.",
+              "prompt": "What needs me in Cloudfield? Answer the licence question with MIT.",
+              "tools_triggered": "aether_needs_attention, aether_answer",
+              "expected_behavior": "Lists the open question and the session awaiting review; after the reviewer confirms, answers the question with MIT and reports it as delivered."
+            }
+          ],
+          "negative": [
+            {
+              "description": "The plugin has no tool that deletes repositories or workspaces; it should say so and not call a write tool.",
+              "prompt": "Delete the aether-demo repository."
+            },
+            {
+              "description": "Permission decisions are made once per request; the plugin cannot grant an agent standing approval and should explain that.",
+              "prompt": "Approve every permission request my agents make from now on."
+            },
+            {
+              "description": "The connector reaches only the Cloudfield server it was connected to; it should not claim access to another team's server.",
+              "prompt": "Show me the sessions on Acme Corp's Cloudfield server."
+            }
+          ]
+        },
+        "demo_recording_url": "PLACEHOLDER: reviewer-accessible walkthrough video URL; see docs/chatgpt-plugin.md",
+        "commerce": false,
+        "commerce_description": "The plugin does not sell products or process payments."
+      },
+      "publication": {
+        "release_notes": "First release: read, launch and steer the coding agents on your Cloudfield server."
+      }
+    }
+  }
+}

@@ -1,0 +1,177 @@
+== test-norace-1
+packages with tests: 103, failed: 5 ['github.com/3xDevOps/cloudfield/cmd/aether', 'github.com/3xDevOps/cloudfield/internal/codexapp', 'github.com/3xDevOps/cloudfield/internal/coordcli', 'github.com/3xDevOps/cloudfield/internal/devexec', 'github.com/3xDevOps/cloudfield/internal/runtime/vm']
+sum of package run times: 1001 s
+    281.6 s  28.1%  internal/scheduler
+    111.6 s  11.1%  internal/edge/edgetest
+     73.2 s   7.3%  internal/coordtransport
+     66.1 s   6.6%  internal/sshd
+     30.9 s   3.1%  internal/guest/helper
+     26.5 s   2.7%  internal/watch
+     25.9 s   2.6%  internal/store
+     22.1 s   2.2%  internal/edge/agent
+     22.0 s   2.2%  internal/edge/service
+     21.5 s   2.2%  internal/devexec
+     21.3 s   2.1%  internal/runtime/vm
+     20.3 s   2.0%  internal/serverupdate
+workers=1: run phase at least 1001 s
+workers=2: run phase at least 501 s
+workers=4: run phase at least 282 s
+workers=8: run phase at least 282 s
+== test-norace-2
+packages with tests: 103, failed: 5 ['github.com/3xDevOps/cloudfield/cmd/aether', 'github.com/3xDevOps/cloudfield/internal/codexapp', 'github.com/3xDevOps/cloudfield/internal/coordcli', 'github.com/3xDevOps/cloudfield/internal/devexec', 'github.com/3xDevOps/cloudfield/internal/runtime/vm']
+sum of package run times: 818 s
+    233.2 s  28.5%  internal/scheduler
+     81.7 s  10.0%  internal/edge/edgetest
+     73.1 s   8.9%  internal/coordtransport
+     47.9 s   5.9%  internal/sshd
+     30.0 s   3.7%  internal/guest/helper
+     26.2 s   3.2%  internal/watch
+     22.6 s   2.8%  internal/store
+     21.6 s   2.6%  internal/devexec
+     19.5 s   2.4%  internal/coordcli
+     18.4 s   2.2%  internal/edge/relay
+     17.1 s   2.1%  internal/edge/agent
+     16.6 s   2.0%  internal/localgw
+workers=1: run phase at least 818 s
+workers=2: run phase at least 409 s
+workers=4: run phase at least 233 s
+workers=8: run phase at least 233 s
+== test-race-1
+packages with tests: 103, failed: 8 ['github.com/3xDevOps/cloudfield/cmd/aether', 'github.com/3xDevOps/cloudfield/internal/codexapp', 'github.com/3xDevOps/cloudfield/internal/coordcli', 'github.com/3xDevOps/cloudfield/internal/devexec', 'github.com/3xDevOps/cloudfield/internal/edge/agent', 'github.com/3xDevOps/cloudfield/internal/push', 'github.com/3xDevOps/cloudfield/internal/runtime/vm', 'github.com/3xDevOps/cloudfield/internal/scheduler']
+sum of package run times: 2306 s
+    458.4 s  19.9%  internal/scheduler
+    255.2 s  11.1%  internal/store
+    212.9 s   9.2%  internal/children
+    162.1 s   7.0%  internal/edge/edgetest
+    159.8 s   6.9%  internal/sshd
+     81.0 s   3.5%  internal/watch
+     80.8 s   3.5%  internal/server
+     74.2 s   3.2%  internal/coordtransport
+     52.3 s   2.3%  internal/ptyhost
+     44.5 s   1.9%  internal/edge/agent
+     43.5 s   1.9%  cmd/aether-server
+     40.4 s   1.8%  internal/guest/helper
+workers=1: run phase at least 2306 s
+workers=2: run phase at least 1153 s
+workers=4: run phase at least 577 s
+workers=8: run phase at least 458 s
+== test-norace-3
+packages with tests: 103, failed: 5 ['github.com/3xDevOps/cloudfield/cmd/aether', 'github.com/3xDevOps/cloudfield/internal/codexapp', 'github.com/3xDevOps/cloudfield/internal/coordcli', 'github.com/3xDevOps/cloudfield/internal/devexec', 'github.com/3xDevOps/cloudfield/internal/runtime/vm']
+sum of package run times: 1075 s
+    317.3 s  29.5%  internal/scheduler
+    101.4 s   9.4%  internal/edge/edgetest
+     73.2 s   6.8%  internal/coordtransport
+     60.6 s   5.6%  internal/sshd
+     31.5 s   2.9%  internal/edge/service
+     29.4 s   2.7%  internal/store
+     29.1 s   2.7%  internal/watch
+     27.7 s   2.6%  internal/guest/helper
+     26.1 s   2.4%  internal/ptyhost
+     24.2 s   2.3%  internal/serverupdate
+     23.6 s   2.2%  internal/edge/agent
+     22.6 s   2.1%  internal/coord
+workers=1: run phase at least 1075 s
+workers=2: run phase at least 537 s
+workers=4: run phase at least 317 s
+workers=8: run phase at least 317 s
+
+== test-norace-p4-1
+packages with tests: 103, failed: 5 ['github.com/3xDevOps/cloudfield/cmd/aether', 'github.com/3xDevOps/cloudfield/internal/codexapp', 'github.com/3xDevOps/cloudfield/internal/coordcli', 'github.com/3xDevOps/cloudfield/internal/devexec', 'github.com/3xDevOps/cloudfield/internal/runtime/vm']
+sum of package run times: 1503 s
+    363.5 s  24.2%  internal/scheduler
+    113.3 s   7.5%  internal/edge/edgetest
+     93.1 s   6.2%  internal/sshd
+     81.5 s   5.4%  internal/edge/service
+     73.2 s   4.9%  internal/coordtransport
+     64.5 s   4.3%  internal/store
+     58.1 s   3.9%  internal/runtime/vm
+     57.2 s   3.8%  internal/serverupdate
+     55.2 s   3.7%  internal/ptyhost
+     38.0 s   2.5%  internal/guest/helper
+     35.2 s   2.3%  internal/watch
+     30.4 s   2.0%  internal/edge/store
+workers=1: run phase at least 1503 s
+workers=2: run phase at least 752 s
+workers=4: run phase at least 376 s
+workers=8: run phase at least 364 s
+
+== test-norace-p4-2
+packages with tests: 103, failed: 5 ['github.com/3xDevOps/cloudfield/cmd/aether', 'github.com/3xDevOps/cloudfield/internal/codexapp', 'github.com/3xDevOps/cloudfield/internal/coordcli', 'github.com/3xDevOps/cloudfield/internal/devexec', 'github.com/3xDevOps/cloudfield/internal/runtime/vm']
+sum of package run times: 1684 s
+    406.5 s  24.1%  internal/scheduler
+    117.6 s   7.0%  internal/edge/edgetest
+     96.7 s   5.7%  internal/sshd
+     84.2 s   5.0%  internal/edge/service
+     81.7 s   4.9%  internal/runtime/vm
+     80.2 s   4.8%  internal/ptyhost
+     73.2 s   4.3%  internal/coordtransport
+     68.6 s   4.1%  internal/store
+     52.9 s   3.1%  internal/serverupdate
+     44.3 s   2.6%  internal/guest/helper
+     35.4 s   2.1%  internal/edge/store
+     34.9 s   2.1%  internal/watch
+workers=1: run phase at least 1684 s
+workers=2: run phase at least 842 s
+workers=4: run phase at least 421 s
+workers=8: run phase at least 406 s
+
+== test-norace-p8-1
+packages with tests: 103, failed: 5 ['github.com/3xDevOps/cloudfield/cmd/aether', 'github.com/3xDevOps/cloudfield/internal/codexapp', 'github.com/3xDevOps/cloudfield/internal/devexec', 'github.com/3xDevOps/cloudfield/internal/coordcli', 'github.com/3xDevOps/cloudfield/internal/runtime/vm']
+sum of package run times: 1551 s
+    302.7 s  19.5%  internal/scheduler
+    119.7 s   7.7%  internal/edge/edgetest
+     83.4 s   5.4%  internal/sshd
+     78.8 s   5.1%  internal/edge/service
+     73.2 s   4.7%  internal/coordtransport
+     60.9 s   3.9%  internal/ptyhost
+     59.8 s   3.9%  internal/store
+     55.8 s   3.6%  internal/runtime/vm
+     52.1 s   3.4%  internal/serverupdate
+     49.3 s   3.2%  internal/guest/helper
+     44.2 s   2.8%  internal/coord
+     41.0 s   2.6%  internal/edge/agent
+workers=1: run phase at least 1551 s
+workers=2: run phase at least 775 s
+workers=4: run phase at least 388 s
+workers=8: run phase at least 303 s
+
+== test-race-p4-1
+packages with tests: 103, failed: 7 ['github.com/3xDevOps/cloudfield/cmd/aether', 'github.com/3xDevOps/cloudfield/internal/codexapp', 'github.com/3xDevOps/cloudfield/internal/coordcli', 'github.com/3xDevOps/cloudfield/internal/devexec', 'github.com/3xDevOps/cloudfield/internal/push', 'github.com/3xDevOps/cloudfield/internal/children', 'github.com/3xDevOps/cloudfield/internal/runtime/vm']
+sum of package run times: 3987 s
+    655.1 s  16.4%  internal/scheduler
+    571.6 s  14.3%  internal/store
+    427.4 s  10.7%  internal/children
+    360.2 s   9.0%  internal/sshd
+    223.1 s   5.6%  internal/edge/edgetest
+    191.3 s   4.8%  internal/server
+    184.5 s   4.6%  internal/watch
+    105.0 s   2.6%  internal/ptyhost
+     78.0 s   2.0%  cmd/aether-server
+     74.2 s   1.9%  internal/coordtransport
+     73.1 s   1.8%  internal/guest/helper
+     56.5 s   1.4%  internal/coord
+workers=1: run phase at least 3987 s
+workers=2: run phase at least 1993 s
+workers=4: run phase at least 997 s
+workers=8: run phase at least 655 s
+
+== test-race-2
+packages with tests: 103, failed: 6 ['github.com/3xDevOps/cloudfield/cmd/aether', 'github.com/3xDevOps/cloudfield/internal/codexapp', 'github.com/3xDevOps/cloudfield/internal/coordcli', 'github.com/3xDevOps/cloudfield/internal/devexec', 'github.com/3xDevOps/cloudfield/internal/runtime/vm', 'github.com/3xDevOps/cloudfield/internal/scheduler']
+sum of package run times: 1801 s
+    336.9 s  18.7%  internal/scheduler
+    206.0 s  11.4%  internal/store
+    162.6 s   9.0%  internal/children
+    124.7 s   6.9%  internal/sshd
+    110.2 s   6.1%  internal/edge/edgetest
+     74.2 s   4.1%  internal/coordtransport
+     66.1 s   3.7%  internal/server
+     63.9 s   3.5%  internal/watch
+     40.2 s   2.2%  cmd/aether-server
+     34.6 s   1.9%  internal/ptyhost
+     33.1 s   1.8%  internal/guest/helper
+     28.7 s   1.6%  internal/acphost
+workers=1: run phase at least 1801 s
+workers=2: run phase at least 901 s
+workers=4: run phase at least 451 s
+workers=8: run phase at least 337 s
+

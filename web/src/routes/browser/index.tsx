@@ -1,0 +1,903 @@
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { ArrowLeft, ArrowRight, Bot, Bug, Ellipsis, ExternalLink, Keyboard, MessageSquarePlus, MonitorSmartphone, MousePointer2, RotateCw, X } from '@/components/icons'
+import { driveStoppable, useDriveStop } from '@/components/assistant/daily-card'
+import { MissingRun } from '@/components/missing-run'
+import { desktopBridge } from '@/components/shell/window-bar'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
+import { Avatar } from '@/components/ui/avatar'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { EmptyState } from '@/components/ui/empty-state'
+import { Menu, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
+import { Spinner } from '@/components/ui/spinner'
+import { api, ApiError } from '@/lib/api'
+import { message } from '@/lib/format'
+import { coarsePointer, useDelayed, useElementSize, useMediaQuery } from '@/lib/hooks'
+import { shortcutLabel, useKeybindings } from '@/lib/keybindings'
+import { keyboardBusy, onTabListKeyDown } from '@/lib/keys'
+import { memberName, resolveMember } from '@/lib/member-name'
+import { forwardURL, portAddress } from '@/lib/ports'
+import type { DevBrowserCloseParams, DevBrowserPage, DevBrowserResetParams, DevBrowserStatusResult, DevController, DevControlFence, DevSurface } from '@/lib/types'
+import { cn } from '@/lib/utils'
+import { FrameFocusContext } from '@/routes/run/agent-context'
+import type { AgentTerminal } from '@/routes/run/agent-terminal'
+import { codeConflict } from '@/routes/terminal/attach'
+import { useStore } from '@/store'
+import { useCapability } from '@/store/hooks'
+import { isTerminal } from '@/store/runs'
+import { isRunLocal, normalizeAddress } from './address'
+import { PreviewHost } from './preview-host'
+import { PreviewSurface } from './preview-surface'
+import { AddressBar } from './address-bar'
+import { AnnotateLayer } from './annotate'
+import { addNote, closeNotes } from './feedback'
+import { FeedbackBar } from './feedback-bar'
+import { LogStrip, useBrowserLogs } from './logs'
+import { OpenAPage, PortsControl, usePorts } from './ports'
+import { BrowserSurface, type BrowserPick, type BrowserSurfaceHandle } from './surface'
+import { paneViewport, viewportPresets } from './viewport'
+import { UnreadMark } from '@/components/ui/status-dot'
+
+// A tab-local identity survives pane detach but is never cloned through
+// sessionStorage into another window. A reload starts a new one.
+let tabControlSession: string | undefined
+
+const fitDelay = 250
+const compactBelow = 480
+
+const stateTitles: Record<string, string> = {
+  creating: 'Starting the browser',
+  paused: 'Browser paused',
+  session_lost: 'Browser connection lost',
+}
+
+interface Lease { surface: DevSurface; fence: DevControlFence }
+/** `card` names the card whose Stop steps the notice is about; it goes when that card ends. */
+interface Notice { tone: 'failed' | 'info'; text: string; card?: string }
+type Confirmation =
+  | { action: 'close'; target: DevBrowserCloseParams }
+  | { action: 'reset'; target: DevBrowserResetParams }
+
+function browserSurface(session: string): DevSurface {
+  return { kind: 'browser', id: 'browser', incarnation: session }
+}
+
+// A lease read from the server carries more than the two fields a mutation takes.
+function fenceOf(control: DevControlFence): DevControlFence {
+  return { control_session_id: control.control_session_id, control_generation: control.control_generation }
+}
+
+function isConflict(cause: unknown): boolean {
+  return cause instanceof ApiError && cause.code === codeConflict
+}
+
+function pageLabel(page: DevBrowserPage): string {
+  if (page.title) return page.title
+  return page.url && page.url !== 'about:blank' ? page.url.replace(/^https?:\/\//, '') : 'New page'
+}
+
+interface BrowserViewProps {
+  runID: string
+  /** Whom notes on the page are sent to, under the Session composer's rules. */
+  agent: AgentTerminal
+  agentName: string
+  onCaptures: (opener: HTMLElement | null) => void
+}
+
+/** Stop steps of the card whose steps hold the page; what it says goes to the page's notice. */
+function StopSteps({ cardID, onNotice }: { cardID: string; onNotice: (notice: Notice) => void }) {
+  const { stop, press } = useDriveStop(cardID)
+  const idle = stop.state === 'idle' || stop.state === 'failed'
+  return (
+    <Button variant="danger" size="sm" aria-disabled={!idle || undefined} onClick={() => {
+      if (idle) void press().then((text) => onNotice({ tone: 'info', text, card: cardID }), (err: unknown) => onNotice({ tone: 'failed', text: message(err), card: cardID }))
+    }}>Stop steps</Button>
+  )
+}
+
+export function BrowserView(props: BrowserViewProps) {
+  const identity = useStore((state) => state.identityKey)
+  return <BrowserRoute key={`${identity}:${props.runID}`} {...props} />
+}
+
+function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps) {
+  const run = useStore((state) => state.runs[runID])
+  const tileFocused = useContext(FrameFocusContext)
+  const cap = useCapability()
+  const coarse = useMediaQuery(coarsePointer)
+  const members = useStore((state) => state.members)
+  const mergedInto = useStore((state) => state.mergedInto)
+  const self = useStore((state) => state.info?.member.id)
+  const preset = useStore((state) => state.browserPresets[runID])
+  const setPreset = useStore((state) => state.setBrowserPreset)
+  const request = useStore((state) => state.browserRequests[runID])
+  const requestBrowser = useStore((state) => state.requestBrowser)
+  const [controlSession] = useState(() => tabControlSession ??= crypto.randomUUID())
+  const [status, setStatus] = useState<DevBrowserStatusResult | null>(null)
+  const [readError, setReadError] = useState('')
+  const [pages, setPages] = useState<DevBrowserPage[]>([])
+  const [selected, setSelected] = useState('')
+  const [unseen, setUnseen] = useState<string[]>([])
+  const [controller, setController] = useState<DevController | null>(null)
+  const [lease, setLease] = useState<Lease | null>(null)
+  const [pending, setPending] = useState<'load' | 'work' | 'takeover' | null>(null)
+  const [going, setGoing] = useState('')
+  const [resizing, setResizing] = useState(false)
+  const [notice, setNotice] = useState<Notice | null>(null)
+  const noticeEnded = useStore((state) => !!notice?.card && !state.assistantConfirmations.some((card) => card.id === notice.card))
+  useEffect(() => {
+    if (noticeEnded) setNotice(null)
+  }, [noticeEnded])
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
+  const [focusedTab, setFocusedTab] = useState(0)
+  const [annotating, setAnnotating] = useState(false)
+  // Why this browser session cannot inspect, in its server's words.
+  const [refused, setRefused] = useState<{ session: string; reason: string } | null>(null)
+  const [logsOpen, setLogsOpen] = useState(false)
+  const [seenLog, setSeenLog] = useState<Record<string, number>>({})
+  const pick = useRef<BrowserPick>(null)
+  const annotateToggle = useRef<HTMLButtonElement>(null)
+  const [paneRef, pane] = useElementSize<HTMLDivElement>()
+  const address = useRef<HTMLInputElement>(null)
+  const guests = useRef<HTMLDivElement>(null)
+  const hosting = useRef<PreviewHost | null>(null)
+  const [host, setHost] = useState<PreviewHost | null>(null)
+  const [preferServer, setPreferServer] = useState(false)
+  const surfaceHandle = useRef<BrowserSurfaceHandle>(null)
+  const menuTrigger = useRef<HTMLButtonElement>(null)
+  // Set by a menu item that moves focus itself once its work is done.
+  const leavingMenu = useRef(false)
+  const inFlight = useRef(false)
+  const fitting = useRef(false)
+  const alive = useRef(true)
+  const reading = useRef(false)
+  const owning = useRef(false)
+  const lastSurface = useRef<DevSurface | null>(null)
+  const mutation = useRef(0)
+  const focused = useRef(!document.hidden)
+  // True from focus or a key landing elsewhere in the dashboard until the
+  // Browser is used again.
+  const away = useRef(false)
+  const held = useRef<Lease | null>(null)
+  const acquiring = useRef<Promise<DevControlFence | null> | null>(null)
+  const queued = useRef<{ typed: string; settle: (opened: boolean) => void } | null>(null)
+  const known = useRef<Set<string> | null>(null)
+
+  const page = pages.find((item) => item.page_id === selected) ?? null
+  const selectedTab = Math.max(0, pages.findIndex((item) => item.page_id === selected))
+  const surface = status?.session_id ? browserSurface(status.session_id) : null
+  const other = controller && controller.control_session_id !== controlSession ? controller : null
+  // The card whose browser steps your own Assistant runs on this page; another member's Assistant is not yours to stop.
+  const driveCard = useStore((state) => other?.kind === 'assistant' && other.member_id === self
+    ? state.assistantConfirmations.find((card) => (card.state === 'approved' || card.state === 'running') && driveStoppable(card.method, card.params)
+      && (card.params as { run_id?: unknown }).run_id === runID && String((card.params as { action?: unknown }).action).startsWith('browser_'))?.id
+    : undefined)
+  const fence = lease?.fence ?? null
+  const chosen = preset ? viewportPresets[preset] : undefined
+  const target = chosen ?? paneViewport(pane)
+  const driverMember = resolveMember({ members, mergedInto }, other?.member_id ?? '').member
+  const driverName = driverMember ? memberName({ members, mergedInto }, other?.member_id ?? '') : 'Another member'
+  const driver = !other ? ''
+    : other.kind === 'run_agent' ? 'The agent is driving'
+      : other.kind === 'assistant' ? 'The Assistant is driving'
+      : other.member_id === self ? 'You are driving in another tab'
+        : `${driverName} is driving`
+  const latest = useRef({ surface, other, driver, page, status, target })
+  latest.current = { surface, other, driver, page, status, target }
+  const logs = useBrowserLogs(runID, page)
+  const newestLog = logs.entries.at(-1)?.sequence ?? 0
+  const logKey = page ? `${page.session_id}:${page.page_id}` : ''
+  const unseenLogs = logsOpen ? 0 : logs.entries.filter((entry) => entry.sequence > (seenLog[logKey] ?? 0)).length
+  const unannotatable = !cap.hasMethod('dev.browser.inspect')
+    ? 'This server does not serve dev.browser.inspect, so a page cannot be annotated. Update aether-server.'
+    : refused && refused.session === status?.session_id ? refused.reason : ''
+
+  const hold = (next: Lease | null) => {
+    held.current = next
+    setLease(next)
+  }
+  // A lease is kept while the window has focus and the Browser is in use, or
+  // an action that began there is still running.
+  const wanted = () => alive.current && focused.current && (!away.current || inFlight.current)
+
+  const release = useCallback(async (given: Lease | null = held.current) => {
+    if (!given) return
+    held.current = null
+    mutation.current++
+    if (alive.current) {
+      setLease(null)
+      setController(null)
+    }
+    try {
+      await api.devControlRelease({ run_id: runID, surface: given.surface, ...given.fence })
+    } catch (cause) {
+      // Stale means the lease was already taken or revoked, which is the aim.
+      if (alive.current && !isConflict(cause)) setNotice({ tone: 'failed', text: message(cause) })
+    }
+  }, [runID])
+
+  // A lease held here never expires and keeps the agent out, so it is given
+  // up as soon as the Browser is not what is being used: the window loses
+  // focus, or focus or a key lands elsewhere in the dashboard. A menu or a
+  // dialog may be the Browser's own, so those are left alone; the
+  // Assistant is never the Browser's, even as a dialog.
+  useEffect(() => {
+    focused.current = !document.hidden
+    const blur = () => { focused.current = false; void release() }
+    const stop = desktopBridge()?.preview?.onWindowBlur(blur)
+    const documentBlur = () => { if (!hosting.current) blur() }
+    const focus = () => { focused.current = !document.hidden }
+    const visibility = () => { if (document.hidden) blur(); else focus() }
+    const elsewhere = (event: Event) => {
+      if (!(event.target instanceof Element) || !event.target.closest('#assistant') && event.target.closest(`[data-browser="${runID}"], [role="menu"], [role="dialog"], [role="alertdialog"]`)) return
+      away.current = true
+      // An action still running keeps the lease it works under until it ends.
+      if (!inFlight.current) void release()
+    }
+    // A wheel or a touch on the page moves no focus, and neither does a
+    // click on a button in Safari.
+    const back = (event: Event) => {
+      if (event.target instanceof Element && event.target.closest(`[data-browser="${runID}"]`)) away.current = false
+      else if (event.type === 'pointerdown' && event.target instanceof Element && event.target.closest('#assistant')) elsewhere(event)
+    }
+    const uses = ['focusin', 'pointerdown', 'wheel']
+    window.addEventListener('blur', documentBlur)
+    window.addEventListener('focus', focus)
+    document.addEventListener('visibilitychange', visibility)
+    document.addEventListener('focusin', elsewhere)
+    document.addEventListener('keydown', elsewhere)
+    for (const type of uses) document.addEventListener(type, back, { capture: true, passive: true })
+    return () => {
+      stop?.()
+      window.removeEventListener('blur', documentBlur)
+      window.removeEventListener('focus', focus)
+      document.removeEventListener('visibilitychange', visibility)
+      document.removeEventListener('focusin', elsewhere)
+      document.removeEventListener('keydown', elsewhere)
+      for (const type of uses) document.removeEventListener(type, back, true)
+      focused.current = false
+      alive.current = false
+      hosting.current?.close()
+      hosting.current = null
+      void release()
+    }
+  }, [release])
+
+  // Who holds the browser is read on its own, from the last session the
+  // status named: status and the page list wait behind a step that holds
+  // the browser, such as an Assistant's wait, and the lease does not.
+  const owner = useCallback(async () => {
+    if (owning.current) return
+    owning.current = true
+    const version = mutation.current
+    const session = lastSurface.current
+    try {
+      const holder = session ? (await api.devControlStatus({ run_id: runID, surface: session })).controller ?? null : null
+      if (!alive.current || version !== mutation.current || session !== lastSurface.current) return
+      const mine = session && holder?.control_session_id === controlSession ? { surface: session, fence: fenceOf(holder) } : null
+      if (mine && !wanted()) void release(mine)
+      else {
+        setController(holder)
+        held.current = mine
+        setLease((previous) => previous?.surface.incarnation === mine?.surface.incarnation && previous?.fence.control_generation === mine?.fence.control_generation ? previous : mine)
+      }
+    } finally { owning.current = false }
+  }, [runID, controlSession, release])
+
+  const refresh = useCallback(async () => {
+    if (reading.current) return
+    reading.current = true
+    const version = mutation.current
+    try {
+      const next = await api.devBrowserStatus({ run_id: runID })
+      const session = next.session_id ? browserSurface(next.session_id) : null
+      if (session?.incarnation !== lastSurface.current?.incarnation) lastSurface.current = session
+      // Take over acts on this status while a step still holds the page list.
+      if (alive.current && version === mutation.current) setStatus(next)
+      const [inventory] = await Promise.all([
+        next.running && next.session_id ? api.devBrowserPages({ run_id: runID, session_id: next.session_id }) : null,
+        owner(),
+      ])
+      if (!alive.current || version !== mutation.current) return
+      const shown = inventory?.selected_page_id ?? next.selected_page_id ?? ''
+      const ids = (inventory?.pages ?? []).map((item) => item.page_id)
+      const arrived = known.current ? ids.filter((id) => id !== shown && !known.current!.has(id)) : []
+      known.current = new Set(ids)
+      setStatus(next)
+      setReadError('')
+      setPages(inventory?.pages ?? [])
+      setSelected(shown)
+      if (arrived.length) setUnseen((previous) => [...previous, ...arrived])
+    } catch (cause) {
+      if (alive.current) setReadError(message(cause))
+    } finally { reading.current = false }
+  }, [runID, owner])
+
+  const ended = run ? isTerminal(run.status) : false
+  const ports = usePorts(runID, !ended)
+  const bridge = !ended && self && self === run?.member_id && cap.hasWS('dev/preview') ? desktopBridge()?.preview : undefined
+  const local = host && host.session === status?.session_id ? host : null
+  const website = (url: string) => {
+    if (!URL.canParse(url)) return
+    const parsed = new URL(url)
+    if (!isRunLocal(url) && !ports?.list?.some((item) => `${parsed.protocol}//${portAddress(item)}` === parsed.origin)) return
+    const port = Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80))
+    return ports?.forwards?.find((item) => item.port === port && item.scheme)
+  }
+  const site = page && website(page.url)
+  const external = site && new URL(forwardURL(site))
+  if (external && page) {
+    const address = new URL(page.url)
+    external.pathname = address.pathname
+    external.search = address.search
+    external.hash = address.hash
+  }
+  useEffect(() => {
+    alive.current = true
+    void refresh()
+    const timer = ended ? undefined : setInterval(() => {
+      if (document.hidden) return
+      void refresh()
+      owner().catch(() => {})
+    }, 1500)
+    return () => { alive.current = false; clearInterval(timer) }
+  }, [refresh, owner, ended])
+  useEffect(() => {
+    setUnseen((previous) => (previous.includes(selected) ? previous.filter((id) => id !== selected) : previous))
+  }, [selected])
+  useEffect(() => setFocusedTab(selectedTab), [selectedTab])
+  const paged = page !== null
+  useEffect(() => {
+    if (!paged) setAnnotating(false)
+  }, [paged])
+  useEffect(() => {
+    if (logsOpen && logKey) setSeenLog((seen) => (seen[logKey] === newestLog ? seen : { ...seen, [logKey]: newestLog }))
+  }, [logsOpen, logKey, newestLog])
+
+  const acquire = async (given: DevSurface, takeover: boolean, expected: number): Promise<DevControlFence | null> => {
+    mutation.current++
+    try {
+      const result = await api.devControlAcquire({ run_id: runID, surface: given, control_session_id: controlSession, expected_generation: expected, takeover })
+      if (!result.controller) return null
+      const next = { surface: given, fence: fenceOf(result.controller) }
+      if (!wanted()) {
+        await release(next)
+        return null
+      }
+      hold(next)
+      setController(result.controller)
+      return next.fence
+    } catch (cause) {
+      if (!alive.current) return null
+      // A takeover refused because the holder changed reads control again: a page nobody holds is taken as any
+      // first action takes it, and whoever holds it now shows in the banner with Take over.
+      const now = takeover && isConflict(cause) ? await api.devControlStatus({ run_id: runID, surface: given }).catch(() => null) : null
+      if (!alive.current) return null
+      if (now && !now.controller) return await acquire(given, false, 0)
+      if (now) setController(now.controller)
+      // Losing a free lease to someone quicker is not an error: the next read names them.
+      else if (takeover || !isConflict(cause)) setNotice({ tone: 'failed', text: message(cause) })
+      void refresh()
+      return null
+    } finally { mutation.current++ }
+  }
+
+  /** The lease, taken first when nobody holds it. Null when someone else does. */
+  const ensureControl = (): Promise<DevControlFence | null> => {
+    if (held.current) return Promise.resolve(held.current.fence)
+    const now = latest.current
+    if (now.other) setNotice({ tone: 'info', text: `${now.driver}. Take over to use the page.` })
+    if (now.other || !now.surface) return Promise.resolve(null)
+    return acquiring.current ??= acquire(now.surface, false, 0).finally(() => { acquiring.current = null })
+  }
+
+  const perform = async (operation: () => Promise<void>, kind: 'load' | 'work' | 'takeover' = 'work') => {
+    if (inFlight.current) return
+    inFlight.current = true
+    setPending(kind)
+    setNotice(null)
+    mutation.current++
+    try {
+      await surfaceHandle.current?.lift()
+      await operation()
+    } catch (cause) { if (alive.current) setNotice({ tone: 'failed', text: message(cause) }) }
+    finally {
+      mutation.current++
+      // An action that outlasted its user's stay gives the lease back.
+      if (away.current) await release()
+      inFlight.current = false
+      if (alive.current) {
+        setPending(null)
+        if (!queued.current) await refresh()
+      }
+    }
+  }
+  const drive = (operation: (held: DevControlFence) => Promise<void>, kind?: 'load' | 'work') => perform(async () => {
+    const taken = await ensureControl()
+    if (taken) await operation(taken)
+  }, kind)
+  const updatePage = (next: DevBrowserPage) => {
+    mutation.current++
+    setPages((previous) => previous.map((item) => item.page_id === next.page_id && item.session_id === next.session_id && item.page_revision <= next.page_revision ? next : item))
+  }
+
+  const stopHosting = (reason?: string) => {
+    hosting.current?.close()
+    hosting.current = null
+    setHost(null)
+    hold(null)
+    setController(null)
+    setPages([])
+    setStatus(null)
+    setPreferServer(true)
+    mutation.current++
+    if (reason) setNotice({ tone: 'info', text: `${reason} Using the server browser.` })
+    void refresh()
+  }
+  useEffect(() => {
+    if (host && !bridge) stopHosting()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bridge, host])
+
+  const openPage = async (url: string, startLocal = false): Promise<boolean> => {
+    const now = latest.current
+    let session = now.status?.session_id
+    let taken: DevControlFence | null
+    if (bridge && guests.current && !hosting.current && (startLocal || (!session && !preferServer && website(url)))) {
+      if (held.current) await release()
+      const preview = new PreviewHost(guests.current, bridge, runID, () => {
+        if (hosting.current !== preview || !held.current) return
+        mutation.current++
+        hold(null)
+        setController(null)
+      }, (reason) => { if (hosting.current === preview) stopHosting(reason) })
+      hosting.current = preview
+      try {
+        session = await preview.connected
+      } catch (cause) {
+        if (hosting.current !== preview) return false
+        hosting.current = null
+        setPreferServer(true)
+        setNotice({ tone: 'info', text: `${message(cause)} Using the server browser.` })
+        return !startLocal && !session && now.status?.available
+          ? openWithControl(url, undefined, { control_session_id: controlSession, control_generation: 0 }) : false
+      }
+      if (hosting.current !== preview) return false
+      setHost(preview)
+      setPreferServer(false)
+      setStatus({ available: true, running: true, session_id: session, state: 'running' })
+      setPages([])
+      taken = await acquire(browserSurface(session), false, 0)
+      if (!isRunLocal(url)) {
+        const mapped = new URL(url)
+        mapped.hostname = 'localhost'
+        url = mapped.href
+      }
+    } else {
+      taken = session ? await ensureControl() : { control_session_id: controlSession, control_generation: 0 }
+    }
+    return openWithControl(url, session, taken)
+  }
+  const openWithControl = async (url: string, session: string | undefined, taken: DevControlFence | null) => {
+    const now = latest.current
+    if (!taken) return false
+    const result = await api.devBrowserOpen({ run_id: runID, session_id: session, ...taken, url, width: now.target?.width, height: now.target?.height })
+    const next = { surface: browserSurface(result.page.session_id), fence: fenceOf(result.control) }
+    if (!wanted()) {
+      await release(next)
+      return true
+    }
+    hold(next)
+    setStatus((previous) => previous && { ...previous, running: true, state: 'running', session_id: result.page.session_id })
+    setPages((previous) => [...previous.filter((item) => item.page_id !== result.page.page_id), result.page])
+    setSelected(result.page.page_id)
+    return true
+  }
+  const go = async (typed: string): Promise<boolean> => {
+    const url = normalizeAddress(typed)
+    if (!url || (!latest.current.status?.available && !(bridge && website(url)))) return false
+    if (inFlight.current) {
+      // Enter during another action waits for it; only the latest one waits.
+      queued.current?.settle(false)
+      return new Promise((settle) => { queued.current = { typed, settle } })
+    }
+    let opened = false
+    setGoing(url)
+    await perform(async () => {
+      const shown = latest.current.page
+      if (!shown) opened = await openPage(url)
+      else {
+        const taken = await ensureControl()
+        if (!taken) return
+        const result = await api.devBrowserNavigate({ run_id: runID, session_id: shown.session_id, page_id: shown.page_id, page_revision: shown.page_revision, ...taken, direction: 'url', url, timeout_ms: 15000 })
+        updatePage(result.page)
+        opened = true
+      }
+    }, 'load')
+    if (!alive.current) return false
+    setGoing((current) => (current === url ? '' : current))
+    return opened
+  }
+  const focusPage = () => {
+    // Focus that has moved on since Enter stays where it went, also when it
+    // moves in the frame before the page takes it: a popover opened then
+    // closes when focus leaves it.
+    if (document.activeElement !== address.current) return
+    address.current?.blur()
+    if (window.matchMedia?.(coarsePointer).matches) return
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) surfaceHandle.current?.focus()
+    })
+  }
+  // A port picked in the pane goes the way of an address typed and entered:
+  // the field takes focus and hands it to the page once the port is open.
+  const openPort = (typed: string) => {
+    if (!window.matchMedia?.(coarsePointer).matches) address.current?.focus()
+    void go(typed).then((opened) => { if (opened) focusPage() })
+  }
+  const navigate = (direction: 'back' | 'forward' | 'reload') => {
+    if (!page) return
+    void drive(async (taken) => {
+      const result = await api.devBrowserNavigate({ run_id: runID, session_id: page.session_id, page_id: page.page_id, page_revision: page.page_revision, ...taken, direction, timeout_ms: 15000 })
+      updatePage(result.page)
+    }, 'load')
+  }
+  const selectPage = (next: DevBrowserPage) => void drive(async (taken) => {
+    await api.devBrowserAction({ run_id: runID, session_id: next.session_id, page_id: next.page_id, page_revision: next.page_revision, ...taken, action: 'select' })
+    setSelected(next.page_id)
+  })
+  const choosePreset = async (value: string) => {
+    if (latest.current.surface && !(await ensureControl())) return
+    setPreset(runID, value === 'fit' ? null : value)
+  }
+  const takeOver = () => {
+    // A takeover lands once the holder's running step returns, such as a page load.
+    if (surface && other) void perform(async () => { await acquire(surface, true, other.control_generation) }, 'takeover')
+  }
+  const screenshot = () => {
+    if (!page) return
+    void perform(async () => {
+      const { artifact } = await api.devBrowserScreenshot({ run_id: runID, session_id: page.session_id, page_id: page.page_id, page_revision: page.page_revision })
+      // Its card is where it gets words, goes to the agent, or is kept as evidence.
+      addNote(runID, { kind: 'screenshot', id: artifact.id, body: '', page: { url: page.url, width: artifact.width, height: artifact.height }, artifact })
+      setAnnotating(true)
+    })
+  }
+  const annotate = (on: boolean) => {
+    if (on && unannotatable) setNotice({ tone: 'failed', text: unannotatable })
+    if (on && (!page || unannotatable)) return
+    // Leaving keeps what an open card holds and drops one left empty.
+    if (!on) closeNotes(runID)
+    // A press the page still holds could not be released once the pointer picks.
+    else void surfaceHandle.current?.lift()
+    setAnnotating(on)
+    // The keyboard leaves the page with the pointer: a key typed while picking is not for the app.
+    if (on) annotateToggle.current?.focus()
+  }
+
+  const newPage = () => {
+    if (inFlight.current) return
+    leavingMenu.current = true
+    void perform(async () => {
+      let opened = false
+      try { opened = await openPage('') }
+      finally { if (!away.current) (opened ? address : menuTrigger).current?.focus() }
+    }, 'load')
+  }
+
+  const ask = async (action: Confirmation['action']) => {
+    setNotice(null)
+    const taken = await ensureControl()
+    const now = latest.current
+    const session = now.status?.session_id
+    if (!alive.current) return
+    if (taken && session && action === 'reset') setConfirmation({ action, target: { run_id: runID, session_id: session, ...taken } })
+    else if (taken && now.page && now.status?.running) setConfirmation({ action: 'close', target: { run_id: runID, session_id: now.page.session_id, page_id: now.page.page_id, page_revision: now.page.page_revision, ...taken } })
+    else if (!away.current) menuTrigger.current?.focus()
+  }
+  const confirmationCurrent = Boolean(confirmation && fence
+    && status?.session_id === confirmation.target.session_id
+    && fence.control_session_id === confirmation.target.control_session_id
+    && fence.control_generation === confirmation.target.control_generation
+    && (confirmation.action === 'reset' || (status.running
+      && page?.session_id === confirmation.target.session_id
+      && page.page_id === confirmation.target.page_id
+      && page.page_revision === confirmation.target.page_revision)))
+  const confirm = () => {
+    if (!confirmation || !confirmationCurrent || !focused.current) return
+    const captured = confirmation
+    void perform(async () => {
+      if (captured.action === 'close') await api.devBrowserClose(captured.target)
+      else {
+        const fresh = await api.devBrowserReset(captured.target)
+        setStatus((previous) => previous && { ...previous, session_id: fresh.session_id, selected_page_id: undefined })
+        setPages([])
+        setController(null)
+        hold(null)
+      }
+      setConfirmation(null)
+    })
+  }
+
+  useEffect(() => {
+    if (!fence || !page || !target || (page.width === target.width && page.height === target.height)) return
+    let timer = setTimeout(function apply() {
+      if (inFlight.current || fitting.current || (surfaceHandle.current && !surfaceHandle.current.idle())) {
+        timer = setTimeout(apply, fitDelay)
+        return
+      }
+      fitting.current = true
+      setResizing(true)
+      api.devBrowserViewport({ run_id: runID, session_id: page.session_id, page_id: page.page_id, page_revision: page.page_revision, ...fence, width: target.width, height: target.height })
+        .then((result) => { if (alive.current) updatePage(result.page) }, (cause: unknown) => {
+          if (!alive.current) return
+          // A stale revision is retried by the read it triggers.
+          if (!isConflict(cause)) setNotice({ tone: 'failed', text: message(cause) })
+          void refresh()
+        })
+        .finally(() => {
+          fitting.current = false
+          if (alive.current) setResizing(false)
+        })
+    }, fitDelay)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fence?.control_generation, page?.page_id, page?.page_revision, page?.width, page?.height, target?.width, target?.height])
+
+  // Run from an effect so the queued address sees the page and session the
+  // finished action left, which an open or a navigation has only just set.
+  useEffect(() => {
+    const next = queued.current
+    if (pending || !next) return
+    queued.current = null
+    void go(next.typed).then(next.settle)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending])
+  // What was asked of this Browser from outside it: an address from
+  // openRunLink, or '' for the address bar alone.
+  useEffect(() => {
+    if (request === undefined || !status) return
+    requestBrowser(runID, null)
+    if (request) void go(request)
+    else address.current?.focus()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request, status === null])
+
+  const empty = Boolean(status?.available) && !page
+  useEffect(() => {
+    if (tileFocused && empty && !window.matchMedia?.(coarsePointer).matches) address.current?.focus()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [empty])
+
+  const chord = (act: () => void) => (event: KeyboardEvent) => {
+    // The page must not also receive a key the toolbar acted on.
+    event.preventDefault()
+    event.stopPropagation()
+    act()
+  }
+  useKeybindings('browser', tileFocused ? {
+    'browser-reload': chord(() => navigate('reload')),
+    'browser-back': chord(() => navigate('back')),
+    'browser-forward': chord(() => navigate('forward')),
+    'browser-annotate': chord(() => annotate(!annotating)),
+  } : {})
+  // Escape leaves a run, and the table gives a key to one binding. While a
+  // page is annotated this answers it first, wherever in the run focus is;
+  // a card, a menu or a dialog keeps its own Escape.
+  useEffect(() => {
+    if (!annotating || !tileFocused) return
+    const leave = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || keyboardBusy(event)) return
+      event.preventDefault()
+      annotate(false)
+    }
+    window.addEventListener('keydown', leave, true)
+    return () => window.removeEventListener('keydown', leave, true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [annotating, tileFocused])
+
+  const waiting = useDelayed(!status && !readError)
+  if (!run) return <MissingRun runId={runID} tiled />
+  const loading = pending === 'load'
+  const compact = pane.width > 0 && pane.width < compactBelow
+  // A phone's row has no room for one more 44px button: Annotate starts from
+  // Browser actions there, and while it is on its toggle takes the place of
+  // Keyboard, which a page being annotated has no use for.
+  const tight = compact && coarse
+  const missingSite = local && page && isRunLocal(page.url) && ports?.forwards && !site
+  const shownNotice = confirmation ? null : notice ?? (status && readError ? { tone: 'failed' as const, text: readError }
+    : missingSite ? { tone: 'info' as const, text: 'This site is not forwarded. Check Ports, then reload when it is available.' } : null)
+  const ViewportIcon = chosen?.Icon ?? MonitorSmartphone
+  const viewportItems = (
+    <MenuRadioGroup value={chosen ? preset : 'fit'} onValueChange={(value) => void choosePreset(value)}>
+      <MenuRadioItem value="fit">Fit the pane</MenuRadioItem>
+      {Object.entries(viewportPresets).map(([id, size]) => (
+        <MenuRadioItem key={id} value={id}>
+          {size.label}
+          <span className="ml-auto pl-4 text-ui-sm text-muted tabular-nums">{size.width} × {size.height}</span>
+        </MenuRadioItem>
+      ))}
+    </MenuRadioGroup>
+  )
+
+  return <div data-browser={runID} className="flex h-full min-h-0 min-w-0 flex-col">
+    <div role="toolbar" aria-label="Browser" className="@container relative flex shrink-0 flex-wrap items-center gap-1 border-b border-seam bg-chrome py-1 pr-2 pl-tab-2">
+      <Button variant="ghost" size="icon" label="Back" hint={`Back / ${shortcutLabel('browser-back')}`} aria-disabled={!page || undefined} onClick={() => navigate('back')}><ArrowLeft /></Button>
+      {!compact && <Button variant="ghost" size="icon" label="Forward" hint={`Forward / ${shortcutLabel('browser-forward')}`} aria-disabled={!page || undefined} onClick={() => navigate('forward')}><ArrowRight /></Button>}
+      <Button variant="ghost" size="icon" label={loading ? 'Loading' : 'Reload'} hint={loading ? 'Loading' : `Reload / ${shortcutLabel('browser-reload')}`} aria-disabled={!page || loading || undefined} onClick={() => navigate('reload')}>
+        {loading || page?.loading ? <Spinner label="Page loading" className="size-4" /> : <RotateCw />}
+      </Button>
+      <AddressBar url={page && page.url !== 'about:blank' ? page.url : ''} going={going} disabled={!status?.available} ports={page ? ports?.list ?? [] : []} input={address} onSubmit={go} onOpened={focusPage} />
+      {external && !tight && <a className={buttonVariants({ size: 'icon', variant: 'ghost' })} href={external.href} target="_blank" rel="noreferrer"
+        aria-label="Open in my browser" title={`Open ${external.href} in my browser`}><ExternalLink /></a>}
+      <PortsControl runID={runID} ports={ports} available={Boolean(status?.available || (bridge && ports?.forwards?.some((item) => item.scheme)))} onOpen={openPort} />
+      {!(tight && annotating) && <Button variant="ghost" size="icon" label="Keyboard" className="hidden coarse:inline-flex" aria-disabled={!page || undefined} onClick={() => surfaceHandle.current?.focus()}><Keyboard /></Button>}
+      {(!tight || annotating) && (
+        <Button ref={annotateToggle} variant={annotating ? 'secondary' : 'ghost'} size="icon" label="Annotate" hint={unannotatable || `Annotate for the agent / ${shortcutLabel('browser-annotate')}`}
+          aria-pressed={annotating} aria-disabled={!page || (unannotatable !== '' && !annotating) || undefined} onClick={() => annotate(!annotating)}><MessageSquarePlus /></Button>
+      )}
+      {!compact && (
+        <Button variant={logsOpen ? 'secondary' : 'ghost'} size="icon" label="Console and network" hint={unseenLogs ? `Console and network: ${unseenLogs} new` : 'Console and network'}
+          aria-pressed={logsOpen} aria-disabled={!page || undefined} className="relative" onClick={() => { if (page) setLogsOpen(!logsOpen) }}>
+          <Bug />
+          {unseenLogs > 0 && <span aria-hidden className="absolute -top-1 -right-1 min-w-4 rounded-full bg-state-failed px-1 text-ui-xs leading-4 font-medium text-on-failed tabular-nums">{unseenLogs}</span>}
+        </Button>
+      )}
+      {!compact && (
+        <Menu>
+          <MenuTrigger asChild><Button variant="ghost" size="icon" label="Viewport"><ViewportIcon /></Button></MenuTrigger>
+          <MenuContent align="end">{viewportItems}</MenuContent>
+        </Menu>
+      )}
+      <Menu>
+        <MenuTrigger asChild>
+          <Button ref={menuTrigger} variant="ghost" size="icon" label="Browser actions" className="relative">
+            <Ellipsis />
+            {compact && unseenLogs > 0 && <UnreadMark className="absolute top-1 right-0.5 bg-state-failed" />}
+          </Button>
+        </MenuTrigger>
+        <MenuContent
+          align="end"
+          onCloseAutoFocus={(event) => {
+            if (!leavingMenu.current) return
+            leavingMenu.current = false
+            event.preventDefault()
+          }}
+        >
+          {compact && <>
+            <MenuLabel>Viewport</MenuLabel>
+            {viewportItems}
+            <MenuSeparator />
+          </>}
+          {compact && <MenuItem disabled={!page} onSelect={() => navigate('forward')}>Forward</MenuItem>}
+          {tight && !annotating && <MenuItem disabled={!page} onSelect={() => annotate(true)}>Annotate</MenuItem>}
+          <MenuItem disabled={!status?.available} onSelect={newPage}>New page</MenuItem>
+          <MenuItem disabled={!page} onSelect={screenshot}>Screenshot</MenuItem>
+          {compact && <MenuItem disabled={!page} onSelect={() => setLogsOpen(!logsOpen)}>{logsOpen ? 'Hide console and network' : unseenLogs ? `Console and network (${unseenLogs} new)` : 'Console and network'}</MenuItem>}
+          {lease && <MenuItem onSelect={() => void release()}>Release control</MenuItem>}
+          <MenuSeparator />
+          <MenuItem disabled={!page} onSelect={() => { leavingMenu.current = true; void ask('close') }}>Close page…</MenuItem>
+          <MenuItem tone="danger" disabled={!surface} onSelect={() => { leavingMenu.current = true; void ask('reset') }}>Reset browser…</MenuItem>
+        </MenuContent>
+      </Menu>
+      {lease && (
+        <span className="flex shrink-0 items-center gap-1 px-1 text-ui-sm text-muted">
+          <MousePointer2 role="img" aria-label="You are driving" className="size-3.5 text-accent" />
+          <span aria-hidden className="hidden @2xl:inline">You are driving</span>
+        </span>
+      )}
+      {bridge && (local || (site && !status?.session_id?.startsWith('preview-'))) && (
+        <div role="group" aria-label="Shared preview" className="flex shrink-0 items-center gap-0.5 rounded-control bg-canvas p-0.5">
+          <Button size="sm" variant={local ? 'secondary' : 'ghost'} aria-pressed={!!local} hint="Share a fresh preview of this site with the agent on this computer"
+            disabled={!local && (!!other || !!pending)} onClick={() => { if (!local && page) void perform(async () => { await openPage(page.url, true) }, 'load') }}>Desktop</Button>
+          <Button size="sm" variant={local ? 'ghost' : 'secondary'} aria-pressed={!local} hint="Close the desktop preview and return to the server browser"
+            disabled={!!pending} onClick={() => { if (local) stopHosting() }}>Server browser</Button>
+        </div>
+      )}
+      {other && (
+        <div role="status" className={cn('flex min-w-0 basis-full flex-wrap items-center gap-2 px-1', !local && '@2xl:basis-auto')}>
+          {/* A narrow toolbar gives the driver line its own row, above the controls, so it reads in full. */}
+          <span className="flex min-w-0 basis-full items-center gap-2 @2xl:flex-1 @2xl:basis-auto">
+            {other.kind === 'run_agent' || other.kind === 'assistant'
+              ? <Bot aria-hidden className="size-3.5 shrink-0 text-accent" />
+              : <Avatar name={driverName} color={driverMember?.color} />}
+            <span className="min-w-0 flex-1 truncate text-ui-sm text-muted">{driver}</span>
+          </span>
+          <Button variant="secondary" size="sm" aria-disabled={pending !== null || undefined} onClick={takeOver}>
+            {pending === 'takeover' ? (page?.loading ? 'Taking over when the page finishes loading' : 'Taking over') : 'Take over'}
+          </Button>
+          {driveCard && <StopSteps key={driveCard} cardID={driveCard} onNotice={setNotice} />}
+        </div>
+      )}
+    </div>
+    <FeedbackBar run={run} agent={agent} agentName={agentName} />
+    {pages.length > 1 && (
+      <div role="tablist" aria-label="Pages" className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-seam bg-chrome px-2 py-0.5">
+        {pages.map((item, index) => {
+          const fresh = unseen.includes(item.page_id)
+          return (
+            <Button
+              key={item.page_id}
+              role="tab"
+              variant={item.page_id === selected ? 'secondary' : 'ghost'}
+              size="sm"
+              aria-selected={item.page_id === selected}
+              aria-label={fresh ? `${pageLabel(item)} (new)` : undefined}
+              tabIndex={index === focusedTab ? 0 : -1}
+              onFocus={() => setFocusedTab(index)}
+              onKeyDown={(event) => onTabListKeyDown(event, pages.length, focusedTab, setFocusedTab)}
+              onClick={() => { if (item.page_id !== selected) selectPage(item) }}
+            >
+              {fresh && <UnreadMark />}
+              <span className="max-w-48 truncate">{pageLabel(item)}</span>
+            </Button>
+          )
+        })}
+      </div>
+    )}
+    <div ref={paneRef} className="relative min-h-0 min-w-0 flex-1">
+      {bridge && <div ref={guests} className="absolute inset-0 overflow-hidden pointer-events-none" />}
+      {page && local ? (
+        <PreviewSurface ref={surfaceHandle} host={local} runID={runID} page={page} control={fence} free={!other}
+          paused={pending !== null} acquire={ensureControl} pick={annotating && !unannotatable ? pick : undefined}
+          onBlocked={() => setNotice({ tone: 'info', text: `${driver}. Take over to use the page.` })}
+          onError={(text) => { setNotice({ tone: 'failed', text }); void refresh() }} />
+      ) : page ? (
+        <BrowserSurface key={`${page.session_id}:${page.page_id}`} ref={surfaceHandle} runID={runID} page={page} control={fence}
+          free={!other} acquire={ensureControl} paused={pending !== null || resizing} pick={annotating && !unannotatable ? pick : undefined}
+          onBlocked={() => setNotice({ tone: 'info', text: `${driver}. Take over to use the page.` })}
+          onError={(text) => { setNotice({ tone: 'failed', text }); void refresh() }}
+          onNavigated={() => void refresh()} onPage={updatePage} />
+      ) : (
+        <div className="h-full overflow-y-auto">
+          {!status ? (readError
+            ? <EmptyState title="Browser unavailable"><span role="alert" className="break-words">{readError}</span></EmptyState>
+            : waiting && <div className="grid h-full place-items-center"><Spinner label="Checking the browser" className="size-5" /></div>
+          ) : loading || status.state === 'creating' ? (
+            <EmptyState title={<span className="inline-flex items-center gap-2"><Spinner />{stateTitles.creating}</span>}>{hosting.current ? 'Opening a shared preview on this computer.' : 'The first page takes longer: the server is starting a browser beside the session.'}</EmptyState>
+          ) : status.available || (bridge && ports?.forwards?.some((item) => item.scheme)) ? (
+            <OpenAPage runID={runID} ports={ports} onOpen={openPort} />
+          ) : (
+            <EmptyState
+              title={stateTitles[status.state] ?? 'Browser unavailable'}
+              action={surface && status.state !== 'paused' && <Button variant="secondary" onClick={() => void ask('reset')}>Reset browser…</Button>}
+            >
+              {status.reason && <span role="alert" className="break-words">{status.reason}</span>}
+            </EmptyState>
+          )}
+        </div>
+      )}
+      {annotating && page && (
+        <AnnotateLayer key={`notes:${page.session_id}:${page.page_id}`} ref={pick} runID={runID} page={page} surface={surfaceHandle} picking={!unannotatable}
+          onUnavailable={(reason) => {
+            setRefused({ session: page.session_id, reason })
+            annotate(false)
+            setNotice({ tone: 'failed', text: reason })
+          }}
+          onNotice={(text) => setNotice({ tone: 'info', text })} onCaptures={onCaptures} />
+      )}
+      {shownNotice && (
+        <div role={shownNotice.tone === 'failed' ? 'alert' : 'status'} className={cn('absolute inset-x-2 top-2 flex items-start gap-2 rounded-panel border border-transparent bg-raised px-3 py-1.5 text-ui shadow-overlay', shownNotice.tone === 'failed' ? 'text-state-failed' : 'text-text')}>
+          <span className="min-w-0 flex-1 break-words">{shownNotice.text}</span>
+          {notice && <Button variant="ghost" size="icon-sm" label="Dismiss" onClick={() => setNotice(null)}><X /></Button>}
+        </div>
+      )}
+    </div>
+    {logsOpen && page && <LogStrip runID={runID} logs={logs} onClose={() => setLogsOpen(false)} />}
+    <AlertDialog open={confirmation !== null} onOpenChange={(open) => { if (!open && !inFlight.current) setConfirmation(null) }}>
+      <AlertDialogContent onCloseAutoFocus={(event) => { event.preventDefault(); menuTrigger.current?.focus() }}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{confirmation?.action === 'close' ? 'Close shared page?' : 'Reset shared browser?'}</AlertDialogTitle>
+          <AlertDialogDescription>{confirmation?.action === 'close'
+            ? 'Close this shared page for everyone? Other pages and the browser remain.'
+            : 'All pages, cookies and logins will be lost.'}</AlertDialogDescription>
+        </AlertDialogHeader>
+        {!confirmationCurrent && <p role="alert" className="text-ui text-state-failed">The browser page or control changed. Cancel and choose the action again.</p>}
+        {notice?.tone === 'failed' && <p role="alert" className="break-words text-ui text-state-failed">{notice.text}</p>}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={pending !== null}>Cancel</AlertDialogCancel>
+          <AlertDialogAction variant="danger" disabled={pending !== null || !confirmationCurrent} onClick={(event) => { event.preventDefault(); confirm() }}>{confirmation?.action === 'close' ? 'Close page' : 'Reset browser'}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </div>
+}

@@ -1,0 +1,136 @@
+{
+  "missed": [
+    {
+      "name": "<server id>.edge.aether.invalid (logical git host for edge-linked repositories; domain edge.aether.invalid)",
+      "kind": "hostname",
+      "members": ["edge.aether.invalid", "ssh://aether@<server id>.edge.aether.invalid/<workspace>.git (the remote URL written into a checkout)"],
+      "defined_at": ["internal/cli/edge.go:22", "internal/cli/edge.go:32", "internal/cli/edge.go:35", "internal/cli/config.go:167", "docs/edge.md:449"],
+      "written_by": ["aether link / cloudfield link: GitHost() gives EdgeHost(ServerID) for a link with a server id, and that host goes into the git remote URL (internal/cli/config.go:162-169; docs/edge.md:448-451). The remote URL write itself was not traced here."],
+      "readers": [
+        {"program": "the aether edge-ssh command (git's core.sshCommand): GitSSHEnv recognises a URL whose host ends in edge.aether.invalid and routes git through the edge; any other host keeps the user's own ssh setup", "evidence": "internal/cli/edgessh.go:118-128; cmd/aether/edgessh.go:56 (ServerIDFromEdgeHost)", "can_follow_a_rename": "no for remotes already written: every linked checkout holds the old host in .git/config, and an older CLI on the same machine recognises only this domain. A new CLI would have to accept both domains."},
+        {"program": "the SSH handshake host label for pinning the server host key (pinnedHandshake where argument)", "evidence": "internal/cli/edge.go:125, 177, 219, 264 (EdgeHost(serverID) passed as 'where')", "can_follow_a_rename": "yes: in-process label; not traced to a persisted known_hosts entry (unknown)"},
+        {"program": "a person reading git remote -v or an error text", "evidence": "docs/edge.md:449; web/src/routes/onboarding/edge-link.test.tsx:546 shows it inside a refusal message", "can_follow_a_rename": "yes for text, no for the stored remote"}
+      ],
+      "already_has_cloudfield_twin": "none: no cloudfield-domain constant exists (git grep aether.invalid finds only internal/cli/edge.go:22, docs/edge.md:449 and tests)",
+      "where_a_person_meets_it": "git remote -v in any checkout linked with a server id, in the push/fetch error output when the edge refuses, and in docs/edge.md:449. The git remote is named aether (same line).",
+      "class_guess": "a (a person meets it)",
+      "third_party_tooling": "plausible, not verified: ~/.ssh/config Host blocks or scripts that match *.edge.aether.invalid; CI that clones through the logical host",
+      "notes": "RFC 2606 .invalid never resolves, so the name is only ever interpreted by the CLI. A migration needs the CLI to accept both domains and, to move existing checkouts, a rewrite of each remote URL; a rename of the domain alone strands every old remote for any older CLI still on the machine. The git remote name aether is a separate name (git area)."
+    },
+    {
+      "name": "aether-edge-data (Docker named volume in the docker run example)",
+      "kind": "container-name",
+      "defined_at": ["docs/edge.md:1067", "docs/edge.md:1070"],
+      "written_by": ["the operator, by following docs/edge.md:1067 (docker volume create aether-edge-data)"],
+      "readers": [
+        {"program": "Docker: mounts the volume at /var/lib/aether-edge for the container", "evidence": "docs/edge.md:1070", "can_follow_a_rename": "yes for new installs; a volume cannot be renamed in place, a rename means copying the data into a new volume while the edge is stopped"},
+        {"program": "operator backup scripts that reference the volume by name", "evidence": "not verified", "can_follow_a_rename": "no: personal scripts"}
+      ],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "docker volume ls and docker inspect on an edge host set up from the docker run example; the Compose route (packaging/edge/compose.yaml) uses a bind mount, so it has no named volume (compose.yaml:44).",
+      "class_guess": "a (a person meets it) for operators using the docker run recipe",
+      "third_party_tooling": "plausible, not verified: volume backup tools and monitoring that name the volume",
+      "notes": "Holds edge.db and edge_key (see the /var/lib/aether-edge record in edge.json). The name is chosen by the operator, so the repo only controls what the doc suggests."
+    },
+    {
+      "name": "http://aether-edge:8443 (reverse-proxy upstream: the container name resolved by Docker network DNS)",
+      "kind": "container-name",
+      "defined_at": ["docs/edge.md:1064", "docs/edge.md:1068"],
+      "written_by": ["the operator's proxy configuration, per docs/edge.md:1062-1064"],
+      "readers": [
+        {"program": "the operator's reverse proxy (nginx/Traefik) resolving aether-edge on the shared container network", "evidence": "docs/edge.md:1064", "can_follow_a_rename": "no without editing the proxy and renaming the container together; it is the same string as the container_name in the existing container-name record"}
+      ],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "in the proxy config an operator wrote (proxy_pass http://aether-edge:8443 or a Traefik service URL) and in docker network inspect.",
+      "class_guess": "b (only programs), tied to the container name which is class a for operators",
+      "third_party_tooling": "plausible, not verified: proxy configs, uptime checks and Prometheus scrape targets that use the container name",
+      "notes": "Renaming the container breaks every proxy that addresses it by name; give the old name as a Docker network alias for a window."
+    },
+    {
+      "name": "aether-edge: and aether: (stderr prefixes of edge and client output)",
+      "kind": "other",
+      "members": ["aether-edge: <message> (error, usage and hold lines of the aether-edge command)", "aether: <message> (CLI stderr line when it fell back to the edge)"],
+      "defined_at": ["cmd/aether-edge/main.go:66", "cmd/aether-edge/main.go:78", "cmd/aether-edge/main.go:85", "cmd/aether-edge/admin.go:92", "internal/cli/edge.go:89", "internal/cli/edge.go:137", "docs/edge.md:1601", "docs/edge.md:1602"],
+      "written_by": ["aether-edge writes aether-edge: on stderr for unknown commands, holds and errors (cmd/aether-edge/main.go:66, 78, 85); the aether CLI writes 'aether: <error>' and 'aether: reached server <id> through <edge> instead' (internal/cli/edge.go:89, 137)"],
+      "readers": [
+        {"program": "a person reading terminal or journal output", "evidence": "docs/edge.md:1601-1602 shows the aether: lines as expected output", "can_follow_a_rename": "yes: text only"},
+        {"program": "scripts, log parsers and tests that match the text", "evidence": "scripts/edge-image-smoke.sh:83, 205 grep edge option errors (per edge.json); other matchers not verified", "can_follow_a_rename": "yes in repo; unknown for operators' log rules"}
+      ],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "every push or aether sessions that falls back to the edge prints 'aether: ... reached server <id> through <edge host> instead'; aether-edge with a bad command or option prints 'aether-edge: ...' and the same appears in journalctl -u aether-edge.",
+      "class_guess": "a (a person meets it)",
+      "third_party_tooling": "plausible, not verified: log alerts keyed on 'aether-edge:'",
+      "notes": "Not a resolved identifier, so it is a leftover in text a person sees. Whether there are more aether: prefixes elsewhere in internal/cli belongs to the client area. The existing edge.json record on command names in emitted text covers templates and pages but not these prefixes."
+    },
+    {
+      "name": "aether_* MCP tool names that docs/edge.md tells operators about: aether_launch_session, aether_ask_assistant (43 aether_* tools are registered in internal/ops)",
+      "kind": "tool",
+      "members": ["aether_launch_session", "aether_ask_assistant"],
+      "defined_at": ["internal/ops/write.go:108", "internal/ops/ask.go:25", "docs/edge.md:896", "docs/edge.md:897"],
+      "written_by": ["internal/ops registers the tools with opOf(...) (git grep 'opOf(\"aether_' finds 43 distinct names); the edge relays connector calls and does not read tool names (docs/edge.md:893-895 says the server enforces the limit)"],
+      "readers": [
+        {"program": "connector clients (Claude, ChatGPT and any MCP client with the connector added) that list and call tools by name", "evidence": "docs/edge.md:896-897 names the two tools; the registry is internal/ops/write.go:108, internal/ops/ask.go:25", "can_follow_a_rename": "no for tool calls already in conversations, saved prompts and the assistant's instructions (internal/assistant/instructions.md:37 names aether_launch_session)"},
+        {"program": "the Cloudfield assistant's own prompt and evals", "evidence": "internal/assistant/instructions.md:37; internal/assistant/eval/scenario.go:159", "can_follow_a_rename": "yes: in repo"}
+      ],
+      "already_has_cloudfield_twin": "none found for these names in internal/ops",
+      "where_a_person_meets_it": "in a connector client's tool list and tool-call log when a person uses the connector; and in docs/edge.md:896-897.",
+      "class_guess": "a (a person meets it) in connector clients",
+      "third_party_tooling": "plausible, not verified: connector directory listings and users' saved prompts that name tools",
+      "notes": "Owned by the connectors area; recorded here because docs/edge.md names them. A rename needs tools listed under both names or a server-side alias for a window."
+    },
+    {
+      "name": "/run/credentials/aether-edge.service/ (systemd credentials directory) and the systemctl edit aether-edge drop-in",
+      "kind": "path",
+      "defined_at": ["docs/edge.md:1185", "docs/edge.md:1196", "docs/edge.md:1198", "packaging/edge/aether-edge.env.example:38", "packaging/systemd/aether-edge.service:21"],
+      "written_by": ["systemd, from the unit name aether-edge.service (LoadCredential= at packaging/systemd/aether-edge.service:20), hands the service a private copy under %d; the unit sets AETHER_EDGE_GITHUB_CLIENT_SECRET_FILE=%d/github-client-secret (service:21)"],
+      "readers": [
+        {"program": "the edge reading the OAuth secret file named by the fourth field of AETHER_EDGE_ORIGIN_PAIRS or by the secret-file variable", "evidence": "docs/edge.md:1185 (field written as /run/credentials/aether-edge.service/github-client-secret-2); packaging/edge/aether-edge.env.example:38", "can_follow_a_rename": "no: the directory name follows the unit name, so an operator's copied ORIGIN_PAIRS line breaks when the unit is renamed unless they edit it; a drop-in file under /etc/systemd/system/aether-edge.service.d/ would also be orphaned"},
+        {"program": "the operator running sudo systemctl edit aether-edge", "evidence": "docs/edge.md:1196", "can_follow_a_rename": "no for existing drop-in directories (they are keyed by unit name)"}
+      ],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "in the AETHER_EDGE_ORIGIN_PAIRS line an operator writes and in /etc/systemd/system/aether-edge.service.d/ after systemctl edit.",
+      "class_guess": "a (a person meets it) for operators with a second address pair",
+      "third_party_tooling": "plausible, not verified: configuration management that writes drop-ins under the unit name",
+      "notes": "A consequence of the unit name; recorded because the path is typed by the operator into a persisted env file. Renaming the unit changes the credentials path and any .d drop-in directory in one step."
+    },
+    {
+      "name": "aether-release.json and aether-release.json.sig (release manifest file names the edge updater reads and docs name)",
+      "kind": "file",
+      "defined_at": ["internal/selfupdate/manifest.go:26", "docs/edge.md:2221", "scripts/edge-update.sh:280", "scripts/edge-update.sh:286"],
+      "written_by": ["internal/selfupdate/cmd/release-manifest/main.go writes and signs it (internal/selfupdate/cmd/release-manifest/main.go:1)", "the edge updater keeps verified copies as $releases/<tag>.json and <tag>.json.sig under /run/aether-edge-update/releases (scripts/edge-update.sh:280)"],
+      "readers": [
+        {"program": "aether-edge release-check (invoked by edge-update.sh with --keep-manifests / --from-manifest), downloading the manifest by this name when no kept copy exists", "evidence": "scripts/edge-update.sh:280-283; docs/edge.md:2216-2221", "can_follow_a_rename": "no for installed binaries and scripts: they fetch this release asset name; the file is already signed and consumed by released binaries"},
+        {"program": "scripts/install.sh and scripts/nightly-plan.sh", "evidence": "scripts/install.sh:443; scripts/nightly-plan.sh:51", "can_follow_a_rename": "no for already-installed copies"}
+      ],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "in the edge updater's error 'the running release: release <tag> has no signed aether-release.json' (docs/edge.md:2220-2221), in the release asset list on GitHub, and in install.sh output.",
+      "class_guess": "a (a person meets it) in the error text; b otherwise. Owned by the releases area.",
+      "third_party_tooling": "plausible, not verified: mirrors and air-gapped install scripts that download release assets by name",
+      "notes": "edge.json records the aether-edge key inside this file's images map but not the file name itself; the plan list keeps the manifest name. A rename needs both asset names published for every release the oldest supported updater can read."
+    }
+  ],
+  "wrong_claims": [
+    {
+      "name": "SSH user name \"aether\" (default of clients, and the user field in relayed connections)",
+      "claim": "the user field in relayed connections is \"aether\"",
+      "what_the_code_shows": "internal/cli/edge.go:125 passes edgeproto.AccountUser(...) (provider:subject) as the SSH user for an account login; the claim and join paths build user strings with claimUserPrefix/joinUserPrefix (internal/edge/proto/claim.go:80-88, join.go:136-144) and the server compares conn.User() with the account string (internal/sshd/edge.go:135). The literal \"aether\" is the default only for direct links (internal/cli/config.go:191, link.go:149, channel.go:336) and for the one host-key read in internal/cli/edge.go:252. The direct-path server does not interpret it: parseInviteUser and bootstrapKeyMember read the user only for invite and bootstrap forms (internal/sshd/server.go:406, 754)."
+    },
+    {
+      "name": "SSH-2.0-Aether <version> (client SSH banner)",
+      "claim": "defined_at internal/sshd/clientgate.go:21",
+      "what_the_code_shows": "internal/sshd/clientgate.go:21 is a blank line; the constant aetherBannerPrefix is at internal/sshd/clientgate.go:20 (comment at :18-19)."
+    },
+    {
+      "name": "aether-edge-update (command, /usr/local/sbin/aether-edge-update, scripts/edge-update.sh) and aether-edge-update.service, aether-edge-update-recover.service, aether-edge-update.timer",
+      "claim": "defined_at docs/edge.md:2099 and docs/edge.md:2111, packaging/systemd/aether-edge-update-recover.service:11",
+      "what_the_code_shows": "docs/edge.md:2099 reads 'copy scripts/edge-update.sh to' with no aether name (the install path /usr/local/sbin/aether-edge-update is on docs/edge.md:2100); docs/edge.md:2111 is 'sudo systemctl daemon-reload'; packaging/systemd/aether-edge-update-recover.service:11 is 'StateDirectoryMode=0700'. The names are on the next line in the first case; the other two lines hold no name."
+    },
+    {
+      "name": "aether-edge-enroll-v1\\x00, aether-edge-connector-assertion-v1\\x00, aether-edge-notices-v1\\x00, aether-edge-regional-pass-v1\\x00 (context strings)",
+      "claim": "defined_at lists internal/edge/proto/enroll.go:131, connector.go:138, notice.go:127, regionalpass.go:65",
+      "what_the_code_shows": "those lines use the constant (enroll.go:131 builds the message, connector.go:138 calls signPayload, notice.go:127 starts the message, regionalpass.go:65 calls signPayload); the literal strings are at enroll.go:18, connector.go:75, notice.go:26 and regionalpass.go:18. The claims about who signs and verifies are right; only the pointer lines are uses, not definitions."
+    }
+  ],
+  "tokens_checked": 275,
+  "method": "A Python script (/tmp/nuh/gap-edge/tokens.py) listed every tracked file under cmd/aether-edge, internal/edge, images/edge, packaging/edge, packaging/systemd/aether-edge*, packaging/nginx, docs/edge*.md, scripts/edge-*, promote-edge.yml, internal/protocol, internal/sshd and internal/cli/dial.go, dropped tests, testdata, docs/plans and research, and extracted every case-insensitive token containing aether (275 distinct tokens, each with a count and one file:line). I compared each name-shaped token with the 54 records in edge.json and read the code or doc line behind each token not covered. The first collector's coverage of the AETHER_EDGE_*, AETHER_EDGE_UPDATE_*, metric, header, cookie, context-string, unit, path, image, label and hostname families was complete: all 19 metric names, all 8 headers/cookies and all the AETHER_EDGE_* names matched. The gaps are names that are not edge-prefixed or that live in docs examples and CLI text: the edge.aether.invalid git host, the aether-edge-data volume, the container-DNS upstream, the stderr prefixes, the aether_* tool names, the systemd credentials path, and the aether-release.json file name. Eight records were spot-checked against the code (SSH banner, AETHER_EDGE_* twin claim, AETHER_EDGE_DIGEST reader, promotion type and signer, cookies, Aether-Edge-Version, context strings, images map key, aether:// parsers, SSH subsystem gate): the twin/reader claims held; the wrong ones are the SSH user claim and four sets of off-by-one defined_at lines. Not covered: Docker Compose project-name behaviour and GitHub package linking were not run; the git remote URL write in the link command was not traced."
+}

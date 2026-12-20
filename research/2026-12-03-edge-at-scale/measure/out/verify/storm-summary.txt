@@ -1,0 +1,28 @@
+v-storm-ext4-kill-1000-a first enrollment at 40/s: recovered=True seconds=27.073842692 enrolled=1000
+v-storm-ext4-kill-1000-a run 1 kill record=False: recovered=True enrolled 1000 of 1000; from listening p50 1.0 p90 3.5 p99 4.4 all 7.9 s; edge CPU 4.3 s; peak RSS 64 MiB, threads 8, fds 1026; failed dials 1505; enrolled at each minute []
+v-storm-ext4-kill-1000-agent-a first enrollment at 40/s: recovered=True seconds=65.922653692 enrolled=1000
+v-storm-ext4-kill-1000-agent-a run 1 kill record=False: recovered=True enrolled 1000 of 1000; from listening p50 27.5 p90 61.8 p99 79.3 all 106.4 s; edge CPU 74.0 s; peak RSS 255 MiB, threads 1001, fds 3067; failed dials 746; enrolled at each minute [902]
+v-storm-ext4-kill-1000-agent-b first enrollment at 40/s: recovered=True seconds=49.641049117 enrolled=1000
+v-storm-ext4-kill-1000-agent-b run 1 kill record=False: recovered=True enrolled 1000 of 1000; from listening p50 23.6 p90 60.7 p99 78.6 all 100.5 s; edge CPU 66.6 s; peak RSS 244 MiB, threads 996, fds 3009; failed dials 1000; enrolled at each minute [915]
+v-storm-ext4-kill-2000-agent-a first enrollment at 40/s: recovered=True seconds=207.865961075 enrolled=2000
+v-storm-ext4-kill-2000-agent-a run 1 kill record=False: recovered=False enrolled 709 of 2000; from listening p50 - p90 - p99 - all - s; edge CPU 192.0 s; peak RSS 1112 MiB, threads 1714, fds 12382; failed dials 2323; enrolled at each minute [235, 475]
+v-storm-tmpfs-kill-1000-a first enrollment at 200/s: recovered=True seconds=7.624184103 enrolled=1000
+v-storm-tmpfs-kill-1000-a run 1 kill record=False: recovered=True enrolled 1000 of 1000; from listening p50 1.2 p90 2.8 p99 4.6 all 5.6 s; edge CPU 4.8 s; peak RSS 63 MiB, threads 13, fds 1022; failed dials 1141; enrolled at each minute []
+v-storm-tmpfs-kill-1000-agent-a first enrollment at 200/s: recovered=True seconds=25.981092537 enrolled=1000
+v-storm-tmpfs-kill-1000-agent-a run 1 kill record=False: recovered=True enrolled 1000 of 1000; from listening p50 7.1 p90 10.0 p99 10.7 all 11.0 s; edge CPU 13.2 s; peak RSS 194 MiB, threads 700, fds 2623; failed dials 1244; enrolled at each minute []
+v-storm-tmpfs-kill-1000-agent-b first enrollment at 200/s: recovered=True seconds=18.177952289 enrolled=1000
+v-storm-tmpfs-kill-1000-agent-b run 1 kill record=False: recovered=True enrolled 1000 of 1000; from listening p50 12.7 p90 19.4 p99 23.3 all 26.3 s; edge CPU 26.7 s; peak RSS 250 MiB, threads 911, fds 2990; failed dials 1446; enrolled at each minute []
+v-storm-tmpfs-kill-1000-b first enrollment at 200/s: recovered=True seconds=8.427009532 enrolled=1000
+v-storm-tmpfs-kill-1000-b run 1 kill record=False: recovered=True enrolled 1000 of 1000; from listening p50 2.7 p90 3.3 p99 3.4 all 3.4 s; edge CPU 2.5 s; peak RSS 58 MiB, threads 9, fds 1000; failed dials 1000; enrolled at each minute []
+v-storm-tmpfs-kill-2000-a first enrollment at 200/s: recovered=True seconds=14.834555737 enrolled=2000
+v-storm-tmpfs-kill-2000-a run 1 kill record=False: recovered=True enrolled 2000 of 2000; from listening p50 9.8 p90 15.6 p99 17.0 all 22.3 s; edge CPU 19.3 s; peak RSS 311 MiB, threads 1009, fds 4361; failed dials 2000; enrolled at each minute []
+v-storm-tmpfs-kill-2000-agent-a first enrollment at 200/s: recovered=True seconds=13.659867273 enrolled=2000
+v-storm-tmpfs-kill-2000-agent-a run 1 kill record=False: recovered=False enrolled 1952 of 2000; from listening p50 126.9 p90 159.9 p99 - all - s; edge CPU 190.9 s; peak RSS 824 MiB, threads 1758, fds 8816; failed dials 2368; enrolled at each minute [629, 1463]
+v-storm-tmpfs-kill-2000-agent-b first enrollment at 200/s: recovered=True seconds=292.149246495 enrolled=2000
+v-storm-tmpfs-kill-2000-agent-b run 1 kill record=False: recovered=False enrolled 1839 of 2000; from listening p50 145.3 p90 177.3 p99 - all - s; edge CPU 194.0 s; peak RSS 1258 MiB, threads 1755, fds 13574; failed dials 2124; enrolled at each minute [299, 1116]
+v-storm-tmpfs-kill-2000-b first enrollment at 200/s: recovered=True seconds=19.918999171 enrolled=2000
+v-storm-tmpfs-kill-2000-b run 1 kill record=False: recovered=True enrolled 2000 of 2000; from listening p50 5.0 p90 7.0 p99 7.6 all 7.7 s; edge CPU 9.1 s; peak RSS 283 MiB, threads 900, fds 4053; failed dials 1316; enrolled at each minute []
+v-storm-tmpfs-kill-3000-a first enrollment at 200/s: recovered=True seconds=22.695286196 enrolled=3000
+v-storm-tmpfs-kill-3000-a run 1 kill record=False: recovered=True enrolled 3000 of 3000; from listening p50 46.9 p90 82.7 p99 97.7 all 124.4 s; edge CPU 117.0 s; peak RSS 928 MiB, threads 1557, fds 10174; failed dials 2073; enrolled at each minute [1854]
+v-storm-tmpfs-kill-3000-b first enrollment at 200/s: recovered=True seconds=24.560466596 enrolled=3000
+v-storm-tmpfs-kill-3000-b run 1 kill record=False: recovered=False enrolled 1061 of 3000; from listening p50 - p90 - p99 - all - s; edge CPU 191.9 s; peak RSS 1597 MiB, threads 1972, fds 16164; failed dials 3181; enrolled at each minute [873, 971]

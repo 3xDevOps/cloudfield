@@ -1,0 +1,10 @@
+log: v-storm-ext4-kill-1000-a.edge.log
+servers enrolled (lines): 2000
+enrollments refused (lines): 0
+
+per minute: enrolled refused
+05:48 1000 0
+05:49 999 0
+05:50 1 0
+
+refusal reasons (server ids and addresses removed):

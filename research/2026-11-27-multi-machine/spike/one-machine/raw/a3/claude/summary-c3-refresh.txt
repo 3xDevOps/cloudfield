@@ -1,0 +1,136 @@
+~/.claude
+   04:45:05.136 mkdir = -1 EEXIST (File exists)
+   04:45:05.165 mkdir = -1 EEXIST (File exists)
+   04:45:05.166 mkdir = -1 EEXIST (File exists)
+~/.claude/.oauth_refresh.lock
+   04:45:05.137 mkdir = 0
+   04:45:05.178 rmdir = 0
+~/.claude.lock
+   04:45:05.140 mkdir = 0
+   04:45:05.178 rmdir = 0
+~/.claude/.oauth_refresh.lock.owner.tmp.3e0b28ef
+   04:45:05.144 openat O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 9
+   04:45:05.144 write x1 235 bytes (pid 275603)
+   04:45:05.144 ftruncate(235) = 0
+   04:45:05.145 close
+   04:45:05.145 rename ~/.claude/.oauth_refresh.lock.owner.tmp.3e0b28ef -> ~/.claude/.oauth_refresh.lock.owner = 0
+~/.claude/.oauth_refresh.lock.owner
+   04:45:05.145 rename ~/.claude/.oauth_refresh.lock.owner.tmp.3e0b28ef -> ~/.claude/.oauth_refresh.lock.owner = 0
+   04:45:05.177 unlink = 0
+~/.claude/.storage-write.lock
+   04:45:05.165 mkdir = 0
+   04:45:05.176 rmdir = 0
+~/.claude/.credentials.json.tmp.f2e7bf90
+   04:45:05.167 openat O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 7
+   04:45:05.167 write x1 196 bytes (pid 275600)
+   04:45:05.167 fsync() = 0
+   04:45:05.175 close
+   04:45:05.175 rename ~/.claude/.credentials.json.tmp.f2e7bf90 -> ~/.claude/.credentials.json = 0
+~/.claude/.credentials.json
+   04:45:05.175 rename ~/.claude/.credentials.json.tmp.f2e7bf90 -> ~/.claude/.credentials.json = 0
+   04:45:05.175 chmod = 0
+~/.claude/sessions
+   04:45:05.227 mkdir = -1 EEXIST (File exists)
+   04:45:05.297 mkdir = -1 EEXIST (File exists)
+   04:45:05.337 chmod = 0
+~/.local/state/claude/locks
+   04:45:05.229 mkdir = -1 EEXIST (File exists)
+~/.local/state/claude/locks/2.1.335#275596.lock.tmp.e1474e62
+   04:45:05.233 openat O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 13
+   04:45:05.233 write x1 152 bytes (pid 275596)
+   04:45:05.233 ftruncate(152) = 0
+   04:45:05.233 close
+   04:45:05.234 rename ~/.local/state/claude/locks/2.1.335#275596.lock.tmp.e1474e62 -> ~/.local/state/claude/locks/2.1.335#275596.lock = 0
+~/.claude/sessions/275596.7145b272517bbfeab6c9bc8764fb1492ff54e4ad5250ee2c5900306ef26018f9.key
+   04:45:05.233 unlink = -1 ENOENT (No such file or directory)
+   04:45:05.337 rename ~/.claude/sessions/275596.7145b272517bbfeab6c9bc8764fb1492ff54e4ad5250ee2c5900306ef26018f9.key.tmp.afb1e8e4 -> ~/.claude/sessions/275596.7145b272517bbfeab6c9bc8764fb1492ff54e4ad5250ee2c5900306ef26018f9.key = 0
+   04:45:05.626 unlink = 0
+~/.local/state/claude/locks/2.1.335#275596.lock
+   04:45:05.234 rename ~/.local/state/claude/locks/2.1.335#275596.lock.tmp.e1474e62 -> ~/.local/state/claude/locks/2.1.335#275596.lock = 0
+   04:45:05.648 unlink = 0
+~/.local/state/claude/locks/2.1.335.lock.tmp.7db74bfa
+   04:45:05.234 openat O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 12
+   04:45:05.234 write x1 152 bytes (pid 275596)
+   04:45:05.234 ftruncate(152) = 0
+   04:45:05.234 close
+   04:45:05.234 rename ~/.local/state/claude/locks/2.1.335.lock.tmp.7db74bfa -> ~/.local/state/claude/locks/2.1.335.lock = 0
+~/.local/state/claude/locks/2.1.335.lock
+   04:45:05.234 rename ~/.local/state/claude/locks/2.1.335.lock.tmp.7db74bfa -> ~/.local/state/claude/locks/2.1.335.lock = 0
+   04:45:05.649 unlink = 0
+~/.claude/sessions/275596.7145b272517bbfeab6c9bc8764fb1492ff54e4ad5250ee2c5900306ef26018f9.key.tmp.afb1e8e4
+   04:45:05.335 openat O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 17
+   04:45:05.335 write x1 139 bytes (pid 275602)
+   04:45:05.335 ftruncate(139) = 0
+   04:45:05.335 close
+   04:45:05.337 rename ~/.claude/sessions/275596.7145b272517bbfeab6c9bc8764fb1492ff54e4ad5250ee2c5900306ef26018f9.key.tmp.afb1e8e4 -> ~/.claude/sessions/275596.7145b272517bbfeab6c9bc8764fb1492ff54e4ad5250ee2c5900306ef26018f9.key = 0
+~/.claude/sessions/275596.json
+   04:45:05.383 openat O_WRONLY|O_CREAT|O_LARGEFILE|O_CLOEXEC = 13
+   04:45:05.383 write x1 520 bytes (pid 275602)
+   04:45:05.383 ftruncate(520) = 0
+   04:45:05.383 close
+   04:45:05.386 openat O_WRONLY|O_CREAT|O_LARGEFILE|O_CLOEXEC = 13
+   04:45:05.386 write x1 594 bytes (pid 275617)
+   04:45:05.386 ftruncate(594) = 0
+   04:45:05.386 close
+   04:45:05.400 openat O_WRONLY|O_CREAT|O_LARGEFILE|O_CLOEXEC = 15
+   04:45:05.400 write x1 594 bytes (pid 275604)
+   04:45:05.400 ftruncate(594) = 0
+   04:45:05.400 close
+   04:45:05.610 openat O_WRONLY|O_CREAT|O_LARGEFILE|O_CLOEXEC = 12
+   04:45:05.610 write x1 594 bytes (pid 275617)
+   04:45:05.610 ftruncate(594) = 0
+   04:45:05.610 close
+   04:45:05.622 unlink = 0
+   04:45:05.649 unlink = -1 ENOENT (No such file or directory)
+~/.claude/projects/-home-cf-a3-proj/memory/
+   04:45:05.453 mkdir = -1 EEXIST (File exists)
+~/.claude/plugins/store
+   04:45:05.494 mkdir = -1 EEXIST (File exists)
+   04:45:05.605 mkdir = -1 EEXIST (File exists)
+~/.claude/plugins/store/cc-plugin-agents-md_builtin-b049b47b3618.json.lock
+   04:45:05.508 mkdir = 0
+   04:45:05.611 rmdir = 0
+~/.claude/projects/-home-cf-a3-proj/84320f08-a61c-479c-a116-f898ce40dca4.jsonl
+   04:45:05.589 openat O_WRONLY|O_CREAT|O_APPEND|O_LARGEFILE|O_CLOEXEC = 20
+   04:45:05.589 write x1 31847 bytes (pid 275602)
+   04:45:05.589 close
+   04:45:05.601 openat O_WRONLY|O_APPEND|O_LARGEFILE|O_CLOEXEC = 12
+   04:45:05.601 write x1 42665 bytes (pid 275603)
+   04:45:05.601 close
+   04:45:05.602 openat O_WRONLY|O_APPEND|O_LARGEFILE|O_CLOEXEC = 12
+   04:45:05.602 write x1 44982 bytes (pid 275602)
+   04:45:05.602 close
+   04:45:05.605 openat O_WRONLY|O_APPEND|O_LARGEFILE|O_CLOEXEC = 12
+   04:45:05.605 write x1 228 bytes (pid 275601)
+   04:45:05.605 close
+   04:45:05.625 openat O_RDWR|O_APPEND|O_LARGEFILE|O_CLOEXEC = 11
+   04:45:05.625 write x1 584 bytes (pid 275596)
+   04:45:05.626 close
+~/.claude.json.lock
+   04:45:05.600 mkdir = 0
+   04:45:05.619 rmdir = 0
+~/.claude/backups
+   04:45:05.603 mkdir = -1 EEXIST (File exists)
+~/.claude/plugins/store/cc-plugin-agents-md_builtin-b049b47b3618.json.tmp.3267b959
+   04:45:05.606 openat O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 12
+   04:45:05.606 write x1 92 bytes (pid 275600)
+   04:45:05.606 ftruncate(92) = 0
+   04:45:05.606 close
+   04:45:05.610 rename ~/.claude/plugins/store/cc-plugin-agents-md_builtin-b049b47b3618.json.tmp.3267b959 -> ~/.claude/plugins/store/cc-plugin-agents-md_builtin-b049b47b3618.json = 0
+~/.claude/plugins/store/cc-plugin-agents-md_builtin-b049b47b3618.json
+   04:45:05.610 rename ~/.claude/plugins/store/cc-plugin-agents-md_builtin-b049b47b3618.json.tmp.3267b959 -> ~/.claude/plugins/store/cc-plugin-agents-md_builtin-b049b47b3618.json = 0
+~/.claude.json.tmp.275596.2cb89be28264
+   04:45:05.611 openat O_WRONLY|O_CREAT|O_EXCL|O_LARGEFILE|O_CLOEXEC = 12
+   04:45:05.612 write x1 1115 bytes (pid 275601)
+   04:45:05.612 fchmod(0100600) = 0
+   04:45:05.613 fsync() = 0
+   04:45:05.619 close
+   04:45:05.619 rename ~/.claude.json.tmp.275596.2cb89be28264 -> ~/.claude.json = 0
+~/.claude.json
+   04:45:05.619 rename ~/.claude.json.tmp.275596.2cb89be28264 -> ~/.claude.json = 0
+~/.claude/telemetry
+   04:45:05.646 mkdir = -1 EEXIST (File exists)
+~/.claude/telemetry/1p_failed_events.84320f08-a61c-479c-a116-f898ce40dca4.d70ec9f9-7374-470b-9bb2-7c2145553762.json
+   04:45:05.647 openat O_WRONLY|O_CREAT|O_APPEND|O_LARGEFILE|O_CLOEXEC = 11
+   04:45:05.647 write x1 267028 bytes (pid 275603)
+   04:45:05.647 close

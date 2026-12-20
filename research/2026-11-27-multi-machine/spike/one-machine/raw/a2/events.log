@@ -1,0 +1,21 @@
+1796277310.308883132 MemTotal 32085 MiB, brake floor (the larger of 2 GiB and a tenth) 3208 MiB
+1796277312.722565310 launched V1 run-d1ctzak66s
+1796277317.278793157 launched V2 run-jr4gcwhvtx
+1796277320.235984096 launched V3 run-y64p25e04m
+1796277324.320372130 part 1: all three ticking
+1796277334.323138878 part 1: fill 11500 MiB in each VM
+1796277574.325268397 part 1: stop the fills
+1796277694.327324969 part 1: done
+1796277694.928800974 fill client V1 ended
+1796277695.167625251 fill client V2 ended
+1796277695.310692385 fill client V3 ended
+1796277717.007666908 launched W1 run-k8r76jf63w
+1796277719.802040372 launched W2 run-rg66hpy0fy
+1796277723.865145172 part 2: hog to 2184 MiB available
+1796277735.438143777 part 2: brake froze both units (or 120 s passed): W1=1 W2=1
+1796277738.456532912 part 2: froze the slice
+1796277743.458432014 part 2: hog released
+1796277803.464960031 part 2: before slice thaw W1=0/1 W2=0/1
+1796277803.486015253 part 2: thawed the slice
+1796277833.492992424 part 2: end W1=0/0 W2=0/0
+1796277836.050972801 run done

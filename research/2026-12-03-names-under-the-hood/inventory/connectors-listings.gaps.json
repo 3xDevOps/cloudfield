@@ -1,0 +1,194 @@
+{
+  "missed": [
+    {
+      "name": "Dashboard copy-paste commands in Settings: aether mcp code, aether member link --github <login>, aether edge connect, aether link, aether logout, aether gui, sudo aether-server update, sudo aether-server edge status, sudo aether-server slack setup, sudo systemctl restart aether-server",
+      "kind": "binary",
+      "members": ["aether mcp code", "aether member link --github <login>", "aether edge connect", "aether link", "aether logout", "aether gui", "sudo aether-server update", "sudo aether-server edge status", "sudo aether-server slack setup", "sudo systemctl restart aether-server"],
+      "defined_at": [
+        "web/src/routes/settings/connectors.tsx:45,200,477,578,590",
+        "web/src/routes/settings/remote-access.tsx:89-90 (CopyableCommand command=\"aether edge connect\")",
+        "web/src/routes/settings/server.tsx:112 (CopyableCommand command=\"sudo systemctl restart aether-server\")",
+        "web/src/routes/settings/notifications.tsx:43,95",
+        "web/src/routes/settings/this-computer.tsx:91,299"
+      ],
+      "written_by": ["web/src/routes/settings/*.tsx, embedded in the server and CLI binaries"],
+      "readers": [
+        {"program": "a person copying the command into a terminal; the shell resolves aether / aether-server and systemd resolves aether-server.service", "evidence": "web/src/routes/settings/server.tsx:112 is a CopyableCommand", "can_follow_a_rename": "yes for the strings (they ship in the dashboard); the restart command only works while the unit is still named aether-server"}
+      ],
+      "already_has_cloudfield_twin": "The CLI usage text already says cloudfield-server (cmd/aether-server/edge.go:30, config.go:23, main.go:138-161), so the dashboard copy disagrees with the CLI's own help. Whether a `cloudfield` / `cloudfield-server` binary name resolves is installed by scripts/install-test.sh:433,500 (names cloudfield and cloudfield-server); not verified beyond that.",
+      "where_a_person_meets_it": "Settings > Server shows a copyable `sudo systemctl restart aether-server`; Settings > Remote access shows `aether edge connect`; Settings > ChatGPT and Claude shows `aether mcp code` and `aether member link --github <login>`; Settings > This computer shows `aether link` and `aether logout`.",
+      "class_guess": "a (a person meets it)",
+      "third_party_tooling": "plausible, not verified: people's shell history and notes copied from these buttons",
+      "notes": "The first collector's record on the CLI command in connector text lists aether mcp but not the dashboard side. aether mcp code is shown by the dashboard while the consent page (internal/connector/authorize.go:653) says `aether mcp`; both are visible to the same person."
+    },
+    {
+      "name": "aether.ios-install-hint.dismissed",
+      "kind": "storage-key",
+      "defined_at": ["web/src/routes/settings/notifications.tsx:138 (const installHintKey)"],
+      "written_by": ["dashboard (notifications settings), browser localStorage or sessionStorage; storage type not checked"],
+      "readers": [{"program": "the same dashboard code in the browser", "evidence": "web/src/routes/settings/notifications.tsx:138 and its uses (not read further)", "can_follow_a_rename": "yes, but a rename drops the person's dismissal unless the old key is read once"}],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "Dismissing the iOS install hint in Settings > Notifications; the key is visible only in browser dev tools.",
+      "class_guess": "b (only programs)",
+      "third_party_tooling": "none plausible",
+      "notes": "Sibling of aether:connector-move-claims, which the first collector recorded; this one was missed."
+    },
+    {
+      "name": "AETHER_NATIVE_HOOK_OWNER, AETHER_MANAGED_NATIVE_WAKE, AETHER_STATUS_OWNER (env read by hook files)",
+      "kind": "env",
+      "members": ["AETHER_NATIVE_HOOK_OWNER", "AETHER_MANAGED_NATIVE_WAKE", "AETHER_STATUS_OWNER"],
+      "defined_at": [
+        "internal/coordhooks/omp.ts:25,27", "internal/coordhooks/pi.ts:31,35,56", "internal/coordhooks/opencode-v1.js:25,30", "internal/coordhooks/opencode-v2.js:29,34",
+        "internal/agentstatus/status.ts:4", "internal/harness/native.go:86 (sets AETHER_MANAGED_NATIVE_WAKE to the aether.ts path)"
+      ],
+      "written_by": ["the hook scripts themselves set AETHER_NATIVE_HOOK_OWNER to their pid (omp.ts:27, opencode-v1.js:30)", "internal/harness/native.go:86 sets AETHER_MANAGED_NATIVE_WAKE"],
+      "readers": [{"program": "the same JS/TS extension files running inside the agent (pi, omp, opencode)", "evidence": "internal/coordhooks/pi.ts:35, omp.ts:25", "can_follow_a_rename": "no for hook files already copied into a member home by an older server (they read only the AETHER_ name); yes for new copies. git grep finds no CLOUDFIELD_ read in these .ts/.js files"}],
+      "already_has_cloudfield_twin": "none. internal/envname gives Go readers a CLOUDFIELD_ first read, but these files are JavaScript and read process.env.AETHER_* directly.",
+      "where_a_person_meets_it": "no way found short of printing the environment in an agent's terminal in a pi, omp or opencode session.",
+      "class_guess": "b (only programs)",
+      "third_party_tooling": "none plausible",
+      "notes": "AETHER_NATIVE_HOOK_OWNER and AETHER_STATUS_OWNER are set by the scripts for coordination among themselves, so a rename must be consistent across co-loaded old and new copies (opencode-v1.js:28 and opencode-v2.js:32 throw if V1 and V2 co-load)."
+    },
+    {
+      "name": "AETHER_RUN_ID, AETHER_ENHANCED, AETHER_MANAGED_HOOKS, AETHER_BACKGROUND, AETHER_IDLE_WAKE, AETHER_ROLE_CARD, AETHER_HARNESS, AETHER_SUBSESSION",
+      "kind": "env",
+      "members": ["AETHER_RUN_ID", "AETHER_ENHANCED", "AETHER_MANAGED_HOOKS", "AETHER_BACKGROUND", "AETHER_IDLE_WAKE", "AETHER_ROLE_CARD", "AETHER_HARNESS", "AETHER_SUBSESSION"],
+      "defined_at": ["internal/coordtransport/paths.go:38-61 (consts), paths.go:~63 SessionEnv list"],
+      "written_by": ["the server when it builds a session's environment (comment on SessionEnv says it empties the CLOUDFIELD_ name there)"],
+      "readers": [{"program": "cloudfield-internal / aether-server hooks and the MCP bridge, through envname.Getenv", "evidence": "internal/coordhooks/guide.go:177-178 (envname.Getenv(coordtransport.BackgroundEnv))", "can_follow_a_rename": "yes: Go readers take CLOUDFIELD_ first (internal/envname/envname.go); older images read AETHER_ only"}],
+      "already_has_cloudfield_twin": "CLOUDFIELD_<same suffix> read first by internal/envname/envname.go (New, Get, Getenv)",
+      "where_a_person_meets_it": "env in a session terminal shows the AETHER_ names; docs/mcp-bridge.md:61 tells the reader about AETHER_ROLE_CARD=1.",
+      "class_guess": "a (visible in docs/mcp-bridge.md and in env output)",
+      "third_party_tooling": "plausible, not verified: person's own manual MCP configs that set AETHER_ROLE_CARD, per docs/mcp-bridge.md:50-61",
+      "notes": "Probably owned by sessions-containers area; listed because the comments in coordtransport/paths.go are the connector-area definition. SessionEnv is a [...]string array of these eight."
+    },
+    {
+      "name": "/run/aether-signing (with agent.sock)",
+      "kind": "path",
+      "defined_at": ["internal/coordtransport/paths.go:18 (SigningMountDir), :20 (SigningSocketPath = SigningMountDir + \"/agent.sock\")"],
+      "written_by": ["server, mounted read-only into runs and the environment terminal"],
+      "readers": [{"program": "ssh/git inside the container, through SSH_AUTH_SOCK", "evidence": "internal/coordtransport/paths.go:19-21 comments", "can_follow_a_rename": "yes for new containers; a running container keeps its mount"}],
+      "already_has_cloudfield_twin": "none found",
+      "where_a_person_meets_it": "echo $SSH_AUTH_SOCK in a session terminal",
+      "class_guess": "a (visible in env)",
+      "third_party_tooling": "plausible, not verified: a person's ~/.ssh/config pointing at it",
+      "notes": "Missed by the first collector, whose coordtransport entry named only /run/aether-assistant."
+    },
+    {
+      "name": "/tmp/aether-mcp.json and the manual MCP config in docs/mcp-bridge.md",
+      "kind": "file",
+      "defined_at": ["docs/mcp-bridge.md:46-61 (/run/aether, /tmp/aether-mcp.json, claude --mcp-config, AETHER_ROLE_CARD=1)"],
+      "written_by": ["a person, by the heredoc copied from the doc"],
+      "readers": [{"program": "claude --mcp-config", "evidence": "docs/mcp-bridge.md:53", "can_follow_a_rename": "only if the person edits it; the doc is our source"}],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "A developer following docs/mcp-bridge.md registers the bridge by hand under the server name aether.",
+      "class_guess": "a",
+      "third_party_tooling": "cited: docs/mcp-bridge.md:50-53 tells people to create the file",
+      "notes": "Persisted copies exist in people's shells and tool configs wherever they ran this."
+    },
+    {
+      "name": "aether_edge_refusals_total (metric), AETHER_EDGE_OPENAI_CHALLENGE, AETHER_EDGE_REVIEWER_ACCOUNT_FILE, aether-edge reviewer account file path /var/lib/aether-edge/reviewer.json, /etc/aether-edge/aether-edge.env",
+      "kind": "metric",
+      "members": ["aether_edge_refusals_total", "AETHER_EDGE_OPENAI_CHALLENGE", "AETHER_EDGE_REVIEWER_ACCOUNT_FILE", "/var/lib/aether-edge/reviewer.json", "/etc/aether-edge/aether-edge.env", "sudo -u aether-edge"],
+      "defined_at": ["cmd/aether-edge/metrics.go:394-398", "cmd/aether-edge/options.go:101,103", "cmd/aether-edge/relay.go:56", "docs/chatgpt-plugin.md:67,88,209-213", "docs/connectors.md:1207 (error table that cites the 503 refusal)"],
+      "written_by": ["aether-edge process (metric); the operator writes the env file and the reviewer account file per docs/chatgpt-plugin.md:209-211"],
+      "readers": [{"program": "aether-edge reads the env names (options.go:101,103); a Prometheus scraper reads the metric", "evidence": "cmd/aether-edge/options.go:101-103", "can_follow_a_rename": "unknown; belongs to the edge area. The first collector cited docs lines but not these names"}],
+      "already_has_cloudfield_twin": "unknown; not checked in cmd/aether-edge",
+      "where_a_person_meets_it": "An edge operator following docs/chatgpt-plugin.md:209-211 types sudo -u aether-edge aether-edge reviewer ... /var/lib/aether-edge/reviewer.json and sets the env name in /etc/aether-edge/aether-edge.env; a monitoring operator sees the metric name in /metrics.",
+      "class_guess": "a for operators",
+      "third_party_tooling": "cited: docs/chatgpt-plugin.md:209-211 tells the operator to create these; the metric name is plausibly in Prometheus alerts, not verified",
+      "notes": "Mostly edge-area, but only reachable from the connector docs. Overlap with the edge inventory is likely."
+    },
+    {
+      "name": "aether-demo (sample workspace name in the ChatGPT review plan)",
+      "kind": "identifier",
+      "defined_at": ["docs/chatgpt-plugin.md:244,261,269,279"],
+      "written_by": ["the person preparing the plugin review creates the workspace by hand per the doc"],
+      "readers": [{"program": "ChatGPT reviewers' test prompts and the connector's tool results", "evidence": "docs/chatgpt-plugin.md:261 (prompt names aether-demo)", "can_follow_a_rename": "yes, it is a name of a test workspace only"}],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "only the operator running the listing review; reviewers see it in prompts.",
+      "class_guess": "b",
+      "third_party_tooling": "the submitted ChatGPT review prompts already quote it (docs/chatgpt-plugin.md:261-279)",
+      "notes": "Low value; listed so the list of tokens is complete."
+    },
+    {
+      "name": "Legacy tool names aether_child_*, aether_children, aether_*_run(s) (alias in dashboard parser)",
+      "kind": "tool",
+      "members": ["aether_child_*", "aether_children", "aether_*_run / _runs"],
+      "defined_at": ["web/src/lib/assistant-actions.ts:106-108 (currentTool rewrites aether_child_ to aether_subsession_, aether_children to aether_subsessions, _run(s) to _session(s))"],
+      "written_by": ["old transcripts saved by earlier servers"],
+      "readers": [{"program": "dashboard transcript renderer", "evidence": "web/src/lib/assistant-actions.ts:106-108", "can_follow_a_rename": "yes; a new rename of the aether_ prefix would need a second alias layer here too"}],
+      "already_has_cloudfield_twin": "none for the prefix; precedent for aliasing a tool rename exists in this function",
+      "where_a_person_meets_it": "an old transcript opened in the dashboard shows tool cards under today's names.",
+      "class_guess": "b",
+      "third_party_tooling": "none",
+      "notes": "Evidence that persisted transcripts hold full tool names mcp__aether__aether_* and mcp.aether.aether_*, so a prefix rename needs the parser at assistant-actions.ts:103,112 to accept both."
+    },
+    {
+      "name": "aether://view-context, <aether-view-context>, <aether-preference-changes> and web copy 'aether_only' state (AetherOnly)",
+      "kind": "context-string",
+      "defined_at": ["internal/assistant/viewcontext.go:21,148-149", "internal/assistant/preference.go:511", "internal/assistant/instructions.md:133", "internal/assistant/eval/run.go:92"],
+      "written_by": ["server, when it frames the assistant prompt"],
+      "readers": [{"program": "the assistant model through instructions.md and the aether_view_context tool", "evidence": "internal/assistant/instructions.md:133", "can_follow_a_rename": "yes, model sees text each turn; saved transcripts keep the old tags"}],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "no way found in the UI beyond an assistant echoing it.",
+      "class_guess": "b",
+      "third_party_tooling": "none",
+      "notes": "The first collector has this record; this entry only adds instructions.md:133. AetherOnly (internal/assistant/connector.go:39,96, internal/sshd/assistant_ask.go:149,181) is a Go field name only and not a name a person meets."
+    },
+    {
+      "name": "aether.opencode.mailbox, aether.opencode.status, aether.opencode.status.v2 (Symbol.for keys), aetherMailbox (opencode part metadata), msg_aether_mailbox_context, prt_aether_mailbox_context, globalThis.__aetherPiMailboxScope, __aetherOmpMailboxScope, __aetherStatusReports, AetherStatus export, aether-mailbox-pending, aether-mailbox-wake, service \"aether\" in opencode log",
+      "kind": "identifier",
+      "members": ["aether.opencode.mailbox", "aether.opencode.status", "aether.opencode.status.v2", "aetherMailbox", "msg_aether_mailbox_context", "prt_aether_mailbox_context", "__aetherPiMailboxScope", "__aetherOmpMailboxScope", "__aetherStatusReports", "AetherStatus", "aether-mailbox-pending", "aether-mailbox-wake"],
+      "defined_at": ["internal/coordhooks/opencode-v1.js:7,8,132,160,231", "internal/coordhooks/opencode-v2.js:8,135,181", "internal/agentstatus/opencode-status.js:6,8,40", "internal/agentstatus/opencode-status-v2.js:13", "internal/agentstatus/status.ts:5", "internal/coordhooks/pi.ts:20,21,22", "internal/coordhooks/omp.ts:18,21,22,28"],
+      "written_by": ["the hook scripts at runtime"],
+      "readers": [{"program": "the same scripts in the agent process; opencode and pi/omp persist custom message types and metadata in their own session stores", "evidence": "internal/coordhooks/pi.ts:21-22 (CUSTOM_TYPE, WAKE_TYPE); persisted-store behaviour not verified", "can_follow_a_rename": "unknown for sessions saved with old custom types"}],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "pi/omp customType 'aether-mailbox-pending' shows in a resumed session's saved message list; no screen found. Stderr lines '[aether mailbox]' and '[aether status reporter]' (opencode-v1.js:51, opencode-status-v2.js:27) appear in an agent's log, and omp.ts:58 prefixes a message 'Aether mailbox:'.",
+      "class_guess": "b, except the '[aether ...]' stderr and 'Aether mailbox:' text a person may see (a)",
+      "third_party_tooling": "none plausible",
+      "notes": "The first collector listed plugin ids only; these internal keys were missed. Hook files already in member homes cannot change."
+    },
+    {
+      "name": "Android listing paths and ids: .config/aether/ (data safety), aether-android.aab, applicationId io.aether.android",
+      "kind": "app-id",
+      "defined_at": ["android/app/build.gradle.kts:43,50 (namespace and applicationId = io.aether.android)", "android/app/src/main/kotlin/io/aether/android/*.kt (package io.aether.android)", "android/listing/data-safety.md:20 (.config/aether/)", "android/listing/README.md:49,59"],
+      "written_by": ["the Android build"],
+      "readers": [{"program": "Google Play and the installed app", "evidence": "android/app/build.gradle.kts:50", "can_follow_a_rename": "no. An applicationId cannot change on a published Play app without being a new app (the first collector had only the README citation, not the Gradle line)"}],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "Play Store URL and the package name in Android settings.",
+      "class_guess": "c",
+      "third_party_tooling": "Play Console, the release workflow's dist/aether-android.aab (.github/workflows/release-build.yml:782)",
+      "notes": "Confirms the first collector's io.aether.android record with the real source; listing README only documents it."
+    }
+  ],
+  "wrong_claims": [
+    {
+      "name": "aether_* tool names, run-session bridge (12 tools)",
+      "claim": "defined_at lists only tools.go:20-25 and children.go:23,34,47,57",
+      "what_the_code_shows": "The count of 12 is right but needs internal/mcpbridge/memory.go:16-17 (aether_memory_search, aether_memory_add) to reach it: 6 + 4 + 2. The record omits memory.go."
+    },
+    {
+      "name": "tool-description budget test (TestConnectorToolList)",
+      "claim": "line 294 checks len(all) > 40 || sum > 15000",
+      "what_the_code_shows": "internal/ops/connector_test.go:294 is the log line and the check is at :295 (line 293 is t.Logf). Run result on main: 'tools/list: 35 tools, 20953 bytes as JSON; names, descriptions and schemas 14814 bytes, largest aether_launch_session at 2041', limit 40 tools and 15000 bytes total, 3500 per tool; the doc's numbers match."
+    },
+    {
+      "name": "AETHER-prefixed names as the CLI command in connector-facing and assistant-facing text",
+      "claim": "authorize.go:196,350,653 and token.go:28 are the places a person meets 'aether mcp'",
+      "what_the_code_shows": "The dashboard says a different command: web/src/routes/settings/connectors.tsx:578,590 tell the person to run `aether mcp code`, while authorize.go:653 says `aether mcp`. Also internal/ops/launch.go:192-194, internal/scheduler/agent_login.go:159-161 and internal/children/accounts.go:162 show `aether agent login <agent>` and `aether terminal` to launching agents and people; members are not in the record's defined_at."
+    },
+    {
+      "name": "MCP server name aether (stdio bridge in Enhanced sessions and manual registration)",
+      "claim": "defined_at covers the declarations",
+      "what_the_code_shows": "Incomplete only: internal/assistant/eval/fake.go:123 (Implementation Name: \"aether\") and internal/sessioneval/run.go:263 (servers[mcpbridge.ServerName]) are not listed. The acp_driver.go:634 and assistant.go:564 literals it lists do bypass mcpbridge.ServerName, so a rename must change the literals, not just the constant."
+    },
+    {
+      "name": "mcp__aether__aether_<tool> ... saved permission rules",
+      "claim": "Cloudfield only parses fully qualified names; no code writes allow-list entries",
+      "what_the_code_shows": "Partly wrong. internal/harness/harness.go:470 sets CLAUDE_CODE_TERMINAL_MCP_TOOLS=mcp__aether__aether_report and internal/assistant/eval/run.go:50 passes --allowedTools mcp__aether (eval only). internal/sessioneval/run.go:277-278 builds the names as \"mcp__\" + mcpbridge.ServerName + \"__aether_subsession_start\". Those are the full names Cloudfield itself composes (the record cites two and misses the sessioneval pair). No writer of a settings.json allow list was found."
+    }
+  ],
+  "tokens_checked": 151,
+  "method": "A Python script (/tmp/nuh/gap-connectors-listings/extract.py) ran over git ls-files filtered to the connector, mcpbridge, ops, assistant, packaging, android listing, settings route, connector/mcp/chatgpt docs, coordhooks, coordtransport, native harness and agentstatus paths, excluding tests, testdata, docs/plans, research and node_modules, and collected 151 distinct case-insensitive tokens containing aether with counts and one file:line each. I compared them with the 22 first-collector records, and a web/src/routes/settings grep with context showed the dashboard commands. I verified tool counts by grepping opOf and name literals (45 opOf entries minus search and fetch is 43; 12 bridge tools), ran TestConnectorToolList (35 tools, 14814 bytes), and spot-checked defined_at lines for 20 claims; none were off by more than the budget-check line. Persisted-store behaviour for pi/omp/opencode custom types, edge env twins and localStorage vs sessionStorage were not verified."
+}

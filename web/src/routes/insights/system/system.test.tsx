@@ -1,0 +1,181 @@
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { preloadChunks } from '@/components/lazy-chunk'
+import { ApiError } from '@/lib/api'
+import type { Api } from '@/lib/api'
+import { InsightsRoute } from '@/routes/insights'
+import { useStore } from '@/store'
+import { alice, fakeApi, run, serverInfo, systemContainer, systemStats, workspace } from '@/test/fixtures'
+
+function renderSystem(over: Partial<Api> = {}) {
+  useStore.setState({
+    workspaces: { [workspace.id]: workspace },
+    info: { ...serverInfo, member: alice },
+    capabilities: { gateway: 'remote', methods: ['*'], ws: ['events', 'attach'] },
+    connection: 'live',
+    hydrated: true,
+    route: { name: 'insights', params: { tab: 'system' } },
+  })
+  const client = fakeApi({ systemStats: vi.fn(async () => systemStats()), ...over })
+  render(<InsightsRoute params={{ tab: 'system' }} client={client} />)
+  return client
+}
+
+const rows = () => within(screen.getByRole('list', { name: 'Sandboxes by usage' })).getAllByRole('listitem')
+
+beforeAll(() => preloadChunks())
+
+describe('system tab', () => {
+  it('shows six tile placeholders and keeps the sentence for assistive technology', async () => {
+    renderSystem({ systemStats: vi.fn(() => new Promise<never>(() => {})) })
+
+    const sentence = await screen.findByText('Reading system stats…')
+    expect(sentence.parentElement!.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(6)
+  })
+
+  it('shows the host figures as tiles', async () => {
+    const client = renderSystem()
+    const cpu = await screen.findByRole('group', { name: 'CPU' })
+
+    expect(cpu.textContent).toContain('41%')
+    expect(cpu.textContent).toContain('8 cores · load 3.25')
+    const memory = screen.getByRole('group', { name: 'Memory' })
+    expect(memory.textContent).toContain('50%')
+    expect(memory.textContent).toContain('8.0 GB of 16 GB · swap 0 B of 2.0 GB')
+    expect(screen.getByRole('group', { name: 'Disk' }).textContent).toContain('25%')
+    expect(screen.getByRole('group', { name: 'Network' }).textContent).toContain('↓ 117 KB/s ↑ 29 KB/s')
+    expect(screen.getByRole('group', { name: 'Sandboxes' }).textContent).toContain('9 running8 sessions · 1 environment · up 3d 4h')
+    expect(screen.getByRole('group', { name: 'Pressure' }).textContent).toContain('CPU 2.0% · Memory 0.0% · I/O 0.5%')
+    expect(screen.getByRole('status').textContent).toBe('Live · every 5s')
+    expect(client.systemStats).toHaveBeenCalledWith({ since_ms: 0 }, expect.any(AbortSignal))
+  })
+
+  it('filters the ranked list to the Other runs slice and clears it', async () => {
+    renderSystem()
+    await screen.findByRole('list', { name: 'Sandboxes by usage' })
+    expect(rows()).toHaveLength(9)
+    expect(rows()[0]!.textContent).toContain('rewrite the checkout flow')
+
+    fireEvent.click(within(screen.getByRole('list', { name: 'Slices' })).getByRole('button', { name: /Other sessions/ }))
+
+    expect(screen.getByText('Showing 7 sessions in Other sessions')).toBeDefined()
+    expect(rows()).toHaveLength(7)
+    expect(screen.queryByText('Cloudfield server, Docker and host processes')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
+    expect(rows()).toHaveLength(9)
+  })
+
+  it('shows what a session VM holds of the host beside its use inside the VM', async () => {
+    const gib = 1024 ** 3
+    renderSystem({
+      systemStats: vi.fn(async () => systemStats({
+        containers: [
+          systemContainer({ memory_bytes: 3.5 * gib }),
+          systemContainer({ owner_id: 'run_vm', title: 'session in a VM', memory_bytes: gib, host_memory_bytes: 4 * gib }),
+        ],
+      })),
+    })
+    await screen.findByRole('list', { name: 'Sandboxes by usage' })
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Memory' }))
+
+    expect(rows()[0]!.textContent).toContain('session in a VM')
+    expect(rows()[0]!.textContent).toContain('4.0 GB · 25% of host1.0 GB of 8.0 GB limit')
+    expect(rows()[1]!.textContent).toContain('3.5 GB of 8.0 GB limit')
+    expect(rows()[1]!.textContent).not.toContain('of host')
+    expect(screen.getByText(/"of host" is everything its VM holds of the host's memory/)).toBeDefined()
+  })
+
+  it('opens the run behind a row', async () => {
+    renderSystem()
+    await screen.findByRole('list', { name: 'Sandboxes by usage' })
+
+    fireEvent.click(within(rows()[0]!).getByRole('button'))
+
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_1' } })
+  })
+
+  it("opens only the viewer's own environment", async () => {
+    renderSystem()
+    await screen.findByRole('list', { name: 'Sandboxes by usage' })
+    expect(rows()[1]!.textContent).toContain('Environment sandbox')
+    expect(within(rows()[1]!).queryByRole('button')).toBeNull()
+    cleanup()
+
+    renderSystem({
+      systemStats: vi.fn(async () => systemStats({
+        containers: [systemContainer({ owner_kind: 'member', owner_id: alice.id, member_id: alice.id, title: undefined, status: undefined })],
+      })),
+    })
+    await screen.findByRole('list', { name: 'Sandboxes by usage' })
+    fireEvent.click(within(rows()[0]!).getByRole('button'))
+    expect(useStore.getState().route).toEqual({ name: 'environment', params: {} })
+  })
+
+  it('starts over when the signed-in identity changes', async () => {
+    const client = renderSystem()
+    await screen.findByRole('list', { name: 'Sandboxes by usage' })
+    const read = vi.mocked(client.systemStats)
+    read.mockClear()
+    read.mockImplementation(async () => systemStats({ containers: [], others: undefined }))
+
+    act(() => useStore.setState({ identityKey: 'another-server' }))
+
+    expect(await screen.findByText('No sandboxes are running.')).toBeDefined()
+    expect(read).toHaveBeenCalledWith({ since_ms: 0 }, expect.any(AbortSignal))
+  })
+
+  it('says so when the server cannot report stats, and still shows storage', async () => {
+    renderSystem({ systemStats: vi.fn(async () => { throw new ApiError(404, 'system.stats: not found') }) })
+
+    expect(await screen.findByText('This server does not report system stats. Update the server to see them.')).toBeDefined()
+    expect(screen.getByRole('region', { name: 'Storage' })).toBeDefined()
+  })
+
+  it("lists each session's size in Storage to a tenth, largest first, with its limit or as a kept checkout, and opens it", async () => {
+    const gib = 1024 ** 3
+    renderSystem()
+    act(() => {
+      useStore.getState().upsertRun(run({ id: 'run_1' }))
+      useStore.setState((s) => ({ info: { ...s.info!, disk: { ...serverInfo.disk!, sessions: [
+        { run_id: 'run_near', bytes: 27.6 * gib, limit_bytes: 32 * gib },
+        { run_id: 'run_1', bytes: 20 * gib, limit_bytes: 32 * gib },
+        { run_id: 'run_kept', bytes: 3 * gib, kept: true },
+      ] } } }))
+    })
+    const sessions = within(await screen.findByRole('list', { name: 'Sessions by size' })).getAllByRole('listitem')
+    expect(sessions.map((row) => row.textContent)).toEqual(['run_near27.6 GB of 32.0 GB', 'rewrite the checkout flow20.0 GB of 32.0 GB', 'run_kept3.0 GB checkout · sandbox removed'])
+    const size = (row: HTMLElement) => within(row).getByText(/ GB/).parentElement!
+    expect(size(sessions[0]!).className, 'from 80 percent of its limit').toContain('text-state-needs-you')
+    expect(size(sessions[0]!).querySelector('svg')).not.toBeNull()
+    expect(size(sessions[1]!).className).not.toContain('text-state-needs-you')
+    expect(size(sessions[1]!).querySelector('svg')).toBeNull()
+
+    fireEvent.click(within(sessions[2]!).getByRole('button'))
+
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_kept' } })
+  })
+
+  it('keeps the last data and shows the real error when a poll fails', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      let calls = 0
+      renderSystem({
+        systemStats: vi.fn(async () => {
+          if (calls++ === 0) return systemStats()
+          throw new Error('system.stats: gateway timeout')
+        }),
+      })
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      expect(screen.getByRole('group', { name: 'CPU' })).toBeDefined()
+
+      await act(() => vi.advanceTimersByTimeAsync(5000))
+
+      expect(screen.getByRole('status').textContent).toBe('system.stats: gateway timeout')
+      expect(screen.getByRole('group', { name: 'CPU' })).toBeDefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

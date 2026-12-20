@@ -1,0 +1,122 @@
+package protocol
+
+import "time"
+
+// The host methods. A host is a machine that runs session VMs for this
+// server; docs/plans/2026-11-27-multi-machine.md describes them.
+const (
+	// MethodHostList lists every host not removed, for any member.
+	MethodHostList = "host.list"
+	// MethodHostSet sets a host's name, mode or session cap; super admin.
+	MethodHostSet = "host.set"
+	// MethodHostRemove removes a host and closes its connections; super
+	// admin.
+	MethodHostRemove = "host.remove"
+	// MethodHostWorkspaceSet allows a host one workspace or withdraws
+	// that; super admin.
+	MethodHostWorkspaceSet = "host.workspace.set"
+	// MethodHostMemberSet lets a host serve the caller's own home or
+	// withdraws that.
+	MethodHostMemberSet = "host.member.set"
+)
+
+// The values of Host.Link.
+const (
+	HostLinkConnected   = "connected"
+	HostLinkUnreachable = "unreachable"
+	HostLinkNever       = "never"
+)
+
+// Host is one host as host.list shows it to the caller.
+type Host struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Fingerprint is the SHA256 fingerprint of the host's key, to compare
+	// with the one the host printed when it joined.
+	Fingerprint string `json:"fingerprint"`
+	// Mode is joined, named, on or off.
+	Mode       string `json:"mode"`
+	SessionCap int    `json:"session_cap"`
+	Release    string `json:"release,omitempty"`
+	Protocol   int    `json:"protocol,omitempty"`
+	// Link is connected while a heartbeat was answered within the grace
+	// period, unreachable since LinkSince otherwise, and never for a host
+	// that has not connected since the server started.
+	Link            string     `json:"link"`
+	LinkSince       *time.Time `json:"link_since,omitempty"`
+	RoundTripMillis float64    `json:"round_trip_ms,omitempty"`
+	// NeedsUpdate says the host's protocol is accepted and its release is
+	// older than the server's.
+	NeedsUpdate bool `json:"needs_update,omitempty"`
+	// Refusal is the last reason the server refused a connection of this
+	// host, and RefusalAt when.
+	Refusal   string     `json:"refusal,omitempty"`
+	RefusalAt *time.Time `json:"refusal_at,omitempty"`
+	// SecondConnectionAt is when another machine last connected with this
+	// host's key while the host was connected.
+	SecondConnectionAt *time.Time `json:"second_connection_at,omitempty"`
+	// Report is absent when the last one is older than the grace period.
+	Report   *HostReport `json:"report,omitempty"`
+	ReportAt *time.Time  `json:"report_at,omitempty"`
+	JoinedAt time.Time   `json:"joined_at"`
+	// HomeAllowed says the caller lets this host serve their home.
+	HomeAllowed bool `json:"home_allowed"`
+	// Workspaces are the workspaces the host is allowed; a super admin
+	// only.
+	Workspaces []string `json:"workspaces,omitempty"`
+}
+
+// HostReport is what a host last measured of itself: hostpb.MachineReport
+// under the same names.
+type HostReport struct {
+	MemTotalBytes     uint64  `json:"mem_total_bytes"`
+	MemAvailableBytes uint64  `json:"mem_available_bytes"`
+	MemFloorBytes     uint64  `json:"mem_floor_bytes"`
+	StallAvg60        float64 `json:"stall_avg60"`
+	StallMeasured     bool    `json:"stall_measured"`
+	DiskTotalBytes    uint64  `json:"disk_total_bytes"`
+	DiskFreeBytes     uint64  `json:"disk_free_bytes"`
+	DiskFloorBytes    uint64  `json:"disk_floor_bytes"`
+	CPUCount          int     `json:"cpu_count"`
+	Load1             float64 `json:"load1"`
+	VMsAwake          int     `json:"vms_awake"`
+	VMsPaused         int     `json:"vms_paused"`
+	VMsFrozen         int     `json:"vms_frozen"`
+	VMsSaved          int     `json:"vms_saved"`
+	KVM               bool    `json:"kvm"`
+	// VMHostError is why the machine cannot run session VMs, if it cannot.
+	VMHostError string `json:"vm_host_error,omitempty"`
+}
+
+// HostListResult is the result of host.list.
+type HostListResult struct {
+	Hosts []Host `json:"hosts"`
+}
+
+// HostSetParams are the params of host.set; an absent field stays. Mode is
+// named, on or off. The result is the Host.
+type HostSetParams struct {
+	HostID     string  `json:"host_id"`
+	Name       *string `json:"name,omitempty"`
+	Mode       *string `json:"mode,omitempty"`
+	SessionCap *int    `json:"session_cap,omitempty"`
+}
+
+// HostRemoveParams are the params of host.remove.
+type HostRemoveParams struct {
+	HostID string `json:"host_id"`
+}
+
+// HostWorkspaceSetParams are the params of host.workspace.set.
+type HostWorkspaceSetParams struct {
+	HostID      string `json:"host_id"`
+	WorkspaceID string `json:"workspace_id"`
+	Allowed     bool   `json:"allowed"`
+}
+
+// HostMemberSetParams are the params of host.member.set, which acts on the
+// caller's own home.
+type HostMemberSetParams struct {
+	HostID  string `json:"host_id"`
+	Allowed bool   `json:"allowed"`
+}

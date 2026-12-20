@@ -1,0 +1,11 @@
+core.repositoryformatversion
+core.filemode
+core.bare
+core.logallrefupdates
+remote.origin.url
+remote.origin.fetch
+branch.main.remote
+branch.main.merge
+aether.base
+aether.branch
+aether.workspace

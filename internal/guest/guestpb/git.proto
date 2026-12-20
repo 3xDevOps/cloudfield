@@ -1,0 +1,526 @@
+// The helper's git service: the server's git engine running inside the VM
+// over the session's checkouts, which live on the VM's own disks. It is a
+// process of its own on vsock port 1100. docs/vm-guest.md describes it.
+syntax = "proto3";
+
+package aether.guest.v1;
+
+option go_package = "github.com/3xDevOps/cloudfield/internal/guest/guestpb";
+
+import "guest.proto";
+
+service Git {
+  // Setup gives each checkout the run branch on its first boot and its files
+  // to the session user, records its identity and starts its diff watch. It is called before the session's
+  // first process starts, and again after every server restart.
+  rpc Setup(SetupRequest) returns (SetupReply);
+  // Watch streams one checkout's diff watch, starting it when it does not
+  // run. The first acknowledgement names the checkout; a later Watch of the
+  // same checkout replaces this one. A diff or head event counts as
+  // delivered only once the server acknowledges its sequence number; while
+  // no Watch is open, snapshots fail and are retried as history gaps.
+  rpc Watch(stream WatchAck) returns (stream WatchEvent);
+  // Flush takes a last snapshot of the checkout, returns once Watch
+  // delivered it, and stops the checkout's diff watch until the next Watch.
+  rpc Flush(FlushRequest) returns (FlushReply);
+  // SnapshotNow takes a snapshot of the changes the checkout's diff watch
+  // has seen and returns once Watch delivered it. It takes none within half
+  // the watch's minimum interval of its last snapshot, so the server's rate
+  // limit never refuses one.
+  rpc SnapshotNow(SnapshotNowRequest) returns (SnapshotNowReply);
+  // Objects streams a pack of every object reachable from wants and from
+  // none of the haves the checkout holds.
+  rpc Objects(ObjectsRequest) returns (stream Chunk);
+  // Counted runs one call whose work counts content against a size limit:
+  // a stage for evidence, a snapshot's objects, a live patch or a file
+  // diff. The server's first message names the call. While the guest works
+  // it sends held queries, and the server answers each, in order, with the
+  // ids the workspace repository lacks; then the call's reply follows.
+  rpc Counted(stream CountedIn) returns (stream CountedOut);
+  // Patch renders the checkout's live diff, as the server's RunPatch does
+  // for a checkout on its own disk.
+  rpc Patch(PatchRequest) returns (PatchReply);
+  // Head returns the commit the checkout's HEAD names.
+  rpc Head(HeadRequest) returns (HeadReply);
+  // Observe reads the checkout now: the commit HEAD names, and whether
+  // its files are exactly that commit's.
+  rpc Observe(ObserveRequest) returns (ObserveReply);
+  // Stage writes a tree of the whole checkout, as a snapshot does: for the
+  // server's final commit over a copy of the checkout's own index, which
+  // Install can then make the checkout's, or, for a server older than
+  // Counted, for evidence within its bound.
+  rpc Stage(StageRequest) returns (StageReply);
+  // Install adds a pack's objects to the checkout and moves its refs, as
+  // the checkout's owner. The first message names what to do, every
+  // message carries pack data. A checkout Setup has not reached yet takes
+  // objects alone.
+  rpc Install(stream InstallChunk) returns (InstallReply);
+  // Switch moves a checkout nothing has written to from the commit it is at
+  // to another base, a commit Install brought: HEAD, the branch, the index
+  // and the files go to checkout.base and origin/<base_branch> names it. The
+  // checkout's identity, snapshot store and diff watch then start again
+  // from that base, as on a first boot there. It refuses a checkout that is
+  // not at from on its branch, or that holds a changed, untracked or
+  // ignored file.
+  rpc Switch(SwitchRequest) returns (SwitchReply);
+  // Tree, ReadFile, WriteFile, RenamePath, RemovePath and FileDiff are the
+  // Files view's calls on the checkout, as the server's engine answers them
+  // for a checkout on its own disk. A file travels in chunks, so neither end
+  // holds it in one message: ReadFile's first chunk carries the file's size,
+  // WriteFile's first chunk names the file.
+  rpc Tree(TreeRequest) returns (TreeReply);
+  rpc ReadFile(ReadFileRequest) returns (stream FileChunk);
+  rpc WriteFile(stream WriteFileChunk) returns (WriteFileReply);
+  rpc RenamePath(RenamePathRequest) returns (PathReply);
+  rpc RemovePath(RemovePathRequest) returns (PathReply);
+  rpc FileDiff(FileDiffRequest) returns (PatchReply);
+  // Find lists every file of the checkout and Search searches their
+  // contents, as the server's engine answers files.find and files.search
+  // for a checkout on its own disk.
+  rpc Find(FindRequest) returns (FindReply);
+  rpc Search(SearchRequest) returns (SearchReply);
+  // Sync serves a live overlay's endpoint at the checkout; the first chunk
+  // names the checkout and every chunk carries the overlay's stream.
+  rpc Sync(stream SyncChunk) returns (stream SyncChunk);
+  // Uncarried lists what the checkout holds that a commit of it cannot
+  // carry: a stash, a local branch or a linked worktree at a commit its HEAD
+  // does not hold, a linked worktree with uncommitted files, and a merge,
+  // rebase, cherry-pick or revert in progress.
+  rpc Uncarried(UncarriedRequest) returns (UncarriedReply);
+  // Cut makes the tree of a helper StartHelper recorded: a linked worktree
+  // at the recorded commit on the recorded branch, whose repository holds
+  // its own refs and objects and reads the objects of the checkout it was
+  // cut from in a copy only the guest writes. The checkout gets the branch
+  // at that commit. A repeat changes nothing. FAILED_PRECONDITION reports
+  // a checkout that already has the branch elsewhere.
+  rpc Cut(CutRequest) returns (CutReply);
+  // Park publishes the branch of a quiesced helper's tree into the checkout
+  // it was cut from, so RemoveHelper may remove the tree. It refuses a
+  // tree with uncommitted files unless discard is set. A checkout whose
+  // copy of the branch moved since the tree was cut or last parked keeps
+  // that copy, and takes the tree's branch under a ref of this helper's
+  // life, which the reply names. A checkout that cannot move its copy fails
+  // the park; with discard it takes the branch under that ref instead, and
+  // when it can take neither objects nor a ref the reply says the branch
+  // was dropped.
+  rpc Park(ParkRequest) returns (ParkReply);
+  // Carry lists the checkout's git work that a commit of its files does
+  // not hold: its HEAD, its refs, its stashes, the heads of its linked
+  // worktrees and of an operation in progress. The listing comes in parts,
+  // each within one message's size; the first holds the HEAD.
+  rpc Carry(CarryRequest) returns (stream CarryReply);
+}
+
+// GitFailure is the status detail of a call that failed for a reason the
+// server's git engine names, such as a snapshot tree the guest no longer
+// holds.
+message GitFailure {
+  string reason = 1;
+}
+
+message SetupRequest {
+  repeated Checkout checkouts = 1;
+}
+
+// Checkout describes a session checkout the kernel command line mounted
+// under key: the run branch it gets on its first boot, the identity the
+// git service reads it with, and the session user, uid:gid, who must own
+// its files.
+message Checkout {
+  string key = 1;
+  string workspace = 2;
+  string branch = 3;
+  string base = 4;
+  string base_branch = 5;
+  string origin = 6;
+  uint32 uid = 7;
+  uint32 gid = 8;
+  // spare marks a spare session's checkout. Its first boot refreshes its
+  // index, whose stat data are the server's, so that Switch's check of a
+  // claim reads no file.
+  bool spare = 9;
+  // head, when set, is the commit the first boot puts the run branch at in
+  // place of the commit the disk was cut at, as for a session reopened on a
+  // new disk. Install brings its objects first; base stays the fork point.
+  string head = 10;
+  // settings, when set, is the git configuration a session gets after a
+  // confined sandbox wrote to the checkout: the boot puts it in place of
+  // the checkout's own and removes what git would run or follow, as
+  // gitengine.ResetCarriedGit does.
+  bytes settings = 11;
+  // exclude is the .git/info/exclude that goes with settings.
+  bytes exclude = 12;
+  // reset_token is the token of that reset, which a record the reset left
+  // in the checkout must carry to count.
+  string reset_token = 13;
+  // reset_agent is the harness of the session's agent, which decides what
+  // that reset sets aside.
+  string reset_agent = 14;
+}
+
+message SetupReply {
+  repeated CheckoutReset resets = 1;
+}
+
+// CheckoutReset names what the boot removed from the git settings of the
+// checkout key, for a checkout given settings: keys and paths, no value.
+message CheckoutReset {
+  string key = 1;
+  repeated string removed = 2;
+  // notes are sentences the reset adds, such as where it moved something.
+  repeated string notes = 3;
+}
+
+message WatchAck {
+  // key names the checkout on the first acknowledgement only.
+  string key = 1;
+  uint64 seq = 2;
+  // error, when set, refuses the event: the guest records a history gap
+  // and retries, as for a failed publication on the server.
+  string error = 3;
+  // reason names the failure of a refused event the server has a name for,
+  // as GitFailure does.
+  string reason = 4;
+  // missing answers a held event: the ids of its query the workspace
+  // repository lacks.
+  repeated string missing = 5;
+  // counts, on the first acknowledgement, says the server answers held
+  // events.
+  bool counts = 6;
+}
+
+message WatchEvent {
+  // seq numbers the events that need an acknowledgement; changed events
+  // carry 0.
+  uint64 seq = 1;
+  oneof kind {
+    // diff is the run.diff payload as JSON.
+    bytes diff = 2;
+    // head is the commit HEAD moved to.
+    string head = 3;
+    // changed reports a file change since the last changed event.
+    bool changed = 4;
+    // held asks which blobs the workspace repository lacks.
+    HeldQuery held = 5;
+  }
+}
+
+// HeldQuery asks which of ids, blob ids, the workspace repository's own
+// object store lacks. start marks the first query of a count, which the
+// server answers within a budget of its own.
+message HeldQuery {
+  repeated string ids = 1;
+  bool start = 2;
+}
+
+// HeldAnswer answers a HeldQuery with the ids the repository lacks.
+message HeldAnswer {
+  repeated string missing = 1;
+}
+
+message CountedIn {
+  oneof kind {
+    // call is the first message.
+    CountedCall call = 1;
+    HeldAnswer answer = 2;
+  }
+}
+
+message CountedCall {
+  oneof call {
+    // stage is a stage for evidence.
+    StageRequest stage = 1;
+    // objects packs only the blobs the server said it lacks.
+    ObjectsRequest objects = 2;
+    PatchRequest patch = 3;
+    FileDiffRequest file_diff = 4;
+  }
+}
+
+message CountedOut {
+  oneof kind {
+    HeldQuery query = 1;
+    StageReply stage = 2;
+    Chunk chunk = 3;
+    PatchReply patch = 4;
+  }
+}
+
+message FlushRequest {
+  string key = 1;
+}
+
+message FlushReply {}
+
+message SnapshotNowRequest {
+  string key = 1;
+}
+
+message SnapshotNowReply {}
+
+message ObjectsRequest {
+  string key = 1;
+  repeated string wants = 2;
+  repeated string haves = 3;
+}
+
+message Chunk {
+  bytes data = 1;
+}
+
+message HeadRequest {
+  string key = 1;
+}
+
+message HeadReply {
+  string commit = 1;
+}
+
+message ObserveRequest {
+  string key = 1;
+}
+
+message ObserveReply {
+  string head = 1;
+  bool clean = 2;
+}
+
+message StageRequest {
+  string key = 1;
+  enum Purpose {
+    PURPOSE_UNSPECIFIED = 0;
+    PURPOSE_COMMIT = 1;
+    PURPOSE_EVIDENCE = 2;
+  }
+  Purpose purpose = 2;
+}
+
+message StageReply {
+  string tree = 1;
+  string head = 2;
+  // staged, for a commit, is the tree of the checkout's index as it stood
+  // before the stage. When git cannot write one, as for an index with
+  // conflicts, staged is empty and staged_error is git's reason.
+  string staged = 3;
+  string staged_error = 4;
+}
+
+message RefUpdate {
+  string ref = 1;
+  string new = 2;
+  // old, when set, must be the ref's value for the update to happen.
+  string old = 3;
+}
+
+message InstallChunk {
+  string key = 1;
+  repeated RefUpdate updates = 2;
+  string reflog_message = 3;
+  // index, when set, makes the index Stage last wrote for a commit the
+  // checkout's, provided its tree is this one.
+  string index = 4;
+  bytes data = 5;
+  // unsynced lets the helper store a small pack's objects without syncing
+  // them to disk before it applies updates. A helper from before the field
+  // syncs every pack.
+  bool unsynced = 6;
+  // stashes are stored, in this order, as git stash store does, after the
+  // updates: the last is the checkout's newest stash.
+  repeated Stash stashes = 7;
+}
+
+// Stash is one stash for Install to store: its commit and its message.
+message Stash {
+  string commit = 1;
+  string message = 2;
+}
+
+message InstallReply {}
+
+message SwitchRequest {
+  Checkout checkout = 1;
+  string from = 2;
+}
+
+message SwitchReply {
+  // steps are the parts of the switch in the order each ended, with how
+  // long each took. A helper from before the field sends none.
+  repeated Step steps = 1;
+}
+
+message TreeRequest {
+  string key = 1;
+  string dir = 2;
+}
+
+message TreeEntry {
+  string name = 1;
+  string kind = 2;
+  int64 size = 3;
+}
+
+message TreeReply {
+  repeated TreeEntry entries = 1;
+}
+
+message ReadFileRequest {
+  string key = 1;
+  string path = 2;
+  uint32 max_bytes = 3;
+}
+
+message FileChunk {
+  bytes data = 1;
+  int64 size = 2;
+}
+
+message WriteFileChunk {
+  string key = 1;
+  string path = 2;
+  string revision = 3;
+  bytes data = 4;
+}
+
+message WriteFileReply {}
+
+message RenamePathRequest {
+  string key = 1;
+  string from = 2;
+  string to = 3;
+}
+
+message RemovePathRequest {
+  string key = 1;
+  string path = 2;
+}
+
+message PathReply {}
+
+message FileDiffRequest {
+  string key = 1;
+  string path = 2;
+}
+
+message FindRequest {
+  string key = 1;
+}
+
+message FindReply {
+  repeated string paths = 1;
+  bool truncated = 2;
+}
+
+message SearchRequest {
+  string key = 1;
+  string query = 2;
+  bool regex = 3;
+  bool case_sensitive = 4;
+}
+
+// text[match_start:match_end], in bytes, is the line's first match.
+message SearchMatch {
+  string path = 1;
+  int64 line = 2;
+  string text = 3;
+  int64 match_start = 4;
+  int64 match_end = 5;
+}
+
+message SearchReply {
+  repeated SearchMatch matches = 1;
+  bool truncated = 2;
+}
+
+message SyncChunk {
+  string key = 1;
+  bytes data = 2;
+}
+
+message PatchRequest {
+  string key = 1;
+  // from is a snapshot tree to render from; empty renders against the
+  // checkout's effective base.
+  string from = 2;
+  uint32 max_bytes = 3;
+}
+
+message PatchReply {
+  string base = 1;
+  string text = 2;
+  bool truncated = 3;
+  string fork_tree = 4;
+}
+
+message UncarriedRequest {
+  string key = 1;
+}
+
+// UncarriedWork is one thing Uncarried found: its kind, its name, such as a
+// branch's or a worktree's folder, and the commit it holds, if any.
+message UncarriedWork {
+  string kind = 1;
+  string name = 2;
+  string commit = 3;
+}
+
+message UncarriedReply {
+  repeated UncarriedWork work = 1;
+}
+
+message CutRequest {
+  string key = 1;
+  // helper is the life of the helper the tree belongs to: a call that
+  // names another is refused.
+  HelperRef helper = 2;
+}
+
+message CutReply {}
+
+message ParkRequest {
+  string key = 1;
+  bool discard = 2;
+  HelperRef helper = 3;
+}
+
+message ParkReply {
+  // head is the commit of the tree's branch that the checkout now holds:
+  // on its own copy of the branch, or under kept.
+  string head = 1;
+  // kept is the ref of the checkout that holds head when the checkout's
+  // copy of the branch was not where the tree was cut or last parked, or
+  // could not be moved in a park with discard: a ref of this helper's
+  // life. That copy is left as it was.
+  string kept = 2;
+  // dropped reports a park with discard whose checkout could not take the
+  // branch: the checkout holds nothing of the tree, and head is empty.
+  bool dropped = 3;
+}
+
+message CarryRequest {
+  string key = 1;
+}
+
+// CarriedRef is one name Carry found and the object it names.
+message CarriedRef {
+  string name = 1;
+  string id = 2;
+}
+
+message CarryReply {
+  // head_ref is the ref HEAD names, or "HEAD" when it is detached.
+  string head_ref = 1;
+  string head = 2;
+  // refs are named below refs/, without the stash, the remote-tracking
+  // refs of origin and refs/aether/.
+  repeated CarriedRef refs = 3;
+  // stashes are the stash commits, newest first.
+  repeated string stashes = 4;
+  // worktrees are the linked worktrees by their records, with their heads.
+  repeated CarriedRef worktrees = 5;
+  // operations are the commits an unfinished merge, rebase, cherry-pick or
+  // revert names, each by the file that holds it.
+  repeated CarriedRef operations = 6;
+  // staged are, by linked worktree, the tree of its own index when the
+  // worktree's entry, a commit made of its files, holds another.
+  repeated CarriedRef staged = 7;
+}

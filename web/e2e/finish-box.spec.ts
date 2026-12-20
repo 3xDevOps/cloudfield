@@ -1,0 +1,189 @@
+// The finish box on a session's page, against a real server and gateway.
+// The session, what closing it affects and the server's end of it are
+// answered in the browser: a merged pull request, a sleeping sandbox and a
+// teammate's session cannot be produced in a test, and what is under test is
+// what the box says and sends in each state, and that the page shows the
+// end the server reports, not a status of its own. agent-outcome.spec.ts
+// closes a real session through it.
+
+import type { Page, Route, WebSocketRoute } from '@playwright/test'
+import { type Aether, expect, test } from './fixtures'
+import { memberID, seedWorkspace } from './harness/setup'
+
+const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
+
+const unmerged = { kind: 'unmerged_work', detail: 'Commits on cloudfield/run-finish-1 are not merged into main' }
+
+const saved = 'Work is on cloudfield/run-finish-1 at 5f3e2a1c.'
+
+interface State {
+  run?: Record<string, unknown>
+  check?: { merged_pull_request?: boolean; warnings?: unknown[] }
+  /** The session is another member's, Bob's. */
+  teammate?: boolean
+}
+
+interface Planted {
+  /** The close, review, archive and resume calls the page sent, as `method params`. */
+  sent: string[]
+  /** Sends the rest of the end a close started, as the server would once the work is saved: the status it wrote, then the sandbox gone. */
+  finishEnd: () => void
+}
+
+async function open(page: Page, aether: Aether, state: State): Promise<Planted> {
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('shop'), 'shop')
+  const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  const workspace = workspaces[0].id
+  const owner = state.teammate ? 'mem-bob' : await memberID(alice)
+  const base = {
+    id: 'run-finish-1', workspace_id: workspace, member_id: owner, account_member_id: owner, task: 'Add retry to the nightly export job', title: 'Add retry to the nightly export job',
+    harness: 'claude', mode: 'tui', status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready', review_changed_at: iso(30),
+    status_seq: 3, branch: 'cloudfield/run-finish-1', base_branch: 'main', created_at: iso(120), started_at: iso(120), finished_at: null, status_changed_at: iso(30),
+  }
+  const runs: Record<string, unknown>[] = [
+    { ...base, ...state.run },
+    { ...base, id: 'run-finish-2', member_id: await memberID(alice), title: 'Rename the billing webhooks', task: 'Rename the billing webhooks', status_changed_at: iso(50) },
+  ]
+  let socket: WebSocketRoute | undefined
+  await page.routeWebSocket(/\/ws\/events/, (ws) => {
+    ws.connectToServer()
+    socket = ws
+  })
+  // Seq 0 is outside the server's own sequence, so the page applies these without replaying.
+  const deliver = (type: string, payload: Record<string, unknown>) => socket!.send(JSON.stringify({
+    id: `evt-${type}-${runs[0].status_seq}`, seq: 0, time: new Date().toISOString(), workspace_id: workspace, run_id: 'run-finish-1', actor_id: '', type, payload,
+  }))
+  let ended: Record<string, unknown> = {}
+  const planted: Planted = {
+    sent: [],
+    finishEnd: () => {
+      runs[0] = ended
+      deliver('run.status', { to: ended.status, reason: ended.reason, review: ended.review, status_seq: ended.status_seq })
+      deliver('run.sleep', { sandbox: { state: 'none' } })
+    },
+  }
+  const json = (body: unknown) => ({ json: body })
+  const sent = (route: Route, method: string) => {
+    const params = route.request().postDataJSON() as Record<string, unknown>
+    planted.sent.push(`${method} ${JSON.stringify(params)}`)
+    return params
+  }
+  const closed = { state: undefined, reason: 'closed', finished_at: iso(0), status_changed_at: iso(0), asleep_since: undefined, asleep_saved: undefined, last_commit: '5f3e2a1c9b7d', sandbox: { state: 'none' } }
+  const closes = (method: string, change: (params: Record<string, unknown>) => Record<string, unknown>) =>
+    page.route(`**/api/v1/${method}`, (route) => {
+      ended = { ...runs[0], ...closed, status_seq: (runs[0].status_seq as number) + 1, ...change(sent(route, method)) }
+      deliver('run.sleep', { sandbox: { state: 'ending', step: 'Saving work' } })
+      return route.fulfill(json({ run: ended }))
+    })
+  await closes('run.close', (params) => ({ status: params.outcome }))
+  await closes('run.review', () => ({ status: 'completed', review: 'accepted' }))
+  await page.route('**/api/v1/run.resume', (route) => {
+    sent(route, 'run.resume')
+    return route.fulfill(json({}))
+  })
+  await page.route('**/api/v1/run.archive', (route) => {
+    const params = sent(route, 'run.archive')
+    runs[0] = { ...runs[0], status_seq: (runs[0].status_seq as number) + 1, archived_at: params.archived ? iso(0) : undefined }
+    return route.fulfill(json({ run: runs[0] }))
+  })
+  await page.route('**/api/v1/run.list', (route) => route.fulfill(json({ runs })))
+  await page.route('**/api/v1/run.get', (route) => {
+    const { run_id } = route.request().postDataJSON() as { run_id: string }
+    return route.fulfill(json({ run: runs.find((run) => run.id === run_id) }))
+  })
+  await page.route('**/api/v1/run.close_check', (route) => {
+    const { run_ids } = route.request().postDataJSON() as { run_ids: string[] }
+    return route.fulfill(json({ runs: run_ids.map((id) => ({ run_id: id, warnings: [], merged_pull_request: false, ...(id === 'run-finish-1' && state.check) })) }))
+  })
+  await page.route('**/api/v1/run.seen', (route) => route.fulfill(json({})))
+  if (state.teammate) {
+    await page.route('**/api/v1/member.list', async (route) => {
+      const body = await (await route.fetch()).json() as { members: unknown[] }
+      return route.fulfill(json({ ...body, members: [...body.members, { id: 'mem-bob', display_name: 'Bob', color: '#89b4fa', role: 'collaborator' }] }))
+    })
+  }
+  await page.goto(`${alice.url}&run=run-finish-1`)
+  return planted
+}
+
+const box = (page: Page) => page.getByRole('region', { name: 'Finish' })
+
+/** While the server saves the work the session reads Closing and the box steps aside; then it shows the status the close wrote and where the work is. */
+async function ends(page: Page, planted: Planted, words: string) {
+  await expect(page.locator('[data-slot="callout"]').filter({ hasText: 'Closing… Saving work to cloudfield/run-finish-1', visible: true })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: /^Closing$/ })).toBeVisible()
+  await expect(box(page)).toHaveCount(0)
+  planted.finishEnd()
+  await expect(box(page)).toContainText(words)
+  await expect(box(page)).toContainText(saved)
+}
+
+test('work merged into its base closes as merged, then Archive opens the next session to review', async ({ page, aether }) => {
+  const planted = await open(page, aether, { check: { merged_pull_request: true, warnings: [unmerged] } })
+  await expect(box(page)).toContainText('Finished · merged into main')
+  await expect(box(page)).not.toContainText('are not merged')
+  await box(page).getByRole('button', { name: 'Close as merged' }).click()
+  await ends(page, planted, 'Merged')
+  expect(planted.sent).toEqual(['run.close {"run_id":"run-finish-1","outcome":"merged"}'])
+  await box(page).getByRole('button', { name: 'Archive' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Rename the billing webhooks' })).toBeAttached()
+  expect(planted.sent[1]).toBe('run.archive {"run_id":"run-finish-1","archived":true}')
+  await expect(box(page)).toContainText('Finished · ready for review')
+})
+
+test('a session can finish successfully without merging its commits', async ({ page, aether }) => {
+  const planted = await open(page, aether, { check: { warnings: [unmerged] } })
+  const row = box(page).getByRole('button', { name: 'Finished · commits not merged into main' })
+  await expect(row).toBeVisible()
+  expect((await box(page).boundingBox())!.height).toBeLessThanOrEqual(38)
+  await row.click()
+  await expect(box(page).getByText('Commits on cloudfield/run-finish-1 are not merged into main. The branch stays.')).toBeVisible()
+  await expect(box(page).getByRole('button', { name: 'Close anyway' })).toHaveCount(0)
+  await box(page).getByRole('button', { name: 'Mark complete' }).click()
+  await ends(page, planted, 'Marked complete')
+  await expect(page.getByRole('alertdialog')).toHaveCount(0)
+  expect(planted.sent).toEqual(['run.review {"run_id":"run-finish-1","action":"complete"}'])
+})
+
+test('a sleeping session says the close starts its sandbox without the agent, under its Asleep row', async ({ page, aether }) => {
+  const planted = await open(page, aether, { run: { asleep_since: iso(25), asleep_saved: true } })
+  await expect(page.getByText(/^Asleep since /)).toBeVisible()
+  await expect(box(page).getByRole('button', { name: 'Mark complete' })).toHaveAccessibleDescription(/Asleep: closing starts its sandbox again, without the agent, to commit its files\./)
+  await box(page).getByRole('button', { name: 'Mark complete' }).click()
+  await ends(page, planted, 'Marked complete')
+  expect(planted.sent).toEqual(['run.review {"run_id":"run-finish-1","action":"complete"}'])
+})
+
+test('a session whose sandbox is gone offers a plain Resume beside the close, whose press asks the server to resume it', async ({ page, aether }) => {
+  const planted = await open(page, aether, { run: { sandbox: { state: 'none', released_at: iso(60) } } })
+  const resume = box(page).getByRole('button', { name: 'Resume', exact: true })
+  await expect(box(page).getByRole('button', { name: 'Mark complete' })).toBeVisible()
+  await expect(resume).toBeVisible()
+  await expect(resume).not.toHaveClass(/(^|\s)bg-action(\s|$)/)
+  await resume.click()
+  await expect.poll(() => planted.sent).toEqual(['run.resume {"run_id":"run-finish-1"}'])
+})
+
+test('an admin closes a teammate’s session from its page, told whose it is', async ({ page, aether }) => {
+  const planted = await open(page, aether, { teammate: true, check: { merged_pull_request: true } })
+  await expect(box(page)).toContainText('Bob’s session · merged into main')
+  await expect(box(page).getByRole('button', { name: 'Close as merged' })).toHaveAccessibleDescription(/The close is recorded in your name\.$/)
+  await box(page).getByRole('button', { name: 'Close as merged' }).click()
+  await ends(page, planted, 'Merged')
+  expect(planted.sent).toEqual(['run.close {"run_id":"run-finish-1","outcome":"merged"}'])
+})
+
+test('a close over unread mail asks in a dialog that lists it', async ({ page, aether }) => {
+  const mail = { kind: 'messages', count: 1, run_ids: ['run-finish-2'], detail: '1 message from run-finish-2 (Rename the billing webhooks)' }
+  const planted = await open(page, aether, { check: { warnings: [unmerged, mail] } })
+  await expect(box(page).getByRole('button', { name: 'Finished · commits not merged into main · 1 unread or recent message from another session' })).toBeVisible()
+  await box(page).getByRole('button', { name: 'Close anyway…' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Close this session anyway?' })
+  await expect(dialog).toContainText('1 message from')
+  await expect(dialog).toContainText('Close anyway commits any uncommitted files to cloudfield/run-finish-1, closes the session and removes its sandbox with the files git ignores. The branch stays; Resume starts a new sandbox on it.')
+  expect(planted.sent).toEqual([])
+  await dialog.getByRole('button', { name: 'Close anyway' }).click()
+  await ends(page, planted, 'Marked complete')
+  expect(planted.sent).toEqual(['run.review {"run_id":"run-finish-1","action":"complete"}'])
+})

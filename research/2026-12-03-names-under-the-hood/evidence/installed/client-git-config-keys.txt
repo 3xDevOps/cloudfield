@@ -1,0 +1,10 @@
+core.repositoryformatversion
+core.filemode
+core.bare
+core.logallrefupdates
+user.name
+user.email
+remote.aether.url
+remote.aether.fetch
+branch.main.remote
+branch.main.merge

@@ -1,0 +1,158 @@
+package hosttunnel
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/3xDevOps/cloudfield/internal/guest"
+)
+
+// guestPorts are the ports in a VM the primary may open: the helper's API,
+// its git service and the development browser.
+var guestPorts = map[uint32]bool{guest.APIPort: true, guest.GitPort: true, guest.BrowserPort: true}
+
+// VMs is what the host's end asks of the host's engine.
+type VMs interface {
+	// Vsock returns the vsock device of the VM of run when that VM is at
+	// generation, and an error saying why not otherwise.
+	Vsock(run string, generation int64) (string, error)
+}
+
+// Host is a host's end of the tunnel: hostlink.ServeOptions.Tunnel.
+type Host struct {
+	vms VMs
+
+	mu sync.Mutex
+	// open opens a stream on the current link, which ends with linkCtx;
+	// nil while there is none.
+	open    func(extra []byte) (ssh.Channel, error)
+	linkCtx context.Context
+	link    uint64
+}
+
+func NewHost(vms VMs) *Host { return &Host{vms: vms} }
+
+// Guest takes a guest stream the primary opened: it connects it to the
+// port in the VM itself, so the primary sends no CONNECT.
+func (h *Host) Guest(ctx context.Context, nc ssh.NewChannel) {
+	t, err := parseTarget(nc.ExtraData())
+	if err != nil {
+		_ = nc.Reject(ssh.Prohibited, err.Error())
+		return
+	}
+	if !guestPorts[t.Port] {
+		_ = nc.Reject(ssh.Prohibited, fmt.Sprintf("port %d is not one the primary may open in a VM", t.Port))
+		return
+	}
+	vsock, err := h.vms.Vsock(t.RunID, t.Generation)
+	if err != nil {
+		_ = nc.Reject(ssh.Prohibited, err.Error())
+		return
+	}
+	dctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	conn, err := guest.DialVsock(dctx, vsock, t.Port)
+	cancel()
+	if err != nil {
+		_ = nc.Reject(ssh.ConnectionFailed, err.Error())
+		return
+	}
+	ch, reqs, err := nc.Accept()
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
+	go ssh.DiscardRequests(reqs)
+	pipe(ctx, ch, conn)
+}
+
+// Linked takes the way to open streams on a new link until ctx ends.
+func (h *Host) Linked(ctx context.Context, open func(extra []byte) (ssh.Channel, error)) {
+	h.mu.Lock()
+	h.link++
+	link := h.link
+	h.open = open
+	h.linkCtx = ctx
+	h.mu.Unlock()
+	context.AfterFunc(ctx, func() {
+		h.mu.Lock()
+		if h.link == link {
+			h.open, h.linkCtx = nil, nil
+		}
+		h.mu.Unlock()
+	})
+}
+
+// Listen listens on each socket path of sockets, by vsock port, for the
+// connections the VM of run at generation makes to that port on the host,
+// and carries each to the primary. A connection made while the host has
+// no link, or that the primary refuses, is closed at once: the client in
+// the VM tries again. Close the result when the VM stops.
+func (h *Host) Listen(run string, generation int64, sockets map[uint32]string) (io.Closer, error) {
+	var lns listeners
+	for port, path := range sockets {
+		_ = os.Remove(path)
+		ln, err := net.Listen("unix", path)
+		if err != nil {
+			_ = lns.Close()
+			return nil, fmt.Errorf("hosttunnel: listen for port %d of session %s: %w", port, run, err)
+		}
+		lns = append(lns, ln)
+		t := Target{RunID: run, Generation: generation, Port: port}
+		go h.accept(ln, t)
+	}
+	return lns, nil
+}
+
+// accept takes ln's connections until ln is closed. A failed Accept, such
+// as running out of file descriptors, is tried again after a pause, as
+// net/http does, so a burst does not stop the port for good.
+func (h *Host) accept(ln net.Listener, t Target) {
+	pause := 5 * time.Millisecond
+	for {
+		conn, err := ln.Accept()
+		if errors.Is(err, net.ErrClosed) {
+			return
+		}
+		if err != nil {
+			time.Sleep(pause)
+			pause = min(2*pause, time.Second)
+			continue
+		}
+		pause = 5 * time.Millisecond
+		go h.carry(conn, t)
+	}
+}
+
+func (h *Host) carry(conn net.Conn, t Target) {
+	h.mu.Lock()
+	open, ctx := h.open, h.linkCtx
+	h.mu.Unlock()
+	if open == nil {
+		_ = conn.Close()
+		return
+	}
+	ch, err := open(t.payload())
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
+	pipe(ctx, ch, conn)
+}
+
+type listeners []net.Listener
+
+func (l listeners) Close() error {
+	var errs []error
+	for _, ln := range l {
+		errs = append(errs, ln.Close())
+	}
+	return errors.Join(errs...)
+}

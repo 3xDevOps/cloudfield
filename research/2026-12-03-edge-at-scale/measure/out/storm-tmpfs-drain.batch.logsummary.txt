@@ -1,0 +1,20 @@
+log: storm-tmpfs-drain.edge.log
+servers enrolled (lines): 988
+enrollments refused (lines): 89664
+
+per minute: enrolled refused
+03:25 959 5393
+03:26 4 23687
+03:27 1 17721
+03:28 5 27106
+03:29 19 1639
+03:30 0 8767
+03:31 0 5351
+
+refusal reasons (server ids and addresses removed):
+  77777 "relay: claim state of <id>: edgestore: read block of server <id>: context deadline exceeded"
+   5606 "relay: claim state of <id>: edgestore: enroll server: context deadline exceeded"
+   4318 "relay: claim state of <id>: edgestore: read block of server <id>: unable to open database file (14)"
+   1954 "relay: claim state of <id>: edgestore: read block of server <id>: disk I/O error (1802)"
+      8 "relay: send to server <id>: failed to write msg: use of closed network connection"
+      1 "relay: send to server <id>: failed to write msg: failed to write frame: failed to flush: write tcp <addr>: write: broken pipe"

@@ -1,0 +1,3 @@
+wrote /tmp/nuh/installed/home/.ssh/aether_config
+added an Include line for it at the top of /tmp/nuh/installed/home/.ssh/config
+ssh <session-id>.aether now opens a shell in that session. scp, sftp, rsync and editors take the same host name.

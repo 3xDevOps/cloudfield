@@ -1,0 +1,40 @@
+{
+ "label": "burn-1",
+ "command": [
+  "python3",
+  "research/2026-11-29-session-cpu/scripts/burn.py",
+  "30"
+ ],
+ "exit": 0,
+ "nproc": 1,
+ "env": {
+  "GOCACHE": "/aether-cache/go-build"
+ },
+ "wall_s": 30.0,
+ "user_s": 22.3,
+ "sys_s": 0.0,
+ "cpu_over_wall": 0.74,
+ "max_rss_mib": 12,
+ "machine_stat_delta_s": {
+  "user": 25.42,
+  "nice": 0.0,
+  "system": 0.86,
+  "idle": 0.0,
+  "iowait": 0.01,
+  "irq": 0.0,
+  "softirq": 0.02,
+  "steal": 3.72
+ },
+ "psi_cpu_delta_s": {
+  "some": 13.78,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 0.39,
+  "full": 0.0
+ },
+ "psi_memory_delta_s": {
+  "some": 0.03,
+  "full": 0.0
+ }
+}

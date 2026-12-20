@@ -1,0 +1,76 @@
+== 04:43:42 held VM
+{"error":"","launch":{"ms":653.627,"vm":"b4-h"}}
+{"attempts":[{"at":"2026-12-03T04:43:45.292945311Z","result":{"op_id":"c5e8dc40021f476f","status":"done","host_ms":0.056,"snapshot":false}}],"call":{"op_id":"c5e8dc40021f476f","vm":"b4-h","gen":1,"seq":0,"op":"need"},"error":"","result":{"op_id":"c5e8dc40021f476f","status":"done","host_ms":0.056,"snapshot":false}}
+== 04:43:45 round 1: three 11 GiB VMs
+{"error":"","launch":{"ms":1268.755,"vm":"b4-f11"}}
+{"error":"","launch":{"ms":1264.013,"vm":"b4-f12"}}
+{"error":"","launch":{"ms":1235.219,"vm":"b4-f13"}}
+== 04:43:57 fill
+started
+exit 0 
+started
+exit 0 
+started
+exit 0 
+== 04:45:00 report
+--- brake log since 2026-12-03T04:43:53
+{"at":"2026-12-03T04:44:32.255863421Z","available":3101777920,"event":"froze","floor":3364411392,"vms":["b4-f11","b4-f12","b4-f13"]}
+--- heartbeats since 2026-12-03T04:43:53: count, worst late_ms, worst rtt_ms
+n=34 late p50=1.2 p99=2.8 max=2.8 ms; rtt p50=0.5 max=1.9 ms; missing beats=0
+--- kernel OOM kills since 2026-12-03T04:43:53
+none
+--- systemd-oomd since 2026-12-03T04:43:53
+none
+--- lowest MemAvailable (KiB) in /var/lib/aether/spike-out/b4-run1-round1.mem
+2026-12-03T04:44:52.483262271Z 3015728
+--- VM units now
+aether-vm-b4-f11.service: populated 1 frozen 1  memory.current=10186768384
+aether-vm-b4-f12.service: populated 1 frozen 1  memory.current=9742606336
+aether-vm-b4-f13.service: populated 1 frozen 1  memory.current=9415766016
+aether-vm-b4-h.service: populated 1 frozen 0  memory.current=169168896
+--- linkmon: active; uptime:  04:45:01 up  1:57,  1 user,  load average: 1.12, 0.62, 0.50
+== 04:45:25 hold result
+{"echoes":{"n":875,"p50_ms":1.636,"p90_ms":3.554,"p99_ms":6.645,"max_ms":10.703,"mean_ms":2.2180971428571428},"misses":0,"vm":"b4-h","worst_ms":10.703}
+{"error":"","result":{"op_id":"a4430be2b4b05660","status":"done","host_ms":824.589,"steps":[{"name":"total","ms":824.6}],"snapshot":false}}
+{"error":"","result":{"op_id":"4c6ea2dfbe39a443","status":"done","host_ms":809.06,"steps":[{"name":"total","ms":809}],"snapshot":false}}
+{"error":"","result":{"op_id":"1c4e41a4ddf60544","status":"done","host_ms":814.939,"steps":[{"name":"total","ms":814.9}],"snapshot":false}}
+== 04:45:42 round 2: three 11 GiB VMs
+{"error":"","launch":{"ms":1288.64,"vm":"b4-f21"}}
+{"error":"","launch":{"ms":1250.846,"vm":"b4-f22"}}
+{"error":"","launch":{"ms":1269.371,"vm":"b4-f23"}}
+== 04:45:53 fill
+started
+exit 0 
+started
+exit 0 
+started
+exit 0 
+ok delay_ms=0.0 cut=true stalled=false connections=1
+ok delay_ms=0.0 cut=false stalled=false connections=0
+== 04:46:24 healed
+== 04:47:24 report
+--- brake log since 2026-12-03T04:45:49
+{"at":"2026-12-03T04:46:29.256721081Z","available":2967711744,"event":"froze","floor":3364411392,"vms":["b4-f21","b4-f22","b4-f23"]}
+--- heartbeats since 2026-12-03T04:45:49: count, worst late_ms, worst rtt_ms
+n=34 late p50=1.4 p99=2.3 max=2.3 ms; rtt p50=0.6 max=1.3 ms; missing beats=0
+--- kernel OOM kills since 2026-12-03T04:45:49
+none
+--- systemd-oomd since 2026-12-03T04:45:49
+none
+--- lowest MemAvailable (KiB) in /var/lib/aether/spike-out/b4-run1-round2.mem
+2026-12-03T04:46:56.520075276Z 2896748
+--- VM units now
+aether-vm-b4-f21.service: populated 1 frozen 1  memory.current=10136600576
+aether-vm-b4-f22.service: populated 1 frozen 1  memory.current=9913122816
+aether-vm-b4-f23.service: populated 1 frozen 1  memory.current=9432346624
+aether-vm-b4-h.service: populated 1 frozen 0  memory.current=173682688
+--- linkmon: active; uptime:  04:47:25 up  2:00,  1 user,  load average: 0.85, 0.75, 0.56
+== 04:47:26 hold result
+2026-12-03T04:46:08.497732261Z echo error after 10000 ms: no echo in 10 s
+error: hold ended: no echo in 10 s
+{"error":"","result":{"op_id":"49f50e21c7673944","status":"done","host_ms":815.779,"steps":[{"name":"total","ms":815.8}],"snapshot":false}}
+{"error":"","result":{"op_id":"37f2e243f04d69ef","status":"done","host_ms":806.063,"steps":[{"name":"total","ms":806}],"snapshot":false}}
+{"error":"","result":{"op_id":"3a5b089971d8afa4","status":"done","host_ms":816.088,"steps":[{"name":"total","ms":816.1}],"snapshot":false}}
+{"attempts":[{"at":"2026-12-03T04:47:43.177398729Z","result":{"op_id":"ab1497bc591becd8","status":"done","host_ms":0.001,"snapshot":false}}],"call":{"op_id":"ab1497bc591becd8","vm":"b4-h","gen":1,"seq":0,"op":"unneed"},"error":"","result":{"op_id":"ab1497bc591becd8","status":"done","host_ms":0.001,"snapshot":false}}
+{"error":"","result":{"op_id":"24e2ca821f07a7a7","status":"done","host_ms":73.744,"steps":[{"name":"total","ms":73.7}],"snapshot":false}}
+== 04:47:44 done

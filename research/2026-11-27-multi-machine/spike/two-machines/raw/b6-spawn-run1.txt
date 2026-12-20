@@ -1,0 +1,8 @@
+=== delay 20 ms each way; link round trip: {"error":"","ms":40.913}
+{"error":"","launch":{"ms":1418.932,"vm":"b6p-20-1796274512"}}
+{"argv":["/bin/true"],"dir":"/","error":"","exit":0,"spawn_ms":165.278,"total_ms":247.839,"vm":"b6p-20-1796274512"}
+{"argv":["/bin/true"],"dir":"/root","error":"","exit":0,"spawn_ms":143.9,"total_ms":226.313,"vm":"b6p-20-1796274512"}
+{"argv":["/bin/sh","-c","/root/.local/bin/acp-mock"],"dir":"/","error":"","exit":0,"spawn_ms":138.929,"total_ms":2393.623,"vm":"b6p-20-1796274512"}
+{"argv":["/root/.local/bin/acp-mock"],"dir":"/","error":"guest: spawn spawn-2d215527ce8a66a5: start /root/.local/bin/acp-mock: the program did not start within 10s","exit":-1,"spawn_ms":10295.039,"total_ms":10295.04,"vm":"b6p-20-1796274512"}
+{"argv":["/root/.local/bin/acp-mock"],"dir":"/","error":"guest: spawn spawn-b325fb288cc0528c: start /root/.local/bin/acp-mock: the program did not start within 10s","exit":-1,"spawn_ms":10295.015,"total_ms":10295.016,"vm":"b6p-20-1796274512"}
+{"argv":["/root/.local/bin/acp-mock"],"dir":"/root","error":"guest: spawn spawn-ee8013f2990e4287: start /root/.local/bin/acp-mock: the program did not start within 10s","exit":-1,"spawn_ms":10292.721,"total_ms":10292.723,"vm":"b6p-20-1796274512"}

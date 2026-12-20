@@ -1,0 +1,126 @@
+{
+  "missed": [
+    {
+      "name": "*.aether-conflict (sync conflict twin files, <path>.aether-conflict and <path>.N.aether-conflict)",
+      "kind": "file",
+      "members": [".aether-conflict", ".<N>.aether-conflict"],
+      "defined_at": [
+        "internal/overlay/conflict.go:21 (const ConflictSuffix = \".aether-conflict\")",
+        "internal/overlay/conflict.go:189-194 (name builder; numbered form src.N.aether-conflict)",
+        "internal/overlay/overlay.go:157 (Ignores: \"*\"+ConflictSuffix)"
+      ],
+      "written_by": [
+        "cloudfield sync --live (cmd/aether/sync.go:75 overlay.NewSession; twins written by internal/overlay/conflict.go:119-120)"
+      ],
+      "readers": [
+        {
+          "program": "the same CLI's overlay: the mutagen ignore pattern \"*.aether-conflict\" keeps every twin out of the sync; the conflict message tells the person to look for *.aether-conflict (internal/overlay/conflict.go:45-46)",
+          "evidence": "internal/overlay/overlay.go:157; internal/overlay/conflict.go:45-46",
+          "can_follow_a_rename": "yes for new twins; twins already on disk would still match only the old pattern, so a migration must ignore both suffixes for as long as old twins can exist"
+        },
+        {
+          "program": "a person's editor, git status, .gitignore, backup or cleanup scripts in their own project directory",
+          "evidence": "not verified; docs/install.md:1518 tells the person that *.aether-conflict files may be left next to originals",
+          "can_follow_a_rename": "no: files already written into a person's project keep the old suffix; only the person can delete or rename them"
+        }
+      ],
+      "already_has_cloudfield_twin": "none (grep -n 'aether-conflict' in internal/overlay finds only the one const; no cloudfield-conflict form exists)",
+      "where_a_person_meets_it": "Run `cloudfield sync --live <local-dir> <session-id>`; on a conflict the command stops with 'sync conflict on <files>: local versions preserved as *.aether-conflict, sync paused; resolve and rerun `aether sync` to resume' (internal/overlay/conflict.go:45), and the files appear in their own project directory (git status shows them untracked). Also docs/install.md:1518.",
+      "class_guess": "a (a person meets it)",
+      "third_party_tooling": "plausible, not verified: a person may have added *.aether-conflict to .gitignore after the first conflict; no doc of ours tells them to",
+      "notes": "Files are written into the user's own tree, not a cache, so there is no safe moment to rewrite them. The error text also names `aether sync` (not cloudfield), see the printed-command-name record. Neither inventory file (client-user.json or the other area files) records this name."
+    },
+    {
+      "name": "aether-overlay (mutagen session label), aether-overlay-* (temp data directory), aether-run (fake mutagen SSH host)",
+      "kind": "identifier",
+      "members": ["aether-overlay-* under os.TempDir (MUTAGEN_DATA_DIRECTORY)", "\"aether-overlay\" label passed to manager.Create", "aether-run host in the beta URL"],
+      "defined_at": [
+        "internal/overlay/overlay.go:114 (os.MkdirTemp(\"\", \"aether-overlay-*\"))",
+        "internal/overlay/overlay.go:160 (manager.Create(... \"aether-overlay\" ...))",
+        "internal/overlay/overlay.go:69 (const overlayHost = \"aether-run\")",
+        "internal/overlay/overlay.go:150 (Host: overlayHost)"
+      ],
+      "written_by": ["cloudfield sync --live, internal/overlay/overlay.go:114-160"],
+      "readers": [
+        {
+          "program": "the mutagen library inside the same process",
+          "evidence": "internal/overlay/overlay.go:67-69 comment (fake host only squats mutagen's SSH protocol slot; never resolved)",
+          "can_follow_a_rename": "yes: all three live and die inside one run of the process"
+        },
+        {
+          "program": "cmd/aether/sync.go cleanup comment: a killed sync leaves aether-overlay-* on disk",
+          "evidence": "cmd/aether/sync.go:108-112",
+          "can_follow_a_rename": "yes for new runs; leftovers from a killed run of an old binary keep the old prefix and nothing sweeps them (not verified that nothing does)"
+        }
+      ],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "Only as a leftover directory aether-overlay-<random> in the temp directory after `cloudfield sync --live` was killed without a clean shutdown (cmd/aether/sync.go:108-112). The label and the aether-run host are not shown anywhere; no way found.",
+      "class_guess": "b (only programs)",
+      "third_party_tooling": "none plausible except a temp-dir cleaner that matches the prefix",
+      "notes": "The wire name aether-sync (the SSH subsystem the overlay dials, internal/protocol/protocol.go:26, used at internal/cli/channel.go:243) is recorded by the server and edge inventories, not here."
+    },
+    {
+      "name": "absolute path of the aether binary written into ~/.ssh/aether_config as ProxyCommand",
+      "kind": "other",
+      "defined_at": [
+        "internal/cli/runssh.go:102-131 (RunSSHOptions: ProxyCommand = <quoted exe> ssh --stdio <host>)",
+        "internal/cli/edgessh.go:95-104 (selfPath: os.Executable, replaced by the PATH entry named \"aether\" when it is the same file)"
+      ],
+      "written_by": ["cloudfield ssh-config (internal/cli/runssh.go:176-201)"],
+      "readers": [
+        {
+          "program": "OpenSSH client (and every editor or tool that shells out to ssh for <session>.aether hosts)",
+          "evidence": "internal/cli/runssh.go:128-130 (ProxyCommand line in the Host *.aether block)",
+          "can_follow_a_rename": "no until `cloudfield ssh-config` is run again: the file holds a literal path, so any move or rename of the binary (for example ~/.local/bin/aether to a new name) breaks every run host with ProxyCommand 'not found'"
+        }
+      ],
+      "already_has_cloudfield_twin": "none. The binary on disk is still named aether; the first collector's aether_config record does not mention that the path is persisted.",
+      "where_a_person_meets_it": "Run `cloudfield ssh-config`, then open ~/.ssh/aether_config: the line `ProxyCommand '<path>/aether' ssh --stdio '%h'`. A later `ssh <session-id>.aether` fails with ssh's own error if the path is gone.",
+      "class_guess": "a (a person meets it)",
+      "third_party_tooling": "plausible, not verified: editors using Remote-SSH read this file through ssh",
+      "notes": "Same persisted-path hazard as core.sshCommand in linked clones (first collector has that record) and, plausibly, the daemon unit ExecStart (internal/syncd/service.go; not read for this note). A binary rename needs `ssh-config` to be re-run, or the CLI must rewrite the file itself on first run."
+    },
+    {
+      "name": "%TEMP%\\aether-install.ps1 (download name in the Windows install instructions)",
+      "kind": "file",
+      "defined_at": ["docs/install.md:291-292 (Invoke-WebRequest ... -OutFile \"$env:TEMP\\aether-install.ps1\" and -File of the same path)"],
+      "written_by": ["the person, by pasting the docs/install.md command"],
+      "readers": [
+        {
+          "program": "powershell.exe run by the person",
+          "evidence": "docs/install.md:292",
+          "can_follow_a_rename": "yes: it is text in our own doc, nothing else resolves it"
+        }
+      ],
+      "already_has_cloudfield_twin": "none; the URL it downloads from already says cloudfield (docs/install.md:291)",
+      "where_a_person_meets_it": "Copy-pasting the Windows install block of docs/install.md; the file appears in their temp folder.",
+      "class_guess": "a (a person meets it)",
+      "third_party_tooling": "none plausible",
+      "notes": "Doc text only; scripts/install.ps1 does not read its own file name. Listed because the file's tokens were found by the sweep and no record covers it."
+    }
+  ],
+  "wrong_claims": [
+    {
+      "name": "Temp, staging and set-aside names beginning .aether",
+      "claim": "defined_at lists scripts/install.sh:705-706 as a temp or staging name beginning .aether",
+      "what_the_code_shows": "scripts/install.sh:703-707 is the install-order loop `for name in aether-server aether; do ... order=...`; no file name beginning .aether is created there. The only temp in install.sh is `tmp=\"$(mktemp -d)\"` at scripts/install.sh:316, which has no aether in its name. The Windows temp names the record cites are real (scripts/install.ps1:803 .aether-install-<guid>.tmp, :1222 .aether-install-<guid> directory)."
+    },
+    {
+      "name": "Temp, staging and set-aside names beginning .aether",
+      "claim": "internal/selfupdate/selfupdate.go:125 is a name beginning .aether",
+      "what_the_code_shows": "internal/selfupdate/selfupdate.go:125 is os.CreateTemp(dir, \".\"+filepath.Base(dst)+\".update-*\"): the prefix is built from the destination file name, so it is .aether.update-* only because the binary is named aether (and would follow a renamed binary automatically). The literal is not in the source. The prefix's second spelling the record misses is .aether-server.update-* for the companion binary."
+    },
+    {
+      "name": "installer test seams / AETHER_BIN / install.ps1 variables",
+      "claim": "(no wrong claim) spot-checked and confirmed: AETHER_BIN twin read first in all three readers (cmd/aether/gui_build.go:152, internal/localops/desktop.go:610 via envname.Getenv; desktop/main.js:31 CLOUDFIELD_BIN || AETHER_BIN); AETHER_SHELL_EXE read without twin at cmd/aether/gui.go:53 and set only as AETHER_ by desktop/main.js:173; AETHER_KEEP_OLD set at selfupdate.go:224 and read with envname.Getenv at :260; AETHER_PACKAGED and AETHER_RESOLV_CONF set only as AETHER_ at android Gateway.kt:64-65 and read twin-aware; aether-login-exit at cmd/aether/agent_login.go:22,24,177; .aether-profile-ignore at internal/memberhome/config.go:305,619,1042; daemon names at internal/syncd/service.go:9,87,99-101 and scripts/install.ps1:771-783",
+      "what_the_code_shows": "All matched the quoted lines. Kept here so a reader knows which 8 records were checked: aether binary, config directory, AETHER_BIN, AETHER_SHELL_EXE/QUITS_ON_76, AETHER_PACKAGED/RESOLV_CONF, AETHER_KEEP_OLD, daemon service names, temp names (the only one with errors, above)."
+    },
+    {
+      "name": "CLI config directory 'aether' (config.json, edge-device-key, edge-tokens.json)",
+      "claim": "twin: a person or tool must create the sibling cloudfield directory (nothing creates it)",
+      "what_the_code_shows": "Confirmed in part: internal/cli/config.go:222-225 only reads the directory (hasDir), and git grep '\"cloudfield\"' under cmd/aether, internal/cli and internal/localops finds no creator. Missing detail: with the twin directory present the whole file set, including edge-device-key, is read from cloudfield/ and aether/ is ignored, so creating an empty cloudfield directory unlinks the person (ErrNotLinked, internal/cli/config.go:252) rather than migrating them; a migration has to move the files, not create the directory."
+    }
+  ],
+  "tokens_checked": 670,
+  "method": "tokens.py (in /tmp/nuh/gap-client-user) extracted every distinct token matching (case-insensitive) [A-Za-z0-9_./:@%\\-]*aether[A-Za-z0-9_./:@%\\-]* from tracked non-test files under cmd/aether, internal/cli, internal/localops, internal/macinstall, internal/selfupdate, scripts/install.sh, scripts/install.ps1, docs/ (minus docs/plans) and desktop/, excluding Go import paths, test files, testdata, research and node_modules: 670 distinct tokens, each with a count and first file:line. Most docs tokens belong to the server, edge, session, connector and dashboard areas and were left to those inventories. I then grepped the client Go packages (cmd/aether, internal/cli, localops, localgw, syncd, overlay, selfupdate, macinstall, envname, edge/proto) for string literals and AETHER_ names to catch names the docs never print, which found internal/overlay (live sync), absent from client-user.json and the other area files. I read docs/install.md client sections (files table, uninstall blocks, Windows notes) against the records and read scripts/install.sh and install.ps1 name uses. I then spot-checked 8 first-collector records line by line (aether binary, config directory, AETHER_BIN, AETHER_SHELL_EXE and QUITS, AETHER_PACKAGED and RESOLV_CONF, AETHER_KEEP_OLD, daemon names, temp names) plus the twin claim for the config directory; defined_at lines and readers held except the temp-name record. Everything else on the token list is covered by an existing record, by another area's file (desktop-phone-syncd, edge, git, server-data, sessions-containers, releases-updater) or is a PowerShell function name or other source-only identifier already grouped under the cmd/aether and Go identifiers record."
+}

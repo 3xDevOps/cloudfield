@@ -1,0 +1,9 @@
+--- aether-vm-b7-x.service
+2026-12-03T05:38:45.875702+00:00 Stopping aether-vm-b7-x.service - /var/lib/aether/spike-bin/aether-server vm-monitor /var/lib/aether/spike-host/vm/b7-x...
+2026-12-03T05:38:45.924290+00:00 aether-vm-b7-x.service: Deactivated successfully.
+2026-12-03T05:38:45.924468+00:00 Stopped aether-vm-b7-x.service - /var/lib/aether/spike-bin/aether-server vm-monitor /var/lib/aether/spike-host/vm/b7-x.
+2026-12-03T05:38:45.924632+00:00 aether-vm-b7-x.service: Consumed 1.523s CPU time, 163.8M memory peak, 0B memory swap peak.
+--- spike-host
+2026-12-03T05:36:34.843417+00:00 time=2026-12-03T05:36:34.843Z level=WARN msg="spike-host: no heartbeat answer for the grace period; freezing the group and closing the link" silent=1m11.933234793s
+2026-12-03T05:36:34.843862+00:00 time=2026-12-03T05:36:34.843Z level=WARN msg="spike-host: link ended" error="read tcp <addr>:54620-><addr>:7422: use of closed network connection"
+2026-12-03T05:36:35.853220+00:00 time=2026-12-03T05:36:35.853Z level=INFO msg="spike-host: link up" primary=<addr>:7422

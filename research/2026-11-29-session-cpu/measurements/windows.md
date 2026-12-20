@@ -1,0 +1,39 @@
+label | start UTC | wall s | lowest MemAvailable MiB | drop MiB | VM not running s
+--- | --- | --- | --- | --- | ---
+pre-test-compile-norace-2 | 21:23:54 | 20 | 7662 | 304 | 0
+test-compile-norace-2 | 21:24:14 | 439 | 6350 | 1630 | 34
+pre-test-norace-3 | 21:31:33 | 20 | 7281 | 297 | 0
+test-norace-3 | 21:31:54 | 1144 | 7194 | 710 | 10
+pre-test-norace-p4-1 | 21:50:58 | 20 | 7476 | 300 | 0
+test-norace-p4-1 | 21:51:18 | 576 | 7191 | 738 | 0
+pre-test-norace-p4-2 | 22:00:54 | 20 | 7893 | -696 | 0
+test-norace-p4-2 | 22:01:14 | 668 | 7149 | 746 | 12
+pre-test-norace-p8-1 | 22:12:22 | 20 | 7928 | -720 | 0
+test-norace-p8-1 | 22:12:42 | 433 | 7028 | 900 | 0
+pre-web-install-2 | 22:19:54 | 20 | 7671 | -476 | 0
+web-install-2 | 22:20:15 | 4 | 7671 | 221 | 0
+pre-web-typecheck-3 | 22:20:19 | 20 | 7364 | 528 | 0
+web-typecheck-3 | 22:20:39 | 28 | 6439 | 1295 | 0
+pre-web-test-1 | 22:21:07 | 20 | 6864 | -425 | 0
+web-test-1 | 22:21:27 | 954 | 5249 | 2539 | 0
+pre-web-test-2 | 22:37:20 | 20 | 7446 | -291 | 0
+web-test-2 | 22:37:40 | 1056 | 5689 | 2142 | 0
+pre-test-compile-race-2 | 22:55:26 | 20 | 7577 | 162 | 0
+test-compile-race-2 | 22:55:46 | 421 | 6609 | 1225 | 0
+pre-test-race-p4-1 | 23:02:47 | 20 | 7484 | 161 | 0
+test-race-p4-1 | 23:03:07 | 1160 | 5065 | 2788 | 0
+pre-lint-1 | 23:22:28 | 20 | 7780 | -1731 | 0
+lint-1 | 23:22:48 | 450 | 6200 | 1580 | 0
+pre-web-build-2 | 23:30:18 | 20 | 7249 | -441 | 0
+web-build-2 | 23:30:38 | 50 | 6244 | 1242 | 0
+pre-coldbuild-gomaxprocs-1-retake | 23:31:28 | 20 | 7517 | -1273 | 0
+coldbuild-gomaxprocs-1-retake | 23:31:48 | 134 | 7082 | 644 | 0
+pre-coldbuild-gomaxprocs-8-retake | 23:34:02 | 20 | 7682 | -142 | 0
+coldbuild-gomaxprocs-8-retake | 23:34:22 | 146 | 6954 | 826 | 0
+pre-duty-50-3 | 23:36:48 | 20 | 7566 | -84 | 0
+duty-50-3 | 23:37:08 | 60 | 7739 | -95 | 0
+pre-test-race-2 | 23:38:12 | 20 | 7768 | 35 | 0
+test-race-2 | 23:38:32 | 1880 | 6212 | 1557 | 0
+agent-only-300 | 00:09:52 | 300 | 7642 | -1402 | 0
+
+outside any measurement: 10 s sampled, busy 1 s (8%), steal 0 s

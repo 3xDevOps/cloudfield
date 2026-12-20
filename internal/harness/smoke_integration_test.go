@@ -1,0 +1,359 @@
+//go:build integration
+
+package harness_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+)
+
+// Real-harness smoke tests: launch each shipped profile's actual CLI and
+// verify the argv Aether ships is still the argv that CLI accepts. Each is
+// gated on an env var naming an image, and there are two kinds:
+//
+//   - AETHER_SMOKE_IMAGE_<NAME> carries the CLI *and that harness's login
+//     state*, so the agent can be driven far enough to produce output. No
+//     public CI job has those credentials; run these by hand.
+//   - AETHER_SMOKE_IMAGE_<NAME>_NOLOGIN carries the CLI and nothing else.
+//     TestSmokeHeadlessNoLogin needs exactly that - it asserts the run dies
+//     of missing credentials rather than of argument parsing - so this is
+//     the one CI sets, from the image built by images/smoke/Dockerfile.
+//
+// Unset = skipped, so plain `make test-integration` on a Docker-only host
+// still passes. See docs/testing.md to run them locally.
+
+const smokeTask = "Reply with exactly the word pong and nothing else."
+
+// smokeImage resolves one gate variable. It returns false rather than
+// skipping so a caller can decide whether a missing image skips the whole
+// test: a parent whose every subtest skipped must report skipped, not the
+// PASS that hid this suite's absence from CI.
+func smokeImage(name, suffix string) (string, bool) {
+	img := os.Getenv("AETHER_SMOKE_IMAGE_" + strings.ToUpper(name) + suffix)
+	return img, img != ""
+}
+
+func requireSmokeImage(t *testing.T, name string) string {
+	t.Helper()
+	img, ok := smokeImage(name, "")
+	if !ok {
+		t.Skipf("AETHER_SMOKE_IMAGE_%s unset; real-harness smoke needs an image with the %s CLI and its login state", strings.ToUpper(name), name)
+	}
+	return img
+}
+
+// runSmoke launches argv in image on a TTY and returns the first chunk of
+// output, giving up once the output settles: a TUI never exits, so
+// quiescence is the only way back. A CLI that refuses its arguments has
+// already printed the refusal by then.
+func runSmoke(t *testing.T, image string, argv []string, env map[string]string) string {
+	t.Helper()
+	return smokeRun(t, image, argv, env, nil)
+}
+
+// smokeRun launches argv in image on a TTY. With done set it reads the
+// output until done reports it holds what the caller needs or the process
+// exits, and the container is destroyed either way. Stopping at quiescence
+// instead would end the read whenever an agent paused mid-answer for
+// longer than the quiet window.
+func smokeRun(t *testing.T, image string, argv []string, env map[string]string, done func(string) bool) string {
+	t.Helper()
+	d, err := runtime.NewDocker(runtime.WithLabels(map[string]string{"aether.test": t.Name()}))
+	if err != nil {
+		t.Fatalf("NewDocker: %v", err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	id, err := d.Create(ctx, runtime.Spec{
+		Name:    fmt.Sprintf("smoke-%s-%d", strings.ToLower(strings.ReplaceAll(t.Name(), "/", "-")), time.Now().UnixNano()),
+		Image:   image,
+		Env:     env,
+		Command: argv,
+		TTY:     true,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() {
+		dctx, dcancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer dcancel()
+		_ = d.Destroy(dctx, id)
+	})
+	att, err := d.Attach(ctx, id)
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	defer att.Close()
+	if err := d.Start(ctx, id); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	chunks := make(chan string, 64)
+	go func() {
+		defer close(chunks)
+		buf := make([]byte, 64<<10)
+		for {
+			n, err := att.Stdout().Read(buf)
+			if n > 0 {
+				chunks <- string(buf[:n])
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	out, err := collectOutput(ctx, chunks, done, 2*time.Minute, 2*time.Second)
+	if err != nil {
+		t.Fatalf("%v; output so far:\n%s", err, out)
+	}
+	return out
+}
+
+// collectOutput reads chunks until the run gives an answer: with done set,
+// until done matches or the stream closes; without it, until output has
+// settled for quietFor. firstOutput bounds the wait for anything at all.
+func collectOutput(ctx context.Context, chunks <-chan string, done func(string) bool, firstOutput, quietFor time.Duration) (string, error) {
+	var b strings.Builder
+	first := time.After(firstOutput)
+	for {
+		var quiet <-chan time.Time
+		if b.Len() > 0 && done == nil {
+			quiet = time.After(quietFor)
+		}
+		select {
+		case chunk, ok := <-chunks:
+			if !ok {
+				return b.String(), nil
+			}
+			// The first-output deadline has done its job; left armed it
+			// would kill a headless run that printed and then kept working
+			// past it.
+			first = nil
+			// Keep draining past the cap so a chatty agent still reaches
+			// its exit rather than stalling on a full pipe.
+			if b.Len() < 32<<10 {
+				b.WriteString(chunk)
+			}
+			if done != nil && done(b.String()) {
+				return b.String(), nil
+			}
+			if b.Len() >= 32<<10 && done == nil {
+				return b.String(), nil
+			}
+		case <-quiet:
+			return b.String(), nil
+		case <-first:
+			return b.String(), errors.New("no output before deadline")
+		case <-ctx.Done():
+			return b.String(), fmt.Errorf("run gave no answer: %w", ctx.Err())
+		}
+	}
+}
+
+// A headless run that prints and then works on past the first-output
+// deadline is healthy: the deadline bounds the wait for anything at all,
+// not the run. Leaving it armed failed TestSmokeHeadlessNoLogin on any
+// CLI that took more than two minutes to reach the provider.
+func TestCollectOutputClearsFirstDeadlineAfterOutput(t *testing.T) {
+	chunks := make(chan string, 1)
+	chunks <- "starting\n"
+	type result struct {
+		out string
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		out, err := collectOutput(t.Context(), chunks, func(string) bool { return false }, 50*time.Millisecond, time.Second)
+		done <- result{out, err}
+	}()
+
+	select {
+	case got := <-done:
+		t.Fatalf("collector stopped at the first-output deadline: %+v", got)
+	case <-time.After(500 * time.Millisecond):
+	}
+
+	close(chunks)
+	got := <-done
+	if got.err != nil || got.out != "starting\n" {
+		t.Fatalf("collector = %+v, want the chunk", got)
+	}
+}
+
+// opencode prints its proof and then works on against a hosted model that
+// can take longer than the test's deadline to answer.
+func TestCollectOutputStopsAtProofOnOpenStream(t *testing.T) {
+	chunks := make(chan string, 2)
+	chunks <- "\x1b[0m\r\n"
+	chunks <- "> build · big-pickle\r\n"
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	out, err := collectOutput(ctx, chunks, func(s string) bool { return strings.Contains(s, "> build") }, time.Second, time.Second)
+	if err != nil || !strings.Contains(out, "> build") {
+		t.Fatalf("collector = %q, %v; want the proof without waiting for the stream to close", out, err)
+	}
+}
+
+// argvRejections are the ways a CLI refuses the argv it was handed. An
+// unknown flag is only half of it: a parser also refuses a combination of
+// flags it understands individually, which is how Claude Code started
+// rejecting "--output-format stream-json" without "--verbose" and broke
+// every headless claude run. Three CLIs written in three languages phrase
+// this three ways and none of them promises to keep its wording, so the
+// list is broad on purpose: a phrasing added early costs nothing, and a
+// missing one costs a release.
+var argvRejections = []string{
+	"unknown option", "unknown flag", "unknown argument", "unknown command",
+	"unrecognized argument", "unrecognized option", "invalid option",
+	"unexpected argument", "no such option", "usage:",
+	"flag provided but not defined",
+	// A refused flag combination, which is how Claude Code broke every
+	// headless run, and how opencode says it: yargs prints its whole help
+	// table and no error sentence at all, so the help table is the error.
+	"requires --", "only works with --", "show help",
+}
+
+// noLoginProofs holds, per harness, output substrings any one of which
+// proves, with no credentials anywhere, that the CLI accepted the shipped
+// argv and got as far as real work. A refused command line shows none of
+// them. Claude Code and codex must authenticate, so being turned away by
+// the provider is the proof; codex 0.176 and later turn themselves away
+// first, with "Not logged in", once exec's command line is parsed and its
+// config loaded. opencode needs no login: it would run real
+// inference on its free hosted model, so the proof is the session header it
+// prints once the command is accepted and before that first model call.
+var noLoginProofs = map[string][]string{
+	"claude":   {"authentication_failed", "not logged in", "invalid api key"},
+	"codex":    {"401", "unauthorized", "not logged in"},
+	"opencode": {"> build"},
+}
+
+// assertArgvAccepted fails when the harness rejected its flags: every
+// shipped CLI prints a recognizable rejection and exits.
+func assertArgvAccepted(t *testing.T, name, mode, output string) {
+	t.Helper()
+	if output == "" {
+		t.Fatalf("%s %s: no output", name, mode)
+	}
+	lower := strings.ToLower(output)
+	for _, marker := range argvRejections {
+		if strings.Contains(lower, marker) {
+			t.Fatalf("%s %s: flags rejected:\n%s", name, mode, output)
+		}
+	}
+}
+
+func smokeBothModes(t *testing.T, name string, env map[string]string) {
+	image := requireSmokeImage(t, name)
+	p, ok := harness.Lookup(name)
+	if !ok {
+		t.Fatalf("Lookup(%q) missing", name)
+	}
+	t.Run("tui", func(t *testing.T) {
+		out := runSmoke(t, image, harness.Argv(p.TUIArgs, smokeTask, nil), env)
+		assertArgvAccepted(t, name, "tui", out)
+	})
+	t.Run("headless", func(t *testing.T) {
+		out := runSmoke(t, image, harness.Argv(p.HeadlessArgs, smokeTask, nil), env)
+		assertArgvAccepted(t, name, "headless", out)
+	})
+}
+
+// launchEnv is what the scheduler puts in every container regardless of
+// credentials: TERM and the harness's own launch requirements
+// (Profile.Env). Setting anything here that a real run does not get would
+// make these tests prove something about a container Aether never starts.
+func launchEnv(p harness.Profile) map[string]string {
+	env := map[string]string{"TERM": "xterm-256color"}
+	maps.Copy(env, p.Env)
+	return env
+}
+
+func passthroughEnv(p harness.Profile) map[string]string {
+	env := launchEnv(p)
+	for _, k := range p.EnvPassthrough {
+		if v := os.Getenv(k); v != "" {
+			env[k] = v
+		}
+	}
+	return env
+}
+
+func TestSmokeClaude(t *testing.T) {
+	p, _ := harness.Lookup("claude")
+	smokeBothModes(t, "claude", passthroughEnv(p))
+}
+
+func TestSmokeOpencode(t *testing.T) {
+	p, _ := harness.Lookup("opencode")
+	smokeBothModes(t, "opencode", passthroughEnv(p))
+}
+
+// Codex flags are verified independently of the shared harness: its
+// headless mode must emit JSON lines, pinning `exec --json`.
+func TestSmokeCodexFlags(t *testing.T) {
+	image := requireSmokeImage(t, "codex")
+	p, _ := harness.Lookup("codex")
+	env := passthroughEnv(p)
+
+	t.Run("tui", func(t *testing.T) {
+		out := runSmoke(t, image, harness.Argv(p.TUIArgs, smokeTask, nil), env)
+		assertArgvAccepted(t, "codex", "tui", out)
+	})
+	t.Run("headless-json", func(t *testing.T) {
+		out := runSmoke(t, image, harness.Argv(p.HeadlessArgs, smokeTask, nil), env)
+		assertArgvAccepted(t, "codex", "headless", out)
+		if !strings.Contains(out, "{") {
+			t.Fatalf("codex headless produced no JSON:\n%s", out)
+		}
+	})
+}
+
+// TestSmokeHeadlessNoLogin is the drift guard: it runs each shipped
+// headless argv against the current CLI with no credentials at all and
+// requires the run to fail for want of a login, never for want of a
+// parseable command line. A vendor tightening its parser fails here instead
+// of in every run.
+//
+// It is the one smoke test CI can run, because it is the one that needs no
+// login state; .github/workflows/ci.yml builds images/smoke/Dockerfile and
+// points the _NOLOGIN variables at it.
+func TestSmokeHeadlessNoLogin(t *testing.T) {
+	names := slices.Sorted(maps.Keys(noLoginProofs))
+	if !slices.ContainsFunc(names, func(n string) bool { _, ok := smokeImage(n, "_NOLOGIN"); return ok }) {
+		t.Skip("no AETHER_SMOKE_IMAGE_*_NOLOGIN set; the argv drift guard needs an image with the agent CLIs and no credentials (docs/testing.md)")
+	}
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) {
+			image, ok := smokeImage(name, "_NOLOGIN")
+			if !ok {
+				t.Skipf("AETHER_SMOKE_IMAGE_%s_NOLOGIN unset", strings.ToUpper(name))
+			}
+			p, found := harness.Lookup(name)
+			if !found {
+				t.Fatalf("Lookup(%q) missing", name)
+			}
+			proven := func(out string) bool {
+				lower := strings.ToLower(out)
+				return slices.ContainsFunc(noLoginProofs[name], func(m string) bool { return strings.Contains(lower, m) })
+			}
+			out := smokeRun(t, image, harness.Argv(p.HeadlessArgs, smokeTask, nil), launchEnv(p), proven)
+			assertArgvAccepted(t, name, "headless-no-login", out)
+			if !proven(out) {
+				t.Fatalf("%s headless with no login never got past its own argument parsing:\n%s", name, out)
+			}
+		})
+	}
+}

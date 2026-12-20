@@ -1,0 +1,40 @@
+{
+ "label": "web-install-2",
+ "command": [
+  "bun",
+  "install",
+  "--frozen-lockfile"
+ ],
+ "exit": 0,
+ "nproc": 1,
+ "env": {
+  "GOCACHE": "/aether-cache/go-build"
+ },
+ "wall_s": 4.5,
+ "user_s": 0.0,
+ "sys_s": 2.1,
+ "cpu_over_wall": 0.48,
+ "max_rss_mib": 16,
+ "machine_stat_delta_s": {
+  "user": 0.33,
+  "nice": 0.0,
+  "system": 2.23,
+  "idle": 0.0,
+  "iowait": 1.45,
+  "irq": 0.0,
+  "softirq": 0.0,
+  "steal": 0.69
+ },
+ "psi_cpu_delta_s": {
+  "some": 2.44,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 3.37,
+  "full": 1.46
+ },
+ "psi_memory_delta_s": {
+  "some": 0.05,
+  "full": 0.03
+ }
+}

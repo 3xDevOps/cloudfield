@@ -1,0 +1,14 @@
+log: v-storm-tmpfs-kill-1000-agent-b.edge.log
+servers enrolled (lines): 2021
+enrollments refused (lines): 569
+
+per minute: enrolled refused
+05:36 297 0
+05:37 706 33
+05:38 1018 536
+
+refusal reasons (server ids and addresses removed):
+    468 "relay: claim state of <id>: edgestore: enroll server: context deadline exceeded"
+     91 "relay: send to server <id>: failed to write msg: failed to write frame: failed to flush: write tcp <addr>: write: broken pipe"
+      6 "relay: claim state of <id>: edgestore: enroll server: database is locked (5) (SQLITE_BUSY)"
+      4 "relay: send to server <id>: failed to write msg: use of closed network connection"

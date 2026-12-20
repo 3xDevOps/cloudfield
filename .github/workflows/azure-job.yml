@@ -1,0 +1,144 @@
+name: Azure job
+
+# One Linux amd64 job on the organization's own Azure runners when the run
+# is trusted, and on a hosted runner otherwise. The azure-trusted runner
+# group accepts only jobs this file defines at main, so the rule for which
+# runs are trusted is the one below and a pull request cannot edit it: a
+# job that names the group anywhere else, or calls a copy of this file, is
+# never given a runner. Trusted is a push to main, a merge queue entry (a
+# maintainer queued it), a manual run and a pull request from a branch of
+# this repository. A pull request from a fork runs on a hosted runner.
+# Every runner is a virtual machine that runs one job and is deleted; it
+# holds no secret and no cloud identity.
+#
+# The repository variable AZURE_RUNNERS turns the runners on ("true"). Any
+# other value sends every job to hosted runners, so the pool can be taken
+# down without a commit. A caller cannot pass env, so `run` names every
+# variable it needs; the one this file sets for it is GH_TOKEN, when the
+# caller asks with `gh-token`. `size` picks the pool: a job that does not get faster
+# with more CPUs costs a quarter as much on 4 as on 16. There are pools of
+# 4, 8 and 16; a job that named a size no pool has would wait a day for a
+# runner, so any other number is rounded down to one of them.
+# AZURE_HOSTED_GROUPS names groups of jobs to keep on hosted runners all the
+# same: jobs that are no faster on Azure stay there while hosted runners
+# start them at once, and move by an edit of the variable when they do not.
+on:
+  workflow_call:
+    inputs:
+      run:
+        description: The job's commands, run with bash from the repository root
+        type: string
+        required: true
+      timeout:
+        description: The job's timeout in minutes
+        type: number
+        default: 30
+      free-disk:
+        description: Whether a hosted runner must delete unused toolchains first; an Azure runner has the room
+        type: boolean
+        default: false
+      size:
+        description: CPUs of the Azure runner, 4, 8 or 16 (another number gets the largest of those it reaches, or 4); a hosted runner has what it has
+        type: number
+        default: 4
+      group:
+        description: A name the repository variable AZURE_HOSTED_GROUPS can list (names separated by commas, no spaces) to keep this job on hosted runners while the Azure runners are on
+        type: string
+        default: ''
+      go-cache:
+        description: The compiler cache lane to restore (.github/actions/go-cache), native or the lane of a job that builds differently, such as lint
+        type: string
+        default: native
+      node:
+        description: Whether the job needs Node 22 and bun; bun's install cache is restored on a hosted runner, and an Azure runner has none saved
+        type: boolean
+        default: false
+      docker-cache:
+        description: Whether `run` builds images with docker buildx and the Actions cache (type=gha), which it can read and, on main, write
+        type: boolean
+        default: false
+      gh-token:
+        description: Whether `run` gets the job's read-only token as GH_TOKEN, for gh commands that read public data without the anonymous rate limit
+        type: boolean
+        default: false
+      artifact-name:
+        description: The name of an artifact to upload after `run`, whether it passed or failed; empty uploads nothing. It must be the only artifact of that name in the run, so a matrix job puts its matrix value in it
+        type: string
+        default: ''
+      artifact-path:
+        description: The paths the artifact holds, one a line, from the repository root; required with artifact-name
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  job:
+    name: run
+    runs-on: >-
+      ${{ (vars.AZURE_RUNNERS == 'true' &&
+          (inputs.group == '' || !contains(format(',{0},', vars.AZURE_HOSTED_GROUPS), format(',{0},', inputs.group))) && (
+            (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+            github.event_name == 'merge_group' ||
+            github.event_name == 'workflow_dispatch' ||
+            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)))
+          && fromJSON(format('{{"group":"azure-trusted","labels":["azure-linux-{0}"]}}',
+               (inputs.size >= 16 && 16) || (inputs.size >= 8 && 8) || 4)) || 'ubuntu-latest' }}
+    timeout-minutes: ${{ inputs.timeout }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/free-disk
+        if: ${{ inputs.free-disk && runner.environment == 'github-hosted' }}
+        with:
+          mode: start
+      - uses: ./.github/actions/docker-mirror
+        if: ${{ runner.environment == 'github-hosted' }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: ./.github/actions/go-cache
+        with:
+          mode: restore
+          variant: ${{ inputs.go-cache }}
+      - uses: actions/setup-node@v4
+        if: ${{ inputs.node }}
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+        if: ${{ inputs.node }}
+        with:
+          bun-version-file: web/.bun-version
+          no-cache: true
+      - uses: ./.github/actions/bun-cache
+        if: ${{ inputs.node }}
+        with:
+          mode: restore
+      - uses: docker/setup-buildx-action@v3
+        if: ${{ inputs.docker-cache }}
+        with:
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      # Gives `run` the address and token of the Actions cache, which only
+      # an action's own process is handed.
+      - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+        if: ${{ inputs.docker-cache }}
+      - uses: ./.github/actions/free-disk
+        if: ${{ inputs.free-disk && runner.environment == 'github-hosted' }}
+        with:
+          mode: finish
+      - name: Run
+        env:
+          GH_TOKEN: ${{ inputs.gh-token && github.token || '' }}
+        run: ${{ inputs.run }}
+      # Not on a cancelled job, which may have written half a report.
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.artifact-name != '' && (success() || failure()) }}
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ inputs.artifact-path }}
+          retention-days: 7

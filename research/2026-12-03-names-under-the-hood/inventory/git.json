@@ -1,0 +1,578 @@
+[
+  {
+    "name": "aether (the git remote in a linked client clone)",
+    "kind": "other",
+    "members": [
+      "remote.aether.url",
+      "remote.aether.fetch (+refs/heads/*:refs/remotes/aether/*)",
+      "remote.aether.pushurl (read, never written)",
+      "branch.<name>.remote = aether (written by git push -u and git branch --track)",
+      "\"remote\":\"aether\" in the /local/v1 link.repo and repo.push answers"
+    ],
+    "defined_at": [
+      "internal/localops/link.go:179 (git remote add aether), :180-181 (set-url when it exists)",
+      "internal/localops/push.go:83 (git push -u aether), :141 and :197 (has no aether remote yet), :146 (remote get-url --push aether), :158 (--all)",
+      "internal/localops/pull.go:84 (remoteExists \"aether\"), :81 :94 :97 (aether/<branch>), :248 (fetch refspec into refs/remotes/aether/)",
+      "internal/localops/compare.go:80 (fetch aether), :176 (ls-remote --heads aether)",
+      "internal/localops/link.go:205 :213 (MoveRemote reads and rewrites the aether remote after an edge link change)",
+      "internal/localgw/local.go:497 and :645 (Remote: \"aether\" in JSON), :723 (error text 'the aether remote in <repo> points at ...')",
+      "cmd/aether/workspace_import.go:140 (error tells the person to run git config --unset-all remote.aether.pushurl)",
+      "cmd/aether/link.go:283 (prints 'git remote aether -> <url>'), cmd/aether/edge.go:88 (same line after moving)"
+    ],
+    "written_by": [
+      "cloudfield link --repo / cloudfield workspace import and the dashboard 'Add remote' button, through localops.GitRemote (internal/localops/link.go:174-194)",
+      "cloudfield edge link, through localops.MoveRemote (internal/localops/link.go:196-217)",
+      "git itself writes branch.<name>.remote = aether when push.go:83 runs with -u and when pull.go:94 runs git branch --track"
+    ],
+    "readers": [
+      {"program": "cloudfield / aether CLI and the local gateway (cloudfield gui): push, pull, compare, link, import, edge link", "evidence": "internal/localops/push.go:141,146,197; pull.go:84,248; compare.go:80,176; link.go:180", "can_follow_a_rename": "yes in a new release, but every call site above hard-codes the string; there is no fallback and no second name anywhere. Needs one constant plus 'accept the old name when the new one is missing' in AetherRemoteURL, AetherPushURLs, pushPreflight, remoteExists, pullFetch, compare, GitRemote and MoveRemote"},
+      {"program": "an old released CLI on the same machine (any release up to the one that changes this)", "evidence": "same code as above, compiled in; docs/plans/2026-11-15-cloudfield-rename.md:156 lists the remote as staying aether", "can_follow_a_rename": "no: a clone whose remote was renamed makes an old CLI answer 'has no aether remote yet' (push.go:198). Old and new CLI can share one clone because the CLI config dir is shared (internal/cli/config.go:210-228)"},
+      {"program": "the sync daemon (cloudfield daemon run), through syncd.Config.Remote", "evidence": "internal/syncd/syncd.go:140-143 (default \"aether\"), internal/syncd/git.go:18-21,50,68", "can_follow_a_rename": "yes for a new binary, but see the separate record for the daemon unit"},
+      {"program": "git itself, reading remote.aether.* and branch.<name>.remote in the clone's .git/config", "evidence": "experiment in /tmp: git remote rename aether cloudfield moved remote.*.url/fetch, branch.*.remote and refs/remotes/aether/* in one step (local git on this machine)", "can_follow_a_rename": "yes: git remote rename updates all three, so a migration can rename in each linked clone"},
+      {"program": "the dashboard", "evidence": "web/src/lib/types.ts:1922,2017 (remote: string, shown from the gateway's answer); copy that prints the name: web/src/routes/onboarding/repo-step.tsx:157,317, web/src/components/workspace-create.tsx:112, web/src/components/workspace-repository.tsx:60", "can_follow_a_rename": "yes, ships with the server binary"},
+      {"program": "a person's own scripts, git aliases, IDE git panels, CI jobs in the clone", "evidence": "not verified; docs/install.md:1511-1517 tells a person to run git remote remove aether and git branch --set-upstream-to=origin/main main", "can_follow_a_rename": "no: they live outside our code"}
+    ],
+    "already_has_cloudfield_twin": "none. The rename plan item 24 first said 'the cloudfield remote' (docs/plans/2026-11-15-cloudfield-rename.md:1259-1260) and as built (#1024) kept the remote aether (same file :1268-1272). grep of internal/localops, internal/syncd, internal/localgw and cmd/aether finds no \"cloudfield\" remote name.",
+    "where_a_person_meets_it": "git remote -v in a linked clone prints a line starting with aether (derived from GitRemote, not run here); cloudfield link --repo and cloudfield edge link print 'git remote aether -> ssh://...'; the dashboard onboarding repo step and the workspace page show 'git push -u aether <branch>' and 'Linking adds an aether remote'; the install.md uninstall steps name it; git branch -vv shows [aether/<branch>] for pulled session branches.",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: person's git aliases, hooks, CI or backup scripts that fetch or push 'aether'. Documented by us: docs/install.md:1511-1517 (remove steps), docs/teams.md:325, docs/edge.md:449-451 (git push aether).",
+    "notes": "Migration: git remote rename aether cloudfield per clone is safe for git state (verified), and the CLI config already lists linked clones (internal/cli/config.go:55 LinkedRepos), so the CLI can do it on its own clones. The risk is an older CLI on the same machine that still expects aether; a second remote with the same URL would keep both working but doubles every fetch (plan item 24 rejected it: 'a second remote name would split every ...', same file :1270). The daemon unit may omit --remote (see daemon record). Persisted copies: .git/config of every linked clone, per-user config.json only stores paths."
+  },
+  {
+    "name": "refs/remotes/aether/<branch> and the shorthand aether/<branch>",
+    "kind": "ref",
+    "members": ["refs/remotes/aether/*", "aether/<branch> as git rev-parse shorthand", "the 'ref' field of the repo.pull answer"],
+    "defined_at": [
+      "internal/localops/pull.go:40 (PullResult.Ref), :228, :248 (fetch +refs/heads/<b>:refs/remotes/aether/<b>)",
+      "internal/localops/pull.go:81,94,97,144 (merge --ff-only aether/<branch>, branch --force <b> aether/<b>, text shown to the person)",
+      "internal/localops/compare.go:81,85,166,199 (compare refs and the line 'rebase onto aether/<branch> or merge it, then push')",
+      "internal/syncd/git.go:18-21 (run-branch refspecs into refs/remotes/<remote>/aether/run-* and /cloudfield/run-*)",
+      "web/src/routes/diff/review-commands.tsx:55-56 (git log --oneline aether/<branch>, git diff <base>...aether/<branch>), :62 (shows 'fetched <ref>')"
+    ],
+    "written_by": [
+      "git fetch run by localops.pullFetch (internal/localops/pull.go:248) and by the sync daemon (internal/syncd/git.go:50)"
+    ],
+    "readers": [
+      {"program": "CLI / gateway pull, land and compare", "evidence": "internal/localops/pull.go:228; compare.go:85,199", "can_follow_a_rename": "yes in a new release; it follows the remote name"},
+      {"program": "dashboard Review tab commands the person copies", "evidence": "web/src/routes/diff/review-commands.tsx:55-56", "can_follow_a_rename": "yes, but the printed command must match the clone's remote name"},
+      {"program": "a person's git commands and branch.<name>.merge tracking", "evidence": "not verified beyond the printed commands", "can_follow_a_rename": "git remote rename moves refs/remotes/aether/* (verified in /tmp experiment)"}
+    ],
+    "already_has_cloudfield_twin": "none for the remote-tracking namespace. The branch names inside it already accept both prefixes (aether/run-* and cloudfield/run-*), see the branch prefix record.",
+    "where_a_person_meets_it": "git branch -r lists aether/<branch>; the dashboard Review commands show 'git log --oneline aether/cloudfield/run-<task>-<id>' (the remote name followed by the branch); the pull result line 'fetched refs/remotes/aether/<branch>'; the compare answer 'rebase onto aether/<branch> or merge it, then push'.",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: scripts or IDE views that read refs/remotes/aether/*.",
+    "notes": "Follows the remote name one for one; do not migrate it separately. The doubled-looking 'aether/cloudfield/run-x' in the Review tab is remote name plus branch, not a bug."
+  },
+  {
+    "name": "aether (the SSH user in the git remote URL and in the saved link)",
+    "kind": "identifier",
+    "members": [
+      "ssh://aether@<host:port>/<workspace-id>.git",
+      "Config.User default in the CLI",
+      "link.apply and edge.link answers \"user\":\"aether\""
+    ],
+    "defined_at": [
+      "internal/cli/channel.go:334-338 (GitURL: empty user becomes \"aether\")",
+      "internal/cli/config.go:191 (Config.user default), internal/cli/link.go:149, internal/cli/edge.go:252, internal/cli/channel.go:336",
+      "internal/syncd/syncd.go:140 (daemon default user), cmd/aether/daemon.go:57 (--user default), internal/localops/daemon.go:46,86",
+      "docs/local-gateway.md:2318,2324 (the user field in documented answers)"
+    ],
+    "written_by": [
+      "cloudfield link, which builds the URL with cli.GitURL (cmd/aether/link.go around :264-283) and stores it in the clone's remote.aether.url"
+    ],
+    "readers": [
+      {"program": "the server's SSH daemon on a git push or fetch", "evidence": "internal/sshd/server.go:737-760 (directIdentity takes the member from the key's auth extensions; the user is parsed only for invite logins, and bootstrapKeyMember at :454-475 only logs it) and internal/sshd/session.go:147-170 (parseGitCommand reads only the command and workspace id)", "can_follow_a_rename": "yes for the server side: any user text is accepted for a known key (not tested live)"},
+      {"program": "git and ssh in the person's clone (the URL is stored in .git/config)", "evidence": "remote.aether.url written by GitRemote (internal/localops/link.go:179-181)", "can_follow_a_rename": "no for URLs already stored: they keep 'aether@'; the server does not need them changed"},
+      {"program": "an old server receiving a new client's user name", "evidence": "not verified", "can_follow_a_rename": "unknown"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "git remote -v and cloudfield link output show ssh://aether@<host>/<workspace>.git; ssh prompts do not show it for key auth; the local-gateway JSON shows \"user\":\"aether\".",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: ~/.ssh/config entries written by hand that name User aether for the server host.",
+    "notes": "The SSH user is the one name in the URL that no code matches against a stored value for enrolled keys, so a new default only changes new links. Edge links use a different user (the signed-in account, internal/edge/proto AccountUser) per internal/cli/edge.go:125, not this one. Daemon units written by an old binary omit --user when it is aether (internal/localops/daemon.go:46-48), so they follow whatever default the running binary has."
+  },
+  {
+    "name": "<server id>.edge.aether.invalid and core.sshCommand = <path to the aether binary> edge-ssh",
+    "kind": "hostname",
+    "members": [
+      "edgeDomain edge.aether.invalid (logical host in remote URLs of edge links)",
+      "core.sshCommand in the clone's .git/config",
+      "GIT_SSH_COMMAND set by localops and syncd"
+    ],
+    "defined_at": [
+      "internal/cli/edge.go:22 (edgeDomain), :32 (EdgeHost), :35-37 (ServerIDFromEdgeHost)",
+      "internal/cli/config.go:165-170 (GitHost returns the logical host when the link has a server id)",
+      "internal/cli/edgessh.go:83 (EdgeSSHCommand = shell-quoted binary path + \" edge-ssh\"), :95-104 (selfPath prefers the PATH entry named aether, :100), :119-132 (GitSSHEnv)",
+      "internal/localops/link.go:221-256 (gitSSHCommand sets core.sshCommand, never overwrites a user's value), :258-270 (aetherEdgeSSH recognises only binaries named aether or aether.exe)",
+      "internal/localops/push.go:165-177 (remoteEnv), internal/syncd/syncd.go:166 (GIT_SSH_COMMAND)",
+      "docs/edge.md:449 (says core.sshCommand is 'cloudfield edge-ssh'; the code writes the binary path)"
+    ],
+    "written_by": [
+      "cloudfield link --from-edge / --claim / join links and cloudfield edge link, through localops.GitRemote then gitSSHCommand (internal/localops/link.go:169-256)"
+    ],
+    "readers": [
+      {"program": "git in the person's clone, running core.sshCommand", "evidence": "link.go:250 writes it with git config --local core.sshCommand", "can_follow_a_rename": "no for existing clones: the stored path names the aether file, which the plan keeps as the real file forever (docs/plans/2026-11-15-cloudfield-rename.md Compatibility table, 'Binaries on a server or client')"},
+      {"program": "cloudfield edge-ssh (the ssh stand-in git runs)", "evidence": "internal/cli/edgessh.go:119-132 only acts when the URL host ends in the edgeDomain; ParseSSHArgs :39-70", "can_follow_a_rename": "a new domain would need the old one accepted, since remote URLs are stored in clones"},
+      {"program": "an old CLI after a downgrade", "evidence": "internal/cli/edge.go:22 compiled in", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "none for the host or the command value. The binary has a cloudfield symlink (internal/selfupdate/links.go:22) but selfPath looks up 'aether' on PATH first (edgessh.go:100), so the stored command still names aether.",
+    "where_a_person_meets_it": "git remote -v on an edge-linked clone shows ssh://aether@<server id>.edge.aether.invalid/<workspace>.git; git config core.sshCommand shows '<path>/aether edge-ssh'; cloudfield link prints 'git core.sshCommand -> ...' (link.go:254); docs/edge.md:449.",
+    "class_guess": "c (cannot change without becoming a different thing): the host is a logical name inside stored URLs and must keep resolving in old CLIs; the command value names the always-present aether file",
+    "third_party_tooling": "plausible, not verified: person's own core.sshCommand (the code refuses to overwrite and prints the line to add, link.go:240-246); ssh config aliases that wrap edge-ssh.",
+    "notes": "Persisted in every edge-linked clone's .git/config (URL and command). A new edgeDomain would need ServerIDFromEdgeHost to accept both. aetherEdgeSSH (link.go:269) would need to accept a cloudfield-named binary if a future selfPath returned one."
+  },
+  {
+    "name": "sync daemon defaults: --remote aether, --user aether, --base main",
+    "kind": "other",
+    "members": ["--remote default", "--user default", "the omitted-when-default rule in the rendered unit"],
+    "defined_at": [
+      "cmd/aether/daemon.go:57 (--user default \"aether\"), :59 (--remote default \"aether\")",
+      "internal/syncd/syncd.go:140-143 (Config.User and Config.Remote fallbacks)",
+      "internal/localops/daemon.go:46-51 (flags omitted from the unit when they equal \"aether\"), :86 (InstallDaemon forces User and Remote to aether)"
+    ],
+    "written_by": ["cloudfield daemon install and the gateway's daemon.install, which write a user service unit under the person's home (internal/localops/daemon.go:63-80)"],
+    "readers": [
+      {"program": "the installed user service (systemd --user, launchd or Windows task) that runs <exe> daemon run", "evidence": "internal/localops/daemon.go:30-60 builds the argv; defaults are not written into it", "can_follow_a_rename": "no for already-installed units: they carry no --remote, so they pick up whatever default the binary has after an update"},
+      {"program": "the daemon itself, fetching and pushing against that remote", "evidence": "internal/syncd/git.go:50,68", "can_follow_a_rename": "yes in the binary"}
+    ],
+    "already_has_cloudfield_twin": "none. The service names are aether-daemon / com.aether.daemon (internal/localops/desktop_handoff.go:35 daemonTask) and are in the plan's keep list.",
+    "where_a_person_meets_it": "cloudfield daemon run --help shows the flag defaults; the daemon prints 'aether daemon: syncing <repo> with <server> (remote \"aether\")' (cmd/aether/daemon.go:109); the unit file in the home shows the argv.",
+    "class_guess": "b (only programs), except the printed line",
+    "third_party_tooling": "plausible, not verified: a person's own unit or launch script that passes --remote aether.",
+    "notes": "ORDERING HAZARD for a remote rename: a unit installed by an old binary omits --remote because it equals the default. If the default becomes cloudfield while clones keep aether (or the other way round), the unchanged unit starts fetching a remote that does not exist in that clone. Any migration must rewrite or reinstall units in the same step as the clone's remote."
+  },
+  {
+    "name": "refs/aether/* inside a run's diff-snapshot store (<data-dir>/checkouts/<run-id>.diffsnap)",
+    "kind": "ref",
+    "members": [
+      "refs/aether/base",
+      "refs/aether/latest",
+      "refs/aether/previous",
+      "refs/aether/upstream",
+      "refs/aether/published",
+      "refs/aether/history/<tree>",
+      "refs/aether/inflight/parent",
+      "refs/aether/inflight/tree",
+      "refs/aether/inflight/upstream"
+    ],
+    "defined_at": [
+      "internal/gitengine/snapshot_retention.go:17-21 (published, history/, inflight/*), :38 (base), :126 (latest), :511",
+      "internal/gitengine/snapshot.go:441 (inflight/), :476 (base), :511 (previous)",
+      "internal/gitengine/upstream_base.go:11 (upstream), :67",
+      "internal/gitengine/patch.go:274,337,348,354 (base, latest, previous)",
+      "internal/gitengine/vm_objects.go:122, vm_recorded.go:27,38, vm_watch.go:92 (base)"
+    ],
+    "written_by": ["the server's gitengine, with git update-ref on the bare store (snapshotStoreSuffix \".diffsnap\", internal/gitengine/snapshot.go:26)"],
+    "readers": [
+      {"program": "the server (diff snapshots, retention, patch and history reads)", "evidence": "the files above", "can_follow_a_rename": "only with a migration of every existing store: these refs are the retention roots, and git gc/prune keeps objects only by refs; a reader that does not know the old names would treat the old history as unreachable"},
+      {"program": "an old server binary that returns after a failed update trial", "evidence": "docs/plans/2026-11-15-cloudfield-rename.md Compatibility table, 'Server unit' row", "can_follow_a_rename": "no"},
+      {"program": "a person or support engineer running git for-each-ref in the store", "evidence": "docs/failure-handling.md:1905 and docs/vm-guest.md:884 name refs/aether/sessions/<run-id> for admins", "can_follow_a_rename": "no (their commands)"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found in the product screens. An admin sees them only by running git for-each-ref in <data-dir>/checkouts/<run-id>.diffsnap on the server host.",
+    "class_guess": "b (only programs)",
+    "third_party_tooling": "plausible, not verified: admin backup or gc scripts over the data directory.",
+    "notes": "Persisted in every existing store on disk. The server code that prunes (snapshot_retention.go:189,361 for-each-ref refs/aether/) would also keep a second namespace only if updated to list both. Stores are removed with their session, so old names fade over time; a live migration would need a ref copy per store under the snapshot lock."
+  },
+  {
+    "name": "refs/aether/* in a workspace bare repository (<data-dir>/repos/<workspace-id>.git) and the hide policy transfer.hideRefs = refs/aether",
+    "kind": "ref",
+    "members": [
+      "refs/aether/evidence/<packet-id>",
+      "refs/aether/mirror/<generation>/accepted and /candidate",
+      "refs/aether/incoming/<32 hex>",
+      "refs/aether/spare/<run-id>",
+      "refs/aether/sessions/<run-id>",
+      "transfer.hideRefs = refs/aether (git config of the bare repo)"
+    ],
+    "defined_at": [
+      "internal/gitengine/evidence.go:21 (evidenceRefRoot), :395",
+      "internal/gitengine/mirror.go:133 (mirrorRefPrefix), :498-501 (mirrorRefs), :508 (incoming)",
+      "internal/gitengine/spare.go:15 (spareRefRoot)",
+      "internal/gitengine/snapshot_retention.go:170 (historyPinRoot), :197, :405",
+      "internal/gitengine/engine.go:341-349 (hideRefs check is an exact match on the string refs/aether, then git config --add transfer.hideRefs refs/aether)",
+      "internal/gitengine/engine.go:308-312 (update hook rejects writes to refs/aether/*)"
+    ],
+    "written_by": ["the server (gitengine), through git update-ref in the bare repo; configureWorkspaceRepo on every transport touch (engine.go:329-352)"],
+    "readers": [
+      {"program": "the server (evidence, mirror refresh, spare sessions, history pins)", "evidence": "files above", "can_follow_a_rename": "only with a migration of the refs in each repo"},
+      {"program": "git upload-pack / receive-pack, through transfer.hideRefs", "evidence": "engine.go:343-349; spare.go:12 says 'upload-pack hides refs/aether'", "can_follow_a_rename": "a new namespace must be hidden first: an older server that touches the repo only checks for the exact string refs/aether and would not add a hide for a new namespace, exposing it to clients"},
+      {"program": "the update hook in the same repo", "evidence": "engine.go:307-312", "can_follow_a_rename": "the hook is rewritten when the workspace is touched (engine.go:353-379), so a new server rolls out hook text itself; an old server rolling back rewrites the old text"},
+      {"program": "a person who clones or fetches", "evidence": "hidden, they should see nothing", "can_follow_a_rename": "n/a"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "not through git fetch or clone (refs are hidden). Docs name them: docs/enhanced-sessions.md:219 (refs/aether/spare/<session-id>), docs/failure-handling.md:1905 and docs/vm-guest.md:884 (refs/aether/sessions/<run-id>). A client push to refs/aether/* is refused with 'aether: rejected write to protected ref ...' (see the hook record).",
+    "class_guess": "b (only programs)",
+    "third_party_tooling": "plausible, not verified: server-side git commands an admin runs in repos/.",
+    "notes": "Persisted in each repository. Evidence refs and mirror generations are long lived (evidence prune is deferred and marked by a file, see its record); mirror refs hold the durable generation counter. Keep the hide policy for the old namespace forever; add the new one in the same release that creates it, and only create it after every server that can see the repo hides it."
+  },
+  {
+    "name": "aether.base, aether.branch, aether.workspace (git config in each run checkout)",
+    "kind": "git-config",
+    "members": ["aether.base (fork-point sha)", "aether.branch (run branch name)", "aether.workspace (owning workspace id)"],
+    "defined_at": [
+      "internal/gitengine/checkout.go:23-25 (cfgBase, cfgBranch, cfgWorkspace), :197-206 (written at checkout creation)",
+      "internal/guest/helper/git_linux.go:317-319 (the VM guest writes the same three keys on first boot)",
+      "docs/vm-guest.md:808, docs/local-gateway.md:2008 (docs name aether.base)"
+    ],
+    "written_by": ["server gitengine at checkout creation (Docker sessions); the guest helper inside the VM image (VM sessions)"],
+    "readers": [
+      {"program": "the server", "evidence": "internal/gitengine/checkout.go:17-21 comment: 'the server never reads run identity back from them'; grep finds no reader in non-test code (git grep -n 'aether\\.(base|branch|workspace)' outside checkout.go and git_linux.go)", "can_follow_a_rename": "nothing to follow"},
+      {"program": "agents and people running git config inside a session", "evidence": "not verified; the keys sit in .git/config under the agent's control", "can_follow_a_rename": "no"},
+      {"program": "the VM guest helper in an already-built VM image", "evidence": "internal/guest/helper/git_linux.go:317-319 write-only", "can_follow_a_rename": "images keep the old writer until rebuilt"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "git config --list or cat .git/config inside a session's terminal shows an [aether] section with base, branch and workspace.",
+    "class_guess": "b (only programs); a only for someone who reads .git/config",
+    "third_party_tooling": "plausible, not verified: a person's or agent's scripts that read aether.base to find the fork point; docs/local-gateway.md:2008 mentions it in prose.",
+    "notes": "Write-only on our side, so renaming needs no reader fallback, but existing checkouts keep the old section; the authoritative identity is the sidecar <data-dir>/checkouts/<run-id>.json (checkout.go:27-37), not these keys."
+  },
+  {
+    "name": "aether.mirror.base, aether.mirror.generation, aether.mirror.active-generation (git config in a workspace bare repo)",
+    "kind": "git-config",
+    "members": ["aether.mirror.base", "aether.mirror.generation (durable high-water mark)", "aether.mirror.active-generation"],
+    "defined_at": [
+      "internal/gitengine/mirror.go:130-132",
+      "internal/gitengine/engine.go:313 (the update hook reads aether.mirror.base with git config --local --get)"
+    ],
+    "written_by": ["server gitengine mirror refresh and adopt (internal/gitengine/mirror.go)"],
+    "readers": [
+      {"program": "the repo's own update hook, a shell script run by git receive-pack", "evidence": "engine.go:313-317", "can_follow_a_rename": "yes, because the hook is rewritten whenever the workspace is touched; but a hook already on disk cannot run a new key until a new server touches the repo"},
+      {"program": "the server mirror code", "evidence": "internal/gitengine/mirror.go (readers of mirrorBaseConfig etc.)", "can_follow_a_rename": "needs both keys read during the migration; the generation counter must never go backwards"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found. A person who pushes to the mirrored base sees the hook text 'aether: rejected write to protected ref <ref>: this mirrored base is owned by the upstream ...' (engine.go:315).",
+    "class_guess": "b (only programs)",
+    "third_party_tooling": "plausible, not verified: admin scripts that read the keys in repos/.",
+    "notes": "The high-water mark protects against replaying an older mirror generation; a rename must copy it first and never drop it. Only mirrored workspaces carry these keys."
+  },
+  {
+    "name": "aether/run- (legacy session branch prefix) beside cloudfield/run-",
+    "kind": "ref",
+    "members": ["refs/heads/aether/run-<task>-<id>", "refs/heads/cloudfield/run-<task>-<id>"],
+    "defined_at": [
+      "internal/gitengine/slug.go:59-62 (runBranchPrefix, legacyRunBranchPrefix), :64-66 (isRunBranch accepts both)",
+      "internal/gitengine/checkout.go:236-239 and :264-270 (runPrefix: a workspace with a branch named cloudfield keeps aether/run- for new sessions)",
+      "internal/gitengine/engine.go:318 (update hook case matches both prefixes)",
+      "internal/syncd/git.go:20 (daemon fetches both prefixes)",
+      "internal/gitengine/vm.go:144 (isRunBranch), internal/domain/domain.go:941 (comment)"
+    ],
+    "written_by": ["server gitengine reserveRunRef/uniqueRunBranch (new sessions get cloudfield/run-; aether/run- only in a workspace that has a branch named cloudfield)"],
+    "readers": [
+      {"program": "server hook, gitengine, sync daemon", "evidence": "slug.go:64-66; engine.go:318; syncd/git.go:20", "can_follow_a_rename": "yes, both prefixes are already accepted everywhere found"},
+      {"program": "old released CLI and old daemon", "evidence": "plan: an old daemon fetches aether/run-* only (docs/plans/2026-11-15-cloudfield-rename.md:1264-1266)", "can_follow_a_rename": "no; they do not fetch cloudfield/run-* until updated"},
+      {"program": "GitHub pull requests, the branch published to the publish destination", "evidence": "not verified; PublishRunBranch pushes the branch under its stored name (runs.branch holds it)", "can_follow_a_rename": "no for open pull requests: the head branch name is theirs"},
+      {"program": "a person's scripts, CI branch filters", "evidence": "docs/install.md:1514 tells people to delete 'cloudfield/run-*' and 'aether/run-*'", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "yes: cloudfield/run- (slug.go:60) for all new sessions; both accepted in slug.go:65, engine.go:318, syncd/git.go:20",
+    "where_a_person_meets_it": "git branch -a and the dashboard session branch name show aether/run-<task>-<id> for sessions created before the rename and for a workspace whose repository has a branch named cloudfield; docs/README.md:27, docs/teams.md:333, docs/quickstart.md:486.",
+    "class_guess": "a (a person meets it), already migrated for new sessions",
+    "third_party_tooling": "documented by us: docs/install.md:1514 (git branch -D ... 'aether/run-*'), docs/teams.md:333.",
+    "notes": "Stored branch names persist in the database (runs.branch) and in bare repos; they are not renamed. The cloudfield-branch workspace case exists only because git cannot hold refs/heads/cloudfield and cloudfield/run-*; that fallback is the one live source of new aether/run- branches."
+  },
+  {
+    "name": "hooks/update in every workspace bare repository (run-branch protection hook) and its messages",
+    "kind": "file",
+    "members": [
+      "<data-dir>/repos/<workspace-id>.git/hooks/update",
+      "message 'aether: rejected write to protected ref <ref>: mirror refs are owned by the Cloudfield server'",
+      "message 'aether: rejected write to protected ref <ref>: this mirrored base is owned by the upstream; ...'",
+      "message 'aether: rejected non-fast-forward push to <ref>: session branches are owned by the Cloudfield server'"
+    ],
+    "defined_at": [
+      "internal/gitengine/engine.go:304-325 (updateHook text), :353-379 (compare and install by atomic rename)"
+    ],
+    "written_by": ["server gitengine configureWorkspaceRepo on every upload-pack / receive-pack (internal/gitengine/transport.go:61 calls it) and on workspace create"],
+    "readers": [
+      {"program": "git receive-pack on the server", "evidence": "update hooks fire under receive-pack (engine.go:300-302)", "can_follow_a_rename": "yes: the file is compared byte for byte and rewritten when it differs (engine.go:353-358, install :359-379)"},
+      {"program": "the person pushing, who reads the stderr text", "evidence": "text goes to stderr of the push (engine.go:309,315,323)", "can_follow_a_rename": "yes, text only"}
+    ],
+    "already_has_cloudfield_twin": "the hook comment already says 'Installed by Cloudfield'; the messages still start with 'aether:'",
+    "where_a_person_meets_it": "git push of a non-fast-forward to a session branch, or any write to refs/aether/*, prints 'aether: rejected non-fast-forward push to refs/heads/cloudfield/run-...: session branches are owned by the Cloudfield server' (remote: prefix added by git).",
+    "class_guess": "a (a person meets it) for the message prefix; the file name is fixed by git",
+    "third_party_tooling": "plausible, not verified: scripts that grep push output for 'aether: rejected'.",
+    "notes": "Not a rename problem for the file: its name is git's. Rollback hazard: an older server that touches a repo rewrites the old text, which may protect only aether/run-* (the older hook text is not in this tree; not verified)."
+  },
+  {
+    "name": "Cloudfield <aether@localhost> (committer and default author identity of server-made commits)",
+    "kind": "identifier",
+    "members": [
+      "user.name=Cloudfield, user.email=aether@localhost in commit -c flags",
+      "GIT_COMMITTER_EMAIL / GIT_AUTHOR_EMAIL=aether@localhost for commit-tree",
+      "author fallback when a run has no resolvable owner"
+    ],
+    "defined_at": [
+      "internal/gitengine/checkout.go:379 (CommitAll: -c user.name=Cloudfield -c user.email=aether@localhost)",
+      "internal/gitengine/files.go:775 (author fallback), :778, :780 (dashboard file save commit)",
+      "internal/gitengine/vm_commit.go:91 (name, email), :97 (committer env)",
+      "internal/gitengine/evidence.go:547,549 (evidence commits, author and committer)"
+    ],
+    "written_by": ["the server, in every commit it makes: end-of-session commit, stopped-session recovery, dashboard file edits, VM checkouts, evidence commits"],
+    "readers": [
+      {"program": "GitHub and any git host showing the pushed commits", "evidence": "the committer line lands in the commit object; the published branch contains these commits (PublishRunBranch, internal/scheduler/supervise.go:198); test expectation 'Cloudfield <aether@localhost> committed for ...' in internal/server/github_integration_test.go:442", "can_follow_a_rename": "no for commits already made or pushed (history is immutable)"},
+      {"program": "git log / blame / shortlog of anyone with the repository", "evidence": "git log --format='%cn <%ce>' in internal/gitengine/integration_test.go:275", "can_follow_a_rename": "no for existing commits; new commits can change"},
+      {"program": "any program that matches the address", "evidence": "git grep for aether@localhost outside tests finds only the writers above; no reader found", "can_follow_a_rename": "yes"}
+    ],
+    "already_has_cloudfield_twin": "the name already is Cloudfield; only the address says aether",
+    "where_a_person_meets_it": "git log --format='%cn <%ce>' on a session branch, GitHub's commit page ('Cloudfield committed for <member>'), git shortlog -sne.",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: .mailmap files, CODEOWNERS or bot rules that match the committer address; GitHub rulesets that allow committers by email.",
+    "notes": "Whether the signed commit shows Verified depends on the committer email being verified on the signer's account (docs/teams.md:586-588 for the member address); not verified for this one. Address is the same in five places, so one constant would change them together. Existing commits keep the old address forever."
+  },
+  {
+    "name": "<member-id>@aether.local (fallback git email of a member with no email set) and the Co-authored-by trailers that carry it",
+    "kind": "identifier",
+    "members": ["fallbackGitEmailDomain \"@aether.local\"", "Co-authored-by: <name> <member-id>@aether.local"],
+    "defined_at": [
+      "internal/domain/domain.go:766 (const), :773 (GitIdentity builds Email = member id + domain), :788 (Trailer)",
+      "internal/scheduler/scheduler.go:1270-1273 (the session container gets GIT_AUTHOR_* and GIT_COMMITTER_* from it)",
+      "internal/memberhome/signing.go:153-154 (user.name/user.email written to the member's ~/.gitconfig)",
+      "internal/scheduler/coauthors.go:140 (coAuthorTrailers), :195-220 (commitAll author)",
+      "docs/quickstart.md:200, docs/teams.md:586"
+    ],
+    "written_by": ["server, from the member row at launch and at github connect; signing.Service.Ensure and memberhome.ConfigureGit (internal/memberhome/signing.go:121-171)"],
+    "readers": [
+      {"program": "git and GitHub, reading the commit author/committer and trailers", "evidence": "docs/teams.md:586 'matches no GitHub account'", "can_follow_a_rename": "no for existing commits and ~/.gitconfig files in member homes; those keep the old address until the server rewrites them"},
+      {"program": "the container's agents (GIT_AUTHOR_EMAIL env, fixed at container creation)", "evidence": "internal/scheduler/scheduler.go:1272-1273; scheduler.go:552-554 (gitAuthorEmail persisted per run)", "can_follow_a_rename": "a running session keeps the old value until restarted"},
+      {"program": "attribution of co-authors in the scheduler", "evidence": "internal/scheduler/coauthors.go:381 compares against entry.gitAuthorEmail from the same identity, not against a literal domain", "can_follow_a_rename": "yes if both sides change together; a mismatch would credit the owner as co-author"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "cloudfield member git (shows 'git email  <id>@aether.local (fallback)', cmd/aether/membergit_test.go:25 shows the expected text); git log author of an agent's commits when no email was set; docs/quickstart.md:200.",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: .mailmap files or git host settings mapping the old address; docs/quickstart.md:200 and docs/teams.md:586 tell people the address.",
+    "notes": "Persisted three ways: commits already pushed, each member's ~/.gitconfig (rewritten only on github connect or signing migrate), and the run sidecar's GitAuthorEmail (internal/scheduler/state.go:643). The address is derived at read time from the member id, so a changed constant changes the identity of an ongoing member mid-history; two spellings would appear in one repository."
+  },
+  {
+    "name": "commit subject prefix 'aether: ' (and 'aether evidence <packet> for session <run>')",
+    "kind": "other",
+    "members": ["aether: <task> (completed or merged session)", "wip: <task> (any other end)", "aether evidence <packet-id> for session <run-id>"],
+    "defined_at": [
+      "internal/scheduler/supervise.go:187-189 (msg = \"aether: \")",
+      "internal/scheduler/evidence.go:217 (msg = \"aether: \" for a stopped VM's commit)",
+      "internal/scheduler/steer.go:1043 (msg = \"aether: \" for a closed TUI session)",
+      "internal/gitengine/evidence.go:552 (evidence commit message, never pushed: it sits under hidden refs/aether/evidence/)",
+      "docs/coordination.md:1605 (documents 'aether:' for success, 'wip:' for failure)"
+    ],
+    "written_by": ["the server, in the commit message of the end-of-session commit"],
+    "readers": [
+      {"program": "people and tools reading git log on the pushed branch and pull request titles built from it", "evidence": "the commit lands on the session branch, which is published (supervise.go:198)", "can_follow_a_rename": "no for commits made; new commits can change"},
+      {"program": "a program parsing the prefix", "evidence": "git grep for a HasPrefix on \"aether:\" or \"wip:\" in non-test code finds none", "can_follow_a_rename": "yes"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "git log --oneline on a finished session's branch shows 'aether: <task>'; GitHub commit list and the squash title of a pull request that was opened from it.",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified: commit-message linters (conventional commits) that reject the prefix; changelog scripts.",
+    "notes": "Prose, but an end-of-session commit message is a name in the sense that a person's tooling may match it. Three code sites must change together. The documented summary text uses the old prefix (docs/coordination.md:1605)."
+  },
+  {
+    "name": "~/.ssh/aether_signing, ~/.ssh/aether_signing.pub, key comment 'aether <member-id>', GitHub key title 'aether <member-id>', ~/.gitconfig.aether-tmp*",
+    "kind": "file",
+    "members": [
+      "<member home>/.ssh/aether_signing (legacy private key, deleted by Migrate)",
+      "<member home>/.ssh/aether_signing.pub (public key, still written)",
+      "public key comment: aether <member-id>",
+      "title of the signing key registered on GitHub: aether <member-id>",
+      "temporary .gitconfig.aether-tmp* files in the home during ConfigureGit",
+      "temp file aether-gitconfig-* in the server's temp dir"
+    ],
+    "defined_at": [
+      "internal/memberhome/signing.go:23-24 (signingKeyName, signingPubName), :27 (stagedGitConfigPrefix), :131 (aether-gitconfig-)",
+      "internal/signing/signing.go:300 (comment()), :79-81 and :175-178 (Ensure writes the .pub; Migrate)",
+      "internal/scheduler/github.go:209 (title := \"aether \" + member), :212 (gh ssh-key add .ssh/aether_signing.pub --type signing --title ...)",
+      "internal/memberhome/signing.go:155-157 (gpg.format ssh, user.signingkey key::<line>, commit.gpgsign true written to ~/.gitconfig)"
+    ],
+    "written_by": ["server, when a member connects GitHub (aether github connect) and at start-up for the one-time migration (signing.Migrate); gh ssh-key add runs in the member's environment container"],
+    "readers": [
+      {"program": "gh ssh-key add reading .ssh/aether_signing.pub inside the container", "evidence": "internal/scheduler/github.go:212", "can_follow_a_rename": "yes: the server writes and reads the path in the same release"},
+      {"program": "old .gitconfig files that name ~/.ssh/aether_signing", "evidence": "internal/signing/signing.go:233-235 ('a .gitconfig still naming ~/.ssh/aether_signing keeps signing, because ssh-keygen falls back to the .pub beside a missing key')", "can_follow_a_rename": "only if the .pub keeps its old name: a rename of the .pub would break signing in every home whose .gitconfig names the old path"},
+      {"program": "GitHub, showing the title in Settings > SSH and GPG keys", "evidence": "title passed at github.go:212", "can_follow_a_rename": "no for keys already registered (the person or a re-connect would have to change them)"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "GitHub account settings list a signing key titled 'aether <member-id>'; ls ~/.ssh in the environment terminal shows aether_signing.pub; git config user.signingkey shows key::<public key> with the comment 'aether <member-id>'.",
+    "class_guess": "a (a person meets it): the GitHub key title; b for the file names",
+    "third_party_tooling": "plausible, not verified: GitHub account audits and allowed-signers files that include the key comment; docs/security.md:626 names ~/.gitconfig contents.",
+    "notes": "Persisted in each member home and in GitHub. The private key now lives in the data dir (internal/signing/signing.go:175-180), the home keeps only the .pub. Rename of the .pub needs the .gitconfig user.signingkey value to be a literal key (it is: 'key::<line>'), so the path is not referenced by new configs, only by pre-migration ones."
+  },
+  {
+    "name": "aether-prepared (branch of a prepared VM checkout disk)",
+    "kind": "ref",
+    "members": ["refs/heads/aether-prepared", "preparedHead string 'ref: refs/heads/aether-prepared\\n' compared byte for byte"],
+    "defined_at": [
+      "internal/gitengine/vm.go:42 (PreparedBranch), :226 (git checkout -b aether-prepared)",
+      "internal/guest/helper/git_linux.go:40 (preparedHead), :294 (a checkout whose HEAD is not this string is left alone), :326 (branch -m aether-prepared <run branch>)",
+      "docs/vm-guest.md:750,808"
+    ],
+    "written_by": ["server when it prepares a checkout disk in advance (internal/gitengine/vm.go:219-230)"],
+    "readers": [
+      {"program": "the VM guest helper (runs inside the VM image, which carries its own copy of the code)", "evidence": "internal/guest/helper/git_linux.go:294", "can_follow_a_rename": "no for prepared disks already created and for VM images already built: they know only this name; a new name needs the helper to accept both"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found: the branch is renamed to the run branch on first boot, before any person works in the VM.",
+    "class_guess": "b (only programs)",
+    "third_party_tooling": "none found",
+    "notes": "Prepared disks persist on the host until used. Image and server versions can differ: a new helper must accept both heads; a new server must not prepare disks under a name an old image's helper ignores."
+  },
+  {
+    "name": ".git/index.aether, .aether-file-<random>, the '.aether-' path prefix skipped by the diff watch, and aether-* temp directories used around git",
+    "kind": "file",
+    "members": [
+      ".git/index.aether (staging name for the index in the VM guest helper)",
+      ".aether-file-<random> (temp file while the dashboard saves a file into a checkout)",
+      "any path part starting with .aether- is ignored by the diff watch",
+      "aether-patch-, aether-evidence-, aether-file-index-, aether-file-diff-, aether-signing-* (server temp dirs and files), /tmp/aether-runrepo-XXXXXXXXXX (inside session containers)"
+    ],
+    "defined_at": [
+      "internal/guest/helper/git_files_linux.go:161",
+      "internal/gitengine/files.go:666 (.aether-file-), :750 (aether-file-index-), :851 (aether-file-diff-)",
+      "internal/gitengine/diffwatch.go:318 (strings.HasPrefix(part, \".aether-\"))",
+      "internal/gitengine/patch.go:146, internal/gitengine/evidence.go:162, internal/gitengine/checkout.go:406",
+      "internal/runrepo/git.go:280,286 (aether-runrepo- directory name checked on return), :475, :482 (argv0 aether-runrepo)"
+    ],
+    "written_by": ["server and guest helper, short-lived"],
+    "readers": [
+      {"program": "the diff watch, which must skip .aether- paths", "evidence": "internal/gitengine/diffwatch.go:318", "can_follow_a_rename": "needs both prefixes while an old temp file may still exist; leftovers from a crashed save carry the old prefix"},
+      {"program": "runrepo validating the directory name it created", "evidence": "internal/runrepo/git.go:286", "can_follow_a_rename": "yes in one release (create and check in the same code)"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "a .aether-file-<random> left by a crash would show up in git status inside the session (untracked unless the watch's ignore shows it); otherwise no way found.",
+    "class_guess": "b (only programs)",
+    "third_party_tooling": "none found; a person's .gitignore could list .aether-* (plausible, not verified).",
+    "notes": "No .gitignore or .git/info/exclude entry is written by the server: grep finds only reads of info/exclude (internal/gitengine/safe_git.go:90-125) and no writer. The .aether- skip in the diff watch is the only reader tied to the file prefix."
+  },
+  {
+    "name": "aether-evidence-prune (marker file in a workspace bare repository)",
+    "kind": "file",
+    "members": ["<data-dir>/repos/<workspace-id>.git/aether-evidence-prune"],
+    "defined_at": [
+      "internal/gitengine/evidence.go:23-25 (evidencePrunePending), :265 (written), :300 (scanned at start), :389 (removed)"
+    ],
+    "written_by": ["server, when evidence refs were removed and a gc is pending"],
+    "readers": [
+      {"program": "the server after a restart (to finish the pending prune)", "evidence": "internal/gitengine/evidence.go:296-305", "can_follow_a_rename": "needs both names read at start so a pending prune across the upgrade is not lost"},
+      {"program": "an old server binary after a rollback", "evidence": "same code compiled in", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "no way found; an admin sees it listing the repository directory.",
+    "class_guess": "b (only programs)",
+    "third_party_tooling": "none found",
+    "notes": "Short-lived (a few minutes after evidence removal, evidencePruneDelay 30s); an empty file."
+  },
+  {
+    "name": "'aether:' prefix on git transfer errors printed to the client's stderr by the SSH server",
+    "kind": "context-string",
+    "members": [
+      "aether: <access error>",
+      "aether: workspace \"<id>\": <error>",
+      "aether: git <op>: <error>",
+      "aether: git <op>: <access-lost reason>"
+    ],
+    "defined_at": [
+      "internal/sshd/session.go:175, :189, :205, :273"
+    ],
+    "written_by": ["the server's sshd session handler, on stderr of the git-upload-pack / git-receive-pack channel"],
+    "readers": [
+      {"program": "the person running git fetch/push (git prints it with 'remote:' or as ssh stderr)", "evidence": "internal/sshd/session.go:171-206", "can_follow_a_rename": "yes, text only"},
+      {"program": "scripts matching it", "evidence": "not verified", "can_follow_a_rename": "no"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "a git push or fetch refused for access or an unknown workspace: 'aether: workspace \"<id>\": ...' (server error text).",
+    "class_guess": "a (a person meets it)",
+    "third_party_tooling": "plausible, not verified.",
+    "notes": "Same prefix is used for the hook messages (separate record) and by the CLI's own stderr lines (cmd/aether/main.go:27), so a rename is one coordinated copy change."
+  },
+  {
+    "name": "'aether mirror deploy key' (comment inside the generated mirror deploy private key)",
+    "kind": "other",
+    "defined_at": ["internal/mirror/keys.go:77 (ssh.MarshalPrivateKey(priv, \"aether mirror deploy key\"))"],
+    "written_by": ["server, when an admin configures a workspace mirror with auth deploy-key; file <data-dir>/mirrors/<workspace>/private_key.<generation> (docs/security.md:852)"],
+    "readers": [
+      {"program": "ssh/git using the key to fetch the upstream", "evidence": "internal/mirror/keys.go:60-100", "can_follow_a_rename": "yes: the comment is not matched by anything found"},
+      {"program": "an admin opening the private key file", "evidence": "docs/security.md:856 says the administrator can copy it", "can_follow_a_rename": "n/a"}
+    ],
+    "already_has_cloudfield_twin": "none",
+    "where_a_person_meets_it": "only inside the private key file on the server. The public key shown to the admin is written with MarshalAuthorizedKey and carries no comment (keys.go:75).",
+    "class_guess": "b (only programs)",
+    "third_party_tooling": "none found",
+    "notes": "Not worth migrating existing keys: a key's comment is part of the file and the key is generated once per generation."
+  },
+  {
+    "name": "/run/aether/co-authors (the file an agent reads before committing)",
+    "kind": "path",
+    "defined_at": [
+      "internal/coordtransport/paths.go:8 (MountDir /run/aether)",
+      "internal/coord/socket.go:35 (CoAuthorsName \"co-authors\")",
+      "internal/scheduler/coauthors.go:25 (coAuthorsPath), :30-36 (instruction text that names the path)",
+      "docs/teams.md:592 and docs/coordination.md:1148 (name the path)"
+    ],
+    "written_by": ["server scheduler (refreshCoAuthors), into the run's coordination directory mounted read-only in the container"],
+    "readers": [
+      {"program": "the agent in the session, following the instruction text to read the file before each commit", "evidence": "internal/scheduler/coauthors.go:30-36", "can_follow_a_rename": "the path is the in-container coordination mount, kept as /run/aether by the plan ('In-container paths /run/aether, /opt/aether, /aether-cache')"},
+      {"program": "agents running in older sessions that cached the instruction", "evidence": "the instruction is part of the launch prompt, fixed at launch", "can_follow_a_rename": "no for running sessions"}
+    ],
+    "already_has_cloudfield_twin": "none for this file. The coordination directory has the aether name (see the container-paths records of other areas).",
+    "where_a_person_meets_it": "the text of the agent's instructions and commit trailers; the docs name the path (docs/teams.md:592, docs/coordination.md:1148); a person sees the resulting Co-authored-by lines in git log.",
+    "class_guess": "b (only programs); the path is a fixed in-container mount",
+    "third_party_tooling": "plausible, not verified: team prompts or skills that tell an agent to read /run/aether/co-authors.",
+    "notes": "Cross-reference only: the mount itself belongs to the in-container paths owned by another area. Listed here because the file drives the commit trailers."
+  },
+  {
+    "name": "<data-dir>/repos/<workspace-id>.git, <data-dir>/checkouts/<run-id>/, <run-id>.json, <run-id>.diffsnap (server directories holding git data)",
+    "kind": "path",
+    "members": [
+      "repos/<workspace-id>.git (bare repository per workspace)",
+      "checkouts/<run-id> (the session's working tree, mounted into the container)",
+      "checkouts/<run-id>.json (runMeta sidecar: base, branch, base_branch, workspace)",
+      "checkouts/<run-id>.diffsnap (snapshot store)",
+      "mirrors/<workspace>/ (mirror deploy keys)"
+    ],
+    "defined_at": [
+      "internal/server/server.go:385-386 and :494 (ReposDir, CheckoutsDir under cfg.DataDir)",
+      "internal/gitengine/engine.go:54-55, :416 (repoPath: ReposDir/<ws>.git), :437 (checkoutPath)",
+      "internal/gitengine/snapshot.go:26 (.diffsnap), internal/gitengine/checkout.go:27-37 (<run>.json)"
+    ],
+    "written_by": ["server gitengine"],
+    "readers": [
+      {"program": "server, VM host (disks), Docker bind mounts of the checkout", "evidence": "internal/server/server.go:385-386; the data dir is /var/lib/aether (see inventory/server-data.json)", "can_follow_a_rename": "the leaf names contain no aether and need no change; only the parent /var/lib/aether does, covered in server-data.json"},
+      {"program": "database rows runs.worktree and run_repos.worktree, which store absolute checkout paths", "evidence": "see inventory/server-data.json notes", "can_follow_a_rename": "no without rewriting rows"}
+    ],
+    "already_has_cloudfield_twin": "none needed",
+    "where_a_person_meets_it": "an admin: ls /var/lib/aether/repos, df, backup jobs; the git remote URL names only the workspace id, not the path.",
+    "class_guess": "b (only programs); the aether part is the data directory",
+    "third_party_tooling": "plausible, not verified: backup jobs over /var/lib/aether/repos (docs/install.md backup sections, per server-data.json).",
+    "notes": "No directory or file name under these holds the word aether except the files listed in other records of this file (aether-evidence-prune, refs/aether inside the stores, the run-branch names). No git hook files other than hooks/update are installed, and no worktree directory has an aether name (the checkout is named by run id)."
+  },
+  {
+    "name": "Commands and copy around git that still print the old CLI name (aether link, aether workspace mirror adopt, git push -u aether)",
+    "kind": "other",
+    "members": [
+      "web/src/routes/onboarding/repo-step.tsx:157,317 ('aether link ...', 'git push -u aether <branch>')",
+      "web/src/components/workspace-create.tsx:112 ('aether link', 'aether workspace add', 'git push -u aether main')",
+      "web/src/components/workspace-repository.tsx:60 ('Linking adds an aether remote')",
+      "internal/domain/domain.go:612 (MirrorAdoptCommand prints 'aether workspace mirror adopt ...')",
+      "internal/localops/push.go:198 ('has no aether remote yet; ... aether link --repo')",
+      "cmd/aether/link.go:83 ('--repo' help: add the aether remote to), :236, :254 ('re-run aether link --repo')",
+      "cmd/aether/link.go:75-77 linkUsage lines 2-4 start with 'aether link' while line 1 says cloudfield",
+      "internal/localops/link.go:243-246 ('aether left it unchanged', 'aether edge-ssh')",
+      "internal/localgw/local.go:723 and internal/localgw/edge.go:460 (error text 'the aether remote ...')"
+    ],
+    "defined_at": [
+      "web/src/routes/onboarding/repo-step.tsx:157,317",
+      "web/src/components/workspace-create.tsx:112",
+      "web/src/components/workspace-repository.tsx:60",
+      "internal/domain/domain.go:612",
+      "internal/localops/push.go:198",
+      "cmd/aether/link.go:75-77,83,236,254",
+      "internal/localops/link.go:243-246",
+      "internal/localgw/local.go:723, internal/localgw/edge.go:460"
+    ],
+    "written_by": ["compiled into the dashboard and binaries"],
+    "readers": [
+      {"program": "the person who copies the command into a shell", "evidence": "the copyable blocks in repo-step.tsx and workspace-create.tsx", "can_follow_a_rename": "yes, copy text: the command 'aether' still works because the real binary keeps its name, so these are leftovers rather than breakage; only the remote name inside them must change together with the remote record"}
+    ],
+    "already_has_cloudfield_twin": "the cloudfield command exists as a symlink (internal/selfupdate/links.go:22), so 'cloudfield link ...' runs",
+    "where_a_person_meets_it": "dashboard onboarding 'Link a clone' step and workspace create dialog: a copyable block starting with 'aether link ...'; the workspace page text 'Linking adds an aether remote'; error lines in the CLI and gateway.",
+    "class_guess": "a (a person meets it): plain copy that a person sees, recorded as a leftover",
+    "third_party_tooling": "none",
+    "notes": "Out of git scope in strict terms (command name) but they sit beside the remote name and must change in the same pass. The remote name inside them is the real name, not prose."
+  }
+]

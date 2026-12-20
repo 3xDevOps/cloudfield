@@ -1,0 +1,72 @@
+floor 3208 MiB
+event    -24.0 s  MemTotal 32085 MiB, brake floor (the larger of 2 GiB and a tenth) 3208 MiB
+event    -21.6 s  launched V1 run-d1ctzak66s
+event    -17.0 s  launched V2 run-jr4gcwhvtx
+event    -14.1 s  launched V3 run-y64p25e04m
+event    -10.0 s  part 1: all three ticking
+event     +0.0 s  part 1: fill 11500 MiB in each VM
+event   +240.0 s  part 1: stop the fills
+event   +360.0 s  part 1: done
+event   +360.6 s  fill client V1 ended
+event   +360.8 s  fill client V2 ended
+event   +361.0 s  fill client V3 ended
+event   +382.7 s  launched W1 run-k8r76jf63w
+event   +385.5 s  launched W2 run-rg66hpy0fy
+event   +389.5 s  part 2: hog to 2184 MiB available
+event   +401.1 s  part 2: brake froze both units (or 120 s passed): W1=1 W2=1
+event   +404.1 s  part 2: froze the slice
+event   +409.1 s  part 2: hog released
+event   +469.1 s  part 2: before slice thaw W1=0/1 W2=0/1
+event   +469.2 s  part 2: thawed the slice
+event   +499.2 s  part 2: end W1=0/0 W2=0/0
+event   +501.7 s  run done
+part 1 (fill): lowest MemAvailable 2951 MiB at +290.9 s; 301.1 s under the floor; 3940 samples
+      -5.0 s  run-d1ctzak66s   0/0   (freeze flag/effective frozen) MemAvailable 28400 MiB
+      -5.0 s  run-gw74evssyw   0/0   (freeze flag/effective frozen) MemAvailable 28400 MiB
+      -5.0 s  run-jr4gcwhvtx   0/0   (freeze flag/effective frozen) MemAvailable 28400 MiB
+      -5.0 s  run-y64p25e04m   0/0   (freeze flag/effective frozen) MemAvailable 28400 MiB
+      -5.0 s  slice            slice=0 (freeze flag/effective frozen) MemAvailable 28400 MiB
+     +57.3 s  run-d1ctzak66s   1/1   (freeze flag/effective frozen) MemAvailable 3141 MiB
+     +57.3 s  run-gw74evssyw   1/1   (freeze flag/effective frozen) MemAvailable 3141 MiB
+     +57.3 s  run-jr4gcwhvtx   1/1   (freeze flag/effective frozen) MemAvailable 3141 MiB
+     +57.3 s  run-y64p25e04m   1/1   (freeze flag/effective frozen) MemAvailable 3141 MiB
+     +61.9 s  run-gw74evssyw   0/0   (freeze flag/effective frozen) MemAvailable 3203 MiB
+     +63.1 s  run-gw74evssyw   gone
+     +63.3 s  run-d1ctzak66s   0/0   (freeze flag/effective frozen) MemAvailable 3725 MiB
+     +63.8 s  run-y64p25e04m   0/0   (freeze flag/effective frozen) MemAvailable 3626 MiB
+     +64.3 s  run-jr4gcwhvtx   0/0   (freeze flag/effective frozen) MemAvailable 3467 MiB
+     +65.3 s  run-d1ctzak66s   1/1   (freeze flag/effective frozen) MemAvailable 3005 MiB
+     +65.3 s  run-jr4gcwhvtx   1/1   (freeze flag/effective frozen) MemAvailable 3005 MiB
+     +65.3 s  run-y64p25e04m   1/1   (freeze flag/effective frozen) MemAvailable 3005 MiB
+    +360.1 s  run-d1ctzak66s   0/0   (freeze flag/effective frozen) MemAvailable 3002 MiB
+    +360.2 s  run-jr4gcwhvtx   0/0   (freeze flag/effective frozen) MemAvailable 2997 MiB
+    +360.3 s  run-y64p25e04m   0/0   (freeze flag/effective frozen) MemAvailable 2998 MiB
+    +363.7 s  run-jr4gcwhvtx   gone
+    +363.8 s  run-d1ctzak66s   gone
+    +363.9 s  run-y64p25e04m   gone
+    +366.9 s  run-gw74evssyw   0/0   (freeze flag/effective frozen) MemAvailable 31010 MiB
+    +380.5 s  run-k8r76jf63w   0/0   (freeze flag/effective frozen) MemAvailable 30450 MiB
+    +382.8 s  run-rg66hpy0fy   0/0   (freeze flag/effective frozen) MemAvailable 29949 MiB
+part 2 (hog, slice): lowest MemAvailable 2232 MiB at +401.9 s; 9.0 s under the floor; 1097 samples
+    +389.5 s  run-gw74evssyw   0/0   (freeze flag/effective frozen) MemAvailable 29107 MiB
+    +389.5 s  run-k8r76jf63w   0/0   (freeze flag/effective frozen) MemAvailable 29107 MiB
+    +389.5 s  run-rg66hpy0fy   0/0   (freeze flag/effective frozen) MemAvailable 29107 MiB
+    +389.5 s  slice            slice=0 (freeze flag/effective frozen) MemAvailable 29107 MiB
+    +400.9 s  run-gw74evssyw   1/1   (freeze flag/effective frozen) MemAvailable 2239 MiB
+    +400.9 s  run-k8r76jf63w   1/1   (freeze flag/effective frozen) MemAvailable 2239 MiB
+    +400.9 s  run-rg66hpy0fy   1/1   (freeze flag/effective frozen) MemAvailable 2239 MiB
+    +401.9 s  run-rg66hpy0fy   0/0   (freeze flag/effective frozen) MemAvailable 2232 MiB
+    +403.3 s  run-rg66hpy0fy   gone
+    +404.2 s  slice            slice=1 (freeze flag/effective frozen) MemAvailable 2913 MiB
+    +406.9 s  run-k8r76jf63w   0/1   (freeze flag/effective frozen) MemAvailable 2905 MiB
+    +409.8 s  run-gw74evssyw   0/1   (freeze flag/effective frozen) MemAvailable 17703 MiB
+    +436.9 s  run-rg66hpy0fy   0/1   (freeze flag/effective frozen) MemAvailable 29840 MiB
+    +469.2 s  run-gw74evssyw   0/0   (freeze flag/effective frozen) MemAvailable 29812 MiB
+    +469.2 s  run-k8r76jf63w   0/0   (freeze flag/effective frozen) MemAvailable 29812 MiB
+    +469.2 s  run-rg66hpy0fy   0/0   (freeze flag/effective frozen) MemAvailable 29812 MiB
+    +469.2 s  slice            slice=0 (freeze flag/effective frozen) MemAvailable 29812 MiB
+    +470.7 s  run-k8r76jf63w   gone
+    +471.9 s  run-k8r76jf63w   0/0   (freeze flag/effective frozen) MemAvailable 29761 MiB
+control.log: 506 calls, slowest 0.130 s at +24.2 s, failed 0 []
+sshd.log: 521 calls, slowest 0.048 s at +5.2 s, failed 521 ['-24', '-23', '-22', '-21', '-20', '-19', '-18', '-17', '-16', '-15', '-14', '-13', '-12', '-11', '-10', '-9', '-8', '-7', '-6', '-5']
+kernel OOM lines: 0

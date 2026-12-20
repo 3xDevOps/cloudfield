@@ -1,0 +1,16 @@
+primary: 8 CPUs, 32855580 KiB
+=== delay 0 ms each way; link round trip: {"error":"","ms":0.71}
+{"base":"2aa75a73de8fbac57a57aeee8bf4f5c26d6d85b2","ms":1326.316,"vm":"b5-git-0-1796275298"}
+before: MemoryCurrent=10600448 MemoryPeak=10731520 CPUUsageNSec=34028000 
+{"change_mib":"1024","head":"eef92fde54b7dbfb19bc5b9754760e1adc444ec0","index_pack_cpu_s":4.366243,"index_pack_error":"exit status 128","index_pack_out":"fatal: did not receive expected object 2aa75a73de8fbac57a57aeee8bf4f5c26d6d85b2","index_pack_s":4.366863453,"mib_per_s":160.50166037002725,"pack_bytes":1074069619,"primary_cpu_s":5.047175,"primary_peak_rss_kib":42676,"seconds":6.381944008,"vm":"b5-git-0-1796275298"}
+after: MemoryCurrent=18530304 MemoryPeak=1095684096 CPUUsageNSec=9470518000  VmHWM:	 42676 kB VmRSS:	 36080 kB 
+=== delay 5 ms each way; link round trip: {"error":"","ms":10.91}
+{"base":"2aa75a73de8fbac57a57aeee8bf4f5c26d6d85b2","ms":851.852,"vm":"b5-git-5-1796275352"}
+before: MemoryCurrent=18178048 MemoryPeak=1095684096 CPUUsageNSec=9472996000 
+{"change_mib":"1024","head":"2c83b849ebf667a986bec8b896ef3d137fc75a0c","index_pack_cpu_s":4.449566,"index_pack_error":"exit status 128","index_pack_out":"fatal: did not receive expected object 2aa75a73de8fbac57a57aeee8bf4f5c26d6d85b2","index_pack_s":4.450214538,"mib_per_s":147.01232086911972,"pack_bytes":1074069618,"primary_cpu_s":4.573733,"primary_peak_rss_kib":42676,"seconds":6.967528998,"vm":"b5-git-5-1796275352"}
+after: MemoryCurrent=20533248 MemoryPeak=1095684096 CPUUsageNSec=18509888000  VmHWM:	 42676 kB VmRSS:	 37924 kB 
+=== delay 20 ms each way; link round trip: {"error":"","ms":40.836}
+{"base":"2aa75a73de8fbac57a57aeee8bf4f5c26d6d85b2","ms":920.218,"vm":"b5-git-20-1796275406"}
+before: MemoryCurrent=20537344 MemoryPeak=1095684096 CPUUsageNSec=18512804000 
+{"change_mib":"1024","head":"7a52929c9bbaf295ffb92fe6f0b2492ff0840f61","index_pack_cpu_s":4.443078,"index_pack_error":"exit status 128","index_pack_out":"fatal: did not receive expected object 2aa75a73de8fbac57a57aeee8bf4f5c26d6d85b2","index_pack_s":4.443644239,"mib_per_s":44.87270722004593,"pack_bytes":1074069616,"primary_cpu_s":4.790272,"primary_peak_rss_kib":42816,"seconds":22.827073967,"vm":"b5-git-20-1796275406"}
+after: MemoryCurrent=21286912 MemoryPeak=1095909376 CPUUsageNSec=27759884000  VmHWM:	 42816 kB VmRSS:	 38588 kB 

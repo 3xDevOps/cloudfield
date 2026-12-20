@@ -1,0 +1,14 @@
+bind /tmp/nuh/installed/data/scratch/run-<id> -> /tmp
+bind /tmp/nuh/installed/data/sign/<hash> -> /run/aether-signing
+bind /tmp/nuh/installed/data/runtime/bin/aether-server-<hash> -> /usr/local/bin/aether-internal
+bind /tmp/nuh/installed/data/coord/run-<id> -> /run/aether
+bind /tmp/nuh/installed/data/runtime/bin/aether-server-<hash> -> /usr/local/bin/sudo
+bind /tmp/nuh/installed/data/homes/mem-<id> -> /root
+volume /var/lib/docker/volumes/aether-home-<hash>/_data -> /root/.gemini/oauth_creds.json
+bind /tmp/nuh/installed/data/home-caches/mem-<id>/runs/data -> /aether-cache
+bind /tmp/nuh/installed/data/runtime/bin/aether-server-<hash> -> /opt/aether/aether-server
+bind /tmp/nuh/installed/data/runtime/bin/aether-server-<hash> -> /usr/local/bin/cloudfield-internal
+bind /tmp/nuh/installed/data/checkouts/run-<id> -> /workspace
+volume /var/lib/docker/volumes/aether-home-<hash>/_data -> /root/.claude/.credentials.json
+volume /var/lib/docker/volumes/aether-home-<hash>/_data -> /root/.claude/.claude.json
+

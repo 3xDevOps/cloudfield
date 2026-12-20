@@ -1,0 +1,8 @@
+exec: uid=1000(ubuntu) gid=1000(ubuntu) groups=1000(ubuntu)
+exec Name:	grep
+exec Uid:	1000	1000	1000	1000
+exec NoNewPrivs:	1
+pid1 Name:	init
+pid1 Uid:	0	0	0	0
+bash: line 1: kill: (1) - Operation not permitted
+kill -0 1 exit=1

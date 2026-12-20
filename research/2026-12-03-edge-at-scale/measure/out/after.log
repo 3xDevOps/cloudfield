@@ -1,0 +1,16 @@
+== cpu -name cpu-plain-1core-quiet -procs 1 -cpus 0 -conns 1,8,64 -gib 8 -runs 3 -data-root /dev/shm
+== cpu -name cpu-plain-1core-1k-quiet -procs 1 -cpus 0 -conns 8 -gib 1 -chunk 1024 -runs 3 -data-root /dev/shm
+== cpu -name cpu-tls-1core-quiet -tls -procs 1 -cpus 0 -conns 8 -gib 4 -runs 3 -data-root /dev/shm
+== relay -name regional-plain-1core-quiet -procs 1 -cpus 0 -conns 0 -cpuconns 8 -gib 8 -runs 3
+== setup -name setup-tmpfs-1core-quiet -procs 1 -cpus 0 -n 3000 -conc 1,8,32 -runs 3 -data-root /dev/shm
+== setup -name setup-tls-tmpfs-1core-quiet -tls -procs 1 -cpus 0 -n 2000 -conc 8 -runs 3 -data-root /dev/shm
+== enroll -name enroll-tmpfs-1core-quiet -procs 1 -cpus 0 -n 5000 -runs 3 -data-root /dev/shm
+== enroll -name enroll-tls-tmpfs-1core-quiet -tls -procs 1 -cpus 0 -n 5000 -runs 3 -data-root /dev/shm
+== db -name db-quiet -rows 2000 -ops 500 -runs 3 -sustain 5s
+== setup -name setup-ext4-quiet -n 300 -conc 1,8,32 -runs 3
+== enroll -name enroll-ext4-quiet -n 1000 -conc 256 -runs 3
+== signin -accounts 1000,10000,100000,1000000 -data-root /dev/shm
+== idle -name idle-alone -steps 10000 -runs 2 -data-root /dev/shm
+== splice -name splice-alone -conns 1000 -runs 2 -data-root /dev/shm
+== real -steps 1000,5000,10000 -data-root /dev/shm
+== done

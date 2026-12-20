@@ -1,0 +1,6 @@
+{
+ "profile": "c",
+ "case": "idle",
+ "run": 1,
+ "rate_mbit": 5.0
+}

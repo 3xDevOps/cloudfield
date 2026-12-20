@@ -1,0 +1,21 @@
+Dec 03 04:05:46 <host> systemd[1]: Stopping aether-server.service - Aether agent development server...
+Dec 03 04:05:47 <host> aether-server[192618]: 2026/12/03 04:05:47 INFO connection closed run=run-prfbth6hnj cause="peer connection closed"
+Dec 03 04:05:47 <host> aether-server[192618]: 2026/12/03 04:05:47 INFO connection closed run=run-27sczxqy46 cause="peer connection closed"
+Dec 03 04:05:47 <host> systemd[1]: aether-server.service: Deactivated successfully.
+Dec 03 04:05:47 <host> systemd[1]: Stopped aether-server.service - Aether agent development server.
+Dec 03 04:05:47 <host> systemd[1]: aether-server.service: Consumed 16.923s CPU time.
+Dec 03 04:05:47 <host> systemd[1]: Started aether-server.service - Aether agent development server.
+Dec 03 04:05:47 <host> aether-server[218376]: aether-server dev (unknown) serving SSH on :2222 (data dir /var/lib/aether) from /etc/aether/server.conf
+Dec 03 04:05:47 <host> aether-server[218376]: 2026/12/03 04:05:47 WARN vm runtime: build the browser's disk image=aether/browser:test error="runtime: save image aether/browser:test: Error response from daemon: No such image: aether/browser:test"
+Dec 03 04:05:47 <host> aether-server[218376]: 2026/12/03 04:05:47 INFO scheduler: recovery: reconnecting sessions sessions=4 at_once=4
+Dec 03 04:05:47 <host> aether-server[218376]: 2026/12/03 04:05:47 INFO scheduler: recovery: session started run=run-prfbth6hnj
+Dec 03 04:05:47 <host> aether-server[218376]: 2026/12/03 04:05:47 INFO scheduler: recovery: session started run=run-khz43k6q6b
+Dec 03 04:05:47 <host> aether-server[218376]: 2026/12/03 04:05:47 INFO scheduler: recovery: session started run=run-27sczxqy46
+Dec 03 04:05:47 <host> aether-server[218376]: 2026/12/03 04:05:47 INFO scheduler: recovery: session started run=run-rzq00e5kd7
+Dec 03 04:05:47 <host> aether-server[218376]: 2026/12/03 04:05:47 INFO scheduler: recovery: session done run=run-rzq00e5kd7 took=50ms
+Dec 03 04:05:47 <host> aether-server[218376]: 2026/12/03 04:05:47 INFO scheduler: recovery: session done run=run-khz43k6q6b took=81ms
+Dec 03 04:05:48 <host> aether-server[218376]: 2026/12/03 04:05:48 INFO scheduler: recovery: session done run=run-27sczxqy46 took=786ms
+Dec 03 04:05:48 <host> aether-server[218376]: 2026/12/03 04:05:48 INFO scheduler: recovery: session done run=run-prfbth6hnj took=843ms
+Dec 03 04:05:48 <host> aether-server[218376]: 2026/12/03 04:05:48 INFO scheduler: recovery: sessions done sessions=4 took=843ms
+Dec 03 04:08:23 <host> aether-server[218376]: 2026/12/03 04:08:23 INFO connection closed run=run-prfbth6hnj cause="peer connection closed"
+Dec 03 04:08:24 <host> aether-server[218376]: 2026/12/03 04:08:24 WARN scheduler: end the background run's container run=run-prfbth6hnj code=1 stderr="/bin/sh: 1: kill: Operation not permitted\n\n" error=<nil>

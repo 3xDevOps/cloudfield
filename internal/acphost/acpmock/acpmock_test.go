@@ -1,0 +1,397 @@
+package acpmock
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestCancelRightAfterPromptEndsTheWaitTurn(t *testing.T) {
+	fix, err := Load("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentIn, hostOut := io.Pipe()
+	hostIn, agentOut := io.Pipe()
+	go New(fix).Serve(agentIn, agentOut)
+	t.Cleanup(func() { _ = hostOut.Close(); _ = hostIn.Close() })
+	replies := bufio.NewScanner(hostIn)
+	for id := 1; id <= 200; id++ {
+		turn := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"session/prompt","params":{"sessionId":"s","prompt":[{"type":"text","text":%q}]}}`+"\n"+
+			`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s"}}`+"\n", id, PromptWait)
+		go func() { _, _ = io.WriteString(hostOut, turn) }()
+		got := make(chan string, 1)
+		go func() {
+			replies.Scan()
+			got <- replies.Text()
+		}()
+		select {
+		case reply := <-got:
+			if !strings.Contains(reply, `"stopReason":"cancelled"`) {
+				t.Fatalf("turn %d: reply %s, want stopReason cancelled", id, reply)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("turn %d: the cancel sent right after the prompt did not end the turn", id)
+		}
+	}
+}
+
+// runPrompt opens a session with meta, sends prompt, and returns the agent's
+// lines through the end of the turn plus every line that followed within
+// wait.
+func runPrompt(t *testing.T, meta, prompt string, wait time.Duration) (inTurn, after []string) {
+	t.Helper()
+	fix, err := Load("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentIn, hostOut := io.Pipe()
+	hostIn, agentOut := io.Pipe()
+	go New(fix).Serve(agentIn, agentOut)
+	t.Cleanup(func() { _ = hostOut.Close(); _ = hostIn.Close() })
+	lines := make(chan string, 64)
+	go func() {
+		scan := bufio.NewScanner(hostIn)
+		for scan.Scan() {
+			lines <- scan.Text()
+		}
+		close(lines)
+	}()
+	send := func(line string) { go func() { _, _ = io.WriteString(hostOut, line+"\n") }() }
+	send(fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/","mcpServers":[]%s}}`, meta))
+	nextLine(t, lines)
+	send(fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":%q,"prompt":[{"type":"text","text":%q}]}}`, fix.SessionID(), prompt))
+	for {
+		line := nextLine(t, lines)
+		inTurn = append(inTurn, line)
+		if strings.Contains(line, `"stopReason"`) {
+			break
+		}
+	}
+	timeout := time.After(wait)
+	for {
+		select {
+		case line, ok := <-lines:
+			if !ok {
+				return inTurn, after
+			}
+			after = append(after, line)
+		case <-timeout:
+			return inTurn, after
+		}
+	}
+}
+
+const askForFrames = `,"_meta":{"claudeCode":{"emitRawSDKMessages":[{"type":"system","subtype":"background_tasks_changed"}]}}`
+
+func TestPromptBackgroundRunsAFollowUpAfterTheTurn(t *testing.T) {
+	delay := BackgroundDelay
+	BackgroundDelay = 50 * time.Millisecond
+	t.Cleanup(func() { BackgroundDelay = delay })
+	inTurn, after := runPrompt(t, askForFrames, PromptBackground, 400*time.Millisecond)
+	turn, followUp := strings.Join(inTurn, "\n"), strings.Join(after, "\n")
+	if !strings.Contains(turn, `"_claude/sdkMessage"`) || !strings.Contains(turn, `"task_id":"`+BackgroundTaskID+`"`) || !strings.Contains(inTurn[len(inTurn)-1], `"stopReason":"end_turn"`) {
+		t.Fatalf("turn output:\n%s", turn)
+	}
+	for _, want := range []string{`"subtype":"task_notification"`, `"subtype":"task_updated"`, "background done", `"_claude/origin":{"kind":"task-notification"}`} {
+		if !strings.Contains(followUp, want) {
+			t.Fatalf("follow-up lacks %s:\n%s", want, followUp)
+		}
+	}
+}
+
+func TestPromptBackgroundSendsNoFramesUnlessAsked(t *testing.T) {
+	delay := BackgroundDelay
+	BackgroundDelay = 50 * time.Millisecond
+	t.Cleanup(func() { BackgroundDelay = delay })
+	inTurn, after := runPrompt(t, "", PromptBackground, 400*time.Millisecond)
+	all := strings.Join(append(inTurn, after...), "\n")
+	if strings.Contains(all, "_claude/sdkMessage") || !strings.Contains(all, "background done") {
+		t.Fatalf("output:\n%s", all)
+	}
+}
+
+func TestPromptDevServerNeverEnds(t *testing.T) {
+	inTurn, after := runPrompt(t, askForFrames, PromptDevServer, 300*time.Millisecond)
+	turn := strings.Join(inTurn, "\n")
+	if !strings.Contains(turn, `"task_type":"local_bash"`) || len(after) != 0 {
+		t.Fatalf("turn output:\n%s\nafter it: %v", turn, after)
+	}
+}
+
+func TestPromptHoldKeepsTheWorkflowLiveUntilRelease(t *testing.T) {
+	delay := BackgroundDelay
+	BackgroundDelay = 50 * time.Millisecond
+	t.Cleanup(func() { BackgroundDelay = delay })
+	fix, err := Load("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentIn, hostOut := io.Pipe()
+	hostIn, agentOut := io.Pipe()
+	go New(fix).Serve(agentIn, agentOut)
+	t.Cleanup(func() { _ = hostOut.Close(); _ = hostIn.Close() })
+	lines := make(chan string, 64)
+	go func() {
+		scan := bufio.NewScanner(hostIn)
+		for scan.Scan() {
+			lines <- scan.Text()
+		}
+		close(lines)
+	}()
+	send := func(line string) { go func() { _, _ = io.WriteString(hostOut, line+"\n") }() }
+	send(fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/","mcpServers":[]%s}}`, askForFrames))
+	nextLine(t, lines)
+	prompt := func(id int, text string) []string {
+		send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"session/prompt","params":{"sessionId":%q,"prompt":[{"type":"text","text":%q}]}}`, id, fix.SessionID(), text))
+		var got []string
+		for {
+			line := nextLine(t, lines)
+			got = append(got, line)
+			if strings.Contains(line, `"stopReason"`) {
+				return got
+			}
+		}
+	}
+	held := `"task_id":"` + HeldTaskID + `"`
+
+	if turn := strings.Join(prompt(2, PromptHold), "\n"); !strings.Contains(turn, held) || !strings.Contains(turn, `"tasks":[{`) {
+		t.Fatalf("hold turn does not list %s as live:\n%s", HeldTaskID, turn)
+	}
+	select {
+	case line := <-lines:
+		t.Fatalf("held task changed without a release: %s", line)
+	case <-time.After(4 * BackgroundDelay):
+	}
+
+	release := strings.Join(prompt(3, PromptRelease), "\n")
+	if strings.Contains(release, `"subtype":"task_notification"`) {
+		t.Fatalf("task ended inside the release turn:\n%s", release)
+	}
+	var after []string
+	timeout := time.After(time.Second)
+	for !strings.Contains(strings.Join(after, "\n"), "background done") {
+		select {
+		case line := <-lines:
+			after = append(after, line)
+		case <-timeout:
+			t.Fatalf("no follow-up after release:\n%s", strings.Join(after, "\n"))
+		}
+	}
+	if end := strings.Join(after, "\n"); !strings.Contains(end, `"subtype":"task_notification"`) || !strings.Contains(end, held) {
+		t.Fatalf("release did not end %s:\n%s", HeldTaskID, end)
+	}
+}
+
+func nextLine(t *testing.T, lines <-chan string) string {
+	t.Helper()
+	select {
+	case l, ok := <-lines:
+		if !ok {
+			t.Fatal("agent output ended")
+		}
+		return l
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for agent output")
+		return ""
+	}
+}
+
+// askDemo plays PromptDemoAsk wrapped in session instructions in a session
+// rooted at cwd, answers its permission request with option and returns the
+// agent's lines up to and including the request, and the lines after it.
+func askDemo(t *testing.T, cwd, option string) (before, after []string) {
+	t.Helper()
+	fix, err := Load("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentIn, hostOut := io.Pipe()
+	hostIn, agentOut := io.Pipe()
+	go New(fix).Serve(agentIn, agentOut)
+	t.Cleanup(func() { _ = hostOut.Close(); _ = hostIn.Close() })
+	lines := make(chan string, 64)
+	go func() {
+		scan := bufio.NewScanner(hostIn)
+		for scan.Scan() {
+			lines <- scan.Text()
+		}
+		close(lines)
+	}()
+	send := func(line string) { go func() { _, _ = io.WriteString(hostOut, line+"\n") }() }
+	send(fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":%q,"mcpServers":[]}}`, cwd))
+	nextLine(t, lines)
+	send(fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":%q,"prompt":[{"type":"text","text":%q}]}}`,
+		fix.SessionID(), PromptDemoAsk+"\n\nYou are a Cloudfield session."))
+	for {
+		line := nextLine(t, lines)
+		before = append(before, line)
+		if !strings.Contains(line, `"method":"session/request_permission"`) {
+			continue
+		}
+		var req struct {
+			ID json.RawMessage `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(line), &req); err != nil {
+			t.Fatal(err)
+		}
+		outcome := fmt.Sprintf(`{"outcome":"selected","optionId":%q}`, option)
+		if option == "cancelled" {
+			outcome = `{"outcome":"cancelled"}`
+		}
+		send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"outcome":%s}}`, req.ID, outcome))
+		break
+	}
+	for {
+		line := nextLine(t, lines)
+		after = append(after, line)
+		if strings.Contains(line, `"stopReason"`) {
+			return before, after
+		}
+	}
+}
+
+type askLine struct {
+	Method string
+	Kind   string
+	ID     string
+	Status string
+	Title  string
+	Stop   string
+	Plan   []string
+}
+
+func parseAskLines(lines []string) []askLine {
+	var out []askLine
+	for _, line := range lines {
+		var msg struct {
+			Method string `json:"method"`
+			Result struct {
+				Stop string `json:"stopReason"`
+			} `json:"result"`
+			Params struct {
+				ToolCall struct {
+					ID string `json:"toolCallId"`
+				} `json:"toolCall"`
+				Update struct {
+					Kind   string `json:"sessionUpdate"`
+					ID     string `json:"toolCallId"`
+					Status string `json:"status"`
+					Title  string `json:"title"`
+					Plan   []struct {
+						Content string `json:"content"`
+					} `json:"entries"`
+				} `json:"update"`
+			} `json:"params"`
+		}
+		if json.Unmarshal([]byte(line), &msg) != nil {
+			continue
+		}
+		u := msg.Params.Update
+		l := askLine{Method: msg.Method, Kind: u.Kind, ID: u.ID, Status: u.Status, Title: u.Title, Stop: msg.Result.Stop}
+		for _, e := range u.Plan {
+			l.Plan = append(l.Plan, e.Content)
+		}
+		if msg.Method == "session/request_permission" {
+			l.ID = msg.Params.ToolCall.ID
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+func finishedBeforeText(t *testing.T, lines []askLine) {
+	t.Helper()
+	open := map[string]bool{}
+	for _, l := range lines {
+		switch {
+		case l.Method == "session/request_permission":
+			open[l.ID] = true
+		case l.Kind == "tool_call" || l.Kind == "tool_call_update":
+			open[l.ID] = l.Status != "completed" && l.Status != "failed"
+		case l.Kind == "agent_message_chunk":
+			for id, running := range open {
+				if running {
+					t.Fatalf("text started while tool call %s was unfinished", id)
+				}
+			}
+		}
+	}
+}
+
+func TestPromptDemoAskEditsThenRunsTheTestsOnlyWhenAllowed(t *testing.T) {
+	cwd := t.TempDir()
+	before, after := askDemo(t, cwd, "allow")
+	var plan []string
+	reads := map[string]string{}
+	var edited bool
+	for _, l := range parseAskLines(before) {
+		switch {
+		case l.Kind == "plan" && plan == nil:
+			plan = l.Plan
+		case l.Kind == "tool_call" && strings.HasPrefix(l.ID, "demo-read-"):
+			reads[l.ID] = l.Title
+		case l.ID == "demo-edit" && l.Status == "completed":
+			edited = true
+		case l.ID == "demo-test" && l.Method != "session/request_permission":
+			t.Fatalf("npm test was reported before Allow: %+v", l)
+		}
+	}
+	if want := []string{"Read the billing module", "Round totals to cents", "Run the tests"}; strings.Join(plan, "|") != strings.Join(want, "|") {
+		t.Fatalf("plan = %v, want %v", plan, want)
+	}
+	if reads["demo-read-1"] != "Read src/billing.js" || reads["demo-read-2"] != "Read test/billing.test.js" || !edited {
+		t.Fatalf("before the request: reads %v, edited %v", reads, edited)
+	}
+	ran := strings.Join(after, "\n")
+	if !strings.Contains(ran, "ok 1 - total adds two amounts") || !strings.Contains(ran, "passes") {
+		t.Fatalf("after allow:\n%s", ran)
+	}
+	if got, err := os.ReadFile(filepath.Join(cwd, "src", "billing.js")); err != nil || string(got) != demoNewBilling {
+		t.Fatalf("src/billing.js = %q, %v", got, err)
+	}
+	finishedBeforeText(t, parseAskLines(append(before, after...)))
+}
+
+func TestPromptDemoAskFailsTheCommandWhenRejected(t *testing.T) {
+	cwd := t.TempDir()
+	before, after := askDemo(t, cwd, "reject")
+	out := strings.Join(after, "\n")
+	if strings.Contains(out, "ok 1 - total adds two amounts") || !strings.Contains(out, "the tests were not run") {
+		t.Fatalf("after reject:\n%s", out)
+	}
+	var failed bool
+	for _, l := range parseAskLines(after) {
+		failed = failed || (l.ID == "demo-test" && l.Status == "failed")
+	}
+	if !failed {
+		t.Fatalf("the rejected npm test was not marked failed:\n%s", out)
+	}
+	finishedBeforeText(t, parseAskLines(append(before, after...)))
+	if got, err := os.ReadFile(filepath.Join(cwd, "src", "billing.js")); err != nil || string(got) != demoNewBilling {
+		t.Fatalf("the edit comes before the ask, so src/billing.js = %q, %v", got, err)
+	}
+}
+
+func TestPromptDemoAskEndsCancelledWhenInterrupted(t *testing.T) {
+	cwd := t.TempDir()
+	_, after := askDemo(t, cwd, "cancelled")
+	var stop string
+	for _, l := range parseAskLines(after) {
+		if l.Kind == "agent_message_chunk" {
+			t.Fatalf("an interrupted ask sent text:\n%s", strings.Join(after, "\n"))
+		}
+		if l.Stop != "" {
+			stop = l.Stop
+		}
+	}
+	if stop != "cancelled" {
+		t.Fatalf("stopReason = %q, want cancelled", stop)
+	}
+}

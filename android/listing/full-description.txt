@@ -1,0 +1,16 @@
+Cloudfield is a self-hosted development environment for AI coding agents. The agents run in containers on a server you own; this app is that server's dashboard, full screen on your phone.
+
+From the phone you can:
+
+• See every session on the board, sorted by what needs attention.
+• Watch a session's terminal live, and take control to type into it.
+• Approve or refuse what an agent asks permission for.
+• Read the diff a session has produced; launch, pause, kill and relaunch sessions.
+• Edit the files in your member home.
+• Open a session straight from a session link.
+
+Two ways to connect. Tailscale: a Cloudfield server on your Tailscale network with its dashboard turned on, and this phone signed in to the same tailnet; Tailscale identifies the phone. Cloudfield Edge: no Tailscale needed; sign in with GitHub and pick your server. Either way the server decides what the phone may do.
+
+What it does not do: in Tailscale mode the app talks only to the server you name, over HTTPS. In Cloudfield Edge mode it talks to the edge, which signs you in and relays the SSH connection to your server; the edge cannot read it. What you type, pick or tap in the dashboard goes to your server, the one you or your team run. The device key and sign-in tokens stay on the phone and are not backed up. No ads, no analytics, no tracking. Privacy policy: https://github.com/3xDevOps/cloudfield/blob/main/docs/privacy.md
+
+Cloudfield is open source under the GPL-3.0. Source, documentation and the server: https://github.com/3xDevOps/cloudfield

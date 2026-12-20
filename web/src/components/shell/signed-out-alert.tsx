@@ -1,0 +1,84 @@
+import { useEffect, useState } from 'react'
+import { label, signedOutTitle } from '@/components/agents/agent-copy'
+import { X } from '@/components/icons'
+import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
+import { showsSummary } from '@/lib/status'
+import type { AgentInfo } from '@/lib/types'
+import { useAgentList } from '@/routes/agents/use-agents'
+import { useStore } from '@/store'
+import { isTerminal } from '@/store/runs'
+import { openSignIn, useCanSignIn } from '@/store/sign-in-dialog'
+
+// Mirrors acpTurnFailedReason and acpFailedReason in internal/scheduler/acp_turn.go.
+const refusable = /^enhanced (turn|session) failed: /
+const rereadEvery = 60_000
+
+/** agent.list carries no event, so a signed-out login is noticed by re-reading it. */
+function useLoginWatch(reload: () => void) {
+  useEffect(() => {
+    const tick = window.setInterval(() => {
+      if (document.visibilityState === 'visible') reload()
+    }, rereadEvery)
+    window.addEventListener('focus', reload)
+    const unsubscribe = useStore.subscribe((state, prev) => {
+      if (state.runs === prev.runs) return
+      const me = state.info?.member.id
+      const failed = Object.values(state.runs).some((run) =>
+        run.member_id === me && run.reason !== undefined && refusable.test(run.reason) && prev.runs[run.id]?.reason !== run.reason)
+      if (failed) reload()
+    })
+    return () => {
+      window.clearInterval(tick)
+      window.removeEventListener('focus', reload)
+      unsubscribe()
+    }
+  }, [reload])
+}
+
+export function SignedOutAlert() {
+  const { agents, reload } = useAgentList()
+  useLoginWatch(reload)
+  const canSignIn = useCanSignIn()
+  const [dismissed, setDismissed] = useState(false)
+  // The Agents page shows every finding beside its Log in, and a live
+  // session's Chat on the default login shows its own agent's beside Sign in
+  // again after a refusal.
+  const onAgents = useStore((s) => s.route.name === 'agents')
+  const inChat = useStore((s) => {
+    const run = s.route.name === 'run' ? s.runs[s.route.params.runId ?? ''] : undefined
+    const refused = run?.reason !== undefined && !isTerminal(run.status) && !showsSummary(run) && refusable.test(run.reason) && run.reason.includes('Authentication required')
+    const own = (run?.account_member_id || run?.member_id) === s.info?.member.id
+    const onDefault = !run?.account_login || run.account_login === 'default'
+    return refused && own && onDefault && s.shownRunView?.runId === run?.id && s.shownRunView?.view === 'session' ? run?.harness : undefined
+  })
+  const signedOut = agents?.filter((agent) => agent.installed && agent.login_problem && agent.name !== inChat) ?? []
+  if (!signedOut.length || onAgents || dismissed) return null
+  const several = signedOut.length > 1
+  const signIn = (agent: AgentInfo, className?: string) => canSignIn && (
+    <Button size="sm" variant="secondary" className={className} aria-label={`Sign in to ${label(agent)} again`} hint={`Sign in to ${label(agent)} again`} onClick={() => openSignIn({ agent: agent.name, mode: 'again' })}>Sign in again</Button>
+  )
+  return (
+    <Callout
+      tone="needs-you"
+      role="alert"
+      className="mx-2 mt-2 md:mt-0 md:mb-(--panel-gap)"
+      actions={(
+        <>
+          {!several && signIn(signedOut[0]!)}
+          <Button size="icon-sm" variant="ghost" label="Dismiss notification" onClick={() => setDismissed(true)}><X aria-hidden="true" /></Button>
+        </>
+      )}
+    >
+      <ul className="flex min-w-0 flex-col gap-1">
+        {signedOut.map((agent) => (
+          <li key={agent.name} className="flex min-w-0 flex-col gap-x-3 md:flex-row md:items-baseline">
+            <span className="shrink-0 font-medium">{signedOutTitle(agent)}</span>
+            <span className="min-w-0 font-code text-ui-sm break-words text-muted">{agent.login_problem}</span>
+            {several && signIn(agent, 'mt-1 self-start md:mt-0 md:ml-auto md:self-center')}
+          </li>
+        ))}
+      </ul>
+    </Callout>
+  )
+}

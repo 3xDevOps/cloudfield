@@ -1,0 +1,5 @@
+Warning: sch_htb: quantum of class 10001 is big. Consider r2q change.
+Warning: sch_htb: quantum of class 10010 is big. Consider r2q change.
+qdisc htb 1: root refcnt 65 r2q 10 default 0x1 direct_packets_stat 0 direct_qlen 1000
+qdisc tbf 10: parent 1:10 rate 5Mbit burst 32Kb lat 1.63s 
+qdisc netem 20: parent 10: limit 62 delay 50ms loss 1%

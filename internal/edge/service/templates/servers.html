@@ -1,0 +1,24 @@
+{{define "servers"}}{{template "top" .}}
+{{if .Data}}<p class="lead">The Cloudfield servers your GitHub account can reach from here.</p>
+<ul class="rows">
+{{range .Data}}<li>
+<div class="row-text">
+<p class="name">{{.Name}} {{if .Online}}<span class="badge online">Online</span>{{else}}<span class="badge paused">Not connected</span>{{end}}{{if not (or .Owner .Member)}} <span class="badge invited">Invited</span>{{end}}</p>
+<p class="meta"><span>{{.Role}}</span> · <span>runs on {{if eq .Kind "hosted"}}Cloudfield's hardware{{else}}its owner's hardware{{end}}</span></p>
+<p class="meta"><code>{{.ID}}</code></p>
+{{if ne .AccessPolicy "account"}}<p class="meta">Runs an older Cloudfield release: an admin there approves each new device before it connects.</p>{{end}}
+{{if .Invited}}<p class="meta">To join, open the Cloudfield app, sign in with GitHub and select Join, or open the invitation link.</p>{{end}}
+</div>
+{{if .Owner}}<form method="post" action="/servers/remove">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="server" value="{{.ID}}">
+<button aria-label="Remove {{.Name}}">Remove</button>
+</form>{{end}}
+</li>
+{{end}}</ul>
+<p class="note">Remove takes a server you own off this edge: nobody reaches or joins it through here any more, only at its own address or over Tailscale.</p>
+{{else}}<div class="empty">
+<h2>No servers yet</h2>
+<p>To join a teammate's server, ask its admin to invite your GitHub account. To set up your own, run <code>sudo aether-server setup</code> on the server, then paste the claim link it prints into the Cloudfield app, or run <code>aether link --claim '&lt;link&gt;'</code>.</p>
+</div>{{end}}
+{{template "bottom" .}}{{end}}

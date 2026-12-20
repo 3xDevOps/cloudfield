@@ -1,0 +1,4 @@
+run-ehccx53gd3  Working          claude  enhanced    admin   admin                                        Reply with exactly the word pong and nothing else; do not...  run sh /workspace/agent.sh "ticks 600"
+run-zeefqhaq0f  Working          claude  enhanced    admin   admin                  ticks.log with admin  Reply with exactly the word pong and nothing else; do not...  run sh /workspace/agent.sh "ticks 600"
+run-mcp9d1kq25  Working          claude  enhanced    admin   admin                  ticks.log with admin  Reply with exactly the word pong and nothing else; do not...  run sh /workspace/agent.sh "ticks 600"
+run-zkqxr0qtz1  Working          claude  enhanced    admin   admin                                        run sh /workspace/agent.sh "ticks 600"                        run sh /workspace/agent.sh "ticks 600"

@@ -1,0 +1,39 @@
+{
+ "label": "idle-60",
+ "command": [
+  "sleep",
+  "60"
+ ],
+ "exit": 0,
+ "nproc": 1,
+ "env": {
+  "GOCACHE": "/aether-cache/go-build"
+ },
+ "wall_s": 60.0,
+ "user_s": 0.0,
+ "sys_s": 0.0,
+ "cpu_over_wall": 0.0,
+ "max_rss_mib": 12,
+ "machine_stat_delta_s": {
+  "user": 1.0,
+  "nice": 0.0,
+  "system": 1.24,
+  "idle": 55.67,
+  "iowait": 0.46,
+  "irq": 0.0,
+  "softirq": 0.02,
+  "steal": 1.79
+ },
+ "psi_cpu_delta_s": {
+  "some": 1.66,
+  "full": 0.0
+ },
+ "psi_io_delta_s": {
+  "some": 0.5,
+  "full": 0.46
+ },
+ "psi_memory_delta_s": {
+  "some": 0.13,
+  "full": 0.11
+ }
+}

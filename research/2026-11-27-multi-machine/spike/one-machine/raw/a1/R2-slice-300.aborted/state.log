@@ -1,0 +1,30 @@
+1796275282.993522951 before S status=[Working fake] ticks_in_checkout=49 ticks_in_server_log=49 history=2 snapshot_last=[tick 48] frozen=0
+1796275283.912889656 before E status=[Working claude] ticks_in_checkout=46 ticks_in_server_log=47 history=0 snapshot_last=[] frozen=0
+1796275284.790004663 before B status=[Working fake] ticks_in_checkout=46 ticks_in_server_log=46 history=0 snapshot_last=[] frozen=0
+1796275285.659100118 before BA status=[Working codex] ticks_in_checkout=42 ticks_in_server_log=43 history=0 snapshot_last=[] frozen=0
+1796275342.692044788 frozen+25 S status=[Working fake] ticks_in_checkout= ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796275357.807506334 frozen+25 E status=[Working claude] ticks_in_checkout= ticks_in_server_log=48 history=2 snapshot_last=[tick 47] frozen=1
+1796275372.885283723 frozen+25 B status=[Working fake] ticks_in_checkout= ticks_in_server_log=47 history=0 snapshot_last=[] frozen=1
+1796275387.947814638 frozen+25 BA status=[Working codex] ticks_in_checkout= ticks_in_server_log=43 history=0 snapshot_last=[] frozen=1
+1796275423.033720087 frozen+45 S status=[Working fake] ticks_in_checkout= ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796275438.094581348 frozen+45 E status=[Disconnected claude] ticks_in_checkout= ticks_in_server_log=48 history=2 snapshot_last=[tick 47] frozen=1
+1796275453.181647119 frozen+45 B status=[Working fake] ticks_in_checkout= ticks_in_server_log=47 history=0 snapshot_last=[] frozen=1
+1796275468.252484432 frozen+45 BA status=[Working codex] ticks_in_checkout= ticks_in_server_log=43 history=0 snapshot_last=[] frozen=1
+1796275503.337657929 frozen+65 S status=[Working fake] ticks_in_checkout= ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796275518.404654221 frozen+65 E status=[Disconnected claude] ticks_in_checkout= ticks_in_server_log=48 history=2 snapshot_last=[tick 47] frozen=1
+1796275533.484015349 frozen+65 B status=[Working fake] ticks_in_checkout= ticks_in_server_log=47 history=0 snapshot_last=[] frozen=1
+1796275548.556521916 frozen+65 BA status=[Working codex] ticks_in_checkout= ticks_in_server_log=43 history=0 snapshot_last=[] frozen=1
+1796275583.649105234 frozen+85 S status=[Working fake] ticks_in_checkout= ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796275598.729390482 frozen+85 E status=[Disconnected claude] ticks_in_checkout= ticks_in_server_log=48 history=2 snapshot_last=[tick 47] frozen=1
+1796275613.813435299 frozen+85 B status=[Working fake] ticks_in_checkout= ticks_in_server_log=47 history=0 snapshot_last=[] frozen=1
+1796275628.912284075 frozen+85 BA status=[Working codex] ticks_in_checkout= ticks_in_server_log=43 history=0 snapshot_last=[] frozen=1
+1796275664.013088973 frozen+105 S status=[Working fake] ticks_in_checkout= ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796275679.090923264 frozen+105 E status=[Disconnected claude] ticks_in_checkout= ticks_in_server_log=48 history=2 snapshot_last=[tick 47] frozen=1
+1796275694.158754251 frozen+105 B status=[Working fake] ticks_in_checkout= ticks_in_server_log=47 history=0 snapshot_last=[] frozen=1
+1796275709.231347913 frozen+105 BA status=[Working codex] ticks_in_checkout= ticks_in_server_log=43 history=0 snapshot_last=[] frozen=1
+1796275744.316496282 frozen+125 S status=[Working fake] ticks_in_checkout= ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796275759.382053316 frozen+125 E status=[Disconnected claude] ticks_in_checkout= ticks_in_server_log=48 history=2 snapshot_last=[tick 47] frozen=1
+1796275774.451522483 frozen+125 B status=[Working fake] ticks_in_checkout= ticks_in_server_log=47 history=0 snapshot_last=[] frozen=1
+1796275789.511406595 frozen+125 BA status=[Working codex] ticks_in_checkout= ticks_in_server_log=43 history=0 snapshot_last=[] frozen=1
+1796275824.618161628 frozen+145 S status=[Working fake] ticks_in_checkout= ticks_in_server_log=52 history=2 snapshot_last=[tick 48] frozen=1
+1796275839.686784785 frozen+145 E status=[Disconnected claude] ticks_in_checkout= ticks_in_server_log=48 history=2 snapshot_last=[tick 47] frozen=1

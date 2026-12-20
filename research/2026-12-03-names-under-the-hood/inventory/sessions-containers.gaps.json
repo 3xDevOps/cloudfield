@@ -1,0 +1,361 @@
+{
+  "missed": [
+    {
+      "name": "refs/aether/* hidden refs in each workspace repository, the refs/heads/aether/run-* guard, and aether.mirror.* config",
+      "kind": "ref",
+      "members": [
+        "refs/aether/base, refs/aether/latest, refs/aether/previous, refs/aether/upstream, refs/aether/published (snapshot bookkeeping)",
+        "refs/aether/history/, refs/aether/inflight/{parent,tree,upstream}",
+        "refs/aether/evidence/ and the marker file aether-evidence-prune",
+        "refs/aether/mirror/, refs/aether/incoming/<random>",
+        "refs/aether/spare/<run id>",
+        "refs/aether/sessions/<run id> (already in the first collector's file)",
+        "git config aether.mirror.base, aether.mirror.generation, aether.mirror.active-generation",
+        "git config transfer.hideRefs = refs/aether (added to every workspace bare repo)",
+        "hooks/update script text 'aether: rejected write to protected ref'"
+      ],
+      "defined_at": [
+        "internal/gitengine/snapshot_retention.go:17-21",
+        "internal/gitengine/snapshot_retention.go:170",
+        "internal/gitengine/patch.go:274",
+        "internal/gitengine/upstream_base.go:11",
+        "internal/gitengine/evidence.go:21",
+        "internal/gitengine/evidence.go:25",
+        "internal/gitengine/mirror.go:130-133",
+        "internal/gitengine/mirror.go:508",
+        "internal/gitengine/spare.go:15",
+        "internal/gitengine/engine.go:299-318",
+        "internal/gitengine/engine.go:343-349"
+      ],
+      "written_by": [
+        "the server's git engine in the workspace bare repository under the data directory (snapshot_retention.go:38, 126; snapshot.go:511; engine.go:343-349 adds transfer.hideRefs; hooks/update is rewritten by configureWorkspaceRepo, engine.go:360 onward)"
+      ],
+      "readers": [
+        {
+          "program": "the same server: reads refs/aether/base and friends to size and prune snapshots, and reads aether.mirror.base in the update hook",
+          "evidence": "internal/gitengine/snapshot_retention.go:181, 189, 361, 511; vm_recorded.go:27-38; engine.go:313",
+          "can_follow_a_rename": "only with a dual read: refs and config already stored in existing workspace repositories keep the old names until a migration rewrites them; an older server that returns after rollback would not see new names"
+        },
+        {
+          "program": "git upload-pack and receive-pack on the server (transfer.hideRefs, hooks/update)",
+          "evidence": "internal/gitengine/engine.go:308-349",
+          "can_follow_a_rename": "yes, both are rewritten each time the workspace is touched (configureWorkspaceRepo is idempotent), but the hide pattern must list both prefixes during a transition"
+        },
+        {
+          "program": "a person who pushes to a protected ref or reads docs",
+          "evidence": "docs/enhanced-sessions.md:219, docs/failure-handling.md:1905, docs/vm-guest.md:884 name refs/aether/spare and refs/aether/sessions/<run-id>; the hook text at engine.go:318-322 is what git prints",
+          "can_follow_a_rename": "yes for text"
+        }
+      ],
+      "already_has_cloudfield_twin": "Run branches: refs/heads/cloudfield/run-* is accepted beside aether/run-* (engine.go:299, 318). The refs/aether/* tree and the aether.mirror.* keys have no twin.",
+      "where_a_person_meets_it": "git push of a ref under refs/aether/ to the workspace remote prints 'aether: rejected write to protected ref <ref>: mirror refs are owned by the Cloudfield server'. The refs are hidden from git fetch and ls-remote by transfer.hideRefs. An operator running git for-each-ref refs/aether in a workspace bare repo sees them. No dashboard screen shows them.",
+      "class_guess": "b (only programs), except the rejection text which a person reads",
+      "third_party_tooling": "plausible, not verified: an operator's mirror or backup script that clones the bare repos with --mirror would copy refs/aether/*.",
+      "notes": "Persisted in every existing workspace repository, so a rename needs a one-time ref rewrite or permanent dual read. update-ref transactions in patch.go:274 and snapshot.go:511 list the names in one atomic transaction. snapshot_retention.go:189 and 361 enumerate refs/aether/ as the GC root set: a new prefix not added there would drop objects. The git.json inventory also lists these; kept here because sessions-containers.json only holds refs/aether/sessions/."
+    },
+    {
+      "name": "Marker names inside agent runtimes: aether-mailbox-pending, aether-mailbox-wake, msg_aether_mailbox_context, prt_aether_mailbox_context, metadata key aetherMailbox, aether.opencode.mailbox / aether.opencode.status / aether.opencode.status.v2 symbols, __aetherOmpMailboxScope, __aetherPiMailboxScope, __aetherStatusReports, AetherStatus, log service 'aether'",
+      "kind": "identifier",
+      "members": [
+        "omp.ts:21-22 and pi.ts:27-28 customType 'aether-mailbox-pending' and 'aether-mailbox-wake' on custom messages sent to omp and pi",
+        "opencode-v1.js:7 message id msg_aether_mailbox_context; opencode-v1.js:231 part id prt_aether_mailbox_context",
+        "opencode-v1.js:132, 160 and opencode-v2.js:135, 181 part metadata key aetherMailbox",
+        "Symbol.for('aether.opencode.mailbox') opencode-v1.js:8, opencode-v2.js:8; Symbol.for('aether.opencode.status') opencode-status.js:6; Symbol.for('aether.opencode.status.v2') opencode-status-v2.js:13",
+        "globalThis.__aetherOmpMailboxScope omp.ts:18, 28; __aetherPiMailboxScope pi.ts:24, 59; __aetherStatusReports status.ts:5",
+        "exported plugin name AetherStatus opencode-status.js:8; client.app.log service 'aether' opencode-status.js:40"
+      ],
+      "defined_at": [
+        "internal/coordhooks/omp.ts:18-28",
+        "internal/coordhooks/pi.ts:24-28",
+        "internal/coordhooks/opencode-v1.js:7-8",
+        "internal/coordhooks/opencode-v1.js:231",
+        "internal/coordhooks/opencode-v2.js:8",
+        "internal/agentstatus/opencode-status.js:6-8",
+        "internal/agentstatus/opencode-status.js:40",
+        "internal/agentstatus/opencode-status-v2.js:13",
+        "internal/agentstatus/status.ts:5"
+      ],
+      "written_by": [
+        "the plugin files the server embeds and stages as /run/aether/*.js and /run/aether/aether.ts / status.ts (internal/agentstatus/agentstatus.go:103-113, harness/native.go:77-80); they run inside the agent process (opencode, omp, pi)"
+      ],
+      "readers": [
+        {
+          "program": "the same plugin in the same agent process (symbol and global scope keys, message ids) and the opencode/omp/pi runtimes that store the messages",
+          "evidence": "omp.ts:301, 334 compares event.message.customType with the constants; opencode-v1.js:216, 227 filters by MESSAGE_ID",
+          "can_follow_a_rename": "yes for new sessions; a customType or metadata key already stored in an agent's own conversation file would stop matching if the plugin reads only the new name"
+        },
+        {
+          "program": "agent conversation stores under a member home (omp, pi, opencode session files)",
+          "evidence": "not verified: whether omp or pi persist customType 'aether-mailbox-pending' in their session files was not checked; opencode-v1.js builds msg_aether_mailbox_context in a transform (opencode-v1.js:216-231) and the metadata key aetherMailbox goes on a prompt part sent with session.prompt (line 132)",
+          "can_follow_a_rename": "unknown"
+        }
+      ],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "A person opening an omp, pi or opencode conversation export or debug log may see these ids and types. Console lines '[aether mailbox]', '[aether status reporter]', '[aether] status report failed:' and 'Aether mailbox: ...' print in the agent terminal on a plugin error (omp.ts:58, pi.ts:47-52, opencode-v1.js:51, opencode-status-v2.js:27, status.ts:21).",
+      "class_guess": "b (only programs) for ids and symbols; a for the console text",
+      "third_party_tooling": "plausible, not verified: a person's tool that parses omp/pi/opencode session files for custom message types.",
+      "notes": "The first collector's hooks record lists only plugin ids and file names (aether-mailbox, aether-status, aether.js, aether.ts). These internal names are separate. The status.ts plugin file at /run/aether/status.ts is shared by pi and omp (status.ts:1)."
+    },
+    {
+      "name": "/tmp/aether-codex/app-server.sock, /tmp/aether-codex/app-server.log and the aether-server subcommand codex-app-server",
+      "kind": "path",
+      "members": [
+        "/tmp/aether-codex/ (directory)",
+        "/tmp/aether-codex/app-server.sock",
+        "/tmp/aether-codex/app-server.log (docs/harnesses.md:433)",
+        "process args '/opt/aether/aether-server codex-app-server ... -- codex ...' (codexapp.LaunchCommand)"
+      ],
+      "defined_at": [
+        "internal/codexapp/launch.go:30",
+        "internal/codexapp/launch.go:52",
+        "internal/codexapp/launch.go:73",
+        "cmd/aether-server/main.go:89",
+        "docs/harnesses.md:432-433"
+      ],
+      "written_by": [
+        "the codex-app-server subcommand of the staged server binary inside a Codex session (internal/codexapp/launch.go:52-73) starts codex app-server and listens on the socket"
+      ],
+      "readers": [
+        {
+          "program": "the Codex terminal command and the server's bridge in the same session (BridgeCommand connects stdin/stdout to the socket)",
+          "evidence": "internal/codexapp/launch.go:30, 55-57",
+          "can_follow_a_rename": "yes for new sessions; a keeper or bridge in a running container uses the binary staged at creation, so socket path and subcommand name must stay readable by the staged version"
+        },
+        {
+          "program": "a person debugging a Codex session",
+          "evidence": "docs/harnesses.md:432-433 gives the error text 'codex app-server exited before listening on /tmp/aether-codex/app-server.sock:' and the log file path",
+          "can_follow_a_rename": "yes for text; a person's note or script that tails the log would not follow"
+        }
+      ],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "The error line above in the terminal of a Codex session that failed to start, and ps -eo args inside a Codex session. Not observed live: this session does not run Codex.",
+      "class_guess": "a (a person meets it) for the error text and log path; b for the socket",
+      "third_party_tooling": "none known.",
+      "notes": "Absent from sessions-containers.json (git grep codex-app-server and aether-codex give no hit there). The first collector's process-name record lists dev-exec, acp-keeper, mcp, guest, vm-monitor but not codex-app-server."
+    },
+    {
+      "name": "aether-image-check-<repo> (transient Docker container name)",
+      "kind": "container-name",
+      "defined_at": [
+        "internal/runtime/docker_image.go:119-123",
+        "internal/runtime/docker_image.go:130"
+      ],
+      "written_by": [
+        "the server creates it in ExportImage to read an image's files, then removes it; a crash leaves it until the next export or Destroy of that name"
+      ],
+      "readers": [
+        {
+          "program": "the server (next export or Destroy removes a leftover of this name)",
+          "evidence": "internal/runtime/docker_image.go:119-121 comment",
+          "can_follow_a_rename": "only with removal of both names after a crash during an upgrade"
+        },
+        {
+          "program": "a person running docker ps -a after a crash",
+          "evidence": "not verified: not reproduced",
+          "can_follow_a_rename": "yes"
+        }
+      ],
+      "already_has_cloudfield_twin": "none. Its name does not carry the aether-run- prefix and is not covered by the first collector's container-name record.",
+      "where_a_person_meets_it": "docker ps -a --filter name=aether-image-check shows a leftover after a server crash mid-export. Not reproduced.",
+      "class_guess": "b (only programs)",
+      "third_party_tooling": "none known.",
+      "notes": "The name replaces / in the repository with -, so it embeds the local image repository, which starts with aether/ (localImageRepo, docker_image.go:19), e.g. aether-image-check-aether-member-<member id>."
+    },
+    {
+      "name": "aether-vm-dictation-<owner>.service (dictation engine micro VM unit) and /aether-dictation (engine wrapper path)",
+      "kind": "unit",
+      "members": [
+        "aether-vm-dictation-<owner>.service",
+        "/aether-dictation (wrapper mounted into the engine container or VM)",
+        "usage text 'aether-server dictation engine <socket> <port> -- <engine>'"
+      ],
+      "defined_at": [
+        "internal/runtime/vm/dictation.go:30",
+        "internal/runtime/vm/unit.go:30",
+        "internal/dictation/engine.go:57",
+        "internal/dictation/engine.go:211-218",
+        "internal/dictation/engine_linux.go:22",
+        "docs/dictation.md:113"
+      ],
+      "written_by": [
+        "the server starts the VM through the vm engine (dictationVM(owner) = 'dictation-' + owner; unit name from unitName(key)); the Docker engine mounts the wrapper at /aether-dictation"
+      ],
+      "readers": [
+        {
+          "program": "systemd (systemctl status, journalctl -u) and the server's unit state calls",
+          "evidence": "internal/runtime/vm/engine.go:397 (units.State(unitName(key)))",
+          "can_follow_a_rename": "no for a unit already running across a server restart unless the server also looks up the old name; the first collector's aether-vm-<key>.service record covers the general pattern but not the dictation key"
+        },
+        {
+          "program": "a person following the dictation guide",
+          "evidence": "docs/dictation.md:113 names the unit",
+          "can_follow_a_rename": "yes for docs"
+        }
+      ],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "On a host with the VM runtime: systemctl list-units 'aether-vm-*' shows aether-vm-dictation-<owner>.service while the engine runs (docs/dictation.md:113).",
+      "class_guess": "a (an operator reading systemctl or journalctl) for the unit; b for the wrapper path",
+      "third_party_tooling": "plausible, not verified: monitoring of aether-vm-* units.",
+      "notes": "The Docker variant container aether-dictation-<owner> is already in the first collector's container-name record."
+    },
+    {
+      "name": "OMP_AUTH_BROKER_TOKEN value aether-session",
+      "kind": "context-string",
+      "defined_at": [
+        "internal/scheduler/omp_broker.go:73",
+        "docs/harnesses.md:803"
+      ],
+      "written_by": [
+        "the server sets it in an omp session's environment (omp_broker.go:66-81)"
+      ],
+      "readers": [
+        {
+          "program": "omp, which sends it as a bearer token to its auth broker; the broker ignores the value and identifies the session by its socket",
+          "evidence": "internal/scheduler/omp_broker.go:70-73 comment; docs/harnesses.md:803",
+          "can_follow_a_rename": "yes: any non-empty value works, per the comment 'omp refuses a broker URL without a token'; a session already running keeps the old value"
+        }
+      ],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "env | grep OMP_AUTH inside an omp session prints OMP_AUTH_BROKER_TOKEN=aether-session; docs/harnesses.md:803 lists it. It is a fixed label, not a credential.",
+      "class_guess": "b (only programs)",
+      "third_party_tooling": "none known.",
+      "notes": "Included because the first collector's omp broker record lists unit, user, paths but not this value. No secret is involved."
+    },
+    {
+      "name": "<file>.aether-new (temporary file beside an assistant sign-in file in a member home)",
+      "kind": "file",
+      "defined_at": [
+        "internal/scheduler/assistant_signin.go:254"
+      ],
+      "written_by": [
+        "the server writes it and renames it over the target (writeFileAtomic)"
+      ],
+      "readers": [
+        {
+          "program": "the same function",
+          "evidence": "internal/scheduler/assistant_signin.go:250-262",
+          "can_follow_a_rename": "yes; a leftover after a crash is overwritten by the next write (O_TRUNC)"
+        }
+      ],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "ls in the assistant's agent home directory right after a crash shows <name>.aether-new. Not reproduced.",
+      "class_guess": "b (only programs)",
+      "third_party_tooling": "none known.",
+      "notes": "Not in the first collector's temp-file record."
+    },
+    {
+      "name": "Error and notice text that says aether in runtime and git paths a person can hit",
+      "kind": "context-string",
+      "members": [
+        "runtime: mount N: target \"...\" is reserved for aether (internal/runtime/mounts.go:104)",
+        "runtime: mount N: source ... outside every aether-owned root (internal/runtime/mounts.go:126)",
+        "aether: rejected write to protected ref ... (hooks/update text, internal/gitengine/engine.go:318-322)",
+        "usage: aether-server codex-app-server ... (internal/codexapp/launch.go:73)",
+        "usage: aether-server dictation engine ... (internal/dictation/engine_linux.go:22)",
+        "the vm runtime error 'install it without --gpu: aether-server dictation install' (internal/runtime/vm/dictation.go:39)"
+      ],
+      "defined_at": [
+        "internal/runtime/mounts.go:104",
+        "internal/runtime/mounts.go:126",
+        "internal/gitengine/engine.go:318",
+        "internal/codexapp/launch.go:73",
+        "internal/runtime/vm/dictation.go:39"
+      ],
+      "written_by": [
+        "the server, when it validates a workspace's mounts, when it refuses a push, or when a subcommand is mistyped"
+      ],
+      "readers": [
+        {
+          "program": "the person who saved the mount or pushed",
+          "evidence": "mounts.go:104 is returned from mount validation",
+          "can_follow_a_rename": "yes: text only"
+        }
+      ],
+      "already_has_cloudfield_twin": "none. The command text in vm/dictation.go:39 and dictation/install.go:22 names the old binary (aether-server) although a cloudfield-server link exists on main (see the releases-updater area).",
+      "where_a_person_meets_it": "Saving a workspace mount whose target is under /run/aether, /opt/aether or /usr/local/bin/aether-internal returns the first error; the others appear on the push and subcommand paths above.",
+      "class_guess": "a (a person meets it)",
+      "third_party_tooling": "none known.",
+      "notes": "The error text echoes the reserved path set in mounts.go:101 (reservedRunPath, reservedOptPath, reservedCLIPath, reservedCloudfieldCLIPath, reservedSudoPath): users who got an error may have scripted around the old paths."
+    },
+    {
+      "name": "Names that guides tell people to copy into session scripts: /tmp/aether-mcp.json, $adapter_dir/aether-context.sh, /tmp/aether-capture.XXXXXX",
+      "kind": "file",
+      "defined_at": [
+        "docs/mcp-bridge.md:50-53",
+        "docs/harness-integration.md:77-79",
+        "docs/failure-handling.md:978"
+      ],
+      "written_by": [
+        "the person copying the command from the guide"
+      ],
+      "readers": [
+        {
+          "program": "claude --mcp-config /tmp/aether-mcp.json (docs/mcp-bridge.md:53), the adapter's own script, the person's shell",
+          "evidence": "docs/mcp-bridge.md:48-53; docs/harness-integration.md:75-79",
+          "can_follow_a_rename": "yes: they are the person's own file names"
+        }
+      ],
+      "already_has_cloudfield_twin": "none. The same docs example in mcp-bridge.md:50 writes the MCP server name aether and /opt/aether/aether-server (covered by existing records).",
+      "where_a_person_meets_it": "Copying the shell blocks of docs/mcp-bridge.md, docs/harness-integration.md and docs/failure-handling.md.",
+      "class_guess": "a (a person meets it)",
+      "third_party_tooling": "plausible, not verified: scripts people already copied.",
+      "notes": "Examples are docs prose, but harness-integration.md:77 also calls /usr/local/bin/aether-internal by the old name (the new name cloudfield-internal exists: docs/harnesses.md:560)."
+    },
+    {
+      "name": "SSH subsystem and extension names that carry session traffic: aether-attach, aether-events, aether-acp, aether-member-id, aether-device-id, aether-bootstrap-key, aether-invite-code, aether-invite-key, banner SSH-2.0-Aether",
+      "kind": "identifier",
+      "defined_at": [
+        "internal/protocol/protocol.go:21",
+        "internal/protocol/protocol.go:23",
+        "internal/protocol/acp.go:7",
+        "internal/sshd/server.go:35-49",
+        "internal/sshd/edge.go:25",
+        "internal/sshd/clientgate.go:20"
+      ],
+      "written_by": [
+        "the client and server of the SSH protocol (client opens the subsystem; sshd serves it: internal/sshd/attach.go:160, events.go:17, acp_stream.go)"
+      ],
+      "readers": [
+        {
+          "program": "the server and every released client and syncd, plus a person typing ssh -s aether-events",
+          "evidence": "internal/sshd/events.go:65 comment cites `echo ... | ssh -s aether-events`; internal/syncd/syncd.go:311",
+          "can_follow_a_rename": "no for released clients; only with both names accepted"
+        }
+      ],
+      "already_has_cloudfield_twin": "none",
+      "where_a_person_meets_it": "ssh -s aether-events <server> or error text from a protocol mismatch; otherwise only programs.",
+      "class_guess": "c for released clients",
+      "third_party_tooling": "plausible, not verified: ssh config or scripts that name the subsystem.",
+      "notes": "Belongs to the protocol area (server-data.json and edge.json list aether-attach and SSH-2.0-Aether); recorded here only so this area is not silent on the transport of terminal sessions. aether-attach is the channel that carries a session's terminal (internal/sshd/attach.go:160)."
+    }
+  ],
+  "wrong_claims": [
+    {
+      "name": "AETHER_* variables set for server-owned helper programs (AETHER_STATUS_OWNER member)",
+      "claim": "twin 'none, deliberately: readers_test.go:21-35 lists them as deliberately unconverted with a reason for each'; and the whole family is 'set by the server for the program it starts'",
+      "what_the_code_shows": "internal/envname/readers_test.go:21-37 lists AETHER_DEVEXEC_CONTROL_GROUP, AETHER_BROWSER_CREATION_KEY, AETHER_NATIVE_HOOK_OWNER, AETHER_MANAGED_NATIVE_WAKE and AETHER_ACP_COMMAND_PREFIX_ENV, but not AETHER_STATUS_OWNER. status.ts:4 holds the name in a string constant and reads it as process.env[OWNER] (status.ts:53, 55), which the test's regexes (readers_test.go jsRead pattern process\\.env\\.AETHER_) cannot see; so the test does not cover it. AETHER_STATUS_OWNER and AETHER_NATIVE_HOOK_OWNER are set and read by the plugin inside the agent process itself (status.ts:55; opencode-v1.js:30; omp.ts:27; pi.ts:56), not set by the server; only AETHER_MANAGED_NATIVE_WAKE, AETHER_BROWSER_CREATION_KEY, AETHER_DEVEXEC_CONTROL_GROUP and AETHER_ACP_COMMAND_PREFIX_ENV come from the server."
+    },
+    {
+      "name": "aether-run- (Docker container name prefix) and aether.* Docker labels (the readers line)",
+      "claim": "the server 'finds containers by label and creation key, not by name' (docker.go:1018, docker_image.go:185)",
+      "what_the_code_shows": "internal/runtime/docker_image.go:119-130 names a container aether-image-check-<repo> and removes a leftover by that exact name; internal/runtime/docker_dictation.go:113 names aether-dictation-<owner>. The server also reads by name there, so the statement does not hold for these two; the record lists the dictation name as 'not verified'."
+    },
+    {
+      "name": "several defined_at entries across records (aether-run-, aether.slice, aether-vm-<key>.service, aether-omp-broker, aethervm, /run/aether, process names, hostname)",
+      "claim": "the listed file:line defines the name",
+      "what_the_code_shows": "These lines do not contain the name; they build it from a constant elsewhere: internal/runtime/docker.go:168 (d.namePrefix + spec.Name; the name is defaultNamePrefix at docker.go:31), docker_browser.go:116, scheduler/terminal.go:291, browser/manager.go:300, runtime/vm/unit.go:39 (runtime.SessionSlice; the name is docker_cgroup.go:15), runtime/vm/vm.go:87-95 (kinds table, no aether), scheduler/omp_broker.go:23 and 215, agentstatus/agentstatus.go:103-113, 243 (file name constants), coordinator lines internal/scheduler/coordination.go:216 and 345-349. A migration designer following the line numbers lands on the use site, not the definition: the definitions are docker.go:31, docker_cgroup.go:15, vm/unit.go:30."
+    },
+    {
+      "name": "aether-internal command text in prompts, hooks and tool descriptions (defined_at)",
+      "claim": "defined_at entry 'internal/coordcli/hook_install.go:104, 146, 237-241'",
+      "what_the_code_shows": "A single entry holds several comma-separated lines, so it is not a valid file:line reference; the file would not parse as a single reference. Individual lines were not re-verified."
+    },
+    {
+      "name": "Docs for the assistant container",
+      "claim": "first collector's reader evidence cites docs/assistant.md:17 and docs/dictation.md:89 as naming containers",
+      "what_the_code_shows": "docs/assistant.md:17 says the container is 'aether-assistant-<member>'. The Docker name on the host is aether-run-aether-assistant-<member>: scheduler/assistant_container.go:189 gives Name 'aether-assistant-<member>' and runtime/docker.go:168 prefixes defaultNamePrefix 'aether-run-'. The doc is wrong about what docker ps shows; the record's member list is right."
+    }
+  ],
+  "tokens_checked": 924,
+  "method": "tokens.py (in /tmp/nuh/gap-sessions-containers/) listed every case-insensitive token containing aether in git-tracked non-test files under the area's source directories (runtime, coordtransport, coordcli, coordhooks, scheduler, guest, acphost, acpkeeper, devexec, ptyhost, envname, egress, browser, assistant, memberhome, signing, sshd, sysbox, rootfs, ompbroker, agentstatus, harness, adapter, mcpbridge, codexapp, gitengine, runrepo, overlay, mirror, children, templates, collab, server, cmd, scripts, images), plus the session-facing docs (harnesses, environments, environment-home, enhanced-sessions, vm-guest, failure-handling, coordination, mcp-bridge, assistant, dictation, security), excluding tests, testdata, docs/plans, research and Go import paths; 924 distinct tokens in the second run. cov.py then listed tokens that do not appear as text in sessions-containers.json; I read the code for each that is a name in this area and dropped edge, installer, release and client-CLI tokens (other areas). I spot-checked 12 records against the code: verify.py and verify2.py checked every defined_at and every file:line in the JSON for an aether token within two lines, and I read the code for AETHER_ASSISTANT, AETHER_WORKSPACE_ID, AETHER_CACHE_DIR, the CLOUDFIELD_ twin machinery (envname, coordtransport.SessionEnv, scheduler.createContainer), the kernel and vmlinux claims, the guest protocol claim, the aether-home volume, the commit identity, git config keys, network names and the helper-variable record. Twin claims held, except for AETHER_STATUS_OWNER. Confirmed live in this session: 8 CLOUDFIELD_ twins present in the environment. The Docker runtime path was read, not run (this session is a VM). Not done: no search of team memory (forbidden); the omp/pi persistence of the custom message types was not verified; guest.proto messages were not listed individually."
+}
