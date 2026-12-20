@@ -1092,6 +1092,37 @@ func TestChildSuccessAndFailureReportsReachTheParent(t *testing.T) {
 	}
 }
 
+// A subsession's report to a lead whose success stands is mail that starts
+// no turn; to a lead at work it wakes the lead as before.
+func TestASubsessionReportToAFinishedLeadStartsNoTurn(t *testing.T) {
+	ctx := context.Background()
+	for _, standing := range []bool{true, false} {
+		t.Run(fmt.Sprintf("success stands %v", standing), func(t *testing.T) {
+			h := newHarness(t, 2, func(c *Config) { c.Evidence = &coordReportEvidenceCapture{id: "failure-packet"} })
+			child, parent := h.run(0), h.run(1)
+			h.svc.cfg.Children = parentOf{child: child, parent: parent}
+			if standing {
+				if _, err := h.db.FinishRunReported(ctx, parent, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, rpcErr := h.svc.CoordReport(ctx, child, protocol.CoordReportParams{
+				Outcome: protocol.CoordOutcomeFailure, Summary: "tests fail", IdempotencyKey: "failed",
+			}); rpcErr != nil {
+				t.Fatalf("report failure: %v", rpcErr)
+			}
+			ids, err := h.db.ListUnackedRunMessageIDs(ctx, parent, protocol.CoordMaxUnread)
+			if err != nil || len(ids) != 1 {
+				t.Fatalf("lead's unread mail = %v, %v; want the report", ids, err)
+			}
+			quiet, err := h.db.ListQuietRunMessageIDs(ctx, ids)
+			if err != nil || (len(quiet) == 1) != standing {
+				t.Fatalf("quiet = %v, %v; want the report quiet only while the lead's success stands (%v)", quiet, err, standing)
+			}
+		})
+	}
+}
+
 func TestInboxBatchPrintsWithinTheBound(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t, 2)

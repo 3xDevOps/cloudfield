@@ -62,10 +62,17 @@ func (s *Service) Notify(ctx context.Context, from, to domain.RunID, body, corre
 	return err
 }
 
+// NotifyQuietly is Notify for a notice that starts no turn
+// (RunMessage.Quiet).
+func (s *Service) NotifyQuietly(ctx context.Context, from, to domain.RunID, body, correlation, key string) error {
+	_, err := s.notifyRun(ctx, from, to, "", body, correlation, key, false, true)
+	return err
+}
+
 // NotifyStored is Notify for a notice the server sends on its own clock: a
 // recipient with no sandbox keeps it unread, and none is started for it.
 func (s *Service) NotifyStored(ctx context.Context, from, to domain.RunID, body, correlation, key string) error {
-	_, err := s.notifyRun(ctx, from, to, "", body, correlation, key, true)
+	_, err := s.notifyRun(ctx, from, to, "", body, correlation, key, true, false)
 	return err
 }
 
@@ -74,10 +81,10 @@ func (s *Service) NotifyStored(ctx context.Context, from, to domain.RunID, body,
 // is kept. A notice relayed about another run names it as source, and an
 // agent reads body only if it reads what source writes.
 func (s *Service) NotifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string) (bool, error) {
-	return s.notifyRun(ctx, from, to, source, body, correlation, key, false)
+	return s.notifyRun(ctx, from, to, source, body, correlation, key, false, false)
 }
 
-func (s *Service) notifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string, stored bool) (bool, error) {
+func (s *Service) notifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string, stored, quiet bool) (bool, error) {
 	target, err := s.cfg.Store.GetRun(ctx, to)
 	if err != nil {
 		return false, fmt.Errorf("notify session %s: %w", to, err)
@@ -87,13 +94,17 @@ func (s *Service) notifyRun(ctx context.Context, from, to, source domain.RunID, 
 	}
 	msg := &store.RunMessage{
 		WorkspaceID: target.WorkspaceID, FromRun: from, ToRun: to, SourceRun: source, Kind: store.RunMessageKindMessage,
-		Body: cleanNoticeText(body, protocol.CoordMaxBodyBytes), CorrelationID: correlation, IdempotencyKey: key,
+		Body: cleanNoticeText(body, protocol.CoordMaxBodyBytes), CorrelationID: correlation, IdempotencyKey: key, Quiet: quiet,
 	}
 	created, err := appendRunMessage(ctx, s.cfg.Mail, msg)
 	if err != nil {
 		return false, fmt.Errorf("notify session %s: %w", to, err)
 	}
-	if created {
+	if created && quiet {
+		s.mu.Lock()
+		s.offerQuietLocked(to)
+		s.mu.Unlock()
+	} else if created {
 		if stored && s.cfg.Waker != nil && s.cfg.Waker.Sandbox(to).State == protocol.SandboxNone {
 			// Counted as woken for, so it starts no sandbox by itself; the
 			// agent reads it with the mail that does.
@@ -129,14 +140,20 @@ func (s *Service) NotifyQuiet(ctx context.Context, run domain.RunID, body, key s
 	}
 	if created {
 		s.mu.Lock()
-		if waiter := s.inboxWaiters[run]; waiter != nil {
-			close(waiter.ch)
-			delete(s.inboxWaiters, run)
-		}
-		s.wakeEnhancedLocked(run)
+		s.offerQuietLocked(run)
 		s.mu.Unlock()
 	}
 	return msg.ID, nil
+}
+
+// offerQuietLocked hands run's new quiet mail to an inbox read waiting for
+// mail and to a turn in flight; it starts no turn. The caller holds s.mu.
+func (s *Service) offerQuietLocked(run domain.RunID) {
+	if waiter := s.inboxWaiters[run]; waiter != nil {
+		close(waiter.ch)
+		delete(s.inboxWaiters, run)
+	}
+	s.wakeEnhancedLocked(run)
 }
 
 // cleanNoticeText turns control characters into spaces, keeping a

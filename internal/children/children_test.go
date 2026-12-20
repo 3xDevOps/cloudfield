@@ -360,8 +360,16 @@ type fakeMail struct {
 	fail bool
 	db   *store.DB
 	errs []error
-	// stored counts the notices sent as ones that start no sandbox.
-	stored int
+	// stored counts the notices sent as ones that start no sandbox, and
+	// quiet those that wake no one.
+	stored, quiet int
+}
+
+func (m *fakeMail) NotifyQuietly(ctx context.Context, from, to domain.RunID, body, correlation, key string) error {
+	m.mu.Lock()
+	m.quiet++
+	m.mu.Unlock()
+	return m.Notify(ctx, from, to, body, correlation, key)
 }
 
 func (m *fakeMail) Notify(ctx context.Context, from, to domain.RunID, body, _, key string) error {
