@@ -203,7 +203,7 @@ function PictureSection({ client, self, member, name }: { client: Api; self: str
     <section aria-label="Picture" className="flex min-w-0 flex-col gap-2">
       <h3 className="text-title">Picture</h3>
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-        <Avatar name={name} member={member} size="header" className="size-10" />
+        <Avatar name={name} member={member} size="header" className="size-10 text-prose" />
         <p className="min-w-0 flex-1 basis-48 text-ui-sm text-muted">
           {member.picture ? 'From GitHub. Change it there; the server keeps a copy.' : 'No picture from GitHub yet.'}
         </p>
@@ -259,21 +259,24 @@ function ColorChoice({ client, self, member, name }: { client: Api; self: string
             </span>
           )}
         </ChoiceCard>
-        <ChoiceCard value="own" label="Choose your own" description="Kept as you pick it, on both themes." />
-      </RadioGroup>
-      {own && (
-        <div role="group" aria-label="Your own colour" className="flex flex-wrap items-center gap-1 pl-9">
-          {suggestedColors.map((color) => {
-            const chosen = Boolean(member.color_chosen) && member.color === color
-            return (
-              <Button key={color} variant="ghost" size="icon" label={`Set colour ${color}`} aria-pressed={chosen} onClick={() => choose(color)}>
-                <span className={cn('size-4 rounded-full', chosen && 'ring-2 ring-text ring-offset-2 ring-offset-raised')} style={{ backgroundColor: color }} />
-              </Button>
-            )
-          })}
-          <AnyColor key={member.color} value={member.color} onPick={choose} />
+        {/* The swatches cannot sit inside the radio item, so this card's surface wraps the item and them. */}
+        <div className={cn('flex min-w-0 flex-col rounded-card bg-canvas shadow-card transition-shadow duration-hover motion-reduce:transition-none', own && 'shadow-card-chosen')}>
+          <ChoiceCard value="own" label="Choose your own" description="Kept as you pick it, on both themes." className="bg-transparent shadow-none data-[state=checked]:shadow-none" />
+          {own && (
+            <div role="group" aria-label="Your own colour" className="-mt-1.5 flex flex-wrap items-center gap-1 pr-3.5 pb-2 pl-9">
+              {suggestedColors.map((color) => {
+                const chosen = Boolean(member.color_chosen) && member.color === color
+                return (
+                  <Button key={color} variant="ghost" size="icon" label={`Set colour ${color}`} aria-pressed={chosen} onClick={() => choose(color)}>
+                    <span className={cn('size-4 rounded-full', chosen && 'ring-2 ring-text ring-offset-2 ring-offset-canvas')} style={{ backgroundColor: color }} />
+                  </Button>
+                )
+              })}
+              <AnyColor value={member.color} onPick={choose} />
+            </div>
+          )}
         </div>
-      )}
+      </RadioGroup>
       {failures.map((failure) => <FailureCallout key={failure.id} error={failure.error} onRetry={failure.retry} />)}
     </section>
   )
@@ -282,6 +285,9 @@ function ColorChoice({ client, self, member, name }: { client: Api; self: string
 /** The system colour picker; it sends once the picker closes, not on every colour dragged through. */
 function AnyColor({ value, onPick }: { value: string; onPick: (color: string) => void }) {
   const input = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (input.current) input.current.value = value
+  }, [value])
   useEffect(() => {
     const field = input.current
     if (!field) return

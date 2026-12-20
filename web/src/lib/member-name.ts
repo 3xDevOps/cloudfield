@@ -23,7 +23,10 @@ export function memberNameOr(s: Names, id: string, snapshot?: string): string {
   return resolveMember(s, id).member ? memberName(s, id) : snapshot || id
 }
 
+// Safari before 17.5 cannot parse light-dark(); there every theme shows `color`, which reads on both.
+const themed = typeof CSS !== 'undefined' && CSS.supports?.('color', 'light-dark(#000, #fff)')
+
 /** A member's colour for the theme on screen, as a CSS colour: `color` on the light theme, `color_dark` on the dark one when the server sends it. */
 export function memberColor(member?: Pick<Member, 'color' | 'color_dark'>): string | undefined {
-  return member?.color_dark ? `light-dark(${member.color}, ${member.color_dark})` : member?.color || undefined
+  return themed && member?.color_dark ? `light-dark(${member.color}, ${member.color_dark})` : member?.color || undefined
 }

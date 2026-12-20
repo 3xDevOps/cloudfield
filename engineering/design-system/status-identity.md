@@ -291,7 +291,8 @@ icon.
 - Without a picture, while it loads, or when it fails to load or decode, the disc shows initials: the first letters of
   the first and last words of the name (split at spaces, `_` and `-`), upper case, in `text-avatar` (10/1, weight 500)
   and `--text`, `word-spacing: normal`. Below 20px it shows only the first. An empty name shows `?`. A failed picture
-  never shows a broken image and is not asked for again until its version changes.
+  never shows a broken image and is not asked for again until its version changes, the connection to the server comes
+  back or another member signs in.
 - Pictures come from the gateway (`GET /api/v1/member/{id}/picture`) through one cache in `web/src/lib/pictures.ts`:
   one read per member and version for the whole app, however many avatars show them, held as an object URL that is
   revoked when a new version or another signed-in member replaces it. A component never fetches a picture itself.
@@ -305,7 +306,7 @@ icon.
 | 20px | The people on a session in its toolbar; authors of comments and notes; palette rows; a person in a table cell |
 | 22px | Your account button at the foot of the sidebar |
 | 30px | The first column of a member table or list; the account menu |
-| 40px | The picture on Profile |
+| 40px | The picture on Profile; its initials are `text-prose` |
 
 ### Stacks
 
@@ -328,7 +329,7 @@ and name, never by colour alone.
 - **Which field.** `color` is readable on both themes. A server that draws a shade per theme also sends `color_dark`,
   the vivid one for the dark theme. The light theme shows `color`; the dark theme shows `color_dark`, else `color`.
 - **One helper.** `memberColor` (`web/src/lib/member-name.ts`) picks it, as a CSS `light-dark()` colour that follows
-  the theme without a re-render. Every surface that draws a member colour takes it from there, or passes the member to
+  the theme without a re-render. A browser without `light-dark()` (Safari before 17.5) gets `color` on both themes. Every surface that draws a member colour takes it from there, or passes the member to
   `Avatar`; no component reads `color` or `color_dark` to draw.
 - **Chosen or drawn.** `color_chosen` marks a colour the member picked. Profile offers the choice
   ([screens.md](screens.md#members)); the server, never the dashboard, draws the automatic colours, and other members'

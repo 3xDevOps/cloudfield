@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { Avatar } from '@/components/ui/avatar'
 import { WorkspaceIcon } from '@/components/ui/workspace-icon'
-import { api } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
 import { memberColor } from '@/lib/member-name'
 import { useStore } from '@/store'
 
@@ -15,7 +15,10 @@ beforeEach(() => {
   revoked.mockClear()
 })
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 const blob = () => new Blob(['picture'], { type: 'image/png' })
 const settle = () => act(async () => {})
@@ -27,6 +30,13 @@ test('a member colour follows the theme: color_dark on the dark one when the ser
   expect(memberColor(undefined)).toBeUndefined()
   render(<Avatar name="Ada" member={{ id: 'member-ada', color: '#c4506b', color_dark: '#ff7e9b' }} />)
   expect(screen.getByRole('img', { name: 'Ada' }).style.getPropertyValue('--member')).toBe('light-dark(#c4506b, #ff7e9b)')
+})
+
+test('a browser without light-dark() shows color, readable on both themes, rather than no colour', async () => {
+  vi.stubGlobal('CSS', { supports: () => false })
+  vi.resetModules()
+  const { memberColor: withoutLightDark } = await import('@/lib/member-name')
+  expect(withoutLightDark({ color: '#c4506b', color_dark: '#ff7e9b' })).toBe('#c4506b')
 })
 
 test('every avatar of a member shares one read of a picture version, and a new version replaces it', async () => {
@@ -90,15 +100,31 @@ test('a member without a picture, and an offline one, keep today\'s avatar; an o
   expect(picture('Eve Away')?.className).toContain('grayscale')
 })
 
-test('signing in as someone else lets go of every picture', async () => {
-  vi.spyOn(api, 'memberPicture').mockImplementation(async () => blob())
+test('signing in as someone else lets go of every picture, and the avatars on screen read theirs again', async () => {
+  const read = vi.spyOn(api, 'memberPicture').mockImplementation(async () => blob())
   render(<Avatar name="Fay" member={{ id: 'member-switch', color: '#c4506b', picture: 'ffffffffffff' }} />)
   await settle()
   const url = picture('Fay')?.getAttribute('src')
 
   act(() => useStore.setState({ identityKey: 'someone-else' }))
   expect(revoked).toHaveBeenCalledWith(url)
-  expect(picture('Fay')).toBeNull()
+  await settle()
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(picture('Fay')?.getAttribute('src')).not.toBe(url)
+})
+
+test('a picture that failed while the server was away loads once the connection comes back', async () => {
+  const read = vi.spyOn(api, 'memberPicture').mockRejectedValueOnce(new ApiError(503, 'Service Unavailable')).mockImplementation(async () => blob())
+  act(() => useStore.setState({ connection: 'reconnecting' }))
+  const member = { id: 'member-outage', color: '#c4506b', picture: '999999999999' }
+  render(<Avatar name="Gus Hale" member={member} size="header" />)
+  await settle()
+  expect(screen.getByRole('img', { name: 'Gus Hale' }).textContent).toBe('GH')
+
+  act(() => useStore.setState({ connection: 'live' }))
+  await settle()
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(picture('Gus Hale')).not.toBeNull()
 })
 
 test("a workspace shows its owner's picture once it loads, and its letter without one or when it fails", async () => {

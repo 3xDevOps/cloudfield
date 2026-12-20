@@ -246,6 +246,21 @@ describe('profile dialog', () => {
       expect(colour().getByRole('radio', { name: 'Choose your own' }).getAttribute('aria-checked')).toBe('true')
     })
 
+    it('keeps focus on Any colour once a colour is picked there', async () => {
+      const client = fakeApi({ memberColor: vi.fn(async () => ({ ...alice, color: '#123456', color_chosen: true })) })
+      drawn({ color: '#078872', color_dark: undefined, color_chosen: true })
+      render(<ProfileDialog open onOpenChange={() => {}} client={client} />)
+      const field = colour().getByLabelText('Any colour') as HTMLInputElement
+      field.focus()
+      fireEvent.change(field, { target: { value: '#123456' } })
+
+      expect(client.memberColor).toHaveBeenCalledWith('#123456')
+      expect(document.activeElement).toBe(field)
+      await waitFor(() => expect(useStore.getState().members[alice.id].color).toBe('#123456'))
+      expect(document.activeElement).toBe(field)
+      expect(field.value).toBe('#123456')
+    })
+
     it('hands a chosen colour back to the server, and takes it back with the error when refused', async () => {
       const client = fakeApi({ memberColorAutomatic: vi.fn().mockRejectedValue(new ApiError(200, 'member.color: automatic needs a newer server', -32602)) })
       drawn({ color: '#078872', color_dark: undefined, color_chosen: true })

@@ -149,7 +149,9 @@ Use checkboxes for several of a list, or for a yes-or-no choice in a form confir
   the choice; the window's width does not decide, since the same group sits in a page column and in a dialog. Hover
   takes the hover fill; the chosen card adds a 1.5px ring of `--text` at 55% and a check at its trailing end
   (`shadow-card-chosen`). It is the one selected item that takes a ring. Another surface whose whole area is the radio
-  item draws its mark with `RadioMark`, the same circle and dot.
+  item draws its mark with `RadioMark`, the same circle and dot. A choice that opens controls of its own, such as
+  colour swatches, keeps them inside its card: the card surface wraps a bare `ChoiceCard` and, once chosen, the
+  controls under it, lined up with its name.
 - A risky choice keeps its consequence on its card: "Each sudo waits for you. The agent can still change your home."
 - The group is one tab stop (`role="radiogroup"`); arrow keys move the choice and the focus together. Options with no
   sentence of their own are a [segmented control](controls.md#segmented-controls).
