@@ -84,8 +84,15 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
   const elsewhere: ExtraItem[] = tabs.slice(2).map((item) => ({ id: `view-${item}`, label: runViewLabel[item], Icon: runViewIcon[item], onSelect: () => nav.go(item) }))
   const strip = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    if (!keyboard) strip.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [view, tabs.length, keyboard])
+    const row = strip.current
+    if (keyboard || !row) return
+    const align = () => row.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    align()
+    // A rotate narrows the strip and the Changes counts widen the list; either can slide the chosen tab out of sight.
+    const observer = new ResizeObserver(align)
+    row.querySelectorAll('[data-slot=fade-strip], [role=tablist]').forEach((element) => observer.observe(element))
+    return () => observer.disconnect()
+  }, [view, keyboard])
   const panels: ExtraItem[] = [
     { id: 'details', label: detailsOpen ? 'Hide details' : 'Session details', Icon: PanelRight, onSelect: onDetails },
     { id: 'workflow', label: 'Session tree', Icon: Network, onSelect: onWorkflow },

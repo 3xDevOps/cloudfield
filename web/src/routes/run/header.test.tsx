@@ -240,6 +240,30 @@ describe('the phone view tabs', () => {
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Browser' }))
     expect(nav.go).toHaveBeenCalledWith('browser')
   })
+
+  const resized = (slot: string) => {
+    const observers = new Map<Element, ResizeObserverCallback[]>()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element) { observers.set(target, [...(observers.get(target) ?? []), this.callback]) }
+      disconnect() {}
+    })
+    onTestFinished(() => void vi.unstubAllGlobals())
+    header(enhanced, 'browser', [...every])
+    const chosen = screen.getByRole('tab', { name: 'Browser' })
+    chosen.scrollIntoView = vi.fn()
+    const target = document.querySelector(slot)!
+    act(() => observers.get(target)?.forEach((callback) => callback([], {} as ResizeObserver)))
+    return chosen.scrollIntoView
+  }
+
+  it('brings the chosen tab back in sight when a rotate narrows the strip', () => {
+    expect(resized('[data-slot=fade-strip]')).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+  })
+
+  it('brings the chosen tab back in sight when the Changes counts widen the list', () => {
+    expect(resized('[role=tablist]')).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+  })
 })
 
 describe('the header of a Standard session whose agent is not running', () => {
