@@ -11,7 +11,7 @@ const effort: ConfigOption = {
 }
 
 function mount(options: ConfigOption[], onSet = vi.fn(async () => true)) {
-  render(<OptionPills options={options} disabled={false} onSet={onSet} />)
+  render(<OptionPills options={options} harness="claude" disabled={false} onSet={onSet} />)
   return onSet
 }
 
@@ -23,7 +23,7 @@ describe('OptionPills', () => {
   it('names the model and the effort on one pill', () => {
     mount([effort, model, mode])
     expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Mode: Plan mode', 'Model: Fable 5.2, Effort: High'])
-    expect(screen.getByRole('button', { name: 'Model: Fable 5.2, Effort: High' }).textContent).toBe('Fable 5.2/High')
+    expect(screen.getByRole('button', { name: 'Model: Fable 5.2, Effort: High' }).textContent).toBe('Fable 5.2High')
   })
 
   it('sets the effort from the model picker, which stays open', async () => {

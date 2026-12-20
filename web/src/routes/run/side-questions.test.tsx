@@ -99,14 +99,15 @@ describe('/btw in the composer', () => {
     open({ commands: [{ name: 'help', description: 'List commands' }, { name: 'btw', description: 'The agent’s own btw' }] })
     await userEvent.type(await box(), '/')
     const options = screen.getAllByRole('option')
-    expect(options.map((option) => option.textContent)).toEqual(['/btwAsk a side question without interrupting', '/helpList commands'])
+    // The picked row carries the Enter keycap.
+    expect(options.map((option) => option.textContent)).toEqual(['/btwAsk a side question without interruptingEnter', '/helpList commands'])
   })
 
   it('offers no /btw for an agent whose catalogue entry does not answer side questions', async () => {
     useStore.setState({ agentList: { identity: null, agents: [agentInfo()] } })
     open({ commands: [{ name: 'help', description: 'List commands' }] })
     await userEvent.type(await box(), '/')
-    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['/helpList commands'])
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['/helpList commandsEnter'])
     expect(screen.queryByRole('button', { name: 'Side questions' })).toBeNull()
   })
 

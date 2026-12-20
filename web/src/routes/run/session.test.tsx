@@ -175,14 +175,15 @@ describe('the Enhanced session view', () => {
     expect(within(log).getByRole('button', { name: 'Copy the output' })).toBeDefined()
   })
 
-  it('stacks the bars above the composer in one box, left empty while no bar shows', async () => {
+  it('puts the to-dos in the tray under the message box once the agent reports a plan', async () => {
     open()
     const session = acpSocket().open({}, [item('turn_start', 1), say(1, 'user', 'Round the totals')])
     await screen.findByRole('log', { name: 'Chat' })
-    const bars = document.querySelector<HTMLElement>('[data-slot="session-bars"]')!
-    expect(bars.childNodes).toHaveLength(0)
+    const tray = document.querySelector<HTMLElement>('[data-slot="composer-tray"]')!
+    expect(within(tray).queryByRole('region', { name: 'To-dos' })).toBeNull()
     session.items(item('plan', 1, { plan: [{ content: 'Run the tests', status: 'in_progress' }] }))
-    expect(await within(bars).findByRole('region', { name: 'To-dos' })).toBeDefined()
+    expect(await within(tray).findByRole('region', { name: 'To-dos' })).toBeDefined()
+    expect(screen.getByRole('combobox', { name: 'Message the agent' }).compareDocumentPosition(tray) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('stands a skeleton in for the conversation until its replay lands', async () => {
@@ -1094,6 +1095,19 @@ describe('the Enhanced session view', () => {
     answer.reject(new Error('Invalid value for config option effort: low'))
     expect((await screen.findByRole('alert')).textContent).toContain('Invalid value for config option effort: low')
     expect(api.runACPSetOption).toHaveBeenCalledOnce()
+  })
+
+  it('keeps Interrupt above the box while a turn runs, and puts Queue beside Steer once the box holds text', async () => {
+    open()
+    acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, steering: true }) }, [item('turn_start', 1)])
+    const box = await screen.findByRole('combobox', { name: 'Message the agent' })
+    expect(screen.getByRole('button', { name: 'Interrupt the agent' })).toBeDefined()
+    expect((screen.getByRole('button', { name: 'Steer' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Queue' })).toBeNull()
+    await userEvent.type(box, 'also the admin routes')
+    expect(screen.getByRole('button', { name: 'Interrupt the agent' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Steer' }).className).toContain('bg-action')
+    expect(screen.getByRole('button', { name: 'Queue' }).className).not.toContain('bg-action')
   })
 
   it('offers no Cancel on an interrupt the server has not answered', async () => {

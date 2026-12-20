@@ -61,10 +61,12 @@ function clock(ms: number): string {
  * streams dictation, the words appear greyed in the box while the person speaks; otherwise, and whenever streaming
  * fails, `dictation.transcribe` turns the whole recording into text after it stops.
  */
-export function DictationButton({ textarea, onInsert, hints }: {
+export function DictationButton({ textarea, onInsert, hints, className }: {
   textarea: RefObject<HTMLTextAreaElement | null>
   onInsert: (next: string) => void
   hints?: string[]
+  /** The idle mic's size, to match the tools beside it. */
+  className?: string
 }) {
   const { offered, live: streams } = useDictation()
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
@@ -358,7 +360,7 @@ export function DictationButton({ textarea, onInsert, hints }: {
           <span aria-hidden>{waiting[phase.kind]}</span>
         </Button>
       ) : (
-        <Button type="button" size="icon-sm" variant="ghost" label="Dictate" aria-pressed={false} hint="Dictate: tap to start and stop, or hold to talk" className="touch-none text-text select-none" {...handlers}>
+        <Button type="button" size="icon-sm" variant="ghost" label="Dictate" aria-pressed={false} hint="Dictate: tap to start and stop, or hold to talk" className={cn('touch-none text-text select-none', className)} {...handlers}>
           <Mic />
         </Button>
       )}

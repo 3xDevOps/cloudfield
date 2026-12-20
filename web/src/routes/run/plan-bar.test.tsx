@@ -43,7 +43,7 @@ describe('PlanBar', () => {
     seed(plan)
     render(<PlanBar runID="run_1" />)
     const toggle = within(bar()!).getByRole('button', { name: 'To-dos, 1 of 3 done, now: Run the tests' })
-    expect(toggle.textContent).toContain('1/3')
+    expect(toggle.textContent).toContain('To-dos 1 of 3')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
 
     send(item('plan', 1, { plan: plan.map((entry) => ({ ...entry, status: entry.status === 'in_progress' ? 'completed' : entry.status })) }))
@@ -64,9 +64,9 @@ describe('PlanBar', () => {
     expect(within(list).getAllByRole('listitem').map((row) => row.textContent)).toEqual(plan.map((entry) => entry.content))
     expect(within(list).getAllByRole('listitem').map((row) => row.getAttribute('aria-current'))).toEqual([null, 'step', null])
     expect(toggle.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
-    // The open list leads the shared box, so no bar's row moves when another's list opens.
+    // The open list takes the tray's first row, above every item, so no item moves when another's list opens.
     expect(bar()!.className).toBe('contents')
-    expect(document.getElementById(toggle.getAttribute('aria-controls')!)!.className).toContain('order-first')
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)!.className).toContain('row-start-1')
     expect(useStore.getState().expandedRows.run_1).toEqual({ 'plan-bar': true })
   })
 

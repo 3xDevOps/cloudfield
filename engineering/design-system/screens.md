@@ -362,8 +362,8 @@ Under 768px of window ([layout.md](layout.md#phone)). Each screen does one job, 
   ([Actions by state](status-identity.md#actions-by-state)). Press and hold opens the session's
   [sheet](surfaces.md#sheets).
 - **A session:** a compact header (back, title, badge, agent, people, menu); the views as one swipeable tab row (Chat,
-  Changes, Terminal, Trace, Files, Browser, Details); a chip row (live status, to-dos, files, branch) over the pinned
-  composer, replaced by a request when one waits.
+  Changes, Terminal, Trace, Files, Browser, Details); the pinned composer with its tray (branch, to-dos, files) as icon
+  and number, under a request when one waits.
 - **Needs you:** one request per screen, the next peeking behind, large answer buttons. Dragging sideways moves it to
   the back of the queue and never answers. "All 5" opens the queue as a sheet.
 - **New session:** a bottom sheet: the task box first, then six [picker tiles](layout.md#phone) in two columns

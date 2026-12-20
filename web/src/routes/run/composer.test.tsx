@@ -3,7 +3,8 @@ import type * as React from 'react'
 import { api } from '@/lib/api'
 import type * as apiModule from '@/lib/api'
 import type { GatewayCapabilities } from '@/lib/types'
-import { Composer, DraftFailure } from '@/routes/run/composer'
+import { Composer } from '@/routes/run/composer'
+import { DraftFailure } from '@/routes/run/composer-box'
 import { saveComposerDraft } from '@/routes/run/composer-state'
 import { ResumeChoice } from '@/routes/run/resume-action'
 import { useStore } from '@/store'
@@ -50,7 +51,7 @@ describe('session drop target status', () => {
     fireEvent.dragEnter(field, { dataTransfer })
     const label = screen.getByText('Drop to attach 1 file')
     expect(label.previousElementSibling?.tagName, 'one row: the upload icon beside the label').toBe('svg')
-    expect(label.closest('[data-slot="drop-overlay"]')!.classList.contains('bg-chrome'), 'opaque over the one-line bar').toBe(true)
+    expect(label.closest('[data-slot="drop-overlay"]')!.classList.contains('bg-canvas'), 'opaque over the one-line bar').toBe(true)
     fireEvent.drop(field, { dataTransfer })
     expect(screen.queryByText('Drop to attach 1 file')).toBeNull()
     await waitFor(() => expect(api.uploadTerminalFile).toHaveBeenCalledWith(file, 'run_docked_drop'))

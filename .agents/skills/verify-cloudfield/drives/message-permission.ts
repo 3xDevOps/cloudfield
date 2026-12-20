@@ -143,42 +143,31 @@ export default async function ({ page, open, step, shot, rpc, cli, note, unreach
     await send('wait')
     await expect(interrupt).toBeVisible({ timeout: 30_000 })
     await box.fill('after the wait')
-    await expect(interrupt).toBeHidden()
-    // The mock can steer, so the pill reads Steer until the queue chord is held (pillFor, composer-state.ts).
+    await expect(interrupt).toBeVisible()
+    // The mock can steer, so Steer is the ink button until the queue chord is held (pillFor, composer-state.ts).
     await expect(page.getByRole('button', { name: 'Steer', exact: true })).toBeVisible()
   })
-  if (phone) {
-    await step('message-queue: a phone has no Queue control', async () => {
-      await expect(page.getByRole('button', { name: 'Queue', exact: true })).toHaveCount(0)
-    })
-    unreached('message-queue', 'a coarse pointer has no Queue control: the pill reads Steer while the agent steers, and Ctrl/Cmd+Shift+Enter needs a keyboard')
-    await shot('queue-unreached')
-    await box.fill('')
-  } else {
-    await step('message-queue: Ctrl/Cmd+Shift+Enter queues', async () => {
-      await box.press('ControlOrMeta+Shift+Enter')
-      await expect(page.locator('[data-slot="message-row"]').filter({ hasText: 'after the wait' })).toContainText('Queued')
-    })
-    await shot('queued')
-  }
+  await step(phone ? 'message-queue: Queue queues' : 'message-queue: Ctrl/Cmd+Shift+Enter queues', async () => {
+    if (phone) await page.getByRole('button', { name: 'Queue', exact: true }).tap()
+    else await box.press('ControlOrMeta+Shift+Enter')
+    await expect(page.locator('[data-slot="message-row"]').filter({ hasText: 'after the wait' })).toContainText('Queued')
+  })
+  await shot('queued')
 
   await step('message-interrupt: Interrupt the agent', async () => {
     await press(interrupt)
-    const cancelled = phone ? newest : log.getByRole('article').filter({ hasText: /^Cancelled in/ }).last()
-    await expect(cancelled).toContainText(/^Cancelled in/, { timeout: 30_000 })
+    await expect(log.getByRole('article').filter({ hasText: /^Cancelled in/ }).last()).toContainText(/^Cancelled in/, { timeout: 30_000 })
   })
-  if (!phone) {
-    await step('message-queue: the queued message is delivered after the interrupt', async () => {
-      const delivery = async () => {
-        const { messages } = await rpc('run.room.list', { workspace_id: state.workspace_id, run_id: id })
-        const queued = messages.find((m) => m.body === 'after the wait')
-        return queued && `${queued.state} ${queued.agent_delivery}`
-      }
-      await expect.poll(delivery, { timeout: 30_000 }).toBe('sent delivered')
-      note('queued_delivery', await delivery())
-      await expect(newest).toContainText('pong', { timeout: 30_000 })
-    })
-  }
+  await step('message-queue: the queued message is delivered after the interrupt', async () => {
+    const delivery = async () => {
+      const { messages } = await rpc('run.room.list', { workspace_id: state.workspace_id, run_id: id })
+      const queued = messages.find((m) => m.body === 'after the wait')
+      return queued && `${queued.state} ${queued.agent_delivery}`
+    }
+    await expect.poll(delivery, { timeout: 30_000 }).toBe('sent delivered')
+    note('queued_delivery', await delivery())
+    await expect(newest).toContainText('pong', { timeout: 30_000 })
+  })
   await shot('interrupted')
 
   await step('message-cli: cloudfield message', async () => {

@@ -18,10 +18,7 @@ import type { RoomMessage } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import { FrameFocusContext } from '@/routes/run/agent-context'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
-import { AgentsBar } from '@/routes/run/agents-bar'
-import { ChangesBar } from '@/routes/run/changes-bar'
 import { FinishBox } from '@/routes/run/finish-box'
-import { PlanBar } from '@/routes/run/plan-bar'
 import { Composer } from '@/routes/run/composer'
 import { useComposerDrop } from '@/routes/run/composer-dropzone'
 import type { RunNavigation } from '@/routes/run/header'
@@ -30,6 +27,7 @@ import { SessionFailureCallout } from '@/routes/run/session-failure'
 import { SleepCallout } from '@/routes/run/sleep-callout'
 import { StallCallout } from '@/routes/run/stall-recovery'
 import { RequestDock } from '@/routes/run/request-dock'
+import { SessionTray } from '@/routes/run/session-tray'
 import { requestAnnouncement } from '@/routes/run/session-requests'
 import { EnteringRow, rowGap, sessionColumn, TimelineRow, useArrivals, useFlatRows, useRowContext, type FlatRow, type OpenPolicy } from '@/routes/run/session-rows'
 import { NotesRail, NotesStrip } from '@/routes/run/session-notes'
@@ -548,16 +546,9 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
         <SleepCallout run={run} opensUp />
       </div>
       {!notesWide && <NotesStrip run={run} room={room} className={cn(sessionColumn, 'pb-2')} />}
-      <div className={cn(sessionColumn, 'shrink-0')}>
-        <div data-slot="session-bars" className="mb-2 flex flex-col rounded-control border border-seam bg-chrome px-2 empty:hidden [&>*+section>[data-bar-row]]:border-t [&>*+section>[data-bar-row]]:border-seam">
-          {!changesBeside && <ChangesBar run={run} go={nav.go} />}
-          <AgentsBar runID={run.id} />
-          {enhanced && <PlanBar runID={run.id} />}
-        </div>
-      </div>
       <FinishBox run={run} className={cn(sessionColumn, 'pb-2')} />
       <TypingIndicator runID={run.id} className={cn(sessionColumn, 'pb-2')} />
-      <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} />
+      <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} tray={<SessionTray run={run} go={nav.go} changes={!changesBeside} />} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} />
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{announcement}</span>
       {drop.overlay}
     </div>

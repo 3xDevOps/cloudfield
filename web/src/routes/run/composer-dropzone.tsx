@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react'
 import type * as React from 'react'
 import { Plus, Upload } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { DropIllustration, DropZone } from '@/components/ui/drop-zone'
+import { DropZone } from '@/components/ui/drop-zone'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Spinner } from '@/components/ui/spinner'
 import { fitLabel, useFileDrop } from '@/lib/file-drag'
@@ -18,19 +18,20 @@ export function dropRoom(images: ComposerImageState, disabled: boolean): { limit
   return room > 0 ? { limit: room } : { limit: 0, blocked: `At most ${maxAttachments} files` }
 }
 
+/** Over the box, or over the whole chat: a dashed edge and one line on what a drop does. Only a drop that attaches washes it in sky. */
 export function DropOverlay({ count, refused, blocked, limit, compact }: { count: number; refused: boolean; blocked?: string; limit: number; compact?: boolean }) {
   const label = blocked ?? (refused ? fitLabel(limit) : `Drop to attach ${count} ${count === 1 ? 'file' : 'files'}`)
   return (
-    <div
-      data-slot="drop-overlay"
-      data-drag={blocked || refused ? undefined : ''}
-      className={cn('group/zone pointer-events-none absolute inset-0 z-10 flex animate-scrim-in items-center justify-center overflow-hidden rounded-composer border border-dashed border-control data-drag:border-accent motion-reduce:animate-none', compact ? 'bg-chrome' : 'bg-chrome/70')}
-    >
-      <span aria-hidden className="absolute inset-0 hidden bg-accent-soft group-data-drag/zone:block" />
-      <span className={cn('relative flex items-center gap-2 text-ui font-medium', !compact && 'flex-col rounded-panel border border-transparent bg-raised px-4 py-3 shadow-overlay')}>
-        {compact ? <Upload className="size-3.5 text-muted group-data-drag/zone:text-accent" /> : <DropIllustration />}
-        <span role="status">{label}</span>
-      </span>
+    <div data-slot="drop-overlay" className={cn('pointer-events-none absolute inset-0 z-10 animate-scrim-in motion-reduce:animate-none', compact ? 'rounded-composer bg-canvas' : 'bg-canvas/80')}>
+      <div
+        data-drag={blocked || refused ? undefined : ''}
+        className={cn('group/zone absolute inset-1.5 flex items-center justify-center gap-2 border-[1.5px] border-dashed border-control px-3 text-center text-ui font-medium text-muted data-drag:border-accent data-drag:bg-accent/(--tone-wash) data-drag:text-text', compact ? 'rounded-control' : 'rounded-panel')}
+      >
+        <span className={cn('flex items-center gap-2', !compact && 'rounded-panel bg-raised px-3 py-2 shadow-overlay')}>
+          <Upload aria-hidden className="size-4 shrink-0 text-icon-faint group-data-drag/zone:text-accent" />
+          <span role="status">{label}</span>
+        </span>
+      </div>
     </div>
   )
 }
@@ -67,7 +68,7 @@ export function AttachButton({ images, disabled, unsupported, textarea }: {
   const [open, setOpen] = useState(false)
   const room = dropRoom(images, disabled)
   const browse = () => picker.current?.click()
-  const icon = images.uploading ? <Spinner className="size-4 text-text" /> : <Plus />
+  const icon = images.uploading ? <Spinner className="size-4 text-text" /> : <Plus className="size-4" />
   return (
     <>
       <input
@@ -85,11 +86,11 @@ export function AttachButton({ images, disabled, unsupported, textarea }: {
         }}
       />
       {coarse ? (
-        <Button variant="ghost" size="icon-sm" label="Attach files" disabled={Boolean(room.blocked)} onClick={browse}>{icon}</Button>
+        <Button variant="ghost" size="icon" label="Attach files" disabled={Boolean(room.blocked)} className="size-7.5" onClick={browse}>{icon}</Button>
       ) : (
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
-            <Button variant="ghost" size="icon-sm" label="Attach files" disabled={disabled}>{icon}</Button>
+            <Button variant="ghost" size="icon" label="Attach files" disabled={disabled} className="size-7.5">{icon}</Button>
           </PopoverTrigger>
           <PopoverContent
             side="top"
@@ -109,9 +110,9 @@ export function AttachButton({ images, disabled, unsupported, textarea }: {
           </PopoverContent>
         </Popover>
       )}
-      {unsupported && <span className="text-ui-sm text-muted">{unsupported}</span>}
+      {unsupported && <span className="min-w-0 truncate px-1 text-ui-sm text-muted" title={unsupported}>{unsupported}</span>}
       {!images.ready && !images.uploading && (
-        <Button size="sm" variant="ghost" disabled={disabled} onClick={() => void images.retry()}>
+        <Button size="sm" variant="ghost" disabled={disabled} className="h-7.5" onClick={() => void images.retry()}>
           Retry upload
         </Button>
       )}
