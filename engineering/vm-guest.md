@@ -1488,7 +1488,11 @@ deleting, renaming, overwriting in place and truncating still work, and
 `df` shows what is left as available. The server's figure trails the
 guest by the writes still in its page cache and by the deletes discard has
 not yet reached the host, so what is left can be off by those until a later
-call.
+call. ext4 discards freed blocks at its next journal commit, 5 to 10
+seconds after a delete, and XFS at its next log push, 10 to 35 seconds
+after, measured on loop disks; so a pass that sees a filesystem free
+16 MiB or more since the last syncs it, off the pass and one sync at a
+time, and both discard within a second.
 
 A mount sets the reserve back to its default, so the helper reads each
 reserve on every pass and writes only one that differs. A cold start

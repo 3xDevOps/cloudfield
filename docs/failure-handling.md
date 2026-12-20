@@ -2982,7 +2982,8 @@ free is what is left of the limit:
 - The state disk, which holds the agent's state, counts but is not held.
 - The server's figure trails the guest by writes still in its page cache
   and by deletes not yet passed to the host, so what is left can be off by
-  those until the next measure.
+  those until the next measure. The guest passes a delete of 16 MiB or
+  more to the host within about a second.
 
 Once the agent of a session that ends or is [released](#idle-release) has
 stopped, the server lifts the limit, so its own commit is not refused. The
