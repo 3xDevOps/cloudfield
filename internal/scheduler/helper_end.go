@@ -44,8 +44,10 @@ type helperEnder struct {
 	slots  helperSlots
 	limits helperLimits
 	now    func() time.Time
-	// unlink ends the relays of a removed helper's sockets.
-	unlink func(ports []uint32)
+	// removed drops what the host keeps of a helper its guest removed,
+	// before the slot says so: an end that stops at the slot's write is
+	// made again, and drops it again.
+	removed func(ports []uint32)
 	// parked, when set, is asked with the commit the first tree's park
 	// left before anything of the helper is removed. Its error ends the
 	// call with the helper held still.
@@ -165,7 +167,7 @@ func (e helperEnder) end(ctx context.Context, slot *store.HelperSlot, trees []st
 	if err = e.call(ctx, e.limits.Remove, func(ctx context.Context) error { return e.guest.RemoveHelper(ctx, ref) }); err != nil {
 		return ended, err
 	}
-	e.unlink(ports)
+	e.removed(ports)
 	return ended, e.slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, e.now(), store.HelperEnding)
 }
 

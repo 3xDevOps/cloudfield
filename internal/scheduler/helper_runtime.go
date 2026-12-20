@@ -67,7 +67,9 @@ type HelperRuntime interface {
 	// as paused. A freeze is recorded before the guest is asked for it,
 	// and one that failed and could not be undone stays recorded.
 	HostFrozen(host domain.RunID) (bool, error)
-	// ForgetHelper drops what the runtime keeps of a removed helper.
+	// ForgetHelper drops what the runtime keeps of a removed helper. It is
+	// asked before the helper's slot is closed, and again by an end that
+	// is made again.
 	ForgetHelper(id runtime.ID)
 	// HelperUser is the user host's session runs as, which a helper of it
 	// runs as too.
