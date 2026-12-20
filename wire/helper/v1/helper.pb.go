@@ -744,7 +744,7 @@ var File_helper_proto protoreflect.FileDescriptor
 
 const file_helper_proto_rawDesc = "" +
 	"\n" +
-	"\fhelper.proto\x12\x19cloudfield.wire.helper.v1\"\xb9\x01\n" +
+	"\fhelper.proto\x12\x19cloudfield.wire.helper.v1\"\xbf\x01\n" +
 	"\aProcess\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04argv\x18\x02 \x03(\tR\x04argv\x12\x10\n" +
@@ -753,7 +753,8 @@ const file_helper_proto_rawDesc = "" +
 	"\x03dir\x18\x05 \x01(\tR\x03dir\x12\x1a\n" +
 	"\blossless\x18\a \x01(\bR\blossless\x12*\n" +
 	"\x11no_new_privileges\x18\b \x01(\bR\x0fnoNewPrivilegesJ\x04\b\x06\x10\aJ\x04\b\t\x10\n" +
-	"\"L\n" +
+	"J\x04\b\n" +
+	"\x10\v\"L\n" +
 	"\fSpawnRequest\x12<\n" +
 	"\aprocess\x18\x01 \x01(\v2\".cloudfield.wire.helper.v1.ProcessR\aprocess\"\f\n" +
 	"\n" +
