@@ -134,7 +134,7 @@ export const StatusPill = memo(function StatusPill({ compact = false, urgent = f
       {mobile ? (
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>{button}</DialogTrigger>
-          <DialogContent variant="bottom" aria-describedby={undefined} className="grid-cols-[minmax(0,1fr)] gap-0 p-0 pt-2">
+          <DialogContent variant="bottom" aria-describedby={undefined} className="grid-cols-[minmax(0,1fr)] gap-0 p-0 pt-2" onKeyDown={closeKey}>
             <DialogTitle className="sr-only">Status</DialogTitle>
             <StatusPanel />
           </DialogContent>

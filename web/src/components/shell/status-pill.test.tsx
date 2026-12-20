@@ -140,6 +140,18 @@ describe('status pill', () => {
     expect(panel.queryByText('All quiet')).toBeNull()
   })
 
+  it('closes the phone sheet from its shortcut, as it opens it', async () => {
+    atViewport(360)
+    await setup([working])
+    render(<><StatusWatch /><StatusPill compact urgent /></>)
+    fireEvent.keyDown(document.body, { key: 'j', code: 'KeyJ', altKey: true })
+    await screen.findByRole('dialog', { name: 'Status' })
+    await waitFor(() => expect(document.activeElement?.closest('[role=dialog]')).not.toBeNull())
+
+    fireEvent.keyDown(document.activeElement!, { key: 'j', code: 'KeyJ', altKey: true })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
   it('names nothing quiet before the sessions list loads, and the panel shows why it has not', async () => {
     await setup([])
     useStore.setState({ hydrated: false, hydrationError: 'connection refused' })
