@@ -460,7 +460,7 @@ var outsidePaths = func() map[string][]string {
 			publish_refusals[].note publish_refusals[].outcome publish_refusals[].retry_reason reason refused_model
 			repos[].base_branch repos[].branch repos[].name repos[].path repos[].working_branch repos[].workspace_id review
 			sandbox.disk.measured_at sandbox.ended_before sandbox.error sandbox.instance sandbox.released_at
-			sandbox.released_for sandbox.retry_at sandbox.state sandbox.step stalled start_pr.base_branch start_pr.head_branch
+			sandbox.retry_at sandbox.state sandbox.step stalled start_pr.base_branch start_pr.head_branch
 			start_pr.head_repository start_pr.number start_pr.repository start_pr.title state subsessions.next_before
 			switching task title turn_started_at via working_branch wait.detail wait.error wait.kind wait_conditions[].created_at
 			wait_conditions[].delivered_at wait_conditions[].detail wait_conditions[].ended_by_member_id
@@ -485,7 +485,7 @@ var outsidePaths = func() map[string][]string {
 			question.options[].pictures[].digest question.options[].pictures[].packet_id
 			question.options[].pictures[].revision question.options[].pictures[].viewport question.pick question.recommends
 			question.pictures_requested.at question.state
-			question.urgency reason released_for request.id request.kind request.options[].id request.options[].kind
+			question.urgency reason request.id request.kind request.options[].id request.options[].kind
 			request.options[].label request.schema request.title request.tool_kind request.url stalled title
 			hold.error`
 		message = `agent_delivery anchor.kind anchor.path attachments[] behind_turn_since cause correlation_id
