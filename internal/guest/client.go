@@ -530,7 +530,7 @@ func (c *Client) DiskBudget(ctx context.Context, limit, used int64) error {
 	case codes.Unimplemented:
 		return fmt.Errorf("guest: set the disk budget: the VM's helper predates it: %w", errors.ErrUnsupported)
 	}
-	return fmt.Errorf("guest: set the disk budget: %w", err)
+	return fmt.Errorf("guest: set the disk budget: %w", status.Error(status.Code(err), truncate(status.Convert(err).Message())))
 }
 
 // PowerOff flushes the VM's disks and powers it off. It returns once the

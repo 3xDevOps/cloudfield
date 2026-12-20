@@ -209,7 +209,7 @@ func (b *diskBudget) apply(now []unix.Statfs_t) error {
 			err = b.writeFile(d.reserve, strconv.AppendInt(nil, want[i], 10))
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("set %s to %d: %w", d.reserve, want[i], err))
+			errs = append(errs, fmt.Errorf("set %s: %w", d.reserve, err))
 		}
 	}
 	return errors.Join(errs...)
@@ -239,8 +239,9 @@ func (b *diskBudget) log(err error) {
 // when the budget arrived; each filesystem's growth since counts against
 // what is left. A checkout disk takes commitRoom more. A value is never
 // below the one the filesystem had when first seen, which a limit of 0
-// restores; above that it is at most the free blocks, which are below the
-// block count the kernel refuses a value at.
+// restores, and so is that of a filesystem whose block size reads 0, as
+// one mounted over a disk's path can; above that it is at most the free
+// blocks, which are below the block count the kernel refuses a value at.
 func reserves(limit, used int64, agentRoot bool, disks []budgetDisk, now []unix.Statfs_t) []int64 {
 	left := limit - used
 	for i, d := range disks {
@@ -249,7 +250,7 @@ func reserves(limit, used int64, agentRoot bool, disks []budgetDisk, now []unix.
 	values := make([]int64, len(disks))
 	for i, d := range disks {
 		values[i] = d.firstSeen
-		if limit == 0 {
+		if limit == 0 || now[i].Bsize <= 0 {
 			continue
 		}
 		room := left

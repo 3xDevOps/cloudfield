@@ -262,3 +262,36 @@ func TestADiskBudgetThatCannotBeSetFailsTheCall(t *testing.T) {
 		t.Errorf("a lift whose reserve cannot be restored = %v, want %v", err, unix.EIO)
 	}
 }
+
+// A filesystem whose block size reads 0, as one mounted over a disk's path
+// can, keeps the reserve it had and takes nothing from the others.
+func TestADiskWithNoBlockSizeIsLeftAlone(t *testing.T) {
+	t.Parallel()
+	held := budgetDisk{firstSeen: imageReserve, rootReserved: imageRootResv, then: imageStatfs(imageFree, imageRootResv, imageReserve)}
+	odd := budgetDisk{checkout: true, firstSeen: 7, then: unix.Statfs_t{Bfree: 100}}
+	got := reserves(10<<30, 9<<30, false, []budgetDisk{held, odd}, []unix.Statfs_t{held.then, {Bfree: 50}})
+	if got[0] != 697062 || got[1] != 7 {
+		t.Fatalf("reserves = %v; want %d for the disk held to the budget and 7, its own, for the one of block size 0", got, 697062)
+	}
+}
+
+// A reserve that keeps failing to be set fails the same way at every pass,
+// however far the disks moved, so it is logged once.
+func TestAFailingReserveFailsAlikeAtEveryPass(t *testing.T) {
+	t.Parallel()
+	data := &fakeExt4{free: imageFree, rootReserved: imageRootResv, reserve: imageReserve}
+	other := &fakeExt4{free: imageFree, xfs: true}
+	b := fakeBudget(t, nil, map[string]*fakeExt4{"data": data, "other": other})
+	if err := b.set(10<<30, 9<<30); err != nil {
+		t.Fatal(err)
+	}
+	b.writeFile = func(string, []byte) error { return unix.EIO }
+	other.free -= 4096
+	b.tick()
+	first := b.failed
+	other.free -= 4096
+	b.tick()
+	if first == "" || b.failed != first {
+		t.Fatalf("failures %q, then %q; want one that does not change as the disk fills", first, b.failed)
+	}
+}
