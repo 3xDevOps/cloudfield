@@ -24,7 +24,9 @@ import { useCapability, useIsAdmin, useIsSuperAdmin, useSelfRole, useWorkspaceAc
 const columns = '@min-[44rem]:col-span-3 @min-[44rem]:grid @min-[44rem]:grid-cols-subgrid @min-[44rem]:items-center @min-[44rem]:gap-x-4'
 
 function Budget({ report }: { report?: BudgetReport }) {
-  if (!report?.budget) return <span className="text-icon-faint">No budget</span>
+  // Unread, or the read failed: an empty cell, never a false No budget.
+  if (!report) return null
+  if (!report.budget) return <span className="text-icon-faint">No budget</span>
   const { limit_usd: limit } = report.budget
   return (
     <span className="flex min-w-0 flex-col gap-1.5">
