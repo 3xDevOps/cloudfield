@@ -400,7 +400,7 @@ describe('FinishBox', () => {
   it('lists each open subsession it has with its own state, in a row of its own, and counts the rest', () => {
     seed({ open_subsessions: 3 }, [
       run({ id: 'run_2', parent_run_id: 'run_1', title: 'Review the parser', status: 'queued', started_at: null }),
-      run({ id: 'run_3', parent_run_id: 'run_1', title: 'Rewrite the cart reducer', status: 'needs-attention', state: 'ended', reason: 'turn ended without a report' }),
+      run({ id: 'run_3', parent_run_id: 'run_1', title: 'Rewrite the cart reducer', status: 'needs-attention', state: 'waiting', reason: 'turn ended without a report' }),
     ])
     render(<Box />)
     expect(box()?.textContent).toContain('Reported success · 3 subsessions still open:')
