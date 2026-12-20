@@ -115,6 +115,7 @@ func TestTheCardNamesOnlyFeaturesTheSessionHas(t *testing.T) {
 		{"unknown without reports", Guide{}, []string{TerminalLine, BrowserLine, GitLine, SubsessionLine, MemoryLine}},
 		{"all known", Guide{Role: RoleInteractive, Capabilities: all}, every},
 		{"browser and inbox", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodDevBrowserOpen, protocol.MethodCoordInbox}}, []string{BrowserLine, InboxLine}},
+		{"copies", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodDevTerminalStart, protocol.CapabilityRunCopy}}, []string{TerminalLine, GitLine, CopyLine}},
 		{"subsessions off", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodChildOptions}}, []string{NoSubsessionLine}},
 		{"none", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodCoordReport}}, nil},
 		{"subsession", Guide{Role: RoleInteractive, Parent: "run-parent", Capabilities: all}, noSubsession},
