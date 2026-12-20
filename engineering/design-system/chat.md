@@ -28,8 +28,8 @@ tray the shell draws nothing of its own.
    with `+a -d`, then Review, which keep their whole width while the branch and the to-do truncate. An item is a 26px
    ghost button: its mark or icon, the words in `text-ui-sm` `text-muted`,
    the count in `text-text` 500, and a chevron that turns up while its list is open. Each item opens its list above the items, inside the shell, one at a
-   time. A changes note (the diff is not current, or could not be read) takes a line in `--state-failed` above the
-   items, with Review or Retry. The tray shows under Chat only, also under the gate.
+   time. A changes note (the diff is not current, or could not be read) is a failed callout above the composer, with
+   Review or Retry, never a line in the tray. The tray shows under Chat only, also under the gate.
 
 - Send slot: Send is a 30px square, `rounded-control`, `bg-action` with `text-on-accent`, at `--opacity-muted` while
   the box is empty. While a turn runs and the box holds text, Queue (ghost) and Steer replace it; the one Enter does is
@@ -55,6 +55,10 @@ tray the shell draws nothing of its own.
   between states, and the word always shows whole: a row too narrow for it wraps (in the Assistant's box, Dictate moves
   above Stop and Send). A failure is a failed callout above the box with the real error and Dismiss; an empty result
   ("No speech was recognized.") is a neutral one. Words heard so far show greyed in the box until the recording ends.
+- Nothing sits under the shell, so the box never moves. The sentence for what a send does now (a suggestion that waits
+  45 s, a finished session that resumes first) is the text box's screen-reader description, never a visible line.
+  "People watching can see your draft", and why a held `/btw` draft is not sent, sit above the box with the errors; an
+  upload shows on its chip and on Attach, and on Send in the one-line docked box.
 - Suggestions: `/` and `@` open a list 8px above the box (`bg-raised`, `rounded-panel`, `shadow-overlay`), headed
   Commands or Files in `text-eyebrow`. Rows are 32px: a 14px icon in `text-icon-faint`, the command, or the file or
   folder name within the typed folder, in `text-ui-sm` code in `text-text`, its description in `text-muted`; the picked

@@ -265,10 +265,12 @@ func TestEdgeIgnoresInviteCodeUserAndTailnet(t *testing.T) {
 }
 
 // Signing in with the invitation's link is enough, so the invited
-// account's first connection is admitted.
+// account's first connection is admitted, and the server asks GitHub for
+// their picture once.
 func TestEdgeInvitationCreatesMemberOnce(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
+	calls := &pictureCalls{}
+	e := newTestEnv(t, func(c *Config) { c.Services.Pictures = calls })
 	inv := inviteAccount(t, e, domain.Invitation{Email: "octo@example.com", Role: domain.RoleViewer})
 	account := octo
 	account.Email = "octo@example.com"
@@ -298,6 +300,9 @@ func TestEdgeInvitationCreatesMemberOnce(t *testing.T) {
 	members, _ := e.store.ListMembers(context.Background())
 	if len(members) != 2 {
 		t.Fatalf("members = %d, want the admin and one invitee", len(members))
+	}
+	if fetched := calls.fetched(); len(fetched) != 1 || string(fetched[0]) != got.ID {
+		t.Fatalf("pictures asked for = %v, want the invitee %s's once, for their new device", fetched, got.ID)
 	}
 	if left, _ := identities(t, e).ListInvitations(context.Background()); len(left) != 0 {
 		t.Fatalf("invitation %s not consumed: %+v", inv.ID, left)
@@ -634,10 +639,12 @@ func (e *testEnv) dialClaim(t *testing.T, codes *fakeClaimCode, grant edgeproto.
 
 // The claim code travels inside SSH as the user name. It makes the
 // grant's account the admin and approves the claiming device key, under
-// approved-devices too: the code came from the machine's console.
+// approved-devices too: the code came from the machine's console. The
+// server asks GitHub for the admin's picture once.
 func TestClaimInsideSSH(t *testing.T) {
 	t.Parallel()
-	e := newFreshTestEnv(t, nil)
+	calls := &pictureCalls{}
+	e := newFreshTestEnv(t, func(c *Config) { c.Services.Pictures = calls })
 	codes := newFakeClaimCode()
 	laptop := newSigner(t)
 
@@ -671,6 +678,9 @@ func TestClaimInsideSSH(t *testing.T) {
 	}
 	if got := serverInfoMember(t, controlClientOn(t, e.mustDialEdge(t, octo, laptop, "laptop"))); got.ID != owner.ID {
 		t.Fatalf("the claiming device connects as %s, want %s", got.ID, owner.ID)
+	}
+	if fetched := calls.fetched(); len(fetched) != 1 || string(fetched[0]) != owner.ID {
+		t.Fatalf("pictures asked for = %v, want the owner %s's once, for the claiming device", fetched, owner.ID)
 	}
 	if _, _, err = e.dialClaim(t, codes, claimGrantFor(octo, laptop), laptop, claimUser(t, testClaimCode, octo)); err == nil {
 		t.Fatal("a used claim code claimed again")

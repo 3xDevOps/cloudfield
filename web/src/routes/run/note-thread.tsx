@@ -48,7 +48,7 @@ export function NoteMessage({ authorID, authorName, via, question, done, at, bod
   return (
     <article data-slot="note" className="flex flex-col">
       <div ref={head} className="flex min-h-5 min-w-0 items-center gap-2 text-ui">
-        <Avatar name={name} color={member?.color} size={reply ? 'row' : 'header'} />
+        <Avatar name={name} member={member} size={reply ? 'row' : 'header'} />
         <SenderLine name={name} via={via} className="font-medium text-text" />
         {question && <Badge>question</Badge>}
         {done && <Badge tone="done">done</Badge>}

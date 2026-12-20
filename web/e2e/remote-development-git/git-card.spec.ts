@@ -48,7 +48,10 @@ test('the git card draws the run branch against a base that moved, names the con
   ])
 
   await page.goto(`${admin.url}&run=${run.id}`)
-  await new SessionViews(page).show('Changes')
+  const views = new SessionViews(page)
+  // Under Details, Changes is a panel too short for the full card and shows its one-row form.
+  await views.hide('Details')
+  await views.show('Changes')
   const card = page.getByRole('region', { name: 'Branch and pull request' })
   const commits = card.getByRole('list', { name: 'Commits' })
   await expect(commits.getByRole('listitem')).toHaveCount(5)

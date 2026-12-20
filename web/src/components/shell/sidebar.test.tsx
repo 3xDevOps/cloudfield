@@ -505,7 +505,7 @@ describe('run rows', () => {
       render(<AppShell />)
 
       const owner = within(row()).getByRole('img', { name: 'Bob' })
-      expect(owner.style.borderColor).toBe('rgb(60, 180, 75)')
+      expect(owner.style.getPropertyValue('--member')).toBe('#3cb44b')
       expect(row().getAttribute('aria-label')).toContain(" · Bob's session · Vera controls")
       expect(within(runList().getByRole('button', { name: /answer the schema question/ })).queryByRole('img', { name: 'Alice' })).toBeNull()
     })

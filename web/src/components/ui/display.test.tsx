@@ -170,13 +170,13 @@ test('an avatar is its member, in initials ringed by their colour', () => {
   expect(initials('  ')).toBe('?')
   render(
     <>
-      <Avatar name="Ada Lovelace" color="#ff0000" />
+      <Avatar name="Ada Lovelace" member={{ id: 'member-ada', color: '#ff0000' }} />
       <Avatar name="Grace Hopper" size="header" />
     </>,
   )
   const row = screen.getByRole('img', { name: 'Ada Lovelace' })
   expect(row.textContent).toBe('A')
-  expect(row.style.borderColor).toBe('rgb(255, 0, 0)')
+  expect(row.style.getPropertyValue('--member')).toBe('#ff0000')
   expect(screen.getByRole('img', { name: 'Grace Hopper' }).textContent).toBe('GH')
 })
 

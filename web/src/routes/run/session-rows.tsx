@@ -19,7 +19,7 @@ import { SenderLine, SenderName } from '@/components/via-mark'
 import { api } from '@/lib/api'
 import { clockTime, errorSentence } from '@/lib/format'
 import { playEntrance, type Entrance } from '@/lib/motion'
-import { memberName, resolveMember } from '@/lib/member-name'
+import { memberColor, memberName, resolveMember } from '@/lib/member-name'
 import { agentNotRunning } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import type { RoomMessage } from '@/lib/types'
@@ -283,7 +283,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
   const body = row.body.startsWith(`${ctx.task}\n\n`) ? ctx.task : row.body
   const text = useRef<HTMLSpanElement>(null)
   const authorID = row.authorID ?? (row.images?.length || row.files?.length ? undefined : ctx.ownerID)
-  const color = useStore((s) => (authorID ? resolveMember(s, authorID).member?.color : undefined))
+  const member = useStore((s) => (authorID ? resolveMember(s, authorID).member : undefined))
   const own = authorID === self
   const yours = own && row.via === assistantVia
   const sender = yours ? 'Your' : own && !row.via && !row.door ? undefined : `${authorID ? name(authorID) : 'User'}${row.door ? ` via ${row.door}` : ''}`
@@ -309,11 +309,11 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
   return (
     <MessageRow
       author={author}
-      border={other ? (refused ? {} : { color, ...(asking && { from: row.at, until: row.deliverAfter }) }) : undefined}
+      border={other ? (refused ? {} : { color: memberColor(member), ...(asking && { from: row.at, until: row.deliverAfter }) }) : undefined}
       actions={((authorID && steer) || queued || takable || shownRefusal) && (
         <>
           {authorID && steer
-            ? <><Avatar name={name(authorID)} color={color} size="header" /><SteerDecision steer={steer} id={row.id} /></>
+            ? <><Avatar name={name(authorID)} member={member} size="header" /><SteerDecision steer={steer} id={row.id} /></>
             : queued
               ? <HeldAction label="Deliver now" busyLabel="Delivering…" title="Send this message into the running turn instead of after it" act={() => deliverNow!(queued)} />
               : takable && <HeldAction label="Take back" busyLabel="Taking back…" title="Withdraw this message and put it back in the message box to change it" act={() => takeBack!(takable)} />}

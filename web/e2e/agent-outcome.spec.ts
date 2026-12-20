@@ -67,7 +67,9 @@ test('a reported success waits in Finished, never Needs you, until answered, Not
   const card = (column: string) =>
     page.getByRole('region', { name: column }).getByRole('article').filter({ hasText: task })
   const board = () => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Home', exact: true }).click()
-  await expect(card('Finished').getByRole('img', { name: 'Finished: review' })).toBeVisible({ timeout: 180_000 })
+  // Finished files a success awaiting review under To review, whose cards offer Review.
+  await expect(card('Finished').getByRole('button', { name: 'Review', exact: true })).toBeVisible({ timeout: 180_000 })
+  await expect(page.getByRole('region', { name: 'Finished' }).getByText('To review', { exact: true })).toBeVisible()
   await expect(card('Needs you')).toHaveCount(0)
   expect((await read()).review).toBe('ready')
 
@@ -86,7 +88,8 @@ test('a reported success waits in Finished, never Needs you, until answered, Not
   await expect.poll(async () => (await read()).review).toBe('later')
   await board()
   await expect(card('Needs you')).toHaveCount(0)
-  await expect(card('Finished').getByRole('img', { name: 'Finished: review' })).toBeVisible()
+  await expect(card('Finished').getByRole('button', { name: 'Review', exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Finished' }).getByText('To review', { exact: true })).toBeVisible()
 
   const before = await read()
   expect(before.status).toBe('needs-attention')
@@ -119,7 +122,9 @@ test('Mark complete shows the session closing while the server saves its work, t
   await page.goto(alice.url)
   const card = (column: string) =>
     page.getByRole('region', { name: column }).getByRole('article').filter({ hasText: task })
-  await expect(card('Finished').getByRole('img', { name: 'Finished: review' })).toBeVisible({ timeout: 180_000 })
+  // Finished files a success awaiting review under To review, whose cards offer Review.
+  await expect(card('Finished').getByRole('button', { name: 'Review', exact: true })).toBeVisible({ timeout: 180_000 })
+  await expect(page.getByRole('region', { name: 'Finished' }).getByText('To review', { exact: true })).toBeVisible()
   await card('Finished').click({ position: { x: 16, y: 12 } })
   const prompt = page.getByRole('region', { name: 'Finish' })
   await prompt.getByRole('button', { name: 'Mark complete' }).click()
@@ -137,7 +142,8 @@ test('Mark complete shows the session closing while the server saves its work, t
   }, { timeout: 60_000 }).toEqual(['completed', 'accepted'])
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Home', exact: true }).click()
   await expect(card('Needs you')).toHaveCount(0)
-  await expect(card('Finished').getByRole('img', { name: 'Completed' })).toBeVisible()
+  await expect(card('Finished').getByText('Marked complete', { exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Finished' }).getByText('Done', { exact: true })).toBeVisible()
 })
 
 test('a completed session keeps its message box, whose Resume and send reopens it in a new sandbox and hands the agent the message', async ({ page, aether }) => {
@@ -149,7 +155,9 @@ test('a completed session keeps its message box, whose Resume and send reopens i
   await page.goto(alice.url)
   const card = (column: string) =>
     page.getByRole('region', { name: column }).getByRole('article').filter({ hasText: task })
-  await expect(card('Finished').getByRole('img', { name: 'Finished: review' })).toBeVisible({ timeout: 180_000 })
+  // Finished files a success awaiting review under To review, whose cards offer Review.
+  await expect(card('Finished').getByRole('button', { name: 'Review', exact: true })).toBeVisible({ timeout: 180_000 })
+  await expect(page.getByRole('region', { name: 'Finished' }).getByText('To review', { exact: true })).toBeVisible()
   await card('Finished').click({ position: { x: 16, y: 12 } })
   await page.getByRole('region', { name: 'Finish' }).getByRole('button', { name: 'Mark complete' }).click()
   await expect.poll(async () => {

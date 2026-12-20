@@ -1,11 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
+import { SignInSheet } from '@/components/agents/sign-in-dialog'
 import { setDictationState } from '@/components/dictation/state'
 import { readClosedLaunchDrafts, readLaunchDraft, saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
 import { takeLaunchImages } from '@/components/launch/launch-images'
 import { LaunchDialog } from '@/components/launch/launch-dialog'
 import { PaletteDialogs } from '@/components/palette/dialogs'
+import { DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
 import { useStore } from '@/store'
 import { closeSignIn, useSignInDialog } from '@/store/sign-in-dialog'
@@ -1090,8 +1092,7 @@ describe('new run', () => {
     useStore.getState().openLaunchWithTask('ENG-9 Other', eng9)
     await open()
     expect(screen.getByText(/will be linked/).textContent).toContain('ENG-123')
-    expect(screen.getByRole('status', { name: '' }).textContent).toContain('Your unfinished ENG-123 draft was kept.')
-    expect(screen.getByRole('status', { name: '' }).textContent).toContain('ENG-9 was not loaded.')
+    expect(screen.getByText('Your unfinished ENG-123 draft was kept.').closest('[role="status"]')!.textContent).toContain('ENG-9 was not loaded.')
     expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('ENG-123 Fix rounding')
     fireEvent.click(launchButton())
 
@@ -1103,7 +1104,7 @@ describe('new run', () => {
     useStore.getState().openLaunchWithTask('ENG-9 Other', eng9)
     await open()
     expect(screen.queryByText(/will be linked/)).toBeNull()
-    expect(screen.getByRole('status', { name: '' }).textContent).toContain('Your unfinished session draft was kept.')
+    expect(screen.getByText('Your unfinished session draft was kept.').closest('[role="status"]')).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Use ENG-9 instead' }))
     expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('ENG-9 Other')
     expect(screen.getByText(/will be linked/).textContent).toContain('ENG-9')
@@ -1127,7 +1128,7 @@ describe('new run', () => {
     await open()
     act(() => useStore.getState().openLaunchWithTask('ENG-9 Other', eng9))
     expect(await screen.findByRole('button', { name: 'Use ENG-9 instead' })).toBeTruthy()
-    expect(screen.getByRole('status', { name: '' }).textContent).toContain('Your unfinished ENG-123 draft was kept.')
+    expect(screen.getByText('Your unfinished ENG-123 draft was kept.').closest('[role="status"]')).not.toBeNull()
     fireEvent.click(launchButton())
 
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ linear_issue_url: url })))
@@ -1931,6 +1932,7 @@ describe('new run', () => {
         'Bob is not signed in to Claude Code on this account.Bob signs in from their own Environment terminal; then open New session again.',
         'Your own agent definitions run only on your own account: myagent.Pick your own account under More options > Account.',
         `codex cannot launch on this account: ${refusal}`,
+        'Pick an agent to launch.',
       ])
       expect(launchButton().disabled).toBe(true)
       const agents = await openSelect(agentSelect())
@@ -2717,6 +2719,15 @@ describe('login', () => {
       fireEvent.click(launchButton())
       await waitFor(() => expect(api.runLaunch).toHaveBeenCalled())
       expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).toMatchObject({ login: 'lgn-work0000001' })
+    })
+
+    it('leaves the sign-in dialog the only dialog exposed while it is open over the launch', async () => {
+      useStore.setState({ info: { ...serverInfo, features: ['dictation'] } })
+      await open()
+      expect(screen.getByRole('button', { name: 'Dictate' })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: /^Session limits/ }))
+      render(<SignInSheet onClose={() => {}}><DialogTitle>Add a Claude Code login</DialogTitle></SignInSheet>)
+      expect(screen.getByRole('dialog')).toBe(screen.getByRole('dialog', { name: 'Add a Claude Code login' }))
     })
 
     it('shows Add a login… disabled with the reason, and no Sign in to <name> again, where this server refuses added logins', async () => {

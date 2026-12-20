@@ -20,7 +20,7 @@ import { message } from '@/lib/format'
 import { coarsePointer, useDelayed, useElementSize, useMediaQuery } from '@/lib/hooks'
 import { shortcutLabel, useKeybindings } from '@/lib/keybindings'
 import { keyboardBusy, onTabListKeyDown } from '@/lib/keys'
-import { memberName, resolveMember } from '@/lib/member-name'
+import { memberColor, memberName, resolveMember } from '@/lib/member-name'
 import { forwardURL, portAddress } from '@/lib/ports'
 import type { DevBrowserCloseParams, DevBrowserPage, DevBrowserResetParams, DevBrowserStatusResult, DevController, DevControlFence, DevSurface } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -744,7 +744,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const shareHere = () => { if (!local && page) void perform(async () => { await openPage(page.url, true) }, 'load') }
   const PlaceIcon = local ? Monitor : Server
   // The page's ring and the driver row take the driver's identity: a person's colour, or the working colour for an agent.
-  const driverColour = other?.kind === 'member' ? driverMember?.color : 'var(--state-working)'
+  const driverColour = other?.kind === 'member' ? memberColor(driverMember) : 'var(--state-working)'
 
   return <div data-browser={runID} className="flex h-full min-h-0 min-w-0 flex-col">
     <HeadTools ref={barRef} label="Browser" data-browser={runID} className="relative gap-0.5">
@@ -835,7 +835,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       </Menu>
       {lease && (
         <span className="flex shrink-0 items-center gap-1.5 pr-1 pl-1.5 text-ui-sm text-muted">
-          <span role="img" aria-label="You are driving" className="grid place-items-center"><Avatar name={selfMember ? memberName({ members, mergedInto }, self ?? '') : 'You'} color={selfMember?.color} control /></span>
+          <span role="img" aria-label="You are driving" className="grid place-items-center"><Avatar name={selfMember ? memberName({ members, mergedInto }, self ?? '') : 'You'} member={selfMember} control /></span>
           <span aria-hidden className="hidden @3xl:inline">You are driving</span>
         </span>
       )}
@@ -879,10 +879,10 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
             ? <AgentGlyph agent={run.harness ?? ''} className="text-state-working" />
             : other.kind === 'assistant'
               ? <Sparkles aria-hidden className="size-3.5 shrink-0 text-state-working" />
-              : <Avatar name={driverName} color={driverMember?.color} control />}
+              : <Avatar name={driverName} member={driverMember} control />}
           <span className="min-w-0 flex-1 truncate text-ui font-medium">{driver}</span>
         </span>
-        <span className="ml-auto flex shrink-0 items-center gap-2">
+        <span className="ml-auto flex flex-wrap items-center gap-2 *:grow">
           <Button variant="secondary" size="sm" aria-disabled={pending !== null || undefined} onClick={takeOver}>
             {pending === 'takeover' ? (page?.loading ? 'Taking control when the page finishes loading' : 'Taking control') : 'Take control'}
           </Button>

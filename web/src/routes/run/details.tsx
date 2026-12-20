@@ -79,7 +79,7 @@ function Person({ id }: { id: string }) {
   const name = useStore((s) => memberName(s, id))
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
-      <Avatar name={name} color={member?.color} />
+      <Avatar name={name} member={member} />
       <span className="min-w-0 truncate">{name}</span>
     </span>
   )

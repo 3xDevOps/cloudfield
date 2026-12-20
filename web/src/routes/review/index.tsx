@@ -170,7 +170,7 @@ function Row({ row, agentName, selected, onOpen }: { row: RunRow; agentName?: st
             <span className="flex h-4.5 min-w-0 items-center gap-1.5 text-ui-sm text-muted">
               <AgentGlyph agent={run.harness} className="size-3.25 text-muted" />
               <span className="sr-only">{agentName ?? run.harness}</span>
-              {owner && <Avatar name={owner.display_name} color={owner.color} />}
+              {owner && <Avatar name={owner.display_name} member={owner} />}
               <span className="flex min-w-0">
                 {facts.length > 0 && <span className="truncate">{facts.join(' / ')}</span>}
                 <span className="shrink-0 whitespace-pre tabular-nums">{facts.length > 0 && ' / '}<RelativeTime compact at={run.stateChangedAt} /></span>

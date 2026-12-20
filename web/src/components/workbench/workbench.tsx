@@ -398,6 +398,9 @@ export function useWorkbench(config: BenchConfig) {
 }
 
 const slot = 'absolute top-(--y) left-(--x) h-(--h) w-(--w) in-data-glide:transition-[left,top,width,height] in-data-glide:duration-glide in-data-glide:ease-glide motion-reduce:transition-none'
+// The chat always spans the area's height. Held there by CSS rather than by the observer a frame later, a terminal in it
+// fits its final size the first time, even as a banner above the area leaves.
+const chatSlot = 'absolute inset-y-0 left-(--x) w-(--w) in-data-glide:transition-[left,width] in-data-glide:duration-glide in-data-glide:ease-glide motion-reduce:transition-none'
 const lineX = 'left-[calc(var(--x)-2px)] w-[calc(var(--w)+4px)] cursor-col-resize before:inset-y-2.5 before:left-[calc(50%-1px)] before:w-0.5 after:h-5.5 after:w-1'
 const lineY = 'top-[calc(var(--y)-2px)] h-[calc(var(--h)+4px)] cursor-row-resize before:inset-x-2.5 before:top-[calc(50%-1px)] before:h-0.5 after:h-1 after:w-5.5'
 const zoneInset: Record<Zone, string> = { top: 'inset-1.5 bottom-1/2', bottom: 'inset-1.5 top-1/2', left: 'inset-1.5 right-1/2', right: 'inset-1.5 left-1/2' }
@@ -579,7 +582,7 @@ export function BenchArea({ bench, chat, body, bare = false }: { bench: Bench; c
         }}
         style={vars(rects[CHAT])}
         inert={Boolean(big) && !peek}
-        className={cn(geo ? slot : 'absolute inset-0', big && peek && 'z-30')}
+        className={cn(geo ? chatSlot : 'absolute inset-0', big && peek && 'z-30')}
       >
         <div className={cn('flex h-full flex-col overflow-hidden', !bare && 'rounded-panel bg-canvas shadow-panel forced-colors:outline-1 forced-colors:outline-solid', big && peek && 'shadow-dialog')}>{chat}</div>
         {big && peek && (

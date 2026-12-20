@@ -159,7 +159,7 @@ export function WorkspacesRoute({ client = api }: RouteProps & { client?: Api })
                 {workspaces.map((workspace) => (
                   <li key={workspace.id} className={cn(columns, focusRingInset, 'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 py-2.5 pr-2.5 pl-3.5 transition-colors hover:bg-hover motion-reduce:transition-none @min-[44rem]:min-h-13.5 @min-[44rem]:py-1.5')}>
                     <span className="flex min-w-0 flex-[1_1_14rem] items-center gap-3">
-                      <WorkspaceIcon name={workspace.name} className="size-7.5 rounded-control text-ui" />
+                      <WorkspaceIcon workspace={workspace} className="size-7.5 rounded-control text-ui" />
                       <span className="flex min-w-0 flex-col">
                         <span className="flex min-w-0 items-center gap-2">
                           <span className="min-w-0 truncate text-ui font-medium text-text">{workspace.name}</span>

@@ -6,7 +6,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { toneClasses } from '@/components/ui/status-dot'
 import { cn, focusRing, surface } from '@/lib/utils'
 
-const action = cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'max-w-[40%] self-center')
+const action = cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'relative max-w-[40%] self-center')
 
 // Sonner's own rules are unlayered, so they outrank utilities: the classes that must win over them are `!`.
 const toast = cn(
@@ -54,7 +54,7 @@ export function Toaster(props: React.ComponentProps<typeof Sonner>) {
             focusRing,
             // Sonner paints its close button in its own theme colours even when unstyled.
             'absolute top-2 right-2 grid size-5.5 place-items-center rounded-control-sm bg-transparent! text-icon-faint! opacity-0 transition-opacity hover:bg-hover! hover:text-text!',
-            'group-hover:opacity-100 group-focus-within:opacity-100 group-data-[type=error]:opacity-100 coarse:opacity-100 motion-reduce:transition-none',
+            'group-hover:opacity-100 group-focus-within:opacity-100 group-data-[type=error]:opacity-100 coarse:opacity-100 coarse:after:absolute coarse:after:-inset-2.75 motion-reduce:transition-none',
           ),
         },
       }}

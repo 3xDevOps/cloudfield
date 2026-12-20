@@ -298,11 +298,12 @@ function Bars({ title, rows }: { title: string; rows: BreakdownRow[] }) {
 }
 
 export function Breakdown({ result, agentNames }: { result: InsightsResult; agentNames: Record<string, string> }) {
+  const workspaces = useStore((s) => s.workspaces)
   return (
     <div className="grid min-w-0 grid-cols-1 gap-4 @min-[48rem]/insights:grid-cols-2">
       <Bars
         title="By workspace"
-        rows={result.by_workspace.map((w) => ({ ...w, key: w.workspace_id, icon: <WorkspaceIcon name={w.name} /> }))}
+        rows={result.by_workspace.map((w) => ({ ...w, key: w.workspace_id, icon: <WorkspaceIcon workspace={{ id: w.workspace_id, name: w.name, icon: workspaces[w.workspace_id]?.icon }} /> }))}
       />
       <Bars
         title="By agent"

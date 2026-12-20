@@ -488,7 +488,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
       )}
       <RelativeTime at={since} compact title={undefined} />
       <AgentGlyph agent={run.harness} className="size-3.25" />
-      {theirs && <Avatar name={name(run.member_id)} color={resolveMember({ members, mergedInto }, run.member_id).member?.color} className="size-3.5 bg-transparent" />}
+      {theirs && <Avatar name={name(run.member_id)} member={resolveMember({ members, mergedInto }, run.member_id).member} className="size-3.5 bg-transparent" />}
     </span>
   )
   return (

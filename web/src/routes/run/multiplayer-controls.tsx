@@ -128,7 +128,7 @@ function usePresence(run: RunRecord, agent: AgentTerminal) {
     viewOnly: self.role === 'viewer' ? 'Viewers can watch but not steer.'
       : run.protected ? undefined : 'Only admins steer other members’ sessions in this workspace.',
     controllerID,
-    person: (id: string) => ({ name: memberName({ members, mergedInto }, id), color: resolveMember({ members, mergedInto }, id).member?.color }),
+    person: (id: string) => ({ name: memberName({ members, mergedInto }, id), member: resolveMember({ members, mergedInto }, id).member }),
   }
 }
 
@@ -166,10 +166,10 @@ export function MultiplayerControls({ run, agent, onPeople }: {
             <FadeStrip role="group" aria-label="Session watchers" tabIndex={status?.watchers.length ? 0 : undefined} className="touch-pan-x">
               <div className="flex w-max items-center gap-3">
                 {status ? status.watchers.length > 0 ? status.watchers.map((id) => {
-                  const { name, color } = person(id)
+                  const { name, member } = person(id)
                   return (
                     <span key={id} className="inline-flex shrink-0 items-center gap-1.5">
-                      <Avatar name={name} color={color} />
+                      <Avatar name={name} member={member} />
                       <span className="@max-[34rem]/multiplayer:sr-only">{name}</span>
                     </span>
                   )
@@ -181,7 +181,7 @@ export function MultiplayerControls({ run, agent, onPeople }: {
         <div className="ml-auto flex min-w-0 items-center justify-end gap-2">
           {run.protected && <span className="inline-flex shrink-0 items-center gap-1 text-ui-sm text-muted"><Shield />Protected</span>}
           <div role="group" aria-label="Session controller" className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted tabular-nums">
-            {agent.steerable && controller && <Avatar name={controller.name} color={controller.color} />}
+            {agent.steerable && controller && <Avatar name={controller.name} member={controller.member} />}
             <span className="min-w-0 max-w-48 truncate" title={agent.steerable ? summary.title : undefined}>{agent.steerable ? controllerSummary : agent.starting ? 'Starting…' : 'Session finished / read-only'}</span>
           </div>
           {agent.steerable && stream !== 'live' && <><span aria-hidden className="text-ui-sm text-icon-faint">/</span><span className="shrink-0 text-ui-sm text-state-warning">{connection}</span></>}

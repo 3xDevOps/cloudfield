@@ -69,6 +69,7 @@ export function useTerminalImage({
   const [preview, setPreview] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const inserted = useRef(false)
   const identityRef = useRef<TerminalImageIdentity>({
     terminal: null,
     target: undefined,
@@ -221,8 +222,8 @@ export function useTerminalImage({
         return
       }
       terminal.paste(shellQuote(result.path))
+      inserted.current = true
       close()
-      focusTerminal()
     } catch (err) {
       if (token === generation.current) setError(`Upload failed: ${message(err)}`)
     } finally {
@@ -231,7 +232,6 @@ export function useTerminalImage({
   }, [
     canUpload,
     close,
-    focusTerminal,
     imageTarget,
     imageTargetKey,
     selected,
@@ -271,7 +271,15 @@ export function useTerminalImage({
           if (!next) close()
         }}
       >
-        <DialogContent>
+        <DialogContent
+          onCloseAutoFocus={(event) => {
+            if (!inserted.current) return
+            inserted.current = false
+            // Not at upload: the open dialog's focus trap would pull focus back to Upload and insert, which then unmounts.
+            event.preventDefault()
+            focusTerminal()
+          }}
+        >
           <DialogHeader>
             <DialogTitle>Upload image to terminal</DialogTitle>
             <DialogDescription>

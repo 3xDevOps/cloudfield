@@ -211,7 +211,7 @@ describe('activity feed', () => {
     const rows = screen.getAllByRole('listitem')
     expect(rows[0].textContent).toContain('Needs you: waiting on a question')
     expect(rows[1].textContent).toContain('pause')
-    expect(within(rows[0]).getByRole('img', { name: bob.display_name }).getAttribute('style')).toContain('border-color')
+    expect(within(rows[0]).getByRole('img', { name: bob.display_name }).style.getPropertyValue('--member')).toBe(bob.color)
     expect(windowsAsked(client)).toEqual([head - window])
   })
 

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from 'react'
 import { ChevronRight, FileDiff } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 import { api } from '@/lib/api'
 import { chevronTurn, cn } from '@/lib/utils'
 import { ChangedFileRow } from '@/routes/diff/file-list'
@@ -11,6 +12,27 @@ import { toggleSessionBar, trayItem, trayList } from '@/routes/run/session-bars'
 import { useStore } from '@/store'
 import { diffTotals, notCurrentLine, readPersistedDiff } from '@/store/diff'
 import type { RunRecord } from '@/store/runs'
+
+/** Above the composer, so the box under it never moves: the diff is not current, or could not be read. */
+export function ChangesNote({ run, go }: { run: RunRecord; go: RunNavigation['go'] }) {
+  const snapshot = useStore((s) => s.diffs[run.id]?.snapshots[0] ?? s.diffs[run.id]?.persisted)
+  const error = useStore((s) => s.diffs[run.id]?.persistedError)
+  if (run.status === 'merged' || run.status === 'abandoned') return null
+  if (!snapshot && error) {
+    return (
+      <Callout role="alert" tone="failed" actions={<Button size="sm" variant="secondary" onClick={() => void readPersistedDiff(useStore, api, run)}>Retry</Button>}>
+        Changes could not be read: {error}
+      </Callout>
+    )
+  }
+  if (!snapshot?.notCurrent) return null
+  return (
+    <Callout role="status" tone="failed" actions={<Button size="sm" variant="secondary" onClick={() => go('changes', undefined, { diff: 'current' })}>Review</Button>}>
+      <span className="[text-wrap:pretty]">{notCurrentLine(snapshot.notCurrent)}</span>
+      <SessionReported text={snapshot.notCurrent.reported} />
+    </Callout>
+  )
+}
 
 export function ChangesBar({ run, go }: { run: RunRecord; go: RunNavigation['go'] }) {
   const latest = useStore((s) => s.diffs[run.id]?.snapshots[0])
@@ -30,29 +52,9 @@ export function ChangesBar({ run, go }: { run: RunRecord; go: RunNavigation['go'
     if (checkout && connected && !latest && (back || (persisted === undefined && !error))) void readPersistedDiff(useStore, api, run, back)
   }, [checkout, connected, latest, persisted, error, run])
 
-  if (!checkout) return null
   const snapshot = latest ?? persisted
-  if (!snapshot && error) {
-    return (
-      <div role="alert" className="col-span-full row-start-2 flex items-center gap-2 px-2 pt-1.5 text-ui-sm text-state-failed">
-        <span className="min-w-0 flex-1 break-words">Changes could not be read: {error}</span>
-        <Button variant="quiet" onClick={() => void readPersistedDiff(useStore, api, run)}>Retry</Button>
-      </div>
-    )
-  }
+  if (!checkout || snapshot?.notCurrent || !snapshot?.files.length) return null
   const open = (params: Record<string, string>) => go('changes', undefined, params)
-  if (snapshot?.notCurrent) {
-    return (
-      <div role="status" className="col-span-full row-start-2 flex items-center gap-2 px-2 pt-1.5 text-ui-sm text-state-failed">
-        <div className="min-w-0 flex-1 break-words [text-wrap:pretty]">
-          <span>{notCurrentLine(snapshot.notCurrent)}</span>
-          <SessionReported text={snapshot.notCurrent.reported} />
-        </div>
-        <Button variant="link" size="sm" onClick={() => open({ diff: 'current' })}>Review</Button>
-      </div>
-    )
-  }
-  if (!snapshot?.files.length) return null
   const { files, truncated } = snapshot
   const totals = diffTotals(files)!
   return (
@@ -69,7 +71,7 @@ export function ChangesBar({ run, go }: { run: RunRecord; go: RunNavigation['go'
           </li>
         ))}
       </ul>
-      <div className="col-start-5 row-start-3 flex min-w-0 items-center">
+      <div className="col-start-5 row-start-2 flex min-w-0 items-center">
         <Button
           variant="ghost"
           size="card"

@@ -1,7 +1,9 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
-import type { InsightsResult } from '@/lib/types'
+import { memberColor } from '@/lib/member-name'
+import type { InsightsResult, Member as TeamMember } from '@/lib/types'
 import { cn, focusRingInset, surface } from '@/lib/utils'
+import { useStore } from '@/store'
 import { chartDays, dayLabel, dayWords, memberTags, outcomeKeys, plural, stackTop, type Day, type OutcomeKey, type Slice } from '@/routes/insights/model'
 
 const stripes = 'repeating-linear-gradient(45deg, color-mix(in srgb, var(--canvas) 55%, transparent) 0 2px, transparent 2px 5px)'
@@ -13,7 +15,8 @@ const outcomes: Record<OutcomeKey, { label: string; fill: string; texture?: CSSP
   abandoned: { label: 'Abandoned', fill: 'bg-state-paused' },
 }
 
-const memberColor = (color: string): CSSProperties => ({ backgroundColor: color || 'var(--icon-faint)' })
+/** A member's swatch: their colour for the theme on screen while they are a member, else the colour the result carries. */
+const swatch = (member: Pick<TeamMember, 'color' | 'color_dark'>): CSSProperties => ({ backgroundColor: memberColor(member) ?? 'var(--icon-faint)' })
 
 /** The plot is 10rem tall; a part's count is printed inside it when the part is at least 0.875rem. */
 const countFits = 0.0875
@@ -24,10 +27,11 @@ export function Swatch({ fill, style }: { fill: string; style?: CSSProperties })
 
 type Stack = 'outcome' | 'member'
 
-function Member({ name, tag, color }: { name: string; tag: string; color: string }) {
+function Member({ id, name, tag, color }: { id: string; name: string; tag: string; color: string }) {
+  const member = useStore((s) => s.members[id])
   return (
     <>
-      <Swatch fill="" style={memberColor(color)} />
+      <Swatch fill="" style={swatch(member ?? { color })} />
       <span className="font-medium tabular-nums text-text">{tag}</span>
       <span className="min-w-0 truncate">{name}</span>
     </>
@@ -35,9 +39,10 @@ function Member({ name, tag, color }: { name: string; tag: string; color: string
 }
 
 function Bar({ day, stack, top }: { day: Day; stack: Stack; top: number }) {
+  const members = useStore((s) => s.members)
   const parts = stack === 'outcome'
     ? outcomeKeys.map((key) => ({ key, count: day.counts[key], fill: outcomes[key].fill, texture: outcomes[key].texture }))
-    : day.byMember.map((m: Slice) => ({ key: m.id, count: m.count, fill: '', texture: memberColor(m.color) }))
+    : day.byMember.map((m: Slice) => ({ key: m.id, count: m.count, fill: '', texture: swatch(members[m.id] ?? m) }))
   const height = (day.total / top) * 100
   return (
     <>
@@ -75,7 +80,7 @@ function Tooltip({ day, index, count, tags, team }: { day: Day; index: number; c
             </span>
             {team && day.members[key].map((slice) => (
               <span key={slice.id} className="flex min-w-0 items-center gap-1.5 pl-3.5 text-muted">
-                <Member name={slice.name} tag={tags[slice.id]} color={slice.color} />
+                <Member id={slice.id} name={slice.name} tag={tags[slice.id]} color={slice.color} />
                 <span className="ml-auto pl-4 tabular-nums">{slice.count}</span>
               </span>
             ))}
@@ -141,7 +146,7 @@ export function ActivityChart({ result, team }: { result: InsightsResult; team: 
             <ul aria-label="Members" className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-ui-sm text-muted">
               {members.map((m) => (
                 <li key={m.member_id} className="flex min-w-0 items-center gap-1.5">
-                  <Member name={m.display_name} tag={tags[m.member_id]} color={m.color} />
+                  <Member id={m.member_id} name={m.display_name} tag={tags[m.member_id]} color={m.color} />
                   <span className="font-medium tabular-nums text-text">{m.runs.done + m.runs.failed + m.runs.abandoned}</span>
                 </li>
               ))}

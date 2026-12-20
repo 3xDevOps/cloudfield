@@ -30,8 +30,8 @@ test('the Board counts every finished row and reads older ones on request', asyn
   await expect(older).toBeVisible()
   expect(asked[0]).toEqual({ top_level: true, ancestors: true })
 
-  // 1,160 finished rows and the success awaiting review: the header counts them all, the footer the ones not read.
-  await expect(finished.getByRole('heading', { name: /^Finished\s*1161$/ })).toBeVisible()
+  // 1,160 finished rows and the success awaiting review: the header counts them all, past 99 as 99+, the footer the ones not read.
+  await expect(finished.getByRole('heading', { name: /^Finished\s*99\+$/ })).toBeVisible()
   await expect(older).toHaveText('Show older (961)')
   // A subsession is counted on its lead's card, never a card of its own.
   await expect(finished.getByText(/^Port .* batch \d+$/)).toHaveCount(0)
@@ -43,7 +43,7 @@ test('the Board counts every finished row and reads older ones on request', asyn
 
   await older.click()
   await expect(older).toHaveText('Show older (861)')
-  await expect(finished.getByRole('heading', { name: /^Finished\s*1161$/ })).toBeVisible()
+  await expect(finished.getByRole('heading', { name: /^Finished\s*99\+$/ })).toBeVisible()
 
   await finished.getByRole('button', { name: 'Show archived (60)' }).click()
   await expect(finished.getByRole('heading', { name: /^Archived\s*60$/ })).toBeVisible()

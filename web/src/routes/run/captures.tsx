@@ -266,8 +266,9 @@ function CapturesSession({ runID, workspaceID, client = api, open, onOpenChange:
                     </Tabs>
                     {view === 'summary' && (
                       <>
-                        <EvidenceSummary packet={packet} onAnswer={onAnswer ? answerFact : undefined} />
+                        {/* The captures lead, so a capture's Annotate is in view as the packet opens on a desktop. */}
                         <RetainedCaptures key={packet.id} packet={packet} client={client} onOpenSession={() => setOpen(false)} />
+                        <EvidenceSummary packet={packet} onAnswer={onAnswer ? answerFact : undefined} />
                       </>
                     )}
                     {view === 'patch' && <EvidenceText value={patch?.packet.id === packet.id ? patch.patch : undefined} truncated={patch?.packet.id === packet.id ? patch.truncated : undefined} empty="Patch unavailable" />}

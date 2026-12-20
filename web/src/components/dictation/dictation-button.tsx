@@ -365,7 +365,7 @@ export function DictationButton({ textarea, onInsert, hints, className }: {
           <Mic />
         </Button>
       )}
-      <span role="status" aria-live="polite" className="sr-only">{status}</span>
+      <span role="status" className="sr-only">{status}</span>
       {veil && <DictationVeil {...veil} />}
     </span>
   )

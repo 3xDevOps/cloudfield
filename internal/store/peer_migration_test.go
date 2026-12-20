@@ -34,10 +34,12 @@ func TestPeerMigrationPreservesMembersWithTeamOff(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "upgrade.db")
 	old := &DB{db: openLegacy(t, path, 168), launch: &launchMark{}, scope: newCarryScope(), stmts: newStatements()}
 	ws := mustCreateWorkspace(t, old)
-	on, off := mustCreateMember(t, old), mustCreateTeammate(t, old)
-	never := &domain.Member{DisplayName: "Casey", Role: domain.RoleCollaborator, PublicKey: testKey(t, "casey")}
-	if err := old.CreateMember(t.Context(), never); err != nil {
-		t.Fatal(err)
+	on, off, never := &domain.Member{ID: "mem-ada"}, &domain.Member{ID: "mem-bob"}, &domain.Member{ID: "mem-casey"}
+	for _, m := range []*domain.Member{on, off, never} {
+		if _, err := old.db.Exec(`INSERT INTO members (id, display_name, public_key, color, role, created_at)
+			VALUES (?, ?, ?, '#e6194b', 'collaborator', 1)`, m.ID, m.ID, testKey(t, string(m.ID))); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, m := range []*domain.Member{on, off, never} {
 		runID := "run-" + string(m.ID)

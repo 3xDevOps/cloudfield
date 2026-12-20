@@ -108,7 +108,7 @@ function Details({ run, state, waiting, reason, next, cause, wait, since, counts
   const name = (id: string) => `${memberName({ members, mergedInto }, id)}${id === self ? ' (you)' : ''}`
   const person = (id: string) => (
     <span className="flex min-w-0 items-center gap-1.5">
-      <Avatar name={name(id)} color={resolveMember({ members, mergedInto }, id).member?.color} />
+      <Avatar name={name(id)} member={resolveMember({ members, mergedInto }, id).member} />
       <span className="min-w-0 truncate">{name(id)}</span>
     </span>
   )

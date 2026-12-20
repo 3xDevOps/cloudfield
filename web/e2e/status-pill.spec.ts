@@ -73,8 +73,8 @@ test('the pill leaves Home room for its title beside Overlaps and a shared file'
   await page.setViewportSize({ width: 1280, height: 820 })
   await page.goto(alice.url)
   await page.evaluate(() => document.fonts.ready)
-  // A view picked before the first load lands is kept for no workspace yet.
-  await expect(page.getByRole('region', { name: 'Working' })).toBeVisible()
+  // The view is kept per workspace, so it is picked once the load has named one; Home's columns show before that.
+  await expect(page.getByRole('main').getByRole('button', { name: 'billing', exact: true })).toBeVisible()
   await page.getByRole('tab', { name: 'Overlaps' }).click()
   await page.getByRole('region', { name: 'Shared files by session' }).getByRole('button', { name: /^internal\/billing\/ledger\/export_00001\.go/ }).click()
   await expect(page.getByRole('complementary', { name: 'Shared file' })).toBeVisible()
