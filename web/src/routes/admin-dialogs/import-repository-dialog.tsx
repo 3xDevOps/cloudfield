@@ -123,13 +123,12 @@ export function ImportRepositoryDialog({ client, onClose, onImported }: { client
               <HowItWorks>
                 <p>Use GitHub HTTPS or a generic ssh:// source. Import generates a public deploy key without fetching.</p>
                 <p>Once the key is installed, choose Fetch branch and review the commit.</p>
-                <p>Generic SSH requires known_hosts verified with the host administrator, not a blindly trusted scan.</p>
                 <p>Do not reconfigure after installing the key: reconfiguration rotates it.</p>
               </HowItWorks>
             </>}
           </div>
           {auth === 'deploy-key' && (
-            <FormField label="Pinned known_hosts (required for generic SSH)">
+            <FormField label="Pinned known_hosts (required for generic SSH)" help="Verify the host key with the host administrator before pasting it here.">
               <Textarea value={knownHosts} onChange={(event) => setKnownHosts(event.target.value)} className="max-h-80 font-code text-ui-sm" />
             </FormField>
           )}

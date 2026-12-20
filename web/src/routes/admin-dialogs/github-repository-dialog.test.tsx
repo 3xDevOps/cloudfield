@@ -265,6 +265,11 @@ describe('GitHub repository onboarding', () => {
     expect(screen.getByRole('button', { name: 'Review repository' })).toHaveProperty('disabled', true)
   })
 
+  it('says on the surface that workspace members see imported code', async () => {
+    render(<GitHubRepositoryDialog client={clientWith()} onCreated={vi.fn()} onClose={vi.fn()} />)
+    expect(await screen.findByText(/workspace members see imported code/i)).toBeTruthy()
+  })
+
   it('hides the picker and makes no administrative request for nonadmins', () => {
     useStore.setState({ info: { ...serverInfo, member: bob } })
     const client = clientWith()

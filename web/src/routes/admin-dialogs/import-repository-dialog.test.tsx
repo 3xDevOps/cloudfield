@@ -224,3 +224,13 @@ describe('repository import context isolation', () => {
     expect(client.workspaceImport).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('repository import form', () => {
+  it('warns on the known_hosts field to verify the host key', () => {
+    useStore.setState({ identityKey: 'server:alice', connectionEpoch: 0 })
+    render(<ImportRepositoryDialog client={fakeApi()} onImported={vi.fn()} onClose={vi.fn()} />)
+    fireEvent.click(screen.getByRole('radio', { name: 'Read-only deploy key' }))
+    const field = screen.getByLabelText('Pinned known_hosts (required for generic SSH)')
+    expect(document.getElementById(field.getAttribute('aria-describedby') ?? '')?.textContent).toMatch(/host administrator/)
+  })
+})

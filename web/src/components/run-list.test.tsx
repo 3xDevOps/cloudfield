@@ -37,9 +37,11 @@ describe('run list', () => {
     render(<RunList runs={listedRuns('', stateContext({ runs: runRecords(asking) }))} empty="No sessions yet" />)
     const detail = screen.getByText('Blocked: no database access')
 
-    // jsdom has no layout: the detail wraps rather than truncates, and sits above the overlay so its tooltip shows.
+    // jsdom has no layout: the detail wraps rather than truncates, and only its own text sits above the overlay, so
+    // its tooltip shows and a click beside it still opens the session.
     expect(detail.closest('[data-slot="card-controls"]')).not.toBeNull()
     expect(detail.className).not.toMatch(/(^|\s)truncate(\s|$)/)
+    expect(detail.className).toContain('w-fit')
     expect(screen.getByRole('button', { name: 'ask about the schema' }).className).toContain('line-clamp-2')
   })
 })

@@ -532,7 +532,7 @@ Who is on the server and what each may do; invitations; workspaces.
   Add GitHub repository and Import repository are 640px: what was chosen or found sits in a well of label and value
   rows, Advanced folds under the choice, the source's authentication is a segmented control, a deploy key is a code
   well with Copy, and a failure or an unconfirmed result is a callout with the server's words. Help past one line
-  folds under How it works.
+  folds under How it works; who sees the imported code and the host-key check stay on the surface.
 
 ## Linear
 

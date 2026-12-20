@@ -169,10 +169,7 @@ export function GitHubRepositoryDialog({ client = api, onCreated, onClose }: {
           </section>}
           </GitHubRepositoryPicker>
         </fieldset>}
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <p className="text-ui-sm text-muted">Your GitHub connection is stored on this server, and sessions you launch can use it.</p>
-          <HowItWorks><p>Imported code is shared with workspace members; your credentials are not copied to them.</p></HowItWorks>
-        </div>
+        <p className="text-ui-sm text-muted">Your GitHub connection is stored on this server, and sessions you launch can use it. Workspace members see imported code, not your credentials.</p>
         {error && <Callout tone="failed" role="alert"><span className="whitespace-pre-wrap">{error}</span></Callout>}
         {error && !workspace && !uncertain && <p className="text-ui-sm text-muted">Check your GitHub connection and reload repositories if the account or access changed. For an empty repository, add an initial commit on GitHub before importing.</p>}
         {uncertain && <Callout tone="warning" role="alert">{workspace ? 'The last operation could not be confirmed. Check source status before taking another action; do not import again.' : 'The response did not establish whether a workspace was created. Close this dialog and inspect Workspaces before importing again; do not blindly repeat creation.'}</Callout>}

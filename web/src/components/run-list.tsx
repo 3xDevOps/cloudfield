@@ -189,7 +189,7 @@ function Row({
               {branch || 'No branch assigned'}
             </CardControls>
           </span>
-          {words.detail && <CardControls className="block text-ui-sm break-words text-muted" title={title}>{words.detail}</CardControls>}
+          {words.detail && <CardControls className="block w-fit max-w-full text-ui-sm break-words text-muted" title={title}>{words.detail}</CardControls>}
         </div>
         <CardControls className="empty:hidden">
           <ResumeIfAllowed run={run} />
