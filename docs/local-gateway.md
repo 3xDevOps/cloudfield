@@ -1318,8 +1318,13 @@ and super admin only for someone else, asks GitHub for the picture at once,
 at most once a minute per member, and returns `{"member":Member}`; GitHub's
 failure, or a refresh within the minute, is `-32004` with its reason. A
 picture that changed publishes `member.changed`, with `picture`, under the
-workspace id `server`. `server.info` lists `member-pictures` in `features`
-when the server fetches pictures.
+workspace id `server`. An icon that changed publishes `workspace.icon.changed`,
+`{"icon":"..."}` with `icon` absent for none, under the workspace's id.
+`workspace.origin`, `workspace.import` and `workspace.mirror.configure` set
+the icon before they answer, so a workspace in their answer carries it when
+the server already has the owner's picture.
+`server.info` lists `member-pictures` in `features` when the server fetches
+pictures.
 
 `run.seen` accepts `{"run_id":"..."}` and returns a `RunResult`. It records
 that the caller opened the session, which clears up to two flags on it:

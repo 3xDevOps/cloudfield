@@ -6,10 +6,15 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/pictures"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/webgate"
@@ -34,11 +39,11 @@ func TestPictureRoutesAnswerOnlyWhatTheCallerSees(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := e.db.SetWorkspaceIconOwner(ctx, e.ws.ID, "octocat"); err != nil {
+	if _, err := e.db.SetWorkspaceIconOwner(ctx, e.ws.ID, "octocat"); err != nil {
 		t.Fatal(err)
 	}
 	icon := &store.Picture{GitHubID: 1, SHA256: strings.Repeat("a", 64), ContentType: "image/gif", Bytes: []byte("gif of octocat")}
-	if err := e.db.StoreOwnerPicture(ctx, "octocat", icon); err != nil {
+	if _, err := e.db.StoreOwnerPicture(ctx, "octocat", icon); err != nil {
 		t.Fatal(err)
 	}
 	get := func(as *domain.Member, path, etag string) *httptest.ResponseRecorder {
@@ -120,17 +125,82 @@ func TestPictureRoutesAnswerOnlyWhatTheCallerSees(t *testing.T) {
 	}
 }
 
+// offline is a network that answers nothing.
+type offline struct{}
+
+func (offline) RoundTrip(*http.Request) (*http.Response, error) { return nil, errors.New("offline") }
+
+// Setting a workspace's origin answers with the icon of its new GitHub
+// owner, or with none once it names no owner, and every member who
+// reaches the workspace hears of each change.
+func TestWorkspaceOriginAnswersWithItsNewIcon(t *testing.T) {
+	t.Parallel()
+	var svc *pictures.Service
+	e := newScopedTestEnv(t, func(c *Config) {
+		svc = pictures.New(c.Store.(*store.DB), c.Bus, offline{})
+		c.Services.Pictures = svc
+	})
+	t.Cleanup(func() { _ = svc.Close() })
+	ctx := t.Context()
+	if _, err := e.db.StoreOwnerPicture(ctx, "octocat", &store.Picture{GitHubID: 1, SHA256: strings.Repeat("a", 64),
+		ContentType: "image/png", Bytes: []byte("png of octocat"), CheckedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	sub, err := e.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeWorkspaceIconChanged}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sub.Close() })
+	for _, c := range []struct{ origin, icon string }{{"git@github.com:octocat/app.git", "aaaaaaaaaaaa"}, {"", ""}} {
+		params, _ := json.Marshal(protocol.WorkspaceOriginParams{WorkspaceID: string(e.ws.ID), Origin: c.origin})
+		raw, perr := e.srv.Local(e.member.ID).Call(ctx, protocol.MethodWorkspaceOrigin, params)
+		var out protocol.WorkspaceOriginResult
+		if perr != nil || json.Unmarshal(raw, &out) != nil || out.Workspace.Icon != c.icon {
+			t.Fatalf("origin %q answered %s %v, want icon %q", c.origin, raw, perr, c.icon)
+		}
+		select {
+		case ev := <-sub.Events():
+			if p := ev.Payload.(events.WorkspaceIconChangedPayload); ev.WorkspaceID != e.ws.ID || p.Icon != c.icon {
+				t.Fatalf("after origin %q: %+v in %s, want icon %q in %s", c.origin, p, ev.WorkspaceID, c.icon, e.ws.ID)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no workspace.icon.changed after origin %q", c.origin)
+		}
+	}
+}
+
 type pictureCalls struct {
+	mu         sync.Mutex
 	members    []domain.MemberID
 	workspaces []domain.WorkspaceID
 	refreshed  []domain.MemberID
 }
 
-func (p *pictureCalls) Member(m domain.MemberID)       { p.members = append(p.members, m) }
-func (p *pictureCalls) Workspace(w domain.WorkspaceID) { p.workspaces = append(p.workspaces, w) }
+func (p *pictureCalls) Member(m domain.MemberID) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.members = append(p.members, m)
+}
+
+func (p *pictureCalls) Workspace(_ context.Context, w domain.WorkspaceID) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.workspaces = append(p.workspaces, w)
+	return nil
+}
+
 func (p *pictureCalls) Refresh(_ context.Context, m domain.MemberID) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.refreshed = append(p.refreshed, m)
 	return errors.New("GitHub answered 503 Service Unavailable")
+}
+
+// fetched is the members whose pictures were asked for.
+func (p *pictureCalls) fetched() []domain.MemberID {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.members)
 }
 
 // A super admin refreshes anyone's picture and hears GitHub's failure as

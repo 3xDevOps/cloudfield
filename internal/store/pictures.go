@@ -103,14 +103,35 @@ func (d *DB) DeleteUnusedOwnerPictures(ctx context.Context) error {
 	return nil
 }
 
-// StoreOwnerPicture stores p as owner's picture.
-func (d *DB) StoreOwnerPicture(ctx context.Context, owner string, p *Picture) error {
-	if _, err := d.db.ExecContext(ctx, `INSERT OR REPLACE INTO owner_pictures (owner, `+pictureCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, owner, p.GitHubID, p.SHA256, p.ContentType, p.Bytes, p.ETag,
-		nanos(p.FetchedAt), nanos(p.CheckedAt), p.LastError); err != nil {
-		return fmt.Errorf("store: store owner picture: %w", err)
+// StoreOwnerPicture stores p as owner's picture. When its sha256 is new it
+// returns, as stored, every workspace whose icon comes from owner.
+func (d *DB) StoreOwnerPicture(ctx context.Context, owner string, p *Picture) ([]*domain.Workspace, error) {
+	var changed []*domain.Workspace
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		var old string
+		if err := tx.QueryRowContext(ctx, `SELECT sha256 FROM owner_pictures WHERE owner = ?`, owner).Scan(&old); err != nil &&
+			!errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO owner_pictures (owner, `+pictureCols+`)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, owner, p.GitHubID, p.SHA256, p.ContentType, p.Bytes, p.ETag,
+			nanos(p.FetchedAt), nanos(p.CheckedAt), p.LastError); err != nil {
+			return err
+		}
+		if p.SHA256 == old {
+			return nil
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT `+workspaceCols+` FROM workspaces WHERE icon_owner = ? ORDER BY created_at, rowid`, owner)
+		if err != nil {
+			return err
+		}
+		changed, err = collect(rows, scanWorkspace)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store: store owner picture: %w", err)
 	}
-	return nil
+	return changed, nil
 }
 
 // StoreMemberPicture stores p as member's picture. When its sha256 is new
@@ -232,11 +253,32 @@ func (d *DB) MemberGitHubIDs(ctx context.Context) (map[domain.MemberID]int64, er
 }
 
 // SetWorkspaceIconOwner makes the picture of owner, a lowercase GitHub
-// login or "" for none, the workspace's icon.
-func (d *DB) SetWorkspaceIconOwner(ctx context.Context, id domain.WorkspaceID, owner string) error {
-	err := notFoundOnZeroRows(d.db.ExecContext(ctx, `UPDATE workspaces SET icon_owner = ? WHERE id = ?`, owner, id))
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		err = fmt.Errorf("store: set workspace icon owner: %w", err)
+// login or "" for none, the workspace's icon. It returns the workspace as
+// stored when its icon changed, else nil.
+func (d *DB) SetWorkspaceIconOwner(ctx context.Context, id domain.WorkspaceID, owner string) (*domain.Workspace, error) {
+	var changed *domain.Workspace
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		get := func() (*domain.Workspace, error) {
+			return scanWorkspace(tx.QueryRowContext(ctx, `SELECT `+workspaceCols+` FROM workspaces WHERE id = ?`, id))
+		}
+		was, err := get()
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: workspace %s", ErrNotFound, id)
+		}
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE workspaces SET icon_owner = ? WHERE id = ?`, owner, id); err != nil {
+			return err
+		}
+		now, err := get()
+		if err == nil && now.Icon != was.Icon {
+			changed = now
+		}
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store: set workspace icon owner: %w", err)
 	}
-	return err
+	return changed, nil
 }

@@ -64,7 +64,9 @@ func TestPicturesMigration(t *testing.T) {
 
 // A first picture, and a changed one, draws the member's colors again from
 // its hues with everyone else's held; the same picture again, or a picture
-// of a member who chose their color, moves no color.
+// of a member who chose their color, moves no color. Going back to
+// automatic, or moving off another member's chosen color, draws from the
+// picture too.
 func TestAPictureDrawsOnlyItsMembersColors(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
@@ -121,11 +123,23 @@ func TestAPictureDrawsOnlyItsMembersColors(t *testing.T) {
 	if chosen := store(cat, picture("cccccccccccccccc", blue)); chosen == nil || chosen.Color != "#123456" || !chosen.ColorChosen {
 		t.Errorf("cat's picture = %+v, want the picture and the chosen #123456 kept", chosen)
 	}
+	held := colorsOf(t, db)
+	catFrom := func(annColor string) string {
+		return attribution.Assign([]attribution.MemberInput{{ID: string(ann), Fixed: annColor}, {ID: string(ben), Fixed: held[ben].Color},
+			{ID: string(cat), Candidates: blue}}, attribution.Dark)[2]
+	}
 	if _, _, err := db.SetMemberColor(ctx, cat, ""); err != nil {
 		t.Fatal(err)
 	}
-	if got := colorsOf(t, db)[cat]; got.ColorChosen || got.Color == "#123456" {
-		t.Errorf("cat back to automatic = %+v, want drawn from the picture", got)
+	auto := colorsOf(t, db)[cat]
+	if auto.ColorChosen || auto.Color != catFrom(held[ann].Color) {
+		t.Errorf("cat back to automatic = %+v, want %s drawn from the picture", auto, catFrom(held[ann].Color))
+	}
+	if _, _, err := db.SetMemberColor(ctx, ann, auto.Color); err != nil {
+		t.Fatal(err)
+	}
+	if got := colorsOf(t, db)[cat].Color; got != catFrom(auto.Color) {
+		t.Errorf("cat moved off ann's chosen %s = %s, want %s drawn from the picture", auto.Color, got, catFrom(auto.Color))
 	}
 
 	p, err := db.MemberPicture(ctx, ben)
@@ -178,7 +192,7 @@ func TestMemberGitHubIDs(t *testing.T) {
 }
 
 // A workspace's icon is its owner's picture, which every workspace of
-// that owner shares.
+// that owner shares; each write says which workspaces' icons it changed.
 func TestWorkspacesShareTheirOwnersPicture(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
@@ -192,15 +206,19 @@ func TestWorkspacesShareTheirOwnersPicture(t *testing.T) {
 		ids = append(ids, w.ID)
 	}
 	for _, id := range ids[:2] {
-		if err := db.SetWorkspaceIconOwner(ctx, id, "octocat"); err != nil {
-			t.Fatal(err)
+		if changed, err := db.SetWorkspaceIconOwner(ctx, id, "octocat"); err != nil || changed != nil {
+			t.Fatalf("owner without a picture = %+v %v, want no icon changed", changed, err)
 		}
 	}
 	if w, err := db.GetWorkspace(ctx, ids[0]); err != nil || w.Icon != "" {
 		t.Fatalf("icon before the owner's picture = %+v %v", w, err)
 	}
-	if err := db.StoreOwnerPicture(ctx, "octocat", picture("eeeeeeeeeeeeeeee", nil)); err != nil {
-		t.Fatal(err)
+	changed, err := db.StoreOwnerPicture(ctx, "octocat", picture("eeeeeeeeeeeeeeee", nil))
+	if err != nil || len(changed) != 2 || changed[0].ID != ids[0] || changed[1].ID != ids[1] || changed[1].Icon != "eeeeeeeeeeee" {
+		t.Fatalf("the owner's first picture changed %+v %v, want app and site with icon eeeeeeeeeeee", changed, err)
+	}
+	if changed, err = db.StoreOwnerPicture(ctx, "octocat", picture("eeeeeeeeeeeeeeee", nil)); err != nil || changed != nil {
+		t.Fatalf("the same picture again changed %+v %v", changed, err)
 	}
 	list, err := db.ListWorkspaces(ctx)
 	if err != nil {
@@ -217,7 +235,10 @@ func TestWorkspacesShareTheirOwnersPicture(t *testing.T) {
 	if _, err = db.WorkspaceIcon(ctx, ids[2]); !errors.Is(err, ErrNotFound) {
 		t.Errorf("WorkspaceIcon without an owner = %v, want ErrNotFound", err)
 	}
-	if err = db.SetWorkspaceIconOwner(ctx, "ws-nowhere", ""); !errors.Is(err, ErrNotFound) {
+	if w, cerr := db.SetWorkspaceIconOwner(ctx, ids[1], ""); cerr != nil || w == nil || w.ID != ids[1] || w.Icon != "" {
+		t.Errorf("site with no owner = %+v %v, want its icon gone", w, cerr)
+	}
+	if _, err = db.SetWorkspaceIconOwner(ctx, "ws-nowhere", ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("SetWorkspaceIconOwner of nowhere = %v, want ErrNotFound", err)
 	}
 }

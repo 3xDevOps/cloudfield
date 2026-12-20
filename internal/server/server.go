@@ -222,7 +222,7 @@ type Config struct {
 	// PictureTransport carries the server's requests to GitHub for
 	// members' and workspace owners' pictures. Nil fetches none, so no test
 	// binary asks GitHub about made-up accounts; cmd/aether-server supplies
-	// http.DefaultTransport.
+	// http.DefaultTransport unless CLOUDFIELD_NO_GITHUB_PICTURES is set.
 	PictureTransport http.RoundTripper
 	// Harnesses are server-owned, administrator-supplied launch definitions.
 	// They are validated before the scheduler starts; ordinary workspace

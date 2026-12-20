@@ -365,6 +365,74 @@ func TestTwoRefreshesAtOnce(t *testing.T) {
 	}
 }
 
+// A workspace's icon owner is set before Workspace returns, and its
+// picture arrives in the background; every member who reaches a
+// workspace hears of each new icon, and of an owner's changed picture in
+// each of that owner's workspaces.
+func TestWorkspaceIconsAreAnnounced(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	sub, err := e.svc.bus.Subscribe(ctx, events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeWorkspaceIconChanged}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sub.Close() })
+	icons := func(n int) map[domain.WorkspaceID]string {
+		t.Helper()
+		got := map[domain.WorkspaceID]string{}
+		for range n {
+			select {
+			case ev := <-sub.Events():
+				got[ev.WorkspaceID] = ev.Payload.(events.WorkspaceIconChangedPayload).Icon
+			case <-time.After(5 * time.Second):
+				t.Fatalf("workspace.icon.changed = %v, want %d", got, n)
+			}
+		}
+		return got
+	}
+	octo := pngOf(t, color.NRGBA{20, 160, 80, 255})
+	e.forge.SetAvatar(forgetest.UserID, forgetest.Avatar{Body: octo})
+	app := &domain.Workspace{Name: "app", Origin: "https://github.com/octocat/app"}
+	site := &domain.Workspace{Name: "site", Origin: "git@github.com:octocat/site.git"}
+	for _, w := range []*domain.Workspace{app, site} {
+		if err = e.db.CreateWorkspace(ctx, w); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err = e.svc.Workspace(ctx, app.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := icons(1); got[app.ID] != hash(octo)[:12] {
+		t.Fatalf("app's icon from the background = %v, want %s", got, hash(octo)[:12])
+	}
+	if err = e.svc.Workspace(ctx, site.ID); err != nil {
+		t.Fatal(err)
+	}
+	if w, gerr := e.db.GetWorkspace(ctx, site.ID); gerr != nil || w.Icon != hash(octo)[:12] {
+		t.Fatalf("site as Workspace returns = %+v %v, want the owner's picture it has", w, gerr)
+	}
+	if got := icons(1); got[site.ID] != hash(octo)[:12] {
+		t.Fatalf("site's icon = %v, want %s", got, hash(octo)[:12])
+	}
+
+	p, err := e.db.OwnerPicture(ctx, "octocat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.CheckedAt = p.CheckedAt.Add(-stale)
+	if _, err = e.db.StoreOwnerPicture(ctx, "octocat", p); err != nil {
+		t.Fatal(err)
+	}
+	moved := pngOf(t, color.NRGBA{200, 60, 40, 255})
+	e.forge.SetAvatar(forgetest.UserID, forgetest.Avatar{Body: moved})
+	e.svc.sweep(ctx)
+	if got := icons(2); got[app.ID] != hash(moved)[:12] || got[site.ID] != hash(moved)[:12] {
+		t.Fatalf("icons after the owner's picture changed = %v, want both %s", got, hash(moved)[:12])
+	}
+}
+
 // A workspace's icon is its GitHub owner's picture, by the owner's id that
 // GitHub's API gives without a credential; a workspace off github.com has
 // none and asks GitHub nothing. A sweep asks only about what GitHub has

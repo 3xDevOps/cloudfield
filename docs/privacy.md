@@ -268,7 +268,9 @@ redirect. GitHub sees your server's IP address and which accounts it looks
 up. When GitHub answers `429` or `5xx`, or not at all within 5 seconds, the
 server asks nothing until GitHub's `Retry-After`, or for a minute doubling up
 to an hour. It keeps only a PNG, JPEG, GIF or WebP picture of at most 1 MiB
-and 4096x4096 pixels, by its content.
+and 4096x4096 pixels, by its content. To stop these requests, set
+`CLOUDFIELD_NO_GITHUB_PICTURES=1` in `/etc/aether/aether-server.env` and
+restart the server; it keeps serving the pictures it already has.
 
 The server's database keeps, for each member, their GitHub id, the picture
 GitHub sent with its type, sha256 and ETag, the hues the member's colors are

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"log/slog"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -13,10 +14,11 @@ import (
 
 // PictureService fetches GitHub pictures: a member's after they sign in on
 // a new device, a workspace owner's after the workspace's repository is
-// set, and a member's on their request.
+// set, and a member's on their request. Workspace sets the workspace's
+// icon before it returns.
 type PictureService interface {
 	Member(member domain.MemberID)
-	Workspace(id domain.WorkspaceID)
+	Workspace(ctx context.Context, id domain.WorkspaceID) error
 	Refresh(ctx context.Context, member domain.MemberID) error
 }
 
@@ -32,9 +34,14 @@ func (s *Server) fetchPicture(member domain.MemberID) {
 	}
 }
 
-func (s *Server) fetchIcon(id domain.WorkspaceID) {
-	if s.cfg.Services.Pictures != nil {
-		s.cfg.Services.Pictures.Workspace(id)
+// setIcon makes the picture of workspace id's GitHub owner its icon. The
+// change that called it is stored, so a failure is logged, not returned.
+func (s *Server) setIcon(ctx context.Context, id domain.WorkspaceID) {
+	if s.cfg.Services.Pictures == nil {
+		return
+	}
+	if err := s.cfg.Services.Pictures.Workspace(ctx, id); err != nil {
+		slog.Warn("sshd: set workspace icon", "workspace", id, "error", err)
 	}
 }
 

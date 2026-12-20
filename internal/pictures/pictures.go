@@ -68,12 +68,12 @@ type Store interface {
 	MemberPicture(ctx context.Context, member domain.MemberID) (*store.Picture, error)
 	StoreMemberPicture(ctx context.Context, member domain.MemberID, p *store.Picture) (*domain.Member, error)
 	OwnerPicture(ctx context.Context, owner string) (*store.Picture, error)
-	StoreOwnerPicture(ctx context.Context, owner string, p *store.Picture) error
+	StoreOwnerPicture(ctx context.Context, owner string, p *store.Picture) ([]*domain.Workspace, error)
 	DeleteUnusedOwnerPictures(ctx context.Context) error
 	ListWorkspaces(ctx context.Context) ([]*domain.Workspace, error)
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
 	GetWorkspaceMirror(ctx context.Context, id domain.WorkspaceID) (*domain.WorkspaceMirror, error)
-	SetWorkspaceIconOwner(ctx context.Context, id domain.WorkspaceID, owner string) error
+	SetWorkspaceIconOwner(ctx context.Context, id domain.WorkspaceID, owner string) (*domain.Workspace, error)
 }
 
 // Service fetches pictures: in the background when asked, every hour for
@@ -150,19 +150,24 @@ func (s *Service) Member(member domain.MemberID) {
 	})
 }
 
-// Workspace makes the picture of workspace id's GitHub owner its icon, and
-// asks GitHub for it in the background unless GitHub answered about it in
-// the last day.
-func (s *Service) Workspace(id domain.WorkspaceID) {
+// Workspace makes the picture of workspace id's GitHub owner its icon at
+// once, and asks GitHub for that picture in the background unless GitHub
+// answered about it in the last day.
+func (s *Service) Workspace(ctx context.Context, id domain.WorkspaceID) error {
+	w, err := s.store.GetWorkspace(ctx, id)
+	if err != nil {
+		return err
+	}
+	owner, err := s.iconOwner(ctx, w)
+	if err != nil || owner == "" {
+		return err
+	}
 	s.background(func(ctx context.Context) {
-		w, err := s.store.GetWorkspace(ctx, id)
-		if err == nil {
-			err = s.workspaces(ctx, []*domain.Workspace{w})
-		}
-		if err != nil {
-			slog.Warn("pictures: fetch a workspace's icon", "workspace", id, "error", err)
+		if ferr := s.owner(ctx, owner); ferr != nil {
+			slog.Warn("pictures: fetch a workspace's icon", "workspace", id, "error", ferr)
 		}
 	})
+	return nil
 }
 
 // Refresh asks GitHub for member's picture now, at most once a minute per
@@ -212,15 +217,12 @@ func (s *Service) sweep(ctx context.Context) {
 func fresh(p *store.Picture, err error) bool { return err == nil && time.Since(p.CheckedAt) < stale }
 
 // workspaces sets each workspace's icon owner and asks GitHub for each
-// owner's picture it has not answered about in the last day.
+// owner's picture.
 func (s *Service) workspaces(ctx context.Context, list []*domain.Workspace) error {
 	owners := map[string]bool{}
 	for _, w := range list {
-		owner, err := s.ownerOf(ctx, w)
+		owner, err := s.iconOwner(ctx, w)
 		if err != nil {
-			return err
-		}
-		if err = s.store.SetWorkspaceIconOwner(ctx, w.ID, owner); err != nil {
 			return err
 		}
 		if owner != "" {
@@ -228,14 +230,33 @@ func (s *Service) workspaces(ctx context.Context, list []*domain.Workspace) erro
 		}
 	}
 	for _, owner := range slices.Sorted(maps.Keys(owners)) {
-		if fresh(s.store.OwnerPicture(ctx, owner)) {
-			continue
-		}
 		if err := s.owner(ctx, owner); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// iconOwner makes the picture of w's GitHub owner its icon and returns
+// that owner.
+func (s *Service) iconOwner(ctx context.Context, w *domain.Workspace) (string, error) {
+	owner, err := s.ownerOf(ctx, w)
+	if err != nil {
+		return "", err
+	}
+	changed, err := s.store.SetWorkspaceIconOwner(ctx, w.ID, owner)
+	if changed != nil {
+		s.publishIcon(ctx, changed)
+	}
+	return owner, err
+}
+
+// publishIcon tells every member who reaches w its new icon. The icon is
+// stored, so a failed publish is logged, not returned.
+func (s *Service) publishIcon(ctx context.Context, w *domain.Workspace) {
+	if _, err := s.bus.Publish(ctx, events.Event{WorkspaceID: w.ID, Payload: events.WorkspaceIconChangedPayload{Icon: w.Icon}}); err != nil {
+		slog.Warn("pictures: publish workspace.icon.changed", "workspace", w.ID, "error", err)
+	}
 }
 
 // ownerOf is the lowercase login of the GitHub account that owns w's
@@ -295,10 +316,15 @@ func (s *Service) member(ctx context.Context, member domain.MemberID) (failed, e
 	return failed, nil
 }
 
-// owner asks GitHub for the picture of the account login and stores the
-// answer. GitHub's failure is recorded with it, not returned.
+// owner asks GitHub for the picture of the account login unless GitHub
+// answered about it in the last day, stores the answer and tells every
+// member who reaches a workspace whose icon changed. GitHub's failure is
+// recorded with it, not returned.
 func (s *Service) owner(ctx context.Context, login string) error {
 	p, err := s.store.OwnerPicture(ctx, login)
+	if fresh(p, err) {
+		return nil
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		p, err = &store.Picture{}, nil
 	}
@@ -310,7 +336,11 @@ func (s *Service) owner(ctx context.Context, login string) error {
 	} else {
 		_, _ = s.picture(ctx, p, id)
 	}
-	return s.store.StoreOwnerPicture(ctx, login, p)
+	changed, err := s.store.StoreOwnerPicture(ctx, login, p)
+	for _, w := range changed {
+		s.publishIcon(ctx, w)
+	}
+	return err
 }
 
 // picture asks GitHub for account id's picture, conditionally on p's
