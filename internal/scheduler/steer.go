@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -1161,6 +1162,11 @@ func (s *Scheduler) setPaused(entry *supervised, paused bool) {
 func (s *Scheduler) Paused(run domain.RunID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.pausedLocked(run)
+}
+
+// pausedLocked is Paused for a caller that holds s.mu.
+func (s *Scheduler) pausedLocked(run domain.RunID) bool {
 	entry := s.runs[run]
 	if entry == nil {
 		return false
@@ -1390,9 +1396,8 @@ func (s *Scheduler) closeByMember(ctx context.Context, run domain.RunID, spec cl
 	return s.dismissFinished(ctx, run, spec.actor)
 }
 
-// closeRefusalLocked refuses a close its spec's allowed refuses, and a
-// reportedOnly close of a run that is
-// neither live with its reported success awaiting review nor already
+// closeRefusalLocked refuses a close its spec's allowed or confirmed
+// refuses, and an awaiting close of a run that is neither live with its review one of spec.awaiting nor already
 // completed, as by a concurrent complete, whose acceptance setReview checks.
 // The caller holds s.mu, under which setReview moves the review, and the
 // run's lifecycle lock when it has an owner, under which Relaunch reopens it.
@@ -1402,7 +1407,12 @@ func (s *Scheduler) closeRefusalLocked(ctx context.Context, run domain.RunID, sp
 			return err
 		}
 	}
-	if !spec.reportedOnly {
+	if spec.confirmed != nil {
+		if err := spec.confirmed(s.pausedLocked(run)); err != nil {
+			return err
+		}
+	}
+	if spec.awaiting == nil {
 		return nil
 	}
 	current, err := s.cfg.Store.GetRun(ctx, run)
@@ -1412,7 +1422,7 @@ func (s *Scheduler) closeRefusalLocked(ctx context.Context, run domain.RunID, sp
 	if current.Status == domain.RunCompleted {
 		return nil
 	}
-	if !current.Status.Live() || current.Review != domain.ReviewReady {
+	if !current.Status.Live() || !slices.Contains(spec.awaiting, current.Review) {
 		return fmt.Errorf("%w: session %s", ErrReviewNotReported, run)
 	}
 	return nil

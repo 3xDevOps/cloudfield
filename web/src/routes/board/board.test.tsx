@@ -194,6 +194,20 @@ describe('board columns', () => {
     expect(card.getAllByRole('button')).toHaveLength(1)
   })
 
+  it('offers Mark all complete only when the review group holds a session of the member', () => {
+    const ready = (id: string, member: string) =>
+      run({ id, task: id, member_id: member, status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' })
+    seed([ready('run_theirs', bob.id)])
+    const { unmount } = renderBoard()
+    expect(screen.getByText('run_theirs')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Mark all complete…' })).toBeNull()
+    unmount()
+
+    seed([ready('run_theirs', bob.id), ready('run_mine', alice.id)])
+    renderBoard()
+    expect(screen.getAllByRole('button', { name: 'Mark all complete…' }).length).toBeGreaterThan(0)
+  })
+
   it('adds the diff counts once a snapshot names them', () => {
     seed([working])
     useStore.getState().noteDiffSnapshot(working.id, {

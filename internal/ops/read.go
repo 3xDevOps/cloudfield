@@ -109,7 +109,7 @@ var readOps = []Op{
 		"Use this when the user asks what a session changed: commits, predicted conflicts and, with include_diff, its diff."+untrustedRule, runChanges).
 		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodRunGitLog, protocol.MethodRunEvidenceList, protocol.MethodRunGitDiff),
 	opOf("aether_pr_status", "Pull request status", ScopeRead, true, nextRuns,
-		"Use this when the user asks about a session's pull request, CI or reviews, before aether_pr_merge."+untrustedRule, prStatus).
+		"Use this when the user asks about a session's pull request, CI or reviews."+untrustedRule, prStatus).
 		offer(TierRead).calling(protocol.MethodRunPRFeedback),
 	opOf("aether_overlaps", "Overlapping sessions", ScopeRead, true, nextRuns,
 		"Use this when coordinating agents: pairs of active sessions that touch the same files."+untrustedRule, overlaps).
