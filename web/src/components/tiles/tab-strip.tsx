@@ -223,7 +223,7 @@ export function TabStrip({ tile, opening, narrow, room }: {
 
   return (
     <Popover open={picking === tile.id} onOpenChange={(open) => pick(open ? tile.id : null)}>
-    <div className={cn('flex h-8 shrink-0 items-center gap-1 border-b border-seam pr-1 coarse:h-11', focused ? 'bg-canvas' : 'bg-chrome', opening && '*:invisible')}>
+    <div className={cn('flex h-8 shrink-0 items-center gap-1 pr-1 coarse:h-11', opening && '*:invisible')}>
       {sidebarCollapsed && visibleTiles(layout)[0] === tile && (
         <Button variant="ghost" size="icon-sm" label="Show sidebar" hint={`Show sidebar / ${shortcutLabel('sidebar')}`} onClick={toggleSidebar} className="ml-1">
           <PanelLeft />
@@ -238,7 +238,7 @@ export function TabStrip({ tile, opening, narrow, room }: {
       >
         {tile.tabs.length > 0 ? (
           <>
-            <TabsList aria-label="Sessions in this tile" data-tight={tight || undefined} className={cn('h-full gap-0 overflow-hidden coarse:h-full', (!focused || lifted) && '[&>[data-slot=sliding-indicator]]:hidden')}>
+            <TabsList aria-label="Sessions in this tile" data-tight={tight || undefined} className={cn('h-full gap-0 overflow-hidden coarse:h-full [&>[data-slot=sliding-indicator]]:after:bg-accent', (!focused || lifted) && '[&>[data-slot=sliding-indicator]]:hidden')}>
               {tile.tabs.filter((tab) => !folded.includes(tab)).map((tab) => <SessionTab key={tab.id} tile={tile} tab={tab} active={tab.id === (kept ?? tile).active} width={kept?.widths[tab.id]} narrow={narrow || tight} pressed={pressed} onClose={() => close(tab)} />)}
             </TabsList>
             {folded.length > 0 && (

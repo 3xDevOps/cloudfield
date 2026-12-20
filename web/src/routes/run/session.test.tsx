@@ -123,6 +123,7 @@ beforeEach(() => {
   StubSocket.install()
   resetItems()
   useStore.setState({
+    detailsOpen: false,
     runs: {},
     info: serverInfo,
     members: { [alice.id]: alice, [bob.id]: bob },
@@ -926,8 +927,8 @@ describe('the Enhanced session view', () => {
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     expect(await screen.findByText(body)).toBeDefined()
-    fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
-    const details = within(await screen.findByRole('dialog', { name: 'Session details' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    const details = within(await screen.findByRole('complementary', { name: 'Session details' }))
     fireEvent.click(details.getByRole('button', { name: 'Hide from Chat' }))
     expect(details.getByRole('button', { name: 'Show in Chat' })).toBeDefined()
     expect(screen.getAllByText(body)).toHaveLength(1)
@@ -936,6 +937,8 @@ describe('the Enhanced session view', () => {
   })
 
   it('points Details at the docked request instead of repeating it', async () => {
+    // Laid out at the width the observer reports, so the workbench reads its size as settled.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 736, height: 24 }))
     open().unmount()
     const View = lookupRoute('run')!
     const Routed = () => <View params={useStore((s) => s.route.params)} />
@@ -946,8 +949,8 @@ describe('the Enhanced session view', () => {
       item('request', 1, { request: permission }),
     ])
     expect(await screen.findByText('Waiting for your approval: rm -rf build')).toBeDefined()
-    fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
-    const needs = within(within(await screen.findByRole('dialog', { name: 'Session details' })).getByRole('region', { name: 'Needs you' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    const needs = within(within(await screen.findByRole('complementary', { name: 'Session details' })).getByRole('region', { name: 'Needs you' }))
     expect(needs.queryByRole('generic', { name: /Allow this command\?/ })).toBeNull()
     fireEvent.click(needs.getByRole('button', { name: '1 request, shown below the timeline' }))
     await waitFor(() => expect(document.activeElement?.id).toBe('session-request-docked-run_1'))
@@ -1672,6 +1675,9 @@ describe('Enhanced multiplayer controls', () => {
     const shown = (node: Element): number => {
       if (node.matches('.sr-only, .hidden, [data-slot=state-reason]')) return 0
       if (node.matches('[data-fold=text]') && header().className.includes('[data-fold=text]]:sr-only')) return 0
+      if (node.matches('[data-fold=crumb]') && header().className.includes('[data-fold=crumb]]:hidden')) return 0
+      if (node.matches('[data-fold=layout]') && header().className.includes('[data-fold=layout]]:sr-only')) return 0
+      if (node.matches('[data-fold=chips]') && header().className.includes('[data-fold=chips]]:hidden')) return 0
       const inner = [...node.childNodes].reduce((sum, child) => sum + (child instanceof Element ? shown(child) : 8 * child.textContent!.length), 0)
       return inner === 0 && node.matches('button') ? 24 : inner
     }
@@ -1721,13 +1727,14 @@ describe('Enhanced multiplayer controls', () => {
   /** The words beside the controller's avatar. */
   const shownWords = () => screen.getByRole('group', { name: 'Session controller' }).querySelector(':scope > span:not([role=img]):not(.sr-only)')?.textContent ?? ''
   const folds = () => ({
+    crumb: document.querySelector('[data-slot=pane-header]')!.className.includes('[data-fold=crumb]]:hidden'),
+    branch: screen.getByRole('button', { name: /^Branch details: / }).classList.contains('max-w-28'),
     pile: !screen.queryByRole('button', { name: /^Watching: / }),
     text: document.querySelector('[data-slot=pane-header]')!.className.includes('[data-fold=text]]:sr-only'),
     words: shownWords(),
-    panels: !screen.queryByRole('group', { name: 'Panels' }),
   })
 
-  it('folds the watchers, the row\'s words, the controller\'s words a step at a time, then the panel switches, and brings each back, last folded first', async () => {
+  it('folds the parent crumb, the branch, the watchers, the row\'s words, then the controller\'s words a step at a time, and brings each back, last folded first', async () => {
     const row = laidOut(2000)
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, watchers: [alice.id, bob.id, 'mem_carol'] })
     open({ member_id: bob.id, controller_member_id: bob.id })
@@ -1735,18 +1742,19 @@ describe('Enhanced multiplayer controls', () => {
     await screen.findByRole('button', { name: /^Watching: / })
     const steps = [folds()]
     const needed = [row.needs()]
-    for (let i = 0; i < 8 && !steps.at(-1)!.panels; i++) {
+    for (let i = 0; i < 8 && steps.at(-1)!.words !== ''; i++) {
       row.resize(row.needs() - 1)
       steps.push(folds())
       needed.push(row.needs())
     }
     expect(steps).toEqual([
-      { pile: false, text: false, words: 'Bob controls', panels: false },
-      { pile: true, text: false, words: 'Bob controls', panels: false },
-      { pile: true, text: true, words: 'Bob controls', panels: false },
-      { pile: true, text: true, words: 'Bob', panels: false },
-      { pile: true, text: true, words: '', panels: false },
-      { pile: true, text: true, words: '', panels: true },
+      { crumb: false, branch: false, pile: false, text: false, words: 'Bob controls' },
+      { crumb: true, branch: false, pile: false, text: false, words: 'Bob controls' },
+      { crumb: true, branch: true, pile: false, text: false, words: 'Bob controls' },
+      { crumb: true, branch: true, pile: true, text: false, words: 'Bob controls' },
+      { crumb: true, branch: true, pile: true, text: true, words: 'Bob controls' },
+      { crumb: true, branch: true, pile: true, text: true, words: 'Bob' },
+      { crumb: true, branch: true, pile: true, text: true, words: '' },
     ])
     // A part comes back once the row has 2px more than it took.
     for (let i = steps.length - 2; i >= 0; i--) {
@@ -1757,13 +1765,25 @@ describe('Enhanced multiplayer controls', () => {
     }
   })
 
+  it('gives the session title no room in the toolbar, so a long one leaves the panel bar and Layout theirs', async () => {
+    const row = laidOut(2000)
+    open()
+    acpSocket().open({ has_control: false })
+    await screen.findByRole('group', { name: 'Panels' })
+    const needed = row.needs()
+    act(() => useStore.getState().upsertRun(run({ mode: 'acp', acp: true, title: 'a session title long enough on its own to push the panel bar out of a narrow tile' })))
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('a session title long enough')
+    expect(row.needs()).toBe(needed)
+  })
+
   it('lets the account line truncate only once every other part has folded', async () => {
     const row = laidOut(2000)
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, watchers: [alice.id, bob.id, 'mem_carol'] })
     open({ member_id: bob.id, controller_member_id: bob.id, account_member_id: bob.id, account_login: 'lgn-work0001', account_login_name: 'Work' })
     acpSocket().open({ has_control: false })
     const line = await screen.findByText(/login Work$/)
-    row.narrowUntil(() => folds().panels)
+    row.narrowUntil(() => folds().words === '')
+    row.narrowUntil(() => document.querySelector('[data-slot=pane-header]')!.className.includes('[data-fold=chips]]:hidden'))
     expect(line.className).toContain('shrink-0')
     row.resize(row.needs() - 1)
     expect(line.className).toContain('min-w-0')
@@ -1800,7 +1820,7 @@ describe('Enhanced multiplayer controls', () => {
     act(() => useStore.getState().applyRunAccount('run_1', { account_member_id: bob.id, previous_account_member_id: alice.id, requested_account_member_id: alice.id, login: 'lgn-work0002', login_name: 'Work' }))
     expect(screen.getByText("On Bob's account, login Work (fallback)")).toBeDefined()
     expect(row.spare()).toBeGreaterThanOrEqual(0)
-    expect(folds().panels).toBe(false)
+    expect(screen.getByRole('group', { name: 'Panels' })).toBeDefined()
   })
 
   it('folds multiplayer controls that appear after the row, and again when their words grow', async () => {
@@ -1809,14 +1829,15 @@ describe('Enhanced multiplayer controls', () => {
     open()
     acpSocket().open({ has_control: true, control_generation: 4 })
     await waitFor(() => expect(useStore.getState().roomStatus.run_1).toBeDefined())
-    row.resize(row.needs() + 160)
+    row.resize(row.needs() + 240)
     act(() => useStore.getState().acpStream('run_1', 'reconnecting'))
     const controls = screen.getByRole('group', { name: 'Multiplayer controls' })
     expect(row.spare()).toBeGreaterThanOrEqual(0)
-    expect(folds()).toMatchObject({ pile: true, panels: false })
+    expect(folds()).toMatchObject({ pile: true })
+    const before = folds()
     row.grow(controls, row.spare() + 1)
     expect(row.spare()).toBeGreaterThanOrEqual(0)
-    expect(folds().panels).toBe(true)
+    expect(folds()).not.toEqual(before)
   })
 
   it('shows a name whole or not at all, in a group that never narrows', async () => {

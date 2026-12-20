@@ -30,6 +30,8 @@ export function AppShell() {
   const mobile = useIsMobile()
   const badge = useBadging()
   const stacked = useStore((s) => mobile && s.route.name === 'run')
+  // A session's workbench draws its own cards on the frame.
+  const bench = useStore((s) => !mobile && s.route.name === 'run')
   const collapsed = useStore((s) => s.sidebarCollapsed)
   return (
     // On a desktop the page is a panel inset on the frame; a phone has no room for the gutter.
@@ -53,8 +55,8 @@ export function AppShell() {
           id="main"
           tabIndex={-1}
           className={cn(
-            'min-h-0 min-w-0 flex-1 overflow-clip bg-canvas outline-none',
-            mobile ? 'pr-[env(safe-area-inset-right)]' : 'rounded-panel shadow-panel forced-colors:outline-1 forced-colors:outline-solid',
+            'min-h-0 min-w-0 flex-1 overflow-clip outline-none',
+            mobile ? 'bg-canvas pr-[env(safe-area-inset-right)]' : !bench && 'rounded-panel bg-canvas shadow-panel forced-colors:outline-1 forced-colors:outline-solid',
             stacked && 'pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]',
           )}
         >

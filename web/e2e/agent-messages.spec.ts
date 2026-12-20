@@ -56,8 +56,8 @@ async function openMessages(page: Page, phone = false) {
     await page.getByRole('button', { name: 'More' }).click()
     await page.getByRole('menuitem', { name: 'Session details' }).click()
   } else {
-    const toggle = page.getByRole('button', { name: /^(Show|Hide) details$/ })
-    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
+    const toggle = page.getByRole('group', { name: 'Panels' }).getByRole('button', { name: 'Details', exact: true })
+    if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click()
   }
   const section = page.locator('#run-details').getByRole('region', { name: 'Agent messages' })
   await expect(section.getByRole('article').first()).toBeVisible()

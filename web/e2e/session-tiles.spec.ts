@@ -199,12 +199,15 @@ test('a sidebar row dropped on an edge splits, and a tab dropped on a tile joins
   await expect(rest.getByRole('tablist', { name: 'Sessions in this tile' }).getByRole('tab')).toHaveCount(1)
 })
 
-test('a view torn off opens beside its session, and the seam between them drags', async ({ page, aether }) => {
+test('a panel opened in its own tile from its Move menu sits beside its session, and the seam between them drags', async ({ page, aether }) => {
   await setUp(page, aether)
   await row(page, lead).click()
   const only = tile(page, 1, 1)
   const area = (await only.boundingBox())!
-  await drag(page, new SessionViews(only).toggle('Changes'), { x: area.x + area.width * 0.95, y: area.y + area.height / 2 })
+  const views = new SessionViews(only)
+  await views.show('Changes')
+  await views.panel('Changes').getByRole('button', { name: 'Move Changes', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open in its own tile' }).click()
 
   const left = tile(page, 1, 2)
   const right = tile(page, 2, 2)

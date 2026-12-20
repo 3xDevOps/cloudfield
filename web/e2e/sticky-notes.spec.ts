@@ -20,7 +20,7 @@ test('completing and deleting a sticky note', async ({ page, aether }, testInfo)
   })
   await page.goto(`${alice.url}&run=${run.id}&view=session`)
   await expect(page.getByRole('heading', { name: 'sticky note demo', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Hide details', exact: true }).click()
+  await page.getByRole('group', { name: 'Panels' }).getByRole('button', { name: 'Details', exact: true }).click()
 
   const post = (body: string, idempotencyKey: string) =>
     alice.api.rpc('run.room.post', {
@@ -49,7 +49,7 @@ test('completing and deleting a sticky note', async ({ page, aether }, testInfo)
   await expect(rail.getByText('delete this one', { exact: true })).toBeHidden()
   await testInfo.attach('sticky-rail-settled', { body: await page.screenshot(), contentType: 'image/png' })
 
-  await page.getByRole('button', { name: 'Show details', exact: true }).click()
+  await page.getByRole('group', { name: 'Panels' }).getByRole('button', { name: 'Details', exact: true }).click()
   const details = page.getByRole('complementary', { name: 'Session details' })
   const done = details.getByRole('region', { name: 'Done' })
   await expect(done.getByText('finish this one', { exact: true })).toBeVisible()

@@ -90,6 +90,13 @@ const names = () => tiles().map((node) => node.getAttribute('aria-label'))
 const strip = (n: number) => within(tile(n).getByRole('tablist', { name: 'Sessions in this tile' }))
 const mainView = (n: number) => within(tile(n).getByRole('tablist', { name: 'Main view' }))
 const panelSwitch = (n: number, name: string) => within(tile(n).getByRole('group', { name: 'Panels' })).getByRole('button', { name })
+/** Opens Changes' view in a tile of its own, or a tab, from its Move menu. */
+const detach = (n: number, item: string) => {
+  fireEvent.pointerDown(tile(n).getByRole('button', { name: 'Move Changes' }), { button: 0, ctrlKey: false })
+  fireEvent.click(screen.getByRole('menuitem', { name: item }))
+}
+/** A tile's workbench commits a new size once it has held still for 120ms. */
+const benchSettled = () => act(() => new Promise((resolve) => setTimeout(resolve, 150)))
 const tabs = () => tileList(state().tiles.root).map((node) => node.tabs.map((tab) => tab.runId))
 const press = (key: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(window, { key, ...init })
 /** A session that mounts inside an event renders a microtask later under jsdom. */
@@ -100,6 +107,7 @@ beforeEach(() => {
   StubSocket.install()
   useStore.setState({
     hydrated: true,
+    detailsOpen: false,
     staleSince: null,
     info: serverInfo,
     identityKey: null,
@@ -383,6 +391,20 @@ describe('a session in two tiles', () => {
     expect(state().route.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
   })
 
+  it("leaves out of a picked layout the tile's own view and a view another tile shows", () => {
+    sized(1600, 900)
+    showOwn('run_1', 'changes')
+    beside('run_1', 'terminal')
+    fireEvent.pointerDown(tiles()[0])
+    fireEvent.pointerDown(tile(1).getByRole('button', { name: 'Layout' }), { button: 0, ctrlKey: false })
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^Review/ }))
+    expect(tileList(state().tiles.root)[0].tabs[0]).toMatchObject({ view: 'changes', panels: ['files'] })
+    fireEvent.pointerDown(tile(1).getByRole('button', { name: 'Layout' }), { button: 0, ctrlKey: false })
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^Build/ }))
+    expect(tileList(state().tiles.root)[0].tabs[0]).toMatchObject({ view: 'changes', panels: ['browser'] })
+    expect(document.querySelectorAll('[role=group][aria-label=Changes]')).toHaveLength(1)
+  })
+
   it('keeps the repo a Changes view shows when a panel opens beside it', () => {
     showOwn('run_1', 'changes')
     act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
@@ -659,12 +681,14 @@ describe('a session in two tiles', () => {
     show('run_1', 'changes')
     expect(names()).toEqual([`${first}, Chat, tile 1 of 1`])
     expect(within(tile(1).getByRole('region', { name: 'Changes' })).getByRole('group', { name: 'Changes' })).toBeDefined()
-    fireEvent.click(tile(1).getByRole('button', { name: 'Open Changes in its own tile' }))
+    detach(1, 'Open in its own tile')
     expect(names()).toEqual([`${first}, Chat, tile 1 of 2`, `${first}, Changes, tile 2 of 2`])
     expect(tile(1).queryByRole('region', { name: 'Changes' })).toBeNull()
     expect(panelSwitch(1, 'Changes').getAttribute('aria-pressed')).toBe('false')
     expect(document.querySelectorAll('[role=group][aria-label=Changes]')).toHaveLength(1)
-    // The new tile's own main view keeps its switch in place, pressed and doing nothing.
+    // The new tile's chat card names the view it shows, and its own chip stays in place, pressed and doing nothing.
+    expect(tile(2).getByRole('tablist', { name: 'Main view' }).previousElementSibling!.textContent).toBe('Changes')
+    expect(tile(1).getByRole('tablist', { name: 'Main view' }).previousElementSibling).toBeNull()
     const own = panelSwitch(2, 'Changes')
     expect([own.getAttribute('aria-pressed'), own.getAttribute('aria-disabled')]).toEqual(['true', 'true'])
     const layout = state().tiles
@@ -676,13 +700,13 @@ describe('a session in two tiles', () => {
     sized(1600, 900)
     show('run_1', 'changes')
     act(() => state().navigate('run', { runId: 'run_1', view: 'changes', repo: 'wsp_docs' }))
-    fireEvent.click(tile(1).getByRole('button', { name: 'Open Changes in its own tile' }))
+    detach(1, 'Open in its own tile')
     fireEvent.pointerDown(tiles()[0])
     expect(tileList(state().tiles.root)[1].tabs[0]).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
     expect(frames.get('run_1:changes')?.params).toMatchObject({ view: 'changes', repo: 'wsp_docs' })
   })
 
-  it.each([[1000, []], [2000, ['files']]])('closes the panels a pop-out leaves covering all of Chat, in a %ipx area', (width, left) => {
+  it.each([[1000, []], [2000, ['files']]])('closes the panels a pop-out leaves covering all of Chat, in a %ipx area', async (width, left) => {
     // A tile is its share of the area wide; only the sessions' own rows report a new size.
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       return DOMRect.fromRect({ width: (width * parseFloat(this.closest<HTMLElement>('[data-tile]')?.style.width || '100')) / 100, height: 800 })
@@ -691,15 +715,16 @@ describe('a session in two tiles', () => {
     vi.stubGlobal('ResizeObserver', class {
       constructor(private readonly report: ResizeObserverCallback) {}
       observe(target: Element) {
-        if (target.matches('.h-full.min-w-0.flex-col')) rows.push(() => this.report([{ target, contentRect: target.getBoundingClientRect() } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver))
+        if (target.matches('.h-full.min-w-0.flex-col, [data-bench-area]')) rows.push(() => this.report([{ target, contentRect: target.getBoundingClientRect() } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver))
       }
       unobserve() {}
       disconnect() {}
     })
     show('run_1', 'changes')
     fireEvent.click(panelSwitch(1, 'Files'))
-    fireEvent.click(tile(1).getByRole('button', { name: 'Open Changes in its own tile' }))
+    detach(1, 'Open in its own tile')
     act(() => rows.forEach((report) => report()))
+    await benchSettled()
     expect(names()).toEqual([`${first}, Chat, tile 1 of 2`, `${first}, Changes, tile 2 of 2`])
     expect(tileList(state().tiles.root)[0].tabs[0].panels ?? []).toEqual(left)
   })
@@ -707,7 +732,7 @@ describe('a session in two tiles', () => {
   it('names the button for a new tab where the area has no room for a tile beside, and opens one', () => {
     sized(800, 900)
     show('run_1', 'changes')
-    fireEvent.click(tile(1).getByRole('button', { name: 'Open Changes in a new tab' }))
+    detach(1, 'Open in a new tab')
     expect(tabs()).toEqual([['run_1', 'run_1']])
     expect(names()).toEqual([`${first}, Changes, tile 1 of 1`])
   })
@@ -736,7 +761,7 @@ describe('the header row', () => {
       const [strip, body] = node.children
       const row = body.querySelector(':scope > div > header:first-child')!
       expect(strip.className).toContain('h-8')
-      expect(row.className).toContain('h-8')
+      expect(row.className).toContain('h-(--toolbar-height)')
       return [strip, row]
     })
     const before = rows()
@@ -755,7 +780,8 @@ describe('the header row', () => {
     await settled()
     const toolbars = () => tiles().map((node) => within(node).queryAllByRole('toolbar', { name: 'Session actions' }).length)
     expect(toolbars()).toEqual([1, 0, 1])
-    expect(within(header(2)).queryAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Changes', 'Files', 'Browser', 'Terminal'])
+    // The workspace crumb, the panel bar and Layout.
+    expect(within(header(2)).queryAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([null, 'Details', 'Changes', 'Files', 'Terminal', 'Browser', null])
     expect(within(header(2)).getByText('Needs you').getAttribute('role')).toBeNull()
     expect(within(header(1)).getByRole('button', { name: 'Reply' }).className).not.toContain('bg-action')
     expect(primary()).toEqual([within(header(3)).getByRole('button', { name: 'Reply' })])
@@ -812,7 +838,7 @@ describe('the header row', () => {
     expect(reason.querySelector('p')?.textContent).toBe(warning)
   })
 
-  it('docks Details beside a lone or maximized tile and opens it as a sheet between tiles', async () => {
+  it('keeps Details open in a lone or maximized tile and opens it on demand in a tile between others', async () => {
     sized(1600, 900)
     useStore.setState({ detailsOpen: true })
     show()
@@ -820,10 +846,10 @@ describe('the header row', () => {
     beside('run_2')
     await settled()
     expect(screen.queryByRole('complementary', { name: 'Session details' })).toBeNull()
-    await userEvent.click(tile(2).getByRole('button', { name: 'Show details' }))
-    expect(await screen.findByRole('dialog', { name: 'Session details' })).toBeDefined()
-    await userEvent.keyboard('{Escape}')
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session details' })).toBeNull())
+    await userEvent.click(panelSwitch(2, 'Details'))
+    expect(tile(2).getByRole('complementary', { name: 'Session details' })).toBeDefined()
+    await userEvent.click(panelSwitch(2, 'Details'))
+    expect(screen.queryByRole('complementary', { name: 'Session details' })).toBeNull()
     fireEvent.click(tile(2).getByRole('button', { name: 'Maximize' }))
     expect(screen.getByRole('complementary', { name: 'Session details' })).toBeDefined()
     expect(document.querySelectorAll('#run-details')).toHaveLength(1)
@@ -860,7 +886,7 @@ describe('focus', () => {
 
     await settled()
     press('.', { ctrlKey: true })
-    expect(await screen.findAllByRole('dialog', { name: 'Session details' })).toHaveLength(1)
+    expect(await screen.findAllByRole('complementary', { name: 'Session details' })).toHaveLength(1)
     expect(screen.getByRole('button', { name: `Copy branch ${state().runs.run_2.branch}` })).toBeDefined()
   })
 
@@ -1039,7 +1065,7 @@ describe('the composer', () => {
     vi.stubGlobal('ResizeObserver', class {
       constructor(private readonly report: ResizeObserverCallback) {}
       observe(target: Element) {
-        if (target.matches('.h-full.min-w-0.flex-col')) rows.push(() => this.report([{ target, contentRect: target.getBoundingClientRect() } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver))
+        if (target.matches('.h-full.min-w-0.flex-col, [data-bench-area]')) rows.push(() => this.report([{ target, contentRect: target.getBoundingClientRect() } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver))
       }
       unobserve() {}
       disconnect() {}
@@ -1055,6 +1081,7 @@ describe('the composer', () => {
     width = 900
     resize(1920)
     act(() => rows.forEach((report) => report()))
+    await benchSettled()
     await settled()
     expect(fields(2)).toEqual([])
   })

@@ -49,7 +49,8 @@ your own account without a request ([What an edge stores](#what-an-edge-stores))
   mode, which turns it off), and the
   dashboard's own local record of how you use it. That record holds how the
   dashboard looks (theme, text size, sidebar width and whether it is
-  collapsed, whether a session's Details panel is open, the embedded
+  collapsed, whether a session's Details panel is open, where a session's
+  panels sit and their sizes, the panel layouts you saved, the embedded
   Environment terminal's height, terminal font size, line wrapping in
   Changes, whether single-key shortcuts are on); where you were (the
   workspace you last opened, whether the sidebar lists only your own sessions,

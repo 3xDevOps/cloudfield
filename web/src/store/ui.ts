@@ -1,4 +1,5 @@
 import { clampDockHeight } from '@/components/dock'
+import { defaultLayout, type BenchLayout } from '@/components/workbench/layout'
 import { clampTerminalFontSize, defaultTerminalFontSize } from '@/lib/term-font'
 import { hrefFor, initialRoute } from '@/lib/url-state'
 import { isRunRoute, isRunView, type RunView } from '@/routes/run/views'
@@ -114,17 +115,6 @@ const defaultSidebarWidth = 258
 export const minLaunchWidth = 360
 export const maxLaunchWidth = 720
 const defaultLaunchWidth = 416
-export const minRunDetailsWidth = 320
-export const maxRunDetailsWidth = 560
-const defaultRunDetailsWidth = 320
-export const minRunPanelWidth = 320
-const defaultRunPanelWidth = 480
-
-/** Each stored share a positive number of a view the session page knows; the rest dropped. */
-export function normalizeRunPanelShares(value: unknown): Partial<Record<RunView, number>> {
-  if (!value || typeof value !== 'object') return {}
-  return Object.fromEntries(Object.entries(value).filter(([view, share]) => isRunView(view) && typeof share === 'number' && share > 0 && Number.isFinite(share)))
-}
 
 export type LaunchDefaults = Record<string, { mode: LaunchMode; model?: string; at: number }>
 
@@ -151,11 +141,10 @@ export interface UiSlice {
   textSize: TextSize
   sidebarWidth: number
   launchWidth: number
-  runDetailsWidth: number
-  /** The session page's column of panels, beside its main view. */
-  runPanelWidth: number
-  /** How the column's height is shared between the panels open in it, by view. */
-  runPanelShares: Partial<Record<RunView, number>>
+  /** Where a session's panels sit beside its chat, the same in every session on this device. */
+  runBench: BenchLayout
+  /** The layouts a person saved from the workbench's Layout menu. */
+  savedBenches: BenchLayout[]
   sidebarCollapsed: boolean
   sidebarDrawerOpen: boolean
   terminalDockHeight: number
@@ -226,9 +215,8 @@ export interface UiSlice {
   setTextSize: (size: TextSize) => void
   setSidebarWidth: (width: number) => void
   setLaunchWidth: (width: number) => void
-  setRunDetailsWidth: (width: number) => void
-  setRunPanelWidth: (width: number) => void
-  setRunPanelShares: (shares: Partial<Record<RunView, number>>) => void
+  setRunBench: (layout: BenchLayout) => void
+  setSavedBenches: (layouts: BenchLayout[]) => void
   setSidebarDrawerOpen: (open: boolean) => void
   setTerminalDockHeight: (height: number) => void
   setTerminalFontSize: (size: number) => void
@@ -280,9 +268,8 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   textSize: 'default',
   sidebarWidth: defaultSidebarWidth,
   launchWidth: defaultLaunchWidth,
-  runDetailsWidth: defaultRunDetailsWidth,
-  runPanelWidth: defaultRunPanelWidth,
-  runPanelShares: {},
+  runBench: defaultLayout,
+  savedBenches: [],
   sidebarCollapsed: false,
   sidebarDrawerOpen: false,
   terminalDockHeight: 280,
@@ -328,9 +315,8 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
       sidebarWidth: Math.min(maxSidebarWidth, Math.max(minSidebarWidth, width)),
     }),
   setLaunchWidth: (width) => set({ launchWidth: Math.min(maxLaunchWidth, Math.max(minLaunchWidth, width)) }),
-  setRunDetailsWidth: (width) => set({ runDetailsWidth: Math.min(maxRunDetailsWidth, Math.max(minRunDetailsWidth, width)) }),
-  setRunPanelWidth: (width) => set({ runPanelWidth: Math.max(minRunPanelWidth, Math.round(width)) }),
-  setRunPanelShares: (shares) => set((s) => ({ runPanelShares: { ...s.runPanelShares, ...shares } })),
+  setRunBench: (runBench) => set({ runBench }),
+  setSavedBenches: (savedBenches) => set({ savedBenches }),
   setTerminalDockHeight: (height) => set({ terminalDockHeight: clampDockHeight(height) }),
   setTerminalFontSize: (size) => set({ terminalFontSize: clampTerminalFontSize(size), terminalFitWidth: false }),
   fitTerminalWidth: () => set({ terminalFitWidth: true }),

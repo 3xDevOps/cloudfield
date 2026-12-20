@@ -1,7 +1,7 @@
 // The assistant opened beside a run, at a window wide enough to dock it and
 // at one too narrow. Either way the run keeps a readable width and stays
-// usable: Details gives way to an overlay rather than squeezing the run, and
-// a floating assistant has no backdrop over the run.
+// usable: Details stays a panel of the workbench, lying over the chat rather
+// than squeezing it, and a floating assistant has no backdrop over the run.
 
 import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
@@ -42,7 +42,6 @@ test('the assistant beside a run leaves the run readable and usable', async ({ p
   const toggle = page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: /^Assistant/ })
   const assistant = page.getByRole('complementary', { name: 'Assistant' })
   const inlineDetails = page.getByRole('complementary', { name: 'Session details' })
-  const overlayDetails = page.getByRole('dialog', { name: 'Session details' })
   const views = new SessionViews(page)
 
   await expect(inlineDetails).toBeVisible()
@@ -50,23 +49,23 @@ test('the assistant beside a run leaves the run readable and usable', async ({ p
   await toggle.click()
   await expect(assistant).toBeVisible()
   await expect(assistant.getByRole('heading', { level: 2, name: 'Assistant' })).toBeVisible()
-  await expect(inlineDetails).toHaveCount(0)
+  await expect(inlineDetails).toBeVisible()
   expect(await mainWidth(page)).toBeGreaterThanOrEqual(readable)
   const docked = await assistant.boundingBox()
   const main = await page.locator('#main').boundingBox()
   expect(docked!.x).toBeGreaterThanOrEqual(main!.x + main!.width - 1)
 
-  await page.getByRole('button', { name: 'Show details' }).click()
-  await expect(overlayDetails).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(overlayDetails).toHaveCount(0)
+  await views.hide('Details')
+  await expect(inlineDetails).toHaveCount(0)
+  await views.show('Details')
+  await expect(inlineDetails).toBeVisible()
 
   await assistant.getByRole('button', { name: 'Close assistant' }).click()
   await expect(assistant).toHaveCount(0)
   await expect(inlineDetails).toBeVisible()
 
   await page.setViewportSize({ width: 1000, height: 800 })
-  await expect(inlineDetails).toHaveCount(0)
+  await expect(inlineDetails).toBeVisible()
   const alone = await mainWidth(page)
 
   await toggle.click()
@@ -78,7 +77,7 @@ test('the assistant beside a run leaves the run readable and usable', async ({ p
   await views.show('Changes')
   await expect(views.panel('Changes')).toBeVisible()
   await expect(assistant).toBeVisible()
-  // The column ends where the floating assistant begins, so a click reaches it.
+  // The workbench ends where the floating assistant begins, so a click reaches its panels.
   await expect.poll(async () => {
     const [panel, aside] = await Promise.all([views.panel('Changes').boundingBox(), assistant.boundingBox()])
     return Math.round(panel!.x + panel!.width - aside!.x)

@@ -4084,9 +4084,9 @@ no tile control: `TileArea` draws the one tile that shows it, without its
 strip, and the layout still follows the route.
 
 A session tile is two 32px rows (44px on a coarse pointer) over its view:
-the strip (`tab-strip.tsx`) and the session's [header row](#header). Its
-[Main view tab](#header) hangs from the header row over the top-left corner
-of the view. None moves when the focus does. The strip is a `tablist` named "Sessions in this tile":
+the strip (`tab-strip.tsx`) and the session's [header row](#header). The
+[Main view tab](#header) sits in the chat card's head. None moves when the
+focus does. The strip is a `tablist` named "Sessions in this tile":
 
 - Each tab shows the status mark, the agent's glyph, the title and a lock for a
   protected session; its tooltip is the full title, then the state and
@@ -4264,7 +4264,7 @@ protected session. The row holds, from the left:
 - From 560px of row width, the reason, then `repo +N` on a
   [multi-repo session](#multi-repo-sessions), the mode ("Standard"; the
   tooltip adds the `agent.list` display name, `run.model` and `run.effort`,
-  "Claude Code · Standard · opus · high"), "Launched via `<name>`". Each
+  "Claude Code / Standard / opus / high"), "Launched via `<name>`". Each
   part that does not fit drops whole, last first; the reason truncates
   last, and with under 96px left for it drops whole too, leaving the room
   to the parts after it beside a login or a per-use badge; a session with
@@ -4296,8 +4296,8 @@ protected session. The row holds, from the left:
 - From 560px, the **Root access** (needs-you tone) or **Isolated** badge and,
   on the tile that carries the session's controls, the watch button. Neither
   yields to a long reason.
-- The actions, listed below. The [panel switches](#panels) show on every
-  tile; the rest only on the tile that carries the session's controls.
+- The actions, listed below, only on the tile that carries the session's
+  controls, then the [panel bar](#panels) and **Layout**, on every tile.
 
 When the row still overflows, `useRowFold` folds one part at a time, in one
 order:
@@ -4313,8 +4313,7 @@ order:
 5. The **Side questions** toggle, which moves into **More**.
 6. The pull request and its **+N PRs**, which move into **More**, as they do
    under 560px.
-7. The panel switches, which become one **Panels** menu button.
-8. The account line on another member's account or a login billed per
+7. The account line on another member's account or a login billed per
    use, which then truncates to what the row has left; under 800px, where
    the per-use badge ("Per use · yours") names who pays instead, the badge
    keeps only its coins, with the same tooltip and accessible name.
@@ -4401,11 +4400,9 @@ The actions, in order:
    ([the Resume rule](#commands-and-the-palette)). On the Terminal view there is no terminal action in
    the header; the terminal's control button takes or requests control. Session rows and Details cards
    that send the member elsewhere use secondary buttons.
-2. The [panel switches](#panels), then a 1px seam.
-3. **Side questions**, where the session answers them
+2. **Side questions**, where the session answers them
    ([Side questions](#side-questions)), filled while the panel is open.
-4. **Show details** / **Hide details** (`Mod+.`), filled while Details is open.
-5. **More** (`components/run-actions.tsx`, an icon button): every
+3. **More** (`components/run-actions.tsx`, an icon button): every
    session verb from `lib/commands.ts` except **Send a message to the agent…**,
    which the composer replaces, then **Hand off…**, **Leave a comment…**,
    the mode switch, **Open in editor…**, **Release control** for an owner
@@ -4466,35 +4463,19 @@ line, and `not_switchable` hides the item. Every error toast goes through
 package names (`run.mode.switch: scheduler: `) and keeps the server's
 sentence.
 
-The Main view tab (`MainViewTab`) picks the view that fills the tile. It
-hangs 32px (44px on a coarse pointer) from the header's left end, or from
-the last line between the header and the view, over the top-left corner of
-that view, which runs up to the line beside it. The line opens over the tab
-and bends into its right wall along an 8px curve, inside which the view
-shows. It is a
-`tablist` named "Main view" with one icon part per main view, in `mainViews`
-order: Chat and Trace on an Enhanced session, Terminal and Chat on a
-Standard one. Each part is named for its view, which its tooltip shows;
-the current part sits on a raised pill that glides to the next one picked.
-Arrow keys move between the parts without switching; Enter, Space or a
-click switches, and the keyboard stays on the part. `[` and `]` cycle the
-main views on a desktop tile. The view's pane carries the tab's size as
-`--main-tab-w` and `--main-tab-h`, which the `pl-tab-*` and `pt-tab-*`
-utilities in `index.css` add to a padding, so the row in the view's
-top-left corner keeps it clear: Chat's first row, the Changes branch card
-and the Terminal's sleep notice start under the tab, and the top bars of
-Trace, Terminal, Changes, Files and Browser start right of it. Trace's
-stats start right of the tab in one row and under it when they stack. Only that row
-makes room. `tab-room-first` takes the room from every row under the first
-one shown in a column, `clear-of-tab` from a column beside another (the
-Files editor beside its tree, the diff beside its file list), and
-`tabRoomWhileUp` (`lib/hooks.ts`) gives a bar that sticks to the top of a
-scroller under other rows (the Changes summary strip, the Files toolbar)
-room only while it sits beside the tab. Content scrolled up passes under
-the tab. The pane is isolated, so
-no layer of a view rises over the tab. A tile whose main view
-is a panel view marks no part. A phone has its own header and tabs; see
-[Phone session](#phone-session).
+The Main view tab (`ChatHead` in `routes/run/header.tsx`) picks the view
+that fills the chat card, the leftmost card of the
+[workbench](design-system/workbench.md). It sits in the card's 34px head,
+over a `--seam` line: a segmented `tablist` named "Main view" with an icon
+and a word per main view, in `mainViews` order: Chat and Trace on an
+Enhanced session, Terminal and Chat on a Standard one. The current part
+sits on a raised highlight that glides to the next one picked. Arrow keys
+move between the parts without switching; Enter, Space or a click
+switches, and the keyboard stays on the part. `[` and `]` cycle the main
+views on a desktop tile. A part's tooltip names where its view is when
+another tile shows it, or "Closes the panels to show it" while panels
+cover the card. A tile whose main view is a panel view marks no part. A
+phone has its own header and tabs; see [Phone session](#phone-session).
 
 A session with a pull request shows one of them before the primary action
 (`pull-request.tsx`), and under **More** in a row under 560px or one that
@@ -4541,17 +4522,15 @@ opens.
 
 ### Panels
 
-Browser, Changes, Files and, on an Enhanced session, Terminal open as
-panels on the right of the main view instead of in its place
-(`routes/run/panels.tsx`). Each is a switch in the header's "Panels"
-group, an icon button that is pressed (`aria-pressed`) while its panel is
-open in this tile and carries an arrow while another tile shows it. In a
-tile whose main view is one of these, such as one opened by **Open `<view>`
-in its own tile**, that view's switch stays in place, pressed and
-`aria-disabled`, with the hint "Changes is this tile's main view". When the
-[header row](#header) has no room for the switches, they fold into one
-**Panels** menu button: a checkbox item per panel, with the same arrows and
-tooltips, and the tile's main view disabled with a "Main view" note.
+Details, Browser, Changes, Files and, on an Enhanced session, Terminal open
+as panels on the right of the main view instead of in its place. Each is a
+chip in the toolbar's "Panels" group, pressed (`aria-pressed`) while its
+panel is open in this tile, with an arrow while another tile shows it. In a
+tile whose main view is one of these, such as one opened by **Open in its
+own tile**, that view's chip stays in place, pressed and `aria-disabled`,
+with the hint "Changes is this tile's main view", and the chat card's head
+names the view before the Main view tab. The chips never fold into a menu;
+as the [header row](#header) narrows they drop their words.
 
 A link, a palette command or a board button that names one of these views
 opens it as a panel too: beside the main view of the session's tab where it
@@ -4586,47 +4565,68 @@ Changes, Files or Browser view into a remembered panel, and a saved tab on
 one of them, when no other tab of that session is saved, into a tab on the
 session's main view with that panel open; a phone keeps its saved views.
 
-The panels stack in one column, Changes, Files, Browser, Terminal from the
-top. Each has a header with its name, which can be dragged into a tile;
-**Open `<view>` in its own tile**, or **Open `<view>` in a new tab** where
-the tile area has no room to split the tile, which moves the keyboard to
-the heading of the tile the view lands in and keeps the repo picked in
-Changes; and **Close `<view>`**, which
-moves it to the view's switch, or to **Panels** while the switches are
-folded. A splitter between two panels shares their height, at least 120px
-each; until resized, Changes starts at 1.5 times the height of Files or
-Browser and a Terminal at half. "Resize panels", on the
-column's left edge, sets its width, 480px at first and never under 320px;
-the width and the heights are kept for every session. Where the tile has no
-room for 560px of main view beside a 320px column, the column lies over the
-main view, raised, with a shadow, leaving at least 240px of it uncovered on its left
-(`uncoveredWidth`, as the floating assistant does) but never under 320px
-wide. Where the tile has no room for those 240px beside 320px, the column
-covers the whole main view, however narrow, and has no "Resize panels",
-rather than leave a strip of it. That column starts at the header's line,
-under the Main view tab, and its first title row starts right of the tab;
-the covered view is inert,
-the tab marks no part and its tooltips add "Closes Changes to show it"
-(naming the one panel, or "the panels"), and **Reply**, **Answer**, `c`,
-a part of that tab picked to show its view in this tile, and the view's
-part or switch pressed, or the view picked, in another tile close the
-column's panels to reach it. Details, the Session tree and a subagent's inspector
-dock only where room for 560px of main view beside a 320px column
-is left beside them. While the
-[assistant](#assistant-panel) floats over the tile, the column ends at
-the assistant's left edge, so both show. The room left of the assistant
-never holds 240px of main view beside a 320px column, so there the column
-covers all of that room. `TileArea` tells each frame how far its tile's
-right edge sits from the area's (`FrameTile.right`), so a tile the
-assistant does not reach keeps its column where it was.
+On a desktop the panels are the cards of the workbench
+(`components/workbench/`), placed, split, dragged, resized and expanded as
+[workbench.md](design-system/workbench.md) describes. `layout.ts` holds the
+layout maths with no React: columns of panel ids, the share of the width
+the panels take, how the columns split it and how each column's panels
+split its height, and the rules that stack columns that do not fit beside
+a 380px chat, lay the panels over a chat that would fall under 300px,
+cover all of it where under 240px would be left, and fold the least
+recently used panels of a column too short to hold them at 150px each.
+`useWorkbench` (`workbench.tsx`) keeps the state that is not stored: what
+is expanded, a drag, the announcement. The panel bar and Layout menu are
+`bar.tsx`; `routes/run/index.tsx` wires them to the session.
 
-A view shows once per session, so a panel dragged or opened into a tile
-leaves the column. When that leaves the tile it came from too narrow for
-240px of main view beside the panels still in its column, those panels
-close too, so the tile shows the view its tab names; panels that already
-covered the main view stay. A phone has no column: each of these views is a tab of
-its own, and the panels a tab keeps for a desktop are not shown
-([Phone session](#phone-session)). How the column moves is in
+What sits where, and the sizes, is one layout for the device,
+`runBench` under `aether.ui` (version 16 dropped the panel column's
+`runPanelWidth`, `runPanelShares` and `runDetailsWidth`), and the layouts
+saved from the Layout menu are `savedBenches`. Which of a session's views
+are open is still the tab's `panels`, remembered as above; Details, a panel
+of its own, is open by the device's `detailsOpen` in a tile alone and on
+demand in a tile beside others or one too narrow for it beside a 380px chat,
+and gives way to a subagent's inspector or Side questions beside a lone
+tile. A panel open here but missing from the
+stored layout is placed as opening it would place it. Every change a person
+makes through the workbench stores the layout of the panels open in that
+tile. A preset or a saved layout opens exactly its panels.
+
+A panel's head carries its name (a grip under the pointer, to drag it),
+**Expand**, **Move** and **Close**. **Move** lists Move up, Move down, Put
+beside and Put below, then **Open in its own tile**, or **Open in a new
+tab** where the tile area has no room to split the tile, which moves the
+keyboard to the heading of the tile the view lands in and keeps the repo
+picked in Changes. A panel dragged by its head or chip over another tile,
+over the tile strip or within 24px of the workbench's right or bottom edge
+is handed to the tile drag, which opens its view there, in a new tab, or in
+a tile of its own split off at that edge. A layout from the Layout menu
+leaves out the tile's own view and a view another tab holds. While panels
+cover the chat they start under its head, so its Main view tab stays in
+reach. **Close** moves the
+keyboard to the panel's chip. Closed, Changes and Files stay mounted,
+invisible and inert, so a Publish draft or an open file survives; a closed
+Terminal stays mounted in the chat card, out of sight, so its shell keeps
+running.
+
+A resize drag writes each card's place to CSS custom properties on every
+move and stores the layout once, on release. A window or tile resize
+repaints the cards at once and commits the new size after 120ms without
+change; what reads whether panels cover the chat waits for that commit.
+While the [assistant](#assistant-panel) floats over the tile, the
+workbench ends at the assistant's left edge, so both show. `TileArea`
+tells each frame how far its tile's right edge sits from the area's
+(`FrameTile.right`), so a tile the assistant does not reach keeps its
+width. The Session tree, a subagent's inspector and Side questions open as
+cards right of the workbench where room for 560px of chat beside a 320px
+panel is left beside them, else as sheets.
+
+A view shows once per session, so a panel opened into a tile leaves the
+workbench. When that leaves the tile it came from too narrow for its chat
+beside the panels still open there, those panels close too, so the tile
+shows the view its tab names; panels that already covered the chat stay.
+A phone has no workbench: the chat card is the whole view, each of these
+views is a tab of its own, and the panels a tab keeps for a desktop are not
+shown ([Phone session](#phone-session)). How the workbench moves is in
 [Workbench motion](design-system/motion.md#workbench).
 
 ### Multiplayer controls

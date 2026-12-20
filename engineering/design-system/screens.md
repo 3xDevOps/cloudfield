@@ -79,7 +79,7 @@ One agent's work: the conversation on the left, its tools on the right, to read,
 - **States:** history renders settled; nothing animates on open. An empty conversation shows the Cloudfield mark,
   subdued, over the session's title and facts. When others acted since you read it, a While you were away card sits
   where you stopped and the page opens there. A sandbox or conversation fault replaces the state word ("No sandbox").
-  The toolbar gives way in the order in [layout.md](layout.md#toolbar).
+  The toolbar gives way in the order in [workbench.md](workbench.md#the-session-toolbar).
 - **Main action:** Send, or Steer while the agent works; on a request card, its main answer.
 
 ## The session's side panels

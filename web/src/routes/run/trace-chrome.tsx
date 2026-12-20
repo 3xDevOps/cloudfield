@@ -88,9 +88,8 @@ export function TraceStatsStrip({
         <Stat
           key={label}
           label={label}
-          // In one row the first cell starts right of the main view tab, and as flex items with a zero basis every cell still
-          // gets the same room for its text; stacked, the first row starts under the tab, keeping a narrow column whole.
-          className={wide ? cn('flex-1 pt-2.5', i === 0 ? 'pl-tab-4' : 'pl-4') : cn('pl-4', i < 3 ? 'pt-tab-2.5' : 'pt-2.5')}
+          // In one row, as flex items with a zero basis, every cell gets the same room for its text.
+          className={cn('pt-2.5 pl-4', wide && 'flex-1')}
           style={!wide && i === cells.length - 1 ? { gridColumn: `span ${rest}` } : undefined}
         >
           {value}

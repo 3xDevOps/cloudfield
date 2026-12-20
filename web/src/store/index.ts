@@ -29,6 +29,7 @@ import { createSideQuestionsSlice, type SideQuestionsSlice } from '@/store/side-
 import { createWorkspacesSlice, type WorkspacesSlice } from '@/store/workspaces'
 import { createUpdatesSlice, type UpdatesSlice } from '@/store/updates'
 import { createTerminalSlice, type TerminalSlice } from '@/store/terminal'
+import { benchPanels, normalize } from '@/components/workbench/layout'
 import { createTilesSlice, normalizeSavedRunPanels, normalizeSavedTiles, panelsFromSavedViews, type TilesSlice } from '@/store/tiles'
 import { createTraceSlice, type TraceSlice } from '@/store/trace-log'
 import { createTimelineSlice, type TimelineSlice } from '@/store/timeline'
@@ -40,13 +41,9 @@ import { createEndedItemsSlice, type EndedItemsSlice } from '@/store/ended-items
 import {
   createUiSlice,
   maxLaunchWidth,
-  maxRunDetailsWidth,
   maxSidebarWidth,
   minLaunchWidth,
-  minRunDetailsWidth,
-  minRunPanelWidth,
   minSidebarWidth,
-  normalizeRunPanelShares,
   normalizeBoardMapFolded,
   normalizeBoardMapViewports,
   normalizeBoardViews,
@@ -114,9 +111,8 @@ const persistedUi = (s: RootState) => ({
   textSize: s.textSize,
   sidebarWidth: s.sidebarWidth,
   launchWidth: s.launchWidth,
-  runDetailsWidth: s.runDetailsWidth,
-  runPanelWidth: s.runPanelWidth,
-  runPanelShares: s.runPanelShares,
+  runBench: s.runBench,
+  savedBenches: s.savedBenches,
   sidebarCollapsed: s.sidebarCollapsed,
   // A phone never reopens the sheet on load.
   assistantOpen: s.assistantOpen && !onPhone(),
@@ -204,7 +200,7 @@ export function createRootStore() {
       }),
       {
         name: 'aether.ui',
-        version: 15,
+        version: 16,
         // Before 2 the Repository step record is unusable and is dropped, so
         // the step asks the gateway again. Before 3 the resume point is an
         // index. Before 4 there is no furthest step, so the resume point
@@ -266,6 +262,7 @@ export function createRootStore() {
             if (walk.onboardingStep === 'Connect') walk.onboardingStep = 'Repository'
             if (walk.onboardingFurthest === 'Connect') walk.onboardingFurthest = 'Repository'
           }
+          if (version < 16) for (const key of ['runDetailsWidth', 'runPanelWidth', 'runPanelShares']) delete (state as Record<string, unknown>)[key]
           return state
         },
         // `migrate` only runs on a version change, and xterm does not validate
@@ -290,9 +287,8 @@ export function createRootStore() {
             savedFileTabs: normalizeSavedFileTabs(stored.savedFileTabs),
             sidebarWidth: Math.min(maxSidebarWidth, Math.max(minSidebarWidth, Number(stored.sidebarWidth) || current.sidebarWidth)),
             launchWidth: Math.min(maxLaunchWidth, Math.max(minLaunchWidth, Number(stored.launchWidth) || current.launchWidth)),
-            runDetailsWidth: Math.min(maxRunDetailsWidth, Math.max(minRunDetailsWidth, Number(stored.runDetailsWidth) || current.runDetailsWidth)),
-            runPanelWidth: Math.max(minRunPanelWidth, Number(stored.runPanelWidth) || current.runPanelWidth),
-            runPanelShares: normalizeRunPanelShares(stored.runPanelShares),
+            runBench: stored.runBench ? normalize(stored.runBench, benchPanels) : current.runBench,
+            savedBenches: Array.isArray(stored.savedBenches) ? stored.savedBenches.map((layout) => normalize(layout, benchPanels)) : [],
             // A card's notification opens the panel whatever was stored.
             assistantOpen: openedForACard() || (stored.assistantOpen === true && !onPhone()),
             assistantWidth: clampAssistantWidth(Number(stored.assistantWidth) || current.assistantWidth),

@@ -75,7 +75,7 @@ Interrupting `cfd` does not stop the command.
 ## Session control
 
 Open a session from the sidebar, the board or the palette and pick **Terminal** in
-the Main view tab under the header (`[` and `]` cycle Terminal and Chat). A Standard session
+the Main view tab at the top of the chat card (`[` and `]` cycle Terminal and Chat). A Standard session
 opens on it. The **Chat** view lists messages, notes and tool calls, and while
 the agent works it shows what the agent is doing with **Open terminal**.
 
