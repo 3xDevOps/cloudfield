@@ -9,6 +9,7 @@ import { runRowSelector, SidebarRuns } from '@/components/shell/sidebar-runs'
 import { WaitingLaunches } from '@/components/waiting-launch'
 import { WorkspaceSwitcher } from '@/components/shell/workspace-switcher'
 import { Button } from '@/components/ui/button'
+import { CountBadge } from '@/components/ui/count-badge'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Kbd } from '@/components/ui/kbd'
 import { useIsMobile } from '@/lib/breakpoints'
@@ -19,6 +20,7 @@ import { type Motion, play } from '@/lib/motion'
 import { surfaces } from '@/lib/surfaces'
 import { cn } from '@/lib/utils'
 import { askingByWorkspace, useAttention } from '@/routes/needs-you/attention'
+import { useReviewCount } from '@/routes/review/queue'
 import { isRunRoute } from '@/routes/run/views'
 import { useStore } from '@/store'
 import { ownerFilterOf, useCapability } from '@/store/hooks'
@@ -300,6 +302,7 @@ function MoreContent() {
   const cap = useCapability()
   const items = useAttention((s) => s.items)
   const needsYou = useMemo(() => askingByWorkspace(items), [items])
+  const reviewing = useReviewCount()
   const current = useStore((s) => s.route.name)
   const navigate = useStore((s) => s.navigate)
   const list = surfaces(cap).filter((surface) => surface.place === 'nav' || surface.place === 'admin')
@@ -312,16 +315,19 @@ function MoreContent() {
       <ul className="grid min-h-0 grid-cols-2 gap-2 overflow-y-auto">
         {list.map(({ name, label, Icon, tabs }) => {
           const selected = current === name || !!tabs?.includes(current)
+          const count = name === 'review' ? reviewing : 0
           return (
             <li key={name} className="min-w-0">
               <Button
                 variant="secondary"
                 aria-current={selected ? 'page' : undefined}
+                aria-label={count > 0 ? `${label}, ${count} to review` : undefined}
                 onClick={() => navigate(name)}
                 className="h-13 w-full justify-start gap-2.5 px-3 aria-[current=page]:bg-selection coarse:h-13 [&>svg]:size-4 [&>svg]:text-muted"
               >
                 <Icon />
                 <span className="truncate">{label}</span>
+                {count > 0 && <CountBadge tone="done" aria-hidden className="ml-auto">{count}</CountBadge>}
               </Button>
             </li>
           )

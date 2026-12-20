@@ -252,8 +252,8 @@ the choice:
 
 - A count is 18px tall and at least 18px wide, 5px side padding, `rounded-full`, `text-ui-xs` 600 in `tabular-nums`,
   `text-muted` on `bg-soft`. The Needs you count (`tone="needs-you"`) is `text-state-needs-you` on
-  `bg-state-needs-you-soft` instead ([status-identity.md](status-identity.md#needs-you-count)). Over 99 a count reads
-  99+.
+  `bg-state-needs-you-soft` instead ([status-identity.md](status-identity.md#needs-you-count)), and the Review count
+  (`tone="done"`) is `text-state-done` on `bg-state-done-soft`. Over 99 a count reads 99+.
 - A count changes at once, except the Needs you count, which pops. The count is part of its control's accessible name:
   Needs you, 2.
 - A tag is a short fixed label on a row or card, such as a due time: 18px, 6px side padding, `rounded-chip`,

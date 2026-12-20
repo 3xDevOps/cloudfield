@@ -413,6 +413,31 @@ recorded in your name. After the close the row becomes a strip with
 
 Any new turn clears the review, and a later success report asks again.
 
+### The Review page
+
+The **Review** tab, after **Needs you**, lists every finished session that
+waits for a decision, in all your workspaces: **To review**, newest first,
+then **Kept for later**. Its count is green; **Needs you** stays for work that
+blocks an agent. The sidebar's **Finished: review** group and the session's
+own row work as before.
+
+Pick a session to read its task, the agent's success report and its
+**Changes** beside the list, then decide in the bar under them: **Mark
+complete**, **Not yet**, **Review later**, **Open pull request** or
+**Close…**, with the same checks as the session page. Opening a session in
+Review counts as opening its result, so **Mark complete** is offered at once.
+**Open session** opens its page. A decided session leaves the list and stays
+open with its outcome.
+
+Up and Down move through the list and Enter opens a session. With
+**Single-key shortcuts** on in Settings, `J` and `K` open the next and
+previous one. On a phone, open **Review** from **More**, whose tile shows the
+count: the list comes first, the session on its own screen.
+
+It worked if the session leaves the list and the tab's count falls. If
+**Mark complete** is missing, you may not close that session: the bar names
+its owner, who is asked to mark it complete.
+
 ### Before a close
 
 Closing a session that others still depend on asks first. **Close session…**,

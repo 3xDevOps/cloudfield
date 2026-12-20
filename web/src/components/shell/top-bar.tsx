@@ -16,6 +16,7 @@ import { surfaces } from '@/lib/surfaces'
 import { cn, focusRingInset } from '@/lib/utils'
 import { releaseOf } from '@/lib/version'
 import { useAttentionSupported, useWaitingCards } from '@/routes/needs-you/attention'
+import { useReviewCount } from '@/routes/review/queue'
 import { useStore } from '@/store'
 import { useCapability, useSidebarGroups } from '@/store/hooks'
 
@@ -77,6 +78,7 @@ function PageTabs() {
   const cap = useCapability()
   const attention = useAttentionSupported()
   const waiting = useNeedsYouCount()
+  const reviewing = useReviewCount()
   const current = useStore((s) => s.route.name)
   const navigate = useStore((s) => s.navigate)
   const list = useMemo(() => {
@@ -102,14 +104,14 @@ function PageTabs() {
         <ul className="flex items-center gap-0.5">
           {list.map(({ name, label, Icon }) => {
             const selected = name === active
-            const count = name === 'needs-you' ? waiting : 0
+            const count = name === 'needs-you' ? waiting : name === 'review' ? reviewing : 0
             return (
               <li key={name} data-indicator-key={name} className="relative">
                 <Button
                   variant="ghost"
                   size="sm"
                   aria-current={selected ? 'page' : undefined}
-                  aria-label={count > 0 ? `${label}, ${count} waiting` : undefined}
+                  aria-label={count > 0 ? `${label}, ${count} ${name === 'review' ? 'to review' : 'waiting'}` : undefined}
                   // Needs you keeps the view it is on, such as Past questions.
                   onClick={() => !(name === 'needs-you' && current === name) && navigate(name)}
                   className={cn(
@@ -120,7 +122,7 @@ function PageTabs() {
                 >
                   <Icon className={selected ? 'text-text' : undefined} />
                   {label}
-                  {count > 0 && <CountBadge tone="needs-you" aria-hidden className="-mr-1">{count}</CountBadge>}
+                  {count > 0 && <CountBadge tone={name === 'review' ? 'done' : 'needs-you'} aria-hidden className="-mr-1">{count}</CountBadge>}
                 </Button>
               </li>
             )

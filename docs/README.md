@@ -44,7 +44,9 @@ iterating quickly. Some reference sections describe those newer builds.
    the chat; open several at once, drag a panel by its header to place
    it, or pick an arrangement from **Layout**.
 5. [Review and publish](quickstart.md#8-review-and-publish-the-result).
-   Confirm what you want to keep before closing the session.
+   Confirm what you want to keep before closing the session. The
+   [Review](failure-handling.md#the-review-page) tab lists every finished
+   session that waits for your decision.
 
 For keyboard shortcuts, open **Keyboard shortcuts** from the sidebar menu.
 Press **Ctrl+K** (**Cmd+K** on macOS) to search for a command.

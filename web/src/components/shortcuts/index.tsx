@@ -28,6 +28,7 @@ const scopeNames: Record<KeyScope, string> = {
   card: 'On a focused board card',
   request: 'On a request card',
   'needs-you': 'On Needs you',
+  review: 'On Review',
   composer: 'In the composer',
   launch: 'In New session',
 }

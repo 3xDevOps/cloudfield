@@ -127,6 +127,8 @@ export const keybindings = [
   { id: 'needs-you-next', keys: 'j', scope: 'needs-you', label: 'Move to the next request on Needs you' },
   { id: 'needs-you-previous', keys: 'k', scope: 'needs-you', label: 'Move to the previous request on Needs you' },
   { id: 'needs-you-later', keys: 'Escape', scope: 'needs-you', label: 'Put the request off until later' },
+  { id: 'review-next', keys: 'j', scope: 'review', label: 'Open the next session on Review' },
+  { id: 'review-previous', keys: 'k', scope: 'review', label: 'Open the previous session on Review' },
   { id: 'card-reply', keys: 'r', scope: 'card', label: "Reply to the focused card's agent" },
   { id: 'card-open', keys: 'o', scope: 'card', label: 'Open the focused card' },
 ] as const satisfies readonly Keybinding[]

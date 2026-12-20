@@ -184,6 +184,21 @@ it('groups every repo\'s changes under All repos and opens a file in its repo', 
   expect(useStore.getState().route.params).toEqual({ runId: multi.id, view: 'changes', file: 'guide.md', repo: docs.id, main: 'session' })
 })
 
+it('keeps the repo tabs and All repos on Review when Changes is shown there', async () => {
+  seed()
+  useStore.setState({ route: { name: 'review', params: { runId: multi.id } } })
+  renderDiff()
+
+  fireEvent.mouseDown(within(screen.getByRole('tablist', { name: 'Repos' })).getAllByRole('tab')[1]!)
+  expect(useStore.getState().route).toEqual({ name: 'review', params: { runId: multi.id, view: 'changes', repo: docs.id } })
+  expect(await screen.findByRole('region', { name: 'guide.md' })).toBeTruthy()
+
+  fireEvent.mouseDown(screen.getByRole('tab', { name: 'All repos' }))
+  const docsSection = within(await screen.findByRole('region', { name: 'docs-site' }))
+  fireEvent.click(await docsSection.findByRole('button', { name: /index\.md/ }))
+  expect(useStore.getState().route).toEqual({ name: 'review', params: { runId: multi.id, view: 'changes', file: 'index.md', repo: docs.id } })
+})
+
 const MiB = 1024 * 1024
 const leftOutIn = (scope: HTMLElement) => within(scope).queryByText('Left out of the diff')?.closest('[role=status]')?.textContent
 

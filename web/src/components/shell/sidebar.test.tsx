@@ -1268,6 +1268,15 @@ describe('phone shell', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Settings' })))
   })
 
+  it('counts the sessions waiting in Review on its tile in More', async () => {
+    atViewport(390, { pointer: 'coarse' })
+    useStore.getState().upsertRun(run({ id: 'run_done', task: 'add retry to the export', status: 'needs-attention', state: 'finished', review: 'ready' }))
+    render(<AppShell />)
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'More pages' }))
+    const tile = within(await screen.findByRole('dialog', { name: 'More' })).getByRole('button', { name: 'Review, 1 to review' })
+    expect(tile.querySelector('[data-slot="count-badge"]')!.className).toContain('text-state-done')
+  })
+
   it("narrows the Sessions page to one person's sessions from its header", async () => {
     atViewport(390, { pointer: 'coarse' })
     useStore.getState().upsertRun(run({ id: 'run_bob', task: "bob's migration", member_id: bob.id }))
