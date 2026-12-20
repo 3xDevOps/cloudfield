@@ -136,15 +136,16 @@ func Serve(socket, user string, argv []string) int {
 			k.cfg.Logger.Warn("acpkeeper: read the agent's output", "error", err)
 		}
 	}()
-	code := 0
+	ended := Exit{PID: cmd.Process.Pid}
 	if err := cmd.Wait(); err != nil {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) {
 			k.cfg.Logger.Warn("acpkeeper: wait for the agent", "error", err)
 		}
-		code = cmd.ProcessState.ExitCode()
+		ended.Code = cmd.ProcessState.ExitCode()
 		if status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
-			code = 128 + int(status.Signal())
+			ended.Signal = int(status.Signal())
+			ended.Code = 128 + ended.Signal
 		}
 	}
 	select {
@@ -154,12 +155,12 @@ func Serve(socket, user string, argv []string) int {
 		_ = stdout.Close()
 		<-pumped
 	}
-	k.Exited(code)
+	k.Exited(ended)
 	select {
 	case <-k.Ended():
 	case <-time.After(exitHandover):
 	}
-	return code
+	return ended.Code
 }
 
 // undumpable keeps a process of the agent's user from ptracing this one or

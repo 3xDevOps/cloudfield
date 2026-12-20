@@ -20,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // captureVM is a session VM with a state disk at disk, empty for none, on
@@ -240,7 +241,7 @@ func (f *capturedFixture) reopen(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	db, err := store.OpenDurable(filepath.Join(f.data, "server.db"))
+	db, err := storetest.OpenDurable(filepath.Join(f.data, "server.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

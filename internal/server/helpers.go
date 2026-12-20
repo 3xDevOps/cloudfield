@@ -56,7 +56,9 @@ func (h helperVMs) HelperEnvKept(id runtime.ID) (bool, error) { return h.vms.Hel
 
 func (h helperVMs) ForgetHelper(id runtime.ID) { h.vms.ForgetHelper(id) }
 
-func (h helperVMs) TeamHost(host domain.RunID) bool { return h.vms.TeamHost(host) }
+func (h helperVMs) HelperValues(host domain.RunID, env, secret []string) error {
+	return h.vms.HelperValues(host, env, secret)
+}
 
 func (h helperVMs) HostFrozen(host domain.RunID) (bool, error) { return h.vms.HostFrozen(host) }
 
@@ -68,6 +70,6 @@ func (h helperVMs) HelperSockets(mounts []runtime.Mount, ports []uint32) ([]gues
 	return h.vms.HelperSockets(mounts, ports)
 }
 
-func (h helperVMs) StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) error {
-	return h.vms.StartHelperMain(ctx, id, spec)
+func (h helperVMs) StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec, secret []string) error {
+	return h.vms.StartHelperMain(ctx, id, spec, secret)
 }

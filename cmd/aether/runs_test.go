@@ -15,6 +15,38 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
+func TestSessionKeepsInterruptionAfterRecovery(t *testing.T) {
+	last := &protocol.Interruption{At: "2026-12-08T09:00:00Z", Reason: "VM stopped", Evidence: "panic: \x1b[31mnot syncing", ConsoleUntil: "2026-12-15T09:00:00Z"}
+	r := protocol.Run{ID: "run-1", Status: "running", Reason: "agent resumed", LastInterruption: last}
+	var out bytes.Buffer
+	v := viewOf(r, "demo", nil, nil)
+	if err := printRunView(&out, v, ""); err != nil {
+		t.Fatal(err)
+	}
+	command := named("cloudfield logs run-1 --console")
+	for _, want := range []string{r.Reason, last.At, last.Reason, "panic:  [31mnot syncing", command, last.ConsoleUntil} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("sessions run-1 = %q, missing %q", out.String(), want)
+		}
+	}
+	out.Reset()
+	if err := writeJSON(&out, v); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Last    protocol.Interruption `json:"last_interruption"`
+		Command string                `json:"console_command"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Last != *last || got.Command != command {
+		t.Fatalf("sessions run-1 --json = %s, %v", out.String(), err)
+	}
+	out.Reset()
+	r.Reason, last.ConsoleUntil = "Sandbox stopped: "+last.Reason, ""
+	if err := printRunView(&out, viewOf(r, "demo", nil, nil), ""); err != nil || strings.Count(out.String(), last.Reason) != 1 || strings.Contains(out.String(), "--console") {
+		t.Fatalf("sessions run-1 after console expiry = %q, %v", out.String(), err)
+	}
+}
+
 func TestRenderRuns(t *testing.T) {
 	archivedAt := "2026-09-10T00:00:00Z"
 	runs := []protocol.Run{

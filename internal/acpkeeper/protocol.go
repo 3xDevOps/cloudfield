@@ -178,9 +178,12 @@ type Prompt struct {
 	Turn int64 `json:"turn"`
 }
 
-// Exit is how the adapter ended.
+// Exit keeps the wait status separate from the shell convention in Code:
+// an explicit exit(137) is not a SIGKILL. Older keepers send only Code.
 type Exit struct {
 	Code   int    `json:"code"`
+	PID    int    `json:"pid,omitempty"`
+	Signal int    `json:"signal,omitempty"`
 	Stderr string `json:"stderr,omitempty"`
 }
 

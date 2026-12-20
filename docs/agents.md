@@ -1088,7 +1088,12 @@ session carries its `agent`, its `mode`
 `stalled` (the rule's name), `warning` (an
 [Enhanced session's](enhanced-sessions.md) warning), `needs_you_since` (when the oldest request it
 waits on a person for opened), `parent_run_id` (on a subsession, with `detached` once it runs on its own),
-`wait_conditions` and `controller_member_id`. `cloudfield messages <session-id>` prints
+`wait_conditions` and `controller_member_id`. For one session,
+`last_interruption` gives the time, [cause and available evidence](failure-handling.md#why-a-session-stopped)
+when an agent connection or sandbox was lost. The owner can also see the
+command to read a [saved VM console](terminal.md#saved-vm-console).
+
+`cloudfield messages <session-id>` prints
 the messages the session sent to or received from other agents, bodies
 included; a line from the session to itself is one the server wrote to wake
 it. What you send with `cloudfield message` reaches the agent as a prompt and

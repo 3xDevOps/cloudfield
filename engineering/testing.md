@@ -226,7 +226,7 @@ To repeat a job that failed:
 | --- | --- |
 | `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate\|MailRead\|RepeatReports\|Restart)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then the browser runtime tests, then `INTEGRATION_PKGS=./internal/gitengine INTEGRATION_SHARDS=4` |
 | `integration (server-restart, server-flows)` | `make test-integration-apart INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(MailRead\|RepeatReports\|Restart\|EndToEnd\|MultiMember)'`, which runs each test in a process of its own, one per CPU and at most six at once (`make test-integration` with the same variables runs them one after another), then `make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegrationServerUpdate'` |
-| `integration (scheduler, other packages)` | `INTEGRATION_SKIP="./internal/gitengine ./internal/harness ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'`, which runs the watchdog test alone after the rest |
+| `integration (scheduler, other packages)` | `INTEGRATION_PKGS=./internal/scheduler INTEGRATION_SHARDS=3` at the same time as `INTEGRATION_SKIP="./internal/gitengine ./internal/harness ./internal/hostfreeze ./internal/scheduler ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'`, then `INTEGRATION_PKGS=./internal/hostfreeze`, which runs the watchdog test alone after the rest |
 | `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN="^TestIntegration($SCHEDULER_IMAGE_TESTS)$"`, the [smoke tests](#real-agent-smoke-tests) (with the smoke image only in a run of the full suite) and [`make test-agents INTEGRATION_SHARDS=3`](#real-agents-against-a-mock-model) |
 
 The merge queue and `main` run the Docker suites on amd64, and a push to
@@ -264,13 +264,15 @@ Without `-v`, `go test` prints it only for a package that failed.
 
 Use it for tests that wait on containers or timers more than they compute,
 as those of `internal/server` do. The processes share the host's CPUs and
-its Docker daemon, so timing-sensitive tests fail once the CPUs are busy: CI
-sets no `INTEGRATION_SHARDS` for `integration (scheduler, other packages)`,
-where 2 to 8 processes on three or four CPUs failed
+its Docker daemon, so timing-sensitive tests fail once the CPUs are busy: 2
+to 8 processes on three or four CPUs failed
 `TestIntegrationSharerPinDocker` and
 `TestTheMemoryBrakeLeavesASessionWhoseAgentStartsRunning` in
 `internal/scheduler` and
-`TestControlExpandedAdmissionSpansBlockedResponse` in `internal/sshd`.
+`TestControlExpandedAdmissionSpansBlockedResponse` in `internal/sshd`. On the
+eight CPUs of `integration (scheduler, other packages)`, CI runs only
+`internal/scheduler` in three processes, beside the other packages in one
+each.
 `INTEGRATION_RUN` must select top-level tests, not subtests.
 
 Some tests take an image from the environment:
@@ -1080,8 +1082,8 @@ and file lists have the shape the server returns.
 
 `internal/sessioneval` measures what a session's agent does with its role card:
 the text `coordhooks.RoleCard` puts in the agent's system prompt, and the
-guidance it points to, `aether-internal skill` and the MCP bridge's tool
-descriptions. A subsession is a separate session an agent starts for part of
+guidance it points to: `aether-internal skill` and its topics, command help
+and the MCP bridge's tool descriptions. A subsession is a separate session an agent starts for part of
 its task; the scenarios target an agent that starts one where its own
 subagents would do.
 
@@ -1480,9 +1482,9 @@ Playwright is the runner.
 ```sh
 (cd web && bunx playwright install chromium)        # once, from the repo root
 make test-e2e                                        # builds dist/ first
-make test-e2e E2E_ARGS="'/web/e2e/[h-kr-s]'"         # CI's shard 1
-make test-e2e E2E_ARGS="'/web/e2e/[ft-z]'"           # CI's shard 2
-make test-e2e E2E_ARGS="'/web/e2e/[^h-kr-sft-z]'"    # CI's shard 3
+make test-e2e E2E_ARGS="'/web/e2e/[a-f]'"            # CI's shard 1
+make test-e2e E2E_ARGS="'/web/e2e/[s-z]'"            # CI's shard 2
+make test-e2e E2E_ARGS="'/web/e2e/[^a-fs-z]'"        # CI's shard 3
 make test-e2e E2E_ARGS='--project=chromium run-files.spec.ts'
 cd web && bunx playwright test --project=mobile      # reuse the binaries already in dist/
 ```
@@ -1870,9 +1872,9 @@ and one package at a time there. A shard is the tests it names, so
 | --- | --- | --- |
 | `sleepwake` | `internal/runtime/vm` | `SleepWakeChain` |
 | `checkout` | `internal/runtime/vm` | `BootForCaptureCommitsAStoppedVMsWork`, `CheckoutLivesOnTheVMDisk`, `GitServiceBesideAFullSession`, `PreparedCheckoutDiskOutlivesItsLastCheckout`, `DockerAnswersRightAfterLaunch` |
-| `memory` | `internal/runtime/vm` | `ColdMemoryReturnsToTheHost`, `BuildCacheReturnsToTheHost`, `SaveWritesOnlyWhatTheSessionUses` |
-| `mid` | `internal/runtime/vm` | `GuestConsoleFloodStaysBounded`, `BrowserInTheSessionVM`, `BrowserPagesSurviveASave`, `Network`, `SaveOfAFullVMNeverReachesTheUnitsMemoryLimit`, `ASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain`, `AResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack` |
-| `state` | `internal/runtime/vm` | `LoginFilesAreCurrentAcrossVMs`, `SavesAVMAnOlderServerLeftPaused`, `DiskUseFollowsWhatTheGuestKeeps`, `ClosedSessionStartsAgainFromItsDisks`, `GuestFullOfMemoryKeepsItsVM`, `HomeReadsFast`, `CacheStartsFromTheMembersLastSession`, `SaveEnvironmentWhileTheTerminalRuns` |
+| `memory` | `internal/runtime/vm` | `ColdMemoryReturnsToTheHost`, `BuildCacheReturnsToTheHost`, `SaveWritesOnlyWhatTheSessionUses`, `IdleMemoryAtBootCeilings`, `ASparesSwitchAtProductionSize` |
+| `mid` | `internal/runtime/vm` | `GuestConsoleFloodStaysBounded`, `BrowserInTheSessionVM`, `BrowserPagesSurviveASave`, `Network`, `SaveOfAFullVMNeverReachesTheUnitsMemoryLimit`, `ASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain`, `AResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack`, `ASwitchedSpareIsTheSessionAColdStartMakes`, `AGuestWithAnOlderHelperSleepsAndWakesUnpunched` |
+| `state` | `internal/runtime/vm` | `LoginFilesAreCurrentAcrossVMs`, `SavesAVMAnOlderServerLeftPaused`, `DiskUseFollowsWhatTheGuestKeeps`, `ClosedSessionStartsAgainFromItsDisks`, `GuestFullOfMemoryKeepsItsVM`, `HomeReadsFast`, `CacheStartsFromTheMembersLastSession`, `SaveEnvironmentWhileTheTerminalRuns`, `TeamSessionKeepsNamedValuesOnItsDisks`, `APinnedLoginRewriteIsNeverEmpty`, `ACaptureTakenBackHaltsTheSessionInMemory` |
 | `vm-rest` | `internal/runtime/vm` | Every test no row above names, which is where a test with a new name lands |
 | `scheduler` | `internal/scheduler` | All of them |
 | `packages` | Every other package | All of them, which is where a new package lands |
@@ -1887,9 +1889,8 @@ The target builds the test binaries and `aether-server` with
 libraries. It builds them, and keeps the disks, in a new private directory
 under `$TMPDIR` (default `/tmp`), the mount point of that XFS, and unmounts
 and removes both at the end: root runs that
-server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; on one CI runner the tests take
-about 28 minutes, and CI's slowest shards, `vm-rest` and `scheduler`, eight
-to ten.
+server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; CI's slowest shard,
+`scheduler`, takes about ten minutes.
 
 `TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain` runs
 `systemctl daemon-reload` during a save only when
@@ -2098,7 +2099,11 @@ ready pull request whose `CI gate` passed; the queue batches up to five
 entries, runs the jobs above on each batch's merge result, and moves `main`
 only when that run's `CI gate` passes. Each queue run's `changes` job first
 cancels the runs of groups the queue has discarded, so they stop holding
-runners. In the Docker-heavy jobs, the runner's Docker daemon and
+runners. The `queue-fail-fast.yml` workflow (`scripts/ci-fail-fast.sh`)
+cancels a queue run at its first failed job, so `CI gate` fails then instead
+of after every other job ends; a pull request run reports every failure. As
+a workflow of its own, it lets the run it watches finish as soon as
+`CI gate` does. In the Docker-heavy jobs, the runner's Docker daemon and
 the buildx builders pull Docker Hub images through `mirror.gcr.io` and fall
 back to Docker Hub, so a Docker Hub outage alone does not fail them. The
 job that installs Ubuntu packages on a hosted runner

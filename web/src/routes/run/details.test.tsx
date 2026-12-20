@@ -1,10 +1,12 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import type * as apiModule from '@/lib/api'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
-import { container, contextFreshMs, contextPollMs, DoneNotes, Held, heldPollMs, RunContext, SandboxSize } from '@/routes/run/details'
+import { container, contextFreshMs, contextPollMs, DoneNotes, Held, heldPollMs, LastInterruption, RunContext, SandboxSize } from '@/routes/run/details'
+import { useRecordedPullRequestReads } from '@/routes/run/session-pull-requests'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
-import { alice, bob, roomMessage, run } from '@/test/fixtures'
+import { applyEvent } from '@/store/sync'
+import { alice, bob, roomMessage, run, workspace } from '@/test/fixtures'
 import type { KnowledgeDelivery, KnowledgeDeliveryResult, RoomMessage, RunDisk, RunSandbox } from '@/lib/types'
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -35,6 +37,33 @@ describe('done history', () => {
     const bodies = screen.getAllByText(/completed/)
     expect(bodies.map((el) => el.textContent)).toEqual(['old note, just completed', 'new note, completed earlier'])
   })
+})
+
+it('shows private evidence on opening a listed session and replaces it when a recovered agent has no new status', async () => {
+  const at = '2026-08-14T11:00:00Z'
+  const last = { at, reason: 'Kernel panic', evidence: '<panic> not syncing', console_until: '2099-08-21T11:00:00Z' }
+  const next = { at: '2026-08-15T11:00:00Z', reason: 'Agent killed by signal 9', evidence: 'Killed process 32 (agent)' }
+  useStore.setState({ workspaces: { [workspace.id]: workspace }, runs: { [record.id]: record } })
+  vi.mocked(api.runWithPullRequests)
+    .mockResolvedValueOnce({ run: { ...record, last_interruption: last } })
+    .mockResolvedValueOnce({ run: { ...record, last_interruption: next } })
+  function Details() {
+    useRecordedPullRequestReads(record)
+    return <LastInterruption run={record} inset />
+  }
+  render(<Details />)
+  expect(await screen.findByText(last.evidence)).toBeTruthy()
+  expect(screen.getByText(/logs run_1 --console/)).toBeTruthy()
+  await act(async () => {
+    await applyEvent(useStore, {
+      id: 'ev_signal', seq: useStore.getState().lastSeq + 1, time: next.at, workspace_id: workspace.id, run_id: record.id,
+      actor_id: '', type: 'workspace.timeline', payload: { kind: 'note', message: `Session interrupted: ${next.reason}` },
+    })
+  })
+  expect(await screen.findByText(next.reason)).toBeTruthy()
+  expect(screen.getByText(next.evidence)).toBeTruthy()
+  expect(screen.queryByText(last.evidence)).toBeNull()
+  expect(screen.queryByText(/--console/)).toBeNull()
 })
 
 describe('the Sandbox row', () => {
