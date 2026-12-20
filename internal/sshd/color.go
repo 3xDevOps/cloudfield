@@ -30,7 +30,7 @@ func chosenColor(p protocol.MemberColorParams) (string, error) {
 
 // memberColor sets a member's attribution color, or hands it back to the
 // server. Members may recolor themselves; recoloring anyone else is for a
-// super admin, or an admin recoloring a member below admin.
+// super admin.
 func (s *Server) memberColor(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.MemberColorParams](params)
 	if perr != nil {

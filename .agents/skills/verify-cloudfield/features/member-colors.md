@@ -24,6 +24,7 @@ Preconditions:
 - **Choose.** `$H cli <run> --as bob -- cloudfield member color '#<alice's COLOR>'` prints `colored <bob's id> bob #<color> (light theme #<color>), chosen`. `member list` then shows bob `chosen` with that color in both columns, and alice, whose drawn dark color it was, with a new `COLOR` and `PICK` still `auto`.
 - **Automatic.** `$H cli <run> --as bob -- cloudfield member color auto` prints `colored <bob's id> bob #<dark> (light theme #<light>), auto`; alice's colors do not move back.
 - **Refused.** `cloudfield member color red` fails before it calls the server: `invalid color "red": want #rrggbb or auto`.
+- **Someone else's.** `$H cli <run> --as bob -- cloudfield member color '#<color>' <alice's id>` fails with `rpc error -32001: member.color: only the member themself or a super admin may do this`.
 
 ## Gotchas
 
