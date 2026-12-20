@@ -25,7 +25,8 @@ tray the shell draws nothing of its own.
    trailing ones, never the send slot.
 4. Tray: a 36px strip in the shell under the box: the session's working branch in code font with Copy (never under
    96px), To-dos `n of m` with the current one in `text-text`, subagents, and at the trailing end the changed files
-   with `+a -d`, then Review. An item is a 26px ghost button: its mark or icon, the words in `text-ui-sm` `text-muted`,
+   with `+a -d`, then Review, which keep their whole width while the branch and the to-do truncate. An item is a 26px
+   ghost button: its mark or icon, the words in `text-ui-sm` `text-muted`,
    the count in `text-text` 500, and a chevron that turns up while its list is open. Each item opens its list above the items, inside the shell, one at a
    time. A changes note (the diff is not current, or could not be read) takes a line in `--state-failed` above the
    items, with Review or Retry. The tray shows under Chat only, also under the gate.
