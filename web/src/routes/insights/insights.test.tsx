@@ -158,6 +158,13 @@ describe('insights page', () => {
     expect(within(mine).getByRole('tooltip').textContent).toContain('Mon, Oct 12')
   })
 
+  it('lets a long member name shorten instead of widening the team chart', async () => {
+    renderPage()
+    const team = await screen.findByRole('region', { name: sections.everyone })
+    fireEvent.click(within(team).getByRole('radio', { name: 'By member' }))
+    expect(within(team).getByRole('list', { name: 'Members' }).parentElement!.className).toContain('min-w-0')
+  })
+
   it('keeps a hovered day active when another day loses focus', async () => {
     renderPage()
     const mine = await screen.findByRole('region', { name: sections.mine })

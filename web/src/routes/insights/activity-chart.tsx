@@ -120,7 +120,7 @@ export function ActivityChart({ result, team }: { result: InsightsResult; team: 
           <h3 className="text-ui font-medium text-text">Sessions ended per day</h3>
           <p className="text-ui-sm text-muted">{plural(total, 'session')} ended in the last 7 days</p>
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
           {team && (
             <RadioPills value={stack} onValueChange={(value) => setStack(value as Stack)} aria-label="Stack bars">
               <RadioPillsItem value="outcome">By outcome</RadioPillsItem>
