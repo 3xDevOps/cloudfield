@@ -252,7 +252,7 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
                 <InsetListItem
                   key={command.id}
                   aria-disabled={running !== null || undefined}
-                  className="min-h-10 py-2 text-ui"
+                  className="min-h-10 py-2 text-ui coarse:min-h-11"
                   onOpen={() => {
                     if (inFlight.current) return
                     setHandoff(false)

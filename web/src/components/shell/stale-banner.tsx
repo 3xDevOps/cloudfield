@@ -27,15 +27,18 @@ export function StaleBanner() {
         </Button>
       )}
     >
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className="h-auto min-h-6 w-full min-w-0 justify-start px-0 py-0 text-left font-normal coarse:h-auto coarse:min-h-11 coarse:px-0"
-      >
-        <span role="status" className={cn('block w-full min-w-0 text-left', open ? 'whitespace-pre-wrap break-words' : 'truncate')}>{state}</span>
-      </Button>
+      {/* Outside the button, so the button keeps its words as its name. */}
+      <div role="status" className="min-w-0">
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          className="h-auto min-h-6 w-full min-w-0 justify-start px-0 py-0 text-left font-normal coarse:h-auto coarse:min-h-11 coarse:px-0"
+        >
+          <span className={cn('block w-full min-w-0 text-left', open ? 'whitespace-pre-wrap break-words' : 'truncate')}>{state}</span>
+        </Button>
+      </div>
     </Callout>
   )
 }

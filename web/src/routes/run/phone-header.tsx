@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react'
 import type * as React from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useAssistantAvailable } from '@/components/assistant/button'
@@ -6,12 +7,12 @@ import { RunActions, type ExtraItem } from '@/components/run-actions'
 import { ConnectionLine } from '@/components/shell/connection'
 import { PerUseBadge } from '@/components/per-use-badge'
 import { Button } from '@/components/ui/button'
+import { FadeStrip } from '@/components/ui/fade-strip'
 import { StatusMark } from '@/components/ui/status-dot'
 import { TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { useKeyboardUp } from '@/lib/keyboard-inset'
 import { useRunAccountLine, useRunPayer } from '@/lib/run-account'
-import { cn } from '@/lib/utils'
 import { headerStateName, markOf, runLabel, toneOf } from '@/lib/status'
 import { historyDepth, redirectRoute, sessionEntry } from '@/lib/url-state'
 import { modeLabel } from '@/routes/run/agent-name'
@@ -27,9 +28,9 @@ import { useRunPresentation } from '@/store/hooks'
 import { useParks } from '@/store/parks'
 import type { RunRecord } from '@/store/runs'
 
-const tabViews = ['session', 'terminal', 'changes'] as const
+const tabViews: RunView[] = ['session', 'changes', 'terminal', 'trace', 'files', 'browser']
 // A Standard session's agent runs only in its terminal, so its tabs lead with Terminal.
-const standardTabs: RunView[] = ['terminal', 'session', 'changes']
+const standardTabs: RunView[] = ['terminal', 'session', 'changes', 'trace', 'files', 'browser']
 // A drawn button keeps the 48px bar's padding above and below it; its touch target stays 44px tall.
 const barButton = 'relative coarse:h-9 coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2'
 
@@ -77,11 +78,21 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
     return snapshot?.truncated ? undefined : diffTotals(snapshot?.files)
   }))
   const notCurrent = useStore((s) => (s.diffs[run.id]?.snapshots[0] ?? s.diffs[run.id]?.persisted)?.notCurrent)
-  const order: readonly RunView[] = defaultView(run) === 'terminal' ? standardTabs : tabViews
-  const tabs = [...order.filter((item) => views.includes(item)), ...(order.includes(view) ? [] : [view])]
-  const elsewhere: ExtraItem[] = views
-    .filter((item) => !tabs.includes(item))
-    .map((item) => ({ id: `view-${item}`, label: runViewLabel[item], Icon: runViewIcon[item], onSelect: () => nav.go(item) }))
+  const order = defaultView(run) === 'terminal' ? standardTabs : tabViews
+  const tabs = order.filter((item) => views.includes(item) || item === view)
+  // Tabs past the second can sit beyond the strip's edge beside a long branch, so the menu offers them too.
+  const elsewhere: ExtraItem[] = tabs.slice(2).map((item) => ({ id: `view-${item}`, label: runViewLabel[item], Icon: runViewIcon[item], onSelect: () => nav.go(item) }))
+  const strip = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const row = strip.current
+    if (keyboard || !row) return
+    const align = () => row.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    align()
+    // A rotate narrows the strip and the Changes counts widen the list; either can slide the chosen tab out of sight.
+    const observer = new ResizeObserver(align)
+    row.querySelectorAll('[data-slot=fade-strip], [role=tablist]').forEach((element) => observer.observe(element))
+    return () => observer.disconnect()
+  }, [view, keyboard])
   const panels: ExtraItem[] = [
     { id: 'details', label: detailsOpen ? 'Hide details' : 'Session details', Icon: PanelRight, onSelect: onDetails },
     { id: 'workflow', label: 'Session tree', Icon: Network, onSelect: onWorkflow },
@@ -92,6 +103,19 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
   const state = run.switching ? `Switching to ${modeLabel[run.switching] ?? run.switching}…` : headerStateName(run, shown, parks)
   const account = useRunAccountLine(run)
   const payer = useRunPayer(run)
+  const viewTabs = (
+    <TabsList aria-label="Session views" className="h-11 w-max min-w-full gap-0 px-1 coarse:h-11">
+      {tabs.map((item) => (
+        <TabsTrigger key={item} value={item} className="grow justify-center px-3">
+          {runViewLabel[item]}
+          {item === 'changes' && notCurrent && <span className="text-ui-sm font-normal text-state-failed">not current</span>}
+          {item === 'changes' && totals && (totals.additions > 0 || totals.deletions > 0) && (
+            <span aria-hidden className="text-ui-sm font-normal text-muted tabular-nums">+{totals.additions} −{totals.deletions}</span>
+          )}
+        </TabsTrigger>
+      ))}
+    </TabsList>
+  )
 
   return (
     <>
@@ -119,20 +143,9 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
       </header>
       {account && !keyboard && <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 break-words pr-3 pb-1 pl-9 text-ui-sm text-muted coarse:pl-13">{account}{payer && <PerUseBadge title={payer.title} />}</p>}
       {/* Folded, the tabs stay mounted out of sight: each view's panel is labelled by its tab. */}
-      <div className={keyboard ? 'sr-only' : 'flex h-11 shrink-0 items-stretch border-b border-seam'}>
-        <TabsList aria-label="Session views" className="h-11 min-w-0 flex-1 gap-0 coarse:h-11">
-          {tabs.map((item) => (
-            <TabsTrigger key={item} value={item} className="min-w-0 flex-1 flex-col justify-center gap-0 px-2">
-              <span className="max-w-full truncate">{runViewLabel[item]}</span>
-              {item === 'changes' && notCurrent && (
-                <span className="max-w-full truncate text-ui-sm font-normal text-state-failed max-[399px]:sr-only">not current</span>
-              )}
-              {item === 'changes' && totals && (totals.additions > 0 || totals.deletions > 0) && (
-                <span aria-hidden className={cn('max-w-full truncate text-ui-sm font-normal text-muted tabular-nums', tabs.length > 3 && 'max-[399px]:hidden')}>+{totals.additions} −{totals.deletions}</span>
-              )}
-            </TabsTrigger>
-          ))}
-        </TabsList>
+      <div ref={strip} className={keyboard ? 'sr-only' : 'flex h-11 shrink-0 items-stretch border-b border-seam'}>
+        {/* Over the row's bottom line, as the tabs' underline is; the scroll padding stops a chosen tab clear of the 22px fade. */}
+        {keyboard ? viewTabs : <FadeStrip className="-mb-px scroll-px-6">{viewTabs}</FadeStrip>}
         {!keyboard && branch}
       </div>
       {!keyboard && view === 'changes' && pullRequest && (
