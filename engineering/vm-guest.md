@@ -1943,7 +1943,10 @@ a ref that goes, such as an expired evidence packet, is then not pruned from
 under the store. It looks the blobs up and pins them under the lock an
 evidence prune holds, and adds only what the pin does not keep yet. The pin
 goes with the session's diff history, or when the store stops borrowing the
-repository's objects or its checkout is removed. A server before held pins
+repository's objects or its checkout is removed. When a subsession
+publishes from its session's checkout, the server pins what the subsession's
+store borrows under `refs/aether/held/<subsession-id>`. Removing the
+subsession's diff history releases that pin. A server before held pins
 recorded trees the repository already had without pinning them, and one
 before fork-point pins left out what the fork point reaches, so on each start
 the server adds every tree a borrowing store's refs name, and the fork-point
