@@ -36,10 +36,12 @@ const testRunPrefixes = ['/tmp/cfv-', path.join(tmpdir(), 'aether-e2e-')]
 // The commands the feature map uses. To allow another, add it here and to the feature file that drives it.
 const allowedCommands = new Set([
   'status', 'sessions', 'session', 'message', 'interrupt', 'answer', 'close', 'pull', 'reopen',
-  'adopt', 'memory', 'terminal', 'env', 'wait', 'logs', 'export', 'import', 'agent', 'home', 'grant',
+  'adopt', 'memory', 'terminal', 'env', 'wait', 'logs', 'export', 'import', 'agent', 'home', 'grant', 'member',
 ])
 // Of `cloudfield agent`, only the sign-in subcommands: the others register or remove agents.
 const allowedAgentCommands = new Set(['login', 'logins'])
+// Of `cloudfield member`, only the list and colors: the others change roles, sign-ins or membership.
+const allowedMemberCommands = new Set(['list', 'color'])
 // Gateway verbs that only read. Every other /local/v1 verb re-links the gateway, pushes, forwards or reaches an outside service.
 const readOnlyLocal = new Set(['link.status', 'daemon.status', 'edge.status', 'forward.status', 'sync.status', 'update.status', 'git.identity'])
 
@@ -1005,6 +1007,9 @@ async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
   }
   if (args[1] === 'agent' && !allowedAgentCommands.has(args[2] ?? '')) {
     fail(`refusing \`cloudfield agent ${args[2] ?? ''}\`: cli runs only ${[...allowedAgentCommands].join(' and ')}`)
+  }
+  if (args[1] === 'member' && !allowedMemberCommands.has(args[2] ?? '')) {
+    fail(`refusing \`cloudfield member ${args[2] ?? ''}\`: cli runs only ${[...allowedMemberCommands].join(' and ')}`)
   }
   if (args[1] === 'message' && args.some((a) => /^--?attach(=|$)/.test(a))) fail('refusing `cloudfield message --attach`: it uploads a file from this host, and no feature uses it')
   if (args[1] === 'export' || args[1] === 'import') {

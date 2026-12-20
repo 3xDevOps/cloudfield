@@ -318,7 +318,10 @@ type Workspace struct {
 	BranchPrefix *string `json:"branch_prefix,omitempty"`
 	// Role is the role the caller acts with in this workspace: admin,
 	// collaborator or viewer.
-	Role      string `json:"role,omitempty"`
+	Role string `json:"role,omitempty"`
+	// Icon is the version of the workspace's icon, its GitHub owner's
+	// picture, which workspace.icon serves; absent without one.
+	Icon      string `json:"icon,omitempty"`
 	CreatedAt string `json:"created_at"`
 }
 
@@ -327,8 +330,18 @@ type Workspace struct {
 type Member struct {
 	ID          string `json:"id"`
 	DisplayName string `json:"display_name"`
+	// Color is the member's color, readable on both themes, and the light
+	// theme's and the terminal's; ColorDark is a brighter one for the dark
+	// theme. An older server sends no ColorDark and shows Color on both.
+	// ColorChosen marks a color the member picked; otherwise the server
+	// draws it.
 	Color       string `json:"color"`
-	Role        string `json:"role"`
+	ColorDark   string `json:"color_dark,omitempty"`
+	ColorChosen bool   `json:"color_chosen,omitempty"`
+	// Picture is the version of the member's GitHub picture, which
+	// member.picture serves; absent without one.
+	Picture string `json:"picture,omitempty"`
+	Role    string `json:"role"`
 	// Empty means the fallback identity applies.
 	GitName  string `json:"git_name,omitempty"`
 	GitEmail string `json:"git_email,omitempty"`
@@ -501,6 +514,7 @@ func WorkspaceFromDomain(w *domain.Workspace) Workspace {
 		Questions:     w.Questions,
 		Knowledge:     w.Knowledge,
 		BranchPrefix:  &w.BranchPrefix,
+		Icon:          w.Icon,
 		CreatedAt:     rfc3339(w.CreatedAt),
 	}
 }
@@ -510,6 +524,9 @@ func MemberFromDomain(m *domain.Member) Member {
 		ID:          string(m.ID),
 		DisplayName: m.DisplayName,
 		Color:       m.Color,
+		ColorDark:   m.ColorDark,
+		ColorChosen: m.ColorChosen,
+		Picture:     m.Picture,
 		Role:        string(m.Role),
 		GitName:     m.GitName,
 		GitEmail:    m.GitEmail,
@@ -649,15 +666,54 @@ type AccountMemberParams struct {
 }
 
 // MemberColorParams: empty MemberID means the caller; anyone else requires
-// the admin role.
+// a super admin. Color is the member's chosen color on both themes;
+// Automatic, without Color, hands the choice back to the server.
 type MemberColorParams struct {
-	MemberID string `json:"member_id,omitempty"`
-	Color    string `json:"color"`
+	MemberID  string `json:"member_id,omitempty"`
+	Color     string `json:"color"`
+	Automatic bool   `json:"automatic,omitempty"`
 }
+
+// FeatureAutomaticColor marks a server that draws each member a color per
+// theme and whose member.color takes automatic. An older server refuses
+// automatic as an invalid color.
+const FeatureAutomaticColor = "automatic-color"
 
 type MemberColorResult struct {
 	Member Member `json:"member"`
 }
+
+// member.picture and workspace.icon read the GitHub picture of a member
+// and of a workspace's owner; member.picture.refresh asks GitHub for a
+// member's again.
+const (
+	MethodMemberPicture        = "member.picture"
+	MethodMemberPictureRefresh = "member.picture.refresh"
+	MethodWorkspaceIcon        = "workspace.icon"
+)
+
+// MemberPictureParams names a member; empty MemberID means the caller.
+// member.picture.refresh for anyone else requires a super admin.
+type MemberPictureParams struct {
+	MemberID string `json:"member_id,omitempty"`
+}
+
+type MemberPictureRefreshResult struct {
+	Member Member `json:"member"`
+}
+
+// PictureResult is a picture as GitHub sent it: its bytes, their type and
+// their sha256 in hex, whose first 12 digits are its version.
+type PictureResult struct {
+	ContentType string `json:"content_type"`
+	Bytes       []byte `json:"bytes"`
+	SHA256      string `json:"sha256"`
+}
+
+// FeatureMemberPictures marks a server that fetches members' and
+// workspace owners' GitHub pictures and serves member.picture,
+// member.picture.refresh and workspace.icon.
+const FeatureMemberPictures = "member-pictures"
 
 // MemberRenameParams: empty MemberID means the caller; anyone else requires
 // the admin role.

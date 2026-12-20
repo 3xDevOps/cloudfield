@@ -29,13 +29,26 @@ func TestServeHelpNamesCloudfieldVariables(t *testing.T) {
 		t.Fatalf("serve -h: %v, stderr %q", err, stderr.String())
 	}
 	help := stderr.String()
-	for _, name := range []string{"CLOUDFIELD_BROWSER_IMAGE", "CLOUDFIELD_AGENT_DEFINITIONS", "CLOUDFIELD_NO_UPDATE_CHECK"} {
+	for _, name := range []string{"CLOUDFIELD_BROWSER_IMAGE", "CLOUDFIELD_AGENT_DEFINITIONS", "CLOUDFIELD_NO_UPDATE_CHECK", noPicturesEnv} {
 		if !strings.Contains(help, name) {
 			t.Errorf("serve -h does not name %s:\n%s", name, help)
 		}
 	}
 	if strings.Contains(help, "AETHER_") {
 		t.Errorf("serve -h names an AETHER_ variable:\n%s", help)
+	}
+}
+
+// A server started with CLOUDFIELD_NO_GITHUB_PICTURES set has no way to
+// ask GitHub for a picture.
+func TestNoPicturesEnvLeavesNoTransport(t *testing.T) {
+	t.Setenv(noPicturesEnv, "")
+	if pictureTransport() == nil {
+		t.Fatalf("no transport without %s", noPicturesEnv)
+	}
+	t.Setenv(noPicturesEnv, "1")
+	if got := pictureTransport(); got != nil {
+		t.Fatalf("transport with %s set = %T, want none", noPicturesEnv, got)
 	}
 }
 

@@ -1065,10 +1065,35 @@ model`, and an `--effort` it does not take fails with the error in
 
 ### Attribution
 
-Each member has a color, shown on session rows, message banners and timeline dots.
-Change yours with `cfd member color <#rrggbb>` and your display name under
-**Profile → Display name**. Every privileged act (message, stop, approve, hand
-off, change settings) is recorded in the timeline with who did it.
+Each member has a color, shown on session rows, message banners and timeline
+dots. The server draws it when the member joins, in two shades kept apart from
+every other member's: one with at least 3:1 contrast on both themes'
+backgrounds, used in the light theme, in the terminal and by any client that
+knows only one color, and a brighter one for the dark theme, with at least 3:1
+on its background. In a team of more than about a dozen, two colors can come
+close. `cfd member list` shows both (`COLOR` the one for both themes, `DARK`
+the dark theme's) and, under `PICK`, whether the color is `auto` or `chosen`.
+
+A member who signs in with GitHub gets their GitHub profile picture as their
+avatar, and their drawn colors come from it: the server reads the picture's
+main hues and draws each color as close to them as the other members' colors
+allow. A grey picture, or none, keeps the color drawn from the account. A
+workspace whose origin, or else whose mirror's source, is a `github.com`
+repository gets its owner's picture as its icon. The server asks GitHub for
+a picture after you sign in on a new device, for an icon when the workspace's
+repository is set, and for each again once a day; GitHub is never asked from
+your browser. What the server sends and keeps is in
+[privacy.md](privacy.md#member-pictures-and-workspace-icons).
+
+`cfd member color <#rrggbb>` chooses your color for both themes. Any member
+whose drawn color is too close to it gets a new one; a chosen color never
+moves. `cfd member color auto` hands the choice back to the server. On a
+server updated from a release without drawn colors, a color outside the eight
+that release handed out (`#e6194b`, `#3cb44b`, `#ffe119`, `#4363d8`, `#f58231`,
+`#911eb4`, `#46f0f0`, `#f032e6`) counts as chosen; one of the eight is drawn
+again. Change your display name under **Profile → Display name**. Every
+privileged act (message, stop, approve, hand off, change settings) is recorded
+in the timeline with who did it.
 
 Set your git identity under **Profile → Git identity**, or `cfd member git
 --name "Dana Lee" --email dana@example.com`. The agent in a session commits as
