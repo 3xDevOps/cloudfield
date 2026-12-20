@@ -9,10 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // namedValues is where a team's VM keeps the values of the variables its
@@ -97,13 +100,17 @@ func (e *engine) env(rec *record) ([]string, error) {
 	if !slices.ContainsFunc(rec.Env, named) {
 		return rec.Env, nil
 	}
-	changed := fmt.Errorf("vm runtime: VM %s: its data disk no longer holds the values of %s as they were written when it was made", rec.Key, strings.Join(rec.SecretEnv, ", "))
+	changed := fmt.Errorf("vm runtime: VM %s: its data disk no longer holds the values of %s as they were written when it was made: %w", rec.Key, strings.Join(rec.SecretEnv, ", "), runtime.ErrValuesChanged)
 	if rec.Named == nil || rec.Named.Offset < 0 || rec.Named.Length < 0 || rec.Named.Length > maxValuesBytes {
 		return nil, changed
 	}
 	body, err := readAt(rec.Data.Path, rec.Named.Offset, rec.Named.Length)
+	if errors.Is(err, errShortDisk) || errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w (%w)", changed, err)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", changed, err)
+		// A read that failed says nothing of what the disk holds.
+		return nil, fmt.Errorf("vm runtime: VM %s: read the values of %s from its data disk: %w", rec.Key, strings.Join(rec.SecretEnv, ", "), err)
 	}
 	if !hmac.Equal([]byte(valuesDigest(rec.Key, body)), []byte(rec.Named.Digest)) {
 		return nil, changed
@@ -144,6 +151,8 @@ func appendBlocks(path string, body []byte) (int64, error) {
 	return offset, err
 }
 
+var errShortDisk = errors.New("no regular file of that many bytes")
+
 // readAt reads length bytes at offset of the regular file at path, never
 // through a link.
 func readAt(path string, offset, length int64) ([]byte, error) {
@@ -158,7 +167,7 @@ func readAt(path string, offset, length int64) ([]byte, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() || info.Size() < offset+length {
-		return nil, fmt.Errorf("%s is not a file of at least %d bytes", path, offset+length)
+		return nil, errShortDisk
 	}
 	body := make([]byte, length)
 	_, err = f.ReadAt(body, offset)

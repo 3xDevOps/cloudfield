@@ -40,7 +40,7 @@ func (v *helperVM) run(t *testing.T, run, user, script string) (int, string) {
 	if run != "" {
 		// The record holds a helper's environment from its start on, and
 		// no process starts in one without.
-		if err := v.h.e.setHelperEnv(ctx, execPlace{key: v.key, helper: v.refs[run]}, []string{"HELPERS_TEST_RUN=" + run}, false); err != nil {
+		if err := v.h.e.setHelperEnv(ctx, execPlace{key: v.key, helper: v.refs[run]}, []string{"HELPERS_TEST_RUN=" + run}, nil, false); err != nil {
 			t.Fatal(err)
 		}
 	}

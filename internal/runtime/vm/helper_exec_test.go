@@ -45,7 +45,7 @@ func TestASocketOfAHelperIsReachedInTheHelper(t *testing.T) {
 	r := &Runtime{vms: h.engine}
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	id := HelperID("run-a", ref)
-	if err := r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}); err != nil {
+	if err := r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
 		t.Fatal(err)
 	}
 	m, err := r.StartExecPipe(t.Context(), id, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: "acp-1"})
@@ -86,7 +86,7 @@ func TestACommandOfAHelperRunsInTheHelper(t *testing.T) {
 	g.mu.Unlock()
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	place, _ := helperPlace(HelperID("run-a", ref))
-	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), place.id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}); err != nil {
+	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), place.id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
 		t.Fatal(err)
 	}
 	m, err := h.engine.startExecIn(t.Context(), place, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: "acp-1"}, false)
@@ -126,7 +126,7 @@ func TestAHelpersEnvironmentOutlivesTheServerThatStartedIt(t *testing.T) {
 	h.createStarted("run-a", sessionSpec("run-a"))
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	id := HelperID("run-a", ref)
-	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}); err != nil {
+	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
 		t.Fatal(err)
 	}
 	later := &Runtime{vms: h.newEngine(filepath.Dir(h.engine.root))}
@@ -172,7 +172,7 @@ func TestAHelpersProcessesNameTheHelperNotItsSession(t *testing.T) {
 	r := &Runtime{vms: h.engine}
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	id := HelperID("run-a", ref)
-	if err := r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}); err != nil {
+	if err := r.StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.StartExecPipe(t.Context(), id, runtime.ExecSpec{Argv: []string{"keeper"}, User: "0", CreationKey: "acp-1", Env: []string{"EXTRA=1"}}); err != nil {
@@ -211,7 +211,7 @@ func TestACommandOfAHelperIsStoppedWhenItsCallerStopsWaiting(t *testing.T) {
 	g.output = map[string]string{"hang": "hang"}
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	id := HelperID("run-a", ref)
-	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}); err != nil {
+	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
 		t.Fatal(err)
 	}
 	place, _ := helperPlace(id)
@@ -244,7 +244,7 @@ func TestAHelpersCommandTheGuestGaveUpStartingIsNotAnExit(t *testing.T) {
 	g := h.guest("run-a")
 	ref := guest.HelperRef{Run: "run-b", Incarnation: "life"}
 	id := HelperID("run-a", ref)
-	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}); err != nil {
+	if err := (&Runtime{vms: h.engine}).StartHelperMain(t.Context(), id, runtime.ExecSpec{Argv: []string{"wait"}, Env: []string{"AETHER_RUN_ID=run-b"}, Cols: 80, Rows: 24}, nil); err != nil {
 		t.Fatal(err)
 	}
 	place, _ := helperPlace(id)
