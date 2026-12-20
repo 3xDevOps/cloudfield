@@ -41,10 +41,10 @@ type tier struct{ l, c, cost float64 }
 
 // Only a narrow band of lightness reads on both panels, so the outer Light
 // tiers start beyond it to land on its edges, and every Light tier takes
-// more chroma, which keeps a dozen members apart.
+// as much chroma as the gamut allows, which keeps thirteen members apart.
 var tiers = map[Theme][]tier{
 	Dark:  {{0.74, 0.16, 0}, {0.84, 0.13, 0.9}, {0.63, 0.17, 1}},
-	Light: {{0.56, 0.2, 0}, {0.45, 0.2, 0.9}, {0.7, 0.2, 1}},
+	Light: {{0.56, 0.4, 0}, {0.45, 0.4, 0.9}, {0.7, 0.4, 1}},
 }
 
 const (
