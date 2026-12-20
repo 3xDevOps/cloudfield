@@ -312,23 +312,24 @@ Under 768px of window width the app takes its phone layout.
   actions, such as the owner filter) over the page title in `text-page-title`, with the page's view switch at the
   title's right. Under 400px the owner filter keeps its icon or avatar and drops the name, so the workspace's name
   shows whole.
-- **Every other page** starts with a 44px bar on `--chrome` over a `--seam` line: the page's name in `text-ui` at
-  weight 500 (then the workspace's name in `text-ui-sm` `--text-muted` when the page belongs to one workspace and there
-  are several), the status pill and Search. The page's view switch and actions follow in a 52px row, so their 44px
-  targets keep 4px above and below. The page's large title is left out: the bar already names the page. A Settings page
-  is the exception the Settings template describes.
+- **Every other page** starts with a 44px bar on `--chrome` over a `--seam` line: the page's name in `text-ui` at weight
+  500 (then the workspace's name in `text-ui-sm` `--text-muted` when the page belongs to one workspace and there are
+  several), the status pill and Search. The page's view switch and actions follow in a 52px row on the content's 16px
+  edges, so their 44px targets keep 4px above and below. The page's large title is left out: the bar already names the
+  page. A Settings page is the exception the Settings template describes.
 - **More** is a bottom sheet: the workspace switcher with its counts, Search, every page as a 52px tile in two columns
   (`bg-soft` with `shadow-button`, the current page `bg-selection`), server pages for admins among them, the update
   line, then your account button, whose menu holds your servers and your team. A tile's name wraps onto a second line
   rather than being cut.
 - **Sheets** rise from the bottom over the scrim, at most the screen's height less 52px, and scroll inside themselves;
   a long form pins its footer. They close with **Close**, `Esc` or a tap on the scrim. A dialog opens as a sheet.
-- **A session** has a compact header (back, title, state mark and word, agent and mode, the main action, menu), then
-  its views as one tab row that scrolls sideways with faded edges: every view the session offers, in the order Chat,
+- **A session** has a compact header (back, title, state mark and word, agent and mode, the main action, menu), then its
+  views as one tab row that scrolls sideways with faded edges: every view the session offers, in the order Chat,
   Changes, Terminal, Trace, Files, Browser; a Standard session leads with Terminal. Each tab keeps its whole label on
-  one line, Changes with its counts after the word, and the chosen tab scrolls into sight. The branch sits at the row's
-  right end. **Session details**, **Session tree** and **Side questions** open as sheets from the session's menu. The
-  composer is pinned to the bottom. With the keyboard up the header shrinks to one row and the view tabs hide.
+  one line, Changes with its counts after the word, and the chosen tab scrolls into sight clear of the faded edges. The
+  tabs past the third are also in the session's menu, since they can start wholly off-screen. The branch sits at the
+  row's right end. **Session details**, **Session tree** and **Side questions** open as sheets from the session's menu.
+  The composer is pinned to the bottom. With the keyboard up the header shrinks to one row and the view tabs hide.
 - The workbench does not exist on a phone: each tool panel is a view. Layout, Move and resize lines are gone.
 - **On its side** a phone is wider than 768px and takes the desktop frame at its short height: the sidebar, toolbars
   and the workbench keep their sizes, panels lie over the chat as they do in any narrow window, and menus, dialogs and

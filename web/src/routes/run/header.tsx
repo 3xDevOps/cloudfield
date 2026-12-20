@@ -585,6 +585,7 @@ export function RunHeader({
           run={run}
           view={view}
           views={views}
+          nav={nav}
           agentName={agentName}
           keyboard={keyboard}
           primary={primary}

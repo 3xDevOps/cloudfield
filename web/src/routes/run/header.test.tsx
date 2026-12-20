@@ -53,10 +53,11 @@ describe('the header state of a launched Enhanced session', () => {
   })
 
   it('reads Starting on a phone', () => {
+    const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }
     act(() => useStore.getState().acpAck('run_1', { ...ack, live: false, starting: true }))
     render(
       <Tabs value="session">
-        <PhoneRunHeader run={record} view="session" views={['session', 'terminal', 'changes']} agentName="Claude Code" keyboard={false} primary={null} detailsOpen={false} onDetails={vi.fn()} onWorkflow={vi.fn()} extra={[]} pullRequest={null} />
+        <PhoneRunHeader run={record} view="session" views={['session', 'terminal', 'changes']} nav={nav} agentName="Claude Code" keyboard={false} primary={null} detailsOpen={false} onDetails={vi.fn()} onWorkflow={vi.fn()} extra={[]} pullRequest={null} />
       </Tabs>,
     )
     expect(screen.getByRole('status').textContent).toBe('Starting')
@@ -96,9 +97,10 @@ describe('the header state of a session whose conversation the agent did not res
   })
 
   it('names it on a phone', () => {
+    const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }
     render(
       <Tabs value="session">
-        <PhoneRunHeader run={record} view="session" views={['session', 'changes']} agentName="Claude Code" keyboard={false} primary={null} detailsOpen={false} onDetails={vi.fn()} onWorkflow={vi.fn()} extra={[]} pullRequest={null} />
+        <PhoneRunHeader run={record} view="session" views={['session', 'changes']} nav={nav} agentName="Claude Code" keyboard={false} primary={null} detailsOpen={false} onDetails={vi.fn()} onWorkflow={vi.fn()} extra={[]} pullRequest={null} />
       </Tabs>,
     )
     expect(screen.getByRole('status').textContent).toBe('Conversation not restored')
@@ -155,6 +157,7 @@ describe('the header state of a session marked complete', () => {
 
 describe('the phone Changes tab', () => {
   const record = runRecords(run({ id: 'run_1', status: 'running' })).run_1!
+  const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }
 
   it('says not current in place of the last counts, until a snapshot succeeds', () => {
     useStore.setState({ diffs: {} })
@@ -164,7 +167,7 @@ describe('the phone Changes tab', () => {
     }))
     render(
       <Tabs value="session">
-        <PhoneRunHeader run={record} view="session" views={['session', 'changes']} agentName="Claude Code" keyboard={false} primary={null} detailsOpen={false} onDetails={vi.fn()} onWorkflow={vi.fn()} extra={[]} pullRequest={null} />
+        <PhoneRunHeader run={record} view="session" views={['session', 'changes']} nav={nav} agentName="Claude Code" keyboard={false} primary={null} detailsOpen={false} onDetails={vi.fn()} onWorkflow={vi.fn()} extra={[]} pullRequest={null} />
       </Tabs>,
     )
     const tab = screen.getByRole('tab', { name: /Changes/ })
@@ -179,24 +182,37 @@ describe('the phone Changes tab', () => {
 
 describe('the phone view tabs', () => {
   const every = ['session', 'trace', 'terminal', 'changes', 'files', 'browser'] as const
-  const tabs = (record: RunRecord, view: (typeof every)[number], views: (typeof every)[number][]) => {
+  const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }
+  const header = (record: RunRecord, view: (typeof every)[number], views: (typeof every)[number][]) => {
     useStore.setState({ diffs: {} })
     render(
       <Tabs value={view}>
-        <PhoneRunHeader run={record} view={view} views={views} agentName="Claude Code" keyboard={false} primary={null} detailsOpen={false} onDetails={vi.fn()} onWorkflow={vi.fn()} extra={[]} pullRequest={null} />
+        <PhoneRunHeader run={record} view={view} views={views} nav={nav} agentName="Claude Code" keyboard={false} primary={null} detailsOpen={false} onDetails={vi.fn()} onWorkflow={vi.fn()} extra={[]} pullRequest={null} />
       </Tabs>,
     )
-    return screen.getAllByRole('tab').map((tab) => tab.textContent)
   }
+  const tabs = () => screen.getAllByRole('tab').map((tab) => tab.textContent)
+  const enhanced = runRecords(run({ id: 'run_1', status: 'running', mode: 'acp', acp: true })).run_1!
 
   it('offers every view the session has, Chat first and Changes beside it', () => {
-    const enhanced = runRecords(run({ id: 'run_1', status: 'running', mode: 'acp', acp: true })).run_1!
-    expect(tabs(enhanced, 'session', [...every])).toEqual(['Chat', 'Changes', 'Terminal', 'Trace', 'Files', 'Browser'])
+    header(enhanced, 'session', [...every])
+    expect(tabs()).toEqual(['Chat', 'Changes', 'Terminal', 'Trace', 'Files', 'Browser'])
   })
 
   it('leads a Standard session with Terminal and keeps a view the link named', () => {
-    const standard = runRecords(run({ id: 'run_1', status: 'running' })).run_1!
-    expect(tabs(standard, 'files', ['terminal', 'session', 'changes'])).toEqual(['Terminal', 'Chat', 'Changes', 'Files'])
+    header(runRecords(run({ id: 'run_1', status: 'running' })).run_1!, 'files', ['terminal', 'session', 'changes'])
+    expect(tabs()).toEqual(['Terminal', 'Chat', 'Changes', 'Files'])
+  })
+
+  it('offers the views past the first three tabs in the menu too', async () => {
+    header(enhanced, 'session', [...every])
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
+    const menu = await screen.findByRole('menu')
+    const items = within(menu).getAllByRole('menuitem').map((item) => item.textContent)
+    expect(items).toEqual(expect.arrayContaining(['Trace', 'Files', 'Browser']))
+    expect(items).not.toContain('Terminal')
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Browser' }))
+    expect(nav.go).toHaveBeenCalledWith('browser')
   })
 })
 
@@ -262,7 +278,7 @@ describe('the header of a Standard session whose agent is not running', () => {
     seed()
     render(
       <Tabs value="terminal">
-        <PhoneRunHeader run={useStore.getState().runs.run_1!} view="terminal" views={['terminal', 'session', 'changes']} agentName="Claude Code" keyboard={false} primary={{ label: 'Resume', act: vi.fn(), disabled: true }} detailsOpen={false} onDetails={vi.fn()} onWorkflow={vi.fn()} extra={[]} pullRequest={null} />
+        <PhoneRunHeader run={useStore.getState().runs.run_1!} view="terminal" views={['terminal', 'session', 'changes']} nav={nav} agentName="Claude Code" keyboard={false} primary={{ label: 'Resume', act: vi.fn(), disabled: true }} detailsOpen={false} onDetails={vi.fn()} onWorkflow={vi.fn()} extra={[]} pullRequest={null} />
       </Tabs>,
     )
     expect(screen.getByRole('status').textContent).toBe('Agent not running')
@@ -414,9 +430,10 @@ describe('Resume in the header of an ended session or one with no sandbox', () =
 
 describe('the phone header of a session that awaits review and has ended', () => {
   it('draws Resume plain before the filled Review', () => {
+    const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }
     render(
       <Tabs value="session">
-        <PhoneRunHeader run={runRecords(run({ id: 'run_1', status: 'completed', state: 'finished' })).run_1!} view="session" views={['session', 'changes']} agentName="Claude Code" keyboard={false} primary={{ label: 'Review', act: vi.fn() }} beside={{ label: 'Resume', act: vi.fn() }} detailsOpen={false} onDetails={vi.fn()} onWorkflow={vi.fn()} extra={[]} pullRequest={null} />
+        <PhoneRunHeader run={runRecords(run({ id: 'run_1', status: 'completed', state: 'finished' })).run_1!} view="session" views={['session', 'changes']} nav={nav} agentName="Claude Code" keyboard={false} primary={{ label: 'Review', act: vi.fn() }} beside={{ label: 'Resume', act: vi.fn() }} detailsOpen={false} onDetails={vi.fn()} onWorkflow={vi.fn()} extra={[]} pullRequest={null} />
       </Tabs>,
     )
     const [resume, review] = [screen.getByRole('button', { name: 'Resume' }), screen.getByRole('button', { name: 'Review' })]

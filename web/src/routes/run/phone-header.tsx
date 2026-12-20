@@ -19,6 +19,8 @@ import { modeLabel } from '@/routes/run/agent-name'
 import { autoAllowLabel } from '@/routes/run/auto-allow'
 import { useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { RunLinearIssue } from '@/routes/run/linear-issue'
+import type { RunNavigation } from '@/routes/run/header'
+import { runViewIcon } from '@/routes/run/view-icons'
 import { defaultView, runViewLabel, type RunView } from '@/routes/run/views'
 import { useStore } from '@/store'
 import { diffTotals } from '@/store/diff'
@@ -46,10 +48,11 @@ function leave() {
   else redirectRoute(useStore, { name: 'sessions', params: {} })
 }
 
-export function PhoneRunHeader({ run, view, views, agentName, keyboard, primary, beside, detailsOpen, onDetails, onWorkflow, sideQuestions, extra, branch, pullRequest }: {
+export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, primary, beside, detailsOpen, onDetails, onWorkflow, sideQuestions, extra, branch, pullRequest }: {
   run: RunRecord
   view: RunView
   views: RunView[]
+  nav: RunNavigation
   agentName: string
   keyboard: boolean
   primary: { label: string; act: () => void; disabled?: boolean } | null
@@ -77,6 +80,8 @@ export function PhoneRunHeader({ run, view, views, agentName, keyboard, primary,
   const notCurrent = useStore((s) => (s.diffs[run.id]?.snapshots[0] ?? s.diffs[run.id]?.persisted)?.notCurrent)
   const order = defaultView(run) === 'terminal' ? standardTabs : tabViews
   const tabs = order.filter((item) => views.includes(item) || item === view)
+  // Tabs past the third can sit wholly beyond the strip's edge, so the menu offers them too.
+  const elsewhere: ExtraItem[] = tabs.slice(3).map((item) => ({ id: `view-${item}`, label: runViewLabel[item], Icon: runViewIcon[item], onSelect: () => nav.go(item) }))
   const strip = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (!keyboard) strip.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -127,13 +132,13 @@ export function PhoneRunHeader({ run, view, views, agentName, keyboard, primary,
         </div>
         {beside && !keyboard && <Button size="sm" variant="secondary" className={barButton} disabled={beside.disabled} onClick={beside.act}>{beside.label}</Button>}
         {primary && !keyboard && <Button size="sm" variant={asking && view === 'session' ? 'secondary' : 'primary'} className={barButton} disabled={primary.disabled} onClick={primary.act}>{primary.label}</Button>}
-        <RunActions run={run} compact views={panels} extra={extra} />
+        <RunActions run={run} compact views={[...elsewhere, ...panels]} extra={extra} />
       </header>
       {account && !keyboard && <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 break-words pr-3 pb-1 pl-9 text-ui-sm text-muted coarse:pl-13">{account}{payer && <PerUseBadge title={payer.title} />}</p>}
       {/* Folded, the tabs stay mounted out of sight: each view's panel is labelled by its tab. */}
       <div ref={strip} className={keyboard ? 'sr-only' : 'flex h-11 shrink-0 items-stretch border-b border-seam'}>
-        {/* Over the row's bottom line, as the tabs' underline is. */}
-        {keyboard ? viewTabs : <FadeStrip className="-mb-px">{viewTabs}</FadeStrip>}
+        {/* Over the row's bottom line, as the tabs' underline is; the scroll padding stops a chosen tab clear of the 22px fade. */}
+        {keyboard ? viewTabs : <FadeStrip className="-mb-px scroll-px-6">{viewTabs}</FadeStrip>}
         {!keyboard && branch}
       </div>
       {!keyboard && view === 'changes' && pullRequest && (
