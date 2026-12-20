@@ -2,11 +2,12 @@ import { useLayoutEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { PanelRight } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { useIsMobile } from '@/lib/breakpoints'
+import { minReadableWidth, useIsMobile } from '@/lib/breakpoints'
 import { useDrag } from '@/lib/hooks'
 import { splitterTarget } from '@/lib/keys'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
+import { useMainWidth } from '@/store/hooks'
 import { maxSidePanelWidth, minSidePanelWidth } from '@/store/ui'
 
 const slotID = 'side-panel-slot'
@@ -32,7 +33,8 @@ export function SidePanelToggle() {
 /**
  * A page's side panel: an inset panel at the frame's right with a 44px strip
  * holding its tab, over its view. A person drags its left edge between 280
- * and 640px; it slides shut and keeps its content mounted. A phone has none.
+ * and 640px, never so far that the main panel narrows past what it reads;
+ * it slides shut and keeps its content mounted. A phone has none.
  */
 export function SidePanel({ label, tab, actions, children }: {
   label: string
@@ -43,7 +45,8 @@ export function SidePanel({ label, tab, actions, children }: {
 }) {
   const mobile = useIsMobile()
   const open = useStore((s) => s.sidePanelOpen)
-  const width = useStore((s) => s.sidePanelWidth)
+  const max = Math.max(minSidePanelWidth, Math.min(maxSidePanelWidth, useMainWidth() - minReadableWidth))
+  const width = useStore((s) => Math.min(s.sidePanelWidth, max))
   const setWidth = useStore((s) => s.setSidePanelWidth)
   const beginDrag = useDrag()
   const [dragging, setDragging] = useState(false)
@@ -67,7 +70,7 @@ export function SidePanel({ label, tab, actions, children }: {
   }
 
   const resizeKey = (event: React.KeyboardEvent) => {
-    const next = splitterTarget(event.key, { value: width, min: minSidePanelWidth, max: maxSidePanelWidth, grow: 'ArrowLeft', shrink: 'ArrowRight' })
+    const next = splitterTarget(event.key, { value: width, min: minSidePanelWidth, max, grow: 'ArrowLeft', shrink: 'ArrowRight' })
     if (next === null) return
     event.preventDefault()
     setWidth(next)
@@ -103,7 +106,7 @@ export function SidePanel({ label, tab, actions, children }: {
         aria-controls={panelID}
         aria-valuenow={width}
         aria-valuemin={minSidePanelWidth}
-        aria-valuemax={maxSidePanelWidth}
+        aria-valuemax={max}
         tabIndex={0}
         onPointerDown={startResize}
         onKeyDown={resizeKey}

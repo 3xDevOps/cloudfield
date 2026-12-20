@@ -169,8 +169,10 @@ Every main panel starts with a toolbar: `--toolbar-height` (44px), padding 0 8px
 - The page never scrolls sideways. Code, diffs, terminals and wide tables scroll inside their own surface.
 - **Side panel.** Any page but a session may have one side panel at its right: a 44px strip of 26px tabs over its view.
   The selected tab is `bg-canvas` with `shadow-thumb`. It starts at `--side-panel-width` (340px) or the width the page
-  sets, and a person drags its left edge between 280 and 640px (16px per arrow key). The toolbar's last button, **Show
-  side panel** / **Hide side panel**, toggles it; it slides shut over `--duration-glide` and keeps its content mounted.
+  sets, and a person drags its left edge between 280 and 640px (16px per arrow key), never so far that the main panel
+  narrows below 560px (`minReadableWidth`); a window too narrow for that keeps it at 280px. The toolbar's last button,
+  **Show side panel** / **Hide side panel**, toggles it; it slides shut over `--duration-glide` and keeps its content
+  mounted.
 - A session page has the workbench instead (below).
 
 ## Page templates
