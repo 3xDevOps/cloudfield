@@ -171,7 +171,7 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
             {failures > 0 && (
               <Fact term="Failures" tone="failed">
                 {failures} in a row{wait.last_error && `: ${wait.last_error}`}
-                {wait.last_error_at && <span className="text-muted"> · <RelativeTime at={wait.last_error_at} /></span>}
+                {wait.last_error_at && <span className="text-muted"> / <RelativeTime at={wait.last_error_at} /></span>}
               </Fact>
             )}
             {failures === 0 && wait.last_error && <Fact term="Last error" tone="failed">{wait.last_error}</Fact>}

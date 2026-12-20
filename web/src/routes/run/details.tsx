@@ -16,7 +16,8 @@ import { runLoginName, useRunPayer } from '@/lib/run-account'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { StatusMark, type Tone } from '@/components/ui/status-dot'
+import { StateBadge, StatusMark, type Tone } from '@/components/ui/status-dot'
+import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { useClock } from '@/lib/clock'
@@ -25,7 +26,7 @@ import { useMoreBelow } from '@/lib/hooks'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { agentNotRunning, keptCheckout, needsYou } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
-import { stateTone } from '@/lib/status'
+import { headerStateName, markOf, stateName, stateTone, stateWords, toneOf } from '@/lib/status'
 import type { KnowledgeDelivery, KnowledgeDeliveryLine, KnowledgeDeliveryResult, RoomMessage, RunDisk, RunDiskParts, RunParks } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
@@ -44,10 +45,10 @@ import { NeedsYouCards, useRunRequests } from '@/routes/run/requests'
 import type { RunRoom } from '@/routes/run/room'
 import type { RunView } from '@/routes/run/views'
 import { WaitConditions } from '@/routes/run/wait-conditions'
-import { cn } from '@/lib/utils'
+import { cn, focusRingInset } from '@/lib/utils'
 import { useStore } from '@/store'
 import { compareInstants, isDoneNote, isOpenNote } from '@/store/collaboration'
-import { useCapability, useRunPresentation } from '@/store/hooks'
+import { useCapability, useRunPresentation, useRunSince } from '@/store/hooks'
 import { useShallow } from 'zustand/react/shallow'
 import { useParks } from '@/store/parks'
 import { loadMessagePage, messageScopeKey, useMessageList, type MessageScope } from '@/store/messages'
@@ -56,12 +57,13 @@ import { stateContextOf } from '@/store/selectors'
 
 const emptyMessages: RoomMessage[] = []
 
-export function Section({ id, title, count, inset, children, action }: { id?: string; title: string; count?: number; inset: boolean; children: React.ReactNode; action?: React.ReactNode }) {
+/** `title` names the section; `bare` leaves its heading to screen readers, for the facts that open Details. */
+export function Section({ id, title, count, inset, children, action, bare = false }: { id?: string; title: string; count?: number; inset: boolean; children: React.ReactNode; action?: React.ReactNode; bare?: boolean }) {
   return (
-    <section id={id} tabIndex={id ? -1 : undefined} aria-label={title} className={cn('flex flex-col gap-2 border-b border-seam py-3 last:border-b-0', inset && 'px-4')}>
-      <h2 className="flex items-center gap-1.5 text-ui-sm font-medium text-muted">
+    <section id={id} tabIndex={id ? -1 : undefined} aria-label={title} className={cn('flex flex-col gap-2.5 border-b border-seam py-4 last:border-b-0', focusRingInset, inset && 'px-4')}>
+      <h2 className={cn('flex min-h-6 items-center gap-1.5 text-ui font-medium text-text', bare && 'sr-only')}>
         {title}
-        {count !== undefined && count > 0 && <span className="text-text tabular-nums">{count}</span>}
+        {count !== undefined && count > 0 && <span className="font-normal text-muted tabular-nums">{count}</span>}
         {action}
       </h2>
       {children}
@@ -223,9 +225,10 @@ function Notes({ run, room, nav, inset, focus, onFocused, wide }: { run: RunReco
   )
 }
 
+/** A label and its value: the label 124px wide, 84px in a Details panel under 300px. */
 export function Row({ label, children }: { label: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-2 py-0.5">
+    <div className="grid grid-cols-[84px_minmax(0,1fr)] gap-x-3 py-1.25 @min-[300px]/details:grid-cols-[124px_minmax(0,1fr)]">
       <dt className="text-muted">{label}</dt>
       <dd className="min-w-0 break-words text-text">{children}</dd>
     </div>
@@ -382,10 +385,10 @@ function ContextLine({ line }: { line: KnowledgeDeliveryLine }) {
       <span className="min-w-0 break-words text-text">{line.title || <Code className="whitespace-nowrap">{line.id}</Code>}</span>
       {line.held_back && (
         <span className="col-start-2 text-muted">
-          {line.title && !line.session && <><Code className="whitespace-nowrap">{line.id}</Code> · </>}{line.held_back}
+          {line.title && !line.session && <><Code className="whitespace-nowrap">{line.id}</Code> / </>}{line.held_back}
         </span>
       )}
-      <span className="col-start-2 break-words text-ui-xs text-muted">{meta.join(' · ')}</span>
+      <span className="col-start-2 break-words text-ui-xs text-muted">{meta.join(' / ')}</span>
       {line.removed && <span className="col-start-2 text-ui-xs text-muted">This version was removed since.</span>}
     </li>
   )
@@ -442,7 +445,7 @@ function ContextPack({ delivery, read, onShow, onHide }: { delivery: KnowledgeDe
         <Row label="Version">
           <span className="flex flex-col">
             <span>
-              v{delivery.seq}&nbsp;·&nbsp;{delivery.event === 'open' ? 'built when the session reopened' : `built at ${delivery.event}`}, <span className="whitespace-nowrap"><RelativeTime at={delivery.created_at} /></span>
+              v{delivery.seq} / {delivery.event === 'open' ? 'built when the session reopened' : `built at ${delivery.event}`}, <span className="whitespace-nowrap"><RelativeTime at={delivery.created_at} /></span>
             </span>
             <span className="text-ui-xs text-muted">Goes up when the pack&apos;s contents change.</span>
           </span>
@@ -587,6 +590,21 @@ export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
   )
 }
 
+/** The state's badge and the sentence that says why, as the toolbar shows them. */
+function Status({ run }: { run: RunRecord }) {
+  const presented = useRunPresentation(run, 'header')
+  const since = useRunSince(run, presented.state)
+  const words = stateWords(presented, since, useClock())
+  const name = headerStateName(run, presented, useParks(run))
+  const sentence = [words.label !== stateName(presented) && words.label, words.detail].filter(Boolean).join(' / ')
+  return (
+    <span className="flex min-w-0 flex-col items-start gap-1">
+      <StateBadge tone={toneOf(presented)} mark={markOf(presented)}>{name}</StateBadge>
+      {sentence && <span>{sentence}</span>}
+    </span>
+  )
+}
+
 /** `cardReason`: the words the Needs you card above shows, which Last reason does not repeat. */
 function Facts({ run, agent, agentName, inset, cardReason }: { run: RunRecord; agent: AgentTerminal; agentName: string; inset: boolean; cardReason?: string }) {
   const status = useStore((s) => s.roomStatus[run.id])
@@ -599,17 +617,22 @@ function Facts({ run, agent, agentName, inset, cardReason }: { run: RunRecord; a
   const payer = useRunPayer(run)
   const autoAllow = autoAllowShown(run, useAutoAllowSupported())
   return (
-    <Section id="details-people" title="Details" inset={inset}>
-      {run.task.trim() && <p className="max-h-48 overflow-y-auto break-words whitespace-pre-wrap text-ui text-text">{run.task}</p>}
-      <dl className="text-ui-sm">
+    <Section id="details-people" title="Details" inset={inset} bare>
+      <dl className="text-ui">
+        <Row label="Status"><Status run={run} /></Row>
         <Row label="Owner"><Person id={run.member_id} /></Row>
+        <Row label="Agent">
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <AgentGlyph agent={run.harness} colored className="size-3.5 shrink-0" />
+            <span className="min-w-0">{agentName} / {modeLabel[run.mode] ?? run.mode}</span>
+          </span>
+        </Row>
+        {autoAllow && <Row label="Permission prompts"><AutoAllowStatus run={run} /></Row>}
+        <Row label="Sandbox">{container(run, parks)}</Row>
+        <Held run={run} />
+        {run.sandbox?.disk && (run.sandbox.state === 'awake' || run.sandbox.state === 'asleep') && <SandboxSize disk={run.sandbox.disk} />}
         {run.account_member_id && run.account_member_id !== run.member_id && <Row label="Agent account"><Person id={run.account_member_id} /></Row>}
         {(login || payer) && <Row label="Login">{login || 'default'}{payer && <PerUseBadge className="ml-1.5" title={payer.title} />}</Row>}
-        <Row label="Agent">{agentName} · {modeLabel[run.mode] ?? run.mode}</Row>
-        {autoAllow && <Row label="Permission prompts"><AutoAllowStatus run={run} /></Row>}
-        {run.linear_issue && run.linear_issue_url && <Row label="Linear"><RunLinearIssue run={run} details /></Row>}
-        <Row label="Created"><RelativeTime at={run.created_at} /></Row>
-        <Row label="Changed"><RelativeTime at={run.stateChangedAt} /></Row>
         <Row label="In control">
           {controllerID ? <Person id={controllerID} /> : presence.unknown ? presence.short.name : 'Nobody'}
           {presence.stale && <span className="text-muted"> (last known)</span>}
@@ -619,11 +642,12 @@ function Facts({ run, agent, agentName, inset, cardReason }: { run: RunRecord; a
             ? <span className="flex flex-wrap gap-2">{watching.map((id) => <Person key={id} id={id} />)}</span>
             : 'Nobody else'}
         </Row>
-        <Row label="Sandbox">{container(run, parks)}</Row>
-        <Held run={run} />
-        {run.sandbox?.disk && (run.sandbox.state === 'awake' || run.sandbox.state === 'asleep') && <SandboxSize disk={run.sandbox.disk} />}
+        {run.linear_issue && run.linear_issue_url && <Row label="Linear"><RunLinearIssue run={run} details /></Row>}
+        <Row label="Created"><RelativeTime at={run.created_at} /></Row>
+        <Row label="Changed"><RelativeTime at={run.stateChangedAt} /></Row>
         {run.archived_at && <Row label="Archived"><RelativeTime at={run.archived_at} /></Row>}
         {run.reason && (plainReason(run.reason) !== cardReason || run.warning) && <Row label="Last reason">{plainReason(run.reason)}<ReasonWarning warning={run.warning} className="mt-1" /></Row>}
+        {run.task.trim() && <Row label="Task"><p className="max-h-48 overflow-y-auto whitespace-pre-wrap">{run.task}</p></Row>}
       </dl>
     </Section>
   )
@@ -640,17 +664,22 @@ function ConditionCard({ run, shown, agent, nav }: { run: RunRecord; shown: RunV
   if (!condition) return null
   const lost = condition === 'conversation'
   const shell = agentNotRunning(run)
+  const tone = stateTone[presented.state]
   return (
     <RequestCard
-      tone={stateTone[presented.state]}
+      tone={tone}
       title={lost ? (shell ? 'Agent not running' : 'Conversation not restored') : presented.reason}
-      description={lost && <p className={cn(!shell && 'font-code')}>{run.conversation_error}</p>}
+      description={lost && shell && run.conversation_error}
       footer={action && (
         <RequestFooter>
           <RequestActions><RequestAction label={action.label} disabled={action.disabled} onClick={action.act} /></RequestActions>
         </RequestFooter>
       )}
-    />
+    >
+      {lost && !shell && run.conversation_error && (
+        <div className="px-3.5 pb-3.5"><CodeBlock className="border-0 bg-soft px-3 py-2 break-words whitespace-pre-wrap ring-1 ring-seam ring-inset">{run.conversation_error}</CodeBlock></div>
+      )}
+    </RequestCard>
   )
 }
 
@@ -677,9 +706,10 @@ export function RunDetails({ run, shown, agent, agentName, room, nav, inset, not
   const presented = useRunPresentation(run)
   const showNeeds = waiting > 0 || (condition && condition !== 'checkout-kept')
   return (
-    <div className="flex flex-col">
+    <div className="@container/details flex flex-col">
       {room.error && !room.errorFromComposer && (
-        <div role="alert" className={cn('flex items-start gap-2 border-b border-seam py-2 text-ui-sm text-state-failed', inset && 'px-4')}>
+        <div role="alert" className={cn('flex items-start gap-2 border-b border-seam py-2.5 text-ui-sm text-state-failed', inset && 'px-4')}>
+          <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
           <span className="min-w-0 flex-1 break-words">{room.error}</span>
           <Button size="sm" variant="ghost" onClick={room.clearError}>Dismiss</Button>
         </div>
@@ -691,13 +721,13 @@ export function RunDetails({ run, shown, agent, agentName, room, nav, inset, not
             : <ConditionCard run={run} shown={shown} agent={agent} nav={nav} />}
         </Section>
       )}
+      <Facts run={run} agent={agent} agentName={agentName} inset={inset} cardReason={waiting === 0 && condition && condition !== 'conversation' ? presented.reason : undefined} />
       <WaitConditions run={run} inset={inset} />
       <RunBranches run={run} pullRequest={pullRequest} nav={nav} inset={inset} />
       <ChildRuns run={run} inset={inset} />
       <AgentMessages run={run} inset={inset} />
       <Notes run={run} room={room} nav={nav} inset={inset} focus={noteFocus} onFocused={onNoteFocused} wide={notesWide} />
       <RunContext run={run} inset={inset} />
-      <Facts run={run} agent={agent} agentName={agentName} inset={inset} cardReason={waiting === 0 && condition && condition !== 'conversation' ? presented.reason : undefined} />
     </div>
   )
 }

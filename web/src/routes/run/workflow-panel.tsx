@@ -51,7 +51,7 @@ export function WorkflowChip({ run, open, onToggle }: { run: RunRecord; open: bo
   const busy = state === 'waiting-ci' && checks && checks.length > 0
     ? `${countChecks(checks).passing} of ${checks.length} checks`
     : running > 0 ? `${running} ${running === 1 ? 'agent' : 'agents'} running` : ''
-  const text = busy ? `${label} · ${busy}` : label
+  const text = busy ? `${label} / ${busy}` : label
   return (
     <Button
       variant="ghost"
@@ -65,7 +65,7 @@ export function WorkflowChip({ run, open, onToggle }: { run: RunRecord; open: bo
     >
       <StatusMark tone={toneOf(shown)} mark={markOf(shown)} />
       <span data-fold="text">{label}</span>
-      {busy && <span data-fold="text" className="hidden @min-[480px]/views:inline">· {busy}</span>}
+      {busy && <span data-fold="text" className="hidden @min-[480px]/views:inline">/ {busy}</span>}
       <Network aria-hidden className="text-muted" />
     </Button>
   )

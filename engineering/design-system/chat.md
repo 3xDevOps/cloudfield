@@ -92,16 +92,29 @@ an approval. One card serves the session, Home and the Needs you page, in two la
 expanded where the request is what the view is about (Home's preview panel, the focus column of Needs you).
 
 - Card: `rounded-card`, `bg-canvas`, lit edge, a 1.5px ring of `--state-needs-you` at full strength and a lift
-  ([tokens.md](tokens.md#component-values)) so it stands above the log. It takes focus when it appears.
+  ([tokens.md](tokens.md#component-values)) so it stands above the log (`requestLift`). A card in another tone, such
+  as a session's condition in Details, keeps the card's own edge (`shadow-card`) and shows its status mark at the
+  head's trailing end. In the dock the scrolling box carries the ring, so it stays whole while a long card scrolls.
+- A deadline's 2px bar runs along the card's top edge.
 - Head, padding 14px: a 32px tile with the agent's logo; the request as a sentence ("Claude Code wants to run a
   command") in `text-ui`, key words at 500; the tool under it in `text-ui-sm` `text-icon-faint`; a pager ("‹ 1 of 2 ›")
   at the trailing end when more wait.
 - Then the agent's reason in plain `text-ui-sm` `text-muted` aligned with the title (no quote bar), and the exact
-  command or path in a 38px [code well](surfaces.md#icon-tiles-and-wells) with Copy.
+  command or path in a 38px [code well](surfaces.md#icon-tiles-and-wells) with Copy, `$` before the command. Files,
+  locations and a link follow in the same 14px padding, with no rule between them.
 - **Compact.** How long the answer holds is a full-width segmented control (Just once, Agent's own rule, This session,
-  All my sessions) with one line on the chosen one's consequence. Footer: a `--seam` line, padding 10px 12px 12px 16px;
-  on a fine pointer a `text-icon-faint` hint at the leading end ("Press a number to answer"); the
-  [answer buttons](controls.md#answer-buttons) at the trailing end, the main answer ink (`primary`).
+  All my sessions) in the card's body, with one line on the chosen one's consequence; This session and All my sessions
+  add a "How it works" fold that says what still asks. Only the scopes the request can take show: the last two need
+  Cloudfield's Always allow for this request, and All my sessions a session you launched and own. The main answer
+  takes the chosen scope's words (the agent's own for its two, "Always allow in this session" for Cloudfield's) and no
+  digit for Cloudfield's, so a digit never widens permission. Picking the scope is the first of the two presses that
+  Always allow asks for. Where the agent's answers are not one Just once and one rule, they stay its own buttons and
+  Always allow is its own block under the footer: the line on what still asks, then the two choices, each with its
+  consequence. Footer: a `--seam` line, padding 10px 12px 12px 16px, `bg-canvas`, sticky at the bottom of a long card;
+  on a fine pointer, while the card has focus and you can answer, a `text-icon-faint` hint at the leading end ("Press a
+  number to answer"), as digits answer only then. The card does not take focus when it arrives, so it never cuts into
+  your typing; the hint keeps its room while hidden, so focusing the card moves no button. The [answer buttons](controls.md#answer-buttons)
+  sit at the trailing end, the main answer ink (`primary`).
 - **Expanded.** The answers are numbered rows in a group framed by a 1px `--seam` ring, `rounded-control`, rows 2px
   apart. A row is a keycap digit, the answer in `text-ui` 500 with its tags (Its pick, Assistant, the default's
   countdown "Default in 3:57" as a peach tag), and one consequence line in `text-ui-sm` `text-muted`; hover `bg-hover`.

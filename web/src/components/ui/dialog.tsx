@@ -2,6 +2,7 @@ import { Dialog as DialogPrimitive } from 'radix-ui'
 import type * as React from 'react'
 import { X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { IconTile } from '@/components/ui/icon-tile'
 import { cn, surface } from '@/lib/utils'
 
 function Dialog(props: React.ComponentProps<typeof DialogPrimitive.Root>) {
@@ -88,10 +89,28 @@ function DialogContent({
 }
 
 /** Clears the close button, and stands 16px above the body. */
-export const dialogHeaderClass = 'mb-0.5 flex flex-col gap-1 pr-9 text-left'
+export const dialogHeaderClass = 'mb-0.5 flex min-w-0 flex-col gap-1 pr-9 text-left'
 
-function DialogHeader({ className, ...props }: React.ComponentProps<'div'>) {
-  return <div data-slot="dialog-header" className={cn(dialogHeaderClass, className)} {...props} />
+/**
+ * `icon`: a 32px tile that names the dialog's kind beside its title, or a person's avatar; `danger` tints it for Delete
+ * and Kill.
+ */
+export function DialogHeading({ icon, danger = false, children }: { icon?: React.ReactNode; danger?: boolean; children: React.ReactNode }) {
+  if (!icon) return children
+  return (
+    <div className="flex min-w-0 items-start gap-3">
+      <IconTile aria-hidden className={cn('size-8 [&_svg]:size-4', danger && 'bg-state-failed-soft text-state-failed')}>{icon}</IconTile>
+      <div className="flex min-w-0 flex-1 flex-col gap-1 pt-1">{children}</div>
+    </div>
+  )
+}
+
+function DialogHeader({ className, icon, danger, children, ...props }: React.ComponentProps<'div'> & { icon?: React.ReactNode; danger?: boolean }) {
+  return (
+    <div data-slot="dialog-header" className={cn(dialogHeaderClass, className)} {...props}>
+      <DialogHeading icon={icon} danger={danger}>{children}</DialogHeading>
+    </div>
+  )
 }
 
 /** Cancel, then the main action last; on a phone's sheet they stack full width, the main action on top. */

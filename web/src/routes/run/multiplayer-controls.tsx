@@ -146,7 +146,7 @@ export function MultiplayerControls({ run, agent, onPeople }: {
   const controller = controllerID ? person(controllerID) : undefined
   // The connection word beside the words already says they may be stale.
   const said = stream !== 'live' ? summary.text : summary.summary
-  const controllerSummary = controller && summary.text === 'You control' ? `${controller.name} · ${said}` : said
+  const controllerSummary = controller && summary.text === 'You control' ? `${controller.name} / ${said}` : said
   const staleWatchers = stream !== 'live' || Boolean(presenceError)
 
   return (
@@ -188,9 +188,9 @@ export function MultiplayerControls({ run, agent, onPeople }: {
           {run.protected && <span className="inline-flex shrink-0 items-center gap-1 text-ui-sm text-muted"><Shield />Protected</span>}
           <div role="group" aria-label="Session controller" className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted tabular-nums">
             {agent.steerable && controller && <Avatar name={controller.name} color={controller.color} />}
-            <span className="min-w-0 max-w-48 truncate" title={agent.steerable ? summary.title : undefined}>{agent.steerable ? controllerSummary : agent.starting ? 'Starting…' : 'Session finished · read-only'}</span>
+            <span className="min-w-0 max-w-48 truncate" title={agent.steerable ? summary.title : undefined}>{agent.steerable ? controllerSummary : agent.starting ? 'Starting…' : 'Session finished / read-only'}</span>
           </div>
-          {agent.steerable && stream !== 'live' && <><span aria-hidden className="text-ui-sm text-muted">·</span><span className="shrink-0 text-ui-sm text-state-needs-you">{connection}</span></>}
+          {agent.steerable && stream !== 'live' && <><span aria-hidden className="text-ui-sm text-icon-faint">/</span><span className="shrink-0 text-ui-sm text-state-needs-you">{connection}</span></>}
           {agent.steerable && maySteer && (
             <ControlButton
               ownsControl={summary.yours}
@@ -200,7 +200,7 @@ export function MultiplayerControls({ run, agent, onPeople }: {
               takeover={agent.takeover.interaction}
             />
           )}
-          {agent.steerable && !maySteer && <><span aria-hidden className="text-ui-sm text-muted">·</span><span className="shrink-0 text-ui-sm text-muted">View only</span></>}
+          {agent.steerable && !maySteer && <><span aria-hidden className="text-ui-sm text-icon-faint">/</span><span className="shrink-0 text-ui-sm text-muted">View only</span></>}
         </div>
       </div>
       {controlError && <ControlError error={controlError} className="control-matrix-clear w-fit px-1 py-1 text-ui-sm" />}
@@ -251,7 +251,7 @@ export function PresenceControls({ run, agent, level, onPeople }: { run: RunReco
                 </>
               )}
             </span>
-            {offline && <>{!bare && <span aria-hidden>·</span>}<span className="shrink-0 text-state-needs-you">{connection}</span></>}
+            {offline && <>{!bare && <span aria-hidden className="text-icon-faint">/</span>}<span className="shrink-0 text-state-needs-you">{connection}</span></>}
             {maySteer ? (
               <ControlButton
                 ownsControl={summary.yours}
@@ -263,7 +263,7 @@ export function PresenceControls({ run, agent, level, onPeople }: { run: RunReco
               />
             ) : (
               <span className={cn('flex shrink-0 items-center gap-1', action)} title={viewOnly}>
-                {run.protected ? <ProtectedMark /> : !bare && <span aria-hidden>·</span>}
+                {run.protected ? <ProtectedMark /> : !bare && <span aria-hidden className="text-icon-faint">/</span>}
                 View only
                 {viewOnly && <span className="sr-only">{viewOnly}</span>}
               </span>

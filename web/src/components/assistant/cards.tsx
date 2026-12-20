@@ -174,7 +174,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
         // The dock scrolls the whole card: its actions come after every row they approve. A daily card's input
         // scrolls inside it, so its actions stay pinned below.
         // While the dock has more below, a fade over the card's last rows shows that they go on under the buttons.
-        <RequestFooter className={daily ? "before:pointer-events-none before:absolute before:inset-x-0 before:-top-10 before:hidden before:h-10 before:bg-linear-to-t before:from-raised before:to-transparent before:content-[''] group-data-[more]/dock:before:block" : 'static'}>
+        <RequestFooter className={daily ? "before:pointer-events-none before:absolute before:inset-x-0 before:-top-10 before:hidden before:h-10 before:bg-linear-to-t before:from-canvas before:to-transparent before:content-[''] group-data-[more]/dock:before:block" : 'static'}>
           {(confirmation.level_note || confirmation.not_alone) && (
             <p className="text-ui text-text">{confirmation.level_note || confirmation.not_alone}</p>
           )}

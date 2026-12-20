@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import type * as React from 'react'
 import { Checkbox } from '@/components/ui/checkbox'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
@@ -28,7 +29,7 @@ export function missingRequired(schema: unknown, values: Record<string, unknown>
 }
 
 function EnumField({ label, help, options, value, onChange }: {
-  label: string
+  label: React.ReactNode
   help?: string
   options: string[]
   value: string | undefined
@@ -64,9 +65,10 @@ export function FormFields({ schema, values, onChange }: {
     onChange(next)
   }
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-4">
       {fieldsOf(schema).map(([name, field]) => {
-        const label = `${field.title ?? field.description ?? name}${required.has(name) ? ' (required)' : ''}`
+        const title = field.title ?? field.description ?? name
+        const label = required.has(name) ? title : <>{title} <small className="text-ui font-normal text-muted">Optional</small></>
         const help = field.title ? field.description : undefined
         if (field.type === 'boolean') {
           return (

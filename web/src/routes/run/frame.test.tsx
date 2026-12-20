@@ -969,7 +969,7 @@ describe('switching the mode from More', () => {
     claude({ enhanced_installed: false })
     open()
     await waitFor(() => expect(useStore.getState().agentList).not.toBeNull())
-    expect((await openMore()).getByRole('menuitem', { name: /Enhanced adapter not installed · Set up/ })).toBeDefined()
+    expect((await openMore()).getByRole('menuitem', { name: /Enhanced adapter not installed \/ Set up/ })).toBeDefined()
   })
 
   it('disables the item with the reason after an early refusal', async () => {
@@ -1093,6 +1093,8 @@ describe('the header primary action', () => {
     fireEvent.click(within(screen.getByRole('toolbar', { name: 'Session actions' })).getByRole('button', { name: 'Answer' }))
     const details = await screen.findByRole('complementary', { name: 'Session details' })
     const card = within(details).getByText(title).closest('[data-slot=request-card]') as HTMLElement
+    // The title is the server's sentence around the command, so there is nothing to copy and run as it stands.
+    expect(within(card).queryByRole('button', { name: 'Copy command' })).toBeNull()
     fireEvent.click(within(card).getByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(api.runInputRespond).toHaveBeenCalledWith('run_1', 'sudo-1', 'allow-once'))
   })
@@ -1332,7 +1334,7 @@ describe('run details', () => {
     const gib = 1024 ** 3
     open({ sandbox: { state: 'ending', step: 'Saving work', disk: { bytes: 33 * gib, limit_bytes: 32 * gib, parts: { data: 33 * gib }, measured_at: new Date().toISOString() } } })
     const facts = within((await details()).getByRole('region', { name: 'Details' }))
-    expect(facts.getByText('Closing')).toBeDefined()
+    expect(facts.getByText('Sandbox', { selector: 'dt' }).nextElementSibling?.textContent).toBe('Closing')
     expect(facts.queryByText('Sandbox size')).toBeNull()
   })
 

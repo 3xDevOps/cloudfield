@@ -6,6 +6,7 @@ import {
   dialogDescriptionClass,
   dialogFooterClass,
   dialogHeaderClass,
+  DialogHeading,
   type DialogSize,
   dialogTitleClass,
   overlayClass,
@@ -37,8 +38,12 @@ export function AlertDialogContent({
 }
 
 // Radix scopes AlertDialog's context apart from Dialog's, so DialogFooter's close button would throw here.
-export function AlertDialogHeader({ className, ...props }: React.ComponentProps<'div'>) {
-  return <div data-slot="alert-dialog-header" className={cn(dialogHeaderClass, 'pr-0', className)} {...props} />
+export function AlertDialogHeader({ className, icon, danger, children, ...props }: React.ComponentProps<'div'> & { icon?: React.ReactNode; danger?: boolean }) {
+  return (
+    <div data-slot="alert-dialog-header" className={cn(dialogHeaderClass, 'pr-0', className)} {...props}>
+      <DialogHeading icon={icon} danger={danger}>{children}</DialogHeading>
+    </div>
+  )
 }
 
 /**

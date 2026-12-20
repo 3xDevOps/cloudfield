@@ -64,7 +64,7 @@ export function useModeSwitch(run: RunRecord, agent: AgentTerminal, entry: Agent
   let item: ExtraItem
   if (run.switching) item = { ...base, disabled: true, description: `Switching to ${modeLabel[run.switching]}…`, onSelect: () => {} }
   else if (target === 'acp' && (entry.enhanced_installed === false || refused === 'adapter_not_installed')) {
-    item = { ...base, description: 'Enhanced adapter not installed · Set up', onSelect: () => navigate('agents') }
+    item = { ...base, description: 'Enhanced adapter not installed / Set up', onSelect: () => navigate('agents') }
   } else if (refused === 'session_not_reported') {
     item = { ...base, disabled: true, description: 'Available after the agent’s first turn', onSelect: () => {} }
   } else item = { ...base, onSelect: () => setConfirming(true) }
@@ -72,7 +72,7 @@ export function useModeSwitch(run: RunRecord, agent: AgentTerminal, entry: Agent
   const dialog = confirming && (
     <AlertDialog open onOpenChange={(open) => { if (!open) setConfirming(false) }}>
       <AlertDialogContent>
-        <AlertDialogHeader>
+        <AlertDialogHeader icon={<ArrowRightLeft />}>
           <AlertDialogTitle>Switch to {modeLabel[target]}?</AlertDialogTitle>
           <AlertDialogDescription>{whatHappens[target]}</AlertDialogDescription>
         </AlertDialogHeader>

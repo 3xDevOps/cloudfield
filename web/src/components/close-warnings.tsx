@@ -229,14 +229,14 @@ export function CloseConfirmation() {
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open) dismiss() }}>
       <AlertDialogContent {...returnFocus} size="md">
-        <AlertDialogHeader className="min-w-0">
+        <AlertDialogHeader className="min-w-0" icon={<pending.command.Icon />}>
           <AlertDialogTitle>Close this session anyway?</AlertDialogTitle>
-          <p className="truncate text-ui-sm font-medium" title={runLabel(run)}>{runLabel(run)}</p>
+          <p className="truncate text-ui font-medium text-text" title={runLabel(run)}>{runLabel(run)}</p>
           <AlertDialogDescription>
             {pending.description ?? <>{pending.command.label}: records it as {pending.outcome} and closes the session.</>}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <div className="-mx-4 border-y px-3 py-3 empty:hidden sm:px-4">
+        <div className="rounded-control bg-soft px-3 py-2.5 ring-1 ring-seam ring-inset empty:hidden">
           <CloseWarnings check={pending.check} run={run} onLeave={dismiss} className={warningScroll} />
         </div>
         <AlertDialogFooter className="flex-col md:flex-row">

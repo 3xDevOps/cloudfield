@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { ScrollText } from '@/components/icons'
 import { FeedEntry } from '@/components/feed-entry'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -76,7 +77,7 @@ export function RawEventsDialog({ run, open, onOpenChange, returnTo, client = ap
           returnTo.focus()
         }}
       >
-        <DialogHeader>
+        <DialogHeader icon={<ScrollText />}>
           <DialogTitle>Raw events</DialogTitle>
           <DialogDescription>Everything the server recorded about this session, newest first.</DialogDescription>
         </DialogHeader>

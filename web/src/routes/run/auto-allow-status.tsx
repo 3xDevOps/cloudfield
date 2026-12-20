@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { HowItWorks } from '@/components/ui/collapsible'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestAction } from '@/components/ui/request-choice'
 import { api, type Always } from '@/lib/api'
@@ -20,15 +21,15 @@ export function useAutoAllowSupported(): boolean {
 }
 
 /** The line under "Always allow in this session". */
-function SessionAlwaysNote() {
-  return <p className="text-ui-xs text-muted">{sessionAlwaysNote}</p>
+export function SessionAlwaysNote() {
+  return <p className="text-ui-sm text-muted">{sessionAlwaysNote}</p>
 }
 
 /** The line under "Always allow in all my sessions", with the real count of running sessions it covers. */
-function MemberAlwaysNote({ ownChoice }: { ownChoice: boolean }) {
+export function MemberAlwaysNote({ ownChoice }: { ownChoice: boolean }) {
   useLaunchDefaultsRead()
   const sessions = useLaunchDefaults((s) => s.result?.permission_prompts?.sessions)
-  return <p className="text-ui-xs text-muted">{memberAlwaysNote(sessions, ownChoice)}</p>
+  return <p className="text-ui-sm text-muted">{memberAlwaysNote(sessions, ownChoice)}</p>
 }
 
 /** What a read after an always answer verified: whether the session's record landed, and the member setting (undefined when unread or implicit). */
@@ -76,7 +77,7 @@ export function AlwaysAllowChoices({ offer, label, disabled, onAnswer, stacked =
   )
   return (
     <div className={cn('flex min-w-0 flex-col gap-3', className)}>
-      <p className="text-ui-xs text-muted">{stillAsked}</p>
+      <p className="text-ui-sm text-muted">{stillAsked}</p>
       <div role="group" aria-label="Always allow" className={cn('grid min-w-0 gap-3', !stacked && '@min-[36rem]:grid-cols-2')}>
         <div className="flex min-w-0 flex-col items-stretch gap-1.5 @min-[36rem]:items-start">
           {choice('session', 'Always allow in this session')}
@@ -154,12 +155,12 @@ export function AutoAllowStatus({ run }: { run: Run }) {
       {auto ? (
         <p>
           <span className="font-medium">{autoAllowLabel(auto)}</span>
-          <span className="text-muted"> · {source}{auto.source !== 'default' && <> · turned on by {who} <RelativeTime at={auto.set_at} /></>}</span>
+          <span className="text-muted"> / {source}{auto.source !== 'default' && <> / turned on by {who} <RelativeTime at={auto.set_at} /></>}</span>
         </p>
       ) : lostBy !== undefined ? (
         <p>Always allow was turned off: {lostBy} could no longer steer this session.</p>
       ) : (
-        <p>Asks you{follow && <span className="text-muted"> · {followText}</span>}</p>
+        <p>Asks you{follow && <span className="text-muted"> / {followText}</span>}</p>
       )}
       {(auto || offers) && (
         <div className="flex flex-wrap gap-2">
@@ -173,17 +174,17 @@ export function AutoAllowStatus({ run }: { run: Run }) {
         </div>
       )}
       {(turnOn || follow) && holder !== undefined && <p className="text-ui-sm text-muted">{holder} controls this session, so Always allow can be turned on only once they release it.</p>}
-      {offers && turnOn && <p className="text-ui-xs text-muted">Allow in this session also replaces Ask choices in attached subsessions.</p>}
-      {defaults && <p className="text-ui-xs text-muted">Changes affect only future Enhanced tool requests. Pending requests and launch options stay unchanged.</p>}
+      {offers && turnOn && <p className="text-ui-sm text-muted">Allow in this session also replaces Ask choices in attached subsessions.</p>}
+      {defaults && <HowItWorks><p>Changes affect only future Enhanced tool requests. Pending requests and launch options stay unchanged.</p></HowItWorks>}
       {offers && follow && (
-        <p className="text-ui-xs text-muted">
+        <p className="text-ui-sm text-muted">
           {follow.to === 'parent'
             ? "Following it, this session takes its parent session's choice instead of its own."
             : 'Following it, this session stops asking you for tool requests.'}
         </p>
       )}
-      {auto?.from === 'member' && auto.source !== 'default' && auto.set_by === viewer && <p className="text-ui-xs text-muted">Your setting stays on for your other sessions; turn it off for all of them in Settings &gt; Launch.</p>}
-      {auto?.from === 'parent' && <p className="text-ui-xs text-muted">Its parent session stays on; turn it off there to stop it for every session under it.</p>}
+      {auto?.from === 'member' && auto.source !== 'default' && auto.set_by === viewer && <p className="text-ui-sm text-muted">Your setting stays on for your other sessions; turn it off for all of them in Settings &gt; Launch.</p>}
+      {auto?.from === 'parent' && <p className="text-ui-sm text-muted">Its parent session stays on; turn it off there to stop it for every session under it.</p>}
       {error && <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>}
     </div>
   )

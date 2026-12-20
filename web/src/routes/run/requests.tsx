@@ -4,6 +4,7 @@ import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { IconTile } from '@/components/ui/icon-tile'
+import { StatusMark } from '@/components/ui/status-dot'
 import { Clamped, RequestCard, RequestTimeBar } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { Textarea } from '@/components/ui/textarea'
@@ -16,10 +17,13 @@ import { memberNameOr, resolveMember } from '@/lib/member-name'
 import { inputHint, inputTitle, isSudo, sudoOption } from '@/lib/run-requests'
 import type { SessionRequest } from '@/lib/session-types'
 import type { RoomMessage, RunInputRequest } from '@/lib/types'
+import { cn } from '@/lib/utils'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import type { RunNavigation } from '@/routes/run/header'
 import type { RunRoom } from '@/routes/run/room'
-import { SessionRequestCard } from '@/routes/run/session-requests'
+import { plainHeadline, requestHeadline } from '@/routes/run/request-options'
+import { SessionRequestCard, useToolItem } from '@/routes/run/session-requests'
+import { useRunAgent } from '@/routes/run/agent-context'
 import { useStore } from '@/store'
 import { agentMailVia, heldFor, queuedSteers, sentVia, unansweredQuestions } from '@/store/collaboration'
 import { useSelf, useStale } from '@/store/hooks'
@@ -170,10 +174,28 @@ function SudoCard({ run, request }: { run: RunRecord; request: RunInputRequest }
                   {mayDeny && <RequestActions><RequestAction label="Deny" onClick={() => void decide(false)} /></RequestActions>}
                 </>
               )}
-          {error && <p role="alert" className="text-ui-sm text-state-failed">{error}</p>}
+          {error && <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>}
         </RequestFooter>
       )}
     />
+  )
+}
+
+/** Where Chat docks the session's requests under its log: what the first asks, and a press that goes to it. */
+function DockedRequests({ run, requests, onShow }: { run: RunRecord; requests: SessionRequest[]; onShow: () => void }) {
+  const request = requests[0]!
+  const agentName = useRunAgent()?.agentName ?? 'The agent'
+  const { item, subagent } = useToolItem(run.id, request.tool_call_id)
+  const call = item?.tool_call
+  return (
+    <Button variant="ghost" className="h-auto w-full items-start coarse:h-auto justify-start gap-3 rounded-card px-3 py-2.5 text-left font-normal whitespace-normal shadow-card" onClick={onShow}>
+      <IconTile aria-hidden className="size-8 bg-state-needs-you-soft"><StatusMark tone="needs-you" /></IconTile>
+      <span className="flex min-w-0 flex-col">
+        <span className="line-clamp-2 font-medium break-words text-text">{plainHeadline(requestHeadline(request, call, subagent ?? agentName))}</span>
+        {request.title && <span className={cn('line-clamp-2 text-ui-sm break-words text-text', call?.tool_kind === 'execute' && 'font-code break-all')}>{request.title}</span>}
+        <span className="text-ui-sm text-muted">{requests.length === 1 ? '1 request' : `${requests.length} requests`}, shown below the timeline</span>
+      </span>
+    </Button>
   )
 }
 
@@ -202,9 +224,7 @@ export function NeedsYouCards({ run, agent, room, nav, docked }: {
     <div className="flex flex-col gap-2">
       {sudo.map((request) => <SudoCard key={request.id} run={run} request={request} />)}
       {docked && sessionRequests.length > 0 ? (
-        <Button variant="link" size="sm" className="self-start" onClick={nav.focusRequest}>
-          {sessionRequests.length === 1 ? '1 request' : `${sessionRequests.length} requests`}, shown below the timeline
-        </Button>
+        <DockedRequests run={run} requests={sessionRequests} onShow={nav.focusRequest} />
       ) : sessionRequests.map((request) => (
         <SessionRequestCard key={request.id} id={requestCardID.input(request.id)} run={run} request={request} agent={agent} />
       ))}

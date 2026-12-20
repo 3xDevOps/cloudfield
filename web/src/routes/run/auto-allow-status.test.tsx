@@ -57,6 +57,7 @@ describe('a session Always allow covers', () => {
     expect(screen.getByText('Asks you')).toBeDefined()
     expect(screen.queryByText('Always allow on')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Follow my setting' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'How it works' }))
     expect(screen.getByText(/only future Enhanced tool requests/)).toBeDefined()
     await userEvent.click(screen.getByRole('button', { name: 'Allow in this session' }))
     expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'on', was)
@@ -67,7 +68,7 @@ describe('a session Always allow covers', () => {
     vi.mocked(api.runAutoAllowSet).mockResolvedValue(off)
     render(<AutoAllowStatus run={on()} />)
     expect(screen.getByText('Always allow on')).toBeDefined()
-    expect(screen.getByText(/set on this session · turned on by Bob/)).toBeDefined()
+    expect(screen.getByText(/set on this session \/ turned on by Bob/)).toBeDefined()
     await userEvent.click(screen.getByRole('button', { name: 'Turn off in this session' }))
     expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'off', 'on')
     await waitFor(() => expect(useStore.getState().runs.run_1?.auto_allow).toBeUndefined())
@@ -75,7 +76,7 @@ describe('a session Always allow covers', () => {
 
   it('names the owner\'s setting and its parent session', () => {
     const { rerender } = render(<AutoAllowStatus run={on({ from: 'member', set_by: alice.id })} />)
-    expect(screen.getByText(/from your setting · turned on by you/)).toBeDefined()
+    expect(screen.getByText(/from your setting \/ turned on by you/)).toBeDefined()
     expect(screen.getByText(/Your setting stays on for your other sessions/)).toBeDefined()
     rerender(<AutoAllowStatus run={on({ from: 'parent' })} />)
     expect(screen.getByText(/inherited from its parent session/)).toBeDefined()

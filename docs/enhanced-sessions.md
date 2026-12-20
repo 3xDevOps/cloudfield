@@ -661,17 +661,21 @@ refuses `bypassPermissions` when its settings or managed policy set
 - The card names what the agent wants ("Claude Code wants to run a command")
   and shows the command, or the files it changes with their diffs.
 - When a tool call's options have distinct kinds, among them allow once and
-  allow always, **How long** chooses between **Just once** (the default) and
-  **Agent's own rule**, the agent's rule for requests like this one, and the
-  allow button, named as the agent names it, answers with that option, beside
-  reject once if offered. Other option sets keep the agent's own buttons,
-  allow once filled.
-- Under the answers, a request Always allow can answer offers Cloudfield's own
-  **Always allow in this session** and, on a session you launched and own,
-  **Always allow in all my sessions** ([Always allow](#always-allow)).
-- Keys `1` to `4` pick an option while the card has focus, shown on each
-  button, and `1` never picks an allow-always option. The Always allow
-  buttons have no key.
+  allow always, **How long** chooses between **Just once** (the default),
+  **Agent's own rule**, the agent's rule for requests like this one, and, on a
+  request Always allow can answer, **This session** and, on a session you
+  launched and own, **All my sessions** ([Always allow](#always-allow)). A line
+  under it says what the chosen one does. The allow button takes the choice's
+  name: the agent's own words for its two, **Always allow in this session** or
+  **Always allow in all my sessions** for Cloudfield's. Reject once sits
+  beside it if offered.
+- Other option sets keep the agent's own buttons, allow once filled, and a
+  request Always allow can answer offers **Always allow in this session** and,
+  on a session you launched and own, **Always allow in all my sessions** under
+  them.
+- Keys `1` to `4` pick an answer shown on the card while it has focus, the
+  number on each button, and `1` never picks an allow-always option. The
+  Always allow answers have no key.
 - A form question shows its fields. A link request shows the URL with **Copy
   link** and **Open**.
 - An answered request stays in the timeline as one line, such as "Allowed once

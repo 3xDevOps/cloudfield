@@ -4,6 +4,7 @@ import { Ellipsis, LoaderCircle, User } from '@/components/icons'
 import { RunCommandConfirmation } from '@/components/run-command-confirmation'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
 import { handoffCommands, runCommands, useCommandRunner } from '@/lib/commands'
 import type { Command, RunCommandContext } from '@/lib/commands'
@@ -231,7 +232,7 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
       {asking?.confirm && (
         <RunCommandConfirmation
           run={run}
-          confirmation={asking.confirm}
+          command={{ ...asking, confirm: asking.confirm }}
           onConfirm={() => start(asking)}
           onClose={() => setAsking(null)}
           onCloseAutoFocus={restoreFocus}
@@ -241,29 +242,28 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
       {handoff && (
         <Dialog open onOpenChange={() => setHandoff(false)}>
           <DialogContent onCloseAutoFocus={restoreFocus}>
-            <DialogHeader>
+            <DialogHeader icon={<User />}>
               <DialogTitle>Hand off this session</DialogTitle>
-              <DialogDescription>
-                Whoever you pick owns &quot;{runLabel(run)}&quot; from here on.
-              </DialogDescription>
+              <p className="truncate text-ui font-medium text-text" title={runLabel(run)}>{runLabel(run)}</p>
+              <DialogDescription>Whoever you pick owns it from here on.</DialogDescription>
             </DialogHeader>
-            <div className="flex flex-col items-stretch gap-1">
+            <InsetList aria-label="Hand off to">
               {handoffs.map((command) => (
-                <Button
+                <InsetListItem
                   key={command.id}
-                  variant="secondary"
                   aria-disabled={running !== null || undefined}
-                  onClick={() => {
+                  className="min-h-10 py-2 text-ui"
+                  onOpen={() => {
                     if (inFlight.current) return
                     setHandoff(false)
                     start(command)
                   }}
                 >
-                  <command.Icon aria-hidden />
-                  {command.label}
-                </Button>
+                  <command.Icon aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
+                  <span className="min-w-0 truncate">{command.label}</span>
+                </InsetListItem>
               ))}
-            </div>
+            </InsetList>
           </DialogContent>
         </Dialog>
       )}

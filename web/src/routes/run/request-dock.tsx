@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { requestLift } from '@/components/ui/request-card'
 import { glideHeight } from '@/lib/flip'
 import { prefersReducedMotion } from '@/lib/hooks'
 import { type Motion, play, playEntrance } from '@/lib/motion'
@@ -112,11 +113,12 @@ export function RequestDock({ run, requests, caughtUp, agent, className }: {
   return (
     <>
       {note}
-      <div ref={box} className={cn('max-h-[50dvh] overflow-y-auto rounded-panel border border-seam bg-raised', className)}>
+      {/* The box scrolls a long card and carries its ring, so the ring stays whole while the card scrolls under it. */}
+      <div ref={box} className={cn('max-h-[50dvh] overflow-y-auto rounded-card bg-canvas', requestLift, className)}>
         <div ref={content} key={request.id} inert={leaving || undefined}>
           <SessionRequestCard
             id={dockedRequestID(run.id)}
-            className="rounded-none border-0"
+            className="rounded-none shadow-none"
             run={run}
             request={request}
             agent={agent}

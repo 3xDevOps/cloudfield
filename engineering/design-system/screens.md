@@ -92,11 +92,17 @@ decision; both read the same session.
 
 The session's facts and rarer actions. Minimum 300px wide; `⌘.` opens and closes it.
 
-- Label and value [rows](surfaces.md#rows-and-lists), labels 124px wide (84px under a 300px panel): Status (badge and
-  sentence), Owner, Agent, Permission prompts, Sandbox ("3.1 of 20 GB").
-- **Branch:** the name in code font with Copy, "From main at f9ff3671", Pull branch, Open in editor…, then the pull
-  request row ("No pull request yet" with Open pull request, or the PR and its checks).
-- **Notes** for people, **Subsessions**, **Agent messages**, **Side questions**; **More** folds the rest.
+- **Needs you** first, while the session waits on someone: its request cards, a condition card (Conversation not
+  restored, with the real error in a code well) or, while the chat's dock shows the session's requests, one card that
+  names the first and goes to it ("1 request, shown below the timeline").
+- Label and value [rows](surfaces.md#rows-and-lists) in `text-ui`, labels 124px wide (84px under a 300px panel):
+  Status (badge and sentence), Owner, Agent (its logo, then agent / mode), Permission prompts, Sandbox and its size,
+  then the account and login, who controls and who watches, Linear, Created, Changed, the last reason and the task.
+  Nothing here folds: who pays, which login and the current state stay on the surface
+  ([wording.md](wording.md#never-fold)).
+- Then sections divided by `--seam` lines, each under a `text-ui` 500 title: **Waiting until**, **Branch and pull
+  requests** (the branch in a code well that copies it, base, starting commit, the pull requests and their checks),
+  **Subsessions**, **Agent messages**, **Notes** for people, and **Context**.
 
 ### Changes
 
