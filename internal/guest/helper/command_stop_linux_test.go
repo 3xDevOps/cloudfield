@@ -48,6 +48,15 @@ func pidGroup(owner *slot, file string) *commandGroup {
 	}
 }
 
+// commandRuns numbers the IDs of these tests' processes. The package's
+// tests share one process table, which keeps a used ID, and a test can run
+// more than once in a process.
+var commandRuns atomic.Uint64
+
+func commandID(t *testing.T, name string) string {
+	return t.Name() + "/" + name + "/" + strconv.FormatUint(commandRuns.Add(1), 10)
+}
+
 // startCommand starts a shell in the test's process table that writes its
 // PID to the file pid of its working directory and runs script. With an
 // owner it is that helper's command in a group of its own. It returns once
@@ -57,7 +66,7 @@ func startCommand(t *testing.T, id string, owner *slot, script string) (*process
 	startReaper.Do(func() { go reapForever(testProcs) })
 	dir := t.TempDir()
 	spec := spawnSpec{ProcessSpec: guest.ProcessSpec{
-		ID: t.Name() + "/" + id, User: self, Dir: dir, Argv: []string{"sh", "-c", "echo $$ > pid; " + script}, Env: []string{"PATH=" + os.Getenv("PATH")},
+		ID: commandID(t, id), User: self, Dir: dir, Argv: []string{"sh", "-c", "echo $$ > pid; " + script}, Env: []string{"PATH=" + os.Getenv("PATH")},
 	}}
 	if owner != nil {
 		spec.owner, spec.group = owner, pidGroup(owner, filepath.Join(dir, "pid"))
@@ -138,7 +147,7 @@ func TestAStopEndsEveryProcessOfItsCommand(t *testing.T) {
 // A stop that arrives before the spawn it names leaves the ID used, so
 // that spawn starts nothing.
 func TestAStopBeforeItsSpawnLeavesNothingToStart(t *testing.T) {
-	owner, id := &slot{}, t.Name()+"/late"
+	owner, id := &slot{}, commandID(t, "late")
 	if err := testProcs.stop(t.Context(), owner, id); err != nil {
 		t.Fatalf("stop of a command the guest has not seen: %v", err)
 	}
@@ -178,7 +187,7 @@ func TestASpawnWhoseCallerLeftStartsNothing(t *testing.T) {
 	svc.helpers = table
 	left, cancel := context.WithCancel(t.Context())
 	cancel()
-	command := &guestpb.Process{Id: t.Name() + "/left", Argv: []string{"true"}, Helper: start.GetHelper(), OwnGroup: true}
+	command := &guestpb.Process{Id: commandID(t, "left"), Argv: []string{"true"}, Helper: start.GetHelper(), OwnGroup: true}
 	if _, err = svc.Spawn(left, &guestpb.SpawnRequest{Process: command}); status.Code(err) != codes.Canceled {
 		t.Fatalf("the spawn whose caller left = %v, want it refused as cancelled", err)
 	}
@@ -197,7 +206,7 @@ func TestASpawnWhoseCallerLeftStartsNothing(t *testing.T) {
 func heldCommand(t *testing.T, owner *slot, group func(dir string) *commandGroup) (id, dir string, pid int, spawned chan error) {
 	t.Helper()
 	startReaper.Do(func() { go reapForever(testProcs) })
-	id, dir = t.Name()+"/held", t.TempDir()
+	id, dir = commandID(t, "held"), t.TempDir()
 	if err := unix.Mkfifo(filepath.Join(dir, startGate), 0o600); err != nil {
 		t.Fatal(err)
 	}
