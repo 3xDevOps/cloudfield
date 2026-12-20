@@ -1729,10 +1729,10 @@ attaches the image to a free loop device with `LOOP_CONFIGURE` and
 program. The device detaches itself when the last holder lets go: at the
 unmount, or when a server that dies before the mount closes its descriptors.
 A kernel built without `CONFIG_BLK_DEV_WRITE_MOUNTED`, the guest kernel
-among them, refuses to mount a device someone holds open for writing, and a loop device
-is writable only when attached through a writable open; a second, read-only
-open keeps the device attached while the writable one closes before the
-mount. A fill that fails, or whose processes keep the filesystem busy,
+among them, refuses to mount a device someone holds open for writing, and a
+loop device is writable only when attached through a writable open; a
+second, read-only open keeps the device attached while the writable one
+closes before the mount. A fill that fails, or whose processes keep the filesystem busy,
 fails the build: the filesystem is unmounted, or detached lazily, before
 the work directory goes. Opening the image store detaches whatever is still
 mounted at `<data dir>/vm/images/tmp/*/mnt`, which a server stopped
