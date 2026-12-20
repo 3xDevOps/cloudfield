@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -43,8 +44,9 @@ func (d *diskSizes) read(context.Context) (map[domain.RunID]runtime.DiskParts, t
 type budget struct{ limit, used int64 }
 
 // limitRuntime records the build cache trims and the disk budgets asked of
-// it. A sandbox in old has a guest that predates disk budgets, and one in
-// answer has its guest answer as that function does.
+// it. A sandbox in old has a guest that predates disk budgets, one in
+// answer has its guest answer as that function does, and onPause runs as a
+// sandbox is paused.
 type limitRuntime struct {
 	*fakeRuntime
 	mu      sync.Mutex
@@ -52,6 +54,17 @@ type limitRuntime struct {
 	budgets map[runtime.ID][]budget
 	old     map[runtime.ID]bool
 	answer  map[runtime.ID]func(context.Context) error
+	onPause func(runtime.ID)
+}
+
+func (r *limitRuntime) Pause(ctx context.Context, id runtime.ID) error {
+	r.mu.Lock()
+	hook := r.onPause
+	r.mu.Unlock()
+	if hook != nil {
+		hook(id)
+	}
+	return r.fakeRuntime.Pause(ctx, id)
 }
 
 func (r *limitRuntime) TrimCache(_ context.Context, id runtime.ID, keep int64) error {
@@ -630,8 +643,8 @@ func TestARestartToldNothingBeforeTheGuestAnswered(t *testing.T) {
 }
 
 // The end of a session lifts its sandbox's disk budget once its agent
-// stopped and before it commits the work, and the guard tells it none
-// after that.
+// stopped and its sandbox froze, before it commits the work, and the guard
+// tells it none after that.
 func TestTheBudgetIsLiftedBeforeTheEndCommits(t *testing.T) {
 	t.Parallel()
 	e, sizes, rt, _ := diskEnv(t)
@@ -639,16 +652,18 @@ func TestTheBudgetIsLiftedBeforeTheEndCommits(t *testing.T) {
 	cid := e.cid(t, run.ID)
 	fillToLimit(t, e, sizes, run.ID)
 	atStop, atCommit := make(chan []budget, 1), make(chan []budget, 1)
-	e.git.mu.Lock()
-	e.git.vm = true
-	e.git.stopWatchHook = func(stopped domain.RunID) {
-		if stopped == run.ID {
+	rt.mu.Lock()
+	rt.onPause = func(paused runtime.ID) {
+		if paused == cid {
 			select {
 			case atStop <- rt.budgetsOf(cid):
 			default:
 			}
 		}
 	}
+	rt.mu.Unlock()
+	e.git.mu.Lock()
+	e.git.vm = true
 	e.git.commitHook = func(committed domain.RunID, _ string) {
 		if committed == run.ID {
 			select {
@@ -667,10 +682,10 @@ func TestTheBudgetIsLiftedBeforeTheEndCommits(t *testing.T) {
 	select {
 	case told := <-atStop:
 		if !slices.Equal(told, want[:2]) {
-			t.Fatalf("budgets as the agent stopped %v; want %v, the limit still held", told, want[:2])
+			t.Fatalf("budgets as the sandbox froze once its agent stopped %v; want %v, the limit still held", told, want[:2])
 		}
 	default:
-		t.Fatal("the end stopped no diff watch")
+		t.Fatal("the end froze no sandbox")
 	}
 	select {
 	case told := <-atCommit:
@@ -927,6 +942,26 @@ func TestANewMeasureIsNotASleepChange(t *testing.T) {
 			}
 		case <-deadline:
 			t.Fatal("no run.sleep event carried the sandbox's size")
+		}
+	}
+}
+
+// Only a launch whose writes fail at a disk limit, a runtime's with disk
+// budgets on a server with a limit, is told of the limit on its card.
+func TestOnlyALaunchHeldToADiskLimitIsToldOfIt(t *testing.T) {
+	t.Parallel()
+	held, _, _, _ := diskEnv(t)
+	unlimited, _, _, _ := diskEnv(t)
+	unlimited.sched.cfg.RunDiskBytes = -1
+	container := newTestEnv(t, nil)
+	for _, c := range []struct {
+		name string
+		e    *testEnv
+		want bool
+	}{{"held", held, true}, {"no limit", unlimited, false}, {"no disk budgets", container, false}} {
+		card := coordhooks.RoleCard(c.e.sched.runGuide(t.Context(), "", false, true, "", ""))
+		if got := strings.Contains(card, coordhooks.DiskLine); got != c.want {
+			t.Errorf("%s: the launch card has the disk line = %v, want %v:\n%s", c.name, got, c.want, card)
 		}
 	}
 }
