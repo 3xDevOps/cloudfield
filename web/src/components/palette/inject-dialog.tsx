@@ -12,6 +12,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  stickyFooterClass,
 } from '@/components/ui/dialog'
 import { FormField } from '@/components/ui/form-field'
 import { Textarea } from '@/components/ui/textarea'
@@ -118,7 +119,7 @@ export function InjectDialog() {
           </FormField>
           {error && <Callout role="alert" tone="failed">{error}</Callout>}
         </form>
-        <DialogFooter>
+        <DialogFooter className={stickyFooterClass}>
           <Button variant="secondary" onClick={close}>
             Cancel
           </Button>

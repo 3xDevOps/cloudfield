@@ -10,6 +10,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  stickyFooterClass,
 } from '@/components/ui/dialog'
 import { FormField } from '@/components/ui/form-field'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
@@ -153,7 +154,7 @@ export function ForwardDialog() {
             )}
           </section>
         </form>
-        <DialogFooter>
+        <DialogFooter className={stickyFooterClass}>
           <Button variant="secondary" onClick={close}>
             Close
           </Button>

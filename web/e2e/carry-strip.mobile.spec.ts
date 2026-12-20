@@ -44,7 +44,7 @@ for (const width of [360, 430]) {
     const { url } = await plantCarried(page, aether, { mode: 'confined', mark: 'carried', version: 1, liftable: true, subsessions: 2, paused: true, paused_by: ['own'] })
     await page.goto(url)
     const bar = strip(page)
-    await expect(bar.getByText(`${lines.paused}: it answers nothing · cannot merge · with 2 subsessions`)).toBeVisible()
+    await expect(bar.getByText(`${lines.paused}: it answers nothing / cannot merge / with 2 subsessions`)).toBeVisible()
     await expect(bar.getByText('Resume it with cloudfield grant resume')).toBeVisible()
     for (const button of await bar.getByRole('button').all()) await expect(button).toBeInViewport()
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
@@ -59,7 +59,7 @@ for (const width of [360, 430]) {
       { mode: 'confined', mark: 'carried', version: 1, liftable: true, paused: true, paused_by: ['own', 'workspace', 'server'], paused_workspace: 'shop' })
     await page.goto(url)
     const bar = strip(page)
-    await expect(bar.getByText(`${lines.paused}: it answers nothing · cannot merge`)).toBeVisible()
+    await expect(bar.getByText(`${lines.paused}: it answers nothing / cannot merge`)).toBeVisible()
     for (const text of ['Resume it with cloudfield grant resume', 'A workspace admin resumes them with cloudfield grant resume --workspace shop',
       'A super admin resumes them with cloudfield grant resume --server']) {
       await expect(bar.getByText(text)).toBeVisible()
@@ -69,17 +69,17 @@ for (const width of [360, 430]) {
 
     plant.carry = { ...plant.carry!, paused_by: ['workspace'] }
     await page.reload()
-    await expect(bar.getByText(`${lines.pausedWorkspace}: it answers nothing · cannot merge`)).toBeVisible()
+    await expect(bar.getByText(`${lines.pausedWorkspace}: it answers nothing / cannot merge`)).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`carry-strip-paused-workspace-${width}.png`), animations: 'disabled' })
 
     plant.carry = { ...plant.carry!, paused_by: ['server'], paused_workspace: undefined }
     await page.reload()
-    await expect(bar.getByText(`${lines.pausedServer}: it answers nothing · cannot merge`)).toBeVisible()
+    await expect(bar.getByText(`${lines.pausedServer}: it answers nothing / cannot merge`)).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`carry-strip-paused-server-${width}.png`), animations: 'disabled' })
 
     plant.carry = { mode: 'fallback', reason: 'a repository uses Git LFS', mark: 'carried', version: 1, unconfined: true }
     await page.reload()
-    await expect(bar.getByText(`${lines.unconfined} · a repository uses Git LFS`)).toBeVisible()
+    await expect(bar.getByText(`${lines.unconfined} / a repository uses Git LFS`)).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
     await page.screenshot({ path: testInfo.outputPath(`carry-strip-unconfined-${width}.png`), animations: 'disabled' })
 

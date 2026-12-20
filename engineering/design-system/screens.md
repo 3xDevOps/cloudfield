@@ -181,10 +181,10 @@ The diff, read and commented on before it is published. Minimum 360px wide.
   sticky header. Over 100 files or 1500 lines the list is virtualised. Empty says what it compares against; loading
   is a file card's skeleton.
 - **Git card:** a [card](surfaces.md#cards) above the toolbar: the pull request's title and number with its state mark
-  and word, or the branch in code font; the commit graph, 28px a commit, own commits and their lane in `--text`,
-  upstream ones in `--icon-faint`, a conflicted commit with a failed tag; the checks as 24px chips with their status
+  and word, or the branch in code font; the commit graph, 28px a commit, own commits in `--text` and their lane
+  in `--text-muted`, upstream ones in `--icon-faint`, a conflicted commit with a failed tag; the checks as 24px chips with their status
   mark, Fix with the Assistant beside a failed one; reviews, with review comments in a well behind a fold; merge
-  readiness; each error a failed callout; then the status line ("3 ahead, 1 behind main / 4 of 5 checks passed") and
+  readiness; each error a failed callout; then the status line ("4 of 5 checks passed / 3 ahead, 1 behind main") and
   its one action. In the session tree it is compact: the head row, Show 5 commits, and one line of checks.
 - **Comments:** hover a line for `+`, Comment with `⌘Enter`. The review tray ("3 comments") floats at the foot of the
   list with Discard and **Send to agent**, which takes the ink while comments wait; once sent it holds the receipt and

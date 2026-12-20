@@ -70,7 +70,7 @@ export function Participants({ from, to, label }: { from: string; to: string; la
 export const messageGrid = 'grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2.5 gap-y-1 text-ui'
 export const messageHeader = 'flex min-h-6 min-w-0 flex-wrap items-center gap-x-3'
 export const messageParticipants = 'max-w-full min-w-0 flex-[1_0_auto]'
-export const messageMeta = 'ml-auto flex shrink-0 items-center gap-1.5 text-ui-sm text-muted tabular-nums max-sm:ml-0 max-sm:basis-full'
+export const messageMeta = 'flex shrink-0 items-center gap-1.5 text-ui-sm text-muted tabular-nums max-sm:basis-full'
 
 export const MessageRow = memo(function MessageRow({
   message,

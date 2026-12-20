@@ -249,7 +249,6 @@ const sizeLabel = { desktop: 'Desktop', phone: 'Phone', compare: 'Compare' }
 /** A refusal takes focus when it appears, as the control that was pressed may have gone. */
 const focusOnShow = (node: HTMLElement | null) => node?.focus()
 
-
 function OptionTile({ runID, choice, picked, recommended }: { runID: string; choice: Choice; picked: boolean; recommended: boolean }) {
   const all = [...choice.pictures.desktop, ...choice.pictures.phone]
   const thumb = all.find((picture) => !picture.expired) ?? all[0]
@@ -272,12 +271,15 @@ function OptionTile({ runID, choice, picked, recommended }: { runID: string; cho
           {thumb && <Picture runID={runID} picture={thumb} thumbnail />}
         </span>
       )}
-      <span className="flex min-w-0 flex-col items-start gap-1">
-        <span className="break-words"><span className="text-muted">{choice.letter}</span> <span className="text-text">{choice.label}</span></span>
+      <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
+        <span className="self-stretch break-words">
+          {/* Floated, so only the first line makes room for it, and only on the chosen card. */}
+          <Check aria-hidden className="float-right mt-0.75 ml-1.5 hidden size-3.5 text-text group-data-[state=checked]:block" />
+          <span className="text-muted">{choice.letter}</span> <span className="text-text">{choice.label}</span>
+        </span>
         {picked && <Badge>Agent’s pick</Badge>}
         {recommended && <AssistantPick />}
       </span>
-      <Check aria-hidden className="mt-0.5 ml-auto size-3.5 shrink-0 self-start text-text opacity-0 group-data-[state=checked]:opacity-100" />
     </RadioPillsItem>
   )
 }
@@ -376,7 +378,6 @@ function ZoomButton({ runID, choice, viewport, picture, sized }: { runID: string
           size="icon"
           label={sized ? `Zoom ${choice.label}, ${sizeLabel[viewport]}` : `Zoom ${choice.label}`}
           ref={opener}
-         
           onClick={() => {
             setOpens(opens + 1)
             setZoomed(true)
