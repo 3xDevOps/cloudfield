@@ -288,8 +288,8 @@ Maximum widths of content columns:
 | A help line under a heading | 580px |
 
 - **One page column.** Every page with a title, other than Settings, sits in the same centred 1040px column
-  (`PageBody`, `max-w-260`) with 24px of side padding and symmetric scrollbar gutters, its title at the column's left
-  edge. The title therefore starts at the same place on every page at a given window width; a page's lists, tables,
+  (`PageBody`, `max-w-260`) with 24px of side padding and, from 768px wide, symmetric scrollbar gutters (a phone keeps
+  its content on the edges its bars and action rows use), its title at the column's left edge. The title therefore starts at the same place on every page at a given window width; a page's lists, tables,
   cards and tiles fill that column rather than setting a width of their own; template cards run three to a row at
   most. Memory's map drops the cap and fills the panel.
 

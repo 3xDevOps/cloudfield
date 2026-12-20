@@ -406,7 +406,7 @@ function AgentsPage({ client }: { client: Api }) {
               )}
             </>}
       />
-      <div ref={scroll} className="@container/agents min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+      <div ref={scroll} className="@container/agents min-h-0 flex-1 overflow-y-auto md:[scrollbar-gutter:stable_both-edges]">
         {screen ? (
           <PageBody className="gap-6">
             {screen === githubScreen ? (

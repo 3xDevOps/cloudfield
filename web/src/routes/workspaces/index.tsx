@@ -122,7 +122,7 @@ export function WorkspacesRoute({ client = api }: RouteProps & { client?: Api })
           </Button>
         )}
       />
-      <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+      <div className="min-h-0 flex-1 overflow-y-auto md:[scrollbar-gutter:stable_both-edges]">
         <PageBody className="@container gap-6 md:pt-12">
           <div className="flex min-w-0 flex-col gap-1.5">
             <p aria-hidden className="text-page-title text-text max-md:hidden">Manage workspaces</p>

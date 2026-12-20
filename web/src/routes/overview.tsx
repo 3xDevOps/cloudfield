@@ -19,7 +19,7 @@ function Overview() {
   return (
     <div className="flex h-full min-w-0 flex-col">
       <ViewHeader title="All workspaces" />
-      <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+      <div className="min-h-0 flex-1 overflow-y-auto md:[scrollbar-gutter:stable_both-edges]">
         <PageBody className="gap-4 md:pt-12">
           <div className="flex min-w-0 flex-col gap-1.5 pb-2">
             <p aria-hidden className="text-page-title text-text max-md:hidden">All workspaces</p>

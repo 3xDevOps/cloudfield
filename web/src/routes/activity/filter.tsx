@@ -102,7 +102,7 @@ export interface FilterField {
 export function ActivityHead({ children }: { children: ReactNode }) {
   return (
     // The same gutters as the feed under it, so the title lines up with every other page's.
-    <div className="shrink-0 overflow-hidden [scrollbar-gutter:stable_both-edges]">
+    <div className="shrink-0 md:overflow-hidden md:[scrollbar-gutter:stable_both-edges]">
       <div className="mx-auto flex w-full max-w-260 min-w-0 flex-col gap-4 px-4 pt-3 pb-3 sm:px-6 md:pt-12">
         <p aria-hidden className="text-page-title text-text max-md:hidden">Activity</p>
         <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-2">{children}</div>

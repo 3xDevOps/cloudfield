@@ -375,7 +375,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   return (
     <div className="@container/page flex h-full min-w-0 flex-col">
       <ViewHeader title="Memory" parents={workspaceCrumb ? [workspaceCrumb] : undefined} titleAdornment={views || undefined} actions={actions || undefined} />
-      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto pb-[var(--keyboard-inset,0px)] [scrollbar-gutter:stable_both-edges]">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto pb-[var(--keyboard-inset,0px)] md:[scrollbar-gutter:stable_both-edges]">
         <Column wide={view === 'map'}>
           {/* A phone drops the crumbs, so the workspace switch moves into the page. */}
           {mobile && workspace && workspaces.length > 1 && workspaceSelect('mb-3 w-auto max-w-full self-start')}
