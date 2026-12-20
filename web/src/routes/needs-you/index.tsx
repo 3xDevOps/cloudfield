@@ -29,14 +29,14 @@ import { useDelayed } from '@/lib/hooks'
 import { redirectRoute } from '@/lib/url-state'
 import { useCanResume } from '@/lib/resume'
 import { memberName } from '@/lib/member-name'
-import { needsYouConditions, openAction, outcomeHeld, plainNeedsInputAction, replyAnswers, replyRefused, stallInReason, stallOf, type PrimaryAction } from '@/lib/needs-you'
+import { needsYouConditions, openAction, plainNeedsInputAction, replyAnswers, replyRefused, stallInReason, stallOf, type PrimaryAction } from '@/lib/needs-you'
 import { groupOf, presentRun } from '@/lib/status'
 import type { AttentionItem, RoomPostResult, RunInputRespondResult } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { noLongerAnswers, ResumeButton, targetRoute, useRowResume } from '@/routes/board/card-action'
 import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
-import { LeadLine } from '@/routes/needs-you/lead-line'
+import { leadLine } from '@/routes/needs-you/lead-line'
 import { asking, finished, freshAttention, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
 import { pinnedActions } from '@/components/focus/decision'
 import { decisionGroupOf, decisionGroups, isDecision, type DecisionGroup } from '@/components/focus/decisions'
@@ -553,17 +553,16 @@ function AttentionCard({ item, focus }: { item: AttentionItem; focus?: object })
             <span className="line-clamp-2">{item.title}</span>
           </Button>
         )}
+        lineage={leadLine(run)}
         meta={!start && item.since && <RelativeTime at={item.since} compact />}
         description={start ? (
           <>
-            <LeadLine run={run} />
             <span className="text-text">Start request</span>
             {item.since && <span className="text-muted"> · Waiting <RelativeTime at={item.since} compact /></span>}
             {item.request?.carry_question ? <StartParts request={item.request} /> : detail && <p className="mt-1.5 break-words text-text">{detail}</p>}
           </>
         ) : (
           <>
-            <LeadLine run={run} />
             {item.kind === 'checkout-kept' ? (
               <KeptCheckouts checkouts={checkouts?.length ? checkouts : [{ branch: '', error: reason.replace(/^Checkout kept for branch [^:]+: /, ''), note: '' }]} />
             ) : (
@@ -676,7 +675,7 @@ function WentAhead(props: React.ComponentProps<typeof AskCard>) {
 function DecisionCard({ group }: { group: DecisionGroup }) {
   const navigate = useStore((s) => s.navigate)
   const run = useStore((s) => s.runs[group.item.run_id])
-  return <DecisionGroupCard group={group} onOpen={(question) => navigate('needs-you', { question })} description={run && outcomeHeld(run) && <LeadLine run={run} />} />
+  return <DecisionGroupCard group={group} onOpen={(question) => navigate('needs-you', { question })} lineage={leadLine(run)} />
 }
 
 /** A phone's shell keeps the list in step; a wider window reached by link does it here. */
