@@ -54,24 +54,6 @@ func TestKVMHelperEgressRun(t *testing.T) {
 		t.Fatalf("the second subsession's slot = %+v, want placed", slot)
 	}
 
-	addresses := map[domain.RunID]netip.Addr{}
-	for _, run := range []domain.RunID{child.ID, second.ID} {
-		addr, addrErr := vms.HelperAddress(ctx, parent.ID, run)
-		if addrErr != nil || !addr.IsValid() {
-			t.Fatalf("address of %s = %s, %v", run, addr, addrErr)
-		}
-		if key, keyErr := vms.EgressCreationKey(ctx, addr); keyErr != nil || key != string(run) {
-			t.Errorf("%s names %q, %v; want the subsession %s", addr, key, keyErr, run)
-		}
-		if route := kvmRouted(t, addr); route == "" {
-			t.Errorf("the host has no route to %s", addr)
-		}
-		addresses[run] = addr
-	}
-	if addresses[child.ID] == addresses[second.ID] {
-		t.Fatalf("both subsessions send from %s", addresses[child.ID])
-	}
-
 	env, err := e.cfg.Egress.Prepare(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -117,6 +99,25 @@ func TestKVMHelperEgressRun(t *testing.T) {
 	if _, parseErr := netip.ParseAddr(vmAddress); parseErr != nil {
 		t.Fatalf("the session sent from %q: %v", vmAddress, parseErr)
 	}
+	// HelperAddress routes the address it answers, so it is asked only
+	// after the requests above, whose notes took the routes of the starts.
+	addresses := map[domain.RunID]netip.Addr{}
+	for _, run := range []domain.RunID{child.ID, second.ID} {
+		addr, addrErr := vms.HelperAddress(ctx, parent.ID, run)
+		if addrErr != nil || !addr.IsValid() {
+			t.Fatalf("address of %s = %s, %v", run, addr, addrErr)
+		}
+		if key, keyErr := vms.EgressCreationKey(ctx, addr); keyErr != nil || key != string(run) {
+			t.Errorf("%s names %q, %v; want the subsession %s", addr, key, keyErr, run)
+		}
+		if route := kvmRouted(t, addr); route == "" {
+			t.Errorf("the host has no route to %s", addr)
+		}
+		addresses[run] = addr
+	}
+	if addresses[child.ID] == addresses[second.ID] {
+		t.Fatalf("both subsessions send from %s", addresses[child.ID])
+	}
 	// IP_FREEBIND, option 15, lets a process without a capability bind an
 	// address its network namespace does not hold. The script prints the
 	// proxy's status line, or why it got none.
@@ -156,6 +157,12 @@ except OSError as e:
 		if err = e.sched.Kill(ctx, run, e.member.ID); err != nil {
 			t.Fatalf("end subsession %s: %v", run, err)
 		}
+		// A Kill may answer before the end is through.
+		waitFor(t, "subsession "+string(run)+" to read ended", func() bool {
+			e.sched.drainOne(ctx)
+			got, getErr := e.db.GetRun(ctx, run)
+			return getErr == nil && got.Status.Terminal()
+		})
 		addr := addresses[run]
 		if key, keyErr := vms.EgressCreationKey(ctx, addr); !errors.Is(keyErr, runtime.ErrNotFound) {
 			t.Errorf("after the end of %s its address %s names %q, %v; want nobody", run, addr, key, keyErr)
