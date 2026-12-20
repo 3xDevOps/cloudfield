@@ -30,10 +30,9 @@ import { pinnedActions } from '@/components/focus/decision'
 import { decisionGroupOf, decisionGroups, isDecision } from '@/components/focus/decisions'
 import { DecisionGroupCard, OpenDecision, useAnsweredGroups, useSentNote } from '@/components/focus/group'
 import { AnswerRefusals, answeredHere, AskCard } from '@/routes/needs-you/ask-card'
-import { AssistantCardRow } from '@/routes/needs-you/assistant-card-row'
 import { History } from '@/routes/needs-you/history'
 import { Queue } from '@/routes/needs-you/queue'
-import { AttentionCard, attentionKey } from '@/routes/needs-you/request'
+import { keyOf, WaitingCard } from '@/routes/needs-you/waiting-card'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { registerRoute } from '@/routes/registry'
 import { EdgeNoticeCard } from '@/routes/settings/remote-access-notice'
@@ -42,9 +41,6 @@ import { loadEdge } from '@/store/edge'
 import { useCapability, useIsSuperAdmin } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import { stateContextOf } from '@/store/selectors'
-
-/** The list's key for an item: a question, a card and a carried request are their own, any other request its session's. */
-const keyOf = (item: AttentionItem) => item.question?.id ?? item.card?.id ?? attentionKey(item)
 
 /** The page's column: one list up to 800px, centred, with even gutters so a scrollbar never shifts it. */
 const column = 'mx-auto w-full max-w-200 px-4 sm:px-6'
@@ -291,11 +287,7 @@ function NeedsYou() {
             <ul ref={list} aria-label="Needs you" className="flex flex-col gap-2">
               {ordered.map((key) => {
                 const item = byKey.get(key)!
-                const group = decisionGroupOf(decisions, item.question?.id)
-                if (group) return <DecisionGroupCard key={group.key} group={group} onOpen={(question) => navigate('needs-you', { question })} />
-                return item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} />
-                  : item.kind === 'assistant_card' && item.card ? <AssistantCardRow key={item.card.id} item={item} card={item.card} />
-                    : <AttentionCard key={key} item={item} focus={item.request?.carry === true && item.request.id === linked?.params.request ? linked : undefined} />
+                return <WaitingCard key={key} item={item} group={decisionGroupOf(decisions, item.question?.id)} focused={focus} linked={linked} />
               })}
             </ul>
           </Queue.Provider>

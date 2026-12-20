@@ -24,7 +24,8 @@ export function CountBadge({ tone, className, children, ...props }: React.Compon
   )
 }
 
-function usePops(value: number): number {
+/** Counts each rise of `value`, so a key from it replays the Needs you pop. */
+export function usePops(value: number): number {
   const [pops, setPops] = React.useState(0)
   const last = React.useRef(value)
   React.useEffect(() => {

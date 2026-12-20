@@ -1,6 +1,7 @@
 import { useContext, useRef, type RefObject } from 'react'
 import { ChevronDown, Columns2, LayoutGrid, Maximize2, Minimize2, PanelLeft, Plus, Rows2, X } from '@/components/icons'
 import { ProtectedMark } from '@/components/protected-mark'
+import { StatusPill } from '@/components/shell/status-pill'
 import { changeTiles, focusInTile, TileAreaContext } from '@/components/tiles/area'
 import { useTileDrag } from '@/components/tiles/drag'
 import { Picker } from '@/components/tiles/picker'
@@ -166,8 +167,11 @@ function ParkedPill({ tile }: { tile: Tile }) {
   )
 }
 
-/** A tile's top row: its session tabs, "+", and on the right the split and maximize controls or the parked tiles. */
-export function TabStrip({ tile, opening, narrow, room }: {
+/**
+ * A tile's top row: its session tabs, "+", and on the right the split and maximize controls or the parked tiles, then
+ * the status pill in the tile at the area's top right corner.
+ */
+export function TabStrip({ tile, opening, narrow, room, corner }: {
   tile: Tile
   /** The tile is growing in: the row is drawn bare, so the edge it grows from cuts no tab or control. */
   opening: boolean
@@ -175,6 +179,7 @@ export function TabStrip({ tile, opening, narrow, room }: {
   narrow: boolean
   /** Whether the area has room for a tile on each side of this one. */
   room: { right: boolean; down: boolean }
+  corner: boolean
 }) {
   const { layout, cramped, ctx, say, picking, noRoom, pick, resting, split } = useContext(TileAreaContext)!
   const sidebarCollapsed = useStore((s) => s.sidebarCollapsed)
@@ -315,6 +320,7 @@ export function TabStrip({ tile, opening, narrow, room }: {
           )}
         </>
       )}
+      {corner && <StatusPill compact urgent />}
     </div>
     </Popover>
   )

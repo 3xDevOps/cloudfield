@@ -140,7 +140,8 @@ A tile is one session with its own workbench. **Open to the side** (`⌘Enter`) 
 the current one. Panels are this session's tools; tiles are other sessions.
 
 - Tiles stand `--panel-gap` apart on the frame. Each starts with its strip of session tabs on the frame; the current
-  tab of the focused tile is underlined in `--accent-mark`.
+  tab of the focused tile is underlined in `--accent-mark`. The tile in the top right corner ends its strip with the
+  [status pill](screens.md#the-status-pill), its most urgent count only, after Split right, Split down and Maximize.
 - The Session tree, a subagent and Side questions open as cards right of the workbench, `--panel-gap` from it, where
   the chat keeps 560px beside a panel; otherwise as sheets.
 - A phone has no workbench: the chat card fills the view, and each panel is a view of its own in the phone's view

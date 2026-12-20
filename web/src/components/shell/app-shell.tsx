@@ -11,6 +11,7 @@ import { SidePanelSlot } from '@/components/shell/side-panel'
 import { Sidebar } from '@/components/shell/sidebar'
 import { SignedOutAlert } from '@/components/shell/signed-out-alert'
 import { StaleBanner } from '@/components/shell/stale-banner'
+import { StatusWatch } from '@/components/shell/status-pill'
 import { TopBar } from '@/components/shell/top-bar'
 import { ServerTooOld } from '@/components/server-too-old-banner'
 import { ShortcutsDialog } from '@/components/shortcuts'
@@ -78,6 +79,7 @@ export function AppShell() {
       <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
       <UpdateCenter />
       <ConnectionAnnouncer />
+      <StatusWatch />
       {badge && <AppBadge />}
     </div>
   )

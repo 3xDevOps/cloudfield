@@ -167,15 +167,22 @@ Every main panel starts with a toolbar: `--toolbar-height` (44px), padding 0 8px
 4. A view switch, on a page with several views: a segmented control right after the crumbs. Each page's views are in
    [screens.md](screens.md).
 5. Space, then the page's actions, then the side panel toggle or the workbench's panel bar.
+6. The [status pill](screens.md#the-status-pill), 8px after the actions, at the far right of every page's toolbar. A
+   session page carries it at the right end of the tile strip of the tile in the top right corner
+   ([workbench.md](workbench.md#several-sessions)). It is the frame's, so a page never passes it, and it is the one
+   summary of session states in a toolbar. After a page's actions its slot keeps the width of three counts (152px,
+   288px once the words show) and the pill sits at its right end, so a count that changes never moves the actions.
+   The slot gives up that spare room first when the toolbar runs short, never the pill itself.
 
 - **Actions.** A page's own actions live here, as Small (28px) buttons, never in the page body; the actions people use
   most are visible, rare ones go in one `⋯` menu at the end. A page has at most one ink button of its own; New session
   is the frame's.
 - The toolbar sits inside the main panel, on its fill. A session's toolbar runs across the work area on the frame
   instead ([workbench.md](workbench.md#the-session-toolbar)).
-- **When it runs short,** it gives way in this order: parent crumbs drop (the title keeps its room), then labelled
-  controls drop their words and keep their icon, tooltip and pressed state. Buttons never fold into a menu to save
-  space. The title truncates last.
+- **When it runs short,** it gives way in this order: the status slot's spare room goes, parent crumbs drop (the title
+  keeps its room), then labelled controls drop their words and keep their icon, tooltip and pressed state. The status
+  pill keeps only its numbers once the toolbar is under 880px (`@container/toolbar`). Buttons never fold into a menu
+  to save space. The title truncates last.
 - Icon buttons are 28px with 15px icons, each with a tooltip ([controls.md](controls.md#tooltips)).
 
 ## Main panel and side panel
@@ -380,6 +387,7 @@ Shortcuts show as keycaps ([controls.md](controls.md#keycaps)) in buttons (`N` i
 | `⇧F10` | The focused row's menu |
 | `⌘⇧Space` | Assistant |
 | `⌘.` | Details panel |
+| `⌘J`; `Alt+J` on Windows and Linux | The status panel, from any page. `Ctrl+J` is the browser's Downloads there, and inside a terminal there `Alt+J` stays with the terminal |
 | `U` | The next session that needs you |
 | `J`, `K`, `1` to `4`, `Esc` | On Needs you: the next or previous request, pick one of its answers, put it off |
 | `?` | Keyboard shortcuts |

@@ -34,7 +34,8 @@ iterating quickly. Some reference sections describe those newer builds.
 2. [Launch a session](quickstart.md#6-launch-a-session). A session is
    one agent working on one task in its own sandbox and Git checkout.
 3. Open the session on the **Board**. **Needs you** shows work waiting
-   for your input. Read the agent's question in **Chat** or **Terminal**.
+   for your input, and the [status pill](quickstart.md#the-status-pill)
+   lets you answer it from any page. Read the agent's question in **Chat** or **Terminal**.
    You can [dictate a reply](dictation.md) or [set a watch](watches.md)
    to hear when the session needs you.
 4. Inspect the diff in **Changes**. Open **Files** to read the checkout.

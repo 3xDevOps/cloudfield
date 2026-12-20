@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Search } from '@/components/icons'
 import { ConnectionLine, connectionLabel, useConnectionProblem } from '@/components/shell/connection'
+import { StatusPill } from '@/components/shell/status-pill'
 import { WorkspaceSwitcher } from '@/components/shell/workspace-switcher'
 import { Button } from '@/components/ui/button'
 import { type Crumb, PaneHeader } from '@/components/ui/pane-header'
@@ -41,6 +42,7 @@ export function ViewHeader({
       <header className="shrink-0">
         <div className="flex h-13 items-center gap-1 pr-1 pl-2">
           <WorkspaceSwitcher className="mr-auto flex-initial" />
+          <StatusPill compact urgent />
           <Button variant="ghost" size="icon" label="Search" onClick={() => togglePalette(true)}>
             <Search />
           </Button>
@@ -73,6 +75,7 @@ export function ViewHeader({
       viewSwitch={titleAdornment}
       actions={actions}
       actionsLabel={`${title} actions`}
+      status={!mobile && <StatusPill />}
       onOpenSidebar={!mobile && collapsed ? toggleSidebar : undefined}
     />
   )
