@@ -22,7 +22,8 @@ import (
 // device", a write and a commit in the checkout still work, and filling the
 // checkout fails too. The session keeps its VM, its agent and its turn, and
 // nothing commits its work. Once the files are deleted, and the host's next
-// measure says so, /tmp takes a write again.
+// measure says so, /tmp takes a write again. Each fill asks for 1.5 GiB, a
+// GiB past any room it has, so one the guest lets through ends by itself.
 func TestKVMDiskLimitFailsWritesAndKeepsTheSession(t *testing.T) {
 	const limit = 512 << 20
 	e, vms := kvmGitEnv(t, func(*vm.Config) {}, func(cfg *Config) { cfg.RunDiskBytes = limit })
@@ -73,7 +74,7 @@ func TestKVMDiskLimitFailsWritesAndKeepsTheSession(t *testing.T) {
 		return parseErr == nil && avail < limit
 	})
 
-	said, ended := kvmTurn(t, e, run.ID, 2, acpmock.PromptRun+"head -c 671088640 /dev/zero > /tmp/big; echo tmp=$?")
+	said, ended := kvmTurn(t, e, run.ID, 2, acpmock.PromptRun+"head -c 1610612736 /dev/zero > /tmp/big; echo tmp=$?")
 	if !ended || !strings.Contains(said, "No space left on device") || !strings.Contains(said, "tmp=1") {
 		t.Fatalf("a write to /tmp past the limit printed %q, turn ended %v; want No space left on device and the turn ended", said, ended)
 	}
@@ -82,7 +83,7 @@ func TestKVMDiskLimitFailsWritesAndKeepsTheSession(t *testing.T) {
 	if said, ended = kvmTurn(t, e, run.ID, 3, acpmock.PromptRun+commit); !ended || !strings.Contains(said, "commit=0") {
 		t.Fatalf("a write and a commit in the checkout at the limit printed %q, turn ended %v; want both done", said, ended)
 	}
-	said, ended = kvmTurn(t, e, run.ID, 4, acpmock.PromptRun+"head -c 671088640 /dev/zero > /workspace/big; echo checkout=$?")
+	said, ended = kvmTurn(t, e, run.ID, 4, acpmock.PromptRun+"head -c 1610612736 /dev/zero > /workspace/big; echo checkout=$?")
 	if !ended || !strings.Contains(said, "No space left on device") || !strings.Contains(said, "checkout=1") {
 		t.Fatalf("a write to the checkout past its commit room printed %q, turn ended %v; want No space left on device and the turn ended", said, ended)
 	}
