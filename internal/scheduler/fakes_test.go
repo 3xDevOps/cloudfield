@@ -903,7 +903,7 @@ type fakeGit struct {
 	// first.
 	collected   map[domain.RunID][]string
 	collectHook func(ctx context.Context, run domain.RunID)
-	signed    map[domain.RunID][]bool
+	signed      map[domain.RunID][]bool
 	// commitBudget and publishBudget are the time the last CommitAll and
 	// PublishRunBranch had left before their deadlines.
 	commitBudget  time.Duration
