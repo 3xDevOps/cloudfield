@@ -1941,11 +1941,13 @@ A working copy is `copies/<name>` on the primary checkout's disk, beside
 dependencies and `.git` included, that shares the checkout's blocks until
 one side writes them ([Working copies](../docs/coordination.md#working-copies)).
 The folder is the only record. The git service's `CopyAdd`, `CopyList`,
-`CopyRemove` and `CopyCollect` calls work on it, one at a time, and the
-session sees `copies/` through a bind at the checkout's target with
-`-copies` added (`/workspace-copies`). The service makes the bind at the
-first copy; the helper makes it again at boot for a disk that has
-`copies/`. A helper, whose mount namespace is private, sees the bind
+`CopyRemove` and `CopyCollect` calls work on it one at a time; a call
+whose context ends while it waits for another gives up, and every walk
+stops once its call ends, so a huge tree cannot take the time of the calls
+behind it. The session sees `copies/` through a bind at the checkout's
+target with `-copies` added (`/workspace-copies`). The service makes the
+bind at the first copy; the helper makes it again at boot for a disk that
+has `copies/`. A helper, whose mount namespace is private, sees the bind
 read-only when it was made before the helper started, and not at all
 otherwise.
 
@@ -1956,8 +1958,9 @@ the session plants never leads the walk off the checkout, into
 hard links are made again, each regular file is cloned with `FICLONE`, and
 owners, modes and times follow. A socket, device or pipe is left out. An
 `EOPNOTSUPP` or `EXDEV` from `FICLONE`, an XFS without reflink, refuses the
-call too, with the copy removed. The copy then moves into `copies/` and
-`git switch -c` runs in it as the checkout's owner, as every git the
+call too, with the copy removed, as does a call that ended before the
+copy moves into `copies/`. There `git switch -c` runs in it as the
+checkout's owner, as every git the
 service runs in a checkout does: hooks and fsmonitor off, no system or
 global config. `cp -a --reflink=always`, which makes the same clones, took
 1.8 to 3.1 seconds and 32 MiB of metadata for a 60,000-file tree, and 1.7
@@ -1965,25 +1968,43 @@ seconds and 25 MiB for a checkout with an 822 MB `node_modules` on the
 guest kernel.
 
 A copy's own bytes are the extents `FS_IOC_FIEMAP` does not flag shared,
-after writing each file back (`FIEMAP_FLAG_SYNC`): until then a write over
-a shared block still maps the shared block. The disk limit needs no part
+once per file however many names it has, after writing each file back
+(`FIEMAP_FLAG_SYNC`): until then a write over a shared block still maps
+the shared block. The disk limit needs no part
 for copies: the checkout disk's blocks already count only what they
 changed.
 
+`CopyRemove` first renames the copy to `copies/.removing/<random>-<name>`:
+the folder is root's with mode 0711, so the session can neither list it
+nor guess the name, and git, which runs as the copy's owner, still reaches
+it. A file written by the copy's old path after that fails, rather than
+being deleted with the copy. A refused removal renames the copy back, and
+every call first renames back what a removal a restart cut short left
+there, and deletes what `copying/` holds. A removal deletes the copy only
+after moving it into `copying/`.
+
 `CopyRemove` and `CopyCollect` give the checkout every commit of a copy
-it does not reach from its branches or `refs/cloudfield/copies/`: each
-local branch is fetched into the checkout's branch of that name, which git
-creates or fast-forwards and refuses where it would move a diverged or
-checked-out branch; then it goes to
-`refs/cloudfield/copies/<copy>/<branch>`, as does a detached HEAD, under
-`HEAD`. Only a keep that took everything lets `CopyRemove` delete the copy.
-The server calls `CopyCollect` before a session's final commit, on its own
-one-minute budget: it commits each copy's files no commit holds with the
-final commit's message and author, then keeps. `Uncarried` names, with the
-kind `working copy`, every copy whose files or commits the checkout does
-not hold, so the end keeps the checkout disk, and the git engine lists the
-refs under `refs/cloudfield/copies/` as local branches, which the end saves
-as it saves any other.
+that the checkout's branches and `refs/cloudfield/copies/` do not reach:
+each local branch, a detached HEAD, each stash entry and every other ref
+at a commit, a tag at the commit it names, leaving out `origin`'s
+remote-tracking refs and what the checkout holds under the same name and
+object, such as the stash entries and tags the copy was cloned with. A
+fetch, never forced, moves each local branch onto the checkout's branch
+of that name, which git creates or fast-forwards and refuses where it
+would move a diverged or checked-out branch. What it refuses, and every
+other commit, goes to `refs/cloudfield/copies/<copy>/<what>` (`HEAD`,
+`stash/<n>`, or the ref's name below `refs/`), or with `-2`, `-3` and so
+on added where git rejects the update as no fast-forward: a commit kept
+there is never written over. Only a keep that took everything lets
+`CopyRemove` delete the copy; with `discard`, a copy whose refs cannot be
+read is deleted with what it held. The server calls `CopyCollect` before a
+session's final commit, on its own one-minute budget: it commits each
+copy's files no commit holds with the final commit's message and author,
+then keeps. `Uncarried` names, with the kind `working copy`, every copy
+that has such files or commits, or cannot be read, so the end keeps the
+checkout disk, and the git engine lists the refs under
+`refs/cloudfield/copies/` as local branches, which the end saves as it
+saves any other.
 
 ## Helpers
 

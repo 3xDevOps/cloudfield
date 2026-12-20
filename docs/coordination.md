@@ -1517,10 +1517,13 @@ cloudfield-internal copy remove review
 
 `copy add <name> [--branch <branch>]` calls `run.copy.add`. The name is 1
 to 32 of `a-z`, `0-9` and `-`, starting with a letter or digit. The copy
-appears at `/workspace-copies/<name>` on a new branch,
-`<current branch>-<name>` unless `--branch` names one the checkout does not
-have, and starts with the checkout's uncommitted and untracked files as
-they are:
+appears beside the session's project, at the project's path with
+`-copies/<name>` added (`/workspace-copies/<name>` for `/workspace`), on a
+new branch, `<current branch>-<name>` unless `--branch` names another that
+neither the project nor another copy is on. It starts with the project's
+uncommitted and untracked files as they are. Files a setup script wrote
+into the project, such as a `.env`, and files uploaded through **Files**
+are plain files there, so the copy has them too:
 
 ```json
 {"schema_version":"v3","ok":true,"result":{"name":"review","path":"/workspace-copies/review","branch":"cloudfield/fix-login-review","head":"<commit>","uncommitted":false,"own_bytes":0}}
@@ -1528,32 +1531,48 @@ they are:
 
 `copy list` calls `run.copy.list` and returns `copies`, each in that shape.
 `own_bytes` is what only that copy holds, so thirteen copies of a large
-tree show megabytes, not gigabytes. `copy remove <name> [--discard]` calls
-`run.copy.remove`. It refuses a copy with uncommitted files that git does
-not ignore unless `--discard` drops them, then gives `/workspace` every
-commit of the copy it lacks: each branch as `/workspace`'s branch of that
-name when `/workspace` has none or can fast-forward it, and otherwise,
-like a detached HEAD, as `refs/cloudfield/copies/<name>/<branch>`. `kept`
-names each: `{"kept":[{"branch":"...","ref":"refs/heads/...","commit":"..."}]}`.
-A copy whose commits `/workspace` could not take stays. The end of the
-session does the same for every copy after committing its files
-([A kept checkout](failure-handling.md#a-kept-checkout)).
+tree show megabytes, not gigabytes. A copy that cannot be read, such as
+one whose `.git` is gone, is listed with only its name, path and `broken`,
+the reason.
+
+`copy remove <name> [--discard]` calls `run.copy.remove`. It first takes
+the copy out of sight, so a file written by its path meanwhile is refused
+rather than deleted with it. It refuses a copy with uncommitted files that
+git does not ignore, or one it cannot read, unless `--discard` drops them;
+a refused copy is put back. It then gives the project every commit of the
+copy the project's branches lack: each branch, a detached HEAD (`HEAD`),
+each stash entry (`stash/<n>`, newest first) and every other ref, such as
+a tag (`tags/<tag>`), but `origin`'s remote-tracking refs and what the
+project holds under the same name. A branch becomes the project's branch
+of that name when the project has none or can fast-forward it; anything
+else goes to `refs/cloudfield/copies/<name>/<what>`, with `-2`, `-3` and
+so on added where that name already keeps a commit the new one does not
+descend from, so no kept commit is written over. `kept` names each:
+`{"kept":[{"branch":"...","ref":"refs/heads/...","commit":"..."}]}`. A
+copy whose commits the project could not take is put back. With
+`--discard`, a copy that cannot be read is deleted with whatever it held.
+The end of the session does the same for every copy after committing its
+files, and deletes none ([A kept checkout](failure-handling.md#a-kept-checkout)).
+
+Each call has under two minutes. One that runs out may still finish in
+the guest; `copy list` then shows whether the copy is there.
 
 Refusals:
 
 | Code | Message |
 | --- | --- |
 | `-32002` | `run.copy.add: this session's checkout disk cannot make cheap copies (it was made before working copies existed); a new session's can` |
-| `-32003` | `run.copy.add: copy "<name>" exists`, or `run.copy.add: the checkout has a branch <branch> already: name another` |
+| `-32003` | `run.copy.add: copy "<name>" exists`, `run.copy.add: the checkout has a branch <branch> already: name another`, or `run.copy.add: copy <other> is on branch <branch> already: name another` |
 | `-32602` | an invalid name or branch |
-| `-32002` | `run.copy.remove: copy "<name>" has uncommitted files: commit them, or remove it with --discard` |
+| `-32002` | `run.copy.remove: copy "<name>" has uncommitted files: commit them, or remove it with --discard`, or `run.copy.remove: copy "<name>" cannot be read (<reason>): remove it with --discard, which deletes it` |
 | `-32004` | a session that is not in a VM of its own, or whose sandbox is not live |
 
 What runs at a copy's path, measured: npm, cargo and git work unchanged,
-and Go rebuilds only the copy's own packages, none with `-trimpath`. A Python venv's console scripts and `activate` still name
-`/workspace`: `.venv/bin/python` and `python -m <module>` work, or replace
-the old path in `.venv/bin/*` and `.venv/pyvenv.cfg`. A CMake build folder
-keeps building `/workspace`'s sources until
+and Go rebuilds only the copy's own packages, none with `-trimpath`. A
+Python venv's console scripts and `activate` still name the project's
+path: `.venv/bin/python` and `python -m <module>` work, or replace the old
+path in `.venv/bin/*` and `.venv/pyvenv.cfg`. A CMake build folder keeps
+building the project's sources until
 `rm build/CMakeCache.txt && cmake -S . -B build`.
 
 ### Send a message

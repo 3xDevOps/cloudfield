@@ -3638,15 +3638,19 @@ capture that fails, keeps them all:
 **Working copies.** Before the final commit, the end commits the files of
 each [working copy](coordination.md#working-copies) that no commit holds on
 the copy's branch, with the final commit's message, and gives the checkout
-each copy branch as `cloudfield-internal copy remove` does: as a branch of
-the checkout, or as `refs/cloudfield/copies/<copy>/<branch>`. The check
-above lists both as local branches, which are saved as below. A copy whose
-files or commits the checkout still lacks keeps the checkout's disk, which
-holds the copies, with the reason `working copy "<name>" holds files or
-commits its checkout does not: remove it from a resumed session, which
-keeps its branches, or Discard the checkout`. A resumed session that uses
-the kept disk finds its copies at `/workspace-copies/<name>`; files git
-ignores in a copy, as in the checkout, go with a deleted disk.
+every commit the copy holds that the checkout lacks, as
+`cloudfield-internal copy remove` does: branches, a detached HEAD, stash
+entries and other refs, each as a branch of the checkout or under
+`refs/cloudfield/copies/<copy>/`. The check above lists both as local
+branches, which are saved as below. A copy whose files or commits the
+checkout still lacks, or that cannot be read, keeps the checkout's disk,
+which holds the copies, with the reason `working copy "<name>" holds files
+or commits its checkout does not: from a resumed session, commit its files
+and run cloudfield-internal copy remove <name>, which keeps its commits, or
+add --discard to drop the files; or Discard the checkout`. A resumed
+session that uses the kept disk finds its copies beside its project, at
+`/workspace-copies/<name>` for `/workspace`; files git ignores in a copy,
+as in the checkout, go with a deleted disk.
 
 **Recover a local branch.** When a checkout is removed, Cloudfield saves
 local branch commits that would otherwise be lost, including screenshots

@@ -11,8 +11,9 @@ import (
 )
 
 // copyTimeout bounds a call on working copies, which walks every file of
-// the checkout or of each copy.
-const copyTimeout = 2 * time.Minute
+// the checkout or of each copy. It ends before the agent's command gives
+// up (coordtransport, 2m3s), so the agent reads this server's answer.
+const copyTimeout = 110 * time.Second
 
 var _ runtime.CopyRuntime = (*Runtime)(nil)
 

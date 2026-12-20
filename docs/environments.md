@@ -767,7 +767,7 @@ What changes:
   git work on them runs inside the VM. A prepared disk the server builds is
   XFS, on which a session clones files (`cp --reflink=always`) in constant
   time and makes [working copies](coordination.md#working-copies) of its
-  checkout at `/workspace-copies/<name>`. A server without `mkfs.xfs`, or that cannot mount an XFS filesystem
+  checkout beside it, at `/workspace-copies/<name>` for `/workspace`. A server without `mkfs.xfs`, or that cannot mount an XFS filesystem
   it made on a loop device, builds ext4 instead, whose files cannot be
   cloned, and logs
   `vmimage: prepared checkout disks are ext4, which cannot clone files, until the server restarts`

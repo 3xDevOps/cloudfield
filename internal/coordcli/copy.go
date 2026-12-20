@@ -14,19 +14,22 @@ const copyUsage = `usage: aether-internal copy add <name> [--branch <branch>]
 
 A copy is a second working copy of this project for parallel work, with
 everything installed: every file, ignored ones and .git included, storing
-only what changes. add makes /workspace-copies/<name> (a-z, 0-9 and -, at
-most 32) on a new branch, <current branch>-<name> unless --branch names
-one. list shows each copy's branch, head, uncommitted files and own_bytes.
-remove refuses uncommitted files unless --discard. remove, and the end of
-the session after committing a copy's files, keep each copy branch in
-/workspace: as that branch, or as refs/cloudfield/copies/<name>/<branch>
-where /workspace has it elsewhere. The result names where each went.
+only what changes. add makes it in <project>-copies/<name>, such as
+/workspace-copies/<name>, named with a-z, 0-9 and - (at most 32), on a new
+branch, <current branch>-<name> unless --branch names one. list shows each
+copy's branch, head, uncommitted files and own_bytes, or why it is broken.
+remove refuses uncommitted files unless --discard, then gives the project
+every commit the copy holds (branches, a detached HEAD, stash entries,
+tags), each as the project's branch of that name or as
+refs/cloudfield/copies/<name>/<what>; the result names each. The end of
+the session commits each copy's files and keeps its commits the same way.
+A call its 2-minute limit cuts off may still finish: copy list shows it.
 
 At a copy's path npm, cargo and git work unchanged; go rebuilds only the
-copy's own packages. A Python venv's console scripts and activate name
-/workspace: run .venv/bin/python or python -m <module>, or replace the old
-path in .venv/bin/* and .venv/pyvenv.cfg. A CMake build folder builds
-/workspace's sources until rm build/CMakeCache.txt && cmake -S . -B build.
+copy's own packages. A Python venv's console scripts and activate name the
+project's path: run .venv/bin/python or python -m <module>, or replace the
+old path in .venv/bin/* and .venv/pyvenv.cfg. A CMake build folder builds
+the project's sources until rm build/CMakeCache.txt && cmake -S . -B build.
 `
 
 func copyCommand(ctx context.Context, socket string, args []string) (any, error) {
