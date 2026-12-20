@@ -262,7 +262,9 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
   useEffect(() => setFocused(index), [index])
   // The strip scrolls sideways: a tab chosen past its edge, or a new shell, comes into view.
   const selectedTab = useRef<HTMLButtonElement>(null)
-  useEffect(() => selectedTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), [active])
+  useEffect(() => {
+    selectedTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [active])
 
   const agentStarted = (terminal: DevTerminal) => terminal.started_by === 'run_agent'
 

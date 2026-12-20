@@ -127,6 +127,18 @@ it('opens a new shell already asking for control', async () => {
   view.unmount()
 })
 
+it('moves between shells where scrollIntoView returns a promise, as Chromium’s does', async () => {
+  vi.mocked(Element.prototype.scrollIntoView).mockReturnValue(Promise.resolve() as never)
+  vi.mocked(api.devTerminalList).mockResolvedValue({ terminals: [ownShell(1), ownShell(2)] })
+  useStore.setState({ shellDocks: { run_1: initialRunShellDock } })
+  const view = render(<Shells />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'Shell 2' }))
+  fireEvent.click(await screen.findByRole('tab', { name: 'Shell 1' }))
+  await waitFor(() => expect(screen.getByRole('tab', { name: 'Shell 1' }).getAttribute('aria-selected')).toBe('true'))
+  vi.mocked(Element.prototype.scrollIntoView).mockReset()
+  view.unmount()
+})
+
 it('takes control on the first key in a shell nobody drives, then sends what was typed', async () => {
   const view = render(<Shells />)
   await attach()
