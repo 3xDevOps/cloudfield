@@ -132,9 +132,25 @@ func (s *Server) closeFinished(ctx context.Context, member domain.MemberID, clos
 			continue
 		}
 		seen[c.RunID] = true
-		out.Runs = append(out.Runs, s.closeOneFinished(ctx, member, c))
+		row := s.closeOneFinished(ctx, member, c)
+		s.auditFinishedClose(ctx, member, row)
+		out.Runs = append(out.Runs, row)
 	}
 	return out
+}
+
+// auditFinishedClose records one session of a close as run.review records
+// its session: the session's id, its workspace when the caller reaches it,
+// and the outcome. auditEntry leaves out the call's own entry.
+func (s *Server) auditFinishedClose(ctx context.Context, member domain.MemberID, row protocol.RunReviewFinished) {
+	params, _ := json.Marshal(struct {
+		RunID string `json:"run_id"`
+	}{row.RunID})
+	// A note of its own, so no workspace noted for another session is this one's.
+	ctx = context.WithValue(ctx, auditNoteKey{}, &auditNote{})
+	if e := s.auditEntry(ctx, member, protocol.MethodRunReviewFinished, params, nil, row.Error, false); e != nil {
+		s.recordAudit(ctx, e)
+	}
 }
 
 // closeOneFinished checks the session first, then decides ownership, reach

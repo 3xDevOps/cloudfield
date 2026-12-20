@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -312,5 +313,72 @@ func TestRunReviewFinishedReadyOnlyIsNeedsYousGroup(t *testing.T) {
 	got := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{ReadyOnly: true})
 	if _, ok := got[plain.ID]; !ok || len(got) != 1 {
 		t.Fatalf("ready_only = %+v, want only %s", got, plain.ID)
+	}
+}
+
+// A connector's bulk close records each session it named as run.review
+// records one: the session, its workspace and the outcome, with no entry
+// for the call itself. A check records the call alone.
+func TestRunReviewFinishedAuditsEachSession(t *testing.T) {
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	_, teammate := addMember(t, e, "teammate", domain.RoleCollaborator, false)
+	other := &domain.Workspace{Name: "other", BaseBranch: "main", OwnerID: e.member.ID}
+	if err := e.db.CreateWorkspace(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	first := finishedRun(t, e, "first", e.member.ID, false)
+	second := &domain.Run{WorkspaceID: other.ID, MemberID: e.member.ID, Task: "second", Harness: "claude",
+		Mode: domain.LaunchTUI, Status: domain.RunCompleted}
+	if err := e.db.CreateRun(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.db.SetRunReview(ctx, second.ID, domain.ReviewReady, ""); err != nil {
+		t.Fatal(err)
+	}
+	theirs := finishedRun(t, e, "theirs", teammate.ID, false)
+	shown := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{})
+	if shown[second.ID].WorkspaceID != string(other.ID) {
+		t.Fatalf("second = %+v, want it in the other workspace", shown[second.ID])
+	}
+
+	connector := context.WithValue(ctx, connIdentityKey{}, connIdentity{member: e.member.ID, connector: "conn-1", connectorClient: "ChatGPT",
+		scopes: []string{ConnectorScopeRead, ConnectorScopeWrite, ConnectorScopeControl}})
+	if _, perr := e.srv.dispatch(connector, e.member.ID, protocol.MethodRunReviewFinished, json.RawMessage(`{}`)); perr != nil {
+		t.Fatal(perr)
+	}
+	raw, err := json.Marshal(protocol.RunReviewFinishedParams{Close: []protocol.ReviewFinishedClose{
+		shown[first.ID].Shown(false), shown[second.ID].Shown(false), {RunID: string(theirs.ID)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := e.srv.dispatch(connector, e.member.ID, protocol.MethodRunReviewFinished, raw); perr != nil {
+		t.Fatal(perr)
+	}
+	entries, err := e.db.ListAudit(ctx, store.AuditQuery{ConnectorID: "conn-1", Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type entry struct{ target, workspace, via string }
+	got := map[entry]int{}
+	for _, a := range entries {
+		if a.Method != protocol.MethodRunReviewFinished || a.Member != e.member.ID {
+			t.Fatalf("entry %+v, want %s by the member", a, protocol.MethodRunReviewFinished)
+		}
+		if a.Target == "" {
+			// The check's entry, as it was recorded before.
+			a.WorkspaceID = ""
+		}
+		got[entry{a.Target, a.WorkspaceID, a.Via}] = a.Code
+	}
+	want := map[entry]int{
+		{"", "", ViaConnector}:                              0,
+		{string(first.ID), string(e.ws.ID), ViaConnector}:   0,
+		{string(second.ID), string(other.ID), ViaConnector}: 0,
+		{string(theirs.ID), string(e.ws.ID), ViaConnector}:  protocol.CodeDenied,
+	}
+	if len(entries) != len(want) || !maps.Equal(got, want) {
+		t.Fatalf("audit = %v (%d entries), want %v", got, len(entries), want)
 	}
 }
