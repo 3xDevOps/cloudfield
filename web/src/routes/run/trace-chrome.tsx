@@ -17,9 +17,12 @@ export const narrowGap = 10
 
 const tokens = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
 
-function Stat({ label, children, style }: { label: string; children: React.ReactNode; style?: React.CSSProperties }) {
+/** Below this width a stats cell cuts off its label or figure. */
+const minStat = 96
+
+function Stat({ label, children, className, style }: { label: string; children: React.ReactNode; className?: string; style?: React.CSSProperties }) {
   return (
-    <div className="flex min-w-0 flex-col gap-0.75 border-l border-seam px-4 first:border-l-0" style={style}>
+    <div className={cn('flex min-w-0 flex-col gap-0.75 border-l border-seam px-4', className)} style={style}>
       <dt className="truncate text-ui-sm text-muted">{label}</dt>
       <dd className="flex h-5.5 min-w-0 items-center text-prose font-medium text-text tabular-nums">
         {typeof children === 'string' ? <span className="truncate">{children}</span> : children}
@@ -38,6 +41,7 @@ export function TraceStatsStrip({
   live,
   now,
   wide,
+  width,
   onErrors,
 }: {
   root: Span
@@ -51,6 +55,7 @@ export function TraceStatsStrip({
   live: boolean
   now: number
   wide: boolean
+  width: number
   onErrors: () => void
 }) {
   const floor = partial ? '≥' : ''
@@ -86,12 +91,15 @@ export function TraceStatsStrip({
     )])
     if (cost.cost > 0) cells.push(['Cost', `${costFloor}${money.format(cost.cost)}`])
   }
-  // Stacked in threes, each row's first cell drops its divider and the last cell fills its row.
-  const rest = 3 - ((cells.length - 1) % 3)
+  const columns = !wide ? 3 : width === 0 || width >= cells.length * minStat ? cells.length : Math.ceil(cells.length / 2)
+  // The last cell fills what is left of its row.
+  const rest = columns - ((cells.length - 1) % columns)
   return (
-    <dl className={cn('shrink-0 border-b border-seam py-3', wide ? 'flex [&>*]:flex-1' : 'grid grid-cols-3 gap-y-2.5 [&>*:nth-child(3n+1)]:border-l-0')}>
+    <dl className="grid shrink-0 gap-y-2.5 border-b border-seam py-3" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
       {cells.map(([label, value], i) => (
-        <Stat key={label} label={label} style={!wide && i === cells.length - 1 ? { gridColumn: `span ${rest}` } : undefined}>{value}</Stat>
+        <Stat key={label} label={label} className={cn(i % columns === 0 && 'border-l-0')} style={i === cells.length - 1 ? { gridColumn: `span ${rest}` } : undefined}>
+          {value}
+        </Stat>
       ))}
     </dl>
   )
@@ -139,7 +147,7 @@ export function TraceAxisHeader({
         {zoomed ? (
           <Button variant="ghost" size="header" className="mr-auto -ml-2 text-ui-sm" onClick={onWholeRun}>
             Whole session
-            <Kbd aria-hidden>Esc</Kbd>
+            <Kbd aria-hidden className="coarse:hidden">Esc</Kbd>
           </Button>
         ) : (
           <span className="mr-auto min-w-0 truncate text-ui-sm text-muted tabular-nums">{shown} of {total} spans</span>

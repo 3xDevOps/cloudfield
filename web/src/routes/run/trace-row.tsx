@@ -78,10 +78,10 @@ const kindIcon: Partial<Record<SpanKind, LucideIcon>> = {
 }
 
 /** A span's kind: its agent's logo on the session and a subsession, otherwise the kind's or the tool's icon. */
-export function SpanGlyph({ span, className }: { span: Span; className?: string }) {
-  if (span.harness) return <AgentGlyph agent={span.harness} className={className} />
+export function SpanGlyph({ span }: { span: Span }) {
+  if (span.harness) return <AgentGlyph agent={span.harness} />
   const Icon = kindIcon[span.kind] ?? toolIcon[span.tool?.toLowerCase() ?? ''] ?? Wrench
-  return <Icon aria-hidden className={className} />
+  return <Icon aria-hidden />
 }
 
 /** The span's length so far: "6.9s", "instant" under 50ms, or nothing for a marker. */
@@ -99,7 +99,6 @@ const leafTone: Record<SpanStatus, string> = {
   waiting: 'needs-you',
 }
 
-/** The bar's tone: a finished step in the accent, a finished subsession in Done's green, a turn or a group in ink. */
 function barTone(span: Span): string {
   if (span.kind === 'wait') return 'needs-you'
   if (span.kind === 'run') return 'group'
@@ -132,7 +131,7 @@ function Bar({ span, axis }: { span: Span; axis: Axis }) {
   const tone = barTone(span)
   return (
     <>
-      <span aria-hidden data-bar data-tone={tone} className={cn('trace-bar absolute inset-y-0 rounded-[4px]', tone === 'working' && 'trace-live')} style={placed(axis, span.start, span.end)} />
+      <span aria-hidden data-bar data-tone={tone} className={cn('trace-bar absolute inset-y-0 rounded-[4px] forced-colors:outline-1 forced-colors:-outline-offset-1 forced-colors:outline-solid', tone === 'working' && 'trace-live')} style={placed(axis, span.start, span.end)} />
       {span.lane?.map((segment, i) => (
         <span
           key={i}
@@ -167,8 +166,11 @@ const laneClass: Partial<Record<Tone, string>> = {
 
 const labelGap = 6
 
-/** The duration after the bar; near the track's end it slides back by its own width, over the bar's end. */
+/** The duration after the bar; near the track's end it slides back by its own width, over the bar's end. A bar that
+ * starts past the track's end, as a zoom leaves the later ones, gets none; the pixel spares a bar at the very end. */
 function EndLabel({ span, geometry, slowest, end, text }: { span: Span; geometry: TraceGeometry; slowest: boolean; end: number; text: string }) {
+  const { axis, origin, scale, track } = geometry
+  if ((axisAt(axis, span.start) - origin) * scale > track + 1) return null
   const at = trackX(span.end === null ? null : end)
   return (
     <span
@@ -176,7 +178,7 @@ function EndLabel({ span, geometry, slowest, end, text }: { span: Span; geometry
         'absolute top-1/2 flex items-center gap-1.5 text-ui-sm whitespace-nowrap tabular-nums',
         span.status === 'failed' ? 'text-state-failed' : 'text-muted group-data-selected/row:text-text',
       )}
-      style={{ left: `calc(${at} + ${labelGap}px)`, translate: `min(0px, calc(${geometry.track}px - ${at} - ${labelGap + 2}px - 100%)) -50%` }}
+      style={{ left: `calc(${at} + ${labelGap}px)`, translate: `min(0px, calc(${track}px - ${at} - ${labelGap + 2}px - 100%)) -50%` }}
     >
       {text}
       {slowest && <Badge>Slowest</Badge>}

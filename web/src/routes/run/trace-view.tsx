@@ -23,6 +23,7 @@ import { TraceDetail } from '@/routes/run/trace-detail'
 import { TraceClock, TraceRowItem, type TraceGeometry } from '@/routes/run/trace-row'
 import { useTraceAnnouncement } from '@/routes/run/trace-announce'
 import { useStore } from '@/store'
+import { serverOffset } from '@/store/assistant-notice'
 import type { RunRecord } from '@/store/runs'
 import { SubsessionsNotice } from '@/routes/run/subsessions-notice'
 import { loadOlderItems } from '@/store/session-stream'
@@ -112,11 +113,13 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
   const virtualizer = useRef<VirtualizerHandle>(null)
   const virtual = rows.length > virtualizeAbove
   const pinned = useRef(true)
-  const [following, setFollowing] = useState(true)
-  const leftAt = useRef(now)
-  useEffect(() => {
-    if (following) leftAt.current = now
-  }, [following, now])
+  // When the person scrolled away from the end, on the server's clock: the shared tick holds still while not live.
+  const [leftAt, setLeftAt] = useState<number | null>(null)
+  const following = leftAt === null
+  const setFollowing = useCallback((follow: boolean) => {
+    const at = Date.now() + serverOffset(useStore)
+    setLeftAt((held) => (follow ? null : held ?? at))
+  }, [])
   const elements = useRef(new Map<string, HTMLElement>())
   const pending = useRef<string | null>(null)
 
@@ -320,7 +323,7 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
   const connecting = !session || (session.stream === 'connecting' && session.turns.length === 0)
   const skeleton = useDelayed(connecting)
   const noTurns = !connecting && root.children.length === 0
-  const arrived = live && !following ? startedAfter(root, leftAt.current) : 0
+  const arrived = live && leftAt !== null ? startedAfter(root, leftAt) : 0
 
   return (
     <TraceClock value={{ now, nowA }}>
@@ -339,11 +342,12 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
           live={live}
           now={now}
           wide={wide}
+          width={frame.width}
           onErrors={nextError}
         />
         <div className="flex shrink-0 flex-col gap-1.5 border-b border-seam px-3 py-2.5 empty:hidden">
           <HistoryNotices run={run} paged={data.paged} />
-          <SubsessionsNotice run={run} className={noticeRow} />
+          <SubsessionsNotice run={run} className={cn(noticeRow, 'justify-between')} />
           {!wide && root.laneError && <Callout tone="failed" role="alert" title="Status history not read">{root.laneError}</Callout>}
         </div>
         <div className="relative flex min-h-0 flex-1 flex-col">
@@ -361,8 +365,12 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
             }}
           />
           <div className="relative min-h-0 flex-1">
-            <TraceGrid marks={marks} axis={axis} pane={pane} track={track} live={live} />
-            <span aria-hidden className="pointer-events-none absolute inset-y-0 w-px bg-seam" style={{ left: pane }} />
+            {!noTurns && (
+              <>
+                <TraceGrid marks={marks} axis={axis} pane={pane} track={track} live={live} />
+                <span aria-hidden className="pointer-events-none absolute inset-y-0 w-px bg-seam" style={{ left: pane }} />
+              </>
+            )}
             <div
               ref={(node) => {
                 scroller.current = node
@@ -405,7 +413,7 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
               )}
             </div>
           </div>
-          {live && <TraceNowMarker pane={pane} track={track} />}
+          {live && !noTurns && <TraceNowMarker pane={pane} track={track} />}
           {live && !following && (
             <Button
               variant="secondary"
@@ -475,7 +483,7 @@ function HistoryNotices({ run, paged }: { run: RunRecord; paged: boolean }) {
         <div role="status" className={cn('flex items-center gap-2 text-ui-sm text-muted', noticeRow)}>
           {session.olderLoading && <Spinner />}
           <span className="min-w-0 truncate">{session.olderLoading ? 'Loading earlier history…' : 'Earlier history not loaded'}</span>
-          {paged && !session.olderLoading && <Button variant="secondary" size="header" className="ml-auto" onClick={load}>Load earlier</Button>}
+          {paged && !session.olderLoading && <Button variant="link" className="ml-auto shrink-0 text-ui-sm" onClick={load}>Load earlier</Button>}
         </div>
       )}
       {session.truncatedBefore && first && (

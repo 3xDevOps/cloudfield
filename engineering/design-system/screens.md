@@ -135,9 +135,10 @@ Turns, tool calls, subagents and subsessions on one time axis: who did what and 
 - **Axis header:** "18 of 55 spans", Whole session with its `Esc` keycap while zoomed, Expand all and Collapse all as
   icon buttons; then the time ticks. Under it the [trace waterfall](surfaces.md#trace-waterfall).
 - **The picked span** opens in a popover under its bar, a bottom sheet on a phone: its kind's icon, name and kind line
-  ("Tool call / Bash"), its state badge, a well of facts, the context meter, a failed callout with the stop reason or
-  exit code, the answer, and Command and Path as code wells with Copy. Its main way out (Open subsession, Open subagent
-  or Show in Chat) is the ink button; Zoom to this span sits beside it with its keycap.
+  ("Tool call / Bash") with its state badge beside them, a well of facts, the context meter, a failed callout with the
+  stop reason or exit code, the answer, and Command and Path as code wells with Copy. Its main way out (Open
+  subsession, Open subagent or Show in Chat) is the ink button; Zoom to this span sits beside it, `Shift+Enter` in its
+  tooltip.
 - **Workflow:** a subagent that ran a workflow script shows, in its inspector, a stat row (Agents done "3 of 5",
   Running, Failed, Tokens) over a 4px bar of the same shares and one note that workflow agents report a status and a
   short result; then the agents, grouped by phase in a [step list](surfaces.md#steps), each a ringed box that opens to

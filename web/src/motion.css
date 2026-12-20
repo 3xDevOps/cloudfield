@@ -419,7 +419,6 @@
       --trace-origin var(--duration-glide) var(--ease-glide);
   }
 
-  /* A bar: its tone at --tone-ring with a 0.75px inner edge at 55%; a turn or a group is a neutral ink bar. */
   .trace-bar {
     --bar: var(--accent-mark);
     background-color: color-mix(in srgb, var(--bar) var(--tone-ring), transparent);

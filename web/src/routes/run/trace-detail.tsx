@@ -5,7 +5,6 @@ import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Callout } from '@/components/ui/callout'
 import { IconTile } from '@/components/ui/icon-tile'
-import { Kbd } from '@/components/ui/kbd'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { StateBadge } from '@/components/ui/status-dot'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -106,7 +105,6 @@ export function TraceDetail({
       <span>+{tickLabel(Math.max(0, t - runStart))}</span>
     </Tooltip>
   )
-  // The first way out is the main action; the rest, and Zoom, sit beside it.
   const goes: [string, React.ReactNode, () => void][] = []
   if (span.runID) goes.push(['Open subsession', <ExternalLink />, () => onRun(span.runID!)])
   if (span.agentID) goes.push(['Open subagent', <Bot />, () => openAgent(runID, span.agentID!)])
@@ -121,20 +119,18 @@ export function TraceDetail({
   const share = span.context ? span.context.used / span.context.size : 0
   return (
     <div className="flex min-w-0 flex-col gap-3.5">
-      <div className="flex flex-col gap-2.5">
-        <div className="flex items-center gap-2.75">
-          <IconTile aria-hidden>
-            <SpanGlyph span={span} />
-          </IconTile>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-ui font-medium text-text" title={span.label}>{span.label}</p>
-            <p className="truncate text-ui-sm text-muted">{kindLine(span)}</p>
-          </div>
-          <Button variant="ghost" size="icon-sm" label="Close" className="-mr-1 self-start" onClick={onClose}>
-            <X />
-          </Button>
+      <div className="flex items-center gap-2.75">
+        <IconTile aria-hidden>
+          <SpanGlyph span={span} />
+        </IconTile>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-ui font-medium text-text" title={span.label}>{span.label}</p>
+          <p className="truncate text-ui-sm text-muted">{kindLine(span)}</p>
         </div>
-        <StateBadge tone={statusTone[span.status]} className="self-start">{statusLabel[span.status]}</StateBadge>
+        <StateBadge tone={statusTone[span.status]} className="mt-0.5 self-start">{statusLabel[span.status]}</StateBadge>
+        <Button variant="ghost" size="icon-sm" label="Close" className="-mr-1 self-start" onClick={onClose}>
+          <X />
+        </Button>
       </div>
       <dl className="grid grid-cols-3 gap-x-2.5 gap-y-3 rounded-control bg-soft px-3 py-2.5 ring-1 ring-seam ring-inset">
         {span.kind !== 'notice' && <Fact label="Duration">{spanDuration(span, now)}</Fact>}
@@ -174,16 +170,15 @@ export function TraceDetail({
       {(goes.length > 0 || zoom) && (
         <div className="flex flex-wrap gap-1.5 border-t border-seam pt-3.5">
           {goes.map(([label, icon, go], i) => (
-            <Button key={i} size="sm" variant={i === 0 ? 'primary' : 'secondary'} className={i === 0 ? 'basis-full' : 'flex-1'} onClick={go}>
+            <Button key={i} size="sm" variant={i === 0 ? 'primary' : 'secondary'} className="flex-1" onClick={go}>
               {icon}
               {label}
             </Button>
           ))}
           {zoom && (
-            <Button size="sm" variant="secondary" className="flex-1" onClick={onZoom}>
+            <Button size="sm" variant="secondary" className="flex-1" hint={formatKeys('Shift+Enter')} onClick={onZoom}>
               <ZoomIn />
               Zoom to this span
-              <Kbd aria-hidden>{formatKeys('Shift+Enter')}</Kbd>
             </Button>
           )}
         </div>
