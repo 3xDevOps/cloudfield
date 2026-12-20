@@ -138,7 +138,7 @@ func Join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now 
 		if req.Proof, err = seal(key, signed.WorkerJoin, fleet.WorkerJoin{Version: fleet.Version, PublicKey: req.PublicKey, CredentialSHA256: hex.EncodeToString(credential[:]), IssuedAt: signed.At(now)}); err != nil {
 			return nil, err
 		}
-		if err = e.post(ctx, client, fleet.JoinPath, req, &reply); err == nil {
+		if err = e.post(ctx, client, fleet.JoinPath, req, &reply, nil); err == nil {
 			break
 		}
 		var undecoded unread

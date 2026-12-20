@@ -64,6 +64,34 @@ type Options struct {
 	StaleLimits func(now time.Time) []string
 	// Capacity is the machine's CPU count, memory and data disk.
 	Capacity func() (cores int, memoryBytes, diskBytes uint64)
+	// Keys, when set, holds the identity and placement keys this Serve
+	// trusts for as long as it runs.
+	Keys *LiveKeys
+	// LocalReady, when set, is told whether this machine may take a new
+	// session VM, and is not told before that changes: false until this
+	// Serve signs a ready report, on the build and the drain mark it read
+	// for that report, and false again once a check fails, a drain is
+	// seen or Serve returns. No answer from the fleet service changes it,
+	// but an HTTP 403 does, and a reply this machine stopped at before
+	// its orders or with a drain order it could not mark: from either it
+	// is false until this machine reads a reply to the end, also in a
+	// Serve started in between. A drain that begins between two reports
+	// is Admit's to refuse.
+	LocalReady func(ready bool)
+	// DenyListPending, when set, is told whether a link may be opened
+	// under the deny list this worker holds, and is not told before that
+	// changes: true before Keys holds any key, before a reply that
+	// carries another list than the one held does anything, and when
+	// Serve returns. It is false only once the list held is on disk and
+	// ApplyDenyList returned nil for it, or no list is held.
+	//
+	// It says only whether a link may be opened now. True is not a newer
+	// list: Serve returning is none, and a service that cannot be reached
+	// changes nothing here. What an open link may do while a list is
+	// applied is ApplyDenyList's to hold.
+	//
+	// Serve calls both from its own goroutine and waits for each.
+	DenyListPending func(pending bool)
 }
 
 type worker struct {
@@ -81,6 +109,35 @@ type worker struct {
 	// denyListOwed is true while Options.ApplyDenyList has not taken the
 	// deny list this worker holds.
 	denyListOwed bool
+	// ready and pending are what Options.LocalReady and
+	// Options.DenyListPending were last told.
+	ready, pending bool
+	// unfinished is true while a reply is applied, and after one that
+	// stopped before its orders or held a drain order, in its dates, that
+	// could not be marked.
+	unfinished bool
+}
+
+func (w *worker) setReady(ready bool) {
+	if w.ready != ready && w.opts.LocalReady != nil {
+		w.opts.LocalReady(ready)
+	}
+	w.ready = ready
+}
+
+func (w *worker) setPending(pending bool) {
+	if w.pending != pending && w.opts.DenyListPending != nil {
+		w.opts.DenyListPending(pending)
+	}
+	w.pending = pending
+}
+
+// settleDenyList lets links open again when the deny list this worker
+// holds is on disk, which saved says, and what takes deny lists took it.
+func (w *worker) settleDenyList(saved bool) {
+	if w.joined.DenyListEnvelope == "" || (saved && !w.denyListOwed && w.opts.ApplyDenyList != nil) {
+		w.setPending(false)
+	}
 }
 
 // Serve tests this machine, reports it to the fleet service it joined and
@@ -115,10 +172,18 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 	if last, statusErr := ReadStatus(dataDir); statusErr == nil {
 		w.acceptedAt = last.AcceptedAt
 	}
+	w.setPending(true)
+	if opts.Keys != nil {
+		opts.Keys.hold(&joined.trust)
+		defer opts.Keys.held.Store(nil)
+	}
+	defer w.setPending(true)
+	defer w.setReady(false)
 	w.denyListOwed = opts.ApplyDenyList != nil && joined.DenyListEnvelope != ""
 	if err = w.applyDenyList(ctx, time.Now()); err != nil {
 		slog.Warn("fleet deny list: not applied at start", "error", err)
 	}
+	w.settleDenyList(true)
 	state := Status{State: fleet.StateTesting}
 	for ctx.Err() == nil {
 		drainStarted, err := w.report(ctx, &state)
@@ -212,11 +277,27 @@ func (w *worker) assess(ctx context.Context) Status {
 // report the service took and a reply this machine did not apply.
 func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err error) {
 	j := w.joined
+	if s.State != fleet.StateReady {
+		w.setReady(false)
+	}
 	// The sequence is written before it is used, so a restart never signs
-	// one twice.
+	// one twice. So is that this report's outcome is not known: a start
+	// that finds it so takes no new VM until a reply is read to the end.
+	unsettled := j.Unsettled
+	j.Unsettled = true
 	j.Seq++
 	if err = j.save(w.dataDir); err != nil {
 		return false, err
+	}
+	// What was just written holds every key and floor this worker has,
+	// and the deny list of the reply they came with: a list that reply
+	// left owed is handed on before its keys are answered with.
+	if k := w.opts.Keys; k != nil && !k.holds(&j.trust) {
+		if owed := w.applyDenyList(ctx, time.Now()); owed != nil {
+			slog.Warn("fleet deny list: not applied with its reply's keys", "error", owed)
+		}
+		k.hold(&j.trust)
+		w.settleDenyList(true)
 	}
 	// The digest a report carries is read for it, and held to the fleet's
 	// build as the self-test held its own read: a report never says ready
@@ -224,6 +305,7 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	build, failure := w.opts.Machine.build(j.Settings)
 	if failure != nil && s.State == fleet.StateReady {
 		*s = Status{State: fleet.StateRefused, Reason: fleet.ReasonBuild, Failures: []Failure{*failure}, MaxRTTMicros: s.MaxRTTMicros, VMs: s.VMs}
+		w.setReady(false)
 	}
 	cores, memory, disk := w.opts.Capacity()
 	var stale []string
@@ -254,8 +336,18 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	if err != nil {
 		return false, err
 	}
+	// Told after the signing, so nothing but the signing follows the read
+	// of the drain mark, and before the service is asked: a service that
+	// cannot be reached holds no VM back.
+	ready := s.State == fleet.StateReady
+	w.setReady(ready && !unsettled)
 	var reply fleet.ReportReply
-	postErr := j.post(ctx, w.client, fleet.ReportPath, fleet.ReportRequest{WorkerID: j.WorkerID, Report: token}, &reply)
+	postErr := j.post(ctx, w.client, fleet.ReportPath, fleet.ReportRequest{WorkerID: j.WorkerID, Report: token}, &reply, func(status int) {
+		// A denial holds from its status on, whatever its body does.
+		if status == http.StatusForbidden {
+			w.setReady(false)
+		}
+	})
 	var undecoded unread
 	taken, sent := postErr == nil || errors.As(postErr, &undecoded), time.Now().UTC()
 	if taken {
@@ -266,14 +358,25 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	if !taken {
 		var refusal *Refusal
 		w.denied = errors.As(postErr, &refusal) && refusal.Status == http.StatusForbidden
+		// A denial is on disk already. Anything else that is not a reply
+		// leaves this machine as it was before the report.
+		if !w.denied {
+			j.Unsettled = unsettled
+			if err := j.save(w.dataDir); err != nil {
+				return false, err
+			}
+		}
 		s.Error = postErr.Error()
 		slog.Warn("fleet report", "state", s.State, "error", postErr)
 		return false, writeJSON(statusPath(w.dataDir), s)
 	}
+	// A reply that does not decode stopped before its orders.
+	w.unfinished = true
 	applyErr := postErr
 	if postErr == nil {
 		drainStarted, applyErr = w.apply(ctx, reply, time.Now())
 	}
+	j.Unsettled = w.unfinished
 	if applyErr != nil {
 		s.Unapplied = applyErr.Error()
 		slog.Warn("fleet report: the reply was not applied", "error", applyErr)
@@ -282,6 +385,12 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	}
 	if err := j.save(w.dataDir); err != nil {
 		return false, err
+	}
+	if ready {
+		// The service took the report, and that is on disk. Its reply may
+		// have taken time or ordered a drain: the mark is read again.
+		mark, markErr := ReadDrain(w.dataDir)
+		w.setReady(mark == nil && markErr == nil && !j.Unsettled)
 	}
 	return drainStarted, writeJSON(statusPath(w.dataDir), s)
 }
@@ -295,6 +404,7 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 // never acknowledged.
 func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Time) (drainStarted bool, first error) {
 	j := w.joined
+	w.unfinished = true
 	keep := func(err error) {
 		if first == nil {
 			first = err
@@ -312,6 +422,17 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 		}
 	}
 	for _, d := range reply.Documents {
+		if d.Kind == signed.DenyList && (d.Envelope != j.DenyListEnvelope || j.DenyList == nil) {
+			// Before this reply's keys are held: no link opens under them
+			// and the list before this one.
+			w.setPending(true)
+		}
+	}
+	// A newer list is held before anything is written, so the write that
+	// puts this reply's keys on disk puts its list there too: no start
+	// finds the keys with the list before it.
+	newer := false
+	for _, d := range reply.Documents {
 		if d.Kind != signed.DenyList {
 			continue
 		}
@@ -321,13 +442,33 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 			continue
 		}
 		if fresh && w.opts.ApplyDenyList != nil {
-			// On disk before it is handed on, so a restart hands on this
-			// list and not the one before it.
-			w.denyListOwed = true
-			keep(j.save(w.dataDir))
+			w.denyListOwed, newer = true, true
+		}
+	}
+	// Options.Keys answers from what is on disk, and holds this reply's
+	// keys and floors before a Check is handed them. A reply whose keys
+	// cannot be written does nothing else, and no key is answered with
+	// until a write holds.
+	k := w.opts.Keys
+	rekeyed := k != nil && !k.holds(&j.trust)
+	saved := true
+	if rekeyed || newer {
+		// On disk before it is handed on, so a restart hands on this
+		// list and not the one before it.
+		if err := j.save(w.dataDir); err != nil {
+			if rekeyed {
+				k.held.Store(nil)
+				keep(fmt.Errorf("keep the fleet's keys: %w", err))
+				return false, first
+			}
+			saved = false
+			keep(err)
+		} else if rekeyed {
+			k.hold(&j.trust)
 		}
 	}
 	keep(w.applyDenyList(ctx, now))
+	w.settleDenyList(saved)
 	for _, kind := range []signed.Kind{signed.Settings, signed.ServeOrder, signed.Limits} {
 		for _, d := range reply.Documents {
 			switch {
@@ -346,6 +487,7 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 			j.MachineCertificate = reply.MachineCertificate
 		}
 	}
+	owed := false
 	for _, token := range reply.Orders {
 		payload, action, err := j.machineOrder(token, now)
 		if err != nil {
@@ -377,12 +519,19 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 			keep(err)
 			continue
 		}
+		// An order that held and is in its dates is owed a drain when
+		// this machine cannot record or mark it: not one whose id names
+		// another signed order.
+		current := checkWindow("machine order", order.IssuedAt.Time, order.NotAfter.Time, now) == nil
 		if err = w.bind(order.OrderID, token); err != nil {
+			_, another := j.Orders[order.OrderID]
+			owed = owed || (current && !another)
 			keep(err)
 			continue
 		}
 		mark, err := ReadDrain(w.dataDir)
 		if err != nil {
+			owed = owed || current
 			keep(err)
 			continue
 		}
@@ -399,11 +548,16 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 		// all, so an order lost to a crash is taken when it comes again.
 		started, err := orderDrain(w.dataDir, Drain{Since: now.UTC().Truncate(time.Second), OrderID: order.OrderID, Deadline: order.Deadline.Time})
 		if err != nil {
+			owed = true
 			keep(err)
 			continue
 		}
+		if started {
+			w.setReady(false)
+		}
 		drainStarted = drainStarted || started
 	}
+	w.unfinished = owed
 	return drainStarted, first
 }
 
@@ -452,13 +606,9 @@ func (w *worker) hand(ctx context.Context, check Check, purpose string, kind sig
 	if check == nil {
 		return fmt.Errorf("the reply holds a document of kind %q, which this machine does not read", kind)
 	}
-	var keys []ed25519.PublicKey
-	for _, c := range w.joined.keys(purpose, now) {
-		key, err := decodeKey(c.PublicKey)
-		if err != nil {
-			return fmt.Errorf("a %s key certificate: %w", purpose, err)
-		}
-		keys = append(keys, key)
+	keys, err := w.joined.publicKeys(purpose, now)
+	if err != nil {
+		return err
 	}
 	if len(keys) == 0 {
 		return fmt.Errorf("this machine holds no usable %s key for the %s", purpose, kind)
