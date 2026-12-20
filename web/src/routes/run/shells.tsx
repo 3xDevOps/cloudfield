@@ -260,11 +260,23 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
   const index = Math.max(0, ids.indexOf(active))
   const [focused, setFocused] = useState(index)
   useEffect(() => setFocused(index), [index])
-  // The strip scrolls sideways: a tab chosen past its edge, or a new shell, comes into view.
+  // The strip scrolls sideways and keeps the chosen tab in view as it is picked, listed or resized. Only the strip
+  // moves: scrollIntoView would also scroll the panel around it, which clips its overflow.
   const selectedTab = useRef<HTMLButtonElement>(null)
+  const selectedShown = ids.includes(active)
   useEffect(() => {
-    selectedTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [active])
+    const strip = selectedTab.current?.closest<HTMLElement>('[role=tablist]')
+    const chip = selectedTab.current?.closest('[role=tablist] > *')
+    if (!strip || !chip) return
+    const reveal = () => {
+      const box = strip.getBoundingClientRect()
+      const { left, right } = chip.getBoundingClientRect()
+      strip.scrollLeft += Math.min(0, left - box.left) + Math.max(0, right - box.right)
+    }
+    const observer = new ResizeObserver(reveal)
+    observer.observe(strip)
+    return () => observer.disconnect()
+  }, [active, selectedShown])
 
   const agentStarted = (terminal: DevTerminal) => terminal.started_by === 'run_agent'
 

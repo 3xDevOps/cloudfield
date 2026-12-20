@@ -122,20 +122,26 @@ it('opens a new shell already asking for control', async () => {
   expect(await screen.findByRole('tab', { name: 'Shell 1' })).toBeTruthy()
   expect(await screen.findByRole('button', { name: 'Release' })).toBeTruthy()
   expect(screen.getByRole('img', { name: 'You control' })).toBeTruthy()
-  // The head's strip of tabs brings the new shell into view.
-  expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(screen.getByRole('tab', { name: 'Shell 1' }))
   view.unmount()
 })
 
-it('moves between shells where scrollIntoView returns a promise, as Chromium’s does', async () => {
-  vi.mocked(Element.prototype.scrollIntoView).mockReturnValue(Promise.resolve() as never)
+it('scrolls the tab strip, and only the strip, to keep the chosen shell in view', async () => {
+  // The strip shows 100px; Shell 2's chip sits at 150-240px.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const at = (left: number) => ({ left, right: left + 90, width: 90, top: 0, bottom: 26, height: 26, x: left, y: 0, toJSON: () => ({}) }) as DOMRect
+    return this.getAttribute('role') === 'tablist' ? { ...at(0), right: 100, width: 100 } : at(this.textContent?.includes('Shell 2') ? 150 : 0)
+  })
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly report: ResizeObserverCallback) {}
+    observe(target: Element) { this.report([{ target, contentRect: target.getBoundingClientRect() } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver) }
+    unobserve() {}
+    disconnect() {}
+  })
   vi.mocked(api.devTerminalList).mockResolvedValue({ terminals: [ownShell(1), ownShell(2)] })
   useStore.setState({ shellDocks: { run_1: initialRunShellDock } })
   const view = render(<Shells />)
   fireEvent.click(await screen.findByRole('tab', { name: 'Shell 2' }))
-  fireEvent.click(await screen.findByRole('tab', { name: 'Shell 1' }))
-  await waitFor(() => expect(screen.getByRole('tab', { name: 'Shell 1' }).getAttribute('aria-selected')).toBe('true'))
-  vi.mocked(Element.prototype.scrollIntoView).mockReset()
+  await waitFor(() => expect(screen.getByRole('tablist', { name: 'Terminals' }).scrollLeft).toBe(140))
   view.unmount()
 })
 
