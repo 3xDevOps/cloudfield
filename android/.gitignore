@@ -1,2 +1,0 @@
-# `make android` builds the CLI for each ABI into here.
-app/src/main/jniLibs/

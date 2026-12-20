@@ -1,5 +1,0 @@
-<cloudfield-memory-changes>
-- rule added: enforced · "ask me about database migrations first" · workspace ws-shop · until 2026-12-19
-- rule off: rules/i-prefer-squash-merges.md
-- forgotten: one entry; its words are gone
-</cloudfield-memory-changes>
