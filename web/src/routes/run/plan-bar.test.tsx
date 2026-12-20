@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { PlanEntries } from '@/components/ui/session-blocks'
 import type { SessionItem, SessionState } from '@/lib/session-types'
 import { PlanBar } from '@/routes/run/plan-bar'
+import { SessionTray } from '@/routes/run/session-tray'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { item, resetItems, state } from '@/test/acp-stream'
@@ -44,6 +45,7 @@ describe('PlanBar', () => {
     render(<PlanBar runID="run_1" />)
     const toggle = within(bar()!).getByRole('button', { name: 'To-dos, 1 of 3 done, now: Run the tests' })
     expect(toggle.textContent).toContain('To-dos 1 of 3')
+    expect(within(toggle).getByText('Run the tests'), 'the entry shows beside the count').toBeDefined()
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
 
     send(item('plan', 1, { plan: plan.map((entry) => ({ ...entry, status: entry.status === 'in_progress' ? 'completed' : entry.status })) }))
@@ -99,6 +101,12 @@ describe('PlanBar', () => {
     expect(within(bar()!).getAllByRole('listitem')).toHaveLength(30)
     expect(within(bar()!).queryByRole('button', { name: /^Show \d+ more$/ })).toBeNull()
     expect(document.getElementById(toggle.getAttribute('aria-controls')!)!.scrollTop).toBe(24 * 24 - (192 - 24) / 2)
+  })
+
+  it('stays out of a Standard session\'s tray, even with a list left from Enhanced', () => {
+    seed(plan)
+    render(<SessionTray run={toRecord(run({ id: 'run_1', mode: 'tui', acp: false }))} go={() => {}} changes={false} />)
+    expect(bar()).toBeNull()
   })
 
   it('follows the main agent, not a subagent, and leaves once the list is emptied', () => {

@@ -540,7 +540,9 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   // Stopping does not depend on the draft, so it stays in reach while the box holds text.
   const stop = moderated || noSandbox || paused ? null : turnRunning ? 'interrupt' : waiting ? 'stop-waiting' : null
   const pillDisabled = busy || askDisabled || Boolean(connecting) || images.uploading || (pill !== 'resume' && (!images.ready || !hasContent || refusedImages || dictating))
-  const hintText = connecting ?? (pill === 'ask' ? askHint : ended ? endedHint(run, parks) : noSandbox ? (pill === 'resume' ? noSandboxHint(run, !docked && typingWakes(run, paused) !== undefined, parks) : pillHint['resume-send']) : control.hint ?? (moderated ? '' : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[pill] : starting ? startingHint : ''))
+  // The box describes what Enter does; Interrupt and Stop waiting carry their own hint.
+  const enter: Pill = pill === 'interrupt' ? (state?.steering ? 'steer' : 'queue') : pill === 'stop-waiting' ? 'send' : pill
+  const hintText = connecting ?? (pill === 'ask' ? askHint : ended ? endedHint(run, parks) : noSandbox ? (pill === 'resume' ? noSandboxHint(run, !docked && typingWakes(run, paused) !== undefined, parks) : pillHint['resume-send']) : control.hint ?? (moderated ? '' : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[enter] : starting ? startingHint : ''))
   const showHint = connecting ? hasContent : pill === 'ask' ? askDisabled : noSandbox ? !startFailed && !kept && !docked : !collapsed && Boolean(control.hint)
   const keyHint = coarse ? undefined : shortcutLabel(pill === 'queue' && state?.steering ? 'composer-queue' : 'composer-send')
 
@@ -548,7 +550,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
     <ComposerFrame docked={docked}>
       {dock}
       {confirmation}
-      {stop && (
+      {stop && !collapsed && (
         <div className="flex justify-end">
           <StopButton pill={stop} label={late && !draft.busyPrompt ? stillWaiting : undefined} disabled={busy || Boolean(connecting) || images.uploading} onClick={() => act(stop)} />
         </div>

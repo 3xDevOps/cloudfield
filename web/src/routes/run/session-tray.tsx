@@ -23,7 +23,7 @@ export function SessionTray({ run, go, changes }: { run: RunRecord; go: RunNavig
           <CopyButton text={branch} label="Copy branch name" className="shrink-0" />
         </div>
       )}
-      <PlanBar runID={run.id} />
+      {run.acp && <PlanBar runID={run.id} />}
       <AgentsBar runID={run.id} />
       {changes && <ChangesBar run={run} go={go} />}
     </div>

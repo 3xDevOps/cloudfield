@@ -44,6 +44,7 @@ export function PlanBar({ runID }: { runID: string }) {
           <span className="@max-[520px]/composer:hidden">To-dos </span>
           <span className="font-medium text-text">{done}</span> of {plan!.length}
         </span>
+        {!open && <span aria-hidden className="max-w-64 min-w-0 truncate text-text @max-[520px]/composer:hidden">{shown.content}</span>}
         <ChevronRight aria-hidden className={cn('size-3 text-icon-faint @max-[420px]/composer:hidden', chevronTurn, open && '-rotate-90')} />
       </Button>
     </section>

@@ -427,22 +427,24 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   opened or closed them yourself or a subagent still runs. When a turn ends
   with no request, the session says **Waiting for your reply**, and the header's
   **Reply** focuses the composer.
-- Above the composer, a bar lists every subagent and workflow the agent
-  launched ("3 subagents and 1 workflow · 2 running, 1 failed"). It appears
-  with the first one and starts folded. Click it for one row each, running
-  ones first, opened above it so the bar stays where you clicked, and click a row to open that subagent or workflow beside the
-  chat. Once the session finishes and every subagent and workflow succeeded,
-  open the work header in Chat to see them again.
+- Under the message box, a tray holds the session's branch with **Copy**,
+  the to-dos, the subagents, and the changed files with **Review**. Each item
+  opens its list above the tray; opening one closes the others. The
+  subagents item appears with the first subagent or workflow the agent
+  launches and counts them ("3 subagents and 1 workflow · 2 running, 1
+  failed"). Its list has one row each, running ones first; click a row to
+  open that subagent or workflow beside the chat. Once the session finishes
+  and every subagent and workflow succeeded, open the work header in Chat to
+  see them again.
 - With omp, one `task` call can start several subagents. Each appears when
   it starts, not while it waits for a slot. Open its row for the assignment,
   tool previews and any nested agents omp reported. A background agent’s
   report shows its submitted result or the last lines of its reply, not a
   full transcript.
-- Under it, in the same box, while the agent keeps a to-do list, a folded
-  bar shows how many are done and the one in progress ("To-dos 2/5 Run the
-  tests"). Click it for the whole list, scrolled to the one in progress. It
-  leaves once every to-do is done or the session ends. Opening one of the
-  box's lists closes the others.
+- While the agent keeps a to-do list, the tray shows how many are done and
+  the one in progress ("To-dos 2 of 5 Run the tests"). Click it for the
+  whole list, scrolled to the one in progress. It leaves once every to-do is
+  done or the session ends.
 - A workflow is a script Claude Code runs that launches its own agents. Its
   card and row count them ("3 of 8 agents"). Opened, it lists each agent
   under its phase with its state and what it is doing; click an agent for
@@ -518,18 +520,21 @@ and the button sends. The button changes with the turn:
 | Button | When | What the message does |
 | --- | --- | --- |
 | **Send** | no turn is running | starts a turn |
-| **Steer** | a turn runs and the agent supports steering | joins the running turn |
-| **Queue** | a turn runs and you hold `Mod+Shift`, or the agent cannot steer | runs after this turn |
-| **Interrupt**, a round red stop button | a turn runs and the box is empty | stops the turn and cancels its requests |
-| **Stop waiting**, the same stop button | the agent waits on background work and the box is empty | stops the wait; tasks already started keep running |
+| **Steer** | a turn runs, the box holds text and the agent supports steering | joins the running turn |
+| **Queue** | a turn runs and the box holds text: beside **Steer**, or alone when the agent cannot steer | runs after this turn |
 | **Resume** | the session is paused | resumes it |
 | **Ask** | the message starts with `/btw` | asks a [side question](#side-questions); the turn goes on |
+
+While a turn runs, **Interrupt** sits in its own row above the box, whatever
+the box holds: it stops the turn and cancels its requests. While the agent
+only waits on background work, **Stop waiting** takes its place: it stops
+the wait, and tasks already started keep running.
 
 `Enter` never interrupts. `Mod+Shift+Enter` always queues, except a `/btw`
 message. `/` lists the agent's commands, led by `/btw` where the agent answers
 side questions, and `@` completes a path in the session's checkout. Pick a
 suggestion to insert it at the cursor and keep typing after it. The menus under the box
-set the agent's mode, and its model and effort together (**Fable 5.2 / High**). The footer shows context window use, such
+set the agent's mode, and its model and effort together (**Fable 5.2 High**). The footer shows context window use, such
 as **43%**, and turns the needs-you colour from 90%; click it for the breakdown, and for
 **Compact** when the agent has a `/compact` command.
 

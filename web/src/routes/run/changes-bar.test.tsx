@@ -41,7 +41,7 @@ beforeEach(() => {
 describe('ChangesBar', () => {
   it('shows totals collapsed, then lists the files when the toggle opens', () => {
     render(<ChangesBar run={seed({ files })} go={go} />)
-    const toggle = screen.getByRole('button', { name: /2 files changed/ })
+    const toggle = screen.getByRole('button', { name: '2 files changed +15 −5' })
     expect(toggle.textContent).toContain('+15')
     expect(toggle.textContent).toContain('−5')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
@@ -83,7 +83,7 @@ describe('ChangesBar', () => {
     merged.unmount()
 
     render(<ChangesBar run={seed({ files, status: 'failed' })} go={go} />)
-    expect(screen.getByRole('button', { name: '2 files changed' })).not.toBeNull()
+    expect(screen.getByRole('button', { name: /^2 files changed/ })).not.toBeNull()
   })
 
   it('reads again after a read that was in flight when the connection returned', async () => {
@@ -99,17 +99,17 @@ describe('ChangesBar', () => {
     act(() => useStore.setState({ connection: 'live' }))
     expect(timeline).toHaveBeenCalledTimes(1)
     await act(async () => answer({ events: [{ time: '2026-08-14T10:05:00Z', payload: { files: files.slice(1) } }] } as Awaited<ReturnType<typeof api.workspaceTimeline>>))
-    expect(await screen.findByRole('button', { name: '2 files changed' })).not.toBeNull()
+    expect(await screen.findByRole('button', { name: /^2 files changed/ })).not.toBeNull()
     expect(timeline).toHaveBeenCalledTimes(2)
   })
 
   it('updates the count when a live snapshot arrives', () => {
     render(<ChangesBar run={seed({ files })} go={go} />)
-    expect(screen.getByRole('button', { name: '2 files changed' })).not.toBeNull()
+    expect(screen.getByRole('button', { name: /^2 files changed/ })).not.toBeNull()
     act(() => {
       useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:06:00Z', { files: [...files, { path: 'README.md', additions: 1, deletions: 0, status: 'added' }] }))
     })
-    expect(screen.getByRole('button', { name: '3 files changed' })).not.toBeNull()
+    expect(screen.getByRole('button', { name: /^3 files changed/ })).not.toBeNull()
   })
 
   it("shows a session's own report of its failed snapshot as plain text, labelled as the session's", () => {
@@ -144,7 +144,7 @@ describe('ChangesBar', () => {
       useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:07:00Z', { files }))
     })
     expect(screen.queryByRole('status')).toBeNull()
-    expect(screen.getByRole('button', { name: '2 files changed' })).not.toBeNull()
+    expect(screen.getByRole('button', { name: /^2 files changed/ })).not.toBeNull()
   })
 
   it('reads the newest persisted snapshot once when none is known, and retries a failure', async () => {
@@ -160,7 +160,7 @@ describe('ChangesBar', () => {
       events: [{ time: '2026-08-14T10:05:00Z', payload: { files } }],
     } as Awaited<ReturnType<typeof api.workspaceTimeline>>)
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByRole('button', { name: '2 files changed' })).not.toBeNull()
+    expect(await screen.findByRole('button', { name: /^2 files changed/ })).not.toBeNull()
     await waitFor(() => expect(timeline).toHaveBeenCalledTimes(2))
     expect(screen.queryByRole('alert')).toBeNull()
   })
@@ -180,7 +180,7 @@ describe('ChangesBar', () => {
     act(() => useStore.setState({ connection: 'reconnecting' }))
     expect(timeline).toHaveBeenCalledTimes(1)
     act(() => useStore.setState({ connection: 'live' }))
-    expect(await screen.findByRole('button', { name: '2 files changed' })).not.toBeNull()
+    expect(await screen.findByRole('button', { name: /^2 files changed/ })).not.toBeNull()
     expect(timeline).toHaveBeenCalledTimes(2)
 
     timeline.mockResolvedValueOnce({
@@ -188,7 +188,7 @@ describe('ChangesBar', () => {
     } as Awaited<ReturnType<typeof api.workspaceTimeline>>)
     act(() => useStore.setState({ connection: 'reconnecting' }))
     act(() => useStore.setState({ connection: 'live' }))
-    expect(await screen.findByRole('button', { name: '1 file changed' })).not.toBeNull()
+    expect(await screen.findByRole('button', { name: /^1 file changed/ })).not.toBeNull()
     expect(timeline).toHaveBeenCalledTimes(3)
   })
 

@@ -73,7 +73,7 @@ export function ChangesBar({ run, go }: { run: RunRecord; go: RunNavigation['go'
         <Button
           variant="ghost"
           size="card"
-          aria-label={`${files.length} ${files.length === 1 ? 'file' : 'files'} changed`}
+          aria-label={`${files.length} ${files.length === 1 ? 'file' : 'files'} changed${truncated ? '' : ` +${totals.additions} −${totals.deletions}`}`}
           aria-expanded={expanded}
           aria-controls={listID}
           className={trayItem}

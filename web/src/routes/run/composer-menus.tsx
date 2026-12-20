@@ -251,7 +251,7 @@ function OptionPill({ option, harness, effort, disabled, onSet }: OptionPillProp
     >
       {model ? <AgentGlyph agent={harness} colored className="size-3.5" /> : option.category === 'mode' && <Shield />}
       <TextSwap
-        className={cn(model ? 'max-w-[min(12rem,24cqw)] @max-[470px]/composer:hidden' : 'max-w-32', option.category === 'mode' && '@max-[420px]/composer:hidden')}
+        className={model ? 'max-w-[min(12rem,24cqw)]' : 'max-w-32'}
         layerClassName="min-w-0 truncate"
       >
         {current?.name ?? option.name}

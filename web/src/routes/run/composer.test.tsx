@@ -9,6 +9,7 @@ import { saveComposerDraft } from '@/routes/run/composer-state'
 import { ResumeChoice } from '@/routes/run/resume-action'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
+import { state } from '@/test/acp-stream'
 import { alice, run, serverInfo, workspace } from '@/test/fixtures'
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -20,7 +21,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 const every: GatewayCapabilities = { gateway: 'remote', methods: ['*'], ws: [] }
 const closed = { id: 'run_1', status: 'merged', reason: 'closed', finished_at: '2026-08-14T10:30:00Z' } as const
 
-function mount(over: Partial<ReturnType<typeof run>>, methods = every, props?: Pick<Parameters<typeof Composer>[0], 'docked' | 'collapsed' | 'onDropStatus'>, room = {} as never) {
+function mount(over: Partial<ReturnType<typeof run>>, methods = every, props?: Partial<Pick<Parameters<typeof Composer>[0], 'docked' | 'collapsed' | 'onDropStatus' | 'agent'>>, room = {} as never) {
   const record = toRecord(run({ ...over }))
   useStore.setState({
     workspaces: { [workspace.id]: workspace },
@@ -55,6 +56,16 @@ describe('session drop target status', () => {
     fireEvent.drop(field, { dataTransfer })
     expect(screen.queryByText('Drop to attach 1 file')).toBeNull()
     await waitFor(() => expect(api.uploadTerminalFile).toHaveBeenCalledWith(file, 'run_docked_drop'))
+  })
+
+  it('keeps the collapsed docked box to one line while a turn runs', () => {
+    mount({ id: 'run_docked_turn', mode: 'acp', acp: true }, every, { docked: true, collapsed: true, agent: { localControl: true, steerable: true } as never })
+    act(() => {
+      useStore.getState().acpAck('run_docked_turn', { ok: true, seq: 0, replay: 0, epoch: 0, live: true, has_control: true, control_generation: 4, state: state({ turn_in_flight: true }) })
+      useStore.getState().acpStream('run_docked_turn', 'live')
+    })
+    expect(screen.getByRole('combobox', { name: 'Message the agent' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Interrupt the agent' })).toBeNull()
   })
 
   it('reports the available attachment room to the session pane', async () => {
