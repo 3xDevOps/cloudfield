@@ -99,6 +99,10 @@ async function openEnvironmentActions() {
   return within(await screen.findByRole('menu'))
 }
 
+async function stopEnvironment() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Stop…' }))
+}
+
 async function selectEnvironmentAction(name: string) {
   const menu = await openEnvironmentActions()
   menu.getByRole('menuitem', { name }).focus()
@@ -248,11 +252,8 @@ describe('environment terminal dock', () => {
     useStore.setState({ capabilities: { gateway, methods: ['*'], ws: [], local: [] } })
     render(<TerminalDock />)
 
-    const menu = await openEnvironmentActions()
-    expect(menu.queryByRole('menuitem', { name: 'Forward port' })).toBeNull()
-    expect(menu.getByRole('menuitem', { name: 'Stop environment…' })).toBeDefined()
-    await userEvent.keyboard('{Escape}')
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Environment actions' })))
+    expect(await screen.findByRole('button', { name: 'Stop…' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Environment actions' })).toBeNull()
     expect(useStore.getState().paletteDialog).toBeNull()
   })
   it('mutes input and hides replay until xterm parsing completes', async () => {
@@ -431,7 +432,7 @@ describe('environment terminal dock', () => {
     vi.mocked(api.terminalStatus).mockResolvedValue({ running: true, tabs: ['main'] })
     render(<TerminalDock />)
 
-    await selectEnvironmentAction('Stop environment…')
+    await stopEnvironment()
     const dialog = within(await screen.findByRole('alertdialog'))
     expect(api.terminalStop).not.toHaveBeenCalled()
     fireEvent.click(dialog.getByRole('button', { name: 'Stop environment' }))
@@ -452,7 +453,10 @@ describe('environment terminal dock', () => {
     const saveButton = await screen.findByRole('button', { name: 'Save environment' })
     expect(screen.getByText('Installs here reach agents after you save.')).toBeDefined()
     fireEvent.click(saveButton)
-    expect((screen.getByRole('button', { name: 'Saving…' }) as HTMLButtonElement).disabled).toBe(true)
+    // A busy button keeps its label and width, so Stop… beside it does not move.
+    const busy = screen.getByRole('button', { name: 'Save environment' })
+    expect(busy.getAttribute('aria-busy')).toBe('true')
+    fireEvent.click(busy)
 
     save.resolve({ image: 'aether/member-1:123' })
     await waitFor(() =>
@@ -481,7 +485,7 @@ describe('environment terminal dock', () => {
     })
     render(<TerminalDock />)
 
-    await selectEnvironmentAction('Stop environment…')
+    await stopEnvironment()
     const dialog = within(screen.getByRole('alertdialog'))
     expect(dialog.queryByRole('button', { name: 'Reset to standard' })).toBeNull()
   })
@@ -500,8 +504,9 @@ describe('environment terminal dock', () => {
     vi.mocked(api.terminalStatus).mockResolvedValue({ running: true, tabs: ['main'] })
     render(<TerminalDock />)
 
-    const menu = await openEnvironmentActions()
-    expect(menu.queryByRole('menuitem', { name: 'Reset to standard…' })).toBeNull()
+    await screen.findByRole('button', { name: 'Stop…' })
+    expect(screen.queryByRole('button', { name: 'Environment actions' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: 'Reset to standard…' })).toBeNull()
   })
 
   it('keeps the saved image after a stop and leaves only reset available', async () => {
@@ -512,7 +517,7 @@ describe('environment terminal dock', () => {
     })
     render(<TerminalDock />)
 
-    await selectEnvironmentAction('Stop environment…')
+    await stopEnvironment()
     const dialog = within(screen.getByRole('alertdialog'))
     fireEvent.click(dialog.getByRole('button', { name: 'Stop environment' }))
     await waitFor(() => expect(api.terminalStop).toHaveBeenCalled())
@@ -520,8 +525,8 @@ describe('environment terminal dock', () => {
 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Environment actions' })))
+    expect(screen.queryByRole('button', { name: 'Stop…' })).toBeNull()
     const menu = await openEnvironmentActions()
-    expect(menu.queryByRole('menuitem', { name: 'Stop environment…' })).toBeNull()
     expect(menu.queryByRole('menuitem', { name: 'Forward port' })).toBeNull()
     fireEvent.click(menu.getByRole('menuitem', { name: 'Reset to standard…' }))
     const resetDialog = within(await screen.findByRole('alertdialog'))
@@ -537,7 +542,7 @@ describe('environment terminal dock', () => {
     vi.mocked(api.terminalStop).mockReturnValue(stop.promise)
     render(<TerminalDock />)
 
-    await selectEnvironmentAction('Stop environment…')
+    await stopEnvironment()
     const dialog = within(screen.getByRole('alertdialog'))
     fireEvent.click(dialog.getByRole('button', { name: 'Stop environment' }))
     await screen.findByRole('button', { name: 'Stopping…' })
@@ -575,7 +580,7 @@ describe('environment terminal dock', () => {
     vi.mocked(api.terminalStop).mockRejectedValueOnce(new Error('stop container: daemon is down'))
     render(<TerminalDock />)
 
-    await selectEnvironmentAction('Stop environment…')
+    await stopEnvironment()
     const dialog = within(screen.getByRole('alertdialog'))
     fireEvent.click(dialog.getByRole('button', { name: 'Stop environment' }))
 
@@ -625,16 +630,17 @@ describe('environment terminal dock', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open' })))
   })
 
-  it.each(['Stop environment', 'Reset to standard'])('cancels %s without changing the environment', async (name) => {
+  it.each([['Stop environment', 'Stop…'], ['Reset to standard', 'Environment actions']])('cancels %s without changing the environment and returns to %s', async (name, opener) => {
     const status = { running: true, tabs: ['main'], saved_image: 'aether/member-1:123' }
     vi.mocked(api.terminalStatus).mockResolvedValue(status)
     render(<TerminalDock />)
 
-    await selectEnvironmentAction(`${name}…`)
+    if (name === 'Stop environment') await stopEnvironment()
+    else await selectEnvironmentAction(`${name}…`)
     const dialog = within(await screen.findByRole('alertdialog'))
     fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Environment actions' })))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: opener })))
     expect(api.terminalStop).not.toHaveBeenCalled()
     expect(api.envReset).not.toHaveBeenCalled()
     expect(useStore.getState().envTerminal.status).toEqual(status)
@@ -646,26 +652,28 @@ describe('environment terminal dock', () => {
     render(
       <TerminalDock
         containment="fill"
-        header={(actions, hint) => (
+        header={(actions, line) => (
           <header aria-label="Page header">
             {actions}
-            <p>{hint}</p>
+            <p>{line}</p>
           </header>
         )}
       />,
     )
     const header = within(await screen.findByRole('banner', { name: 'Page header' }))
     expect(await header.findByRole('button', { name: 'Save environment' })).toBeDefined()
-    expect(header.getByRole('button', { name: 'Environment actions' })).toBeDefined()
+    expect(header.getByRole('button', { name: 'Stop…' })).toBeDefined()
+    expect(header.getByText('Running')).toBeDefined()
     expect(header.getByText('Installs here reach agents after you save.')).toBeDefined()
     expect(screen.getAllByRole('button', { name: 'Save environment' })).toHaveLength(1)
   })
 
-  it('keeps its actions in the tab row when it fills a view without a header', async () => {
+  it('keeps its actions and its state in the dock when it fills a view without a header', async () => {
     vi.mocked(api.terminalStatus).mockResolvedValue({ running: true, tabs: ['main'] })
     render(<TerminalDock containment="fill" />)
     const dock = within(await screen.findByRole('region', { name: 'Environment terminal' }))
     expect(await dock.findByRole('button', { name: 'Save environment' })).toBeDefined()
+    expect(dock.getByText('Running')).toBeDefined()
     expect(dock.getByText('Installs here reach agents after you save.')).toBeDefined()
   })
 

@@ -256,7 +256,7 @@ function GitHubCliRemedy({ probe }: { probe: GitHubProbeResult }) {
             ? `That file is in your own Environment home, so it comes first on PATH and survives every image. Remove it and the image's own gh takes over, or replace it with ${probe.minimum} or newer. In the terminal below:`
             : savedIsTheProblem
               ? `Install a current gh in the terminal below and press Save environment, or press Reset to standard - which removes your saved ${probe.saved_image}. From your own machine that reset is:`
-              : `${probe.admin_remedy ? 'Then reopen' : 'Reopen'} your Environment with Stop environment below and open it again, because your environment keeps the image it started from. From your own machine that is:`}
+              : `${probe.admin_remedy ? 'Then reopen' : 'Reopen'} your Environment with Stop… below and open it again, because your environment keeps the image it started from. From your own machine that is:`}
         </p>
       )}
       {probe.remedy && <CopyableCommand command={probe.remedy} />}

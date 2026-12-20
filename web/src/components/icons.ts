@@ -40,6 +40,7 @@ import {
   Laptop as LucideLaptop,
   Link2 as LucideLink2,
   Sparkles as LucideSparkles,
+  Save as LucideSave,
   Square as LucideSquare,
   SquareTerminal as LucideSquareTerminal,
   Terminal as LucideTerminal,
@@ -271,6 +272,7 @@ export const Laptop = icon(LucideLaptop)
 export const Link2 = icon(LucideLink2)
 /** Interrupt. */
 export const Sparkles = icon(LucideSparkles)
+export const Save = icon(LucideSave)
 export const Square = icon(LucideSquare)
 export const SquareTerminal = icon(LucideSquareTerminal)
 export const Terminal = icon(LucideTerminal)

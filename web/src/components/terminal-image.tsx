@@ -9,8 +9,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { LoaderCircle } from '@/components/icons'
+import { CircleX, ImageUp } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { api, MAX_TERMINAL_IMAGE_BYTES, TERMINAL_IMAGE_TYPES } from '@/lib/api'
 import { message } from '@/lib/format'
 import { pasteClipboard as pasteClipboardTextOrImage, registerClipboardImages } from '@/lib/term-clipboard'
@@ -270,49 +271,59 @@ export function useTerminalImage({
           if (!next) close()
         }}
       >
-        <DialogContent className="p-0">
-          <DialogHeader className="min-w-0 border-b px-3 py-3 pr-10 sm:px-4">
+        <DialogContent>
+          <DialogHeader>
             <DialogTitle>Upload image to terminal</DialogTitle>
             <DialogDescription>
-              The image is copied to the remote terminal home, then its safely quoted path is pasted without running it.
+              Copies the image to the terminal’s home and pastes its path, without running it. PNG, JPEG, GIF or WebP, up to 8 MiB.
             </DialogDescription>
           </DialogHeader>
-          <div className="min-w-0 space-y-3 px-3 py-3 sm:px-4">
-            <p className="text-ui-sm leading-4 text-muted">
-              Some clipboard managers provide only a client-local path. The remote terminal cannot read that path; choose the actual image file here. Supported formats: PNG, JPEG, GIF, and WebP, up to 8 MiB.
-            </p>
+          <div className="flex min-w-0 flex-col gap-3">
+            <Collapsible>
+              <CollapsibleTrigger className="text-ui-sm text-muted">How it works</CollapsibleTrigger>
+              <CollapsibleContent className="pt-1 pl-5 text-ui-sm text-muted">
+                Some clipboard managers provide only a client-local path. The remote terminal cannot read that path; choose the actual image file here.
+              </CollapsibleContent>
+            </Collapsible>
             {selected && (
-              <div className="flex min-w-0 items-center gap-3 rounded-control border border-seam bg-canvas p-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-3 rounded-card bg-soft p-2 shadow-sunk">
                 {preview ? (
-                  <img className="size-16 shrink-0 rounded-chip border border-seam object-contain" src={preview} alt="Selected image preview" />
+                  <img className="h-30 max-w-full shrink-0 animate-fade-in rounded-control object-contain motion-reduce:animate-none" src={preview} alt="Selected image preview" />
                 ) : (
-                  <span className="grid size-16 shrink-0 place-items-center rounded-chip border border-seam text-ui-sm text-muted">Image</span>
+                  <span className="grid h-30 w-30 shrink-0 place-items-center rounded-control bg-canvas text-ui-sm text-muted">Image</span>
                 )}
-                <span className="min-w-0 break-words text-ui">{selected.name || 'Clipboard image'}</span>
+                <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
+                  <span className="min-w-0 max-w-full break-words text-ui font-medium">{selected.name || 'Clipboard image'}</span>
+                  <Button type="button" variant="secondary" size="sm" onClick={openPicker} disabled={uploading}>
+                    Choose another image
+                  </Button>
+                </div>
               </div>
             )}
-            <Button type="button" variant="secondary" onClick={openPicker} disabled={uploading}>
-              Choose another image
-            </Button>
+            {!selected && (
+              <Button type="button" variant="secondary" className="self-start" onClick={openPicker} disabled={uploading}>
+                Choose another image
+              </Button>
+            )}
             {error && (
-              <p role="alert" className="break-words text-ui-sm text-state-failed">
-                {error}
+              <p role="alert" className="flex items-start gap-2 break-words text-ui-sm text-state-failed">
+                <CircleX aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+                <span className="min-w-0">{error}</span>
               </p>
             )}
           </div>
-          <DialogFooter className="border-t px-3 py-3 sm:px-4">
+          <DialogFooter>
             <Button type="button" variant="secondary" onClick={close}>
               Cancel
             </Button>
             <Button
               type="button"
+              busy={uploading}
               onClick={() => void upload()}
-              disabled={!selected || !!selectedError || uploading}
+              disabled={!selected || !!selectedError}
             >
-              {uploading && (
-                <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
-              )}
-              {uploading ? 'Uploading…' : 'Upload and insert'}
+              <ImageUp aria-hidden />
+              Upload and insert
             </Button>
           </DialogFooter>
         </DialogContent>

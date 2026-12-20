@@ -68,9 +68,9 @@ test('real shared login, HMR, popups, watcher takeover and stale authority', asy
       await expectLive(watchPage)
       // Clicking the actual rendered logout while watching must not mutate it.
       await clickRemote(watchPage, 80, 365)
-      await expect(watchPage.getByText('You are driving in another tab. Take over to use the page.', { exact: true })).toBeVisible()
+      await expect(watchPage.getByText('You are driving in another tab. Take control to use the page.', { exact: true })).toBeVisible()
       await fixture.waitText('Signed in as test@example.invalid')
-      await watchPage.getByRole('button', { name: 'Take over', exact: true }).click()
+      await watchPage.getByRole('button', { name: 'Take control', exact: true }).click()
       await expect(watcherDriving).toBeVisible()
       await expect(page.getByText('You are driving in another tab', { exact: true })).toBeVisible()
       await expect(driving).toHaveCount(0)
