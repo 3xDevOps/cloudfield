@@ -297,6 +297,96 @@ func TestAScopedVMRecoveryLeftRunningHoldsItsAwakeSession(t *testing.T) {
 	}
 }
 
+// settlesOnceHalted halts run's VM, which a pause that got no reply left
+// running, and reports through t that the session holds its awake session
+// until the halt is seen and no longer.
+func settlesOnceHalted(t *testing.T, e *testEnv, s *Scheduler, hr *haltRuntime, run domain.RunID, cid runtime.ID) {
+	t.Helper()
+	ctx := t.Context()
+	s.mu.Lock()
+	entry := s.runs[run]
+	s.mu.Unlock()
+	// settleUnstopped only tries the lifecycle lock, which the pause that
+	// failed may still hold.
+	entry.lifecycleMu.Lock()
+	entry.lifecycleMu.Unlock() //nolint:staticcheck // only waits for the holder
+	s.settleUnstopped(ctx)
+	if hr.Halted(ctx, cid) || !holdsTheAwakeSession(t, e, s, run) {
+		t.Fatal("the VM that still runs holds no awake session, or is halted")
+	}
+	if err := hr.Halt(ctx, cid); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the halted VM to give up its awake session", func() bool {
+		s.settleUnstopped(ctx)
+		return !slices.ContainsFunc(s.AwakeSessions(), func(h domain.AwakeSession) bool { return h.Run == run })
+	})
+	if state := s.Sleep(run); holdsTheAwakeSession(t, e, s, run) || !state.InMemory || hr.saveCount() != 0 || containerState(e.container(t, run)) != "paused" {
+		t.Fatalf("the halted session is %+v in a %s VM after %d saves; want it asleep in memory, holding no awake session", state, containerState(e.container(t, run)), hr.saveCount())
+	}
+}
+
+// A scoped VM whose pause got no reply and which halts later holds its
+// awake session until the halt is seen: another session starts after it,
+// and a request it sleeps with is still answered once.
+func TestAScopedVMThatHaltsLateGivesUpItsAwakeSession(t *testing.T) {
+	t.Parallel()
+	t.Run("after a failed wake", func(t *testing.T) {
+		t.Parallel()
+		var git *watchFailGit
+		e, hr, cid := newScopedStopEnv(t, time.Hour, func(cfg *Config) {
+			cfg.SleepWaiting = true
+			git = &watchFailGit{fakeGit: cfg.Git.(*fakeGit)}
+			cfg.Git = git
+		})
+		e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
+		run := e.runOf(t, cid)
+		e.prompt(t, e.sched, run, acpmock.PromptAskPermission)
+		waitFor(t, "the agent's request", func() bool { return len(e.sched.PendingInputs(run)) == 1 })
+		request := e.sched.PendingInputs(run)[0]
+		e.sleepRun(t, run)
+
+		git.fail.Store(true)
+		hr.beforeHalt = failingHalt
+		if err := e.answer(t, run, request.ID, "allow"); err == nil {
+			t.Fatal("an answer was taken while the session could not wake")
+		}
+		git.fail.Store(false)
+		hr.beforeHalt = nil
+		settlesOnceHalted(t, e, e.sched, hr, run, cid)
+
+		if len(e.sched.PendingInputs(run)) != 1 {
+			t.Fatalf("%d requests pending once halted, want the request kept", len(e.sched.PendingInputs(run)))
+		}
+		if err := e.answer(t, run, request.ID, "allow"); err != nil {
+			t.Fatalf("the retry: %v", err)
+		}
+		items := waitItems(t, e.sched, run, "the turn that asked", turnEnded("end_turn", 2))
+		if n := strings.Count(spoken(items, "assistant"), "permission: allow"); n != 1 {
+			t.Fatalf("the agent got the answer %d times, want once", n)
+		}
+	})
+	t.Run("after a restart", func(t *testing.T) {
+		t.Parallel()
+		e, hr, cid := newScopedStopEnv(t, time.Hour)
+		e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
+		ctx := t.Context()
+		run := e.runOf(t, cid)
+		e.sleepRun(t, run)
+		s2 := e.restartAfter(t, func() {
+			if err := hr.Unhalt(ctx, cid); err != nil {
+				t.Fatal(err)
+			}
+			hr.beforeHalt = failingHalt
+		})
+		waitFor(t, "the running VM to hold an awake session", func() bool {
+			return slices.ContainsFunc(s2.AwakeSessions(), func(h domain.AwakeSession) bool { return h.Run == run })
+		})
+		hr.beforeHalt = nil
+		settlesOnceHalted(t, e, s2, hr, run, cid)
+	})
+}
+
 // A scoped VM whose stop for a reboot failed still runs: it holds an awake
 // session until a stop succeeds.
 func TestAScopedVMWhoseOperatorStopFailedHoldsItsAwakeSession(t *testing.T) {
