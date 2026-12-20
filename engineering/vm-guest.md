@@ -2212,7 +2212,10 @@ session with egress control sends under an address of its own:
   next one after the address given last that no VM's record holds, so an
   address a helper left is given again only once the range came round. A
   server that starts goes on after the highest one recorded. The VM's
-  record keeps it under `helper_addr`. With `-shared-helpers` on, keep
+  record keeps it under `helper_addr`. While the record of any VM on the
+  server cannot be read, no helper gets an address and its start fails
+  with `read the helper addresses of VM <key>`: that record's addresses
+  would count as free. With `-shared-helpers` on, keep
   that range free on the server as you keep the first.
 - The host holds no address of the range. Per helper it routes the one
   address to the VM's tap (`ip route replace <address>/32 via <the VM's

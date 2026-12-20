@@ -139,6 +139,37 @@ func TestAForgottenHelpersAddressIsNotGivenToTheNext(t *testing.T) {
 	}
 }
 
+// A helper gets no address while another VM's record cannot be read, since
+// the addresses that record holds would count as free; the error names
+// that VM. A record this server refuses names nobody to the proxy either,
+// and is passed over.
+func TestAHelperAddressIsNotGivenBesideARecordThatCannotBeRead(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", egressSpec("run-a"))
+	h.createStarted("run-b", egressSpec("run-b"))
+	rt := &Runtime{vms: h.engine}
+	ctx := t.Context()
+	if err := os.WriteFile(h.engine.recordPath("run-b"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	addr, err := rt.HelperAddress(ctx, "run-a", "run-c")
+	if err == nil || !strings.Contains(err.Error(), "run-b") || addr.IsValid() {
+		t.Fatalf("beside a record that does not decode the helper got %s, %v; want no address and an error that names run-b", addr, err)
+	}
+	// With no record of its own, the copy in the VM's directory is read,
+	// and a link there is refused.
+	kept := h.engine.path("run-b", recordFile)
+	if err = errors.Join(os.Remove(h.engine.recordPath("run-b")), os.Remove(kept), os.Symlink(h.engine.path("run-a", recordFile), kept)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.engine.load("run-b"); !errors.Is(err, errRecordRefused) {
+		t.Fatalf("the record of run-b reads %v, want it refused", err)
+	}
+	if addr, err = rt.HelperAddress(ctx, "run-a", "run-c"); err != nil || !helperSubnet.Contains(addr) {
+		t.Errorf("beside a refused record the helper got %s, %v; want an address", addr, err)
+	}
+}
+
 // The tap of a boot or a wake is a new one, so the host routes the
 // addresses of the VM's helpers to it again.
 func TestAHelpersAddressIsRoutedAgainAfterABootAndAWake(t *testing.T) {
