@@ -110,18 +110,8 @@ func (s *Scheduler) lockBeside(ctx context.Context, entry *supervised) (context.
 		}
 		return ctx, entry.lifecycleMu.Unlock, nil
 	}
-	if err := host.lockLifecycle(ctx); err != nil {
+	if err := lockPair(ctx, host, entry); err != nil {
 		return ctx, nil, err
-	}
-	wait, cancel := context.WithTimeout(ctx, defaultHelperLimits.Reach)
-	err := entry.lifecycleMu.LockContext(wait)
-	cancel()
-	if err != nil {
-		host.lifecycleMu.Unlock()
-		if ctx.Err() == nil {
-			return ctx, nil, fmt.Errorf("another operation on subsession %s, as a publish whose commit is still being received, did not finish in %s: ask again", entry.runID, defaultHelperLimits.Reach)
-		}
-		return ctx, nil, fmt.Errorf("wait for another operation on subsession %s to finish: %w", entry.runID, err)
 	}
 	limited, cancel := context.WithTimeout(ctx, helperPauseLimit)
 	return limited, func() {
@@ -129,6 +119,26 @@ func (s *Scheduler) lockBeside(ctx context.Context, entry *supervised) (context.
 		entry.lifecycleMu.Unlock()
 		host.lifecycleMu.Unlock()
 	}, nil
+}
+
+// lockPair takes the lifecycle lock of host, a session, and then that of
+// entry, a helper beside it, and holds both. The wait for entry's has a
+// publish's limit, since host's is held meanwhile.
+func lockPair(ctx context.Context, host, entry *supervised) error {
+	if err := host.lockLifecycle(ctx); err != nil {
+		return err
+	}
+	wait, cancel := context.WithTimeout(ctx, defaultHelperLimits.Reach)
+	err := entry.lifecycleMu.LockContext(wait)
+	cancel()
+	if err == nil {
+		return nil
+	}
+	host.lifecycleMu.Unlock()
+	if ctx.Err() == nil {
+		return fmt.Errorf("another operation on subsession %s, as a publish whose commit is still being received, did not finish in %s: ask again", entry.runID, defaultHelperLimits.Reach)
+	}
+	return fmt.Errorf("wait for another operation on subsession %s to finish: %w", entry.runID, err)
 }
 
 // helperPauseLimit bounds what a pause or a resume of a helper does under

@@ -1028,8 +1028,90 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 	if p.RunID == "" || p.ToMemberID == "" {
 		return nil, invalidParams("run_id and to_member_id are required")
 	}
+	to := domain.MemberID(p.ToMemberID)
+	// A subsession beside its session leaves that session's VM first, with
+	// none of this handler's locks held: the move takes lifecycle locks,
+	// which a change of account holds while it waits for authorizationMu.
+	// Every check is made again once it has left.
+	s.authorizationMu.Lock()
+	run, perr := s.handoffAdmitted(ctx, member, p)
+	s.authorizationMu.Unlock()
+	if perr != nil {
+		return nil, perr
+	}
+	if to != run.MemberID {
+		if err := s.cfg.Runs.MoveHelperOut(ctx, run.ID); err != nil {
+			code := protocol.CodeDenied
+			if errors.Is(err, scheduler.ErrHelperMoving) {
+				code = protocol.CodeUnavailable
+			}
+			return nil, &protocol.Error{Code: code, Message: protocol.MethodRunHandoff + ": " + err.Error()}
+		}
+	}
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
+	if run, perr = s.handoffAdmitted(ctx, member, p); perr != nil {
+		return nil, perr
+	}
+	from := run.MemberID
+	outbox, ok := s.cfg.Store.(store.HandoffOutboxStore)
+	if !ok {
+		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "run.handoff: durable handoff outbox is not configured"}
+	}
+	operationID := fmt.Sprintf("handoff-%s-%d-%d", run.ID, time.Now().UTC().UnixNano(), s.handoffSeq.Add(1))
+	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	// The order is authorizationMu, then the run's control, then a single
+	// try of its ownership. A launch holds that from reading the owner
+	// until its first delivery of the context pack, waits for it before
+	// any other lock, and takes neither of these while it holds it: the
+	// handoff never lands between the two, and never waits.
+	transfer := func() error {
+		release, held := s.cfg.Runs.TryHoldOwnership(run.ID)
+		if !held {
+			return errFirstDelivery
+		}
+		defer release()
+		if slots, ok := s.cfg.Store.(store.HelperSlotStore); ok {
+			if shares, err := slots.SharesVM(commitCtx, run.ID); err != nil {
+				return err
+			} else if shares {
+				return store.ErrSharedVM
+			}
+		}
+		// The new owner's agent never reads the previous owner's pack: it
+		// leaves the session's files before ownership moves.
+		if err := s.cfg.Runs.RevokeHandedOffPack(commitCtx, run.ID); err != nil {
+			return fmt.Errorf("take the context pack out of the session's files: %w", err)
+		}
+		return outbox.TransferRunWithHandoff(commitCtx, &store.HandoffOutbox{
+			ID: operationID, WorkspaceID: run.WorkspaceID, RunID: run.ID,
+			ActorID: member, FromMemberID: from, ToMemberID: to,
+			EvidenceState:    store.HandoffEvidencePending,
+			PublicationState: store.HandoffPublicationPending,
+		})
+	}
+	if s.cfg.Control != nil {
+		displaced, transferErr := s.cfg.Control.AdmitRevoke(p.RunID, control.RevocationRevoked, transfer)
+		if transferErr != nil {
+			return nil, handoffError(transferErr)
+		}
+		if displaced != nil {
+			s.cancelControlAttach(p.RunID, displaced.SessionID, displaced.Generation, errAttachControlRevoked)
+		}
+	} else if err := transfer(); err != nil {
+		return nil, handoffError(err)
+	}
+	// The ownership commit is the handoff's durable linearization point.
+	// Every post-transfer side effect is an outbox phase and may safely be
+	// retried after this handler or the whole server exits.
+	s.recordHandoffContext(commitCtx, operationID, run, member, from, to, outbox)
+	return struct{}{}, nil
+}
+
+// handoffAdmitted returns the session p names once member may hand it to
+// the member p names, as both read now. The caller holds authorizationMu.
+func (s *Server) handoffAdmitted(ctx context.Context, member domain.MemberID, p protocol.RunHandoffParams) (*domain.Run, *protocol.Error) {
 	actor, err := resolveActor(ctx, s.cfg.Store, member)
 	if err != nil {
 		return nil, rpcError(err)
@@ -1091,60 +1173,7 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 				protocol.MethodRunHandoff, recipient.DisplayName, sessionText, serverText)}
 		}
 	}
-	from := run.MemberID
-	outbox, ok := s.cfg.Store.(store.HandoffOutboxStore)
-	if !ok {
-		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "run.handoff: durable handoff outbox is not configured"}
-	}
-	operationID := fmt.Sprintf("handoff-%s-%d-%d", run.ID, time.Now().UTC().UnixNano(), s.handoffSeq.Add(1))
-	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	defer cancel()
-	// The order is authorizationMu, then the run's control, then a single
-	// try of its ownership. A launch holds that from reading the owner
-	// until its first delivery of the context pack, waits for it before
-	// any other lock, and takes neither of these while it holds it: the
-	// handoff never lands between the two, and never waits.
-	transfer := func() error {
-		release, held := s.cfg.Runs.TryHoldOwnership(run.ID)
-		if !held {
-			return errFirstDelivery
-		}
-		defer release()
-		if slots, ok := s.cfg.Store.(store.HelperSlotStore); ok {
-			if shares, err := slots.SharesVM(commitCtx, run.ID); err != nil {
-				return err
-			} else if shares {
-				return store.ErrSharedVM
-			}
-		}
-		// The new owner's agent never reads the previous owner's pack: it
-		// leaves the session's files before ownership moves.
-		if err := s.cfg.Runs.RevokeHandedOffPack(commitCtx, run.ID); err != nil {
-			return fmt.Errorf("take the context pack out of the session's files: %w", err)
-		}
-		return outbox.TransferRunWithHandoff(commitCtx, &store.HandoffOutbox{
-			ID: operationID, WorkspaceID: run.WorkspaceID, RunID: run.ID,
-			ActorID: member, FromMemberID: from, ToMemberID: to,
-			EvidenceState:    store.HandoffEvidencePending,
-			PublicationState: store.HandoffPublicationPending,
-		})
-	}
-	if s.cfg.Control != nil {
-		displaced, transferErr := s.cfg.Control.AdmitRevoke(p.RunID, control.RevocationRevoked, transfer)
-		if transferErr != nil {
-			return nil, handoffError(transferErr)
-		}
-		if displaced != nil {
-			s.cancelControlAttach(p.RunID, displaced.SessionID, displaced.Generation, errAttachControlRevoked)
-		}
-	} else if err := transfer(); err != nil {
-		return nil, handoffError(err)
-	}
-	// The ownership commit is the handoff's durable linearization point.
-	// Every post-transfer side effect is an outbox phase and may safely be
-	// retried after this handler or the whole server exits.
-	s.recordHandoffContext(commitCtx, operationID, run, member, from, to, outbox)
-	return struct{}{}, nil
+	return run, nil
 }
 
 const handoffReplayInterval = 5 * time.Second
