@@ -16,12 +16,13 @@ A copy is a second working copy of this project for parallel work, with
 everything installed: every file, ignored ones and .git included, storing
 only what changes. add makes it in <project>-copies/<name>, such as
 /workspace-copies/<name>, named with a-z, 0-9 and - (at most 32), on a new
-branch, <current branch>-<name> unless --branch names one. list shows each
-copy's branch, head, uncommitted files and own_bytes, or why it is broken.
+branch, <current branch>-<name> unless --branch names one; the project
+must not have it and no other copy be on it. list shows each copy's
+branch, head, uncommitted files and own_bytes, or why it is broken.
 remove refuses uncommitted files unless --discard, then gives the project
-every commit the copy holds (branches, a detached HEAD, stash entries,
-tags), each as the project's branch of that name or as
-refs/cloudfield/copies/<name>/<what>; the result names each. The end of
+every commit the copy holds that origin has not (branches, a detached
+HEAD, stash entries, tags), each as the project's branch of that name or
+as refs/cloudfield/copies/<name>/<what>; the result names each. The end of
 the session commits each copy's files and keeps its commits the same way.
 A call its 2-minute limit cuts off may still finish: copy list shows it.
 

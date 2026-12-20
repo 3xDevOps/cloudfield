@@ -3638,7 +3638,7 @@ capture that fails, keeps them all:
 **Working copies.** Before the final commit, the end commits the files of
 each [working copy](coordination.md#working-copies) that no commit holds on
 the copy's branch, with the final commit's message, and gives the checkout
-every commit the copy holds that the checkout lacks, as
+every commit the copy holds that neither the checkout nor `origin` has, as
 `cloudfield-internal copy remove` does: branches, a detached HEAD, stash
 entries and other refs, each as a branch of the checkout or under
 `refs/cloudfield/copies/<copy>/`. The check above lists both as local
@@ -3646,8 +3646,8 @@ branches, which are saved as below. A copy whose files or commits the
 checkout still lacks, or that cannot be read, keeps the checkout's disk,
 which holds the copies, with the reason `working copy "<name>" holds files
 or commits its checkout does not: from a resumed session, commit its files
-and run cloudfield-internal copy remove <name>, which keeps its commits, or
-add --discard to drop the files; or Discard the checkout`. A resumed
+and run cloudfield-internal copy remove "<name>", which keeps its commits,
+or add --discard to drop the files; or Discard the checkout`. A resumed
 session that uses the kept disk finds its copies beside its project, at
 `/workspace-copies/<name>` for `/workspace`; files git ignores in a copy,
 as in the checkout, go with a deleted disk.
@@ -3860,21 +3860,31 @@ server must never mount it: the session wrote that filesystem, which the
 server's kernel would then parse, and a copy made with privilege would
 follow the links and make the device files the session left in it. Attach
 the raw copy read-only as a second disk of a throwaway Linux VM that has
-git, on any machine but the server. Inside that VM, mount it read-only
-without replaying its log (`lsblk` names the disk, often `/dev/vdb`), and
-let git read the checkout over its own transport, which copies objects
-and refs, never files, links or devices:
+git, on any machine but the server. Its kernel must mount the disk's
+XFS: the server makes it with xfsprogs' feature set for Linux 6.6
+(`/usr/share/xfsprogs/mkfs/lts_6.6.conf`), or for Linux 6.1 on a server
+with xfsprogs older than 6.6 (`lts_6.1.conf`), so a kernel of that version
+or newer mounts it. Inside that VM, mount it read-only without replaying
+its log (`lsblk` names the disk, often `/dev/vdb`), and let git read the
+checkout, and each [working copy](coordination.md#working-copies) in
+`copies/`, over its own transport, which copies objects and refs, never
+files, links or devices:
 
 ```sh
 mkdir /mnt/disk
 mount -o ro,norecovery,nouuid,nosuid,nodev,noexec /dev/vdb /mnt/disk
 git -c safe.directory='*' clone --quiet --mirror --no-local /mnt/disk/checkout /tmp/<run-id>.git
+for copy in /mnt/disk/copies/*/; do
+  [ -d "$copy/.git" ] || continue
+  git -c safe.directory='*' --git-dir=/tmp/<run-id>.git fetch --quiet --no-tags "$copy" "+refs/*:refs/copies/$(basename "$copy")/*"
+done
 git --git-dir=/tmp/<run-id>.git bundle create /tmp/<run-id>.bundle --all
 umount /mnt/disk
 ```
 
-The bundle holds every ref, the stash's newest entry among them, but not
-the older entries of the stash. Copy the bundle out and delete the VM.
+The bundle holds every ref, each copy's under `refs/copies/<copy>/`, and
+the stash's newest entry among them, but not the older entries of a stash.
+Copy the bundle out and delete the VM.
 
 `git fetch /tmp/<run-id>.bundle` in any clone then brings the commits in.
 

@@ -1993,23 +1993,27 @@ there, and deletes what `copying/` holds. A removal deletes the copy only
 after moving it into `copying/`.
 
 `CopyRemove` and `CopyCollect` give the checkout every commit of a copy
-that the checkout's branches and `refs/cloudfield/copies/` do not reach:
-each local branch, a detached HEAD, each stash entry and every other ref
-at a commit, a tag at the commit it names, leaving out `origin`'s
-remote-tracking refs and what the checkout holds under the same name and
-object, such as the stash entries and tags the copy was cloned with. A
-fetch, never forced, moves each local branch onto the checkout's branch
-of that name, which git creates or fast-forwards and refuses where it
-would move a diverged or checked-out branch. What it refuses, and every
-other commit, goes to `refs/cloudfield/copies/<copy>/<what>` (`HEAD`,
-`stash/<n>`, or the ref's name below `refs/`), or with `-2`, `-3` and so
-on added where git rejects the update as no fast-forward: a commit kept
-there is never written over. Only a keep that took everything lets
-`CopyRemove` delete the copy; with `discard`, a copy whose refs cannot be
-read is deleted with what it held. The server calls `CopyCollect` before a
+that neither the checkout's branches and `refs/cloudfield/copies/` reach
+nor the copy's own remote-tracking refs of `origin`, a fetch in a copy
+bringing every tag of origin: each local branch, a detached HEAD (found
+with `symbolic-ref`, so an unborn branch is no commit and no error), each
+stash entry and every other ref at a commit, a tag at the commit it
+names, leaving out what the checkout holds under the same name and
+object. One `rev-list` in each repository finds them, and the cap of 1024
+applies to what is left. One fetch, never forced, puts each where it goes
+first: a local branch onto the checkout's branch of that name, which git
+creates or fast-forwards and refuses where it would move a diverged or
+checked-out branch, and every other commit at
+`refs/cloudfield/copies/<copy>/<what>` (`HEAD`, `stash/<n>`, or the ref's
+name below `refs/`). Each it did not place is fetched alone, to that name
+with `-2`, `-3` and so on added where git rejects the update as no
+fast-forward: a commit kept there is never written over. The checkout's
+filesystem is then synced (`syncfs`). Only a keep that took everything
+lets `CopyRemove` delete the copy; `discard` lets it skip the keep only
+for a copy with no `.git` folder. The server calls `CopyCollect` before a
 session's final commit, on its own one-minute budget: it commits each
 copy's files no commit holds with the final commit's message and author,
-then keeps. `Uncarried` names, with the kind `working copy`, every copy
+then keeps and syncs. `Uncarried` names, with the kind `working copy`, every copy
 that has such files or commits, or cannot be read, so the end keeps the
 checkout disk, and the git engine lists the refs under
 `refs/cloudfield/copies/` as local branches, which the end saves as it

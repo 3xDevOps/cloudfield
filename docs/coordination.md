@@ -1519,9 +1519,10 @@ cloudfield-internal copy remove review
 to 32 of `a-z`, `0-9` and `-`, starting with a letter or digit. The copy
 appears beside the session's project, at the project's path with
 `-copies/<name>` added (`/workspace-copies/<name>` for `/workspace`), on a
-new branch, `<current branch>-<name>` unless `--branch` names another that
-neither the project nor another copy is on. It starts with the project's
-uncommitted and untracked files as they are. Files a setup script wrote
+new branch, `<current branch>-<name>` unless `--branch` names another. The
+branch must be one the project does not have and no other copy is on. The
+copy starts with the project's uncommitted and untracked files as they
+are. Files a setup script wrote
 into the project, such as a `.env`, and files uploaded through **Files**
 are plain files there, so the copy has them too:
 
@@ -1538,21 +1539,25 @@ the reason.
 `copy remove <name> [--discard]` calls `run.copy.remove`. It first takes
 the copy out of sight, so a file written by its path meanwhile is refused
 rather than deleted with it. It refuses a copy with uncommitted files that
-git does not ignore, or one it cannot read, unless `--discard` drops them;
-a refused copy is put back. It then gives the project every commit of the
-copy the project's branches lack: each branch, a detached HEAD (`HEAD`),
-each stash entry (`stash/<n>`, newest first) and every other ref, such as
-a tag (`tags/<tag>`), but `origin`'s remote-tracking refs and what the
-project holds under the same name. A branch becomes the project's branch
-of that name when the project has none or can fast-forward it; anything
-else goes to `refs/cloudfield/copies/<name>/<what>`, with `-2`, `-3` and
-so on added where that name already keeps a commit the new one does not
-descend from, so no kept commit is written over. `kept` names each:
-`{"kept":[{"branch":"...","ref":"refs/heads/...","commit":"..."}]}`. A
-copy whose commits the project could not take is put back. With
-`--discard`, a copy that cannot be read is deleted with whatever it held.
-The end of the session does the same for every copy after committing its
-files, and deletes none ([A kept checkout](failure-handling.md#a-kept-checkout)).
+git does not ignore unless `--discard` drops them; a refused copy is put
+back. It then gives the project every commit of the copy that neither the
+project's branches nor `origin` have, as the copy's own remote-tracking
+refs of `origin` show: each branch, a detached HEAD (`HEAD`), each stash
+entry (`stash/<n>`, newest first) and every other ref, such as a tag
+(`tags/<tag>`), but what the project holds under the same name. An unborn
+branch, as after `git switch --orphan`, holds no commit. A branch becomes
+the project's branch of that name when the project has none or can
+fast-forward it; anything else goes to
+`refs/cloudfield/copies/<name>/<what>`, with `-2`, `-3` and so on added
+where that name already keeps a commit the new one does not descend from,
+so no kept commit is written over. `kept` names each:
+`{"kept":[{"branch":"...","ref":"refs/heads/...","commit":"..."}]}`. The
+kept commits are written to disk before the copy is deleted. A copy whose
+commits cannot be listed or taken is put back and stays, `--discard` or
+not; only a copy with no `.git` folder, which holds no commit, is deleted
+by `--discard` without a keep. The end of the session does the same for
+every copy after committing its files, and deletes none
+([A kept checkout](failure-handling.md#a-kept-checkout)).
 
 Each call has under two minutes. One that runs out may still finish in
 the guest; `copy list` then shows whether the copy is there.
@@ -1564,7 +1569,7 @@ Refusals:
 | `-32002` | `run.copy.add: this session's checkout disk cannot make cheap copies (it was made before working copies existed); a new session's can` |
 | `-32003` | `run.copy.add: copy "<name>" exists`, `run.copy.add: the checkout has a branch <branch> already: name another`, or `run.copy.add: copy <other> is on branch <branch> already: name another` |
 | `-32602` | an invalid name or branch |
-| `-32002` | `run.copy.remove: copy "<name>" has uncommitted files: commit them, or remove it with --discard`, or `run.copy.remove: copy "<name>" cannot be read (<reason>): remove it with --discard, which deletes it` |
+| `-32002` | `run.copy.remove: copy "<name>" has uncommitted files: commit them, or remove it with --discard`; `run.copy.remove: copy "<name>" has no .git folder, so it holds no commit: remove it with --discard, which deletes its files`; or `run.copy.remove: copy "<name>" stays`, with what failed |
 | `-32004` | a session that is not in a VM of its own, or whose sandbox is not live |
 
 What runs at a copy's path, measured: npm, cargo and git work unchanged,
