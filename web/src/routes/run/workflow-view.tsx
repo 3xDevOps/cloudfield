@@ -178,8 +178,8 @@ export function WorkflowView({ runID, agentID, workflow, live, loading, script, 
             return (
               <li key={phase.index} className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-2.5">
                 <span className="flex h-6 items-center justify-center"><PhaseMark rows={own} live={live} at={at} /></span>
-                <h3 className="flex h-6 min-w-0 items-center gap-2">
-                  <span className="truncate font-medium text-text">{phase.title}</span>
+                <h3 className="flex min-w-0 items-start gap-2 leading-6">
+                  <span className="min-w-0 font-medium break-words text-text">{phase.title}</span>
                   {' '}
                   <span className="shrink-0 text-muted tabular-nums">{own.length > 0 ? `${doneOf(own)} of ${own.length} done` : live && 'Not started'}</span>
                 </h3>
