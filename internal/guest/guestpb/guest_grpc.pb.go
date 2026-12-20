@@ -53,6 +53,7 @@ const (
 	Guest_WriteHomeFiles_FullMethodName         = "/aether.guest.v1.Guest/WriteHomeFiles"
 	Guest_RemoveHelper_FullMethodName           = "/aether.guest.v1.Guest/RemoveHelper"
 	Guest_HelperStats_FullMethodName            = "/aether.guest.v1.Guest/HelperStats"
+	Guest_StopHelperProcess_FullMethodName      = "/aether.guest.v1.Guest/StopHelperProcess"
 )
 
 // GuestClient is the client API for Guest service.
@@ -170,6 +171,17 @@ type GuestClient interface {
 	// the record and the trees for a repeat.
 	RemoveHelper(ctx context.Context, in *RemoveHelperRequest, opts ...grpc.CallOption) (*RemoveHelperReply, error)
 	HelperStats(ctx context.Context, in *HelperStatsRequest, opts ...grpc.CallOption) (*HelperStatsReply, error)
+	// StopHelperProcess ends every process of a helper's process that was
+	// spawned with own_group and answers once none is left: by SIGTERM,
+	// then by a kill of those that did not end on it. Frozen processes are
+	// sent SIGTERM and not killed; those that handle it end once thawed.
+	// An ID the guest holds no record of is kept as exited, so a Spawn with
+	// it that comes later starts nothing. NOT_FOUND reports a run the guest
+	// does not hold; FAILED_PRECONDITION another generation or incarnation
+	// of it and a process without a cgroup of its own or of another
+	// helper; DEADLINE_EXCEEDED processes that did not end in time after
+	// the kill, or after SIGTERM while frozen.
+	StopHelperProcess(ctx context.Context, in *StopHelperProcessRequest, opts ...grpc.CallOption) (*StopHelperProcessReply, error)
 }
 
 type guestClient struct {
@@ -492,6 +504,16 @@ func (c *guestClient) HelperStats(ctx context.Context, in *HelperStatsRequest, o
 	return out, nil
 }
 
+func (c *guestClient) StopHelperProcess(ctx context.Context, in *StopHelperProcessRequest, opts ...grpc.CallOption) (*StopHelperProcessReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StopHelperProcessReply)
+	err := c.cc.Invoke(ctx, Guest_StopHelperProcess_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // GuestServer is the server API for Guest service.
 // All implementations must embed UnimplementedGuestServer
 // for forward compatibility.
@@ -607,6 +629,17 @@ type GuestServer interface {
 	// the record and the trees for a repeat.
 	RemoveHelper(context.Context, *RemoveHelperRequest) (*RemoveHelperReply, error)
 	HelperStats(context.Context, *HelperStatsRequest) (*HelperStatsReply, error)
+	// StopHelperProcess ends every process of a helper's process that was
+	// spawned with own_group and answers once none is left: by SIGTERM,
+	// then by a kill of those that did not end on it. Frozen processes are
+	// sent SIGTERM and not killed; those that handle it end once thawed.
+	// An ID the guest holds no record of is kept as exited, so a Spawn with
+	// it that comes later starts nothing. NOT_FOUND reports a run the guest
+	// does not hold; FAILED_PRECONDITION another generation or incarnation
+	// of it and a process without a cgroup of its own or of another
+	// helper; DEADLINE_EXCEEDED processes that did not end in time after
+	// the kill, or after SIGTERM while frozen.
+	StopHelperProcess(context.Context, *StopHelperProcessRequest) (*StopHelperProcessReply, error)
 	mustEmbedUnimplementedGuestServer()
 }
 
@@ -706,6 +739,9 @@ func (UnimplementedGuestServer) RemoveHelper(context.Context, *RemoveHelperReque
 }
 func (UnimplementedGuestServer) HelperStats(context.Context, *HelperStatsRequest) (*HelperStatsReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method HelperStats not implemented")
+}
+func (UnimplementedGuestServer) StopHelperProcess(context.Context, *StopHelperProcessRequest) (*StopHelperProcessReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method StopHelperProcess not implemented")
 }
 func (UnimplementedGuestServer) mustEmbedUnimplementedGuestServer() {}
 func (UnimplementedGuestServer) testEmbeddedByValue()               {}
@@ -1250,6 +1286,24 @@ func _Guest_HelperStats_Handler(srv interface{}, ctx context.Context, dec func(i
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Guest_StopHelperProcess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StopHelperProcessRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServer).StopHelperProcess(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Guest_StopHelperProcess_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServer).StopHelperProcess(ctx, req.(*StopHelperProcessRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Guest_ServiceDesc is the grpc.ServiceDesc for Guest service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1368,6 +1422,10 @@ var Guest_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "HelperStats",
 			Handler:    _Guest_HelperStats_Handler,
+		},
+		{
+			MethodName: "StopHelperProcess",
+			Handler:    _Guest_StopHelperProcess_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
