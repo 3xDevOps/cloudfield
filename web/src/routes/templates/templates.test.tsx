@@ -10,6 +10,7 @@ import { clockTime } from '@/lib/format'
 import { agentInfo, fakeApi, otherWorkspace, template, workspace } from '@/test/fixtures'
 import { chooseModel } from '@/test/model'
 import { openSelect, pickOption } from '@/test/select'
+import { atWindowWidth } from '@/test/viewport'
 import { detail, rowAction, schedule, seed, Templates } from '@/test/templates'
 
 type Dialog = ReturnType<typeof within>
@@ -44,6 +45,18 @@ describe('templates view', () => {
     expect(shown.getByText('~6 tokens')).toBeDefined()
     expect(shown.getByRole('button', { name: `Launch ${template.name}` })).toBeDefined()
     expect(screen.queryByRole('form')).toBeNull()
+  })
+
+  it('opens a template in the page, with a way back, where the window has no room for the side panel', async () => {
+    seed()
+    atWindowWidth(900)
+    render(<Templates client={fakeApi({ scheduleList: vi.fn(async () => []) })} />)
+
+    const option = await screen.findByRole('option', { name: `Template ${template.name}` })
+    expect(option.getAttribute('aria-selected')).toBe('false')
+    fireEvent.click(option)
+    fireEvent.click(await within(detail(template.name)).findByRole('button', { name: 'Templates' }))
+    expect((await screen.findByRole('option', { name: `Template ${template.name}` })).getAttribute('aria-selected')).toBe('false')
   })
 
   it('saves a template through the gateway', async () => {

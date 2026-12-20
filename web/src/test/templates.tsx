@@ -5,6 +5,7 @@ import type { Schedule } from '@/lib/types'
 import { TemplatesRoute } from '@/routes/templates'
 import { useStore, type RootState } from '@/store'
 import { agentInfo, alice, otherWorkspace, serverInfo, template, workspace } from '@/test/fixtures'
+import { atWindowWidth } from '@/test/viewport'
 
 export const schedule: Schedule = {
   id: 'sch_1',
@@ -16,7 +17,9 @@ export const schedule: Schedule = {
   next_fire_at: '2026-08-23T03:00:00Z',
 }
 
+/** A workspace with agents, in a desktop window with room for the side panel beside the list. */
 export function seed(extra: Partial<RootState> = {}) {
+  atWindowWidth(1440)
   vi.spyOn(api, 'agentList').mockResolvedValue([agentInfo({ display_name: 'Claude Code' }), agentInfo({ name: 'copilot', display_name: 'GitHub Copilot CLI' })])
   vi.spyOn(api, 'agentModels').mockResolvedValue({ models: [], source: 'none' })
   useStore.setState({

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateA
 import { toast } from 'sonner'
 import { draftKey, reopen, toastFailure, useReopenHost } from '@/components/failure'
 import { FileText, Plus } from '@/components/icons'
-import { SidePanel, SidePanelToggle } from '@/components/shell/side-panel'
+import { SidePanel, SidePanelToggle, useSidePanelDocks } from '@/components/shell/side-panel'
 import { WorkspaceSwitcher } from '@/components/shell/workspace-switcher'
 import { launchParams } from '@/components/templates/placeholders'
 import { useTypedValues, type Typed } from '@/components/templates/prompt-fill'
@@ -94,6 +94,7 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
     }
   }, [])
   const phone = useIsMobile()
+  const docked = useSidePanelDocks()
   const { agents } = useAgentList()
   const agentNames = agentDisplayNames(agents)
   const values = useTypedValues()
@@ -102,13 +103,14 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
   const loading = useDelayed(templates === null)
   const asked = params.template
   const found = templates?.find((t) => t.name === asked)
-  const selected = found ?? (phone ? undefined : templates?.[0])
+  const selected = found ?? (docked ? templates?.[0] : undefined)
   const unknown = Boolean(asked && templates && !found)
 
-  // A phone pushes the detail so Back returns to the list; a desktop swaps the selection in place.
+  // Without room for the side panel, as on a phone, a pick pushes the detail so Back returns to the list; beside the
+  // panel the selection swaps in place.
   const select = (name: string | undefined) => {
     const route: Route = { name: 'templates', params: name ? { template: name } : {} }
-    if (phone && name) navigate(route.name, route.params)
+    if (!docked && name) navigate(route.name, route.params)
     else redirectRoute(useStore, route)
   }
 
@@ -333,7 +335,7 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
   const neighbour = (name: string) => {
     const list = templates ?? []
     const at = list.findIndex((t) => t.name === name)
-    return phone ? undefined : (list[at + 1] ?? list[at - 1])?.name
+    return docked ? (list[at + 1] ?? list[at - 1])?.name : undefined
   }
 
   const detail = selected && (
@@ -352,7 +354,7 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
         disabled: launching !== null || saving('template', selected.name),
         run: () => void launch(selected, values.of(selected)),
       }}
-      onBack={phone ? () => navigate('templates') : undefined}
+      onBack={docked ? undefined : () => navigate('templates')}
       onEdit={canSave ? () => setForm({ kind: 'edit', template: selected }) : undefined}
       onSchedule={canSchedule ? () => setScheduling({ template: selected }) : undefined}
       onDuplicate={canSave ? () => setForm({ kind: 'duplicate', template: selected }) : undefined}
@@ -413,7 +415,7 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
         parents={workspaceID ? [{ node: <WorkspaceSwitcher crumb /> }] : undefined}
         actions={templates?.length ? <>{newTemplate}<SidePanelToggle /></> : undefined}
       />
-      {phone && selected ? (
+      {!docked && selected ? (
         <div className="min-h-0 flex-1 overflow-y-auto">{detail}</div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
@@ -423,7 +425,7 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
           </div>
         </div>
       )}
-      {!phone && detail && (
+      {docked && detail && (
         <SidePanel label="Template" tab={<><FileText />Template</>}>
           {detail}
         </SidePanel>
