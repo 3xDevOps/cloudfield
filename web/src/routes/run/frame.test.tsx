@@ -1343,9 +1343,15 @@ describe('run details', () => {
   it("shows the size of the session's own sandbox against its limit, not a container size the server lists", async () => {
     const gib = 1024 ** 3
     useStore.setState({ info: { ...serverInfo, disk: { ...serverInfo.disk!, containers: [{ owner_kind: 'run', owner_id: 'run_1', bytes: 9 * gib }] } } })
-    open({ sandbox: { state: 'awake', disk: { bytes: 3 * gib, limit_bytes: 32 * gib, parts: { data: 3 * gib }, measured_at: new Date().toISOString() } } })
-    const facts = within((await details()).getByRole('region', { name: 'Details' }))
-    expect(facts.getByText('Sandbox size').nextElementSibling?.textContent).toBe('3.0 GB of its 32.0 GB limitdata disk with /tmp 3.0 GBmeasured now')
+    // Opening Details can take over a second on a busy machine, and the age is read from the clock.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      open({ sandbox: { state: 'awake', disk: { bytes: 3 * gib, limit_bytes: 32 * gib, parts: { data: 3 * gib }, measured_at: new Date().toISOString() } } })
+      const facts = within((await details()).getByRole('region', { name: 'Details' }))
+      expect(facts.getByText('Sandbox size').nextElementSibling?.textContent).toBe('3.0 GB of its 32.0 GB limitdata disk with /tmp 3.0 GBmeasured now')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('says once why a session an older server parked at its disk limit needs you, and puts Resume on that card on a phone, where the sheet covers the header', async () => {
