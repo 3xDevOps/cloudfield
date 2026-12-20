@@ -285,12 +285,19 @@ icon.
 
 - The disc is `rounded-full`, filled with the colour of the surface it sits on, so the gap between ring and picture
   matches its surroundings. The ring is 1.5px inside the edge, in the member's colour.
-- When the server has the member's GitHub profile picture, it is cropped to a circle (`object-fit: cover`) and inset
-  2.5px from the edge (2px below 20px), so a sliver of the disc separates it from the ring.
-- Without a picture, or while it fails to load, the disc shows initials: the first letters of the first and last words
-  of the name (split at spaces, `_` and `-`), upper case, in `text-avatar` (10/1, weight 500) and `--text`,
-  `word-spacing: normal`. Below 20px it shows only the first. An empty name shows `?`.
-- The avatar is `role="img"`, labelled with the name.
+- When the server has the member's GitHub profile picture (`picture` on the member, its version), it is cropped to a
+  circle (`object-fit: cover`) and inset 2.5px from the edge (2px below 20px), so a sliver of the disc separates it
+  from the ring. Every presence keeps that inset: the ring's 1.5px is border or padding in each state.
+- Without a picture, while it loads, or when it fails to load or decode, the disc shows initials: the first letters of
+  the first and last words of the name (split at spaces, `_` and `-`), upper case, in `text-avatar` (10/1, weight 500)
+  and `--text`, `word-spacing: normal`. Below 20px it shows only the first. An empty name shows `?`. A failed picture
+  never shows a broken image and is not asked for again until its version changes, the connection to the server comes
+  back or another member signs in.
+- Pictures come from the gateway (`GET /api/v1/member/{id}/picture`) through one cache in `web/src/lib/pictures.ts`:
+  one read per member and version for the whole app, however many avatars show them, held as an object URL that is
+  revoked when a new version or another signed-in member replaces it. A component never fetches a picture itself.
+- Pass the member to `Avatar` (`member`), never a colour; it takes the ring colour and the picture from it.
+- The avatar is `role="img"`, labelled with the name; the picture inside it has an empty `alt`.
 
 | Size | Where |
 | --- | --- |
@@ -299,7 +306,7 @@ icon.
 | 20px | The people on a session in its toolbar; authors of comments and notes; palette rows; a person in a table cell |
 | 22px | Your account button at the foot of the sidebar |
 | 30px | The first column of a member table or list; the account menu |
-| 40px | Profile |
+| 40px | The picture on Profile; its initials are `text-prose` |
 
 ### Stacks
 
@@ -314,11 +321,19 @@ Several people on one thing (who is on a session, who edited a file) show as a s
 
 ## Member colour
 
-Every member has one colour, so their avatar reads as theirs on every screen. The server picks it when they join
-(`NextColor` in `internal/attribution`): the least-used of its eight palette colours, so every device shows the same
-one and colours stay spread across the team. A member may pick their own on Profile, and it is kept. The colour is
-data, not a token: the server sends it and the dashboard applies it inline. Tell people apart by picture and name,
-never by colour alone.
+Every member has one colour, so their avatar reads as theirs on every screen. The server draws it, so every device
+shows the same one and colours stay apart across the team. A member may choose their own on Profile, and it is kept.
+The colour is data, not a token: the server sends it and the dashboard applies it inline. Tell people apart by picture
+and name, never by colour alone.
+
+- **Which field.** `color` is readable on both themes. A server that draws a shade per theme also sends `color_dark`,
+  the vivid one for the dark theme. The light theme shows `color`; the dark theme shows `color_dark`, else `color`.
+- **One helper.** `memberColor` (`web/src/lib/member-name.ts`) picks it, as a CSS `light-dark()` colour that follows
+  the theme without a re-render. A browser without `light-dark()` (Safari before 17.5) gets `color` on both themes. Every surface that draws a member colour takes it from there, or passes the member to
+  `Avatar`; no component reads `color` or `color_dark` to draw.
+- **Chosen or drawn.** `color_chosen` marks a colour the member picked. Profile offers the choice
+  ([screens.md](screens.md#members)); the server, never the dashboard, draws the automatic colours, and other members'
+  colours that move arrive with `member.changed`.
 
 ### Where the colour shows
 
@@ -351,15 +366,18 @@ organisation in the origin URL) when the server has it, else a letter tile.
   first letter, upper case, in the type step nearest 58% of the tile (`text-avatar` on the 18px tile) and weight 600,
   in `--accent-text` on `--accent-mark` at 16%.
 - **All workspaces** uses the same tile with lucide `LayoutGrid` at 62% of it.
+- Pass the workspace to `WorkspaceIcon` (`workspace`: its id, name and `icon`, the picture's version). The picture
+  comes from `GET /api/v1/workspace/{id}/icon` through the same cache as member pictures
+  ([Member avatars](#member-avatars)), and a new one arrives with `workspace.icon.changed`.
 - Two workspaces with one owner share an icon. Their names tell them apart, so the icon never stands without the name;
   it is `aria-hidden`.
 
 | Size | Where |
 | --- | --- |
 | 14px | Group headings under All workspaces |
-| 16px | The crumb before a session's title |
-| 18px | The workspace switcher and its menu |
-| 24px | Lists of workspaces and palette results |
+| 16px | The crumb before a session's title; workspace results in the command palette, in its icon column |
+| 18px | The workspace switcher and its menu; New session's workspace choice; Insights' By workspace |
+| 24px | Lists of workspaces |
 | 32px | Rows on the Workspaces page |
 
 ## Agent logos

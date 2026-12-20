@@ -55,7 +55,7 @@ function SectionHeader({ section }: { section: MapSection }) {
       className="pointer-events-none absolute top-0 left-0 z-10 flex min-w-0 origin-top-left items-center gap-2 px-6"
       style={{ height: sectionHeader, ...scaled(section.width) }}
     >
-      {section.kind === 'owner' && <Avatar name={section.label} color={section.member?.color} />}
+      {section.kind === 'owner' && <Avatar name={section.label} member={section.member} />}
       <h3 className="truncate rounded-chip bg-chrome px-1 text-ui font-medium">{section.label}</h3>
       <span className="ml-auto shrink-0 rounded-chip bg-chrome px-1 text-ui-sm text-muted tabular-nums">{section.count} {section.count === 1 ? 'session' : 'sessions'}</span>
     </header>

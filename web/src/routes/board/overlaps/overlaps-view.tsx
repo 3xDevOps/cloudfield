@@ -50,7 +50,7 @@ export function BoardOverlaps({ summary, notices, agentNames }: { summary: React
     name: group.owner === viewer ? 'You' : names[group.owner]?.display_name ?? group.owner,
     whose: group.owner === viewer ? 'your' : `${names[group.owner]?.display_name ?? group.owner}’s`,
     you: group.owner === viewer,
-    color: names[group.owner]?.color,
+    member: names[group.owner],
     columns: folded.has(group.owner) ? 1 : group.runs.length,
     folded: folded.has(group.owner),
     sessions: group.runs.length,

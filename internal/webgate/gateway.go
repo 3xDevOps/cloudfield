@@ -112,6 +112,8 @@ func New(cfg Config) (*Gateway, error) {
 	g.HandleFunc("GET /ws/dev/browser/{run}", g.handleDevelopmentBrowser)
 	g.HandleFunc("GET /api/v1/dev/{run}/artifacts/{artifact}", g.handleDevelopmentArtifact)
 	g.HandleFunc("GET /api/v1/run/{run}/messages/{message}/attachments/{index}", g.handleDevelopmentArtifact)
+	g.HandleFunc("GET /api/v1/member/{member}/picture", g.handleMemberPicture)
+	g.HandleFunc("GET /api/v1/workspace/{workspace}/icon", g.handleWorkspaceIcon)
 	static := StaticHandler(cfg.Static)
 	g.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Serving the SPA here would turn a wrong-verb client bug into a

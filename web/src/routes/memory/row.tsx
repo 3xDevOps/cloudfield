@@ -59,7 +59,7 @@ export const NoteRow = memo(function NoteRow({
   const [pinning, setPinning] = useState(false)
   const self = useSelf(item.workspace_id)
   const mergedInto = useStore((s) => s.mergedInto)
-  const color = useStore((s) => (item.author_id ? s.members[mergedInto[item.author_id] ?? item.author_id]?.color : undefined))
+  const author = useStore((s) => (item.author_id ? s.members[mergedInto[item.author_id] ?? item.author_id] : undefined))
   const who = useName(item.author_id, item.author_name, 'an unknown member')
   const selfName = useStore((s) => s.info?.member.display_name)
   const replaced = superseded(item)
@@ -104,7 +104,7 @@ export const NoteRow = memo(function NoteRow({
         {item.source === 'agent' && item.harness && <AgentGlyph agent={item.harness} className="size-3.25 shrink-0 text-muted" />}
         <span className="truncate">{sourceWords(item, who, agents)}</span>
       </span>
-      <Avatar name={who === 'you' ? selfName ?? 'You' : who} color={color} className="@max-md/notes:hidden" />
+      <Avatar name={who === 'you' ? selfName ?? 'You' : who} member={author} className="@max-md/notes:hidden" />
       <RelativeTime at={item.created_at} compact className="w-8 shrink-0 text-right text-ui-sm text-icon-faint tabular-nums group-hover/row:text-muted group-data-selected/row:text-muted" />
       <CardControls className="size-6 shrink-0 justify-center coarse:size-11">
         {pinnable ? (

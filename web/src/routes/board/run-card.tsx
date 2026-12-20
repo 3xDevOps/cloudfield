@@ -52,7 +52,7 @@ export function useSessionFacts(card: BoardCard) {
     resumes,
     /** False where the label already counts the open subsessions. */
     countsChildren: !(state === 'waiting-agents' && waitsForSubsessions(run)),
-    owner: mine ? undefined : { name: card.owner?.display_name ?? run.member_id, color: card.owner?.color },
+    owner: mine ? undefined : { name: card.owner?.display_name ?? run.member_id, member: card.owner },
   }
 }
 
@@ -61,14 +61,15 @@ export function addsToGroup(card: BoardCard, label: string, repeats?: string): b
   return label !== groupLabel[card.group] && label !== repeats
 }
 
-/** The agent's logo, named, with its mode and model on hover. */
+/** The agent's logo, named, with its mode and model on hover; a click opens the session, as anywhere on its card or row. */
 export function SessionAgent({ card, agentName, colored = false, className }: { card: BoardCard; agentName?: string; colored?: boolean; className?: string }) {
   const { run } = card
   const name = agentName ?? run.harness
+  const navigate = useStore((s) => s.navigate)
   return (
     <Tooltip content={[name, modeLabel(run.mode), run.model].filter(Boolean).join(' / ')}>
       {/* Above the card's open overlay, so the pointer reaches its tooltip. */}
-      <span role="img" aria-label={name} className={cn('relative z-10 flex shrink-0 items-center', className)}>
+      <span role="img" aria-label={name} onClick={() => navigate('run', { runId: run.id })} className={cn('relative z-10 flex shrink-0 cursor-pointer items-center', className)}>
         <AgentGlyph agent={run.harness} colored={colored} className="size-3.25" />
       </span>
     </Tooltip>
@@ -148,7 +149,7 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
               </CardControls>
             </span>
             <span className="ml-auto flex shrink-0 items-center gap-2 empty:hidden">
-              {facts.owner && <Avatar name={facts.owner.name} color={facts.owner.color} size="header" />}
+              {facts.owner && <Avatar name={facts.owner.name} member={facts.owner.member} size="header" />}
               <SessionActions card={card} facts={facts} onReply={() => setReplying(run.id, true)} />
             </span>
           </div>

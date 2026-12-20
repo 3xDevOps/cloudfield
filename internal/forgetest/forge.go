@@ -3,12 +3,13 @@
 // request and connection it received. It listens on 127.0.0.1 only.
 //
 // api.github.com serves only the API and github.com only git; f.URL serves
-// both. A git child pointed at the forge with GitConfig matches
+// both. avatars.githubusercontent.com serves the pictures SetAvatar gives. A git child pointed at the forge with GitConfig matches
 // http.<url>.* keys after the insteadOf rewrite, so a child that sets
 // http.https://github.com/.extraHeader must be given f.URL directly.
 package forgetest
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -76,6 +77,24 @@ type Forge struct {
 	conns    int
 	repos    map[string]*repo
 	failures map[string]int
+	avatars  map[int64]Avatar
+}
+
+// Avatar is what the avatar host answers for an account's picture: Status,
+// 200 when 0, with Header and Body. With an ETag, a request whose
+// If-None-Match names it is answered 304.
+type Avatar struct {
+	Status int
+	Header http.Header
+	Body   []byte
+	ETag   string
+}
+
+// SetAvatar makes the avatar host answer a for the picture of account id.
+func (f *Forge) SetAvatar(id int64, a Avatar) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.avatars[id] = a
 }
 
 // New starts a forge with no repositories; tb's cleanup stops it.
@@ -95,6 +114,7 @@ func New(tb testing.TB) *Forge {
 		pool:     x509.NewCertPool(),
 		repos:    map[string]*repo{},
 		failures: map[string]int{},
+		avatars:  map[int64]Avatar{},
 	}
 	if err := os.WriteFile(f.CAFile, pemData, 0o600); err != nil {
 		tb.Fatalf("forgetest: %v", err)
@@ -104,7 +124,7 @@ func New(tb testing.TB) *Forge {
 	}
 	f.pool.AppendCertsFromPEM(pemData)
 	f.forge = f.start(cert, "forge", http.HandlerFunc(f.serveForge))
-	f.content = f.start(cert, "content", http.HandlerFunc(serveContent))
+	f.content = f.start(cert, "content", http.HandlerFunc(f.serveContent))
 	f.URL = f.forge.URL
 	tb.Cleanup(func() {
 		f.forge.Close()
@@ -135,6 +155,7 @@ func (f *Forge) Hosts() map[string]string {
 		"api.github.com":                api,
 		"raw.githubusercontent.com":     content,
 		"objects.githubusercontent.com": content,
+		"avatars.githubusercontent.com": content,
 	}
 }
 
@@ -305,9 +326,37 @@ func (f *Forge) serveForge(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func serveContent(w http.ResponseWriter, r *http.Request) {
+func (f *Forge) serveContent(w http.ResponseWriter, r *http.Request) {
+	if strings.TrimSuffix(r.Host, ":443") == "avatars.githubusercontent.com" {
+		f.serveAvatar(w, r)
+		return
+	}
 	w.Header().Set("Content-Type", "text/plain")
 	_, _ = fmt.Fprintf(w, "forgetest content %s\n", r.URL.Path)
+}
+
+// serveAvatar answers /u/<id> with the picture SetAvatar gave id.
+func (f *Forge) serveAvatar(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(strings.TrimPrefix(r.URL.Path, "/u/"), 10, 64)
+	f.mu.Lock()
+	a, ok := f.avatars[id]
+	f.mu.Unlock()
+	if err != nil || !ok {
+		http.NotFound(w, r)
+		return
+	}
+	for key, values := range a.Header {
+		w.Header()[key] = values
+	}
+	if a.ETag != "" {
+		w.Header().Set("ETag", a.ETag)
+		if r.Header.Get("If-None-Match") == a.ETag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+	}
+	w.WriteHeader(cmp.Or(a.Status, http.StatusOK))
+	_, _ = w.Write(a.Body)
 }
 
 // gitPath splits /<owner>/<repo>.git/<rest>.
@@ -358,7 +407,7 @@ func newCertificate(tb testing.TB) (tls.Certificate, []byte) {
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 		IsCA:                  true,
-		DNSNames:              []string{"github.com", "api.github.com", "raw.githubusercontent.com", "objects.githubusercontent.com"},
+		DNSNames:              []string{"github.com", "api.github.com", "raw.githubusercontent.com", "objects.githubusercontent.com", "avatars.githubusercontent.com"},
 		IPAddresses:           []net.IP{net.IPv4(127, 0, 0, 1)},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
