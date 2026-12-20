@@ -163,8 +163,8 @@ page until it gets it.
 ## Sheets
 
 - Bottom sheet, in the phone layout: full width, top corners `rounded-dialog`, at most the window height less 52px,
-  over the scrim. A 40 by 4px grab handle in `--text` at 22% is centred on top, then a 44px title row; the footer's
-  main action is full width. Dragging and stacking: [layout.md](layout.md#phone).
+  over the scrim, scrolling inside itself. The title row comes first with **Close** at its right; the footer's buttons
+  stack full width, the main action on top. How sheets open and close: [layout.md](layout.md#phone).
 - Slide-out (`SlideOut`): a surface that slides out of the sidebar's edge, clipped there, with no scrim: the session
   hover card docked to its row, the Launch again card. `shadow-dialog` when it holds a task, `shadow-overlay` when it
   previews. With the sidebar hidden it comes from the window edge.

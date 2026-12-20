@@ -308,24 +308,33 @@ Under 768px of window width the app takes its phone layout.
 - Needs you's [count](status-identity.md#needs-you-count) sits on the top right corner of its icon, over 99
   reading 99+. A tab with something unread (an Assistant reply, an update under More) shows the 8 by 2px unread stroke
   there instead ([status-identity.md](status-identity.md#unread)).
-- **Pages** start with a 52px header row (the workspace switcher, Search, then the page's actions, such as the owner
-  filter on Home and Sessions) over the page title in `text-page-title`, with the page's view switch at the title's
-  right.
+- **Home and Sessions** start with a 52px header row (the workspace switcher, the status pill, Search, then the page's
+  actions, such as the owner filter) over the page title in `text-page-title`, with the page's view switch at the
+  title's right. Under 400px the owner filter keeps its icon or avatar and drops the name, so the workspace's name
+  shows whole.
+- **Every other page** starts with a 44px bar on `--chrome` over a `--seam` line: the page's name in `text-ui` at
+  weight 500 (then the workspace's name in `text-ui-sm` `--text-muted` when the page belongs to one workspace and there
+  are several), the status pill and Search. The page's view switch and actions follow in a 52px row, so their 44px
+  targets keep 4px above and below. The page's large title is left out: the bar already names the page. A Settings page
+  is the exception the Settings template describes.
 - **More** is a bottom sheet: the workspace switcher with its counts, Search, every page as a 52px tile in two columns
   (`bg-soft` with `shadow-button`, the current page `bg-selection`), server pages for admins among them, the update
-  line, then your account button, whose menu holds your servers and your team.
-- **Sheets** rise from the bottom with a drag handle and close by dragging down or tapping the scrim. A second sheet
-  stacks on top; the first scales back and dims.
-- **A session** has a compact header (back, title, state badge, agent logo and mode, people, menu), then its views as
-  one tab row that scrolls sideways with faded edges: Chat, Changes, Terminal, Trace, Files, Browser, Details. A swipe
-  moves to the next view. The composer is pinned to the bottom. With the keyboard up the header shrinks to one row and
-  the view tabs hide.
-- The workbench does not exist on a phone: each panel is a view. Layout, Move and resize lines are gone.
-- **Tables** become [inset lists](surfaces.md#inset-list) of 56px two-line rows: the first column's name as the
-  title, up to two other columns on the meta line joined by " / ", and the row's first action as a Small button at the
-  trailing end. Every other action is in the sheet that press and hold opens.
-- **Pickers** in a sheet are tiles in two columns: 52px, `rounded-control`, `bg-soft`, the label in `text-ui-sm`
-  `text-muted` over the value in `text-ui` 500. No eyebrow labels.
+  line, then your account button, whose menu holds your servers and your team. A tile's name wraps onto a second line
+  rather than being cut.
+- **Sheets** rise from the bottom over the scrim, at most the screen's height less 52px, and scroll inside themselves;
+  a long form pins its footer. They close with **Close**, `Esc` or a tap on the scrim. A dialog opens as a sheet.
+- **A session** has a compact header (back, title, state mark and word, agent and mode, the main action, menu), then
+  its views as one tab row that scrolls sideways with faded edges: every view the session offers, in the order Chat,
+  Changes, Terminal, Trace, Files, Browser; a Standard session leads with Terminal. Each tab keeps its whole label on
+  one line, Changes with its counts after the word, and the chosen tab scrolls into sight. The branch sits at the row's
+  right end. **Session details**, **Session tree** and **Side questions** open as sheets from the session's menu. The
+  composer is pinned to the bottom. With the keyboard up the header shrinks to one row and the view tabs hide.
+- The workbench does not exist on a phone: each tool panel is a view. Layout, Move and resize lines are gone.
+- **On its side** a phone is wider than 768px and takes the desktop frame at its short height: the sidebar, toolbars
+  and the workbench keep their sizes, panels lie over the chat as they do in any narrow window, and menus, dialogs and
+  lists scroll inside themselves.
+- **Tables** become stacked rows: the first column's name as the title, the next facts on a meta line joined by " / ",
+  and the row's controls and actions under them, every one visible. Nothing waits behind press and hold.
 - Every control a finger hits is at least 44px (`coarse:h-11`). At 360px every action is still reachable, through the
   More sheet, a session's menu or a stacked form.
 

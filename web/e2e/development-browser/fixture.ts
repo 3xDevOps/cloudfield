@@ -94,13 +94,10 @@ export async function launchBrowserFixture(aether: Aether): Promise<BrowserFixtu
   }
 }
 
-/** Shows the Browser view: a panel on a wide screen, an item of the session's More on a phone, which then adds the tab. */
+/** Shows the Browser view: a panel on a wide screen, a tab of the session's views on a phone. */
 export async function showBrowser(page: Page): Promise<void> {
   if ((page.viewportSize()?.width ?? 0) >= 768) return new SessionViews(page).show('Browser')
-  const tab = page.getByRole('tab', { name: 'Browser', exact: true })
-  if (await tab.isVisible()) return tab.click()
-  await page.getByRole('button', { name: 'More', exact: true }).first().click()
-  await page.getByRole('menuitem', { name: 'Browser', exact: true }).click()
+  await page.getByRole('tab', { name: 'Browser', exact: true }).click()
 }
 
 /** The Browser view is there before any browser has started, with the address bar ready. */

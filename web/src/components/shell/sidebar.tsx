@@ -326,7 +326,7 @@ function MoreContent() {
                 className="h-13 w-full justify-start gap-2.5 px-3 aria-[current=page]:bg-selection coarse:h-13 [&>svg]:size-4 [&>svg]:text-muted"
               >
                 <Icon />
-                <span className="truncate">{label}</span>
+                <span className="line-clamp-2 text-left whitespace-normal">{label}</span>
                 {count > 0 && <CountBadge tone="done" aria-hidden className="ml-auto">{count}</CountBadge>}
               </Button>
             </li>

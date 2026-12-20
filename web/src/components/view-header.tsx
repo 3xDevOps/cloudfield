@@ -69,6 +69,8 @@ export function ViewHeader({
     : !mobile && (typeof subtitle === 'string' ? <span className="truncate">{subtitle}</span> : subtitle)
   return (
     <PaneHeader
+      // On a phone the row holds only the view switch and the actions, whose 44px touch targets need room above and below.
+      className={mobile ? 'h-13' : undefined}
       title={mobile ? <span className="sr-only">{title}</span> : title}
       parents={mobile ? undefined : parents}
       stateLine={stateLine || undefined}
