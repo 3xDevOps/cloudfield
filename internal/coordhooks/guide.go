@@ -46,9 +46,12 @@ type Guide struct {
 	// Linear issue the run is linked to; empty for none.
 	LinearIssue    string
 	LinearIssueURL string
-	BranchFixed    bool
-	ReviewBase     string
-	PullRequest    int
+	// DiskLimit is set where the run's writes fail at its sandbox's disk
+	// limit, which only its launch knows.
+	DiskLimit   bool
+	BranchFixed bool
+	ReviewBase  string
+	PullRequest int
 	// Capabilities are the run's live capabilities, read inside its
 	// container. Nil where they are not known: the card then names every
 	// feature the run's role can have.
@@ -355,7 +358,10 @@ func features(g Guide) []string {
 	if g.has(protocol.MethodMemorySearch) {
 		lines = append(lines, MemoryLine)
 	}
-	return append(lines, DiskLine)
+	if g.DiskLimit {
+		lines = append(lines, DiskLine)
+	}
+	return lines
 }
 
 // RoleCard is everything an Aether-hosted agent is told at start: who it
@@ -407,6 +413,8 @@ func RoleCard(g Guide) string {
 		write(UntrustedRule + "\n")
 	}
 	write(AbsolutePathRule + "\n")
-	write("Features, one line each; run its command when you use one:\n- " + strings.Join(features(g), "\n- ") + "\n")
+	if lines := features(g); len(lines) > 0 {
+		write("Features, one line each; run its command when you use one:\n- " + strings.Join(lines, "\n- ") + "\n")
+	}
 	return strings.TrimSuffix(b.String(), "\n")
 }

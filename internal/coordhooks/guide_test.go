@@ -99,12 +99,13 @@ func TestAskOwnerLineNeedsQuestionsAndWake(t *testing.T) {
 
 // The card lists a feature only where the session has it: every feature
 // its role can have where its capabilities are not known, and no subsession
-// line for a subsession or a Background session. The untrusted-mail rule
-// goes with the inbox.
+// line for a subsession or a Background session, and the disk line only
+// where its launch held it to a disk limit. The untrusted-mail rule goes
+// with the inbox.
 func TestTheCardNamesOnlyFeaturesTheSessionHas(t *testing.T) {
 	all := []string{protocol.MethodDevTerminalStart, protocol.MethodDevBrowserOpen, protocol.MethodChildOptions, protocol.MethodChildStart,
 		protocol.MethodCoordSend, protocol.MethodCoordInbox, protocol.MethodMemorySearch}
-	every := []string{TerminalLine, BrowserLine, GitLine, SubsessionLine, PeerLine, InboxLine, MemoryLine, DiskLine}
+	every := []string{TerminalLine, BrowserLine, GitLine, SubsessionLine, PeerLine, InboxLine, MemoryLine}
 	noSubsession := slices.DeleteFunc(slices.Clone(every), func(line string) bool { return line == SubsessionLine })
 	for _, tc := range []struct {
 		name string
@@ -112,18 +113,20 @@ func TestTheCardNamesOnlyFeaturesTheSessionHas(t *testing.T) {
 		want []string
 	}{
 		{"unknown", Guide{Role: RoleInteractive}, every},
-		{"unknown without reports", Guide{}, []string{TerminalLine, BrowserLine, GitLine, SubsessionLine, MemoryLine, DiskLine}},
+		{"unknown without reports", Guide{}, []string{TerminalLine, BrowserLine, GitLine, SubsessionLine, MemoryLine}},
 		{"all known", Guide{Role: RoleInteractive, Capabilities: all}, every},
-		{"browser and inbox", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodDevBrowserOpen, protocol.MethodCoordInbox}}, []string{BrowserLine, InboxLine, DiskLine}},
-		{"subsessions off", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodChildOptions}}, []string{NoSubsessionLine, DiskLine}},
-		{"none", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodCoordReport}}, []string{DiskLine}},
+		{"browser and inbox", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodDevBrowserOpen, protocol.MethodCoordInbox}}, []string{BrowserLine, InboxLine}},
+		{"subsessions off", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodChildOptions}}, []string{NoSubsessionLine}},
+		{"none", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodCoordReport}}, nil},
+		{"disk limit only", Guide{Role: RoleInteractive, Capabilities: []string{protocol.MethodCoordReport}, DiskLimit: true}, []string{DiskLine}},
+		{"all known with a disk limit", Guide{Role: RoleInteractive, Capabilities: all, DiskLimit: true}, append(slices.Clone(every), DiskLine)},
 		{"subsession", Guide{Role: RoleInteractive, Parent: "run-parent", Capabilities: all}, noSubsession},
 		{"background", Guide{Role: RoleBackground, Background: true}, noSubsession},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			card := RoleCard(tc.g)
 			const header = "Features, one line each; run its command when you use one:\n"
-			if !strings.HasSuffix(card, header+"- "+strings.Join(tc.want, "\n- ")) {
+			if tc.want == nil && strings.Contains(card, header) || tc.want != nil && !strings.HasSuffix(card, header+"- "+strings.Join(tc.want, "\n- ")) {
 				t.Errorf("card features are not %q:\n%s", tc.want, card)
 			}
 			if strings.Contains(card, UntrustedRule) != slices.Contains(tc.want, InboxLine) {

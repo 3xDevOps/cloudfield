@@ -19,6 +19,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/linear"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -84,6 +85,8 @@ func (s *Scheduler) briefedInstructions(ctx context.Context, g coordhooks.Guide,
 // session directory.
 func (s *Scheduler) runGuide(ctx context.Context, run domain.RunID, background, wake bool, cli, dir string) coordhooks.Guide {
 	g := coordhooks.Guide{RunID: string(run), Background: background, Wake: wake && !background, CLI: cli, Dir: dir}
+	_, budgets := s.cfg.Runtime.(runtime.DiskBudgetRuntime)
+	g.DiskLimit = budgets && s.diskLimit() > 0
 	var r *domain.Run
 	if run != "" {
 		r, _ = s.cfg.Store.GetRun(ctx, run)

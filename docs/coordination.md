@@ -796,7 +796,8 @@ A session's agent instructions are its role card followed by the co-author rule.
 The role card is everything the agent is told at start: the session and its
 role (`background` for a headless session and `interactive` otherwise), the
 rules that hold from its first action, then one line for each feature, ending
-in the command that explains it. An interactive Enhanced session's card:
+in the command that explains it. The card an interactive Enhanced session in
+a VM is launched with:
 
 ```
 You are Cloudfield session <session-id> (role: interactive). The shell command `cloudfield-internal skill` (not a harness skill) prints these rules with your live task and capabilities, and `cloudfield-internal status` or aether_status your live state. Use only capabilities status lists.
@@ -838,8 +839,10 @@ gets a line naming them.
 A feature line appears only where the session has the feature: terminals and
 Git with `dev.terminal.start`, the browser with `dev.browser.open`,
 subsessions with `child.start`, peer messages with `coord.send`, the inbox
-with `coord.inbox` and team memory with `memory.search`. Every card has the
-disk line ([Disk limit per session](failure-handling.md#disk-limit-per-session)). With `child.options`
+with `coord.inbox` and team memory with `memory.search`. A session launched
+in a VM on a server with a disk limit gets the disk line
+([Disk limit per session](failure-handling.md#disk-limit-per-session)); one
+in a container, or on a server with none, does not. With `child.options`
 but not `child.start`, the subsession line says subsessions are not available
 and that `cloudfield-internal subsession options` gives the reason. A
 Background session gets no subsession line. The untrusted-message rule comes
@@ -884,9 +887,10 @@ capabilities lack `coord.report`, else
 `background` when `CLOUDFIELD_BACKGROUND=1` (set in every Background container),
 else `interactive`, and feature lines only for the capabilities it lists; the
 card a launch carries lists every feature its role can have. Only the launch
-knows the session's extra repositories, its Linear issue and the co-author
-rule, so those lines are in the launch's instructions and not in what `skill`,
-a hook or the MCP bridge prints.
+knows the session's extra repositories, its Linear issue, whether its writes
+fail at a disk limit and the co-author rule, so those lines are in the
+launch's instructions and not in what `skill`, a hook or the MCP bridge
+prints.
 `CLOUDFIELD_BACKGROUND=1` also drops answered, needs-input
 and waiting. The waiting line needs `CLOUDFIELD_ENHANCED=1` or
 `CLOUDFIELD_IDLE_WAKE=1`, which Cloudfield sets on a Standard launch that loads a

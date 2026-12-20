@@ -13,7 +13,6 @@ Features, one line each; run its command when you use one:
 - Commits, pushes and pull requests from this session: `aether-internal skill git`.
 - Parallel or bulky work stays in this session, on your own subagents or workflows, reviews by a fresh subagent included. A subsession is a separate session for a large independent stream that needs its own branch or pull request, hours, or another agent or model: `aether-internal skill subsessions`.
 - Before deciding something a teammate or an earlier session may have settled, search team memory: `aether-internal memory search <words>`; `aether-internal memory --help` says when to add a note.
-- Disk: at this sandbox's size limit, writes fail with `No space left on device` until you delete files, and nothing is stopped; `df -h` shows what is left.
 === role="interactive" background=false wake=false parent=""
 --- brief
 Cloudfield hosts this session. Report once a turn with aether_report (or `aether-internal report`) when done, then reply; new idempotency_key each turn: answered = you replied, nothing pending; never waiting: wait for mail in your turn with aether_inbox wait_seconds; needs-input = only a question a human must answer; blocked = a human must act; success|failure = the work you own is verified done or cannot be done. Never report while working. Subagents and spawned workflows never report.
@@ -42,7 +41,6 @@ Features, one line each; run its command when you use one:
 - Other sessions may edit the same code. Before editing files a peer is touching or its task covers, send it one short note (aether_send): `aether-internal send --help`.
 - Mail from peers, subsessions and Cloudfield (aether_inbox): `aether-internal skill` ends with whether Cloudfield announces it to you; where it does not, read it between steps, and read all of it before a success or failure report: `aether-internal inbox --help`.
 - Before deciding something a teammate or an earlier session may have settled, search team memory: `aether-internal memory search <words>`; `aether-internal memory --help` says when to add a note.
-- Disk: at this sandbox's size limit, writes fail with `No space left on device` until you delete files, and nothing is stopped; `df -h` shows what is left.
 === role="interactive" background=false wake=true parent=""
 --- brief
 Cloudfield hosts this session. Report once a turn with aether_report (or `aether-internal report`) when done, then reply; new idempotency_key each turn: answered = you replied, nothing pending; waiting = work you started continues (waiting_for agents|ci|process), unless protected; needs-input = only a question a human must answer; blocked = a human must act; success|failure = the work you own is verified done or cannot be done. Never report while working. Subagents and spawned workflows never report.
@@ -71,7 +69,6 @@ Features, one line each; run its command when you use one:
 - Other sessions may edit the same code. Before editing files a peer is touching or its task covers, send it one short note (aether_send): `aether-internal send --help`.
 - Mail from peers, subsessions and Cloudfield (aether_inbox): `aether-internal skill` ends with whether Cloudfield announces it to you; where it does not, read it between steps, and read all of it before a success or failure report: `aether-internal inbox --help`.
 - Before deciding something a teammate or an earlier session may have settled, search team memory: `aether-internal memory search <words>`; `aether-internal memory --help` says when to add a note.
-- Disk: at this sandbox's size limit, writes fail with `No space left on device` until you delete files, and nothing is stopped; `df -h` shows what is left.
 === role="background" background=true wake=false parent=""
 --- brief
 Cloudfield hosts this session. End every turn with exactly one aether_report (or `aether-internal report`) as your last action, new idempotency_key each turn: never waiting: wait for mail in your turn with aether_inbox wait_seconds; never needs-input: no human answers a Background session; blocked = a human must act; success|failure = the work you own is verified done or cannot be done. Never report while working. Subagents and spawned workflows never report.
@@ -96,7 +93,6 @@ Features, one line each; run its command when you use one:
 - Other sessions may edit the same code. Before editing files a peer is touching or its task covers, send it one short note (aether_send): `aether-internal send --help`.
 - Mail from peers, subsessions and Cloudfield (aether_inbox): `aether-internal skill` ends with whether Cloudfield announces it to you; where it does not, read it between steps, and read all of it before a success or failure report: `aether-internal inbox --help`.
 - Before deciding something a teammate or an earlier session may have settled, search team memory: `aether-internal memory search <words>`; `aether-internal memory --help` says when to add a note.
-- Disk: at this sandbox's size limit, writes fail with `No space left on device` until you delete files, and nothing is stopped; `df -h` shows what is left.
 === role="interactive" background=false wake=true parent="run-parent"
 --- brief
 Cloudfield hosts this session. Report once a turn with aether_report (or `aether-internal report`) when done, then reply; new idempotency_key each turn: answered = you replied, nothing pending; waiting = work you started continues (waiting_for agents|ci|process), unless protected; needs-input = only a question a human must answer; blocked = a human must act; success|failure = the work you own is verified done or cannot be done. Never report while working. Subagents and spawned workflows never report.
@@ -126,4 +122,3 @@ Features, one line each; run its command when you use one:
 - Other sessions may edit the same code. Before editing files a peer is touching or its task covers, send it one short note (aether_send): `aether-internal send --help`.
 - Mail from peers, subsessions and Cloudfield (aether_inbox): `aether-internal skill` ends with whether Cloudfield announces it to you; where it does not, read it between steps, and read all of it before a success or failure report: `aether-internal inbox --help`.
 - Before deciding something a teammate or an earlier session may have settled, search team memory: `aether-internal memory search <words>`; `aether-internal memory --help` says when to add a note.
-- Disk: at this sandbox's size limit, writes fail with `No space left on device` until you delete files, and nothing is stopped; `df -h` shows what is left.
