@@ -2569,30 +2569,35 @@ thaw take the subsession's lock alone.
   the awake count treat it as they treat any paused session. The guest
   keeps a freeze only in memory: a server that starts freezes a helper
   its record reads as paused where it thaws any other.
-- The session's lock is held no longer than a publish holds it: the wait
-  for the subsession's lock ends after 30 seconds, and all that a pause
-  or a resume does under both locks, the guest's freeze or thaw and the
-  steps before it, after 60 together. A
-  freeze that fails is followed by one thaw with the same limit, which
-  the caller's leaving does not end, so a group the guest froze without
-  its answer arriving runs on as the record reads. A resume whose thaw
-  fails leaves the record paused, and the next resume thaws.
+- The wait for the subsession's lock, with the session's held, ends
+  after 30 seconds. The steps a pause or a resume then makes, to the
+  guest's freeze or thaw, share one context of 60 seconds. That is no
+  cap on how long the locks are held: after the thaw a resume recovers
+  the session's terminals and, when the server holds no connection to
+  the agent, opens one, which has its own limit. What tells of a pause
+  or a resume that is done is published on the caller's context.
+- A freeze that fails leaves the record reading running, as for a
+  session with a VM of its own. If the guest froze the group and its
+  answer did not arrive, a second pause and then a resume set it
+  right. A resume whose thaw fails leaves the record paused, and the
+  next resume thaws.
 - A pause or a resume is refused while the session is paused, with that
   pause, or the operator's hold behind it, as the reason: the whole VM
   stands still then. The subsession's own record reads as it did, so a
-  client shows no pause of its own for it, and exec, a side question
-  and the steering of a queued prompt are refused as for a paused
-  session. The session's resume leaves a helper paused on its own
-  frozen.
+  client shows no pause of its own for it. Exec and a side question in
+  it are refused as for a paused session, and its queue offers no
+  prompt for delivery now. The session's resume leaves a helper paused
+  on its own frozen, and so does an operator's release of the session.
 - A publish and a cleanup end with a thaw, so neither runs for a paused
   subsession: a report's publish and a fetch say it is paused, for its
   parent to ask for a resume. A member's resume counts as a use, so the
   cleanup's clock starts again there. The release of an operator's hold
   thaws without one, and the clock runs on from the last use.
 - Its end and its session's end find that no commit starts in a frozen
-  helper, thaw it, commit and go on in the order above. A delete ends
-  what is left of an ended run's place with no commit: the helper is
-  quiesced and its tree parked as it stands, with no thaw.
+  helper, thaw it, commit and go on in the order above, whoever paused
+  it. A delete ends what is left of an ended run's place with no
+  commit: the helper is quiesced and its tree parked as it stands. It
+  thaws only where the order above does, after a quiesce that failed.
 - A VM that stops under a paused subsession ends the session, as under
   any helper, and that end boots the VM only to end the helpers: no
   process of a helper outlives the boot, so none runs while its record

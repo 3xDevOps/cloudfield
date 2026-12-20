@@ -14,6 +14,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -261,7 +262,7 @@ func TestAPauseOfASubsessionEndsAtItsLimitWhenTheGuestDoesNotAnswer(t *testing.T
 				if !errors.Is(err, context.DeadlineExceeded) {
 					t.Fatalf("%s the guest does not answer = %v, want it to end at its limit", name, err)
 				}
-			case <-time.After(2*helperPauseLimit + waitTimeout):
+			case <-time.After(helperPauseLimit + waitTimeout):
 				t.Fatalf("%s the guest does not answer has no limit", name)
 			}
 			if !lifecycleFree(e, parent.ID) {
@@ -274,34 +275,56 @@ func TestAPauseOfASubsessionEndsAtItsLimitWhenTheGuestDoesNotAnswer(t *testing.T
 	}
 }
 
-// A pause the guest applied without its answer arriving is undone: the
-// subsession runs on, as its record reads.
-func TestAPauseOfASubsessionThatFailedAfterItFrozeIsUndone(t *testing.T) {
+// logBus refuses to publish on a context that has ended, as a bus that
+// writes its events to a log does.
+type logBus struct{ events.Bus }
+
+func (b logBus) Publish(ctx context.Context, e events.Event) (events.Event, error) {
+	if err := ctx.Err(); err != nil {
+		return events.Event{}, err
+	}
+	return b.Bus.Publish(ctx, e)
+}
+
+// A resume of a subsession whose steps take the whole of their limit is
+// still told of: its event is published on the caller's context.
+func TestAResumeOfASubsessionThatTakesItsLimitIsStillPublished(t *testing.T) {
 	t.Parallel()
-	e, rt, _, parent, child := withHelper(t)
+	vms := &fakeHelperVMs{guest: &fakeHelperGuest{}, mains: map[runtime.ID]runtime.ExecSpec{}}
+	e, rt := newACPEnv(t, func(cfg *Config) {
+		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = vms, true, 4
+		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
+		cfg.Bus = logBus{cfg.Bus}
+	})
+	vms.rt = rt.fakeRuntime
+	parent := e.launchACP(t, "lead the work")
+	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, child.ID)
+	waitItems(t, e.sched, child.ID, "the subsession's turn", turnEnded("end_turn", 1))
+	if err = e.sched.Pause(t.Context(), child.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
 	cid := sandboxOf(e, child.ID)
-	lost := errors.New("the guest's answer was lost")
 	rt.mu.Lock()
-	rt.pauseBlock = func(_ context.Context, id runtime.ID) error {
-		if id != cid {
-			return nil
+	rt.resumeBlock = func(ctx context.Context, id runtime.ID) error {
+		if id == cid {
+			// The guest's answer comes as the limit of the steps ends.
+			<-ctx.Done()
 		}
-		c, err := rt.get(id)
-		if err != nil {
-			return err
-		}
-		c.mu.Lock()
-		c.state = "paused"
-		c.mu.Unlock()
-		return lost
+		return nil
 	}
 	rt.mu.Unlock()
-	if err := e.sched.Pause(t.Context(), child.ID, e.member.ID); !errors.Is(err, lost) {
-		t.Fatalf("the pause = %v, want the guest's failure", err)
+	sub := e.subscribe(t)
+	if err = e.sched.Resume(context.WithoutCancel(t.Context()), child.ID, e.member.ID); err != nil {
+		t.Fatalf("the resume: %v", err)
 	}
-	if _, subsession := frozenBeside(t, e, rt, parent.ID, child.ID); subsession || e.sched.Paused(child.ID) {
-		t.Fatalf("after the pause that failed the subsession is frozen = %v and reads paused = %v; want neither", subsession, e.sched.Paused(child.ID))
+	if e.sched.Paused(child.ID) {
+		t.Fatal("the resumed subsession reads paused")
 	}
+	waitTimelineEvent(t, sub, child.ID, events.TimelineResume)
 }
 
 // A session's pause and resume leave a subsession that was paused on its
@@ -348,6 +371,12 @@ func TestAPausedSubsessionEnds(t *testing.T) {
 			if err := e.sched.Kill(t.Context(), ended, e.member.ID); err != nil {
 				t.Fatalf("the end of %s: %v", ended, err)
 			}
+			// A Kill may answer before the end is through.
+			waitFor(t, "the ended run to read ended", func() bool {
+				e.sched.drainOne(t.Context())
+				got, err := e.db.GetRun(t.Context(), ended)
+				return err == nil && got.Status.Terminal()
+			})
 			if got, want := vms.guest.made()[calls:], []string{"thaw", "quiesce", "park " + string(child.ID), "copy", "remove"}; len(got) < len(want) || !slices.Equal(got[:len(want)], want) {
 				t.Fatalf("guest calls of the paused subsession's end = %v, want them to begin %v", got, want)
 			}
@@ -357,11 +386,6 @@ func TestAPausedSubsessionEnds(t *testing.T) {
 			if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
 				t.Fatalf("slot after the end = %+v, want removed", slot)
 			}
-			waitFor(t, "the ended run to read ended", func() bool {
-				e.sched.drainOne(t.Context())
-				got, err := e.db.GetRun(t.Context(), ended)
-				return err == nil && got.Status.Terminal()
-			})
 			if !own {
 				return
 			}
@@ -407,56 +431,6 @@ func TestAMessageToAPausedSubsessionIsTreatedAsOneToAPausedSession(t *testing.T)
 		if err != nil || outcome != acphost.OutcomeSent {
 			t.Fatalf("a prompt to paused %s = %q, %v; want it sent", run, outcome, err)
 		}
-	}
-}
-
-// The end of a subsession an operator holds waits for the hold to lift
-// without spending its tries, by its own end and by its session's: its
-// commit is a process in it. Once the hold is dropped the end goes on.
-func TestAHeldSubsessionsEndWaitsForTheHoldToLift(t *testing.T) {
-	t.Parallel()
-	for name, own := range map[string]bool{"its own end": true, "its session's end": false} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			e, rt, vms, parent, child := withHelper(t)
-			commits := frozenHelpersRefuse(rt, vms)
-			if err := e.sched.Pause(t.Context(), child.ID, e.member.ID); err != nil {
-				t.Fatal(err)
-			}
-			e.sched.mu.Lock()
-			e.sched.operatorHolds[child.ID] = store.RunHold{}
-			e.sched.mu.Unlock()
-			calls := len(vms.guest.made())
-			ended := parent.ID
-			if own {
-				ended = child.ID
-			}
-
-			_ = e.sched.Kill(t.Context(), ended, e.member.ID)
-			if _, subsession := frozenBeside(t, e, rt, parent.ID, child.ID); !subsession || commits.Load() != 0 || len(vms.guest.made()[calls:]) != 0 {
-				t.Fatalf("under the hold: frozen %v, %d commits, guest calls %v; want the held subsession left as it is", subsession, commits.Load(), vms.guest.made()[calls:])
-			}
-			if slot := e.slot(t, child.ID); slot.State != store.HelperPlaced {
-				t.Fatalf("slot under the hold = %+v, want placed", slot)
-			}
-			e.sched.mu.Lock()
-			end := e.sched.runs[ended].end
-			e.sched.mu.Unlock()
-			if end == nil || end.Failures != 0 || end.Unsaved != 0 || end.RetryAt.IsZero() || !strings.Contains(end.RemoveError, "waits for the hold to lift") {
-				t.Fatalf("the end = %+v, want one that waits for the hold and has spent no try", end)
-			}
-
-			e.sched.mu.Lock()
-			delete(e.sched.operatorHolds, child.ID)
-			e.sched.mu.Unlock()
-			e.endAgain(t, ended)
-			if got, want := vms.guest.made()[calls:], []string{"thaw", "quiesce", "park " + string(child.ID), "copy", "remove"}; len(got) < len(want) || !slices.Equal(got[:len(want)], want) || commits.Load() != 1 {
-				t.Fatalf("after the hold was dropped: guest calls %v and %d commits; want them to begin %v, with one commit", got, commits.Load(), want)
-			}
-			if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
-				t.Fatalf("slot after the end = %+v, want removed", slot)
-			}
-		})
 	}
 }
 

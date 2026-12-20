@@ -844,6 +844,11 @@ func TestKVMHelperPause(t *testing.T) {
 		t.Helper()
 		return number(id, "n=0; while read -r s; do if (( s > "+strconv.Itoa(in[0])+" && s < "+strconv.Itoa(in[1])+" )); then n=$((n+1)); fi; done < /tmp/pause-ticks; echo $n")
 	}
+	for _, id := range []runtime.ID{cid, hid, oid} {
+		waitFor(t, "the process in "+string(id)+" to tick", func() bool {
+			return number(id, "if [ -f /tmp/pause-ticks ]; then wc -l < /tmp/pause-ticks; else echo 0; fi") > 0
+		})
+	}
 
 	if err = e.sched.Pause(ctx, child.ID, e.member.ID); err != nil {
 		t.Fatalf("pause the subsession: %v", err)
@@ -877,8 +882,8 @@ func TestKVMHelperPause(t *testing.T) {
 		t.Fatal("the resumed subsession reads paused")
 	}
 	for what, in := range map[string][2]int{"the subsession's pause": paused, "the session's pause and resume": after} {
-		if held := ticked(hid, in); held > 1 {
-			t.Errorf("in three seconds after %s the paused subsession's process ticked %d times, want it held still", what, held)
+		if held := ticked(hid, in); held != 0 {
+			t.Errorf("in three seconds after %s the paused subsession's process ticked %d times, want none", what, held)
 		}
 		if s, o := ticked(cid, in), ticked(oid, in); s < 10 || o < 10 {
 			t.Errorf("in three seconds after %s the session's process ticked %d times and the second subsession's %d, want both to run on", what, s, o)
@@ -902,17 +907,20 @@ func TestKVMHelperPause(t *testing.T) {
 		t.Fatalf("pause the subsession again: %v", err)
 	}
 	for _, run := range []domain.RunID{child.ID, other.ID} {
-		// A Kill may answer before the place is removed.
+		// A Kill may answer before the end is through, and the run reads
+		// ended only after its branch is published.
 		if err = e.sched.Kill(ctx, run, e.member.ID); err != nil {
 			t.Fatalf("end subsession %s: %v", run, err)
 		}
-		waitFor(t, "the place of subsession "+string(run)+" to be removed", func() bool {
-			return kvmSlot(t, e, run).State == store.HelperRemoved
+		waitFor(t, "subsession "+string(run)+" to read ended", func() bool {
+			e.sched.drainOne(ctx)
+			got, getErr := e.db.GetRun(ctx, run)
+			return getErr == nil && got.Status.Terminal()
 		})
 	}
 	slot := kvmSlot(t, e, child.ID)
-	if slot.Head == "" {
-		t.Fatalf("slot of the subsession that ended paused = %+v, want the commit its park left", slot)
+	if slot.State != store.HelperRemoved || slot.Head == "" {
+		t.Fatalf("slot of the subsession that ended paused = %+v, want removed with the commit its park left", slot)
 	}
 	kvmPublished(t, e, child, slot.Head)
 	if made := kvmSh(t, vms, cid, e.cfg.WorktreeMount, "git -c safe.directory='*' show "+slot.Head+":kept-through-the-pause"); made != "made" {

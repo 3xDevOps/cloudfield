@@ -440,19 +440,6 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 				s.retryEnd(entry, err)
 				return false
 			}
-			s.mu.Lock()
-			onHold := commit != "" && !lost && helper.paused && s.heldLocked(slot.Run) != nil
-			s.mu.Unlock()
-			if onHold {
-				// As the end of a held session: the commit is a process in
-				// the helper, which stays as the hold has it.
-				helper.lifecycleMu.Unlock()
-				s.updateEnd(entry, func(i *endIntent) {
-					i.RemoveError = fmt.Sprintf("Subsession %s, which runs beside the session, is on hold, and its work is committed in its tree, which would run for that: the end waits for the hold to lift.", slot.Run)
-					i.RetryAt = s.cfg.Now().Add(heldEndRetry)
-				})
-				return false
-			}
 			if commit != "" {
 				commit = intent.Prefix + taskLine(helper.task)
 			}

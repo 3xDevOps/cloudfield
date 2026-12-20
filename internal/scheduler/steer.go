@@ -735,6 +735,7 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 	if refused != nil {
 		return refused
 	}
+	caller := ctx
 	ctx, unlock, lockErr := s.lockBeside(ctx, entry)
 	if lockErr != nil {
 		return lockErr
@@ -757,7 +758,7 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 		if err != nil {
 			return fmt.Errorf("record the pause: %w", err)
 		}
-		s.publishTimeline(ctx, workspace, run, actor, events.TimelinePause, "")
+		s.publishTimeline(caller, workspace, run, actor, events.TimelinePause, "")
 		return nil
 	}
 	if s.runs[run] != entry || entry.containerID == "" ||
@@ -778,7 +779,6 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 		return fmt.Errorf("%w: session is already paused", ErrInvalidTransition)
 	}
 	workspace, cid, standard := entry.workspaceID, entry.containerID, entry.launchMode == domain.LaunchTUI
-	beside := entry.helper != nil
 	s.mu.Unlock()
 	if standard {
 		// A frozen terminal cannot be read, so the record a message is
@@ -798,25 +798,16 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 		s.setPaused(entry, false)
 		return err
 	}
-	if pauseErr := s.cfg.Runtime.Pause(ctx, cid); pauseErr != nil {
-		if beside {
-			// The guest may have frozen the helper and its answer been lost,
-			// or come after the limit: thawed, it is as its record reads.
-			thaw, thawed := context.WithTimeout(context.WithoutCancel(ctx), helperPauseLimit)
-			if thawErr := s.cfg.Runtime.Resume(thaw, cid); thawErr != nil {
-				pauseErr = errors.Join(pauseErr, fmt.Errorf("let the subsession run on after the pause that failed: %w", thawErr))
-			}
-			thawed()
-		}
+	if err := s.cfg.Runtime.Pause(ctx, cid); err != nil {
 		s.setPaused(entry, false)
-		return errors.Join(pauseErr, s.resumeDevelopmentBrowser(context.WithoutCancel(ctx), run, cid))
+		return errors.Join(err, s.resumeDevelopmentBrowser(context.WithoutCancel(ctx), run, cid))
 	}
 	// The disk guard pauses with no actor, and thaws on its own.
 	s.mu.Lock()
 	entry.personPaused, entry.pauseNote, entry.pausing = actor != "", "", false
 	s.mu.Unlock()
 	s.setPaused(entry, true)
-	s.publishTimeline(ctx, workspace, run, actor, events.TimelinePause, "")
+	s.publishTimeline(caller, workspace, run, actor, events.TimelinePause, "")
 	return nil
 }
 
@@ -962,6 +953,7 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 	if asleep {
 		return s.WakeRun(ctx, run, actor)
 	}
+	caller := ctx
 	ctx, unlock, lockErr := s.lockBeside(ctx, entry)
 	if lockErr != nil {
 		return lockErr
@@ -1037,6 +1029,9 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 	entry.resuming = acp
 	s.mu.Unlock()
 	s.setPaused(entry, false)
+	// The limit of the steps to here does not cut short what records and
+	// tells of a resume that is done.
+	ctx = caller
 	s.helperEndsDue(ctx, run)
 	terminalsErr := s.RecoverDevelopmentTerminals(ctx, run)
 	var packErr error
