@@ -48,7 +48,11 @@ func TestACaptureBootsDeadlineCoversTheCollect(t *testing.T) {
 	run, c := e.launchFake(t, "captured")
 	c.exitNow(0)
 	r := e.waitTerminal(t, run.ID)
-	cid, err := vr.Create(t.Context(), runtime.Spec{CreationKey: string(run.ID), Image: "img", Command: []string{"sleep", "infinity"}})
+	// The fake git finds the VM it commits through by the session's name:
+	// the end's own VM goes first, and the stopped VM the capture boots
+	// takes its name.
+	waitFor(t, "the ended session's VM removed", func() bool { return e.rt.byName(string(run.ID)) == nil })
+	cid, err := vr.Create(t.Context(), runtime.Spec{Name: string(run.ID), CreationKey: string(run.ID), Image: "img", Command: []string{"sleep", "infinity"}})
 	if err != nil {
 		t.Fatal(err)
 	}
