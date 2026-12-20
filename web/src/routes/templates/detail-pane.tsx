@@ -1,26 +1,20 @@
-import { useId, useRef, useState, type ReactNode } from 'react'
+import { useId, useRef, useState } from 'react'
 import { modeLabel } from '@/components/launch/modes'
-import { ChevronLeft, Clock, Ellipsis } from '@/components/icons'
+import { ChevronLeft, Clock, Ellipsis, Pencil } from '@/components/icons'
 import { FillProgress, PromptFill, PromptFooter, runIfReady, useEntranceOnChange, type PrimaryAction, type Typed } from '@/components/templates/prompt-fill'
+import { scheduleWords } from '@/components/templates/template-list'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { money } from '@/lib/format'
 import type { Schedule, Template } from '@/lib/types'
-import { describeRule } from '@/routes/templates/schedule'
 
-function Timing({ template, schedule }: { template: Template; schedule?: Schedule }) {
-  if (!schedule) return <>Saved <RelativeTime at={template.created_at} /></>
-  const fire = schedule.next_fire_at ? ['next', schedule.next_fire_at] as const : schedule.last_fire_at ? ['last', schedule.last_fire_at] as const : null
-  const shown = describeRule(schedule.cron)
-  return (
-    <>
-      Scheduled {'words' in shown ? shown.words : <><code className="font-code">{shown.cron}</code> {shown.zone}</>}
-      {fire && <span className="whitespace-nowrap">, {fire[0]} <RelativeTime at={fire[1]} /></span>}
-    </>
-  )
+const term = 'text-ui-sm text-muted'
+
+function ScheduleFact({ schedule }: { schedule: Schedule }) {
+  const { rule, fire } = scheduleWords(schedule)
+  return <>{rule}{fire && <>, {fire}</>}</>
 }
 
 export function DetailPane({
@@ -31,7 +25,6 @@ export function DetailPane({
   onValue,
   primary,
   saving,
-  notice,
   onBack,
   onEdit,
   onSchedule,
@@ -45,7 +38,6 @@ export function DetailPane({
   onValue: (name: string, value: string) => void
   primary: PrimaryAction
   saving: boolean
-  notice?: ReactNode
   onBack?: () => void
   onEdit?: () => void
   onSchedule?: () => void
@@ -58,72 +50,76 @@ export function DetailPane({
   useEntranceOnChange(body, template.name)
   const menu = onDuplicate || onDelete
   return (
-    <section aria-labelledby={headingID} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div ref={body} className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-3 px-4 py-4 sm:px-6">
-          {onBack && (
-            <Button variant="ghost" size="sm" className="-ml-2 self-start" onClick={onBack}>
-              <ChevronLeft />Templates
-            </Button>
-          )}
-          {notice}
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-            <div className="flex min-w-40 flex-1 items-center gap-2">
-              <h2 id={headingID} className="min-w-0 truncate text-title text-text">{template.name}</h2>
-              <Badge>{modeLabel(template.mode)}</Badge>
-            </div>
-            <FillProgress template={template} typed={typed} />
-            <div className="flex shrink-0 items-center gap-1">
-              {onEdit && <Button variant="secondary" size="sm" onClick={onEdit}>Edit</Button>}
-              {onSchedule && (
-                <Button variant="secondary" size="sm" disabled={saving} onClick={onSchedule}>
-                  <Clock />Schedule
-                </Button>
-              )}
-              {menu && (
-                <Menu>
-                  <MenuTrigger asChild>
-                    <Button variant="ghost" size="icon-sm" label={`More for ${template.name}`}>
-                      <Ellipsis />
-                    </Button>
-                  </MenuTrigger>
-                  <MenuContent align="end">
-                    {onDuplicate && <MenuItem onSelect={onDuplicate}>Duplicate</MenuItem>}
-                    {onDelete && (
-                      <>
-                        {onDuplicate && <MenuSeparator />}
-                        <MenuItem tone="danger" disabled={saving} onSelect={onDelete}>Delete</MenuItem>
-                      </>
-                    )}
-                  </MenuContent>
-                </Menu>
-              )}
-            </div>
-          </div>
-          <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-sm text-muted">
-            <AgentGlyph agent={template.harness} />
-            <span>{agentName}</span>
-            <span aria-hidden>·</span>
-            <span className={template.model ? 'font-code' : undefined}>{template.model || 'agent default'}</span>
-            {template.effort && (
-              <>
-                <span aria-hidden>·</span>
-                <span>{template.effort}</span>
-              </>
-            )}
-            <span aria-hidden>·</span>
-            <span><Timing template={template} schedule={schedule} /></span>
-            {template.budget_usd ? (
-              <>
-                <span aria-hidden>·</span>
-                <span>{money.format(template.budget_usd)} budget hint</span>
-              </>
-            ) : null}
+    <section aria-labelledby={headingID} className="min-w-0">
+      <div ref={body} className="flex min-w-0 flex-col gap-4 p-4">
+        {onBack && (
+          <Button variant="ghost" size="sm" className="-ml-2 self-start" onClick={onBack}>
+            <ChevronLeft />Templates
+          </Button>
+        )}
+        <div className="flex min-w-0 flex-col gap-1">
+          <p className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
+            <AgentGlyph agent={template.harness} colored className="size-3.25" />
+            <span className="min-w-0 truncate">{agentName} / {modeLabel(template.mode)}</span>
           </p>
-          <PromptFill template={template} typed={typed} onValue={onValue} onHint={setHint} onComplete={() => runIfReady(primary)} />
+          <h2 id={headingID} className="text-title break-words text-text">{template.name}</h2>
+          <p className="text-ui-sm text-muted">Saved <RelativeTime at={template.created_at} /></p>
         </div>
+        {(onEdit || onSchedule || menu) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {onEdit && <Button variant="secondary" size="sm" onClick={onEdit}><Pencil />Edit</Button>}
+            {onSchedule && (
+              <Button variant="secondary" size="sm" disabled={saving} onClick={onSchedule}>
+                <Clock />Schedule
+              </Button>
+            )}
+            {menu && (
+              <Menu>
+                <MenuTrigger asChild>
+                  <Button variant="ghost" size="icon" label={`More for ${template.name}`} className="ml-auto">
+                    <Ellipsis />
+                  </Button>
+                </MenuTrigger>
+                <MenuContent align="end">
+                  {onDuplicate && <MenuItem onSelect={onDuplicate}>Duplicate…</MenuItem>}
+                  {onDelete && (
+                    <>
+                      {onDuplicate && <MenuSeparator />}
+                      <MenuItem tone="danger" disabled={saving} onSelect={onDelete}>Delete…</MenuItem>
+                    </>
+                  )}
+                </MenuContent>
+              </Menu>
+            )}
+          </div>
+        )}
+        <div className="flex min-w-0 flex-col gap-3 rounded-card bg-soft px-3 pt-3 pb-1 [&_input]:scroll-mb-24">
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <span className="text-ui-sm font-medium text-muted">Task</span>
+            <FillProgress template={template} typed={typed} />
+          </div>
+          <PromptFill template={template} typed={typed} onValue={onValue} onHint={setHint} onComplete={() => runIfReady(primary)} />
+          <PromptFooter template={template} typed={typed} hint={hint} primary={primary} className="sticky bottom-0 -mx-3 rounded-b-card border-t border-seam bg-soft px-3" />
+        </div>
+        <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2 text-ui text-text">
+          <dt className={term}>Model</dt>
+          <dd className={template.model ? 'truncate font-code text-ui-sm' : undefined}>{template.model || 'Agent default'}</dd>
+          {template.effort && (
+            <>
+              <dt className={term}>Effort</dt>
+              <dd>{template.effort}</dd>
+            </>
+          )}
+          <dt className={term}>Schedule</dt>
+          <dd className="break-words">{schedule ? <ScheduleFact schedule={schedule} /> : 'By hand'}</dd>
+          {template.budget_usd ? (
+            <>
+              <dt className={term}>Budget</dt>
+              <dd>{money.format(template.budget_usd)} <span className="text-ui-sm text-muted">a hint, not a cap</span></dd>
+            </>
+          ) : null}
+        </dl>
       </div>
-      <PromptFooter template={template} typed={typed} hint={hint} primary={primary} className="mx-auto w-full max-w-3xl sm:px-6" />
     </section>
   )
 }

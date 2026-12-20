@@ -1034,8 +1034,10 @@ To schedule it daily at 06:00 UTC, use
 
 `--mode` defaults to `background`, and `--budget` is an advisory per-session cost
 hint in USD. Use `{{name}}` in the task for a parameter. The dashboard's
-Templates page fills parameters inline before **Launch** and edits their
-defaults; any session's composer can insert a filled-in template as a draft.
+Templates page shows each template as a card with its schedule, narrows the
+list to **Scheduled** or **By hand**, fills parameters inline before
+**Launch** and edits their defaults; any session's composer can insert a
+filled-in template as a draft.
 
 A schedule is a cron rule: five fields or an `@descriptor`, evaluated in UTC
 unless it starts with `CRON_TZ=<IANA zone> `, as in `cfd schedule set

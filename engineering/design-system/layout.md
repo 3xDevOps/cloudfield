@@ -28,7 +28,7 @@ The frame is the same on every desktop page:
 
 Page tabs, in this order: **Home**, **Needs you**, **Agents**, **Environment**, **Files**, **Memory**, **Templates**,
 **Insights**, **Activity**, then the tab of an optional integration while it is connected. Home is the landing page.
-Knowledge is a view inside Memory, and Schedules a view inside Templates, not tabs. Members and Settings sit in the
+Knowledge is a view inside Memory, not a tab. Members and Settings sit in the
 sidebar's account row; Workspaces opens from the workspace switcher.
 
 - A new area is a view of the area it belongs to, unless people open it every day and it fits none of the tabs; only
@@ -259,6 +259,7 @@ Maximum widths of content columns:
 | A single list or queue page | 800px |
 | Agents | 940px |
 | The Memory notes list | 980px |
+| Template cards, three columns at most | 1040px |
 | A dashboard of tiles | 1120px |
 | A help line under a heading | 580px |
 
