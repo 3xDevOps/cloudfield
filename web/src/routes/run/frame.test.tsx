@@ -608,6 +608,18 @@ describe('run frame', () => {
     expect(within(screen.getByRole('region', { name: 'Changes' })).getByRole('button', { name: /^Back to layout/ })).toBeDefined()
   })
 
+  it('brings the chat over an expanded panel when the keyboard asks for the composer', async () => {
+    wide()
+    follow({ mode: 'acp', acp: true })
+    fireEvent.click(panelSwitch('Details'))
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Details' }))
+    fireEvent.keyDown(screen.getByRole('button', { name: /^Back to layout/ }), { key: 'c' })
+    const composer = screen.getByRole('combobox', { name: 'Message the agent' })
+    expect(screen.getByRole('button', { name: 'Hide chat' })).toBeDefined()
+    expect(composer.closest('[inert]')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(composer))
+  })
+
   it('keeps a chip pressed above a side panel beside the workbench a panel drag, which opens the panel where it is dropped', () => {
     // The workbench ends 400px short of the toolbar, as it does with the Session tree open beside it.
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
@@ -775,6 +787,16 @@ describe('run frame', () => {
     render(<View params={useStore.getState().route.params} />)
     await waitFor(() => expect(screen.getByRole('region', { name: 'Changes' }).hasAttribute('inert')).toBe(true))
     expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Message the agent' }))
+  })
+
+  it('lets the chat be used over a covering panel that is expanded', () => {
+    atViewport(900)
+    benchBeside(240)
+    useStore.setState({ assistantStatus: assistantOn, assistantOpen: true, assistantWidth: 400, sidebarCollapsed: false, sidebarWidth: 260 })
+    follow({ mode: 'acp', acp: true }, 'changes')
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Chat', pressed: false }))
+    expect(screen.getByRole('combobox', { name: 'Message the agent' }).closest('[inert]')).toBeNull()
   })
 
   it('decides whether panels cover Chat from the width the tile has now, not the one it had when parked', async () => {
