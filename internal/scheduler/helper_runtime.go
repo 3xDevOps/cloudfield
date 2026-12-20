@@ -42,15 +42,18 @@ type HelperRuntime interface {
 	HelperID(host domain.RunID, ref guest.HelperRef) runtime.ID
 	// StartHelperMain starts the helper's main process, whose terminal
 	// Attach reaches and whose end Wait reports. Every later process of
-	// the helper gets spec.Env over the VM's own environment.
-	StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) error
+	// the helper gets spec.Env over the VM's own environment. secret names
+	// the variables of spec.Env whose values are secrets: a VM whose
+	// record holds no such value refuses one that is not its own.
+	StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec, secret []string) error
 	// HelperEnvKept reports whether the runtime still holds the
 	// environment StartHelperMain gave it for the helper, without which
 	// it starts no process of the helper.
 	HelperEnvKept(id runtime.ID) (bool, error)
-	// TeamHost reports whether host's VM is a team's, whose record keeps
-	// no helper's environment.
-	TeamHost(host domain.RunID) bool
+	// HelperValues reports why StartHelperMain would refuse env, whose
+	// variables secret names hold secrets, for a helper beside host's
+	// session. It names the variable and never a value.
+	HelperValues(host domain.RunID, env, secret []string) error
 	// HostFrozen reports whether the record of host's VM reads its session
 	// as paused. A freeze is recorded before the guest is asked for it,
 	// and one that failed and could not be undone stays recorded.

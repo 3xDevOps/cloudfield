@@ -366,15 +366,18 @@ func (d *appServerDriver) connect(entry *supervised, replaces *appServerRun) {
 		r.cancel()
 		return
 	}
+	// Either a sender or the bridge watcher can win the redial. Only
+	// the winner records the disconnect, once it knows if Codex exited.
+	lost := replaces != nil && old.client != nil
 	d.runs[entry.runID] = r
 	d.mu.Unlock()
 	if old != nil {
 		d.close(old)
 	}
-	go d.serve(entry, r)
+	go d.serve(entry, r, lost)
 }
 
-func (d *appServerDriver) serve(entry *supervised, r *appServerRun) {
+func (d *appServerDriver) serve(entry *supervised, r *appServerRun, lost bool) {
 	client, exec, err := d.dial(entry, r)
 	d.mu.Lock()
 	r.client, r.exec = client, exec
@@ -397,10 +400,21 @@ func (d *appServerDriver) serve(entry *supervised, r *appServerRun) {
 		if runs, syncErr := d.s.syncTerminalNow(r.ctx, entry); syncErr == nil && !runs {
 			return
 		}
-		d.report(entry, r, agentstatus.Report{State: agentstatus.Idle, Reason: appServerFailedReason + err.Error()})
-		return
 	case stopping:
 		d.close(r)
+		return
+	}
+	if lost && entry.lockLifecycle(r.ctx) == nil {
+		d.s.mu.Lock()
+		live := d.s.runs[entry.runID] == entry && !entry.finalizing && entry.conversationErr == ""
+		d.s.mu.Unlock()
+		if live && r.ctx.Err() == nil {
+			d.s.noteInterruption(r.ctx, entry.workspaceID, entry.runID, runtime.Failure{Reason: "The connection to the Codex app-server closed. The cause is unknown."})
+		}
+		entry.lifecycleMu.Unlock()
+	}
+	if err != nil {
+		d.report(entry, r, agentstatus.Report{State: agentstatus.Idle, Reason: appServerFailedReason + err.Error()})
 		return
 	}
 	if c := d.s.coordinationSeam(); c != nil && c.enabled {

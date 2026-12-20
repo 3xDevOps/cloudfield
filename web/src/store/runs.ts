@@ -70,7 +70,8 @@ export function toRecord(snapshot: Run, previous?: RunRecord): RunRecord {
           finish_unopened: snapshot.finish_unopened === true && previous.finish_unopened === true,
         }
       : snapshot
-  const { status_changed_at: snapshotAt, subsessions: _, ...wire } = run
+  // Like recorded pull requests, interruption evidence belongs to the open session, never the saved list snapshot.
+  const { status_changed_at: snapshotAt, subsessions: _, last_interruption: _interruption, ...wire } = run
   const carry = previous && previous.status === run.status
   // A snapshot can be older than the events already applied, so it never moves
   // a same-status run's change time backwards. The wire has whole seconds and

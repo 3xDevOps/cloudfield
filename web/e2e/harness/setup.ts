@@ -30,6 +30,8 @@ function seedMemberBinary(): string {
     seeder = path.join(scratchDir(), 'seedmember')
     execFileSync('go', ['build', '-o', seeder, './internal/store/storetest/seedmember'], {
       cwd: repoRoot,
+      // Without cgo, as make build compiles, so this reuses its packages.
+      env: { ...process.env, CGO_ENABLED: '0' },
       stdio: 'inherit',
     })
   }

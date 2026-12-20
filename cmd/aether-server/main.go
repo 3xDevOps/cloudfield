@@ -388,6 +388,8 @@ type serveOptions struct {
 	assistantMemory      *bool
 	assistantScreens     *bool
 	carryGitWork         *bool
+	lifecycleSocket      *string
+	sleepAfter           *time.Duration
 	agentUpdate          *bool
 	gitView              *bool
 	limitNotices         *bool
@@ -466,6 +468,11 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)")
 	o.assistantScreens = fs.Bool("assistant-screens", false,
 		"let the Assistant recommend, order questions and offer buttons that open a place (aether_present's recommend, order and open kinds), and announce them to clients; takes effect only while -assistant-memory is on (default off)")
+	o.lifecycleSocket = fs.String("lifecycle-socket", "",
+		"unix socket for a supervisor on this machine: it answers whether the server is ready and whether anything uses it, "+
+			"and stops the server once nothing has for -controller-sleep-after (empty = no socket, the server never stops by itself)")
+	o.sleepAfter = fs.Duration("controller-sleep-after", server.DefaultSleepAfter,
+		"how long nothing must have used the server before -lifecycle-socket lets it stop")
 	o.carryGitWork = fs.Bool("carry-git-work", false,
 		"when a sandbox is removed, copy its checkout's stashes, local tags, notes, other refs, linked worktree heads and the heads of an unfinished merge or rebase to the session's private archive, and put them back in its next sandbox, instead of keeping the checkout for them (default off)")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
@@ -654,6 +661,10 @@ func serve(args []string) error {
 		HarnessUpdateDisabled: !*o.agentUpdate,
 
 		GitView: *o.gitView,
+
+		LifecycleSocket: *o.lifecycleSocket,
+		SleepAfter:      *o.sleepAfter,
+		Sleep:           func() { stopServe(errors.New("stopping because nothing used the server")) },
 
 		LimitNotices: *o.limitNotices,
 

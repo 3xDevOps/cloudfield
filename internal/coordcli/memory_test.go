@@ -218,34 +218,32 @@ func TestMemoryBriefPrintsExactBytes(t *testing.T) {
 	}
 }
 
-func TestSkillTeachesTeamMemoryByCapability(t *testing.T) {
+// The skill names team memory in one line only where the session may search
+// it; memory --help says when to search and when to add a note.
+func TestSkillNamesTeamMemoryByCapability(t *testing.T) {
 	for _, tc := range []struct {
 		capabilities []string
-		want, refuse []string
+		named        bool
 	}{
-		{nil, nil, []string{"Team memory:"}},
-		{[]string{protocol.MethodMemorySearch, protocol.MethodMemoryShow, protocol.MethodMemoryBrief},
-			[]string{"Team memory:\n" + coordhooks.MemoryRule, "before debugging a failure or re-deciding a convention", "memory search --file"},
-			[]string{"memory add"}},
-		{[]string{protocol.MethodMemorySearch, protocol.MethodMemoryAdd},
-			[]string{"record a gotcha", "record the decision", "memory add --kind gotcha --file", "AGENTS.md or CLAUDE.md through a pull request"}, nil},
+		{nil, false},
+		{[]string{protocol.MethodMemorySearch, protocol.MethodMemoryShow, protocol.MethodMemoryBrief}, true},
 	} {
 		s := newCLISocket(t, func(protocol.Request) protocol.Response {
 			return memoryResult(t, protocol.CoordStatusResult{RunID: "run-1", Capabilities: append([]string{protocol.MethodCoordStatus}, tc.capabilities...)})
 		})
 		code, out := runCLI(t, s.path, []string{"skill"}, "")
-		if code != ExitOK {
-			t.Fatalf("skill = %d %s", code, out)
+		if code != ExitOK || strings.Contains(out, coordhooks.MemoryLine) != tc.named {
+			t.Errorf("%v: skill = %d, names team memory = %t, want %t:\n%s", tc.capabilities, code, strings.Contains(out, coordhooks.MemoryLine), tc.named, out)
 		}
-		for _, want := range tc.want {
-			if !strings.Contains(out, want) {
-				t.Errorf("%v: skill lacks %q:\n%s", tc.capabilities, want, out)
-			}
-		}
-		for _, refuse := range tc.refuse {
-			if strings.Contains(out, refuse) {
-				t.Errorf("%v: skill carries %q:\n%s", tc.capabilities, refuse, out)
-			}
+	}
+	code, out := runCLI(t, "", []string{"memory", "--help"}, "")
+	if code != ExitOK {
+		t.Fatalf("memory --help = %d %s", code, out)
+	}
+	for _, want := range []string{coordhooks.MemoryRule, "before debugging a failure or re-deciding a convention", "memory search --file",
+		"record a gotcha", "record the decision", "memory add --kind gotcha --file", "AGENTS.md or CLAUDE.md through a pull request"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("memory --help lacks %q:\n%s", want, out)
 		}
 	}
 }

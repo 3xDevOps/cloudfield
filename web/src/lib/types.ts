@@ -576,6 +576,8 @@ export interface Run {
   wait_conditions?: WaitCondition[]
   /** Last run.status reason, sanitized like the event payload. */
   reason?: string
+  /** Only on run.get. Evidence is private transcript text, not a status reason. */
+  last_interruption?: { at: string; reason: string; evidence?: string; console_until?: string }
   /** Decorated by the gateway from the scheduler; absent on legacy servers. */
   paused?: boolean
   /** A person's Resume of the session waits for a free awake session; a pause stops the wait. */

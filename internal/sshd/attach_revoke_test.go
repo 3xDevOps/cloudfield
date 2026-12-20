@@ -855,7 +855,8 @@ func TestAttachDropsWriterOnDemotion(t *testing.T) {
 // Every other way a live writer loses steer ends the attach too, and
 // losing the membership ends it with its own status.
 func TestAttachDropsWriterOnEveryRevocationPath(t *testing.T) {
-	t.Parallel()
+	// Keep the parent sequential. Under -race, database setup in unrelated
+	// tests can delay the policy check past the exit-status deadline.
 	ctx := context.Background()
 	cases := []struct {
 		name   string

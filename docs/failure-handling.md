@@ -89,6 +89,7 @@ Quoted server errors on v0.10.0 may use the older executable name
 | A session's sandbox reaches 80% of `--run-disk` (32 GiB) | Timeline note `This session's sandbox holds <size> of its <limit> disk limit: <largest parts>. ...`; the agent gets the same text as mail. | Once per sandbox. In a VM, deletes the least recently used Go build cache entries until 8 GiB are left. | Delete what the work no longer needs ([Disk limit per session](#disk-limit-per-session)). |
 | A session's sandbox reaches `--run-disk` | **Sandbox removed at its disk limit**. The session is under **Needs you** with `disk limit: <size> of <limit>`. | Freezes the session, commits and publishes its work as an end does, then removes the sandbox. The session stays open; messages and mail wait. A turn in flight does not hold it. A Background session ends instead, `failed`. | **Resume** (`cfd resume <session-id>`) starts a new sandbox on its branch ([Disk limit per session](#disk-limit-per-session)). |
 | An agent goes silent | `needs-attention`, reason `stalled: no output or file changes for <duration>`, state **Waiting**. An Enhanced session is **Possibly stalled**: `stalled: possibly — no progress for <duration>, <phase>, transport open`. | Keeps the session supervised. It returns to `running` as soon as the agent writes output, makes progress or changes a file. | Attach (`cfd attach <session-id>`) or send a message. See [Picking a stall threshold](#picking-a-stall-threshold). |
+| A running session loses its sandbox | **Sandbox stopped** with what the runtime reported. The agent may also show **Turn interrupted** with the connection error. | Tries to save the checkout before removing the sandbox. | [Check the cause](#why-a-session-stopped), then **Resume** to start a new sandbox. |
 | A Standard agent exits | **Agent not running**, with `the agent exited with code <n>`. The terminal is a login shell in `/workspace`, and messages wait. | Opens a shell in place of the agent, lists the session under Needs you and sends its owner a push, `Agent not running: the agent exited with code <n>`. A subsession's parent is told once, a minute later, and stops waiting on it. It does not restart the agent on its own. | **Resume** or **Start a new conversation** on the session's page, or `cfd resume <session-id>` ([When the agent exits](terminal.md#when-the-agent-exits)). |
 | A Background agent exits | `completed`, or `failed` with `agent exited <code>: <last line of output>`. | Commits and publishes the branch, then removes the container. | Read the full output in the session's transcript. |
 | The agent hits its account's usage limit | `Usage limit reached on <owner>'s account; ...` when it cannot continue. | Moves the session to another account that has usage left. | [Usage limit mid-session](#usage-limit-mid-session). |
@@ -1998,6 +1999,39 @@ A claim that cannot attach logs `launch missed the spare
 session` with `reason="reattach to its agent: ..."` or `reason="attach to
 its sandbox: ..."`, and the launch starts cold.
 
+## Why a session stopped
+
+Open **Session details** and look for **Last interruption**, or run:
+
+```sh
+cfd sessions <session-id>
+cfd logs <session-id>
+```
+
+The first shows the latest interruption even after the agent reconnects.
+The second shows the conversation or terminal output, including the original
+error. The timeline records each interruption. `peer disconnected before
+response` says the connection broke, not which process stopped.
+
+- **Agent killed** names the signal when the agent's supervisor saw it.
+  Signal 9 alone does not mean the session ran out of memory. A VM kernel
+  line naming the agent's process is stronger evidence: `Memory cgroup out
+  of memory: Killed process ...` names a kill at a group limit; `Out of
+  memory: Killed process ...` names a kill in the whole guest. Either can
+  leave the sandbox running.
+- **Sandbox stopped** reports the guest's panic or reset, or Cloud
+  Hypervisor's exit code or signal, when available. A host memory kill
+  affects the VM, not just the process inside it. Docker reports an exit
+  code and can also report `OOMKilled=true`. Without that evidence,
+  exit code 137 alone does not establish a memory kill.
+- **Cause unknown** means Cloudfield could not establish why the process
+  stopped. Check the server's kernel log for a host memory kill
+  ([Recover from memory pressure](#recover-from-memory-pressure)).
+
+The session owner can read the [saved VM console](terminal.md#saved-vm-console)
+when available, even after **Resume**. A new sandbox does not bring back
+commands that were running. Check the checkout before repeating them.
+
 ## Enhanced sessions
 
 An [Enhanced session](enhanced-sessions.md) talks to its agent through a separate
@@ -2008,7 +2042,7 @@ login shell stay up.
 | --- | --- | --- |
 | The session cannot start, for example because the agent is not signed in | **Disconnected**, `enhanced session failed: <error>`. Messages are refused with `scheduler: the Enhanced agent is not running: <error>`. | Fix the cause, then press **Retry Enhanced** in the Chat view. A session whose first start failed then starts with the task it was launched with. |
 | The agent's process exits | The turn in flight shows **Turn interrupted**; **Disconnected**, `enhanced session ended: the agent's ACP server exited with code <n>`, with `; stderr: <tail>` when it printed any. | **Retry Enhanced**. |
-| A signal kills the agent's process while the session runs: the kernel at the session's memory limit, or a command such as `pkill node` | The turn in flight shows **Turn interrupted**, then **Agent killed** with the signal and, when the session ran out of memory at its own limit, that limit, while Cloudfield starts the agent again and restores the conversation. A server stop waits for that restart; an agent killed once the stop began is restored by the next server start. Killed within 5 minutes of that restart: **Disconnected**, `enhanced session ended: the agent's ACP server exited with code <n>; ...; it was killed within 5 minutes of its last restart, so Cloudfield did not restart it again`. Host memory under the launch floor: **Disconnected**, `...; the host has <n> GiB of memory available, under the <n> GiB every launch keeps free, so Cloudfield did not restart it`. The restarted agent cannot restore the conversation: **Conversation not restored**, `enhanced session failed: open the agent conversation: restore conversation <id>: ...`. | Send the interrupted message again; its commands and background tasks are gone. After a second kill, find what kills the agent, then **Retry Enhanced**. When the host was short of memory, free memory first, then **Retry Enhanced**, which restores the conversation the session still records. When the restore failed, **Retry** or **Start a new conversation** ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)). |
+| A signal kills the agent while its sandbox runs | **Turn interrupted**, then **Agent killed** with the signal and any [memory evidence](#why-a-session-stopped). Cloudfield restarts the agent and restores the conversation. A second kill within 5 minutes or too little free memory on the host leaves it **Disconnected** with the reason. A restart that cannot restore the conversation shows **Conversation not restored**. | Check what ran before sending the interrupted message again. After a second kill, find what kills the agent, then **Retry Enhanced**. When the host was short of memory, free memory first. If the restore failed, [retry or start a new conversation](enhanced-sessions.md#a-conversation-not-restored). |
 | The agent drops its conversation but keeps running, as Claude's adapter does when Claude Code dies | **Prompt failed** with `Session not found`, then **Agent conversation lost** while Cloudfield restores the conversation. Lost again within 5 minutes: **Disconnected**, `enhanced session failed: the agent lost its conversation again within 5 minutes: ...`. | Send the failed message again. After a second loss, **Retry Enhanced**. |
 | The agent refuses a turn with `Authentication required` | **Sign-in refused**, or **Agent signed out** when the login file cannot sign the agent in, while Cloudfield restarts the agent in its container, then `enhanced turn failed: ... Authentication required ...; <owner>'s <agent> login is signed out. Sign in, then send the message again: dashboard Agents page, or cloudfield agent login <agent>`, or `...; Cloudfield restarted the agent to reread <owner>'s login: send it again. Refused again? Sign in: ...` when the login file looks sound. The account owner's dashboard shows **\<agent\> is signed out** or **\<agent\>'s sign-in was refused** until the login works again. | Send the message again when the reason says so. Otherwise the account's owner signs in on the **Agents** page or with `cfd agent login <agent>`, then you send it again ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). |
 | `run.launch` answers `<owner>'s <agent> login is signed out: <problem>. Sign in, then launch again: dashboard Agents page, or cloudfield agent login <agent>` | The login file on the account cannot sign the agent in. Nothing was created. | The account's owner signs in, then launch again. A workspace variable that signs the agent in, such as `ANTHROPIC_API_KEY`, lets the launch through ([harnesses.md](harnesses.md#use-an-api-key)). |
@@ -4089,8 +4123,7 @@ are in [Recover from disk pressure](#recover-from-disk-pressure).
   the database stays consistent.
 - A Standard agent survives a server restart only if its own process
   survived. Extra terminals in a session lose their old output streams.
-- Cloudfield restarts only an Enhanced agent a signal killed, once per 5
-  minutes. A Standard agent killed for memory leaves its terminal on a login
-  shell: the server is not told that it exited. An exit code alone
-  does not prove memory was the cause. A cgroup v1 host posts no
-  out-of-memory note; check `docker inspect` and the kernel log there.
+- Cloudfield restarts an [Enhanced agent](enhanced-sessions.md#restarts-and-failures)
+  at most once in 5 minutes after a signal. A Standard agent leaves a
+  login shell. A cgroup v1 host has no memory counter for the timeline
+  note; check `docker inspect` and the kernel log there.

@@ -187,7 +187,7 @@ func TestARescueNeedsItsSettingsAndAStoppedLocalRelease(t *testing.T) {
 func TestARescueThatDoesNotFinishKeepsTheSandbox(t *testing.T) {
 	cases := map[string]func(*Scheduler, *rescueVM, *rescueGit){
 		"no lane":  func(_ *Scheduler, v *rescueVM, _ *rescueGit) { v.lane = errors.New("the rescue lane is busy") },
-		"updating": func(s *Scheduler, _ *rescueVM, _ *rescueGit) { s.startsClosed = true },
+		"updating": func(s *Scheduler, _ *rescueVM, _ *rescueGit) { s.startsClosed = 1 },
 		"teardown": func(_ *Scheduler, v *rescueVM, _ *rescueGit) {
 			v.answer = func(error) error { return errors.New("teardown failed") }
 		},

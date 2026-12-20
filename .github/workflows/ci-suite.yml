@@ -114,10 +114,14 @@ jobs:
         exit "$status"
 
   # The scheduler and every other integration package except the server, the
-  # harness and internal/gitengine. None uses an image built in CI. No INTEGRATION_SHARDS here:
-  # these tests keep the CPUs busy, and with more processes on three or four
-  # CPUs timing-sensitive tests in internal/scheduler and internal/sshd
-  # failed.
+  # harness and internal/gitengine. None uses an image built in CI.
+  # internal/scheduler, which alone set this job's time, runs in two
+  # processes beside the other packages, which keep one each. Three failed a
+  # timing-sensitive scheduler test on this runner's eight CPUs, and more
+  # processes on three or four CPUs failed others in internal/scheduler and
+  # internal/sshd.
+  # internal/hostfreeze runs last and alone: its watchdog test re-executes
+  # systemd, which fails container starts in the other runs.
   integration-packages:
     name: integration (scheduler, other packages)
     if: ${{ inputs.core }}
@@ -128,10 +132,22 @@ jobs:
       free-disk: true
       # Preserve the root suite as well as the separate non-root unit suite:
       # ownership and recovery tests exercise different privilege branches.
+      # Each command runs when an earlier one failed, so one run reports
+      # every failure.
       run: |
+        status=0
         sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \
-          make test-integration INTEGRATION_SKIP="./internal/gitengine ./internal/harness ./internal/server" \
-            INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'
+          make test-integration INTEGRATION_PKGS=./internal/scheduler INTEGRATION_SHARDS=2 \
+          > "$RUNNER_TEMP/scheduler.log" 2>&1 < /dev/null &
+        scheduler=$!
+        sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \
+          make test-integration INTEGRATION_SKIP="./internal/gitengine ./internal/harness ./internal/hostfreeze ./internal/scheduler ./internal/server" \
+            INTEGRATION_SKIP_PATTERN='^TestDockerBrowser' || status=1
+        wait "$scheduler" || status=1
+        cat "$RUNNER_TEMP/scheduler.log"
+        sudo env "PATH=$PATH" "HOME=$HOME" GOFLAGS=-v \
+          make test-integration INTEGRATION_PKGS=./internal/hostfreeze || status=1
+        exit "$status"
 
   # The server's chaos and coordination flows, then everything that runs on
   # the standard image: the assistant's sign-in endpoints, the agent CLIs at
@@ -330,7 +346,7 @@ jobs:
       # server spawned by Playwright needs the installed service's
       # ownership authority; Chromium itself remains sandboxed in Docker.
       # Shards 1 and 2 each run the spec files whose path under web/e2e/
-      # starts with a letter in their own class, h-kr-s and ft-z. Shard 3
+      # starts with a letter in their own class, a-f and s-z. Shard 3
       # negates both classes joined, so it runs every other file and no
       # spec can be in none. The two classes must share no letter. They
       # are chosen for equal run time, which Playwright's --shard,
@@ -355,7 +371,7 @@ jobs:
           "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright" \
           AETHER_BROWSER_TEST_IMAGE=aether/browser:test AETHER_BROWSER_IMAGE=aether/browser:test \
           AETHER_E2E_STANDARD_IMAGE=aether-standard:ci \
-          make test-e2e E2E_ARGS="'/web/e2e/[${{ matrix.shard == 3 && '^' || '' }}${{ matrix.shard != 2 && 'h-kr-s' || '' }}${{ matrix.shard != 1 && 'ft-z' || '' }}]'"
+          make test-e2e E2E_ARGS="'/web/e2e/[${{ matrix.shard == 3 && '^' || '' }}${{ matrix.shard != 2 && 'a-f' || '' }}${{ matrix.shard != 1 && 's-z' || '' }}]'"
 
   # The client ships for Windows, so it gets a real Windows runner. Only the
   # client's package closure is built and tested: the server is Linux-only by

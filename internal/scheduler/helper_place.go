@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -30,8 +31,23 @@ func (s *Scheduler) HelperPlacement(ctx context.Context, parent *domain.Run, own
 	if !p.Enabled {
 		return placeHelper(p)
 	}
-	p.TeamVM = s.cfg.Helpers.TeamHost(parent.ID)
 	profile, _, err := s.launchProfile(ctx, owner, account.Member, harnessName)
+	if err == nil {
+		// The runtime is asked with the variables the start builds from
+		// the subsession's workspace, which is its parent's.
+		var ws *domain.Workspace
+		var secrets, env map[string]string
+		if ws, err = s.cfg.Store.GetWorkspace(ctx, parent.WorkspaceID); err == nil {
+			ws, secrets, err = s.workspaceEnvironment(ctx, ws)
+		}
+		if err == nil {
+			env, err = explicitEnvironment(profile, ws, secrets)
+		}
+		if err != nil {
+			return err.Error()
+		}
+		p.ValuesErr = s.cfg.Helpers.HelperValues(parent.ID, runtime.EnvList(env), slices.DeleteFunc(slices.Sorted(maps.Keys(secrets)), ServerSets))
+	}
 	if err == nil && profile.LoginBroker {
 		err = fmt.Errorf("%w: %s signs in through the auth broker, whose socket no helper has", errHelperOwnVM, profile.Name)
 	}
@@ -247,8 +263,9 @@ type helperPlacing struct {
 	// Carried is whether the parent runs as a carried session, whose home
 	// and network are not an ordinary session's.
 	Carried bool
-	// TeamVM is whether the parent's VM is a team's.
-	TeamVM bool
+	// ValuesErr is why the record of the parent's VM cannot keep the
+	// subsession's secret variables.
+	ValuesErr error
 	// AgentErr is why the agent's state does not fit a shared VM
 	// (helperStateOf), nil when it does.
 	AgentErr error
@@ -309,8 +326,8 @@ func placeHelper(p helperPlacing) string {
 	switch {
 	case p.Carried:
 		return "the parent runs as a carried session"
-	case p.TeamVM:
-		return "the parent's VM is a team's, and a helper's environment is kept in the VM's record, which holds no value of a team's named variables"
+	case p.ValuesErr != nil:
+		return p.ValuesErr.Error()
 	case len(parent.Extras) > 0:
 		return "the parent has extra repositories, and a helper gets one tree"
 	case p.AgentErr != nil:

@@ -323,6 +323,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	diskEnd := intent.Disk && !entry.launchMode.Interactive()
 	cid, asleep := entry.containerID, !entry.asleepSince.IsZero()
 	frozen := entry.paused || entry.exitObserved
+	exited, code, interactive := entry.exitObserved, entry.exitCode, entry.launchMode.Interactive()
 	spare, gone, conns, enhanced := entry.spare != nil, entry.gone, entry.conns, entry.acp
 	// A helper has no sandbox to freeze or look for: its session's VM is
 	// not its own.
@@ -382,6 +383,17 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		withdrew = s.withdrawRequests(ctx, entry)
 	}
 	wasFinal := s.stopForEnd(ctx, entry, cid, asleep || frozen, spare)
+	if exited && !helper && !spare && !releasing && intent.Step == protocol.SandboxStepSave &&
+		(intent.Reason == exitedCompletedReason || strings.HasPrefix(intent.Reason, exitedFailedReasonPrefix)) &&
+		(interactive || code > 128 || code < 0) {
+		if why := s.sandboxExit(ctx, entry, code); why != "" {
+			if _, output, ok := strings.Cut(intent.Reason, ": "); ok {
+				why += " " + output
+			}
+			intent.Reason = why
+			s.updateEnd(entry, func(i *endIntent) { i.Reason = why })
+		}
+	}
 	if withdrew != "" && enhanced {
 		notice := withdrawnNoticeNote
 		if intent.Disk {

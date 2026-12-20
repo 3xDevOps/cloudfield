@@ -39,6 +39,7 @@ const (
 	consolePipe   = "console.pipe"
 	eventsFile    = "events.json"
 	monitorLog    = "monitor.log"
+	monitorExit   = "monitor.exit"
 	// homeLocksFile is the file service's "1" while the VM holds a home
 	// file lock, "0" while it holds none.
 	homeLocksFile = "home-locks"
@@ -166,6 +167,8 @@ type record struct {
 	Exited   bool      `json:"exited,omitempty"`
 	ExitCode int       `json:"exit_code,omitempty"`
 	ExitedAt time.Time `json:"exited_at,omitzero"`
+	// Lost distinguishes a VM that vanished from a Main that exited 255.
+	Lost bool `json:"lost,omitempty"`
 }
 
 // session reports whether the VM runs a session: its kind says so. A
