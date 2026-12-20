@@ -65,12 +65,11 @@ func TestKVMHelperPublishesUnbornHead(t *testing.T) {
 	if err := e.sched.Kill(t.Context(), child.ID, e.member.ID); err != nil {
 		t.Fatalf("end the subsession: %v", err)
 	}
-	slot := kvmSlot(t, e, child.ID)
-	if slot.State != store.HelperRemoved || slot.Head == "" {
-		t.Fatalf("slot after the end = %+v, want removed with the commit its park left", slot)
-	}
-	if head := kvmBranchHolds(t, e, child, "ended"); head != slot.Head {
-		t.Fatalf("the end published %s, want the parked commit %s", head, slot.Head)
+	// Kill can return while the end still runs; the end publishes once the
+	// slot is removed.
+	ended := kvmBranchHolds(t, e, child, "ended")
+	if slot := kvmSlot(t, e, child.ID); slot.State != store.HelperRemoved || slot.Head == "" || slot.Head != ended {
+		t.Fatalf("slot after the end = %+v, want removed with the commit the end published, %s", slot, ended)
 	}
 	if got := kvmSh(t, vms, cid, e.cfg.WorktreeMount, git+"symbolic-ref HEAD && ("+git+"rev-parse --verify --quiet HEAD || echo no commit)"); got != "refs/heads/unborn\nno commit" {
 		t.Fatalf("the session's HEAD after the publishes = %q, want refs/heads/unborn with no commit", got)
@@ -78,14 +77,14 @@ func TestKVMHelperPublishesUnbornHead(t *testing.T) {
 }
 
 // TestKVMHelperPublishesOnAnOlderGuest boots the session's VM on the helper
-// of a server from before RefreshObjects, named by
-// AETHER_VM_TEST_OLD_SERVER. With the session's HEAD at a commit, a
+// of a server that runs helpers, from before RefreshObjects, named by
+// AETHER_VM_TEST_OLD_HELPER_SERVER. With the session's HEAD at a commit, a
 // subsession's report publishes its branch as before, through the guest's
 // read of HEAD.
 func TestKVMHelperPublishesOnAnOlderGuest(t *testing.T) {
-	old := os.Getenv("AETHER_VM_TEST_OLD_SERVER")
+	old := os.Getenv("AETHER_VM_TEST_OLD_HELPER_SERVER")
 	if old == "" {
-		t.Skip("set AETHER_VM_TEST_OLD_SERVER to an aether-server from before RefreshObjects that runs helpers")
+		t.Skip("set AETHER_VM_TEST_OLD_HELPER_SERVER to an aether-server that runs helpers, from before RefreshObjects")
 	}
 	e, vms, parent, child, _, hid := kvmHelperPairOn(t, func(c *vm.Config) { c.Helper = old })
 	g, err := vms.Git(t.Context(), parent.ID)
