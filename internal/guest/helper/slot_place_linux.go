@@ -143,6 +143,7 @@ func placeSlot(ctx context.Context, t *slots, s *slot) error {
 	if err != nil {
 		return err
 	}
+	// Recovery runs even if mounting /run failed. On disk, targets would outlive their records.
 	var fsys unix.Statfs_t
 	if err = unix.Statfs("/run", &fsys); err != nil {
 		return fmt.Errorf("check /run: %w", err)

@@ -146,11 +146,15 @@ func TestHelperMountTargetReportsReadOnly(t *testing.T) {
 	if _, err = w.Write([]byte{startMarker}); err != nil {
 		t.Fatal(err)
 	}
-	execFailed(w, targetError("/run/files", &os.PathError{Op: "mkdir", Path: "/run/files", Err: unix.EROFS}))
+	var stderr strings.Builder
+	execFailed(w, targetError(&stderr, "/run/files", &os.PathError{Op: "mkdir", Path: "/run/files", Err: unix.EROFS}))
 	if err = w.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if err = trampolineResult(r); !errors.Is(err, unix.EROFS) {
 		t.Fatalf("a missing mount target on the read-only VM: %v", err)
+	}
+	if got := stderr.String(); got != "start in the helper: make /run/files: mkdir /run/files: read-only file system\n" {
+		t.Fatalf("a missing mount target on stderr: %q", got)
 	}
 }

@@ -2240,7 +2240,9 @@ At placement PID 1 makes missing mount points on the VM's `/run` tmpfs.
 It makes the directories for sockets and files and their missing parents
 as root with mode `0755`. A keeper root such as `/run/aether-acp` gets
 mode `0700`, as the session's keeper requires. Existing directories keep
-their owner and mode. PID 1 follows no links and crosses no mounts to
+their owner and mode. PID 1 also creates and tracks `/run/cloudfield-helpers`
+and `/run/aether-guest/helpers` when missing and removes them after the
+last helper if empty. PID 1 follows no links and crosses no mounts to
 create a directory. A missing mount point elsewhere in the VM fails the
 placement with its path.
 
@@ -2248,6 +2250,9 @@ A process makes targets inside the helper's mounts only after it makes
 the VM read-only in its view. If the session removed a mount point in
 the meantime, the process fails to start. For example, `Spawn` of
 `/bin/true` reports `start /bin/true: read-only file system` (exit 126).
+To recreate the mount point, remove the helper and start it anew or boot
+the VM again, since a repeated `StartHelper` skips placement for a helper
+already in place.
 
 The view is the VM's filesystem, all of it read-only to the helper, with
 these over it, writable unless noted, each mounted after the one it lies

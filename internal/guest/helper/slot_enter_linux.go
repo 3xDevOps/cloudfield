@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/signal"
@@ -311,7 +312,7 @@ func (v slotView) mount() error {
 	}
 	for i, b := range v.Binds {
 		if err := ensureTarget(b.Target, dirs[i]); err != nil {
-			return targetError(b.Target, err)
+			return targetError(os.Stderr, b.Target, err)
 		}
 		if err := unix.MoveMount(sources[i], "", unix.AT_FDCWD, b.Target, unix.MOVE_MOUNT_F_EMPTY_PATH); err != nil {
 			return fmt.Errorf("mount %s at %s: %w", b.Source, b.Target, err)
@@ -329,9 +330,10 @@ func (v slotView) mount() error {
 	return nil
 }
 
-func targetError(path string, err error) error {
+func targetError(stderr io.Writer, path string, err error) error {
 	// execFailed sends only a bare errno over the status pipe.
 	if errors.Is(err, unix.EROFS) {
+		_, _ = fmt.Fprintf(stderr, "start in the helper: make %s: %v\n", path, err)
 		return unix.EROFS
 	}
 	return fmt.Errorf("make %s: %w", path, err)
