@@ -2154,7 +2154,7 @@ read, then makes:
 | Files written through | Per file `StartHelper` lists in `through`, at most 32, each beneath a layered directory and outside every private one: the VM's own file at that path, which the helper writes as the session does. A caller lists an agent's login files there, by name, and nothing else; the list is in the helper's record. PID 1 opens each file from its layered directory without following a link in any component, refuses a start that names a directory, a link, a path that leaves the directory or a file the VM lacks, before it records the helper, and binds the file it opened at `/run/aether-guest/helpers/<run>/through/<n>`, so the helper gets the file that was checked. A file the VM has mounted in place is that mount. The helper cannot rename another file over one: the rename fails with `EBUSY`, as it does in the session for a login mounted in place, and a rewrite of the file reaches every reader. A new file beside it, and everything else the helper writes in the home, such as its agent's conversations, stays in its layer. |
 | Conversation directories | Per directory `StartHelper` lists in `conversations`, at most 16, each beneath a layered directory, none inside another, in or over a private one, or holding a file written through. Nothing is mounted for one: the helper writes it in its layer, and [`CopyHelperHome`](#a-helpers-conversations) copies its files into the VM's own directory. |
 | Loopback ports | Per entry of `loopbacks`, at most 8, a listener on `127.0.0.1:<port>` in the helper's network namespace. PID 1 relays each connection to the socket of this helper the entry names, which must be one of `sockets`, and so to that socket's vsock port. The listeners close with the helper and are made again for a new holder. |
-| Sockets and files | Per directory that holds a forwarded socket of the VM, a session directory or a socket or file of the helper, a directory of the helper's own. PID 1 listens there on each of the helper's sockets and relays it to the socket's own vsock port, from `guest.HelperPortBase` up, as it does a [forwarded socket](#forwarded-sockets). |
+| Sockets and files | Per directory that holds a forwarded socket of the VM, a session directory or a socket or file of the helper, a directory of the helper's own. PID 1 listens there on each of the helper's sockets and relays it to the socket's own vsock port, from `guest.HelperPortBase` up, as it does a [forwarded socket](#forwarded-sockets). It writes the helper's files there at each placement, and [`SetHelperFiles`](#a-helpers-session-directory) replaces those of the session directory later. |
 
 `Spawn` with `Process.helper` set starts a process of the helper. PID 1
 forks the helper binary as `helper-enter` into the helper's cgroup and a
@@ -2308,6 +2308,29 @@ change together, the record first:
 - After a boot a quiesced helper has no process: PID 1 places it and
   freezes it. If that freeze fails the helper stays quiesced and takes
   no process, and the next `QuiesceHelper` freezes it.
+
+### A helper's session directory
+
+A helper reads its session directory at `/run/aether` and
+`/run/cloudfield`, read-only: a directory of its own in the VM, which
+holds a copy of the run's session directory on the host and the helper's
+socket. `StartHelper` gives the copy its first files. `SetHelperFiles`
+carries the whole set again, each file by its path under `/run/aether`:
+
+- PID 1 writes the helper's record first, so a boot places the helper
+  with the new set, then writes each file beside its name and renames it
+  over it, and removes each regular file of the directory that the set
+  lacks. A process that has the directory open reads a file whole, old or
+  new. Sockets stay, and so do the helper's files in other directories.
+- A set that names a path outside the directory, a directory of its own
+  or one of the helper's sockets is refused, and so is one that takes the
+  helper's files over the size a start allows. Nothing is written then.
+- A frozen or quiesced helper takes a set. One that is being removed
+  refuses it, and the call is fenced by generation and incarnation as
+  every helper call is.
+- The call changes nothing but that directory: a repeat with the same set
+  leaves it as it is, so a caller whose call failed part way sends the
+  set again.
 
 The record counts the helper's quiesces, and a park marker names the one
 its park read from the record. PID 1 and the git service are two
@@ -2537,6 +2560,19 @@ the helper's main process over the VM's, and dials a socket with
 `ConnectHelper`; every other call finds no sandbox by that ID. The agent's
 keeper and its bridge run as user 0 in the helper, the agent as the
 session's user. No terminal is opened in a helper.
+
+The scheduler writes a run's session directory through `coordination`
+(`writeFiles`, `removeFile`, `writeCoAuthors`), which tells
+`helperFilesChanged` the run. For a placed helper `sendHelperFiles`
+(`internal/scheduler/helper_files.go`) then reads the whole directory and
+calls `SetHelperFiles`, one call at a time per helper, so the helper ends
+with the last write. A write during a call is sent after it. A call that
+fails is made again after 1 second, doubling to 30, each try under a
+10-second deadline; a directory that cannot be read sends nothing. The
+tries end when the helper's row is no longer `placed`, the guest refuses
+the set or lacks the call, the session's VM is gone or the server stops.
+A server that takes a placed helper up after a restart sends its directory
+once. `captures/` beneath the session directory is not given to a helper.
 
 The end of the run commits what its tree holds, as a process of the
 helper, and then makes the guest's calls in their order, each under a

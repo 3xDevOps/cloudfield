@@ -238,10 +238,11 @@ func readSlotRecords(dir string) ([]slotRecord, error) {
 
 const retiredFile = "retired.json"
 
-// slot is one helper the guest holds. rec never changes once the slot is in
-// the table, so it is read without a lock; its State is only what the slot
-// started with, and state the one that stands. op serializes the calls
-// that change the slot, and a spawn holds it shared. A call takes op before
+// slot is one helper the guest holds. But for its Files, rec never changes
+// once the slot is in the table, so it is read without a lock; its State is
+// only what the slot started with, and state the one that stands. op
+// serializes the calls that change the slot, Files among them, and a spawn
+// holds it shared. A call takes op before
 // the table's mu, never after.
 type slot struct {
 	op    sync.RWMutex
@@ -304,6 +305,9 @@ type slotSystem struct {
 	// dialDir is the slot's own directory for dir of its view, one of its
 	// root directories or its /tmp, where Connect dials.
 	dialDir func(s *slot, dir string) string
+	// files writes the files of the slot's session directory, as its
+	// record holds them, where a placed slot reads them.
+	files func(t *slots, s *slot) error
 }
 
 // slots are the helpers of the VM's session.

@@ -594,7 +594,7 @@ func (s *Scheduler) setBootCommand(ctx context.Context, entry *supervised, saver
 		if boot, files, _, idleWake, err = sw.terminalScript(ctx, opened, "", argv, run.Model); err != nil {
 			return nil, err
 		}
-		if err = c.svc.WriteFiles(entry.runID, files); err != nil {
+		if err = c.writeFiles(entry.runID, files); err != nil {
 			return nil, fmt.Errorf("write the agent's launch files: %w", err)
 		}
 	}

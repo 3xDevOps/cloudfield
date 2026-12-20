@@ -126,6 +126,19 @@ func (c answeringCoordinator) Provision(ctx context.Context, run domain.RunID, f
 	return dir, nil
 }
 
+// WriteCoAuthors keeps the list as a file of the run's directory too, as
+// the coordination service does.
+func (c answeringCoordinator) WriteCoAuthors(run domain.RunID, trailers []string) error {
+	if err := c.fakeCoordinator.WriteCoAuthors(run, trailers); err != nil {
+		return err
+	}
+	var list []byte
+	if len(trailers) > 0 {
+		list = []byte(strings.Join(trailers, "\n") + "\n")
+	}
+	return c.WriteFiles(run, map[string][]byte{"co-authors": list})
+}
+
 // kvmCheckouts is the git engine the VM runtime asks for checkout disks,
 // which is made after the runtime, as on a server.
 type kvmCheckouts struct{ *gitengine.Engine }

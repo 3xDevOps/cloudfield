@@ -58,6 +58,10 @@ func (s *Scheduler) recoverHelper(ctx context.Context, r *domain.Run, sc sidecar
 		s.syncWoken(ctx, entry)
 		s.mu.Lock()
 		report, reason := entry.idleReportID, entry.idleReason
+		// The last server may have stopped between a write of the session
+		// directory and the guest's call.
+		entry.helper.filesChanged, entry.helper.filesPlaced = true, true
+		s.sendHelperFilesLocked(entry)
 		s.mu.Unlock()
 		if report != "" && reportedIdleReason(reason) && s.superCtx.Err() == nil {
 			// The last server may have stopped before it published this

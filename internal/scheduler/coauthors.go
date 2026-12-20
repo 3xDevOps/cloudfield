@@ -465,7 +465,7 @@ func (s *Scheduler) refreshCoAuthorsErr(ctx context.Context, run domain.RunID) e
 	if err != nil {
 		return fmt.Errorf("scheduler: resolve co-authors: %w", err)
 	}
-	if err := c.svc.WriteCoAuthors(run, trailers); err != nil {
+	if err := c.writeCoAuthors(run, trailers); err != nil {
 		return fmt.Errorf("scheduler: write run co-authors: %w", err)
 	}
 	return nil

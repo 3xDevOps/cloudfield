@@ -156,6 +156,19 @@ func (c *Client) QuiesceHelper(ctx context.Context, ref HelperRef) error {
 	return nil
 }
 
+// SetHelperFiles makes files the files of the helper's session directory:
+// one that is not among them is removed.
+func (c *Client) SetHelperFiles(ctx context.Context, ref HelperRef, files []HelperFile) error {
+	req := &guestpb.SetHelperFilesRequest{Helper: ref.proto()}
+	for _, f := range files {
+		req.Files = append(req.Files, &guestpb.HelperFile{Path: f.Path, Data: f.Data})
+	}
+	if _, err := c.api.SetHelperFiles(ctx, req); err != nil {
+		return fmt.Errorf("guest: set the files of helper %s: %w", ref.Run, err)
+	}
+	return nil
+}
+
 // HelperCopy is what CopyHelperHome did, by path in the VM: the files the
 // VM holds from the helper, those it held from someone else and kept, and
 // what was refused, each with its reason. Dropped is a copy that stands
