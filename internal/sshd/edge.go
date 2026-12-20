@@ -1023,6 +1023,7 @@ func (s *Server) bindConn(c net.Conn, id connIdentity) {
 	defer s.mu.Unlock()
 	if _, tracked := s.conns[c]; tracked {
 		s.connIdentities[c] = id
+		s.lastUse = time.Now()
 	}
 }
 

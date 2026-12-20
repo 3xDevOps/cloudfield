@@ -229,7 +229,7 @@ func (s *Scheduler) reserveCaptureBoot(ctx context.Context, claim *memoryClaim) 
 	if err = s.checkCompute(); err != nil {
 		return nil, fmt.Errorf("%w: %w", errBootHeld, err)
 	}
-	if s.startsClosed {
+	if s.startsClosed > 0 {
 		return nil, ErrServerUpdating
 	}
 	available, floor, err := s.hostMemory()
@@ -470,7 +470,7 @@ func (s *Scheduler) tryReserveCapacity(ctx context.Context, claim *memoryClaim) 
 	if err := s.checkCompute(); err != nil {
 		return nil, err
 	}
-	if s.startsClosed && !claim.admitted {
+	if s.startsClosed > 0 && !claim.admitted {
 		return nil, ErrServerUpdating
 	}
 	if err := probeCtx.Err(); err != nil {

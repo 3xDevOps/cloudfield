@@ -483,6 +483,20 @@ func (h *handler) takeCode(code string) (authCode, bool) {
 	return ac, ok
 }
 
+// SleepHolds reports the authorizations a member approved whose code the
+// client has yet to exchange, which a stopped server forgets.
+func (h *handler) SleepHolds(context.Context) []string {
+	now := h.now()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, ac := range h.codes {
+		if now.Before(ac.expires) {
+			return []string{"a connector's authorization waits for its client"}
+		}
+	}
+	return nil
+}
+
 func (h *handler) redirectError(w http.ResponseWriter, r *http.Request, req authRequest, code, description string) {
 	h.redirect(w, r, req, url.Values{"error": {code}, "error_description": {description}})
 }

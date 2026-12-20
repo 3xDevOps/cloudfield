@@ -422,19 +422,26 @@ func (r *Relay) doneWaitingLocked(serverID string) {
 
 // awaitReturn holds a request to serverID while the server is away, until
 // it enrolls again or returnWait has passed since it left, and reports
-// whether it came back. until is the request's deadline, set by its first
+// whether it came back. It holds one the same way while a Waker starts the
+// server for an ssh connection; a request starts no server itself, since
+// the edge authenticates none. until is the request's deadline, set by its first
 // wait, so a server that leaves again does not hold it longer. It returns
 // RefusalNotConnected for a request past MaxHTTPWaitersPerServer, and the
 // context's error once the client gave up.
 func (r *Relay) awaitReturn(ctx context.Context, serverID string, until *time.Time) (bool, error) {
 	now := time.Now()
 	r.mu.Lock()
-	a := r.awayLocked(serverID, now)
-	if a == nil || r.closing {
+	var back <-chan struct{}
+	var deadline time.Time
+	if a := r.awayLocked(serverID, now); a != nil {
+		back, deadline = a.back, a.since.Add(r.returnWait)
+	} else if w := r.wakes[serverID]; w != nil {
+		back, deadline = w.back, w.until
+	}
+	if back == nil || r.closing {
 		r.mu.Unlock()
 		return false, nil
 	}
-	deadline := a.since.Add(r.returnWait)
 	if until.IsZero() || deadline.Before(*until) {
 		*until = deadline
 	}
@@ -456,7 +463,7 @@ func (r *Relay) awaitReturn(ctx context.Context, serverID string, until *time.Ti
 	t := time.NewTimer(until.Sub(now))
 	defer t.Stop()
 	select {
-	case <-a.back:
+	case <-back:
 		return true, nil
 	case <-ctx.Done():
 		return false, ctx.Err()
