@@ -147,6 +147,17 @@ describe('insights page', () => {
     expect(days.map((d) => d.tabIndex)).toEqual([0, -1, -1, -1, -1, -1, -1])
   })
 
+  it('moves the tooltip with the arrow keys while the pointer rests on the day it left', async () => {
+    renderPage()
+    const mine = await screen.findByRole('region', { name: sections.mine })
+    const days = within(mine).getAllByRole('img')
+    fireEvent.mouseEnter(days[2])
+    act(() => days[2].focus())
+    fireEvent.keyDown(days[2], { key: 'ArrowRight' })
+    expect(days[3].hasAttribute('data-active')).toBe(true)
+    expect(within(mine).getByRole('tooltip').textContent).toContain('Mon, Oct 12')
+  })
+
   it('keeps a hovered day active when another day loses focus', async () => {
     renderPage()
     const mine = await screen.findByRole('region', { name: sections.mine })

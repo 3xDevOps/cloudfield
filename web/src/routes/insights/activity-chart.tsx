@@ -109,6 +109,7 @@ export function ActivityChart({ result, team }: { result: InsightsResult; team: 
     const next = keys[event.key]
     if (next < 0 || next >= days.length) return
     setStop(next)
+    setHovered(null)
     refs.current[next]?.focus()
   }
 
