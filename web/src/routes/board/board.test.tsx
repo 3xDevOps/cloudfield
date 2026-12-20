@@ -790,6 +790,17 @@ describe('Finished footer', () => {
     expect(within(line).getByText('Diff not current')).toBeDefined()
     expect(line.querySelector('time')).not.toBeNull()
   })
+
+  it('wraps the facts that do not fit a narrow list row, and truncates what the session does in place', () => {
+    atBoardWidth(600)
+    seed([stopped])
+    renderBoard()
+
+    const line = screen.getByRole('button', { name: 'waiting on you' }).closest('h3')!.parentElement!.nextElementSibling as HTMLElement
+    expect(line.className.split(' ')).toEqual(expect.arrayContaining(['flex-wrap', 'min-h-4.5']))
+    expect(line.className.split(' ')).not.toContain('h-4.5')
+    expect(within(line).getByText(/Which port/).className.split(' ')).toEqual(expect.arrayContaining(['basis-0', 'grow', 'max-w-max']))
+  })
 })
 
 describe('summary row and columns', () => {

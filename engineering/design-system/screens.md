@@ -48,9 +48,10 @@ Every session in the chosen workspace by state, so a person sees what needs them
   the owner when not yours, `+a -d`, the age, then any overlap count, the action and Resume, all visible at rest; a
   control never sits under the title, where a finger-sized target would cover it. Columns drop as the list
   narrows: Agent under 1024px, Owner under 768px, Changes and Age under 512px; what a dropped column held (the agent
-  logo, the owner's avatar, `+a -d`, the age) joins the line under the title. Groups (Needs you, Finished: review,
-  Working, Finished) fold with a chevron, their menu still on the folded head; Finished starts folded. Under 648px of
-  page, Board draws this list.
+  logo, the owner's avatar, `+a -d`, the age) joins the line under the title. There what the session does truncates
+  first, and a fact that still does not fit wraps to a third line, never under the action. Groups (Needs you, Finished:
+  review, Working, Finished) fold with a chevron, their menu still on the folded head; Finished starts folded. Under
+  648px of page, Board draws this list.
 - **Map** draws owner frames of session trees in a `--chrome` well; each session is the board card at a fixed size,
   its badge always shown, the model and workspace after the age (truncated first), an overlap count as its icon and
   number, with its subsessions' fold. Zoom out, the zoom, zoom in and Fit float at the canvas's bottom
