@@ -36,11 +36,11 @@ func kvmBranchHolds(t *testing.T, e *testEnv, run *domain.Run, file string) stri
 	return head
 }
 
-// TestKVMHelperPublishesBesideAnUnbornHead has a subsession beside a
+// TestKVMHelperPublishesUnbornHead has a subsession beside a
 // session whose checkout's HEAD names no commit. A report, a fetch and the
 // subsession's end each publish the subsession's branch in the workspace's
 // repository, and the session's HEAD is left as it was.
-func TestKVMHelperPublishesBesideAnUnbornHead(t *testing.T) {
+func TestKVMHelperPublishesUnbornHead(t *testing.T) {
 	e, vms, _, child, cid, hid := kvmHelperPair(t)
 	const git = "git -c safe.directory='*' "
 	kvmSh(t, vms, cid, e.cfg.WorktreeMount, git+"symbolic-ref HEAD refs/heads/unborn")
