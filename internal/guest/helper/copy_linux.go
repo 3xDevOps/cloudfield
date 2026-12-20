@@ -312,6 +312,9 @@ func copyChanged(ctx context.Context, dir string) (bool, error) {
 const fsIocFiemap = 0xc020660b
 
 const (
+	// fiemapFlagSync writes the file back first: until then a write over
+	// a shared block still maps the shared block.
+	fiemapFlagSync     = 0x1
 	fiemapExtentLast   = 0x1
 	fiemapExtentShared = 0x2000
 	fiemapBatch        = 64
@@ -363,7 +366,7 @@ func ownBytes(root *os.Root) (uint64, error) {
 
 func unsharedBytes(fd int) (uint64, error) {
 	var own uint64
-	m := fiemap{Length: math.MaxUint64, ExtentCnt: fiemapBatch}
+	m := fiemap{Length: math.MaxUint64, Flags: fiemapFlagSync, ExtentCnt: fiemapBatch}
 	for {
 		m.MappedExtents = 0
 		if _, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), fsIocFiemap, uintptr(unsafe.Pointer(&m))); errno != 0 {

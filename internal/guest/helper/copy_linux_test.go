@@ -1,0 +1,436 @@
+package helper
+
+import (
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"golang.org/x/sys/unix"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+const copyKey = "run-copies"
+
+// byteCopy stands for FICLONE on a filesystem that cannot clone.
+func byteCopy(dst, src *os.File) error {
+	_, err := io.Copy(dst, src)
+	return err
+}
+
+// newCopyService is a git service over one checkout on a disk folder of
+// its own, on branch main at one commit, whose copies the session sees
+// through a symlink.
+func newCopyService(t *testing.T) (*gitService, string) {
+	t.Helper()
+	disks := filepath.Join(t.TempDir(), "disks")
+	main := filepath.Join(disks, copyKey, gitengine.PreparedDir)
+	if err := os.MkdirAll(main, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, main, "init", "--quiet", "--initial-branch=main")
+	if err := os.WriteFile(filepath.Join(main, ".gitignore"), []byte("node_modules/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(main, "node_modules", "dep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(main, "node_modules", "dep", "index.js"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, main, "add", "-A")
+	runGit(t, main, "commit", "--quiet", "-m", "first")
+	return &gitService{
+		disks: disks, targets: map[string]string{copyKey: main}, workspaces: map[string]domain.WorkspaceID{copyKey: "ws"},
+		showCopies: func(copies, shown string) error {
+			if _, err := os.Lstat(shown); err == nil {
+				return nil
+			}
+			return os.Symlink(copies, shown)
+		},
+	}, main
+}
+
+// placeCopy makes copy name of the service's checkout, byte by byte, on
+// branch, as CopyAdd does on a disk that clones.
+func placeCopy(t *testing.T, s *gitService, name, branch string) string {
+	t.Helper()
+	disk, main := filepath.Join(s.disks, copyKey), s.target(copyKey)
+	src, err := os.OpenRoot(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Close() }()
+	if err = os.MkdirAll(filepath.Join(disk, copiesDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = cloneTree(src, filepath.Join(disk, copiesDir, name), byteCopy); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.showCopies(filepath.Join(disk, copiesDir), main+copiesSuffix); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(main+copiesSuffix, name)
+	runGit(t, dir, "switch", "--quiet", "-c", branch)
+	return dir
+}
+
+func commitFile(t *testing.T, dir, name, text string) string {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", name)
+	runGit(t, dir, "commit", "--quiet", "-m", name)
+	return runGit(t, dir, "rev-parse", "HEAD")
+}
+
+func TestCopyNames(t *testing.T) {
+	for name, ok := range map[string]bool{
+		"a": true, "review-2": true, "0": true, strings.Repeat("a", 32): true,
+		"": false, strings.Repeat("a", 33): false, "-a": false, "A": false, "a_b": false, "a/b": false, "..": false, "a.b": false,
+	} {
+		if copyName.MatchString(name) != ok {
+			t.Errorf("name %q taken = %t, want %t", name, !ok, ok)
+		}
+	}
+}
+
+// The walk recreates directories, symlinks and hard links with their
+// owners, modes and times, clones each file once, and leaves out a pipe.
+func TestCloneTreeKeepsTheTree(t *testing.T) {
+	src := t.TempDir()
+	then := time.Date(2020, 1, 2, 3, 4, 5, 6, time.UTC)
+	for _, f := range []struct {
+		path string
+		mode os.FileMode
+	}{{"dir/sub/file", 0o640}, {"run.sh", 0o750}} {
+		if err := os.MkdirAll(filepath.Join(src, filepath.Dir(f.path)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(src, f.path), []byte(f.path), f.mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Link(filepath.Join(src, "run.sh"), filepath.Join(src, "dir", "same.sh")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../run.sh", filepath.Join(src, "dir", "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mkfifo(filepath.Join(src, "pipe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(src, "dir", "sub"), 0o710); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"dir/link", "dir/sub/file", "dir/sub", "dir", "."} {
+		ts := []unix.Timespec{unix.NsecToTimespec(then.UnixNano()), unix.NsecToTimespec(then.UnixNano())}
+		if err := unix.UtimesNanoAt(unix.AT_FDCWD, filepath.Join(src, p), ts, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	dst := filepath.Join(t.TempDir(), "copy")
+	clones := 0
+	if err = cloneTree(root, dst, func(out, in *os.File) error { clones++; return byteCopy(out, in) }); err != nil {
+		t.Fatal(err)
+	}
+	if clones != 2 {
+		t.Errorf("cloned %d files, want 2: a hard link is linked, not cloned", clones)
+	}
+	for p, want := range map[string]string{"dir/sub/file": "dir/sub/file", "run.sh": "run.sh", "dir/same.sh": "run.sh"} {
+		if got, err := os.ReadFile(filepath.Join(dst, p)); err != nil || string(got) != want {
+			t.Errorf("%s holds %q: %v", p, got, err)
+		}
+	}
+	stat := func(p string) *syscall.Stat_t {
+		info, err := os.Lstat(filepath.Join(dst, p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Sys().(*syscall.Stat_t)
+	}
+	if stat("run.sh").Ino != stat("dir/same.sh").Ino || stat("run.sh").Nlink != 2 {
+		t.Errorf("the hard links are not one file in the copy")
+	}
+	for p, mode := range map[string]uint32{"dir/sub/file": 0o640, "run.sh": 0o750, "dir/sub": 0o710, "dir": 0o755} {
+		if got := stat(p).Mode & 0o7777; got != mode {
+			t.Errorf("%s has mode %o, want %o", p, got, mode)
+		}
+	}
+	for _, p := range []string{"dir/link", "dir/sub/file", "dir/sub", "dir", "."} {
+		if got := time.Unix(stat(p).Mtim.Unix()); !got.Equal(then) {
+			t.Errorf("%s was modified at %v, want %v", p, got, then)
+		}
+	}
+	if target, err := os.Readlink(filepath.Join(dst, "dir", "link")); err != nil || target != "../run.sh" {
+		t.Errorf("the symlink points at %q: %v", target, err)
+	}
+	if _, err := os.Lstat(filepath.Join(dst, "pipe")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the pipe was copied: %v", err)
+	}
+}
+
+// A filesystem that cannot clone fails the walk at its first file, with
+// the error a refusal is told by.
+func TestCloneTreeStopsWhereAFileCannotBeCloned(t *testing.T) {
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	err = cloneTree(root, filepath.Join(t.TempDir(), "copy"), func(*os.File, *os.File) error { return unix.EOPNOTSUPP })
+	if !errors.Is(err, unix.EOPNOTSUPP) {
+		t.Fatalf("the walk answered %v, want EOPNOTSUPP", err)
+	}
+}
+
+// A checkout disk that cannot clone is refused, in the words the agent
+// reads, before anything is made on it.
+func TestCopyAddRefusesADiskThatCannotCloneBeforeAnyWrite(t *testing.T) {
+	s, _ := newCopyService(t)
+	disk := filepath.Join(s.disks, copyKey)
+	if canClone(disk) {
+		t.Skip("the test's folder is on XFS")
+	}
+	_, err := s.CopyAdd(testContext(t), &guestpb.CopyAddRequest{Key: copyKey, Name: "review"})
+	if st := status.Convert(err); st.Code() != codes.FailedPrecondition || st.Message() != errNoClones {
+		t.Fatalf("CopyAdd answered %v", err)
+	}
+	for _, dir := range []string{copiesDir, copyingDir} {
+		if _, statErr := os.Lstat(filepath.Join(disk, dir)); !errors.Is(statErr, os.ErrNotExist) {
+			t.Errorf("the refusal left %s: %v", dir, statErr)
+		}
+	}
+}
+
+// A copy's commits reach the checkout: a branch it lacks lands as that
+// branch, one it can fast-forward moves, and a diverged branch, the
+// checked-out branch and a detached HEAD are kept beside them. What the
+// checkout already reaches is left alone.
+func TestKeepCopyTakesEveryCommitOfTheCopy(t *testing.T) {
+	ctx := testContext(t)
+	s, main := newCopyService(t)
+	runGit(t, main, "branch", "ff")
+	runGit(t, main, "branch", "diverged")
+	runGit(t, main, "branch", "untouched")
+	dir := placeCopy(t, s, "a", "main-a")
+	fresh := commitFile(t, dir, "fresh.txt", "fresh")
+	runGit(t, dir, "switch", "--quiet", "ff")
+	ff := commitFile(t, dir, "ff.txt", "ff")
+	runGit(t, dir, "switch", "--quiet", "diverged")
+	diverged := commitFile(t, dir, "diverged.txt", "copy")
+	runGit(t, dir, "switch", "--quiet", "main")
+	ahead := commitFile(t, dir, "ahead.txt", "ahead")
+	runGit(t, dir, "switch", "--quiet", "--detach")
+	detached := commitFile(t, dir, "detached.txt", "detached")
+	runGit(t, main, "switch", "--quiet", "diverged")
+	commitFile(t, main, "diverged.txt", "main")
+	runGit(t, main, "switch", "--quiet", "main")
+
+	kept, err := keepCopy(ctx, main, dir, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, k := range kept {
+		got[k.GetBranch()] = k.GetRef() + " " + k.GetCommit()
+	}
+	want := map[string]string{
+		"main-a":   "refs/heads/main-a " + fresh,
+		"ff":       "refs/heads/ff " + ff,
+		"diverged": keptCopies + "a/diverged " + diverged,
+		"main":     keptCopies + "a/main " + ahead,
+		"HEAD":     keptCopies + "a/HEAD " + detached,
+	}
+	if len(got) != len(want) {
+		t.Errorf("kept %v, want %v", got, want)
+	}
+	for branch, w := range want {
+		ref, commit, _ := strings.Cut(w, " ")
+		if got[branch] != w || runGit(t, main, "rev-parse", ref) != commit {
+			t.Errorf("branch %s kept as %q, want %q", branch, got[branch], w)
+		}
+	}
+	if !copyHeld(ctx, main, dir) {
+		t.Error("the checkout does not hold the copy it took every commit of")
+	}
+	commitFile(t, dir, "later.txt", "later")
+	if copyHeld(ctx, main, dir) {
+		t.Error("a commit made after the keep counts as held")
+	}
+}
+
+// Remove refuses uncommitted files unless discard, keeps the copy's
+// branch, and deletes it; a copy that is not there is not found.
+func TestCopyRemoveKeepsTheBranchFirst(t *testing.T) {
+	ctx := testContext(t)
+	s, main := newCopyService(t)
+	dir := placeCopy(t, s, "b", "main-b")
+	commit := commitFile(t, dir, "b.txt", "b")
+	if err := os.WriteFile(filepath.Join(dir, "draft.txt"), []byte("draft"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.CopyRemove(ctx, &guestpb.CopyRemoveRequest{Key: copyKey, Name: "b"})
+	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "--discard") {
+		t.Fatalf("remove of a copy with uncommitted files answered %v", err)
+	}
+	reply, err := s.CopyRemove(ctx, &guestpb.CopyRemoveRequest{Key: copyKey, Name: "b", Discard: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept := reply.GetKept(); len(kept) != 1 || kept[0].GetRef() != "refs/heads/main-b" || runGit(t, main, "rev-parse", "main-b") != commit {
+		t.Errorf("remove kept %v", kept)
+	}
+	if _, err = os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the copy is still there: %v", err)
+	}
+	if _, err = s.CopyRemove(ctx, &guestpb.CopyRemoveRequest{Key: copyKey, Name: "b"}); status.Code(err) != codes.NotFound {
+		t.Errorf("remove of a removed copy answered %v", err)
+	}
+}
+
+// The end's collect commits a copy's files on its branch, by the author
+// given, and the checkout takes the branch; a copy it cannot collect is
+// what Uncarried names.
+func TestCopyCollectCommitsAndKeepsEachCopy(t *testing.T) {
+	ctx := testContext(t)
+	s, main := newCopyService(t)
+	dir := placeCopy(t, s, "c", "main-c")
+	if err := os.WriteFile(filepath.Join(dir, "work.txt"), []byte("work"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	broken := placeCopy(t, s, "d", "main-d")
+	if err := os.RemoveAll(filepath.Join(broken, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := s.uncarriedCopies(ctx, copyKey); err != nil || len(found) != 2 {
+		t.Fatalf("before the collect Uncarried names %v: %v", found, err)
+	}
+	_, err := s.CopyCollect(ctx, &guestpb.CopyCollectRequest{Key: copyKey, Message: "wip: a task", AuthorName: "A Member", AuthorEmail: "member@example.test"})
+	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), `copy "d"`) {
+		t.Fatalf("the collect answered %v, want copy d's failure", err)
+	}
+	if got := runGit(t, main, "log", "-1", "--format=%s %an <%ae>", "main-c"); got != "wip: a task A Member <member@example.test>" {
+		t.Errorf("the checkout's main-c is at %q", got)
+	}
+	if changed := runGit(t, dir, "status", "--porcelain"); changed != "" {
+		t.Errorf("the collected copy still has %q", changed)
+	}
+	found, err := s.uncarriedCopies(ctx, copyKey)
+	if err != nil || len(found) != 1 || found[0] != (gitengine.UncarriedWork{Kind: gitengine.UncarriedCopy, Name: "d"}) {
+		t.Errorf("after the collect Uncarried names %v: %v", found, err)
+	}
+}
+
+// On an XFS checkout disk a copy clones every file: it holds next to
+// nothing of its own until it writes, and what it writes is its alone.
+// The session sees it through the bind the guest makes.
+func TestCopiesShareTheCheckoutsBlocksOnXFS(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to mount a filesystem")
+	}
+	if _, err := exec.LookPath("mkfs.xfs"); err != nil {
+		t.Skip("needs mkfs.xfs")
+	}
+	ctx := testContext(t)
+	dir := t.TempDir()
+	img, disk := filepath.Join(dir, "disk.img"), filepath.Join(dir, "disks", copyKey)
+	if err := os.MkdirAll(disk, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) string {
+		out, err := exec.Command(args[0], args[1:]...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("truncate", "-s", "512M", img)
+	run("mkfs.xfs", "-q", "-m", "reflink=1", img)
+	loop := run("losetup", "--find", "--show", img)
+	t.Cleanup(func() { run("losetup", "--detach", loop) })
+	run("mount", "-o", "nouuid,discard", loop, disk)
+	main := filepath.Join(disk, gitengine.PreparedDir)
+	t.Cleanup(func() {
+		_ = unix.Unmount(main+copiesSuffix, unix.MNT_DETACH)
+		run("umount", disk)
+	})
+	if err := os.MkdirAll(filepath.Join(main, "node_modules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	big := make([]byte, 32<<20)
+	for i := range big {
+		big[i] = byte(i * 7)
+	}
+	if err := os.WriteFile(filepath.Join(main, "node_modules", "big"), big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(main, ".gitignore"), []byte("node_modules/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, main, "init", "--quiet", "--initial-branch=main")
+	runGit(t, main, "add", "-A")
+	runGit(t, main, "commit", "--quiet", "-m", "first")
+	s := &gitService{disks: filepath.Dir(disk), targets: map[string]string{copyKey: main}, workspaces: map[string]domain.WorkspaceID{copyKey: "ws"}, showCopies: bindCopies}
+
+	c, err := s.CopyAdd(ctx, &guestpb.CopyAddRequest{Key: copyKey, Name: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.GetPath() != main+"-copies/one" || c.GetBranch() != "main-one" || c.GetUncommitted() || c.GetOwnBytes() > 1<<20 {
+		t.Fatalf("the new copy is %v", c)
+	}
+	if got, err := os.ReadFile(filepath.Join(c.GetPath(), "node_modules", "big")); err != nil || string(got) != string(big) {
+		t.Fatalf("the copy's ignored file differs: %v", err)
+	}
+	f, err := os.OpenFile(filepath.Join(c.GetPath(), "node_modules", "big"), os.O_WRONLY, 0)
+	if err == nil {
+		_, err = f.WriteAt(make([]byte, 4<<20), 0)
+		err = errors.Join(err, f.Close())
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.CopyList(ctx, &guestpb.CopyListRequest{Key: copyKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !list.GetClones() || len(list.GetCopies()) != 1 || list.GetCopies()[0].GetOwnBytes() < 4<<20 || list.GetCopies()[0].GetOwnBytes() > 8<<20 {
+		t.Fatalf("the list is %v, want one copy that holds its 4 MiB alone", list)
+	}
+	if got, err := os.ReadFile(filepath.Join(main, "node_modules", "big")); err != nil || string(got) != string(big) {
+		t.Fatalf("a write in the copy changed the checkout: %v", err)
+	}
+	for _, again := range []*guestpb.CopyAddRequest{{Key: copyKey, Name: "one"}, {Key: copyKey, Name: "two", Branch: "main"}} {
+		if _, err = s.CopyAdd(ctx, again); status.Code(err) != codes.AlreadyExists {
+			t.Errorf("CopyAdd %v answered %v", again, err)
+		}
+	}
+	commit := commitFile(t, c.GetPath(), "work.txt", "work")
+	reply, err := s.CopyRemove(ctx, &guestpb.CopyRemoveRequest{Key: copyKey, Name: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reply.GetKept()) != 1 || runGit(t, main, "rev-parse", "main-one") != commit {
+		t.Errorf("remove kept %v", reply.GetKept())
+	}
+}
