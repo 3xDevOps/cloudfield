@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -316,8 +317,79 @@ func TestAHelperSessionDirectoryThatCannotBeReadSendsNothing(t *testing.T) {
 	}
 }
 
-// A file that goes between the listing of a session directory and its
-// read, as the temporary file of a write does, is passed over.
+// names are the names of files in a helper's session directory.
+func names(files []guest.HelperFile) []string {
+	var out []string
+	for _, f := range files {
+		out = append(out, strings.TrimPrefix(f.Path, coordtransport.MountDir+"/"))
+	}
+	return out
+}
+
+// leaveTemp leaves in dir what a write of the co-author list that stopped
+// half way leaves there.
+func leaveTemp(t *testing.T, dir string) string {
+	t.Helper()
+	temp, err := os.CreateTemp(dir, "."+coAuthorsFile+"-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = temp.WriteString("half a li"); err != nil {
+		t.Fatal(err)
+	}
+	if err = temp.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Base(temp.Name())
+}
+
+// A helper gets the files of its session directory, one whose name starts
+// with a dot among them, and not the temporary file of a write.
+func TestHelperFilesLeaveOutAWritesTemporaryFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, name := range []string{coAuthorsFile, ".settings"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("a\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leaveTemp(t, dir)
+	files, err := helperFiles(dir)
+	if got := names(files); err != nil || !slices.Equal(got, []string{".settings", coAuthorsFile}) {
+		t.Fatalf("files = %v, %v; want the dot file and the co-author list", got, err)
+	}
+	if err = os.Remove(filepath.Join(dir, coAuthorsFile)); err != nil {
+		t.Fatal(err)
+	}
+	files, err = helperFiles(dir)
+	if got := names(files); err != nil || !slices.Equal(got, []string{".settings"}) {
+		t.Fatalf("files = %v, %v after the list was removed; want the dot file", got, err)
+	}
+}
+
+// A temporary file that a write left in a helper's session directory is
+// not among the files the guest is asked to take.
+func TestHelperSessionFilesLeaveOutAWritesTemporaryFile(t *testing.T) {
+	t.Parallel()
+	c := newFiledCoordinator(t)
+	e, vms, _, child := newHelperFilesEnv(t, c, false)
+	temp := leaveTemp(t, filepath.Join(c.root, string(child.ID)))
+	bob := newSteerer(t, e, "Bob", "Bob Steer", "bob@example.com")
+	e.sched.RecordSteer(t.Context(), child.ID, bob.ID)
+	waitFor(t, "the guest to take the co-author list that names the steerer", func() bool {
+		return strings.Contains(vms.guest.took(), "bob@example.com")
+	})
+	vms.guest.mu.Lock()
+	defer vms.guest.mu.Unlock()
+	for _, files := range vms.guest.setsAsked {
+		if slices.Contains(names(files), temp) {
+			t.Fatalf("the guest was asked to take %v, want it without %s", names(files), temp)
+		}
+	}
+}
+
+// A file that is removed between the listing of a session directory and
+// its read is passed over.
 func TestHelperFilesPassOverAFileThatWent(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -327,14 +399,14 @@ func TestHelperFilesPassOverAFileThatWent(t *testing.T) {
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		temp := filepath.Join(dir, "."+coAuthorsFile+"-1")
+		published := filepath.Join(dir, "context")
 		for {
 			select {
 			case <-done:
 				return
 			default:
-				_ = os.WriteFile(temp, []byte("b\n"), 0o644)
-				_ = os.Remove(temp)
+				_ = os.WriteFile(published, []byte("b\n"), 0o644)
+				_ = os.Remove(published)
 			}
 		}
 	})
@@ -343,7 +415,7 @@ func TestHelperFilesPassOverAFileThatWent(t *testing.T) {
 	for range 5000 {
 		files, err := helperFiles(dir)
 		if err != nil {
-			t.Fatalf("a read beside a write: %v", err)
+			t.Fatalf("a read beside a removal: %v", err)
 		}
 		if list, ok := coAuthorsIn(files); !ok || list != "a\n" {
 			t.Fatalf("files = %+v, want the co-author list whole", files)

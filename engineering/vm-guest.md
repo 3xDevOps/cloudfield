@@ -2572,7 +2572,8 @@ fails is made again after 1 second, doubling to 30, each try under a
 tries end when the helper's row is no longer `placed`, the guest refuses
 the set or lacks the call, the session's VM is gone or the server stops.
 A server that takes a placed helper up after a restart sends its directory
-once. `captures/` beneath the session directory is not given to a helper.
+once. `captures/` beneath the session directory is not given to a helper,
+and neither is the temporary file of a write (`coord.TempFile`).
 
 The end of the run commits what its tree holds, as a process of the
 helper, and then makes the guest's calls in their order, each under a
@@ -3069,10 +3070,12 @@ that are not `removed`, which runs are helpers beside each. It then takes
 up each helper whose row is `placed` and whose host runs
 (`recoverHelper`): it links the sockets again from the run's record,
 attaches to the main process and reaches the agent's keeper. The guest
-is asked only to thaw the helper, which a publish the last server did not
+is asked to thaw the helper, which a publish the last server did not
 finish may have left held still, or to freeze one its record reads as
 paused; finding the guest and that call have the limits an end gives
-them. A helper it cannot
+them. A helper taken up is then sent
+[its session directory](#a-helpers-session-directory) once; a failure of
+that call is tried again and does not undo the attach. A helper it cannot
 take up, because the host is paused, asleep or ending, the links fail or
 the keeper or the guest does not answer, ends as interrupted by the end
 above, which parks its work and frees the place, and waits while the

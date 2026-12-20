@@ -87,6 +87,18 @@ func TestKVMHelperSessionFilesFollowTheServer(t *testing.T) {
 		t.Fatalf("helper a starts with %q, want %q", got, want)
 	}
 	v.sh(t, "ha", watch)
+	sees := func(want string) {
+		t.Helper()
+		got := ""
+		for range 50 {
+			if _, got = v.run(t, "ha", "", "cat /tmp/seen"); got == want {
+				return
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		t.Fatalf("a process of helper a that ran before the set reads %q, want %q", got, want)
+	}
+	sees("a at the start")
 
 	set := func(ref guest.HelperRef, name, list string) error {
 		return v.client.SetHelperFiles(t.Context(), ref, []guest.HelperFile{{Path: "/run/aether/" + name, Data: []byte(list)}})
@@ -97,16 +109,7 @@ func TestKVMHelperSessionFilesFollowTheServer(t *testing.T) {
 	if got, want := v.sh(t, "ha", read), "a after the write\na after the write\nco-authors coord3.sock"; got != want {
 		t.Fatalf("after the set helper a reads %q, want %q", got, want)
 	}
-	seen := ""
-	for range 50 {
-		if _, seen = v.run(t, "ha", "", "cat /tmp/seen"); seen == "a after the write" {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	if seen != "a after the write" {
-		t.Fatalf("a process of helper a that ran before the set reads %q", seen)
-	}
+	sees("a after the write")
 	if got, want := v.sh(t, "hb", read), "b at the start\nb at the start\nco-authors context coord3.sock"; got != want {
 		t.Fatalf("after helper a's set helper b reads %q, want %q", got, want)
 	}

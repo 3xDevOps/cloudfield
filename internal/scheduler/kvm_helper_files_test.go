@@ -50,6 +50,9 @@ func TestKVMHelperFiles(t *testing.T) {
 		}
 	}
 	kvmSh(t, vms, hid, "/", watch)
+	waitFor(t, "the helper's process to read the list as it was", func() bool {
+		return kvmSh(t, vms, hid, "/", "cat /tmp/seen 2>/dev/null || echo unread") == before[hid]
+	})
 
 	bob := newSteerer(t, e, "Bob", "Bob Steer", "bob@example.com")
 	e.sched.RecordSteer(ctx, child.ID, bob.ID)

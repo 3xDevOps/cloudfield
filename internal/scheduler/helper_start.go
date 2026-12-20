@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -217,9 +218,9 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 
 // helperFiles reads the files of a run's session directory, which a helper
 // gets a copy of, at its start and after each write: the guest gives a helper no
-// directory of the host. A file that went between the listing and its
-// read is passed over: a write replaces a file by a rename, from a
-// temporary file beside it.
+// directory of the host. The temporary file of a write is no file of the
+// directory. A file that went between the listing and its read was removed,
+// and that removal has the directory read again.
 func helperFiles(dir string) ([]guest.HelperFile, error) {
 	if dir == "" {
 		return nil, nil
@@ -230,7 +231,7 @@ func helperFiles(dir string) ([]guest.HelperFile, error) {
 	}
 	var files []guest.HelperFile
 	for _, entry := range entries {
-		if entry.Type()&fs.ModeType != 0 {
+		if entry.Type()&fs.ModeType != 0 || coord.TempFile(entry.Name()) {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
