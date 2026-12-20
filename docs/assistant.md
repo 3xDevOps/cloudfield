@@ -449,23 +449,23 @@ LFS, shows when a session starts there.
 
 While the server carries sessions (`assistant-carry-answers`), a line under
 the header of each of your sessions says what your Assistant does on its tree.
-It ends with `· with N subsessions` when the tree has subsessions, which the
+It ends with `/ with N subsessions` when the tree has subsessions, which the
 line covers too. Only you see it.
 
-- `Carried by your Assistant: answers routine questions and one-time permissions · cannot merge`
-- `Carried by your Assistant: answers only with this session's own default · cannot merge · <reason>`
-- `Carried by your Assistant: answers only with this session's own default · runs with your GitHub login · <reason>`,
+- `Carried by your Assistant: answers routine questions and one-time permissions / cannot merge`
+- `Carried by your Assistant: answers only with this session's own default / cannot merge / <reason>`
+- `Carried by your Assistant: answers only with this session's own default / runs with your GitHub login / <reason>`,
   when its sandbox started unconfined: it holds your GitHub login and
   merges with it
-- `Carried by your Assistant · may merge`, after **Let this one merge**
-- `Carried, but your Assistant is paused: it answers nothing · cannot merge · resume it with cloudfield grant resume`
-  (or `· may merge`, or `· runs with your GitHub login`), while you have
+- `Carried by your Assistant / may merge`, after **Let this one merge**
+- `Carried, but your Assistant is paused: it answers nothing / cannot merge / resume it with cloudfield grant resume`
+  (or `/ may merge`, or `/ runs with your GitHub login`), while you have
   paused it
-- `Carried, but Assistants are paused in this workspace: it answers nothing · cannot merge · a workspace admin resumes them with cloudfield grant resume --workspace <name>`
-- `Carried, but Assistants are paused in the workspace <name>: it answers nothing · …`,
+- `Carried, but Assistants are paused in this workspace: it answers nothing / cannot merge / a workspace admin resumes them with cloudfield grant resume --workspace <name>`
+- `Carried, but Assistants are paused in the workspace <name>: it answers nothing / …`,
   when the paused workspace is another one the session reaches through an
   extra repository
-- `Carried, but Assistants are paused on this server: it answers nothing · cannot merge · a super admin resumes them with cloudfield grant resume --server`
+- `Carried, but Assistants are paused on this server: it answers nothing / cannot merge / a super admin resumes them with cloudfield grant resume --server`
 
   When more than one Pause holds, the line starts with the first of yours,
   the workspace's and the server's, and names who resumes each, one line

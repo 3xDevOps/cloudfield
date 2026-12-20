@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from 'react'
 import { create } from 'zustand'
-import { ArrowRight, ChevronRight, CircleAlert, CircleCheck, FileImage, Lock, Pause, TriangleAlert } from '@/components/icons'
+import { ArrowRight, ChevronRight, CircleAlert, CircleCheck, CircleHelp, FileImage, Lock, TriangleAlert } from '@/components/icons'
 import { blocks, choices, pictureCount, plural, type DecisionGroup } from '@/components/focus/decisions'
 import { Decision, type Sent } from '@/components/focus/decision'
 import { Picture } from '@/components/focus/picture'
@@ -13,6 +13,7 @@ import { listedRequest, RequestCard } from '@/components/ui/request-card'
 import { StateBadge } from '@/components/ui/status-dot'
 import { clockTime } from '@/lib/format'
 import type { AttentionItem, QuestionPicture } from '@/lib/types'
+import { cn, focusRing } from '@/lib/utils'
 import { onWorkspaceLost } from '@/routes/needs-you/ask-card'
 import { useQueued } from '@/routes/needs-you/queue'
 import { useStore } from '@/store'
@@ -96,8 +97,8 @@ function ReceiptRow({ receipt, to }: { receipt: Receipt; to: boolean }) {
   const thumb = sent.kind === 'option' ? sent.choice.pictures.desktop[0] ?? sent.choice.pictures.phone[0] : undefined
   const proof = proofOf(sent)
   return (
-    <li className="flex items-center gap-3 bg-state-done/5 px-3 py-3">
-      <IconTile aria-hidden className="text-state-done"><CircleCheck className="size-4" /></IconTile>
+    <li className="flex items-center gap-3 bg-state-done/(--tone-wash) px-3 py-3">
+      <IconTile aria-hidden className="bg-state-done-soft text-state-done shadow-none"><CircleCheck className="size-4" /></IconTile>
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="break-words text-text">{item.question!.text}</span>
         <span className="break-words text-ui-sm text-state-done">{sent.kind === 'option' ? `Confirmed ${sent.choice.letter}, ${sent.choice.label}` : 'Answered in words'}</span>
@@ -107,7 +108,7 @@ function ReceiptRow({ receipt, to }: { receipt: Receipt; to: boolean }) {
         {to && <span className="text-ui-sm text-muted">{sentTo[sent.to]}</span>}
       </span>
       {thumb && (
-        <span aria-hidden className="hidden h-14 w-28 shrink-0 overflow-hidden rounded-control border border-seam bg-canvas @2xl:block">
+        <span aria-hidden className="hidden h-14 w-28 shrink-0 overflow-hidden rounded-control border border-seam bg-soft @2xl:block">
           <Picture runID={item.run_id} picture={thumb} thumbnail />
         </span>
       )}
@@ -126,14 +127,14 @@ function Row({ item, onOpen }: { item: AttentionItem; onOpen: (questionID: strin
         onClick={() => onOpen(q.id)}
         className="h-auto min-h-11 w-full items-center justify-start gap-3 rounded-panel px-3 py-3 text-left whitespace-normal text-text coarse:h-auto"
       >
-        <IconTile aria-hidden>{thumbs.length ? <FileImage className="size-4" /> : <Pause className="size-4" />}</IconTile>
+        <IconTile aria-hidden>{thumbs.length ? <FileImage className="size-4" /> : <CircleHelp className="size-4" />}</IconTile>
         <span className="flex min-w-0 flex-1 flex-col gap-1.5">
           <span className="break-words">{q.text}</span>
           <span className="text-ui-sm text-muted">{facts(item)}</span>
           {thumbs.length > 0 && (
             <span aria-hidden className="flex gap-1.5">
               {thumbs.map((picture) => (
-                <span key={`${picture.packet_id}/${picture.artifact_id}`} className="h-12 min-w-0 flex-1 overflow-hidden @2xl:h-16 @2xl:w-32 @2xl:flex-none rounded-control border border-seam bg-canvas">
+                <span key={`${picture.packet_id}/${picture.artifact_id}`} className="h-12 min-w-0 flex-1 overflow-hidden @2xl:h-16 @2xl:w-32 @2xl:flex-none rounded-control border border-seam bg-soft">
                   <Picture runID={item.run_id} picture={picture} thumbnail />
                 </span>
               ))}
@@ -182,7 +183,7 @@ export function DecisionGroupCard({ group, onOpen, onward }: {
   const lead = waiting[0] && blocks(waiting[0].question!) ? waiting[0] : undefined
   const others = lead ? waiting.slice(1) : waiting
   return (
-    <li data-question={group.item.question!.id} tabIndex={-1} className="rounded-card outline-none focus-visible:ring-2 focus-visible:ring-accent" {...queued.item}>
+    <li data-question={group.item.question!.id} tabIndex={-1} className={cn(focusRing, 'rounded-card')} {...queued.item}>
       <RequestCard
         aria-label={`Decisions for ${group.item.title}`}
         className={listedRequest(queued.held)}
@@ -215,11 +216,11 @@ export function DecisionGroupCard({ group, onOpen, onward }: {
                   <Badge tone="needs-you"><CircleAlert aria-hidden />Blocks work</Badge>
                   <p className="text-title break-words text-text">{lead.question!.text}</p>
                   {lead.question!.in_person && <p className="flex items-center gap-1.5 text-ui-sm text-muted"><Lock aria-hidden className="size-4" />Only you can answer</p>}
-                  <Button className="h-11 px-3" onClick={() => onOpen(lead.question!.id)}>Review blocker<ArrowRight aria-hidden className="size-4" /></Button>
+                  <Button onClick={() => onOpen(lead.question!.id)}>Review blocker<ArrowRight aria-hidden /></Button>
                 </div>
               )}
               {others.length + receipts.length > 0 && (
-                <ul className="flex flex-col divide-y divide-seam overflow-hidden rounded-panel border border-seam bg-chrome">
+                <ul className="flex flex-col divide-y divide-seam overflow-hidden rounded-panel border border-seam">
                   {receipts.map((receipt) => <ReceiptRow key={receipt.item.question!.id} receipt={receipt} to={destinations.size > 1} />)}
                   {others.map((item) => <Row key={item.question!.id} item={item} onOpen={onOpen} />)}
                 </ul>

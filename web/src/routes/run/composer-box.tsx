@@ -352,7 +352,7 @@ export function SendActions({ pill, plain, steering, label, hint, description, d
     )
   }
   return (
-    <div className="ml-auto flex shrink-0 items-center gap-0.5">
+    <div className="wrap-from-end ml-auto min-w-0 items-center justify-start gap-0.5">
       {tools}
       {onCancel && <Button size="sm" variant="ghost" className="h-7.5" onClick={onCancel}>Cancel</Button>}
       {slot}

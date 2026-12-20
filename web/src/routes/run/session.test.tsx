@@ -2177,7 +2177,9 @@ describe('Enhanced multiplayer controls', () => {
     expect(api.runRoomDecide).toHaveBeenCalledWith({
       message_id: queued.id, decision: 'approve', control_session_id: session.header().control_session_id, control_generation: 5,
     })
-    expect(await chat.findByText('Sent')).toBeDefined()
+    // Agent mail in the same log carries its own delivery word.
+    const bubble = within(chat.getByText(queued.body).closest('[data-slot="message-row"]') as HTMLElement)
+    expect(await bubble.findByText('Sent')).toBeDefined()
     expect(chat.queryByRole('button', { name: 'Approve' })).toBeNull()
   })
 

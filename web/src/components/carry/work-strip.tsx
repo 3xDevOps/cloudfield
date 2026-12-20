@@ -1,7 +1,10 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { registerSlot, type RunSlotProps } from '@/components/slots'
-import { Copy, Sparkles } from '@/components/icons'
+import { Copy, Sparkles, TriangleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { IconTile } from '@/components/ui/icon-tile'
+import { toneClasses } from '@/components/ui/status-dot'
+import { Sep } from '@/components/ui/steps'
 import { api } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
 import { useIsMobile } from '@/lib/breakpoints'
@@ -58,7 +61,7 @@ function stripLine(carry: RunCarryState): StripLine | null {
   const mayMerge = Boolean(carry.lifted_at) && carry.mode === 'confined'
   // An unconfined sandbox holds the owner's GitHub login and merges with it.
   const login = Boolean(carry.unconfined)
-  const merges = login || mayMerge ? '' : ' · cannot merge'
+  const merges = login || mayMerge ? '' : ' / cannot merge'
   if (carry.still_carried) {
     return { state: 'This session started as a carried session and still runs as one.', rest: ' Its merges come to you as requests on Needs you.' }
   }
@@ -76,9 +79,9 @@ function stripLine(carry: RunCarryState): StripLine | null {
         return { state, rest: `: it answers nothing${merges}`, mayMerge, login, resumes: carry.paused_by.map((by) => resumeOf(carry, by)) }
       }
       if (mayMerge) return { state: 'Carried by your Assistant', rest: '', mayMerge }
-      if (carry.mode === 'confined') return { state: 'Carried by your Assistant', rest: ': answers routine questions and one-time permissions · cannot merge' }
+      if (carry.mode === 'confined') return { state: 'Carried by your Assistant', rest: ': answers routine questions and one-time permissions / cannot merge' }
       if (carry.mode === 'fallback') {
-        return { state: 'Carried by your Assistant', rest: `: answers only with this session's own default${merges}`, login, after: carry.reason ? ` · ${carry.reason}` : '' }
+        return { state: 'Carried by your Assistant', rest: `: answers only with this session's own default${merges}`, login, after: carry.reason ? ` / ${carry.reason}` : '' }
       }
   }
   return null
@@ -107,6 +110,12 @@ interface Action {
 }
 
 const lower = (label: string) => `${label.charAt(0).toLowerCase()}${label.slice(1)}`
+
+const slash = <> <Sep /> </>
+
+const slashed = (text: string) => text.split(' / ').map((part, index) => <Fragment key={index}>{index > 0 && slash}{part}</Fragment>)
+
+const warning = toneClasses('warning')
 
 /**
  * The work strip below a session's header: what the owner's Assistant does on the session's tree and the buttons that
@@ -166,33 +175,37 @@ export function WorkStrip({ run }: RunSlotProps) {
   // Let this one merge is never the last button, so a press meant for the row's end does not let a tree merge.
   const actions = unsure ? [] : merge ? [...marks.slice(0, 1), merge, ...marks.slice(1)] : marks
   return (
-    <div data-slot="work-strip" className={cn('border-b border-seam px-4 py-1 text-ui-sm', paused && 'bg-state-needs-you-soft')}>
-      <div className={cn('flex gap-1.5', mobile ? 'flex-col py-1' : 'items-center gap-3')}>
-        <p role="status" className="flex min-w-0 flex-1 items-start gap-1.5 text-muted">
-          <Sparkles aria-hidden className={cn('mt-0.5 size-3.5 shrink-0', paused ? 'text-state-needs-you' : 'text-text')} />
-          {unsure ? <span className="min-w-0">Not known until this session is read again</span> : (
-            <span className="min-w-0">
-              <span className={paused ? 'text-state-needs-you' : 'text-text'}>{line.state}</span>
-              {line.rest}
-              {line.login && <> · <span className="text-text">runs with your GitHub login</span></>}
-              {line.after}
-              {line.mayMerge && <> · <span className="text-state-needs-you">may merge</span></>}
-              {subsessions > 0 && ` · with ${subsessions} ${subsessions === 1 ? 'subsession' : 'subsessions'}`}
-              {line.resumes?.map(({ who, command }) => {
-                const copy = (
-                  <Button variant="quiet" size="sm" hint="Copy command" aria-label={`Copy ${command}`} className="max-w-full items-start whitespace-normal text-left" onClick={(event) => void copyText(command, event.currentTarget)}>
-                    <span className="min-w-0 break-words font-code">{command}</span>
-                    <Copy aria-hidden />
-                  </Button>
-                )
-                return stacked
-                  ? <span key={command} className="block">{who.charAt(0).toUpperCase()}{who.slice(1)} {copy}</span>
-                  : <span key={command}> · {who} {copy}</span>
-              })}
-            </span>
-          )}
-        </p>
-        <div className={cn('flex items-center gap-1.5', mobile ? 'flex-col items-stretch' : 'flex-wrap')}>
+    <div data-slot="work-strip" className={cn('border-b border-seam px-4 py-1.5 text-ui-sm', paused && 'bg-state-warning/(--tone-wash)')}>
+      <div className={cn('flex gap-2', mobile ? 'flex-col' : 'items-center gap-3')}>
+        <div className="flex min-w-0 flex-1 items-start gap-2">
+          <IconTile aria-hidden className={cn('size-5 rounded-chip [&_svg]:size-3', paused && `${warning.soft} ${warning.text} shadow-none`)}>
+            {paused ? <TriangleAlert /> : <Sparkles />}
+          </IconTile>
+          <p role="status" className="min-w-0 flex-1 py-0.5 text-muted">
+            {unsure ? 'Not known until this session is read again' : (
+              <>
+                <span className="font-medium text-text">{line.state}</span>
+                {slashed(line.rest)}
+                {line.login && <>{slash}<span className="text-text">runs with your GitHub login</span></>}
+                {line.after && slashed(line.after)}
+                {line.mayMerge && <>{slash}<span className="text-state-warning">may merge</span></>}
+                {subsessions > 0 && <>{slash}{`with ${subsessions} ${subsessions === 1 ? 'subsession' : 'subsessions'}`}</>}
+                {line.resumes?.map(({ who, command }) => {
+                  const copy = (
+                    <Button variant="quiet" size="sm" hint="Copy command" aria-label={`Copy ${command}`} className="max-w-full items-start whitespace-normal text-left text-text" onClick={(event) => void copyText(command, event.currentTarget)}>
+                      <span className="min-w-0 rounded-chip bg-soft px-1 font-code break-words">{command}</span>
+                      <Copy aria-hidden />
+                    </Button>
+                  )
+                  return stacked
+                    ? <span key={command} className="block">{who.charAt(0).toUpperCase()}{who.slice(1)} {copy}</span>
+                    : <span key={command}>{slash}{who} {copy}</span>
+                })}
+              </>
+            )}
+          </p>
+        </div>
+        <div className={cn('flex items-center gap-2', mobile ? 'flex-col items-stretch' : 'flex-wrap')}>
           {unsure && <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={readAgain}>Read again</Button>}
           {actions.map((a) => (
             <Button key={a.label} type="button" size="sm" variant="secondary" disabled={busy || (a.mark && Boolean(carry.locked)) || (a.lift && carry.no_device)}
@@ -202,9 +215,9 @@ export function WorkStrip({ run }: RunSlotProps) {
           ))}
         </div>
       </div>
-      {carry.ordinary && !unsure && <p className="max-w-[68ch] pl-5 text-ui-sm text-muted">Until its next start it runs with your GitHub login and your Assistant answers only with this session's own default; from its next start it runs in a restricted sandbox and cannot merge until you allow it.</p>}
-      {carry.locked && !unsure && <p className="text-ui-sm text-muted">{carry.locked}</p>}
-      {error && <p role="alert" className="break-words text-ui-sm text-state-failed">{error}</p>}
+      {carry.ordinary && !unsure && <p className="max-w-[68ch] pl-7 text-ui-sm text-muted">Until its next start it runs with your GitHub login and your Assistant answers only with this session's own default; from its next start it runs in a restricted sandbox and cannot merge until you allow it.</p>}
+      {carry.locked && !unsure && <p className="pl-7 text-ui-sm text-muted">{carry.locked}</p>}
+      {error && <p role="alert" className="pl-7 break-words text-ui-sm text-state-failed">{error}</p>}
     </div>
   )
 }

@@ -192,7 +192,7 @@ export function AssistantComposer({ textarea, running, dock }: {
               void send()
             }}
           />
-          <div className="flex min-w-0 items-center justify-end gap-0.5">
+          <div className="wrap-from-end min-w-0 items-center justify-start gap-0.5">
             <DictationButton textarea={textarea} onInsert={setDraft} />
             {running && (
               <Button size="sm" variant="secondary" className="mx-1" disabled={stopping} onClick={() => void stop()}>

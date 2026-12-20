@@ -77,7 +77,7 @@ export function Picture({ runID, picture, name, className, thumbnail = false, cr
   if (picture.expired) {
     if (thumbnail) {
       return (
-        <span aria-hidden data-expired className={cn('flex size-full items-center justify-center gap-1 bg-chrome text-ui-sm text-muted', className)}>
+        <span aria-hidden data-expired className={cn('flex size-full items-center justify-center gap-1 bg-soft text-ui-sm text-muted', className)}>
           <FileImage className="size-3.5 shrink-0" />
           Expired
         </span>
@@ -100,7 +100,7 @@ export function Picture({ runID, picture, name, className, thumbnail = false, cr
       </>
     )
   }
-  if (thumbnail) return <span aria-hidden className={cn('block size-full bg-chrome', className)} />
+  if (thumbnail) return <span aria-hidden className={cn('block size-full bg-soft', className)} />
   return (
     <div className={cn('flex size-full flex-col items-center justify-center gap-2 p-4 text-center text-ui-sm text-muted', className)}>
       {loaded === null ? (
@@ -110,7 +110,7 @@ export function Picture({ runID, picture, name, className, thumbnail = false, cr
           <FileImage aria-hidden className="size-4" />
           <p className="text-text">{loaded.denied ? 'You can’t view this picture.' : 'Could not load this picture'}</p>
           <p className={crop ? 'wrap-anywhere' : 'break-words'}>{loaded.error}</p>
-          {!loaded.denied && <Button size="sm" variant="secondary" className="h-11 px-3" onClick={retry}>Retry</Button>}
+          {!loaded.denied && <Button size="sm" variant="secondary" onClick={retry}>Retry</Button>}
         </>
       )}
     </div>

@@ -80,7 +80,7 @@ A control nobody can see is a control nobody uses.
 | --- | --- |
 | Focus | `focusRing`, following the button's radius. |
 | Pressed | Scales to `--scale-press`; `primary` also takes `bg-action-pressed`. |
-| Busy | `busy`: the label stays and a 14px `Spinner` takes the leading icon's place, so the width stays too; without one, a trailing keycap gives its place and keeps its width under the spinner, and a button with neither gets the spinner before its label. The button keeps its look, sets `aria-busy` and ignores further clicks. |
+| Busy | `busy`: the label stays and a 14px `Spinner` takes the leading icon's place, so the width stays too; without one, a trailing keycap gives its place and keeps its width under the spinner, and a button with neither gets the spinner before its label. The button keeps its look, sets `aria-busy` and `aria-disabled`, so it reads as unavailable, and ignores further clicks. |
 | Disabled | Every variant fades to `--opacity-muted`, with no hover or press; its tooltip says why ([Every control](#every-control)). |
 | Confirmed | A button that reports its result in place keeps its width: Copy branch name becomes Copied with a `text-state-done` check, swapped through `TextSwap` and `IconSwap` ([motion.md](motion.md#content-swap)). `CopyButton` does this for 1.4s and shows no toast: with words as its `children` it is a text button that keeps the width of the longer of its words and Copied; without, a 24px ghost icon button named by `label`. |
 
@@ -268,8 +268,8 @@ the choice:
 `Kbd` (`kbd.tsx`): 18px tall, at least 17px wide, 4px side padding plus 1px at the bottom for the key's edge,
 `rounded-chip`, `bg-soft`, `text-ui-xs` `text-muted`, `shadow-keycap` (a 1px ring and a 2px bottom edge in
 `currentColor`). On a `primary` button it takes the button's text colour, so the edge still shows. A chord is one cap.
-A sequence is one cap per key with the word "then" between them; alternatives take "or". Both words are `text-ui-xs`
-`text-muted`, 4px from the caps.
+A sequence is one cap per key with the word "then" between them; alternatives take "or" and a range "to" (`Ctrl+1`
+to `9`). The words are `text-ui-xs` `text-muted`, 4px from the caps.
 
 | Shortcut | Mac | Windows, Linux |
 | --- | --- | --- |
