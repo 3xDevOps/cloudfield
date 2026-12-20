@@ -8,13 +8,15 @@ import { AgentSetup } from '@/components/agents/agent-setup'
 import { GitHubConnection } from '@/components/github-connection'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { Code } from '@/components/ui/code'
+import { ChevronRight, Plus } from '@/components/icons'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { Api } from '@/lib/api'
 import { useDelayed } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import type { GitHubConnectResult } from '@/lib/types'
 import { useAgentList } from '@/routes/agents/use-agents'
-import { actionRow, Step } from '@/routes/onboarding/layout'
+import { actionRow, Step, SubStepCrumb } from '@/routes/onboarding/layout'
 import { GitHubConnect, githubSubStep } from '@/routes/onboarding/github-connect'
 import { useStore } from '@/store'
 import { rememberChoice } from '@/store/launch-defaults'
@@ -65,8 +67,10 @@ export function AgentStep({
   }, [dialogOpen, reload])
 
   if (setup) {
+    const name = setup === githubSubStep ? 'Connect GitHub' : setup === addAgentSubStep ? 'Add agent' : settingUp?.display_name || settingUp?.name
     return (
-      <section aria-label="Agent" className="flex min-w-0 flex-col gap-5">
+      <section aria-label="Agent" className="flex min-w-0 flex-col gap-6">
+        <SubStepCrumb step="Agent" name={name} onBack={() => onSetup('')} />
         {setup === githubSubStep ? (
           isAdmin ? <GitHubConnection client={client} /> : <GitHubConnect client={client} caps={caps} onConnected={setGithub} onClose={() => onSetup('')} />
         ) : setup === addAgentSubStep ? (
@@ -76,7 +80,7 @@ export function AgentStep({
         ) : (
           <div className="h-20"><Skeleton className="size-full" /></div>
         )}
-        <div className={cn(actionRow, 'max-sm:static')}>{back}</div>
+        <div className={cn(actionRow, 'justify-start max-sm:static')}>{back}</div>
       </section>
     )
   }
@@ -86,22 +90,27 @@ export function AgentStep({
     <Step
       label="Agent"
       title="Set up an agent"
-      lead="An agent is the coding CLI a session starts, such as Claude Code or Codex. Set one up once and every workspace can use it."
+      lead="An agent is the coding CLI a session runs. Set one up once for every workspace."
       actions={
         <>
-          {installed ? <Button onClick={() => onNext(false)}>Continue</Button> : <Button variant="secondary" onClick={() => onNext(true)}>Skip for now</Button>}
           {back}
+          {/* One button that turns into Continue once an agent is ready, so a click landing as the list loads still moves on. */}
+          {installed ? <Button onClick={() => onNext(false)}>Continue<ChevronRight aria-hidden /></Button> : <Button variant="secondary" onClick={() => onNext(true)}>Skip for now</Button>}
         </>
       }
     >
-      {loading && <div className="h-28"><Skeleton className="size-full" /></div>}
+      {loading && (
+        <div aria-hidden className="flex flex-col gap-2">
+          {[0, 1].map((n) => <Skeleton key={n} className="h-14 rounded-card" />)}
+        </div>
+      )}
       {error && (
         <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={reload}>Retry agents</Button>}>
           {error}
         </Callout>
       )}
       {agents && (
-        <div className="flex min-w-0 flex-col items-start gap-2">
+        <div className="flex min-w-0 flex-col items-start gap-3">
           {agents.length > 0 && (
             <div className="self-stretch">
               <AgentList
@@ -120,14 +129,15 @@ export function AgentStep({
             </div>
           )}
           {caps.hasMethod('agent.register') && (
-            <Button size="sm" variant="ghost" onClick={() => onSetup(addAgentSubStep)}>
+            <Button size="sm" variant="secondary" onClick={() => onSetup(addAgentSubStep)}>
+              <Plus aria-hidden />
               Add agent…
             </Button>
           )}
           {!canInstall && (
-            <p className="text-ui-sm text-muted">
-              This gateway cannot install agents; run <code className="font-code">{cli} agent add</code> from a terminal instead.
-            </p>
+            <Callout tone="neutral" title="This gateway cannot install agents.">
+              Run <Code>{cli} agent add</Code> from a terminal instead.
+            </Callout>
           )}
         </div>
       )}

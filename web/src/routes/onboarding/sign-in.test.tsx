@@ -57,6 +57,9 @@ function handOver(kind: 'join' | 'claim', link: string) {
   window.history.replaceState(null, '', `/?token=t#${kind}=${encodeURIComponent(link)}`)
 }
 
+/** The one-time code, drawn one character per slot. */
+const shownCode = (_: string, el: Element | null) => el?.getAttribute('data-slot') === 'device-code' && el.textContent === 'WDJB-MJHT'
+
 async function row(name: string) {
   return (await within(await screen.findByRole('list', { name: 'Your servers' })).findByText(name)).closest('li')!
 }
@@ -114,7 +117,7 @@ describe('the first screen, signed out', () => {
     signInButton.focus()
     fireEvent.click(signInButton)
 
-    expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
+    expect(await screen.findByText(shownCode)).toBeDefined()
     expect(open).toHaveBeenLastCalledWith(pending.verification_uri, '_blank', 'noopener,noreferrer')
     expect(screen.getByText('Enter this code in your browser.')).toBeDefined()
     expect(screen.getByRole('status')).toBe(status)
@@ -133,7 +136,7 @@ describe('the first screen, signed out', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Your servers' })).toBeDefined()
     expect(screen.getByText((_, el) => el?.tagName === 'SPAN' && el.textContent === 'Signed in as @octocat')).toBeDefined()
-    expect((await row('build-box')).textContent).toContain('Admin · Online')
+    expect((await row('build-box')).textContent).toContain('Admin / Online')
     expect(client.localEdgeServers).toHaveBeenCalledWith(edge)
   })
 
@@ -151,7 +154,7 @@ describe('the first screen, signed out', () => {
     render(<SignInScreen client={client} />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }))
-    expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
+    expect(await screen.findByText(shownCode)).toBeDefined()
     await vi.advanceTimersByTimeAsync(2000)
 
     expect((await screen.findByRole('alert')).textContent).toBe('Sign-in did not finish. Sign-in was replaced by another window. Try again.')
@@ -176,12 +179,12 @@ describe('the first screen, signed out', () => {
 
     const signInButton = await screen.findByRole('button', { name: 'Sign in with GitHub' })
     expect(document.activeElement).toBe(signInButton)
-    expect(screen.queryByText('WDJB-MJHT')).toBeNull()
+    expect(screen.queryByText(shownCode)).toBeNull()
     expect(client.localEdgeLoginCancel).toHaveBeenCalledWith(edge)
     view.unmount()
     render(<SignInScreen client={client} />)
     expect(await screen.findByRole('button', { name: 'Sign in with GitHub' })).toBeDefined()
-    expect(screen.queryByText('WDJB-MJHT')).toBeNull()
+    expect(screen.queryByText(shownCode)).toBeNull()
   })
 
   it('resumes a sign-in still pending', async () => {
@@ -189,7 +192,7 @@ describe('the first screen, signed out', () => {
     const client = fakeApi({ localEdgeStatus: vi.fn(async () => ({ edges: [], login: pending })) })
     render(<SignInScreen client={client} />)
 
-    expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
+    expect(await screen.findByText(shownCode)).toBeDefined()
     expect(client.localEdgeLogin).not.toHaveBeenCalled()
   })
 
@@ -247,18 +250,15 @@ describe('the servers an account reaches', () => {
     openButton.focus()
     fireEvent.click(openButton)
     const check = within(screen.getByRole('region', { name: 'Check build-box' }))
-    expect(
-      check.getByText(
-        'Anyone can name a server build-box; its ID proves which one it is. Ask the person who runs it to read you the ID their server shows, and open it only if it matches:',
-      ),
-    ).toBeDefined()
+    expect(check.getByText('Anyone can name a server build-box; its ID proves which one it is.')).toBeDefined()
+    expect(check.getByText('Ask the person who runs it to read you the ID their server shows, and open it only if it matches. They run:')).toBeDefined()
     expect(check.queryByText(/Have an invite link/)).toBeNull()
     expect(check.getByText(serverID)).toBeDefined()
     expect(check.getByRole('button', { name: 'Copy server ID' })).toBeDefined()
     // A server older than v0.8.7 has only aether-server, and this client still reaches it.
     expect(check.getByRole('button', { name: 'Copy sudo aether-server edge status' })).toBeDefined()
     expect(document.activeElement).toBe(check.getByRole('button', { name: 'Trust and open' }))
-    expect((await row('old-box')).textContent).toContain('Viewer · Offline')
+    expect((await row('old-box')).textContent).toContain('Viewer / Offline')
     expect(within(await row('old-box')).getByText('old-box').className).toContain('text-muted')
     expect(within(await row('build-box')).getByText('build-box').className).toContain('text-text')
     expect(client.localEdgeLink).not.toHaveBeenCalled()
@@ -285,16 +285,13 @@ describe('the servers an account reaches', () => {
 
     const item = within(await row('team-box'))
     expect(item.getByText('Invited as viewer')).toBeDefined()
-    expect(within(await row('build-box')).getByText('Admin · Online')).toBeDefined()
+    expect(within(await row('build-box')).getByText('Admin / Online')).toBeDefined()
     // The invitation comes first, before the servers the account already reaches.
     expect(within(screen.getByRole('list', { name: 'Your servers' })).getAllByRole('listitem')[0]).toBe(await row('team-box'))
     fireEvent.click(item.getByRole('button', { name: 'Join team-box' }))
     const check = within(screen.getByRole('region', { name: 'Check team-box' }))
-    expect(
-      check.getByText(
-        'Anyone can name a server team-box; its ID proves which one it is. Ask the person who runs it to read you the ID their server shows, and join only if it matches:',
-      ),
-    ).toBeDefined()
+    expect(check.getByText('Anyone can name a server team-box; its ID proves which one it is.')).toBeDefined()
+    expect(check.getByText('Ask the person who runs it to read you the ID their server shows, and join only if it matches. They run:')).toBeDefined()
     expect(check.getByText('Have an invite link from them? Paste it below instead; it skips this check.')).toBeDefined()
     expect(check.getByText(invited.id)).toBeDefined()
     expect(client.localEdgeLink).not.toHaveBeenCalled()
@@ -356,7 +353,7 @@ describe('the servers an account reaches', () => {
       expect(screen.getByText(command).className).not.toContain('pre-wrap')
       expect(screen.getByRole('button', { name: `Copy ${command}` })).toBeDefined()
     }
-    expect(screen.getByText(/Run the command under “Start the server here” in the setup output\. Then paste the claim link above\./)).toBeDefined()
+    expect(screen.getByText(/Run the command under “Start the server here” in the setup output, then paste the claim link above\./)).toBeDefined()
     const field = screen.getByRole('textbox', { name: 'Have a link to a server?' })
     expect(field.getAttribute('placeholder')).toBe('Paste an invite or claim link')
     expect(field.className).toContain('placeholder:font-sans')
@@ -393,7 +390,7 @@ describe('the servers an account reaches', () => {
 
     await paste(claimLink)
 
-    expect((await row('Your new server')).textContent).toContain('Claim link · makes @octocat its admin')
+    expect((await row('Your new server')).textContent).toContain('Claim link / Makes @octocat its admin')
     expect(screen.queryByText(/No servers yet/)).toBeNull()
     // The claim row is what to use next, so the setup steps fold away.
     expect(screen.getByRole('button', { name: 'Set up your own server' }).getAttribute('aria-expanded')).toBe('false')
@@ -414,7 +411,7 @@ describe('the servers an account reaches', () => {
     await paste(joinLink)
 
     // The link's row names the server by its ID until the list arrives.
-    expect((await row('build-box')).textContent).toContain('Admin · Invite link')
+    expect((await row('build-box')).textContent).toContain('Admin / Invite link')
     expect(within(screen.getByRole('list', { name: 'Your servers' })).getAllByText('build-box')).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: 'Join build-box' }))
     await vi.waitFor(() => expect(useStore.getState().connectionEpoch).toBe(1))
@@ -452,7 +449,7 @@ describe('the servers an account reaches', () => {
     expect(await screen.findByText('Sign in with GitHub to claim your new server. You become its admin.')).toBeDefined()
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }))
     expect(client.localEdgeLogin).toHaveBeenCalledWith(custom)
-    await screen.findByText('WDJB-MJHT')
+    await screen.findByText(shownCode)
     confirmed = true
     await vi.advanceTimersByTimeAsync(2000)
     fireEvent.click(await screen.findByRole('button', { name: 'Claim' }, { timeout: 4000 }))
@@ -516,7 +513,7 @@ describe('a link handed over by the OS', () => {
     expect(await screen.findByText('Sign in with the GitHub account your invitation names to join its server.')).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'Sign in with GitHub' }))
     expect(client.localEdgeLogin).toHaveBeenCalledWith(edge)
-    await screen.findByText('WDJB-MJHT')
+    await screen.findByText(shownCode)
     await vi.advanceTimersByTimeAsync(2000)
 
     expect(await screen.findByRole('button', { name: 'Join build-box' }, { timeout: 4000 })).toBeDefined()
@@ -563,7 +560,7 @@ describe('a link handed over by the OS', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sign in with another account' }))
 
     expect(client.localEdgeLogin).toHaveBeenCalledWith(edge)
-    expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
+    expect(await screen.findByText(shownCode)).toBeDefined()
   })
 
   it('goes back to signing in, saying why, when the saved sign-in was revoked', async () => {

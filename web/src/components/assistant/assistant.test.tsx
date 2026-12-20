@@ -1,6 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { Step } from '@/routes/onboarding/layout'
 import { AppShell } from '@/components/shell/app-shell'
 import type * as apiModule from '@/lib/api'
 import { ApiError, api, type ApiErrorData } from '@/lib/api'
@@ -210,9 +209,10 @@ describe('entry points', () => {
     expect(await panel()).toBeDefined()
   })
 
-  it('offers the Assistant on an onboarding step, and closing it returns focus to the offer', async () => {
-    render(<><Step label="Agent" title="Set up an agent" /><AppShell /></>)
-    const offer = screen.getByRole('button', { name: 'Ask the Assistant (optional)' })
+  it('offers the Assistant in the onboarding toolbar, and closing it returns focus to the offer', async () => {
+    useStore.setState({ route: { name: 'onboarding', params: {} } })
+    render(<AppShell />)
+    const offer = await screen.findByRole('button', { name: 'Ask the Assistant' })
     await userEvent.click(offer)
     await userEvent.click(within(await panel()).getByRole('button', { name: 'Close assistant' }))
     await waitFor(() => expect(document.activeElement).toBe(offer))
@@ -231,7 +231,7 @@ describe('entry points', () => {
     vi.mocked(api.assistantStatus).mockResolvedValue(useStore.getState().assistantStatus!)
     render(<AppShell />)
     const step = await screen.findByRole('region', { name: 'First session' })
-    await userEvent.click(within(step).getByRole('button', { name: 'Ask the Assistant (optional)' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Ask the Assistant' }))
     await userEvent.click(within(await panel()).getByRole('button', { name: 'Close assistant' }))
     expect(screen.getByRole('region', { name: 'First session' })).toBe(step)
     expect(within(step).getByRole('textbox', { name: 'Task' })).toHaveProperty('value', 'Fix the flaky login test')

@@ -489,14 +489,20 @@ Many small choices, grouped by whose they are: You, This computer, Server.
 
 From sign-in to a first session.
 
-- **Outside the app:** sign-in, server choice and every blocking state share one whole-window frame: a 52px top bar
-  (mark, name, version) and a centred column.
-- **Sign in** with GitHub; a device code shows in read-only slots with Copy code; a trust check shows the server ID
-  before Trust and join. Cannot reach the server marks the failing hop, with Retry connection and the raw error; Update
-  required shows both versions, Update now and the terminal command.
-- **Wizard,** after a Welcome screen shown once per person: a step bar (Repository, Agent, First session), each segment
-  with a result line from real state and clickable once reached. Footer: Back, Continue (its tooltip says why it is
-  off); Skip for now on Agent. The last step: a summary with Edit per row, the task, suggestions, **Launch**.
+- **Outside the app:** sign-in, server choice and every blocking state share the
+  [frame outside the app](layout.md#outside-the-app).
+- **Sign in** with GitHub; the device code shows one character per slot, inline boxes that select and copy as one
+  string, with **Copy code** and **Open sign-in page**. Your servers lists each server with its role and state, tagged Invited or Current; a trust check shows the server ID
+  before **Trust and join**. Cannot reach the server names what failed, with **Retry connection**, other saved servers
+  and the raw error; Update required gives the server's words, **Update now** and the terminal command.
+- **Wizard:** a step bar (Repository, Agent, First session) with a [result line](surfaces.md#steps) under each step,
+  clickable once reached. Each step has its title in `text-page-title`, one lead line, the body, and a sticky footer:
+  Go to board at the start of First session, then Back, then the step's main action, whose tooltip says why when it
+  cannot act. On Agent the main action is Skip for now until an agent is ready, then Continue. A sub-screen (an
+  agent's set-up, Add agent, Connect GitHub) shows the crumb "Agent / Claude Code" over it. **Ask the Assistant**
+  sits in the toolbar.
+- **Server too old:** a Needs you [banner](surfaces.md#banners-and-callouts) under the top bar with the update command
+  and **Continue anyway**, remembered per pair of versions.
 - **Splash:** the [launch splash](motion.md#launch-splash) lands on the sign-in screen; a failed script shows Reload.
 
 ## The Assistant

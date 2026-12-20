@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Minus } from '@/components/icons'
+import { useShallow } from 'zustand/react/shallow'
+import { useAssistantAvailable } from '@/components/assistant/button'
+import { ChevronLeft, Sparkles } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { FadeStrip } from '@/components/ui/fade-strip'
+import { StepIndicator } from '@/components/ui/step-indicator'
 import { ViewHeader } from '@/components/view-header'
 import { api, type Api } from '@/lib/api'
-import { cn } from '@/lib/utils'
+import { useIsMobile } from '@/lib/breakpoints'
+import type { Workspace } from '@/lib/types'
 import { AgentStep } from '@/routes/onboarding/agent-step'
 import { FirstRunStep } from '@/routes/onboarding/first-run-step'
 import { RepositoryStep } from '@/routes/onboarding/repository-step'
@@ -12,44 +17,17 @@ import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 import { onboardingStepIndex, onboardingSteps } from '@/store/ui'
 
-function StepChips({ current, furthest, skipped, onJump }: { current: number; furthest: number; skipped: number; onJump: (step: number) => void }) {
-  const list = useRef<HTMLOListElement>(null)
-  useEffect(() => {
-    list.current?.querySelector('[aria-current="step"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [current])
-  return (
-    <ol ref={list} aria-label="Steps" className="flex min-w-0 items-center gap-1 overflow-x-auto max-sm:gap-0.5">
-      {onboardingSteps.map((label, i) => {
-        const number = i + 1
-        const here = i === current
-        const reached = i <= furthest
-        return (
-          <li key={label} aria-current={here ? 'step' : undefined} className="flex shrink-0 items-center gap-1">
-            {i > 0 && <span aria-hidden className="h-px w-3 bg-seam max-sm:w-1.5" />}
-            {!here && reached ? (
-              <Button size="sm" variant="ghost" aria-label={`${number}. ${label}, ${i === skipped ? 'skipped' : 'visited'} - go to this step`} onClick={() => onJump(i)}>
-                {i === skipped ? <Minus className="text-muted" /> : <Check className="text-state-done" />}
-                {label}
-              </Button>
-            ) : (
-              <span className={cn('flex h-6 items-center gap-1.5 px-2 text-ui-sm coarse:h-11', here ? 'font-medium text-text' : 'text-muted')}>
-                <span
-                  aria-hidden
-                  className={cn(
-                    'grid size-4 place-items-center rounded-full text-ui-xs tabular-nums',
-                    here ? 'bg-accent text-on-accent' : 'border border-seam',
-                  )}
-                >
-                  {number}
-                </span>
-                <span>{label}</span>
-              </span>
-            )}
-          </li>
-        )
-      })}
-    </ol>
-  )
+/** What each step found, from what the store already holds. */
+function useResults(current: number, furthest: number, skipped: boolean, workspace: Workspace | null): string[] {
+  const ready = useStore(useShallow((s) => (s.agentList?.identity === s.identityKey ? s.agentList.agents : []).filter((agent) => agent.installed === true).map((agent) => agent.display_name || agent.name)))
+  return onboardingSteps.map((step, i) => {
+    if (i === current) return 'In progress'
+    if (i > furthest) return 'Not started'
+    if (step === 'Repository') return workspace ? `${workspace.name} on ${workspace.base_branch}` : 'Done'
+    if (step === 'Agent' && skipped) return 'Skipped'
+    if (step === 'Agent' && ready.length > 0) return ready.length === 1 ? `${ready[0]} ready` : `${ready.length} agents ready`
+    return i < current ? 'Done' : 'Not started'
+  })
 }
 
 export function OnboardingRoute({ client = api }: RouteProps & { client?: Api }) {
@@ -78,18 +56,45 @@ export function OnboardingRoute({ client = api }: RouteProps & { client?: Api })
   const back =
     currentStep > 0 || subStep ? (
       <Button variant="secondary" onClick={() => (subStep ? setSubStep('') : setStep(currentStep - 1))}>
+        <ChevronLeft aria-hidden />
         Back
       </Button>
     ) : null
+  // A phone has its Assistant tab.
+  const assistant = useAssistantAvailable()
+  const mobile = useIsMobile()
+  const results = useResults(currentStep, furthest, agentSkipped, workspace)
+  const bar = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    bar.current?.querySelector('[aria-current="step"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [currentStep, results.join('|')])
 
   return (
     <div className="flex h-full min-w-0 flex-col">
       <ViewHeader
         title="Onboarding"
-        titleAdornment={<StepChips current={currentStep} furthest={furthest} skipped={agentSkipped ? onboardingStepIndex('Agent') : -1} onJump={setStep} />}
+        actions={assistant && !mobile && (
+          <Button size="sm" variant="ghost" onClick={() => useStore.getState().setAssistantOpen(true)}>
+            <Sparkles aria-hidden />
+            Ask the Assistant
+          </Button>
+        )}
       />
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col px-4 pt-6 sm:px-6">
+      <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+        <div className="mx-auto flex w-full max-w-180 min-w-0 flex-col gap-9 px-4 pt-8 sm:px-6">
+          <div ref={bar} className="-mx-1.5 flex min-w-0">
+            <FadeStrip className="scroll-px-5.5 px-1.5 py-1">
+              <StepIndicator
+                steps={[...onboardingSteps]}
+                current={currentStep}
+                reached={furthest}
+                skipped={agentSkipped ? onboardingStepIndex('Agent') : undefined}
+                results={results}
+                onJump={setStep}
+                className="w-max"
+              />
+            </FadeStrip>
+          </div>
           {current === 'Repository' && (
             <RepositoryStep
               client={client}

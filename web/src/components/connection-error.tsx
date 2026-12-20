@@ -1,14 +1,19 @@
 import { useState, type ReactNode } from 'react'
-import { CircleAlert, CloudOff, Hourglass, KeyRound, LoaderCircle, LogIn, Plus, RefreshCw, ServerOff, ShieldOff, Unplug, WifiOff } from '@/components/icons'
+import { CircleAlert, CloudOff, Hourglass, KeyRound, LogIn, Plus, RefreshCw, Server, ServerOff, ShieldOff, Unplug, WifiOff } from '@/components/icons'
+import { OutsideFrame } from '@/components/shell/outside-frame'
 import { Button } from '@/components/ui/button'
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
+import { Code } from '@/components/ui/code'
+import { IconTile } from '@/components/ui/icon-tile'
+import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { api, type Api } from '@/lib/api'
 import { edgeHost, message } from '@/lib/format'
 import { savedServers, switchServer } from '@/lib/saved-servers'
+import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { useCapability, useCommandName } from '@/store/hooks'
 import type { UnreachableKind } from '@/store/server'
@@ -38,11 +43,7 @@ type ErrorCopy = {
 
 /** A command the user is told to run, styled so it reads as one. */
 function Cmd({ children }: { children: string }) {
-  return (
-    <code className="inline-flex rounded-chip border border-seam/70 bg-chrome px-1.5 py-0.5 font-code text-ui-sm text-text">
-      {children}
-    </code>
-  )
+  return <Code className="select-text">{children}</Code>
 }
 
 /**
@@ -324,91 +325,89 @@ export function ConnectionError({ kind, dead, error, edge, serverID, retired, on
   const Icon = content.icon
 
   return (
-    <main className="flex h-full min-h-0 min-w-0 overflow-y-auto bg-canvas p-3 sm:p-4">
+    <OutsideFrame>
       <section
         role="alert"
         aria-labelledby="connection-error-title"
         aria-describedby="connection-error-description"
-        className="m-auto grid min-w-0 w-full max-w-[720px] overflow-hidden border border-seam bg-canvas"
+        className="mx-auto flex w-full max-w-160 min-w-0 flex-col items-start gap-6 px-6 pt-[10vh] pb-12"
       >
-        <header className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-3 border-b border-seam bg-chrome px-3 py-3 sm:px-4">
-          <div className="grid size-7 shrink-0 place-items-center rounded-control bg-state-needs-you/15 text-state-needs-you">
-            <Icon className="size-4" aria-hidden />
-          </div>
-          <div className="min-w-0">
-            <p className="mb-0.5 text-ui-sm font-medium text-muted">{content.eyebrow}</p>
-            <h1 id="connection-error-title" className="text-title leading-5">
-              {content.title}
-            </h1>
-            {current && others.length > 0 && (
-              <p className="mt-0.5 truncate text-ui-sm text-muted">{current.addr ? `${current.label} · ${current.addr}` : current.label}</p>
-            )}
-          </div>
+        <header className="flex min-w-0 flex-col items-start gap-1.5">
+          <IconTile className={cn('mb-2.5 size-8 shadow-none [&_svg]:size-4', kind === 'signed-out' ? 'bg-state-needs-you-soft text-state-needs-you' : 'bg-state-failed-soft text-state-failed')}>
+            <Icon aria-hidden />
+          </IconTile>
+          <p className="text-ui-sm text-muted">{content.eyebrow}</p>
+          <h1 id="connection-error-title" className="text-page-title">
+            {content.title}
+          </h1>
+          {current && others.length > 0 && (
+            <p className="max-w-full truncate text-ui-sm text-muted">{current.addr ? `${current.label} at ${current.addr}` : current.label}</p>
+          )}
         </header>
 
-        <div className="min-w-0 space-y-3 px-3 py-3 sm:px-4">
-          <p id="connection-error-description" className="max-w-[68ch] text-ui leading-5 text-muted">
-            {content.description}
-          </p>
+        <p id="connection-error-description" className="max-w-145 text-ui text-muted">
+          {content.description}
+        </p>
 
-          {content.action && (
-            <div>
-              <Button type="button" size="sm" variant={content.quietAction ? 'secondary' : 'primary'} disabled={switching !== null} onClick={onRetry}>
-                <RefreshCw aria-hidden />
-                {content.action}
-              </Button>
-            </div>
-          )}
+        {content.action && (
+          <Button type="button" variant={content.quietAction ? 'secondary' : 'primary'} disabled={switching !== null} onClick={onRetry}>
+            <RefreshCw aria-hidden />
+            {content.action}
+          </Button>
+        )}
 
-          {(others.length > 0 || canLink) && (
-            <div className="min-w-0 border-t border-seam pt-3">
-              <h2 className="text-ui font-medium">Use another server</h2>
-              {others.length > 0 && (
-                <ul aria-label="Other saved servers" className="flex min-w-0 flex-col">
-                  {others.map((server) => (
-                    <li key={server.name} className="flex min-h-8 min-w-0 items-center gap-2 text-ui">
-                      <span className="shrink-0">{server.label}</span>
-                      <span className="min-w-0 flex-1 truncate text-muted">{server.addr}</span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        className="shrink-0"
-                        aria-label={`Switch to ${server.label}`}
-                        disabled={switching !== null}
-                        onClick={() => void switchTo(server.name)}
-                      >
-                        {switching === server.name && <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />}
-                        {switching === server.name ? 'Switching…' : 'Switch'}
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {switchError && <p role="alert" className="whitespace-pre-wrap break-words text-ui-sm text-state-failed select-text">{switchError}</p>}
-              {canLink && (
-                <Button type="button" size="sm" variant={others.length > 0 ? 'ghost' : 'secondary'} className={others.length > 0 ? '-ml-2' : 'mt-2'} disabled={switching !== null} onClick={() => navigate('onboarding', { link: 'another' })}>
+        {(others.length > 0 || canLink) && (
+          <section aria-labelledby="connection-error-servers" className="flex w-full min-w-0 flex-col gap-3">
+            <h2 id="connection-error-servers" className="text-title">Use another server</h2>
+            {others.length > 0 && (
+              <InsetList aria-label="Other saved servers">
+                {others.map((server) => (
+                  <InsetListItem key={server.name}>
+                    <IconTile aria-hidden className="size-6 rounded-control-sm [&_svg]:size-3.5"><Server /></IconTile>
+                    <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+                      <span className="min-w-0 truncate font-medium">{server.label}</span>
+                      <span className="min-w-0 truncate text-ui-sm text-muted">{server.addr}</span>
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      aria-label={`Switch to ${server.label}`}
+                      busy={switching === server.name}
+                      disabled={switching !== null && switching !== server.name}
+                      onClick={() => void switchTo(server.name)}
+                    >
+                      {switching === server.name ? 'Switching…' : 'Switch'}
+                    </Button>
+                  </InsetListItem>
+                ))}
+              </InsetList>
+            )}
+            {switchError && <p role="alert" className="whitespace-pre-wrap break-words text-ui-sm text-state-failed select-text">{switchError}</p>}
+            {canLink && (
+              <div>
+                <Button type="button" size="sm" variant={others.length > 0 ? 'ghost' : 'secondary'} disabled={switching !== null} onClick={() => navigate('onboarding', { link: 'another' })}>
                   <Plus aria-hidden />
                   Link another server
                 </Button>
-              )}
-            </div>
-          )}
+              </div>
+            )}
+          </section>
+        )}
 
-          {/* Keep the exact raw failure visible and selectable. The bounded
-              block owns its scroll so it cannot push retry out of reach. */}
-          {error && (
-            <Collapsible defaultOpen className="min-w-0 border border-seam bg-canvas text-ui-sm">
-              <CollapsibleTrigger className="px-2 text-muted hover:text-text">
-                Technical details
-              </CollapsibleTrigger>
-              <CollapsibleContent className="min-w-0 border-t border-seam px-2 py-2">
-                <pre className="max-h-[min(14rem,35vh)] overflow-auto whitespace-pre-wrap break-words font-code leading-5 text-text select-text">{error}</pre>
-              </CollapsibleContent>
-            </Collapsible>
-          )}
-        </div>
+        {/* Keep the exact raw failure visible and selectable. The bounded
+            block owns its scroll so it cannot push retry out of reach. */}
+        {error && (
+          <Collapsible defaultOpen className="w-full min-w-0 rounded-card bg-soft ring-1 ring-seam ring-inset">
+            <CollapsibleTrigger className="min-h-9 px-3 text-ui-sm text-muted hover:text-text">
+              Technical details
+            </CollapsibleTrigger>
+            <CollapsibleContent className="min-w-0 px-3 pb-3 pl-7">
+              <pre className="max-h-[min(14rem,35vh)] overflow-auto font-code text-ui-sm whitespace-pre-wrap break-words text-text select-text">{error}</pre>
+            </CollapsibleContent>
+          </Collapsible>
+        )}
       </section>
-    </main>
+    </OutsideFrame>
   )
 }

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Search } from '@/components/icons'
-import { ConnectionLine, useConnectionProblem } from '@/components/shell/connection'
+import { ConnectionLine, connectionLabel, useConnectionProblem } from '@/components/shell/connection'
 import { WorkspaceSwitcher } from '@/components/shell/workspace-switcher'
 import { Button } from '@/components/ui/button'
 import { type Crumb, PaneHeader } from '@/components/ui/pane-header'
@@ -62,7 +62,7 @@ export function ViewHeader({
       </h1>
     )
   }
-  const stateLine = !mobile && problem
+  const stateLine = !mobile && problem && problem !== connectionLabel.reconnecting
     ? <ConnectionLine />
     : !mobile && (typeof subtitle === 'string' ? <span className="truncate">{subtitle}</span> : subtitle)
   return (

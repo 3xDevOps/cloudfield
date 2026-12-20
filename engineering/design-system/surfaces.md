@@ -247,7 +247,9 @@ problem is.
 
 - Banners sort by severity. Collapsed, the first shows with two peeking edges and "N more notices"; expanded, they stand
   6px apart. A short reconnect is a 30px pill ("Reconnecting / Your sessions keep running") on `bg-raised` with
-  `shadow-overlay`, not a red banner.
+  `shadow-overlay`, centred 12px below the top of the panels, not a red banner. It shows once the reconnect outlasts a
+  blip (600ms) and is not read out: the connection announcer says it. A reconnect leaves the toolbar's quiet line to
+  real failures.
 - A callout row is a callout folded to one line above the composer ("Possibly stalled / No progress for 6 minutes"): a
   chevron, the title in its state's colour, the detail, up to two small actions. Its detail opens above the line.
 
@@ -298,6 +300,10 @@ Set up dialog, a step list down a launch.
   line is the real error in `text-state-failed`.
 - A step list runs down, its marks joined by a 1px `--seam` line; the current step may hold rows of detail under it. A
   step bar runs across, its steps joined by a 24px `--seam` line; a step already reached is a button that goes back.
+- A wizard's step bar puts a result line under every step: "In progress" on the current one, "Not started" on one not
+  reached, and what a reached step found ("project on main", "Claude Code ready"). A step reached but skipped keeps its
+  number and its line says "Skipped". When the bar does not fit, it scrolls sideways with faded ends and keeps the
+  current step in view.
 - The current step has `aria-current="step"`; each mark's state is in the step's accessible name ("Agent, done").
 
 ## Code and diffs
