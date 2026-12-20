@@ -2341,6 +2341,22 @@ the parent's end takes for each helper, and reads the parent again before
 it writes the row: a parent that changed owner, account, login, agent,
 mode or permission since fails the start.
 
+A subsession beside its session is one session wherever sessions are
+counted: its owner's live sessions, the awake limit and the CPU floor, the
+start brakes, the awake time usage is read from, and its parent's busy
+subsessions. Its launch is admitted as any launch is, before it holds its
+place. At the awake limit it waits, and a parent that only lingers sleeps
+for it as for any start that waits; the subsession then takes a VM of its
+own.
+
+A helper, and a session with a helper or a held place, stays awake
+(`heldLocked`, `releaseHoldLocked`): the idle sleep, the memory guard, a
+start that waits at the awake limit, a person's release and the idle and
+timed releases leave both. When a helper's place closes, its last use, as
+the last pass over the sessions sampled it, becomes its session's
+(`forgetHelperLocked`), so the session's release clock does not start from
+before the helper worked in its VM.
+
 A launch with a host reserves no room and creates no sandbox. It makes the
 run's checkout record, which reserves the branch and gets no disk, and then
 `startHelper` (`internal/scheduler/helper_start.go`):

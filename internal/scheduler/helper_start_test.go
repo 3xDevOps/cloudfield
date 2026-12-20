@@ -145,13 +145,13 @@ func (f *fakeHelperVMs) HelperSockets(_ []runtime.Mount, ports []uint32) ([]gues
 	return []guest.Socket{{Port: ports[0], Path: coordtransport.MountDir + "/coord3.sock"}}, map[uint32]string{ports[0]: "/host/coord3.sock"}, nil
 }
 
-func newHelperEnv(t *testing.T) (*testEnv, *acpRuntime, *fakeHelperVMs) {
+func newHelperEnv(t *testing.T, opts ...func(*Config)) (*testEnv, *acpRuntime, *fakeHelperVMs) {
 	t.Helper()
 	vms := &fakeHelperVMs{guest: &fakeHelperGuest{}, mains: map[runtime.ID]runtime.ExecSpec{}}
-	e, rt := newACPEnv(t, func(cfg *Config) {
+	e, rt := newACPEnv(t, append([]func(*Config){func(cfg *Config) {
 		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = vms, true, 4
 		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
-	})
+	}}, opts...)...)
 	vms.rt = rt.fakeRuntime
 	return e, rt, vms
 }

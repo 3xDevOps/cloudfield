@@ -205,7 +205,7 @@ func kvmGitEnv(t *testing.T, vmMutate func(*vm.Config), mutate func(*Config)) (*
 // the guest runs helpers only beside a session whose checkout is on a disk
 // of its own, and an Isolated session starts with egress control. The
 // names of the tests are short because each is part of the path of a socket in the test's directory.
-func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *domain.Run, cid, hid runtime.ID) {
+func kvmHelperPair(t *testing.T, mutate ...func(*Config)) (e *testEnv, vms *vm.Runtime, parent, child *domain.Run, cid, hid runtime.ID) {
 	t.Helper()
 	e, vms = kvmGitEnv(t, func(c *vm.Config) { c.Helpers = true }, func(cfg *Config) {
 		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = kvmHelperVMs{cfg.Runtime.(*vm.Runtime)}, true, 4
@@ -213,6 +213,9 @@ func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *do
 		proxy := egress.New(cfg.Runtime.(*vm.Runtime), cfg.Store.(storetest.Unscoped).WithSpares(), cfg.Bus)
 		t.Cleanup(func() { _ = proxy.Close() })
 		cfg.Egress = proxy
+		for _, m := range mutate {
+			m(cfg)
+		}
 	})
 	e.sched.UseCoordination(answeringCoordinator{&fakeCoordinator{root: t.TempDir()}, t}, t.TempDir(), false)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
@@ -438,6 +441,10 @@ func TestKVMHelperParentEnds(t *testing.T) {
 	if _, err := vms.Inspect(t.Context(), cid); !errors.Is(err, runtime.ErrNotFound) {
 		t.Errorf("the session's VM after its end: %v, want it gone", err)
 	}
+	waitFor(t, "the subsession to read ended after its session's end", func() bool {
+		got, err := e.db.GetRun(t.Context(), child.ID)
+		return err == nil && got.Status.Terminal()
+	})
 	t.Logf("checkout record after the session's end: %s", kvmRecord(child))
 }
 

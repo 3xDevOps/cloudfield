@@ -599,9 +599,15 @@ func (s *Scheduler) endLeftStart(ctx context.Context, run domain.RunID) {
 }
 
 // forgetHelperLocked takes run, whose place is closed, out of what host
-// holds. The caller holds Scheduler.mu.
+// holds. Run's last use of the VM becomes host's, whose release clock would
+// otherwise start from before run worked there. The caller holds
+// Scheduler.mu.
 func (s *Scheduler) forgetHelperLocked(host, run domain.RunID) {
 	if entry := s.runs[host]; entry != nil {
+		if left := s.runs[run]; left != nil {
+			noteUseLocked(entry, left.lastUsed)
+			s.keepTimedLocked(entry)
+		}
 		delete(entry.helpers, run)
 	}
 	if s.leftHelpers != nil {
