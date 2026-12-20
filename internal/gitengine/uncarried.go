@@ -609,7 +609,7 @@ func describeUncarried(w UncarriedWork) string {
 	case uncarriedNestedChanges:
 		return fmt.Sprintf("nested repository %q holds uncommitted changes: commit and push them from a resumed session, or Discard the checkout", w.Name)
 	case UncarriedCopy:
-		return fmt.Sprintf("working copy %q holds files or commits its checkout does not: remove it from a resumed session, which keeps its branches, or Discard the checkout", w.Name)
+		return fmt.Sprintf("working copy %q holds files or commits its checkout does not: from a resumed session, commit its files and run cloudfield-internal copy remove %s, which keeps its commits, or add --discard to drop the files; or Discard the checkout", w.Name, w.Name)
 	}
 	return fmt.Sprintf("%q %q%s", w.Kind, w.Name, held)
 }

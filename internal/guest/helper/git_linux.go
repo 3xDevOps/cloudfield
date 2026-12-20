@@ -243,7 +243,7 @@ type gitService struct {
 	disks string
 	// copying serializes the calls on working copies, which showCopies
 	// shows the session.
-	copying    sync.Mutex
+	copying    copyLock
 	showCopies func(copies, shown string) error
 	// syncFS syncs the filesystem a directory is on.
 	syncFS func(dir string) error

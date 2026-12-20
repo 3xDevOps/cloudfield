@@ -168,12 +168,13 @@ type GitClient interface {
 	// ALREADY_EXISTS a copy or branch of that name.
 	CopyAdd(ctx context.Context, in *CopyAddRequest, opts ...grpc.CallOption) (*Copy, error)
 	// CopyList lists the checkout's working copies, and whether its disk can
-	// clone files.
+	// clone files. A copy it cannot read is listed as broken.
 	CopyList(ctx context.Context, in *CopyListRequest, opts ...grpc.CallOption) (*CopyListReply, error)
-	// CopyRemove gives the checkout every commit of the copy's branches it
-	// lacks (KeptBranch), then deletes the copy. It refuses a copy with
-	// uncommitted files unless discard is set, and keeps a copy whose
-	// commits the checkout could not take.
+	// CopyRemove takes the copy out of the session's sight, gives the
+	// checkout every commit the copy holds and the checkout lacks
+	// (KeptBranch), then deletes the copy. It refuses a copy with uncommitted
+	// files, or one it cannot read, unless discard is set, and puts back a
+	// copy whose commits the checkout could not take.
 	CopyRemove(ctx context.Context, in *CopyRemoveRequest, opts ...grpc.CallOption) (*CopyRemoveReply, error)
 	// CopyCollect commits the uncommitted files of every copy on the copy's
 	// branch and gives the checkout the copies' commits as CopyRemove does,
@@ -636,12 +637,13 @@ type GitServer interface {
 	// ALREADY_EXISTS a copy or branch of that name.
 	CopyAdd(context.Context, *CopyAddRequest) (*Copy, error)
 	// CopyList lists the checkout's working copies, and whether its disk can
-	// clone files.
+	// clone files. A copy it cannot read is listed as broken.
 	CopyList(context.Context, *CopyListRequest) (*CopyListReply, error)
-	// CopyRemove gives the checkout every commit of the copy's branches it
-	// lacks (KeptBranch), then deletes the copy. It refuses a copy with
-	// uncommitted files unless discard is set, and keeps a copy whose
-	// commits the checkout could not take.
+	// CopyRemove takes the copy out of the session's sight, gives the
+	// checkout every commit the copy holds and the checkout lacks
+	// (KeptBranch), then deletes the copy. It refuses a copy with uncommitted
+	// files, or one it cannot read, unless discard is set, and puts back a
+	// copy whose commits the checkout could not take.
 	CopyRemove(context.Context, *CopyRemoveRequest) (*CopyRemoveReply, error)
 	// CopyCollect commits the uncommitted files of every copy on the copy's
 	// branch and gives the checkout the copies' commits as CopyRemove does,

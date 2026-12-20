@@ -3669,6 +3669,8 @@ func (x *CopyAddRequest) GetBranch() string {
 // Copy is one working copy: where the session sees it, its branch (empty
 // on a detached HEAD), the commit HEAD names, whether it has files no
 // commit holds, and the bytes of its files that no other file shares.
+// broken says why the copy could not be read, and then only name and path
+// are set.
 type Copy struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -3677,6 +3679,7 @@ type Copy struct {
 	Head          string                 `protobuf:"bytes,4,opt,name=head,proto3" json:"head,omitempty"`
 	Uncommitted   bool                   `protobuf:"varint,5,opt,name=uncommitted,proto3" json:"uncommitted,omitempty"`
 	OwnBytes      uint64                 `protobuf:"varint,6,opt,name=own_bytes,json=ownBytes,proto3" json:"own_bytes,omitempty"`
+	Broken        string                 `protobuf:"bytes,7,opt,name=broken,proto3" json:"broken,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3751,6 +3754,13 @@ func (x *Copy) GetOwnBytes() uint64 {
 		return x.OwnBytes
 	}
 	return 0
+}
+
+func (x *Copy) GetBroken() string {
+	if x != nil {
+		return x.Broken
+	}
+	return ""
 }
 
 type CopyListRequest struct {
@@ -3919,9 +3929,12 @@ func (x *CopyRemoveRequest) GetDiscard() bool {
 	return false
 }
 
-// KeptBranch is a branch of a copy that the checkout took: as its own
-// branch of the same name, or under refs/cloudfield/copies/<copy>/ when it
-// has that branch elsewhere.
+// KeptBranch is a commit of a copy that the checkout took. branch is what
+// the copy held it as: a branch's name, HEAD for a detached HEAD,
+// stash/<n> for a stash entry, or another ref's name below refs/. ref is
+// where the checkout keeps it: a branch of its own of the same name, or
+// refs/cloudfield/copies/<copy>/<branch>, with -2, -3 and so on added
+// where that name keeps another commit.
 type KeptBranch struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Branch        string                 `protobuf:"bytes,1,opt,name=branch,proto3" json:"branch,omitempty"`
@@ -4369,14 +4382,15 @@ const file_git_proto_rawDesc = "" +
 	"\x0eCopyAddRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
-	"\x06branch\x18\x03 \x01(\tR\x06branch\"\x99\x01\n" +
+	"\x06branch\x18\x03 \x01(\tR\x06branch\"\xb1\x01\n" +
 	"\x04Copy\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x16\n" +
 	"\x06branch\x18\x03 \x01(\tR\x06branch\x12\x12\n" +
 	"\x04head\x18\x04 \x01(\tR\x04head\x12 \n" +
 	"\vuncommitted\x18\x05 \x01(\bR\vuncommitted\x12\x1b\n" +
-	"\town_bytes\x18\x06 \x01(\x04R\bownBytes\"B\n" +
+	"\town_bytes\x18\x06 \x01(\x04R\bownBytes\x12\x16\n" +
+	"\x06broken\x18\a \x01(\tR\x06broken\"B\n" +
 	"\x0fCopyListRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1d\n" +
 	"\n" +

@@ -2,15 +2,17 @@ package helper
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"unsafe"
 
@@ -28,14 +30,19 @@ import (
 // target with copiesSuffix added.
 const (
 	copiesDir = "copies"
-	// copyingDir holds a copy while it is made, out of the session's sight.
+	// copyingDir holds a copy while it is made and while it is deleted,
+	// out of the session's reach.
 	copyingDir   = "copying"
 	copiesSuffix = "-copies"
-	// keptCopies is where a checkout takes a copy's branch it has
-	// elsewhere: keptCopies + <copy>/<branch>.
+	// removingDir, in copies/, holds a copy a removal took out of the
+	// session's sight, as <random>-<name>: the session cannot list it, and
+	// the copy's owner, as whom git runs, can still reach it.
+	removingDir = ".removing"
+	// keptCopies is where a checkout keeps a copy's commits it cannot take
+	// as its own branch: keptCopies + <copy>/<what the copy held>.
 	keptCopies = "refs/cloudfield/copies/"
-	// maxCopyBranches bounds the branches of a copy one keep reads.
-	maxCopyBranches = 1024
+	// maxCopyRefs bounds the refs and stash entries of a copy one keep reads.
+	maxCopyRefs = 1024
 )
 
 var copyName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
@@ -44,34 +51,84 @@ var copyName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 // clone files.
 const errNoClones = "this session's checkout disk cannot make cheap copies (it was made before working copies existed); a new session's can"
 
-func (s *gitService) CopyAdd(ctx context.Context, req *guestpb.CopyAddRequest) (*guestpb.Copy, error) {
-	key, name := req.GetKey(), req.GetName()
+// errNoRepo is a copy whose .git folder is gone.
+var errNoRepo = errors.New("it has no .git folder")
+
+// copyLock serializes the calls on working copies. A call whose context
+// ends while it waits gives up, so one long call does not take the time of
+// those behind it.
+type copyLock struct {
+	once sync.Once
+	held chan struct{}
+}
+
+func (l *copyLock) lock(ctx context.Context) error {
+	l.once.Do(func() { l.held = make(chan struct{}, 1) })
+	select {
+	case l.held <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return status.FromContextError(ctx.Err()).Err()
+	}
+}
+
+func (l *copyLock) unlock() { <-l.held }
+
+// enterCopies takes the copy lock for key's checkout and puts back what a
+// call a restart cut short left: a copy a removal took out of sight
+// returns, and a copy half made or half deleted goes.
+func (s *gitService) enterCopies(ctx context.Context, key string) (func(), error) {
 	if _, err := s.workspace(key); err != nil {
 		return nil, err
 	}
+	if err := s.copying.lock(ctx); err != nil {
+		return nil, err
+	}
+	disk := filepath.Join(s.disks, key)
+	hidden := filepath.Join(disk, copiesDir, removingDir)
+	entries, err := os.ReadDir(hidden)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	for _, e := range entries {
+		if _, name, ok := strings.Cut(e.Name(), "-"); ok && err == nil {
+			err = os.Rename(filepath.Join(hidden, e.Name()), filepath.Join(disk, copiesDir, name))
+		}
+	}
+	if err == nil {
+		err = os.RemoveAll(filepath.Join(disk, copyingDir))
+	}
+	if err != nil {
+		s.copying.unlock()
+		return nil, status.Errorf(codes.Internal, "put back what an earlier copy call left: %v", err)
+	}
+	return s.copying.unlock, nil
+}
+
+func (s *gitService) CopyAdd(ctx context.Context, req *guestpb.CopyAddRequest) (*guestpb.Copy, error) {
+	key, name := req.GetKey(), req.GetName()
 	if !copyName.MatchString(name) {
 		return nil, status.Errorf(codes.InvalidArgument, "copy name %q is not 1 to 32 lowercase letters, digits and -, starting with a letter or digit", name)
 	}
-	s.copying.Lock()
-	defer s.copying.Unlock()
+	release, err := s.enterCopies(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	disk, main := filepath.Join(s.disks, key), s.target(key)
 	if !canClone(disk) {
 		return nil, status.Error(codes.FailedPrecondition, errNoClones)
 	}
 	copies := filepath.Join(disk, copiesDir)
-	if _, err := os.Lstat(filepath.Join(copies, name)); err == nil {
+	if _, err = os.Lstat(filepath.Join(copies, name)); err == nil {
 		return nil, status.Errorf(codes.AlreadyExists, "copy %q exists", name)
 	}
-	branch, err := copyBranch(ctx, main, name, req.GetBranch())
+	branch, err := copyBranch(ctx, main, copies, name, req.GetBranch())
 	if err != nil {
 		return nil, err
 	}
-	// What a call that ended early left is out of the session's sight.
 	making := filepath.Join(disk, copyingDir)
-	if err = os.RemoveAll(making); err == nil {
-		err = os.Mkdir(making, 0o700)
-	}
-	if err != nil {
+	if err = os.Mkdir(making, 0o700); err != nil {
 		return nil, status.Errorf(codes.Internal, "make room for copy %q: %v", name, err)
 	}
 	made := filepath.Join(making, name)
@@ -79,12 +136,20 @@ func (s *gitService) CopyAdd(ctx context.Context, req *guestpb.CopyAddRequest) (
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "open the checkout: %v", err)
 	}
-	err = cloneTree(src, made, cloneFile)
+	err = cloneTree(ctx, src, made, cloneFile)
 	_ = src.Close()
+	if err == nil {
+		// Past this the copy is the session's: a call that ended before it
+		// leaves nothing.
+		err = ctx.Err()
+	}
 	if err != nil {
 		_ = os.RemoveAll(made)
-		if errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.EXDEV) {
+		switch {
+		case errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.EXDEV):
 			return nil, status.Error(codes.FailedPrecondition, errNoClones)
+		case ctx.Err() != nil:
+			return nil, status.FromContextError(ctx.Err()).Err()
 		}
 		return nil, status.Errorf(codes.Internal, "copy the checkout: %v", err)
 	}
@@ -112,8 +177,8 @@ func (s *gitService) CopyAdd(ctx context.Context, req *guestpb.CopyAddRequest) (
 
 // copyBranch is the branch a new copy name of the checkout at main starts:
 // branch, or else main's branch and name joined by "-", or name on a
-// detached HEAD. main must not have it.
-func copyBranch(ctx context.Context, main, name, branch string) (string, error) {
+// detached HEAD. Neither main nor a copy in copies may be on it.
+func copyBranch(ctx context.Context, main, copies, name, branch string) (string, error) {
 	if branch == "" {
 		branch = name
 		if current, err := ownerGitOutput(ctx, main, nil, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
@@ -130,7 +195,45 @@ func copyBranch(ctx context.Context, main, name, branch string) (string, error) 
 	if at != "" {
 		return "", status.Errorf(codes.AlreadyExists, "the checkout has a branch %s already: name another", branch)
 	}
+	other, err := copyOnBranch(copies, branch)
+	if err != nil {
+		return "", status.Errorf(codes.Internal, "read the copies' branches: %v", err)
+	}
+	if other != "" {
+		return "", status.Errorf(codes.AlreadyExists, "copy %s is on branch %s already: name another", other, branch)
+	}
 	return branch, nil
+}
+
+// copyOnBranch names the copy in copies whose HEAD is on branch, if any. It
+// reads each HEAD as data, beneath copies.
+func copyOnBranch(copies, branch string) (string, error) {
+	names, err := copyNames(filepath.Dir(copies))
+	if err != nil || len(names) == 0 {
+		return "", err
+	}
+	root, err := os.OpenRoot(copies)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
+	want := "ref: refs/heads/" + branch + "\n"
+	for _, name := range names {
+		f, err := root.OpenFile(name+"/.git/HEAD", os.O_RDONLY|unix.O_NONBLOCK, 0)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		head := make([]byte, len(want)+1)
+		n, _ := io.ReadFull(f, head)
+		_ = f.Close()
+		if string(head[:n]) == want {
+			return name, nil
+		}
+	}
+	return "", nil
 }
 
 // canClone reports whether the filesystem of dir is XFS, the one a
@@ -149,8 +252,9 @@ func cloneFile(dst, src *os.File) error {
 // links; clone gives each regular file its content. A socket, device or
 // pipe holds nothing a copy needs and is left out, and so is an entry the
 // session removed meanwhile. dst is the guest's own, out of the session's
-// reach; src is the session's, read beneath its root.
-func cloneTree(src *os.Root, dst string, clone func(dst, src *os.File) error) error {
+// reach; src is the session's, read beneath its root. It stops once ctx
+// ends.
+func cloneTree(ctx context.Context, src *os.Root, dst string, clone func(dst, src *os.File) error) error {
 	type dir struct {
 		path string
 		st   *syscall.Stat_t
@@ -184,6 +288,9 @@ func cloneTree(src *os.Root, dst string, clone func(dst, src *os.File) error) er
 		return keepAttributes(to, st, false)
 	}
 	err := fs.WalkDir(src.FS(), ".", func(name string, d fs.DirEntry, err error) error {
+		if err == nil {
+			err = ctx.Err()
+		}
 		if err == nil {
 			err = entry(name, d)
 		}
@@ -277,17 +384,15 @@ func describeCopy(ctx context.Context, copies, shown, name string) (*guestpb.Cop
 		return nil, err
 	}
 	c.Uncommitted = changed
-	if hasRepo(dir) {
-		branch, _ := ownerGitOutput(ctx, dir, nil, "symbolic-ref", "--quiet", "--short", "HEAD")
-		head, _ := ownerGitOutput(ctx, dir, nil, "rev-parse", "--verify", "--quiet", "HEAD")
-		c.Branch, c.Head = strings.TrimSpace(branch), strings.TrimSpace(head)
-	}
+	branch, _ := ownerGitOutput(ctx, dir, nil, "symbolic-ref", "--quiet", "--short", "HEAD")
+	head, _ := ownerGitOutput(ctx, dir, nil, "rev-parse", "--verify", "--quiet", "HEAD")
+	c.Branch, c.Head = strings.TrimSpace(branch), strings.TrimSpace(head)
 	root, err := os.OpenRoot(filepath.Join(copies, name))
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	c.OwnBytes, err = ownBytes(root)
+	c.OwnBytes, err = ownBytes(ctx, root)
 	return c, err
 }
 
@@ -299,10 +404,10 @@ func hasRepo(dir string) bool {
 }
 
 // copyChanged reports whether the copy at dir has files no commit holds,
-// ignored files aside. A copy without its .git folder holds nothing else.
+// ignored files aside.
 func copyChanged(ctx context.Context, dir string) (bool, error) {
 	if !hasRepo(dir) {
-		return true, nil
+		return false, errNoRepo
 	}
 	changed, err := ownerGitOutput(ctx, dir, nil, "status", "--porcelain", "--untracked-files=normal")
 	return changed != "", err
@@ -335,13 +440,18 @@ type fiemap struct {
 }
 
 // ownBytes is how many bytes the regular files under root hold that no
-// other file shares: their extents FIEMAP does not flag shared. A file
-// removed meanwhile counts nothing.
-func ownBytes(root *os.Root) (uint64, error) {
+// other file shares: their extents FIEMAP does not flag shared, once for
+// each file however many names it has. A file removed meanwhile counts
+// nothing. It stops once ctx ends.
+func ownBytes(ctx context.Context, root *os.Root) (uint64, error) {
 	var total uint64
+	counted := map[[2]uint64]bool{}
 	err := fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
+		}
+		if err == nil {
+			err = ctx.Err()
 		}
 		if err != nil || !d.Type().IsRegular() {
 			return err
@@ -354,6 +464,17 @@ func ownBytes(root *os.Root) (uint64, error) {
 			return err
 		}
 		defer func() { _ = f.Close() }()
+		info, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if st := info.Sys().(*syscall.Stat_t); st.Nlink > 1 {
+			file := [2]uint64{st.Dev, st.Ino}
+			if counted[file] {
+				return nil
+			}
+			counted[file] = true
+		}
 		own, err := unsharedBytes(int(f.Fd()))
 		total += own
 		if err != nil {
@@ -390,11 +511,11 @@ func unsharedBytes(fd int) (uint64, error) {
 
 func (s *gitService) CopyList(ctx context.Context, req *guestpb.CopyListRequest) (*guestpb.CopyListReply, error) {
 	key := req.GetKey()
-	if _, err := s.workspace(key); err != nil {
+	release, err := s.enterCopies(ctx, key)
+	if err != nil {
 		return nil, err
 	}
-	s.copying.Lock()
-	defer s.copying.Unlock()
+	defer release()
 	disk := filepath.Join(s.disks, key)
 	reply := &guestpb.CopyListReply{Clones: canClone(disk)}
 	names, err := copyNames(disk)
@@ -405,8 +526,14 @@ func (s *gitService) CopyList(ctx context.Context, req *guestpb.CopyListRequest)
 	for _, name := range names {
 		c := &guestpb.Copy{Name: name, Path: filepath.Join(shown, name)}
 		if !req.GetNamesOnly() {
-			if c, err = describeCopy(ctx, copies, shown, name); err != nil {
-				return nil, status.Errorf(codes.Internal, "read copy %q: %v", name, err)
+			read, readErr := describeCopy(ctx, copies, shown, name)
+			switch {
+			case ctx.Err() != nil:
+				return nil, status.FromContextError(ctx.Err()).Err()
+			case readErr != nil:
+				c.Broken = readErr.Error()
+			default:
+				c = read
 			}
 		}
 		reply.Copies = append(reply.Copies, c)
@@ -416,45 +543,87 @@ func (s *gitService) CopyList(ctx context.Context, req *guestpb.CopyListRequest)
 
 func (s *gitService) CopyRemove(ctx context.Context, req *guestpb.CopyRemoveRequest) (*guestpb.CopyRemoveReply, error) {
 	key, name := req.GetKey(), req.GetName()
-	if _, err := s.workspace(key); err != nil {
+	release, err := s.enterCopies(ctx, key)
+	if err != nil {
 		return nil, err
 	}
-	s.copying.Lock()
-	defer s.copying.Unlock()
-	placed := filepath.Join(s.disks, key, copiesDir, name)
+	defer release()
+	copies := filepath.Join(s.disks, key, copiesDir)
 	if !copyName.MatchString(name) {
 		return nil, status.Errorf(codes.NotFound, "no copy %q", name)
 	}
-	if _, err := os.Lstat(placed); err != nil {
+	if _, err = os.Lstat(filepath.Join(copies, name)); err != nil {
 		return nil, status.Errorf(codes.NotFound, "no copy %q", name)
 	}
-	dir := filepath.Join(s.target(key)+copiesSuffix, name)
-	if !req.GetDiscard() {
-		changed, err := copyChanged(ctx, dir)
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "read copy %q: %v", name, err)
-		}
-		if changed {
-			return nil, status.Errorf(codes.FailedPrecondition, "copy %q has uncommitted files: commit them, or remove it with --discard", name)
-		}
+	// Out of the session's sight first: nothing it writes by the copy's
+	// path after the check below can be deleted with the copy.
+	hidden := rand.Text()[:16] + "-" + name
+	if err = os.Mkdir(filepath.Join(copies, removingDir), 0o711); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, status.Errorf(codes.Internal, "make room to remove copy %q: %v", name, err)
 	}
-	kept, err := keepCopy(ctx, s.target(key), dir, name)
+	if err = os.Rename(filepath.Join(copies, name), filepath.Join(copies, removingDir, hidden)); err != nil {
+		return nil, status.Errorf(codes.Internal, "take copy %q out of sight: %v", name, err)
+	}
+	main := s.target(key)
+	kept, err := keepRemoved(ctx, main, filepath.Join(main+copiesSuffix, removingDir, hidden), name, req.GetDiscard())
 	if err != nil {
-		return nil, status.Errorf(codes.FailedPrecondition, "copy %q stays: %v", name, err)
+		if backErr := os.Rename(filepath.Join(copies, removingDir, hidden), filepath.Join(copies, name)); backErr != nil {
+			return nil, status.Errorf(codes.Internal, "%v; and put copy %q back: %v", err, name, backErr)
+		}
+		return nil, err
 	}
-	if err = os.RemoveAll(placed); err != nil {
+	// Deleted where the session cannot reach: a delete a restart cuts
+	// short is finished by the next call.
+	gone := filepath.Join(s.disks, key, copyingDir)
+	if err = os.Mkdir(gone, 0o700); err == nil {
+		err = os.Rename(filepath.Join(copies, removingDir, hidden), filepath.Join(gone, hidden))
+	}
+	if err == nil {
+		err = os.RemoveAll(gone)
+	}
+	if err != nil {
 		return nil, status.Errorf(codes.Internal, "delete copy %q: %v", name, err)
 	}
 	return &guestpb.CopyRemoveReply{Kept: kept}, nil
 }
 
+// keepRemoved gives the checkout at main the commits of copy name, now at
+// dir, refusing a copy with uncommitted files, or one it cannot read,
+// unless discard is set. Of a copy it cannot read, discard keeps nothing.
+func keepRemoved(ctx context.Context, main, dir, name string, discard bool) ([]*guestpb.KeptBranch, error) {
+	unreadable := func(err error) error {
+		return status.Errorf(codes.FailedPrecondition, "copy %q cannot be read (%v): remove it with --discard, which deletes it", name, err)
+	}
+	if !discard {
+		changed, err := copyChanged(ctx, dir)
+		if err != nil {
+			return nil, unreadable(err)
+		}
+		if changed {
+			return nil, status.Errorf(codes.FailedPrecondition, "copy %q has uncommitted files: commit them, or remove it with --discard", name)
+		}
+	}
+	refs, err := copyRefs(ctx, main, dir)
+	switch {
+	case err != nil && discard && ctx.Err() == nil:
+		return nil, nil
+	case err != nil:
+		return nil, unreadable(err)
+	}
+	kept, err := keepCopy(ctx, main, dir, name, refs)
+	if err != nil {
+		return nil, status.Errorf(codes.FailedPrecondition, "copy %q stays: %v", name, err)
+	}
+	return kept, nil
+}
+
 func (s *gitService) CopyCollect(ctx context.Context, req *guestpb.CopyCollectRequest) (*guestpb.CopyCollectReply, error) {
 	key := req.GetKey()
-	if _, err := s.workspace(key); err != nil {
+	release, err := s.enterCopies(ctx, key)
+	if err != nil {
 		return nil, err
 	}
-	s.copying.Lock()
-	defer s.copying.Unlock()
+	defer release()
 	names, err := copyNames(filepath.Join(s.disks, key))
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list the copies: %v", err)
@@ -464,8 +633,12 @@ func (s *gitService) CopyCollect(ctx context.Context, req *guestpb.CopyCollectRe
 	for _, name := range names {
 		dir := filepath.Join(main+copiesSuffix, name)
 		err = commitCopy(ctx, dir, req.GetMessage(), req.GetAuthorName(), req.GetAuthorEmail())
+		var refs []copyRef
 		if err == nil {
-			_, err = keepCopy(ctx, main, dir, name)
+			refs, err = copyRefs(ctx, main, dir)
+		}
+		if err == nil {
+			_, err = keepCopy(ctx, main, dir, name, refs)
 		}
 		if err != nil {
 			failed = append(failed, fmt.Errorf("copy %q: %w", name, err))
@@ -484,120 +657,11 @@ func commitCopy(ctx context.Context, dir, message, name, email string) error {
 	if err != nil || !changed {
 		return err
 	}
-	if !hasRepo(dir) {
-		return errors.New("it has no .git folder")
-	}
 	if err = ownerGit(ctx, dir, nil, "add", "--all"); err != nil {
 		return err
 	}
 	return ownerGit(ctx, dir, nil, "-c", "user.name="+name, "-c", "user.email="+email, "-c", "commit.gpgsign=false",
 		"commit", "--quiet", "--no-verify", "-m", message)
-}
-
-// copyHead is a commit of a copy a keep looks at: a local branch's, or a
-// detached HEAD's, named HEAD.
-type copyHead struct{ branch, ref, commit string }
-
-func copyHeads(ctx context.Context, dir string) ([]copyHead, error) {
-	if !hasRepo(dir) {
-		return nil, nil
-	}
-	out, err := ownerGitOutput(ctx, dir, nil, "for-each-ref", "--count="+strconv.Itoa(maxCopyBranches+1), "--format=%(objectname) %(refname)", "refs/heads")
-	if err != nil {
-		return nil, err
-	}
-	var heads []copyHead
-	for line := range strings.Lines(out) {
-		commit, ref, ok := strings.Cut(strings.TrimSpace(line), " ")
-		if !ok {
-			return nil, fmt.Errorf("git listed the branch %q", line)
-		}
-		heads = append(heads, copyHead{strings.TrimPrefix(ref, "refs/heads/"), ref, commit})
-	}
-	if len(heads) > maxCopyBranches {
-		return nil, fmt.Errorf("it has more than %d branches", maxCopyBranches)
-	}
-	at, err := ownerGitOutput(ctx, dir, nil, "rev-parse", "--symbolic-full-name", "HEAD")
-	if err != nil || strings.TrimSpace(at) != "HEAD" {
-		return heads, err
-	}
-	head, err := ownerGitOutput(ctx, dir, nil, "rev-parse", "--verify", "HEAD^{commit}")
-	return append(heads, copyHead{"HEAD", "HEAD", strings.TrimSpace(head)}), err
-}
-
-// reached reports whether a branch of the checkout at main, or a ref it
-// keeps a copy's branch in, holds commit.
-func reached(ctx context.Context, main, commit string) bool {
-	out, err := ownerGitOutput(ctx, main, nil, "rev-list", "-n1", commit, "--not", "--branches", "--glob="+keptCopies)
-	return err == nil && strings.TrimSpace(out) == ""
-}
-
-// keepCopy gives the checkout at main every commit of the copy name at dir
-// that main does not hold: each branch as main's branch of that name where
-// main has none or can fast-forward it, else, as a detached HEAD, under
-// keptCopies. git refuses to move a branch main has checked out.
-func keepCopy(ctx context.Context, main, dir, name string) ([]*guestpb.KeptBranch, error) {
-	heads, err := copyHeads(ctx, dir)
-	if err != nil {
-		return nil, err
-	}
-	var kept []*guestpb.KeptBranch
-	for _, h := range heads {
-		if reached(ctx, main, h.commit) {
-			continue
-		}
-		to := "refs/heads/" + h.branch
-		if h.ref == "HEAD" || fetchInto(ctx, main, dir, h.ref+":"+to) != nil {
-			to = keptCopies + name + "/" + h.branch
-			if err = fetchInto(ctx, main, dir, "+"+h.ref+":"+to); err != nil {
-				return kept, fmt.Errorf("keep branch %s: %w", h.branch, err)
-			}
-		}
-		kept = append(kept, &guestpb.KeptBranch{Branch: h.branch, Ref: to, Commit: h.commit})
-	}
-	return kept, nil
-}
-
-func fetchInto(ctx context.Context, main, dir, refspec string) error {
-	return ownerGit(ctx, main, nil, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-gc",
-		"--end-of-options", dir, refspec)
-}
-
-// uncarriedCopies names each copy on key's disk whose work its checkout
-// does not hold: files no commit holds, or a commit no branch of the
-// checkout reaches. A copy that cannot be read is named too.
-func (s *gitService) uncarriedCopies(ctx context.Context, key string) ([]gitengine.UncarriedWork, error) {
-	s.copying.Lock()
-	defer s.copying.Unlock()
-	names, err := copyNames(filepath.Join(s.disks, key))
-	if err != nil {
-		return nil, err
-	}
-	main := s.target(key)
-	var found []gitengine.UncarriedWork
-	for _, name := range names {
-		if !copyHeld(ctx, main, filepath.Join(main+copiesSuffix, name)) {
-			found = append(found, gitengine.UncarriedWork{Kind: gitengine.UncarriedCopy, Name: name})
-		}
-	}
-	return found, nil
-}
-
-func copyHeld(ctx context.Context, main, dir string) bool {
-	changed, err := copyChanged(ctx, dir)
-	if err != nil || changed {
-		return false
-	}
-	heads, err := copyHeads(ctx, dir)
-	if err != nil {
-		return false
-	}
-	for _, h := range heads {
-		if !reached(ctx, main, h.commit) {
-			return false
-		}
-	}
-	return true
 }
 
 // bindCopies binds copies where the session sees them, unless it is bound

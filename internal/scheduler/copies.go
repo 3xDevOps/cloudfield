@@ -107,7 +107,7 @@ func (s *Scheduler) RemoveCopy(ctx context.Context, run domain.RunID, p protocol
 }
 
 func runCopy(c guest.Copy) protocol.RunCopy {
-	return protocol.RunCopy{Name: c.Name, Path: c.Path, Branch: c.Branch, Head: c.Head, Uncommitted: c.Uncommitted, OwnBytes: c.OwnBytes}
+	return protocol.RunCopy{Name: c.Name, Path: c.Path, Branch: c.Branch, Head: c.Head, Uncommitted: c.Uncommitted, OwnBytes: c.OwnBytes, Broken: c.Broken}
 }
 
 // copyError is err as the agent reads it: a refusal of the guest's in its

@@ -120,12 +120,13 @@ service Git {
   // ALREADY_EXISTS a copy or branch of that name.
   rpc CopyAdd(CopyAddRequest) returns (Copy);
   // CopyList lists the checkout's working copies, and whether its disk can
-  // clone files.
+  // clone files. A copy it cannot read is listed as broken.
   rpc CopyList(CopyListRequest) returns (CopyListReply);
-  // CopyRemove gives the checkout every commit of the copy's branches it
-  // lacks (KeptBranch), then deletes the copy. It refuses a copy with
-  // uncommitted files unless discard is set, and keeps a copy whose
-  // commits the checkout could not take.
+  // CopyRemove takes the copy out of the session's sight, gives the
+  // checkout every commit the copy holds and the checkout lacks
+  // (KeptBranch), then deletes the copy. It refuses a copy with uncommitted
+  // files, or one it cannot read, unless discard is set, and puts back a
+  // copy whose commits the checkout could not take.
   rpc CopyRemove(CopyRemoveRequest) returns (CopyRemoveReply);
   // CopyCollect commits the uncommitted files of every copy on the copy's
   // branch and gives the checkout the copies' commits as CopyRemove does,
@@ -559,6 +560,8 @@ message CopyAddRequest {
 // Copy is one working copy: where the session sees it, its branch (empty
 // on a detached HEAD), the commit HEAD names, whether it has files no
 // commit holds, and the bytes of its files that no other file shares.
+// broken says why the copy could not be read, and then only name and path
+// are set.
 message Copy {
   string name = 1;
   string path = 2;
@@ -566,6 +569,7 @@ message Copy {
   string head = 4;
   bool uncommitted = 5;
   uint64 own_bytes = 6;
+  string broken = 7;
 }
 
 message CopyListRequest {
@@ -586,9 +590,12 @@ message CopyRemoveRequest {
   bool discard = 3;
 }
 
-// KeptBranch is a branch of a copy that the checkout took: as its own
-// branch of the same name, or under refs/cloudfield/copies/<copy>/ when it
-// has that branch elsewhere.
+// KeptBranch is a commit of a copy that the checkout took. branch is what
+// the copy held it as: a branch's name, HEAD for a detached HEAD,
+// stash/<n> for a stash entry, or another ref's name below refs/. ref is
+// where the checkout keeps it: a branch of its own of the same name, or
+// refs/cloudfield/copies/<copy>/<branch>, with -2, -3 and so on added
+// where that name keeps another commit.
 message KeptBranch {
   string branch = 1;
   string ref = 2;

@@ -10,15 +10,15 @@ import (
 
 // Copy is a working copy of a session's checkout
 // (engineering/vm-guest.md#working-copies), as untrusted as everything the
-// VM sends.
+// VM sends. Broken says why it could not be read.
 type Copy struct {
-	Name, Path, Branch, Head string
-	Uncommitted              bool
-	OwnBytes                 uint64
+	Name, Path, Branch, Head, Broken string
+	Uncommitted                      bool
+	OwnBytes                         uint64
 }
 
-// KeptBranch is a branch of a removed copy that its checkout took: under
-// Ref, at Commit.
+// KeptBranch is a commit of a removed copy that its checkout took: what the
+// copy held it as (Branch), and where the checkout keeps it (Ref).
 type KeptBranch struct{ Branch, Ref, Commit string }
 
 // CopyRefusal is a call on working copies the guest refused, in its words:
@@ -43,7 +43,7 @@ func copyErr(op, key string, err error) error {
 func copyOf(c *guestpb.Copy) Copy {
 	return Copy{
 		Name: truncate(c.GetName()), Path: truncate(c.GetPath()), Branch: truncate(c.GetBranch()), Head: truncate(c.GetHead()),
-		Uncommitted: c.GetUncommitted(), OwnBytes: c.GetOwnBytes(),
+		Broken: truncate(c.GetBroken()), Uncommitted: c.GetUncommitted(), OwnBytes: c.GetOwnBytes(),
 	}
 }
 

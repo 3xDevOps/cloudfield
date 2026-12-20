@@ -402,6 +402,8 @@ type RunCopyAddParams struct {
 // RunCopy is one working copy: the folder the session sees it in, its
 // branch (empty on a detached HEAD), the commit HEAD names, whether it has
 // files no commit holds, and the bytes of its files no other file shares.
+// Broken says why the copy could not be read; only Name and Path are set
+// then.
 type RunCopy struct {
 	Name        string `json:"name"`
 	Path        string `json:"path"`
@@ -409,6 +411,7 @@ type RunCopy struct {
 	Head        string `json:"head"`
 	Uncommitted bool   `json:"uncommitted"`
 	OwnBytes    uint64 `json:"own_bytes"`
+	Broken      string `json:"broken,omitempty"`
 }
 
 // RunCopyListResult is the result of run.copy.list.
@@ -423,8 +426,9 @@ type RunCopyRemoveParams struct {
 	Discard bool   `json:"discard,omitempty"`
 }
 
-// RunCopyKept is a branch of a removed copy that the session's checkout
-// took: as Ref, at Commit.
+// RunCopyKept is a commit of a removed copy that the session's checkout
+// took: Branch is what the copy held it as (a branch, HEAD, stash/<n> or
+// another ref's name below refs/), Ref where the checkout keeps it.
 type RunCopyKept struct {
 	Branch string `json:"branch"`
 	Ref    string `json:"ref"`
