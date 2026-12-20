@@ -256,6 +256,7 @@ func TestAStartThatWaitsPutsASessionWithOnlyAConnectionToSleep(t *testing.T) {
 	ctx := t.Context()
 	lingering := e.launchACP(t, "lingers")
 	waitItems(t, e.sched, lingering.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.waitIdle(t, lingering.ID)
 	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
 	waits := func() {
 		t.Helper()
@@ -280,12 +281,9 @@ func TestAStartThatWaitsPutsASessionWithOnlyAConnectionToSleep(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer connection()
+	waits()
 	waitFor(t, "the session with only a connection open to sleep", func() bool {
-		waits := e.sched.Sleep(lingering.ID).AsleepSince == nil
-		if waits {
-			e.sched.yieldAwake(1)
-		}
-		return !waits
+		return e.sched.Sleep(lingering.ID).AsleepSince != nil
 	})
 }
 
