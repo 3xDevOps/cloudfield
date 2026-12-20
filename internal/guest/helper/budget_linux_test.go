@@ -3,6 +3,8 @@ package helper
 import (
 	"errors"
 	"io/fs"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -297,5 +299,229 @@ func TestAFailingReserveFailsAlikeAtEveryPass(t *testing.T) {
 	b.tick()
 	if first == "" || b.failed != first {
 		t.Fatalf("failures %q, then %q; want one that does not change as the disk fills", first, b.failed)
+	}
+}
+
+// The measured XFS image of CLO-566 (E1): 4 GiB of 4 KiB blocks, statfs
+// right after the mount showing 952923 free beside the 8192 its reserved
+// block pool holds.
+const (
+	xfsBlocks  = 1048576
+	xfsFree    = 952923 + xfsDefault
+	xfsDefault = 8192
+)
+
+// fakeXFS is an XFS filesystem as statfs and its reserved block pool show
+// it: free blocks, of which the pool holds what it can of resblks, as the
+// kernel takes for the pool the blocks freed while it is short.
+type fakeXFS struct {
+	free, resblks int64
+	sets          int
+	// overAsked records a pool asked for more than the free blocks.
+	overAsked bool
+}
+
+func (f *fakeXFS) held() int64 { return min(f.resblks, f.free) }
+
+// writable is what any writer, root included, finds free, in MiB.
+func (f *fakeXFS) writable() int64 { return (f.free - f.held()) * 4096 >> 20 }
+
+// addXFS adds to b the XFS filesystem f, mounted at /mnt/<name>.
+func addXFS(t *testing.T, b *diskBudget, name string, f *fakeXFS, checkout bool) {
+	t.Helper()
+	path := "/mnt/" + name
+	b.disks = append(b.disks, budgetDisk{path: path, reserve: "/sys/fs/ext4/" + name + "/reserved_clusters", xfs: true, checkout: checkout})
+	statfs := b.statfs
+	b.statfs = func(p string, st *unix.Statfs_t) error {
+		if p != path {
+			return statfs(p, st)
+		}
+		free := uint64(f.free - f.held())
+		*st = unix.Statfs_t{Bsize: 4096, Blocks: xfsBlocks, Bfree: free, Bavail: free}
+		return nil
+	}
+	b.pool = func(p string, blocks *uint64) (xfsResblks, error) {
+		if p != path {
+			t.Errorf("asked the pool of %s, which is not XFS", p)
+			return xfsResblks{}, unix.ENOTTY
+		}
+		if blocks != nil {
+			if int64(*blocks) > f.free && int64(*blocks) != xfsDefault {
+				f.overAsked = true
+			}
+			f.resblks = int64(*blocks)
+			f.sets++
+		}
+		return xfsResblks{Resblks: uint64(f.resblks), Avail: uint64(f.held())}, nil
+	}
+}
+
+// The pool that leaves what is left of the limit writable is the pool and
+// the free blocks less that, as measured; root finds no more than anyone,
+// and a pool is never asked for more than the pool and the free blocks.
+func TestXFSPoolsLeaveWhatIsLeftOfTheLimit(t *testing.T) {
+	t.Parallel()
+	const gib, mib = int64(1 << 30), int64(1 << 20)
+	for _, c := range []struct {
+		name        string
+		limit, used int64
+		free        int64
+		checkout    bool
+		want        int64
+	}{
+		// E1's values, which dd then filled to within a write.
+		{"0 left", 10 * gib, 10 * gib, xfsFree, false, xfsFree},
+		{"64 MiB left", 10 * gib, 10*gib - 64*mib, xfsFree, false, xfsFree - 16384},
+		{"1 GiB left", 10 * gib, 9 * gib, xfsFree, false, xfsFree - 262144},
+		{"0 left, checkout", 10 * gib, 10 * gib, xfsFree, true, xfsFree - 131072},
+		{"limit lifted", 0, 11 * gib, xfsFree, true, xfsDefault},
+		{"more left than the disk has free", 10 * gib, 2 * gib, xfsFree, false, xfsDefault},
+		{"fewer free than the pool at its mount", 10 * gib, 10 * gib, 5000, false, 5000},
+	} {
+		for _, root := range []bool{false, true} {
+			d := budgetDisk{xfs: true, checkout: c.checkout, firstSeen: xfsDefault, then: unix.Statfs_t{Bsize: 4096, Blocks: xfsBlocks, Bfree: uint64(c.free)}}
+			if got := reserves(c.limit, c.used, root, []budgetDisk{d}, []unix.Statfs_t{d.then})[0]; got != c.want {
+				t.Errorf("%s, root %t: pool %d, want %d", c.name, root, got, c.want)
+			}
+		}
+	}
+}
+
+// An XFS checkout disk is held to what is left of the limit as an ext4
+// disk is: the blocks its pool holds count as nobody's writes, growth on
+// another disk takes room from it, the pool is never asked for more than
+// it and the free blocks hold, a remount's default is replaced, and a lift
+// or a budget nobody renews gives it back its mount's pool.
+func TestDiskBudgetHoldsAnXFSCheckoutDisk(t *testing.T) {
+	t.Parallel()
+	data := &fakeExt4{free: imageFree, rootReserved: imageRootResv, reserve: imageReserve}
+	b := fakeBudget(t, nil, map[string]*fakeExt4{"data": data})
+	checkout := &fakeXFS{free: xfsFree, resblks: xfsDefault}
+	addXFS(t, b, "checkout", checkout, true)
+	b.setAgent("1000:1000")
+	clock := time.Now()
+	b.now = func() time.Time { return clock }
+	want := func(step string, dataMiB, checkoutMiB int64) {
+		t.Helper()
+		if b.failed != "" {
+			t.Errorf("%s: %s", step, b.failed)
+		}
+		if got := data.avail(); got != dataMiB {
+			t.Errorf("%s: data gives %d MiB, want %d", step, got, dataMiB)
+		}
+		if got := checkout.writable(); got != checkoutMiB {
+			t.Errorf("%s: the XFS checkout gives %d MiB, want %d", step, got, checkoutMiB)
+		}
+		if checkout.overAsked {
+			t.Errorf("%s: the pool was asked for more than it and the free blocks hold", step)
+		}
+	}
+	const mib = 1 << 20 >> 12
+
+	if err := b.set(10<<30, 9<<30); err != nil {
+		t.Fatal(err)
+	}
+	want("a budget with 1 GiB left", 1024, 1536)
+	data.free -= 256 * mib
+	b.tick()
+	want("256 MiB written to /tmp", 768, 1280)
+	checkout.free -= 512 * mib
+	b.tick()
+	want("512 MiB written to the checkout", 256, 768)
+	data.free -= 768 * mib
+	b.tick()
+	want("past the limit on /tmp", 0, 0)
+	data.free += 1024 * mib
+	b.tick()
+	want("/tmp emptied", 512, 1024)
+	checkout.resblks = xfsDefault
+	b.tick()
+	want("the checkout remounted", 512, 1024)
+	if err := b.set(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if checkout.resblks != xfsDefault {
+		t.Errorf("the lift left the pool at %d, want its mount's %d", checkout.resblks, xfsDefault)
+	}
+	if err := b.set(10<<30, 10<<30); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(diskBudgetTTL)
+	b.tick()
+	if checkout.resblks != xfsDefault {
+		t.Errorf("a budget nobody renewed left the pool at %d, want its mount's %d", checkout.resblks, xfsDefault)
+	}
+}
+
+// On a real XFS filesystem, as root, the pool stops writes within a write
+// of what is left of the limit, a delete makes room again, and a lift
+// gives the filesystem back its pool.
+func TestDiskBudgetHoldsARealXFSFilesystem(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to mount a filesystem")
+	}
+	if _, err := exec.LookPath("mkfs.xfs"); err != nil {
+		t.Skip("needs mkfs.xfs")
+	}
+	dir := t.TempDir()
+	img, mnt := filepath.Join(dir, "disk.img"), filepath.Join(dir, "mnt")
+	run := func(args ...string) string {
+		out, err := exec.Command(args[0], args[1:]...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("truncate", "-s", "1G", img)
+	run("mkfs.xfs", "-q", img)
+	if err := os.Mkdir(mnt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	loop := run("losetup", "--find", "--show", img)
+	t.Cleanup(func() { run("losetup", "--detach", loop) })
+	run("mount", loop, mnt)
+	t.Cleanup(func() { run("umount", mnt) })
+	b := newDiskBudget([]budgetDisk{{path: mnt, xfs: true}})
+	first, err := xfsPool(mnt, nil)
+	if err != nil || first.Resblks == 0 {
+		t.Fatalf("the mount's pool: %+v, %v", first, err)
+	}
+	const left = 64 << 20
+	if err = b.set(1<<30, 1<<30-left); err != nil {
+		t.Fatal(err)
+	}
+	fill := func() int64 {
+		f, err := os.Create(filepath.Join(mnt, "fill"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		chunk, written := make([]byte, 1<<20), int64(0)
+		for {
+			n, err := f.Write(chunk)
+			written += int64(n)
+			if errors.Is(err, unix.ENOSPC) {
+				return written
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if written := fill(); written < left-(1<<20) || written > left {
+		t.Errorf("writes stopped after %d bytes, want within a write of %d", written, left)
+	}
+	if err = os.Remove(filepath.Join(mnt, "fill")); err != nil {
+		t.Fatal(err)
+	}
+	b.tick()
+	if written := fill(); written < left-(1<<20) {
+		t.Errorf("after the delete writes stopped after %d bytes, want about %d again", written, left)
+	}
+	if err = b.set(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if pool, err := xfsPool(mnt, nil); err != nil || pool.Resblks != first.Resblks {
+		t.Errorf("after the lift the pool is %+v, %v; want the mount's %d", pool, err, first.Resblks)
 	}
 }

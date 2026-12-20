@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
@@ -38,8 +39,10 @@ const (
 // limit.
 type budgetDisk struct {
 	// path is where it is mounted, and reserve its ext4 reserved_clusters
-	// file, "" for a filesystem that has none.
+	// file, "" for a filesystem that has none. xfs marks an XFS filesystem,
+	// whose reserve is its reserved block pool.
 	path, reserve string
+	xfs           bool
 	checkout      bool
 	seen          bool
 	// firstSeen is the reserve it had when first seen, and rootReserved
@@ -51,13 +54,17 @@ type budgetDisk struct {
 
 // diskBudget fails the session's writes once its disks hold its limit.
 // ext4 gives no writer, root included, the clusters its reserved_clusters
-// file names, so raising that reserve takes free space away without a file
-// the session could delete.
+// file names, and XFS none of the blocks its reserved block pool holds, so
+// raising that reserve takes free space away without a file the session
+// could delete.
 type diskBudget struct {
 	statfs    func(string, *unix.Statfs_t) error
 	readFile  func(string) ([]byte, error)
 	writeFile func(string, []byte) error
-	now       func() time.Time
+	// pool reads XFS's reserved block pool at a path, and sets it to blocks
+	// unless that is nil.
+	pool func(path string, blocks *uint64) (xfsResblks, error)
+	now  func() time.Time
 
 	mu    sync.Mutex
 	disks []budgetDisk
@@ -77,7 +84,7 @@ type diskBudget struct {
 func newDiskBudget(disks []budgetDisk) *diskBudget {
 	return &diskBudget{
 		statfs: unix.Statfs, readFile: os.ReadFile, writeFile: func(p string, data []byte) error { return os.WriteFile(p, data, 0) },
-		now: time.Now, disks: disks,
+		pool: xfsPool, now: time.Now, disks: disks,
 	}
 }
 
@@ -96,10 +103,14 @@ func budgetDisks(checkouts []guest.CheckoutMount) []budgetDisk {
 	for _, p := range places {
 		device, number, err := diskBySerial(p.serial)
 		var st unix.Stat_t
-		if err != nil || unix.Stat(p.path, &st) != nil || st.Dev != number {
+		var fsst unix.Statfs_t
+		if err != nil || unix.Stat(p.path, &st) != nil || st.Dev != number || unix.Statfs(p.path, &fsst) != nil {
 			continue
 		}
-		disks = append(disks, budgetDisk{path: p.path, reserve: filepath.Join("/sys/fs/ext4", filepath.Base(device), "reserved_clusters"), checkout: p.checkout})
+		disks = append(disks, budgetDisk{
+			path: p.path, reserve: filepath.Join("/sys/fs/ext4", filepath.Base(device), "reserved_clusters"),
+			xfs: fsst.Type == unix.XFS_SUPER_MAGIC, checkout: p.checkout,
+		})
 	}
 	return disks
 }
@@ -170,7 +181,8 @@ func (b *diskBudget) tick() {
 }
 
 // read takes each filesystem's statfs, and the reserve of one it has not
-// seen before.
+// seen before. An XFS filesystem's free blocks include those its pool
+// holds, which its statfs counts as used: the session did not write them.
 func (b *diskBudget) read() ([]unix.Statfs_t, error) {
 	now := make([]unix.Statfs_t, len(b.disks))
 	for i := range b.disks {
@@ -178,15 +190,20 @@ func (b *diskBudget) read() ([]unix.Statfs_t, error) {
 		if err := b.statfs(d.path, &now[i]); err != nil {
 			return nil, fmt.Errorf("statfs %s: %w", d.path, err)
 		}
-		if d.seen {
+		if d.seen && !d.xfs {
 			continue
 		}
-		first, err := b.reserveOf(d.reserve)
+		first, held, err := b.reserveOf(*d)
 		switch {
-		case errors.Is(err, fs.ErrNotExist):
+		case errors.Is(err, fs.ErrNotExist) && !d.xfs:
 			d.reserve = ""
 		case err != nil:
 			return nil, err
+		case d.xfs:
+			now[i].Bfree += uint64(held)
+			if !d.seen {
+				d.firstSeen = first
+			}
 		default:
 			d.firstSeen, d.rootReserved = first, max(int64(now[i].Bfree-now[i].Bavail)-first, 0)
 		}
@@ -201,26 +218,73 @@ func (b *diskBudget) apply(now []unix.Statfs_t) error {
 	want := reserves(b.limit, b.used, b.agentRoot, b.disks, now)
 	var errs []error
 	for i, d := range b.disks {
-		if d.reserve == "" {
+		if d.reserve == "" && !d.xfs {
 			continue
 		}
-		current, err := b.reserveOf(d.reserve)
+		current, _, err := b.reserveOf(d)
 		if err == nil && current != want[i] {
-			err = b.writeFile(d.reserve, strconv.AppendInt(nil, want[i], 10))
+			err = b.setReserve(d, want[i])
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("set %s: %w", d.reserve, err))
+			errs = append(errs, fmt.Errorf("set the reserve of %s: %w", d.path, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (b *diskBudget) reserveOf(path string) (int64, error) {
-	data, err := b.readFile(path)
-	if err != nil {
-		return 0, err
+// reserveOf is d's reserve, in blocks, and of it what statfs counts as
+// used: XFS's pool holds what it could take of what it was set to, and
+// ext4's reserve holds nothing statfs counts.
+func (b *diskBudget) reserveOf(d budgetDisk) (set, held int64, err error) {
+	if d.xfs {
+		pool, err := b.pool(d.path, nil)
+		return int64(pool.Resblks), int64(pool.Avail), err
 	}
-	return strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+	data, err := b.readFile(d.reserve)
+	if err != nil {
+		return 0, 0, err
+	}
+	set, err = strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+	return set, 0, err
+}
+
+func (b *diskBudget) setReserve(d budgetDisk, blocks int64) error {
+	if d.xfs {
+		n := uint64(blocks)
+		_, err := b.pool(d.path, &n)
+		return err
+	}
+	return b.writeFile(d.reserve, strconv.AppendInt(nil, blocks, 10))
+}
+
+// xfsResblks is struct xfs_fsop_resblks of the kernel's xfs_fs.h.
+type xfsResblks struct{ Resblks, Avail uint64 }
+
+// XFS_IOC_SET_RESBLKS and XFS_IOC_GET_RESBLKS of the kernel's xfs_fs.h,
+// _IOWR('X', 114) and _IOR('X', 115) of an xfsResblks, which x/sys/unix
+// does not name.
+const (
+	xfsIocSetResblks = 0xc0105872
+	xfsIocGetResblks = 0x80105873
+)
+
+// xfsPool reads the reserved block pool of the XFS filesystem at path, and
+// sets it to blocks first unless that is nil.
+func xfsPool(path string, blocks *uint64) (xfsResblks, error) {
+	var pool xfsResblks
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return pool, err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	req := uintptr(xfsIocGetResblks)
+	if blocks != nil {
+		pool.Resblks, req = *blocks, xfsIocSetResblks
+	}
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), req, uintptr(unsafe.Pointer(&pool))); errno != 0 {
+		return pool, errno
+	}
+	return pool, nil
 }
 
 func (b *diskBudget) log(err error) {
@@ -234,14 +298,16 @@ func (b *diskBudget) log(err error) {
 	b.failed = failed
 }
 
-// reserves is the reserved_clusters value of each filesystem that keeps
-// the session within limit, of which the host measured used bytes held
-// when the budget arrived; each filesystem's growth since counts against
-// what is left. A checkout disk takes commitRoom more. A value is never
-// below the one the filesystem had when first seen, which a limit of 0
-// restores, and so is that of a filesystem whose block size reads 0, as
-// one mounted over a disk's path can; above that it is at most the free
-// blocks, which are below the block count the kernel refuses a value at.
+// reserves is the reserve of each filesystem that keeps the session within
+// limit, of which the host measured used bytes held when the budget
+// arrived; each filesystem's growth since counts against what is left. A
+// checkout disk takes commitRoom more. A value is never below the one the
+// filesystem had when first seen, which a limit of 0 restores, and so is
+// that of a filesystem whose block size reads 0, as one mounted over a
+// disk's path can; above that it is at most the free blocks, which are
+// below the block count the kernel refuses an ext4 value at. An XFS pool
+// set above its free blocks would take blocks freed later, so a budget
+// never asks one for more.
 func reserves(limit, used int64, agentRoot bool, disks []budgetDisk, now []unix.Statfs_t) []int64 {
 	left := limit - used
 	for i, d := range disks {
@@ -262,6 +328,9 @@ func reserves(limit, used int64, agentRoot bool, disks []budgetDisk, now []unix.
 			v -= d.rootReserved
 		}
 		values[i] = max(v, d.firstSeen)
+		if d.xfs {
+			values[i] = min(values[i], int64(now[i].Bfree))
+		}
 	}
 	return values
 }
