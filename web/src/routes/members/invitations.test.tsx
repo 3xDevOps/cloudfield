@@ -126,6 +126,7 @@ describe('invitations', () => {
 
     const list = within((await section()).getByRole('list', { name: 'Open invitations' }))
     expect(list.getByText('@octocat').closest('li')!.textContent).toContain('expires in 7 days / invited by youCollaboratormain-repo')
+    expect(list.getByText('main-repo').className).not.toContain('truncate')
     expect(list.getByText('dev@example.com').closest('li')!.textContent).toContain('expires in 7 days / invited by BobViewer')
     expect(list.getByText('old@example.com on google')).toBeDefined()
     expect(list.getByText(/^Links to Bob/)).toBeDefined()
