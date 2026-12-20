@@ -597,8 +597,9 @@ leaving it. It sits at the far right of every toolbar ([layout.md](layout.md#too
 - **Its numbers** come from the sidebar's groups: the [Needs you count](status-identity.md#needs-you-count) (the
   Needs you group and the Assistant's waiting cards), the same number the Needs you tab, the Needs you page and the
   app badge show; the failures among it (a session that failed and that nobody has opened; one a server restart ended
-  needs you but did not fail), so failed is a part of need you, never added to it; the Working group, which follows the workspace and owner filter as the sidebar does. The
-  Needs you segment pops as it rises; every other number changes at once.
+  needs you but did not fail), so failed is a part of need you, never added to it; the Working group, which follows
+  the workspace and owner filter as the sidebar does. The Needs you segment pops as it rises; every other number
+  changes at once.
 - **Arrivals:** when a session starts needing you, fails or finishes, a flag hangs 6px under the pill for 6s: its
   mark, what happened in `text-text` 500 (Needs you, Failed or Finished), then its title in `text-muted`;
   `bg-raised`, `rounded-control`, `shadow-overlay`, at most 320px. It never takes the pointer or focus, so the toolbar
