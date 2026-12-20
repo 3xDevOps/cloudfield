@@ -1681,10 +1681,12 @@ first, since its sync would wait on a frozen filesystem.
 A session's checkout and each of its extra repositories live on a disk of
 their own, not in a directory on the server. The server keeps one prepared
 disk per workspace, base commit and owner, under
-`<data dir>/vm/images/prepared/`: an ext4 filesystem whose `checkout/` holds a
-self-contained clone at the base commit on the branch `aether-prepared`, owned
-by the session's user. The first session on a base builds it (1.7 seconds for
-40,000 files on local NVMe); every later one gets a qcow2 disk over it in
+`<data dir>/vm/images/prepared/`: a filesystem, XFS or ext4
+([The checkout disk's filesystem](#the-checkout-disks-filesystem)), whose
+`checkout/` holds a self-contained clone at the base commit on the branch
+`aether-prepared`, owned by the session's user. The first session on a base
+builds it (1.7 seconds for 40,000 files on local NVMe, as ext4); every later
+one gets a qcow2 disk over it in
 `<data dir>/checkouts/<run-id>/disk.qcow2` in constant time (17 ms). That disk
 goes with the checkout, not the VM: a session's end keeps it only while it
 holds work the branch lacks
@@ -1713,6 +1715,47 @@ removed.
 The helper mounts each checkout disk on `/run/aether-guest/checkouts/<key>`,
 binds its `checkout/` at `/run/aether-guest/data/git/<key>` for the git
 service and at the target for the session.
+
+### The checkout disk's filesystem
+
+A new prepared disk is XFS made with `reflink=1`, so a session can clone
+files on its checkout disk in constant time, the base of cheap extra working
+copies. ext4 cannot clone. xfsprogs 6.6's `mkfs.xfs` cannot fill a filesystem
+from a directory (`-p <dir>` fails) and its protofile loses mtimes and
+rejects a symlink target with a space, so the server, root for session VMs,
+mounts the new filesystem and runs the same fill into it: `vmimage.fillXFS`
+attaches the image to a free loop device with `LOOP_CONFIGURE` and
+`LO_FLAGS_AUTOCLEAR` and mounts it with `mount(2)`, no `losetup` or `mount`
+program. The device detaches itself when the last holder lets go: at the
+unmount, or when a server that dies before the mount closes its descriptors.
+A kernel built without `CONFIG_BLK_DEV_WRITE_MOUNTED`, the guest kernel
+among them, refuses to mount a device someone holds open for writing, and a loop device
+is writable only when attached through a writable open; a second, read-only
+open keeps the device attached while the writable one closes before the
+mount. A fill that fails, or whose processes keep the filesystem busy,
+fails the build: the filesystem is unmounted, or detached lazily, before
+the work directory goes. Opening the image store detaches whatever is still
+mounted at `<data dir>/vm/images/tmp/*/mnt`, which a server stopped
+mid-build leaves. Filling this repository's checkout took 4.9 seconds,
+`mkfs.xfs` to unmount; the XFS log takes 64 MiB of the host's blocks per
+prepared disk, where ext4's journal takes none.
+
+An XFS prepared disk is stored under its key with `.xfs` appended, a name
+no caller's key can have, and its ID is `prepared:<key>.xfs`. A key without
+the mark holds ext4, so a prepared disk an older server built keeps serving
+the disks made over it and its kept slot, and the next build of the key is
+XFS beside it; the sweep deletes the ext4 one once nothing links it.
+`NewCheckoutDisk` returns the ID it used, which the git engine records for
+flattening. Where `mkfs.xfs` is missing or fails, or the loop device or the
+mount fails, the store builds ext4 for the rest of the run and logs the
+reason once.
+
+The guest reads the first four bytes of a checkout disk: `XFSB` mounts it as
+XFS with `discard,nouuid`, because every disk made from one prepared disk
+has its UUID and XFS refuses a second mount of a UUID without `nouuid`.
+Anything else mounts as ext4 as before, whose mount error names a damaged
+disk in the words a rescue matches. The guest kernel has `CONFIG_XFS_FS`;
+reflink needs no other option.
 
 ### The git service
 

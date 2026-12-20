@@ -256,11 +256,15 @@ fails, such as
 `session VMs need KVM: open /dev/kvm: no such file or directory` or
 `session VMs need Linux 6.8 or newer: /dev/kvm has no KVM_CAP_USER_MEMORY2, which Cloud Hypervisor v55.0 requires`;
 `install` then writes nothing. They install `qemu-img`, `mkfs.ext4`,
-`/usr/libexec/virtiofsd`, `iptables`, `nft` and `ip` with `apt-get` when
-missing (Ubuntu 24.04 and newer ship `virtiofsd` at that path), Cloud Hypervisor
-v55.0 at `/usr/local/bin/cloud-hypervisor` after checking its SHA-256, the
-oh-my-pi release whose auth broker holds session VMs' omp logins at
-`/usr/local/libexec/aether/omp` after checking its SHA-256
+`mkfs.xfs`, `/usr/libexec/virtiofsd`, `iptables`, `nft` and `ip` with
+`apt-get` when missing (Ubuntu 24.04 and newer ship `virtiofsd` at that
+path). Only `mkfs.xfs` may stay missing, which they report as
+`mkfs.xfs is not on PATH, so new checkout disks are ext4, whose files a session cannot clone`
+([environments.md](environments.md#sessions-in-virtual-machines)). They
+also install Cloud Hypervisor v55.0 at `/usr/local/bin/cloud-hypervisor`
+after checking its SHA-256, the oh-my-pi release whose auth broker holds
+session VMs' omp logins at `/usr/local/libexec/aether/omp` after checking
+its SHA-256
 ([harnesses.md](harnesses.md#oh-my-pi-in-session-vms)), and the
 release's guest kernel `aether-vmlinux-x86_64` at
 `/usr/local/lib/aether/vmlinux` after checking it against the signed release
