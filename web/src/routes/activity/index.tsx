@@ -89,7 +89,10 @@ export function ActivityRoute({ params, client = api }: RouteProps & { client?: 
   const kind = messages ? agentMessages : filters.type
   const onKind = (next: string) => {
     setMessages(next === agentMessages)
-    if (next !== agentMessages) setFilters({ type: next })
+    if (next !== agentMessages) {
+      setFilters({ type: next })
+      setQuery('')
+    }
   }
   const controls = (
     <>
@@ -101,6 +104,7 @@ export function ActivityRoute({ params, client = api }: RouteProps & { client?: 
         onClear={() => {
           setMessages(false)
           setMessageFilters(noMessageFilters)
+          setQuery('')
           setFilters({ runID: '', memberID: '', type: '' })
         }}
       />

@@ -502,6 +502,21 @@ describe('agent message history', () => {
     expect(screen.getByText('2 of 3')).toBeDefined()
   })
 
+  it('opens the messages with an empty search after leaving them', async () => {
+    seed()
+    render(<ActivityRoute params={{}} client={mailApi()} />)
+    const search = () => screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search agent messages' })
+    await showMessages()
+    fireEvent.change(search(), { target: { value: 'cents' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await pickOption(screen.getByLabelText('Show'), 'Agent messages')
+    expect(search().value).toBe('')
+    fireEvent.change(search(), { target: { value: 'cents' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Agent messages' }))
+    await pickOption(screen.getByLabelText('Show'), 'Agent messages')
+    expect(search().value).toBe('')
+  })
+
   function threadApi(workspacePage: RunMessage[]) {
     return fakeApi({
       ...feedApi(),
