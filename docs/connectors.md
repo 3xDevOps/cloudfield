@@ -941,6 +941,19 @@ for a stop without `outcome`, until the call repeats with
 affects first. A stop without `outcome` and without `acknowledge` is refused
 whether or not the session has warnings: `killing session <id> ends it
 abandoned: ...` says what a kill loses and names the pause.
+
+`aether_mark_reviewed` with `all: true` and `action: complete` is
+[Mark all complete](failure-handling.md#mark-all-complete): it completes every one of
+your own sessions in Finished: review that has no close warning, and lists
+the rest under `untrusted.warned` with their warnings. To close some of those
+anyway, call it again with `all: true`, `acknowledge: true` and their `run_id`
+values from `untrusted.warned` (such as `run-…@7@messages#1`) in `run_ids`;
+each is closed only as it was listed, and one that changed since is listed
+again. `run_ids` without `acknowledge`, or empty, is refused. If a call fails
+partway, the result lists what was closed, the sessions whose close is not
+known under `unconfirmed`, and those not tried under `not_attempted`. Without the control
+scope it does not close a live session put off for later. The Cloudfield
+Assistant does not offer `all`; it marks sessions complete one at a time.
 `acknowledge` is the caller's word that it showed them; the server keeps no
 record of a refusal and does not tie `acknowledge` to the warnings it
 returned, so a first call with `acknowledge: true` kills or closes at once.
