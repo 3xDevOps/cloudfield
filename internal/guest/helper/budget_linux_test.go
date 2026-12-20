@@ -1,12 +1,14 @@
 package helper
 
 import (
+	"errors"
 	"io/fs"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -202,5 +204,61 @@ func TestDiskBudgetFollowsEveryDisksGrowthWithinATick(t *testing.T) {
 		if f.reserve != imageReserve {
 			t.Errorf("with the limit lifted %s reserves %d blocks, want the %d it had", name, f.reserve, imageReserve)
 		}
+	}
+}
+
+// A budget the server does not renew is dropped once it is diskBudgetTTL
+// old: every reserve goes back to what it was, until a new budget arrives.
+func TestADiskBudgetNobodyRenewsIsDropped(t *testing.T) {
+	t.Parallel()
+	root := &fakeExt4{free: imageFree, rootReserved: imageRootResv, reserve: imageReserve}
+	checkout := &fakeExt4{free: imageFree, rootReserved: imageRootResv, reserve: imageReserve}
+	b := fakeBudget(t, []string{"checkout"}, map[string]*fakeExt4{"root": root, "checkout": checkout})
+	b.setAgent("1000:1000")
+	clock := time.Now()
+	b.now = func() time.Time { return clock }
+	held := func(step string, want bool) {
+		t.Helper()
+		if got := root.reserve != imageReserve && checkout.reserve != imageReserve; got != want {
+			t.Errorf("%s: reserves %d and %d, held %v; want held %v", step, root.reserve, checkout.reserve, got, want)
+		}
+	}
+	if err := b.set(10<<30, 10<<30); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(diskBudgetTTL - time.Second)
+	b.tick()
+	held("a budget just short of its age", true)
+	clock = clock.Add(time.Second)
+	b.tick()
+	held("a budget nobody renewed", false)
+	writes := root.writes + checkout.writes
+	b.tick()
+	if root.writes+checkout.writes != writes {
+		t.Error("a dropped budget was written again")
+	}
+	if err := b.set(10<<30, 10<<30); err != nil {
+		t.Fatal(err)
+	}
+	held("a new budget", true)
+}
+
+// A reserve that cannot be set or restored fails the call that asked for it.
+func TestADiskBudgetThatCannotBeSetFailsTheCall(t *testing.T) {
+	t.Parallel()
+	root := &fakeExt4{free: imageFree, rootReserved: imageRootResv, reserve: imageReserve}
+	b := fakeBudget(t, nil, map[string]*fakeExt4{"root": root})
+	write := b.writeFile
+	b.writeFile = func(string, []byte) error { return unix.EIO }
+	if err := b.set(10<<30, 10<<30); !errors.Is(err, unix.EIO) {
+		t.Errorf("a budget whose reserve cannot be written = %v, want %v", err, unix.EIO)
+	}
+	b.writeFile = write
+	if err := b.set(10<<30, 10<<30); err != nil {
+		t.Fatal(err)
+	}
+	b.writeFile = func(string, []byte) error { return unix.EIO }
+	if err := b.set(0, 0); !errors.Is(err, unix.EIO) {
+		t.Errorf("a lift whose reserve cannot be restored = %v, want %v", err, unix.EIO)
 	}
 }

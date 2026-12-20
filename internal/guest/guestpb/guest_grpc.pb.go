@@ -93,10 +93,11 @@ type GuestClient interface {
 	// until the volume holds keep_bytes or no entry older than 2 hours is left.
 	TrimCache(ctx context.Context, in *TrimCacheRequest, opts ...grpc.CallOption) (*TrimCacheReply, error)
 	// DiskBudget gives the session its disk limit and the bytes the host
-	// measured its disks hold. Until the next call the helper keeps the
-	// writes to the root, data, cache and checkout disks within what is left
-	// of the limit, less 512 MiB outside the checkouts, so a write past it
-	// fails with "No space left on device". A limit of 0 lifts it.
+	// measured its disks hold. Until the next call, for at most 30 seconds,
+	// the helper keeps the writes to the root, data and cache disks within
+	// what is left of the limit, and to each checkout disk within that plus
+	// 512 MiB, so a write past it fails with "No space left on device". A
+	// limit of 0 lifts it. It fails when a disk could not be held or let go.
 	DiskBudget(ctx context.Context, in *DiskBudgetRequest, opts ...grpc.CallOption) (*DiskBudgetReply, error)
 	// Browser starts, pauses, resumes or stops the development browser's
 	// companion, which runs from the disk with serial "browser" in a root,
@@ -466,10 +467,11 @@ type GuestServer interface {
 	// until the volume holds keep_bytes or no entry older than 2 hours is left.
 	TrimCache(context.Context, *TrimCacheRequest) (*TrimCacheReply, error)
 	// DiskBudget gives the session its disk limit and the bytes the host
-	// measured its disks hold. Until the next call the helper keeps the
-	// writes to the root, data, cache and checkout disks within what is left
-	// of the limit, less 512 MiB outside the checkouts, so a write past it
-	// fails with "No space left on device". A limit of 0 lifts it.
+	// measured its disks hold. Until the next call, for at most 30 seconds,
+	// the helper keeps the writes to the root, data and cache disks within
+	// what is left of the limit, and to each checkout disk within that plus
+	// 512 MiB, so a write past it fails with "No space left on device". A
+	// limit of 0 lifts it. It fails when a disk could not be held or let go.
 	DiskBudget(context.Context, *DiskBudgetRequest) (*DiskBudgetReply, error)
 	// Browser starts, pauses, resumes or stops the development browser's
 	// companion, which runs from the disk with serial "browser" in a root,

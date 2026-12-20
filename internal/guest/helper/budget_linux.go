@@ -23,6 +23,11 @@ import (
 
 const (
 	diskBudgetInterval = 250 * time.Millisecond
+	// diskBudgetTTL is how long a budget holds that the server does not
+	// renew, as it does every few seconds while it watches the session: a
+	// server that stopped, or an end whose lift was lost, never leaves the
+	// session's writes failing.
+	diskBudgetTTL = 30 * time.Second
 	// commitRoom is what a checkout disk takes past the limit, so a session
 	// whose /tmp, caches or root disk reached its limit can still edit and
 	// commit in its checkouts.
@@ -52,13 +57,17 @@ type diskBudget struct {
 	statfs    func(string, *unix.Statfs_t) error
 	readFile  func(string) ([]byte, error)
 	writeFile func(string, []byte) error
+	now       func() time.Time
 
 	mu    sync.Mutex
 	disks []budgetDisk
 	// agentRoot reports a session whose main process runs as root, and so
 	// may use the blocks ext4 keeps for root.
-	agentRoot   bool
+	agentRoot bool
+	// budgeted is set while a reserve may differ from its first-seen
+	// value, at the time the budget of limit and used arrived.
 	budgeted    bool
+	at          time.Time
 	limit, used int64
 	// failed is the failure logged last, so one that repeats every tick is
 	// logged once.
@@ -68,7 +77,7 @@ type diskBudget struct {
 func newDiskBudget(disks []budgetDisk) *diskBudget {
 	return &diskBudget{
 		statfs: unix.Statfs, readFile: os.ReadFile, writeFile: func(p string, data []byte) error { return os.WriteFile(p, data, 0) },
-		disks: disks,
+		now: time.Now, disks: disks,
 	}
 }
 
@@ -116,7 +125,8 @@ func (b *diskBudget) setAgent(user string) {
 }
 
 // set takes a limit of which the host measured used bytes held; each
-// filesystem's growth from now on counts against what is left.
+// filesystem's growth from now on counts against what is left. It fails
+// when a reserve could not be set.
 func (b *diskBudget) set(limit, used int64) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -127,9 +137,11 @@ func (b *diskBudget) set(limit, used int64) error {
 	for i := range b.disks {
 		b.disks[i].then = now[i]
 	}
-	b.limit, b.used, b.budgeted = limit, used, true
-	b.log(b.apply(now))
-	return nil
+	b.limit, b.used, b.at = limit, used, b.now()
+	err = b.apply(now)
+	b.log(err)
+	b.budgeted = limit > 0 || err != nil
+	return err
 }
 
 func (b *diskBudget) run() {
@@ -138,17 +150,23 @@ func (b *diskBudget) run() {
 	}
 }
 
+// tick holds the reserves to the budget, and once it is diskBudgetTTL old
+// restores them.
 func (b *diskBudget) tick() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.budgeted {
 		return
 	}
+	if b.now().Sub(b.at) >= diskBudgetTTL {
+		b.limit = 0
+	}
 	now, err := b.read()
 	if err == nil {
 		err = b.apply(now)
 	}
 	b.log(err)
+	b.budgeted = b.limit > 0 || err != nil
 }
 
 // read takes each filesystem's statfs, and the reserve of one it has not
