@@ -102,7 +102,7 @@ func TestIntegrationCoordinationInContainer(t *testing.T) {
 		att.waitOutput(t, "mount:"+coordtransport.BinaryPath+"=ro")
 		att.waitOutput(t, "bridge:"+coordtransport.BinaryPath+" mcp")
 		att.waitOutput(t, "inbox:handled by ")
-		att.waitOutput(t, "report:")
+		att.waitOutput(t, "report:{")
 		if !strings.Contains(att.output(), `"ok":true`) {
 			t.Errorf("manual MCP fixture report was not acknowledged: %q", att.output())
 		}
