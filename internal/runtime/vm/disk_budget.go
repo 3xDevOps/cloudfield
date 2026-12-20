@@ -25,11 +25,14 @@ func (r *Runtime) SetDiskBudget(ctx context.Context, id runtime.ID, limit, used 
 	return r.vms.setDiskBudget(ctx, key, limit, used)
 }
 
-// setDiskBudget refuses a VM whose vCPUs are stopped, whose guest would
-// answer only after its next wake.
+// setDiskBudget refuses at once a VM whose unit is frozen or whose vCPUs are
+// stopped, whose guest would answer only once it runs again.
 func (e *engine) setDiskBudget(ctx context.Context, key string, limit, used int64) error {
 	ctx, cancel := context.WithTimeout(ctx, diskBudgetTimeout)
 	defer cancel()
+	if e.frozen(key) {
+		return fmt.Errorf("vm runtime: set the disk budget of VM %s: it is frozen", key)
+	}
 	if _, err := e.requireRunning(ctx, key, "set the disk budget of"); err != nil {
 		return err
 	}
