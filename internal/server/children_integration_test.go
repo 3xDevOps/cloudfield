@@ -26,6 +26,8 @@ func TestIntegrationChildRunEndToEnd(t *testing.T) {
 	e, srv := newCoordEnv(ctx, t, false)
 	release := make(chan struct{})
 	defer close(release)
+	// The parent ends its child only once the test has read the child's output.
+	childRead := make(chan struct{})
 
 	const (
 		parentTask = "child parent task"
@@ -75,6 +77,11 @@ func TestIntegrationChildRunEndToEnd(t *testing.T) {
 						Outcome: "success", Summary: "child still open", IdempotencyKey: "open",
 					}, &refused); err == nil || !strings.Contains(err.Error(), "success is refused while subsessions are open: "+receipt.RunID+".") {
 						c.output(fmt.Sprintf("agent-error: success with an open child = %v\r\n", err))
+						return
+					}
+					select {
+					case <-childRead:
+					case <-release:
 						return
 					}
 					var ended protocol.Child
@@ -148,6 +155,7 @@ func TestIntegrationChildRunEndToEnd(t *testing.T) {
 	}
 	childAtt := openAttach(t, client, childID)
 	childAtt.waitOutput(t, "parent:"+parent.ID)
+	close(childRead)
 	att.waitOutput(t, "result:"+verdict)
 	att.waitOutput(t, "fetched:refs/remotes/children/"+childID+"@"+child.BaseCommit)
 	if waitValue(t, att, "ended:") == "" {
