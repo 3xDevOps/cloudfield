@@ -140,7 +140,9 @@ func (h *checkoutHost) workspace(t *testing.T, ws domain.WorkspaceID, n int) str
 		}
 	}
 	hostGit(t, seed, "add", ".")
-	hostGit(t, seed, "commit", "--quiet", "-m", "seed")
+	// A local clone can miss both the new pack and the loose objects
+	// a background repack removes. Finish maintenance before cloning.
+	hostGit(t, seed, "-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false", "commit", "--quiet", "-m", "seed")
 	hostGit(t, h.repos, "clone", "--quiet", "--bare", seed, repo)
 	return hostGit(t, repo, "rev-parse", "main")
 }

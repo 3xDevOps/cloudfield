@@ -55,6 +55,7 @@ const (
 	MethodRunLaunch             = "run.launch"
 	MethodRunList               = "run.list"
 	MethodRunGet                = "run.get"
+	MethodRunConsole            = "run.console"
 	MethodRunKill               = "run.kill"
 	MethodRunRelease            = "run.release"
 	MethodRunDelete             = "run.delete"

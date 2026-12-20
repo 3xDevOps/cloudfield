@@ -421,6 +421,9 @@ func (r *Relay) install(reg *registration) ([]*relayConn, error) {
 		close(a.back)
 		delete(r.away, reg.id)
 	}
+	if reg.claimed {
+		r.wokenLocked(reg.id)
+	}
 	if t := r.carriedDrops[reg.id]; t != nil {
 		t.Stop()
 		delete(r.carriedDrops, reg.id)

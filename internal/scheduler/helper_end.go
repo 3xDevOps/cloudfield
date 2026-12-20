@@ -46,6 +46,10 @@ type helperEnder struct {
 	now    func() time.Time
 	// unlink ends the relays of a removed helper's sockets.
 	unlink func(ports []uint32)
+	// parked, when set, is asked with the commit the first tree's park
+	// left before anything of the helper is removed. Its error ends the
+	// call with the helper held still.
+	parked func(ctx context.Context, head string) error
 }
 
 // helperEnded is what the end of a helper left.
@@ -80,10 +84,13 @@ type helperEnded struct {
 	NoVM bool
 }
 
-// errUnsaved is an end that stopped because the guest refused to save the
-// helper's work: git ended the commit with an error, or the guest refused
-// to park a tree as it is. A call that did not reach the guest, or that
-// its limit cut short, is not one: nothing says what the guest holds.
+// errUnsaved is an end that stopped because the helper's work could not
+// be saved and no repeat of the same call would save it: git ended the
+// commit with an error, the guest refused to park a tree as it is, or the
+// VM starts no process for the commit (runtime.ErrValuesChanged), which
+// the runtime says before it asks the guest. Any other call that did not
+// reach the guest, or that its limit cut short, is not one: nothing says
+// what the guest holds.
 var errUnsaved = errors.New("the subsession's work is not saved")
 
 // errQuiesce is an end that stopped before anything of the helper was
@@ -136,6 +143,11 @@ func (e helperEnder) end(ctx context.Context, slot *store.HelperSlot, trees []st
 			ended.Head, ended.KeptRef = parked.Head, parked.Kept
 			if err = e.slots.SetHelperSlotParked(ctx, slot.Run, slot.Incarnation, parked.Head, parked.Kept, discarded, e.now()); err != nil {
 				return ended, err
+			}
+			if e.parked != nil && parked.Head != "" {
+				if err = e.parked(ctx, parked.Head); err != nil {
+					return ended, err
+				}
 			}
 		}
 	}

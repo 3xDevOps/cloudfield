@@ -15,7 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // The parked checkouts of a session are listed only once it has no
@@ -25,7 +25,7 @@ import (
 func TestParkedCheckoutControlsActOnlyOnWhatWasShown(t *testing.T) {
 	ctx := t.Context()
 	data := t.TempDir()
-	db, err := store.OpenDurable(filepath.Join(data, "server.db"))
+	db, err := storetest.OpenDurable(filepath.Join(data, "server.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestParkedCheckoutControlsActOnlyOnWhatWasShown(t *testing.T) {
 func TestParkedCheckoutDiscardWaitsWhileACheckoutIsOnTheServer(t *testing.T) {
 	ctx := t.Context()
 	data := t.TempDir()
-	db, err := store.OpenDurable(filepath.Join(data, "server.db"))
+	db, err := storetest.OpenDurable(filepath.Join(data, "server.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

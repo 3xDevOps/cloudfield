@@ -2,11 +2,15 @@ package scheduler
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/secretstore"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // sharedPlacing is a subsession that runs beside its parent: every case of
@@ -50,9 +54,9 @@ func TestPlaceHelper(t *testing.T) {
 		{"a Standard parent", func(p *helperPlacing) { p.Parent.Mode = domain.LaunchTUI }, "only an Enhanced subsession"},
 		{"another permission", func(p *helperPlacing) { p.Permission = domain.PermissionDefault }, "another permission"},
 		{"a carried parent", func(p *helperPlacing) { p.Carried = true }, "carried session"},
-		{"a parent in a team's VM", func(p *helperPlacing) {
-			p.TeamVM, p.Guest = true, func() (guest.Info, error) { panic("the guest was asked") }
-		}, "the parent's VM is a team's"},
+		{"a parent whose VM cannot keep the subsession's secret variables", func(p *helperPlacing) {
+			p.ValuesErr, p.Guest = errors.New("the VM keeps no value of the variable ADDED"), func() (guest.Info, error) { panic("the guest was asked") }
+		}, "the variable ADDED"},
 		{"a parent with extra repositories", func(p *helperPlacing) { p.Parent.Extras = []domain.RunRepo{{}} }, "extra repositories"},
 		{"an agent not for a shared VM", func(p *helperPlacing) { p.AgentErr = errors.New("not for a shared VM: its login") }, "not for a shared VM"},
 		{"a guest that cannot be asked", func(p *helperPlacing) { p.Guest = guestSays(guest.Info{}, errors.New("the VM is asleep")) }, "the VM is asleep"},
@@ -95,18 +99,75 @@ func TestNoHelperBesideASessionThatCanBecomeRoot(t *testing.T) {
 	}
 }
 
-// A subsession of a session whose VM is a team's takes a VM of its own,
-// and the session's guest is not asked.
-func TestASubsessionTakesAVMOfItsOwnBesideATeamsVM(t *testing.T) {
+// A subsession's main process starts with the names of its workspace's
+// secret variables, and the placement asks the runtime about the same
+// variables: a subsession whose values the record of its parent's VM
+// can keep runs beside its parent once the session's guest answered, and
+// one whose values it cannot keep takes a VM of its own, for a reason that
+// names the variable and no value, and the session's guest is not asked.
+func TestASubsessionsSecretVariablesDecideItsPlace(t *testing.T) {
 	t.Parallel()
-	e, _, vms, parent, _ := withHelper(t)
-	vms.team.Store(true)
-	asked := len(vms.guest.made())
-	reason := e.sched.HelperPlacement(t.Context(), parent, e.member.ID, parent.Account(), parent.Harness, domain.LaunchACP, parent.Permission, 4)
-	if !strings.Contains(reason, "the parent's VM is a team's") {
-		t.Fatalf("placement beside a team's VM = %q, want a VM of its own for that reason", reason)
+	vms := &fakeHelperVMs{guest: &fakeHelperGuest{}, mains: map[runtime.ID]runtime.ExecSpec{}}
+	e, rt := newACPEnv(t, func(cfg *Config) {
+		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = vms, true, 4
+		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
+		cfg.Egress = fakeEgress{}
+	})
+	vms.rt = rt.fakeRuntime
+	e.sched.cfg.Secrets = secretstore.New(t.TempDir())
+	if err := e.sched.cfg.Secrets.Put(e.ws.ID, map[string]string{"TOKEN": "0ther-v4lue"}); err != nil {
+		t.Fatal(err)
 	}
-	if got := vms.guest.made()[asked:]; len(got) != 0 {
-		t.Fatalf("guest calls = %v, want none", got)
+	// Only a session under the Isolated permission has a subsession beside
+	// it.
+	isolated := domain.LaunchOptions{Permission: domain.PermissionIsolated}
+	parent, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "lead the work", "fake", domain.LaunchACP, isolated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, parent.ID)
+	isolated.HelperHost = parent.ID
+	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, isolated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, child.ID)
+	id := vms.HelperID(parent.ID, guest.HelperRef{Run: string(child.ID)})
+	vms.mu.Lock()
+	main, secret := vms.mains[id], vms.secret[id]
+	vms.mu.Unlock()
+	if !slices.Contains(main.Env, "TOKEN=0ther-v4lue") || !slices.Equal(secret, []string{"TOKEN"}) {
+		t.Fatalf("the helper's main process started with secret names %v, want TOKEN with its value in the environment", secret)
+	}
+	place := func() (reason string, lookups int32) {
+		before := vms.lookups.Load()
+		reason = e.sched.HelperPlacement(t.Context(), parent, e.member.ID, parent.Account(), parent.Harness, domain.LaunchACP, parent.Permission, 4)
+		return reason, vms.lookups.Load() - before
+	}
+	// A variable the VM may keep under the same name is asked about too,
+	// secret to the workspace or not.
+	if e.ws.Environment.Variables == nil {
+		e.ws.Environment.Variables = map[string]string{}
+	}
+	e.ws.Environment.Variables["ONCE_SECRET"] = "pla1n-v4lue"
+	if err = e.db.UpdateWorkspace(t.Context(), e.ws); err != nil {
+		t.Fatal(err)
+	}
+	if reason, lookups := place(); reason != "" || lookups != 1 {
+		t.Fatalf("placement where the VM keeps the values = %q after %d lookups of the guest, want beside the parent after one", reason, lookups)
+	}
+	vms.mu.Lock()
+	asked := vms.asked
+	vms.valuesErr = errors.New("the helper's value of the variable TOKEN is not the one the VM keeps")
+	vms.mu.Unlock()
+	if !slices.Contains(asked[0], "TOKEN=0ther-v4lue") || !slices.Contains(asked[0], "ONCE_SECRET=pla1n-v4lue") || !slices.Equal(asked[1], []string{"TOKEN"}) {
+		t.Fatalf("the runtime was asked with secret names %v, want TOKEN, and with the workspace's variables, secret and plain", asked[1])
+	}
+	reason, lookups := place()
+	if !strings.Contains(reason, "the variable TOKEN") || strings.Contains(reason, "0ther") || strings.Contains(reason, "pla1n") {
+		t.Fatalf("placement where the VM does not keep the value = %q, want a VM of its own for a reason that names TOKEN and no value", reason)
+	}
+	if lookups != 0 {
+		t.Fatalf("the refused placement looked the guest up %d times, want none", lookups)
 	}
 }

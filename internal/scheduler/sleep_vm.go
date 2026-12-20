@@ -512,6 +512,9 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	if s.superCtx.Err() != nil {
 		return woke{}, restoreErr
 	}
+	if info.Exited {
+		s.sandboxExit(ctx, entry, info.ExitCode)
+	}
 	slog.Warn("scheduler: restore a sleeping session; starting it from its disk", "run", entry.runID, "error", restoreErr)
 	how := woke{restoreErr: restoreErr}
 	// Stop discards the saved state and a half-restored VM alike.

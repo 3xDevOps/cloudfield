@@ -38,6 +38,7 @@ const hostProbeTimeout = 5 * time.Second
 // streams. Nothing else is served.
 func (s *Server) serveHost(ctx context.Context, id domain.HostID, sconn *ssh.ServerConn,
 	chans <-chan ssh.NewChannel, reqs <-chan *ssh.Request, abort func()) {
+	defer s.hostLink()()
 	c := &hostConn{sconn: sconn, abort: abort, join: sconn.Permissions.Extensions[hostJoinExtension] != ""}
 	ok, evict := s.hosts.add(id, c, time.Now())
 	for _, old := range evict {

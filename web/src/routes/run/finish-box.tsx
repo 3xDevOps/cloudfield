@@ -18,6 +18,7 @@ import type { CloseWarning, CloseWarningKind, RunCloseCheck } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { ResumeButton } from '@/routes/board/card-action'
 import { summarizePR, usePullRequest } from '@/routes/diff/publish-pr'
+import { useLastInterruption } from '@/routes/run/session-pull-requests'
 import { sameIdentity, useStore, type RootState } from '@/store'
 import { unfinishedChildren } from '@/store/children'
 import { useCapability, useSelf, useStale } from '@/store/hooks'
@@ -231,7 +232,7 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
         <div id={panel} hidden={!open} className={cn(panelLines, 'coarse:mb-2')}>
           {changed && <p role="status" className="text-text">This changed since it was shown. Read it again, then close.</p>}
           {shown && !shown.error && shown.warnings.length > 0 && (
-            <CloseWarningLines check={shown} run={run} onLeave={() => {}} subsessionsLead={live ? 'Unfinished subsessions close with it:' : 'Unfinished subsessions:'} />
+            <CloseWarningLines check={shown} run={run} onLeave={() => {}} subsessionsLead={live ? 'Open subsessions close with it:' : 'Open subsessions:'} />
           )}
           <p className="pl-5.5" id={does} hidden={!shown}>{description}</p>
           {asleep && <p id={sleeps}>{asleep}</p>}
@@ -292,7 +293,7 @@ function phrases(warnings: CloseWarning[], run: RunRecord, pr?: { number: number
       case 'awaited':
         return 'other sessions wait on it'
       case 'subsessions':
-        return count(w.count ?? w.run_ids?.length ?? 0, 'unfinished subsession', 'unfinished subsessions')
+        return w.count ? count(w.count, 'open subsession', 'open subsessions') : 'ended subsessions with open work'
       case 'protected':
         return 'protected'
     }
@@ -309,6 +310,8 @@ function Ended({ run, canResume, archive, restore, pull, stale, className }: { r
   // Only a completed session's archive is refused over the work it still holds.
   const completed = run.status === 'completed' && !run.archived_at
   const failed = endedBadly(run) && !run.archived_at
+  const last = useLastInterruption(run.id)
+  const separateReason = last && !run.reason?.includes(last.reason)
   const { check, again } = useFinishCheck(run, completed ? 'completed' : undefined, (completed && Boolean(archive)) || failed)
   const [expanded, setExpanded] = useState(false)
   const panel = useId()
@@ -345,7 +348,7 @@ function Ended({ run, canResume, archive, restore, pull, stale, className }: { r
         {listed && (
           <div id={panel} hidden={!expanded} className={panelLines}>
             {blocked && <p>The server refuses to archive it while:</p>}
-            <CloseWarningLines check={listed} run={run} onLeave={() => {}} subsessionsLead="Unfinished subsessions:" />
+            <CloseWarningLines check={listed} run={run} onLeave={() => {}} subsessionsLead="Open subsessions:" />
           </div>
         )}
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
@@ -376,6 +379,12 @@ function Ended({ run, canResume, archive, restore, pull, stale, className }: { r
             {blocked && <Button size="sm" variant="link" onClick={again}>Check again</Button>}
           </div>
         </div>
+        {failed && last && (last.evidence || separateReason) && (
+          <div className="max-h-24 overflow-y-auto text-ui-sm text-muted [overflow-wrap:anywhere]">
+            {separateReason && <p>Last interruption <RelativeTime at={last.at} /> · {last.reason}</p>}
+            {last.evidence && <p className="font-code whitespace-pre-wrap">{last.evidence}</p>}
+          </div>
+        )}
         {archive && holds?.error && (
           <p role="alert" className="flex flex-wrap items-center gap-x-3 break-words text-ui-sm text-state-failed">
             Could not check what holds it from the archive: {holds.error.message}

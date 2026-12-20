@@ -206,6 +206,7 @@ var sweepParams = map[string]any{
 	protocol.MethodRunChildrenAllow:        protocol.RunChildrenAllowParams{},
 	protocol.MethodRunClose:                protocol.RunCloseParams{Outcome: string(domain.RunAbandoned)},
 	protocol.MethodRunCloseCheck:           protocol.RunCloseCheckParams{},
+	protocol.MethodRunConsole:              protocol.RunIDParams{},
 	protocol.MethodRunEvidenceGet:          protocol.RunEvidenceGetParams{},
 	protocol.MethodRunEvidenceList:         protocol.RunEvidenceListParams{},
 	protocol.MethodRunEvidencePatch:        protocol.RunEvidencePatchParams{},

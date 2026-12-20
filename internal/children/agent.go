@@ -336,7 +336,7 @@ func (s *Service) cancelChild(ctx context.Context, c *domain.ChildReservation) (
 	if err != nil {
 		return protocol.Child{}, rpcErr(protocol.MethodChildCancel, err)
 	}
-	if err := s.stop(ctx, fresh); err != nil {
+	if err := s.stop(ctx, fresh, false); err != nil {
 		return protocol.Child{}, rpcErr(protocol.MethodChildCancel, err)
 	}
 	return s.wireOrErr(ctx, c.RunID, protocol.MethodChildCancel)
@@ -376,8 +376,9 @@ func (s *Service) stillAttached(ctx context.Context, id domain.RunID) func() err
 	}
 }
 
-// stop cancels a queued child or stops a started one on its parent's say-so.
-func (s *Service) stop(ctx context.Context, c *domain.ChildReservation) error {
+// stop cancels a queued child or stops a started one on its parent's say-so;
+// settle is set for the children of an ended parent.
+func (s *Service) stop(ctx context.Context, c *domain.ChildReservation, settle bool) error {
 	switch c.State {
 	case domain.ChildQueued:
 		if _, err := s.attached(ctx, c.RunID); err != nil {
@@ -396,17 +397,18 @@ func (s *Service) stop(ctx context.Context, c *domain.ChildReservation) error {
 		if getErr != nil {
 			return getErr
 		}
-		return s.stop(ctx, fresh)
+		return s.stop(ctx, fresh, settle)
 	case domain.ChildLaunching, domain.ChildStarted:
-		r, err := s.cfg.Store.GetRun(ctx, c.RunID)
+		_, err := s.cfg.Store.GetRun(ctx, c.RunID)
 		if errors.Is(err, store.ErrNotFound) {
 			return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("subsession %s is starting; cancel it again in a few seconds", c.RunID)}
 		}
-		if err == nil && r.Status.Terminal() {
-			return nil
-		}
 		if err != nil {
 			return err
+		}
+		// An ended run may still be ending: the scheduler answers for that.
+		if settle {
+			return s.cfg.Runs.SettleForParent(ctx, c.RunID, c.ParentRunID, s.stillAttached(ctx, c.RunID))
 		}
 		return s.cfg.Runs.StopForParent(ctx, c.RunID, c.ParentRunID, s.stillAttached(ctx, c.RunID))
 	}
@@ -418,22 +420,26 @@ func (s *Service) fetch(ctx context.Context, c *domain.ChildReservation) (protoc
 	if c.State != domain.ChildStarted {
 		return protocol.ChildFetchResult{}, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: subsession %s has not started", method, c.RunID)}
 	}
-	r, err := s.cfg.Store.GetRun(ctx, c.RunID)
-	if err != nil {
-		return protocol.ChildFetchResult{}, rpcErr(method, err)
-	}
+	var r *domain.Run
 	var tree artifact.Receipt
 	var captured bool
-	if r.SandboxReleasedAt != nil {
+	read := func() (err error) {
+		if r, err = s.cfg.Store.GetRun(ctx, c.RunID); err != nil || r.SandboxReleasedAt == nil {
+			return err
+		}
 		// A released checkout can have a private commit even when the
 		// workspace branch now names another commit or is gone.
-		tree, captured, err = s.cfg.Store.ReleasedTree(ctx, r.ID)
-		if err != nil {
-			return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("read the subsession's release receipt: %w", err))
+		if tree, captured, err = s.cfg.Store.ReleasedTree(ctx, r.ID); err != nil {
+			return fmt.Errorf("read the subsession's release receipt: %w", err)
 		}
 		if captured && (tree.Run != r.ID || tree.Checkout != r.ID || tree.Generation != r.VMGeneration || tree.Kind != "tree") {
-			return protocol.ChildFetchResult{}, rpcErr(method, errors.New("the release receipt does not match the subsession"))
+			return errors.New("the release receipt does not match the subsession")
 		}
+		return nil
+	}
+	err := read()
+	if err != nil {
+		return protocol.ChildFetchResult{}, rpcErr(method, err)
 	}
 	// Release and close publish before removing the checkout. A kept
 	// checkout may still hold commits the workspace refused.
@@ -443,6 +449,13 @@ func (s *Service) fetch(ctx context.Context, c *domain.ChildReservation) (protoc
 	// A subsession beside its parent has no checkout the git engine could
 	// publish from: the scheduler publishes what its tree holds.
 	beside, err := s.cfg.Runs.PublishHelper(ctx, c.RunID)
+	if !beside && err == nil && !r.Status.Terminal() && r.SandboxReleasedAt == nil {
+		// The tree of a subsession beside its parent may have been removed
+		// since the run was read, which leaves it no checkout either.
+		if err = read(); err != nil {
+			return protocol.ChildFetchResult{}, rpcErr(method, err)
+		}
+	}
 	switch {
 	case beside:
 	case err != nil:

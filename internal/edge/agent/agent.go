@@ -41,6 +41,12 @@ type SSH interface {
 	// refuses without a live control connection, and destroys a code that
 	// names an admin.
 	ServeEdgeClaim(ctx context.Context, nc net.Conn, grant edgeproto.Grant, attempt func(code string, claim func(admin, device string, admit func() error) error) error)
+	// EdgeConnOpening counts one relayed connection the agent agreed to
+	// as open until done runs, so the server does not stop before the
+	// connection reaches it. The connection handed to ServeEdgeConn or
+	// ServeEdgeClaim has an EdgeConnCounted method that runs done: SSH
+	// calls it as it starts to count the connection itself.
+	EdgeConnOpening() (done func())
 	// EdgeAccountDeleted removes the identity of an account the edge
 	// deleted, and the devices registered through it.
 	EdgeAccountDeleted(ctx context.Context, provider, subject string) error

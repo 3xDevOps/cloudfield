@@ -450,6 +450,49 @@ func TestACommitThatFailsHoldsASavingEnd(t *testing.T) {
 	}
 }
 
+// A commit the VM starts no process for, as its kept values changed, is
+// one no later try makes either: each try is one of those the end has,
+// and once they are spent the tree is parked as it is.
+func TestACommitTheVMStartsNoProcessForSpendsASavingEndsTries(t *testing.T) {
+	t.Parallel()
+	e, rt, vms, parent, child := withHelper(t)
+	rt.mu.Lock()
+	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if !slices.Contains(argv, helperCommitScript) {
+			return 0, "", nil
+		}
+		return 0, "", fmt.Errorf("vm runtime: exec: %w", runtime.ErrValuesChanged)
+	}
+	rt.mu.Unlock()
+	calls := len(vms.guest.made())
+	_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
+	// Kill answers at its answer time, which can come before the try ends.
+	e.sched.mu.Lock()
+	trying := e.sched.runs[parent.ID].endDone
+	e.sched.mu.Unlock()
+	if trying != nil {
+		<-trying
+	}
+	e.sched.mu.Lock()
+	end := e.sched.runs[parent.ID].end
+	e.sched.mu.Unlock()
+	if end == nil || end.Unsaved != 1 || end.UnsavedOf != child.ID {
+		t.Fatalf("the session's end = %+v, want one that waits for its next try, counted", end)
+	}
+	for try := 2; try <= captureTries; try++ {
+		if end = e.endAgain(t, parent.ID); end == nil || end.Unsaved != try {
+			t.Fatalf("the session's end after try %d = %+v, want it to wait with that many tries counted", try, end)
+		}
+	}
+	if got := vms.guest.made()[calls:]; len(got) != 0 {
+		t.Fatalf("guest calls before the tries are spent = %v, want none", got)
+	}
+	e.endAgain(t, parent.ID)
+	if got, want := vms.guest.made()[calls:], []string{"quiesce", "park " + string(child.ID), "copy", "remove"}; !slices.Equal(got, want) {
+		t.Fatalf("guest calls of the end whose tries are spent = %v, want %v", got, want)
+	}
+}
+
 // A park that left behind what the tree held beyond its branch is on the
 // helper's row: a try that finds the helper removed, after a removal whose
 // reply was lost, still says on the subsession what was not kept. The
@@ -1144,7 +1187,7 @@ func TestARetriedEndKeepsWhatItsParkLeftBehind(t *testing.T) {
 						t.Fatalf("the session ended before the removal failed: %v", vms.guest.made())
 					}
 				}
-			} else if _, _, err := e.sched.endHelperWhere(t.Context(), child.ID, "", false, false); err == nil || !removeFailed.Load() {
+			} else if _, _, err := e.sched.endHelperWhere(t.Context(), child.ID, "", false, false, false); err == nil || !removeFailed.Load() {
 				t.Fatalf("the end whose removal fails = %v", err)
 			}
 			if slot := e.slot(t, child.ID); slot.State != store.HelperEnding || !slot.LeftBehind {
@@ -1165,7 +1208,7 @@ func TestARetriedEndKeepsWhatItsParkLeftBehind(t *testing.T) {
 					t.Fatalf("note after the retried end = %q, want what was not kept said = %v", note, !c.thaws)
 				}
 			} else {
-				ended, _, err := e.sched.endHelperWhere(t.Context(), child.ID, "", false, false)
+				ended, _, err := e.sched.endHelperWhere(t.Context(), child.ID, "", false, false, false)
 				if got := vms.guest.made()[before:]; err != nil || !ended.Discarded || slices.Contains(got, "thaw") {
 					t.Fatalf("the next try = %+v, %v after guest calls %v; want it to end with what was left behind and no thaw", ended, err, got)
 				}
@@ -1223,7 +1266,7 @@ func leftBehindAtARemovalThatFails(t *testing.T, e *testEnv, vms *fakeHelperVMs,
 				t.Fatalf("the session ended before the removal failed: %v", vms.guest.made())
 			}
 		}
-	} else if _, _, err := e.sched.endHelperWhere(t.Context(), child.ID, "", false, false); err == nil || !removeFailed.Load() {
+	} else if _, _, err := e.sched.endHelperWhere(t.Context(), child.ID, "", false, false, false); err == nil || !removeFailed.Load() {
 		t.Fatalf("the end whose removal fails = %v", err)
 	}
 	if slot := e.slot(t, child.ID); slot.State != store.HelperEnding || !slot.LeftBehind {
@@ -1296,13 +1339,13 @@ func TestAThawAfterAQuiesceThatFailedClearsWhatAParkLeftBehind(t *testing.T) {
 			vms.guest.mu.Unlock()
 
 			before := len(vms.guest.made())
-			if _, _, err := e.sched.endHelperWhere(t.Context(), child.ID, commit, false, false); !errors.Is(err, errQuiesce) {
+			if _, _, err := e.sched.endHelperWhere(t.Context(), child.ID, commit, false, false, false); !errors.Is(err, errQuiesce) {
 				t.Fatalf("the try whose quiesce failed = %v, want %v", err, errQuiesce)
 			}
 			if slot := e.slot(t, child.ID); slot.State != store.HelperEnding || slot.LeftBehind {
 				t.Fatalf("slot after the thaw = %+v, want it ending with nothing left behind", slot)
 			}
-			ended, up, err := e.sched.endHelperWhere(t.Context(), child.ID, commit, false, false)
+			ended, up, err := e.sched.endHelperWhere(t.Context(), child.ID, commit, false, false, false)
 			if got, want := vms.guest.made()[before:], []string{"quiesce", "quiesce", "quiesce", "thaw", "quiesce", "park " + tree, "copy", "remove"}; err != nil || !slices.Equal(got, want) {
 				t.Fatalf("the next try = %v after guest calls %v, want %v", err, got, want)
 			}

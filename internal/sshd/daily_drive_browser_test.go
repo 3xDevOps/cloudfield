@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -1265,16 +1266,19 @@ func TestDailyBrowserCardWaitsForThePageToLoad(t *testing.T) {
 	dev.mu.Lock()
 	dev.browser.loadingReads = 3
 	dev.mu.Unlock()
-	card := mustDriveCard(t, e, scroll)
-	if at := slices.IndexFunc(card.Card.Lines, func(l protocol.DailyLine) bool { return l.Label == "Title" }); at < 0 || card.Card.Lines[at].Value != "Sign in" {
-		t.Fatalf("card lines = %+v, want the title the page loaded", card.Card.Lines)
-	}
-	dev.mu.Lock()
-	dev.browser.loadingReads = 1 << 20
-	dev.mu.Unlock()
-	if _, perr := driveCard(t, e, e.member.ID, scroll); perr == nil || perr.Message != "daily.drive: the page is still loading; ask again when it stops" {
-		t.Fatalf("card on a page that keeps loading = %+v, want fixed words", perr)
-	}
+	// Only the poll timers should consume the load budget, even on a busy runner.
+	synctest.Test(t, func(t *testing.T) {
+		card := mustDriveCard(t, e, scroll)
+		if at := slices.IndexFunc(card.Card.Lines, func(l protocol.DailyLine) bool { return l.Label == "Title" }); at < 0 || card.Card.Lines[at].Value != "Sign in" {
+			t.Fatalf("card lines = %+v, want the title the page loaded", card.Card.Lines)
+		}
+		dev.mu.Lock()
+		dev.browser.loadingReads = 1 << 20
+		dev.mu.Unlock()
+		if _, perr := driveCard(t, e, e.member.ID, scroll); perr == nil || perr.Message != "daily.drive: the page is still loading; ask again when it stops" {
+			t.Fatalf("card on a page that keeps loading = %+v, want fixed words", perr)
+		}
+	})
 }
 
 // TestDailyBrowserStepsStayWithThePerson: a step that types into a page is

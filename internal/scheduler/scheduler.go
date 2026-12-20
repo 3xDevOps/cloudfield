@@ -334,6 +334,8 @@ type Scheduler struct {
 	captures  captureStore
 	parkIndex parkIndex
 
+	interruptionMu sync.Mutex // serializes replacement and expiry of dead VM consoles
+
 	setupStarts sync.Map // member whose cache lock is held to starting container ID
 	// leftHelpers holds, while recovery installs the runs, the helpers the
 	// stored places name beside each session. Guarded by mu.
@@ -412,9 +414,10 @@ type Scheduler struct {
 	// Only one start saves idle VMs at a time, under vmMemoryMu. Other
 	// probes need to count its claim without waiting for the saves.
 	savingFor atomic.Pointer[memoryClaim]
-	// startsClosed refuses every admission once a server update is
-	// committed (CloseStarts). Guarded by capacityGate.
-	startsClosed bool
+	// startsClosed counts what refuses every admission: a server update
+	// that is committed (CloseStarts) and a sleep being checked
+	// (SleepHolds). Each reopens only its own. Guarded by capacityGate.
+	startsClosed int
 	rebooting    atomic.Bool
 
 	// members is what the spare sessions follow of each member, and
@@ -1508,6 +1511,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	}
 	sweep := time.NewTicker(interval)
 	defer sweep.Stop()
+	s.sweepConsoles(ctx)
 	s.sweepRecovery()
 	s.goRetryKept(ctx)
 	s.sweepCaches(ctx, false)
@@ -1537,6 +1541,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			s.sweepRetained(ctx)
 			s.flushLastUsed(ctx)
 			s.releaseIdle(ctx)
+			s.cleanHelpers(ctx, time.Now().UTC())
 			s.drainOne(ctx)
 			s.drainEvidencePublications(ctx)
 			s.tickUpdates(ctx)
@@ -1548,6 +1553,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 				s.reclaimMu.Unlock()
 			}
 		case <-gc.C:
+			s.sweepConsoles(ctx)
 			s.sweepRecovery()
 			s.goRetryKept(ctx)
 			s.cleanupTerminalSidecars(ctx)

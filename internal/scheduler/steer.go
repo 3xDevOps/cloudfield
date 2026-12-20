@@ -33,6 +33,14 @@ func (s *Scheduler) StopForParent(ctx context.Context, run, parent domain.RunID,
 	return s.kill(ctx, run, "", parent, attached)
 }
 
+type settleKey struct{}
+
+// SettleForParent is StopForParent for the subsessions of an ended parent,
+// which no one waits on: it does not wait for an end already under way.
+func (s *Scheduler) SettleForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error {
+	return s.kill(context.WithValue(ctx, settleKey{}, true), run, "", parent, attached)
+}
+
 // lockLifecycle takes the lifecycle lock for a request or a wake, which
 // stops waiting when ctx ends.
 func (e *supervised) lockLifecycle(ctx context.Context) error {
@@ -48,7 +56,7 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	entry := s.runs[run]
 	if entry == nil {
 		if pending := s.pending[run]; pending != nil {
-			err := requestPendingKillLocked(pending, actor, by, allowed)
+			err := requestPendingKillLocked(run, pending, actor, by, allowed)
 			s.mu.Unlock()
 			return err
 		}
@@ -77,13 +85,36 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 		defer entry.lifecycleMu.Unlock()
 		return s.retryDestroyPendingLocked(ctx, entry)
 	case entry.end != nil && !releasing:
+		done := entry.endDone
+		resuming := entry.starting != nil && entry.starting.Step == protocol.SandboxStepSaveEarlier
 		s.mu.Unlock()
-		return s.dismissFinished(ctx, run, actor)
+		if by == "" || ctx.Value(settleKey{}) != nil {
+			return s.dismissFinished(ctx, run, actor)
+		}
+		if done != nil {
+			s.waitEnd(ctx, done)
+		}
+		if resuming {
+			// The end waited on was a resume's save of its earlier work,
+			// which reopens the session rather than ending it.
+			s.mu.Lock()
+			saving := entry.endDone == done
+			s.mu.Unlock()
+			if saving {
+				return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+					"session %s is resuming and still saving its earlier work; cancel it again in a few seconds", run)}
+			}
+			return s.kill(ctx, run, actor, by, allowed)
+		}
+		return s.endAnswer(entry)
 	case !releasing && (entry.finalizing || entry.status == domain.RunProvisioning):
 		s.mu.Unlock()
 		again, err := s.stopOwned(ctx, entry, actor, by, allowed)
 		if again {
 			return s.kill(ctx, run, actor, by, allowed)
+		}
+		if err == nil && by != "" {
+			return stillStarting(run)
 		}
 		return err
 	}
@@ -103,6 +134,9 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	}
 	if terminal {
 		s.waitEnd(ctx, done)
+		if by != "" {
+			return s.endAnswer(entry)
+		}
 		return s.dismissFinished(ctx, run, actor)
 	}
 	s.mu.Lock()
@@ -110,7 +144,36 @@ func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.Mem
 	s.mu.Unlock()
 	s.publishTimeline(ctx, workspace, run, actor, events.TimelineKill, "")
 	s.waitEnd(ctx, done)
+	if by != "" {
+		return s.endAnswer(entry)
+	}
 	return nil
+}
+
+// stillStarting answers a parent's stop recorded on a session that has no
+// end time yet.
+func stillStarting(run domain.RunID) error {
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+		"session %s is still starting or finishing: its stop is recorded and ends it once that step is done; list it again for its end time", run)}
+}
+
+// endAnswer is a parent's answer once it waited for the end of entry's
+// session: nil once the end is done, and otherwise that it is still under
+// way or why it waits to try again, so a parent is never told a subsession
+// ended that has no end time.
+func (s *Scheduler) endAnswer(entry *supervised) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.runs[entry.runID] != entry || entry.end == nil {
+		return nil
+	}
+	end := entry.end
+	if entry.endDone != nil || end.RetryAt.IsZero() {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+			"session %s is still ending: Cloudfield is saving its work and removing its sandbox; list it again for its end time", entry.runID)}
+	}
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+		"session %s did not finish ending: %s; Cloudfield tries again from %s", entry.runID, end.waitReason(), end.RetryAt.UTC().Format(time.RFC3339))}
 }
 
 // stopOwned records a stop on entry's session, which its launch, its exit
@@ -181,8 +244,9 @@ func (s *Scheduler) stopOwned(ctx context.Context, entry *supervised, actor doma
 }
 
 // requestPendingKillLocked records a stop for a launch still being admitted,
-// unless allowed refuses it. The caller holds s.mu.
-func requestPendingKillLocked(pending *pendingRun, actor domain.MemberID, by domain.RunID, allowed func() error) error {
+// unless allowed refuses it; a parent is told the session has not ended yet.
+// The caller holds s.mu.
+func requestPendingKillLocked(run domain.RunID, pending *pendingRun, actor domain.MemberID, by domain.RunID, allowed func() error) error {
 	if allowed != nil {
 		if err := allowed(); err != nil {
 			return err
@@ -192,6 +256,9 @@ func requestPendingKillLocked(pending *pendingRun, actor domain.MemberID, by dom
 		pending.killAllowed, pending.killActor, pending.killBy = allowed, actor, by
 	}
 	pending.killRequested = true
+	if by != "" {
+		return stillStarting(run)
+	}
 	return nil
 }
 
@@ -297,7 +364,7 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 		return s.kill(ctx, id, actor, by, allowed)
 	}
 	if pending := s.pending[id]; pending != nil {
-		err = requestPendingKillLocked(pending, actor, by, allowed)
+		err = requestPendingKillLocked(id, pending, actor, by, allowed)
 		s.mu.Unlock()
 		return err
 	}
@@ -373,7 +440,7 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 		return s.kill(ctx, id, actor, by, allowed)
 	}
 	if pending := s.pending[id]; pending != nil {
-		err = requestPendingKillLocked(pending, actor, by, allowed)
+		err = requestPendingKillLocked(id, pending, actor, by, allowed)
 		s.mu.Unlock()
 		return err
 	}
@@ -574,6 +641,9 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 		}
 		if err := os.Remove(s.sidecarPath(run)); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("scheduler: delete session sidecar: %w", err)
+		}
+		if err := s.removeInterruption(run); err != nil {
+			return fmt.Errorf("scheduler: delete session diagnostics: %w", err)
 		}
 		if err := s.removeVMDatabases(run); err != nil {
 			return err
