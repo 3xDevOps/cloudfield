@@ -1119,7 +1119,8 @@ type supervised struct {
 	// diskBudgetMu orders the disk budgets told the sandbox's
 	// guest and an end's lift of them. diskTold is set once its guest
 	// answered one, diskEnforced while it holds the last, and diskBudgetErr
-	// is why it did not take the last, empty once one landed.
+	// is the class of why it did not take the last (budgetFailure), empty
+	// once one landed.
 	disk            diskMeasure
 	diskAdopted     bool
 	diskNoticed     bool

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const gib = int64(1 << 30)
@@ -569,6 +572,30 @@ func TestAGuestThatDoesNotAnswerHoldsUpNoOtherSandbox(t *testing.T) {
 	}
 	if got := e.sched.Sandbox(silent.ID).Disk; got.BoundBytes != 0 {
 		t.Fatalf("disk of the sandbox whose guest did not answer = %+v; want no bound", got)
+	}
+}
+
+// A guest's refusals are logged once each time their kind changes, however
+// their words vary.
+func TestABudgetRefusalIsLoggedOncePerKind(t *testing.T) {
+	logs := captureLog(t)
+	e, sizes, rt, _ := diskEnv(t)
+	run := e.idleSession(t)
+	var code atomic.Int32
+	code.Store(int32(codes.Internal))
+	var calls atomic.Int32
+	rt.mu.Lock()
+	rt.answer[e.cid(t, run.ID)] = func(context.Context) error {
+		return status.Errorf(codes.Code(code.Load()), "set reserved_clusters to %d", calls.Add(1))
+	}
+	rt.mu.Unlock()
+	sizes.set(run.ID, 5*gib)
+	for _, c := range []codes.Code{codes.Internal, codes.Internal, codes.Internal, codes.Unavailable, codes.Unavailable} {
+		code.Store(int32(c))
+		e.sched.guardVMDisks(t.Context())
+	}
+	if lines := logs.of("scheduler: disk guard: tell a sandbox its disk budget", run.ID); len(lines) != 2 {
+		t.Fatalf("logged refusals = %q; want one for each kind", lines)
 	}
 }
 

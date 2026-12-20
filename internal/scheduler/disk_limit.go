@@ -15,6 +15,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"google.golang.org/grpc/status"
 )
 
 // cacheTrimKeep is what the trim at a notice leaves of a VM's build cache:
@@ -249,8 +250,8 @@ func (s *Scheduler) holdOverrun(ctx context.Context, vms runtime.DiskUseRuntime,
 // pushDiskBudget tells e's sandbox cid its bound and what it holds, unless
 // a change of the sandbox began since the guard judged it: an end lifts
 // the budget under the same lock once it is recorded, so no budget lands
-// after the lift. Its error is logged once until it changes: a guest too
-// old to enforce one stays so until a boot runs the server's.
+// after the lift. Its failure is logged once until its class changes: a
+// guest too old to enforce one stays so until a boot runs the server's.
 func (s *Scheduler) pushDiskBudget(ctx context.Context, budgets runtime.DiskBudgetRuntime, e *supervised, cid runtime.ID, bound, used int64) {
 	e.diskBudgetMu.Lock()
 	defer e.diskBudgetMu.Unlock()
@@ -263,10 +264,7 @@ func (s *Scheduler) pushDiskBudget(ctx context.Context, budgets runtime.DiskBudg
 	ctx, cancel := context.WithTimeout(ctx, diskBudgetCall)
 	defer cancel()
 	err := budgets.SetDiskBudget(ctx, cid, bound, used)
-	var failed string
-	if err != nil {
-		failed = err.Error()
-	}
+	failed := budgetFailure(err)
 	s.mu.Lock()
 	changed := failed != e.diskBudgetErr
 	e.diskBudgetErr, e.diskTold, e.diskEnforced = failed, true, err == nil && bound > 0
@@ -278,6 +276,19 @@ func (s *Scheduler) pushDiskBudget(ctx context.Context, budgets runtime.DiskBudg
 	default:
 		slog.Warn("scheduler: disk guard: tell a sandbox its disk budget", "run", e.runID, "sandbox", cid, "error", err)
 	}
+}
+
+// budgetFailure is the class of a failure to tell a guest its budget, by
+// which it is logged once, empty for none: its gRPC code, which no words of
+// the guest change.
+func budgetFailure(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, runtime.ErrDiskBudgetUnsupported):
+		return "unsupported"
+	}
+	return status.Code(err).String()
 }
 
 // liftDiskBudget lifts the disk budget of entry's sandbox cid, whose guest
