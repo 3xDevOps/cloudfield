@@ -1592,10 +1592,14 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		// watch starts only after the conversation opens. An exit frame
 		// can also be what ended initialize, session/new or resume.
 		if exit := r.exit(); exit != nil {
-			failure := d.s.agentExitFailure(oomTarget{cid, entry.workspaceID, runID}, exit)
-			d.s.noteInterruption(context.WithoutCancel(ctx), entry.workspaceID, runID, failure)
 			_, _ = stderr.Write([]byte(exit.Stderr))
-			err = fmt.Errorf("%s %w", failureText(failure), err)
+			// After a sign-in refusal acphost closes stdin. An adapter
+			// that exits cleanly on that EOF did not interrupt the open.
+			if exit.Code != 0 || exit.Signal != 0 || !acphost.AuthRequired(err) {
+				failure := d.s.agentExitFailure(oomTarget{cid, entry.workspaceID, runID}, exit)
+				d.s.noteInterruption(context.WithoutCancel(ctx), entry.workspaceID, runID, failure)
+				err = fmt.Errorf("%s %w", failureText(failure), err)
+			}
 		}
 		r.release()
 		if how == openTakeUp {

@@ -435,7 +435,7 @@ func (s *Service) settle(ctx context.Context) error {
 		if !c.Detached && parentEnded && closed && childErr == nil {
 			// A child still provisioning cannot be closed; stop it first.
 			if child.Status == domain.RunQueued || child.Status == domain.RunProvisioning {
-				if stopErr := s.stop(ctx, c); stopErr != nil {
+				if stopErr := s.stop(ctx, c, true); stopErr != nil {
 					slog.Warn("subsessions: stop the subsession of a closed session", "child", c.RunID, "parent", c.ParentRunID, "error", stopErr)
 				}
 				continue
@@ -470,7 +470,7 @@ func (s *Service) settle(ctx context.Context) error {
 			if childLive && !gone && !parent.Status.Final() && (reported || finished(child)) {
 				continue
 			}
-			if stopErr := s.stop(ctx, c); stopErr != nil {
+			if stopErr := s.stop(ctx, c, true); stopErr != nil {
 				slog.Warn("subsessions: stop the subsession of an ended session", "child", c.RunID, "parent", c.ParentRunID, "error", stopErr)
 			}
 			continue

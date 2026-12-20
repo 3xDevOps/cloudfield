@@ -155,8 +155,15 @@ func (f *fakeRuns) LaunchWithOptions(ctx context.Context, ws domain.WorkspaceID,
 	return r, nil
 }
 
+func (f *fakeRuns) SettleForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error {
+	return f.StopForParent(ctx, run, parent, attached)
+}
+
 func (f *fakeRuns) StopForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error {
 	if err := attached(); err != nil {
+		return err
+	}
+	if r, err := f.db.GetRun(ctx, run); err != nil || r.Status.Terminal() {
 		return err
 	}
 	f.mu.Lock()
@@ -1205,6 +1212,69 @@ func TestFinishedChildrenStayWithAParentThatCanStillClose(t *testing.T) {
 	}
 }
 
+// A lead's success is refused while a subsession is open, even one that
+// reported success or answered: it names each one. Once the lead cancels
+// both, each has an end time and the success is accepted. A restarted
+// server over the same store answers the same, and the close check counts
+// the same open subsessions.
+func TestALeadsSuccessIsRefusedUntilItEndsItsSubsessions(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	lead := h.run(h.ada.ID, domain.LaunchACP, "lead")
+	reported := domain.RunID(h.mustStart(lead.ID, protocol.ChildStartParams{Harness: "codex", Task: "review"}).RunID)
+	answered := domain.RunID(h.mustStart(lead.ID, protocol.ChildStartParams{Harness: "codex", Task: "research"}).RunID)
+	h.settle()
+	if err := h.db.AppendCoordReport(h.ctx, &store.CoordReport{WorkspaceID: h.ws.ID, RunID: reported, Outcome: store.CoordOutcomeSuccess,
+		Summary: "done", IdempotencyKey: "success"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.db.UpdateRunStatus(h.ctx, reported, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.db.UpdateRunStatus(h.ctx, answered, domain.RunNeedsAttention, "answered", domain.ActivityAnswered, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	restarted := func() *Service {
+		svc, err := New(h.svc.cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return svc
+	}
+	open := func(svc *Service, want int) {
+		t.Helper()
+		err := svc.ValidateReport(h.ctx, lead.ID, store.CoordOutcomeSuccess)
+		if want == 0 && err != nil {
+			t.Fatalf("success with no open subsession = %v; want it accepted", err)
+		}
+		if want > 0 && (code(err) != protocol.CodeInvalidState || !strings.Contains(err.Error(), string(reported)) ||
+			!strings.Contains(err.Error(), string(answered)) || !strings.Contains(err.Error(), "subsession cancel --run-id")) {
+			t.Fatalf("success with both subsessions open = %v; want it refused, naming both and how to end them", err)
+		}
+		for _, outcome := range []store.CoordOutcome{store.CoordOutcomeFailure, store.CoordOutcomeBlocked} {
+			if err = svc.ValidateReport(h.ctx, lead.ID, outcome); err != nil {
+				t.Fatalf("%s report = %v; want it accepted", outcome, err)
+			}
+		}
+		deps, err := h.db.CloseDependents(h.ctx, lead.ID, time.Now())
+		if err != nil || len(deps.Live) != want {
+			t.Fatalf("open subsessions the close check counts = %v, %v; want %d", deps.Live, err, want)
+		}
+	}
+	open(h.svc, 2)
+	open(restarted(), 2)
+	for _, id := range []domain.RunID{reported, answered} {
+		if _, err := h.svc.HandleAgent(h.ctx, lead.ID, protocol.MethodChildCancel, json.RawMessage(`{"run_id":"`+string(id)+`"}`)); err != nil {
+			t.Fatalf("cancel %s: %v", id, err)
+		}
+		if r, err := h.db.GetRun(h.ctx, id); err != nil || !r.Status.Terminal() || r.FinishedAt == nil {
+			t.Fatalf("cancelled subsession %s = %+v, %v; want it ended with an end time", id, r, err)
+		}
+	}
+	open(h.svc, 0)
+	open(restarted(), 0)
+}
+
 func TestClosedParentClosesItsChildren(t *testing.T) {
 	h := newHarness(t)
 	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
@@ -1567,7 +1637,7 @@ func TestParentIsToldTheCommandItsContainerHas(t *testing.T) {
 	if !strings.Contains(queued.Next, "(cloudfield-internal subsession options shows the limits)") {
 		t.Fatalf("queued receipt: %q", queued.Next)
 	}
-	if err := h.svc.ValidateReport(h.ctx, parent.ID, store.CoordOutcomeSuccess); err == nil || !strings.Contains(err.Error(), "(cloudfield-internal subsession list)") {
+	if err := h.svc.ValidateReport(h.ctx, parent.ID, store.CoordOutcomeSuccess); err == nil || !strings.Contains(err.Error(), "cloudfield-internal subsession cancel --run-id") {
 		t.Fatalf("success with unfinished subsessions = %v", err)
 	}
 	h.settle()

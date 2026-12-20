@@ -427,10 +427,25 @@ func TestARestartEndsThePlaceOfAStartThatFailed(t *testing.T) {
 	}
 	unreachable.Store(false)
 	next := e.startNextACP(t)
-	waitFor(t, "the place of the failed start to be ended", func() bool {
-		next.drainOne(t.Context())
-		return e.slot(t, slots[0].Run).State == store.HelperRemoved
-	})
+	// The end records the removal before it drops the parent's VM hold.
+	timeout := time.After(waitTimeout)
+	next.drainOne(t.Context())
+	var done <-chan struct{}
+	next.mu.Lock()
+	if child := next.runs[slots[0].Run]; child != nil {
+		done = child.endDone
+	}
+	next.mu.Unlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-timeout:
+			t.Fatal("timed out waiting for the failed start's end")
+		}
+	}
+	if slot := e.slot(t, slots[0].Run); slot.State != store.HelperRemoved {
+		t.Fatalf("slot after the restart = %s, want removed", slot.State)
+	}
 	if got := vms.guest.made(); got[len(got)-1] != "remove" {
 		t.Fatalf("guest calls = %v, want the helper removed", got)
 	}

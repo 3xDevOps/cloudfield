@@ -199,7 +199,7 @@ func (r *acpRuntime) attach(id runtime.ID, spec runtime.ExecSpec) (runtime.Manag
 		return nil, fmt.Errorf("acpRuntime: no keeper at %s", spec.Argv[3])
 	}
 	host, keeper := net.Pipe()
-	b := &bridgeExec{identity: runtime.ExecIdentity{ContainerID: id, ExecID: rand.Text(), CreationKey: spec.CreationKey, ClaimToken: "claim"}, conn: host, done: make(chan struct{})}
+	b := &bridgeExec{identity: runtime.ExecIdentity{ContainerID: id, ExecID: rand.Text(), CreationKey: spec.CreationKey, ClaimToken: "claim"}, conn: host, stdin: host, done: make(chan struct{})}
 	r.mu.Lock()
 	r.attached = append(r.attached, b)
 	r.mu.Unlock()
@@ -214,12 +214,13 @@ func (r *acpRuntime) attach(id runtime.ID, spec runtime.ExecSpec) (runtime.Manag
 type bridgeExec struct {
 	identity runtime.ExecIdentity
 	conn     net.Conn
+	stdin    io.WriteCloser
 	done     chan struct{}
 }
 
 func (b *bridgeExec) Identity() runtime.ExecIdentity { return b.identity }
 func (b *bridgeExec) Attachment() runtime.Attachment { return b }
-func (b *bridgeExec) Stdin() io.WriteCloser          { return b.conn }
+func (b *bridgeExec) Stdin() io.WriteCloser          { return b.stdin }
 func (b *bridgeExec) Stdout() io.Reader              { return b.conn }
 func (b *bridgeExec) Stderr() io.Reader              { return strings.NewReader("") }
 func (b *bridgeExec) Resize(context.Context, uint, uint) error {

@@ -277,6 +277,17 @@ func (c *Coord) unfinished() int {
 	return n
 }
 
+// open names the subsessions a success report is refused over.
+func (c *Coord) open() []string {
+	var ids []string
+	for _, child := range c.children {
+		if child.State == protocol.ChildStarting {
+			ids = append(ids, child.RunID+" (still working)")
+		}
+	}
+	return ids
+}
+
 func (c *Coord) options() protocol.ChildOptionsResult {
 	out := protocol.ChildOptionsResult{Allowed: c.refusal() == "", Reason: c.refusal(), OwnerID: memberID,
 		Limits: protocol.ChildLimits{MaxLive: 8}, Choices: []protocol.ChildChoice{}}
@@ -340,9 +351,9 @@ func (c *Coord) report(req protocol.Request, n int) (any, *protocol.Error) {
 	if strings.TrimSpace(p.Summary) == "" {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "coord.report: summary is required"}
 	}
-	if unfinished := c.unfinished(); p.Outcome == protocol.CoordOutcomeSuccess && unfinished > 0 {
+	if open := c.open(); p.Outcome == protocol.CoordOutcomeSuccess && len(open) > 0 {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-			"coord.report: %d subsessions are unfinished (aether-internal subsession list); wait for their reports and report waiting --for agents, or stop them with subsession cancel", unfinished)}
+			"coord.report: success is refused while subsessions are open: %s. Wait for the report of one still working, inside your turn or by reporting waiting --for agents. Collect each with aether-internal subsession fetch --run-id <id>, then end it with aether-internal subsession cancel --run-id <id>; or report another outcome: waiting, answered, needs-input, blocked or failure", strings.Join(open, ", "))}
 	}
 	return protocol.CoordReportResult{ReportID: fmt.Sprintf("report-eval-%d", n), Outcome: p.Outcome, Summary: p.Summary,
 		NextAction: "end your turn; the next prompt or mail resumes you", BodyBytes: len(p.Body)}, nil
