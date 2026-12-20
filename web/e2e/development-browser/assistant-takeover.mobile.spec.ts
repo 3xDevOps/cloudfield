@@ -51,8 +51,8 @@ for (const width of [390, 360]) {
         // The Assistant panel is closed: the tab reads the card from the Assistant's status alone. /slow
         // loads until the spec releases it, which it never does, so step 1's page still loads at Stop steps.
         await expect(page.getByText('The Assistant is driving', { exact: true })).toBeVisible()
-        await page.getByRole('button', { name: 'Take over', exact: true }).tap()
-        const waiting = page.getByRole('button', { name: 'Taking over when the page finishes loading', exact: true })
+        await page.getByRole('button', { name: 'Take control', exact: true }).tap()
+        const waiting = page.getByRole('button', { name: 'Taking control when the page finishes loading', exact: true })
         const stop = page.getByRole('button', { name: 'Stop steps', exact: true })
         await expect(waiting).toBeVisible()
         await expect(stop).toBeVisible()

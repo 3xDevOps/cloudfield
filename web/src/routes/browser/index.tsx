@@ -1,14 +1,20 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Bot, Bug, Ellipsis, ExternalLink, Keyboard, MessageSquarePlus, MonitorSmartphone, MousePointer2, RotateCw, X } from '@/components/icons'
+import type * as React from 'react'
+import { ArrowLeft, ArrowRight, Bug, Camera, CircleAlert, CircleX, Ellipsis, ExternalLink, Globe, Info, Keyboard, MessageSquarePlus, Monitor, MonitorSmartphone, Pause, Plus, RotateCcw, RotateCw, Server, Sparkles, Undo2, Unplug, X } from '@/components/icons'
 import { driveStoppable, useDriveStop } from '@/components/assistant/daily-card'
 import { MissingRun } from '@/components/missing-run'
 import { desktopBridge } from '@/components/shell/window-bar'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
+import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
+import { HeadTools, headChip } from '@/components/ui/head-tools'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
+import { segmented } from '@/components/ui/radio-pills'
+import { SlidingIndicator } from '@/components/ui/sliding-indicator'
 import { Spinner } from '@/components/ui/spinner'
+import { Tooltip } from '@/components/ui/tooltip'
 import { api, ApiError } from '@/lib/api'
 import { message } from '@/lib/format'
 import { coarsePointer, useDelayed, useElementSize, useMediaQuery } from '@/lib/hooks'
@@ -43,6 +49,9 @@ let tabControlSession: string | undefined
 
 const fitDelay = 250
 const compactBelow = 480
+// The viewport chip and the Shared preview switch fit beside the toolbar's other controls from here on; under it,
+// Browser actions holds them.
+const wideAbove = 672
 
 const stateTitles: Record<string, string> = {
   creating: 'Starting the browser',
@@ -291,7 +300,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       const next = await api.devBrowserStatus({ run_id: runID })
       const session = next.session_id ? browserSurface(next.session_id) : null
       if (session?.incarnation !== lastSurface.current?.incarnation) lastSurface.current = session
-      // Take over acts on this status while a step still holds the page list.
+      // Take control acts on this status while a step still holds the page list.
       if (alive.current && version === mutation.current) setStatus(next)
       const [inventory] = await Promise.all([
         next.running && next.session_id ? api.devBrowserPages({ run_id: runID, session_id: next.session_id }) : null,
@@ -369,7 +378,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     } catch (cause) {
       if (!alive.current) return null
       // A takeover refused because the holder changed reads control again: a page nobody holds is taken as any
-      // first action takes it, and whoever holds it now shows in the banner with Take over.
+      // first action takes it, and whoever holds it now shows in the driver row with Take control.
       const now = takeover && isConflict(cause) ? await api.devControlStatus({ run_id: runID, surface: given }).catch(() => null) : null
       if (!alive.current) return null
       if (now && !now.controller) return await acquire(given, false, 0)
@@ -385,7 +394,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   const ensureControl = (): Promise<DevControlFence | null> => {
     if (held.current) return Promise.resolve(held.current.fence)
     const now = latest.current
-    if (now.other) setNotice({ tone: 'info', text: `${now.driver}. Take over to use the page.` })
+    if (now.other) setNotice({ tone: 'info', text: `${now.driver}. Take control to use the page.` })
     if (now.other || !now.surface) return Promise.resolve(null)
     return acquiring.current ??= acquire(now.surface, false, 0).finally(() => { acquiring.current = null })
   }
@@ -704,6 +713,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   // Keyboard, which a page being annotated has no use for.
   const tight = compact && coarse
   const missingSite = local && page && isRunLocal(page.url) && ports?.forwards && !site
+  const wide = pane.width === 0 || pane.width >= wideAbove
   const shownNotice = confirmation ? null : notice ?? (status && readError ? { tone: 'failed' as const, text: readError }
     : missingSite ? { tone: 'info' as const, text: 'This site is not forwarded. Check Ports, then reload when it is available.' } : null)
   const ViewportIcon = chosen?.Icon ?? MonitorSmartphone
@@ -719,40 +729,64 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     </MenuRadioGroup>
   )
 
+  const selfMember = resolveMember({ members, mergedInto }, self ?? '').member
+  const switchShown = Boolean(bridge && (local || (site && !status?.session_id?.startsWith('preview-'))))
+  const shareHere = () => { if (!local && page) void perform(async () => { await openPage(page.url, true) }, 'load') }
+  const PlaceIcon = local ? Monitor : Server
+  // The page's ring and the driver row take the driver's identity: a person's colour, or the working colour for an agent.
+  const driverColour = other?.kind === 'member' ? driverMember?.color : 'var(--state-working)'
+
   return <div data-browser={runID} className="flex h-full min-h-0 min-w-0 flex-col">
-    <div role="toolbar" aria-label="Browser" className="@container relative flex shrink-0 flex-wrap items-center gap-1 border-b border-seam bg-chrome py-1 pr-2 pl-2">
+    <HeadTools label="Browser" data-browser={runID} className="relative gap-0.5">
       <Button variant="ghost" size="icon" label="Back" hint={`Back / ${shortcutLabel('browser-back')}`} aria-disabled={!page || undefined} onClick={() => navigate('back')}><ArrowLeft /></Button>
       {!compact && <Button variant="ghost" size="icon" label="Forward" hint={`Forward / ${shortcutLabel('browser-forward')}`} aria-disabled={!page || undefined} onClick={() => navigate('forward')}><ArrowRight /></Button>}
       <Button variant="ghost" size="icon" label={loading ? 'Loading' : 'Reload'} hint={loading ? 'Loading' : `Reload / ${shortcutLabel('browser-reload')}`} aria-disabled={!page || loading || undefined} onClick={() => navigate('reload')}>
-        {loading || page?.loading ? <Spinner label="Page loading" className="size-4" /> : <RotateCw />}
+        {loading || page?.loading ? <Spinner label="Page loading" className="size-3.75" /> : <RotateCw />}
       </Button>
-      <AddressBar url={page && page.url !== 'about:blank' ? page.url : ''} going={going} disabled={!status?.available} ports={page ? ports?.list ?? [] : []} input={address} onSubmit={go} onOpened={focusPage} />
+      <AddressBar url={page && page.url !== 'about:blank' ? page.url : ''} going={going} disabled={!status?.available} ports={page ? ports?.list ?? [] : []} input={address} onSubmit={go} onOpened={focusPage}
+        loading={loading || page?.loading}
+        place={<Tooltip content={local ? 'Runs on this computer' : 'Runs on the server, beside the session'}><span role="img" aria-label={local ? 'Runs on this computer' : 'Runs on the server'} className="pointer-events-auto flex"><PlaceIcon /></span></Tooltip>}
+        trailing={wide && (
+          <Menu>
+            <MenuTrigger asChild>
+              <Button variant="ghost" size="sm" aria-label="Viewport" hint="Viewport" className="h-5.5 w-20 justify-start gap-1 rounded-full px-1.5 text-ui-sm font-normal coarse:h-9">
+                <ViewportIcon />
+                <span className="min-w-0 truncate">{chosen?.label ?? 'Fit'}</span>
+              </Button>
+            </MenuTrigger>
+            <MenuContent align="end">{viewportItems}</MenuContent>
+          </Menu>
+        )} />
       {external && !tight && <a className={buttonVariants({ size: 'icon', variant: 'ghost' })} href={external.href} target="_blank" rel="noreferrer"
         aria-label="Open in my browser" title={`Open ${external.href} in my browser`}><ExternalLink /></a>}
       <PortsControl runID={runID} ports={ports} available={Boolean(status?.available || (bridge && ports?.forwards?.some((item) => item.scheme)))} onOpen={openPort} />
       {!(tight && annotating) && <Button variant="ghost" size="icon" label="Keyboard" className="hidden coarse:inline-flex" aria-disabled={!page || undefined} onClick={() => surfaceHandle.current?.focus()}><Keyboard /></Button>}
       {(!tight || annotating) && (
-        <Button ref={annotateToggle} variant={annotating ? 'secondary' : 'ghost'} size="icon" label="Annotate" hint={unannotatable || `Annotate for the agent / ${shortcutLabel('browser-annotate')}`}
+        <Button ref={annotateToggle} variant="ghost" size="icon" label="Annotate" hint={unannotatable || `Annotate for the agent / ${shortcutLabel('browser-annotate')}`}
           aria-pressed={annotating} aria-disabled={!page || (unannotatable !== '' && !annotating) || undefined} onClick={() => annotate(!annotating)}><MessageSquarePlus /></Button>
       )}
+      {!tight && <Button variant="ghost" size="icon" label="Screenshot" aria-disabled={!page || undefined} onClick={() => { if (page) screenshot() }}><Camera /></Button>}
       {!compact && (
-        <Button variant={logsOpen ? 'secondary' : 'ghost'} size="icon" label="Console and network" hint={unseenLogs ? `Console and network: ${unseenLogs} new` : 'Console and network'}
-          aria-pressed={logsOpen} aria-disabled={!page || undefined} className="relative" onClick={() => { if (page) setLogsOpen(!logsOpen) }}>
-          <Bug />
-          {unseenLogs > 0 && <span aria-hidden className="absolute -top-1 -right-1 min-w-4 rounded-full bg-state-failed px-1 text-ui-xs leading-4 font-medium text-on-failed tabular-nums">{unseenLogs}</span>}
+        <Button variant="ghost" size="sm" aria-label="Console and network" hint={unseenLogs ? `Console and network: ${unseenLogs} new` : 'Console and network'}
+          aria-pressed={logsOpen} aria-disabled={!page || undefined} className="min-w-7 gap-1 px-1.5 aria-pressed:bg-selection aria-pressed:text-text" onClick={() => { if (page) setLogsOpen(!logsOpen) }}>
+          <Bug className="size-3.75 text-current" />
+          {unseenLogs > 0 && <span className="text-ui-sm font-semibold text-state-failed tabular-nums">{unseenLogs}</span>}
         </Button>
       )}
-      {!compact && (
-        <Menu>
-          <MenuTrigger asChild><Button variant="ghost" size="icon" label="Viewport"><ViewportIcon /></Button></MenuTrigger>
-          <MenuContent align="end">{viewportItems}</MenuContent>
-        </Menu>
+      {switchShown && wide && (
+        <div role="group" aria-label="Shared preview" className={cn(segmented.track, 'shrink-0 flex-nowrap')}>
+          <SlidingIndicator activeKey={local ? 'desktop' : 'server'} className={segmented.thumb} />
+          <Button data-indicator-key="desktop" size="sm" variant="ghost" aria-pressed={!!local} hint="Share a fresh preview of this site with the agent on this computer"
+            className={cn(segmented.item, 'hover:not-aria-disabled:bg-transparent aria-pressed:text-text')} disabled={!local && (!!other || !!pending)} onClick={shareHere}>Desktop</Button>
+          <Button data-indicator-key="server" size="sm" variant="ghost" aria-pressed={!local} hint="Close the desktop preview and return to the server browser"
+            className={cn(segmented.item, 'hover:not-aria-disabled:bg-transparent aria-pressed:text-text')} disabled={!!pending} onClick={() => { if (local) stopHosting() }}>Server browser</Button>
+        </div>
       )}
       <Menu>
         <MenuTrigger asChild>
-          <Button ref={menuTrigger} variant="ghost" size="icon" label="Browser actions" className="relative">
+          <Button ref={menuTrigger} variant="ghost" size="icon" label="Browser actions">
             <Ellipsis />
-            {compact && unseenLogs > 0 && <UnreadMark className="absolute top-1 right-0.5 bg-state-failed" />}
+            {compact && unseenLogs > 0 && <UnreadMark className="absolute top-1 right-1 bg-state-failed" />}
           </Button>
         </MenuTrigger>
         <MenuContent
@@ -763,94 +797,113 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
             event.preventDefault()
           }}
         >
-          {compact && <>
+          {!wide && <>
             <MenuLabel>Viewport</MenuLabel>
             {viewportItems}
             <MenuSeparator />
           </>}
-          {compact && <MenuItem disabled={!page} onSelect={() => navigate('forward')}>Forward</MenuItem>}
-          {tight && !annotating && <MenuItem disabled={!page} onSelect={() => annotate(true)}>Annotate</MenuItem>}
-          <MenuItem disabled={!status?.available} onSelect={newPage}>New page</MenuItem>
-          <MenuItem disabled={!page} onSelect={screenshot}>Screenshot</MenuItem>
-          {compact && <MenuItem disabled={!page} onSelect={() => setLogsOpen(!logsOpen)}>{logsOpen ? 'Hide console and network' : unseenLogs ? `Console and network (${unseenLogs} new)` : 'Console and network'}</MenuItem>}
-          {lease && <MenuItem onSelect={() => void release()}>Release control</MenuItem>}
+          {compact && <MenuItem icon={<ArrowRight />} disabled={!page} onSelect={() => navigate('forward')}>Forward</MenuItem>}
+          {tight && !annotating && <MenuItem icon={<MessageSquarePlus />} disabled={!page} onSelect={() => annotate(true)}>Annotate</MenuItem>}
+          <MenuItem icon={<Plus />} disabled={!status?.available} onSelect={newPage}>New page</MenuItem>
+          <MenuItem icon={<Camera />} disabled={!page} onSelect={screenshot}>Screenshot</MenuItem>
+          {compact && <MenuItem icon={<Bug />} disabled={!page} onSelect={() => setLogsOpen(!logsOpen)}>{logsOpen ? 'Hide console and network' : unseenLogs ? `Console and network (${unseenLogs} new)` : 'Console and network'}</MenuItem>}
+          {switchShown && !wide && <>
+            <MenuSeparator />
+            <MenuLabel>Shared preview</MenuLabel>
+            <MenuRadioGroup value={local ? 'desktop' : 'server'} onValueChange={(value) => { if (value === 'desktop') shareHere(); else if (local) stopHosting() }}>
+              <MenuRadioItem value="desktop" disabled={!local && (!!other || !!pending)}>Desktop</MenuRadioItem>
+              <MenuRadioItem value="server" disabled={!!pending}>Server browser</MenuRadioItem>
+            </MenuRadioGroup>
+          </>}
+          {lease && <MenuItem icon={<Undo2 />} onSelect={() => void release()}>Release control</MenuItem>}
           <MenuSeparator />
-          <MenuItem disabled={!page} onSelect={() => { leavingMenu.current = true; void ask('close') }}>Close page…</MenuItem>
-          <MenuItem tone="danger" disabled={!surface} onSelect={() => { leavingMenu.current = true; void ask('reset') }}>Reset browser…</MenuItem>
+          <MenuItem icon={<X />} disabled={!page} onSelect={() => { leavingMenu.current = true; void ask('close') }}>Close page…</MenuItem>
+          <MenuItem icon={<RotateCcw />} tone="danger" disabled={!surface} onSelect={() => { leavingMenu.current = true; void ask('reset') }}>Reset browser…</MenuItem>
         </MenuContent>
       </Menu>
       {lease && (
-        <span className="flex shrink-0 items-center gap-1 px-1 text-ui-sm text-muted">
-          <MousePointer2 role="img" aria-label="You are driving" className="size-3.5 text-accent" />
-          <span aria-hidden className="hidden @2xl:inline">You are driving</span>
+        <span className="flex shrink-0 items-center gap-1.5 pr-1 pl-1.5 text-ui-sm text-muted">
+          <span role="img" aria-label="You are driving" className="grid place-items-center"><Avatar name={selfMember ? memberName({ members, mergedInto }, self ?? '') : 'You'} color={selfMember?.color} control /></span>
+          <span aria-hidden className="hidden @3xl:inline">You are driving</span>
         </span>
       )}
-      {bridge && (local || (site && !status?.session_id?.startsWith('preview-'))) && (
-        <div role="group" aria-label="Shared preview" className="flex shrink-0 items-center gap-0.5 rounded-control bg-canvas p-0.5">
-          <Button size="sm" variant={local ? 'secondary' : 'ghost'} aria-pressed={!!local} hint="Share a fresh preview of this site with the agent on this computer"
-            disabled={!local && (!!other || !!pending)} onClick={() => { if (!local && page) void perform(async () => { await openPage(page.url, true) }, 'load') }}>Desktop</Button>
-          <Button size="sm" variant={local ? 'ghost' : 'secondary'} aria-pressed={!local} hint="Close the desktop preview and return to the server browser"
-            disabled={!!pending} onClick={() => { if (local) stopHosting() }}>Server browser</Button>
-        </div>
-      )}
-      {other && (
-        <div role="status" className={cn('flex min-w-0 basis-full flex-wrap items-center gap-2 px-1', !local && '@2xl:basis-auto')}>
-          {/* A narrow toolbar gives the driver line its own row, above the controls, so it reads in full. */}
-          <span className="flex min-w-0 basis-full items-center gap-2 @2xl:flex-1 @2xl:basis-auto">
-            {other.kind === 'run_agent' || other.kind === 'assistant'
-              ? <Bot aria-hidden className="size-3.5 shrink-0 text-accent" />
-              : <Avatar name={driverName} color={driverMember?.color} />}
-            <span className="min-w-0 flex-1 truncate text-ui-sm text-muted">{driver}</span>
-          </span>
-          <Button variant="secondary" size="sm" aria-disabled={pending !== null || undefined} onClick={takeOver}>
-            {pending === 'takeover' ? (page?.loading ? 'Taking over when the page finishes loading' : 'Taking over') : 'Take over'}
-          </Button>
-          {driveCard && <StopSteps key={driveCard} cardID={driveCard} onNotice={setNotice} />}
-        </div>
-      )}
-    </div>
-    <FeedbackBar run={run} agent={agent} agentName={agentName} />
+    </HeadTools>
     {pages.length > 1 && (
-      <div role="tablist" aria-label="Pages" className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-seam bg-chrome px-2 py-0.5">
-        {pages.map((item, index) => {
-          const fresh = unseen.includes(item.page_id)
-          return (
-            <Button
-              key={item.page_id}
-              role="tab"
-              variant={item.page_id === selected ? 'secondary' : 'ghost'}
-              size="sm"
-              aria-selected={item.page_id === selected}
-              aria-label={fresh ? `${pageLabel(item)} (new)` : undefined}
-              tabIndex={index === focusedTab ? 0 : -1}
-              onFocus={() => setFocusedTab(index)}
-              onKeyDown={(event) => onTabListKeyDown(event, pages.length, focusedTab, setFocusedTab)}
-              onClick={() => { if (item.page_id !== selected) selectPage(item) }}
-            >
-              {fresh && <UnreadMark />}
-              <span className="max-w-48 truncate">{pageLabel(item)}</span>
-            </Button>
-          )
-        })}
+      <div className="flex shrink-0 items-center gap-0.5 border-b border-seam px-1.5 py-1">
+        <div role="tablist" aria-label="Pages" className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
+          {pages.map((item, index) => {
+            const fresh = unseen.includes(item.page_id)
+            const current = item.page_id === selected
+            return (
+              <div key={item.page_id} className={cn('flex min-w-0 shrink-0 items-center rounded-control transition-colors motion-reduce:transition-none', current ? 'bg-selection pr-0.5' : 'hover:bg-hover')}>
+                <Button
+                  role="tab"
+                  variant="ghost"
+                  size="sm"
+                  aria-selected={current}
+                  aria-label={fresh ? `${pageLabel(item)} (new)` : undefined}
+                  tabIndex={index === focusedTab ? 0 : -1}
+                  className={cn(headChip, 'max-w-48 hover:bg-transparent aria-selected:bg-transparent', current && 'pr-1')}
+                  onFocus={() => setFocusedTab(index)}
+                  onKeyDown={(event) => onTabListKeyDown(event, pages.length, focusedTab, setFocusedTab)}
+                  onClick={() => { if (!current) selectPage(item) }}
+                >
+                  {item.loading ? <Spinner /> : <Globe aria-hidden />}
+                  <span className="min-w-0 truncate">{pageLabel(item)}</span>
+                  {fresh && <UnreadMark />}
+                </Button>
+                {current && <Button variant="ghost" size="icon-sm" label={`Close ${pageLabel(item)}`} tabIndex={-1} className="size-5 coarse:size-11 [&_svg]:size-3" aria-disabled={!page || undefined} onClick={() => { if (page) void ask('close') }}><X /></Button>}
+              </div>
+            )
+          })}
+        </div>
+        <Button variant="ghost" size="icon-sm" label="New page" aria-disabled={!status?.available || undefined} onClick={() => { if (status?.available) newPage() }}><Plus /></Button>
       </div>
     )}
-    <div ref={paneRef} className="relative min-h-0 min-w-0 flex-1">
+    {other && (
+      <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-seam py-1.5 pr-2 pl-2.5" style={{ backgroundColor: `color-mix(in srgb, ${driverColour ?? 'var(--text)'} var(--tone-wash), transparent)` }}>
+        <span className="flex min-w-24 flex-1 items-center gap-2">
+          {other.kind === 'run_agent'
+            ? <AgentGlyph agent={run.harness ?? ''} className="text-state-working" />
+            : other.kind === 'assistant'
+              ? <Sparkles aria-hidden className="size-3.5 shrink-0 text-state-working" />
+              : <Avatar name={driverName} color={driverMember?.color} control />}
+          <span className="min-w-0 flex-1 truncate text-ui font-medium">{driver}</span>
+        </span>
+        <span className="ml-auto flex shrink-0 items-center gap-2">
+          <Button variant="secondary" size="sm" aria-disabled={pending !== null || undefined} onClick={takeOver}>
+            {pending === 'takeover' ? (page?.loading ? 'Taking control when the page finishes loading' : 'Taking control') : 'Take control'}
+          </Button>
+          {driveCard && <StopSteps key={driveCard} cardID={driveCard} onNotice={setNotice} />}
+        </span>
+      </div>
+    )}
+    {shownNotice && (
+      <div role={shownNotice.tone === 'failed' ? 'alert' : 'status'} className={cn('flex shrink-0 animate-fade-in items-start gap-2 border-b border-seam py-1.5 pr-1.5 pl-2.5 text-ui-sm text-text motion-reduce:animate-none', shownNotice.tone === 'failed' && 'bg-state-failed/(--tone-wash)')}>
+        {shownNotice.tone === 'failed' ? <CircleX aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-failed" /> : <Info aria-hidden className="mt-0.5 size-3.5 shrink-0 text-icon-faint" />}
+        <span className="min-w-0 flex-1 break-words py-px">{shownNotice.text}</span>
+        {notice && <Button variant="ghost" size="icon-sm" label="Dismiss" onClick={() => setNotice(null)}><X /></Button>}
+      </div>
+    )}
+    <FeedbackBar run={run} agent={agent} agentName={agentName} />
+    <div ref={paneRef} style={other && page ? { '--driver': driverColour } as React.CSSProperties : undefined}
+      className={cn('relative min-h-0 min-w-0 flex-1', other && page && 'after:pointer-events-none after:absolute after:inset-0 after:z-10 after:outline-[1.5px] after:-outline-offset-[1.5px] after:outline-(--driver) after:outline-solid')}>
       {bridge && <div ref={guests} className="absolute inset-0 overflow-hidden pointer-events-none" />}
       {page && local ? (
         <PreviewSurface ref={surfaceHandle} host={local} runID={runID} page={page} control={fence} free={!other}
           paused={pending !== null} acquire={ensureControl} pick={annotating && !unannotatable ? pick : undefined}
-          onBlocked={() => setNotice({ tone: 'info', text: `${driver}. Take over to use the page.` })}
+          onBlocked={() => setNotice({ tone: 'info', text: `${driver}. Take control to use the page.` })}
           onError={(text) => { setNotice({ tone: 'failed', text }); void refresh() }} />
       ) : page ? (
         <BrowserSurface key={`${page.session_id}:${page.page_id}`} ref={surfaceHandle} runID={runID} page={page} control={fence}
           free={!other} acquire={ensureControl} paused={pending !== null || resizing} pick={annotating && !unannotatable ? pick : undefined}
-          onBlocked={() => setNotice({ tone: 'info', text: `${driver}. Take over to use the page.` })}
+          onBlocked={() => setNotice({ tone: 'info', text: `${driver}. Take control to use the page.` })}
           onError={(text) => { setNotice({ tone: 'failed', text }); void refresh() }}
           onNavigated={() => void refresh()} onPage={updatePage} />
       ) : (
         <div className="h-full overflow-y-auto">
           {!status ? (readError
-            ? <EmptyState title="Browser unavailable"><span role="alert" className="break-words">{readError}</span></EmptyState>
+            ? <EmptyState icon={<CircleAlert />} title="Browser unavailable"><span role="alert" className="break-words">{readError}</span></EmptyState>
             : waiting && <div className="grid h-full place-items-center"><Spinner label="Checking the browser" className="size-5" /></div>
           ) : loading || status.state === 'creating' ? (
             <EmptyState title={<span className="inline-flex items-center gap-2"><Spinner />{stateTitles.creating}</span>}>{hosting.current ? 'Opening a shared preview on this computer.' : 'The first page takes longer: the server is starting a browser beside the session.'}</EmptyState>
@@ -858,6 +911,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
             <OpenAPage runID={runID} ports={ports} onOpen={openPort} />
           ) : (
             <EmptyState
+              icon={status.state === 'paused' ? <Pause /> : status.state === 'session_lost' ? <Unplug /> : <CircleAlert />}
               title={stateTitles[status.state] ?? 'Browser unavailable'}
               action={surface && status.state !== 'paused' && <Button variant="secondary" onClick={() => void ask('reset')}>Reset browser…</Button>}
             >
@@ -875,12 +929,6 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
           }}
           onNotice={(text) => setNotice({ tone: 'info', text })} onCaptures={onCaptures} />
       )}
-      {shownNotice && (
-        <div role={shownNotice.tone === 'failed' ? 'alert' : 'status'} className={cn('absolute inset-x-2 top-2 flex items-start gap-2 rounded-panel border border-transparent bg-raised px-3 py-1.5 text-ui shadow-overlay', shownNotice.tone === 'failed' ? 'text-state-failed' : 'text-text')}>
-          <span className="min-w-0 flex-1 break-words">{shownNotice.text}</span>
-          {notice && <Button variant="ghost" size="icon-sm" label="Dismiss" onClick={() => setNotice(null)}><X /></Button>}
-        </div>
-      )}
     </div>
     {logsOpen && page && <LogStrip runID={runID} logs={logs} onClose={() => setLogsOpen(false)} />}
     <AlertDialog open={confirmation !== null} onOpenChange={(open) => { if (!open && !inFlight.current) setConfirmation(null) }}>
@@ -895,7 +943,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
         {notice?.tone === 'failed' && <p role="alert" className="break-words text-ui text-state-failed">{notice.text}</p>}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending !== null}>Cancel</AlertDialogCancel>
-          <AlertDialogAction variant="danger" disabled={pending !== null || !confirmationCurrent} onClick={(event) => { event.preventDefault(); confirm() }}>{confirmation?.action === 'close' ? 'Close page' : 'Reset browser'}</AlertDialogAction>
+          <AlertDialogAction variant={confirmation?.action === 'close' ? 'primary' : 'danger'} disabled={pending !== null || !confirmationCurrent} onClick={(event) => { event.preventDefault(); confirm() }}>{confirmation?.action === 'close' ? 'Close page' : 'Reset browser'}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

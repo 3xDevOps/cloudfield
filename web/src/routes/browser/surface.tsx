@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent, Ref, RefObject } from 'react'
+import { Unplug } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Spinner } from '@/components/ui/spinner'
@@ -463,7 +464,7 @@ export function BrowserSurface(props: BrowserSurfaceProps) {
     }
   }
 
-  return <div className="@container-size relative h-full min-h-0 min-w-0 overflow-hidden bg-chrome focus-within:outline-1 focus-within:-outline-offset-1 focus-within:outline-accent">
+  return <div className="@container-size relative h-full min-h-0 min-w-0 overflow-hidden bg-chrome focus-within:outline-[1.5px] focus-within:-outline-offset-[1.5px] focus-within:outline-focus">
     {/* The canvas fills the pane so a press beside the frame reaches it; the
         padding shows a denser frame at its CSS size, shrunk to fit. */}
     <canvas ref={canvas} aria-label="Shared browser page" aria-busy={!live} tabIndex={watching ? -1 : 0}
@@ -514,8 +515,10 @@ export function BrowserSurface(props: BrowserSurfaceProps) {
       }} />
     {connecting && <div className="pointer-events-none absolute inset-0 grid place-items-center"><Spinner label="Connecting to the page" className="size-5" /></div>}
     {failure && (
-      <div role="alert" className="absolute inset-0 grid place-items-center overflow-y-auto bg-canvas">
+      <div role="alert" className="absolute inset-0 grid place-items-center overflow-y-auto bg-scrim p-4">
         <EmptyState
+          icon={<Unplug />}
+          className="rounded-card bg-raised py-8 shadow-overlay"
           title="The page stream stopped"
           action={<Button variant="secondary" onClick={() => {
             failures.current = 0

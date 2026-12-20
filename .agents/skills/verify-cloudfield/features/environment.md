@@ -7,7 +7,7 @@ Each member has an environment: a sandbox of their own on the server, opened fro
 - `env-open` starts the environment terminal on first open.
 - `env-type` runs commands typed into the terminal.
 - `env-save` saves the environment as the image new sessions start from.
-- `env-actions` offers `Forward port`, `Stop environment…` and, once saved, `Reset to standard…`.
+- `env-actions` offers `Stop…` on the page's toolbar, and `Forward port` and, once saved, `Reset to standard…` in its menu.
 - `env-cli` does the same with `cloudfield terminal exec`, `cloudfield terminal status` and `cloudfield env save`.
 - `env-home-locks` lists the locks on a file in the home and who holds them with `cloudfield home locks <path>`.
 
@@ -16,7 +16,7 @@ Each member has an environment: a sandbox of their own on the server, opened fro
 - Desktop: `navigation "Main navigation"` > button `Environment` (exact), or `g` then `e`. On a narrow screen it sits under `More navigation`.
 - Phone: `navigation "Main navigation"` > button `More pages` opens dialog `More`; its button `Environment` (exact).
 - The region `Environment terminal` shows `Your environment starts on first open` and button `Open` (exact) until started.
-- Menu button `Environment actions`: `Forward port` and `Stop environment…` while it runs, `Reset to standard…` once an image is saved (also while stopped). `Stop environment…` opens an alert dialog with button `Stop environment`; `Reset to standard…` opens alert dialog `Reset to the standard image?` with button `Reset to standard`.
+- Button `Stop…` while it runs opens an alert dialog with button `Stop environment`. Menu button `Environment actions`, shown when it has an item: `Forward port` while it runs on a gateway that can forward, `Reset to standard…` once an image is saved (also while stopped), which opens alert dialog `Reset to the standard image?` with button `Reset to standard`.
 - Terminal: `cloudfield terminal` (interactive), `cloudfield terminal exec <command>...`, `cloudfield terminal status`, `cloudfield terminal stop`, `cloudfield env save`, `cloudfield env reset --yes`.
 
 ## Driving it with control-cloudfield
@@ -29,7 +29,7 @@ Preconditions:
 - **Type.** Click (phone: tap) `.xterm-screen` in the region and `page.keyboard.type('echo verify-env > ~/marker.txt; cat ~/marker.txt\n')`. `.xterm-rows` contains `verify-env`. While no image is saved, `Installs here reach agents after you save.` shows (in the page header on desktop).
 - **Save.** Click button `Save environment` (it reads `Saving…` while busy). The status `Saved - new sessions use this environment` shows (3 to 34 s in the maintenance pass) and the hint is gone. Menu button `Environment actions` now holds `Reset to standard…`. Second view: `rpc('terminal.status')` answers `running: true`, `image: 'busybox:1.36'` and `saved_image: 'aether/member-<member-id>:<tag>'`.
 - **CLI.** `$H cli <run> -- cloudfield terminal exec uname -a` prints the sandbox's `uname -a`; it starts the environment if it is stopped. `$H cli <run> -- cloudfield terminal status` prints `status	running`, `image	busybox:1.36`, `saved image	aether/member-<member-id>:<tag>` once saved, `started` and `tabs	main`. `$H cli <run> -- cloudfield env save` prints `saved aether/member-<member-id>:<tag>` and `new sessions and terminals start from this environment`.
-- **Stop and reset.** `Environment actions` > `Stop environment…` > `Stop environment`: `terminal.status` answers `running: false`, and the menu holds only `Reset to standard…`. `Environment actions` > `Reset to standard…` > `Reset to standard`: `saved_image` is gone and `cloudfield terminal status` prints only `status	stopped`. From the terminal: `$H cli <run> -- cloudfield env reset --yes` prints `environment reset to the standard image`.
+- **Stop and reset.** `Stop…` > `Stop environment`: `terminal.status` answers `running: false`, `Stop…` is gone and the menu holds only `Reset to standard…`. `Environment actions` > `Reset to standard…` > `Reset to standard`: `saved_image` is gone and `cloudfield terminal status` prints only `status	stopped`. From the terminal: `$H cli <run> -- cloudfield env reset --yes` prints `environment reset to the standard image`.
 - **Second view.** `docker images --filter reference=aether/member-<member-id>` lists the saved image, and nothing after a reset.
 - **Home locks.** Launch a session with `$H cli <run> -- cloudfield session "<task>" --agent mock --no-wait`, then send it `run: touch ~/lockme ~/free; (flock -x ~/lockme sleep 300 >/dev/null 2>&1 &)` with `cloudfield message <run-id>` and `cloudfield wait <run-id>`. `$H cli <run> -- cloudfield home locks lockme` prints a table whose row reads `flock  write  whole file  your session  <run-id>  <state>`; `home locks free` prints `no lock on free`; `home locks ../x` exits 1 with `cloudfield: rpc error -32001: "../x" is not a path inside the home`. A session launched from the CLI on the mock has no title, so the holder reads `your session`.
 - **Proof.** `shot` the terminal with the typed output, the saved status, the stopped and the reset page; the CLI calls are in `cli-transcript.txt`.

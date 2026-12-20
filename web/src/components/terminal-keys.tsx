@@ -69,9 +69,11 @@ export function useTextSizeStepper({ size, fitted }: TerminalFit) {
 /** Taking focus would drop the soft keyboard between two keys. */
 const keepFocus = (event: React.PointerEvent) => event.preventDefault()
 
+/** A keycap. `pressed` is a toggle that is on; a modifier armed for one key is `once`, held until tapped again `locked`. */
 function KeyButton({
   label,
   pressed,
+  state,
   disabled,
   className,
   onPress,
@@ -79,6 +81,7 @@ function KeyButton({
 }: {
   label?: string
   pressed?: boolean
+  state?: 'off' | 'once' | 'locked'
   disabled?: boolean
   className?: string
   onPress: () => void
@@ -88,15 +91,20 @@ function KeyButton({
     <Button
       type="button"
       size="sm"
-      variant={pressed ? 'primary' : 'secondary'}
+      variant={state === 'locked' ? 'primary' : 'secondary'}
       aria-label={label}
-      aria-pressed={pressed}
+      aria-pressed={state ? state !== 'off' : pressed}
       disabled={disabled}
-      className={cn('h-11 min-w-0 px-0 font-code text-ui coarse:h-11', className)}
+      className={cn(
+        'relative h-11 min-w-0 px-0 font-code text-ui shadow-keycap coarse:h-11',
+        (pressed || state === 'once') && 'bg-accent-soft text-text shadow-none',
+        className,
+      )}
       onPointerDown={keepFocus}
       onClick={onPress}
     >
       {children}
+      {state === 'once' && <span aria-hidden className="absolute bottom-1.5 left-1/2 h-0.5 w-2.5 -translate-x-1/2 rounded-full bg-accent" />}
     </Button>
   )
 }
@@ -118,7 +126,7 @@ function SizeStepper({ fit }: { fit: TerminalFit }) {
           if (!stepper.fitWidth) stepper.fit()
         }}
       >
-        {stepper.size} · {stepper.fitWidth ? 'fitted' : 'Fit'}
+        {stepper.size} / {stepper.fitWidth ? 'fitted' : 'Fit'}
       </Button>
       <KeyButton label="Larger text" className="col-span-2" disabled={!stepper.canLarger} onPress={stepper.larger}>A+</KeyButton>
     </>
@@ -200,8 +208,8 @@ export function TerminalKeys({
   )
   const modifier = (key: ModifierKey, label: string) => (
     <KeyButton
-      pressed={modifiers[key] !== 'off'}
-      className="relative flex-1"
+      state={modifiers[key]}
+      className="flex-1"
       onPress={() => tapModifier(key)}
     >
       {label}
@@ -214,7 +222,7 @@ export function TerminalKeys({
       role="toolbar"
       aria-label="Terminal keys"
       className={cn(
-        'flex shrink-0 items-center gap-1 border-t border-seam bg-chrome px-1 py-1 pb-[calc(0.25rem+var(--keyboard-inset,0px))]',
+        'flex shrink-0 items-center gap-1 border-t border-seam bg-chrome px-1.5 py-1.5 pb-[calc(0.375rem+var(--keyboard-inset,0px))]',
         className,
       )}
     >
@@ -231,9 +239,10 @@ export function TerminalKeys({
             ref={moreTrigger}
             type="button"
             size="sm"
-            variant={more ? 'primary' : 'secondary'}
+            variant="secondary"
             aria-label="More keys"
-            className="h-11 min-w-0 flex-1 px-0 coarse:h-11"
+            aria-expanded={more}
+            className={cn('h-11 min-w-0 flex-1 px-0 shadow-keycap coarse:h-11', more && 'bg-selection shadow-none')}
             onPointerDown={keepFocus}
           >
             <Ellipsis />

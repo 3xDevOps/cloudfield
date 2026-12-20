@@ -209,7 +209,7 @@ test.describe('a session that kept no sandbox', () => {
     const terminal = page.locator('.xterm-rows:visible')
     await expect(terminal).toContainText('agent-ready', { timeout: 120_000 })
     await alice.api.rpc('run.close', { run_id: run.id, outcome: 'abandoned' })
-    await expect(presence).toHaveText(/^Sandbox removed · read-only/)
+    await expect(presence).toHaveText(/^Sandbox removed \/ read-only/)
     await expect.poll(async () => (await alice.api.rpc<{ run: Session }>('run.get', { run_id: run.id })).run.sandbox?.state).toBe('none')
     // A browser with nothing saved reads the recorded screen from the server, with Resume above and below it.
     const fresh = await browser.newContext({ viewport: { width: 1600, height: 1000 } })
@@ -217,7 +217,7 @@ test.describe('a session that kept no sandbox', () => {
       const other = await fresh.newPage()
       await other.goto(`${alice.url}&run=${run.id}`)
       await expect(other.locator('.xterm-rows:visible')).toContainText('agent-ready', { timeout: 60_000 })
-      await expect(other.getByRole('group', { name: 'Session presence' })).toHaveText(/^Sandbox removed · read-only/)
+      await expect(other.getByRole('group', { name: 'Session presence' })).toHaveText(/^Sandbox removed \/ read-only/)
       await expect(other.locator('[data-slot="pane-header"]').getByRole('button', { name: 'Resume', exact: true })).toBeInViewport()
       await expect(other.getByRole('region', { name: 'Finish' }).getByRole('button', { name: 'Resume', exact: true })).toBeInViewport()
     } finally {

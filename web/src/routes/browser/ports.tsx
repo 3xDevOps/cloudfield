@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Cable, Copy, ExternalLink } from '@/components/icons'
+import { Cable, Copy, ExternalLink, Globe } from '@/components/icons'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -116,12 +116,13 @@ function PortList({ runID, ports, available, onOpen }: {
           return (
             <li key={port.port} className="@container/port flex min-w-0 items-center gap-1">
               <Button
-                variant="secondary"
-                className={cn('min-w-0 flex-1 justify-start px-2 coarse:px-2', forward && 'aria-disabled:opacity-100')}
+                variant="ghost"
+                className={cn('min-w-0 flex-1 justify-start gap-2 px-1.5 font-normal text-text coarse:px-2', forward && 'aria-disabled:opacity-100')}
                 aria-label={port.process ? `Open ${address}, ${port.process}` : `Open ${address}`}
                 aria-disabled={!available || undefined}
                 onClick={() => { if (available) onOpen(forward?.scheme ? `${forward.scheme}://${address}` : address) }}
               >
+                <Cable aria-hidden className="text-icon-faint" />
                 <span className="flex min-w-0 font-code">
                   <span className={cn('truncate', mapped && 'coarse:@max-[344px]/port:hidden')}>{address.slice(0, address.lastIndexOf(':') + 1)}</span>{port.port}
                 </span>
@@ -211,10 +212,10 @@ export function PortsControl({ runID, ports, available, onOpen }: {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" aria-label={count ? `Ports, ${count} listening` : 'Ports'} hint="Listening ports">
+        <Button variant="ghost" size="sm" aria-label={count ? `Ports, ${count} listening` : 'Ports'} hint="Listening ports" className="gap-1.5 px-2 font-normal">
           <Cable />
           <span aria-hidden className="hidden @2xl:inline">Ports</span>
-          {count > 0 && <span className="tabular-nums">{count}</span>}
+          {count > 0 && <span className="text-text tabular-nums">{count}</span>}
         </Button>
       </PopoverTrigger>
       <PopoverContent data-browser={runID} align="end" className="flex max-h-[var(--radix-popover-content-available-height)] w-[min(396px,calc(100vw-16px))] flex-col gap-2 overflow-y-auto">
@@ -235,13 +236,25 @@ export function OpenAPage({ runID, ports, onOpen }: { runID: string; ports: Port
     : <>This browser runs on the server beside the session, so <span className="font-code">localhost</span> is the session’s own app, not your machine.</>
   if (ports?.list?.length) {
     return (
-      <EmptyState title="Open a page" className="[&>div]:w-full" action={<PortList key={runID} runID={runID} ports={ports} available onOpen={onOpen} />}>
-        Pick a port the session is listening on, or type an address above. {beside}
+      <EmptyState
+        icon={<Globe />}
+        title="Open a page"
+        className="max-w-md [&>div:last-child]:w-full"
+        action={(
+          <div className="flex w-full flex-col gap-2 text-left">
+            <div className="rounded-card bg-text/3 p-1.5 ring-1 ring-seam ring-inset">
+              <PortList key={runID} runID={runID} ports={ports} available onOpen={onOpen} />
+            </div>
+            {beside && <p className="text-center text-ui-sm text-muted">{beside}</p>}
+          </div>
+        )}
+      >
+        Pick a port the session is listening on, or type an address above.
       </EmptyState>
     )
   }
   return (
-    <EmptyState title="Open a page">
+    <EmptyState icon={<Globe />} title="Open a page">
       {ports?.list ? `${nothingListening} Any other address goes in the field above.` : <>Type an address above and press Enter. {beside}</>}
       {ports?.error && <span role="alert" className="mt-2 block break-words text-state-failed">{ports.error}</span>}
     </EmptyState>

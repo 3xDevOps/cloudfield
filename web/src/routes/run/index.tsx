@@ -274,6 +274,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
       detach: roomBeside ? 'beside' : 'tab',
       arrow: arrows[id],
       own: id === view,
+      tools: id === 'terminal' || id === 'browser',
     }]
   })
   const stored = useStore((s) => s.runBench)

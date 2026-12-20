@@ -356,7 +356,7 @@ it('returns focus to Shell actions when hiding the shown shell leaves an ended o
   await act(async () => { await useStore.getState().syncShellTerminals('run_1', (await api.devTerminalList({ run_id: 'run_1' })).terminals) })
   fireEvent.click((await menu('Shell actions')).getByRole('menuitem', { name: 'Hide, keep running' }))
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Shell actions' })))
-  expect(screen.getByRole('tab', { name: /Sibling · exited/ }).getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('tab', { name: /Sibling exited/ }).getAttribute('aria-selected')).toBe('true')
   expect(screen.getByText(/This shell exited with code 0\./)).toBeTruthy()
   expect(socket.closed).toBe(true)
   expect(StubSocket.opened).toHaveLength(1)

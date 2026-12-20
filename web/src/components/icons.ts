@@ -33,6 +33,7 @@ import {
   Settings as LucideSettings,
   Shield as LucideShield,
   Sparkles as LucideSparkles,
+  Save as LucideSave,
   Square as LucideSquare,
   SquareTerminal as LucideSquareTerminal,
   Terminal as LucideTerminal,
@@ -254,6 +255,7 @@ export const Settings = icon(LucideSettings)
 export const Shield = icon(LucideShield)
 /** Interrupt. */
 export const Sparkles = icon(LucideSparkles)
+export const Save = icon(LucideSave)
 export const Square = icon(LucideSquare)
 export const SquareTerminal = icon(LucideSquareTerminal)
 export const Terminal = icon(LucideTerminal)

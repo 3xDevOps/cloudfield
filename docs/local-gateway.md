@@ -138,7 +138,7 @@ session's own `127.0.0.1` or `::1` too. You don't have to bind to `0.0.0.0`.
 On the desktop, pick a forwarded site in a fresh **Browser** pane to open a
 local preview shared with the agent. If a server browser is already open,
 **Desktop** opens the site afresh; it doesn't copy logins or form
-entries. **Annotate** picks elements on the shared page. **Take over** gives
+entries. **Annotate** picks elements on the shared page. **Take control** gives
 you control. Click outside the pane to give it back. **Server browser**, closing
 the pane or disconnecting ends the local preview. The server browser has its
 own tabs and cookies. Use it for sites outside the session.
