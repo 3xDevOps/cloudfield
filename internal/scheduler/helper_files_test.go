@@ -253,21 +253,36 @@ func TestHelperSessionFilesStopForAHelperThatIsGone(t *testing.T) {
 	}
 }
 
-// A subsession whose place is no longer placed, as one that is ending, is
-// sent nothing.
-func TestHelperSessionFilesStopWhenThePlaceCloses(t *testing.T) {
+// A subsession whose place is ending may be placed again, so a write to
+// its session directory still reaches the guest.
+func TestHelperSessionFilesFollowAWriteWhileThePlaceEnds(t *testing.T) {
 	t.Parallel()
 	e, vms, _, child := newHelperFilesEnv(t, newFiledCoordinator(t), false)
-	waitFor(t, "the sending after the start to end", func() bool { return !filesSending(e, child.ID) })
 	slot := e.slot(t, child.ID)
 	if err := e.cfg.HelperSlots.MoveHelperSlot(t.Context(), child.ID, slot.Incarnation, store.HelperEnding, time.Now().UTC(), store.HelperPlaced); err != nil {
 		t.Fatal(err)
 	}
 	bob := newSteerer(t, e, "Bob", "Bob Steer", "bob@example.com")
 	e.sched.RecordSteer(t.Context(), child.ID, bob.ID)
+	waitFor(t, "the guest to take the co-author list that names the steerer", func() bool {
+		return strings.Contains(vms.guest.took(), "bob@example.com")
+	})
+}
+
+// A subsession whose place is removed is sent nothing.
+func TestHelperSessionFilesStopWhenThePlaceCloses(t *testing.T) {
+	t.Parallel()
+	e, vms, _, child := newHelperFilesEnv(t, newFiledCoordinator(t), false)
+	waitFor(t, "the sending after the start to end", func() bool { return !filesSending(e, child.ID) })
+	slot := e.slot(t, child.ID)
+	if err := e.cfg.HelperSlots.MoveHelperSlot(t.Context(), child.ID, slot.Incarnation, store.HelperRemoved, time.Now().UTC(), store.HelperPlaced); err != nil {
+		t.Fatal(err)
+	}
+	bob := newSteerer(t, e, "Bob", "Bob Steer", "bob@example.com")
+	e.sched.RecordSteer(t.Context(), child.ID, bob.ID)
 	waitFor(t, "the sending to end", func() bool { return !filesSending(e, child.ID) })
 	if asked := vms.guest.askedForBob(); asked != 0 {
-		t.Fatalf("the guest was asked %d times for a place that is ending, want none", asked)
+		t.Fatalf("the guest was asked %d times for a place that is removed, want none", asked)
 	}
 }
 

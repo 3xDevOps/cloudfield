@@ -51,7 +51,7 @@ func (s *Scheduler) sendHelperFilesLocked(entry *supervised) {
 // sendHelperFiles gives the guest the session directory of entry's helper
 // sb until the guest has it as it stands: one call at a time, each with
 // the whole directory, so the last write is the one the helper ends with.
-// It ends when the helper's place is closed, its session's VM is gone or
+// It ends when the helper's place is removed, its session's VM is gone or
 // the scheduler stops.
 func (s *Scheduler) sendHelperFiles(entry *supervised, sb *helperSandbox) {
 	defer s.wg.Done()
@@ -92,15 +92,16 @@ func (s *Scheduler) sendHelperFiles(entry *supervised, sb *helperSandbox) {
 
 // setHelperFiles gives the guest of host's VM the files of dir, the
 // session directory of the helper ref, as they are now. again reports a
-// failure that a later try may not meet. A helper whose place is no longer
-// placed gets nothing, and neither does one the guest refuses the files
-// for: its life is over, its guest is from before the call, or the files
+// failure that a later try may not meet. A helper whose place is removed
+// gets nothing; one that is ending takes them, as it may be placed again.
+// Nor does one get them that the guest refuses the files for: its life
+// is over, its guest is from before the call, or the files
 // are more than a helper takes.
 func (s *Scheduler) setHelperFiles(run, host domain.RunID, ref guest.HelperRef, dir string) (again bool, err error) {
 	ctx, cancel := context.WithTimeout(s.superCtx, helperFilesLimit)
 	defer cancel()
 	slot, err := s.cfg.HelperSlots.GetHelperSlot(ctx, run)
-	if errors.Is(err, store.ErrNotFound) || err == nil && (slot.State != store.HelperPlaced || slot.Incarnation != ref.Incarnation) {
+	if errors.Is(err, store.ErrNotFound) || err == nil && (slot.State == store.HelperRemoved || slot.Incarnation != ref.Incarnation) {
 		return false, nil
 	}
 	if err != nil {

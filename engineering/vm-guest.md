@@ -2322,8 +2322,8 @@ carries the whole set again, each file by its path under `/run/aether`:
   over it, and removes each regular file of the directory that the set
   lacks. A process that has the directory open reads a file whole, old or
   new. Sockets stay, and so do the helper's files in other directories.
-- A set that names a path outside the directory, a directory of its own
-  or one of the helper's sockets is refused, and so is one that takes the
+- A set that names a path that is not directly in the directory, or one
+  of the helper's sockets, is refused, and so is one that takes the
   helper's files over the size a start allows. Nothing is written then.
 - A frozen or quiesced helper takes a set. One that is being removed
   refuses it, and the call is fenced by generation and incarnation as
@@ -2569,7 +2569,7 @@ calls `SetHelperFiles`, one call at a time per helper, so the helper ends
 with the last write. A write during a call is sent after it. A call that
 fails is made again after 1 second, doubling to 30, each try under a
 10-second deadline; a directory that cannot be read sends nothing. The
-tries end when the helper's row is no longer `placed`, the guest refuses
+tries end when the helper's row is `removed`, the guest refuses
 the set or lacks the call, the session's VM is gone or the server stops.
 A server that takes a placed helper up after a restart sends its directory
 once. `captures/` beneath the session directory is not given to a helper,
