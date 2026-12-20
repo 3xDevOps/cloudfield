@@ -196,6 +196,7 @@ func TestEnhancedRunRestoresWhenItsKeeperIsGone(t *testing.T) {
 func killAgent(t *testing.T, exec *acpExec) {
 	t.Helper()
 	exec.exitCode.Store(137)
+	exec.exitSignal.Store(9)
 	if _, err := exec.Stop(t.Context(), 0); err != nil {
 		t.Fatal(err)
 	}
@@ -228,8 +229,11 @@ func TestEnhancedRunRestartsAnAgentASignalKilled(t *testing.T) {
 		t.Fatal(err)
 	}
 	items := waitItems(t, e.sched, run.ID, "a turn after the kill", turnEnded("end_turn", 2))
-	if !hasNotice("Agent killed")(items) {
-		t.Fatalf("the restart left no notice: %+v", items)
+	if !noticed("Agent killed", "signal 9")(items) {
+		t.Fatalf("the restart did not name the signal: %+v", items)
+	}
+	if last := e.sched.LastInterruption(run.ID, true); last == nil || !strings.Contains(last.Reason, "signal 9") || strings.Contains(last.Reason, "memory") {
+		t.Fatalf("after a successful turn, want the signal but no invented memory diagnosis, got %+v", last)
 	}
 
 	kill(rt.all()[1])
@@ -240,6 +244,25 @@ func TestEnhancedRunRestartsAnAgentASignalKilled(t *testing.T) {
 	if n := len(rt.all()); n != 2 {
 		t.Fatalf("an agent killed again right after its restart was restarted: %d ACP servers", n)
 	}
+}
+
+func TestEnhancedExplicitExit137DoesNotClaimASignal(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30))
+	run := e.launchACP(t, acpmock.PromptWait)
+	e.waitAgentWorking(t, run.ID)
+	adapter := rt.all()[0]
+	adapter.exitCode.Store(137)
+	if _, err := adapter.Stop(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	items := waitItems(t, e.sched, run.ID, "the adapter's exit code", noticed("Agent exited", "code 137"))
+	if hasNotice("Agent killed")(items) {
+		t.Fatal("an explicit exit was reported as a signal")
+	}
+	waitFor(t, "automatic restart after exit 137", func() bool {
+		return len(rt.all()) == 2 && e.sched.acp.session(run.ID) != nil
+	})
 }
 
 // A server that shuts down while it restarts a killed agent waits for the

@@ -603,6 +603,7 @@ func (s *Server) runGet(ctx context.Context, member domain.MemberID, params json
 		return nil, rpcError(err)
 	}
 	out := protocol.RunResult{Run: snap[0]}
+	out.Run.LastInterruption = s.lastInterruption(ctx, member, run)
 	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	for _, pr := range prs {
 		title, _ := reads.Text(ctx, run.ID, pr.Title)

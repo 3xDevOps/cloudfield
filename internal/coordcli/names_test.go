@@ -60,7 +60,7 @@ func TestSkillNamesTheContainersCommand(t *testing.T) {
 	newNameContainer(t)
 	named := skillOutput(t, Config{})
 	if strings.Contains(named, coordhooks.OldCLI) || !strings.Contains(named, "cloudfield-internal inbox --wait 30") ||
-		!strings.Contains(named, "`cloudfield-internal subsession start`") || !strings.Contains(named, "cloudfield-internal memory search") {
+		!strings.Contains(named, "`cloudfield-internal skill subsessions`") || !strings.Contains(named, "cloudfield-internal memory search") {
 		t.Fatalf("a container with the new path was not told the new name:\n%s", named)
 	}
 }

@@ -27,6 +27,10 @@ func (s *Scheduler) commitInHelper(ctx context.Context, id runtime.ID, message s
 	if err == nil && code != 0 {
 		err = fmt.Errorf("%w: git exited %d: %s", errUnsaved, code, strings.TrimSpace(errOut))
 	}
+	if errors.Is(err, runtime.ErrValuesChanged) {
+		// No later try starts a process in this helper either.
+		err = fmt.Errorf("%w: %w", errUnsaved, err)
+	}
 	return err
 }
 

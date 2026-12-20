@@ -264,6 +264,11 @@ describe('a launched session whose agent failed to start', () => {
     expect(screen.queryByText(both)).toBeNull()
   })
 
+  it('offers Retry Enhanced for a lost connection even without an agent exit status', () => {
+    renderCallout(failed('The keeper did not report an exit.', 'Agent connection lost'), { sandbox: { state: 'awake' } })
+    expect(screen.getByRole('button', { name: 'Retry Enhanced' })).toBeDefined()
+  })
+
   it('leaves a session with no sandbox, or one starting, to the sandbox line under it', () => {
     const session = failed('the agent exited: signal: killed', 'Enhanced agent exited')
     for (const sandbox of [{ state: 'none', error: 'setup script exited with code 1' }, { state: 'starting', step: 'Running setup' }] as const) {

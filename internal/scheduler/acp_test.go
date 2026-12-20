@@ -154,7 +154,7 @@ func (r *acpRuntime) StartExecPipe(ctx context.Context, id runtime.ID, spec runt
 		_, _ = io.WriteString(readyOut, "ready\n")
 		_ = k.Pump(hostIn)
 		<-e.done
-		k.Exited(int(e.exitCode.Load()))
+		k.Exited(acpkeeper.Exit{Code: int(e.exitCode.Load()), PID: 214, Signal: int(e.exitSignal.Load())})
 	}()
 	return e, nil
 }
@@ -278,18 +278,18 @@ func (r *acpRuntime) all() []*acpExec {
 }
 
 type acpExec struct {
-	identity runtime.ExecIdentity
-	argv     []string
-	agent    *acpmock.Agent
-	stdin    *io.PipeWriter
-	stdout   io.Reader
-	agentIn  *io.PipeReader
-	agentOut *io.PipeWriter
-	done     chan struct{}
-	stopErr  error
-	wire     acpWire
-	// exitCode is what the adapter's keeper reports once the adapter ends.
-	exitCode atomic.Int32
+	identity   runtime.ExecIdentity
+	argv       []string
+	agent      *acpmock.Agent
+	stdin      *io.PipeWriter
+	stdout     io.Reader
+	agentIn    *io.PipeReader
+	agentOut   *io.PipeWriter
+	done       chan struct{}
+	stopErr    error
+	wire       acpWire
+	exitCode   atomic.Int32
+	exitSignal atomic.Int32
 }
 
 func (e *acpExec) Identity() runtime.ExecIdentity { return e.identity }

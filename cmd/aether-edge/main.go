@@ -168,6 +168,9 @@ func serve(args []string) (err error) {
 	// shutdown below, not with the load it interrupted.
 	relayCfg := svc.RelayConfig(o.egressBudget)
 	relayCfg.RegionalRelays = o.regionalRelays
+	if o.wakeSocket != "" {
+		relayCfg.Wake = relay.SocketWaker(o.wakeSocket)
+	}
 	rl, err := relay.New(context.Background(), relayCfg)
 	if err != nil {
 		return err
