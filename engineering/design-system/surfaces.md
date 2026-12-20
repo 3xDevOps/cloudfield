@@ -276,8 +276,8 @@ never "Nothing here."
 Set up dialog, a step list down a launch.
 
 - Each step leads with a mark in a 14px box: done is the Check in a ring in `--state-done`, current the Working mark
-  (turning, still under reduced motion), failed the Cross in `--state-failed`, and a step not reached its number in
-  `text-ui-xs` `--icon-faint`. No hollow circle and no dot.
+  held still (the step waits on the person, not on work), failed the Cross in `--state-failed`, and a step not reached
+  its number in `text-ui-xs` `--icon-faint`. No hollow circle and no dot.
 - Labels: the current step in `text-ui` 500 `text-text`, done steps in `text-muted`, steps not reached in
   `--icon-faint`. A result line under a label in `text-ui-sm` `text-muted` says what the step found; a failed step's
   line is the real error in `text-state-failed`.
