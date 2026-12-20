@@ -96,12 +96,12 @@ func (s *Scheduler) sandboxDisks(ctx context.Context, now time.Time) (map[domain
 // limitDisks measures every session's sandbox and holds it to its disk
 // limit: each awake one the runtime can fail writes in is told its bound
 // and what it holds, and its writes fail at the bound. Nothing is ever
-// stopped or removed for its size. A sandbox over the limit at its first
-// measure after its start or this server's keeps that size, or an
-// allowance it had before, as its allowance. A session is told once while
-// awake that its sandbox nears the limit, and once each time it reaches its
-// bound from under 80 percent. A sandbox a change is under way in is left
-// for the next check. The caller holds vmDiskMu.
+// stopped or removed for its size. A sandbox this server started over the
+// limit at its first measure keeps that size as its allowance; one it
+// adopted keeps the allowance its record had, if any. A session is told
+// once while awake that its sandbox nears the limit, and once each time it
+// reaches its bound from under 80 percent. A sandbox a change is under way
+// in is left for the next check. The caller holds vmDiskMu.
 func (s *Scheduler) limitDisks(ctx context.Context) {
 	now := time.Now().UTC()
 	sizes, at, err := s.sandboxDisks(ctx, now)
@@ -200,9 +200,9 @@ func (s *Scheduler) liftDiskBudget(ctx context.Context, run domain.RunID, cid ru
 
 // judgeDiskLocked records p, read at at, as e's measure and returns the
 // notice e's session is owed, with its log action, and whether the sleep
-// event should carry the new size. A sandbox over the limit at its first
-// measure keeps that size as its allowance, or the larger one it kept
-// across a restart, which owes the session the notice again. With enforced,
+// event should carry the new size. A sandbox this server started, over the
+// limit at its first measure, keeps that size as its allowance, which owes
+// the session the notice again; an adopted one gets none. With enforced,
 // the runtime fails writes at the bound, which the session is told it
 // reached once the sandbox took its last budget. One whose files were too
 // many to count is not judged. The caller holds s.mu.
@@ -236,9 +236,7 @@ func (s *Scheduler) judgeDiskLocked(e *supervised, p runtime.DiskParts, at time.
 	switch {
 	case total < limit:
 		e.diskAllowance = 0
-	case e.diskAllowance > 0 && first:
-		e.diskAllowance = max(e.diskAllowance, total)
-	case first:
+	case first && !e.diskAdopted:
 		e.diskAllowance, e.diskNoticed = total, false
 	}
 	bound, awake := s.diskBoundLocked(e), e.asleepSince.IsZero()

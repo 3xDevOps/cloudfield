@@ -1110,10 +1110,12 @@ type supervised struct {
 	// set once the session was told it nears the limit, and diskFull once
 	// it was told its sandbox reached its bound, until it is under 80
 	// percent again. diskAllowance is the size of a sandbox already over
-	// the limit at its first measure after its start, which it may keep.
-	// diskBudgetErr is why the sandbox did not take the last disk budget
-	// the guard told it, empty once one landed.
+	// the limit at its first measure after its start, which it may keep;
+	// diskAdopted marks a sandbox this server did not start, which gets no
+	// new one. diskBudgetErr is why the sandbox did not take the last disk
+	// budget the guard told it, empty once one landed.
 	disk          diskMeasure
+	diskAdopted   bool
 	diskNoticed   bool
 	diskFull      bool
 	diskAllowance int64

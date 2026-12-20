@@ -287,10 +287,10 @@ func TestNothingIsRemovedAtTheDiskLimit(t *testing.T) {
 }
 
 // The notice at the limit comes once each time the sandbox reaches it from
-// under 80 percent of it, and a restart does not repeat it.
+// under 80 percent of it.
 func TestTheNoticeAtTheLimitComesOncePerCrossing(t *testing.T) {
 	logs := captureLog(t)
-	e, sizes, rt, _ := diskEnv(t)
+	e, sizes, _, _ := diskEnv(t)
 	ctx := t.Context()
 	sub := e.subscribe(t)
 	run := e.idleSession(t)
@@ -320,20 +320,38 @@ func TestTheNoticeAtTheLimitComesOncePerCrossing(t *testing.T) {
 	if actions := diskActions(logs, run.ID); !slices.Equal(actions, []string{"full", "full"}) {
 		t.Fatalf("disk actions = %q; want two at the limit", actions)
 	}
+}
+
+// A sandbox at its limit with no allowance stays at it across a restart:
+// the first measure after it grants none, tells the session nothing again,
+// and gives the guest the limit as its bound.
+func TestARestartGivesASandboxAtItsLimitNoAllowance(t *testing.T) {
+	t.Parallel()
+	e, sizes, rt, _ := diskEnv(t)
+	ctx := t.Context()
+	sub := e.subscribe(t)
+	run := e.idleSession(t)
+	cid := e.cid(t, run.ID)
+	fillToLimit(t, e, sizes, run.ID)
+	if got := diskNotes(t, e, sub, run.ID); len(got) != 1 {
+		t.Fatalf("notes = %q; want the one at the limit", got)
+	}
 	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// The first measure after the restart allows the sandbox the size it
-	// has, and its growth reaches the bound again in the same crossing.
 	e.sched = e.newScheduler(t, rt, newFakePTY())
 	if err := e.sched.recoverRuns(ctx); err != nil {
 		t.Fatal(err)
 	}
 	e.sched.guardVMDisks(ctx)
-	sizes.set(run.ID, 10*gib+vmDiskGrowth)
-	e.sched.guardVMDisks(ctx)
-	if n := full(); n != 0 {
-		t.Fatalf("notices at the limit after a restart = %d; want none", n)
+	if d := e.sched.Sandbox(run.ID).Disk; d == nil || d.AllowanceBytes != 0 || d.BoundBytes != 10*gib {
+		t.Fatalf("sandbox disk after a restart = %+v; want no allowance and the limit as its bound", d)
+	}
+	if got := diskNotes(t, e, sub, run.ID); len(got) != 0 {
+		t.Fatalf("notes after a restart = %q; want none", got)
+	}
+	if got := rt.budgetsOf(cid); got[len(got)-1] != (budget{10 * gib, 10*gib + 1}) {
+		t.Fatalf("budgets = %v; want the limit after the restart", got)
 	}
 }
 
@@ -626,9 +644,9 @@ func waitDiskShown(t *testing.T, sub events.Subscription, run domain.RunID, base
 	}
 }
 
-// The allowance a sandbox kept is kept across a restart, and one over the
-// limit at the first measure after a restart gets its own; neither is
-// released when it grows past it.
+// The allowance a sandbox kept is kept across a restart as it was, and one
+// over the limit at the first measure after a restart gets none; neither
+// is released past its bound.
 func TestTheAllowanceSurvivesARestart(t *testing.T) {
 	t.Parallel()
 	e, sizes, rt, _ := diskEnv(t)
@@ -650,22 +668,22 @@ func TestTheAllowanceSurvivesARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	s2.guardVMDisks(ctx)
-	if d := s2.Sandbox(kept.ID).Disk; d == nil || d.AllowanceBytes != 12*gib+vmDiskGrowth {
-		t.Fatalf("kept checkout's disk after a restart = %+v; want the size the first check saw as its allowance", d)
+	if d := s2.Sandbox(kept.ID).Disk; d == nil || d.AllowanceBytes != 12*gib || d.BoundBytes != 12*gib+vmDiskGrowth {
+		t.Fatalf("kept checkout's disk after a restart = %+v; want the allowance it had", d)
 	}
-	if d := s2.Sandbox(grew.ID).Disk; d == nil || d.AllowanceBytes != 11*gib {
-		t.Fatalf("disk of a sandbox over the limit after a restart = %+v; want its size as its allowance", d)
+	if d := s2.Sandbox(grew.ID).Disk; d == nil || d.AllowanceBytes != 0 || d.BoundBytes != 10*gib {
+		t.Fatalf("disk of a sandbox over the limit after a restart = %+v; want no allowance", d)
 	}
-	sizes.set(grew.ID, 11*gib+vmDiskGrowth)
-	sizes.set(kept.ID, 12*gib+2*vmDiskGrowth)
-	s2.guardVMDisks(ctx)
 	for _, run := range []domain.RunID{kept.ID, grew.ID} {
 		if got := s2.Sandbox(run); got.State != protocol.SandboxAwake {
-			t.Fatalf("sandbox of %s past its allowance = %+v; want it kept", run, got)
+			t.Fatalf("sandbox of %s past its bound = %+v; want it kept", run, got)
 		}
 	}
-	if got := rt.budgetsOf(e.cid(t, grew.ID)); got[len(got)-1] != (budget{11*gib + vmDiskGrowth, 11*gib + vmDiskGrowth}) {
-		t.Fatalf("budgets = %v; want its allowance and the growth", got)
+	if got := rt.budgetsOf(e.cid(t, kept.ID)); got[len(got)-1] != (budget{12*gib + vmDiskGrowth, 12*gib + vmDiskGrowth}) {
+		t.Fatalf("budgets of the kept checkout = %v; want its allowance's bound", got)
+	}
+	if got := rt.budgetsOf(e.cid(t, grew.ID)); got[len(got)-1] != (budget{10 * gib, 11 * gib}) {
+		t.Fatalf("budgets of the sandbox that grew = %v; want the limit", got)
 	}
 }
 

@@ -916,7 +916,7 @@ func TestDiskReclaimDropsASavedStateAndTheWakeStartsFromDisk(t *testing.T) {
 }
 
 // A sandbox this server did not start, over the disk limit at its first
-// measure, keeps that size and sleeps, saved, as any other; nothing is
+// measure, gets no allowance and sleeps, saved, as any other; nothing is
 // released or committed for its size.
 func TestASandboxAlreadyOverTheLimitSleepsAsAnyOther(t *testing.T) {
 	t.Parallel()
@@ -939,7 +939,7 @@ func TestASandboxAlreadyOverTheLimitSleepsAsAnyOther(t *testing.T) {
 	if row, err := e.db.GetRun(t.Context(), run.ID); err != nil || strings.HasPrefix(row.Reason, domain.DiskLimitReasonPrefix) || len(e.git.commitsFor(run.ID)) != 0 {
 		t.Fatalf("row %+v, %v, commits %q; want the session as it was, with nothing committed", row, err, e.git.commitsFor(run.ID))
 	}
-	if d := e.sched.Sandbox(run.ID).Disk; d == nil || d.AllowanceBytes != 12*gib {
-		t.Fatalf("sandbox disk %+v; want its size at its first measure allowed", d)
+	if d := e.sched.Sandbox(run.ID).Disk; d == nil || d.AllowanceBytes != 0 || d.BoundBytes != 10*gib {
+		t.Fatalf("sandbox disk %+v; want no allowance and the limit as its bound", d)
 	}
 }
