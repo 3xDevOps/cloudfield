@@ -539,8 +539,9 @@ the family, whether the parent is working, waiting, stopped, paused or
 ended. The parent carries the family: what surfaces is the parent's own
 state. A subsession's requests of a person (a permission, question,
 `needs-input`, `blocked`, a disconnect) still surface, listed with its
-parent. A detached subsession is a session of its own and follows the rules
-above. A subsession has no **Mark complete** of its own; it finishes by
+parent: below the parent's row in the sidebar and on the board, and on the
+Needs you page with `Subsession of <parent>` on its card. A detached
+subsession is a session of its own and follows the rules above. A subsession has no **Mark complete** of its own; it finishes by
 reporting to its parent. A watch someone asked for on a subsession still
 hears of its finish; the assistant's own follow of a session it launched or
 messaged does not. The dashboard reads a subsession's success as "Finished:

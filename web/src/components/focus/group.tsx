@@ -167,11 +167,12 @@ export function useGroupTally(group: DecisionGroup) {
 }
 
 /** A session's decisions: the one that blocks work first, then the rest, each opening into Focus. */
-export function DecisionGroupCard({ group, onOpen, onward }: {
+export function DecisionGroupCard({ group, onOpen, onward, lineage }: {
   group: DecisionGroup
   onOpen: (questionID: string) => void
   /** A way on, beside the line that says every decision was answered. */
   onward?: ReactNode
+  lineage?: ReactNode
 }) {
   const workspace = useStore((s) => s.workspaces[group.item.workspace_id]?.name)
   const { sent, receipts, waiting, done, tally } = useGroupTally(group)
@@ -185,6 +186,7 @@ export function DecisionGroupCard({ group, onOpen, onward }: {
         avatar={<IconTile aria-hidden><AgentGlyph agent={group.item.harness} className="size-4" /></IconTile>}
         title={group.name ?? group.item.title}
         source={[group.name && group.item.title, workspace, tally].filter(Boolean).join(' · ')}
+        lineage={lineage}
         meta={group.item.since && <RelativeTime at={group.item.since} compact />}
         footer={(
           <div className="flex flex-col border-t border-seam">

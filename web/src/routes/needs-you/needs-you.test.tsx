@@ -96,6 +96,55 @@ describe('Needs you cards', () => {
     expect(cards.queryByRole('button', { name: 'Resume' })).toBeNull()
   })
 
+  it("names an attached subsession's lead on its request, and not a detached one's", async () => {
+    const cards = await showNeedsYou([
+      { ...base, kind: 'blocked', run_id: 'run_sub', title: 'fix the parser', reason: 'Blocked: no access' },
+      { ...base, kind: 'blocked', run_id: 'run_det', title: 'handed off', reason: 'Blocked: no access' },
+    ])
+    useStore.getState().upsertRun(run({ id: 'run_lead', task: 'ship parser' }))
+    useStore.getState().upsertRun(run({ id: 'run_sub', task: 'fix the parser', state: 'needs-you', parent_run_id: 'run_lead' }))
+    useStore.getState().upsertRun(run({ id: 'run_det', task: 'handed off', state: 'needs-you', parent_run_id: 'run_lead', detached: true }))
+    const card = cards.getByLabelText('fix the parser')
+    const sub = within(card)
+    const line = await sub.findByText(/Subsession of/)
+    const description = sub.getByText('Blocked: no access').parentElement!
+    expect(description.contains(line)).toBe(false)
+    expect(card.getAttribute('aria-describedby')?.split(' ')).toContain(line.closest('[id]')!.id)
+    expect(within(cards.getByLabelText('handed off')).queryByText(/Subsession of/)).toBeNull()
+    fireEvent.click(sub.getByRole('button', { name: 'ship parser' }))
+    expect(useStore.getState().route).toMatchObject({ name: 'run', params: { runId: 'run_lead' } })
+  })
+
+  it("names the lead on an ended subsession's question once the page reads the session a load left out", async () => {
+    const read = vi.spyOn(api, 'runList').mockImplementation(async (params) => ({
+      runs: params?.ids?.includes('run_sub') ? [run({ id: 'run_sub', task: 'fix the parser', state: 'finished', status: 'completed', parent_run_id: 'run_lead' }), run({ id: 'run_lead', task: 'ship parser' })] : [],
+    }))
+    onTestFinished(() => read.mockRestore())
+    const question = { id: 'q-ended', text: 'Which parser?', source: 'ask' as const, state: 'open' as const, urgency: 'soon' as const, ended: true, to_parent: true }
+    const cards = await showNeedsYou([{ ...base, kind: 'ask', run_id: 'run_sub', title: 'fix the parser', reason: 'Asked you before it ended', question }])
+    act(() => useStore.setState({ runsPaged: true }))
+    expect(await cards.findByRole('button', { name: 'ship parser' })).toBeDefined()
+    expect(read).toHaveBeenCalledWith({ ids: ['run_sub'], ancestors: true })
+    expect(cards.getAllByText(/Subsession of/)).toHaveLength(1)
+  })
+
+  it("names an attached subsession's lead on its decisions, and not a detached one's", async () => {
+    const decision = (id: string) => ({ id, text: 'Which chart?', source: 'ask' as const, state: 'open' as const, urgency: 'soon' as const, group: { id: 'charts' }, options: [{ id: 'a', label: 'Bars' }, { id: 'b', label: 'Lines' }] })
+    await showNeedsYou([
+      { ...base, kind: 'ask', run_id: 'run_sub', title: 'fix the parser', reason: 'Asks you', question: decision('q-sub') },
+      { ...base, kind: 'ask', run_id: 'run_det', title: 'handed off', reason: 'Asks you', question: decision('q-det') },
+    ])
+    act(() => {
+      useStore.getState().upsertRun(run({ id: 'run_lead', task: 'ship parser' }))
+      useStore.getState().upsertRun(run({ id: 'run_sub', task: 'fix the parser', state: 'needs-you', parent_run_id: 'run_lead' }))
+      useStore.getState().upsertRun(run({ id: 'run_det', task: 'handed off', state: 'needs-you', parent_run_id: 'run_lead', detached: true }))
+    })
+    const sub = within(screen.getByLabelText('Decisions for fix the parser'))
+    expect(sub.getAllByText(/Subsession of/)).toHaveLength(1)
+    expect(sub.getByRole('button', { name: 'ship parser' })).toBeDefined()
+    expect(within(screen.getByLabelText('Decisions for handed off')).queryByText(/Subsession of/)).toBeNull()
+  })
+
   it('lists a session the server ended with its reason and Open, after the failures', async () => {
     const reason = 'Ended by a server restart with unmerged work on cloudfield/run-e · open it to continue from the branch'
     const cards = await showNeedsYou([
