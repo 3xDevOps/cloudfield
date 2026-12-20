@@ -279,6 +279,9 @@ describe('explicit Assistant side questions', () => {
     expect(field).toHaveProperty('value', privateDraft)
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(screen.getByRole('button', { name: 'Ask' })).toHaveProperty('disabled', true)
+    // Visible to touch and the keyboard, and above the box, so the box does not move.
+    const reason = screen.getAllByText('Side questions are unavailable right now. Your draft won’t be sent to the agent.').find((el) => el.className !== 'sr-only')
+    expect(reason?.compareDocumentPosition(field), 'the reason shows above the box').toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(api.runRoomPost).not.toHaveBeenCalled()
     expect(api.runInject).not.toHaveBeenCalled()
     expect(api.runSideAsk).not.toHaveBeenCalled()

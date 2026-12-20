@@ -17,7 +17,7 @@ export function SessionTray({ run, go, changes }: { run: RunRecord; go: RunNavig
       className={cn('grid min-h-9 items-center px-1.5 pb-0.5', branch ? 'grid-cols-[minmax(6rem,max-content)_auto_auto_minmax(0,1fr)_max-content] @max-[420px]/composer:grid-cols-[minmax(4.5rem,max-content)_auto_auto_minmax(0,1fr)_max-content]' : 'grid-cols-[0_auto_auto_minmax(0,1fr)_max-content]')}
     >
       {branch && (
-        <div className="col-start-1 row-start-3 flex h-9 min-w-0 items-center gap-1.5 pl-1 text-ui-sm" title={branch}>
+        <div className="col-start-1 row-start-2 flex h-9 min-w-0 items-center gap-1.5 pl-1 text-ui-sm" title={branch}>
           <GitBranch aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
           <code className="min-w-0 truncate font-code text-text">{branch}</code>
           <CopyButton text={branch} label="Copy branch name" className="shrink-0" />

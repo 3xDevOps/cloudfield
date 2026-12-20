@@ -11,6 +11,7 @@ import { AcpRequestCard } from '@/routes/run/session-requests'
 import type { TakeoverState } from '@/routes/terminal/attach'
 import { useStore } from '@/store'
 import { agentMailVia } from '@/store/collaboration'
+import { diffSnapshot } from '@/store/diff'
 import { optimisticDeadlineMs } from '@/store/optimistic'
 import { item, resetItems, ScriptedSession, say, state, tool } from '@/test/acp-stream'
 import { alice, bob, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
@@ -185,6 +186,18 @@ describe('the Enhanced session view', () => {
     session.items(item('plan', 1, { plan: [{ content: 'Run the tests', status: 'in_progress' }] }))
     expect(await within(tray).findByRole('region', { name: 'To-dos' })).toBeDefined()
     expect(screen.getByRole('combobox', { name: 'Message the agent' }).compareDocumentPosition(tray) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('says above the message box, never in its tray, that the diff is not current', async () => {
+    open()
+    acpSocket().open({}, [item('turn_start', 1), say(1, 'user', 'Round the totals')])
+    await screen.findByRole('log', { name: 'Chat' })
+    act(() => useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:06:00Z', {
+      files: [], not_current: { since: '2026-08-14T10:06:00Z', error: 'git diff: exit status 128' },
+    })))
+    const note = await screen.findByText(/^Diff not current since /)
+    expect(note.closest('[data-slot="composer-tray"]')).toBeNull()
+    expect(note.compareDocumentPosition(screen.getByRole('combobox', { name: 'Message the agent' }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   })
 
   it('stands a skeleton in for the conversation until its replay lands', async () => {
@@ -1522,7 +1535,7 @@ describe('the Enhanced composer draft', () => {
     expect(footer.contains(waits()[0]!)).toBe(false)
     const why = document.getElementById(field.getAttribute('aria-describedby')!)!
     expect(why.textContent).toBe(reconnecting)
-    expect(why.className).not.toContain('sr-only')
+    expect(why.className, 'never a line under the box; the tooltip below shows it').toBe('sr-only')
     expect(footer.querySelectorAll('*')).toHaveLength(footerElements)
     expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true)
     await userEvent.hover(screen.getByRole('button', { name: 'Send' }).parentElement!)
