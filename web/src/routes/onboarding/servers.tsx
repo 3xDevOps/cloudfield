@@ -1,10 +1,13 @@
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { CopyableCommand } from '@/components/copyable-command'
-import { GitHub } from '@/components/icons'
+import { GitHub, RefreshCw, Shield } from '@/components/icons'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { CopyButton } from '@/components/ui/copy-button'
+import { IconTile } from '@/components/ui/icon-tile'
 import { Input } from '@/components/ui/input'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -130,7 +133,7 @@ export function ServerPicker({
   const linkRow = join ? (
     <InsetListItem className="flex-wrap">
       <Presence />
-      <Row name={invited?.name ?? join.server} meta={invited ? `${role(invited.role)} · Invite link` : 'Invite link'} />
+      <Row name={invited?.name ?? join.server} meta={invited ? `${role(invited.role)} / Invite link` : 'Invite link'} badge={<Badge tone="review">Invited</Badge>} />
       <Button size="sm" disabled={busy !== null} aria-label={`Join ${invited?.name ?? join.server}`} onClick={() => void open('link', () => client.localEdgeJoin(link!.link))}>
         {busy === 'link' ? 'Joining…' : 'Join'}
       </Button>
@@ -139,7 +142,7 @@ export function ServerPicker({
   ) : claim ? (
     <InsetListItem className="flex-wrap">
       <Presence />
-      <Row name="Your new server" meta={`Claim link · makes ${login} its admin`} />
+      <Row name="Your new server" meta={`Claim link / Makes ${login} its admin`} />
       <Button size="sm" disabled={busy !== null} onClick={() => void open('link', () => client.localEdgeClaim(claim.code, edge))}>
         {busy === 'link' ? 'Claiming…' : 'Claim'}
       </Button>
@@ -152,36 +155,49 @@ export function ServerPicker({
     <div className="flex w-full flex-col gap-6">
       {retired && notice}
       {error && (
-        <div className="flex min-w-0 flex-col items-start gap-2">
-          <ErrorLine>{error}</ErrorLine>
-          {servers === null && !retired && (
+        <Callout
+          tone="failed"
+          role="alert"
+          className="whitespace-pre-wrap"
+          actions={servers === null && !retired && (
             <Button size="sm" variant="secondary" onClick={() => void load()}>
+              <RefreshCw aria-hidden />
               Retry
             </Button>
           )}
-        </div>
+        >
+          {error}
+        </Callout>
       )}
       {!retired && notice}
       {!retired && stale && (
-        <div className="flex min-w-0 flex-col items-start gap-2.5 rounded-panel border border-seam px-3 py-2.5 text-ui text-muted">
-          <p>You have an invitation to a server. Your GitHub sign-in is over 24 hours old, so sign in again to see it.</p>
-          <Button size="sm" disabled={signIn.starting} onClick={() => void signIn.signIn()}>
-            <GitHub aria-hidden />
-            Sign in again
-          </Button>
-        </div>
+        <Callout
+          tone="needs-you"
+          actions={(
+            <Button size="sm" variant="secondary" disabled={signIn.starting} onClick={() => void signIn.signIn()}>
+              <GitHub aria-hidden />
+              Sign in again
+            </Button>
+          )}
+        >
+          You have an invitation to a server. Your GitHub sign-in is over 24 hours old, so sign in again to see it.
+        </Callout>
       )}
       {!retired && none && !stale && (
-        <p className="rounded-panel border border-seam px-3 py-2.5 text-ui text-muted">
+        <Callout tone="neutral">
           No servers yet. Ask the person who runs your server to invite {login}, or set up your own below.
-        </p>
+        </Callout>
       )}
       {!retired && !none && (
         <InsetList aria-label="Your servers">
           {linkRow}
           {loading && [0, 1].map((n) => (
-            <InsetListItem key={n}>
-              <Skeleton className="h-8 flex-1" />
+            <InsetListItem key={n} aria-hidden>
+              <Skeleton className="size-3.5 rounded-full" />
+              <span className="flex flex-1 flex-col gap-2">
+                <Skeleton className="h-2.5 w-2/5 rounded-full" />
+                <Skeleton className="h-2.5 w-1/4 rounded-full" />
+              </span>
             </InsetListItem>
           ))}
           {listed.map((server) => (
@@ -190,7 +206,8 @@ export function ServerPicker({
               <Row
                 name={server.name}
                 muted={!server.online}
-                meta={server.invited ? `Invited as ${role(server.role).toLowerCase()}` : `${role(server.role)} · ${server.online ? 'Online' : 'Offline'}`}
+                meta={server.invited ? `Invited as ${role(server.role).toLowerCase()}` : `${role(server.role)} / ${server.online ? 'Online' : 'Offline'}`}
+                badge={server.invited ? <Badge tone="review">Invited</Badge> : current?.server === server.id ? <Badge>Current</Badge> : undefined}
               />
               {current?.server === server.id ? (
                 <Button size="sm" variant="secondary" aria-label={`Open ${server.name}`} onClick={current.open}>
@@ -248,10 +265,13 @@ function Presence({ online }: { online?: boolean }) {
   )
 }
 
-function Row({ name, meta, muted = false }: { name: string; meta: string; muted?: boolean }) {
+function Row({ name, meta, badge, muted = false }: { name: string; meta: string; badge?: ReactNode; muted?: boolean }) {
   return (
     <span className="flex min-w-0 flex-1 flex-col">
-      <span className={cn('truncate font-medium', muted ? 'text-muted' : 'text-text')}>{name}</span>
+      <span className="flex min-w-0 items-center gap-2">
+        <span className={cn('truncate font-medium', muted ? 'text-muted' : 'text-text')}>{name}</span>
+        {badge}
+      </span>
       <span className="truncate text-ui-sm text-muted">{meta}</span>
     </span>
   )
@@ -263,29 +283,35 @@ function Trust({ server, busy, onTrust, onCancel }: { server: EdgeServer; busy: 
   const trust = useRef<HTMLButtonElement>(null)
   useEffect(() => trust.current?.focus(), [])
   return (
-    <section aria-label={`Check ${server.name}`} className="flex min-w-0 basis-full flex-col gap-3 rounded-control bg-chrome p-3 text-ui-sm text-muted">
-      <p className="text-text">
-        Anyone can name a server {server.name}; its ID proves which one it is. Ask the person who runs it to read you the ID their
-        server shows, and {server.invited ? 'join' : 'open it'} only if it matches:
-      </p>
-      <span className="flex items-center gap-1">
-        <code ref={id} className="min-w-0 font-code break-all text-text select-all">{server.id}</code>
-        {/* A touch-sized button overhangs the gaps, so the ID keeps the box's 12px rhythm. */}
+    <section aria-label={`Check ${server.name}`} className="flex min-w-0 basis-full flex-col gap-3 rounded-card bg-raised p-3.5 text-ui-sm text-muted shadow-card">
+      <div className="flex min-w-0 items-start gap-3">
+        <IconTile aria-hidden className="[&_svg]:size-3.5"><Shield /></IconTile>
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <h3 className="text-ui font-medium text-text">Check this is the right server</h3>
+          <p>Anyone can name a server {server.name}; its ID proves which one it is.</p>
+        </div>
+      </div>
+      <span className="flex min-w-0 items-center gap-2 rounded-control bg-soft py-1.5 pr-1.5 pl-3 ring-1 ring-seam">
+        <code ref={id} className="min-w-0 flex-1 font-code text-title break-all text-text select-all">{server.id}</code>
+        {/* A touch-sized button overhangs the gaps, so the ID keeps the well's rhythm. */}
         <span className="flex coarse:-my-3">
           <CopyButton text={server.id} label="Copy server ID" source={id} />
         </span>
       </span>
-      <p>They run:</p>
+      <p>
+        Ask the person who runs it to read you the ID their server shows, and {server.invited ? 'join' : 'open it'} only if it
+        matches. They run:
+      </p>
       <CopyableCommand command="sudo aether-server edge status" />
-      <div className="flex gap-2">
-        <Button ref={trust} size="sm" disabled={busy} onClick={onTrust}>
-          {busy ? (server.invited ? 'Joining…' : 'Opening…') : server.invited ? 'Trust and join' : 'Trust and open'}
-        </Button>
+      {server.invited && <p>Have an invite link from them? Paste it below instead; it skips this check.</p>}
+      <div className="flex flex-wrap justify-end gap-2">
         <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
+        <Button ref={trust} size="sm" busy={busy} onClick={onTrust}>
+          {busy ? (server.invited ? 'Joining…' : 'Opening…') : server.invited ? 'Trust and join' : 'Trust and open'}
+        </Button>
       </div>
-      {server.invited && <p>Have an invite link from them? Paste it below instead; it skips this check.</p>}
     </section>
   )
 }
@@ -311,7 +337,7 @@ function LinkField({ onLink }: { onLink: (link: HandedLink) => void }) {
         onLink({ kind, link })
       }}
     >
-      <label id={id} htmlFor={`${id}-input`} className="text-ui font-medium text-text">
+      <label id={id} htmlFor={`${id}-input`} className="mb-0.5 text-ui font-medium text-text">
         Have a link to a server?
       </label>
       <div className="flex min-w-0 gap-2">
@@ -337,19 +363,22 @@ function LinkField({ onLink }: { onLink: (link: HandedLink) => void }) {
 }
 
 function OwnServer({ defaultOpen }: { defaultOpen: boolean }) {
+  const step = (n: number, children: ReactNode) => (
+    <li className="flex min-w-0 gap-3">
+      <span aria-hidden className="grid size-5 shrink-0 place-items-center rounded-full bg-soft text-ui-xs text-muted tabular-nums">{n}</span>
+      <div className="flex min-w-0 flex-1 flex-col gap-2 pt-0.5">{children}</div>
+    </li>
+  )
   return (
     <Collapsible defaultOpen={defaultOpen}>
       {/* Pulled left by its padding and the chevron's inset, so the arrow lines up with the label above. */}
       <CollapsibleTrigger className="-ml-2 w-auto text-muted">Set up your own server</CollapsibleTrigger>
-      <CollapsibleContent className="flex flex-col gap-2 pt-2 pl-5 text-ui-sm text-muted">
-        <p>On a Linux machine with Docker, run:</p>
-        <CopyableCommand command={installCommand} />
-        <p>
-          Run the command under “Start the server here” in the setup output. Then paste the claim link above. Whoever
-          uses it first becomes the server&apos;s admin. It
-          lasts 30 minutes; to print a new one, run:
-        </p>
-        <CopyableCommand command="sudo cloudfield-server edge claim-code" />
+      <CollapsibleContent>
+        <ol className="flex flex-col gap-4 pt-3 pl-5 text-ui-sm text-muted">
+          {step(1, <><p>On a Linux machine with Docker, run:</p><CopyableCommand command={installCommand} /></>)}
+          {step(2, <p>Run the command under “Start the server here” in the setup output, then paste the claim link above. Whoever uses it first becomes the server&apos;s admin.</p>)}
+          {step(3, <><p>The link lasts 30 minutes. To print a new one, run:</p><CopyableCommand command="sudo cloudfield-server edge claim-code" /></>)}
+        </ol>
       </CollapsibleContent>
     </Collapsible>
   )

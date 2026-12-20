@@ -1,5 +1,5 @@
-import { renderHook } from '@testing-library/react'
-import { useConnectionProblem, useConnectionWord } from '@/components/shell/connection'
+import { act, render, renderHook, screen } from '@testing-library/react'
+import { ConnectionLine, ReconnectPill, useConnectionProblem, useConnectionWord } from '@/components/shell/connection'
 import { useStore } from '@/store'
 
 const linkStatus = { server_configured: true, linked: true, addr: 'server', user: 'alice', repo: '' }
@@ -17,6 +17,29 @@ describe('the connection problem', () => {
   it('says nothing while no server is configured to connect to', () => {
     useStore.setState({ connection: 'offline', linkStatus: { ...linkStatus, server_configured: false, linked: false } })
     expect(renderHook(useConnectionProblem).result.current).toBeNull()
+  })
+})
+
+describe('a reconnect', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('shows the pill once it outlasts a blip, and leaves the problem line to failures', () => {
+    vi.useFakeTimers()
+    useStore.setState({ connection: 'reconnecting', linkStatus })
+    render(<><ConnectionLine /><ReconnectPill /></>)
+    expect(screen.queryByText('Your sessions keep running')).toBeNull()
+    act(() => vi.advanceTimersByTime(600))
+    expect(screen.getByText('Your sessions keep running')).toBeDefined()
+    expect(screen.queryByText('Reconnecting', { selector: '[data-slot="state-line"] *' })).toBeNull()
+  })
+
+  it('takes the pill away when the stream goes live', () => {
+    vi.useFakeTimers()
+    useStore.setState({ connection: 'reconnecting', linkStatus })
+    render(<ReconnectPill />)
+    act(() => vi.advanceTimersByTime(600))
+    act(() => useStore.setState({ connection: 'live' }))
+    expect(screen.queryByText('Your sessions keep running')).toBeNull()
   })
 })
 

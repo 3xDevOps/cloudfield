@@ -1,13 +1,45 @@
+import { useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { CopyableCommand } from '@/components/copyable-command'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { useStore } from '@/store'
+import { serverTooOld } from '@/store/updates'
+
+const continueKey = 'aether.server-too-old-continued'
 
 /**
- * This client is newer than its server. Unlike the update gate nothing is
- * refused, so it floats over the mounted shell: the check can answer while
- * a form is half filled, and the member may carry on. An admin updates the
- * server.
+ * This client is newer than its server. Unlike the update gate nothing is refused, so it is a banner over the app: the
+ * check can answer while a form is half filled, and the member may carry on. An admin updates the server. Continue
+ * anyway is remembered per pair of versions.
  */
+export function ServerTooOld() {
+  const tooOld = useStore(useShallow((s) => serverTooOld(s.update, s.info?.server_version, s.info ?? undefined) ?? { client: '', server: '' }))
+  const [continued, setContinued] = useState(() => {
+    try {
+      return window.localStorage.getItem(continueKey)
+    } catch {
+      return null
+    }
+  })
+  const pair = `${tooOld.client}/${tooOld.server}`
+  if (!tooOld.client || continued === pair) return null
+  return (
+    <ServerTooOldBanner
+      client={tooOld.client}
+      server={tooOld.server}
+      onContinue={() => {
+        try {
+          window.localStorage.setItem(continueKey, pair)
+        } catch {
+          // Storage that cannot be written only brings the warning back next load.
+        }
+        setContinued(pair)
+      }}
+    />
+  )
+}
+
 export function ServerTooOldBanner({
   client,
   server,
@@ -23,8 +55,7 @@ export function ServerTooOldBanner({
       role="status"
       aria-label="This server is older than this app"
       title="This server is older than this app"
-      // It floats, so the wash lies over the raised fill and the notice casts the floating drop.
-      className="fixed inset-x-3 bottom-[calc(12px+env(safe-area-inset-bottom))] z-40 mx-auto max-w-[720px] bg-[color-mix(in_srgb,var(--state-needs-you)_var(--tone-wash),var(--raised))] shadow-[var(--lit-shadow),var(--overlay-drop)]"
+      className="mx-2 mt-2 md:mt-0 md:mb-(--panel-gap)"
       actions={(
         <Button size="sm" variant="secondary" onClick={onContinue}>
           Continue anyway
@@ -32,9 +63,9 @@ export function ServerTooOldBanner({
       )}
     >
       {client} app / {server} server. Newer screens may fail against it. A server admin updates it with:
-      <div className="mt-2">
+      <span className="mt-2 block max-w-120">
         <CopyableCommand command="cloudfield server update" wrap />
-      </div>
+      </span>
     </Callout>
   )
 }

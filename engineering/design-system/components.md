@@ -54,7 +54,8 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Skeleton | `Skeleton` (`skeleton.tsx`) | Its size, as classes | [surfaces.md](surfaces.md#loading) |
 | Spinner | `Spinner` (`spinner.tsx`) | `label` | [motion.md](motion.md#loading) |
 | Progress bar, meter | `ProgressBar` (`progress-bar.tsx`) | `value`, `max`, `role`: `meter` or `progressbar` | [surfaces.md](surfaces.md#loading) |
-| Step bar, step list | `StepIndicator` (`step-indicator.tsx`) | `steps`, `current`, `failed` | [surfaces.md](surfaces.md#steps) |
+| Step bar, step list | `StepIndicator` (`step-indicator.tsx`) | `steps`, `current`, `failed`; a wizard's bar adds `results`, `reached`, `skipped` and `onJump` | [surfaces.md](surfaces.md#steps) |
+| Frame outside the app | `OutsideFrame` (`web/src/components/shell/outside-frame.tsx`) | `leading` and `trailing` controls in its top bar | [layout.md](layout.md#outside-the-app) |
 | Stat tile | `StatTile` (`stat-tile.tsx`) | `spark`, `compact` | [surfaces.md](surfaces.md#charts) |
 | Chart | `ChartContainer`, `ChartTooltipContent`, `ChartLegend` (`chart.tsx`) | | [surfaces.md](surfaces.md#charts) |
 | Code, code block | `Code`, `CodeBlock` (`code.tsx`) | | [surfaces.md](surfaces.md#code-and-diffs) |

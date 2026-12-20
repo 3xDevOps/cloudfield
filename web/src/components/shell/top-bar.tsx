@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 import { Bell, Search } from '@/components/icons'
 import { AssistantButton } from '@/components/assistant/button'
 import { ConnectionLine } from '@/components/shell/connection'
@@ -24,7 +24,8 @@ const titles: Record<string, string> = {
   sessions: 'Sessions',
 }
 
-export function TopBar({ navigation = true }: { navigation?: boolean }) {
+/** Without `navigation` it is the bar of the screens outside the app: `leading` and `trailing` hold their own controls. */
+export function TopBar({ navigation = true, leading, trailing }: { navigation?: boolean; leading?: ReactNode; trailing?: ReactNode }) {
   const desktop = desktopBridge()
   const mobile = useIsMobile()
   const collapsed = useStore((s) => s.sidebarCollapsed)
@@ -45,7 +46,7 @@ export function TopBar({ navigation = true }: { navigation?: boolean }) {
             desktop?.platform === 'darwin' && 'pl-20',
           )}
         >
-          {navigation ? <PageTabs /> : <span className="flex-1" />}
+          {navigation ? <PageTabs /> : <>{leading}<span className="flex-1" />{trailing}</>}
           {navigation && collapsed && (
             <div className="flex shrink-0 items-center gap-1.5">
               <NewSessionButton compact />

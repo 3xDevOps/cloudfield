@@ -7,7 +7,7 @@ import { useTimedFlag } from '@/lib/hooks'
 
 const copiedHold = 1400
 
-type Words = { children: string; label?: undefined; variant?: 'primary' | 'secondary' | 'ghost'; size?: 'lg' | 'md' | 'sm' | 'card' }
+type Words = { children: string; label?: undefined; variant?: 'primary' | 'secondary' | 'ghost'; size?: 'lg' | 'md' | 'sm' | 'card'; className?: string; ref?: React.Ref<HTMLButtonElement> }
 type IconOnly = { children?: undefined; label: string; hint?: string; className?: string }
 
 /**
@@ -27,7 +27,7 @@ export function CopyButton({ text, source, reveal, ...props }: { text: string; s
     return <Button type="button" variant="ghost" size="icon-sm" label={copied ? 'Copied' : props.label} hint={copied ? undefined : props.hint} className={props.className} onClick={onClick}>{icon}</Button>
   }
   return (
-    <Button type="button" variant={props.variant ?? 'secondary'} size={props.size} onClick={onClick}>
+    <Button ref={props.ref} type="button" variant={props.variant ?? 'secondary'} size={props.size} className={props.className} onClick={onClick}>
       <IconSwap swapped={copied} from={<Copy />} to={<Check className={props.variant === 'primary' ? undefined : 'text-state-done'} />} />
       <span className="inline-grid">
         {[props.children, 'Copied'].map((words) => <span key={words} aria-hidden className="invisible col-start-1 row-start-1">{words}</span>)}

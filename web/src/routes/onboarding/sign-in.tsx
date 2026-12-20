@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft } from '@/components/icons'
 import { UpdateNotice } from '@/components/shell/sidebar-footer'
-import { desktopBridge, WindowControls } from '@/components/shell/window-bar'
+import { OutsideFrame } from '@/components/shell/outside-frame'
 import { Button } from '@/components/ui/button'
 import { UpdateCenter } from '@/components/update-banner'
 import { api, type Api } from '@/lib/api'
 import { parseClaim, parseJoin } from '@/lib/claim-link'
 import { shellQuote } from '@/lib/shell'
 import { forgetHandedLink, handedLink, onHandedLink } from '@/lib/url-state'
-import { cn } from '@/lib/utils'
 import { EdgeSignIn, ErrorLine, LinkByCommand } from '@/routes/onboarding/edge-link'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
@@ -38,8 +37,9 @@ function opened() {
 
 /**
  * The first screen: sign in with GitHub, then open a server the account
- * reaches. It fills the window, with no app chrome around it. "Link another
- * server" and a link handed over by the OS open the same screen.
+ * reaches. It sits in the frame outside the app, with no sidebar or page
+ * tabs. "Link another server" and a link handed over by the OS open the same
+ * screen.
  */
 export function SignInScreen({ client = api }: { client?: Api }) {
   const caps = useCapability()
@@ -48,7 +48,7 @@ export function SignInScreen({ client = api }: { client?: Api }) {
   const linkStatus = useStore((s) => s.linkStatus)
   const [link, setLink] = useState(handedLink)
   useEffect(() => onHandedLink(setLink), [])
-  const desktop = desktopBridge()
+  const [bar, setBar] = useState<HTMLElement | null>(null)
   const linked = linkStatus?.server_configured === true
   const leave = () => {
     forgetHandedLink()
@@ -91,6 +91,7 @@ export function SignInScreen({ client = api }: { client?: Api }) {
         client={client}
         link={link}
         current={linked && linkStatus?.edge_url && linkStatus.server_id ? { edge: linkStatus.edge_url, server: linkStatus.server_id, open: leave } : undefined}
+        bar={bar}
         onLink={setLink}
         onLinked={opened}
       />
@@ -98,35 +99,25 @@ export function SignInScreen({ client = api }: { client?: Api }) {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-canvas text-ui text-text">
-      {(desktop || linked) && (
-        <div
-          className={cn(
-            'flex min-h-10 shrink-0 items-center px-2 pt-[var(--safe-top)] coarse:min-h-12',
-            desktop && 'select-none [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]',
-            desktop?.platform === 'darwin' && 'pl-20',
-          )}
-        >
-          {linked && (
-            <Button variant="ghost" onClick={leave}>
-              <ArrowLeft aria-hidden />
-              Back
-            </Button>
-          )}
-          <span className="flex-1" />
-          <WindowControls />
-        </div>
-      )}
-      <main className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-md flex-col items-center px-6 pt-[12vh] pb-16 sm:pt-[20vh]">
+    <>
+      <OutsideFrame
+        leading={linked && (
+          <Button variant="ghost" size="sm" onClick={leave}>
+            <ArrowLeft aria-hidden />
+            Back
+          </Button>
+        )}
+        trailing={<span ref={setBar} className="flex min-w-0 items-center" />}
+      >
+        <div className="mx-auto flex w-full max-w-140 flex-1 flex-col items-center px-6 pt-[12vh] pb-12 sm:pt-[16vh]">
           <Logo />
           <div className="mt-10 flex w-full flex-col items-center">{body}</div>
         </div>
-      </main>
-      <div className="flex shrink-0 justify-center pb-[calc(0.5rem+env(safe-area-inset-bottom))]">
-        <UpdateNotice />
-      </div>
+        <div className="flex shrink-0 justify-center px-4 pb-3">
+          <UpdateNotice />
+        </div>
+      </OutsideFrame>
       <UpdateCenter client={client} />
-    </div>
+    </>
   )
 }

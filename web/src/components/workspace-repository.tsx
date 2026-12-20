@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react'
-import { GitBranch, Monitor } from '@/components/icons'
+import { ChevronRight, GitBranch, Monitor } from '@/components/icons'
 import { PublishDestination } from '@/components/publish-destination'
 import { Button } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
@@ -77,8 +77,8 @@ export function WorkspaceRepository({ client = api, caps, workspace, initialLoca
     </div>}
     {(!local || packaged) && children}
     {!local && (onNext || back) && <div className={actionRow}>
-      {onNext && <Button onClick={onNext}>Continue</Button>}
       {back}
+      {onNext && <Button onClick={onNext}>Continue<ChevronRight aria-hidden /></Button>}
     </div>}
   </section>
 }

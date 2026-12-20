@@ -31,18 +31,18 @@ export const scriptLoadScript = `(() => {
     const box = document.createElement('div')
     box.dataset.scriptError = ''
     box.setAttribute('role', 'alert')
-    box.style.cssText = 'position:fixed;inset:min(calc(50% + min(72px, 12vh) + 32px), calc(100% - 140px)) 0 auto;display:grid;justify-items:center;gap:12px;padding:0 16px;text-align:center;font:14px/1.5 var(--font-sans);color:var(--text)'
+    box.style.cssText = 'position:fixed;inset:min(calc(50% + min(72px, 12vh) + 32px), calc(100% - 140px)) 0 auto;display:grid;justify-items:center;gap:12px;padding:0 16px;text-align:center;font:var(--text-ui)/1.5 var(--font-sans);color:var(--text)'
     const text = document.createElement('p')
     text.style.cssText = 'margin:0;max-width:100%;text-wrap:balance'
     text.textContent = 'Cloudfield could not load this script, so the dashboard cannot start:'
     const code = document.createElement('code')
-    code.style.cssText = 'display:block;margin-top:4px;font:13px/1.5 var(--font-code);color:var(--state-failed);white-space:nowrap;overflow-x:auto'
+    code.style.cssText = 'display:block;margin-top:4px;font:var(--text-ui-sm)/1.5 var(--font-code);color:var(--state-failed);white-space:nowrap;overflow-x:auto'
     code.textContent = failed
     text.append(code)
     const reload = document.createElement('button')
     reload.type = 'button'
     reload.textContent = 'Reload'
-    reload.style.cssText = 'min-height:44px;padding:0 16px;font:inherit;color:inherit;background:var(--raised);border:1px solid var(--seam);border-radius:6px;box-shadow:var(--button-shadow);cursor:pointer'
+    reload.style.cssText = 'min-height:44px;padding:0 16px;font:500 var(--text-ui)/1 var(--font-sans);color:inherit;background:var(--soft);border:1px solid transparent;border-radius:var(--radius-control);box-shadow:var(--lit-shadow),inset 0 0 0 1px var(--seam);cursor:pointer'
     reload.addEventListener('click', () => location.reload())
     box.append(text, reload)
     document.body.append(box)

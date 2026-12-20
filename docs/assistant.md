@@ -263,7 +263,7 @@ no panel, no Assistant button or phone tab, no `Ctrl+Shift+Space`, no
 **Ask Cloudfield**, **Ask about this page** or **Ask the assistant to fix
 this session** in the palette, no **Fix this** or **Ask the assistant** on a
 failed session, no button beside a failing check or an open pull request,
-no **Ask Cloudfield** on an empty board and no **Ask the Assistant (optional)**
+no **Ask Cloudfield** on an empty board and no **Ask the Assistant**
 during setup. Each of those places keeps its own actions: **Retry
 Enhanced**, **Open in Standard**, **Sign in again** and the terminal login on
 a failed session, the check's link to GitHub, the pull request's number,

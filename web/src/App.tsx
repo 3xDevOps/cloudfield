@@ -1,16 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { useShallow } from 'zustand/react/shallow'
 import { ConnectionError } from '@/components/connection-error'
 import { LaunchSplash } from '@/components/launch-splash'
 import { preloadChunks } from '@/components/lazy-chunk'
 import { AppShell } from '@/components/shell/app-shell'
-import { TopBar } from '@/components/shell/top-bar'
-import { desktopBridge } from '@/components/shell/window-bar'
 import { ThemeEffect } from '@/components/theme'
 import { Toaster } from '@/components/ui/toast'
 import { UpdateChecks } from '@/components/update-checks'
-import { ServerTooOldBanner } from '@/components/server-too-old-banner'
 import { UpdateGate } from '@/components/update-gate'
 import { useKeyboardInset } from '@/lib/keyboard-inset'
 import { bindRouteToUrl, handedLink, onHandedLink, onHandedLinkForgotten } from '@/lib/url-state'
@@ -18,7 +14,6 @@ import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { scriptReloadKey } from '@/app/script-load-script'
 import { useStore } from '@/store'
 import { connect } from '@/store/sync'
-import { serverTooOld } from '@/store/updates'
 import { SignInScreen } from '@/routes/onboarding/sign-in'
 
 // The phone tab bar's height includes the bottom inset.
@@ -31,8 +26,6 @@ const toastPhoneOffset = {
   left: 'calc(16px + env(safe-area-inset-left))',
   right: 'calc(16px + env(safe-area-inset-right))',
 }
-
-const continueKey = 'aether.server-too-old-continued'
 
 export function App() {
   const hydrationError = useStore((s) => s.hydrationError)
@@ -54,15 +47,6 @@ export function App() {
   // The server enforces the floor; this only explains it, and it outranks
   // every other screen because the server refuses everything else.
   const gated = useStore((s) => s.updateRequired !== null || s.update?.client_update_required === true)
-  const tooOld = useStore(useShallow((s) => serverTooOld(s.update, s.info?.server_version, s.info ?? undefined) ?? { client: '', server: '' }))
-  const [continued, setContinued] = useState(() => {
-    try {
-      return window.localStorage.getItem(continueKey)
-    } catch {
-      return null
-    }
-  })
-  const pair = `${tooOld.client}/${tooOld.server}`
   const [handed, setHanded] = useState(handedLink)
   useEffect(() => onHandedLink(setHanded), [])
   useEffect(() => onHandedLinkForgotten(() => setHanded(null)), [])
@@ -154,7 +138,6 @@ export function App() {
       <LaunchSplash />
       <UpdateChecks />
       <div data-app className="flex min-w-0 h-full flex-col">
-        {(blocked || gated) && desktopBridge() && <TopBar navigation={false} />}
         <div className="min-h-0 min-w-0 flex-1">
           {gated ? (
             <>
@@ -179,20 +162,6 @@ export function App() {
           ) : (
             <>
               <AppShell />
-              {tooOld.client && continued !== pair && (
-                <ServerTooOldBanner
-                  client={tooOld.client}
-                  server={tooOld.server}
-                  onContinue={() => {
-                    try {
-                      window.localStorage.setItem(continueKey, pair)
-                    } catch {
-                      // Storage that cannot be written only brings the warning back next load.
-                    }
-                    setContinued(pair)
-                  }}
-                />
-              )}
               {toaster}
             </>
           )}

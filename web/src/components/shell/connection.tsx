@@ -1,6 +1,8 @@
 import type { Presence } from '@/components/ui/avatar'
+import { Spinner } from '@/components/ui/spinner'
 import { StateLine } from '@/components/ui/status-dot'
 import { edgeHost } from '@/lib/format'
+import { useDelayed } from '@/lib/hooks'
 import type { ConnectionState } from '@/lib/stream'
 import type { EdgePath, LinkStatus } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -152,11 +154,27 @@ export function useConnectionWord(): string {
 export function ConnectionLine({ className }: { className?: string }) {
   const problem = useConnectionProblem()
   const stale = useStore((s) => s.staleSince !== null || s.hydrationError !== null)
-  if (!problem) return null
+  // A plain reconnect is the pill's, not a failure line.
+  if (!problem || problem === connectionLabel.reconnecting) return null
   return (
     // The saved-state banner carries the failure on a phone.
     <div className={cn('min-w-0', stale && 'max-md:hidden', className)}>
       <StateLine tone="failed">{problem}</StateLine>
+    </div>
+  )
+}
+
+/** A reconnect with nothing known to be wrong yet: a quiet pill over the page, shown once it outlasts a blip. The
+ * announcer says it, so the pill is not read out twice. */
+export function ReconnectPill() {
+  const shown = useDelayed(useConnectionProblem() === connectionLabel.reconnecting, 600)
+  if (!shown) return null
+  return (
+    <div aria-hidden className="pointer-events-none absolute top-3 left-1/2 z-30 flex h-7.5 -translate-x-1/2 animate-fade-in items-center gap-2 rounded-full bg-raised px-3 text-ui-sm whitespace-nowrap text-text shadow-overlay motion-reduce:animate-none">
+      <Spinner />
+      Reconnecting
+      <span className="text-icon-faint">/</span>
+      <span className="text-muted">Your sessions keep running</span>
     </div>
   )
 }

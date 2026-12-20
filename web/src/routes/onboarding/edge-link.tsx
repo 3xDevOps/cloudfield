@@ -2,19 +2,22 @@
 // this screen never sees it.
 
 import { type Dispatch, type Ref, type SetStateAction, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
 import { Confirm } from '@/components/confirm'
 import { CopyableCommand } from '@/components/copyable-command'
-import { GitHub } from '@/components/icons'
+import { ExternalLink, GitHub } from '@/components/icons'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { CopyButton } from '@/components/ui/copy-button'
 import { Radio, RadioGroup } from '@/components/ui/radio'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import type { Api } from '@/lib/api'
 import { parseClaim, parseJoin } from '@/lib/claim-link'
-import { copyText } from '@/lib/clipboard'
 import { edgeHost, message, providerName } from '@/lib/format'
+import { useDelayed } from '@/lib/hooks'
 import { savedServers } from '@/lib/saved-servers'
 import type { EdgeAccount, EdgeLinkResult, EdgeLogin, EdgeServer, EdgeStatus, EdgeStatusNotice } from '@/lib/types'
 import type { HandedLink } from '@/lib/url-state'
@@ -253,14 +256,13 @@ function SignInBody({ signIn: { phase, error, revoked, starting, signIn }, prima
       {error && <ErrorLine title={phase.name !== 'signed-out' ? undefined : revoked ? 'Signed out.' : 'Sign-in did not finish.'}>{error}</ErrorLine>}
       {phase.name === 'waiting' ? (
         <>
-          <span ref={code} className="rounded-panel border border-seam bg-chrome px-4 py-1.5 font-code text-stat text-text select-all">
-            {phase.login.user_code}
-          </span>
+          <DeviceCode ref={code} code={phase.login.user_code} />
           <div className="flex w-full flex-col gap-2 sm:flex-row">
-            <Button ref={primary} size="lg" className="sm:flex-1" onClick={() => void copyText(phase.login.user_code, code.current)}>
+            <CopyButton ref={primary} text={phase.login.user_code} source={code} variant="primary" size="lg" className="sm:flex-1">
               Copy code
-            </Button>
+            </CopyButton>
             <Button variant="secondary" size="lg" className="sm:flex-1" onClick={() => window.open(phase.login.verification_uri, '_blank', 'noopener,noreferrer')}>
+              <ExternalLink aria-hidden />
               Open sign-in page
             </Button>
           </div>
@@ -271,9 +273,21 @@ function SignInBody({ signIn: { phase, error, revoked, starting, signIn }, prima
           {starting ? 'Signing in…' : error ? 'Sign in again' : 'Sign in with GitHub'}
         </Button>
       ) : (
-        <div className="h-9.25" />
+        <div className="h-9.25 coarse:h-11" />
       )}
     </div>
+  )
+}
+
+/** The one-time code in read-only slots, one per character, split where the code has its dash. It stays one string
+ * to select and copy. */
+function DeviceCode({ code, ref }: { code: string; ref: Ref<HTMLSpanElement> }) {
+  return (
+    <span ref={ref} data-slot="device-code" className="flex items-center gap-1 font-code text-stat text-text select-all sm:gap-1.5">
+      {[...code].map((char, i) => (char === '-'
+        ? <span key={i} className="mx-1 text-muted">-</span>
+        : <span key={i} className="grid h-11 w-8 place-items-center rounded-control bg-soft shadow-thumb sm:w-9">{char}</span>))}
+    </span>
   )
 }
 
@@ -288,10 +302,13 @@ export function EdgeSignIn({
   client,
   link,
   current,
+  bar,
   onLink,
   onLinked,
 }: {
   client: Api
+  /** The top bar's slot for who is signed in and Sign out; without one they show under the title. */
+  bar?: HTMLElement | null
   /** A claim or invite link the person opened or pasted. The edge it names
    * is the only one signed in to. */
   link: HandedLink | null
@@ -315,6 +332,7 @@ export function EdgeSignIn({
   const [confirming, setConfirming] = useState(false)
   const [listed, setListed] = useState<EdgeServer[]>([])
   const notices = useEdgeNotices(client, phase.name === 'signed-in')
+  const checking = useDelayed(phase.name === 'checking', 400)
   // Each notices answer also says which edges are signed in now: the choice
   // follows it, keeps the chosen edge while it is there, and falls back as
   // on entering when it is not. The replacement a notice names is never
@@ -331,8 +349,16 @@ export function EdgeSignIn({
 
   if (phase.name !== 'signed-in') {
     return (
-      <div key="sign-in" className={cn('signin-rise flex w-full flex-col items-center gap-2 text-center', phase.name === 'checking' && 'invisible')}>
-        <h1 className="text-title text-text">Sign in to Cloudfield</h1>
+      <div key="sign-in" className="relative flex w-full max-w-104 flex-col items-center">
+      {checking && (
+        <div aria-hidden className="absolute inset-x-0 top-0 flex flex-col items-center gap-3">
+          <Skeleton className="h-6 w-3/5 rounded-full" />
+          <Skeleton className="h-2.5 w-4/5 rounded-full" />
+          <Skeleton className="mt-6 h-9.25 w-full" />
+        </div>
+      )}
+      <div className={cn('signin-rise flex w-full flex-col items-center gap-2 text-center', phase.name === 'checking' && 'invisible')}>
+        <h1 className="text-page-title text-text">Sign in to Cloudfield</h1>
         <p className="text-ui text-muted">{phase.name === 'waiting' ? 'Enter this code in your browser.' : leads[link?.kind ?? 'none']}</p>
         <div key={phase.name} className="mt-6 flex w-full justify-center">
           <SignInBody signIn={signIn} primary={primary} />
@@ -350,6 +376,7 @@ export function EdgeSignIn({
             Cancel
           </Button>
         )}
+      </div>
       </div>
     )
   }
@@ -370,19 +397,21 @@ export function EdgeSignIn({
   const cut = active && others
     ? `${active} and the other servers this computer reaches through ${host}`
     : active ? `${active} on this computer` : others ? `the servers this computer reaches through ${host}` : null
+  const identity = (
+    <span className="flex min-w-0 items-center gap-2 text-ui text-muted">
+      <Avatar name={login} size="header" />
+      <span className="min-w-0 truncate max-sm:sr-only">
+        Signed in as <span className="font-medium text-text">{who}</span>
+      </span>
+      <Button size="sm" variant="secondary" onClick={() => (cut ? setConfirming(true) : void signOut().catch((err: unknown) => toast.error(message(err))))}>
+        Sign out
+      </Button>
+    </span>
+  )
   return (
     <div key="servers" className="signin-rise flex w-full flex-col items-center gap-2 text-center">
-      <h1 className="text-title text-text">Your servers</h1>
-      <p className="flex flex-wrap items-center justify-center gap-x-2 text-ui text-muted">
-        <Avatar name={login} size="header" />
-        <span>
-          Signed in as <span className="font-medium text-text">{who}</span>
-        </span>
-        <span aria-hidden>·</span>
-        <Button variant="quiet" onClick={() => (cut ? setConfirming(true) : void signOut().catch((err: unknown) => toast.error(message(err))))}>
-          Sign out
-        </Button>
-      </p>
+      <h1 className="text-page-title text-text">Your servers</h1>
+      {bar ? createPortal(identity, bar) : identity}
       {confirming && cut && (
         <Confirm
           title={`Sign out ${who}?`}
@@ -419,10 +448,10 @@ export function EdgeSignIn({
 
 export function LinkByCommand({ link, command }: { link: string; command: string }) {
   return (
-    <section aria-label="Link from a terminal" className="flex min-w-0 flex-col gap-2 text-left text-ui">
+    <section aria-label="Link from a terminal" className="flex w-full max-w-120 min-w-0 flex-col gap-3 text-left text-ui">
       <p>This dashboard cannot link a server itself. Open this link in the Cloudfield desktop app:</p>
-      <p className="break-all font-code select-all">{link}</p>
-      <p>or run on the computer to link:</p>
+      <p className="rounded-control bg-soft px-3 py-2 font-code text-ui-sm break-all text-text ring-1 ring-seam select-all">{link}</p>
+      <p className="text-muted">or run on the computer to link:</p>
       <CopyableCommand command={command} />
     </section>
   )
@@ -508,7 +537,7 @@ function EdgeChoice({
               <Radio id={`${id}-${i}`} value={e.edge} />
               <span className="min-w-0 [overflow-wrap:anywhere]">
                 <span className="font-code">{edgeHost(e.edge)}</span> as {accountName(e.account)}
-                {state && <span className="whitespace-nowrap text-muted"> · says it is {state}</span>}
+                {state && <span className="whitespace-nowrap text-muted">, says it is {state}</span>}
               </span>
             </label>
           )

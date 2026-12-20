@@ -176,7 +176,7 @@ describe('onboarding wizard', () => {
     render(<OnboardingRoute params={{}} client={fakeApi()} />)
 
     const steps = within(screen.getByRole('list', { name: 'Steps' })).getAllByRole('listitem')
-    expect(steps.map((step) => step.textContent)).toEqual(['1Repository', '2Agent', '3First session'])
+    expect(steps.map((step) => step.textContent)).toEqual(['RepositoryIn progress', '2AgentNot started', '3First sessionNot started'])
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
     expect(screen.queryByText(/Step \d of \d/)).toBeNull()
     expect(await screen.findByRole('region', { name: 'Repository' })).toBeDefined()
@@ -237,7 +237,7 @@ describe('onboarding wizard', () => {
     render(<OnboardingRoute params={{}} client={fakeApi({ workspaceListFull })} />)
 
     expect(await screen.findByText('Ask for workspace access')).toBeDefined()
-    expect(screen.getByText('Ask the workspace owner or a super admin to give you access. If the project is new, ask an admin to add it. You can set up an agent while you wait.')).toBeDefined()
+    expect(screen.getByText('The workspace owner or a super admin can give it. Set up an agent while you wait.')).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Create from local clone' })).toBeNull()
     const again = screen.getByRole<HTMLButtonElement>('button', { name: 'Check again' })
     fireEvent.click(again)
@@ -1417,13 +1417,13 @@ describe('onboarding wizard', () => {
     seed({ info: { ...serverInfo, member: { ...alice, role } }, onboardingFirstRun: { harness: 'claude', task: 'Inspect the repository' } })
     render(<FirstRunStep client={client} workspace={workspace} onBackToAgent={vi.fn()} onBackToRepository={review} />)
     await screen.findByText('source key is not installed')
-    expect(screen.getByRole('button', { name: 'Launch' })).toHaveProperty('disabled', true)
+    expect(screen.getByRole('button', { name: 'Launch' }).getAttribute('aria-disabled')).toBe('true')
     expect(client.workspaceMirrorStatus).toHaveBeenCalledWith(workspace.id)
     expect(client.runLaunch).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Review repository' }))
     expect(review).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Launch' })).toHaveProperty('disabled', false))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Launch' }).getAttribute('aria-disabled')).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Launch' }))
     await waitFor(() => expect(useStore.getState().route.params.runId).toBe('run_1'))
   })
@@ -1436,7 +1436,7 @@ describe('onboarding wizard', () => {
     seed({ onboardingFirstRun: { harness: 'claude', task: 'Inspect the repository' } })
     render(<FirstRunStep client={client} workspace={workspace} onBackToAgent={vi.fn()} onBackToRepository={vi.fn()} />)
     await screen.findByText('trunk')
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Launch' })).toHaveProperty('disabled', false))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Launch' }).getAttribute('aria-disabled')).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Launch' }))
     await waitFor(() => expect(client.runLaunch).toHaveBeenCalledOnce())
   })
@@ -1463,13 +1463,13 @@ describe('onboarding wizard', () => {
     render(<FirstRunStep client={client} workspace={workspace} onBackToAgent={vi.fn()} onBackToRepository={vi.fn()} />)
 
     await waitFor(() => expect(client.workspaceMirrorStatus).toHaveBeenCalledWith(workspace.id))
-    expect(screen.getByRole('button', { name: 'Launch' })).toHaveProperty('disabled', true)
+    expect(screen.getByRole('button', { name: 'Launch' }).getAttribute('aria-disabled')).toBe('true')
     await act(async () => pending.reject(new Error('source status unavailable')))
     await screen.findByText('source status unavailable')
-    expect(screen.getByRole('button', { name: 'Launch' })).toHaveProperty('disabled', true)
+    expect(screen.getByRole('button', { name: 'Launch' }).getAttribute('aria-disabled')).toBe('true')
     expect(client.runLaunch).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Launch' })).toHaveProperty('disabled', false))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Launch' }).getAttribute('aria-disabled')).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Launch' }))
     await waitFor(() => expect(client.runLaunch).toHaveBeenCalledWith({
       workspace_id: workspace.id, task: 'Inspect the repository', harness: 'claude', mode: 'tui',
@@ -1670,7 +1670,7 @@ describe('onboarding wizard', () => {
     await toFirstRunStep()
 
     const step = await screen.findByRole('region', { name: 'First session' })
-    expect(step.textContent).toContain('A session is one agent working on its own branch in its own sandbox')
+    expect(step.textContent).toContain('A session is one agent on its own branch, in its own sandbox')
     // The launch dialog's own fields, not a copy.
     await pickOption(within(step).getByRole('combobox', { name: 'Agent' }), 'Claude Code')
     expect(within(step).getByRole('radiogroup', { name: 'Mode' })).toBeDefined()
@@ -1813,6 +1813,19 @@ describe('onboarding wizard', () => {
     expect(screen.queryByText('No agent is installed yet')).toBeNull()
   })
 
+  it('says under each step what it found, and marks done only the steps before the current one', async () => {
+    seed()
+    render(<OnboardingRoute params={{}} client={fakeApi()} />)
+    await toFirstRunStep()
+    const steps = () => within(screen.getByRole('list', { name: 'Steps' })).getAllByRole('listitem').map((step) => step.textContent)
+    await waitFor(() => expect(steps()[0]).toMatch(/^Repository, done.+ on .+$/))
+    expect(steps()[2]).toBe('First sessionIn progress')
+
+    fireEvent.click(within(screen.getByRole('list', { name: 'Steps' })).getByRole('button', { name: /Repository, visited/ }))
+    expect(steps()[0]).toMatch(/^RepositoryIn progress$/)
+    expect(steps()[2]).toBe('3First sessionNot started')
+  })
+
   it('jumps between the steps it has reached from the header', async () => {
     seed()
     render(<OnboardingRoute params={{}} client={fakeApi()} />)
@@ -1871,8 +1884,8 @@ describe('onboarding wizard', () => {
     await toFirstRunStep()
 
     expect(
-      await screen.findByRole('button', { name: 'Launch' }),
-    ).toHaveProperty('disabled', true)
+      (await screen.findByRole('button', { name: 'Launch' })).getAttribute('aria-disabled'),
+    ).toBe('true')
   })
 
   it('keeps the agent the member picked over the one the Agent step set up', async () => {
