@@ -92,6 +92,19 @@ func (s *Store) buildHelper(ctx context.Context, binary string, size int64, dir 
 // inode tables of a regular file zeroed, and lazy_journal_init keeps it from
 // allocating the journal's blocks to zero them.
 func mkfs(ctx context.Context, path string, size int64, label, srcDir string, extra ...string) error {
+	if err := sparseFile(path, size); err != nil {
+		return err
+	}
+	args := []string{"-q", "-F", "-t", "ext4", "-L", label, "-E", "lazy_journal_init=1"}
+	if srcDir != "" {
+		args = append(args, "-d", srcDir)
+	}
+	args = append(append(args, extra...), path)
+	return run(ctx, "mkfs.ext4", args...)
+}
+
+// sparseFile creates a file of size bytes at path that takes no blocks.
+func sparseFile(path string, size int64) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return fmt.Errorf("vmimage: create %s: %w", path, err)
@@ -100,12 +113,7 @@ func mkfs(ctx context.Context, path string, size int64, label, srcDir string, ex
 	if err = errors.Join(err, f.Close()); err != nil {
 		return fmt.Errorf("vmimage: size %s: %w", path, err)
 	}
-	args := []string{"-q", "-F", "-t", "ext4", "-L", label, "-E", "lazy_journal_init=1"}
-	if srcDir != "" {
-		args = append(args, "-d", srcDir)
-	}
-	args = append(append(args, extra...), path)
-	return run(ctx, "mkfs.ext4", args...)
+	return nil
 }
 
 // copyDisk copies the disk image src to a new file dst as bytes, sharing

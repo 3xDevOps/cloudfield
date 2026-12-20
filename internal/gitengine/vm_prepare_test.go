@@ -25,8 +25,8 @@ type keptDisks struct {
 	forgot []string
 }
 
-func (d *keptDisks) NewCheckoutDisk(_ context.Context, _ string, _ int64, _ func(context.Context) (uint64, error), _ func(context.Context, string) error, path string) error {
-	return os.WriteFile(path, nil, 0o600)
+func (d *keptDisks) NewCheckoutDisk(_ context.Context, key string, _ int64, _ func(context.Context) (uint64, error), _ func(context.Context, string) error, path string) (string, error) {
+	return "prepared:" + key, os.WriteFile(path, nil, 0o600)
 }
 
 func (d *keptDisks) KeepCheckoutDisk(ctx context.Context, group, slot, key string, _ int64, need func(context.Context) (uint64, error), fill func(context.Context, string) error) error {

@@ -376,9 +376,9 @@ func TestDroppingAReopenRemovesWhatItMade(t *testing.T) {
 // fakeDisks records the prepared disk each checkout disk is cut over.
 type fakeDisks struct{ cut, kept []string }
 
-func (d *fakeDisks) NewCheckoutDisk(_ context.Context, key string, _ int64, _ func(context.Context) (uint64, error), _ func(context.Context, string) error, path string) error {
+func (d *fakeDisks) NewCheckoutDisk(_ context.Context, key string, _ int64, _ func(context.Context) (uint64, error), _ func(context.Context, string) error, path string) (string, error) {
 	d.cut = append(d.cut, key)
-	return os.WriteFile(path, nil, 0o600)
+	return "prepared:" + key, os.WriteFile(path, nil, 0o600)
 }
 
 func (d *fakeDisks) KeepCheckoutDisk(_ context.Context, _, _, key string, _ int64, _ func(context.Context) (uint64, error), _ func(context.Context, string) error) error {

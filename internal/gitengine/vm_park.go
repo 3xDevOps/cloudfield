@@ -13,7 +13,6 @@ import (
 // vmFlatDisks is the part of the VM image store that writes a checkout
 // disk as one raw image and makes a checkout disk of such an image.
 type vmFlatDisks interface {
-	PreparedDiskID(key string) string
 	FlattenCheckoutDisk(ctx context.Context, path, base, dst string) (digest string, size int64, err error)
 	RestoreCheckoutDisk(ctx context.Context, raw, digest, path string) (base string, err error)
 }

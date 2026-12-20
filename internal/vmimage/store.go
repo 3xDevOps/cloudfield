@@ -66,6 +66,9 @@ type Store struct {
 	helper helperDigest
 	// promoting is whether a cache promotion is copying, guarded by mu.
 	promoting bool
+	// xfsOff is why prepared disks are ext4 for the rest of this run,
+	// guarded by mu.
+	xfsOff error
 }
 
 type helperDigest struct {
@@ -115,6 +118,9 @@ type record struct {
 // be nil. ledger is the data filesystem's, which dir must be on.
 func Open(dir, kernel string, docker DockerImages, ledger *disk.Ledger) (*Store, error) {
 	s := &Store{dir: dir, kernel: kernel, docker: docker, ledger: ledger}
+	if err := unmountLeftovers(s.tmpDir()); err != nil {
+		return nil, err
+	}
 	if err := os.RemoveAll(s.tmpDir()); err != nil {
 		return nil, fmt.Errorf("vmimage: clear %s: %w", s.tmpDir(), err)
 	}
