@@ -23,7 +23,7 @@ function useResults(current: number, furthest: number, skipped: boolean, workspa
   return onboardingSteps.map((step, i) => {
     if (i === current) return 'In progress'
     if (i > furthest) return 'Not started'
-    if (step === 'Repository') return workspace ? `${workspace.name} on ${workspace.base_branch}` : 'Done'
+    if (step === 'Repository') return workspace ? `${workspace.name} on ${workspace.base_branch}` : 'Skipped'
     if (step === 'Agent' && skipped) return 'Skipped'
     if (step === 'Agent' && ready.length > 0) return ready.length === 1 ? `${ready[0]} ready` : `${ready.length} agents ready`
     return i < current ? 'Done' : 'Not started'
@@ -88,7 +88,7 @@ export function OnboardingRoute({ client = api }: RouteProps & { client?: Api })
                 steps={[...onboardingSteps]}
                 current={currentStep}
                 reached={furthest}
-                skipped={agentSkipped ? onboardingStepIndex('Agent') : undefined}
+                skipped={[...(workspace ? [] : [onboardingStepIndex('Repository')]), ...(agentSkipped ? [onboardingStepIndex('Agent')] : [])]}
                 results={results}
                 onJump={setStep}
                 className="w-max"
