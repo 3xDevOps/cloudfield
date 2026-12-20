@@ -568,10 +568,10 @@ func TestAHangingGuestHoldsUpNoEnd(t *testing.T) {
 	cid := e.cid(t, ended.ID)
 	entered, release := make(chan struct{}), make(chan struct{})
 	rt.mu.Lock()
-	rt.answer[e.cid(t, hung.ID)] = func(context.Context) error {
+	rt.answer[e.cid(t, hung.ID)] = func(ctx context.Context) error {
 		close(entered)
 		<-release
-		return nil
+		return ctx.Err()
 	}
 	rt.mu.Unlock()
 	released := sync.OnceFunc(func() { close(release) })
