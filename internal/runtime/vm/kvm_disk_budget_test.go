@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"golang.org/x/sys/unix"
 )
@@ -197,6 +198,11 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 			t.Fatalf("the host still measures %d bytes of a %d byte limit 3 minutes after the delete", held[id].Own(), limit)
 		}
 	}
+	// A renewal the host measured before the deletes reached it holds the
+	// session at its limit until the next one, a second later here, five
+	// seconds on a server: the write waits for the guest to give /tmp the
+	// room it needs.
+	eventually(t, h.e, key, "timeout 10 /bin/sh -c '[ $(( $(stat -f -c %a /tmp) * $(stat -f -c %S /tmp) )) -ge 2097152 ] && echo room'", "room")
 	sh("head -c 1048576 /dev/zero > /tmp/again")
 
 	// With /tmp full again and the budget told what the host then holds, a
@@ -237,15 +243,33 @@ func copyAtTheLimit(t *testing.T, r *Runtime, id runtime.ID, key string, sh func
 	if _, err := r.AddCopy(t.Context(), id, "full", ""); err == nil || !strings.Contains(err.Error(), "no space left on device") {
 		t.Errorf("a copy at the limit: %v; want no space left on device", err)
 	}
+	disk := "/run/aether-guest/checkouts/" + key
+	if out, errOut, err := asRoot(t, r.vms, key, "find "+disk+"/copies "+disk+"/copying -mindepth 1 -maxdepth 2 2>/dev/null; true"); err != nil || out != "" {
+		t.Errorf("after the refused copy the checkout disk holds %q (%v, %q); want nothing in copies/ or copying/", out, err, errOut)
+	}
+}
+
+// asRoot runs script as root in the VM key, which only the guest's own
+// processes reach the checkout disks as, for at most two minutes, and
+// returns its output.
+func asRoot(t *testing.T, e *engine, key, script string) (string, string, error) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	var out, errOut strings.Builder
-	disk := "/run/aether-guest/checkouts/" + key
-	code, err := r.vms.execAttached(ctx, key, runtime.AttachedExec{
-		Argv: []string{"timeout", "110", "/bin/sh", "-c", "find " + disk + "/copies " + disk + "/copying -mindepth 1 -maxdepth 2 2>/dev/null; true"},
-		User: "0:0", Stdout: &out, Stderr: &errOut,
-	})
-	if err != nil || code != 0 || strings.TrimSpace(out.String()) != "" {
-		t.Errorf("after the refused copy the checkout disk holds %q (exit %d, %v, %s); want nothing in copies/ or copying/", out.String(), code, err, errOut.String())
+	p, att, err := e.spawn(ctx, key, guest.ProcessSpec{ID: processID("root"), Argv: []string{"timeout", "110", "/bin/sh", "-c", script}, User: "0:0", Lossless: true})
+	if err != nil {
+		return "", "", err
 	}
+	defer func() { _ = att.Close() }()
+	if err = p.CloseStdin(ctx); err != nil {
+		return "", "", err
+	}
+	out, errOut, err := readLimited(ctx, att)
+	if err != nil {
+		return out, errOut, err
+	}
+	if code, waitErr := p.Wait(ctx); waitErr != nil || code != 0 {
+		return out, errOut, fmt.Errorf("exit %d: %v", code, waitErr)
+	}
+	return strings.TrimSpace(out), errOut, nil
 }
