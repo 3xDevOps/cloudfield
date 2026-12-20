@@ -36,6 +36,7 @@ import { cn } from '@/lib/utils'
 import { noLongerAnswers, ResumeButton, targetRoute, useRowResume } from '@/routes/board/card-action'
 import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
+import { LeadLine } from '@/routes/needs-you/lead-line'
 import { asking, finished, freshAttention, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
 import { pinnedActions } from '@/components/focus/decision'
 import { decisionGroupOf, decisionGroups, isDecision } from '@/components/focus/decisions'
@@ -554,12 +555,14 @@ function AttentionCard({ item, focus }: { item: AttentionItem; focus?: object })
         meta={!start && item.since && <RelativeTime at={item.since} compact />}
         description={start ? (
           <>
+            <LeadLine run={run} />
             <span className="text-text">Start request</span>
             {item.since && <span className="text-muted"> · Waiting <RelativeTime at={item.since} compact /></span>}
             {item.request?.carry_question ? <StartParts request={item.request} /> : detail && <p className="mt-1.5 break-words text-text">{detail}</p>}
           </>
         ) : (
           <>
+            <LeadLine run={run} />
             {item.kind === 'checkout-kept' ? (
               <KeptCheckouts checkouts={checkouts?.length ? checkouts : [{ branch: '', error: reason.replace(/^Checkout kept for branch [^:]+: /, ''), note: '' }]} />
             ) : (

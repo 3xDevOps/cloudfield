@@ -8,6 +8,7 @@ import { CodeBlock } from '@/components/ui/code'
 import { IconTile } from '@/components/ui/icon-tile'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { Clamped, RequestCard } from '@/components/ui/request-card'
+import { LeadLine } from '@/routes/needs-you/lead-line'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
@@ -325,6 +326,7 @@ export function AskCard({ item, wentAhead = false, focused = false, onAnswerAgai
         meta={item.since && <RelativeTime at={item.since} compact />}
         description={(
           <>
+            <LeadLine run={run} />
             <span className="text-text">{item.reason}</span>
             <Clamped className="mt-1.5 max-h-[8lh]"><CodeBlock className="whitespace-pre-wrap">{q.text}</CodeBlock></Clamped>
             <Facts question={q} wentAhead={wentAhead} />

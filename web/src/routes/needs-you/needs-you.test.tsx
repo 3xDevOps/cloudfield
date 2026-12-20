@@ -96,6 +96,21 @@ describe('Needs you cards', () => {
     expect(cards.queryByRole('button', { name: 'Resume' })).toBeNull()
   })
 
+  it("names an attached subsession's lead on its request, and not a detached one's", async () => {
+    const cards = await showNeedsYou([
+      { ...base, kind: 'blocked', run_id: 'run_sub', title: 'fix the parser', reason: 'Blocked: no access' },
+      { ...base, kind: 'blocked', run_id: 'run_det', title: 'handed off', reason: 'Blocked: no access' },
+    ])
+    useStore.getState().upsertRun(run({ id: 'run_lead', task: 'ship parser' }))
+    useStore.getState().upsertRun(run({ id: 'run_sub', task: 'fix the parser', state: 'needs-you', parent_run_id: 'run_lead' }))
+    useStore.getState().upsertRun(run({ id: 'run_det', task: 'handed off', state: 'needs-you', parent_run_id: 'run_lead', detached: true }))
+    const sub = within(cards.getByLabelText('fix the parser'))
+    expect(await sub.findByText(/Subsession of/)).toBeDefined()
+    expect(within(cards.getByLabelText('handed off')).queryByText(/Subsession of/)).toBeNull()
+    fireEvent.click(sub.getByRole('button', { name: 'ship parser' }))
+    expect(useStore.getState().route).toMatchObject({ name: 'run', params: { runId: 'run_lead' } })
+  })
+
   it('lists a session the server ended with its reason and Open, after the failures', async () => {
     const reason = 'Ended by a server restart with unmerged work on cloudfield/run-e · open it to continue from the branch'
     const cards = await showNeedsYou([
