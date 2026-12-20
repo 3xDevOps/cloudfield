@@ -5327,7 +5327,10 @@ square arrow, also while a turn runs and the box is empty, disabled and named
 for what `Enter` will do; the other states show their words. Nothing sits
 under the box, so it never moves: what a send does, such as a suggestion's
 45-second delivery, is the send slot's tooltip and the box's screen-reader
-description (`ComposerHint`), and the draft notice sits above the box. A footer too narrow for
+description (`ComposerHint`). The draft notice sits above the box, and so
+does the reason a held `/btw` draft is not sent while side questions are
+unavailable, since a disabled **Ask**'s tooltip never shows on touch or to
+the keyboard. A footer too narrow for
 one row fills its last row first (`wrap-from-end` in `index.css`): the send
 slot's row takes the controls before it and the first ones move to a row
 above, so the slot never sits on a row alone. The context meter shows the agent's last ACP `usage_update`
