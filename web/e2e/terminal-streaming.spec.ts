@@ -531,7 +531,7 @@ test('scrolling reaches every retained page and prepends without moving visible 
     await expect.poll(async () => (await visibleHistory(scroller)).rows[0]?.index)
       .toBeGreaterThan(earliest.rows[0].index)
 
-    // Find floats over recorded output, which must neither intercept its pointer targets nor hide under it what it found.
+    // Find floats over recorded output, which must not intercept its pointer targets; the line it jumped to here stays clear of it.
     await page.keyboard.press('Control+Shift+F')
     const find = page.getByRole('textbox', { name: 'Find in terminal', exact: true })
     await find.click()
