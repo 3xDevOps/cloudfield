@@ -5,6 +5,8 @@
 # and `make proto` each enter it too.
 set -eu
 cd "$(dirname "$0")/.."
+# The commands as they run outside CI, where go test is not wrapped.
+unset GITHUB_EVENT_NAME
 
 fail() {
 	echo "wire-make-test: $1" >&2

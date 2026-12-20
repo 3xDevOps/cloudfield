@@ -68,6 +68,13 @@ describe('inject dialog idempotency', () => {
   })
 })
 
+describe('inject dialog layout', () => {
+  it('keeps Send in view while a long message scrolls the sheet', () => {
+    render(<InjectDialog />)
+    expect(screen.getByRole('button', { name: 'Send' }).closest('[data-slot="dialog-footer"]')!.className).toMatch(/\bsticky\b/)
+  })
+})
+
 describe('inject dialog receipts', () => {
   it('words a message held for a conversation as held, not as queued', () => {
     const held = roomMessage({ state: 'sent', agent_delivery: 'queued' })

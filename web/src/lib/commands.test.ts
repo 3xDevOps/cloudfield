@@ -268,6 +268,16 @@ describe('Free sandbox', () => {
   })
 })
 
+it('offers no Archive or Mark complete for a completed success that waits for a subsession', () => {
+  const cap = { hasMethod: () => true, hasLocal: () => false, hasWS: () => true }
+  const ids = (over: Partial<Run>) => runCommands({ run: toRecord(run({ member_id: bob.id, status: 'completed', state: '', ...over })), paused: false, cap,
+    members: {}, self: { id: bob.id, role: 'collaborator' } }).map((command) => command.id)
+  expect(ids({ review: 'accepted' })).toContain('archive')
+  const waiting = ids({ review: 'ready', open_subsessions: 1 })
+  expect(waiting).not.toContain('archive')
+  expect(waiting).not.toContain('review')
+})
+
 describe('Pull branch', () => {
   const cap = { hasMethod: () => true, hasLocal: () => true, hasWS: () => true }
   const copied = async (branch: string) => {

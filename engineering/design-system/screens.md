@@ -17,8 +17,8 @@ Every session in the chosen workspace by state, so a person sees what needs them
 
 - **Template:** Board ([layout.md](layout.md#page-templates)); Home is the landing page. Toolbar: the workspace switcher
   as first crumb, the view switch (Board, List, Map, Lanes, Overlaps), the owner filter, and on Overlaps the side
-  panel toggle. On a desktop under 648px of page only the chosen view keeps its word; the others show their icon, and
-  their word on hover. A phone keeps every word and puts the switch on its own row under the title.
+  panel toggle. On a desktop under 760px of page, where every word would crowd the title beside the status pill, only
+  the chosen view keeps its word; the others show their icon, and their word on hover. A phone keeps every word and puts the switch on its own row under the title.
 - **Summary row**, 12px under the toolbar and shared by every view: the Needs you and failed counts as
   [filter chips](controls.md#filter-chips) with a chevron ("4 need you", "1 failed") that list what they count, merge
   proposals among what needs you, archived failures while Show archived is on; picking one opens it where it is
@@ -38,7 +38,8 @@ Every session in the chosen workspace by state, so a person sees what needs them
   apart. A 34px head holds a 28px fold button with the column's status mark (still), its name as a `text-eyebrow` in
   `text-muted` and its count (the Needs you count in peach, absent at zero), then a `⋯` menu on Finished (Archive
   finished sessions…). Finished holds sub-groups under `text-ui-xs` `--icon-faint` labels with counts: Failed (failed and
-  interrupted), To review (Finished: review), Done (the rest); a card's badge never repeats its sub-group. Its foot holds
+  interrupted), To review (Finished: review) with Mark all complete… at its trailing end while one of them is yours,
+  Done (the rest); a card's badge never repeats its sub-group. Its foot holds
   26px quiet buttons: "Show older (12)" and "Show archived (4)", which turns Finished into Archived until "Back to
   Finished". A folded column is 42px wide, its name running down it. An empty column says what lands there ("Nothing
   needs you", "Finished sessions show here"), with no button.
@@ -142,7 +143,7 @@ Everything waiting on you, one card per request, worked through from the top.
   list drops it, and the [count](status-identity.md#needs-you-count) falls everywhere at once.
 - **Below the list:** **Approvals** (sign-in merges) under its own head, then **While you were away** ("Since 13:40"):
   what went ahead on its default, as grey cards with Send a different answer, and Finished: review the result as rows
-  with Resume.
+  with Resume, Mark all complete… at the trailing end of its head.
 - **States:** empty is the good-news [empty state](surfaces.md#empty-states) with See past questions. Loading is two
   card-shaped skeletons after 200ms. Offline keeps the saved sessions that need you as rows under one line, answers
   locked. A link to a decision that is loading, failed or closed says so above the list.
@@ -156,6 +157,14 @@ Everything waiting on you, one card per request, worked through from the top.
 A session's group of decisions is one card: the blocker first with Review blocker, the rest as rows with their
 pictures. A decision opens in place of the list, with its options, pictures at a chosen size, Zoom, and its actions
 pinned to the foot of the page. Pictures out of date or expired are [warnings](foundations.md#warning).
+
+- Each option is a card on `--canvas` with `shadow-card`: a 112 by 64px thumbnail on a wide view, the letter in
+  `text-muted` and the label, the agent's pick as a neutral [tag](controls.md#counts-and-tags). The chosen one takes
+  `shadow-card-chosen` and a check, as a [choice card](forms.md#radios-and-choice-cards) does.
+- Controls take their standard sizes and grow to 44px only under a finger. The picture size is a
+  [segmented control](controls.md#segmented-controls) (Desktop, Phone, Compare); the pager and Zoom are icon buttons.
+- An answer recorded here stays in the group as a row on the done wash with a done tile: what was confirmed, the
+  proof the pictures gave, and where the answer went.
 
 ## Review
 
@@ -206,6 +215,12 @@ One agent's work: the conversation on the left, its tools on the right, to read,
   Trace. The dock holds one live status and at most one card above the [composer](chat.md#the-composer): a request
   card in its compact layout, or a [moment card](chat.md#moment-cards) when the turn finished or failed.
 - **Run:** the agent's plan as a page: each to-do unfolds into the tools that ran under it, then the latest reply.
+- **Carried work:** while the owner's Assistant carries the session, a strip under the toolbar, for the owner only:
+  the Assistant's 20px tile, the state in 500 weight ("Carried by your Assistant"), its facts after " / " in
+  `text-muted` ("may merge" in `--state-warning`), a command to resume it as a code chip that copies, and at the
+  trailing end the Small `secondary` buttons that change it; Let this one merge, in `--state-warning`, is never the
+  last. While paused it is a [warning](foundations.md#warning): a `TriangleAlert` tile and the warning wash. On a phone
+  the buttons stack full width under the line.
 - **States:** history renders settled; nothing animates on open. An empty conversation shows the Cloudfield mark,
   subdued, over the session's title and facts. When others acted since you read it, a While you were away card sits
   where you stopped and the page opens there. A sandbox or conversation fault replaces the state word ("No sandbox").
@@ -248,6 +263,12 @@ The diff, read and commented on before it is published. Minimum 360px wide.
   [notice card](surfaces.md#banners-and-callouts), a row each, then [file cards](surfaces.md#code-and-diffs) with a
   sticky header. Over 100 files or 1500 lines the list is virtualised. Empty says what it compares against; loading
   is a file card's skeleton.
+- **Git card:** a [card](surfaces.md#cards) above the toolbar: the pull request's title and number with its state mark
+  and word, or the branch in code font; the commit graph, 28px a commit, own commits in `--text` and their lane
+  in `--text-muted`, upstream ones in `--icon-faint`, a conflicted commit with a failed tag; the checks as 24px chips with their status
+  mark, Fix with the Assistant beside a failed one; reviews, with review comments in a well behind a fold; merge
+  readiness; each error a failed callout; then the status line ("4 of 5 checks passed / 3 ahead, 1 behind main") and
+  its one action. In the session tree it is compact: the head row, Show 5 commits, and one line of checks.
 - **Comments:** hover a line for `+`, Comment with `⌘Enter`. The review tray ("3 comments") floats at the foot of the
   list with Discard and **Send to agent**, which takes the ink while comments wait; once sent it holds the receipt and
   Open the chat.
@@ -733,7 +754,10 @@ leaving it. It sits at the far right of every toolbar ([layout.md](layout.md#too
 
 - **Command palette** ([layout.md](layout.md#command-palette)): results are [command items](controls.md#command-items).
   Typed text always offers "Ask the Assistant" and "Start a session".
-- **Keyboard shortcuts** (`?`): a dialog 820px wide, the one dialog wider than 640px, since its rows need two columns.
+- **Keyboard shortcuts** (`?`): a dialog 820px wide and at most 660px tall, the one dialog wider than 640px, since its
+  rows need two columns. Each row is the action in `text-ui` `text-text` with its keycaps at the trailing end, rows
+  divided by `--seam` lines under a sticky eyebrow per group. A group whose keys answer only somewhere particular
+  says where under its eyebrow ("On a line number that has focus"); two keys for one action share a row.
   A filter that matches key names too; on the left a list of groups with their counts that jumps to each; rows
   of [keycaps](controls.md#keycaps), the words "then" and "or" between them; a platform switch, and the Single-key
   shortcuts switch in its footer.

@@ -192,12 +192,19 @@ func (r *Relay) serveConnect(w http.ResponseWriter, req *http.Request, kind stri
 // has no data socket here. When the server reports that it could not
 // attach at the relay, or no longer holds the connection there, before the
 // client is sent there, the edge opens the connection again and carries it
-// itself. A claim connection is admitted only on a control channel whose
-// messages are signed, so it waits for the first message of the channel
-// it would open on, and again for each newer channel that replaces it.
+// itself. With a Waker, an ssh connection to a server that holds no control
+// channel waits for the server to enroll (awaitWake) before its first open
+// is sent, never after one. A claim connection is admitted only on a
+// control channel whose messages are signed, so it waits for the first
+// message of the channel it would open on, and again for each newer
+// channel that replaces it.
 func (r *Relay) open(ctx context.Context, kind, serverID string, account edgeproto.Account, device edgeproto.Device,
 	addr netip.AddrPort, token string, regional bool) (*relayConn, net.Conn, error) {
-	for retried := false; ; {
+	// sent is set once an open may have gone to the server, and woken once
+	// the connection waited for a Waker: only an ssh connection refused for
+	// a server that holds no control channel, before any open was sent,
+	// waits, and once.
+	for retried, sent, woken := false, false, false; ; {
 		c, msg, err := r.register(kind, serverID, account, device, addr, regional)
 		var pending firstPending
 		if errors.As(err, &pending) {
@@ -206,9 +213,16 @@ func (r *Relay) open(ctx context.Context, kind, serverID string, account edgepro
 			}
 			continue
 		}
+		if kind == edgeproto.KindSSH && !sent && !woken && errors.Is(err, edgeproto.RefusalNotConnected) {
+			woken = true
+			if r.awaitWake(ctx, serverID, account) {
+				continue
+			}
+		}
 		if err != nil {
 			return nil, nil, err
 		}
+		sent = true
 		var server net.Conn
 		if kind == edgeproto.KindHTTP {
 			server, err = r.attach(ctx, c, msg)

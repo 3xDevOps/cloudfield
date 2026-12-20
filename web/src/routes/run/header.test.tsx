@@ -116,6 +116,32 @@ describe('the header state of a session whose conversation the agent did not res
   })
 })
 
+describe('the header state of a reported success with open subsessions', () => {
+  const record = runRecords(run({ id: 'run_1', status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready', open_subsessions: 2 })).run_1!
+
+  it('names the wait once, as the board and the sidebar do', () => {
+    render(<StateLine run={record} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
+    expect(screen.getByRole('status').textContent).toBe('Waiting for 2 subsessions')
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).not.toContain('Waiting for')
+    expect(document.body.textContent).not.toContain('Waiting for agents')
+  })
+
+  it('names it on the session tree chip that stands in for the state', () => {
+    render(<WorkflowChip run={record} open={false} onToggle={vi.fn()} />)
+    expect(screen.getByRole('button', { name: 'Session tree: Waiting for 2 subsessions' })).toBeDefined()
+  })
+
+  it('names it on a phone', () => {
+    const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }
+    render(
+      <Tabs value="session">
+        <PhoneRunHeader run={record} view="session" views={['session', 'changes']} nav={nav} agentName="Claude Code" keyboard={false} primary={null} detailsOpen={false} onDetails={vi.fn()} onWorkflow={vi.fn()} extra={[]} pullRequest={null} />
+      </Tabs>,
+    )
+    expect(screen.getByRole('status').textContent).toBe('Waiting for 2 subsessions')
+  })
+})
+
 describe('the header state of an open session with no sandbox', () => {
   const open = { id: 'run_1', status: 'needs-attention', state: 'waiting' } as const
   const released = '2026-08-14T09:30:00Z'
@@ -135,14 +161,14 @@ describe('the header state of an open session with no sandbox', () => {
     expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('/setup script exited with code 1/Claude Code · Standard')
   })
 
-  it('names a removal at the disk limit once, followed by how far the sandbox grew', () => {
+  it('names a session an older server parked at its disk limit as having no sandbox, followed by its reason as written', () => {
     useStore.setState({ info: { ...serverInfo, member: alice } })
     onTestFinished(() => void useStore.setState({ info: null }))
-    const reached = '33.1 GB of 32.0 GB'
-    const removed = runRecords(run({ ...open, state: 'needs-you', reason: `disk limit: ${reached}`, sandbox: { state: 'none', error: reached, released_for: 'disk' } })).run_1!
-    render(<StateLine run={removed} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
-    expect(screen.getByRole('status').textContent).toBe('Sandbox removed at its disk limit')
-    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe(`/${reached}/Claude Code · Standard`)
+    const released = '2026-08-14T10:30:00Z'
+    const parked = runRecords(run({ ...open, state: 'needs-you', reason: 'disk limit: 33.1 GB of 32.0 GB', sandbox: { state: 'none', released_at: released } })).run_1!
+    render(<StateLine run={parked} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
+    expect(screen.getByRole('status').textContent).toBe(`No sandbox since ${clockTime(released)}`)
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('/disk limit: 33.1 GB of 32.0 GB/Claude Code · Standard')
   })
 })
 

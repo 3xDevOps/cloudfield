@@ -25,7 +25,7 @@ func TestAStoppedVMKeepsItsDiskWhileItsHeadIsOverWhatOneCopyMayBring(t *testing.
 	t.Cleanup(func() { maxVMHistoryBytes = limit })
 
 	ctx := context.Background()
-	_, err := r.e.publishVMHead(ctx, baseRun, r.meta, head)
+	_, err := r.e.publishVMHead(ctx, baseRun, baseRun, r.meta, head)
 	if !errors.Is(err, ErrSnapshotStorageLimit) {
 		t.Fatalf("publish of a HEAD over the copy limit = %v, want %v", err, ErrSnapshotStorageLimit)
 	}

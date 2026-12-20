@@ -60,6 +60,7 @@ func init() {
 			Outcomes:     d.Runs,
 			Branches:     d.Runs,
 			Sizes:        d.Runs,
+			Copies:       d.Runs,
 			Sudo:         d.Runs,
 			Development:  d.Runs,
 			ContextPacks: d.Runs,
@@ -82,6 +83,7 @@ func init() {
 			WakeSweep:         d.Config.WakeSweep,
 			Questions:         questions,
 			MailWakes:         d.Runs.MailWakes,
+			SuccessStands:     d.Runs.SuccessStands,
 			CLI:               d.Runs.RunCLI,
 			Events:            memberEvents,
 		})

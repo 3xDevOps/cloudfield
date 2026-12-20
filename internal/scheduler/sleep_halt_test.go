@@ -206,9 +206,15 @@ func TestARestartTakesUpAHaltedVMSoItsWakeOnlyRunsItAgain(t *testing.T) {
 	e, hr := newHaltEnv(t, time.Hour)
 	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
 	run := e.runOf(t, cid)
+	sub := e.subscribe(t)
 	e.sleepRun(t, run)
 	since := e.sched.Sleep(run).AsleepSince
-	sub := e.subscribe(t)
+	// endSleep clears sleeping before it publishes the initial halt.
+	waitForEvent(t, sub, func(ev events.Event) bool {
+		p, ok := ev.Payload.(events.RunSleepPayload)
+		return ev.RunID == run && ok && p.AsleepSince != nil && p.AsleepSince.Equal(*since) &&
+			p.AsleepSaved && p.AsleepInMemory && !p.Waking
+	})
 	before, err := e.sched.ACPHistory(run, 0, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -238,16 +244,20 @@ func TestARestartTakesUpAHaltedVMSoItsWakeOnlyRunsItAgain(t *testing.T) {
 	if agent == nil || !adopted(hr.acpRuntime) || hr.restores != 0 {
 		t.Fatalf("the take-up holds agent session %v of %d agents after %d restore calls; want the one agent adopted", agent, len(hr.all()), hr.restores)
 	}
-	for {
-		select {
-		case ev := <-sub.Events():
-			if ev.RunID == run {
-				t.Fatalf("the take-up published %T %+v about the session", ev.Payload, ev.Payload)
-			}
-			continue
-		default:
+	// Delivery is asynchronous. A workspace event follows everything
+	// published during the take-up on this subscription.
+	marker, publishErr := e.bus.Publish(t.Context(), events.Event{WorkspaceID: e.ws.ID, Payload: events.TypingPayload{Stopped: true}})
+	if publishErr != nil {
+		t.Fatal(publishErr)
+	}
+	waitForEvent(t, sub, func(ev events.Event) bool {
+		if ev.RunID == run {
+			t.Fatalf("the take-up published %T %+v about the session", ev.Payload, ev.Payload)
 		}
-		break
+		return ev.ID == marker.ID
+	})
+	if n := sub.Dropped(); n != 0 {
+		t.Fatalf("the subscription dropped %d events during the halt and take-up", n)
 	}
 
 	unhalts := hr.unhalts.Load()
@@ -418,18 +428,35 @@ func TestATakeUpWhoseVMDoesNotHaltAgainLeavesItsAgentToTheWake(t *testing.T) {
 	}
 }
 
+type lostHaltVM struct{ *haltRuntime }
+
+func (v lostHaltVM) SandboxFailure(ctx context.Context, id runtime.ID, code int) (runtime.Failure, error) {
+	info, err := v.Inspect(ctx, id)
+	if err != nil || !info.Exited || code != 255 {
+		return runtime.Failure{}, err
+	}
+	return runtime.Failure{Reason: "VM monitor killed by signal 9"}, nil
+}
+
 func TestAVMThatDiedHaltedStartsFromItsDisk(t *testing.T) {
 	t.Parallel()
-	e, hr := newHaltEnv(t, time.Hour)
-	cid := e.launchVM(t, hr.memoryRuntime, "say pong", 1<<30)
+	e, mr := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
+		return lostHaltVM{&haltRuntime{memoryRuntime: mr}}
+	}, func(cfg *Config) {
+		cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, time.Hour
+	})
+	cid := e.launchVM(t, mr, "say pong", 1<<30)
 	run := e.runOf(t, cid)
 	e.sleepRun(t, run)
-	e.container(t, run).endProcess(137)
+	e.container(t, run).endProcess(255)
 	e.prompt(t, e.sched, run, "after the VM died")
 	if got, _ := e.db.GetRun(t.Context(), run); got.Status.Terminal() || containerState(e.container(t, run)) != "running" {
 		t.Fatalf("the session is %s in a %s VM, want it open and started from its disk", got.Status, containerState(e.container(t, run)))
 	}
 	waitItems(t, e.sched, run, "the wake's notice", noticed("Woke from sleep", "started the session again from its disk"))
+	if last := e.sched.LastInterruption(run, true); last == nil || !strings.Contains(last.Reason, "monitor killed") {
+		t.Fatalf("the cold start lost the sleeping VM's cause: %+v", last)
+	}
 }
 
 // brakedHaltRuntime is haltRuntime on a host whose memory brake froze VMs:
@@ -542,10 +569,10 @@ func TestTheMemoryBrakeLeavesAHaltedVMThawedAfterARestart(t *testing.T) {
 	}
 }
 
-// A VM whose saved memory would take its sandbox past the disk limit is
-// stopped instead of saved, at its sleep or after its halt, says so, and
-// its next wake starts it from its disks.
-func TestASaveThatWouldPassTheLimitIsAStop(t *testing.T) {
+// Saved memory does not count toward the disk limit: a VM whose memory
+// would take its sandbox past the limit is saved, at its sleep or after its
+// halt, as any other.
+func TestASaveThatWouldPassTheLimitIsASave(t *testing.T) {
 	t.Parallel()
 	for _, halts := range []bool{false, true} {
 		t.Run(map[bool]string{false: "at its sleep", true: "after its halt"}[halts], func(t *testing.T) {
@@ -560,33 +587,16 @@ func TestASaveThatWouldPassTheLimitIsAStop(t *testing.T) {
 				cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, 100*time.Millisecond
 				cfg.RunDiskBytes, cfg.SessionDisks = 10*gib, sizes.read
 			})
-			sub := e.subscribe(t)
 			cid := e.launchVM(t, mr, "say pong", 2<<30)
 			run := e.runOf(t, cid)
 			sizes.set(run, 9*gib)
 			e.sched.guardVMDisks(t.Context())
 
-			waitFor(t, "the VM stopped instead of saved", func() bool {
+			waitFor(t, "the VM saved", func() bool {
 				e.sched.sleepIdle(t.Context())
-				state := e.sched.Sleep(run)
-				return state.AsleepSince != nil && !state.Saved && containerState(e.container(t, run)) == "stopped"
+				return e.sched.Sleep(run).Saved && mr.isSaved(cid)
 			})
-			if mr.saveCount() != 0 || mr.isSaved(cid) {
-				t.Fatalf("%d saves, saved %v; want the VM stopped, not saved", mr.saveCount(), mr.isSaved(cid))
-			}
-			for {
-				msg := waitTimelineEvent(t, sub, run, events.TimelineNote).Payload.(events.TimelinePayload).Message
-				if strings.HasPrefix(msg, "Stopped this idle session's VM") {
-					if !strings.Contains(msg, "disk limit of 10.0 GB") {
-						t.Fatalf("the stop's note %q does not name the limit", msg)
-					}
-					break
-				}
-			}
-			e.prompt(t, e.sched, run, "after the stop")
-			if n := len(mr.all()); n != 2 {
-				t.Fatalf("agents after the wake = %d, want a second one started from the disks", n)
-			}
+			e.prompt(t, e.sched, run, "after the save")
 			waitItems(t, e.sched, run, "a turn after the wake", turnEnded("end_turn", 2))
 		})
 	}

@@ -49,6 +49,8 @@ type attentionRun struct {
 	carry   []carryRequest
 	inputs  []domain.RunInputRequest
 	pending []acphost.Request
+	// ending is whether the live run's end is under way.
+	ending bool
 	// open are the run's open room questions and queued steer requests,
 	// oldest first, read only when a room row can hold.
 	open []*store.RoomMessage
@@ -308,6 +310,7 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 		r.stalled = s.cfg.Runs.Stalled(run.ID, run.Activity)
 		r.warning = s.cfg.Runs.Warning(run.ID, run.Activity)
 		r.conversationErr = s.cfg.Runs.Sleep(run.ID).ConversationError
+		r.ending = s.cfg.Runs.Sandbox(run.ID).State == protocol.SandboxEnding
 		r.opened = s.cfg.Runs.InputOpened(run.ID)
 		for _, in := range r.inputs {
 			if in.SessionID != domain.CarrySessionID || s.cfg.Carry == nil {
@@ -673,10 +676,8 @@ var attentionRows = []attentionRow{
 				item.Reason = "Stalled: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warning + " · reply to continue"
 			case strings.HasPrefix(reason, waitBrokenPrefix):
 				item.Reason = "Wait broken: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warning + " · reply to continue"
-			case strings.HasPrefix(reason, domain.DiskLimitReasonPrefix):
-				item.Reason, item.ReleasedFor = plainReason(reason)+warning, protocol.ReleasedForDisk
 			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix), strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix),
-				strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix):
+				strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix), strings.HasPrefix(reason, domain.DiskLimitReasonPrefix):
 				item.Reason = plainReason(reason) + warning
 			default:
 				item.Reason = "Open the session to see its request"
@@ -688,13 +689,12 @@ var attentionRows = []attentionRow{
 		background: true,
 		completed:  true,
 		holds: func(r *attentionRun, _ attentionViewer) bool {
-			return !r.run.OutcomeHeld() && r.run.Review == domain.ReviewReady &&
-				(r.run.Status == domain.RunCompleted || r.live() && r.run.Activity == domain.ActivityFinished)
+			return r.run.Review == domain.ReviewReady && r.run.AwaitsReview(false) && (!r.live() || !r.ending)
 		},
 		resolvers: owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Finished: review the result"
-			if at := since(r.run.ReviewChangedAt); at != "" {
+			if at := since(r.run.ReviewSince()); at != "" {
 				item.Since = at
 			}
 		},

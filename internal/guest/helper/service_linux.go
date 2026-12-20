@@ -46,6 +46,8 @@ type service struct {
 	companion *browser
 	// helpers is nil in a guest booted without them.
 	helpers *slots
+	// budget is nil outside PID 1.
+	budget *diskBudget
 
 	bootOnce  sync.Once
 	bootDone  chan struct{}

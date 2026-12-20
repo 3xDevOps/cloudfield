@@ -1092,6 +1092,100 @@ func TestChildSuccessAndFailureReportsReachTheParent(t *testing.T) {
 	}
 }
 
+// Mail a subsession sends its parent, its report, its end notice or its
+// provisional report, starts no turn while the parent's reported success
+// stands, as asked at the wake and not when the mail was stored: once that
+// success no longer stands, as when a person puts the parent back to work,
+// the same mail wakes it.
+func TestSubsessionMailWakesALeadOnlyWhileItsSuccessDoesNotStand(t *testing.T) {
+	ctx := context.Background()
+	for _, kind := range []string{"report", "end notice", "provisional report"} {
+		t.Run(kind, func(t *testing.T) {
+			waker := newFakeWaker()
+			var stands atomic.Bool
+			stands.Store(true)
+			h := newHarness(t, 2, func(c *Config) {
+				c.Evidence = &coordReportEvidenceCapture{id: "failure-packet"}
+				c.WakeAdmission = allowHookWake
+				c.Waker = waker
+				c.SuccessStands = func(context.Context, domain.RunID) bool { return stands.Load() }
+			})
+			child, parent := h.run(0), h.run(1)
+			h.svc.cfg.Children = parentOf{child: child, parent: parent}
+			waker.endTurn(parent)
+			switch kind {
+			case "report":
+				if _, rpcErr := h.svc.CoordReport(ctx, child, protocol.CoordReportParams{
+					Outcome: protocol.CoordOutcomeFailure, Summary: "tests fail", IdempotencyKey: "failed",
+				}); rpcErr != nil {
+					t.Fatalf("report failure: %v", rpcErr)
+				}
+			case "end notice":
+				if err := h.svc.Notify(ctx, child, parent, "Subsession ended completed with no new final report: closed", "", "child-ended:1"); err != nil {
+					t.Fatal(err)
+				}
+			case "provisional report":
+				// A reopened subsession's question, held for the provisional
+				// delay before it is forwarded.
+				if err := h.svc.ProvisionalReport(ctx, child, time.Now().Add(-time.Minute), "Which database should the cart use?"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if ids, err := h.db.ListUnackedRunMessageIDs(ctx, parent, protocol.CoordMaxUnread); err != nil || len(ids) != 1 {
+				t.Fatalf("lead's unread mail = %v, %v; want the %s", ids, err, kind)
+			}
+			h.svc.wakeEnhanced(parent)
+			time.Sleep(200 * time.Millisecond)
+			if n := waker.count(); n != 0 {
+				t.Fatalf("the %s woke a lead whose success stands: %d wakes", kind, n)
+			}
+			stands.Store(false)
+			h.svc.WakeIdle(parent)
+			if got, want := waker.next(t), protocol.CoordInboxContext(1)+protocol.CoordReportReminder; got != want {
+				t.Fatalf("wake of the lead back at work = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A subsession's end notice that a wake finds loud, because the lead's
+// success is reported and its turn ends while the wake waits for
+// admission, starts no turn. A peer's message under the same race does.
+func TestASuccessReportedDuringWakeAdmissionQuietsSubsessionMail(t *testing.T) {
+	ctx := context.Background()
+	waker := newFakeWaker()
+	var stands atomic.Bool
+	h := newHarness(t, 3, func(c *Config) {
+		c.Waker = waker
+		c.SuccessStands = func(context.Context, domain.RunID) bool { return stands.Load() }
+		c.WakeAdmission = func(_ context.Context, run domain.RunID, dispatch func() error) error {
+			stands.Store(true)
+			waker.mu.Lock()
+			waker.inTurn[run], waker.idle[run] = false, true
+			waker.mu.Unlock()
+			return dispatch()
+		}
+	})
+	child, parent, peer := h.run(0), h.run(1), h.run(2)
+	h.svc.cfg.Children = parentOf{child: child, parent: parent}
+	waker.steerable(parent)
+	if err := h.svc.Notify(ctx, child, parent, "Subsession ended completed with no new final report: closed", "", "child-ended:1"); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.wakeEnhanced(parent)
+	time.Sleep(200 * time.Millisecond)
+	if n := waker.count(); n != 0 {
+		t.Fatalf("the end notice woke a lead whose success was reported during admission: %d wakes", n)
+	}
+	if _, err := h.svc.Send(ctx, peer, sendParams(parent, "are you there")); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.WakeIdle(parent)
+	if got, want := waker.next(t), protocol.CoordInboxContext(2)+protocol.CoordReportReminder; got != want {
+		t.Fatalf("wake for the peer's message = %q, want %q", got, want)
+	}
+}
+
 func TestInboxBatchPrintsWithinTheBound(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t, 2)

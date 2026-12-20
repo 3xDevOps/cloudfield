@@ -17,7 +17,7 @@ const coarseTarget = 'coarse:after:absolute coarse:after:inset-x-0 coarse:after:
 const buttonVariants = cva(
   // An `aria-disabled` control stays focusable and keeps its pointer, so each
   // variant suppresses hover and pressed-state paints without removing it.
-  `inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-control text-ui font-medium [-webkit-app-region:no-drag] ${controlMotion} ${focusRing} disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-muted aria-disabled:cursor-not-allowed aria-disabled:opacity-muted aria-busy:cursor-progress [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5`,
+  `inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-control text-ui font-medium [-webkit-app-region:no-drag] ${controlMotion} ${focusRing} disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-muted aria-disabled:not-aria-busy:cursor-not-allowed aria-disabled:not-aria-busy:opacity-muted aria-busy:cursor-progress [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5`,
   {
     variants: {
       variant: {
@@ -57,16 +57,17 @@ type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'link' | 'quiet'
 export type ButtonProps = React.ComponentProps<'button'> & {
   variant?: Variant
   hint?: React.ReactNode
-  /** Keeps the label and the width; a spinner takes the leading icon's place, and clicks are ignored. */
+  /** Keeps the label, the look and the width; a spinner takes the leading icon's place, and the button reads as unavailable and ignores clicks. */
   busy?: boolean
 } & ({ size?: 'lg' | 'md' | 'sm' | 'card' | 'header'; label?: undefined } | { size: 'icon' | 'icon-sm'; label: string })
 
-export function Button({ className, variant, size, label, hint, busy, onClick, children, ...props }: ButtonProps) {
+export function Button({ className, variant, size, label, hint, busy, onClick, children, 'aria-disabled': ariaDisabled, ...props }: ButtonProps) {
   const button = (
     <button
       data-slot="button"
       aria-label={label}
       aria-busy={busy || undefined}
+      aria-disabled={busy || ariaDisabled}
       className={cn(buttonVariants({ variant, size }), className)}
       onClick={(event) => (busy ? event.preventDefault() : onClick?.(event))}
       {...props}

@@ -2,6 +2,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Confirm } from '@/components/confirm'
 import { ChevronDown, ChevronRight, ExternalLink, GitBranch } from '@/components/icons'
 import { Button, buttonVariants } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from '@/components/ui/menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Spinner } from '@/components/ui/spinner'
@@ -72,8 +73,8 @@ function Conflicts({ log, head }: { log: RunGitLogResult; head: HeadRow }) {
       <PopoverTrigger className={cn(focusRing, 'ml-auto shrink-0 rounded-control pl-2 text-ui-sm tabular-nums underline-offset-2 hover:underline', toneClasses(head.tone).text)}>
         {head.state}
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-72 max-w-[90vw] p-2 text-ui-sm">
-        <p className="mb-1 font-code text-balance wrap-anywhere">{log.branch || 'HEAD'} @ {log.head.slice(0, 7)} vs {log.base_ref} @ {log.base.slice(0, 7)}</p>
+      <PopoverContent align="end" className="w-72 max-w-[90vw] px-3.5 py-3 text-ui-sm">
+        <p className="mb-1 font-code text-balance wrap-anywhere text-text">{log.branch || 'HEAD'} @ {log.head.slice(0, 7)} vs {log.base_ref} @ {log.base.slice(0, 7)}</p>
         <p className="mb-2 text-muted">Git found conflicts between these commits as last fetched. Uncommitted edits aren’t included.</p>
         <ul className="grid gap-0.5">
           {(log.conflicts ?? []).map((conflict) => <li key={conflict.path} className="font-code break-all text-text">{conflict.path}</li>)}
@@ -144,8 +145,8 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
   const base = log?.base_ref || pr?.base_branch || run.base_branch
   const summary = [
     pr && feedback ? checkCounts(feedback.checks ?? []) : '',
-    log ? `${log.ahead} ahead · ${log.behind} behind ${log.base_ref || 'the starting commit'}` : '',
-  ].filter(Boolean).join(' · ')
+    log ? `${log.ahead} ahead, ${log.behind} behind ${log.base_ref || 'the starting commit'}` : '',
+  ].filter(Boolean).join(' / ')
   const status =
     acting === 'merge' ? `Merging #${pr?.number} into ${base}…`
       : acting === 'resolve' ? `Sending the conflict list to ${agentName}…`
@@ -272,7 +273,7 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
     <section
       aria-label="Branch and pull request"
       className={cn(
-        '@container/git flex min-h-0 min-w-0 flex-col overflow-y-auto rounded-panel border border-seam bg-canvas p-3 [&>*:not([data-commits])]:shrink-0',
+        '@container/git flex min-h-0 min-w-0 flex-col overflow-y-auto rounded-card bg-canvas p-3 shadow-card [&>*:not([data-commits])]:shrink-0',
         compact ? 'gap-1' : 'gap-2',
       )}
     >
@@ -316,7 +317,7 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
       ))}
       {!compact && !direct && (pr || log) && <ReadinessList ready={ready} />}
       {[...errors, ...(failure ? [failure] : [])].map((error, index) => (
-        <p key={index} role="alert" className="min-w-0 break-words whitespace-pre-wrap text-ui-sm text-state-failed">{error}</p>
+        <Callout key={index} role="alert" tone="failed" className="whitespace-pre-wrap">{error}</Callout>
       ))}
       <footer className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <p className={cn('min-w-0 flex-1 basis-40 break-words text-ui-sm @max-[400px]/git:basis-full', said?.tone === 'failed' ? 'text-state-failed' : 'text-muted')}>{status}</p>

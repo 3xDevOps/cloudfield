@@ -1,0 +1,29 @@
+name: Merge queue fail-fast
+
+# CI gate waits for every job of ci.yml, so this cancels a merge queue run
+# of ci.yml at its first failed job; a pull request run still reports every
+# failure. A workflow of its own never holds that run open, and the push to
+# main reuses a queue run's verdict only once the run has completed.
+on:
+  merge_group:
+
+permissions: {}
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.merge_group.base_ref }}
+          sparse-checkout: scripts/ci-fail-fast.sh
+          sparse-checkout-cone-mode: false
+      - name: Cancel the CI run at its first failed job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/ci-fail-fast.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA"

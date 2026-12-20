@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -23,7 +25,16 @@ import (
 type Runs interface {
 	LaunchWithOptions(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error)
 	WakeRefusal(agent string, mode domain.LaunchMode) error
+	// HelperPlacement reports why a subsession of parent, launched for
+	// owner on account under permission, takes a VM of its own, or the empty string when it
+	// runs beside parent in parent's VM.
+	HelperPlacement(ctx context.Context, parent *domain.Run, owner domain.MemberID, account domain.Account, harness string, mode domain.LaunchMode, permission domain.Permission, maxLive int) string
+	// PublishHelper publishes the work of run where run runs beside its
+	// parent, and reports whether it does: such a subsession has no
+	// checkout to publish from.
+	PublishHelper(ctx context.Context, run domain.RunID) (bool, error)
 	StopForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error
+	SettleForParent(ctx context.Context, run, parent domain.RunID, attached func() error) error
 	// CloseForParent closes a child as its closed parent's outcome, a
 	// completed one accepted; attached is asked where the close commits,
 	// and its error refuses it.
@@ -74,6 +85,7 @@ type Git interface {
 	// holds commits it cannot publish.
 	PublishKeptBranch(ctx context.Context, run domain.RunID) error
 	FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, branch string, into domain.RunID, ref string) (string, error)
+	FetchCaptured(ctx context.Context, ws domain.WorkspaceID, tree artifact.Receipt, into domain.RunID, ref string) (string, error)
 }
 
 // Agents lists the agents member can launch on account, as agent.list does.
@@ -98,6 +110,7 @@ type Admitter interface {
 type Store interface {
 	store.Store
 	store.ChildStore
+	ReleasedTree(ctx context.Context, run domain.RunID) (artifact.Receipt, bool, error)
 	GetRunMessageByIdempotency(ctx context.Context, from domain.RunID, key string) (*store.RunMessage, error)
 }
 
@@ -140,6 +153,11 @@ type Service struct {
 	retryAt time.Time
 	// inFlight are the reservations a launch goroutine holds.
 	inFlight map[domain.RunID]bool
+	// waiting is the open subsession count last published for each run
+	// whose success waits for them, so a pass publishes the ones that
+	// changed without an event: a handoff's detach, a reservation that
+	// ended unlaunched, a deleted run or an event the bus dropped.
+	waiting map[domain.RunID]int
 	// settingsMu serializes read-modify-write of member settings and
 	// workspace limits.
 	settingsMu sync.Mutex
@@ -160,12 +178,19 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Interval <= 0 {
 		cfg.Interval = 3 * time.Second
 	}
-	return &Service{cfg: cfg, kick: make(chan struct{}, 1), inFlight: map[domain.RunID]bool{}}, nil
+	return &Service{cfg: cfg, kick: make(chan struct{}, 1), inFlight: map[domain.RunID]bool{}, waiting: map[domain.RunID]int{}}, nil
 }
 
 // Start recovers reservations a restart interrupted, then reconciles until
 // Close.
 func (s *Service) Start(ctx context.Context) error {
+	waiting, err := s.cfg.Store.WaitingParents(ctx)
+	if err != nil {
+		return fmt.Errorf("subsessions: read the sessions waiting for subsessions: %w", err)
+	}
+	s.mu.Lock()
+	s.waiting = waiting
+	s.mu.Unlock()
 	if err := s.recover(ctx); err != nil {
 		return fmt.Errorf("subsessions: recover reservations: %w", err)
 	}
@@ -201,10 +226,12 @@ func (s *Service) Start(ctx context.Context) error {
 				return
 			case <-ticker.C:
 			case <-s.kick:
-			case _, ok := <-statuses:
+			case ev, ok := <-statuses:
 				if !ok {
 					statuses = nil
+					continue
 				}
+				s.statusMoved(runCtx, ev)
 			}
 		}
 	}()
@@ -305,6 +332,36 @@ func (s *Service) reconcile(ctx context.Context) {
 	if err := s.noticeStopped(ctx); err != nil && ctx.Err() == nil {
 		slog.Warn("children: stopped notices failed", "error", err)
 	}
+	if err := s.publishWaiting(ctx); err != nil && ctx.Err() == nil {
+		slog.Warn("subsessions: publish waiting sessions", "error", err)
+	}
+}
+
+// publishWaiting publishes run.children for each run whose success waits
+// for subsessions and whose open count moved since it was last published,
+// down to none.
+func (s *Service) publishWaiting(ctx context.Context) error {
+	now, err := s.cfg.Store.WaitingParents(ctx)
+	if err != nil {
+		return err
+	}
+	var moved []domain.RunID
+	s.mu.Lock()
+	for run, open := range s.waiting {
+		if now[run] != open {
+			moved = append(moved, run)
+		}
+	}
+	for run, open := range now {
+		if last, ok := s.waiting[run]; !ok || last != open {
+			moved = append(moved, run)
+		}
+	}
+	s.mu.Unlock()
+	for _, run := range slices.Compact(slices.Sorted(slices.Values(moved))) {
+		s.publish(ctx, run, "")
+	}
+	return nil
 }
 
 func (s *Service) notify(ctx context.Context, from, to domain.RunID, body, key string) error {
@@ -355,20 +412,52 @@ func rpcErr(method string, err error) *protocol.Error {
 	return &protocol.Error{Code: code, Message: method + ": " + err.Error()}
 }
 
+// statusMoved tells subscribers an attached child's parent has one
+// subsession more or fewer open, when the child's run starts, ends or is
+// resumed.
+func (s *Service) statusMoved(ctx context.Context, ev events.Event) {
+	p, ok := ev.Payload.(events.RunStatusPayload)
+	if !ok || p.From != "" && p.From.Terminal() == p.To.Terminal() {
+		return
+	}
+	parent, err := s.ReportRecipient(ctx, ev.RunID)
+	if err != nil {
+		slog.Warn("subsessions: read the parent of a session whose status moved", "run", ev.RunID, "error", err)
+		return
+	}
+	if parent != "" {
+		s.publish(ctx, parent, "")
+	}
+}
+
 // publish tells subscribers a run's child-run fields changed.
 func (s *Service) publish(ctx context.Context, run domain.RunID, actor domain.MemberID) {
 	if s.cfg.Bus == nil {
 		return
 	}
 	r, err := s.cfg.Store.GetRun(ctx, run)
+	if errors.Is(err, store.ErrNotFound) {
+		s.mu.Lock()
+		delete(s.waiting, run)
+		s.mu.Unlock()
+		return
+	}
 	if err != nil {
 		slog.Warn("subsessions: read session for its event", "run", run, "error", err)
 		return
 	}
 	if _, err := s.cfg.Bus.Publish(ctx, events.Event{
 		WorkspaceID: r.WorkspaceID, RunID: r.ID, ActorID: actor,
-		Payload: events.RunChildrenPayload{Children: r.Children, Detached: r.Detached},
+		Payload: events.RunChildrenPayload{Children: r.Children, Detached: r.Detached, OpenSubsessions: r.OpenSubsessions},
 	}); err != nil {
 		slog.Warn("subsessions: publish run.children", "run", run, "error", err)
+		return
 	}
+	s.mu.Lock()
+	if r.OpenSubsessions > 0 && (r.Review == domain.ReviewReady || r.Review == domain.ReviewLater) {
+		s.waiting[run] = r.OpenSubsessions
+	} else {
+		delete(s.waiting, run)
+	}
+	s.mu.Unlock()
 }

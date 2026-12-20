@@ -91,19 +91,19 @@ func resolveRunBudgets(cfg *Config) {
 	cfg.RunDiskBytes = cmp.Or(cfg.RunDiskBytes, 32<<30)
 }
 
-// runLimits is the ceiling for a container: the run's own override, else the
-// limits an admin set from the dashboard, else the server's flags and
-// automatic values. Each field resolves on its own.
-func (s *Scheduler) runLimits(ctx context.Context, override domain.RunLimits) (domain.RunLimits, error) {
-	server, err := s.cfg.Store.ServerRunLimits(ctx)
+// Member environments (nil run) keep the caps but not the VM defaults.
+func (s *Scheduler) runLimits(ctx context.Context, run *domain.Run) (domain.RunLimits, error) {
+	saved, err := s.cfg.Store.ServerRunLimits(ctx)
 	if err != nil {
 		return domain.RunLimits{}, fmt.Errorf("scheduler: read server session limits: %w", err)
 	}
-	return s.cfg.Operator.ClampRun(domain.RunLimits{
-		CPUs:        cmp.Or(override.CPUs, server.CPUs, s.cfg.RunCPULimit),
-		MemoryBytes: cmp.Or(override.MemoryBytes, server.MemoryBytes, s.cfg.RunMemoryBytes),
-		Pids:        cmp.Or(override.Pids, server.Pids, s.cfg.RunPidsLimit),
-	}), nil
+	var launch domain.RunLimits
+	if run != nil {
+		launch = run.Limits
+	}
+	boot := s.cfg.Operator.SessionBoot(run != nil && s.sessionVMs())
+	defaults := domain.RunLimits{CPUs: s.cfg.RunCPULimit, MemoryBytes: s.cfg.RunMemoryBytes, Pids: s.cfg.RunPidsLimit}
+	return boot.Resolve(defaults, saved, launch), nil
 }
 
 // memoryFloor is the host memory admission keeps available.
@@ -210,9 +210,13 @@ func (s *Scheduler) reserveWake(ctx context.Context, run domain.RunID, cid runti
 // reserveBoot admits the boot of a stopped VM to commit its work on memory
 // alone, as a wake: disk reclaim runs that boot to free checkouts, so it
 // neither waits on disk nor saves idle VMs.
-func (s *Scheduler) reserveBoot(ctx context.Context, run domain.RunID, cid runtime.ID) (release func(), err error) {
+func (s *Scheduler) reserveBoot(ctx context.Context, run domain.RunID, cid runtime.ID) (func(), error) {
 	claim := s.wakeClaim(ctx, cid)
 	claim.op, claim.run = opBoot, run
+	return s.reserveCaptureBoot(ctx, claim)
+}
+
+func (s *Scheduler) reserveCaptureBoot(ctx context.Context, claim *memoryClaim) (release func(), err error) {
 	defer func() { s.countRefusal(ctx, claim, err) }()
 	probeCtx, cancel := context.WithTimeout(ctx, capacityProbeTimeout)
 	defer cancel()
@@ -225,7 +229,7 @@ func (s *Scheduler) reserveBoot(ctx context.Context, run domain.RunID, cid runti
 	if err = s.checkCompute(); err != nil {
 		return nil, fmt.Errorf("%w: %w", errBootHeld, err)
 	}
-	if s.startsClosed {
+	if s.startsClosed > 0 {
 		return nil, ErrServerUpdating
 	}
 	available, floor, err := s.hostMemory()
@@ -330,12 +334,22 @@ func (s *Scheduler) bookStart(claim *memoryClaim, runtimes []runtime.FilesystemC
 	return release, nil
 }
 
+// A rescue uses this room even when no session could start. Leave the
+// guard's freeze threshold alone when the rescue itself uses the memory.
+func (s *Scheduler) rescueMemory() uint64 {
+	if s.checkoutRescuer() != nil {
+		return 1 << 30
+	}
+	return 0
+}
+
 // fitMemory refuses claim unless available memory covers the floor, claim
 // and what admitted claims have yet to take. Caller holds capacityGate.
 func (s *Scheduler) fitMemory(ctx context.Context, available, floor uint64, claim *memoryClaim) error {
 	if claim.spare {
 		floor *= 2
 	}
+	floor += s.rescueMemory()
 	claimed := s.claimedMemory(ctx)
 	if saving := s.savingFor.Load(); saving != nil && saving != claim {
 		claimed += saving.bytes
@@ -456,7 +470,7 @@ func (s *Scheduler) tryReserveCapacity(ctx context.Context, claim *memoryClaim) 
 	if err := s.checkCompute(); err != nil {
 		return nil, err
 	}
-	if s.startsClosed && !claim.admitted {
+	if s.startsClosed > 0 && !claim.admitted {
 		return nil, ErrServerUpdating
 	}
 	if err := probeCtx.Err(); err != nil {

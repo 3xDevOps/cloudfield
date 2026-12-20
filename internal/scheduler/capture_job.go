@@ -197,8 +197,8 @@ func (s *Scheduler) startCaptureJobLocked(h *runHold, booter runtime.CaptureRunt
 }
 
 // runCaptureJob's boot, from its wait for another capture boot to its
-// helper's answer, ends at CaptureBootLimit, the commit and publication
-// after it each at their own budget, and the stop after them at
+// helper's answer, ends at CaptureBootLimit, the collect, commit and
+// publication after it each at their own budget, and the stop after them at
 // terminalCleanupTimeout.
 func (s *Scheduler) runCaptureJob(job *captureJob, booter runtime.CaptureRuntime, r *domain.Run, cid runtime.ID) error {
 	ctx := s.superCtx
@@ -245,10 +245,11 @@ func (s *Scheduler) runCaptureJob(job *captureJob, booter runtime.CaptureRuntime
 	if bootErr != nil {
 		bootErr = fmt.Errorf("scheduler: "+domain.CaptureBootFailed+"%w", bootErr)
 	}
-	// A guest can stop answering after its boot; the commit and publication
-	// get what a finishing session's do.
+	// A guest can stop answering after its boot; the collect of its working
+	// copies, the commit and the publication get what a finishing session's
+	// do.
 	s.mu.Lock()
-	job.booting, job.booted, job.bootErr, job.deadline = false, bootErr == nil, bootErr, s.cfg.Now().Add(finalCommitTimeout+finalPublishTimeout)
+	job.booting, job.booted, job.bootErr, job.deadline = false, bootErr == nil, bootErr, s.cfg.Now().Add(copyCollectTimeout+finalCommitTimeout+finalPublishTimeout)
 	s.mu.Unlock()
 	if bootErr != nil {
 		if ctx.Err() != nil {

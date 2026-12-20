@@ -220,6 +220,7 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation, waitL
 	}
 	unlock := func() {}
 	defer func() { unlock() }()
+	var lead *domain.Run
 	account, opts, err := s.launchOf(ctx, p, c, func() (*domain.Run, error) {
 		s.cfg.AuthorizationMu.Lock()
 		unlock = sync.OnceFunc(s.cfg.AuthorizationMu.Unlock)
@@ -233,12 +234,21 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation, waitL
 		if getErr != nil || parent.MemberID != c.OwnerID || parent.Status.Terminal() {
 			return nil, errors.New("the parent session ended or changed owner before this subsession started")
 		}
+		lead = parent
 		return parent, nil
 	})
 	if err != nil {
 		unlock()
 		refuse(err.Error())
 		return
+	}
+	// Decided with the account the launch fell back to and the parent as
+	// read under the lock a handoff takes, so the answer holds until the
+	// launch has recorded where the subsession runs.
+	if ownVM := s.cfg.Runs.HelperPlacement(ctx, lead, c.OwnerID, domain.Account{Member: account, Login: opts.AccountLogin}, c.Harness, c.Mode, opts.Permission, p.limits.MaxLive); ownVM == "" {
+		opts.HelperHost = lead.ID
+	} else if ownVM != domain.HelpersOff {
+		slog.Info("subsessions: subsession takes a VM of its own", "run", c.RunID, "session", c.ParentRunID, "reason", ownVM)
 	}
 	created := false
 	var startedAt time.Time
@@ -425,7 +435,7 @@ func (s *Service) settle(ctx context.Context) error {
 		if !c.Detached && parentEnded && closed && childErr == nil {
 			// A child still provisioning cannot be closed; stop it first.
 			if child.Status == domain.RunQueued || child.Status == domain.RunProvisioning {
-				if stopErr := s.stop(ctx, c); stopErr != nil {
+				if stopErr := s.stop(ctx, c, true); stopErr != nil {
 					slog.Warn("subsessions: stop the subsession of a closed session", "child", c.RunID, "parent", c.ParentRunID, "error", stopErr)
 				}
 				continue
@@ -460,7 +470,7 @@ func (s *Service) settle(ctx context.Context) error {
 			if childLive && !gone && !parent.Status.Final() && (reported || finished(child)) {
 				continue
 			}
-			if stopErr := s.stop(ctx, c); stopErr != nil {
+			if stopErr := s.stop(ctx, c, true); stopErr != nil {
 				slog.Warn("subsessions: stop the subsession of an ended session", "child", c.RunID, "parent", c.ParentRunID, "error", stopErr)
 			}
 			continue
@@ -478,7 +488,9 @@ func (s *Service) settle(ctx context.Context) error {
 			return err
 		} else if err != nil {
 			// The notice's key makes a resend after a failed mark a no-op.
-			msg := fmt.Sprintf("Subsession %s (%s) ended %s without a final report", c.RunID, c.Purpose, child.Status)
+			// "New" stays true for one that reported before a person
+			// reopened it, whose earlier report a reopen set aside.
+			msg := fmt.Sprintf("Subsession %s (%s) ended %s with no new final report", c.RunID, c.Purpose, child.Status)
 			if child.Reason != "" {
 				msg += ": " + child.Reason
 			}
@@ -539,9 +551,8 @@ func (s *Service) noticeIdle(ctx context.Context) error {
 // an error with nothing it reported saying so: its agent is not running or
 // its sandbox did not start, a turn failed or was cut short, a Standard
 // agent's usage limit Aether did not act on included, its wait's wake was
-// never delivered, its sandbox was removed at its disk limit, or its VM was
-// stopped. A reason is read only in an activity that does not show the
-// agent's own summary (domain.Run.ParkedOn).
+// never delivered, or its VM was stopped. A reason is read only in an
+// activity that does not show the agent's own summary (domain.Run.ParkedOn).
 func stopped(activity domain.RunActivity, reason string) bool {
 	if !activity.ShowsSummary() && (strings.HasPrefix(reason, domain.AgentNotRunningReasonPrefix) || strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix)) {
 		return true
@@ -554,7 +565,7 @@ func stopped(activity domain.RunActivity, reason string) bool {
 	case domain.ActivityNeedsYou:
 		return reason == domain.InterruptedReason || strings.HasPrefix(reason, domain.StoppedShortReasonPrefix) ||
 			strings.HasPrefix(reason, domain.UsageLimitReasonPrefix) || strings.HasPrefix(reason, domain.WaitBrokenReasonPrefix) || behindTurn(reason) ||
-			strings.HasPrefix(reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix) || agentstatus.IsUsageLimitMessage(reason)
+			strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix) || agentstatus.IsUsageLimitMessage(reason)
 	}
 	return false
 }
@@ -581,7 +592,6 @@ const (
 	stopAgentNotRunning   = "agent-not-running"
 	stopSandboxNotStarted = "sandbox-not-started"
 	stopVMStopped         = "vm-stopped"
-	stopDiskLimit         = "disk-limit"
 	stopDisconnected      = "disconnected"
 	stopError             = "error"
 )
@@ -599,8 +609,6 @@ func stopKind(r *domain.Run) string {
 		return stopSandboxNotStarted
 	case r.ParkedOn(domain.GuestStoppedReasonPrefix):
 		return stopVMStopped
-	case strings.HasPrefix(r.Reason, domain.DiskLimitReasonPrefix):
-		return stopDiskLimit
 	case r.Activity == domain.ActivityDisconnected:
 		return stopDisconnected
 	}
@@ -644,9 +652,6 @@ func (s *Service) noticeStopped(ctx context.Context) error {
 			return fmt.Sprintf("Subsession %s (%s) stopped: its VM could not start a program, so Cloudfield stopped the VM and kept its disks. It will not report until it starts again.", id, c.Child.Purpose) +
 				"\nA message to it starts it again from its disk: " + cli + " send --to " + id + " --body <text>." +
 				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can also start it with Resume on its page, or cloudfield resume " + id + "." + cancel
-		case stopDiskLimit:
-			return fmt.Sprintf("Subsession %s (%s) reached its disk limit: Cloudfield committed its work to its branch and removed its sandbox.", id, c.Child.Purpose) +
-				"\nMessages do not start it again; they wait unread until a person resumes it." + cancel
 		}
 		msg := fmt.Sprintf("Subsession %s (%s) stopped (%s) and does not continue on its own.", id, c.Child.Purpose, c.Run.Activity)
 		if c.Run.Activity == domain.ActivityDisconnected {

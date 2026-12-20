@@ -144,6 +144,9 @@ type Engine struct {
 	// beforeIndexSeed, set by tests only, runs as a staging index is
 	// about to be seeded from the checkout's index.
 	beforeIndexSeed func()
+	// synced, set by tests only, sees each path syncUnder put on disk and
+	// can fail it.
+	synced func(path string) error
 	// repoInitMu serializes first-touch creation and configuration, including
 	// duplicate mirror imports and client transports. It does not cover fetches,
 	// pushes, checkouts, or other normal repository operations.

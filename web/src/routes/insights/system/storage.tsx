@@ -156,7 +156,7 @@ function Sessions({ sessions }: { sessions: DiskSession[] }) {
     <Panel
       level="h3"
       title="Sessions by size"
-      note="Each session's sandbox at the last measure, and the checkout kept for a session with no sandbox. A sandbox that reaches its limit has its work saved and is removed."
+      note="Each session's sandbox at the last measure, and the checkout kept for a session with no sandbox. A VM sandbox's writes fail at its limit until files are deleted."
     >
       <InsetList aria-label="Sessions by size">
         {sessions.map((session) => {

@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ShortcutsDialog } from '@/components/shortcuts'
+import { useKeybindings } from '@/lib/keybindings'
 import { useStore } from '@/store'
 import { assistantOn, serverInfo } from '@/test/fixtures'
 
@@ -54,6 +55,21 @@ describe('shortcut reference', () => {
     expect(screen.getByLabelText('Ctrl+1 to 9')).toBeDefined()
     expect(screen.queryByLabelText('Ctrl+2')).toBeNull()
     expect(screen.getByText('Open the session to the side of the focused tile')).toBeDefined()
+  })
+
+  it('puts two keys for one action on one row, and writes a range as its two ends', async () => {
+    function Palette() {
+      useKeybindings('global', { palette: () => {}, 'palette-alt': () => {} })
+      return null
+    }
+    render(<><ShortcutsDialog /><Palette /></>)
+    act(() => useStore.getState().setShortcutsOpen(true))
+
+    const row = (await screen.findByText('Open the command palette')).closest<HTMLElement>('[role=listitem]')!
+    expect(screen.getAllByText('Open the command palette')).toHaveLength(1)
+    expect([...row.querySelectorAll('kbd')].map((key) => key.textContent)).toEqual(['Ctrl+K', 'Ctrl+Shift+P'])
+    expect(within(row).getByText('or')).toBeDefined()
+    expect([...screen.getByLabelText('Ctrl+1 to 9').querySelectorAll('kbd')].map((key) => key.textContent)).toEqual(['Ctrl+1', '9'])
   })
 
   it("lists the assistant's resize handle only while Use the Assistant is on", async () => {

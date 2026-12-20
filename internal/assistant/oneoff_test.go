@@ -600,7 +600,17 @@ func TestStopOneOffExecStopsARecordedAdapter(t *testing.T) {
 	w.untilOneOff()
 	execs := w.host.started()
 	last := execs[len(execs)-1]
-	// The one-off still holds the Assistant, so the rest waits for a retry.
+	// Stopping the adapter can end the prompt before StopOneOffExec tries
+	// m.op. Hold the one-off in teardown until both checks have run.
+	w.host.set(func() {
+		w.host.removing = func(cleanup context.Context) error {
+			if cleanup == t.Context() {
+				return errors.New("StopOneOffExec tried to remove containers during the one-off")
+			}
+			<-ctx.Done()
+			return nil
+		}
+	})
 	if err := w.svc.StopOneOffExec(t.Context(), w.member, recorded); !errors.Is(err, ErrOneOffBusy) {
 		t.Fatalf("StopOneOffExec beside the running one-off = %v, want ErrOneOffBusy", err)
 	}
@@ -609,6 +619,7 @@ func TestStopOneOffExecStopsARecordedAdapter(t *testing.T) {
 	}
 	cancel()
 	w.outcome(done)
+	w.host.set(func() { w.host.removing = nil })
 	stop.smu.Lock()
 	stop.stopped = nil
 	stop.smu.Unlock()

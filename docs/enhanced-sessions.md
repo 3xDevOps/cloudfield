@@ -1123,19 +1123,15 @@ again. If the agent loses the conversation again within 5 minutes, Cloudfield st
 adapter and the session parks with
 `enhanced session failed: the agent lost its conversation again within 5 minutes: ...`.
 
-When a signal kills the agent's process itself, as the kernel does with
-signal 9 when the session runs out of memory and as `pkill node` does,
-Cloudfield starts the agent again and restores the conversation the same way,
-with no **Retry Enhanced**. The **Agent killed** notice names the signal,
-and for signal 9 the session's memory limit when the session ran out of
-memory at that limit in the two minutes before. A kill by the host's own
-out-of-memory killer names no limit. The turn in flight ends with **Turn
-interrupted**, and its commands and background tasks are gone: send the
-message again. An agent killed within 5 minutes of such a restart or of a
-lost conversation is not restarted again, and the session parks with
-`enhanced session ended: the agent's ACP server exited with code <n>; ...;
-it was killed within 5 minutes of its last restart, so Cloudfield did not
-restart it again`. A Background session is not restarted.
+When a signal kills the agent but its sandbox stays up, Cloudfield starts
+it again and restores the conversation. **Agent killed** names the signal.
+**Agent exited** gives the exit code when no signal was reported. A code
+from 129 to 191 can stand for a signal, so it also triggers the restart.
+Cloudfield shows [what it could establish](failure-handling.md#why-a-session-stopped)
+separately from the connection error. The interrupted turn's commands and
+background tasks are gone. Check what ran before sending the message again.
+A second such exit within 5 minutes of a restart or a lost conversation
+leaves the session **Disconnected**. A Background session is not restarted.
 
 Two cases park the session instead, and it still records its conversation:
 
@@ -1298,7 +1294,7 @@ available. The log shows the real error and the end of the adapter's stderr, and
 the session parks:
 
 ```text
-enhanced session failed: open the agent conversation: acphost: session/new: {"code":-32000,"message":"Authentication required"}
+enhanced session failed: open the agent conversation: acphost: session/new: {"code":-32000,"message":"Authentication required"}; Ada's Claude Code login may be signed out. Sign in: dashboard Agents page, or cloudfield agent login claude
 enhanced session ended: the agent's ACP server exited with code 1; stderr: ...
 ```
 

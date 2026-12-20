@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { CountBadge } from '@/components/ui/count-badge'
 import { EmptyState } from '@/components/ui/empty-state'
+import { useMarkAllComplete } from '@/components/mark-all-complete'
 import { ListRow } from '@/components/ui/list-row'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -28,11 +29,11 @@ import { ProposalsReadError } from '@/routes/members/sign-ins'
 import { asking, finished, refreshAttention, useAccountNeeds, useAskingCount, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
 import { pinnedActions } from '@/components/focus/decision'
 import { decisionGroupOf, decisionGroups, isDecision } from '@/components/focus/decisions'
-import { DecisionGroupCard, OpenDecision, useAnsweredGroups, useSentNote } from '@/components/focus/group'
+import { OpenDecision, useAnsweredGroups, useSentNote } from '@/components/focus/group'
 import { AnswerRefusals, answeredHere, AskCard } from '@/routes/needs-you/ask-card'
 import { History } from '@/routes/needs-you/history'
 import { Queue } from '@/routes/needs-you/queue'
-import { keyOf, WaitingCard } from '@/routes/needs-you/waiting-card'
+import { DecisionCard, keyOf, WaitingCard } from '@/routes/needs-you/waiting-card'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { registerRoute } from '@/routes/registry'
 import { EdgeNoticeCard } from '@/routes/settings/remote-access-notice'
@@ -41,6 +42,7 @@ import { loadEdge } from '@/store/edge'
 import { useCapability, useIsSuperAdmin } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import { stateContextOf } from '@/store/selectors'
+import { useHeldRuns } from '@/store/run-history'
 
 /** The page's column: one list up to 800px, centred, with even gutters so a scrollbar never shifts it. */
 const column = 'mx-auto w-full max-w-200 px-4 sm:px-6'
@@ -176,6 +178,8 @@ function NeedsYou() {
   const error = useAttention((s) => s.error)
   const asks = items ? asking(items) : []
   const done = items ? finished(items) : []
+  // The group lists each reported success awaiting review, not those put off for later.
+  const markAll = useMarkAllComplete({ readyOnly: true })
   const member = useStore((s) => s.info?.member.id)
   const looked = useLastLooked(member)
   const defaulted = useAttention((s) => s.defaulted)
@@ -204,6 +208,8 @@ function NeedsYou() {
   // Read only while the list shows: Past questions or a decision open in Focus hides what went ahead since the last look.
   useMarkLooked(opened || tab !== 'waiting' ? undefined : member, looked)
   const listed = [...asks, ...went].flatMap((item) => (item.question ? [item.question.id] : []))
+  // A load leaves out finished subsessions, whose questions still list here with their lead named.
+  useHeldRuns([...asks, ...went].flatMap((item) => (item.question ? [item.run_id] : [])))
   const link = focus && !opened ? (items === null ? (error ? 'failed' : 'loading') : !listed.includes(focus) && !answeredHere.has(focus) ? 'closed' : undefined) : undefined
   const answeredGroups = useAnsweredGroups(decisions)
   // Each decision group shows once, as its first question; the rest of its questions are inside it.
@@ -279,7 +285,7 @@ function NeedsYou() {
         <AnswerRefusals listed={listed} />
         {answeredGroups.length > 0 && (
           <ul aria-label="Answered decisions" className="flex flex-col gap-3">
-            {answeredGroups.map((group) => <DecisionGroupCard key={group.key} group={group} onOpen={(question) => navigate('needs-you', { question })} />)}
+            {answeredGroups.map((group) => <DecisionCard key={group.key} group={group} />)}
           </ul>
         )}
         {ordered.length > 0 && (
@@ -328,16 +334,20 @@ function NeedsYou() {
             )}
             {done.length > 0 && (
               <section aria-labelledby="needs-you-finished">
-                <h3 id="needs-you-finished" className="flex h-7 items-center gap-2 px-0.5 text-ui-sm text-muted">
-                  Finished: review the result
-                  <CountBadge>{done.length}</CountBadge>
-                </h3>
+                <div className="flex min-h-7 items-center gap-2 px-0.5">
+                  <h3 id="needs-you-finished" className="flex min-w-0 items-center gap-2 text-ui-sm text-muted">
+                    Finished: review the result
+                    <CountBadge>{done.length}</CountBadge>
+                  </h3>
+                  <div className="ml-auto flex">{markAll.button}</div>
+                </div>
                 <ul className="rounded-card p-1 shadow-card">{done.map((item) => <FinishedItem key={item.run_id} item={item} />)}</ul>
               </section>
             )}
           </section>
         )}
       </div>
+      {markAll.dialog}
     </>
   )
   // One scroller for both views; while a decision is open its actions stay pinned to the scroller's foot.

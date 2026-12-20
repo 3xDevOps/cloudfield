@@ -16,22 +16,26 @@ import (
 // fakeHolds holds each need, by domain need key, until the time set for
 // it.
 type fakeHolds struct {
-	mu     sync.Mutex
-	until  map[string]time.Time
-	owed   map[string]bool
-	err    error
-	asked  []HeldNeed
-	pushed []string
+	mu       sync.Mutex
+	until    map[string]time.Time
+	owed     map[string]bool
+	err      error
+	asked    []HeldNeed
+	firstAsk chan struct{}
+	pushed   []string
 }
 
 func newFakeHolds() *fakeHolds {
-	return &fakeHolds{until: map[string]time.Time{}, owed: map[string]bool{}}
+	return &fakeHolds{until: map[string]time.Time{}, owed: map[string]bool{}, firstAsk: make(chan struct{})}
 }
 
 func (f *fakeHolds) Hold(_ context.Context, _ domain.MemberID, _ *domain.Run, need HeldNeed) (time.Time, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, need)
+	if len(f.asked) == 1 {
+		close(f.firstAsk)
+	}
 	return f.until[need.Key], f.err
 }
 
@@ -195,6 +199,11 @@ func TestAReleasedHoldIsPushedOnRecheck(t *testing.T) {
 	holds.set(key, time.Now().Add(time.Hour))
 	h.runs.set(run.ID, domain.RunInputRequest{ID: "r1", SessionID: "s1", Kind: "permission"})
 	h.publish(run, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(run.ID)})
+	select {
+	case <-holds.firstAsk:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the push path did not ask Holds")
+	}
 	phone.expectNone(t, 2*testQuiet)
 	asked, _ := holds.heard()
 	if len(asked) == 0 || asked[0].Key != key || asked[0].Request == nil || asked[0].Request.ID != "r1" || !asked[0].Since.IsZero() {

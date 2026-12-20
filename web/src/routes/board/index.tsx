@@ -6,6 +6,7 @@ import { SidePanelToggle } from '@/components/shell/side-panel'
 import { WorkspaceSwitcher } from '@/components/shell/workspace-switcher'
 import { SysboxNudge } from '@/components/sysbox-nudge'
 import { Callout } from '@/components/ui/callout'
+import { useMarkAllComplete } from '@/components/mark-all-complete'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -45,11 +46,15 @@ const views: { value: BoardView; label: string; Icon: LucideIcon }[] = [
 
 /** Three 200px columns, their two 8px gaps and the 16px page gutters. */
 const boardMinWidth = 648
+/** The toolbar with every view's word: Show sidebar, the title, the owner filter, the side panel toggle and a status pill of three counts. */
+const wordsMinWidth = 760
 
 export function Board() {
   const { columns, archivedCards, hiddenByOwner } = useBoard()
   const activeWorkspace = useStore((s) => s.activeWorkspace)
   const owner = useOwnerFilter()
+  const self = useStore((s) => s.info?.member.id)
+  const markAll = useMarkAllComplete({ workspaceID: activeWorkspace || undefined })
   const view = useStore((s) => s.boardViews[s.activeWorkspace] ?? 'board')
   const setView = useStore((s) => s.setBoardView)
   const hydrated = useStore((s) => s.hydrated)
@@ -60,7 +65,8 @@ export function Board() {
   const [focusedCard, setFocusedCard] = useState<Element | null>(null)
   const area = useRef<HTMLDivElement>(null)
   const listScroll = useRef<HTMLDivElement>(null)
-  const [measure, fits] = useFitsColumns()
+  const [measure, room] = usePanelRoom()
+  const fits = room !== 'narrow'
   const mobile = useIsMobile()
   const areaRef = useCallback((node: HTMLDivElement | null) => {
     area.current = node
@@ -93,6 +99,8 @@ export function Board() {
   // A list folds Finished, so the sessions awaiting review get a group of their own.
   const listed = layout === 'list' && !showArchived
   const review: BoardColumn = { key: 'review', label: groupLabel.review, cards: column('finished').cards.filter((card) => card.group === 'review') }
+  // Mark all complete offers only the member's own sessions; the group also lists other members'.
+  const markAllButton = review.cards.some((card) => card.run.member_id === self) && markAll.button
   const finished = showArchived
     ? { ...column('finished'), cards: archivedCards }
     : listed ? { ...column('finished'), cards: column('finished').cards.filter((card) => card.group !== 'review') } : column('finished')
@@ -159,7 +167,9 @@ export function Board() {
     const groups = (
       <>
         <Column column={column('needs-you')} merges={merges} placeholder={placeholder} agentNames={agentNames} listScroll={list} />
-        {listed && review.cards.length > 0 && <Column column={review} placeholder={placeholder} agentNames={agentNames} listScroll={list} />}
+        {listed && review.cards.length > 0 && (
+          <Column column={review} placeholder={placeholder} agentNames={agentNames} listScroll={list} actions={markAllButton} />
+        )}
         <Column column={column('working')} placeholder={placeholder} ownerHidden={ownerHidden} agentNames={agentNames} listScroll={list} />
         {(!listed || finished.cards.length > 0 || olderFinished.left > 0 || archivedCount > 0) && <Column
           column={finished}
@@ -172,6 +182,7 @@ export function Board() {
           listScroll={list}
           startsFolded={layout === 'list'}
           actions={!showArchived && <FinishedMenu />}
+          reviewAction={markAllButton}
           footer={
             <FinishedFooter
               archived={archivedCount}
@@ -211,7 +222,7 @@ export function Board() {
             {views.filter((choice) => fits || choice.value !== 'list').map(({ value, label, Icon }) => {
               // Short of room on a desktop only the chosen view keeps its word; a phone wraps the switch onto a row of its own.
               // The tooltip stays mounted and only empties: disabling it unwraps the tab, which drops keyboard focus.
-              const bare = !fits && !mobile && value !== tab
+              const bare = room !== 'wide' && !mobile && value !== tab
               return (
                 <Tooltip key={value} content={bare && label} disabled={mobile}>
                   <TabsTrigger value={value}>
@@ -238,25 +249,26 @@ export function Board() {
         <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
           {needsYou === 1 ? '1 needs you' : `${needsYou} need you`}
         </span>
+        {markAll.dialog}
       </div>
     </Tabs>
   )
 }
 
-/** Whether three columns fit the board's width; re-renders only when that flips. */
-function useFitsColumns(): [(node: HTMLDivElement | null) => void, boolean] {
+/** Whether the panel fits the board's three columns, and its toolbar every view's word too; re-renders only when that changes. */
+function usePanelRoom(): [(node: HTMLDivElement | null) => void, 'narrow' | 'columns' | 'wide'] {
   const [node, setNode] = useState<HTMLDivElement | null>(null)
-  const [fits, setFits] = useState(true)
+  const [room, setRoom] = useState<'narrow' | 'columns' | 'wide'>('wide')
   useLayoutEffect(() => {
     if (!node) return
-    // Zero until laid out, as in jsdom: assume the columns fit.
-    const measure = (width: number) => setFits(width === 0 || width >= boardMinWidth)
+    // Zero until laid out, as in jsdom: assume everything fits.
+    const measure = (width: number) => setRoom(width === 0 || width >= wordsMinWidth ? 'wide' : width >= boardMinWidth ? 'columns' : 'narrow')
     measure(node.getBoundingClientRect().width)
     const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width))
     observer.observe(node)
     return () => observer.disconnect()
   }, [node])
-  return [setNode, fits]
+  return [setNode, room]
 }
 
 function CardKeys({ card }: { card: Element }) {

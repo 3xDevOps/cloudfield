@@ -11,7 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { GitBranch, GitPullRequest, Hourglass, Lock, MessageSquare, Network } from '@/components/icons'
+import { CloudOff, GitBranch, GitPullRequest, Hourglass, Lock, MessageSquare, Network } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { cn, focusRingShown } from '@/lib/utils'
@@ -40,7 +40,7 @@ export function useCloseCheck(runID: string | null, outcome?: CloseOutcome): Run
   return check
 }
 
-const order: CloseWarningKind[] = ['pull_request', 'unmerged_work', 'messages', 'awaited', 'subsessions', 'protected']
+const order: CloseWarningKind[] = ['pull_request', 'unmerged_work', 'unpublished', 'messages', 'awaited', 'subsessions', 'protected']
 
 const icons: Record<CloseWarningKind, typeof Lock> = {
   pull_request: GitPullRequest,
@@ -49,6 +49,7 @@ const icons: Record<CloseWarningKind, typeof Lock> = {
   subsessions: Network,
   messages: MessageSquare,
   protected: Lock,
+  unpublished: CloudOff,
 }
 
 /** The height a confirmation without its own scrolling body gives the warnings, so its buttons stay in view. */
@@ -75,7 +76,7 @@ export function CloseWarnings({ check, run, onLeave, className }: { check: RunCl
 }
 
 /** Warning lines alone, for a list that shows each session's own warnings, such as the archive confirmation's kept sessions. */
-export function CloseWarningLines({ check, run, onLeave, subsessionsLead = 'Has running subsessions:' }: { check: RunCloseCheck; run: Run; onLeave: () => void; subsessionsLead?: string }) {
+export function CloseWarningLines({ check, run, onLeave, subsessionsLead = 'Has running subsessions:' }: { check: RunCloseCheck; run: Run | undefined; onLeave: () => void; subsessionsLead?: string }) {
   if (check.error) return <p className="break-words text-state-failed">Could not check: {check.error.message}</p>
   return (
     <ul className="flex flex-col gap-1.5 text-ui-sm text-muted">

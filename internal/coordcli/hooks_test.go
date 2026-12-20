@@ -303,7 +303,7 @@ func TestCommandHooksAnnounceUnchangedStateOnce(t *testing.T) {
 		t.Fatalf("SessionStart(resume) must carry the role card and no announced notice: %s", resumed)
 	}
 	compacted := hook("SessionStart", `{"hook_event_name":"SessionStart","source":"compact"}`)
-	for _, want := range []string{"role: interactive", "never report waiting", coordhooks.PeerRule, coordhooks.UntrustedRule, "aether-internal inbox", "overlapping edits"} {
+	for _, want := range []string{"role: interactive", "never report waiting", coordhooks.PeerLine, coordhooks.UntrustedRule, "aether-internal inbox", "overlapping edits"} {
 		if !strings.Contains(strings.ToLower(compacted), strings.ToLower(want)) {
 			t.Fatalf("SessionStart(compact) lacks %q: %s", want, compacted)
 		}

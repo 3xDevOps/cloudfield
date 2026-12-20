@@ -12,7 +12,8 @@ import (
 // holds what a carried session wrote only as the caller reads it through
 // carry.Reads (carryViewer), with the function that reads it.
 var readsSessionText = map[string]string{
-	protocol.MethodRunGet:                "runSnapshot: WireRun, Inputs; runGet: each pull request's title and head (Text, Head)",
+	protocol.MethodRunGet:                "runSnapshot: WireRun, Inputs; runGet: each pull request's title and head (Text, Head); lastInterruption: transcriptRefusal",
+	protocol.MethodRunConsole:            "runConsole: owner in person and transcriptRefusal",
 	protocol.MethodRunList:               "runSnapshot: WireRun, Inputs; listRuns: carrySearcher",
 	protocol.MethodRunArchive:            "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunClose:              "runSnapshot: WireRun, Inputs",
@@ -35,6 +36,7 @@ var readsSessionText = map[string]string{
 	protocol.MethodPRQueue:               "prQueue: prLine of each entry",
 	protocol.MethodRunChildren:           "runChildren: WireChild",
 	protocol.MethodRunCloseCheck:         "visibleRuns: Title",
+	protocol.MethodRunReviewFinished:     "finishedRow: Title; finishedWarnings: closeWarnings (visibleRuns, workWarnings) and Line",
 	protocol.MethodServerAwake:           "serverAwake: DomainRun, then its title or task",
 	protocol.MethodRunEvidenceGet:        "wirePackets: WirePacket",
 	protocol.MethodRunEvidenceList:       "wirePackets: WirePacket",

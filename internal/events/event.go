@@ -244,11 +244,13 @@ func (RunProtectedPayload) EventType() Type { return TypeRunProtected }
 
 func init() { registerPayload[RunProtectedPayload](TypeRunProtected) }
 
-// RunChildrenPayload is a run's own child-run setting ("", "on" or "off")
-// and whether it is a child detached from its parent.
+// RunChildrenPayload is a run's own child-run setting ("", "on" or "off"),
+// whether it is a child detached from its parent, and how many of its
+// subsessions are open (domain.Run.OpenSubsessions).
 type RunChildrenPayload struct {
-	Children string `json:"children,omitempty"`
-	Detached bool   `json:"detached,omitempty"`
+	Children        string `json:"children,omitempty"`
+	Detached        bool   `json:"detached,omitempty"`
+	OpenSubsessions int    `json:"open_subsessions"`
 }
 
 func (RunChildrenPayload) EventType() Type { return TypeRunChildren }

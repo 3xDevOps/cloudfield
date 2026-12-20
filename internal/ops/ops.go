@@ -203,6 +203,10 @@ type Op struct {
 	under *Op
 	// Methods are every RPC method the op may call; a call to another fails.
 	Methods []string
+	// ConnectorMethods are the methods it may call on the connector's
+	// surface alone, for the input connectorDoes describes there.
+	ConnectorMethods []string
+	connectorDoes    string
 	// Access marks an op the assistant offers only while the server's
 	// assistant-access option is on.
 	Access bool
@@ -390,6 +394,14 @@ func (o Op) calling(methods ...string) Op {
 	return o
 }
 
+// onConnector adds to the op on the connector's surface alone what does
+// says, calling methods.
+func (o Op) onConnector(does string, methods ...string) Op {
+	o.connectorDoes = does
+	o.ConnectorMethods = methods
+	return o
+}
+
 // enum limits the input property at path, dotted through objects and
 // array items, to values; an array property's items.
 func (o Op) enum(path string, values ...any) Op {
@@ -490,7 +502,7 @@ func (o Op) shape(c calls, schema *jsonschema.Schema) {
 // description is what s shows the model: the assistant's names the tier.
 func (o Op) description(s Surface) string {
 	if s == Connector {
-		return o.Does
+		return o.Does + o.connectorDoes
 	}
 	switch o.Tier {
 	case TierReversible:
@@ -568,7 +580,7 @@ func register(srv *mcp.Server, s Surface, ops []Op, call Call, long *LongCalls, 
 		}
 		declared := func(scope Scope) Call {
 			return func(ctx context.Context, method string, params, out any) error {
-				if !slices.Contains(o.Methods, method) {
+				if !slices.Contains(o.Methods, method) && (s != Connector || !slices.Contains(o.ConnectorMethods, method)) {
 					return &protocol.Error{Code: protocol.CodeInternal, Message: fmt.Sprintf("%s does not declare %s", o.Name, method)}
 				}
 				return call(context.WithValue(ctx, scopeKey{}, scope), method, params, out)

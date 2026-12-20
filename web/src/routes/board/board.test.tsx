@@ -196,6 +196,20 @@ describe('board columns', () => {
     expect(card.getAllByRole('button').map((button) => button.textContent)).toEqual(['wrapping up', 'Open'])
   })
 
+  it('offers Mark all complete only when the review group holds a session of the member', () => {
+    const ready = (id: string, member: string) =>
+      run({ id, task: id, member_id: member, status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' })
+    seed([ready('run_theirs', bob.id)])
+    const { unmount } = renderBoard()
+    expect(screen.getByText('run_theirs')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Mark all complete…' })).toBeNull()
+    unmount()
+
+    seed([ready('run_theirs', bob.id), ready('run_mine', alice.id)])
+    renderBoard()
+    expect(screen.getAllByRole('button', { name: 'Mark all complete…' }).length).toBeGreaterThan(0)
+  })
+
   it('adds the diff counts once a snapshot names them', () => {
     seed([working])
     useStore.getState().noteDiffSnapshot(working.id, {
@@ -337,6 +351,18 @@ describe('board columns', () => {
     expect(cardOf('still going').queryByRole('img', { name: 'Working' })).toBeNull()
     act(() => timeline('pause', 1))
     expect(cardOf('still going').getByRole('img', { name: 'Paused' })).toBeDefined()
+  })
+
+  it('counts the open subsessions of a success that waits for them once, in its state, beside their state dots', () => {
+    const lead = run({ id: 'run_lead', task: 'lead the checkout', status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready', open_subsessions: 2 })
+    seed([lead, ...['run_a', 'run_b'].map((id) => run({ id, task: `helper ${id}`, status: 'running', parent_run_id: lead.id }))])
+    renderBoard()
+    const card = cardOf('lead the checkout')
+
+    expect(column('Working').getByText('lead the checkout')).toBeDefined()
+    expect(card.getByText('Waiting for 2 subsessions')).toBeDefined()
+    expect(card.queryByText('2 subsessions')).toBeNull()
+    expect(card.getByRole('img', { name: '2 working' })).toBeDefined()
   })
 
   it('renders an overlap count on a card', () => {

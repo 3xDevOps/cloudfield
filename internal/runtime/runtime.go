@@ -25,6 +25,11 @@ type ID string
 // FindByCreationKey when no container carries the key.
 var ErrNotFound = errors.New("runtime: container not found")
 
+// ErrValuesChanged reports a VM that no longer holds the values of its
+// named variables as they were written when it was made: it starts no
+// process, now or at a later try.
+var ErrValuesChanged = errors.New("runtime: the VM's kept values changed")
+
 // ErrUnstartableImage reports a container that cannot start because of its
 // image, not its settings: an older image may still start.
 var ErrUnstartableImage = errors.New("runtime: the image cannot start a container")

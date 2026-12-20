@@ -24,10 +24,10 @@ const heads: Record<BoardColumn['key'], { tone: Tone; mark: Mark; empty: string 
 }
 
 /** Finished on the board, split so failures come first and the sessions to review before the rest. */
-function finishedGroups(cards: BoardCard[]): { label: string; repeats: string; cards: BoardCard[] }[] {
+function finishedGroups(cards: BoardCard[]): { label: string; repeats: string; review?: boolean; cards: BoardCard[] }[] {
   return [
     { label: 'Failed', repeats: stateLabel.failed, cards: cards.filter((card) => card.group !== 'review' && endedBadly(card.state)) },
-    { label: 'To review', repeats: stateLabel.ready, cards: cards.filter((card) => card.group === 'review') },
+    { label: 'To review', repeats: stateLabel.ready, review: true, cards: cards.filter((card) => card.group === 'review') },
     { label: 'Done', repeats: stateLabel.completed, cards: cards.filter((card) => card.group !== 'review' && !endedBadly(card.state)) },
   ].filter((group) => group.cards.length > 0)
 }
@@ -46,6 +46,7 @@ export function Column({
   startsFolded = false,
   archived = false,
   actions,
+  reviewAction,
   footer,
   unread = 0,
   merges = [],
@@ -61,6 +62,8 @@ export function Column({
   /** Finished shows the archived sessions instead. */
   archived?: boolean
   actions?: ReactNode
+  /** Beside the To review label of the board's Finished column. */
+  reviewAction?: ReactNode
   footer?: ReactNode
   /** Cards of this column the server has not been asked for: the head counts them, and `footer` reads them. */
   unread?: number
@@ -77,7 +80,16 @@ export function Column({
     : <RunCard card={entry} agentName={agentNames[entry.run.harness]} repeats={repeats} />
   const runs: CardEntry[] = !list && column.key === 'finished' && !archived
     ? finishedGroups(column.cards).flatMap((group) => [
-      { key: `label:${group.label}`, node: <p className="flex h-5 items-center gap-1.5 px-2 text-ui-xs text-icon-faint"><span>{group.label}</span><span className="tabular-nums">{group.cards.length}</span></p> },
+      {
+        key: `label:${group.label}`,
+        node: (
+          <div className="flex min-h-5 items-center gap-1.5 px-2 text-ui-xs text-icon-faint">
+            <span>{group.label}</span>
+            <span className="tabular-nums">{group.cards.length}</span>
+            {group.review && reviewAction && <div className="ml-auto flex">{reviewAction}</div>}
+          </div>
+        ),
+      },
       ...group.cards.map((entry) => ({ key: entry.run.id, node: card(entry, group.repeats) })),
     ])
     : column.cards.map((entry) => ({ key: entry.run.id, node: card(entry) }))
@@ -127,7 +139,7 @@ export function Column({
   if (list) {
     return (
       <section aria-label={column.label} className="flex min-w-0 flex-col">
-        <div className="flex h-9 shrink-0 items-center gap-0.5 pt-1">
+        <div className="flex h-9 shrink-0 items-center gap-0.5 pt-1 coarse:h-11">
           {heading}
           {actions && <div className="flex shrink-0">{actions}</div>}
         </div>
@@ -143,7 +155,7 @@ export function Column({
         folded ? 'w-10.5 flex-none items-center self-stretch' : 'max-h-full flex-1 basis-0',
       )}
     >
-      <div className={cn('flex shrink-0 items-center gap-0.5 pl-0.5', folded ? 'flex-col py-0.5' : 'h-8.5')}>
+      <div className={cn('flex shrink-0 items-center gap-0.5 pl-0.5', folded ? 'flex-col py-0.5' : 'h-8.5 coarse:h-11')}>
         {heading}
         {actions && !folded && <div className="flex shrink-0">{actions}</div>}
       </div>

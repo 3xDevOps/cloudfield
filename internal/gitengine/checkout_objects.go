@@ -155,6 +155,12 @@ func (e *Engine) checkoutReader(ctx context.Context, run domain.RunID, checkout 
 	check := e.objectCheckOf(run)
 	copies := objectCopies{reserve: e.reserveCopy(dst), check: check, locked: holdsEngineLocks(ctx), aside: map[string]bool{}}
 	link := func() error {
+		if short := check.short; short != nil && !copies.locked {
+			if short.unchanged(objects) {
+				return fmt.Errorf("gitengine: read checkout objects/%s: %w", short.id[:2], short.err)
+			}
+			check.short = nil
+		}
 		linkErr := linkCheckoutObjects(ctx, objects, dst, &copies)
 		if linkErr != nil && !errors.Is(linkErr, errPacksUnchecked) && !errors.Is(linkErr, context.DeadlineExceeded) {
 			return linkErr

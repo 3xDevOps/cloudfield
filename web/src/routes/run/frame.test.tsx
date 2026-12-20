@@ -1348,20 +1348,20 @@ describe('run details', () => {
     expect(facts.getByText('Sandbox size').nextElementSibling?.textContent).toBe('3.0 GB of its 32.0 GB limitdata disk with /tmp 3.0 GBmeasured now')
   })
 
-  it('says once why a session removed at its disk limit needs you, and puts Resume on that card on a phone, where the sheet covers the header', async () => {
-    const reached = '33.1 GB of 32.0 GB'
-    const removed = { status: 'needs-attention', state: 'needs-you', reason: `disk limit: ${reached}`, sandbox: { state: 'none', error: reached, released_for: 'disk' } } as const
+  it('says once why a session an older server parked at its disk limit needs you, and puts Resume on that card on a phone, where the sheet covers the header', async () => {
+    const reason = 'disk limit: 33.1 GB of 32.0 GB'
+    const parked = { status: 'needs-attention', state: 'needs-you', reason, sandbox: { state: 'none', released_at: '2026-08-14T10:30:00Z' } } as const
     useStore.setState({ info: { ...serverInfo, features: ['sandbox'] } })
     vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
-    const card = (panel: ReturnType<typeof within>) => within(within(panel.getByRole('region', { name: 'Needs you' })).getByText(`Sandbox removed at its disk limit: ${reached}`).closest('[data-slot=request-card]') as HTMLElement)
-    const desktop = open(removed)
+    const card = (panel: ReturnType<typeof within>) => within(within(panel.getByRole('region', { name: 'Needs you' })).getByText(reason).closest('[data-slot=request-card]') as HTMLElement)
+    const desktop = open(parked)
     let panel = await details()
     expect(within(panel.getByRole('region', { name: 'Details' })).queryByText('Last reason')).toBeNull()
     expect(card(panel).queryByRole('button', { name: 'Resume' }), "the header's Resume is in view").toBeNull()
     desktop.unmount()
 
     atViewport(390, { pointer: 'coarse' })
-    open(removed)
+    open(parked)
     fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
     fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Session details' }))
     panel = within(await screen.findByRole('dialog', { name: 'Session details' }))

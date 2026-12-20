@@ -75,6 +75,43 @@ func TestOperatorManagedSuperAdmin(t *testing.T) {
 	}
 }
 
+func TestOperatorBootCeilingsOnLaunch(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte(`{"seq":1,"team_id":"tabcdefghijkl","operator-owns":true,"compute":"active","limits":{"vcpus":2},"settings":{"boot_vcpus":4,"boot_memory_bytes":17179869184}}`)
+	if err := os.WriteFile(filepath.Join(dir, "operator.last.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := operator.Open(filepath.Join(dir, "missing"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := newTestEnv(t, func(c *Config) {
+		c.Operator = policy
+		c.SessionVMs = true
+		c.RunLimits = domain.RunLimits{CPUs: 8, MemoryBytes: 8 << 30, Pids: 4096}
+	})
+	asSuperAdmin(t, env)
+	env.runs.admitInto = env.store
+	e := waitEnv{env, t}
+	var got protocol.ServerRunLimits
+	if err := controlClient(t, env).Call(protocol.MethodServerRunLimits, struct{}{}, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := protocol.RunLimits{CPUs: 2, MemoryBytes: 16 << 30, Pids: 4096}
+	if got.Effective != want || got.Default != want {
+		t.Fatalf("reported %+v, want %+v", got, want)
+	}
+	asked := protocol.RunLimits{CPUs: 8, MemoryBytes: 24 << 30}
+	res, perr := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "build", Limits: &asked})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	want.Pids = 0
+	if res.Limits == nil || *res.Limits != want || res.LimitsAsked == nil || *res.LimitsAsked != asked {
+		t.Fatalf("given %+v, asked %+v", res.Limits, res.LimitsAsked)
+	}
+}
+
 func TestOperatorCeilingForSuperAdmin(t *testing.T) {
 	dir := t.TempDir()
 	data := []byte(`{"team_id":"tabcdefghijkl","operator-owns":false,"compute":"active","seq":1,"limits":{"vcpus":2,"memory_bytes":2147483648}}`)

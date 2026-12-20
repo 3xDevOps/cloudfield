@@ -244,6 +244,15 @@ func (s *Service) stillDue(ctx context.Context, n *store.WatchNotification, pref
 	} else if off {
 		return w, protocol.WatchStatusSkipped, errAssistantOff.Error(), nil
 	}
+	if n.Condition == protocol.WatchFinished && strings.HasPrefix(n.Key, "reported|") && w.TargetKind == protocol.WatchTargetRun {
+		run, rerr := s.store.GetRun(ctx, w.RunID)
+		if rerr != nil && !errors.Is(rerr, store.ErrNotFound) {
+			return nil, "", "", rerr
+		}
+		if rerr == nil && run.OpenSubsessions > 0 {
+			return w, protocol.WatchStatusCleared, resolvedBeforePush, nil
+		}
+	}
 	if n.Condition != protocol.WatchNeedsYou {
 		return w, "", "", nil
 	}

@@ -50,6 +50,19 @@ describe('discard dialog', () => {
     expect(toast.success).toHaveBeenCalledWith('Discarded the kept checkout')
   })
 
+  it('reads Discard as unavailable while it runs', async () => {
+    const discarded = Promise.withResolvers<Record<string, never>>()
+    vi.mocked(api.runGet).mockResolvedValueOnce(run({ id: 'run_1', status: 'abandoned', publish_refusals: [stash] }))
+    vi.mocked(api.runDiscard).mockReturnValueOnce(discarded.promise)
+    render(<DiscardDialog />)
+    await screen.findByRole('list', { name: 'What discarding deletes' })
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    const discard = screen.getByRole('button', { name: 'Discard' })
+    expect(discard.getAttribute('aria-busy')).toBe('true')
+    expect(discard.getAttribute('aria-disabled')).toBe('true')
+    await act(async () => discarded.resolve({}))
+  })
+
   it('keeps the dialog and shows the server’s refusal', async () => {
     vi.mocked(api.runGet).mockResolvedValueOnce(run({ id: 'run_1', status: 'abandoned', publish_refusals: [stash] }))
     vi.mocked(api.runDiscard).mockRejectedValueOnce(new Error('session run_1 has a sandbox; discard its kept checkout once it is gone'))

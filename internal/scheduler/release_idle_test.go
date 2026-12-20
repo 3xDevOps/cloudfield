@@ -464,68 +464,47 @@ func TestAnEndDuringAReleaseWritesItsStatus(t *testing.T) {
 	}
 }
 
-// A close or a kill that lands once a release, idle or at the disk limit,
-// removed the sandbox, while its job still finishes, ends the session after
-// that job.
+// A close or a kill that lands once a release removed the sandbox, while
+// its job still finishes, ends the session after that job.
 func TestAnEndAsAReleaseFinishesEndsTheSession(t *testing.T) {
 	t.Parallel()
-	releases := map[string]func(*testing.T) (*testEnv, func(domain.RunID)){
-		"idle": func(t *testing.T) (*testEnv, func(domain.RunID)) {
-			e := releaseEnv(t)
-			return e, func(run domain.RunID) {
-				e.unused(run)
-				e.releasePasses(t, run)
-			}
-		},
-		"disk": func(t *testing.T) (*testEnv, func(domain.RunID)) {
-			e, sizes, _, _ := diskEnv(t)
-			return e, func(run domain.RunID) {
-				sizes.set(run, 5*gib)
-				e.sched.guardVMDisks(t.Context())
-				sizes.set(run, 10*gib+1)
-				e.sched.guardVMDisks(t.Context())
-			}
-		},
-	}
-	ends := map[string]func(*testEnv, domain.RunID) error{
+	for name, end := range map[string]func(*testEnv, domain.RunID) error{
 		"close": func(e *testEnv, run domain.RunID) error {
 			return e.sched.CloseRun(t.Context(), run, e.member.ID, domain.RunMerged)
 		},
 		"kill": func(e *testEnv, run domain.RunID) error { return e.sched.Kill(t.Context(), run, e.member.ID) },
-	}
-	for kind, begin := range releases {
-		for name, end := range ends {
-			t.Run(kind+" "+name, func(t *testing.T) {
-				t.Parallel()
-				e, startRelease := begin(t)
-				run := e.idleSession(t)
-				entry := e.entryOf(run.ID)
-				saving, release := e.holdCommits()
-				startRelease(run.ID)
-				<-saving
-				entry.branchMu.Lock()
-				release()
-				state := func(want func(*supervised) bool) func() bool {
-					return func() bool {
-						e.sched.mu.Lock()
-						defer e.sched.mu.Unlock()
-						return want(entry)
-					}
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := releaseEnv(t)
+			run := e.idleSession(t)
+			entry := e.entryOf(run.ID)
+			saving, release := e.holdCommits()
+			e.unused(run.ID)
+			e.releasePasses(t, run.ID)
+			<-saving
+			entry.branchMu.Lock()
+			release()
+			state := func(want func(*supervised) bool) func() bool {
+				return func() bool {
+					e.sched.mu.Lock()
+					defer e.sched.mu.Unlock()
+					return want(entry)
 				}
-				waitFor(t, "the release to remove the sandbox", state(func(s *supervised) bool { return s.gone && s.end == nil && s.endDone != nil }))
-				ended := make(chan error, 1)
-				go func() { ended <- end(e, run.ID) }()
-				waitFor(t, "the end to be recorded", state(func(s *supervised) bool { return s.end != nil }))
-				entry.branchMu.Unlock()
-				if err := <-ended; err != nil {
-					t.Fatalf("%s as the release finished: %v", name, err)
-				}
-				e.waitEnded(t, run.ID)
-				if row := e.waitTerminal(t, run.ID); row.SandboxReleasedAt == nil {
-					t.Fatalf("row after the end = %+v; want it ended with no sandbox", row)
-				}
-			})
-		}
+			}
+			waitFor(t, "the release to remove the sandbox", state(func(s *supervised) bool { return s.gone && s.end == nil && s.endDone != nil }))
+			ended := make(chan error, 1)
+			go func() { ended <- end(e, run.ID) }()
+			waitFor(t, "the end to be recorded", state(func(s *supervised) bool { return s.end != nil }))
+			entry.branchMu.Unlock()
+			if err := <-ended; err != nil {
+				t.Fatalf("%s as the release finished: %v", name, err)
+			}
+			e.waitEnded(t, run.ID)
+			if row := e.waitTerminal(t, run.ID); row.SandboxReleasedAt == nil {
+				t.Fatalf("row after the end = %+v; want it ended with no sandbox", row)
+			}
+		})
 	}
 }
 
@@ -775,6 +754,24 @@ func TestIdleReleaseWhileAnEndRetries(t *testing.T) {
 	}
 }
 
+func TestTimedReleaseLogsAParkRecordedDuringProof(t *testing.T) {
+	logs := captureLog(t)
+	e := releaseEnv(t)
+	run := e.idleSession(t)
+	s := e.sched
+	s.mu.Lock()
+	entry := s.runs[run.ID]
+	entry.end = &endIntent{
+		Kind: endKindReleasing, Step: protocol.SandboxStepRemove,
+		Timed: &timedIntent{Rule: timedFinished}, Park: &parkRequest{At: time.Now().UTC()},
+	}
+	s.mu.Unlock()
+	if done, _ := s.releaseDone(t.Context(), entry, run, releaseResult{began: time.Now(), removed: true, saved: true}); !done {
+		t.Fatal("release did not complete")
+	}
+	checkActionLog(t, logs, run.ID, "scheduler: timed release done", "rule=finished", "kept=true")
+}
+
 func TestParkedReleaseReportsItsProgress(t *testing.T) {
 	t.Parallel()
 	e := releaseEnv(t)
@@ -798,11 +795,100 @@ func TestParkedReleaseReportsItsProgress(t *testing.T) {
 	if state.State != protocol.SandboxReleasing || state.RetryAt != retry.Format(time.RFC3339) || state.Error == "" || strings.Contains(state.Error, detail) {
 		t.Errorf("release progress: %+v", state)
 	}
-	if done, _ := s.releaseDone(t.Context(), entry, run, false, 0); !done {
+	if done, _ := s.releaseDone(t.Context(), entry, run, releaseResult{began: time.Now(), removed: true, saved: true}); !done {
 		t.Fatal("release did not complete")
 	}
 	msg := releasedNote(t, sub, run.ID).Payload.(events.TimelinePayload).Message
 	if want := releasedAskedNote + "The session stays open." + releasedResumeNote; msg != want {
 		t.Errorf("release note %q, want %q", msg, want)
 	}
+}
+
+func TestCapturedReleaseReportsTheSessionStaysOpen(t *testing.T) {
+	t.Parallel()
+	e := releaseEnv(t)
+	run := e.idleSession(t)
+	sub := e.subscribe(t)
+	s := e.sched
+	s.mu.Lock()
+	entry := s.runs[run.ID]
+	entry.end = &endIntent{
+		Kind: endKindReleasing, Step: protocol.SandboxStepRemove, Actor: e.member.ID,
+		Captured: &capturedRelease{Wake: 1},
+	}
+	s.mu.Unlock()
+	if done, _ := s.releaseDone(t.Context(), entry, run, releaseResult{began: time.Now(), removed: true, saved: true}); !done {
+		t.Fatal("release did not complete")
+	}
+	msg := releasedNote(t, sub, run.ID).Payload.(events.TimelinePayload).Message
+	if want := releasedAskedNote + "The session stays open." + releasedResumeNote; msg != want {
+		t.Errorf("release note %q, want %q", msg, want)
+	}
+}
+
+// A supervision started for a sandbox that a release has since taken away
+// ends without recording an end, so the session stays open.
+func TestASupervisionStartedBeforeAReleaseLeavesTheSessionOpen(t *testing.T) {
+	t.Parallel()
+	e := releaseEnv(t)
+	run := e.idleSession(t)
+	entry := e.entryOf(run.ID)
+	e.sched.mu.Lock()
+	cid, gen := entry.containerID, entry.sleepGen
+	e.sched.wg.Add(1)
+	e.sched.mu.Unlock()
+
+	if err := e.sched.Release(t.Context(), run.ID, e.member.ID); err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	e.waitReleased(t, run.ID)
+	e.sched.superviseWait(entry, cid, gen)
+
+	if row, err := e.db.GetRun(t.Context(), run.ID); err != nil || row.Status != domain.RunNeedsAttention {
+		t.Fatalf("row %+v, %v; want the session open", row, err)
+	}
+}
+
+// A sleep the sweep chose before a release, which runs once the release is
+// done, starts no wait on the missing sandbox, so the session stays open and
+// the sandbox a Resume builds has its exit recorded.
+func TestASleepAfterAReleaseStartsNoWaitOnTheMissingSandbox(t *testing.T) {
+	t.Parallel()
+	e := releaseEnv(t)
+	ctx := t.Context()
+	run := e.idleSession(t)
+	entry := e.entryOf(run.ID)
+
+	if err := e.sched.Release(ctx, run.ID, e.member.ID); err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	e.waitReleased(t, run.ID)
+	// As Docker, which refuses an empty container id.
+	e.rt.mu.Lock()
+	e.rt.execHandler = func(runtime.ID, []string) (int, string, error) {
+		return 0, "", errors.New("invalid container name or ID: value is empty")
+	}
+	e.rt.mu.Unlock()
+	if err := e.sched.sleepLive(ctx, entry); !errors.Is(err, errStayAwake) {
+		t.Fatalf("sleep after the release = %v; want %v", err, errStayAwake)
+	}
+	e.rt.mu.Lock()
+	e.rt.execHandler = nil
+	e.rt.mu.Unlock()
+
+	e.sched.mu.Lock()
+	claimed := entry.waitStarted
+	e.sched.mu.Unlock()
+	if claimed {
+		t.Fatal("the sleep started a wait on the released sandbox")
+	}
+	if row, err := e.db.GetRun(ctx, run.ID); err != nil || row.Status != domain.RunNeedsAttention {
+		t.Fatalf("row %+v, %v; want the session open", row, err)
+	}
+	if err := e.sched.Resume(ctx, run.ID, e.member.ID); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	waitAwake(t, e.sched, run.ID)
+	e.rt.byName(string(run.ID)).exitNow(42)
+	e.waitStoreStatus(t, run.ID, domain.RunFailed)
 }

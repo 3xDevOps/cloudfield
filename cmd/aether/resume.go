@@ -113,19 +113,17 @@ func resumeRun(c *protocol.Client, w io.Writer, p protocol.RunResumeParams) erro
 			return err
 		}
 	}
-	if said, err := printSandbox(w, r, true); said || err != nil {
+	if said, err := printSandbox(w, r); said || err != nil {
 		return err
 	}
 	return printConversation(w, r, true)
 }
 
 // printSandbox says that r's sandbox is starting, that one starts after the
-// release under way, or why it has none and how to start one: a removal at
-// its disk limit or a failed start. resumed is true right after a person's
-// Resume, which a removal at the disk limit under way then answers. said is
-// false for a sandbox that is up or asleep, and for a paused session that
-// has none.
-func printSandbox(w io.Writer, r protocol.Run, resumed bool) (said bool, err error) {
+// release under way, or why its last start failed and how to try again.
+// said is false for a sandbox that is up or asleep, and for a paused
+// session that has none.
+func printSandbox(w io.Writer, r protocol.Run) (said bool, err error) {
 	switch s := r.Sandbox; {
 	case s == nil:
 		return false, nil
@@ -138,17 +136,8 @@ func printSandbox(w io.Writer, r protocol.Run, resumed bool) (said bool, err err
 		}
 		_, err = fmt.Fprintln(w, line+"; a message sent now is delivered once it is up")
 		return true, err
-	case s.State == protocol.SandboxReleasing && s.ReleasedFor == protocol.ReleasedForDisk && resumed:
-		_, err = fmt.Fprintln(w, "its sandbox is being removed at its disk limit, and a new one starts once that is done; a message sent now is delivered once it is up")
-		return true, err
-	case s.State == protocol.SandboxReleasing && s.ReleasedFor == protocol.ReleasedForDisk:
-		_, err = fmt.Fprintf(w, named("its sandbox is being removed at its disk limit; a message sent now waits until a person resumes the session\n  cloudfield resume %s    # starts a new sandbox once that is done\n"), r.ID)
-		return true, err
 	case s.State == protocol.SandboxReleasing:
 		_, err = fmt.Fprintln(w, "its sandbox is being released, and a new one starts once that is done; a message sent now is delivered once it is up")
-		return true, err
-	case s.ReleasedFor == protocol.ReleasedForDisk:
-		_, err = fmt.Fprintf(w, named("its sandbox was removed at its disk limit: %s\n  cloudfield resume %s    # starts a new sandbox\n"), printable(s.Error), r.ID)
 		return true, err
 	case s.Error != "":
 		_, err = fmt.Fprintf(w, named("its sandbox did not start: %s\n  cloudfield resume %s    # starts a new sandbox\n"), printable(s.Error), r.ID)

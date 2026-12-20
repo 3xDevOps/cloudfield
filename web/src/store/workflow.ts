@@ -145,7 +145,7 @@ function agentNode(agent: Subagent): Omit<WorkflowNode, 'parentId' | 'children'>
       kind: agent.workflow ? 'workflow' : 'agent',
       state,
       label: agentLabel(agent),
-      detail: [detail, workSummary([...tools.values()])].filter(Boolean).join(' · ') || undefined,
+      detail: [detail, workSummary([...tools.values()])].filter(Boolean).join(' / ') || undefined,
       startedAt: agent.startedAt,
       endedAt: state === 'working' || state === 'running' ? undefined : agent.settledAt,
       agentId: agent.id,

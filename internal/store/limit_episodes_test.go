@@ -70,11 +70,40 @@ func TestQuietMailIsUnreadAndNotOwed(t *testing.T) {
 	if err = db.AppendRunMessage(ctx, loud, 100); err != nil {
 		t.Fatal(err)
 	}
-	quietIDs, err := db.ListQuietRunMessageIDs(ctx, []string{quiet.ID, loud.ID})
+	quietIDs, err := db.ListQuietRunMessageIDs(ctx, []string{quiet.ID, loud.ID}, false)
 	if _, ok := quietIDs[quiet.ID]; err != nil || len(quietIDs) != 1 || !ok {
 		t.Fatalf("the quiet of both messages = %v, %v, want only the quiet message", quietIDs, err)
 	}
 	if owed, err = db.OldestOwedMail(ctx, run.ID, time.Time{}); err != nil || owed == nil || owed.Body != "a wake" || owed.Unread != 1 {
 		t.Fatalf("owed mail = %+v, %v, want the other message alone", owed, err)
+	}
+}
+
+// A subsession's quiet mail to its parent starts no turn only while the
+// parent's success stands, and a parent whose success does not stand is
+// owed a wake for it. The run's own quiet notice stays quiet either way.
+func TestASubsessionsQuietMailWaitsOnlyForAStandingSuccess(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	workspace := mustCreateWorkspace(t, db)
+	member := mustCreateMember(t, db)
+	lead := mustCreateRun(t, db, workspace.ID, member.ID, domain.RunNeedsAttention)
+	sub := mustCreateRun(t, db, workspace.ID, member.ID, domain.RunCompleted)
+	own := &RunMessage{WorkspaceID: workspace.ID, FromRun: lead.ID, ToRun: lead.ID, Body: "a limit notice", IdempotencyKey: "limit:1", Quiet: true}
+	ended := &RunMessage{WorkspaceID: workspace.ID, FromRun: sub.ID, ToRun: lead.ID, Body: "Subsession ended", IdempotencyKey: "child-ended:1", Quiet: true}
+	for _, m := range []*RunMessage{own, ended} {
+		if err := db.AppendRunMessage(ctx, m, 100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, stands := range []bool{true, false} {
+		quiet, err := db.ListQuietRunMessageIDs(ctx, []string{own.ID, ended.ID}, stands)
+		_, endQuiet := quiet[ended.ID]
+		if _, ownQuiet := quiet[own.ID]; err != nil || !ownQuiet || endQuiet != stands {
+			t.Fatalf("quiet with the success standing %t = %v, %v; want the own notice, and the end notice only while it stands", stands, quiet, err)
+		}
+	}
+	if owed, err := db.OldestOwedMail(ctx, lead.ID, time.Time{}); err != nil || owed == nil || owed.Body != "Subsession ended" || owed.Unread != 1 {
+		t.Fatalf("owed mail = %+v, %v; want the end notice alone", owed, err)
 	}
 }

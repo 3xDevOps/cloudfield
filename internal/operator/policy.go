@@ -20,14 +20,10 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
 )
 
-type Limits struct {
-	AwakeSessions int   `json:"awake_sessions,omitempty"`
-	VCPUs         int   `json:"vcpus,omitempty"`
-	MemoryBytes   int64 `json:"memory_bytes,omitempty"`
-	DiskBytes     int64 `json:"disk_bytes,omitempty"`
-}
+type Limits = limitsv1.Limits
 
 type SubscriptionLogins struct {
 	Claude string `json:"claude,omitempty"`
@@ -82,6 +78,8 @@ type Snapshot struct {
 type Policy struct {
 	Verified     func() (Limits, bool)
 	VerifiedHold func() (paused, unsupported bool)
+	signed       *SignedLimits
+	reloadSigned func() error
 	current      atomic.Pointer[Snapshot]
 	path, cache  string
 }
@@ -123,11 +121,26 @@ func (p *Policy) lookup(v Snapshot, local Limits) Limits {
 
 type Status struct {
 	Snapshot
-	Limits Limits `json:"limits"`
+	Limits      Limits `json:"limits"`
+	SignedSeq   uint64 `json:"signed_seq,omitempty"`
+	Stale       bool   `json:"stale,omitempty"`
+	Unsupported bool   `json:"unsupported,omitempty"`
 }
 
 func (p *Policy) Status() Status {
 	v := p.Current()
+	if p != nil && p.signed != nil {
+		p.signed.mu.RLock()
+		doc := p.signed.current
+		p.signed.mu.RUnlock()
+		if doc.Seq != 0 {
+			v.TeamID = doc.TeamID
+			if doc.Hold != nil && doc.MinReader <= limitsv1.Version {
+				v.Compute, v.ReasonCode = "paused", doc.Hold.ReasonCode
+			}
+			return Status{Snapshot: v, Limits: doc.Limits, SignedSeq: doc.Seq, Stale: doc.Stale(time.Now()), Unsupported: doc.MinReader > limitsv1.Version}
+		}
+	}
 	return Status{Snapshot: v, Limits: p.lookup(v, Limits{})}
 }
 
@@ -139,16 +152,7 @@ func (p *Policy) Boot() (int, int64) {
 // ClampRun caps an explicit request or a resolved boot size. An omitted
 // field must still inherit the local default when it is smaller.
 func (p *Policy) ClampRun(l domain.RunLimits) domain.RunLimits {
-	current := p.Status()
-	cpu := ceiling(current.Settings.BootVCPUs, current.Limits.VCPUs)
-	memory := ceiling(current.Settings.BootMemoryBytes, current.Limits.MemoryBytes)
-	if cpu > 0 {
-		l.CPUs = min(l.CPUs, float64(cpu))
-	}
-	if memory > 0 {
-		l.MemoryBytes = min(l.MemoryBytes, memory)
-	}
-	return l
+	return p.SessionBoot(false).Clamp(l)
 }
 
 func (p *Policy) holds() (bool, bool) {
@@ -313,6 +317,17 @@ func Open(path, dataDir string) (*Policy, error) {
 // Reload has a single writer. Readers see the new generation only
 // after both the audit entries and the recovery copy are durable.
 func (p *Policy) Reload(audit func(string, string) error) error {
+	var signedErr error
+	if p.reloadSigned != nil {
+		signedErr = p.reloadSigned()
+	}
+	if p.path == "" {
+		return signedErr
+	}
+	return errors.Join(signedErr, p.reloadFile(audit))
+}
+
+func (p *Policy) reloadFile(audit func(string, string) error) error {
 	f, err := os.OpenFile(p.path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err
@@ -344,7 +359,7 @@ func (p *Policy) apply(data []byte, audit func(string, string) error) error {
 	if v.Digest == old.Digest {
 		return nil
 	}
-	if old.Seq > 0 && v.TeamID != old.TeamID {
+	if old.Seq > 0 && v.TeamID != old.TeamID || p.signed != nil && v.TeamID != p.signed.team {
 		return errors.New("team_id changed")
 	}
 	if v.Seq <= old.Seq {

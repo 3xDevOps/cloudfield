@@ -22,7 +22,7 @@ tray the shell draws nothing of its own.
    name); at the trailing end the model pill (agent logo, model, effort in `text-icon-faint`), the context ring with its
    percentage, Dictate, the send slot. The pills are ghost buttons that open popovers; the model popover has search, a
    check on the pick, and effort as a segmented control. A row that does not fit wraps its leading tools above the
-   trailing ones, never the send slot.
+   trailing ones, then the model pill and the context ring above Dictate, never the send slot.
 4. Tray: a 36px strip in the shell under the box: the session's working branch in code font with Copy (never under
    96px), To-dos `n of m` with the current one in `text-text`, subagents, and at the trailing end the changed files
    with `+a -d`, then Review, which keep their whole width while the branch and the to-do truncate. An item is a 26px
@@ -45,6 +45,13 @@ tray the shell draws nothing of its own.
   beside Interrupt).
 - Errors: a refused send, option or upload shows the exact error as a failed [callout](surfaces.md#banners-and-callouts) above the box,
   with Dismiss; a refused resume is a callout row titled "Resume failed".
+- Dictate: a ghost mic icon button. Starting, finishing and transcribing, it is a Small `secondary` button holding a
+  spinner and the word (Starting mic…, Transcribing…). Recording, it is a toggle that is on: `bg-selection`, a 12px
+  stop square, a seven-bar level meter that follows the microphone and the elapsed time in `tabular-nums`, with Cancel
+  dictation (`Esc`) as a 24px ghost icon button before it. Both keep a 112px minimum width, so the row does not jump
+  between states, and the word always shows whole: a row too narrow for it wraps (in the Assistant's box, Dictate moves
+  above Stop and Send). A failure is a failed callout above the box with the real error and Dismiss; an empty result
+  ("No speech was recognized.") is a neutral one. Words heard so far show greyed in the box until the recording ends.
 - Suggestions: `/` and `@` open a list 8px above the box (`bg-raised`, `rounded-panel`, `shadow-overlay`), headed
   Commands or Files in `text-eyebrow`. Rows are 32px: a 14px icon in `text-icon-faint`, the command, or the file or
   folder name within the typed folder, in `text-ui-sm` code in `text-text`, its description in `text-muted`; the picked
@@ -105,6 +112,14 @@ work folded; only blocks that arrive later play the entrance ([motion.md](motion
   `text-ui-sm` line of progress, and Open when the card opens the agent beside the chat. A workflow's agent rows use
   the same lines without the card ([Trace](screens.md#trace)). Several in a row are 6px apart under one summary line.
   Notes from Cloudfield itself are `text-icon-faint`, with Show to open their text in a well.
+- Agent mail, a message, question, reply or report between two sessions, is a row on a 24px gutter: an
+  [icon tile](surfaces.md#icon-tiles-and-wells) with the kind's icon (MessageSquare, CircleHelp, Reply,
+  ClipboardCheck); "From → To" with each session's name in `text-ui` 500 as a quiet button that opens it; at the
+  trailing end the kind, the delivery word (Sent, Delivered, Acknowledged) and the age in `text-ui-sm` `text-muted`,
+  joined by " / ", which move under the names when the line is too narrow for both, and always on a phone. The
+  body is `text-ui` `text-text`, three lines until Show more. A report adds Outcome, Summary and Next as label and
+  value rows, and Full report (2.0 KB) opens a [code well](surfaces.md#icon-tiles-and-wells) with Copy; a failed read
+  is a failed callout with Retry. The same row shows in the thread, in Details and in Activity.
 - Event rows say what happened, inline in the log ("The turn stopped / usage limit reached"): one sentence in
   `text-ui-sm` `text-muted`, at least 28px, after a 14px icon or mark. The part after " / " takes its meaning's colour:
   a failure's reason `--state-failed`, "waiting for you" `--state-needs-you`, a settled answer `text-icon-faint`.
@@ -121,7 +136,9 @@ expanded where the request is what the view is about (Home's preview panel, the 
   head's trailing end. In the dock the scrolling box carries the ring, so it stays whole while a long card scrolls.
 - A deadline's 2px bar runs along the card's top edge.
 - Head, padding 14px: a 32px tile with the agent's logo; the request as a sentence ("Claude Code wants to run a
-  command") in `text-ui`, key words at 500; the tool under it in `text-ui-sm` `text-icon-faint`; a pager ("‹ 1 of 2 ›")
+  command") in `text-ui`, key words at 500; for an attached subsession, "Subsession of" and a link to its lead in
+  `text-ui-sm` `text-muted` directly under the title (`lineage`), outside the agent's words; the tool under it in
+  `text-ui-sm` `text-icon-faint`; a pager ("‹ 1 of 2 ›")
   at the trailing end when more wait.
 - Then the agent's reason in plain `text-ui-sm` `text-muted` aligned with the title (no quote bar), and the exact
   command or path in a 38px [code well](surfaces.md#icon-tiles-and-wells) with Copy, `$` before the command. Files,

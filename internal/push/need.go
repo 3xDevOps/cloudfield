@@ -274,8 +274,8 @@ func finishedOf(run *domain.Run) *need {
 		return nil
 	}
 	n := &need{key: "finished:" + run.NeedKey(), body: finishedBody, urgency: urgencyNormal}
-	if run.ReviewChangedAt != nil {
-		n.since = *run.ReviewChangedAt
+	if at := run.ReviewSince(); at != nil {
+		n.since = *at
 	}
 	return n
 }

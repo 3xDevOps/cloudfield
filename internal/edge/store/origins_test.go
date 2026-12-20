@@ -41,7 +41,7 @@ func countRows(t *testing.T, s *Store, table string) int {
 
 // TestMigrationFromVersion1 migrates a database with an account, a
 // device, a session and a claimed server: the rows stay, their new
-// columns are empty, and an older binary still runs on the result.
+// columns are empty, and the old binary can use the backup.
 func TestMigrationFromVersion1(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "edge.db")
@@ -59,8 +59,8 @@ func TestMigrationFromVersion1(t *testing.T) {
 	closeStore(t, old)
 
 	s := openSteps(t, path, migrations)
-	if got, err := ReadSchema(path); err != nil || got != (Schema{Version: SchemaVersion(), CompatFloor: 1}) {
-		t.Fatalf("schema = %+v, %v; want version %d at floor 1", got, err, SchemaVersion())
+	if got, err := ReadSchema(path); err != nil || got != (Schema{Version: SchemaVersion(), CompatFloor: CompatFloor()}) {
+		t.Fatalf("schema = %+v, %v; want version %d at floor %d", got, err, SchemaVersion(), CompatFloor())
 	}
 	if names := backupsIn(t, dir); len(names) != 1 || !strings.HasPrefix(names[0], fmt.Sprintf("edge-v1-v%d-", SchemaVersion())) {
 		t.Fatalf("backups = %v, want one taken before migrating 1 to %d", names, SchemaVersion())
@@ -82,7 +82,11 @@ func TestMigrationFromVersion1(t *testing.T) {
 	}
 	closeStore(t, s)
 
-	older := openSteps(t, path, migrations[:1])
+	if old, err := open(path, migrations[:5]); err == nil {
+		closeStore(t, old)
+		t.Fatal("schema 5 opened the migrated database")
+	}
+	older := openSteps(t, filepath.Join(dir, BackupDir, backupsIn(t, dir)[0]), migrations[:1])
 	defer closeStore(t, older)
 	if _, err := older.db.Exec(`DELETE FROM servers WHERE id = ?`, serverA); err != nil {
 		t.Fatalf("the older binary deleting a server: %v", err)

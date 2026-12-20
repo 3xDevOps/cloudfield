@@ -35,7 +35,8 @@ for it. It never takes either from the document.
 | A certified controller | `lease-create` |
 | A certified worker | [`usage-record`](#the-usage-record) |
 
-This module defines the payloads of `placement-grant`,
+This module defines the payloads of [team limits](limits.md),
+`placement-grant`,
 [`placement-lease`](#the-placement-lease),
 [`lease-create`](#the-create-statement) and `usage-record`. Each kind has
 its own signature context.

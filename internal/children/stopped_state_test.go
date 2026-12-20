@@ -22,8 +22,9 @@ func (h *harness) noticesFrom(child string) []string {
 }
 
 // A subsession whose VM was stopped reports nothing until it starts again:
-// its parent is told once, with who can start it, and may report success
-// without it. Once a wake starts it, its parent waits on it again.
+// its parent is told once, with who can start it, and does not wait on it,
+// though its success is refused until it ends it. Once a wake starts it,
+// its parent waits on it again.
 func TestParentIsToldOnceWhenASubsessionsVMWasStopped(t *testing.T) {
 	h := newHarness(t)
 	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
@@ -38,8 +39,8 @@ func TestParentIsToldOnceWhenASubsessionsVMWasStopped(t *testing.T) {
 	if n, _, err := h.db.UnfinishedChildren(h.ctx, parent.ID, time.Time{}); err != nil || n != 0 {
 		t.Fatalf("unfinished subsessions = %d, %v; want none: the subsession will not report", n, err)
 	}
-	if err := h.svc.ValidateReport(h.ctx, parent.ID, store.CoordOutcomeSuccess); err != nil {
-		t.Fatalf("the parent's success beside a subsession whose VM was stopped: %v", err)
+	if err := h.svc.ValidateReport(h.ctx, parent.ID, store.CoordOutcomeSuccess); err == nil || strings.Contains(err.Error(), "still working") {
+		t.Fatalf("the parent's success beside a subsession whose VM was stopped = %v; want it refused, the subsession open but not working", err)
 	}
 	h.now = h.now.Add(2 * time.Minute)
 	h.settle()
@@ -67,7 +68,7 @@ func TestParentIsToldOnceWhenASubsessionsVMWasStopped(t *testing.T) {
 // still unfinished, and its parent is told nothing.
 func TestASummaryThatReadsLikeAStopIsNoStop(t *testing.T) {
 	for _, prefix := range []string{domain.AgentNotRunningReasonPrefix, domain.SandboxNotStartedReasonPrefix, domain.GuestStoppedReasonPrefix,
-		domain.BehindTurnReasonPrefix, domain.WaitBrokenReasonPrefix, domain.DiskLimitReasonPrefix} {
+		domain.BehindTurnReasonPrefix, domain.WaitBrokenReasonPrefix} {
 		t.Run(prefix, func(t *testing.T) {
 			h := newHarness(t)
 			parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
