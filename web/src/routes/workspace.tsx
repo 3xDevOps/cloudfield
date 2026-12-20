@@ -87,7 +87,7 @@ export function WorkspaceView({ params, client = api }: RouteProps & { client?: 
         title={workspace.name}
         parents={caps.hasMethod('workspace.list') ? [{ label: 'Manage workspaces', onClick: () => navigate('workspaces') }] : undefined}
       />
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
         <PageBody className="md:pt-12">
           <p aria-hidden className="-mb-4 text-page-title text-text max-md:hidden">Workspace settings</p>
           <section aria-label="Repository" className="flex min-w-0 flex-col gap-2.5">

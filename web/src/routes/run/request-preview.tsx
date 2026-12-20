@@ -71,7 +71,7 @@ export function CommandWell({ command }: { command: string }) {
   return (
     <RequestSection name="Command">
       <div className="relative min-w-0">
-        <CodeBlock ref={block} className="max-h-40 min-h-9.5 overflow-auto border-0 bg-soft py-2 pr-10 pl-3 leading-5 break-all whitespace-pre-wrap ring-1 ring-seam ring-inset">
+        <CodeBlock ref={block} className="max-h-40 min-h-9.5 overflow-auto pr-10 break-all whitespace-pre-wrap">
           <span aria-hidden className="text-icon-faint select-none">$ </span>{command}
         </CodeBlock>
         <CopyButton text={command} label="Copy command" source={block} className="absolute top-1.75 right-1.75 coarse:-top-0.75 coarse:-right-0.75" />

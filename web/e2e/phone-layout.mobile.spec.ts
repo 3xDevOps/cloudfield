@@ -6,25 +6,12 @@
 // here. A page's view switch and actions sit on its content's side edges up
 // to the 768px phone limit.
 
-import { readdirSync, readFileSync } from 'node:fs'
-import path from 'node:path'
-
 import type { Page } from '@playwright/test'
 
-import { repoRoot } from './harness/paths'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
+import { registeredRoutes } from './layout-scan'
 import { expect, test } from './mobile'
-
-function registeredRoutes(): string[] {
-  const dir = path.join(repoRoot, 'web', 'src', 'routes')
-  const names = new Set<string>()
-  for (const file of readdirSync(dir, { recursive: true, encoding: 'utf8' })) {
-    if (!/\.tsx?$/.test(file) || /\.test\.tsx?$/.test(file)) continue
-    for (const found of readFileSync(path.join(dir, file), 'utf8').matchAll(/registerRoute\('([^']+)'/g)) names.add(found[1])
-  }
-  return [...names].sort()
-}
 
 async function layoutProblems(page: Page): Promise<string[]> {
   const found = await page.evaluate(() => {

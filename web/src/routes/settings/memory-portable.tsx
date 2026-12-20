@@ -466,7 +466,7 @@ type Choice = 'chosen' | 'waiting' | undefined
 
 function Outcome({ outcome, done, choice, gone }: { outcome: MemberImportItem['outcome']; done: boolean; choice: Choice; gone: boolean }) {
   const word = choice === 'waiting' ? 'Needs a workspace' : gone ? 'Skipped' : outcomeWords[done ? 'done' : 'preview'][outcome]
-  if (outcome === 'leave' && choice !== 'chosen') return <span className="inline-flex items-center gap-1 text-ui-sm font-medium whitespace-nowrap text-state-needs-you"><TriangleAlert className="size-3.5" />{word}</span>
+  if (outcome === 'leave' && choice !== 'chosen') return <span className="inline-flex items-center gap-1 text-ui-sm font-medium whitespace-nowrap text-text"><TriangleAlert className="size-3.5 text-state-warning" />{word}</span>
   return <span className={outcome === 'add' ? 'text-ui-sm font-medium whitespace-nowrap text-state-done' : 'text-ui-sm whitespace-nowrap text-muted'}>{word}</span>
 }
 
@@ -742,7 +742,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
             <>
               {(needing > 0 || writesRecipe) && (
                 <div className="flex min-w-0 flex-col gap-1 max-sm:order-last sm:mr-auto sm:self-center">
-                  {needing > 0 && <p className="flex items-center gap-1 text-ui-sm font-medium text-state-needs-you"><TriangleAlert className="size-3.5 shrink-0" />{counted(needing, 'item')} {needing === 1 ? 'needs' : 'need'} a workspace</p>}
+                  {needing > 0 && <p className="flex items-center gap-1 text-ui-sm font-medium text-text"><TriangleAlert className="size-3.5 shrink-0 text-state-warning" />{counted(needing, 'item')} {needing === 1 ? 'needs' : 'need'} a workspace</p>}
                   {writesRecipe && <p className="text-ui-sm text-muted">Writes {recipePath} without running it. When you run it, it runs as you, with sudo.</p>}
                 </div>
               )}

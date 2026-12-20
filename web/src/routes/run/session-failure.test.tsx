@@ -310,7 +310,7 @@ describe('a launched session whose agent failed to start', () => {
   it("shows the title and the agent's error on one row, the steps behind its arrow, and opens the added-login steps", () => {
     const panel = (row: HTMLElement) => document.getElementById(row.getAttribute('aria-controls')!)!
     let view = renderCallout(failed('start the agent: exit status 1\nstderr: spawn claude-code-acp ENOENT'))
-    let row = screen.getByRole('button', { name: /^Enhanced agent failed · start the agent: exit status 1\sstderr: spawn claude-code-acp ENOENT$/ })
+    let row = screen.getByRole('button', { name: /^Enhanced agent failed \/ start the agent: exit status 1\sstderr: spawn claude-code-acp ENOENT$/ })
     expect(row.getAttribute('aria-expanded')).toBe('false')
     expect(panel(row).hidden).toBe(true)
     fireEvent.click(row)
@@ -321,7 +321,7 @@ describe('a launched session whose agent failed to start', () => {
     view.unmount()
 
     view = renderCallout(failed('the agent refused: Authentication required'))
-    row = screen.getByRole('button', { name: 'The agent is not signed in · the agent refused: Authentication required' })
+    row = screen.getByRole('button', { name: 'The agent is not signed in / the agent refused: Authentication required' })
     expect(panel(row).hidden).toBe(true)
     expect(panel(row).textContent).toContain('Log the agent in from a terminal in this session, then choose Retry Enhanced.')
     view.unmount()
@@ -336,12 +336,12 @@ describe('a launched session whose agent failed to start', () => {
   it("quotes the error's Error: line on the row, else its start, and keeps the whole error behind the arrow", () => {
     const error = `start the agent: the agent's ACP server exited with code 1; stderr: node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: Cannot find module '/usr/local/lib/node_modules/@zed-industries/claude-code-acp/dist/index.js'\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1225:15)`
     const view = renderCallout(failed(error))
-    const row = screen.getByRole('button', { name: "Enhanced agent failed · Error: Cannot find module '/usr/local/lib/node_modules/@zed-industries/claude-code-acp/dist/index.js'" })
+    const row = screen.getByRole('button', { name: "Enhanced agent failed / Error: Cannot find module '/usr/local/lib/node_modules/@zed-industries/claude-code-acp/dist/index.js'" })
     expect(document.getElementById(row.getAttribute('aria-controls')!)!.querySelector('pre')!.textContent).toBe(error)
     view.unmount()
 
     renderCallout(failed('start the agent: exec: "claude-agent-acp": executable file not found in $PATH'))
-    expect(screen.getByRole('button', { name: 'Enhanced agent failed · start the agent: exec: "claude-agent-acp": executable file not found in $PATH' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Enhanced agent failed / start the agent: exec: "claude-agent-acp": executable file not found in $PATH' })).toBeDefined()
   })
 
   it.each([{}, namedCodex])("quotes the agent's own words for a refused turn, not the error the call wrapped them in (%o)", (over) => {

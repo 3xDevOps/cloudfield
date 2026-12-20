@@ -12,7 +12,9 @@ const levels = [
   { cell: 'fill-accent', swatch: 'bg-accent' },
 ]
 const gap = 2
-const gutter = 30
+// Room for the day and month labels at the largest text size.
+const gutter = 36
+const top = 18
 const rows = ['Mon', '', 'Wed', '', 'Fri', '', '']
 /** Half the tooltip's widest, so it never runs past the card. */
 const tipHalf = 128
@@ -71,8 +73,8 @@ export function Heatmap({ days }: { days: { date: string; runs: number }[] }) {
           role="group"
           aria-label={`Sessions per day for 26 weeks: ${plural(active, 'active day')}, at most ${plural(max, 'session')} on one day. Use the arrow keys to read each day.`}
           width={width + gutter}
-          height={7 * (cell + gap) + 14}
-          viewBox={`-${gutter} -14 ${width + gutter} ${7 * (cell + gap) + 14}`}
+          height={7 * (cell + gap) + top}
+          viewBox={`-${gutter} -${top} ${width + gutter} ${7 * (cell + gap) + top}`}
           className="block"
           onMouseLeave={() => setTip(null)}
         >

@@ -43,6 +43,9 @@ tray the shell draws nothing of its own.
 - Gate: when the composer cannot send, the box becomes a 48px line: a lock icon in `text-icon-faint`, the reason in
   `text-ui-sm` `text-muted`, and the action that lifts it at the trailing end ("Answer the request above to continue."
   beside Interrupt).
+- One composer per session. Trace, Chat's other view, keeps it whole. A tile showing Changes or Files while the
+  session's Chat is off screen folds it to one line with Send at its end; it opens whole when it takes focus (`C`)
+  and folds again on `Esc`.
 - Errors: a refused send, option or upload shows the exact error as a failed [callout](surfaces.md#banners-and-callouts) above the box,
   with Dismiss; a refused resume is a callout row titled "Resume failed".
 - Dictate: a ghost mic icon button. Starting, finishing and transcribing, it is a Small `secondary` button holding a

@@ -99,7 +99,7 @@ function Entry({ question, enters }: { question: SideQuestion; enters: boolean }
         border={other ? { color } : undefined}
         meta={(
           <>
-            {other && <span aria-hidden>·</span>}
+            {other && <span aria-hidden>/</span>}
             <span className="shrink-0 whitespace-nowrap"><RelativeTime at={question.created_at} /></span>
           </>
         )}

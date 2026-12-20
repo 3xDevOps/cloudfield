@@ -228,7 +228,7 @@ function CapturesSession({ runID, workspaceID, client = api, open, onOpenChange:
                           <time className="text-ui-xs text-muted">{when(item.captured_at)}</time>
                         </div>
                         <p className="truncate text-ui-sm text-muted">{item.objective || 'Objective not recorded'}</p>
-                        <p className="text-ui-xs text-muted">{item.changed_files?.length ?? 0} changed files · {sourceSummary(item)}</p>
+                        <p className="text-ui-xs text-muted">{item.changed_files?.length ?? 0} changed files / {sourceSummary(item)}</p>
                       </div>
                       <Button size="sm" variant="secondary" aria-label={`Open ${item.trigger} capture`} onClick={() => openPacket(item.id)}>Open</Button>
                     </div>
@@ -514,7 +514,7 @@ function RetainedCapture({ capture, client, packetID, expired, onOpenSession }: 
       <div data-slot="capture-header" className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <p className="font-medium">{capture.source} capture</p>
-          <p className="text-ui-xs text-muted">{`Captured ${when(capture.captured_at)}`} · <span className="break-all font-code">{capture.id}</span></p>
+          <p className="text-ui-xs text-muted">{`Captured ${when(capture.captured_at)}`} / <span className="break-all font-code">{capture.id}</span></p>
         </div>
         {annotatable && (
           <>
@@ -545,16 +545,16 @@ function RetainedCapture({ capture, client, packetID, expired, onOpenSession }: 
 function CaptureMetadata({ capture, retained }: { capture: DevArtifact; retained?: boolean }) {
   return (
     <dl className="mt-2 space-y-1 break-words text-ui-xs text-muted">
-      {!retained && <div><dt className="inline font-medium">Original source: </dt><dd className="inline">{capture.source} · {capture.id}</dd></div>}
+      {!retained && <div><dt className="inline font-medium">Original source: </dt><dd className="inline">{capture.source} / {capture.id}</dd></div>}
       {!retained && <div><dt className="inline font-medium">Captured: </dt><dd className="inline">{when(capture.captured_at)}</dd></div>}
       <div><dt className="inline font-medium">Conversation / incarnation: </dt><dd className="inline break-all">{capture.incarnation || 'Not recorded'}</dd></div>
-      {capture.terminal_id && <div><dt className="inline font-medium">Terminal: </dt><dd className="inline">{capture.terminal_id} · screen revision {capture.screen_revision ?? 'unknown'}</dd></div>}
-      {capture.page_id && <div><dt className="inline font-medium">Page: </dt><dd className="inline">{capture.page_id} · revision {capture.page_revision ?? 'unknown'}</dd></div>}
-      <div><dt className="inline font-medium">Original geometry: </dt><dd className="inline">{capture.width} × {capture.height} pixels{capture.cols !== undefined && capture.rows !== undefined ? ` · ${capture.cols} × ${capture.rows} cells` : ''} · geometry revision {capture.geometry_revision ?? 'unknown'}{capture.viewport_id ? ` · viewport ${capture.viewport_id}` : ''}</dd></div>
+      {capture.terminal_id && <div><dt className="inline font-medium">Terminal: </dt><dd className="inline">{capture.terminal_id} / screen revision {capture.screen_revision ?? 'unknown'}</dd></div>}
+      {capture.page_id && <div><dt className="inline font-medium">Page: </dt><dd className="inline">{capture.page_id} / revision {capture.page_revision ?? 'unknown'}</dd></div>}
+      <div><dt className="inline font-medium">Original geometry: </dt><dd className="inline">{capture.width} × {capture.height} pixels{capture.cols !== undefined && capture.rows !== undefined ? ` / ${capture.cols} × ${capture.rows} cells` : ''} / geometry revision {capture.geometry_revision ?? 'unknown'}{capture.viewport_id ? ` / viewport ${capture.viewport_id}` : ''}</dd></div>
       {capture.url && <div><dt className="inline font-medium">Original URL: </dt><dd className="inline break-all">{capture.url}</dd></div>}
       <div><dt className="inline font-medium">Capture Git HEAD: </dt><dd className="inline break-all">{capture.git_head || 'Unknown - not observed at capture time'}</dd></div>
       <div><dt className="inline font-medium">Capture checkout: </dt><dd className="inline">{capture.dirty === undefined ? 'Unknown - cleanliness was not observed' : capture.dirty ? 'Observed dirty' : 'Observed clean'}</dd></div>
-      <div><dt className="inline font-medium">Bytes: </dt><dd className="inline">{capture.bytes} · {capture.content_type}</dd></div>
+      <div><dt className="inline font-medium">Bytes: </dt><dd className="inline">{capture.bytes} / {capture.content_type}</dd></div>
       {capture.truncated && <div className="text-state-failed"><dt className="inline font-medium">Truncated: </dt><dd className="inline">This capture omits some source content.</dd></div>}
     </dl>
   )

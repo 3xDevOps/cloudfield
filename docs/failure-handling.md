@@ -172,7 +172,7 @@ evidence:
 | `system_fault` | Every read of the session's conditions failed for an hour, counted from the first failure or from the wait's report if later. A read that succeeds starts the hour over, and so does a server restart. Before that the wait is `source_unknown`. | `Needs you`, reason `wait broken: cannot read this session's wait conditions for over 1h, so the agent will not be woken`, and the read error. | Yes. |
 | `unverified` | The agent named no condition, or only ones that left pending before its current turn or whose wake was delivered. Once delivered, including a condition that resolved inside the agent's own report, the session waits on its agent, not on the condition. | The state, as described above. It goes stale like a wait with no condition. | No, until the wake has sat unread for 10 minutes: then the session is [stalled](#stalled). |
 
-The dashboard words the same evidence as "Waiting on <condition> · checked
+The dashboard words the same evidence as "Waiting on <condition> / checked
 2m ago", "Waiting on <condition>: status unknown since 01:10" or "Wait
 fault: <condition>".
 `wait` reaches every workspace member, so it never holds what a read found
@@ -385,7 +385,7 @@ woken, which is inexact for unread mail from another session.
 
 A reported success puts the session up for review. A row above the message
 box on the session page says what is true of its work and names what closing
-affects, such as **Finished · merged into main** or **Finished · commits not
+affects, such as **Finished / merged into main** or **Finished / commits not
 merged into main**; its arrow opens the list. It offers the close that fits:
 
 - **Mark complete** closes a live session as `completed`: it commits, publishes
@@ -2333,7 +2333,7 @@ started in Standard and switched to Enhanced, whose container would rerun its
 launch command.
 
 While it sleeps, the Chat view shows a one-row notice, **Asleep since
-&lt;time&gt; · processes stopped**, with **Resume** at its end. Selecting the
+&lt;time&gt;, processes stopped**, with **Resume** at its end. Selecting the
 row unfolds what the sleep kept and what it stopped. A session VM saved to
 disk reads **Asleep since &lt;time&gt;** alone, because its processes are
 saved. While the session wakes, the row reads **Waking…**.

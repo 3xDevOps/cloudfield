@@ -332,7 +332,7 @@ export function RepoStep({
     return <section aria-label="Local repository" className="flex flex-col gap-3 text-ui">
       <h4 className="font-medium">Link from the computer holding your clone</h4>
       <p>This hosted gateway cannot read your filesystem or use your SSH identity. Open the desktop app or run <code>cloudfield gui</code> on that computer, connected to this server, then open this workspace's repository settings.</p>
-      <p className="text-ui-sm text-muted">Replace <code>&lt;server-id&gt;</code> with the server ID shown in Settings › Remote access, and the clone path below with yours.</p>
+      <p className="text-ui-sm text-muted">Replace <code>&lt;server-id&gt;</code> with the server ID shown in Settings &gt; Remote access, and the clone path below with yours.</p>
       {sourcePending && <p className="text-ui text-muted">Source ownership is unconfirmed. You can link the clone, but base pushes are unavailable until local-only ownership is confirmed.</p>}
       {workspace && <pre className={`rounded-control bg-soft ring-1 ring-seam ${pane}`}>{`cloudfield link ${shellQuote('<server-id>')} --repo /absolute/path/to/clone --workspace ${shellQuote(workspace.id)}${canWrite && !mirrored && !sourcePending ? ` &&\ngit -C /absolute/path/to/clone push -u aether ${shellQuote(branch)}` : `\n${mirrored ? '# The mirrored base is server-owned; do not push it.' : '# Base pushes require write access and confirmed local-only ownership.'}`}`}</pre>}
       {extra}

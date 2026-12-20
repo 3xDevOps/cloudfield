@@ -232,7 +232,7 @@ export function waitLine(wait: RunWait | undefined, state: PresentationState, no
   const at = wait.verified_at
   if (wait.kind === 'source_unknown') return `Waiting on ${wait.detail}${at ? ` since ${clockTime(at, now)}` : ''}${error}`
   const age = at && compactAge(at, now)
-  return `Waiting on ${wait.detail}${age ? ` · checked ${age === 'now' ? 'just now' : `${age} ago`}` : ''}${error}`
+  return `Waiting on ${wait.detail}${age ? ` / checked ${age === 'now' ? 'just now' : `${age} ago`}` : ''}${error}`
 }
 
 const staleWait = /^No update for ([^\s:]+)(?:: (.*))?$/s
@@ -260,7 +260,7 @@ export function stateWords(
   const label = stateName(shown)
   // A stale wait's reason already says how long nothing happened.
   const ran = since && shown.state === 'waiting-ci' && !stale ? compactAge(since, now) : undefined
-  return { label, detail: [ran, reason !== label && reason].filter(Boolean).join(' · ') || undefined }
+  return { label, detail: [ran, reason !== label && reason].filter(Boolean).join(' / ') || undefined }
 }
 
 export function stateName({ state, cause }: Pick<RunPresentation, 'state' | 'cause'>): string {

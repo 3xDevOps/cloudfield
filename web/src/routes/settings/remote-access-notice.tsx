@@ -78,7 +78,7 @@ export function EdgeNoticeCard({ need }: { need: EdgeNeed }) {
   return (
     <Card className="@container" data-edge-notice={need.edgeURL}>
       <div className="flex items-start gap-3">
-        <Globe aria-hidden className={cn('mt-0.75 size-3.5 shrink-0', tone === 'failed' ? 'text-state-failed' : 'text-state-needs-you')} />
+        <Globe aria-hidden className={cn('mt-0.75 size-3.5 shrink-0', tone === 'failed' ? 'text-state-failed' : 'text-state-warning')} />
         <h3 className="min-w-0 text-ui font-medium break-words text-text">{need.reason}</h3>
       </div>
       <div className={cn('mt-1 min-w-0', wideIndent)}>

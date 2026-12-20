@@ -44,9 +44,10 @@ export function SummaryRow({ needsYou, merges = [], failed, failedLeft = 0, work
         </span>
       )}
       {singleKeys && waiting > 0 && (
-        <span className="flex h-7 min-w-0 items-center gap-1.5 px-1 text-ui-sm text-icon-faint coarse:hidden">
+        // A keycap without its words says nothing: the hint goes whole when the row runs short.
+        <span className="flex h-7 min-w-0 items-center gap-1.5 px-1 text-ui-sm text-icon-faint coarse:hidden @max-5xl:hidden">
           <Kbd>{shortcutLabel('next-needs-you')}</Kbd>
-          <span className="truncate @max-5xl:sr-only">next that needs you</span>
+          <span className="truncate">next that needs you</span>
         </span>
       )}
       {children && <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">{children}</div>}

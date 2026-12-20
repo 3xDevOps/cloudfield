@@ -200,9 +200,9 @@ function BranchWarning({ title, summary, actions, failure, children }: {
           wrap
           summary={
             <span className="flex min-w-0 flex-col @lg:flex-row @lg:items-center @lg:gap-1.5">
-              <TriangleAlert aria-hidden className="hidden size-3.5 shrink-0 text-state-needs-you @lg:block" />
-              <span className="truncate font-medium text-state-needs-you">{title}</span>
-              {summary && <span aria-hidden className="hidden text-muted @lg:inline">·</span>}
+              <TriangleAlert aria-hidden className="hidden size-3.5 shrink-0 text-state-warning @lg:block" />
+              <span className="truncate font-medium text-text">{title}</span>
+              {summary && <span aria-hidden className="hidden text-muted @lg:inline">/</span>}
               {summary && <span className="truncate">{summary}</span>}
             </span>
           }

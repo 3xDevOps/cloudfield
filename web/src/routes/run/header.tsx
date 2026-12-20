@@ -541,7 +541,7 @@ export function RunHeader({
       variant="ghost"
       size="sm"
       aria-label={`Branch details: ${branchName}`}
-      hint={`${branchName}${base ? ` · Base: ${base}` : ''} · Show branch details`}
+      hint={`${branchName}${base ? `, based on ${base}` : ''}. Show branch details`}
       onClick={() => nav.reveal('details-branches')}
       className={mobile ? 'relative mr-1 max-w-[35vw] self-center border border-seam coarse:h-9 coarse:px-2 coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2' : cn('min-w-0 max-w-[min(30cqw,26rem)] shrink @max-[860px]/views:max-w-28 @max-[660px]/views:px-1.5', fold.branch && 'max-w-28')}
     >

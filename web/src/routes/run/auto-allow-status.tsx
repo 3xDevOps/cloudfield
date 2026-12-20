@@ -103,6 +103,9 @@ function useSetBy(run: Run): string {
   return useStore((s) => (run.auto_allow && run.auto_allow.source !== 'default' ? memberName(s, run.auto_allow.set_by) : ''))
 }
 
+// A button in the narrow Details column wraps its words rather than reaching past the panel's edge.
+const wraps = 'h-auto min-h-7 max-w-full py-1 text-left whitespace-normal'
+
 export function AutoAllowStatus({ run }: { run: Run }) {
   useLaunchDefaultsRead()
   const viewer = useStore((s) => s.info?.member.id)
@@ -164,10 +167,10 @@ export function AutoAllowStatus({ run }: { run: Run }) {
       )}
       {(auto || offers) && (
         <div className="flex flex-wrap gap-2">
-          {auto && <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('off')}>{busy ? 'Turning off…' : 'Turn off in this session'}</Button>}
-          {offers && turnOn && <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('on')}>{busy ? 'Turning on…' : 'Allow in this session'}</Button>}
+          {auto && <Button size="sm" variant="secondary" className={wraps} disabled={busy || stale} onClick={() => void set('off')}>{busy ? 'Turning off…' : 'Turn off in this session'}</Button>}
+          {offers && turnOn && <Button size="sm" variant="secondary" className={wraps} disabled={busy || stale} onClick={() => void set('on')}>{busy ? 'Turning on…' : 'Allow in this session'}</Button>}
           {offers && follow && (
-            <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('inherit')}>
+            <Button size="sm" variant="secondary" className={wraps} disabled={busy || stale} onClick={() => void set('inherit')}>
               {busy ? 'Sending…' : follow.to === 'parent' ? 'Follow its parent session' : 'Follow my setting'}
             </Button>
           )}

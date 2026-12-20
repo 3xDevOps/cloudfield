@@ -196,7 +196,7 @@ export function ActivityChart({ result, team }: { result: InsightsResult; team: 
               <p className="absolute inset-x-0 top-1/3 text-center text-ui text-muted">No sessions ended in the last 7 days.</p>
             )}
           </div>
-          <div aria-hidden className="mt-1.5 flex h-7.5 gap-1 sm:gap-2">
+          <div aria-hidden className="mt-1.5 flex min-h-7.5 gap-1 sm:gap-2">
             {days.map((day, i) => (
               <div key={day.start} className={cn('flex min-w-0 flex-1 flex-col items-center text-ui-xs tabular-nums text-muted transition-opacity motion-reduce:transition-none', active !== null && active !== i && 'opacity-40')}>
                 <span className="text-text">{dayLabel(day.start, { weekday: 'short' })}</span>

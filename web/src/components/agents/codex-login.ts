@@ -20,7 +20,7 @@ export function codexDevice(caps: Capability) {
 }
 
 export function codexMethod(login: AgentLogin) {
-  if (login.kind === 'api_key') return 'API key · billed per use'
+  if (login.kind === 'api_key') return 'API key / billed per use'
   if (login.kind === 'subscription') return 'ChatGPT'
   return 'Unknown sign-in method'
 }

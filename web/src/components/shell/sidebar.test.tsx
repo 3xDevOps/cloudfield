@@ -404,7 +404,7 @@ describe('run rows', () => {
     const read = vi.spyOn(api, 'runList').mockImplementation(async (params = {}) => (params.before ? page(10) : page(0, '3.run_child_9')))
     render(<AppShell />)
 
-    expect(runList().getByRole('button', { name: /^Working · coordinate · 299 subsessions · 1 working · 2 failed · 296 done · / })).toBeDefined()
+    expect(runList().getByRole('button', { name: /^Working · coordinate · 299 subsessions \/ 1 working \/ 2 failed \/ 296 done · / })).toBeDefined()
     // The Finished group counts the rows not read yet, and offers them.
     expect(runList().getByRole('button', { name: /^Finished\s*140$/ })).toBeDefined()
     expect(runList().getByRole('button', { name: 'Show older (139)' })).toBeDefined()
@@ -416,7 +416,7 @@ describe('run rows', () => {
     expect(await runList().findByText('check 19')).toBeDefined()
     expect(read).toHaveBeenLastCalledWith({ parents: ['run_lead'], ancestors: true, before: '3.run_child_9' })
     expect(runList().getByRole('button', { name: 'Show older (278)' })).toBeDefined()
-    expect(runList().getByRole('button', { name: /^Working · coordinate · 299 subsessions · 1 working · 2 failed · 296 done · / })).toBeDefined()
+    expect(runList().getByRole('button', { name: /^Working · coordinate · 299 subsessions \/ 1 working \/ 2 failed \/ 296 done · / })).toBeDefined()
   })
 
   it('keeps Finished, and the way to its older rows, when the owner filter hides every row it holds', () => {
@@ -443,7 +443,7 @@ describe('run rows', () => {
     }))
     render(<AppShell />)
 
-    expect(runList().getByRole('button', { name: /^Working · coordinate · 3 subsessions · 1 failed · 2 done · / })).toBeDefined()
+    expect(runList().getByRole('button', { name: /^Working · coordinate · 3 subsessions \/ 1 failed \/ 2 done · / })).toBeDefined()
     expect(runList().getByText('failed check')).toBeDefined()
     expect(runList().queryByText('reported check')).toBeNull()
     expect(runList().queryByText('stopped check')).toBeNull()
@@ -601,8 +601,8 @@ describe('run rows', () => {
         expect(state.textContent).not.toContain('Codex dismissed')
         const line = within(details()!).getByText(warning).parentElement!
         expect(line.previousElementSibling).toBe(state.parentElement)
-        expect(line.className).toContain('text-state-needs-you')
-        expect(line.querySelector('svg')).not.toBeNull()
+        expect(line.className).not.toContain('text-state-needs-you')
+        expect(line.querySelector('svg')?.getAttribute('class')).toContain('text-state-warning')
       } finally {
         vi.useRealTimers()
       }

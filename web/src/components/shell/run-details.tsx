@@ -157,7 +157,7 @@ function Details({ run, state, waiting, reason, next, cause, wait, since, counts
         <dt>Workspace</dt>
         <dd className="truncate">{workspace}</dd>
         <dt>Agent</dt>
-        <dd className="truncate">{agent} · {modeLabel[run.mode] ?? run.mode}</dd>
+        <dd className="truncate">{agent} / {modeLabel[run.mode] ?? run.mode}</dd>
         <dt>Branch</dt>
         <dd className="truncate font-code">{branchLabel(run) || 'No branch assigned'}</dd>
         {counts && (

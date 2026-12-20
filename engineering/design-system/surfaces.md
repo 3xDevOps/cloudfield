@@ -105,9 +105,11 @@ lit edge and the icon in `text-muted`, or for a tone `bg-<tone>-soft` with the i
 | 28px | 14px | `rounded-control` | Banners and callouts, hover-card previews |
 | 32px | 16px | `rounded-control` | Dialog headers, request and moment card heads |
 
-A well is a quiet block inside a card, dialog or panel that holds facts or output: `bg-soft`, a 1px `--seam` ring,
-padding 10px 12px, `rounded-control` inside a card or dialog and `rounded-panel` when it stands alone in a panel. A
-code well is a well of machine text: `font-code` 12/20 `text-text`, padding 8px 12px, Copy at its trailing top. Its
+A well is a quiet block inside a card, dialog or panel that holds facts or output: `bg-soft`, a 1px `--seam` ring
+drawn inside its edge, padding 10px 12px, `rounded-control` inside a card or dialog and `rounded-panel` when it stands
+alone in a panel. Every well takes its surface from one class, `well` (`code.tsx`), and adds only its padding and
+type. A code well is a well of machine text (`CodeBlock`): `font-code` 12/20 `text-text`, padding 8px 12px, Copy at
+its trailing top. Its
 lines do not wrap and it scrolls sideways, except an error and a command you are asked to approve, which wrap, so
 the whole of it is in view.
 
@@ -400,7 +402,7 @@ The Trace view draws a session's turns, tool calls and subagents as bars on one 
   duration moves into the name column and the slowest span shows a snail.
 - Gridlines are 1px of `--text` at `--tone-wash`. Idle stretches are drawn short, as a `--chrome` band with `--seam`
   edges and an "idle 10m" label in the axis; history not loaded is hatched; the now line is 1px of `--state-working`
-  at 70% under a 6px cap on the axis.
+  at 70% under a cap on the axis: a 2 by 8px stroke of the same colour, never a dot.
 - Stats strip: 12px above and below, cells split by 1px `--seam` lines, each a label in `text-ui-sm` `text-muted` over
   its figure in `text-prose` 500 `tabular-nums`; one row while each cell gets 96px, else two rows; under 561px three to
   a row. The last cell fills its row.

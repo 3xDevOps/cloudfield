@@ -116,7 +116,7 @@ export function FolderColumn({ folders, quarantined, review, selected, onSelect,
   return (
     <nav aria-label="Memory folders" className="flex min-h-0 min-w-0 flex-col gap-px overflow-y-auto border-r border-seam bg-chrome p-2">
       {quarantined > 0 && (
-        <ListRow selected={selected === quarantinedKey} leading={<ShieldOff className="!text-state-needs-you" />} trailing={quarantined} aria-label={`Quarantined, ${entries(quarantined)}`} onClick={() => onSelect(quarantinedKey)}>Quarantined</ListRow>
+        <ListRow selected={selected === quarantinedKey} leading={<ShieldOff className="!text-state-warning" />} trailing={quarantined} aria-label={`Quarantined, ${entries(quarantined)}`} onClick={() => onSelect(quarantinedKey)}>Quarantined</ListRow>
       )}
       {review > 0 && (
         <ListRow selected={selected === reviewKey} leading={<Archive />} trailing={review} aria-label={`Keep or remove, ${entries(review)}`} onClick={() => onSelect(reviewKey)}>Keep or remove</ListRow>
@@ -144,7 +144,7 @@ export function FolderStrip({ folders, quarantined, review, selected, onSelect, 
   return (
     <FadeStrip className="flex items-center gap-2 border-b border-seam p-2">
       <RadioPills aria-label="Memory folders" className="max-w-none flex-nowrap" value={selected} onValueChange={(key) => (key === 'rules/' ? onRules() : onSelect(key))}>
-        {quarantined > 0 && <RadioPillsItem value={quarantinedKey}><ShieldOff className="text-state-needs-you" />Quarantined<span className="text-muted tabular-nums">{quarantined}</span></RadioPillsItem>}
+        {quarantined > 0 && <RadioPillsItem value={quarantinedKey}><ShieldOff className="text-state-warning" />Quarantined<span className="text-muted tabular-nums">{quarantined}</span></RadioPillsItem>}
         {review > 0 && <RadioPillsItem value={reviewKey}><Archive />Keep or remove<span className="text-muted tabular-nums">{review}</span></RadioPillsItem>}
         {folders.map((f) => (
           <RadioPillsItem key={f.folder} value={f.folder} aria-label={folderName(f)}>
@@ -169,15 +169,15 @@ function PhoneRow({ name, onOpen, children }: { name: string; onOpen: () => void
 
 const entries = (n: number) => `${n} ${n === 1 ? 'entry' : 'entries'}`
 
-/** A phone: Quarantined and Keep or remove in the needs-you tone, then every folder as a 44 px row. */
+/** A phone: Quarantined and Keep or remove in the warning tone, then every folder as a 44 px row. */
 export function PhoneFolderList({ folders, quarantined, review, onSelect, onRules, onTeam }: Omit<Props, 'selected'>) {
   return (
     <div className="flex flex-col gap-3">
       {(quarantined > 0 || review > 0) && (
-        <InsetList className="border-state-needs-you/40 bg-state-needs-you-soft">
+        <InsetList className="border-state-warning/40 bg-state-warning-soft">
           {quarantined > 0 && (
             <PhoneRow name={`Quarantined, ${entries(quarantined)}`} onOpen={() => onSelect(quarantinedKey)}>
-              <ShieldOff className="size-4 shrink-0 text-state-needs-you" />
+              <ShieldOff className="size-4 shrink-0 text-state-warning" />
               <span className="min-w-0 flex-1 text-ui text-text">Quarantined <span className="text-muted tabular-nums">{quarantined}</span></span>
             </PhoneRow>
           )}

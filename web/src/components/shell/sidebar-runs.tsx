@@ -55,7 +55,7 @@ function childRunCounts({ counts }: TreeSummary): string {
     counts.needsYou > 0 && `${counts.needsYou} needs you`,
     counts.failed > 0 && `${counts.failed} failed`,
     counts.done > 0 && `${counts.done} done`,
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' / ')
 }
 
 function useRovingRows(region: React.RefObject<HTMLElement | null>) {
@@ -375,7 +375,7 @@ function RunRowItem({ tree, subsessions = 0, expanded, onToggle }: { tree: RunTr
       wait={tree.wait}
       since={tree.since}
       workspaceName={tree.workspaceName}
-      counts={tree.childRuns ? `${childRunsText(tree.childRuns)} · ${childRunCounts(tree.childRuns)}` : ''}
+      counts={tree.childRuns ? `${childRunsText(tree.childRuns)} / ${childRunCounts(tree.childRuns)}` : ''}
       childCount={tree.childRuns && childRunCount(tree.childRuns)}
       subsessions={subsessions}
       expanded={expanded}
@@ -592,7 +592,7 @@ function AnswerButton({ run, resumes, labelled }: { run: RunRecord; resumes: boo
     }
   }
   return labelled ? (
-    <Button variant="ghost" size="sm" tabIndex={-1} onClick={answer}>{action.label}</Button>
+    <Button variant="primary" size="sm" tabIndex={-1} onClick={answer}>{action.label}</Button>
   ) : (
     <Button variant="ghost" size="icon-sm" tabIndex={-1} label={action.label} onClick={answer}>
       {action.kind === 'reply' ? <MessageSquare /> : <ArrowUpRight />}

@@ -200,7 +200,8 @@ export function useChildRunsItems(run: RunRecord, client: Api = api): ExtraItem[
   const item = (next: 'on' | 'off'): ExtraItem => ({
     id: `child-runs-${next}`,
     label: next === 'on' ? 'Allow subsessions' : 'Turn off subsessions',
-    description: next === 'on' ? 'The agent may start other agents as subsessions.' : 'New subsessions are refused; running ones continue.',
+    // Without its own setting the session follows its owner's, which this menu cannot see: say so, so neither item reads as the current one.
+    description: `${next === 'on' ? 'The agent may start other agents as subsessions.' : 'New subsessions are refused; running ones continue.'}${run.children ? '' : ' Now it follows Settings > Subsessions.'}`,
     Icon: Network,
     onSelect: () => {
       client.runChildrenAllow(run.id, next).then(

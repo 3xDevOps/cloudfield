@@ -135,7 +135,7 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
     fireEvent.click(screen.getByRole('button', { name: 'Resume and send' }))
 
     const alert = await screen.findByRole('alert')
-    expect(within(alert).getByRole('button', { name: 'Resume failed · disk is 92% full' })).toBeDefined()
+    expect(within(alert).getByRole('button', { name: 'Resume failed / disk is 92% full' })).toBeDefined()
     expect(sent()).not.toHaveBeenCalled()
     expect(box()).toHaveProperty('value', 'carry on')
     fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }))
@@ -266,7 +266,7 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
 
     fireEvent.click(screen.getByRole('button', { name: 'Resume and send' }))
 
-    expect(within(await screen.findByRole('alert')).getByRole('button', { name: 'Resume failed · live session limit reached (3 of 3)' })).toBeDefined()
+    expect(within(await screen.findByRole('alert')).getByRole('button', { name: 'Resume failed / live session limit reached (3 of 3)' })).toBeDefined()
     expect(sent()).not.toHaveBeenCalled()
     expect(box()).toHaveProperty('value', 'carry on')
   })

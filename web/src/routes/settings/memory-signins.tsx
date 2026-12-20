@@ -338,7 +338,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
         {shown && (shown.sign_in_again?.length ?? 0) > 0 && <p className="text-ui-sm text-muted">Sign in again here: {shown.sign_in_again!.map(visible).join(', ')}.</p>}
         {preview && !done && (
           <p role="status" className="flex gap-2 text-ui text-text">
-            <TriangleAlert aria-hidden className="mt-1 size-3.5 shrink-0 text-state-needs-you" />
+            <TriangleAlert aria-hidden className="mt-1 size-3.5 shrink-0 text-state-warning" />
             Import only a file you made: a sign-in from someone else runs your sessions on their account.
           </p>
         )}

@@ -187,7 +187,7 @@ between tabs, label and icon `text-text`. A count follows the label; Needs you c
   `text-muted`; hover `text-text`. Selected: `text-text` and a 2px `--text` bar along the bottom (2px radius) that
   glides to the new tab. The strip's container draws the `--seam` line under it (`border-b border-seam`), so the line
   runs the full width of the panel.
-- `segmented`, for a view switch in a card head or at the top of a queue column (the chat card's Chat, Run and Trace;
+- `segmented`, for a view switch in a card head or at the top of a queue page (the chat card's Chat, Run and Trace;
   Needs you's Waiting and Past questions): drawn as a [segmented control](#segmented-controls) from the same parts
   (`segmented` in `radio-pills.tsx`), each tab with its icon and its count.
 

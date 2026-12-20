@@ -233,13 +233,13 @@ function IdleSection({ rows, selected, running, onSelect, onLeave }: {
                 {(row.check.error || row.check.warnings.length > 0) && <CloseWarningLines check={row.check} run={row.run} onLeave={onLeave} />}
                 {row.outcomeUnknown && (
                   <span className="flex gap-2 text-ui-sm text-muted">
-                    <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-needs-you" />
+                    <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-warning" />
                     This server cannot tell whether its pull request merged.
                   </span>
                 )}
                 {!row.clean && (
                   <span className={cn('flex gap-2 text-ui-sm', on ? 'text-text' : 'text-muted')}>
-                    <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-needs-you" />
+                    <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-warning" />
                     {on ? 'Closing anyway.' : 'Check to close anyway.'}
                   </span>
                 )}

@@ -333,7 +333,7 @@ export function ConnectionError({ kind, dead, error, edge, serverID, retired, on
         className="mx-auto flex w-full max-w-160 min-w-0 flex-col items-start gap-6 px-6 pt-[10vh] pb-12"
       >
         <header className="flex min-w-0 flex-col items-start gap-1.5">
-          <IconTile className={cn('mb-2.5 size-8 shadow-none [&_svg]:size-4', kind === 'signed-out' ? 'bg-state-needs-you-soft text-state-needs-you' : 'bg-state-failed-soft text-state-failed')}>
+          <IconTile className={cn('mb-2.5 size-8 shadow-none [&_svg]:size-4', kind === 'signed-out' ? 'bg-state-warning-soft text-state-warning' : 'bg-state-failed-soft text-state-failed')}>
             <Icon aria-hidden />
           </IconTile>
           <p className="text-ui-sm text-muted">{content.eyebrow}</p>

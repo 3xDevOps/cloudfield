@@ -1,7 +1,6 @@
 import { RadioGroup as RadioGroupPrimitive } from 'radix-ui'
 import { useId } from 'react'
 import type * as React from 'react'
-import { Check } from '@/components/icons'
 import { coarseHitArea } from '@/components/ui/checkbox'
 import { cn, focusRing } from '@/lib/utils'
 
@@ -70,7 +69,6 @@ export function ChoiceCard({
         {description && <span id={`${id}-description`} className="text-ui-sm text-muted">{description}</span>}
         {children}
       </span>
-      <Check aria-hidden className="mt-0.5 size-3.5 shrink-0 text-text opacity-0 group-data-[state=checked]:opacity-100" />
     </RadioGroupPrimitive.Item>
   )
 }

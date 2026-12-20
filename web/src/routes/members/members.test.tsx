@@ -4,6 +4,7 @@ import type { Api } from '@/lib/api'
 import { ApiError } from '@/lib/api'
 import type { Device, Invitation, Member, MemberIdentities, MemberList } from '@/lib/types'
 import { MembersRoute } from '@/routes/members'
+import { namesOf } from '@/routes/members/roster'
 import { useStore, type RootState } from '@/store'
 import { optimisticDeadlineMs } from '@/store/optimistic'
 import { applyEvent } from '@/store/sync'
@@ -199,6 +200,11 @@ describe('members page', () => {
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe('Could not read the sign-ins of Bob member.identity.list: database is locked')
     expect(screen.getAllByRole('alert')).toHaveLength(1)
+  })
+
+  it('names at most three members whose sign-ins could not be read', () => {
+    expect(namesOf(['Ann', 'Bob', 'Cai'])).toBe('Ann, Bob, Cai')
+    expect(namesOf(['Ann', 'Bob', 'Cai', 'Dee', 'Eve'])).toBe('Ann, Bob, Cai and 2 more')
   })
 
   it('shows a team of one their own row and how to invite, with the same Invite member button', async () => {

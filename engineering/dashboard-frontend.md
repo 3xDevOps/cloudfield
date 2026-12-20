@@ -3571,7 +3571,7 @@ successful launch clears the draft; a failed launch keeps it. Collapsing
 during launch keeps the pending request, so reopening does not launch twice.
 Shared text waits while a draft exists rather than replacing it.
 
-Below 768px the same form is a bottom sheet (`phone-launch.tsx`): **Task**
+Below 768px the same dialog opens as a bottom sheet (`launch-dialog.tsx`): **Task**
 first, focused; then the **Repository** chip, the base
 branch as muted text ("from main"; sessions always start from it) and the
 **Agent** chip; then **Launch** pinned under the form. Mode, Model, Effort,
@@ -8057,8 +8057,8 @@ no CPU figure. `model.ts` builds the donut slices and keeps each session on its
 colour slot (`--series-1` to `--series-8`) while it is present. Charts are
 Recharts, framed by `components/ui/chart.tsx`. The Storage section there
 replaced the disk rows of Settings › Server. The CPU, Memory and Network
-figures glide between polls (`useTween`, one glide per new sample; they never
-count up on mount and snap under reduced motion); the Disk figure is a meter.
+figures change in place on each poll, with no glide; the Disk figure is a
+meter.
 Storage's container and owner rows are an `InsetList`, a row that names a session
 opening it. So is **Sessions by size**, `server.disk`'s `sessions` in the
 server's order, largest first: a session's name, or its id when it is not
@@ -10347,8 +10347,9 @@ storage or a log. An imported preference reads **Imported** in the list.
 the URL is `?page=settings&id=<id>`. A category id opens that category; a
 section or row id opens its category, scrolls the element to the top, moves
 focus to its first enabled control (or the section heading) and tints it
-with `bg-selection` for 1.5 seconds. An id that is unknown or hidden for this
-member shows `That setting is not available here.` above the default view.
+with `bg-selection` for 1.5 seconds. An id that is hidden for this member
+names it above the default view (`Rules is not available here.`); an unknown
+id shows `That setting is not available here.`
 With no id the desktop shows General and a phone shows the category list;
 `?page=settings` is never rewritten. On first load only, a `#<id>` hash with
 no `id` is read as the id. Choosing a nav item focuses the category's `h2`.

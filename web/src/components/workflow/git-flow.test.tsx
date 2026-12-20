@@ -192,3 +192,13 @@ it('shows the server’s error for the branch verbatim', async () => {
   expect((await card.findByRole('alert')).textContent).toBe('run.git.log: fatal: ambiguous argument \'main\': unknown revision')
   expect(card.getAllByText('Not checked yet').length).toBeGreaterThan(0)
 })
+
+it('shows an error the branch and the pull request reads share once', async () => {
+  const error = 'runrepo: git exited 127: env: can\'t execute \'git\': No such file or directory'
+  vi.mocked(api.runGitLog).mockRejectedValue(new Error(error))
+  vi.mocked(api.runGitStatus).mockRejectedValue(new Error(error))
+  renderCard()
+  const card = within(await screen.findByRole('region', { name: 'Branch and pull request' }))
+  await waitFor(() => expect(card.getByRole('alert').textContent).toBe(error))
+  expect(card.getAllByRole('alert')).toHaveLength(1)
+})

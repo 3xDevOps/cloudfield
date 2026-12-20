@@ -1,12 +1,12 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { Confirm } from '@/components/confirm'
 import { TriangleAlert } from '@/components/icons'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Spinner } from '@/components/ui/spinner'
+import { StateBadge } from '@/components/ui/status-dot'
 import { WorkGroup } from '@/components/ui/timeline'
 import { api, exportPark } from '@/lib/api'
 import { clockTime, formatBytes, message, timeAgo } from '@/lib/format'
@@ -44,8 +44,8 @@ export function ParkedCheckouts({ run, controls = true, className = '' }: { run:
  * The folded row: its name and one fact, then the buttons, beside it where there is room and under everything where there
  * is not. `list` scrolls in a box of its own, so that any number of images leaves the rest of the banner on screen.
  */
-function Row({ title, summary, actions, controls, failure, unfinished = false, list, children }: {
-  title: string; summary: string; actions: ReactNode; controls: boolean; failure: string; unfinished?: boolean; list?: ReactNode; children: ReactNode
+function Row({ title, summary, actions, controls, failure, list, children }: {
+  title: string; summary: string; actions: ReactNode; controls: boolean; failure: string; list?: ReactNode; children: ReactNode
 }) {
   const [open, setOpen] = useState(false)
   const panel = useId()
@@ -62,8 +62,8 @@ function Row({ title, summary, actions, controls, failure, unfinished = false, l
           wrap
           summary={
             <>
-              <TriangleAlert aria-hidden className="mr-1.5 inline size-3.5 align-[-0.125em] text-state-needs-you" />
-              <span className={cn('font-medium', unfinished && 'text-state-needs-you')}>{title}</span> · {summary}
+              <TriangleAlert aria-hidden className="mr-1.5 inline size-3.5 align-[-0.125em] text-state-warning" />
+              <span className="font-medium">{title}</span> / {summary}
             </>
           }
           expanded={open}
@@ -208,7 +208,7 @@ function Image({ park, named, labelled, reason, onExport }: { park: ParkedChecko
       <p>
         {/* The name has no fill here, so its right padding would stand as a space before the colon. */}
         {named && <><Code className="max-w-full pr-0 wrap-anywhere">{park.repo || 'session repository'}</Code>: </>}
-        {labelled && <><Badge tone={park.readable ? 'done' : 'failed'}>{park.readable ? 'Resume uses this image' : 'Unreadable, export only'}</Badge>{' '}</>}
+        {labelled && <><StateBadge tone={park.readable ? 'done' : 'failed'} mark={park.readable ? 'check' : 'cross'}>{park.readable ? 'Resume uses this image' : 'Unreadable, export only'}</StateBadge>{' '}</>}
         The server parked the whole checkout as a {formatBytes(park.size)} disk image {timeAgo(park.at)}.
         {!labelled && !park.readable && ' The server could not read this image.'}
       </p>
@@ -245,7 +245,7 @@ function Incomplete({ run, incomplete, controls, reload }: {
   }
   const next = incomplete.retrying ? 'trying again now' : incomplete.retry_at ? `next try ${clockTime(incomplete.retry_at)}` : 'waiting to try again'
   return (
-    <Row title="Checkout not parked yet" summary={next} controls={controls} failure={failure} unfinished
+    <Row title="Checkout not parked yet" summary={next} controls={controls} failure={failure}
       actions={
         <Button type="button" size="sm" variant="secondary" aria-disabled={busy || undefined} aria-busy={busy || undefined} onClick={retry}
           hint="Tries the park again now">

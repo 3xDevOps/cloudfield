@@ -52,7 +52,7 @@ export function CodexLogins({ agent, logins, client, onChanged, refusedBy, signi
                   </Button>
                 )}
               </div>
-              {login.problem && <span className="font-code text-ui-sm text-state-needs-you">{login.problem}</span>}
+              {login.problem && <span className="font-code text-ui-sm text-state-warning">{login.problem}</span>}
               {limit && <span className="inline-flex items-center gap-1.5 text-ui-sm text-text"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />{limit}</span>}
               {error && <span className="text-ui-sm text-muted">{windows.length ? 'Last read, not current' : 'Usage not read'}: <span className="font-code">{error}</span></span>}
               {windows.length > 0 && <LoginMeters label={`Login ${login.name}`} windows={windows} now={now} compact />}

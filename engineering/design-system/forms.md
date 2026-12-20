@@ -29,7 +29,9 @@ that picks the kind at the right end of the label row (`action`), so the label i
   Optional after it in `text-ui-sm` `text-muted`, 6px away, on the same baseline and outside the label, so the field's
   name stays its label. A required field gets no visible mark; its control carries `aria-required`.
 - Field: 32px (`h-8`), 10px side padding, `rounded-control`, `bg-canvas`, `text-ui` `text-text`; placeholder
-  `--icon-faint`. Machine values (IDs, scripts, paths, commands) use `font-code` at 12px.
+  `--icon-faint`. Machine values (IDs, scripts, paths, commands) use `font-code` at 12px. A one-line value or
+  placeholder that does not fit ends in an ellipsis while the field is not focused (`Input` carries `text-ellipsis`),
+  so a cut address or name never looks whole.
 - Hint: one line 6px below, `text-ui-sm` `--text-muted` on every surface. An error replaces the hint in
   `text-state-failed`, in the server's own words ([wording.md](wording.md#errors)). A length limit shows as `7/32` at
   the right end of that line, in `tabular-nums`.
@@ -147,9 +149,10 @@ Use checkboxes for several of a list, or for a yes-or-no choice in a form confir
   preview of a mode, puts it in the card's children. Three cards whose lines are short sit side by side once their own
   column is 34rem wide (`@container` on the group's parent, `@min-[34rem]:grid-cols-3`), so every meaning shows before
   the choice; the window's width does not decide, since the same group sits in a page column and in a dialog. Hover
-  takes the hover fill; the chosen card adds a 1.5px ring of `--text` at 55% and a check at its trailing end
-  (`shadow-card-chosen`). It is the one selected item that takes a ring. Another surface whose whole area is the radio
-  item draws its mark with `RadioMark`, the same circle and dot.
+  takes the hover fill; the chosen card adds a 1.5px ring of `--text` at 55% (`shadow-card-chosen`) and its filled
+  radio mark is the one sign of the choice, with no second check. It is the one selected item that takes a ring.
+  Another surface whose whole area is the radio item draws its mark with `RadioMark`, the same circle and dot; a card
+  with no radio mark, such as a decision's option, shows a check at its trailing end instead.
 - A risky choice keeps its consequence on its card: "Each sudo waits for you. The agent can still change your home."
 - The group is one tab stop (`role="radiogroup"`); arrow keys move the choice and the focus together. Options with no
   sentence of their own are a [segmented control](controls.md#segmented-controls).

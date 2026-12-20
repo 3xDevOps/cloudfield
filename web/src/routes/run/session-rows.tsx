@@ -7,7 +7,7 @@ import { DecisionButtons, type DecisionAnswers } from '@/components/decision-but
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { ChatImage } from '@/components/ui/chat-image'
-import { codeWell } from '@/components/ui/code'
+import { well } from '@/components/ui/code'
 import { CopyButton } from '@/components/ui/copy-button'
 import { LinkedText, Markdown } from '@/components/ui/markdown'
 import { RelativeTime } from '@/components/ui/relative-time'
@@ -364,7 +364,7 @@ function ReminderNote({ row, runID }: { row: Extract<SessionRow, { kind: 'user' 
         <span className="min-w-0 truncate">Cloudfield reminded the agent to report its state</span>
         <span className="font-medium text-muted">{open ? 'Hide' : 'Show'}</span>
       </Button>
-      {open && <p className={cn(codeWell, 'px-3 py-2 text-ui-sm break-words whitespace-pre-wrap text-muted')}>{row.body}</p>}
+      {open && <p className={cn(well, 'px-3 py-2 text-ui-sm break-words whitespace-pre-wrap text-muted')}>{row.body}</p>}
     </div>
   )
 }

@@ -184,7 +184,7 @@ export function MultiplayerControls({ run, agent, onPeople }: {
             {agent.steerable && controller && <Avatar name={controller.name} color={controller.color} />}
             <span className="min-w-0 max-w-48 truncate" title={agent.steerable ? summary.title : undefined}>{agent.steerable ? controllerSummary : agent.starting ? 'Starting…' : 'Session finished / read-only'}</span>
           </div>
-          {agent.steerable && stream !== 'live' && <><span aria-hidden className="text-ui-sm text-icon-faint">/</span><span className="shrink-0 text-ui-sm text-state-needs-you">{connection}</span></>}
+          {agent.steerable && stream !== 'live' && <><span aria-hidden className="text-ui-sm text-icon-faint">/</span><span className="shrink-0 text-ui-sm text-state-warning">{connection}</span></>}
           {agent.steerable && maySteer && (
             <ControlButton
               ownsControl={summary.yours}
@@ -245,7 +245,7 @@ export function PresenceControls({ run, agent, level, onPeople }: { run: RunReco
                 </>
               )}
             </span>
-            {offline && <>{!bare && <span aria-hidden className="text-icon-faint">/</span>}<span className="shrink-0 text-state-needs-you">{connection}</span></>}
+            {offline && <>{!bare && <span aria-hidden className="text-icon-faint">/</span>}<span className="shrink-0 text-state-warning">{connection}</span></>}
             {maySteer ? (
               <ControlButton
                 ownsControl={summary.yours}

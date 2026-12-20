@@ -167,6 +167,11 @@ every step.
   width as they tick.
 - A name that can grow (a session title, a branch, a path, a member) truncates on one line with an ellipsis, or wraps
   to a fixed number of lines. It never pushes a neighbour out of its box or deforms its row.
+- A name that wraps breaks inside a long unbroken string, such as a URL or a path (`wrap-anywhere`), so a card or a
+  table cell keeps its width.
+- A name written in a right-to-left script reads from its own start: the shared row, card and tab titles take their
+  direction from their text (`unicode-bidi: plaintext`) and stay aligned left, so a cut title ends in an ellipsis on
+  its left and its first words stay in view.
 - Wide windows do not stretch text into long lines; page widths are in [layout.md](layout.md#widths).
 
 ## Alignment

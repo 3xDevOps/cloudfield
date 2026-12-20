@@ -395,7 +395,7 @@ export function Usage({ result }: { result: InsightsResult }) {
           )}
           <p className="text-ui-sm text-muted">
             Cost is reported, not enforced: nothing here stops a session.{' '}
-            <Button variant="quiet" size="sm" onClick={() => navigate('settings', { section: 'usage' })}>Subscription quota is in Settings › Usage</Button>
+            <Button variant="quiet" size="sm" onClick={() => navigate('settings', { section: 'usage' })}>Subscription quota is in Settings &gt; Usage</Button>
           </p>
         </div>
       </CollapsibleContent>

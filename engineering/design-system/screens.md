@@ -25,9 +25,10 @@ Every session in the chosen workspace by state, so a person sees what needs them
   answered, or on Map brings it into view. Then the Working mark with "3 working / 1 paused" in `text-ui-sm`
   `text-muted`, the `U` keycap with "next that needs you" while single-key shortcuts are on, then the view's own
   options at the trailing end: on Map the session count, Show older, Show archived and the workspace scope; on Lanes
-  the session count, Show archived, Show, Show finished, Legend, the grouping, the workspace scope and the time
-  window. Its controls are 28px tall and its selects fit their value, so the row keeps its height from view to view;
-  under 1024px of row the "next that needs you" words and the Lanes session count give way first. It is Home's own
+  the session count, Show archived, Links (the agent messages and overlaps drawn between lanes), Show finished,
+  Legend, the grouping, the workspace scope and the time window. Its controls are 28px tall and its selects fit
+  their value, so the row keeps its height from view to view; under 1024px of row the `U` hint goes whole, never
+  leaving a bare keycap, and the Lanes session count gives way first. It is Home's own
   row, not a frame status bar.
 - **Board:** columns Needs you, Working, Finished, 12px under the summary row and 8px apart; every column folds. A
   [card](surfaces.md#cards): agent logo and title (two lines at most); what it asks or does, the live step shimmering;
@@ -94,7 +95,7 @@ Every session in the chosen workspace by state, so a person sees what needs them
 Every session in the workspaces a person can use, in one table. It opens from the workspace switcher's All
 workspaces, the palette and `G` then `L`.
 
-- **Template:** Single list, at the width of a [table page](layout.md#widths). Title "All workspaces"; its one line
+- **Template:** Single list, in the [page column](layout.md#widths). Title "All workspaces"; its one line
   counts the sessions ("4 sessions", "4 sessions shown" while older ones are not read yet).
 - **Waiting launches** sit first, as a card of rows: an hourglass (a crossed circle once the launch ended), the task in
   `text-ui` 500 over "Waiting for room on the server / asked 3m ago / gives up in 2h", the server's refusal in at most
@@ -160,7 +161,7 @@ pinned to the foot of the page. Pictures out of date or expired are [warnings](f
 
 - Each option is a card on `--canvas` with `shadow-card`: a 112 by 64px thumbnail on a wide view, the letter in
   `text-muted` and the label, the agent's pick as a neutral [tag](controls.md#counts-and-tags). The chosen one takes
-  `shadow-card-chosen` and a check, as a [choice card](forms.md#radios-and-choice-cards) does.
+  `shadow-card-chosen` and, having no radio mark, a check ([choice cards](forms.md#radios-and-choice-cards)).
 - Controls take their standard sizes and grow to 44px only under a finger. The picture size is a
   [segmented control](controls.md#segmented-controls) (Desktop, Phone, Compare); the pager and Zoom are icon buttons.
 - An answer recorded here stays in the group as a row on the done wash with a done tile: what was confirmed, the
@@ -438,7 +439,7 @@ Write the task, pick agent, model, mode and workspace, launch.
 
 Which agent CLIs are installed and ready, which need a sign-in, and the defaults New session uses.
 
-- **Template:** [List and detail](layout.md#page-templates), the list in a centred column up to 940px. Toolbar:
+- **Template:** [List and detail](layout.md#page-templates), the list in the [page column](layout.md#widths). Toolbar:
   **Compare modes** and **Add agent…**; the counts are the installed heading in the page, not a toolbar line. Sections
   stand 32px apart.
 - **Installed:** a heading that counts the agents ("2 ready to run / 1 needs sign-in", "Sign-in in progress",
@@ -619,7 +620,7 @@ Who is on the server and what each may do; invitations; workspaces.
 
 The open Linear issues assigned to you, each a session away. The tab shows while Linear is connected.
 
-- **Template:** Single list, at the width of a [table page](layout.md#widths). Title "Linear" and one line, "Open
+- **Template:** Single list, in the [page column](layout.md#widths). Title "Linear" and one line, "Open
   issues assigned to you in Acme". The controls row holds Search issues (248px) and the Team filter as a quiet select.
 - **Table:** the head counts the issues ("3 open issues"), then Status, Team and Updated. A 44px row holds the
   identifier in `text-muted` and the title, Linear's own status glyph and name in a neutral tag (never a session

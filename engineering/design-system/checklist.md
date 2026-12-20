@@ -55,7 +55,10 @@ rule and links the page that owns it.
 - [ ] Long names truncate or wrap cleanly; times, counts and buttons never wrap or get pushed out
       ([foundations.md](foundations.md#numbers-and-long-text)).
 - [ ] At 1180, 1440 and 1920px wide nothing clips, overlaps or stretches, and capped columns stay centred
-      ([layout.md](layout.md#widths)).
+      ([layout.md](layout.md#widths)). `web/e2e/desktop-layout.spec.ts` scans every page from 1024 to 2560px for
+      sideways scroll, text cut without an ellipsis and page titles out of line.
+- [ ] Checked with the Larger text size, a very long or unbroken name and a right-to-left name
+      ([foundations.md](foundations.md#numbers-and-long-text)).
 - [ ] The phone layout (under 768px) works at 360 and 412px: every action reachable, 44px touch targets, no sideways
       page scroll ([layout.md](layout.md#phone)).
 

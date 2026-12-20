@@ -8,6 +8,7 @@ import { IconTile } from '@/components/ui/icon-tile'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { StateBadge } from '@/components/ui/status-dot'
 import { Tooltip } from '@/components/ui/tooltip'
+import { well } from '@/components/ui/code'
 import { clockTime } from '@/lib/format'
 import { formatKeys } from '@/lib/keybindings'
 import { cn } from '@/lib/utils'
@@ -55,7 +56,7 @@ function CodeWell({ label, text }: { label: string; text: string }) {
         <h3 className="text-ui-sm text-muted">{label}</h3>
         <CopyButton text={text} source={source} label={`Copy ${label.toLowerCase()}`} />
       </div>
-      <pre ref={source} className="max-h-45 overflow-auto rounded-control bg-soft px-3 py-2 font-code text-ui-sm whitespace-pre text-text ring-1 ring-seam ring-inset">
+      <pre ref={source} className={cn(well, 'max-h-45 overflow-auto px-3 py-2 font-code text-ui-sm whitespace-pre text-text')}>
         {text}
       </pre>
     </section>
@@ -132,7 +133,7 @@ export function TraceDetail({
           <X />
         </Button>
       </div>
-      <dl className="grid grid-cols-3 gap-x-2.5 gap-y-3 rounded-control bg-soft px-3 py-2.5 ring-1 ring-seam ring-inset">
+      <dl className={cn(well, 'grid grid-cols-3 gap-x-2.5 gap-y-3 px-3 py-2.5')}>
         {span.kind !== 'notice' && <Fact label="Duration">{spanDuration(span, now)}</Fact>}
         <Fact label="Started">{span.unknownStart ? 'Not loaded' : elapsed(span.start)}</Fact>
         <Fact label={span.end === null ? 'Running for' : 'Ended'}>
@@ -162,7 +163,7 @@ export function TraceDetail({
       {span.answer && (
         <section className="flex flex-col gap-1">
           <h3 className="text-ui-sm text-muted">Answer</h3>
-          <p className="rounded-control bg-soft px-3 py-2.5 text-ui break-words text-text ring-1 ring-seam ring-inset">{span.answer}</p>
+          <p className={cn(well, 'px-3 py-2.5 text-ui break-words text-text')}>{span.answer}</p>
         </section>
       )}
       {span.command && <CodeWell label="Command" text={span.command} />}

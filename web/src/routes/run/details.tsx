@@ -300,7 +300,7 @@ export const heldPollMs = 10_000
 const heldLabel = (
   <span className="inline-flex items-center gap-1">
     Held back
-    <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-needs-you" />
+    <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />
   </span>
 )
 
@@ -707,7 +707,7 @@ function ConditionCard({ run, shown, agent, nav }: { run: RunRecord; shown: RunV
       )}
     >
       {lost && !shell && run.conversation_error && (
-        <div className="px-3.5 pb-3.5"><CodeBlock className="border-0 bg-soft px-3 py-2 break-words whitespace-pre-wrap ring-1 ring-seam ring-inset">{run.conversation_error}</CodeBlock></div>
+        <div className="px-3.5 pb-3.5"><CodeBlock className="break-words whitespace-pre-wrap">{run.conversation_error}</CodeBlock></div>
       )}
     </RequestCard>
   )

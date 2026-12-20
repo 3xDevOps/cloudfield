@@ -61,7 +61,7 @@ function StartingLine({ run }: { run: RunRecord }) {
       <p className="flex min-h-6 items-center gap-2 py-0.5 text-ui-sm text-muted coarse:min-h-11">
         <Spinner label="Starting the sandbox" />
         <span className="min-w-0 flex-1 break-words">
-          {run.sandbox?.step || 'Starting sandbox'}…{took >= 10_000 && <> · <span className="tabular-nums">{formatDuration(took)}</span></>}
+          {run.sandbox?.step || 'Starting sandbox'}…{took >= 10_000 && <> / <span className="tabular-nums">{formatDuration(took)}</span></>}
         </span>
       </p>
     </Callout>
@@ -95,7 +95,7 @@ function EndingLine({ run, resumesAfter, resume = false }: { run: RunRecord; res
           {waits ? (
             <>. The last try did not work: {error}. {releasing ? 'Next try' : 'Cloudfield tries again'} {next}.</>
           ) : (
-            <>{took >= 10_000 && <> · <span className="tabular-nums">{formatDuration(took)}</span></>}.</>
+            <>{took >= 10_000 && <> / <span className="tabular-nums">{formatDuration(took)}</span></>}.</>
           )}
           {resumesAfter && ' Resume comes back when Cloudfield is done.'}
         </span>
@@ -144,7 +144,7 @@ function NoSandbox({ run, typing, parks }: { run: RunRecord; typing: boolean; pa
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
           <WorkGroup
-            summary={<>No sandbox{released && <> since <time dateTime={released}>{clockTime(released, now)}</time></>}{typing && <> <span className="coarse:hidden">· type to start a new one</span></>}</>}
+            summary={<>No sandbox{released && <> since <time dateTime={released}>{clockTime(released, now)}</time></>}{typing && <> <span className="coarse:hidden">/ type to start a new one</span></>}</>}
             expanded={open}
             controls={aboutID}
             wrap
@@ -317,7 +317,7 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
           <div className="flex items-center gap-3">
             <div className="min-w-0 flex-1">
               <WorkGroup
-                summary={<>Asleep since {at}{!saved && ' · processes stopped'}</>}
+                summary={<>Asleep since {at}{!saved && ', processes stopped'}</>}
                 expanded={open}
                 controls={aboutID}
                 wrap

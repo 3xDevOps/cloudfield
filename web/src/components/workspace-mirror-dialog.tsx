@@ -220,7 +220,7 @@ export function WorkspaceMirrorDialog({
                 <GitHub aria-hidden className="size-5 shrink-0" />
                 <div className="min-w-0 flex-1 break-all">
                   <p className="font-medium">{choice.repo.full_name}</p>
-                  <p className="text-ui-sm text-muted">{choice.repo.private ? 'Private' : 'Public'} · @{choice.account.login}</p>
+                  <p className="text-ui-sm text-muted">{choice.repo.private ? 'Private' : 'Public'} / @{choice.account.login}</p>
                 </div>
                 <Button type="button" size="sm" variant="secondary" onClick={() => setChoice(null)}>Change</Button>
               </div> : <GitHubRepositoryPicker client={client} choice={choice} onChange={(next) => {
@@ -280,7 +280,7 @@ export function WorkspaceMirrorDialog({
                 <CollapsibleTrigger>{candidate ? 'Source details and settings' : 'Source details'}</CollapsibleTrigger>
                 <CollapsibleContent className="space-y-1 text-ui-sm text-muted">
                   <p className="break-all">Source: {result.source_url}</p>
-                  {result.auth === 'github' && <p className="break-words">Authorized by {result.github_member_id === memberID ? 'you' : authorizer || result.github_member_id} · GitHub account ID {result.github_user_id}</p>}
+                  {result.auth === 'github' && <p className="break-words">Authorized by {result.github_member_id === memberID ? 'you' : authorizer || result.github_member_id} / GitHub account ID {result.github_user_id}</p>}
                   {result.last_attempt_at && <p>Last checked: <time>{result.last_attempt_at}</time></p>}
                   {candidate && manage}
                 </CollapsibleContent>

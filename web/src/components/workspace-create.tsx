@@ -79,7 +79,7 @@ export function WorkspaceCreate({ client, onCreated, onRefresh }: {
   if (!canImport && !canAdd) return null
 
   const option = (Icon: typeof GitHub, title: string, line: string, action: React.ReactNode, chosen = false) => (
-    <div className={cn('flex min-w-0 flex-col items-start gap-1 rounded-card bg-canvas p-3.5 shadow-card ring-inset forced-colors:outline-1 forced-colors:outline-solid', chosen && 'ring-[1.5px] ring-text/55')}>
+    <div className={cn('flex min-w-0 flex-col items-start gap-1 rounded-card bg-canvas p-3.5 shadow-card forced-colors:outline-1 forced-colors:outline-solid', chosen && 'shadow-card-chosen')}>
       <IconTile aria-hidden className="mb-2 size-7 [&_svg]:size-3.5"><Icon /></IconTile>
       <h4 className="text-ui font-medium text-text">{title}</h4>
       <p className="mb-2 flex-1 text-ui-sm text-muted">{line}</p>
@@ -109,7 +109,7 @@ export function WorkspaceCreate({ client, onCreated, onRefresh }: {
       <div><Button type="submit" size="sm" disabled={busy || uncertain || !name.trim() || !base.trim()}>{late ? stillWaiting : busy ? 'Creating…' : 'Create workspace'}</Button></div>
     </form> : <div className="flex flex-col gap-2 pt-1 text-ui">
       <p>This hosted gateway cannot reach your clone. On the computer holding it, open the desktop app or run <Code>cloudfield gui</Code> connected to this server, then choose <strong>Create from local clone</strong>.</p>
-      <p className="text-ui-sm text-muted">From a terminal instead, replace <Code>&lt;server-id&gt;</Code> with the server ID shown in Settings › Remote access, and the name, branch and path below. Creating a workspace requires an admin.</p>
+      <p className="text-ui-sm text-muted">From a terminal instead, replace <Code>&lt;server-id&gt;</Code> with the server ID shown in Settings &gt; Remote access, and the name, branch and path below. Creating a workspace requires an admin.</p>
       <CodeBlock className="whitespace-pre-wrap break-words">{`cloudfield link ${shellQuote('<server-id>')} &&\ncloudfield workspace add myproject --base main &&\ncloudfield link ${shellQuote('<server-id>')} --repo /absolute/path/to/clone --workspace myproject &&\ngit -C /absolute/path/to/clone push -u aether main`}</CodeBlock>
     </div>)}
     {choice === 'remote' && <ImportRepositoryDialog client={client} onImported={(workspace) => { if (workspace) setImported(workspace); onRefresh() }} onClose={() => { setChoice(null); if (imported) onCreated(imported, 'remote') }} />}

@@ -7,7 +7,7 @@ import { Settings } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
-import { codeWell } from '@/components/ui/code'
+import { well } from '@/components/ui/code'
 import {
   Dialog,
   DialogContent,
@@ -124,7 +124,7 @@ export function WorkspaceSettingsDialog({
             void save()
           }}
         >
-          <div className={cn(codeWell, 'px-3 py-2.5 text-ui-sm')}>
+          <div className={cn(well, 'px-3 py-2.5 text-ui-sm')}>
             <p className="text-muted">Base branch</p>
             <p className="mt-0.5 font-code break-all text-text" aria-label="Base branch">
               {workspace?.base_branch || 'unknown'}

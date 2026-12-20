@@ -415,7 +415,7 @@ describe('state words', () => {
 
   it('says how long a CI wait has run where nothing else prints its age', () => {
     const ci = shown({ status: 'needs-attention', state: 'waiting-ci', reason: 'PR 12 checks', cause: 'report' })
-    expect(stateWords(ci, since, now)).toEqual({ label: 'Waiting for CI', detail: '42m · PR 12 checks' })
+    expect(stateWords(ci, since, now)).toEqual({ label: 'Waiting for CI', detail: '42m / PR 12 checks' })
     expect(stateLine(ci)).toBe('Waiting for CI · PR 12 checks')
     const stale = shown({ status: 'needs-attention', state: 'waiting-ci', reason: 'no update for 30m: PR 12 checks', cause: 'wait-expired' })
     expect(stateWords(stale, since, now)).toEqual({ label: 'Waiting for CI', detail: 'Reported waiting on PR 12 checks, no update for 30m' })
@@ -486,10 +486,10 @@ describe('checked waits', () => {
     const wait: RunWait = { kind: 'condition', detail: `${spec}: open, 3 checks running`, verified_at: '2026-08-14T10:58:00Z' }
     const ci = shown(wait)
     expect(ci.wait).toEqual(wait)
-    expect(stateWords(ci, undefined, now)).toEqual({ label: 'Waiting for CI', detail: `Waiting on ${spec}: open, 3 checks running · checked 2m ago` })
-    expect(stateWords(ci, undefined, Date.parse('2026-08-14T10:58:20Z')).detail).toBe(`Waiting on ${spec}: open, 3 checks running · checked just now`)
+    expect(stateWords(ci, undefined, now)).toEqual({ label: 'Waiting for CI', detail: `Waiting on ${spec}: open, 3 checks running / checked 2m ago` })
+    expect(stateWords(ci, undefined, Date.parse('2026-08-14T10:58:20Z')).detail).toBe(`Waiting on ${spec}: open, 3 checks running / checked just now`)
     expect(stateTitle(ci, since, now)).toBe(
-      `Waiting for CI since 42 minutes ago — Waiting on ${spec}: open, 3 checks running · checked 2m ago. ` +
+      `Waiting for CI since 42 minutes ago — Waiting on ${spec}: open, 3 checks running / checked 2m ago. ` +
         `Last read ${new Date('2026-08-14T10:58:00Z').toLocaleString()}. The agent reported: CI on #582. It resumes on its next message. Why: the agent reported it.`,
     )
     expect(toneOf(ci)).toBe('waiting')
