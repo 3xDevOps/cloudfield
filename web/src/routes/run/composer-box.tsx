@@ -100,7 +100,7 @@ export function StopButton({ pill, label, disabled, onClick }: { pill: 'interrup
   )
 }
 
-export function ComposerBox({ textarea, autoFocus, collapsed, value, onIntent, onChange, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, askDisabled, images, footer, tray }: {
+export function ComposerBox({ textarea, autoFocus, collapsed, value, onIntent, onChange, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, askDisabled, uploading, images, footer, tray }: {
   textarea: React.RefObject<HTMLTextAreaElement | null>
   autoFocus?: boolean
   collapsed?: boolean
@@ -120,6 +120,8 @@ export function ComposerBox({ textarea, autoFocus, collapsed, value, onIntent, o
   onPaste?: (event: React.ClipboardEvent<HTMLTextAreaElement>) => void
   readOnly?: boolean
   askDisabled?: boolean
+  /** The one-line box hides the attachment chips, so its Send shows the upload. */
+  uploading?: boolean
   images?: React.ReactNode
   footer: React.ReactNode
   tray?: React.ReactNode
@@ -247,7 +249,7 @@ export function ComposerBox({ textarea, autoFocus, collapsed, value, onIntent, o
           {collapsed ? (
             <>
               {more > 0 && <span className="shrink-0 px-1 text-ui-sm text-muted">+{more} {more === 1 ? 'line' : 'lines'}</span>}
-              <Button variant="ghost" size="icon-sm" label="Send" disabled={!value.trim() || readOnly || askDisabled} onClick={onSend}>
+              <Button variant="ghost" size="icon-sm" label="Send" busy={uploading} disabled={!value.trim() || readOnly || askDisabled} onClick={onSend}>
                 <ArrowUp />
               </Button>
             </>
@@ -260,10 +262,11 @@ export function ComposerBox({ textarea, autoFocus, collapsed, value, onIntent, o
   )
 }
 
-export function ComposerHint({ id, uploading, shown, description }: { id: string; uploading: boolean; shown?: boolean; description: string }) {
+/** Screen-reader only: a line under the box would move it. The send slot's tooltip says the same. */
+export function ComposerHint({ id, uploading, description }: { id: string; uploading: boolean; description: string }) {
   return uploading
-    ? <p id={id} role="status" className="line-clamp-2 px-4 text-ui-sm text-muted">Uploading…</p>
-    : <p id={id} className={shown ? 'px-4 text-ui-sm text-muted' : 'sr-only'}>{description}</p>
+    ? <p id={id} role="status" className="sr-only">Uploading…</p>
+    : <p id={id} className="sr-only">{description}</p>
 }
 
 export const pillLook: Record<Pill, { label: string; Icon: typeof ArrowUp }> = {

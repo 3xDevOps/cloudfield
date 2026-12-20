@@ -1490,7 +1490,7 @@ describe('the Enhanced composer draft', () => {
     expect(footer.contains(waits()[0]!)).toBe(false)
     const why = document.getElementById(field.getAttribute('aria-describedby')!)!
     expect(why.textContent).toBe(reconnecting)
-    expect(why.className).not.toContain('sr-only')
+    expect(why.className, 'never a line under the box; the tooltip below shows it').toBe('sr-only')
     expect(footer.querySelectorAll('*')).toHaveLength(footerElements)
     expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true)
     await userEvent.hover(screen.getByRole('button', { name: 'Send' }).parentElement!)

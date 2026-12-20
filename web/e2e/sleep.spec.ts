@@ -200,7 +200,7 @@ test.describe('a session nobody used for a while', () => {
 
     const box = page.getByRole('combobox', { name: 'Message the agent' })
     await expect(box).toHaveAttribute('placeholder', 'Your message waits until the sandbox is up')
-    await expect(page.getByText('The session has no sandbox. Start typing, or press Resume, to build a new one on its branch.').filter({ visible: true })).toBeVisible()
+    await expect(box).toHaveAccessibleDescription('The session has no sandbox. Start typing, or press Resume, to build a new one on its branch.')
     await box.fill('ping')
     await expect.poll(async () => (await read()).sandbox?.state, { timeout: 30_000 }).not.toBe('none')
     // Typing started the sandbox, so the box offers a plain Send.

@@ -140,7 +140,7 @@ function parkedStart(parks?: RunParks): string | undefined {
 }
 
 /**
- * The line under the box of an open session with no sandbox, or whose old one is being freed. `typing` starts one too.
+ * How an open session with no sandbox, or whose old one is being freed, gets a new one. `typing` starts one too.
  * `parks`: what the session's own member read of its parked checkouts, which a new sandbox starts from or waits on.
  */
 export function noSandboxHint(run: RunRecord, typing: boolean, parks?: RunParks): string {
@@ -152,7 +152,7 @@ export function noSandboxHint(run: RunRecord, typing: boolean, parks?: RunParks)
   return `${gone} ${typing ? `Start typing, or press Resume, to build a new one ${from}.` : `Resume starts a new one ${from}.`}`
 }
 
-/** The line under the box of an ended session, whose send resumes it first. `parks` is as in `noSandboxHint`. */
+/** The box's description for an ended session, whose send resumes it first. `parks` is as in `noSandboxHint`. */
 export function endedHint(run: RunRecord, parks?: RunParks): string {
   if (run.container_retained_until) return 'This session has finished. Resume reopens it in its kept sandbox.'
   const where = parkedStart(parks) ?? (run.publish_refusals?.some((r) => r.kept) ? 'with the checkout Cloudfield kept' : 'on its branch')

@@ -45,6 +45,10 @@ tray the shell draws nothing of its own.
   beside Interrupt).
 - Errors: a refused send, option or upload shows the exact error as a failed [callout](surfaces.md#banners-and-callouts) above the box,
   with Dismiss; a refused resume is a callout row titled "Resume failed".
+- Nothing sits under the shell, so the box never moves. What a send does now (a suggestion that waits 45 s, a finished
+  session that resumes first) is the send slot's tooltip and the text box's screen-reader description. "People
+  watching can see your draft" sits above the box with the errors; an upload shows on its chip and on Attach, and on
+  Send in the one-line docked box.
 - Suggestions: `/` and `@` open a list 8px above the box (`bg-raised`, `rounded-panel`, `shadow-overlay`), headed
   Commands or Files in `text-eyebrow`. Rows are 32px: a 14px icon in `text-icon-faint`, the command, or the file or
   folder name within the typed folder, in `text-ui-sm` code in `text-text`, its description in `text-muted`; the picked

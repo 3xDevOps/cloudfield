@@ -4069,8 +4069,9 @@ not: it unmounts while a wake resubscribes the agent stream.
 
 The Chat view's message box stays mounted, with its focus and draft, while a
 session falls asleep, wakes or its agent stream reconnects. While the stream
-reconnects, Send is off and a draft with content shows `Reconnecting to the
-agent…` under the box. A message to an Enhanced agent that is not running is
+reconnects, Send is off, the session header reads **Reconnecting** and the
+box's screen-reader description `Reconnecting to the agent…`. A message to an
+Enhanced agent that is not running is
 refused with the server's error, shown above the box; the draft is kept.
 
 ### Session tiles
@@ -5322,8 +5323,10 @@ at the end, with the dictation mic (see [Dictation](#dictation)) just left of
 it. The Standard composer's row has attach, **Insert a template**, the mic and
 Send (or **Ask** for a side question). **Send** is a
 square arrow, also while a turn runs and the box is empty, disabled and named
-for what `Enter` will do; the other states show their words. Hints
-and the 45-second delivery notice sit under the box. A footer too narrow for
+for what `Enter` will do; the other states show their words. Nothing sits
+under the box, so it never moves: what a send does, such as a suggestion's
+45-second delivery, is the send slot's tooltip and the box's screen-reader
+description (`ComposerHint`), and the draft notice sits above the box. A footer too narrow for
 one row fills its last row first (`wrap-from-end` in `index.css`): the send
 slot's row takes the controls before it and the first ones move to a row
 above, so the slot never sits on a row alone. The context meter shows the agent's last ACP `usage_update`
@@ -5715,9 +5718,8 @@ offers **Resume**; with text the pill reads
 only once the server took the resume; a refusal keeps the draft and shows
 the **Resume failed** row above the box. Its placeholder reads `Write a
 message to send when it resumes`. Attaching files waits for the
-resume, and typing starts nothing. The line under the box (screen-reader
-only for a kept checkout, `endedHint` in
-`composer-state.ts`) reads "This session has finished. Resume starts a new
+resume, and typing starts nothing. Send's tooltip and the box's
+screen-reader description (`endedHint` in `composer-state.ts`) read "This session has finished. Resume starts a new
 sandbox on its branch; running processes and installed packages do not
 come back.", with "with the checkout Cloudfield kept" in place of "on its
 branch" for a `kept` entry, and " and reopens it as a Standard session"
@@ -5732,7 +5734,7 @@ is **Resume and send** while the box holds text, which resumes the same way
 and then sends; a refused resume keeps the draft and shows
 the **Resume failed** row above the box. With the box empty the pill is a
 plain **Resume**, the header's
-is the filled one, and a line under the box reads "The session has no
+is the filled one, and its tooltip and the box's description read "The session has no
 sandbox. Resume starts a new one on its branch.", or, where typing starts
 it, "The session has no sandbox. Start typing, or press Resume, to build a
 new one on its branch." After a failed start an empty box shows its

@@ -274,6 +274,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, tray, onFocus
         saveComposerDraft(run.id, { error: undefined })
         if (room.errorFromComposer) room.clearError()
       }} />
+      <DraftNotice runID={run.id} side={side !== null} />
       <ComposerBox
         textarea={textarea}
         autoFocus={autoFocus}
@@ -313,8 +314,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, tray, onFocus
           </>
         )}
       />
-      <DraftNotice runID={run.id} side={side !== null} />
-      <ComposerHint id={hintID} uploading={uploading} shown={side !== null || (noSandbox ? !startFailed && !kept : Boolean(control.hint))} description={hint} />
+      <ComposerHint id={hintID} uploading={uploading} description={hint} />
     </ComposerFrame>
   )
 }
@@ -543,7 +543,6 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   // The box describes what Enter does; Interrupt and Stop waiting carry their own hint.
   const enter: Pill = pill === 'interrupt' ? (state?.steering ? 'steer' : 'queue') : pill === 'stop-waiting' ? 'send' : pill
   const hintText = connecting ?? (pill === 'ask' ? askHint : ended ? endedHint(run, parks) : noSandbox ? (pill === 'resume' ? noSandboxHint(run, !docked && typingWakes(run, paused) !== undefined, parks) : pillHint['resume-send']) : control.hint ?? (moderated ? '' : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[enter] : starting ? startingHint : ''))
-  const showHint = connecting ? hasContent : pill === 'ask' ? askDisabled : noSandbox ? !startFailed && !kept && !docked : !collapsed && Boolean(control.hint)
   const keyHint = coarse ? undefined : shortcutLabel(pill === 'queue' && state?.steering ? 'composer-queue' : 'composer-send')
 
   return (
@@ -558,11 +557,13 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
       {images.uploadError && <ErrorLine onDismiss={images.clearError}>{images.uploadError}</ErrorLine>}
       <DraftFailure runID={run.id} failure={error} />
       {docked && <TypingIndicator runID={run.id} />}
+      <DraftNotice runID={run.id} side={side !== null} />
       <ComposerBox
         textarea={textarea}
         autoFocus={autoFocus}
         collapsed={collapsed}
         askDisabled={askDisabled}
+        uploading={images.uploading}
         value={body}
         readOnly={busy}
         onIntent={control.claimIfFree}
@@ -651,8 +652,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
           }
         }}
       />
-      <DraftNotice runID={run.id} side={side !== null} />
-      <ComposerHint id={hintID} uploading={images.uploading} shown={showHint} description={hintText} />
+      <ComposerHint id={hintID} uploading={images.uploading} description={hintText} />
       <p role="status" className="sr-only">{connecting}</p>
     </ComposerFrame>
   )

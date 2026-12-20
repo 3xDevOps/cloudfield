@@ -74,7 +74,7 @@ test('Standard OMP answers /btw from the dashboard without sending it to the ter
   const box = page.getByRole('textbox', { name: 'Message the agent' })
   await box.fill('/btw what is left?')
   await expect(page.getByRole('button', { name: 'Ask', exact: true })).toBeVisible()
-  await expect(page.getByText(/Uses the model the session started with/)).toBeVisible()
+  await expect(box).toHaveAccessibleDescription(/Uses the model the session started with/)
   await box.press('Enter')
   const panel = page.getByRole('complementary', { name: 'Side questions' })
   await expect(panel.getByRole('listitem')).toContainText('Side answer: what is left?', { timeout: 30_000 })
