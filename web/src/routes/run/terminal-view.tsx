@@ -39,7 +39,7 @@ function Holder({ agent }: { agent: AgentTerminal }) {
   const id = agent.localControl ? self.id : agent.leaseHolder
   if (!id) return null
   const name = memberName({ members, mergedInto }, id)
-  return <span aria-hidden className="grid shrink-0 place-items-center"><Avatar name={name} color={resolveMember({ members, mergedInto }, id).member?.color} control /></span>
+  return <span aria-hidden className="grid shrink-0 place-items-center"><Avatar name={name} member={resolveMember({ members, mergedInto }, id).member} control /></span>
 }
 
 /** `watching` is the line under a terminal this tab does not control: who does, and the way to take control. */

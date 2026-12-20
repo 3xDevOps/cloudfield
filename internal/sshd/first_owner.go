@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/attribution"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
@@ -74,7 +73,7 @@ func (s *Server) FirstOwner(path string) func(ctx context.Context, edgeOwner edg
 		if err = begin(edgeagent.FirstOwnerUse{StatementID: st.StatementID, Owner: st.Owner}); err != nil {
 			return edgeproto.Account{}, err
 		}
-		owner := &domain.Member{DisplayName: displayNameOf(edgeOwner), Color: attribution.NextColor(nil), Role: domain.RoleSuperAdmin}
+		owner := &domain.Member{DisplayName: displayNameOf(edgeOwner), Role: domain.RoleSuperAdmin}
 		err = ids.ClaimMember(ctx, owner, identityOf(edgeOwner))
 		if errors.Is(err, store.ErrConflict) {
 			err = errHasMembers

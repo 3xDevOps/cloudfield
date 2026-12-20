@@ -45,7 +45,7 @@ export function OwnerFilter({ className }: { className?: string }) {
         >
           <SelectValue>
             {chosen ? (
-              <Choice icon={<Avatar name={chosen.display_name} color={chosen.color} />} label={chosen.display_name} />
+              <Choice icon={<Avatar name={chosen.display_name} member={chosen} />} label={chosen.display_name} />
             ) : (
               <Choice icon={<Users className="size-3.5 text-muted" />} label={owner ? '' : 'Everyone'} />
             )}
@@ -60,7 +60,7 @@ export function OwnerFilter({ className }: { className?: string }) {
           const label = member === viewer ? `${member.display_name} (you)` : member.display_name
           return (
             <SelectItem key={member.id} value={member.id} textValue={label}>
-              <Choice icon={<Avatar name={member.display_name} color={member.color} />} label={label} />
+              <Choice icon={<Avatar name={member.display_name} member={member} />} label={label} />
             </SelectItem>
           )
         })}

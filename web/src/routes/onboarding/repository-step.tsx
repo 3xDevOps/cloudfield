@@ -106,7 +106,7 @@ export function RepositoryStep({
       <Step label="Repository" title="Choose a repository" lead={lead}>
         <InsetList aria-label="Workspace in use">
           <InsetListItem>
-            <WorkspaceIcon name={workspace.name} className="size-6 rounded-control-sm" />
+            <WorkspaceIcon workspace={workspace} className="size-6 rounded-control-sm" />
             <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
               <span className="min-w-0 truncate text-ui font-medium text-text">{workspace.name}</span>
               <Code className="min-w-0 truncate">{workspace.base_branch}</Code>
@@ -176,7 +176,7 @@ export function RepositoryStep({
           <InsetList>
             {workspaces.map((w) => (
               <InsetListItem key={w.id}>
-                <WorkspaceIcon name={w.name} className="size-6 rounded-control-sm" />
+                <WorkspaceIcon workspace={w} className="size-6 rounded-control-sm" />
                 <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
                   <span className="min-w-0 truncate text-ui font-medium text-text">{w.name}</span>
                   <Code className="min-w-0 truncate">{w.base_branch}</Code>

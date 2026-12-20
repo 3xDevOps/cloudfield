@@ -16,6 +16,7 @@ import { ProgressBar } from '@/components/ui/progress-bar'
 import { StateBadge, StatusMark, UnreadMark } from '@/components/ui/status-dot'
 import { TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip } from '@/components/ui/tooltip'
+import { WorkspaceIcon } from '@/components/ui/workspace-icon'
 import { useIsMobile } from '@/lib/breakpoints'
 import { copyText } from '@/lib/clipboard'
 import { memberName } from '@/lib/member-name'
@@ -489,7 +490,7 @@ export function RunHeader({
   sideQuestions?: { open: boolean; unseen: boolean; onToggle: () => void }
 }) {
   const mobile = useIsMobile()
-  const workspace = useStore((s) => s.workspaces[run.workspace_id]?.name)
+  const workspace = useStore((s) => s.workspaces[run.workspace_id])
   const navigate = useStore((s) => s.navigate)
   const setActiveWorkspace = useStore((s) => s.setActiveWorkspace)
   const [rowRef, row] = useElementSize<HTMLElement>()
@@ -633,15 +634,16 @@ export function RunHeader({
           <Button
             variant="ghost"
             size="sm"
-            hint={workspace}
+            hint={workspace.name}
             data-fold="crumb"
             onClick={() => {
               setActiveWorkspace(run.workspace_id)
               navigate('board')
             }}
-            className="block max-w-40 min-w-0 truncate rounded-control-sm px-1.5 leading-7 font-normal text-icon-faint hover:not-aria-disabled:bg-hover-chrome hover:not-aria-disabled:text-text @max-[1000px]/views:hidden"
+            className="max-w-40 min-w-0 rounded-control-sm px-1.5 font-normal text-icon-faint hover:not-aria-disabled:bg-hover-chrome hover:not-aria-disabled:text-text @max-[1000px]/views:hidden"
           >
-            {workspace}
+            <WorkspaceIcon workspace={workspace} className="size-4" />
+            <span className="min-w-0 truncate">{workspace.name}</span>
           </Button>
         )}
         <StateLine

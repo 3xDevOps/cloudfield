@@ -65,3 +65,4 @@ The launch task reaches the agent wrapped in session instructions, so it is neve
 - [Export and import](export-and-import.md): Settings → Memory's Export… and Import… dialogs, `cloudfield export`, `cloudfield import`, onto the same and a second run.
 - [Assistant grants and Pause](assistant-grants.md): `cloudfield grant show`, `set`, `revoke`, `ceiling`, `pause` and `resume`.
 - [Assistant reads through a scripted Assistant](assistant-reads.md): `launch --scripted-assistant`; the prompt lines `call <tool> <json>` and `raw <method> <json>`.
+- [Member colors](member-colors.md): `cloudfield member list` shows each member's color per theme; `cloudfield member color <#rrggbb>` and `cloudfield member color auto`.

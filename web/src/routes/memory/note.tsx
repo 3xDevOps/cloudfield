@@ -135,7 +135,7 @@ export function NoteDetail({ workspaceID, id, client, canWrite, agents, items, u
   const author = useName(item?.author_id, item?.author_name, 'an unknown member')
   const pinner = useName(item?.pinned_by, item?.pinned_by_name, 'a member')
   const selfName = useStore((s) => s.info?.member.display_name)
-  const authorColor = useStore((s) => (item?.author_id ? s.members[mergedInto[item.author_id] ?? item.author_id]?.color : undefined))
+  const authorMember = useStore((s) => (item?.author_id ? s.members[mergedInto[item.author_id] ?? item.author_id] : undefined))
 
   const read = useCallback(async () => {
     const at = ++request.current
@@ -234,7 +234,7 @@ export function NoteDetail({ workspaceID, id, client, canWrite, agents, items, u
         <Fact term="In briefs"><InBriefs item={note} used={used} /></Fact>
         <Fact term="Author">
           <span className="inline-flex min-w-0 items-center gap-1.5">
-            <Avatar name={author === 'you' ? selfName ?? 'You' : author} color={authorColor} />
+            <Avatar name={author === 'you' ? selfName ?? 'You' : author} member={authorMember} />
             <span className="truncate">{author === 'you' ? 'You' : author}</span>
           </span>
         </Fact>

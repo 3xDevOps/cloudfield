@@ -9,7 +9,7 @@ import { useStore } from '@/store'
 
 export function MergeProposalCard({ proposal }: { proposal: MergeProposal }) {
   const proposer = useStore((s) => proposal.plan?.proposer.display_name ?? memberName(s, proposal.proposer_id))
-  const color = useStore((s) => s.members[proposal.proposer_id]?.color)
+  const member = useStore((s) => s.members[proposal.proposer_id])
   return (
     <Card data-merge-proposal-id={proposal.id}>
       <div className="flex items-start gap-2">
@@ -20,7 +20,7 @@ export function MergeProposalCard({ proposal }: { proposal: MergeProposal }) {
         {proposal.refusal ?? 'Review the settings they chose to keep, then accept or cancel.'}
       </p>
       <div className="mt-0.5 flex h-6.5 min-w-0 items-center justify-end gap-2 pl-5.25">
-        <Avatar name={proposer} color={color} size="header" />
+        <Avatar name={proposer} member={member} size="header" />
         <Button size="card" onClick={() => reopen('sign-ins', null)}>Review</Button>
       </div>
     </Card>

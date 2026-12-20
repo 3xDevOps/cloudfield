@@ -200,7 +200,7 @@ function Row({
         </CardControls>
       </div>
       <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
-        <Avatar name={ownerName} color={owner?.color} size="header" />
+        <Avatar name={ownerName} member={owner} size="header" />
         <span aria-hidden className="truncate">{ownerName}</span>
       </span>
       <CardControls className="flex-wrap justify-self-start">

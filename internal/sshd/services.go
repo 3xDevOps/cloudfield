@@ -90,4 +90,6 @@ type Services struct {
 	MemberRules MemberRuleService
 	// Log reads the running server's own log, redacted as it was written.
 	Log LogReader
+	// Pictures fetches members' and workspace owners' GitHub pictures.
+	Pictures PictureService
 }

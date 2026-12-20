@@ -201,7 +201,7 @@ function DockedRequests({ run, requests, onShow }: { run: RunRecord; requests: S
 
 function MemberAvatar({ id, name }: { id: string; name: string }) {
   const member = useStore((s) => resolveMember(s, id).member)
-  return <Avatar name={name} color={member?.color} size="header" />
+  return <Avatar name={name} member={member} size="header" />
 }
 
 export function NeedsYouCards({ run, agent, room, nav, docked }: {
