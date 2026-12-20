@@ -20,8 +20,9 @@ import (
 
 // A session on an XFS checkout disk makes working copies that carry its
 // ignored files and cost the host's disk next to nothing each. A copy's
-// write stays its own; remove keeps its commits in the checkout, and the
-// end's collect commits a copy left in place and keeps its branch too.
+// write stays its own; remove keeps its commits in the checkout, its
+// stash and its tag included, and the end's collect commits a copy left
+// in place and keeps its branch too.
 func TestKVMWorkingCopiesShareTheCheckoutDisk(t *testing.T) {
 	h := newCheckoutHost(t)
 	ctx := t.Context()
@@ -62,14 +63,25 @@ func TestKVMWorkingCopiesShareTheCheckoutDisk(t *testing.T) {
 		"echo copy >> /workspace-copies/a/src/0/f0.txt; cat src/0/f0.txt"); got != "same\nfile 0" {
 		t.Errorf("the copy's ignored file and a write to it: %q", got)
 	}
-	h.sh(t, key, "cd /workspace-copies/a && git -c user.name=Agent -c user.email=agent@localhost commit -qam 'copy work'")
+	const agent = "git -c user.name=Agent -c user.email=agent@localhost"
+	h.sh(t, key, "cd /workspace-copies/a && "+agent+" commit -qam 'copy work'")
 	made := h.sh(t, key, "git -C /workspace-copies/a rev-parse HEAD")
+	h.sh(t, key, "cd /workspace-copies/a && echo stashed >> src/1/f1.txt && "+agent+" stash -q && "+
+		agent+" commit -q --allow-empty -m tagged && git tag v-copy && git reset -q --hard HEAD~1")
+	stash := h.sh(t, key, "git -C /workspace-copies/a rev-parse refs/stash")
+	tagged := h.sh(t, key, "git -C /workspace-copies/a rev-parse v-copy")
 	kept, err := rt.RemoveCopy(ctx, id, "a", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(kept, guest.KeptBranch{Branch: branch + "-a", Ref: "refs/heads/" + branch + "-a", Commit: made}) || h.sh(t, key, "git rev-parse "+branch+"-a") != made {
-		t.Errorf("remove kept %+v, want %s-a at %s", kept, branch, made)
+	for _, want := range []guest.KeptBranch{
+		{Branch: branch + "-a", Ref: "refs/heads/" + branch + "-a", Commit: made},
+		{Branch: "stash/0", Ref: "refs/cloudfield/copies/a/stash/0", Commit: stash},
+		{Branch: "tags/v-copy", Ref: "refs/cloudfield/copies/a/tags/v-copy", Commit: tagged},
+	} {
+		if !slices.Contains(kept, want) || h.sh(t, key, "git rev-parse "+want.Ref) != want.Commit {
+			t.Errorf("remove kept %+v, want %+v among them", kept, want)
+		}
 	}
 	h.sh(t, key, "echo draft > /workspace-copies/b/draft.txt")
 	if err = h.git.CollectCopies(ctx, domain.RunID(key), "wip: a task", domain.GitIdentity{Name: "Member", Email: "member@localhost"}); err != nil {
