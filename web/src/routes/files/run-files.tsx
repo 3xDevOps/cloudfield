@@ -9,7 +9,7 @@ import { useRepoRuns } from '@/routes/diff/repos'
 import type { ViewerMode } from '@/routes/files/editor'
 import { Explorer } from '@/routes/files/explorer'
 import { ExplorerProvider } from '@/routes/files/explorer-provider'
-import { touchedPaths, TreeExpansion } from '@/routes/files/explorer-state'
+import { touchedBy, TreeExpansion, useTouched } from '@/routes/files/explorer-state'
 import { FileEditor } from '@/routes/files/lazy-editor'
 import { useFileOps } from '@/routes/files/ops'
 import { closeTab, FilesPane } from '@/routes/files/pane'
@@ -41,8 +41,9 @@ export function RunFiles({ run, shown, client = api }: { run: Run; shown: boolea
   }, [shown])
   const chosen = repos.find((entry) => entry.repo.workspace_id === repoID && !entry.repo.primary)?.repo
   const repoPatch = useRepoPatch(run.id, chosen?.workspace_id ?? '', Boolean(chosen))
-  const repoTouched = useMemo(() => new Set(repoPatch.files.map((file) => file.path)), [repoPatch.files])
-  const label = chosen ? `${chosen.name} · ${runLabel(run)}` : runLabel(run)
+  const repoTouched = useMemo(() => touchedBy(repoPatch.files), [repoPatch.files])
+  const touched = useTouched(run.id)
+  const label = chosen ? `${chosen.name} / ${runLabel(run)}` : runLabel(run)
   const branch = branchLabel(chosen ?? run)
   const source = useMemo<WorkspaceSource>(
     () => ({ kind: 'workspace', workspaceID: run.workspace_id, runID: run.id, ...(chosen ? { repo: chosen.workspace_id } : {}), label, branch }),
@@ -99,7 +100,7 @@ export function RunFiles({ run, shown, client = api }: { run: Run; shown: boolea
             tree={
               <Explorer
                 openPath={selection && sourceKey(selection, selection.path) === ops.key(selection.path) ? selection.path : null}
-                touched={chosen ? repoTouched : touchedPaths(run.id)}
+                touched={chosen ? repoTouched : touched}
                 actions={<OpenInEditorButton run={run} />}
               />
             }

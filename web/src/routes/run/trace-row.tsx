@@ -3,20 +3,24 @@ import type * as React from 'react'
 import {
   Bot,
   ChevronRight,
-  Hourglass,
+  MessageCircleQuestion,
   MessageSquare,
   Play,
+  Snail,
   TriangleAlert,
   Users,
   Wrench,
   type LucideIcon,
 } from '@/components/icons'
+import { AgentGlyph } from '@/components/ui/agent-glyph'
+import { Badge } from '@/components/ui/badge'
 import { CountBadge } from '@/components/ui/count-badge'
-import { Spinner } from '@/components/ui/spinner'
-import type { Tone } from '@/components/ui/status-dot'
+import { IconTile } from '@/components/ui/icon-tile'
+import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { toolIcon } from '@/components/ui/timeline'
+import { Tooltip } from '@/components/ui/tooltip'
 import { formatDuration } from '@/lib/format'
-import { cn, focusRingInset } from '@/lib/utils'
+import { chevronTurn, cn, focusRingInset } from '@/lib/utils'
 import { quietDuration } from '@/store/session-rows'
 import type { Span, SpanKind, SpanStatus } from '@/store/trace'
 import { axisAt, type Axis } from '@/store/trace-axis'
@@ -67,14 +71,17 @@ const kindIcon: Partial<Record<SpanKind, LucideIcon>> = {
   run: Play,
   turn: MessageSquare,
   agent: Bot,
-  wait: Hourglass,
+  wait: MessageCircleQuestion,
   notice: TriangleAlert,
   workers: Users,
   worker: Bot,
 }
 
-export function spanIcon(span: Span): LucideIcon {
-  return kindIcon[span.kind] ?? toolIcon[span.tool?.toLowerCase() ?? ''] ?? Wrench
+/** A span's kind: its agent's logo on the session and a subsession, otherwise the kind's or the tool's icon. */
+export function SpanGlyph({ span }: { span: Span }) {
+  if (span.harness) return <AgentGlyph agent={span.harness} />
+  const Icon = kindIcon[span.kind] ?? toolIcon[span.tool?.toLowerCase() ?? ''] ?? Wrench
+  return <Icon aria-hidden />
 }
 
 /** The span's length so far: "6.9s", "instant" under 50ms, or nothing for a marker. */
@@ -84,28 +91,28 @@ export function spanDuration(span: Span, now: number): string {
   return span.end !== null && ms < quietDuration ? 'instant' : formatDuration(ms)
 }
 
-const leafBar: Record<SpanStatus, string> = {
-  running: 'trace-live border-state-working bg-state-working-soft',
-  done: 'border-accent bg-accent-soft',
-  failed: 'border-state-failed bg-state-failed-soft',
-  stopped: 'border-state-paused bg-state-paused-soft',
-  waiting: 'border-state-needs-you bg-state-needs-you-soft',
+const leafTone: Record<SpanStatus, string> = {
+  running: 'working',
+  done: 'step',
+  failed: 'failed',
+  stopped: 'paused',
+  waiting: 'needs-you',
+}
+
+function barTone(span: Span): string {
+  if (span.kind === 'wait') return 'needs-you'
+  if (span.kind === 'run') return 'group'
+  if (span.children.length > 0) return span.status === 'failed' ? 'failed' : 'group'
+  return span.kind === 'worker' && span.status === 'done' ? 'done' : leafTone[span.status]
 }
 
 const segmentClass: Record<SegmentTone, string> = {
-  model: 'bg-icon-faint/50',
+  model: 'bg-text/(--tone-soft)',
   tool: 'bg-accent/50',
   overlap: 'bg-accent/75',
   dense: 'bg-accent',
   failed: 'bg-state-failed',
   wait: 'bg-state-needs-you',
-}
-
-function barClass(span: Span): string {
-  if (span.kind === 'wait') return leafBar.waiting
-  if (span.kind === 'run') return 'border-seam bg-chrome'
-  if (span.children.length === 0) return leafBar[span.status]
-  return span.status === 'failed' ? leafBar.failed : 'border-seam bg-chrome'
 }
 
 /** Where an axis time sits in the track, as CSS: zoom and scale steps glide through the list's variables. */
@@ -121,10 +128,10 @@ function placed(axis: Axis, from: number, to: number | null): React.CSSPropertie
 }
 
 function Bar({ span, axis }: { span: Span; axis: Axis }) {
-  const parent = span.children.length > 0
+  const tone = barTone(span)
   return (
     <>
-      <span aria-hidden data-bar className={cn('absolute inset-y-0 rounded-[3px] border', barClass(span))} style={placed(axis, span.start, span.end)} />
+      <span aria-hidden data-bar data-tone={tone} className={cn('trace-bar absolute inset-y-0 rounded-[4px] forced-colors:outline-1 forced-colors:-outline-offset-1 forced-colors:outline-solid', tone === 'working' && 'trace-live')} style={placed(axis, span.start, span.end)} />
       {span.lane?.map((segment, i) => (
         <span
           key={i}
@@ -133,7 +140,7 @@ function Bar({ span, axis }: { span: Span; axis: Axis }) {
           style={placed(axis, segment.from, segment.to)}
         />
       ))}
-      {parent && span.kind !== 'run' && barSegments(span).map((segment, i) => (
+      {span.children.length > 0 && span.kind !== 'run' && barSegments(span).map((segment, i) => (
         <span
           key={i}
           aria-hidden
@@ -158,24 +165,23 @@ const laneClass: Partial<Record<Tone, string>> = {
 }
 
 const labelGap = 6
-const charWidth = 7
 
-/** The duration after the bar, or inside its end when it would run past the track. */
+/** The duration after the bar; near the track's end it slides back by its own width, over the bar's end. A bar that
+ * starts past the track's end, as a zoom leaves the later ones, gets none; the pixel spares a bar at the very end. */
 function EndLabel({ span, geometry, slowest, end, text }: { span: Span; geometry: TraceGeometry; slowest: boolean; end: number; text: string }) {
-  const { origin, scale, track } = geometry
-  const width = (text.length + 2) * charWidth + (slowest ? 60 : 0)
-  const inside = (end - origin) * scale + labelGap + width > track
+  const { axis, origin, scale, track } = geometry
+  if ((axisAt(axis, span.start) - origin) * scale > track + 1) return null
+  const at = trackX(span.end === null ? null : end)
   return (
     <span
       className={cn(
-        'absolute top-1/2 flex -translate-y-1/2 items-center gap-1.5 text-ui-xs whitespace-nowrap tabular-nums',
+        'absolute top-1/2 flex items-center gap-1.5 text-ui-sm whitespace-nowrap tabular-nums',
         span.status === 'failed' ? 'text-state-failed' : 'text-muted group-data-selected/row:text-text',
-        inside && 'px-1',
       )}
-      style={{ left: `calc(${trackX(span.end === null ? null : end)} + ${labelGap}px)`, translate: inside ? `calc(-100% - ${2 * labelGap}px) -50%` : undefined }}
+      style={{ left: `calc(${at} + ${labelGap}px)`, translate: `min(0px, calc(${track}px - ${at} - ${labelGap + 2}px - 100%)) -50%` }}
     >
       {text}
-      {slowest && <span className="rounded-chip bg-soft px-1 text-muted">Slowest</span>}
+      {slowest && <Badge>Slowest</Badge>}
     </span>
   )
 }
@@ -195,9 +201,9 @@ const maxIndentLevel = 6
 function Trailing({ row }: { row: TraceRow }) {
   const { span } = row
   if (row.expanded === false && span.size > 0) return <CountBadge aria-hidden>+{span.size}</CountBadge>
-  if (span.status === 'waiting') return <Hourglass aria-hidden className="size-3.5 text-state-needs-you" />
-  if (span.status === 'failed') return <TriangleAlert aria-hidden className="size-3.5 text-state-failed" />
-  if (span.status === 'running' && span.children.length === 0) return <Spinner className="size-3 text-state-working" />
+  if (span.status === 'waiting') return <StatusMark tone="needs-you" />
+  if (span.status === 'failed') return <StatusMark tone="failed" />
+  if (span.status === 'running' && span.children.length === 0) return <StatusMark tone="working" />
   return null
 }
 
@@ -215,21 +221,19 @@ interface RowProps {
 
 function RowLabel({ row, wide }: { row: TraceRow; wide: boolean }) {
   const { span } = row
-  const Icon = spanIcon(span)
-  const parent = span.children.length > 0
   return (
     <>
       {row.expanded === undefined ? (
-        <span aria-hidden className="w-4 shrink-0" />
+        <span aria-hidden className="w-4.5 shrink-0" />
       ) : (
-        <span aria-hidden data-chevron className="flex size-4 shrink-0 items-center justify-center text-icon-faint hover:text-text">
-          <ChevronRight className={cn('size-3.5 transition-transform duration-200 motion-reduce:transition-none', row.expanded && 'rotate-90')} />
+        <span aria-hidden data-chevron className="flex h-5.5 w-4.5 shrink-0 items-center justify-center rounded-chip text-icon-faint hover:bg-hover hover:text-text">
+          <ChevronRight className={cn('size-3.5', chevronTurn, row.expanded && 'rotate-90')} />
         </span>
       )}
-      <span aria-hidden className="flex size-5 shrink-0 items-center justify-center rounded-chip border border-seam bg-chrome text-muted">
-        <Icon className="size-3" />
-      </span>
-      <span className={cn('min-w-0 truncate text-ui text-text', parent ? 'font-medium' : row.surfaced && 'font-medium')}>{span.label}</span>
+      <IconTile aria-hidden className="size-5 rounded-chip [&_svg]:size-3">
+        <SpanGlyph span={span} />
+      </IconTile>
+      <span className={cn('min-w-0 truncate text-ui text-text group-data-selected/row:font-medium', (span.children.length > 0 || row.surfaced) && 'font-medium')}>{span.label}</span>
       {wide && span.sub && <span className="max-w-[30%] shrink-0 truncate text-ui-sm text-muted group-data-selected/row:text-text">{span.sub}</span>}
     </>
   )
@@ -246,7 +250,7 @@ export const TraceRowItem = memo(function TraceRowItem({ row, geometry, active, 
   const { span } = row
   const { wide, axis, pane, track } = geometry
   const duration = span.end === null ? undefined : spanDuration(span, 0)
-  const pad = (Math.min(row.level, maxIndentLevel) - 1) * (wide ? 14 : 10) + 8
+  const pad = (Math.min(row.level, maxIndentLevel) - 1) * (wide ? 14 : 10) + (wide ? 8 : 6)
   return (
     <div
       ref={(element) => register(row.key, element)}
@@ -270,13 +274,17 @@ export const TraceRowItem = memo(function TraceRowItem({ row, geometry, active, 
         fresh && 'animate-entrance motion-reduce:animate-none',
       )}
     >
-      <div className="flex h-full min-w-0 shrink-0 items-center gap-2 pr-3" style={{ width: pane, paddingLeft: pad }}>
+      <div className="flex h-full min-w-0 shrink-0 items-center gap-1.5 pr-3" style={{ width: pane, paddingLeft: pad }}>
         <RowLabel row={row} wide={wide} />
-        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+        <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-1.5">
           <Trailing row={row} />
-          {!wide && slowest && <span aria-hidden className="size-1.5 rounded-full bg-icon-faint" />}
+          {!wide && slowest && (
+            <Tooltip content="Slowest">
+              <Snail aria-hidden className="size-3.5 text-icon-faint" />
+            </Tooltip>
+          )}
           {!wide && span.kind !== 'notice' && (
-            <span className={cn('min-w-11 text-right text-ui-xs tabular-nums', span.status === 'failed' ? 'text-state-failed' : 'text-muted')}>
+            <span className={cn('min-w-11 text-right text-ui-sm tabular-nums', span.status === 'failed' ? 'text-state-failed' : 'text-muted')}>
               {duration ?? <Duration span={span} />}
             </span>
           )}
@@ -287,7 +295,7 @@ export const TraceRowItem = memo(function TraceRowItem({ row, geometry, active, 
           <Bar span={span} axis={axis} />
         </div>
         {wide && span.laneError && (
-          <span className="absolute inset-y-0 left-1.5 flex max-w-[60%] items-center text-ui-xs text-state-failed">
+          <span className="absolute inset-y-0 left-1.5 flex max-w-[60%] items-center text-ui-sm text-state-failed">
             <span className="truncate">Status history not read: {span.laneError}</span>
           </span>
         )}

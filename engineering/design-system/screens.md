@@ -133,7 +133,8 @@ One agent's work: the conversation on the left, its tools on the right, to read,
 ## The session's side panels
 
 A session's tools are [workbench](workbench.md) panels, several open at once: Details, Changes, Files,
-Terminal, Browser. A tool's own toolbar is its panel head (34px). Trace is a view of the chat card and Review a
+Terminal, Browser. A tool's own toolbar is its panel head (34px), or one 34px row under it where its controls do not
+fit there (Changes, Files). Trace is a view of the chat card and Review a
 decision; both read the same session.
 
 ### Details
@@ -156,15 +157,21 @@ The session's facts and rarer actions. Minimum 300px wide; `⌘.` opens and clos
 
 The diff, read and commented on before it is published. Minimum 360px wide.
 
-- **Toolbar:** compare picker ("All changes vs main"), "4 files +86 -12", Unified | Split, Wrap, Expand or Collapse all,
-  Refresh, Review locally, **Publish…** (ink).
-- **File rail:** a tree or list with a filter, comment counts, `+a -d`, a check once viewed, "1 of 4 viewed".
-- **Body:** notices in one card, one row each; [file cards](surfaces.md#code-and-diffs) with a sticky header. Split
-  falls back to unified under about 900px; over 100 files or 1500 lines the list is virtualised.
-- **Comments:** hover a line for `+`, Comment with `⌘Enter`. The tray ("3 comments on 2 files") holds Discard… and
-  **Send to agent**, which takes the ink while comments wait.
-- **Publish** is a three-step [dialog](surfaces.md#dialogs): Commit, Push, Pull request, each with its own action and
-  error. **Playback**, the second mode, replays the agent's edits on a turn timeline.
+- **Toolbar:** a 34px row under the panel head: "4 files +86 -12" (under 780px a button that lists the files), the
+  compare picker (All changes; secondary while it shows less), the overlaps chip, then Wrap, Expand all, Collapse all,
+  Refresh ("Load new changes" while a large diff waits), `⋯` with Review locally…, and **Publish…** (ink).
+- **File rail:** from 780px wide, the changed files: type icon, name, folder, a letter for added, deleted and binary
+  files, `+a -d`. The last file jumped to is selected.
+- **Body:** the [git card](surfaces.md#cards), then the toolbar, then the notices in one
+  [notice card](surfaces.md#banners-and-callouts), a row each, then [file cards](surfaces.md#code-and-diffs) with a
+  sticky header. Over 100 files or 1500 lines the list is virtualised. Empty says what it compares against; loading
+  is a file card's skeleton.
+- **Comments:** hover a line for `+`, Comment with `⌘Enter`. The review tray ("3 comments") floats at the foot of the
+  list with Discard and **Send to agent**, which takes the ink while comments wait; once sent it holds the receipt and
+  Open the chat.
+- **Publish** is a 640px [dialog](surfaces.md#dialogs) with Commit (its path count) and Push as tabs, each with its own
+  action and error; warnings show the warning icon beside the sentence. A pull request's checks and review comments
+  open from its status beside the repository.
 
 ### Review
 
@@ -180,15 +187,27 @@ Where a finished session gets its decision.
 
 ### Trace
 
-Turns, tool calls, subagents and subsessions on one time axis: who did what, how long it took, what it cost.
+Turns, tool calls, subagents and subsessions on one time axis: who did what and how long it took.
 
-- **Session tree** on the left: who started whom, each with state, time, cost, context and branch. Picking one scopes
-  the timeline to it ("Only Map the public API routes ×"; `Esc` goes back).
-- **Middle:** the lenses Timeline | Context | Cost ("Why it failed" first for a failed session); filters with counts and
-  Find a step; the [trace waterfall](surfaces.md#trace-waterfall) under a stats strip (Duration, Turns, Tool calls,
-  Subagents, Errors, Tokens, Cost). The picked step opens beside it: What came in, What it did, What went out.
-- **States:** a skeleton while connecting; "Jump to now / 2 new" when scrolled away; "Whole session `Esc`" while zoomed;
-  a read error with Retry; "≥" before figures from partial history. Lenses draw only what agents report.
+- **Stats strip:** Duration, Turns, Tool calls, Subagents (when there are any), Errors, Tokens, Cost. Errors with
+  failures is a `danger` pill that steps through them, opening each failed span in turn.
+- **Notices** sit under the strip, one per fact: a read error as a failed callout with Retry; loading, not loaded with
+  Load earlier, expired history and older subsessions as quiet rows.
+- **Axis header:** "18 of 55 spans", Whole session with its `Esc` keycap while zoomed, Expand all and Collapse all as
+  icon buttons; then the time ticks. Under it the [trace waterfall](surfaces.md#trace-waterfall).
+- **The picked span** opens in a popover under its bar, a bottom sheet on a phone: its kind's icon, name and kind line
+  ("Tool call / Bash") with its state badge beside them, a well of facts, the context meter, a failed callout with the
+  stop reason or exit code, the answer, and Command and Path as code wells with Copy. Its main way out (Open
+  subsession, Open subagent or Show in Chat) is the ink button; Zoom to this span sits beside it, `Shift+Enter` in its
+  tooltip.
+- **Workflow:** a subagent that ran a workflow script shows, in its inspector, a stat row (Agents done "3 of 5",
+  Running, Failed, Tokens) over a 4px bar of the same shares and one note that workflow agents report a status and a
+  short result; then the agents, grouped by phase in a [step list](surfaces.md#steps), each a flat row in a box with a
+  1px `--seam` border (hover `bg-hover`, focus an inset ring, no Open) that opens to its prompt, result or error; then
+  the Log and Script folds.
+- **States:** a skeleton of span rows while connecting; "No turns yet" before the first turn; "Switching to Standard…";
+  "Jump to now / 2 new" when scrolled away from the live end; "≥" before figures from partial history. Under 561px the
+  names take most of each row, durations move beside them and the slowest span shows a snail.
 
 ### Browser
 
@@ -223,13 +242,18 @@ The agent's terminal and the session's shells. Minimum 340px wide.
 
 The session's checkout as a tree and an editor. Minimum 260px wide. The same pieces make the **Files** page.
 
-- **Tree** ([surfaces.md](surfaces.md#file-trees)): Files | Search; `+a -d` on files the session changed; a lock on
-  credential files; the open file's row in `bg-selection` (`--text` at 12%).
-- **Editor:** tabs (a preview tab in italics, an unsaved mark), the path, File | Changes, Find, Download, Open in
-  editor, **Save** `⌘S`, a status line. CodeMirror draws the code.
-- **Files page:** a location picker (My files, a base branch, a live session), Go to file `⌘P`, Upload, New file, New
-  folder. A base branch is "View and edit only" and Save becomes Commit….
-- **States:** a folder overview with a drop zone; changed on disk, with a compare; too large to open; unsaved on close.
+- **Tree** ([surfaces.md](surfaces.md#file-trees)): Go to file `⌘P` and Files | Search above it; a toolbar with
+  Upload, New file, New folder, Download, Refresh, Collapse all and Open in editor; `+a -d` on files the session
+  changed; a lock on credential files; the open file at weight 500, its row in `bg-selection` while no other row is
+  selected.
+- **Editor:** tabs (a preview tab in italics, a pencil while unsaved, which turns into the close button under the
+  pointer), the path, Preview | Source | Changes, the viewer's own facts, Word wrap, Find, **Save** `⌘S`. CodeMirror
+  draws the code. The Changes tab is this file's [file card](surfaces.md#code-and-diffs).
+- **Files page:** a location picker (My files, a base branch, a live session with its status mark) at the right of
+  the page toolbar; on a phone it fills that row. On a base branch the add actions are off with the reason in their
+  tooltip, and Save becomes Commit….
+- **States:** with no file open, a dashed drop zone for the folder the toolbar acts in; changed on disk, a warning
+  callout with Compare; too large to open; closing a tab with unsaved edits asks first in an alert.
 
 ## New session
 

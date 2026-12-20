@@ -32,7 +32,7 @@ export function ImageView({ path, url, size, onReload, onDownload, onError }: {
   const [natural, setNatural] = useState<{ width: number; height: number }>()
   const [box, boxSize] = useElementSize<HTMLDivElement>()
   const fits = natural !== undefined && natural.width <= boxSize.width && natural.height <= boxSize.height
-  const facts = [natural && `${natural.width} × ${natural.height}`, size !== undefined && formatBytes(size)].filter(Boolean).join(' · ')
+  const facts = [natural && `${natural.width} × ${natural.height}`, size !== undefined && formatBytes(size)].filter(Boolean).join(' / ')
   return (
     <>
       <ViewerBar onReload={onReload} onDownload={onDownload}>

@@ -5173,13 +5173,18 @@ A workflow's agents report rows, not items, so its inspector shows the
 workflow view (`routes/run/workflow-view.tsx`, a plain scrolling list) in
 place of the transcript:
 
-- A count line over the rows the server sent (`2 of 8 agents done · 2 running
-  · 1 failed · 2 queued · 41K tokens`, zero parts left out), and the number
-  `omitted` past the server's 100 rows.
-- The rows, under one numbered heading per phase (`2. Fix · 1 of 3 done`);
-  rows whose `phase` matches no phase come first without one.
-- Each row: status mark, label, type, duration or running time, `attempt N` from
-  the second attempt, and a second line by state: the last tool and its
+- A stat row over the rows the server sent (**Agents done** `2 of 8`, then
+  each other state that is not zero, then **Tokens**), a 4px bar of the
+  done, running and failed shares, one note that workflow agents report a
+  status and a short result, and the number `omitted` past the server's
+  100 rows.
+- The rows, grouped by phase in a step list: each phase shows its number,
+  or the working, failed or done mark once an agent runs, one fails or all
+  are done, then its title and `1 of 3 done` (`Not started` while the
+  workflow runs and the phase has none); rows whose `phase` matches no
+  phase come first without one.
+- Each row, a ringed box: status mark, label, type, duration or running
+  time, `attempt N` from the second attempt, and a second line by state: the last tool and its
   summary, the first line of the result, `Reused a cached result`, the
   error, `Queued` or `Skipped`. Once the workflow's task is not running, a
   row still running reads `Stopped` and one still queued `Not started`
@@ -5188,11 +5193,11 @@ place of the transcript:
   call and token counts, the prompt preview, and the result as Markdown or
   the error verbatim. A failed row starts open. Folds are
   `expandedRows[runID]['wf:<tool call id>:<row index>']`.
-- **Log** (the last lines the script logged) and **Script**
+- **Log / last N lines** (the last lines the script logged) and **Script**
   (`raw_input.script`), both folded.
-- `Starting. Agents appear here as the script launches them.` before the
-  first row, and `This workflow launched no agents.` for a settled one
-  without rows. A settled call with no `task.workflow` says it was recorded
+- An empty state before the first row: **Starting** (`Agents appear here
+  as the script launches them.`), or **No agents** (`This workflow launched
+  no agents.`) for a settled one. A settled call with no `task.workflow` says it was recorded
   before per-agent progress, and its script starts open.
 
 A call cut for the wire carries each row's label and state without
@@ -5916,7 +5921,8 @@ line and dot mark now, moving each second on the server's clock
 (`serverOffset`). While the list is scrolled to its end it stays there
 as rows arrive, also those that land inside a running subagent or above
 the subsessions, and as the stats or notices above it grow; scrolling up, or opening a row that pushes the end out
-of view, stops that, and **Jump to now** returns. Bars are placed through CSS variables on
+of view, stops that, and **Jump to now** returns, with the count of spans
+that started since (`Jump to now / 2 new`). Bars are placed through CSS variables on
 the list (`--trace-origin`, `--trace-scale`, `--trace-now`), so a zoom or a
 scale step glides; the first layout after opening does not. A tool call's bar is accent; running, failed, stopped and waiting bars
 take those state tones; a turn's or subagent's bar packs its model time and
@@ -5924,8 +5930,10 @@ its tool calls' density, failures and waits.
 
 Closed turns start folded with a `+N` count; the live and the last turn
 are open, as is a running subagent, and the Subsessions group while it has 8 or
-fewer. A failed or waiting span shows under its folded parent. **Trace
-actions** has **Expand all** and **Collapse all**. Folds, zoom, the
+fewer. A failed or waiting span shows under its folded parent. The axis header
+counts the spans in the list (`16 of 35 spans`), or shows **Whole session**
+while zoomed, beside the **Expand all** and **Collapse all** buttons. Before
+the first turn the list reads **No turns yet**. Folds, zoom, the
 keyboard's row and the older pages read so far are kept per session in this tab
 (`traceViews`), not persisted.
 Past 200 visible rows the list renders only those in view. The tree takes
@@ -5936,13 +5944,15 @@ zooms the axis to it. Escape closes the details, then leaves the zoom
 status line announces turn starts and ends and new failures, batched over
 1.5 seconds; failures in older history as it loads stay silent.
 
-The details open beside the bar, or as a bottom sheet on a phone: the kind
-("Tool call · Bash", "Turn 4 · autonomous"), state, duration, start and
+The details open under the bar, or as a bottom sheet on a phone: the kind
+("Tool call / Bash", "Turn 4 / autonomous"), state, duration, start and
 end ("+43s", the clock time in its tooltip), exit code, spans below, files
-changed, context window, the command and the stop reason or exit code of a
-failure. **Open subagent**, **Show in Chat** (switches views and scrolls
-the Chat to that row, opening its block of steps and any fold that hides
-the step; for a wait still open, focuses the docked request), **Open subsession**, **Zoom to this span** and **Copy command** act on it.
+changed, context window, the stop reason or exit code of a failure, and the
+command and path, each with Copy. The first of **Open subsession**, **Open
+subagent** and **Show in Chat** (switches views and scrolls the Chat to that
+row, opening its block of steps and any fold that hides the step; for a wait
+still open, focuses the docked request) is the main button, with **Zoom to
+this span** beside it.
 
 While earlier history is not held, the view reads up to 5 older pages
 (`run.acp.history`, 1,000 items each), then leaves **Load earlier**. Expired

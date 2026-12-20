@@ -1,7 +1,8 @@
 import { createContext, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { matchKeybindingPress, parseKeybinding } from 'tinykeys'
-import { ChevronRight, FilePlus, FileSearch as GoToFileIcon, FolderTree, Upload } from '@/components/icons'
+import { ChevronRight, FilePlus, FileSearch as GoToFileIcon, FolderTree } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { DropIllustration } from '@/components/ui/drop-zone'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Kbd } from '@/components/ui/kbd'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -10,7 +11,6 @@ import { useElementSize } from '@/lib/hooks'
 import { formatKeys } from '@/lib/keybindings'
 import { inModal } from '@/lib/keys'
 import { cn, field } from '@/lib/utils'
-import { dropTargetClass } from '@/routes/files/explorer'
 import { useExplorer } from '@/routes/files/explorer-provider'
 import { UploadButton } from '@/routes/files/explorer-toolbar'
 import { QuickOpen } from '@/routes/files/quick-open'
@@ -101,7 +101,7 @@ export function FilesPane({
         <aside
           aria-label="Files"
           hidden={editing}
-          className={cn('flex min-h-0 flex-col bg-chrome', narrow ? 'min-w-0 flex-1' : 'w-[280px] shrink-0 border-r border-seam')}
+          className={cn('flex min-h-0 flex-col bg-canvas', narrow ? 'min-w-0 flex-1' : 'w-[280px] shrink-0 border-r border-seam')}
         >
           {narrow && open && (
             <Button variant="ghost" size="sm" className="m-1 max-w-[calc(100%-0.5rem)] self-end" aria-label={`Back to ${baseName(open.path)}`} onClick={() => onBrowsing(false)}>
@@ -127,13 +127,13 @@ export function FilesPane({
               <Tabs value={side} onValueChange={(value) => (value === 'search' ? showSearch() : setSide(value))}>
                 <TabsList look="segmented" aria-label="Side column">
                   <TabsTrigger value="tree">Files</TabsTrigger>
-                  <TabsTrigger value="search" title={`Find in files · ${formatKeys(findInFiles)}`}>Search</TabsTrigger>
+                  <TabsTrigger value="search" title={`Find in files / ${formatKeys(findInFiles)}`}>Search</TabsTrigger>
                 </TabsList>
               </Tabs>
             </div>
           )}
           {/* Scroll padding as tall as the toolbar stuck at its top, so a row scrolled into view is not left under it. */}
-          <div hidden={searches && side === 'search'} className="flex min-h-0 flex-1 scroll-pt-8 flex-col overflow-y-auto coarse:scroll-pt-12">{tree}</div>
+          <div hidden={searches && side === 'search'} className="flex min-h-0 flex-1 scroll-pt-(--panel-head-height) flex-col overflow-y-auto coarse:scroll-pt-12">{tree}</div>
           {searches && (
             <FileSearch ops={explorer.ops} hidden={side !== 'search'} input={query} onOpen={(target) => explorer.open(target.path, target, false)} />
           )}
@@ -175,41 +175,38 @@ function NoFileOpen() {
       </div>
     )
   }
+  const over = explorer.dropTarget === target
   return (
     <div
       data-dir={target}
       data-uploads-only
-      className={cn('m-2 flex min-w-0 flex-1 items-center justify-center rounded-panel', explorer.dropTarget === target && dropTargetClass)}
+      data-drag={over ? '' : undefined}
+      className={cn(
+        'group/zone m-2 flex min-w-0 flex-1 flex-col items-center justify-center gap-3 rounded-panel border border-dashed border-control/60 p-6 text-center transition-colors duration-hover motion-reduce:transition-none',
+        over && 'border-accent bg-accent-soft',
+      )}
       {...explorer.dropHandlers}
     >
-      <EmptyState
-        icon={<Upload />}
-        title={<span className="[overflow-wrap:anywhere]">Drop files here to upload to {explorer.where(target)}</span>}
-        action={
-          <div className="flex flex-wrap justify-center gap-2">
-            <UploadButton dir={target} />
-            {ops.can.create && (
-              <Button variant="secondary" size="sm" onClick={() => explorer.create(target, 'file')}>
-                <FilePlus />
-                New file
-              </Button>
-            )}
-          </div>
-        }
-      />
+      <DropIllustration />
+      <h2 className="max-w-sm text-title text-text [overflow-wrap:anywhere]">Drop files here to upload to {explorer.where(target)}</h2>
+      <div className="flex flex-wrap justify-center gap-2">
+        <UploadButton dir={target} />
+        {ops.can.create && (
+          <Button variant="secondary" size="sm" onClick={() => explorer.create(target, 'file')}>
+            <FilePlus />
+            New file
+          </Button>
+        )}
+      </div>
     </div>
   )
 }
 
-/** Closes an open file, asking first when it has unsaved edits, and moves to
- * its neighbour among the tabs the view shows. True when the shown file changed. */
+/** Closes an open file and moves to its neighbour among the tabs the view
+ * shows; the editor asks first about unsaved edits. True when the shown file changed. */
 export function closeTab(tab: Selection, shown: Selection[]): boolean {
   const key = sourceKey(tab, tab.path)
   const state = useStore.getState()
-  const draft = state.drafts[key]
-  const dirty = Boolean(draft && (draft.content !== draft.baseContent || draft.saving))
-  if (dirty && !window.confirm(`Discard unsaved changes to ${tab.path}?`)) return false
-  if (dirty) state.clearDraft(key)
   const keys = shown.map((item) => sourceKey(item, item.path))
   const index = keys.indexOf(key)
   const wasActive = state.activeFileKey === key

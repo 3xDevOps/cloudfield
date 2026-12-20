@@ -183,7 +183,7 @@ export function countChecks(checks: RunPRCheck[]): Record<CheckState, number> {
 }
 
 export function stateLabel(pr: RunPullRequest): string {
-  return `${pr.draft ? 'Draft · ' : ''}${pr.state.charAt(0).toUpperCase()}${pr.state.slice(1)}`
+  return `${pr.draft ? 'Draft / ' : ''}${pr.state.charAt(0).toUpperCase()}${pr.state.slice(1)}`
 }
 
 /** `short` is what a narrow header keeps of `text`. An answer that failed part-way or stopped at its

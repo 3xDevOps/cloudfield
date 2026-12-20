@@ -53,7 +53,7 @@ test('a session shows its PNG as an image and its Markdown rendered', async ({ p
   }).toPass({ timeout: 60_000 })
   const viewer = page.getByRole('article')
   await expect(viewer.getByRole('img', { name: 'logo.png' })).toHaveJSProperty('naturalWidth', 3)
-  await expect(viewer).toContainText('3 × 2 · 74 B')
+  await expect(viewer).toContainText('3 × 2 / 74 B')
   const [download] = await Promise.all([page.waitForEvent('download'), viewer.getByRole('button', { name: 'Download', exact: true }).click()])
   expect(download.suggestedFilename()).toBe('logo.png')
   expect(readFileSync(await download.path())).toEqual(png)

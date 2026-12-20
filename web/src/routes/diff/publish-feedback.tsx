@@ -10,7 +10,7 @@ import { message } from '@/lib/format'
 import type { RoomMessage, RunPRCheck, RunPRFeedbackResult } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { receipt, refusal, useAgentSend } from '@/routes/diff/agent-send'
-import { Diagnostics, InlineError } from '@/routes/diff/publish-parts'
+import { Diagnostics, InlineError, Warning } from '@/routes/diff/publish-parts'
 import { checkState, countChecks, refreshPullRequest, stateLabel, type CheckState, type TrackedPR } from '@/routes/diff/publish-pr'
 import { implicitControlWindowMs, type AgentTerminal } from '@/routes/run/agent-terminal'
 import { useStore } from '@/store'
@@ -28,7 +28,7 @@ function checkSummary(checks: RunPRCheck[]): string {
     counts.failing && `${counts.failing} failing`,
     counts.running && `${counts.running} running`,
     counts.passing && `${counts.passing} passed`,
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' / ')
 }
 
 interface Comment {
@@ -151,7 +151,7 @@ export function PRFeedback({
         <StatusMark tone={checkTone[state]} label={checkWord[state]} />
         <span className="min-w-0 flex-1 basis-40 break-words">
           {check.url ? <a className="text-text underline-offset-2 hover:underline" href={check.url} target="_blank" rel="noreferrer">{check.name}</a> : check.name}
-          <span className="text-muted"> · {words(check.conclusion || check.status)}</span>
+          <span className="text-muted">: {words(check.conclusion || check.status)}</span>
         </span>
         {state === 'failing' && sender(key, '1 check', checkText(check))}
       </li>
@@ -169,7 +169,7 @@ export function PRFeedback({
               <ExternalLink aria-hidden className="size-3 shrink-0 self-center" />
             </a>
             <span className="block text-ui-sm">
-              {stateLabel(pr)} · <span className="font-code">{pr.head_repository}:{pr.head_branch}</span> into{' '}
+              {stateLabel(pr)}, <span className="font-code">{pr.head_repository}:{pr.head_branch}</span> into{' '}
               <span className="font-code">{pr.repository}:{pr.base_branch}</span>
             </span>
           </DialogDescription>
@@ -177,7 +177,7 @@ export function PRFeedback({
         <InlineError>{tracked.error}</InlineError>
         <Diagnostics output={feedback.output} error={feedback.error} />
         {feedback.truncated && (
-          <p role="alert" className="text-ui-sm text-state-needs-you">GitHub returned more than is shown here. Open the pull request for the rest.</p>
+          <Warning role="alert">GitHub returned more than is shown here. Open the pull request for the rest.</Warning>
         )}
         {sendable && (agentSend.blocked ?? agentSend.waits) && (
           <p className="text-ui-sm text-muted">
@@ -228,7 +228,7 @@ export function PRFeedback({
                         <span className="font-medium text-text">{comment.author}</span>
                         {comment.verdict && <span className="text-muted"> {comment.verdict}</span>}
                         {comment.lines && <span className="font-code text-muted"> {comment.lines}</span>}
-                        <span className="text-muted"> · <RelativeTime at={comment.at} /></span>
+                        <span className="text-muted">, <RelativeTime at={comment.at} /></span>
                       </span>
                       {sender(comment.key, '1 comment', comment.text)}
                     </div>

@@ -234,6 +234,10 @@ problem is.
   13px logo, its name, the raw error in `font-code` `text-muted` that truncates, and its own Small action (Sign in
   again).
 - A failure is `role="alert"`, keeps the real error visible and offers Retry. Every other notice is `role="status"`.
+- A notice card holds the notices about one tool's content, such as a diff: one `rounded-card` with `shadow-card`, a
+  row each, divided by `--seam` lines, worst first. A row is at least 36px, padding 8px 12px: the tone's 14px icon in
+  its colour (a neutral fact may show its own icon, such as a branch), then the sentence and its detail in one flow,
+  then at most one Small action. The real error stays in its row, never folded away.
 
 | Tone | Colour and icon | For |
 | --- | --- | --- |
@@ -313,29 +317,36 @@ Set up dialog, a step list down a launch.
 - Body: `--font-code` 12/20 with 8px above and below; line numbers in a 34px column, right aligned, `text-muted` (faint
   text does not hold on `bg-soft`), and they stay put while the lines scroll; a 16px sign column. Lines never wrap; the
   block scrolls sideways. A fenced block in a reply names its language where a file would name its path.
-- Each file in a diff is a card (`rounded-card`, `bg-canvas`, lit edge and ring). Its 42px head sticks while its lines
-  scroll: chevron, file icon, the folder in `text-muted` and the name in `text-text`, an Added tag, the comment count,
-  `+a -d`, Viewed (a 26px toggle with a checkbox), Open, `...`.
-- Lines are `--font-code` 12/20 in three columns: number 46px (right aligned, `text-icon-faint`), sign 18px, code. Added
-  lines take `bg-diff-add-bg` across the full row and the sign in `text-diff-add`; removed lines `bg-diff-del-bg` and
-  `text-diff-del`; the number cell takes a stronger tint of the same colour. Changed words inside a line: the state
-  colour at `--diff-intraline` (24%), 3px radius. No bar runs beside a changed line: its tint and sign say it.
-- A hunk gap is a 32px row with an accent wash (`--tone-wash`), the hidden count and the function name in code, and
-  "Show 8 lines" in `--accent-text`.
-- Commenting: hovering a line shows a 16px `--accent-mark` "+" at the number edge; click picks the line, Shift-click a
-  range; picked lines tint `--accent-mark` at `--tone-soft` across the row. A comment is a card (`rounded-card`, the
-  accent at `--tone-wash` over `--raised` with a `--tone-ring` ring, at most 640px) indented to the code; Edit and
-  Delete show on hover and focus.
-- Split view pairs removed and added lines; a side with no line is hatched. Under about 900px it falls back to unified.
-  Viewed folds the card; the file list shows "1 of 4 viewed" over a progress bar at its foot.
+- Each file in a diff is a card (`rounded-card`, `bg-canvas`, `shadow-card`), inset 8px in its list. Its 42px head
+  sticks while its lines scroll: a chevron that turns, the file's type icon, the folder in `text-muted` and the name in
+  `text-text` (the folder gives way first; the pair opens the file in Files), an Added, Deleted or Binary tag in the
+  diff colours, the comment count, the size while folded, `+a -d`. A file card inside a box of its own, such as a
+  memory's history, drops the card and keeps the lines.
+- Lines are `--font-code` 12/20: the old and new numbers (right aligned, `text-icon-faint`, each as wide as the
+  longest), an 18px sign column, the code; a wrapped line hangs under the code, not the sign. Added lines take
+  `bg-diff-add-bg` across the full row and the sign in `text-diff-add`; removed lines `bg-diff-del-bg` and
+  `text-diff-del`; the number cells take the tint a second time. No bar runs beside a changed line: its tint and sign
+  say it.
+- A hunk header is a 32px row in `text-muted` with an accent wash (`--tone-wash`).
+- Commenting: hovering a line fades in a 16px `--accent-mark` "+" at the number edge; click picks the line, Shift-click
+  a range; picked and commented lines tint `--accent-mark` at `--tone-soft` across the row, over their own tint. A
+  comment is a card (`rounded-card`, the accent at `--tone-wash` over `--raised` with a `--tone-ring` ring, at most
+  640px) indented to the code, or 12px in a panel under 480px; its head is the line range in `text-ui` 500; Edit and
+  Delete show on hover and focus, always on a touch screen.
 
 ## File trees
 
-- Rows `--row-height` (30px), `rounded-chip` (5px), 7px gap: a 12px chevron in `text-icon-faint` that turns 90 degrees,
-  an icon coloured by file type, the name in `text-text`. Indent guides are 1px structure lines.
-- Hover `bg-hover`; selected `bg-selection`; the file open in the editor also takes weight 500.
-- Trailing, in `text-icon-faint`: `+a -d` in the diff colours on a changed file, a status letter chip ("A"), a lock on a
-  file the session may not read. On hover and focus a `...` button takes their place; right-click opens the same menu.
+- Rows are [list rows](#rows-and-lists), 30px: a 12px chevron in `text-icon-faint` that turns 90 degrees, an icon
+  coloured by file type, the name in `text-text`. Indent guides are 1px structure lines.
+- File types: code `--series-1`, data (JSON, CSV, notebooks) `--series-3`, pictures, video and sound `--series-5`;
+  documents, archives and folders stay `text-muted`. No type takes a state colour.
+- Hover `bg-hover`; selected `bg-selection`; the file open in the editor is at weight 500 and takes `bg-selection`
+  while no other row is selected.
+- Trailing: `+a -d` in the diff colours on a file the session changed, the summed `+a -d` in `text-icon-faint` on a
+  folder that holds changes, a lock on a file the session may not read. On hover and focus a `...` button shows beside
+  them; right-click opens the same menu.
+- A list of changed files uses the same row: type icon, name, folder in `text-muted`, then a letter chip for an added
+  (A), deleted (D) or binary (B) file in its diff colour, and `+a -d`.
 
 ## Charts
 
@@ -370,17 +381,31 @@ Charts draw at once, with no growth on first view ([motion.md](motion.md#numbers
 
 The Trace view draws a session's turns, tool calls and subagents as bars on one time axis.
 
-- Rows 30px, a resizable name column, 14px indent per level; selected `bg-selection`, keyboard focus an inset ring.
+- Rows 30px (44px on touch); the name column is 30% of the trace, from 256px to 400px, or 72% of a trace under 561px
+  wide; 14px indent per level (10px narrow), six levels at most. Each row: a chevron when it has children, a 20px
+  [icon tile](#icon-tiles-and-wells) with the kind's icon or the agent's logo on the session and a subsession, the
+  name in `text-ui` (500 for a parent), its detail in `text-ui-sm` `text-muted`, then "+N" when folded or the span's
+  status mark when it waits, failed or runs. Hover `bg-hover`; selected `bg-selection` with the name at 500; keyboard
+  focus an inset ring.
 - Bars are 14px tall, 8px from the row's top, 4px radius: their colour at `--tone-ring` (20%) with a 0.75px inner edge
-  at 55%, a failed bar at `--tone-strong` (33%). Running is `--state-working` with the live shimmer; a finished step
-  `--accent-mark`; a finished session or subsession `--state-done`; failed `--state-failed`; waiting on a person
-  `--state-needs-you`; stopped `--state-paused`; a turn or group `--text` at 7% with its edge at 14%.
-- Segments inside a bar are 6px tall: model time in `--text` at 22%, tool calls in the accent. The session's own row
-  draws its state history: each state's span in its soft fill; idle, ended and other neutral spans in `--text` at
-  `--tone-soft`.
-- The duration sits after the bar, or inside its end when there is no room. "Slowest" is a neutral chip, not a warning.
-- Idle stretches are drawn short with an "idle 10m" label in the axis; history not loaded is hatched; the now line is
-  1px of `--state-working` at 70%.
+  at 55%, a failed bar at `--tone-strong` (33%); hovered or selected, the edge is 1px at full colour. Running is
+  `--state-working` with the live shimmer; a finished step `--accent-mark`; a finished subsession `--state-done`;
+  failed `--state-failed`; waiting on a person `--state-needs-you`; stopped `--state-paused`; a turn, a group or the
+  session `--text` at 7% with its edge at 14%. In forced-colors mode each bar gets a 1px outline inside its edge.
+- Segments inside a bar are 6px tall: model time in `--text` at `--tone-soft`, tool calls in the accent. The session's
+  own row draws its state history: each state's span in its soft fill; idle, ended and other neutral spans in `--text`
+  at `--tone-soft`.
+- The duration sits 6px after the bar in `text-ui-sm`; near the track's end it slides back by its own width over the
+  bar's end. A bar that starts past the track's end, as a zoom leaves the later ones, has none. "Slowest" is a neutral [badge](controls.md#counts-and-tags) after it, not a warning; under 561px the
+  duration moves into the name column and the slowest span shows a snail.
+- Gridlines are 1px of `--text` at `--tone-wash`. Idle stretches are drawn short, as a `--chrome` band with `--seam`
+  edges and an "idle 10m" label in the axis; history not loaded is hatched; the now line is 1px of `--state-working`
+  at 70% under a 6px cap on the axis.
+- Stats strip: 12px above and below, cells split by 1px `--seam` lines, each a label in `text-ui-sm` `text-muted` over
+  its figure in `text-prose` 500 `tabular-nums`; one row while each cell gets 96px, else two rows; under 561px three to
+  a row. The last cell fills its row.
+- Jump to now is a Small `secondary` pill at the foot's centre, `bg-raised` with `shadow-overlay`, that enters like an
+  overlay and names what arrived since the person scrolled away ("Jump to now / 2 new").
 
 ## Lanes
 

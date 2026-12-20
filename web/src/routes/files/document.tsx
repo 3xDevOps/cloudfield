@@ -58,7 +58,7 @@ export const editorTheme = EditorView.theme({
   '.cm-line': { padding: '0 12px', lineHeight: '20px' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--text)' },
   // Opaque, so text scrolled sideways under the line numbers does not show through them.
-  '.cm-gutters': { backgroundColor: 'var(--canvas)', border: 'none', color: 'var(--text-muted)' },
+  '.cm-gutters': { backgroundColor: 'var(--canvas)', border: 'none', color: 'var(--icon-faint)' },
   // Room between the numbers and the first glyph of text scrolled sideways, which would read as a stray character.
   '.cm-lineNumbers .cm-gutterElement': { paddingRight: '8px' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--text)' },
@@ -333,11 +333,11 @@ export function DiffDocument({ selection, client, epoch }: { selection: Workspac
   if (state.error) return <Notice alert>{state.error}</Notice>
   const files = parsePatch(state.patch)
   return (
-    <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
+    <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pb-2">
       {state.truncated && (
-        <Callout tone="needs-you" className="m-2">The server returned an incomplete diff. Refresh before reviewing it.</Callout>
+        <Callout tone="warning" className="m-2">The server returned an incomplete diff. Refresh before reviewing it.</Callout>
       )}
-      {files.length === 0 ? <Notice>No changes.</Notice> : files.map((file) => <FilePatch key={file.path} file={file} wrap={wrap} />)}
+      {files.length === 0 ? <Notice>No changes.</Notice> : files.map((file) => <FilePatch key={file.path} file={file} wrap={wrap} lineNumbers card />)}
     </div>
   )
 }

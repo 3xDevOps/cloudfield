@@ -8,7 +8,7 @@ export function Unplaced({ runID, files, scope }: { runID: string; files: PatchF
   const gone = comments.filter((comment) => comment.scope === scope && !files.some((file) => file.path === comment.path))
   if (gone.length === 0) return null
   return (
-    <section aria-label="Outdated comments" className="flex flex-col gap-2 border-b border-seam bg-chrome p-2">
+    <section aria-label="Outdated comments" className="flex flex-col gap-2 px-2 pt-2">
       {gone.map((comment) => (
         <CommentCard key={comment.id} runID={runID} comment={comment} lines={comment.lines} outdated />
       ))}

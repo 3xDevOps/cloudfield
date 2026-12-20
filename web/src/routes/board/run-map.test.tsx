@@ -355,7 +355,10 @@ it('draws a card’s overlap count without its word, so the fixed card keeps it 
   const other = card({ id: 'run_b', task: 'other' })
   useStore.setState({ runs: { run_a: mine.run, run_b: other.run }, overlaps: { run_a: [{ run_id: 'run_b', member_id: alice.id, files: ['a.ts'] }] } })
   render(<RunMap cards={[mine, other]} scope={workspace.id} agentNames={{}} />)
-  expect(within(screen.getByRole('button', { name: '1 overlap' })).getByText('overlap').className).toBe('sr-only')
+  const count = screen.getByRole('button', { name: '1 overlap' })
+  expect(within(count).getByText('overlap').className).toBe('sr-only')
+  // The card's meta line is one text line high: the count is an inline link, not a toolbar button.
+  expect(count.className).toContain('text-accent')
 })
 
 it('shows the empty message with no runs, including after a filter removes every run', () => {

@@ -1,7 +1,7 @@
 import type * as React from 'react'
-import { Ellipsis } from '@/components/icons'
+import { ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
+import { Kbd } from '@/components/ui/kbd'
 import { Shimmer } from '@/components/ui/shimmer'
 import { Tooltip } from '@/components/ui/tooltip'
 import { money } from '@/lib/format'
@@ -17,11 +17,16 @@ export const narrowGap = 10
 
 const tokens = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
 
-function Stat({ label, className, children, style }: { label: string; className: string; children: React.ReactNode; style?: React.CSSProperties }) {
+/** Below this width a stats cell cuts off its label or figure. */
+const minStat = 96
+
+function Stat({ label, children, className, style }: { label: string; children: React.ReactNode; className?: string; style?: React.CSSProperties }) {
   return (
-    <div className={cn('flex min-w-0 flex-col justify-center gap-1 bg-canvas pr-4 pb-2.5', className)} style={style}>
-      <dt className="truncate text-ui-xs text-muted">{label}</dt>
-      <dd className="truncate text-ui text-text tabular-nums">{children}</dd>
+    <div className={cn('flex min-w-0 flex-col gap-0.75 border-l border-seam px-4', className)} style={style}>
+      <dt className="truncate text-ui-sm text-muted">{label}</dt>
+      <dd className="flex h-5.5 min-w-0 items-center text-prose font-medium text-text tabular-nums">
+        {typeof children === 'string' ? <span className="truncate">{children}</span> : children}
+      </dd>
     </div>
   )
 }
@@ -36,6 +41,7 @@ export function TraceStatsStrip({
   live,
   now,
   wide,
+  width,
   onErrors,
 }: {
   root: Span
@@ -49,6 +55,7 @@ export function TraceStatsStrip({
   live: boolean
   now: number
   wide: boolean
+  width: number
   onErrors: () => void
 }) {
   const floor = partial ? '≥' : ''
@@ -60,13 +67,17 @@ export function TraceStatsStrip({
   if (stats.subagents > 0) cells.push(['Subagents', `${floor}${stats.subagents}`])
   cells.push(['Errors', stats.errors.length > 0 ? (
     <Button
-      variant="quiet"
-      className="text-state-failed"
+      variant="danger"
+      size="header"
+      // On touch it keeps the strip's line height and takes a 44px tall target from a pseudo-element.
+      className="relative h-5.5 gap-1 rounded-full pr-1 pl-1.5 text-prose coarse:h-5.5 coarse:pr-1 coarse:pl-1.5 coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2"
       hint="Show the next failure"
       aria-label={`${floor}${stats.errors.length} ${stats.errors.length === 1 ? 'error' : 'errors'}, show the next failure`}
       onClick={onErrors}
     >
+      <CircleAlert aria-hidden />
       {floor}{stats.errors.length}
+      <ChevronRight aria-hidden className="size-3" />
     </Button>
   ) : `${floor}0`])
   if (costError) {
@@ -80,18 +91,13 @@ export function TraceStatsStrip({
     )])
     if (cost.cost > 0) cells.push(['Cost', `${costFloor}${money.format(cost.cost)}`])
   }
-  // Stacked, the last cell fills its row so no seam-coloured hole is left.
-  const rest = 3 - ((cells.length - 1) % 3)
+  const columns = !wide ? 3 : width === 0 || width >= cells.length * minStat ? cells.length : Math.ceil(cells.length / 2)
+  // The last cell fills what is left of its row.
+  const rest = columns - ((cells.length - 1) % columns)
   return (
-    <dl className={cn('shrink-0 gap-px border-b border-seam bg-seam', wide ? 'flex h-16.5' : 'grid grid-cols-3')}>
+    <dl className="grid shrink-0 gap-y-2.5 border-b border-seam py-3" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
       {cells.map(([label, value], i) => (
-        <Stat
-          key={label}
-          label={label}
-          // In one row, as flex items with a zero basis, every cell gets the same room for its text.
-          className={cn('pt-2.5 pl-4', wide && 'flex-1')}
-          style={!wide && i === cells.length - 1 ? { gridColumn: `span ${rest}` } : undefined}
-        >
+        <Stat key={label} label={label} className={cn(i % columns === 0 && 'border-l-0')} style={i === cells.length - 1 ? { gridColumn: `span ${rest}` } : undefined}>
           {value}
         </Stat>
       ))}
@@ -108,6 +114,8 @@ export function TraceAxisHeader({
   marks,
   pane,
   track,
+  shown,
+  total,
   zoomed,
   onWholeRun,
   onExpand,
@@ -115,12 +123,15 @@ export function TraceAxisHeader({
   marks: AxisMark[]
   pane: number
   track: number
+  /** Spans in the list now and in the whole tree, the session's own row not counted. */
+  shown: number
+  total: number
   zoomed: boolean
   onWholeRun: () => void
   onExpand: (open: boolean) => void
 }) {
   return (
-    <div className="relative h-7.25 shrink-0 border-b border-seam">
+    <div className="relative h-7.5 shrink-0 border-b border-seam">
       <div aria-hidden className="absolute inset-y-0 overflow-hidden" style={trackBox(pane, track)}>
         {marks.map((mark) => (
           <span
@@ -132,24 +143,21 @@ export function TraceAxisHeader({
           </span>
         ))}
       </div>
-      <div className="absolute inset-y-0 left-0 flex items-center gap-1 border-r border-seam bg-canvas pr-2 pl-4" style={{ width: pane }}>
-        <span className="mr-auto text-ui-xs text-muted">Span</span>
-        {zoomed && (
-          <Button variant="ghost" size="sm" hint="Escape" onClick={onWholeRun}>
+      <div className="absolute inset-y-0 left-0 flex items-center gap-0.5 border-r border-seam bg-canvas pr-1.5 pl-4" style={{ width: pane }}>
+        {zoomed ? (
+          <Button variant="ghost" size="header" className="mr-auto -ml-2 text-ui-sm" onClick={onWholeRun}>
             Whole session
+            <Kbd aria-hidden className="coarse:hidden">Esc</Kbd>
           </Button>
+        ) : (
+          <span className="mr-auto min-w-0 truncate text-ui-sm text-muted tabular-nums">{shown} of {total} spans</span>
         )}
-        <Menu>
-          <MenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" label="Trace actions">
-              <Ellipsis />
-            </Button>
-          </MenuTrigger>
-          <MenuContent align="end">
-            <MenuItem onSelect={() => onExpand(true)}>Expand all</MenuItem>
-            <MenuItem onSelect={() => onExpand(false)}>Collapse all</MenuItem>
-          </MenuContent>
-        </Menu>
+        <Button variant="ghost" size="icon-sm" label="Expand all" onClick={() => onExpand(true)}>
+          <ChevronsUpDown />
+        </Button>
+        <Button variant="ghost" size="icon-sm" label="Collapse all" onClick={() => onExpand(false)}>
+          <ChevronsDownUp />
+        </Button>
       </div>
     </div>
   )
@@ -159,27 +167,26 @@ export function TraceAxisHeader({
 export function TraceGrid({ marks, axis, pane, track, live }: { marks: AxisMark[]; axis: Axis; pane: number; track: number; live: boolean }) {
   return (
     <div aria-hidden className="pointer-events-none absolute inset-y-0 overflow-hidden" style={trackBox(pane, track)}>
-      <span className="absolute inset-y-0 left-0 w-px bg-seam" />
       {marks.map((mark) => mark.kind === 'tick' && (
-        <span key={mark.a} className="absolute inset-y-0 w-px bg-seam" style={{ left: trackX(mark.a) }} />
+        <span key={mark.a} className="absolute inset-y-0 w-px bg-text/(--tone-wash)" style={{ left: trackX(mark.a) }} />
       ))}
       {axis.gaps.map((gap) => (
         <span
           key={gap.from}
-          className={cn('absolute inset-y-0 border-x border-dashed border-seam bg-chrome', gap.unknown && 'trace-unknown')}
+          className={cn('absolute inset-y-0 border-x border-seam bg-chrome', gap.unknown && 'trace-unknown')}
           style={{ left: trackX(axisAt(axis, gap.from)), width: `calc(${axis.breakMs} * var(--trace-scale) * 1px)` }}
         />
       ))}
-      {live && <span className="absolute inset-y-0 w-px bg-state-working" style={{ left: trackX(null) }} />}
+      {live && <span className="absolute inset-y-0 w-px bg-state-working/70" style={{ left: trackX(null) }} />}
     </div>
   )
 }
 
-/** Now's dot on the header's lower edge, above the rows; its line is in the grid behind them. */
+/** Now's cap on the header's lower edge, above the rows; its line is in the grid behind them. */
 export function TraceNowMarker({ pane, track }: { pane: number; track: number }) {
   return (
     <div aria-hidden data-testid="trace-now" className="pointer-events-none absolute inset-y-0 z-10 overflow-hidden" style={trackBox(pane, track)}>
-      <span className="absolute top-6.5 size-1.5 -translate-x-[2.5px] rounded-full bg-state-working ring-2 ring-canvas" style={{ left: trackX(null) }} />
+      <span className="absolute top-6.75 size-1.5 -translate-x-[2.5px] rounded-full bg-state-working ring-2 ring-canvas" style={{ left: trackX(null) }} />
     </div>
   )
 }

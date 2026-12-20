@@ -49,7 +49,7 @@ describe('Files page', () => {
     expect(options.map((option) => option.textContent)).toEqual([
       'My filesPrivate to you, shared by all your sessions',
       'main (base branch)Saving makes a commit on main',
-      expect.stringMatching(/^rewrite the checkout flowWorking · \d+\w+$/),
+      expect.stringMatching(/^rewrite the checkout flowWorking \/ \d+\w+$/),
     ])
     expect(options[2]!.getAttribute('title')).toBe('aether/run-1-checkout')
     expect([...document.querySelectorAll('[cmdk-group-heading]')].map((heading) => heading.textContent)).toEqual(['Personal', 'main-repo'])

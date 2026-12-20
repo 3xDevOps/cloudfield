@@ -315,7 +315,7 @@ describe('file viewers', () => {
     expect(headers[0].className).toContain('text-muted')
     expect(headers[0].className).toContain('border-b-2')
     expect(screen.getAllByRole('cell')[0].className).toContain('tabular-nums')
-    expect(screen.getByText('2 rows · 3 columns')).toBeDefined()
+    expect(screen.getByText('2 rows / 3 columns')).toBeDefined()
   })
 
   it('shows at most 200 columns and 20,000 cells of a table', async () => {
@@ -325,7 +325,7 @@ describe('file viewers', () => {
     expect(await screen.findByText('Showing the first 100 rows and 200 columns. Source has the whole file.')).toBeDefined()
     expect(document.querySelectorAll('th')).toHaveLength(200)
     expect(document.querySelectorAll('td')).toHaveLength(20_000)
-    expect(screen.getByText('150 rows · 250 columns')).toBeDefined()
+    expect(screen.getByText('150 rows / 250 columns')).toBeDefined()
   })
 
   it('keeps the editor working after a viewer throws', async () => {
