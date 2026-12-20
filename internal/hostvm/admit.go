@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
@@ -49,7 +50,8 @@ func newAdmission(measure func() scheduler.MachineStatus, now func() time.Time) 
 }
 
 // room refuses, in the scheduler's words, that many more starts and a VM
-// of that much memory that is no session's. Callers hold mu.
+// of that much memory that is no session's: as a hostcall.NoRoom of the
+// line it is past, or plainly when it cannot measure. Callers hold mu.
 func (a *admission) room(starts, memory uint64) error {
 	m := a.measure()
 	now := a.now()
@@ -76,8 +78,8 @@ func (a *admission) room(starts, memory uint64) error {
 	case m.DiskError != "":
 		return fmt.Errorf("this machine cannot measure its disk: %s", m.DiskError)
 	case m.MemoryAvailableBytes < m.MemoryFloorBytes+m.StartMemoryBytes*starts+other:
-		return fmt.Errorf("this machine has %d bytes of memory available; it keeps %d, and %d starts need %d each%s",
-			m.MemoryAvailableBytes, m.MemoryFloorBytes, starts, m.StartMemoryBytes, also)
+		return &hostcall.NoRoom{Class: hostcall.ClassMemory, Err: fmt.Errorf("this machine has %d bytes of memory available; it keeps %d, and %d starts need %d each%s",
+			m.MemoryAvailableBytes, m.MemoryFloorBytes, starts, m.StartMemoryBytes, also)}
 	}
 	vms := starts + uint64(len(a.others))
 	if memory > 0 {
@@ -85,8 +87,8 @@ func (a *admission) room(starts, memory uint64) error {
 	}
 	for _, fs := range m.Filesystems {
 		if fs.FreeBytes < fs.ReserveBytes+m.StartDiskBytes*vms {
-			return fmt.Errorf("this machine's %s has %d bytes free; it keeps %d, and %d starts need %d each",
-				fs.Name, fs.FreeBytes, fs.ReserveBytes, vms, m.StartDiskBytes)
+			return &hostcall.NoRoom{Class: hostcall.ClassDisk, Err: fmt.Errorf("this machine's %s has %d bytes free; it keeps %d, and %d starts need %d each",
+				fs.Name, fs.FreeBytes, fs.ReserveBytes, vms, m.StartDiskBytes)}
 		}
 	}
 	return nil
@@ -150,6 +152,33 @@ func (a *admission) spend(run string, token []byte) error {
 		delete(a.held, old.token)
 	}
 	a.byRun[run] = r
+	return nil
+}
+
+// starting refuses the first boot of run's VM when the machine has no room
+// for it, and otherwise holds its room until release. Room the VM's create
+// still holds is the boot's own and is counted once.
+func (a *admission) starting(run string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	r, starts := a.byRun[run], uint64(1)
+	var expires time.Time
+	if r != nil && (r.expires.IsZero() || !a.now().After(r.expires)) {
+		// Kept through the measure: a hold that ran out during it would
+		// leave the boot counted as no start at all.
+		starts, expires, r.expires = 0, r.expires, time.Time{}
+	}
+	if err := a.room(starts, 0); err != nil {
+		if starts == 0 {
+			r.expires = expires
+		}
+		return err
+	}
+	if starts == 1 {
+		// No admit's token is this long, and release finds it by its run.
+		r = &reservation{token: "first boot of " + run, run: run, spent: true}
+		a.held[r.token], a.byRun[run] = r, r
+	}
 	return nil
 }
 
