@@ -15,7 +15,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { Skeleton } from '@/components/ui/skeleton'
 import { SlidingIndicator } from '@/components/ui/sliding-indicator'
 import { StatusMark } from '@/components/ui/status-dot'
-import { useClock } from '@/lib/clock'
+import { useClockText } from '@/lib/clock'
 import { copyText } from '@/lib/clipboard'
 import { clockTime, timeAgo } from '@/lib/format'
 import { useIsMobile } from '@/lib/breakpoints'
@@ -139,6 +139,7 @@ export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) =>
     group.key === 'needs-you' && group.runs.every((tree) => [tree, ...tree.children].every((row) => (workspace !== '' && row.run.workspace_id !== workspace) || !ownedBy(ctx, row.run, owner))))
   const loading = useDelayed(!hydrated && error === null && groups.length === 0)
   const openRun = useStore((s) => (s.route.name === 'run' ? s.route.params.runId : undefined))
+  const mobile = useIsMobile()
   const region = useRef<HTMLElement>(null)
   const roving = useRovingRows(region)
   const [moreBelow, setMoreBelow] = useState(false)
@@ -166,6 +167,9 @@ export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) =>
       aria-label="Sessions"
       className={cn(
         '-mx-1 min-h-0 flex-1 overflow-y-auto px-1 pb-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+        // At 1x scale Chromium scrolls a list on the compositor only over an opaque fill, where its text stays sharp;
+        // over a clear one it paints the list again on every frame of a scroll.
+        !mobile && 'bg-chrome',
         moreBelow && '[mask-image:linear-gradient(to_bottom,black_calc(100%-2rem),transparent)]',
       )}
       onScroll={measure}
@@ -449,7 +453,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   const controller = run.controller_member_id
   const watching = people.filter((id) => id !== controller).map((id) => (id === self ? 'you' : name(id)))
   const theirs = run.member_id !== self
-  useClock()
+  const age = useClockText(() => timeAgo(since))
   const words = stateWords({ state, reason, cause, wait })
   const label = [
     words.label,
@@ -459,7 +463,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
     run.warning,
     counts,
     unopened && 'Not opened yet',
-    timeAgo(since),
+    age,
     run.member_id === self ? 'your session' : `${name(run.member_id)}'s session`,
     controller
       ? controller === self ? 'you control' : `${name(controller)} controls`
@@ -494,7 +498,6 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   return (
     <div
       data-indicator-key={run.id}
-      className="relative"
       onContextMenu={mobile ? undefined : (event) => {
         // Shift and a right-click keeps the browser's own menu; Shift+F10 is the keyboard's way to this one.
         if ((event.shiftKey && event.button === 2) || (event.nativeEvent as PointerEvent).pointerType === 'touch') return

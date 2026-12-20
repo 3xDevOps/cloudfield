@@ -301,8 +301,10 @@ board card, a session list row, a feed entry or the members and
 devices views keeps moving without re-rendering
 the row. `compact` renders `compactAge` instead: the same steps as `timeAgo`
 in a few characters ("now" under a minute, then "15m", "3h", "2d", "1w",
-"2mo", "1y"). A sidebar session row reads the clock itself as well, because its
-accessible name carries the age. A per-second countdown, such as a queued
+"2mo", "1y"). A sidebar session row's accessible name carries the age, so the
+row reads it with `useClockText(() => timeAgo(since))`: a tick re-renders the
+row only when that text changes, so a list of hundreds of sessions does not
+re-render on every tick. A per-second countdown, such as a queued
 message's delivery (`DeliveryCountdown`), is its own small component and
 re-renders only its text.
 
@@ -1609,7 +1611,11 @@ What gives way first:
   the sidebar carries one notice row. Technical output is bounded, and every
   prompt's actions sit on their own row so long diagnostics never hide them.
 - **The sidebar** keeps the session list scrollable between its fixed header and
-  its navigation rows and footer, from 220px wide up.
+  its navigation rows and footer, from 220px wide up. On a desktop the list
+  paints its own `bg-chrome` fill: at 1x scale Chromium scrolls a list on the
+  compositor only over an opaque fill, and over a clear one paints it again on
+  every frame of a scroll, which with hundreds of sessions costs most of each
+  frame.
 - **A session tile** is never narrower than 420px or shorter than 400px. A
   split with no room for that adds a tab instead, and a stored layout that no
   longer fits shows the focused tile alone

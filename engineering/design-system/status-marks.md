@@ -80,6 +80,11 @@ Three marks move wherever they show ([status-identity.md](status-identity.md#liv
 - Each moving part is its own small `<svg>` layer, placed over the box, and only its `transform` animates
   (`animate-mark-turn`, `animate-mark-nudge`, `animate-mark-nod`), so the compositor runs it. Never animate a path, `stroke-dashoffset`, a filter, a shadow, the stroke width, the size or the
   colour. The cost on a page is in [motion.md](motion.md#idle-budget).
+- A moving mark's box clips its layers (`overflow: clip` with a 2px clip margin, so no stroke is cut). Unclipped, a
+  moving layer counts as overlapping everything painted after it, and each later item needs a compositor layer of its
+  own.
+- A mark that does not move is one `<svg>` in the flow, with no positioned layers: a long list draws hundreds of
+  them.
 - The resting drawing is the one drawn above. Under reduced motion every mark shows it and nothing moves.
 
 ## Sizes
