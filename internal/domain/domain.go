@@ -600,7 +600,9 @@ type Workspace struct {
 	// BranchPrefix starts the names Cloudfield gives its sessions'
 	// branches; "" names them at the top level.
 	BranchPrefix string
-	CreatedAt    time.Time
+	// Icon is the version of its GitHub owner's picture, "" without one.
+	Icon      string
+	CreatedAt time.Time
 }
 
 // WorkspaceAccess is the workspaces a member owns and was granted.
@@ -894,7 +896,10 @@ type Member struct {
 	Color       string
 	ColorLight  string
 	ColorChosen bool
-	Role        Role
+	// Picture is the version of the member's GitHub picture, "" without
+	// one.
+	Picture string
+	Role    Role
 	// Access is the workspaces the member owns and was granted. GetMember
 	// loads it with the role, so a check sees both as they are now.
 	Access WorkspaceAccess `json:"-"`

@@ -1300,6 +1300,27 @@ named, with the caller as actor, and each one whose drawn color was too close
 to the chosen one and was drawn again, with no actor. `server.info` lists
 `automatic-color` in `features` when the server takes `automatic`.
 
+A `Member` carries `picture`, the version of their GitHub picture (the first
+12 hex digits of its sha256), and a `Workspace` carries `icon`, the version
+of its GitHub owner's picture; each is absent without one, and from an older
+server. `GET /api/v1/member/{id}/picture` serves the member's picture to a
+caller who sees the member, and `GET /api/v1/workspace/{id}/icon` the
+workspace's icon to a caller who reaches the workspace; to anyone else either
+is `404`, as for one that does not exist. Both take the bearer token as every
+`/api/v1` call does and answer the bytes GitHub sent, as `image/png`,
+`image/jpeg`, `image/gif` or `image/webp`, with `ETag` (the full sha256 in
+quotes; a matching `If-None-Match` gets `304`), `Cache-Control: private`,
+`X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`.
+Over JSON, `member.picture` (`{"member_id":"..."}`) and `workspace.icon`
+(`{"workspace_id":"..."}`) return `{"content_type":"...","bytes":"<base64>","sha256":"..."}`.
+`member.picture.refresh` accepts `{"member_id":"..."}`, empty for the caller
+and super admin only for someone else, asks GitHub for the picture at once,
+at most once a minute per member, and returns `{"member":Member}`; GitHub's
+failure, or a refresh within the minute, is `-32004` with its reason. A
+picture that changed publishes `member.changed`, with `picture`, under the
+workspace id `server`. `server.info` lists `member-pictures` in `features`
+when the server fetches pictures.
+
 `run.seen` accepts `{"run_id":"..."}` and returns a `RunResult`. It records
 that the caller opened the session, which clears up to two flags on it:
 

@@ -127,6 +127,11 @@ type Store interface {
 	// holding everyone else's. It returns id as stored and every member
 	// whose colors changed. Members draw in one transaction at a time.
 	SetMemberColor(ctx context.Context, id domain.MemberID, color string) (*domain.Member, []*domain.Member, error)
+	// MemberPicture and WorkspaceIcon are the GitHub picture of a member
+	// and of a workspace's owner, ErrNotFound without one; a Picture with
+	// no SHA256 is one GitHub has not sent yet.
+	MemberPicture(ctx context.Context, member domain.MemberID) (*Picture, error)
+	WorkspaceIcon(ctx context.Context, id domain.WorkspaceID) (*Picture, error)
 	// SetMemberRole sets member id's role and returns the one it had, in
 	// one transaction: it refuses demoting the last approved super admin
 	// (ErrLastSuperAdmin) and demoting below admin a member who owns

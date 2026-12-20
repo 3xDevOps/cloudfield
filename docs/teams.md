@@ -1069,6 +1069,17 @@ about a dozen, two colors can come close. `cfd member list` shows both (`COLOR`
 is the dark theme's, also used in the terminal; `LIGHT` the light theme's) and,
 under `PICK`, whether the color is `auto` or `chosen`.
 
+A member who signs in with GitHub gets their GitHub profile picture as their
+avatar, and their drawn colors come from it: the server reads the picture's
+main hues and draws each color as close to them as the other members' colors
+allow. A grey picture, or none, keeps the color drawn from the account. A
+workspace whose origin, or else whose mirror's source, is a `github.com`
+repository gets its owner's picture as its icon. The server asks GitHub for
+a picture after you sign in on a new device, for an icon when the workspace's
+repository is set, and for each again once a day; GitHub is never asked from
+your browser. What the server sends and keeps is in
+[privacy.md](privacy.md#member-pictures-and-workspace-icons).
+
 `cfd member color <#rrggbb>` chooses your color for both themes. Any member
 whose drawn color is too close to it gets a new one; a chosen color never
 moves. `cfd member color auto` hands the choice back to the server. On a

@@ -224,6 +224,7 @@ func (s *Server) workspaceOrigin(ctx context.Context, member domain.MemberID, pa
 	if err := s.cfg.Store.SetWorkspaceOrigin(ctx, id, origin); err != nil {
 		return nil, rpcError(err)
 	}
+	s.fetchIcon(id)
 	ws, err := s.cfg.Store.GetWorkspace(ctx, id)
 	if err != nil {
 		return nil, rpcError(err)

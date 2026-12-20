@@ -2,9 +2,10 @@ package events
 
 import "github.com/3xDevOps/cloudfield/internal/domain"
 
-// TypeMemberChanged reports a member's display name and colors after either
-// changed. A rename belongs on the timeline, which is per workspace, so it
-// is published once per workspace; a color change under ServerScope.
+// TypeMemberChanged reports a member's display name, colors and picture
+// version after any of them changed. A rename belongs on the timeline,
+// which is per workspace, so it is published once per workspace; a color
+// or picture change under ServerScope.
 const TypeMemberChanged Type = "member.changed"
 
 type MemberChangedPayload struct {
@@ -13,12 +14,13 @@ type MemberChangedPayload struct {
 	Color       string          `json:"color,omitempty"`
 	ColorLight  string          `json:"color_light,omitempty"`
 	ColorChosen bool            `json:"color_chosen,omitempty"`
+	Picture     string          `json:"picture,omitempty"`
 }
 
 // MemberChanged is the payload reporting m as it is now.
 func MemberChanged(m *domain.Member) MemberChangedPayload {
 	return MemberChangedPayload{MemberID: m.ID, DisplayName: m.DisplayName, Color: m.Color, ColorLight: m.ColorLight,
-		ColorChosen: m.ColorChosen}
+		ColorChosen: m.ColorChosen, Picture: m.Picture}
 }
 
 func (MemberChangedPayload) EventType() Type { return TypeMemberChanged }

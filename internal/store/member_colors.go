@@ -19,16 +19,18 @@ func colorOn(m *domain.Member, theme attribution.Theme) string {
 }
 
 // drawColors draws on each theme, in join order, the color of every
-// member free names, holding everyone else's stored color, and stores it
-// in the member. It returns the members whose colors changed.
-func drawColors(members []*domain.Member, free func(*domain.Member, attribution.Theme) bool) []*domain.Member {
+// member free names from their picture's hues, holding everyone else's
+// stored color, and stores it in the member. It returns the members whose
+// colors changed.
+func drawColors(members []*domain.Member, free func(*domain.Member, attribution.Theme) bool,
+	hues map[domain.MemberID][]attribution.Candidate) []*domain.Member {
 	var changed []*domain.Member
 	for _, theme := range attribution.Themes {
 		drawn := make([]bool, len(members))
 		inputs := make([]attribution.MemberInput, len(members))
 		for i, m := range members {
 			drawn[i] = free(m, theme)
-			inputs[i].ID = string(m.ID)
+			inputs[i].ID, inputs[i].Candidates = string(m.ID), hues[m.ID]
 			if !drawn[i] {
 				inputs[i].Fixed = colorOn(m, theme)
 			}
@@ -66,6 +68,10 @@ func (d *DB) SetMemberColor(ctx context.Context, id domain.MemberID, color strin
 		return nil, nil, fmt.Errorf("%w: member %s", ErrNotFound, id)
 	}
 	me := members[at]
+	hues, err := memberHues(ctx, tx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("store: set member color: %w", err)
+	}
 	var changed []*domain.Member
 	switch {
 	case color != "":
@@ -75,10 +81,10 @@ func (d *DB) SetMemberColor(ctx context.Context, id domain.MemberID, color strin
 		me.Color, me.ColorLight, me.ColorChosen = color, color, true
 		changed = append(changed, drawColors(members, func(m *domain.Member, theme attribution.Theme) bool {
 			return !m.ColorChosen && attribution.Distance(colorOn(m, theme), color) < attribution.MinDistance
-		})...)
+		}, hues)...)
 	case me.ColorChosen:
 		me.ColorChosen = false
-		drawColors(members, func(m *domain.Member, _ attribution.Theme) bool { return m == me })
+		drawColors(members, func(m *domain.Member, _ attribution.Theme) bool { return m == me }, hues)
 		changed = append(changed, me)
 	}
 	for _, m := range changed {
@@ -138,7 +144,7 @@ func migrateMemberColors(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return fmt.Errorf("read members' colors: %w", err)
 	}
-	drawColors(members, func(m *domain.Member, _ attribution.Theme) bool { return !m.ColorChosen })
+	drawColors(members, func(m *domain.Member, _ attribution.Theme) bool { return !m.ColorChosen }, nil)
 	for _, m := range members {
 		if err := storeColors(ctx, tx, m); err != nil {
 			return err

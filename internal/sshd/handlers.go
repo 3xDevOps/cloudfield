@@ -54,6 +54,9 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	if s.cfg.Services.Approvals != nil {
 		features = append(features, protocol.FeatureDraftPreviews)
 	}
+	if s.cfg.Services.Pictures != nil {
+		features = append(features, protocol.FeatureMemberPictures)
+	}
 	if s.dictationInstalled() {
 		features = append(features, protocol.FeatureDictation, protocol.FeatureDictationLive)
 	}

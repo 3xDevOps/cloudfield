@@ -246,6 +246,39 @@ native login or revoke authorization at GitHub. To remove the native login
 and revoke GitHub authorization, see
 [GitHub credentials and signing keys](security.md#github-credentials-and-signing-keys).
 
+## Member pictures and workspace icons
+
+Your server, never a browser, asks GitHub for the pictures the dashboard
+shows ([teams.md](teams.md#attribution)):
+
+- **A member's picture.** For each member who signs in with GitHub, the
+  server asks `https://avatars.githubusercontent.com/u/<id>?s=96&v=4`, where
+  `<id>` is the member's numeric GitHub user id: after the member signs in on
+  a new device, when they or a super admin refresh it (at most once a minute),
+  and again once a day with the ETag GitHub last sent, so an unchanged picture
+  is not sent again.
+- **A workspace's icon.** For each workspace whose origin, or else whose
+  mirror's source, is a `github.com` repository, the server asks
+  `https://api.github.com/users/<owner>` for the owner's numeric id, then that
+  account's picture as above: when the workspace's repository is set, and
+  once a day.
+
+These requests carry no credential and no cookie, and the server follows no
+redirect. GitHub sees your server's IP address and which accounts it looks
+up. When GitHub answers `429` or `5xx`, or not at all within 5 seconds, the
+server asks nothing until GitHub's `Retry-After`, or for a minute doubling up
+to an hour. It keeps only a PNG, JPEG, GIF or WebP picture of at most 1 MiB
+and 4096x4096 pixels, by its content.
+
+The server's database keeps, for each member, their GitHub id, the picture
+GitHub sent with its type, sha256 and ETag, the hues the member's colors are
+drawn from, when it arrived and when GitHub last answered, and the last
+failure; for each repository owner the same without the hues. Every member
+sees the pictures of the members they see, as they see names, and the icon of
+each workspace they reach. A member's picture is deleted with the member, or
+when a merge absorbs them; an owner's within an hour after no workspace's
+repository is theirs.
+
 ## Push notifications
 
 Off until you turn on **Notify this device when a session needs me** in the

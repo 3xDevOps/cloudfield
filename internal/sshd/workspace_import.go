@@ -89,6 +89,7 @@ func (s *Server) workspaceImport(ctx context.Context, member domain.MemberID, pa
 		Payload: events.TimelinePayload{Kind: events.TimelineNote, Message: "workspace created for remote import"},
 	})
 	configured, err := svc.Configure(ctx, workspace.ID, request)
+	s.fetchIcon(workspace.ID)
 	if err != nil {
 		return s.workspaceImportResult(ctx, svc, result, configured, err), nil
 	}

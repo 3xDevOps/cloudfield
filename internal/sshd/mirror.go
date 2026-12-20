@@ -145,6 +145,7 @@ func (s *Server) workspaceMirrorConfigure(ctx context.Context, member domain.Mem
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	s.fetchIcon(domain.WorkspaceID(p.WorkspaceID))
 	s.publishMirrorTimeline(ctx, member, "configured", result.Mirror)
 	return protocol.WorkspaceMirrorResultFromDomain(result.Mirror, true, result.PublicKey, result.Warning), nil
 }

@@ -568,6 +568,7 @@ func (s *Server) edgeDevice(ctx context.Context, ids store.IdentityStore, member
 			slog.Info("sshd: edge device registered", "member", member, "device", dev.ID,
 				"status", dev.Status, "key", fingerprintOf(keyLine))
 			s.publishDevice(ctx, "", dev.ID, dev.Status)
+			s.fetchPicture(member)
 		}
 	}
 	if err != nil {
@@ -765,6 +766,7 @@ func (s *Server) claimDevice(ctx context.Context, ids store.IdentityStore, membe
 		if err = ids.RegisterDevice(ctx, dev); err != nil {
 			return nil, fmt.Errorf("sshd: claim: register device: %w", err)
 		}
+		s.fetchPicture(member)
 		return dev, nil
 	}
 	if err != nil {

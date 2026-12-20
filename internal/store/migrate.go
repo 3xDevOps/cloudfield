@@ -4950,6 +4950,38 @@ END;
 ALTER TABLE members ADD COLUMN color_light TEXT NOT NULL DEFAULT '';
 ALTER TABLE members ADD COLUMN color_chosen INTEGER NOT NULL DEFAULT 0 CHECK (color_chosen IN (0, 1));
 `,
+	// v210: GitHub pictures. member_pictures keeps each member's, with the
+	// hues their drawn colors come from; owner_pictures each repository
+	// owner's, the icon of every workspace whose icon_owner names it.
+	// members.picture is the short form of the member's picture hash, ''
+	// without one. Times are Unix nanoseconds, 0 for never.
+	`
+CREATE TABLE member_pictures (
+	member_id    TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+	github_id    INTEGER NOT NULL,
+	sha256       TEXT NOT NULL,
+	content_type TEXT NOT NULL,
+	bytes        BLOB,
+	etag         TEXT NOT NULL,
+	hues         TEXT NOT NULL,
+	fetched_at   INTEGER NOT NULL,
+	checked_at   INTEGER NOT NULL,
+	last_error   TEXT NOT NULL
+);
+CREATE TABLE owner_pictures (
+	owner        TEXT PRIMARY KEY,
+	github_id    INTEGER NOT NULL,
+	sha256       TEXT NOT NULL,
+	content_type TEXT NOT NULL,
+	bytes        BLOB,
+	etag         TEXT NOT NULL,
+	fetched_at   INTEGER NOT NULL,
+	checked_at   INTEGER NOT NULL,
+	last_error   TEXT NOT NULL
+);
+ALTER TABLE members ADD COLUMN picture TEXT NOT NULL DEFAULT '';
+ALTER TABLE workspaces ADD COLUMN icon_owner TEXT NOT NULL DEFAULT '';
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
