@@ -66,8 +66,8 @@ type Store struct {
 	helper helperDigest
 	// promoting is whether a cache promotion is copying, guarded by mu.
 	promoting bool
-	// xfsOff is why prepared disks are ext4 for the rest of this run,
-	// guarded by mu.
+	// xfsOff is why prepared disks are ext4 for the rest of this run: a
+	// failure every build would meet. Guarded by mu.
 	xfsOff error
 }
 

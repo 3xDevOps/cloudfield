@@ -93,11 +93,13 @@ func (s *Store) pinPrepared(ctx context.Context, class disk.Class, key string, s
 	if !validPreparedKey(key) {
 		return Base{}, fmt.Errorf("vmimage: prepared disk key %q must be letters, digits, - or _", key)
 	}
+	// fellBack is a build of this disk that could not make XFS this once.
+	fellBack := false
 	for {
 		// Pinned under the store lock as soon as it exists, so a sweep
 		// cannot remove it first.
 		s.mu.Lock()
-		xfs, id := s.xfsOff == nil, key
+		xfs, id := s.xfsOff == nil && !fellBack, key
 		if xfs {
 			id += xfsSuffix
 		}
@@ -136,11 +138,15 @@ func (s *Store) pinPrepared(ctx context.Context, class disk.Class, key string, s
 			var noXFS noXFSError
 			if errors.As(res.Err, &noXFS) {
 				s.mu.Lock()
-				if s.xfsOff == nil {
+				switch {
+				case !noXFS.durable:
+					slog.Warn("vmimage: this prepared checkout disk is ext4, which cannot clone files", "key", key, "error", res.Err)
+				case s.xfsOff == nil:
 					s.xfsOff = res.Err
 					slog.Warn("vmimage: prepared checkout disks are ext4, which cannot clone files, until the server restarts", "error", res.Err)
 				}
 				s.mu.Unlock()
+				fellBack = true
 				continue
 			}
 			if res.Err != nil {

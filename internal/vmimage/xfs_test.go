@@ -14,18 +14,27 @@ import (
 	"time"
 )
 
-// failingMkfsXFS puts a mkfs.xfs that fails first on PATH, as on a host
-// without xfsprogs, and returns the file each of its runs adds a line to.
+// failingMkfsXFS puts a mkfs.xfs that fails first on PATH, as when a disk
+// is short of space for a moment, and returns the file each of its runs
+// adds its arguments to, a line each.
 func failingMkfsXFS(t *testing.T) string {
 	t.Helper()
 	bin := t.TempDir()
 	calls := filepath.Join(bin, "calls")
-	script := "#!/bin/sh\necho >> '" + calls + "'\necho 'mkfs.xfs: not here' >&2\nexit 1\n"
+	script := "#!/bin/sh\necho \"$*\" >> '" + calls + "'\necho 'mkfs.xfs: no space left on device' >&2\nexit 1\n"
 	if err := os.WriteFile(filepath.Join(bin, "mkfs.xfs"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return calls
+}
+
+// featureSets has fillXFS take its feature set from paths in turn.
+func featureSets(t *testing.T, paths ...string) {
+	t.Helper()
+	old := xfsFeatures
+	xfsFeatures = paths
+	t.Cleanup(func() { xfsFeatures = old })
 }
 
 func writeF(_ context.Context, dir string) error {
@@ -57,13 +66,74 @@ func filesystem(t *testing.T, path string) string {
 	return string(b)
 }
 
-// Where mkfs.xfs fails, a prepared disk is built as ext4 under its key with
-// no format mark, and the server does not try XFS again until it restarts.
-func TestPreparedDisksAreExt4ForTheRunAfterMkfsXFSFails(t *testing.T) {
+// A mkfs.xfs that fails, as on a disk short of space for a moment, makes
+// that one prepared disk ext4, under its key with no format mark; the next
+// build tries XFS again, with the feature set the guest kernel mounts.
+func TestAFailedMkfsXFSMakesThatOnePreparedDiskExt4(t *testing.T) {
 	needTools(t, "mkfs.ext4", "qemu-img")
+	features := filepath.Join(t.TempDir(), "lts.conf")
+	if err := os.WriteFile(features, []byte("[metadata]\nreflink=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	featureSets(t, "/nonexistent/lts.conf", features)
 	calls := failingMkfsXFS(t)
 	s := openStore(t, nil)
-	for _, key := range []string{"k1", "k2"} {
+	buildExt4(t, s, "k1", "k2")
+	ran, _ := os.ReadFile(calls)
+	if lines := strings.Split(strings.TrimSpace(string(ran)), "\n"); len(lines) != 2 || !strings.HasPrefix(lines[1], "-q -c options="+features+" ") {
+		t.Errorf("mkfs.xfs ran with %q, want twice, with the feature set", lines)
+	}
+	if s.xfsOff != nil {
+		t.Errorf("a failure that may pass turned XFS off for the run: %v", s.xfsOff)
+	}
+}
+
+// Without mkfs.xfs, or without a feature set the guest kernel mounts,
+// prepared disks are ext4 for the rest of the run, and no later build
+// tries XFS.
+func TestPreparedDisksAreExt4ForTheRunWithoutXFS(t *testing.T) {
+	needTools(t, "mkfs.ext4", "qemu-img")
+	for name, setUp := range map[string]func(t *testing.T){
+		"no mkfs.xfs": func(t *testing.T) {
+			bin := t.TempDir()
+			for _, tool := range []string{"mkfs.ext4", "qemu-img"} {
+				path, err := exec.LookPath(tool)
+				if err == nil {
+					err = os.Symlink(path, filepath.Join(bin, tool))
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("PATH", bin)
+		},
+		"no feature set": func(t *testing.T) {
+			featureSets(t, "/nonexistent/lts.conf")
+			calls := failingMkfsXFS(t)
+			t.Cleanup(func() {
+				if _, err := os.Stat(calls); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("mkfs.xfs ran without a feature set: %v", err)
+				}
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setUp(t)
+			s := openStore(t, nil)
+			buildExt4(t, s, "k1")
+			if s.xfsOff == nil {
+				t.Fatal("XFS is still on for the run")
+			}
+			buildExt4(t, s, "k2")
+		})
+	}
+}
+
+// buildExt4 makes a checkout disk over each key's prepared disk and checks
+// that each prepared disk is ext4 under its key with no format mark.
+func buildExt4(t *testing.T, s *Store, keys ...string) {
+	t.Helper()
+	for _, key := range keys {
 		base, err := s.NewCheckoutDisk(t.Context(), key, 64<<20, noNeed, writeF, filepath.Join(t.TempDir(), "disk.qcow2"))
 		if err != nil || base != "prepared:"+key {
 			t.Fatalf("checkout disk over %q, %v; want it over prepared:%s", base, err, key)
@@ -71,9 +141,6 @@ func TestPreparedDisksAreExt4ForTheRunAfterMkfsXFSFails(t *testing.T) {
 		if got := filesystem(t, filepath.Join(s.preparedDir(), key, "disk.raw")); got != "ext4" {
 			t.Errorf("prepared disk %s holds %q, want ext4", key, got)
 		}
-	}
-	if ran, _ := os.ReadFile(calls); bytes.Count(ran, []byte("\n")) != 1 {
-		t.Errorf("mkfs.xfs ran %d times, want once for the run", bytes.Count(ran, []byte("\n")))
 	}
 	if left, _ := os.ReadDir(s.tmpDir()); len(left) != 0 {
 		t.Errorf("the builds left %d entries in the work directory", len(left))

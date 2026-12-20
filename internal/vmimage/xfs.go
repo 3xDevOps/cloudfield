@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -23,21 +25,41 @@ const (
 )
 
 // noXFSError is a failure to make or mount an XFS filesystem, after which
-// prepared disks are built as ext4.
-type noXFSError struct{ error }
+// the prepared disk is built as ext4. A durable one, which the next build
+// would meet too, keeps every later build of the run ext4.
+type noXFSError struct {
+	error
+	durable bool
+}
 
 func (e noXFSError) Unwrap() error { return e.error }
+
+// xfsFeatures are mkfs.xfs's own feature sets for the 6.6 and 6.1 LTS
+// kernels, each with reflink, which the guest kernel (images/kernel, Linux
+// 6.18) mounts. A newer mkfs.xfs turns newer features on by default, which
+// the host's kernel may mount and the guest's not.
+var xfsFeatures = []string{"/usr/share/xfsprogs/mkfs/lts_6.6.conf", "/usr/share/xfsprogs/mkfs/lts_6.1.conf"}
 
 // fillXFS makes an XFS filesystem with reflink of size bytes in a new
 // sparse file at path and has fill write into it, mounted on mnt, a new
 // directory. mkfs.xfs cannot fill a filesystem from a directory.
 func fillXFS(ctx context.Context, path, mnt string, size int64, fill func(ctx context.Context, dir string) error) error {
+	features := ""
+	for _, f := range xfsFeatures {
+		if _, err := os.Stat(f); err == nil {
+			features = f
+			break
+		}
+	}
+	if features == "" {
+		return noXFSError{fmt.Errorf("vmimage: mkfs.xfs has neither of the feature sets the guest kernel mounts: %s", strings.Join(xfsFeatures, ", ")), true}
+	}
 	if err := sparseFile(path, size); err != nil {
 		return err
 	}
 	// mkfs.xfs takes a label of at most 12 characters.
-	if err := run(ctx, "mkfs.xfs", "-q", "-m", "reflink=1", "-L", "aether-repo", path); err != nil {
-		return noXFSError{err}
+	if err := run(ctx, "mkfs.xfs", "-q", "-c", "options="+features, "-L", "aether-repo", path); err != nil {
+		return noXFSError{err, errors.Is(err, exec.ErrNotFound)}
 	}
 	img, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
@@ -48,7 +70,8 @@ func fillXFS(ctx context.Context, path, mnt string, size int64, fill func(ctx co
 		return fmt.Errorf("vmimage: %w", err)
 	}
 	if err = mountLoop(img, mnt); err != nil {
-		return noXFSError{err}
+		// No loop device, or a kernel without XFS, stays so for the run.
+		return noXFSError{err, errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENODEV)}
 	}
 	if err = fill(ctx, mnt); err != nil {
 		err = fmt.Errorf("fill: %w", err)

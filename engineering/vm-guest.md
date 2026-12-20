@@ -1746,9 +1746,18 @@ the mark holds ext4, so a prepared disk an older server built keeps serving
 the disks made over it and its kept slot, and the next build of the key is
 XFS beside it; the sweep deletes the ext4 one once nothing links it.
 `NewCheckoutDisk` returns the ID it used, which the git engine records for
-flattening. Where `mkfs.xfs` is missing or fails, or the loop device or the
-mount fails, the store builds ext4 for the rest of the run and logs the
-reason once.
+flattening. Where `mkfs.xfs` is missing, has no feature set for the guest
+kernel, or the host has no loop device or no XFS (`ENODEV`), the store
+builds ext4 for the rest of the run and logs the reason once; any other
+failure to make or mount XFS makes only that prepared disk ext4, and the
+next build tries XFS again.
+
+`mkfs.xfs` takes its features from its own LTS feature set,
+`/usr/share/xfsprogs/mkfs/lts_6.6.conf`, or `lts_6.1.conf` where xfsprogs
+is older than 6.6 (`-c options=`): both have reflink, and the guest kernel,
+Linux 6.18, mounts all they turn on. Its defaults are not used: a newer
+xfsprogs turns on features newer kernels added, which the host's kernel
+may mount, as the build does, and the guest's may not.
 
 The guest reads the first four bytes of a checkout disk: `XFSB` mounts it as
 XFS with `discard,nouuid`, because every disk made from one prepared disk
