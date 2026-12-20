@@ -3074,8 +3074,9 @@ is asked to thaw the helper, which a publish the last server did not
 finish may have left held still, or to freeze one its record reads as
 paused; finding the guest and that call have the limits an end gives
 them. A helper taken up is then sent
-[its session directory](#a-helpers-session-directory) once; a failure of
-that call is tried again and does not undo the attach. A helper it cannot
+[its session directory](#a-helpers-session-directory) once; a failed send
+does not undo the attach, and the server tries again after a failure a
+later try may not meet. A helper it cannot
 take up, because the host is paused, asleep or ending, the links fail or
 the keeper or the guest does not answer, ends as interrupted by the end
 above, which parks its work and frees the place, and waits while the
