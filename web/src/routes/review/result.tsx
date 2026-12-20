@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, useLayoutEffect } from 'react'
 import { ArrowUpRight, ChevronLeft } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
@@ -9,6 +9,7 @@ import { StateBadge } from '@/components/ui/status-dot'
 import { PrimaryElsewhere } from '@/components/workflow/git-data'
 import { useIsMobile } from '@/lib/breakpoints'
 import { runCommands, useCommandRunner } from '@/lib/commands'
+import { useElementSize } from '@/lib/hooks'
 import { resolveMember } from '@/lib/member-name'
 import { extraRepoCount } from '@/lib/repos'
 import { markOf, runLabel, stateName, toneOf } from '@/lib/status'
@@ -16,7 +17,7 @@ import { cn } from '@/lib/utils'
 import { ChangesView } from '@/routes/diff'
 import { openPublish, PublishHosts } from '@/routes/diff/publish-dialog'
 import { useOpenPullRequest } from '@/routes/diff/publish-pr'
-import { useRunAgent } from '@/routes/run/agent-context'
+import { RunParamsContext, useRunAgent } from '@/routes/run/agent-context'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { FinishBox, useReportedSummary } from '@/routes/run/finish-box'
 import { RunSession } from '@/routes/run/session-host'
@@ -24,16 +25,25 @@ import { useStore } from '@/store'
 import { useCapability, useRunPresentation, useSelf, useStale } from '@/store/hooks'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
+interface ResultProps {
+  run: RunRecord
+  /** Review's route params, which say the repository and file its Changes show. */
+  params: Record<string, string>
+  /** The session the list opens next. */
+  next?: RunRecord
+  onBack?: () => void
+}
+
 /** One finished session as Review shows it: what was asked, what the agent reported, its changes, then the decision. */
-export function Result({ run, onBack }: { run: RunRecord; onBack?: () => void }) {
+export function Result(props: ResultProps) {
   return (
-    <RunSession run={run} views={['changes']}>
-      <Document run={run} onBack={onBack} />
+    <RunSession run={props.run} views={['changes']}>
+      <Document {...props} />
     </RunSession>
   )
 }
 
-function Document({ run, onBack }: { run: RunRecord; onBack?: () => void }) {
+function Document({ run, params, next, onBack }: ResultProps) {
   const session = useRunAgent()!
   const shown = useRunPresentation(run)
   const self = useStore((s) => s.info?.member.id)
@@ -45,6 +55,13 @@ function Document({ run, onBack }: { run: RunRecord; onBack?: () => void }) {
   const label = stateName(shown)
   const theirs = run.member_id !== self
   const phone = useIsMobile()
+  const [dock, { height }] = useElementSize<HTMLDivElement>()
+  // Toasts rise above the docked decision, whose buttons they would cover.
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    root.style.setProperty('--docked-bar-height', `${height}px`)
+    return () => void root.style.removeProperty('--docked-bar-height')
+  }, [height])
 
   return (
     <article aria-labelledby={title} className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
@@ -100,16 +117,20 @@ function Document({ run, onBack }: { run: RunRecord; onBack?: () => void }) {
         </div>
         <div className={phone ? 'h-[100cqh] shrink-0' : 'min-h-0 flex-1'}>
           <PrimaryElsewhere value>
-            <Changes run={run} agent={session.agent} agentName={session.agentName} />
+            <RunParamsContext value={params}>
+              <Changes run={run} agent={session.agent} agentName={session.agentName} />
+            </RunParamsContext>
           </PrimaryElsewhere>
         </div>
       </div>
-      <FinishBox
-        run={run}
-        actions={<MoreDecisions run={run} />}
-        openRun={(id) => navigate('review', { runId: id })}
-        className="shrink-0 border-t border-seam bg-canvas px-3 py-2 pb-[calc(0.5rem+var(--keyboard-inset,0px))]"
-      />
+      <div ref={dock} className="shrink-0">
+        <FinishBox
+          run={run}
+          actions={<MoreDecisions run={run} />}
+          queue={{ next, open: (id) => navigate('review', { runId: id }) }}
+          className="border-t border-seam bg-canvas px-3 py-2 pb-[calc(0.5rem+var(--keyboard-inset,0px))]"
+        />
+      </div>
     </article>
   )
 }

@@ -209,7 +209,7 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
         return <Button size="sm" variant={main} onClick={() => go('changes')}>Review changes</Button>
       case 'open-pr':
         return (
-          <Button size="sm" variant={main} onClick={() => { go('changes'); openPublish(run.id) }}>
+          <Button size="sm" variant={main} onClick={() => { if (!onChanges) go('changes'); openPublish(run.id) }}>
             Open pull request
           </Button>
         )

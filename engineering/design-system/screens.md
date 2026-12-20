@@ -126,7 +126,7 @@ Finished sessions that wait for a person's decision, in every workspace, read an
   their own: the [state badge](status-identity.md#state-badge) and **Open session**; the title in `text-page-title`;
   the agent's logo in colour and its name, the owner when not you, the workspace and when it finished, joined with
   " / "; **Task**, then **What it did**, the agent's success report. Then the session's [Changes](#changes) view, as the
-  session shows it. Then the decision.
+  session shows it; its repository tabs stay on Review. Then the decision.
 - **The decision** is the session's finish row ([Review in a session](#the-sessions-side-panels)) with two more
   actions after its own: **Open pull request** (secondary, while the session is open and no pull request is), which
   opens the Publish dialog, and **Close…** (ghost), which opens the Close dialog. The finish row's rules hold here:
@@ -134,14 +134,14 @@ Finished sessions that wait for a person's decision, in every workspace, read an
   result, which opening a session here does.
 - **Keys:** Up and Down move focus through the list, Home and End to its ends, Enter opens the session in focus. `J`
   and `K` open the next and previous session while single-key shortcuts are on. No single key decides.
-- **After a decision** the session leaves the list and stays open with its outcome; its Next to review opens the next
-  one here.
+- **After a decision** the session leaves the list and stays open with its outcome; its Next to review names and opens
+  the session the list opens next, as `J` does.
 - **States:** loading is three row-shaped [skeletons](surfaces.md#loading) after 200ms. With nothing loaded and the
   server out of reach, one callout names the real error. Empty is the [empty state](surfaces.md#empty-states) "Nothing
   to review" with Open Home, then **Still working**: the sessions on their way, as rows that open them. A success
   report that cannot be read says so in `text-state-failed` with the error.
 - **Phone:** the list first, then the open session as a screen of its own under a **Review** back button. The page is a
-  tile in More.
+  tile in More, with the tab's count.
 
 ## A session
 

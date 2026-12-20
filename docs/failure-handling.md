@@ -431,8 +431,8 @@ open with its outcome.
 
 Up and Down move through the list and Enter opens a session. With
 **Single-key shortcuts** on in Settings, `J` and `K` open the next and
-previous one. On a phone, open **Review** from **More**: the list comes
-first, the session on its own screen.
+previous one. On a phone, open **Review** from **More**, whose tile shows the
+count: the list comes first, the session on its own screen.
 
 It worked if the session leaves the list and the tab's count falls. If
 **Mark complete** is missing, you may not close that session: the bar names

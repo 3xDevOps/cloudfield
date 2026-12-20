@@ -78,6 +78,14 @@ test('a finished session waits in Review with its count, opens with its report, 
   const finish = result.getByRole('region', { name: 'Finish' })
   await finish.getByRole('button', { name: 'Mark complete' }).click()
   await expect.poll(() => planted.sent).toContain('run.review {"run_id":"run-review-1","action":"complete"}')
+  // The receipt comes to rest above the docked decision, whose buttons it would cover.
+  const receipt = page.locator('[data-sonner-toast]').filter({ hasText: 'Marked complete' })
+  await expect(receipt).toBeVisible()
+  const bar = (await finish.boundingBox())!.y
+  await expect.poll(async () => {
+    const box = await receipt.boundingBox()
+    return box ? Math.round(box.y + box.height - bar) : Number.POSITIVE_INFINITY
+  }).toBeLessThanOrEqual(0)
   planted.finishEnd()
 
   await expect(finish).toContainText('Marked complete')

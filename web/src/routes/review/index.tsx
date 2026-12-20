@@ -47,6 +47,8 @@ function Review({ params }: RouteProps) {
   const reading = !hydrated && listed.length === 0
   const loading = useDelayed(reading && error === null)
   const first = listed[0]?.run.id
+  const at = listed.findIndex((row) => row.run.id === params.runId)
+  const next = listed[at + 1]?.run
 
   // A window wide enough for both opens the newest at once; the address names it, so opening it counts as opening the result.
   useEffect(() => {
@@ -55,11 +57,10 @@ function Review({ params }: RouteProps) {
 
   const open = (runId: string) => navigate('review', { runId })
   const step = (by: number) => {
-    const at = listed.findIndex((row) => row.run.id === params.runId)
-    const next = listed[Math.min(Math.max(at + by, 0), listed.length - 1)]
-    if (!next) return
-    open(next.run.id)
-    list.current?.querySelector<HTMLElement>(`[data-run-id="${next.run.id}"] ${rowButton}`)?.focus({ preventScroll: true })
+    const to = listed[Math.min(Math.max(at + by, 0), listed.length - 1)]
+    if (!to) return
+    open(to.run.id)
+    list.current?.querySelector<HTMLElement>(`[data-run-id="${to.run.id}"] ${rowButton}`)?.focus()
   }
   useKeybindings('review', { 'review-next': () => step(1), 'review-previous': () => step(-1) })
 
@@ -95,7 +96,7 @@ function Review({ params }: RouteProps) {
   if (mobile) {
     return (
       <div className="flex h-full min-w-0 flex-col">
-        {selected ? <Result key={selected.id} run={selected} onBack={() => navigate('review')} /> : <>{head}{queue}</>}
+        {selected ? <Result key={selected.id} run={selected} params={params} next={next} onBack={() => navigate('review')} /> : <>{head}{queue}</>}
       </div>
     )
   }
@@ -107,7 +108,7 @@ function Review({ params }: RouteProps) {
           {queue}
           <Keys />
         </nav>
-        {selected ? <Result key={selected.id} run={selected} /> : <div className="min-w-0 flex-1" />}
+        {selected ? <Result key={selected.id} run={selected} params={params} next={next} /> : <div className="min-w-0 flex-1" />}
       </div>
     </div>
   )
@@ -165,8 +166,10 @@ function Row({ row, agentName, selected, onOpen }: { row: RunRow; agentName?: st
               <AgentGlyph agent={run.harness} className="size-3.25 text-muted" />
               <span className="sr-only">{agentName ?? run.harness}</span>
               {owner && <Avatar name={owner.display_name} color={owner.color} />}
-              {facts.length > 0 && <span className="min-w-0 truncate">{facts.join(' / ')} /</span>}
-              <RelativeTime compact at={run.stateChangedAt} className="shrink-0 tabular-nums" />
+              <span className="flex min-w-0">
+                {facts.length > 0 && <span className="truncate">{facts.join(' / ')}</span>}
+                <span className="shrink-0 whitespace-pre tabular-nums">{facts.length > 0 && ' / '}<RelativeTime compact at={run.stateChangedAt} /></span>
+              </span>
             </span>
           </span>
           <span className="flex shrink-0 flex-col items-end gap-0.5 text-ui-sm text-muted">

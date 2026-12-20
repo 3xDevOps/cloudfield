@@ -176,6 +176,15 @@ it('offers no merge on another member’s protected run', async () => {
   expect(card.queryByRole('button', { name: 'Squash and merge' })).toBeNull()
 })
 
+it('opens Publish where the card sits in Changes, without leaving the page', async () => {
+  vi.mocked(api.runPRFeedback).mockResolvedValue(feedback({ pull_request: null }))
+  useStore.setState({ route: { name: 'review', params: { runId: 'run_git_open' } } })
+  renderCard({ id: 'run_git_open', branch: status.branch })
+  const card = within(await screen.findByRole('region', { name: 'Branch and pull request' }))
+  await userEvent.click(await card.findByRole('button', { name: 'Open pull request' }))
+  expect(useStore.getState().route).toEqual({ name: 'review', params: { runId: 'run_git_open' } })
+})
+
 it('shows the server’s error for the branch verbatim', async () => {
   vi.mocked(api.runGitLog).mockRejectedValue(new Error('run.git.log: fatal: ambiguous argument \'main\': unknown revision'))
   renderCard()

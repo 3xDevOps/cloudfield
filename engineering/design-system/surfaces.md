@@ -186,7 +186,7 @@ without blocking. It names the session it is about. Something you must act on la
 
 | Part | Value |
 | --- | --- |
-| Place | Bottom right, 20px from both edges, 372px wide. In the phone layout: centred, 8px above the tab bar or the composer, as wide as the window less 16px each side |
+| Place | Bottom right, 20px from both edges and above a page's docked bar (Review's decision), 372px wide. In the phone layout: centred, 8px above the tab bar or the composer, as wide as the window less 16px each side |
 | Surface | `bg-raised`, `rounded-panel`, `shadow-overlay`; padding 13px, 14px leading, 36px trailing; 11px between columns |
 | Mark | 16px, 2px from the top so it sits on the title's first line: `CircleCheck` in `--state-done`, `CircleX` in `--state-failed`, `TriangleAlert` in `--state-warning`, `Info` in `--accent-mark`, or a `Spinner` while loading |
 | Text | The title in `text-ui` 500, at most two lines; the subject under it in `text-ui-sm` `text-muted`, one line; 2px apart |

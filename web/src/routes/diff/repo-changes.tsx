@@ -35,8 +35,14 @@ export function useSelectedRepo(): string | undefined {
   return params.view === 'changes' ? params.repo : undefined
 }
 
+/** Shows Changes with these params where they are read: Review keeps the person on Review, anywhere else opens the session's. */
+function showChanges(params: Record<string, string>) {
+  const { route, navigate } = useStore.getState()
+  navigate(route.name === 'review' ? 'review' : 'run', { ...params, view: 'changes' })
+}
+
 function select(runID: string, repo: RunRepo | typeof allRepos) {
-  useStore.getState().navigate('run', { runId: runID, view: 'changes', ...(repo === allRepos ? { repo: allRepos } : repo.primary ? {} : { repo: repo.workspace_id }) })
+  showChanges({ runId: runID, ...(repo === allRepos ? { repo: allRepos } : repo.primary ? {} : { repo: repo.workspace_id }) })
 }
 
 function plural(count: number): string {
@@ -90,7 +96,7 @@ const listed = 100
 function RepoSummary({ repo, run, agent, agentName }: { repo: RunRepo; run: ScopedRecord; agent: AgentTerminal; agentName: string }) {
   const patch = useRepoPatch(run.id, repo.primary ? '' : repo.workspace_id)
   const open = (path: string) => {
-    useStore.getState().navigate('run', { runId: run.id, view: 'changes', file: path, ...(repo.primary ? {} : { repo: repo.workspace_id }) })
+    showChanges({ runId: run.id, file: path, ...(repo.primary ? {} : { repo: repo.workspace_id }) })
   }
   const additions = patch.files.reduce((sum, file) => sum + file.additions, 0)
   const deletions = patch.files.reduce((sum, file) => sum + file.deletions, 0)

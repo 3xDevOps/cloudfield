@@ -31,12 +31,12 @@ const archiveHolding = new Set<CloseWarningKind>(['subsessions', 'awaited'])
 const quietLine = 'px-2 text-ui-sm text-muted'
 
 /** Ends a finished session from its own page or Review: what is true of its work, the one close that fits, then Archive. */
-export function FinishBox({ run, actions, openRun, className }: {
+export function FinishBox({ run, actions, queue, className }: {
   run: RunRecord
   /** More buttons after the decision's own, as Review adds. */
   actions?: ReactNode
-  /** Opens the next session to review; its own page unless given. */
-  openRun?: (id: string) => void
+  /** Review's list: the session it opens next, offered in place of the viewer's oldest, and how to open it there. */
+  queue?: { next?: RunRecord; open: (id: string) => void }
   className?: string
 }) {
   const paused = useStore((s) => s.pausedRuns[run.id])
@@ -60,7 +60,7 @@ export function FinishBox({ run, actions, openRun, className }: {
     const restore = find('restore')
     // What an interrupted or failed session left is shown to any viewer, who may not archive it.
     if (!canResume && !archive && !restore && !(endedBadly(run) && !run.archived_at)) return null
-    return <Ended key={run.id} run={run} canResume={canResume} archive={archive} restore={restore} pull={find('pull')} stale={stale} openRun={openRun} className={className} />
+    return <Ended key={run.id} run={run} canResume={canResume} archive={archive} restore={restore} pull={find('pull')} stale={stale} queue={queue} className={className} />
   }
   const reported = (run.status === 'running' || run.status === 'needs-attention') && run.state === 'finished' && !notFinishedYet(run)
   if (outcomeHeld(run)) {
@@ -314,10 +314,11 @@ function phrases(warnings: CloseWarning[], run: RunRecord, pr?: { number: number
 const endedBadly = (run: RunRecord) => run.status === 'failed' || run.status === 'interrupted'
 
 /** A session that has ended: what it ended as, Resume, and the step that takes it out of the lists. */
-function Ended({ run, canResume, archive, restore, pull, stale, openRun, className }: { run: RunRecord; canResume: boolean; archive?: Command; restore?: Command; pull?: Command; stale: boolean; openRun?: (id: string) => void; className?: string }) {
+function Ended({ run, canResume, archive, restore, pull, stale, queue, className }: { run: RunRecord; canResume: boolean; archive?: Command; restore?: Command; pull?: Command; stale: boolean; queue?: { next?: RunRecord; open: (id: string) => void }; className?: string }) {
   const perform = useCommandRunner()
   const navigate = useStore((s) => s.navigate)
-  const next = useNextToReview(run)
+  const oldest = useNextToReview(run)
+  const next = queue ? queue.next : oldest
   // Only a completed session's archive is refused over the work it still holds.
   const completed = run.status === 'completed' && !run.archived_at
   const failed = endedBadly(run) && !run.archived_at
@@ -331,7 +332,7 @@ function Ended({ run, canResume, archive, restore, pull, stale, openRun, classNa
   const ownWork = Boolean(work?.warnings.some((w) => w.kind === 'unmerged_work' || (w.kind === 'pull_request' && run.last_commit && run.last_commit !== run.base_commit)))
   const what = run.archived_at ? 'Archived' : failed ? (run.status === 'failed' ? 'Failed' : 'Interrupted') : finishedReason(run)
   const onBranch = closedWork(run)
-  const open = openRun ?? ((id: string) => navigate('run', { runId: id }))
+  const open = queue?.open ?? ((id: string) => navigate('run', { runId: id }))
   const shelve = async (command: Command) => {
     await perform(command)
     const s = useStore.getState()

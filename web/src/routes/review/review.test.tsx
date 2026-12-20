@@ -111,9 +111,13 @@ describe('Review', () => {
   it('opens the next and previous with J and K only while single-key shortcuts are on', () => {
     seed([finished('run_a', 'First task', 5), finished('run_b', 'Second task', 10)], { route: { name: 'review', params: { runId: 'run_a' } } })
     render(<Page />)
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus')
     fireEvent.keyDown(document.body, { key: 'j' })
     expect(useStore.getState().route.params.runId).toBe('run_b')
     expect(document.activeElement).toBe(row(/Second task/))
+    // The list scrolls the opened row into view.
+    expect(focus.mock.calls[focus.mock.contexts.indexOf(row(/Second task/))]).toEqual([])
+    focus.mockRestore()
     fireEvent.keyDown(document.body, { key: 'k' })
     expect(useStore.getState().route.params.runId).toBe('run_a')
     act(() => useStore.setState({ singleKeyShortcuts: false }))
@@ -128,6 +132,19 @@ describe('Review', () => {
     expect(screen.getByRole('article', { name: 'First task' })).toBeTruthy()
     expect(screen.getByText('Nothing else to review')).toBeTruthy()
     expect(useStore.getState().route.params.runId).toBe('run_a')
+  })
+
+  it('offers the session the list opens next once one is decided, not the viewer’s oldest', async () => {
+    seed([
+      finished('run_a', 'First task', 5),
+      finished('run_bob', 'Bob’s task', 10, { member_id: bob.id }),
+      finished('run_old', 'Oldest own task', 60, { review: 'later' }),
+    ], { route: { name: 'review', params: { runId: 'run_a' } } })
+    render(<Page />)
+    act(() => useStore.getState().patchRun('run_a', { status: 'completed', state: '', review: 'accepted', finished_at: new Date().toISOString() }))
+    const finish = within(screen.getByRole('article', { name: 'First task' })).getByRole('region', { name: 'Finish' })
+    fireEvent.click(await within(finish).findByRole('button', { name: 'Next to review: Bob’s task' }))
+    expect(useStore.getState().route).toEqual({ name: 'review', params: { runId: 'run_bob' } })
   })
 
   it('says there is nothing to review and names what is still working', () => {

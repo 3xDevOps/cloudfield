@@ -16,13 +16,13 @@ import { useStore } from '@/store'
 import { connect } from '@/store/sync'
 import { SignInScreen } from '@/routes/onboarding/sign-in'
 
-// The phone tab bar's height includes the bottom inset.
+// The phone tab bar's height includes the bottom inset; a page's docked bar sets its own height.
 const toastOffset = {
-  bottom: 'calc(20px + var(--phone-tabs-height, env(safe-area-inset-bottom)))',
+  bottom: 'calc(20px + var(--phone-tabs-height, env(safe-area-inset-bottom)) + var(--docked-bar-height, 0px))',
   right: 'calc(20px + env(safe-area-inset-right))',
 }
 const toastPhoneOffset = {
-  bottom: 'calc(8px + var(--phone-tabs-height, env(safe-area-inset-bottom)))',
+  bottom: 'calc(8px + var(--phone-tabs-height, env(safe-area-inset-bottom)) + var(--docked-bar-height, 0px))',
   left: 'calc(16px + env(safe-area-inset-left))',
   right: 'calc(16px + env(safe-area-inset-right))',
 }

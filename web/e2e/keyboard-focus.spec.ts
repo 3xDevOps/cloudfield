@@ -204,7 +204,7 @@ test('keyboard focus paints a visible outline on the shell controls', async ({
 
   const surfaces = page.getByRole('navigation', { name: 'Main navigation' })
   const home = surfaces.getByRole('button', { name: 'Home', exact: true })
-  await surfaces.getByRole('button', { name: /^Needs you/ }).focus()
+  await surfaces.getByRole('button', { name: /^Review/ }).focus()
   await page.keyboard.press('Tab')
   const agents = surfaces.getByRole('button', { name: 'Agents', exact: true })
   await expect(agents).toBeFocused()
