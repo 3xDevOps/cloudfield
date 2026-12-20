@@ -256,16 +256,15 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   }, [glide, removal])
 
   const showNote = useCallback((id: string) => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setOpen(id)
     useStore.getState().setSidePanelOpen(true)
   }, [])
-  const openNote = useCallback((item: MemoryItem) => {
-    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    showNote(item.id)
-  }, [showNote])
+  const openNote = useCallback((item: MemoryItem) => showNote(item.id), [showNote])
   const closeNote = () => {
     setOpen(null)
-    opener.current?.focus()
+    const back = opener.current?.isConnected ? opener.current : addRef.current
+    back?.focus()
   }
   const row = (item: MemoryItem, showKind: boolean) => (
     <NoteRow item={item} agents={agentNames} canWrite={canWrite} selected={item.id === open} showKind={showKind} onOpen={openNote} onPin={togglePin} />
@@ -369,7 +368,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
     <SidePanel label={briefName} tab={<><ScrollText />{briefName}</>}>
       {view === 'brief'
         ? <ShapeBrief items={items} brief={notes.brief} canWrite={canWrite} onOpen={openNote} onPin={togglePin} />
-        : <BriefSummary brief={notes.brief} knowledge={knowledge} hidden={removal.hidden} onOpen={setOpen} onShow={() => navigate('memory', { tab: 'brief' })} onRetry={() => void notes.readBrief()} />}
+        : <BriefSummary brief={notes.brief} knowledge={knowledge} hidden={removal.hidden} onOpen={showNote} onShow={() => navigate('memory', { tab: 'brief' })} onRetry={() => void notes.readBrief()} />}
     </SidePanel>
   ))
 

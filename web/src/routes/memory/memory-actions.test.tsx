@@ -594,15 +594,20 @@ describe('memory page writes', () => {
     expect(panel.queryByText('Pinned for me')).toBeNull()
   })
 
-  it('opens a pin from Next session in the side panel, showing the panel the viewer hid', async () => {
+  it('opens a pin from Next session in the side panel, showing the panel the viewer hid, and Escape hands focus back to the pin', async () => {
     seed()
     useStore.setState({ route: { name: 'memory', params: { tab: 'brief' } }, sidePanelOpen: false })
     const text = `<team-memory workspace="main-repo">\nPinned:\n- ${workspacePin.id} convention (Bob): ${workspacePin.title}\n</team-memory>`
     const memoryBrief = vi.fn(async () => ({ text, context: { pins: [{ id: workspacePin.id, title: workspacePin.title, scope: 'workspace' as const }] } }))
     render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items: [workspacePin] })), memoryShow: vi.fn(async () => ({ item: workspacePin })), memoryBrief })} />)
-    fireEvent.click(await within(await screen.findByRole('region', { name: 'Brief' })).findByRole('button', { name: workspacePin.title }))
-    expect(await within(await notePanel()).findByRole('heading', { name: workspacePin.title })).toBeDefined()
+    const pin = await within(await screen.findByRole('region', { name: 'Brief' })).findByRole('button', { name: workspacePin.title })
+    pin.focus()
+    fireEvent.click(pin)
+    const heading = await within(await notePanel()).findByRole('heading', { name: workspacePin.title })
     expect(useStore.getState().sidePanelOpen).toBe(true)
+    await waitFor(() => expect(document.activeElement).toBe(heading))
+    fireEvent.keyDown(heading, { key: 'Escape' })
+    expect(document.activeElement).toBe(pin)
   })
 
   it('takes focus into the open note, and Escape closes it and hands focus back to its row', async () => {
