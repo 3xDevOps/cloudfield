@@ -202,8 +202,9 @@ Turns, tool calls, subagents and subsessions on one time axis: who did what and 
   tooltip.
 - **Workflow:** a subagent that ran a workflow script shows, in its inspector, a stat row (Agents done "3 of 5",
   Running, Failed, Tokens) over a 4px bar of the same shares and one note that workflow agents report a status and a
-  short result; then the agents, grouped by phase in a [step list](surfaces.md#steps), each a ringed box that opens to
-  its prompt, result or error; then the Log and Script folds.
+  short result; then the agents, grouped by phase in a [step list](surfaces.md#steps), each a flat row in a box with a
+  1px `--seam` border (hover `bg-hover`, focus an inset ring, no Open) that opens to its prompt, result or error; then
+  the Log and Script folds.
 - **States:** a skeleton of span rows while connecting; "No turns yet" before the first turn; "Switching to Standard…";
   "Jump to now / 2 new" when scrolled away from the live end; "≥" before figures from partial history. Under 561px the
   names take most of each row, durations move beside them and the slowest span shows a snail.
