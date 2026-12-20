@@ -2166,6 +2166,48 @@ mounts the helper's view, denies vsock, becomes the process's user and
 executes the program, which it looks up in the view. On a terminal the
 program gets a foreground process group of its own.
 
+`Spawn` with `Process.own_group` as well, which the server sets for a
+command it runs in a helper and waits for (`Runtime.Exec` with a helper's
+ID) and the guest refuses without `Process.helper`, starts the process in
+a cgroup of its own, `helpers/<n>/exec-<seq>`, beside `procs` and `agent`.
+Everything that acts on the helper's cgroup covers it: the freeze, the
+session's limits and pause, the counters and the kill at removal. The
+directory and its files are root's, so the helper's user moves nothing
+into it. A command that ended leaves its cgroup while a process is still
+in it, such as a git that detached, and PID 1 removes it once it is
+empty, at a later command's end or with the helper.
+
+`StopHelperProcess` names the helper by its `HelperRef` and a process by
+the ID its `Spawn` gave. The server calls it when the caller of such a
+command stopped waiting, before that call returns:
+
+- PID 1 writes `cgroup.kill` of the command's cgroup, through the
+  directory it opened when it made it, and waits until the cgroup reports
+  `populated 0` and the first process's exit is collected. It reaches the
+  shell, what the shell started and what left the shell's session, by no
+  PID. A frozen or quiesced helper is not thawed for it.
+- It answers after at most 5 seconds. Processes that did not end by then
+  are `DEADLINE_EXCEEDED`, and the server adds `the command's processes
+  were not confirmed stopped` and the guest's words to the error its
+  caller gets. A repeat waits again.
+- An ID the guest holds no record of gets an exited one, so a `Spawn`
+  with it that arrives later is refused as a used ID and starts nothing.
+  The record is kept as any exited one. A `Spawn` with `own_group` whose
+  caller is gone once the helper admitted it is refused as well.
+- A record without a cgroup of its own, as the session's processes, the
+  helper's main process, its keepers, its holder and its connections
+  have, or one of another helper, is refused with `FAILED_PRECONDITION`,
+  and so is a ref the guest does not hold. Nothing is signalled.
+- The wait holds the helper as a `Spawn` does: a freeze, quiesce, thaw
+  or removal of that helper waits for it, and no other helper does.
+
+One process is out of its reach: one that moved itself to `procs`, whose
+`cgroup.procs` every process of the helper may write so that a keeper's
+command wrapper can. It ends when the helper is removed. A guest from
+before the call answers `UNIMPLEMENTED`; the server then sends `SIGKILL`
+to the process it started, which ends the command's shell and lets a
+process under it finish its step.
+
 The view is the VM's filesystem, all of it read-only to the helper, with
 these over it, writable unless noted, each mounted after the one it lies
 in:
@@ -2280,9 +2322,9 @@ The guest holds one incarnation of a run. A repeated `StartHelper` for it
 goes on from what stands. One for another incarnation of a run it holds,
 or for an incarnation it removed, is refused, and so is every call whose
 generation or incarnation is not the recorded one: a late call for a
-helper that was replaced cannot touch its replacement. `Spawn`, `Cut` and
-`Park` name the helper by the same `HelperRef` and are refused the same
-way; a call that waited for a removal to end is refused once it ended.
+helper that was replaced cannot touch its replacement. `Spawn`,
+`StopHelperProcess`, `Cut` and `Park` name the helper by the same
+`HelperRef` and are refused the same way; a call that waited for a removal to end is refused once it ended.
 
 `FreezeHelper` freezes or thaws the helper's cgroup alone; a freeze of a
 frozen helper does nothing. `QuiesceHelper` freezes the helper first,
