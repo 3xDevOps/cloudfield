@@ -1,17 +1,22 @@
 import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import { Check, ChevronDown, FileText, Folder } from '@/components/icons'
+import { Check, ChevronDown, FileText, Folder, MessagesSquare, Shield, Slash } from '@/components/icons'
+import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Menu, MenuContent, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuTrigger } from '@/components/ui/menu'
+import { Kbd } from '@/components/ui/kbd'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
+import { SectionLabel } from '@/components/ui/section-label'
 import { Shimmer } from '@/components/ui/shimmer'
 import { TextSwap } from '@/components/ui/text-swap'
 import { api } from '@/lib/api'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
+import { shortcutLabel } from '@/lib/keybindings'
 import type { ConfigOption, ConfigValue, SessionCommand } from '@/lib/session-types'
 import { cn, focusRingInset, surface } from '@/lib/utils'
+import { btwCommand } from '@/routes/run/side-questions'
 import { useStore } from '@/store'
 import { filesKey } from '@/store/files'
 
@@ -65,6 +70,11 @@ export function useFileSuggestions(workspaceID: string, runID: string, query: st
     }))
 }
 
+function SuggestionIcon({ item }: { item: Suggestion }) {
+  const Icon = item.insert.startsWith('@') ? (item.folder ? Folder : FileText) : item.id === btwCommand.name ? MessagesSquare : Slash
+  return <Icon aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
+}
+
 export function SuggestionList({ id, items, active, onPick }: {
   id: string
   items: Suggestion[]
@@ -72,30 +82,35 @@ export function SuggestionList({ id, items, active, onPick }: {
   onPick: (item: Suggestion) => void
 }) {
   if (items.length === 0) return null
+  const files = items[0]!.insert.startsWith('@')
   return (
-    <ul id={id} role="listbox" aria-label="Suggestions" className={cn(surface, 'absolute inset-x-0 bottom-full z-10 mb-1 max-h-56 overflow-y-auto p-1')}>
-      {items.map((item, index) => (
-        <li
-          key={item.id}
-          id={`${id}-${index}`}
-          role="option"
-          aria-selected={index === active}
-          onMouseDown={(event) => {
-            event.preventDefault()
-            onPick(item)
-          }}
-          className={cn(
-            focusRingInset,
-            'flex h-7 min-w-0 cursor-pointer items-center gap-2 rounded-control px-2 text-ui-sm text-text coarse:h-11',
-            index === active && 'bg-hover',
-          )}
-        >
-          {item.insert.startsWith('@') && (item.folder ? <Folder aria-hidden className="size-3.5 shrink-0 text-muted" /> : <FileText aria-hidden className="size-3.5 shrink-0 text-muted" />)}
-          <span className="shrink-0 font-code">{item.label}</span>
-          {item.detail && <span className="min-w-0 truncate text-muted">{item.detail}</span>}
-        </li>
-      ))}
-    </ul>
+    <div className={cn(surface, 'absolute inset-x-0 bottom-full z-10 mb-2 flex max-h-64 animate-overlay-in flex-col overflow-hidden p-1 motion-reduce:animate-none')}>
+      <SectionLabel aria-hidden className="shrink-0 px-2 pt-1.5 pb-0.5">{files ? 'Files' : 'Commands'}</SectionLabel>
+      <ul id={id} role="listbox" aria-label="Suggestions" className="min-h-0 overflow-y-auto">
+        {items.map((item, index) => (
+          <li
+            key={item.id}
+            id={`${id}-${index}`}
+            role="option"
+            aria-selected={index === active}
+            onMouseDown={(event) => {
+              event.preventDefault()
+              onPick(item)
+            }}
+            className={cn(
+              focusRingInset,
+              'flex h-8 min-w-0 cursor-pointer items-center gap-2.5 rounded-control px-2 text-ui text-muted coarse:h-11',
+              index === active && 'bg-hover',
+            )}
+          >
+            <SuggestionIcon item={item} />
+            <span className="max-w-[60%] min-w-20 shrink-0 truncate font-code text-ui-sm text-text">{item.label}</span>
+            {item.detail && <span className="min-w-0 flex-1 truncate">{item.detail}</span>}
+            {index === active && <Kbd aria-hidden className="ml-auto coarse:hidden">{shortcutLabel('composer-send')}</Kbd>}
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }
 
@@ -113,6 +128,8 @@ const named = (option: ConfigOption) => `${option.name}: ${currentChoice(option)
 
 type OptionPillProps = {
   option: ConfigOption
+  /** The agent whose logo leads the model pill. */
+  harness: string
   /** The effort option a model pill also names and sets. */
   effort?: ConfigOption
   disabled: boolean
@@ -181,7 +198,7 @@ function EffortRow({ option, sending, onChoose }: { option: ConfigOption; sendin
   )
 }
 
-function OptionPill({ option, effort, disabled, onSet }: OptionPillProps) {
+function OptionPill({ option, harness, effort, disabled, onSet }: OptionPillProps) {
   const [open, setOpen] = useState(false)
   const [sending, setSending] = useState<[ConfigOption, string]>()
   const queued = useRef<[ConfigOption, string]>(undefined)
@@ -222,16 +239,25 @@ function OptionPill({ option, effort, disabled, onSet }: OptionPillProps) {
     else if (!disabled) send(target, value)
   }
   // Keep the trigger focusable so Radix can return focus on close, not after the request.
+  const model = option.category === 'model'
   const trigger = (
-    <Button variant="ghost" size="sm" className="aria-expanded:bg-hover aria-expanded:text-text" aria-disabled={(unavailable && !(open && busy)) || undefined} aria-busy={busy || undefined} aria-label={effort ? `${named(option)}, ${named(effort)}` : named(option)}>
-      <TextSwap className={effort ? 'max-w-[min(12rem,24cqw)]' : 'max-w-32'} layerClassName="min-w-0 truncate">{current?.name ?? option.name}</TextSwap>
-      {effort && (
-        <>
-          <span aria-hidden className="text-icon-faint">/</span>
-          <TextSwap>{currentChoice(effort)?.name ?? effort.name}</TextSwap>
-        </>
-      )}
-      <ChevronDown />
+    <Button
+      variant="ghost"
+      size="sm"
+      className={cn('h-7.5 min-w-0 gap-1.5 px-2 aria-expanded:bg-hover aria-expanded:text-text @max-[420px]/composer:px-1.5', model && 'shrink text-text')}
+      aria-disabled={(unavailable && !(open && busy)) || undefined}
+      aria-busy={busy || undefined}
+      aria-label={effort ? `${named(option)}, ${named(effort)}` : named(option)}
+    >
+      {model ? <AgentGlyph agent={harness} colored className="size-3.5" /> : option.category === 'mode' && <Shield />}
+      <TextSwap
+        className={model ? 'max-w-[min(12rem,24cqw)]' : 'max-w-32'}
+        layerClassName="min-w-0 truncate"
+      >
+        {current?.name ?? option.name}
+      </TextSwap>
+      {effort && <TextSwap className="text-icon-faint @max-[520px]/composer:hidden">{currentChoice(effort)?.name ?? effort.name}</TextSwap>}
+      <ChevronDown className="-ml-0.5 size-3 text-icon-faint" />
     </Button>
   )
 
@@ -329,8 +355,9 @@ function OptionPill({ option, effort, disabled, onSet }: OptionPillProps) {
   )
 }
 
-export function OptionPills({ options, disabled, onSet }: {
+export function OptionPills({ options, harness, disabled, onSet }: {
   options: ConfigOption[]
+  harness: string
   disabled: boolean
   onSet: (option: ConfigOption, value: string) => Promise<boolean>
 }) {
@@ -340,7 +367,7 @@ export function OptionPills({ options, disabled, onSet }: {
   return (
     <>
       {shown.filter((option) => option !== effort).map((option) => (
-        <OptionPill key={option.id} option={option} effort={option === model ? effort : undefined} disabled={disabled} onSet={onSet} />
+        <OptionPill key={option.id} option={option} harness={harness} effort={option === model ? effort : undefined} disabled={disabled} onSet={onSet} />
       ))}
     </>
   )

@@ -8,30 +8,53 @@ listed in [components.md](components.md#chat).
 ## The composer
 
 The composer is where a person writes to an agent: in a session, in New session and in the Assistant. Its shell is
-`rounded-composer` (14px), `bg-soft` and a 1px `--seam` ring, holding the text box and, under it, the tray.
+`rounded-composer` (14px), `bg-soft` and a 1px `--seam` ring, holding the text box and, under it, the tray. Without a
+tray the shell draws nothing of its own.
 
-1. Attachments: 30px chips (`rounded-control`, `bg-soft`, `--seam` ring): a thumbnail or icon, the name in `text-text`
-   500, the size in `text-icon-faint`, a 22px remove button. They wrap, 6px apart, above the text.
-2. Text box: `bg-canvas`, `rounded-composer`, lit edge, a 1px `--text` ring at 10% and a soft drop (`0 8px 24px -14px`
-   black at 70%); the ring rises to 20% while focused. Padding 11px 10px 8px. The text is `text-prose`; the box grows
-   with it from 44px to 180px, then scrolls. The placeholder in `text-icon-faint` says what the box does now.
-3. Tools row, 6px below, 30px controls 2px apart: Attach (+), Insert template, the mode pill ("Auto"); at the trailing
-   end the model pill (agent logo, model, effort in `text-icon-faint`), the context ring with its percentage, Dictate,
-   Send. The pills are ghost buttons that open popovers; the model popover has search, a check on the pick, and effort
-   as a segmented control.
-4. Tray: a 36px strip with the branch in code font and Copy (never under 96px), To-dos `n of m`, subagents, and the
-   changes `+a -d` with Review. Each item opens its list upward.
+1. Attachments: 30px chips (`rounded-control`, `bg-soft`, `--seam` ring): a 22px thumbnail or a file icon, the name in
+   `text-ui-sm` `text-text` 500, the size in `text-muted`, the upload's mark, a 22px remove button. They wrap, 6px
+   apart, above the text.
+2. Text box: `bg-canvas`, `rounded-composer`, lit edge, a 1px `--text` ring at 10% and a soft drop
+   ([tokens.md](tokens.md#component-values)); the ring rises to 20% while the text has focus. Padding 11px 10px 8px.
+   The text is `text-prose`; the box grows with it from 44px to 180px (120px in the phone layout), then scrolls. The
+   placeholder in `text-icon-faint` says what the box does now.
+3. Tools row, 6px below, 30px controls 2px apart: Attach (+), Insert template, the mode pill (a shield and the mode's
+   name); at the trailing end the model pill (agent logo, model, effort in `text-icon-faint`), the context ring with its
+   percentage, Dictate, the send slot. The pills are ghost buttons that open popovers; the model popover has search, a
+   check on the pick, and effort as a segmented control. A row that does not fit wraps its leading tools above the
+   trailing ones, never the send slot.
+4. Tray: a 36px strip in the shell under the box: the session's working branch in code font with Copy (never under
+   96px), To-dos `n of m` with the current one in `text-text`, subagents, and at the trailing end the changed files
+   with `+a -d`, then Review. An item is a 26px ghost button: its mark or icon, the words in `text-ui-sm` `text-muted`,
+   the count in `text-text` 500, and a chevron that turns up while its list is open. Each item opens its list above the items, inside the shell, one at a
+   time. A changes note (the diff is not current, or could not be read) takes a line in `--state-failed` above the
+   items, with Review or Retry. The tray shows under Chat only, also under the gate.
 
-- Send: 30px square, `rounded-control`, `bg-action` with `text-on-accent`; disabled at `--opacity-muted` while the box
-  is empty. While the agent works, Steer (ink, with an Enter keycap) and Queue replace it; a queued message waits in a
-  34px row above the box with Deliver now.
-- Gate: when the composer cannot send, the box becomes a 48px line with a lock icon, the reason and the action that
-  lifts it ("Answer the request above to continue." beside Interrupt).
-- Suggestions: `/` and `@` open a list above the box (`bg-raised`, `rounded-panel`, `shadow-overlay`) with 32px rows,
-  `text-eyebrow` group labels and the picked row on `bg-hover`.
-- Drop: dragged files show an overlay inset 6px: a 1.5px dashed `--accent-mark` edge, an accent wash (`--tone-wash`), an
-  upload icon and one line on what it takes. Narrow: icon buttons never shrink. The model name truncates first, then
-  effort and the word Queue hide; under a 520px box the tray items show as icon and number.
+- Send slot: Send is a 30px square, `rounded-control`, `bg-action` with `text-on-accent`, at `--opacity-muted` while
+  the box is empty. While a turn runs and the box holds text, Queue (ghost) and Steer replace it; the one Enter does is
+  ink and carries an Enter keycap, so Queue turns ink while Ctrl or Cmd and Shift are held. An agent that cannot steer
+  shows Queue alone, in ink. An empty box during a turn shows the square, disabled, named for what Enter will do. Resume,
+  Resume and send, and Ask are ink buttons with words in the same slot; a busy one reads Sending… or Still waiting with
+  Cancel beside it. A queued message stays in the conversation, marked Queued, with Deliver now.
+- Interrupt: while a turn runs, Interrupt sits at the trailing end of a row above the composer, whatever the box holds,
+  away from Send ([The dock](#the-dock)); while the agent only waits on background work, Stop waiting takes its place.
+  Neither takes a key.
+- Gate: when the composer cannot send, the box becomes a 48px line: a lock icon in `text-icon-faint`, the reason in
+  `text-ui-sm` `text-muted`, and the action that lifts it at the trailing end ("Answer the request above to continue."
+  beside Interrupt).
+- Errors: a refused send, option or upload shows the exact error as a failed [callout](surfaces.md#banners-and-callouts) above the box,
+  with Dismiss; a refused resume is a callout row titled "Resume failed".
+- Suggestions: `/` and `@` open a list 8px above the box (`bg-raised`, `rounded-panel`, `shadow-overlay`), headed
+  Commands or Files in `text-eyebrow`. Rows are 32px: a 14px icon in `text-icon-faint`, the command or path in
+  `text-ui-sm` code in `text-text`, its description in `text-muted`; the picked row is on `bg-hover` with an Enter
+  keycap.
+- Drop: dragged files show an overlay inset 6px with a 1.5px dashed edge, an upload icon and one line on what a drop
+  does. A drop that attaches turns the edge `--accent-mark` with an accent wash (`--tone-wash`); a refused one keeps a
+  `--control-border` edge and no wash. Over the whole chat the overlay lays an 80% `--canvas` scrim and sets its line
+  on a raised pill.
+- Narrow, measured on the shell: icon buttons never shrink, and the mode and model names always show. The model name
+  truncates first; under 520px effort, the context percentage, the word Queue and the tray's words hide, so tray items
+  show as icon and number; under 420px the tray's chevrons and the Enter keycap go.
 
 ## Chat and thread
 
@@ -154,8 +177,8 @@ urgent; the rest wait behind one row with a count.
 
 - One live status: a 30px pill (`bg-canvas`, `shadow-card`) with the thinking indicator (the turning Working mark and
   what runs now, shimmering) and the timer in `text-icon-faint` ([motion.md](motion.md#thinking)), in the same words as
-  the header and Details. Interrupt sits beside it: a 30px button with a `--state-failed` stop icon that tints red under
-  the pointer, with no key.
+  the header and Details. Interrupt sits at the trailing end of that row: a 30px `secondary` button with a
+  `--state-failed` stop icon that tints red (`bg-state-failed-soft`) under the pointer, with no key.
 - Jump to latest: a 28px `rounded-full` pill on `bg-raised` with `shadow-overlay`, centred in the dock's row; it never
   covers text. It shows while the reader is scrolled up from the end, scrolls to the end (at once under reduced motion)
   and leaves focus on the log.

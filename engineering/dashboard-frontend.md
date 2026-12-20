@@ -4889,11 +4889,11 @@ the note, the card shows the error without **Retry**, and **Dismiss** removes
 it.
 
 The subagents bar (`agents-bar.tsx`, a `region "Subagents and workflows"`)
-sits between the changes bar and the composer in Chat at every width, and
+is an item of the composer's tray in Chat at every width, and
 is absent until the session has a subagent or workflow. It lists every one
 the main agent launched, and any whose launch is not loaded; a workflow is
-one row. Its header is the launch step's summary ("3 subagents and 1
-workflow · 2 running, 1 failed"). It starts collapsed
+one row. Its item reads the launch step's summary ("3 subagents and 1
+workflow · 2 running, 1 failed"), or the count alone in a composer under 520px. It starts collapsed
 (`expandedRows[runID]['agents-bar']`, not persisted). Expanded, at most
 192px tall (30% of the viewport on a phone), each row shows the mark, the
 label, and the state with its elapsed time, or `3 of 8 agents done` for a
@@ -4905,12 +4905,12 @@ one carries `aria-current`. Once every one is done the bar leaves a
 finished or ended session; the transcript's cards and the Session tree
 still list them.
 
-The to-dos bar (`plan-bar.tsx`, a `region "To-dos"`) sits under the
-subagents bar in an Enhanced session's Chat and shows the main agent's
-to-do list, `state.plan`. Folded, it is one line: the Turning arrows (`working` and
-turning while an entry is `in_progress` and a turn runs, else still in `icon-faint`), "To-dos 2/5"
+The to-dos bar (`plan-bar.tsx`, a `region "To-dos"`) is the tray's item
+in an Enhanced session's Chat and shows the main agent's
+to-do list, `state.plan`. Folded, it shows the Turning arrows (`working` and
+turning while an entry is `in_progress` and a turn runs, else a list icon in `icon-faint`), "To-dos 2 of 5"
 (completed of all), and the current entry: the `in_progress` one, else the
-first not completed. Open, the line drops the entry and the whole list,
+first not completed; under a 520px composer only the count. Open, the item drops the entry and the whole list,
 never folded, opens upward, at most 192px tall (30% of the viewport on a
 phone), scrolled once as it opens so the current entry sits mid-box. Only
 the `in_progress` entry (`aria-current="step"`) is full contrast; done and
@@ -4923,15 +4923,15 @@ item (one without `plan_parent_id`): an emptied list arrives without
 entries and clears it, a `truncated` item that lost its entries leaves it,
 and a `reset` item clears it.
 
-The changes bar (`changes-bar.tsx`) sits above the subagents bar, or above
-the composer when there is none: one line, "14 files changed +612 −140" and
-**Review**. The changes, subagents and to-dos bars share one bordered box
-(`data-slot="session-bars"`), a seam line between each, which is gone while
-none shows. Opening one bar's list closes the other two
-(`toggleSessionBar`, `session-bars.ts`), since three open lists are taller
-than a phone, and the open list leads the box, above all three rows, so
-no row moves; a blank the width of the other bars' mark leads "14 files
-changed" so the three labels line up. It counts the session's whole worktree against
+The changes bar (`changes-bar.tsx`) is the tray's trailing item, "14 files
++612 −140" (named "14 files changed +612 −140"), and **Review**. The tray
+(`session-tray.tsx`, `data-slot="composer-tray"`) sits in the composer's
+shell under the message box: the working branch with Copy, then to-dos,
+subagents and changes, on a grid whose first row holds the open list, the
+second a changes note, the third the items. Opening one item's list closes
+the other two (`toggleSessionBar`, `session-bars.ts`), since three open
+lists are taller than a phone, and the list opens above the items, so no
+item moves. It counts the session's whole worktree against
 its base, the Changes view's **All changes**, so edits made by shell
 commands count too. Its source is the newest `run.diff`
 stat set. Until the page has received one live, it reads the newest with
@@ -5233,18 +5233,20 @@ row reading "Working in background" when only a follow-up is owed, or
 "Working in background: N tasks" with N held tasks.
 
 The Enhanced composer (`routes/run/composer.tsx`, state in
-`composer-state.ts`) sends with `run.inject` and the lease; its pill reads
-**Send**, **Steer** (a turn is running and the agent advertised steering),
-**Queue** (`Mod+Shift` held, or no steering), **Interrupt** (`run.acp.cancel`,
-an empty composer during a turn), **Stop waiting** (`run.acp.cancel`, an
-empty composer while `backgroundWait` holds, including a wait that stalled
-or shows a question) or **Resume** (a paused session). **Stop waiting** ends the
+`composer-state.ts`) sends with `run.inject` and the lease; its send slot reads
+**Send**, **Steer** and **Queue** side by side (a turn is running, the box
+holds text and the agent advertised steering; the one `Enter` does is ink,
+**Queue** while `Mod+Shift` is held), **Queue** alone (no steering) or
+**Resume** (a paused session). **Interrupt** (`run.acp.cancel`, a turn is
+running) and **Stop waiting** (`run.acp.cancel`, while `backgroundWait`
+holds, including a wait that stalled or shows a question) sit in their own
+row above the box whatever it holds, except on the collapsed docked box. **Stop waiting** ends the
 wait and parks the session `turn cancelled`; the agent's background tasks keep
 running, and a later follow-up opens a new autonomous turn. With text typed
-the pill is **Send**, which starts a turn, so a reply to the question still
-goes out. `Enter` does what the pill says and nothing without text or
+during that wait the slot is **Send**, which starts a turn, so a reply to the question still
+goes out. `Enter` does what the slot says and nothing without text or
 images, `Shift+Enter` adds a line and `Mod+Shift+Enter` queues; on touch only
-the pill sends. With the box empty or the caret at the very start,
+the slot's buttons send. With the box empty or the caret at the very start,
 `ArrowUp` fills the box with the last prompt you sent in this session and each
 further press the one before; `ArrowDown` steps forward again and, past the
 newest, restores what you had typed. Anywhere else the arrows move the caret,
@@ -5315,16 +5317,16 @@ The timeline rows and both composers share `sessionColumn`
 the message box line up at every width. The box (`rounded-composer`, 14px)
 holds the textarea above one footer row: attach, **Insert a template**, the
 agent's mode picker, one picker for its model and effort that reads
-`Fable 5.2 / High`, the context meter, and the send pill
+`Fable 5.2 High`, the context meter, and the send slot
 at the end, with the dictation mic (see [Dictation](#dictation)) just left of
 it. The Standard composer's row has attach, **Insert a template**, the mic and
-Send (or **Ask** for a side question). The pill is a
-round arrow while it reads **Send**, a round stop square for **Interrupt**
-and **Stop waiting**, and widens to its word otherwise. Hints
+Send (or **Ask** for a side question). **Send** is a
+square arrow, also while a turn runs and the box is empty, disabled and named
+for what `Enter` will do; the other states show their words. Hints
 and the 45-second delivery notice sit under the box. A footer too narrow for
 one row fills its last row first (`wrap-from-end` in `index.css`): the send
-pill's row takes the controls before it and the first ones move to a row
-above, so the pill never sits on a row alone. The context meter shows the agent's last ACP `usage_update`
+slot's row takes the controls before it and the first ones move to a row
+above, so the slot never sits on a row alone. The context meter shows the agent's last ACP `usage_update`
 (`state.usage` in the snapshot, replaced by each `usage` item) as a share of
 its context window, and is a button that opens the **Context window** popover
 (`routes/run/context-window.tsx`); hovering it shows the token counts. An agent

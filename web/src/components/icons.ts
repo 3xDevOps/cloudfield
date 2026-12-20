@@ -32,6 +32,7 @@ import {
   Search as LucideSearch,
   Settings as LucideSettings,
   Shield as LucideShield,
+  Slash as LucideSlash,
   Sparkles as LucideSparkles,
   Square as LucideSquare,
   SquareTerminal as LucideSquareTerminal,
@@ -252,6 +253,7 @@ export const RefreshCw = icon(LucideRefreshCw)
 export const Search = icon(LucideSearch)
 export const Settings = icon(LucideSettings)
 export const Shield = icon(LucideShield)
+export const Slash = icon(LucideSlash)
 /** Interrupt. */
 export const Sparkles = icon(LucideSparkles)
 export const Square = icon(LucideSquare)
