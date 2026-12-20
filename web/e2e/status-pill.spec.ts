@@ -6,9 +6,8 @@ import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
 
-test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
-
 test('a session asks for permission, the pill counts it on Settings, and the panel answers it', async ({ page, aether }) => {
+  test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
   await page.setViewportSize({ width: 1440, height: 900 })
   const alice = await aether.member('alice')
   await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
@@ -49,4 +48,18 @@ test('a session asks for permission, the pill counts it on Settings, and the pan
 
   await page.goto(`${alice.url}&run=${run.id}&view=session`)
   await expect(log.getByText('permission: allow')).toHaveCount(1)
+})
+
+test('the pill leaves a narrow toolbar room for the page title', async ({ page, aether }) => {
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  await page.setViewportSize({ width: 1180, height: 820 })
+  await page.goto(`${alice.url}&page=memory`)
+  await page.evaluate(() => document.fonts.ready)
+  await page.getByRole('button', { name: 'Hide side panel' }).click()
+
+  const title = page.getByRole('main').getByRole('heading', { level: 1, name: 'Memory', exact: true })
+  await expect(title).toBeVisible()
+  await expect.poll(() => title.evaluate((heading) => heading.scrollWidth - heading.clientWidth)).toBe(0)
+  await expect(page.getByRole('main').getByRole('button', { name: /^Status: / })).toBeInViewport({ ratio: 1 })
 })

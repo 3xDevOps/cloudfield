@@ -88,8 +88,9 @@ export function PaneHeader({
           {actions}
         </div>
       )}
-      {/* Beside actions it keeps the room of three counts, words included once they show, so a count never moves them. */}
-      {status && <div className={cn('flex shrink-0 justify-end', actions ? 'ml-2 min-w-38 @min-[880px]/toolbar:min-w-72' : 'ml-auto')}>{status}</div>}
+      {/* Beside actions it keeps the room of three counts, words included once they show, so a count never moves them.
+          That spare room goes before the title's; the pill's own width never does. */}
+      {status && <div className={cn('flex justify-end', actions ? 'ml-2 shrink-[100] basis-38 @min-[880px]/toolbar:basis-72' : 'ml-auto shrink-0')}>{status}</div>}
     </header>
   )
 }
