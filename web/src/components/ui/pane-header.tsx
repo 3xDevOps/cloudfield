@@ -79,7 +79,7 @@ export function PaneHeader({
             </span>
           ))}
         </div>
-        {stateLine && <div className="flex min-w-0 shrink-[4] items-center text-ui-sm text-icon-faint">{stateLine}</div>}
+        {stateLine && <div className="flex min-w-0 shrink-[4] grow items-center text-ui-sm text-icon-faint">{stateLine}</div>}
       </div>
       {viewSwitch}
       {actions && (

@@ -97,7 +97,7 @@ export function AssistantSetup({ status }: { status: AssistantStatus }) {
           </InsetListItem>
         ))}
       </InsetList>
-      <p className="text-ui-sm text-icon-faint">Close this panel to keep working without the Assistant.</p>
+      <p className="text-ui-sm text-muted">Close this panel to keep working without the Assistant.</p>
     </div>
   )
 }

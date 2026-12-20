@@ -12,6 +12,7 @@ import { capability } from '@/lib/capability'
 import { boardCommands } from '@/lib/commands'
 import { useStore, createRootStore } from '@/store'
 import { loadWholeItem } from '@/store/session-stream'
+import { assistantSessionID } from '@/store/assistant'
 import { refreshAssistant } from '@/store/assistant-stream'
 import { viewSyncDelay } from '@/store/view-context'
 import { item, resetItems, ScriptedSession, say, state, tool } from '@/test/acp-stream'
@@ -345,6 +346,14 @@ describe('states', () => {
     await userEvent.click(within(aside).getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(vi.mocked(api.assistantStatus).mock.calls.length).toBeGreaterThan(reads))
     await waitFor(() => expect(useStore.getState().assistantStatus?.state).toBe('idle'))
+  })
+
+  it('names the agent beside its state in a narrow panel', async () => {
+    const aside = await openPanel()
+    acpOpen()
+    const header = within(aside.querySelector<HTMLElement>('[data-slot="pane-header"]')!)
+    expect(await header.findByText('Claude Code')).toBeDefined()
+    expect(header.getByText('Ready')).toBeDefined()
   })
 
   it('hides New conversation until there is a conversation', async () => {
@@ -1373,6 +1382,16 @@ describe('approval rules', () => {
     await userEvent.click(within(question).getByRole('button', { name: 'Ask before acting' }))
     expect(api.assistantSettings).toHaveBeenCalledWith({ auto_approve: false })
     await waitFor(() => expect(within(aside).queryByRole('group', { name: 'How should your assistant act?' })).toBeNull())
+  })
+
+  it('asks in one place from before the conversation connects, with nothing cut off', async () => {
+    vi.mocked(api.assistantStatus).mockResolvedValue(status({ approval_chosen: false }))
+    const aside = await openPanel()
+    const question = await within(aside).findByRole('group', { name: 'How should your assistant act?' })
+    expect(question.className).not.toContain('max-h-[40dvh]')
+    acpOpen()
+    await waitFor(() => expect(useStore.getState().acpSessions[assistantSessionID]).toBeDefined())
+    expect(within(aside).getByRole('group', { name: 'How should your assistant act?' })).toBe(question)
   })
 
   it('asks once without the auto-approval suggestion beside it, and not from a failed status', async () => {

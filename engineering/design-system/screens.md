@@ -327,10 +327,10 @@ Cloudfield's own chat helper: it reads sessions and acts for you, with your appr
   a page that would keep under 560px and is a full-width sheet on a phone. **Assistant** in the sidebar or `⌘⇧Space`
   opens it. Its mark is lucide Sparkles ([status-identity.md](status-identity.md#the-assistant)).
 - **Header:** the mark in a 20px tile, "Assistant", a [state badge](status-identity.md#state-badge) (Ready takes the
-  answered mark; Waiting for you whenever a card or request waits; folded under 380px of panel, 480px under a finger)
-  with the agent's name as its tooltip, and beside it in `text-icon-faint` from 480px (580px under a finger); then
-  Actions, Temporary chat (pressed while on), New conversation, a 1px `--seam` divider and Close, so Close stands
-  apart.
+  answered mark; Waiting for you whenever a card or request waits; folded under 340px of panel, 440px under a finger,
+  its word then in a tooltip), the agent's name beside it in `text-icon-faint`; the two take only the room the title
+  and buttons leave, the name truncating first. Then Actions, Temporary chat (pressed while on), New conversation, a
+  1px `--seam` divider and Close, so Close stands apart.
 - **Notices:** one [callout](surfaces.md#banners-and-callouts) per problem under the header: a refused or unreadable
   conversation (failed), approvals held (Needs you), acting without asking (warning, with Change in Settings), expired
   history (neutral). A stream that is not live is a 30px pill over the end of the conversation (Reconnecting…,
@@ -342,10 +342,10 @@ Cloudfield's own chat helper: it reads sessions and acts for you, with your appr
   prompts that wait or never reached the conversation are wells at its end.
 - **Dock and composer:** waiting approval cards and the Assistant's own requests stack above the composer, with a count
   sentence over two or more ([chat.md](chat.md#the-dock)). The composer is one `rounded-composer` box on `shadow-card`,
-  its ring rising to `--text` at 20% with focus: [input chips](controls.md#input-chips) for what the message carries
-  ("Page Home") and Inspect, the text box, then Dictate, Stop during a turn, and Send, a 30px ink square named Queue
-  during a turn. Temporary chat adds one line under the box. A failed Assistant shows its callout with Retry where the
-  composer was, under any waiting cards.
+  ringed with focus as a [text field](forms.md) is (a 1px `--text` ring at `--field-focus-ring`):
+  [input chips](controls.md#input-chips) for what the message carries ("Page Home") and Inspect, the text box, then
+  Dictate, Stop during a turn, and Send, a 30px ink square named Queue during a turn. Temporary chat adds one line
+  under the box. A failed Assistant shows its callout with Retry where the composer was, under any waiting cards.
 - **First open:** "Set up the Assistant" over the agents as an [inset list](surfaces.md#inset-list) (logo in colour,
   why it is not ready, Sign in). Once signed in, "How should your assistant act?" stands where the conversation will:
   Ask before acting (ink, Recommended) and Act without asking, its warning on screen with `TriangleAlert`.

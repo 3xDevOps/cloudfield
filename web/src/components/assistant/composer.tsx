@@ -168,7 +168,7 @@ export function AssistantComposer({ textarea, running, dock }: {
         <div
           className={cn(
             'flex min-w-0 flex-col gap-1.5 rounded-composer bg-canvas px-2.5 pt-2.5 pb-2 shadow-card transition-shadow duration-hover ease-hover motion-reduce:transition-none forced-colors:outline-1 forced-colors:outline-solid',
-            focused && 'ring-1 ring-text/20',
+            focused && 'ring-1 ring-text/(--field-focus-ring)',
           )}
         >
           <ContextChips textarea={textarea} />

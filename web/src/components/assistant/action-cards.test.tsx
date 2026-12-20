@@ -552,8 +552,8 @@ describe('status words', () => {
     const aside = await openPanel([item('turn_start', 1), say(1, 'user', 'hi')])
     assistantSocket().send({ status: status({ state: 'running' }) })
     const header = within(aside.querySelector<HTMLElement>('[data-slot="pane-header"]')!)
-    const badge = (await header.findByText('Generating…')).closest('[data-slot="state-badge"]')!
-    expect(badge.getAttribute('title')).toBe('Claude Code')
+    expect(await header.findByText('Generating…')).toBeDefined()
+    expect(header.getByText('Claude Code')).toBeDefined()
   })
 })
 

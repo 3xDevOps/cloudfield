@@ -23,6 +23,7 @@ import { PaneHeader } from '@/components/ui/pane-header'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { StateBadge } from '@/components/ui/status-dot'
+import { Tooltip } from '@/components/ui/tooltip'
 import type { Mark, Tone } from '@/components/ui/status-dot'
 import { api } from '@/lib/api'
 import { transcriptFacts } from '@/lib/assistant-actions'
@@ -298,7 +299,7 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
   const fullCard = phone && !failed && confirmations.some((c) => cardPending(c) && c.daily)
   const connection = session && connectionWord[session.stream]
   // Before the first message the question stands where the conversation will, not under an empty column.
-  const choiceInBody = unasked && !hasRows && !failed && !unreadable && !fullCard && session !== undefined
+  const choiceInBody = unasked && !hasRows && !failed && !unreadable && !fullCard
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <DecidedCard />
@@ -318,12 +319,12 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pt-3">
           {confirmations.map((confirmation) => <NotifiedCard key={confirmation.id} confirmation={confirmation} fill={confirmations.length === 1} />)}
         </div>
+      ) : choiceInBody ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-3"><ApprovalChoice className="my-auto" /></div>
       ) : !session ? (
         <div className="flex flex-1 flex-col justify-end pt-3"><ConnectionPill stream="connecting" word="Connecting…" /></div>
       ) : setupClaims ? null : hasRows ? (
         <Transcript session={session} />
-      ) : choiceInBody ? (
-        <div className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto pb-3"><ApprovalChoice /></div>
       ) : waiting || unreadable || unasked ? (
         <div className="flex-1" />
       ) : (
@@ -338,7 +339,7 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
       )}
       <AssistantDecisions />
       {connection && session?.stream !== 'refused' && hasRows && <ConnectionPill stream={session.stream} word={connection} />}
-      {!choiceInBody && <ApprovalChoice />}
+      {!choiceInBody && <ApprovalChoice className="max-h-[40dvh]" />}
       <SetupSlot hold={waiting} />
       <AutoApproveConfirm />
       {!unasked && !setupClaims && <AutoApproveSuggestion busy={running || confirmations.length > 0 || (session?.pending.length ?? 0) > 0} hasRows={hasRows} />}
@@ -365,9 +366,8 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
   )
 }
 
-/** Under these widths the header has no room beside the title and its four buttons for the agent's name, then the state's word. */
-const showsAgent = 480
-const foldsBadge = 380
+/** Under this width the header has no room beside the title and its four buttons for the state's word. */
+const foldsBadge = 340
 /** What the four buttons take beyond that under a finger, at 44px each. */
 const fingerRoom = 100
 
@@ -381,7 +381,13 @@ function Content({ textarea, width, onClose }: { textarea: React.RefObject<HTMLT
   const onRun = useStore((s) => s.route.name === 'run')
   const sheet = useContext(AssistantSheet)
   const coarse = useMediaQuery(coarsePointer)
-  const room = width - (coarse ? fingerRoom : 0)
+  const folded = ready && width - (coarse ? fingerRoom : 0) < foldsBadge
+  const word = waiting ? 'Waiting for you' : status && stateWord[status.state]
+  const badge = status && (
+    <StateBadge tone={waiting ? 'needs-you' : stateTone[status.state]} mark={waiting ? undefined : stateMark[status.state]} folded={folded}>
+      {word}
+    </StateBadge>
+  )
   return (
     <>
       <PaneHeader
@@ -395,11 +401,10 @@ function Content({ textarea, width, onClose }: { textarea: React.RefObject<HTMLT
         }
         level={2}
         stateLine={status && (
-          <span className="flex min-w-0 items-center gap-2">
-            <StateBadge tone={waiting ? 'needs-you' : stateTone[status.state]} mark={waiting ? undefined : stateMark[status.state]} folded={ready && room < foldsBadge} title={agent}>
-              {waiting ? 'Waiting for you' : stateWord[status.state]}
-            </StateBadge>
-            {agent && room >= showsAgent && <span className="min-w-0 truncate">{agent}</span>}
+          // Zero wide until laid out, so it takes only what the title and buttons leave and never cuts the title.
+          <span className="flex w-0 grow items-center gap-2">
+            {folded ? <Tooltip content={word}><span className="flex">{badge}</span></Tooltip> : badge}
+            {agent && <span className="min-w-0 truncate">{agent}</span>}
           </span>
         )}
         actionsLabel="Assistant actions"

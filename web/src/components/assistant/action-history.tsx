@@ -59,7 +59,7 @@ function Entry({ action, onOpen }: { action: AssistantAction; onOpen: () => void
             {gone ? ' / no longer exists' : target ? ` / ${opensWord[target.kind]}` : ''}
           </span>
         </span>
-        <span className="flex h-5 shrink-0 items-center text-ui-sm text-icon-faint tabular-nums"><RelativeTime at={action.at} /></span>
+        <span className="flex h-5 shrink-0 items-center text-ui-sm text-muted tabular-nums"><RelativeTime at={action.at} /></span>
       </Button>
     </li>
   )

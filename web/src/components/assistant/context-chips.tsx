@@ -81,7 +81,7 @@ function Chip({ row, onRemove }: { row: Row; onRemove: () => void }) {
           variant="ghost"
           size="icon-sm"
           data-chip-remove
-          className="relative ml-0.5 size-4 rounded-chip text-icon-faint coarse:size-4 after:absolute after:-inset-2 coarse:after:-inset-3"
+          className="relative ml-0.5 size-4 rounded-chip text-icon-faint coarse:size-4 after:absolute after:-inset-2 coarse:after:-inset-3.5"
           label={`Remove ${row.kind.toLowerCase()} ${row.label} from the message`}
           onClick={onRemove}
           onKeyDown={(event) => {

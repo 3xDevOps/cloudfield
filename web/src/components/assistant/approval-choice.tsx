@@ -7,6 +7,7 @@ import { api } from '@/lib/api'
 import type { AssistantSettings } from '@/lib/assistant-types'
 import { carryAnswersFeature } from '@/lib/assistant-setup'
 import { errorSentence } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import { autoApproveWarning } from '@/routes/settings/assistant'
 import { useStore } from '@/store'
 
@@ -17,7 +18,7 @@ export function showSettings(identity: string | null, s: AssistantSettings) {
 }
 
 /** Asks once, after sign-in, whether the assistant asks before acting; either answer is stored as the member's choice. */
-export function ApprovalChoice() {
+export function ApprovalChoice({ className }: { className?: string }) {
   // A failed status carries zero settings, not the stored choice.
   // With carried answers on, the setup questions take this card's place.
   const unasked = useStore((s) => s.assistantStatus?.approval_chosen === false && s.assistantStatus.state !== 'failed' &&
@@ -38,7 +39,7 @@ export function ApprovalChoice() {
     <section
       role="group"
       aria-label="How should your assistant act?"
-      className="mx-3 mt-3 flex max-h-[40dvh] shrink-0 flex-col gap-3 overflow-y-auto rounded-card bg-canvas p-3.5 shadow-card forced-colors:outline-1 forced-colors:outline-solid"
+      className={cn('mx-3 mt-3 flex shrink-0 flex-col gap-3 overflow-y-auto rounded-card bg-canvas p-3.5 shadow-card forced-colors:outline-1 forced-colors:outline-solid', className)}
     >
       <p className="text-ui font-medium text-text">How should your assistant act?</p>
       <div className={option}>
