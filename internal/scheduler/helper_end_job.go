@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -133,7 +134,12 @@ func (s *Scheduler) endHelperSandbox(ctx context.Context, entry *supervised, int
 	// A cleanup removes the tree of a subsession that stays open: it never
 	// leaves work behind, so it counts no tries.
 	cleanup := intent.Kind == endKindReleasing
-	ended, up, err := s.endHelperWhere(ctx, entry.runID, commit, false, !cleanup && intent.unsavedSpent(entry.runID), cleanup)
+	// Only the reason says that a handoff's move recorded the release.
+	var keep func(context.Context, HelperGuest, guest.HelperRef)
+	if cleanup && intent.Reason == helperMovedReason && s.cfg.PlaceHelpers {
+		keep = func(ctx context.Context, g HelperGuest, ref guest.HelperRef) { s.keepConversation(ctx, entry, g, ref) }
+	}
+	ended, up, err := s.endHelperWhere(ctx, entry.runID, commit, false, !cleanup && intent.unsavedSpent(entry.runID), cleanup, keep)
 	if err != nil {
 		if !cleanup {
 			s.countUnsaved(entry, entry.runID, err)

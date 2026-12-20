@@ -2856,9 +2856,10 @@ with `-shared-helpers`:
   the thaw after the park failed, which ends the subsession as
   interrupted with its place kept, as for any publish. The move then
   records the same release, whose note says the handoff was asked for.
-  The run is open with no sandbox, its conversation is a new one, and its
-  next start is a sandbox of its own, on the home and login it was
-  launched with.
+  The run is open with no sandbox, and its next start is a sandbox of its
+  own, on the home and login it was launched with. Its conversation goes
+  with it where the agent keeps one as files (below); otherwise it is a
+  new one.
 - A subsession that is paused, or that an operator holds, and one beside a
   session that is held, is not moved, and the handoff is refused with that
   reason. The holds, and that the session still runs, are read again
@@ -2890,6 +2891,67 @@ with `-shared-helpers`:
   a server that stops between the release and the change of owner leaves
   the run with its owner, and the next server hands nothing over on its
   own.
+
+The conversation of a moved helper. A helper writes its conversation in
+its own layer, and `CopyHelperHome` copies it into the session's home in
+the session's VM, where the helper's next sandbox, a VM of its own, never
+reads. For an agent that names a conversation's files
+(`harness.Profile.ConversationFiles`) the move's release therefore keeps
+them (`internal/scheduler/helper_conversation.go`). Of those agents only
+Claude Code runs beside a session today (`helperStateOf`):
+
+- Before `RemoveHelper`, on every try, `ReadHelperConversation` streams
+  the regular files of the quiesced helper's layer that match the agent's
+  patterns for the recorded conversation id. It follows no link, takes
+  only files of the home's owner, and fails over the copy's 4096 entries,
+  over 64 MiB or after a minute. It changes nothing in the VM. A cleanup's release makes
+  no such call, and neither does a server started without
+  `-shared-helpers`; only the release's recorded reason tells the two
+  releases apart after a restart.
+- The scheduler writes what it gets beneath
+  `<state>/kept-conversations/<run>/files`, mode 0700, in place of what
+  an earlier try kept. The directory's name is the run's id. Every path
+  the guest sent is checked as a clean relative one, each file is made
+  anew with mode 0600 through an `os.Root`, and the bytes are counted on
+  the host. `kept.json` beside the files records the conversation id and
+  the run's home member, account member and login.
+- A read that fails, a guest from before the call (`Unimplemented`), a
+  limit passed or no matching file keeps nothing: the release goes on,
+  clears the conversation as a cleanup does, and a note on the run has
+  the error. With the files kept the release leaves the recorded
+  conversation as it is. A try that finds the tree removed keeps what the
+  try before it kept.
+- At the run's next start, once its VM is up and before its agent is
+  started (`startRunContainer`, before the keeper), `returnConversation`
+  compares `kept.json` with the run as it starts. On the same home
+  member, account member, login and conversation id it sends the files
+  with `WriteHomeFiles`, which writes them beneath the home as the home's
+  owner, files 0600 and new directories 0700, follows no link and
+  replaces nothing. The guest serves the call to the host only, as it
+  does every guest call, and does not know whether an agent already runs
+  in the VM: the scheduler makes it at that one point only, before the
+  agent.
+- The start keeps the recorded conversation only when every kept file
+  was written by that call. On any difference in `kept.json`, a file the
+  home held already, an error or a guest from before the call, the kept
+  directory is removed, a note has the reason, and the start clears the
+  conversation as the rebuild of any Isolated session does
+  (`startRebuilt`).
+- The write has a minute. One that fails while the start goes on is a
+  failure as above. One that the start's own end cut short, its limit or
+  a stop, leaves the kept directory for the next start and writes no
+  note.
+- The directory is removed once the start that wrote the files is
+  recorded as done, after its open was tried: a restore the agent
+  refuses leaves the sandbox up for a person's choice, with the files in
+  its home. A start that fails before the record leaves the directory
+  for the next start. A server that starts and takes up the session's
+  own running sandbox removes it, whether the record says the start's
+  agent had started or names no start; one that undoes a start whose
+  agent had not started leaves it, as it does for a session with no
+  sandbox. It is also removed when the run's record goes (its end or its
+  deletion), and by the scratch sweep once it is an hour old and its run
+  has ended or is not in the store.
 
 The session's own handoff stays refused while a row beside it is not
 `removed`. The host and the helper also refuse what would move or rebuild

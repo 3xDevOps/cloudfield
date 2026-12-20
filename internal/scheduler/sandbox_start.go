@@ -665,6 +665,9 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		}
 	}
 	s.mu.Unlock()
+	// The sandbox whose home has the conversation's files is recorded: a
+	// start that failed before this leaves them for the next.
+	s.dropKeptConversation(run.ID)
 	s.noteUsage("rebuilt")
 	if line != "" {
 		s.publishAgentNote(ctx, run.WorkspaceID, run.ID, "", line)

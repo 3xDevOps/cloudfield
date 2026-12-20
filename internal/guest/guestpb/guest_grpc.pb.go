@@ -23,33 +23,35 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Guest_Info_FullMethodName           = "/aether.guest.v1.Guest/Info"
-	Guest_Boot_FullMethodName           = "/aether.guest.v1.Guest/Boot"
-	Guest_Spawn_FullMethodName          = "/aether.guest.v1.Guest/Spawn"
-	Guest_Read_FullMethodName           = "/aether.guest.v1.Guest/Read"
-	Guest_Write_FullMethodName          = "/aether.guest.v1.Guest/Write"
-	Guest_Resize_FullMethodName         = "/aether.guest.v1.Guest/Resize"
-	Guest_Signal_FullMethodName         = "/aether.guest.v1.Guest/Signal"
-	Guest_Status_FullMethodName         = "/aether.guest.v1.Guest/Status"
-	Guest_Stats_FullMethodName          = "/aether.guest.v1.Guest/Stats"
-	Guest_SetClock_FullMethodName       = "/aether.guest.v1.Guest/SetClock"
-	Guest_PowerOff_FullMethodName       = "/aether.guest.v1.Guest/PowerOff"
-	Guest_Freeze_FullMethodName         = "/aether.guest.v1.Guest/Freeze"
-	Guest_Thaw_FullMethodName           = "/aether.guest.v1.Guest/Thaw"
-	Guest_FreezeSession_FullMethodName  = "/aether.guest.v1.Guest/FreezeSession"
-	Guest_Sync_FullMethodName           = "/aether.guest.v1.Guest/Sync"
-	Guest_CacheUse_FullMethodName       = "/aether.guest.v1.Guest/CacheUse"
-	Guest_TrimCache_FullMethodName      = "/aether.guest.v1.Guest/TrimCache"
-	Guest_DiskBudget_FullMethodName     = "/aether.guest.v1.Guest/DiskBudget"
-	Guest_Browser_FullMethodName        = "/aether.guest.v1.Guest/Browser"
-	Guest_Connect_FullMethodName        = "/aether.guest.v1.Guest/Connect"
-	Guest_ConnectHelper_FullMethodName  = "/aether.guest.v1.Guest/ConnectHelper"
-	Guest_StartHelper_FullMethodName    = "/aether.guest.v1.Guest/StartHelper"
-	Guest_FreezeHelper_FullMethodName   = "/aether.guest.v1.Guest/FreezeHelper"
-	Guest_QuiesceHelper_FullMethodName  = "/aether.guest.v1.Guest/QuiesceHelper"
-	Guest_CopyHelperHome_FullMethodName = "/aether.guest.v1.Guest/CopyHelperHome"
-	Guest_RemoveHelper_FullMethodName   = "/aether.guest.v1.Guest/RemoveHelper"
-	Guest_HelperStats_FullMethodName    = "/aether.guest.v1.Guest/HelperStats"
+	Guest_Info_FullMethodName                   = "/aether.guest.v1.Guest/Info"
+	Guest_Boot_FullMethodName                   = "/aether.guest.v1.Guest/Boot"
+	Guest_Spawn_FullMethodName                  = "/aether.guest.v1.Guest/Spawn"
+	Guest_Read_FullMethodName                   = "/aether.guest.v1.Guest/Read"
+	Guest_Write_FullMethodName                  = "/aether.guest.v1.Guest/Write"
+	Guest_Resize_FullMethodName                 = "/aether.guest.v1.Guest/Resize"
+	Guest_Signal_FullMethodName                 = "/aether.guest.v1.Guest/Signal"
+	Guest_Status_FullMethodName                 = "/aether.guest.v1.Guest/Status"
+	Guest_Stats_FullMethodName                  = "/aether.guest.v1.Guest/Stats"
+	Guest_SetClock_FullMethodName               = "/aether.guest.v1.Guest/SetClock"
+	Guest_PowerOff_FullMethodName               = "/aether.guest.v1.Guest/PowerOff"
+	Guest_Freeze_FullMethodName                 = "/aether.guest.v1.Guest/Freeze"
+	Guest_Thaw_FullMethodName                   = "/aether.guest.v1.Guest/Thaw"
+	Guest_FreezeSession_FullMethodName          = "/aether.guest.v1.Guest/FreezeSession"
+	Guest_Sync_FullMethodName                   = "/aether.guest.v1.Guest/Sync"
+	Guest_CacheUse_FullMethodName               = "/aether.guest.v1.Guest/CacheUse"
+	Guest_TrimCache_FullMethodName              = "/aether.guest.v1.Guest/TrimCache"
+	Guest_DiskBudget_FullMethodName             = "/aether.guest.v1.Guest/DiskBudget"
+	Guest_Browser_FullMethodName                = "/aether.guest.v1.Guest/Browser"
+	Guest_Connect_FullMethodName                = "/aether.guest.v1.Guest/Connect"
+	Guest_ConnectHelper_FullMethodName          = "/aether.guest.v1.Guest/ConnectHelper"
+	Guest_StartHelper_FullMethodName            = "/aether.guest.v1.Guest/StartHelper"
+	Guest_FreezeHelper_FullMethodName           = "/aether.guest.v1.Guest/FreezeHelper"
+	Guest_QuiesceHelper_FullMethodName          = "/aether.guest.v1.Guest/QuiesceHelper"
+	Guest_CopyHelperHome_FullMethodName         = "/aether.guest.v1.Guest/CopyHelperHome"
+	Guest_ReadHelperConversation_FullMethodName = "/aether.guest.v1.Guest/ReadHelperConversation"
+	Guest_WriteHomeFiles_FullMethodName         = "/aether.guest.v1.Guest/WriteHomeFiles"
+	Guest_RemoveHelper_FullMethodName           = "/aether.guest.v1.Guest/RemoveHelper"
+	Guest_HelperStats_FullMethodName            = "/aether.guest.v1.Guest/HelperStats"
 )
 
 // GuestClient is the client API for Guest service.
@@ -139,6 +141,18 @@ type GuestClient interface {
 	// the VM holds from anyone else is kept. A repeat with nothing changed
 	// writes nothing.
 	CopyHelperHome(ctx context.Context, in *CopyHelperHomeRequest, opts ...grpc.CallOption) (*CopyHelperHomeReply, error)
+	// ReadHelperConversation streams the regular files of a quiesced
+	// helper's layer that match the request's patterns, following no link.
+	// It changes nothing in the VM. It fails, and the caller keeps nothing,
+	// when a file is not the home's owner's, a name is not UTF-8, or the
+	// files pass the copy's count or the read's byte limit.
+	ReadHelperConversation(ctx context.Context, in *ReadHelperConversationRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[HomeFileChunk], error)
+	// WriteHomeFiles writes regular files beneath a home directory of the
+	// VM, as the directory's owner, files with mode 0600 and the directories
+	// it makes with 0700, following no link. It replaces no file: one that
+	// is there is kept and listed. The caller sends it before the session's
+	// agent starts.
+	WriteHomeFiles(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[WriteHomeFilesChunk, WriteHomeFilesReply], error)
 	// RemoveHelper kills every process of a quiesced helper, closes its
 	// sockets and removes its mounts and trees. It refuses while the git
 	// service has not parked every tree, and while a helper with
@@ -406,6 +420,38 @@ func (c *guestClient) CopyHelperHome(ctx context.Context, in *CopyHelperHomeRequ
 	return out, nil
 }
 
+func (c *guestClient) ReadHelperConversation(ctx context.Context, in *ReadHelperConversationRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[HomeFileChunk], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Guest_ServiceDesc.Streams[0], Guest_ReadHelperConversation_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ReadHelperConversationRequest, HomeFileChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Guest_ReadHelperConversationClient = grpc.ServerStreamingClient[HomeFileChunk]
+
+func (c *guestClient) WriteHomeFiles(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[WriteHomeFilesChunk, WriteHomeFilesReply], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Guest_ServiceDesc.Streams[1], Guest_WriteHomeFiles_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WriteHomeFilesChunk, WriteHomeFilesReply]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Guest_WriteHomeFilesClient = grpc.ClientStreamingClient[WriteHomeFilesChunk, WriteHomeFilesReply]
+
 func (c *guestClient) RemoveHelper(ctx context.Context, in *RemoveHelperRequest, opts ...grpc.CallOption) (*RemoveHelperReply, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RemoveHelperReply)
@@ -513,6 +559,18 @@ type GuestServer interface {
 	// the VM holds from anyone else is kept. A repeat with nothing changed
 	// writes nothing.
 	CopyHelperHome(context.Context, *CopyHelperHomeRequest) (*CopyHelperHomeReply, error)
+	// ReadHelperConversation streams the regular files of a quiesced
+	// helper's layer that match the request's patterns, following no link.
+	// It changes nothing in the VM. It fails, and the caller keeps nothing,
+	// when a file is not the home's owner's, a name is not UTF-8, or the
+	// files pass the copy's count or the read's byte limit.
+	ReadHelperConversation(*ReadHelperConversationRequest, grpc.ServerStreamingServer[HomeFileChunk]) error
+	// WriteHomeFiles writes regular files beneath a home directory of the
+	// VM, as the directory's owner, files with mode 0600 and the directories
+	// it makes with 0700, following no link. It replaces no file: one that
+	// is there is kept and listed. The caller sends it before the session's
+	// agent starts.
+	WriteHomeFiles(grpc.ClientStreamingServer[WriteHomeFilesChunk, WriteHomeFilesReply]) error
 	// RemoveHelper kills every process of a quiesced helper, closes its
 	// sockets and removes its mounts and trees. It refuses while the git
 	// service has not parked every tree, and while a helper with
@@ -604,6 +662,12 @@ func (UnimplementedGuestServer) QuiesceHelper(context.Context, *QuiesceHelperReq
 }
 func (UnimplementedGuestServer) CopyHelperHome(context.Context, *CopyHelperHomeRequest) (*CopyHelperHomeReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method CopyHelperHome not implemented")
+}
+func (UnimplementedGuestServer) ReadHelperConversation(*ReadHelperConversationRequest, grpc.ServerStreamingServer[HomeFileChunk]) error {
+	return status.Error(codes.Unimplemented, "method ReadHelperConversation not implemented")
+}
+func (UnimplementedGuestServer) WriteHomeFiles(grpc.ClientStreamingServer[WriteHomeFilesChunk, WriteHomeFilesReply]) error {
+	return status.Error(codes.Unimplemented, "method WriteHomeFiles not implemented")
 }
 func (UnimplementedGuestServer) RemoveHelper(context.Context, *RemoveHelperRequest) (*RemoveHelperReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method RemoveHelper not implemented")
@@ -1082,6 +1146,24 @@ func _Guest_CopyHelperHome_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Guest_ReadHelperConversation_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(ReadHelperConversationRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(GuestServer).ReadHelperConversation(m, &grpc.GenericServerStream[ReadHelperConversationRequest, HomeFileChunk]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Guest_ReadHelperConversationServer = grpc.ServerStreamingServer[HomeFileChunk]
+
+func _Guest_WriteHomeFiles_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(GuestServer).WriteHomeFiles(&grpc.GenericServerStream[WriteHomeFilesChunk, WriteHomeFilesReply]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Guest_WriteHomeFilesServer = grpc.ClientStreamingServer[WriteHomeFilesChunk, WriteHomeFilesReply]
+
 func _Guest_RemoveHelper_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(RemoveHelperRequest)
 	if err := dec(in); err != nil {
@@ -1234,6 +1316,17 @@ var Guest_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Guest_HelperStats_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "ReadHelperConversation",
+			Handler:       _Guest_ReadHelperConversation_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "WriteHomeFiles",
+			Handler:       _Guest_WriteHomeFiles_Handler,
+			ClientStreams: true,
+		},
+	},
 	Metadata: "guest.proto",
 }

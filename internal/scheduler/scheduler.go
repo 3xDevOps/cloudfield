@@ -278,6 +278,7 @@ type Config struct {
 	// Test-only overrides: turnTail of defaultTurnTail, agentSettle of
 	// tuiSettle,
 	// captureAnswer of captureAnswerWait,
+	// conversationCopy of conversationCopyLimit,
 	// harnessUpdateContext of context.WithTimeout for a harness update,
 	// hostMemory of the memory guard's /proc/meminfo read, wakeWaited,
 	// called when Wake's wait for a wake under way ends,
@@ -291,6 +292,7 @@ type Config struct {
 	reattachTimeout      time.Duration
 	turnTail             time.Duration
 	captureAnswer        time.Duration
+	conversationCopy     time.Duration
 	uncarriedCheck       time.Duration
 	harnessUpdateContext func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 	filesystemCapacity   func(string) (disk.Usage, error)
@@ -850,6 +852,10 @@ type supervised struct {
 	// agent command, zero when none has: the terminal takes no typed input
 	// until the settle time after it.
 	agentStartedAt time.Time
+	// conversationReturned says this start wrote the kept files of the
+	// session's conversation into its new sandbox, which then has it. The
+	// files stay kept until the start is recorded as done.
+	conversationReturned bool
 	// conversationLeft says a person chose to leave the conversation the
 	// session recorded, as the timeline says, until another opens.
 	conversationLeft bool
@@ -1307,6 +1313,9 @@ func New(cfg Config) (*Scheduler, error) {
 	}
 	if cfg.captureAnswer <= 0 {
 		cfg.captureAnswer = captureAnswerWait
+	}
+	if cfg.conversationCopy <= 0 {
+		cfg.conversationCopy = conversationCopyLimit
 	}
 	if cfg.uncarriedCheck <= 0 {
 		cfg.uncarriedCheck = uncarriedCheckTimeout

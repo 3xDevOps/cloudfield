@@ -87,7 +87,7 @@ func (d *acpDriver) startRebuilt(ctx context.Context, entry *supervised, reopene
 		return fmt.Errorf("load session: %w", err)
 	}
 	d.s.mu.Lock()
-	session := cmp.Or(run.HarnessSessionID, entry.agentSessionID)
+	session, returned := cmp.Or(run.HarnessSessionID, entry.agentSessionID), entry.conversationReturned
 	d.s.mu.Unlock()
 	// A held session whose agent never started opens on its task as a
 	// launch's does, with no new-sandbox notice: there was no sandbox before.
@@ -95,7 +95,7 @@ func (d *acpDriver) startRebuilt(ctx context.Context, entry *supervised, reopene
 		d.connect(ctx, entry, openRestore)
 		return nil
 	}
-	if profile, _ := harness.Lookup(run.Harness); session != "" && d.s.wentWithSandbox(run, profile) {
+	if profile, _ := harness.Lookup(run.Harness); session != "" && !returned && d.s.wentWithSandbox(run, profile) {
 		if err = d.s.forgetLost(ctx, entry, run, session, lostWithSandbox); err != nil {
 			return err
 		}

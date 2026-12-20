@@ -1268,6 +1268,11 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		s.agentStarted(entry)
 	}
 	driver := s.entryDriver(entry)
+	// The sandbox is up and no agent runs in it yet.
+	returned := s.returnConversation(ctx, entry, run, plan.Env["HOME"])
+	s.mu.Lock()
+	entry.conversationReturned = returned
+	s.mu.Unlock()
 	if driver == AgentDriver(s.acp) {
 		s.acp.startKeeperAhead(ctx, entry, cid)
 	}
