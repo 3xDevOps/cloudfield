@@ -136,7 +136,9 @@ expanded where the request is what the view is about (Home's preview panel, the 
   head's trailing end. In the dock the scrolling box carries the ring, so it stays whole while a long card scrolls.
 - A deadline's 2px bar runs along the card's top edge.
 - Head, padding 14px: a 32px tile with the agent's logo; the request as a sentence ("Claude Code wants to run a
-  command") in `text-ui`, key words at 500; the tool under it in `text-ui-sm` `text-icon-faint`; a pager ("‹ 1 of 2 ›")
+  command") in `text-ui`, key words at 500; for an attached subsession, "Subsession of" and a link to its lead in
+  `text-ui-sm` `text-muted` directly under the title (`lineage`), outside the agent's words; the tool under it in
+  `text-ui-sm` `text-icon-faint`; a pager ("‹ 1 of 2 ›")
   at the trailing end when more wait.
 - Then the agent's reason in plain `text-ui-sm` `text-muted` aligned with the title (no quote bar), and the exact
   command or path in a 38px [code well](surfaces.md#icon-tiles-and-wells) with Copy, `$` before the command. Files,

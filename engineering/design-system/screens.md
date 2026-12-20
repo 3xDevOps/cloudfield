@@ -38,7 +38,8 @@ Every session in the chosen workspace by state, so a person sees what needs them
   apart. A 34px head holds a 28px fold button with the column's status mark (still), its name as a `text-eyebrow` in
   `text-muted` and its count (the Needs you count in peach, absent at zero), then a `⋯` menu on Finished (Archive
   finished sessions…). Finished holds sub-groups under `text-ui-xs` `--icon-faint` labels with counts: Failed (failed and
-  interrupted), To review (Finished: review), Done (the rest); a card's badge never repeats its sub-group. Its foot holds
+  interrupted), To review (Finished: review) with Mark all complete… at its trailing end while one of them is yours,
+  Done (the rest); a card's badge never repeats its sub-group. Its foot holds
   26px quiet buttons: "Show older (12)" and "Show archived (4)", which turns Finished into Archived until "Back to
   Finished". A folded column is 42px wide, its name running down it. An empty column says what lands there ("Nothing
   needs you", "Finished sessions show here"), with no button.
@@ -142,7 +143,7 @@ Everything waiting on you, one card per request, worked through from the top.
   list drops it, and the [count](status-identity.md#needs-you-count) falls everywhere at once.
 - **Below the list:** **Approvals** (sign-in merges) under its own head, then **While you were away** ("Since 13:40"):
   what went ahead on its default, as grey cards with Send a different answer, and Finished: review the result as rows
-  with Resume.
+  with Resume, Mark all complete… at the trailing end of its head.
 - **States:** empty is the good-news [empty state](surfaces.md#empty-states) with See past questions. Loading is two
   card-shaped skeletons after 200ms. Offline keeps the saved sessions that need you as rows under one line, answers
   locked. A link to a decision that is loading, failed or closed says so above the list.
