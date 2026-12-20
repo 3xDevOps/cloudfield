@@ -2660,7 +2660,12 @@ type StartHelperRequest struct {
 	// empty one of its own over, which root owns with mode 0700: an agent
 	// keeper listens there. PID 1 makes one the VM lacks with that owner and
 	// mode.
-	RootPrivate   []string `protobuf:"bytes,13,rep,name=root_private,json=rootPrivate,proto3" json:"root_private,omitempty"`
+	RootPrivate []string `protobuf:"bytes,13,rep,name=root_private,json=rootPrivate,proto3" json:"root_private,omitempty"`
+	// address, when set, is the IPv4 address every packet of the helper
+	// leaves the VM under, which the host routes to this VM. Without it the
+	// helper's packets leave under the VM's own. A repeat names the same
+	// one. A guest older than the field takes it as not set.
+	Address       string `protobuf:"bytes,14,opt,name=address,proto3" json:"address,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2784,6 +2789,13 @@ func (x *StartHelperRequest) GetRootPrivate() []string {
 		return x.RootPrivate
 	}
 	return nil
+}
+
+func (x *StartHelperRequest) GetAddress() string {
+	if x != nil {
+		return x.Address
+	}
+	return ""
 }
 
 // HelperLoopback makes the guest listen on 127.0.0.1:port inside the
@@ -3965,7 +3977,7 @@ const file_guest_proto_rawDesc = "" +
 	"\n" +
 	"HelperFile\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"\xf5\x03\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"\x8f\x04\n" +
 	"\x12StartHelperRequest\x122\n" +
 	"\x06helper\x18\x01 \x01(\v2\x1a.aether.guest.v1.HelperRefR\x06helper\x121\n" +
 	"\x05trees\x18\x02 \x03(\v2\x1b.aether.guest.v1.HelperTreeR\x05trees\x127\n" +
@@ -3980,7 +3992,8 @@ const file_guest_proto_rawDesc = "" +
 	" \x03(\v2\x1f.aether.guest.v1.HelperLoopbackR\tloopbacks\x12\x18\n" +
 	"\athrough\x18\v \x03(\tR\athrough\x12$\n" +
 	"\rconversations\x18\f \x03(\tR\rconversations\x12!\n" +
-	"\froot_private\x18\r \x03(\tR\vrootPrivate\"8\n" +
+	"\froot_private\x18\r \x03(\tR\vrootPrivate\x12\x18\n" +
+	"\aaddress\x18\x0e \x01(\tR\aaddress\"8\n" +
 	"\x0eHelperLoopback\x12\x12\n" +
 	"\x04port\x18\x01 \x01(\rR\x04port\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\"\x12\n" +
