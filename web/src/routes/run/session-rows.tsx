@@ -23,7 +23,7 @@ import { memberName, resolveMember } from '@/lib/member-name'
 import { agentNotRunning } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import type { RoomMessage } from '@/lib/types'
-import { cn, focusRingInset } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { inputHint } from '@/lib/run-requests'
 import { RunAgentContext } from '@/routes/run/agent-context'
 import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
@@ -353,16 +353,17 @@ function ReminderNote({ row, runID }: { row: Extract<SessionRow, { kind: 'user' 
   const open = useStore((s) => s.expandedRows[runID]?.[row.id] ?? false)
   return (
     <div className="flex flex-col gap-1">
-      <button
-        type="button"
+      <Button
+        variant="ghost"
+        size="sm"
         aria-expanded={open}
         onClick={() => useStore.getState().setSessionRow(runID, row.id, !open)}
-        className={cn(focusRingInset, '-ml-1.5 flex h-7 max-w-[calc(100%+6px)] min-w-0 items-center gap-2 self-start rounded-control px-1.5 text-ui-sm text-icon-faint hover:bg-hover hover:text-muted coarse:h-11')}
+        className="-ml-2.25 max-w-[calc(100%+9px)] min-w-0 shrink self-start text-ui-sm font-normal text-icon-faint"
       >
-        <Info aria-hidden className="size-3.5 shrink-0" />
+        <Info aria-hidden />
         <span className="min-w-0 truncate">Cloudfield reminded the agent to report its state</span>
-        <span className="shrink-0 font-medium text-muted">{open ? 'Hide' : 'Show'}</span>
-      </button>
+        <span className="font-medium text-muted">{open ? 'Hide' : 'Show'}</span>
+      </Button>
       {open && <p className={cn(codeWell, 'px-3 py-2 text-ui-sm break-words whitespace-pre-wrap text-muted')}>{row.body}</p>}
     </div>
   )

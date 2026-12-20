@@ -886,7 +886,8 @@ div.xterm .xterm-viewport {
   /* A streaming reply ends in a still caret, 7 by 14px, in the working colour: after its last line of prose, or under the block it is still writing. */
   [data-streaming] .markdown:last-child > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
   [data-streaming] .markdown:last-child > :is(ul, ol):last-child > li:last-child::after,
-  [data-streaming] .markdown:last-child:not(:has(> :is(p, h1, h2, h3, h4, h5, h6, ul, ol):last-child))::after {
+  [data-streaming] .markdown:last-child:empty::after,
+  [data-streaming] .markdown:last-child:has(> :not(p, h1, h2, h3, h4, h5, h6, ul, ol):last-child)::after {
     content: '';
     display: inline-block;
     width: 7px;
