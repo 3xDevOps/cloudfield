@@ -103,6 +103,8 @@ describe('My files', () => {
     expect(actions()).toEqual(['Upload', 'New file', 'New folder', 'Download', 'Refresh', 'Collapse all'])
     expect(toolbar().getByRole('button', { name: 'Download' }).getAttribute('aria-disabled')).toBe('true')
     expect(row(/^\.netrc ?Credential file$/)).toBeDefined()
+    // The lock stays in sight beside the row's … button, so its tooltip can be reached.
+    expect(screen.getByRole('img', { name: 'Credential file' }).className).not.toMatch(/sr-only/)
     expect(row(/^Symlink ?shortcut$/)).toBeDefined()
 
     expect(await menu('notes')).toEqual(['New file', 'New folder', 'Upload files…', 'Upload folder…', 'Download as zip', 'RenameF2', 'Move to…', 'Copy path', 'DeleteDel'])
@@ -251,6 +253,11 @@ describe('Selection and keyboard', () => {
     expect(box('todo.md').className).toContain('font-medium')
     expect(box('todo.md').hasAttribute('data-selected')).toBe(false)
     expect(box('notes').hasAttribute('data-selected')).toBe(true)
+
+    row('notes').focus()
+    await userEvent.keyboard('{Escape}')
+    expect(box('notes').hasAttribute('data-selected')).toBe(false)
+    expect(box('todo.md').hasAttribute('data-selected')).toBe(true)
   })
 
   it('counts a selection of several rows in the toolbar and clears it', async () => {

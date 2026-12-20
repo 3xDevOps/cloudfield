@@ -160,7 +160,6 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
 
   const canOpen = hasFiles(run, caps)
   const openable = (file: PatchFile) => file.status !== 'deleted' && file.status !== 'binary'
-  const isCollapsed = (file: PatchFile) => collapsed[file.path] ?? collapsedByDefault(file)
   const patchAt = (file: PatchFile, index: number) => (
     <FilePatch
       key={file.path}
@@ -169,7 +168,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
       wrap={wrap}
       lineNumbers
       card
-      collapsed={isCollapsed(file)}
+      collapsed={collapsed[file.path] ?? collapsedByDefault(file)}
       onCollapsedChange={toggle}
       onOpen={canOpen && openable(file) ? open : undefined}
       review={review}
@@ -181,9 +180,9 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
       <div
         ref={scroller}
         style={{ '--diff-top': `${toolbar.height}px` } as CSSProperties}
-        className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto"
+        className="min-w-0 flex-1 scroll-pb-14 overflow-x-hidden overflow-y-auto"
       >
-        <div ref={setContent} className="relative pb-2">
+        <div ref={setContent} className="relative flex flex-col pb-2">
           <div className="p-2 empty:hidden">
             <GitFlow runId={run.id} compact={pane.height > 0 && pane.height < fullCardHeight} onChanges />
           </div>
@@ -203,12 +202,12 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
                 if ((run.status === 'running' || run.status === 'needs-attention') && caps.hasMethod('run.git.log')) refreshGitLog(runID)
               }}
               onJump={jump}
-              anyOpen={files.some((file) => !isCollapsed(file))}
               onCollapseAll={(next) => setCollapsed(Object.fromEntries(files.map((file) => [file.path, next])))}
               publishable={!state.recorded && (comparison.kind !== 'all' || files.length > 0 || ahead > 0 || (!!run.working_branch && run.working_branch !== 'HEAD'))}
               asOf={notCurrent ? state.verifiedAt : undefined}
             />
           </div>
+          <ReviewBar run={run} agent={agent} agentName={agentName} files={files} scope={scope} />
           <Notices>
             <Land run={run} />
             {answered && state.recorded && (
@@ -264,7 +263,6 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
             files.map(patchAt)
           )}
           {files.length === 0 && !failed && <Empty comparison={comparison} loading={loading} recorded={state.recorded} against={against} />}
-          <ReviewBar run={run} agent={agent} agentName={agentName} files={files} scope={scope} />
         </div>
       </div>
     </div>

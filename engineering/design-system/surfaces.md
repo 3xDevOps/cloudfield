@@ -307,8 +307,8 @@ Set up dialog, a step list down a launch.
 - Commenting: hovering a line fades in a 16px `--accent-mark` "+" at the number edge; click picks the line, Shift-click
   a range; picked and commented lines tint `--accent-mark` at `--tone-soft` across the row, over their own tint. A
   comment is a card (`rounded-card`, the accent at `--tone-wash` over `--raised` with a `--tone-ring` ring, at most
-  640px) indented to the code; its head is the line range in `text-ui` 500; Edit and Delete show on hover and focus,
-  always on a touch screen.
+  640px) indented to the code, or 12px in a panel under 480px; its head is the line range in `text-ui` 500; Edit and
+  Delete show on hover and focus, always on a touch screen.
 
 ## File trees
 
@@ -316,10 +316,11 @@ Set up dialog, a step list down a launch.
   coloured by file type, the name in `text-text`. Indent guides are 1px structure lines.
 - File types: code `--series-1`, data (JSON, CSV, notebooks) `--series-3`, pictures, video and sound `--series-5`;
   documents, archives and folders stay `text-muted`. No type takes a state colour.
-- Hover `bg-hover`; selected `bg-selection`; the file open in the editor also takes weight 500.
+- Hover `bg-hover`; selected `bg-selection`; the file open in the editor is at weight 500 and takes `bg-selection`
+  while no other row is selected.
 - Trailing: `+a -d` in the diff colours on a file the session changed, the summed `+a -d` in `text-icon-faint` on a
-  folder that holds changes, a lock on a file the session may not read. On hover and focus a `...` button takes their
-  place; right-click opens the same menu.
+  folder that holds changes, a lock on a file the session may not read. On hover and focus a `...` button shows beside
+  them; right-click opens the same menu.
 - A list of changed files uses the same row: type icon, name, folder in `text-muted`, then a letter chip for an added
   (A), deleted (D) or binary (B) file in its diff colour, and `+a -d`.
 

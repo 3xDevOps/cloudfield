@@ -26,8 +26,8 @@ function plural(count: number): string {
 
 let sends = 0
 
-// The tray floats over the bottom of the diff while its files scroll under it.
-const tray = cn(surface, 'sticky bottom-2 z-20 mx-2 mt-2 flex min-h-11 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1.5 pr-1.5 pl-3 text-ui')
+// Its callers render it before the files, so it comes early in the tab order; it is drawn after them.
+const tray = cn(surface, 'sticky bottom-2 z-20 order-last mx-2 mt-2 flex min-h-11 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1.5 pr-1.5 pl-3 text-ui')
 
 export function ReviewBar({
   run,

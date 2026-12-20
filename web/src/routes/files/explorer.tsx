@@ -21,9 +21,6 @@ const pageSize = 500
 export const dropTargetClass = 'bg-accent-soft outline-1 -outline-offset-1 outline-accent'
 const spacer = <span className="w-3.5 shrink-0" />
 const noPaths: Touched = new Map()
-// The row's `…` takes the place of what trails its name while the row is hovered or holds focus; a screen reader
-// still hears it as part of the row's name.
-const givesWay = 'flex items-center gap-1 pointer-fine:group-focus-within/row:sr-only pointer-fine:group-hover/row:sr-only'
 
 /** The files this session changed, with their line counts. */
 export type Touched = Map<string, { additions: number; deletions: number }>
@@ -229,7 +226,7 @@ function Row({ entry, depth, first, expanded, view }: { entry: Entry; depth: num
       aria-current={open || undefined}
       aria-keyshortcuts={[explorer.renamable(entry) && 'F2', (ops.can.remove || entry.pending) && 'Delete'].filter(Boolean).join(' ') || undefined}
       tabIndex={path === view.tabStop || (view.tabStop === '' && first) ? 0 : -1}
-      selected={selected.has(path)}
+      selected={selected.has(path) || (open && selected.size === 0)}
       className={cn('select-none [-webkit-touch-callout:none]', open && 'font-medium')}
       style={indent(depth)}
       title={entry.pending ? pendingHint : name}
@@ -252,13 +249,13 @@ function Row({ entry, depth, first, expanded, view }: { entry: Entry; depth: num
       leading={leading}
       trailing={
         entry.locked ? (
-          <span role="img" aria-label="Credential file" title={lockedHint} className={givesWay}><Lock /></span>
+          <span role="img" aria-label="Credential file" title={lockedHint} className="flex"><Lock /></span>
         ) : changed ? (
           <span
             role="img"
             aria-label={`Changed in this session: ${changed.additions} added, ${changed.deletions} removed`}
             title="Changed in this session"
-            className={cn(givesWay, dir && 'text-icon-faint [&_*]:text-current')}
+            className={cn(dir && 'text-icon-faint [&_*]:text-current')}
           >
             <Counts additions={changed.additions} deletions={changed.deletions} />
           </span>

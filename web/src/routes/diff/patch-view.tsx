@@ -40,14 +40,10 @@ const lineTint = {
 
 const signTint = { add: 'text-diff-add', del: 'text-diff-del', hunk: '', meta: '', context: '' }
 
-// The number cell of a changed line takes a second layer of its line's tint.
 const numberTint = { add: 'bg-diff-add-bg', del: 'bg-diff-del-bg', hunk: '', meta: '', context: '' }
 
 // A picked or commented line keeps its add or remove tint under the accent's.
 const markedTint = 'bg-[linear-gradient(var(--color-accent-soft),var(--color-accent-soft))]'
-
-// A file in a list of changes is a card, inset from the list's edges.
-const fileCard = 'px-2 pt-2'
 
 export function Counts({ additions, deletions }: { additions: number; deletions: number }) {
   return (
@@ -102,11 +98,15 @@ export const FilePatch = memo(function FilePatch({
   const noted = written(comments).length
   const slash = file.path.lastIndexOf('/') + 1
   const tag = statusTag[file.status]
-  // Comments start where the code does: after both number columns, the room for the `+` and the sign.
+  // Comments start where the code does: after both number columns, the room for the `+` and the sign. A narrow
+  // panel has no room to spare for that.
   const codeStart = gutter ? `calc(2 * ${gutter} + ${review ? '0.75rem + ' : ''}1.625rem)` : '1.625rem'
 
   const thread = (cards: React.ReactNode) => (
-    <div className={cn('flex flex-col gap-2 py-2 pr-3 font-sans whitespace-normal', !wrap && 'sticky left-0 w-[100cqw]')} style={{ paddingLeft: codeStart }}>
+    <div
+      className={cn('flex flex-col gap-2 py-2 pr-3 pl-(--code-start) font-sans whitespace-normal @max-[480px]:pl-3', !wrap && 'sticky left-0 w-[100cqw]')}
+      style={{ '--code-start': codeStart } as React.CSSProperties}
+    >
       {cards}
     </div>
   )
@@ -141,11 +141,11 @@ export const FilePatch = memo(function FilePatch({
     // The folder gives way first, so the file's own name stays in sight.
     <span className="flex min-w-0 items-center">
       {slash > 0 && <span className="min-w-0 shrink-[1000] truncate text-muted">{file.path.slice(0, slash)}</span>}
-      <span className="min-w-0 truncate text-text">{file.path.slice(slash)}</span>
+      <span className="max-w-full shrink-0 truncate text-text">{file.path.slice(slash)}</span>
     </span>
   )
   return (
-    <section id={id} aria-label={file.path} className={cn('scroll-mt-[var(--diff-top,0px)]', card ? fileCard : 'border-b border-seam last:border-b-0')}>
+    <section id={id} aria-label={file.path} className={cn('scroll-mt-[var(--diff-top,0px)]', card ? 'px-2 pt-2' : 'border-b border-seam last:border-b-0')}>
       <div className={cn(card && 'rounded-card bg-canvas shadow-card overflow-clip forced-colors:outline-1 forced-colors:outline-solid')}>
       <header className={cn('sticky top-[var(--diff-top,0px)] z-10 flex h-10.5 min-w-0 items-center gap-1.5 bg-canvas pr-3 pl-2 text-ui coarse:h-11', open && 'border-b border-seam', !onCollapsedChange && 'pl-3')}>
         {onCollapsedChange && (
@@ -166,7 +166,7 @@ export const FilePatch = memo(function FilePatch({
             {name}
           </Button>
         ) : (
-          <span className="min-w-0" title={file.path}>
+          <span className="ml-0.5 min-w-0 coarse:ml-2" title={file.path}>
             {name}
           </span>
         )}

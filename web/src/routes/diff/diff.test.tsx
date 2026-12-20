@@ -169,7 +169,6 @@ test('expand all and collapse all come from the strip', () => {
   seed(ready)
   renderDiff()
 
-  fireEvent.click(screen.getByRole('button', { name: 'Collapse all files' }))
   fireEvent.click(screen.getByRole('button', { name: 'Expand all files' }))
   expect(screen.getByText(diffLine('-CREATE TABLE t (id INT);'))).toBeTruthy()
 
@@ -818,6 +817,8 @@ test('a comment pins under its line, can be edited and deleted, and brings the r
   expect(card.parentElement!.previousElementSibling!.textContent).toBe('11+new line')
   expect(within(screen.getByRole('group', { name: 'Review' })).getByText('1 comment')).toBeTruthy()
   expect(screen.getByRole('region', { name: 'cmd/main.go' }).querySelector('header')!.textContent).toContain('1 comment')
+  // Drawn at the foot of the list, but reached by Tab before the files.
+  expect(screen.getByRole('group', { name: 'Review' }).compareDocumentPosition(screen.getByRole('region', { name: 'cmd/main.go' }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
 
   fireEvent.click(within(card).getByRole('button', { name: 'Edit comment' }))
   fireEvent.change(editor(), { target: { value: 'use the existing helper' } })
@@ -1135,6 +1136,7 @@ test('a comment follows its line through a refresh, and is kept as outdated when
   expect(outdated.textContent).toContain('Outdated')
   expect(within(outdated).getByText(diffLine('+new line'))).toBeTruthy()
   expect(outdated.textContent).toContain('use the helper')
+  expect(within(outdated).getByText(/It is sent with this quote\./).closest('p')!.className).not.toContain('truncate')
   expect(within(screen.getByRole('region', { name: 'cmd/main.go' })).getByText(diffLine('+newer line'))).toBeTruthy()
 
   refresh(newFile)

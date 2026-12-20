@@ -29,7 +29,6 @@ export function SummaryStrip({
   behind,
   onRefresh,
   onJump,
-  anyOpen,
   onCollapseAll,
   publishable,
   asOf,
@@ -45,8 +44,6 @@ export function SummaryStrip({
   behind: boolean
   onRefresh: () => void
   onJump: (path: string) => void
-  /** Some file is open, so the one fold-all button closes them all. */
-  anyOpen: boolean
   onCollapseAll: (collapsed: boolean) => void
   publishable: boolean
   /** While the diff is not current: when the server recorded the list these files come from. */
@@ -71,7 +68,6 @@ export function SummaryStrip({
       {asOf && <span className="text-state-failed">as of {clockTime(asOf)}</span>}
     </>
   )
-  const folded = !anyOpen
 
   return (
     <div
@@ -105,14 +101,11 @@ export function SummaryStrip({
         <Button variant="ghost" size="icon-sm" label="Wrap lines" aria-pressed={wrap} onClick={() => onWrap(!wrap)}>
           <WrapText />
         </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          label={folded ? 'Expand all files' : 'Collapse all files'}
-          disabled={files.length === 0}
-          onClick={() => onCollapseAll(!folded)}
-        >
-          {folded ? <ChevronsUpDown /> : <ChevronsDownUp />}
+        <Button variant="ghost" size="icon-sm" label="Expand all files" disabled={files.length === 0} onClick={() => onCollapseAll(false)}>
+          <ChevronsUpDown />
+        </Button>
+        <Button variant="ghost" size="icon-sm" label="Collapse all files" disabled={files.length === 0} onClick={() => onCollapseAll(true)}>
+          <ChevronsDownUp />
         </Button>
         {behind ? (
           <Button variant="secondary" size="header" className="mx-0.5" onClick={onRefresh}>

@@ -31,7 +31,8 @@ test('Files uploads, replaces, renames, moves and deletes in a session checkout'
   await page.getByRole('combobox', { name: 'Location' }).click()
   await page.getByRole('option').and(page.getByTitle(branch, { exact: true })).click()
   const tree = page.getByRole('tree')
-  const row = (name: string) => tree.getByRole('treeitem', { name, exact: true })
+  // A row's name ends with its change mark once a snapshot counts the file or folder as changed.
+  const row = (name: string) => tree.getByRole('treeitem', { name: new RegExp(`^${name.replaceAll('.', '\\.')}\\s?(Changed in this session.*)?$`) })
   const item = (name: string) => page.getByRole('menuitem', { name, exact: true })
   const toolbar = page.getByRole('toolbar', { name: 'File actions' })
   await expect(row('README.md')).toBeVisible()

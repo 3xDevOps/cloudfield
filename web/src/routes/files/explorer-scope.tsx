@@ -43,9 +43,9 @@ export function ScopePicker({ scopes, value, onChange }: { scopes: Scope[]; valu
   const [open, setOpen] = useState(false)
   const groups = [...new Set(scopes.map((scope) => scope.group))]
   return (
-    <div className="flex min-w-0 shrink">
+    <div className="flex min-w-0 shrink max-md:basis-full">
       <Popover modal open={open} onOpenChange={setOpen}>
-        <PopoverFieldTrigger aria-label="Location" className="h-7 w-auto max-w-80 min-w-0 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted">
+        <PopoverFieldTrigger aria-label="Location" className="relative h-7 w-auto max-w-80 min-w-0 coarse:h-9 coarse:after:absolute coarse:after:-inset-y-1 coarse:after:inset-x-0 max-md:w-full max-md:max-w-none [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted">
           <span className="flex min-w-0 flex-1 items-center gap-2">
             <ScopeIcon scope={value} />
             <span className="min-w-0 truncate">{value.label}</span>

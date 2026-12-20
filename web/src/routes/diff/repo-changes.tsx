@@ -183,9 +183,9 @@ export function RepoChanges({ run, repo, agent, agentName }: { run: ScopedRecord
       <div
         ref={scroller}
         style={{ '--diff-top': `${toolbar.height}px` } as CSSProperties}
-        className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto"
+        className="min-w-0 flex-1 scroll-pb-14 overflow-x-hidden overflow-y-auto"
       >
-        <div ref={setContent} className="relative pb-2">
+        <div ref={setContent} className="relative flex flex-col pb-2">
         <div ref={setToolbar} className="sticky top-0 z-20">
           <div role="group" aria-label={`${repo.name} changes`} className="flex min-h-(--panel-head-height) min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-seam bg-canvas py-1 pr-1.5 pl-3 text-ui-sm text-muted">
             <span className="text-text tabular-nums">{plural(files.length)}</span>
@@ -199,6 +199,7 @@ export function RepoChanges({ run, repo, agent, agentName }: { run: ScopedRecord
             </span>
           </div>
         </div>
+        <ReviewBar run={run} agent={agent} agentName={agentName} files={files} scope="" repo={{ key, name: repo.name }} />
         <Notices>
           {data.error && <Notice tone="failed" role="alert">{data.error}</Notice>}
           <LeftOutNotice files={data.leftOut} />
@@ -228,7 +229,6 @@ export function RepoChanges({ run, repo, agent, agentName }: { run: ScopedRecord
         {files.length === 0 && !data.error && (data.loading
           ? <DiffSkeleton />
           : <EmptyState icon={<GitBranch />} title="No changes yet">{`Nothing differs from ${run.base_branch || 'the base branch'} in ${repo.name}. Files the agent changes show up here.`}</EmptyState>)}
-        <ReviewBar run={run} agent={agent} agentName={agentName} files={files} scope="" repo={{ key, name: repo.name }} />
         </div>
       </div>
     </div>

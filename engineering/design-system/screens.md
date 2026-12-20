@@ -104,7 +104,7 @@ The session's facts and rarer actions. Minimum 300px wide; `⌘.` opens and clos
 The diff, read and commented on before it is published. Minimum 360px wide.
 
 - **Toolbar:** a 34px row under the panel head: "4 files +86 -12" (under 780px a button that lists the files), the
-  compare picker (All changes; secondary while it shows less), the overlaps chip, then Wrap, Expand all or Collapse all,
+  compare picker (All changes; secondary while it shows less), the overlaps chip, then Wrap, Expand all, Collapse all,
   Refresh ("Load new changes" while a large diff waits), `⋯` with Review locally…, and **Publish…** (ink).
 - **File rail:** from 780px wide, the changed files: type icon, name, folder, a letter for added, deleted and binary
   files, `+a -d`. The last file jumped to is selected.
@@ -178,12 +178,14 @@ The session's checkout as a tree and an editor. Minimum 260px wide. The same pie
 
 - **Tree** ([surfaces.md](surfaces.md#file-trees)): Go to file `⌘P` and Files | Search above it; a toolbar with
   Upload, New file, New folder, Download, Refresh, Collapse all and Open in editor; `+a -d` on files the session
-  changed; a lock on credential files; the open file at weight 500.
+  changed; a lock on credential files; the open file at weight 500, its row in `bg-selection` while no other row is
+  selected.
 - **Editor:** tabs (a preview tab in italics, a pencil while unsaved, which turns into the close button under the
   pointer), the path, Preview | Source | Changes, the viewer's own facts, Word wrap, Find, **Save** `⌘S`. CodeMirror
   draws the code. The Changes tab is this file's [file card](surfaces.md#code-and-diffs).
-- **Files page:** a location picker (My files, a base branch, a live session with its status mark) above the tree. On
-  a base branch the add actions are off with the reason in their tooltip, and Save becomes Commit….
+- **Files page:** a location picker (My files, a base branch, a live session with its status mark) at the right of
+  the page toolbar; on a phone it fills that row. On a base branch the add actions are off with the reason in their
+  tooltip, and Save becomes Commit….
 - **States:** with no file open, a dashed drop zone for the folder the toolbar acts in; changed on disk, a warning
   callout with Compare; too large to open; closing a tab with unsaved edits asks first in an alert.
 

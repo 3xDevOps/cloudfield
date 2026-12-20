@@ -201,7 +201,6 @@ export function FileEditor({
   const shownPath = (file: Selection) => (file.kind === 'home' ? tildePath(file.path) : file.path)
   const path = shownPath(selection)
   const folder = path.slice(0, path.lastIndexOf('/') + 1)
-  // Unsaved edits ask first; the tab closes once they are discarded.
   const close = (tab: Selection) => {
     const tabDraft = drafts[sourceKey(tab, tab.path)]
     if (tabDraft && (tabDraft.content !== tabDraft.baseContent || tabDraft.saving)) setClosing(tab)
@@ -270,7 +269,6 @@ export function FileEditor({
             </FadeStrip>
           </Tabs>
         </div>
-        {/* In a narrow panel the actions wrap to a second line rather than run off its edge. */}
         <div className="flex min-h-8 min-w-0 flex-wrap items-center justify-end gap-1 px-3 coarse:min-h-11 coarse:px-2">
           <p title={path} className="@container/path mr-1 min-w-0 flex-1 truncate text-left font-code text-ui-sm text-muted [direction:rtl]">
             {/* A full row leaves a sliver too narrow for even the ellipsis. */}

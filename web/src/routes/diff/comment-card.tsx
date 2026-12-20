@@ -5,6 +5,7 @@ import { DiffBlock } from '@/components/ui/session-blocks'
 import { Textarea } from '@/components/ui/textarea'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { formatKeys } from '@/lib/keybindings'
+import { cn } from '@/lib/utils'
 import type { PatchLine } from '@/routes/diff/parse'
 import { claimFocus, closeEditor, editComment, lineLabel, quotePatch, removeComment, updateComment, type ReviewComment } from '@/routes/diff/review'
 
@@ -23,6 +24,7 @@ export function CommentCard({
   onRemoved?: () => void
 }) {
   const coarse = useMediaQuery(coarsePointer)
+  const card = useRef<HTMLElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
   const edit = useRef<HTMLButtonElement>(null)
   const editing = comment.draft !== undefined
@@ -31,7 +33,9 @@ export function CommentCard({
   const where = `${comment.path}:${label}`
 
   useEffect(() => {
-    if (editing && claimFocus(comment.id)) field.current?.focus()
+    if (!editing || !claimFocus(comment.id)) return
+    field.current?.focus()
+    card.current?.scrollIntoView({ block: 'nearest' })
   }, [editing, comment.id, comment.lines])
 
   const close = (keep: boolean) => {
@@ -46,11 +50,12 @@ export function CommentCard({
   const quiet = 'pointer-fine:opacity-0 pointer-fine:group-hover/comment:opacity-100 pointer-fine:group-focus-within/comment:opacity-100'
   return (
     <article
+      ref={card}
       aria-label={`Comment on ${where}`}
       className="group/comment flex max-w-160 flex-col gap-2 rounded-card bg-raised bg-linear-to-b from-accent/(--tone-wash) to-accent/(--tone-wash) px-3 py-2.5 text-ui text-text shadow-lit ring-1 ring-accent/(--tone-ring) ring-inset forced-colors:outline-1 forced-colors:outline-solid"
     >
       <header className="flex min-h-6 min-w-0 items-center gap-2">
-        <p className="min-w-0 flex-1 truncate">
+        <p className={cn('min-w-0 flex-1', !outdated && 'truncate')}>
           {outdated ? (
             <span className="text-ui-sm text-muted">Outdated: the diff no longer shows these lines. It is sent with this quote.</span>
           ) : (
