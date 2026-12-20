@@ -954,6 +954,7 @@ func (s *Service) enqueueChildReport(ctx context.Context, report *store.CoordRep
 		WorkspaceID: report.WorkspaceID, FromRun: report.RunID, ToRun: target.ID,
 		Kind: store.RunMessageKindMessage, Body: report.Summary, CorrelationID: report.ID,
 		IdempotencyKey: "coord-report-" + string(report.Outcome) + ":" + report.ID + ":" + string(target.ID),
+		Quiet:          true,
 	}
 	if err = s.cfg.Mail.RetireProvisionalReports(ctx, report.RunID, target.ID, report.CreatedAt); err != nil {
 		return fmt.Errorf("enqueue subsession report: %w", err)

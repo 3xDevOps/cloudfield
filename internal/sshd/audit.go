@@ -270,6 +270,16 @@ func (s *Server) auditIntent(ctx context.Context, member domain.MemberID, method
 	return nil
 }
 
+// finishedCloses reports a run.review_finished that closed what it named:
+// each session it named has its own entry (auditFinishedClose).
+func finishedCloses(method string, params json.RawMessage, perr *protocol.Error) bool {
+	if method != protocol.MethodRunReviewFinished || perr != nil {
+		return false
+	}
+	var p protocol.RunReviewFinishedParams
+	return json.Unmarshal(params, &p) == nil && len(p.Close) > 0
+}
+
 // answerReplay reports a question.answer that asks only for the result its
 // key already had: a replay sends and changes nothing, and the answer it
 // returns has its own entry.
@@ -293,7 +303,7 @@ func (s *Server) auditEntry(ctx context.Context, member domain.MemberID, method 
 			return nil
 		}
 	}
-	if answerReplay(method, params) {
+	if answerReplay(method, params) || finishedCloses(method, params, perr) {
 		return nil
 	}
 	via, connector, client := auditVia(ctx)

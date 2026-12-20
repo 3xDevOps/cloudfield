@@ -393,7 +393,7 @@ and to every admin when a workspace's spend rises past its
 | needs you another way | `Waiting for your reply`, or the usage-limit reason |
 | loses its Enhanced session | `Enhanced could not start: <error>`, `Conversation not restored: <error>` or `Agent disconnected: <cause>` |
 | fails a turn or reports failure | `Turn failed: <error>`, `Agent failed` or `Agent reported failure, review the result`; never for an attached subsession |
-| reports success | `Finished: review the result`, once and quietly; never for an attached [subsession](teams.md#subsessions), whose outcome is for its parent agent |
+| reports success | `Finished: review the result`, once and quietly, and once more when its last open subsession ends ([failure-handling.md](failure-handling.md#needs-you)); never for an attached [subsession](teams.md#subsessions), whose outcome is for its parent agent |
 | ends `failed` with a result nobody has seen | `Failed, review the result` |
 | *(admins, titled with the workspace)* spend reaches the budget's warning or cap | `Budget warning: $8.50 of $10.00 spent` or `Budget reached: $21.00 of $20.00 spent, new sessions are refused` |
 

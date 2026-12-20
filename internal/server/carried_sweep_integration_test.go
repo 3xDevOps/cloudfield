@@ -245,6 +245,7 @@ var sweepParams = map[string]any{
 	protocol.MethodRunResume:               sweepIDs{},
 	protocol.MethodRunRestoreBranch:        protocol.RunRestoreBranchParams{Branch: "zebu-saved", Commit: "0000000000000000000000000000000000000000", Name: "zebu-restored"},
 	protocol.MethodRunReview:               protocol.RunReviewParams{Action: protocol.RunReviewLater},
+	protocol.MethodRunReviewFinished:       protocol.RunReviewFinishedParams{},
 	protocol.MethodRunRoomDecide:           protocol.RunRoomDecideParams{Decision: "deny"},
 	protocol.MethodRunRoomList:             protocol.RunRoomListParams{},
 	protocol.MethodRunRoomPost:             protocol.RunRoomPostParams{Kind: protocol.RoomMessageComment, Body: "zebu comment"},

@@ -373,6 +373,12 @@ func TestASubsessionOutcomeReadsAsItsParents(t *testing.T) {
 	if needsYou(protocol.Run{ID: "leaf", ParentRunID: "lead", Status: "needs-attention", Activity: "failed", OutcomeUnseen: true}) {
 		t.Error("a subsession's failure needs someone")
 	}
+	for open, want := range map[int]string{1: "Waiting for 1 subsession", 2: "Waiting for 2 subsessions"} {
+		top.OpenSubsessions = open
+		if got := displayStatus(top); got != want {
+			t.Errorf("a top-level success with %d open subsessions = %q, want %q", open, got, want)
+		}
+	}
 }
 
 func TestRenderRunsNamesTheLoginASessionIsOn(t *testing.T) {

@@ -414,6 +414,39 @@ recorded in your name. After the close the row becomes a strip with
 
 Any new turn clears the review, and a later success report asks again.
 
+#### Mark all complete
+
+**Mark all complete…** on the Finished: review header closes every one of
+your own sessions in that group at once, each the same as **Mark complete**
+on its page. It is on the group's header in the board's list and phone views,
+on the `Finished: review · N` sub-header at the top of Finished in the
+three-column board, and on **Finished: review the result** in Needs you,
+where it takes every workspace and exactly the sessions that group lists:
+not those you put off with **Review later**, nor one showing another row,
+such as a teammate's question. Teammates' sessions in the group are
+never included; the dialog counts them. The board shows it only while it
+is not filtered to another member.
+
+A session with a close warning is left out unless you check it: a kept
+checkout or a branch Cloudfield has not published, open subsessions, unread
+mail, or sessions waiting for it. An open pull request or unmerged commits
+are no warning here, as for **Mark complete**. The server checks each session
+again as it closes it, against what the dialog showed you; one that changed
+since, such as one that gained a warning, reported again, was paused or was
+reopened, is not closed, and the dialog lists it with the server's error
+under `Marked 44 complete. 2 were not closed:`. Each close returns before
+the session's end finishes; the result counts those still ending, as in
+`Marked 44 complete. 2 are still closing.`, and each session's page shows
+its end's progress and any error.
+
+From a shell, `cfd close --all-finished` lists the sessions it leaves out
+and asks `Close 46? [y/N]:` on a terminal; `--force` includes the warned
+ones. It exits 1 when any session was left out or not closed; when a call
+to the server fails, it lists the sessions whose close is not known and
+those not tried. A connector's
+`aether_mark_reviewed` takes `all: true`
+([connectors.md](connectors.md#writes)).
+
 ### Before a close
 
 Closing a session that others still depend on asks first. **Close session…**,
@@ -479,6 +512,24 @@ count below Needs you, and the label `Finished: review` in the dashboard and
 `cfd sessions`. `attention.list` still returns it, as kind `ready` with the
 reason `Finished: review the result`, after every item that asks something.
 
+A reported success with an open attached subsession (queued, starting, or
+live in any state, including one that reported) is not Finished: review
+yet. The dashboard and `cfd sessions` show `Waiting for 1 subsession`
+(`Waiting for 2 subsessions`), `attention.list` leaves it out, and nothing
+is announced. Its run page lists each open subsession with its state and
+offers **Close session…**, whose confirmation lists those that close with
+it. A subsession's report, provisional report or end notice reaches a
+parent whose success stands without waking its agent, so when the last one
+ends the session is back in Finished: review and is announced once more.
+The mail wakes the agent once that success is set aside, as when a person
+sends the session a message. A detached subsession never counts. When the
+last one stops counting without ending, because it was handed to another
+member, cancelled or refused before it started, or deleted, the session
+returns to Finished: review without that second announcement. A
+[watch](watches.md) that already fired on the session's success does not
+fire again on its return; the dashboard and the owner's notification show
+it.
+
 Only a top-level session can be Needs you or Finished: review, but for an
 ended subsession whose parent has ended too. An attached
 [subsession](teams.md#subsessions)'s reported success or failure is for its
@@ -505,7 +556,7 @@ reported to its parent" in a muted check, and `cfd sessions` as
 | `interrupted`, or `failed` with no report from its agent, not opened since | Yes, as Ended, for 7 days, the owner only | No. |
 | Ended, unarchived, with a [kept checkout](#a-kept-checkout) | Yes, as Checkout kept, in place of Ended or Finished: review, the owner only | Once each time a repository's checkout is first kept: `Checkout kept for branch <branch>: Resume the session to work in it, or Discard it`, or with more than one kept, `Checkouts kept in <n> repositories for branch <branch>: Resume the session to work in them, or Discard them` (`branches <a>, <b>` when they differ). |
 | Live, its diff not current because the server refused an object of its checkout, with no unseen reported failure or success awaiting review | Yes, as Diff not current, the owner only, asleep too | Once per refusal, at most once an hour for the session: `Diff not current: <error>`; over 240 characters, `Diff not current: Reported by the session: <the VM's error>` when a session VM reported it and that fits, else `Diff not current: open the session's Changes tab to see what to do.` Not while a check runs, or while a check past its limit waits to run again. |
-| Review ready, live or `completed` | No: Finished: review | Once per success, quietly: `Finished: review the result`, at normal urgency, never in the desktop badge. |
+| Review ready, live or `completed`, no subsession open | No: Finished: review | Once per success, quietly: `Finished: review the result`, at normal urgency, never in the desktop badge. |
 | Review marked **Review later**, **Not yet** or complete | No | No. |
 | A broken wait (`wait-fault`), including a [stalled](#stalled) session | Yes | Once: `Wait broken, send a message to continue: <condition> ...`; for `ready-not-queued`, `Stalled: a pull request this session waits on can merge and is not queued: merge or queue it`. |
 | `working` or any waiting state, including `turn cancelled` | No | No. |

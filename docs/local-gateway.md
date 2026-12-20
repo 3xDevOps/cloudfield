@@ -1380,6 +1380,31 @@ state `ending` with the step
 kill of an open session that is ending is refused with `-32002` `the session
 is ending: Cloudfield is saving its work and removing its sandbox`.
 
+`run.review_finished` is [Mark all complete](failure-handling.md#mark-all-complete).
+`{"workspace_id":"..."}`, or `{}` for every workspace you reach, checks:
+it returns `{"runs":[{"run_id":"...","workspace_id":"...","title":"...","status_seq":N,"warnings":[...],"acknowledge":["messages#1"]}],"others":N}`,
+one row for each of your own sessions in Finished: review and, in `others`,
+the count of other members' sessions in the group; `"ready_only":true`
+lists only the sessions Needs you shows under Finished. `warnings` are
+`run.close_check`'s for `completed`, without the session's own
+`pull_request` and `unmerged_work`, plus kind `unpublished` for each branch
+Cloudfield has not published or kept a checkout for; a check that fails is
+the row's `error`. `acknowledge` has one entry for each warning: its kind,
+then `/` and the subsession it is about, then `#` and its count, if any.
+`{"close":[{"run_id":"...","status_seq":N,"acknowledge":["messages#1"]}, ...]}`,
+up to 200 sessions, each with the `status_seq` and, to close it despite its
+warnings, the `acknowledge` its check returned, closes them as `run.review`
+`complete` does. Each is checked again first; one that is not yours, no
+longer in Finished: review, paused, changed since `status_seq`, or has a
+warning not in `acknowledge`, such as a second message, is not closed and
+its row carries the `error`, with only `run_id` when it is no longer yours;
+a closed one has `"closed":true`. A close does not wait for the session's
+end, which goes on and records the acceptance; `"ending":true` marks one
+still ending. A connector without the control scope closes only sessions
+whose reported success awaits review, not those put off for later, as for
+`run.review`. The Cloudfield Assistant is refused (`-32001`); it marks
+sessions complete one at a time.
+
 The `push.*` methods manage Web Push for the caller's own browsers
 ([networking.md](networking.md#notifications)). `push.status` accepts an
 optional `{"endpoint":"..."}` and returns

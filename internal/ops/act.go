@@ -39,7 +39,7 @@ const (
 
 var actOps = []Op{
 	opOf("aether_session_lifecycle", "Change session lifecycle", ScopeWrite, false, nextRuns,
-		"Use this when the user wants a session protected, archived or restored; aether_resume_session reopens an ended one.", runLifecycle).
+		"Use this when the user wants a session protected, archived or restored.", runLifecycle).
 		enum("action", lifecycleRelaunch, lifecycleProtect, lifecycleUnprotect, lifecycleArchive, lifecycleRestore).
 		hints(false, true).offer(TierConfirmed).
 		calling(protocol.MethodServerInfo, protocol.MethodAccountList, protocol.MethodRunGet, protocol.MethodRunRelaunch, protocol.MethodRunProtect,

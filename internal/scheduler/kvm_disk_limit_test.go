@@ -24,8 +24,8 @@ import (
 // of its own: a write to /tmp fails at the limit with "No space left on
 // device", a write and a commit in the checkout still work, and filling the
 // checkout fails too. The session keeps its VM, its agent and its turn, and
-// nothing commits its work. Once the files are deleted, and the host's next
-// measure says so, /tmp takes a write again. Each fill asks for 1.5 GiB, a
+// nothing commits its work. Once the guest has room after deletion,
+// /tmp takes a write again. Each fill asks for 1.5 GiB, a
 // GiB past any room it has, so one the guest lets through ends by itself.
 func TestKVMDiskLimitFailsWritesAndKeepsTheSession(t *testing.T) {
 	const limit = 512 << 20
@@ -82,15 +82,19 @@ func TestKVMDiskLimitFailsWritesAndKeepsTheSession(t *testing.T) {
 		<-stopped
 	}()
 	waitFor(t, "the guard's first measure of the sandbox", func() bool { return e.sched.Sandbox(run.ID).Disk != nil })
-	waitFor(t, "the guest to apply its budget", func() bool {
+	tmpAvailable := func() int64 {
 		_, out, _, execErr := vms.Exec(t.Context(), cid, []string{"df", "-B1", "--output=avail", "/tmp"}, "")
 		fields := strings.Fields(out)
 		if execErr != nil || len(fields) == 0 {
-			return false
+			t.Fatalf("df of /tmp printed %q: %v", out, execErr)
 		}
 		avail, parseErr := strconv.ParseInt(fields[len(fields)-1], 10, 64)
-		return parseErr == nil && avail < limit
-	})
+		if parseErr != nil {
+			t.Fatalf("df of /tmp printed %q: %v", out, parseErr)
+		}
+		return avail
+	}
+	waitFor(t, "the guest to apply its budget", func() bool { return tmpAvailable() < limit })
 
 	said, ended := kvmTurn(t, e, run.ID, 2, acpmock.PromptRun+"timeout 110 head -c 1610612736 /dev/zero > /tmp/big; echo tmp=$?")
 	if !ended || !strings.Contains(said, "No space left on device") || !strings.Contains(said, "tmp=1") {
@@ -120,18 +124,14 @@ func TestKVMDiskLimitFailsWritesAndKeepsTheSession(t *testing.T) {
 	if said, ended = kvmTurn(t, e, run.ID, 5, acpmock.PromptRun+"rm -f /tmp/big /workspace/big && sync; echo removed=$?"); !ended || !strings.Contains(said, "removed=0") {
 		t.Fatalf("the delete printed %q, turn ended %v", said, ended)
 	}
-	// The next write needs its megabyte, and a new file's metadata, under
-	// the bound the host measures, which the guest's flush of the freed
-	// blocks makes true within seconds rather than at the filesystem's own
-	// discard.
-	const next = 1 << 20
+	// Discard can return just one disk's blocks first. The host publishes
+	// its measure before the guest applies the new budget.
 	for deadline := time.Now().Add(3 * time.Minute); ; time.Sleep(time.Second) {
-		if d := e.sched.Sandbox(run.ID).Disk; d.BoundBytes-d.Bytes >= 2*next {
+		if d := e.sched.Sandbox(run.ID).Disk; d.Bytes < full-256<<20 && d.BoundBytes-d.Bytes >= 1<<20 && tmpAvailable() >= 1<<20 {
 			break
 		}
 		if time.Now().After(deadline) {
-			d := e.sched.Sandbox(run.ID).Disk
-			t.Fatalf("the host still measures %d bytes of a %d byte bound 3 minutes after the delete, %d at the limit", d.Bytes, d.BoundBytes, full)
+			t.Fatalf("3 minutes after the delete, disk %+v, %d bytes at the limit, %d available on /tmp", e.sched.Sandbox(run.ID).Disk, full, tmpAvailable())
 		}
 	}
 	said, ended = kvmTurn(t, e, run.ID, 6, acpmock.PromptRun+"head -c 1048576 /dev/zero > /tmp/again; echo again=$?; git -C /workspace log --format=%s")

@@ -7,6 +7,7 @@ import {
   needsYou,
   outcomeHeld,
   waitingOn,
+  waitsForSubsessions,
   type NeedsYouCondition,
   type StateContext,
 } from '@/lib/needs-you'
@@ -116,6 +117,11 @@ const stateNext: Partial<Record<PresentationState, string>> = {
   'not-running': 'A message waits until the agent starts again.',
 }
 
+/** The words for a reported success that waits for its open subsessions. */
+export function subsessionsWaited(open: number): string {
+  return open === 1 ? 'Waiting for 1 subsession' : `Waiting for ${open} subsessions`
+}
+
 function liveState(run: RunRecord, ctx: StateContext): Omit<RunPresentation, 'needsYou'> {
   if (run.status === 'queued') return { state: 'working', reason: 'Queued' }
   if (run.status === 'provisioning') return { state: 'working', reason: 'Starting' }
@@ -195,6 +201,9 @@ function presentation(run: RunRecord, ctx: StateContext, surface?: 'header'): Ru
     const state = condition.state(run)
     return { state, reason: condition.reason(run, ctx), next: stateNext[state], needsYou: condition }
   }
+  if (waitsForSubsessions(run) && !isPaused(run, ctx)) {
+    return { state: 'waiting-agents', reason: subsessionsWaited(run.open_subsessions!), next: 'It reported success with subsessions still open.' }
+  }
   if (awaitsCompletion(run) && !isPaused(run, ctx)) {
     if (outcomeHeld(run)) return { state: 'reported', reason: stateLabel.reported }
     const reason = run.reason && !isTerminal(run.status) ? plainReason(run.reason) : stateReasons.ready
@@ -264,12 +273,13 @@ export function stateName({ state, cause }: Pick<RunPresentation, 'state' | 'cau
  * Enhanced session's sandbox is fine when only the conversation is missing. `parks`: what the session's own member read
  * of its parked checkouts, so a release that waits on an unfinished park is named as its banner names it.
  */
-export function headerStateName(run: Pick<RunRecord, 'mode' | 'status' | 'conversation_error' | 'sandbox'>, shown: Pick<RunPresentation, 'state' | 'cause'>, parks?: RunParks): string {
+export function headerStateName(run: Pick<RunRecord, 'mode' | 'status' | 'state' | 'review' | 'open_subsessions' | 'conversation_error' | 'sandbox'>, shown: Pick<RunPresentation, 'state' | 'cause'>, parks?: RunParks): string {
   if (!isTerminal(run.status) && run.sandbox?.state === 'releasing') return parks?.incomplete ? 'Checkout not parked yet' : 'Freeing the sandbox'
   if (!isTerminal(run.status) && run.sandbox?.state === 'none') {
     if (run.sandbox.error) return 'Sandbox did not start'
     return run.sandbox.released_at ? `No sandbox since ${clockTime(run.sandbox.released_at)}` : 'No sandbox'
   }
+  if (shown.state === 'waiting-agents' && waitsForSubsessions(run)) return subsessionsWaited(run.open_subsessions!)
   return run.conversation_error && !agentNotRunning(run) && shown.state === 'disconnected' ? 'Conversation not restored' : stateName(shown)
 }
 

@@ -42,6 +42,9 @@ type ChildStore interface {
 	// whose parent ended or was deleted, and completed children their
 	// closed parent left unreviewed.
 	ChildrenToSettle(ctx context.Context) ([]*domain.ChildReservation, error)
+	// WaitingParents counts the open subsessions of each run whose
+	// success, ready or put off for later, waits for them.
+	WaitingParents(ctx context.Context) (map[domain.RunID]int, error)
 	// ChildrenInSpell returns the attached started children of a live
 	// parent whose live run's states have all satisfied in since before
 	// cutoff, with when that spell began.
@@ -398,11 +401,38 @@ type OpenChild struct {
 	Unfinished bool
 }
 
+// openChild holds for the run_children row rc of an attached child that
+// has not ended: queued, starting, or with a live run in any state.
+const openChild = `rc.detached = 0 AND (rc.state IN ('queued', 'launching') OR (rc.state = 'started' AND EXISTS (
+	SELECT 1 FROM visible_runs o WHERE o.id = rc.run_id AND o.status NOT IN (` + terminalStatuses + `))))`
+
+func (d *DB) WaitingParents(ctx context.Context) (map[domain.RunID]int, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT rc.parent_run_id, COUNT(*) FROM run_children rc
+		JOIN visible_runs p ON p.id = rc.parent_run_id
+		WHERE p.review IN ('ready', 'later') AND `+openChild+`
+		GROUP BY rc.parent_run_id`)
+	if err != nil {
+		return nil, fmt.Errorf("store: sessions waiting for subsessions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	waiting := map[domain.RunID]int{}
+	for rows.Next() {
+		var parent domain.RunID
+		var open int
+		if err := rows.Scan(&parent, &open); err != nil {
+			return nil, fmt.Errorf("store: sessions waiting for subsessions: %w", err)
+		}
+		waiting[parent] = open
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: sessions waiting for subsessions: %w", err)
+	}
+	return waiting, nil
+}
+
 func (d *DB) OpenChildren(ctx context.Context, parent domain.RunID) ([]OpenChild, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT rc.run_id, `+childUnfinished+` FROM run_children rc
-		LEFT JOIN visible_runs child ON child.id = rc.run_id
-		WHERE rc.parent_run_id = ? AND rc.detached = 0
-			AND (rc.state IN ('queued', 'launching') OR (rc.state = 'started' AND child.status NOT IN (`+terminalStatuses+`)))
+		WHERE rc.parent_run_id = ? AND `+openChild+`
 		ORDER BY rc.created_at, rc.run_id`, parent)
 	if err != nil {
 		return nil, fmt.Errorf("store: open subsessions: %w", err)

@@ -372,10 +372,8 @@ func newPack(t *testing.T, checkout string, size int) {
 	runCheckoutGit(t, checkout, "repack", "-dq")
 }
 
-// TestCheckoutReaderTakesAPackTheWorkspaceHoldsFromTheWorkspace gives the
-// checkout a copy of the workspace repository's pack.
-func TestCheckoutReaderTakesAPackTheWorkspaceHoldsFromTheWorkspace(t *testing.T) {
-	e, checkout := checkedCheckout(t)
+func copyWorkspacePack(t *testing.T, e *Engine, checkout string) string {
+	t.Helper()
 	repo, err := e.repoPath(readerWS)
 	if err != nil {
 		t.Fatal(err)
@@ -389,6 +387,14 @@ func TestCheckoutReaderTakesAPackTheWorkspaceHoldsFromTheWorkspace(t *testing.T)
 	for _, ext := range []string{".pack", ".idx"} {
 		readerCopy(t, strings.TrimSuffix(packs[0], ".pack")+ext, filepath.Join(checkout, ".git", "objects", "pack", strings.TrimSuffix(filepath.Base(packs[0]), ".pack")+ext))
 	}
+	return packs[0]
+}
+
+// TestCheckoutReaderTakesAPackTheWorkspaceHoldsFromTheWorkspace gives the
+// checkout a copy of the workspace repository's pack.
+func TestCheckoutReaderTakesAPackTheWorkspaceHoldsFromTheWorkspace(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	pack := copyWorkspacePack(t, e, checkout)
 	runs := countIndexPacks(t, e)
 	dst, err := refreshReader(t.Context(), e, checkout)
 	if err != nil {
@@ -397,11 +403,11 @@ func TestCheckoutReaderTakesAPackTheWorkspaceHoldsFromTheWorkspace(t *testing.T)
 	if n := runs(); n != 0 {
 		t.Fatalf("index-pack ran %d times for a pack the workspace repository holds", n)
 	}
-	repoInfo, err := os.Stat(packs[0])
+	repoInfo, err := os.Stat(pack)
 	if err != nil {
 		t.Fatal(err)
 	}
-	readerInfo, err := os.Stat(filepath.Join(dst, "pack", filepath.Base(packs[0])))
+	readerInfo, err := os.Stat(filepath.Join(dst, "pack", filepath.Base(pack)))
 	if err != nil || !os.SameFile(repoInfo, readerInfo) {
 		t.Fatalf("the reader's pack is not the workspace repository's: %v", err)
 	}
@@ -1519,7 +1525,13 @@ func TestACheckAgainTakesItsTurnApartFromFirstChecks(t *testing.T) {
 		if err := e.writeSnapshotTreeOnce(t, run, checkout); err != nil {
 			t.Fatal(err)
 		}
-		newPack(t, checkout, 1<<10)
+		if run == fresh {
+			// A matching pack still needs a first-check turn, but taking it
+			// does not race index-pack against the short test limit.
+			copyWorkspacePack(t, e, checkout)
+		} else {
+			newPack(t, checkout, 1<<10)
+		}
 	}
 	dir := t.TempDir()
 	hold := func(run domain.RunID) string { return filepath.Join(dir, string(run)) }

@@ -451,7 +451,8 @@ errors. A session's `wait_conditions` keep the parsed spec, kind,
 repository, number, target session, state, outcome, observed checks and times
 outside it; each condition's summary, detail and the errors GitHub or delivery
 returned sit under `untrusted.wait_conditions`, by id. A list row's
-`waiting_until` holds the specs still pending. Untrusted text is cut to 200 characters for titles, check names, commit
+`waiting_until` holds the specs still pending; `open_subsessions` and `waiting` are set while a
+reported success waits for its open subsessions before it reads Finished: review. Untrusted text is cut to 200 characters for titles, check names, commit
 subjects, a list row's reason or last report, and a watch notice's title and body; 300 for each pull request review or
 comment; 2000 for a conversation item;
 12000 for a diff; and 600 for everything else, such as tasks, reports,
@@ -940,6 +941,19 @@ for a stop without `outcome`, until the call repeats with
 affects first. A stop without `outcome` and without `acknowledge` is refused
 whether or not the session has warnings: `killing session <id> ends it
 abandoned: ...` says what a kill loses and names the pause.
+
+`aether_mark_reviewed` with `all: true` and `action: complete` is
+[Mark all complete](failure-handling.md#mark-all-complete): it completes every one of
+your own sessions in Finished: review that has no close warning, and lists
+the rest under `untrusted.warned` with their warnings. To close some of those
+anyway, call it again with `all: true`, `acknowledge: true` and their `run_id`
+values from `untrusted.warned` (such as `run-…@7@messages#1`) in `run_ids`;
+each is closed only as it was listed, and one that changed since is listed
+again. `run_ids` without `acknowledge`, or empty, is refused. If a call fails
+partway, the result lists what was closed, the sessions whose close is not
+known under `unconfirmed`, and those not tried under `not_attempted`. Without the control
+scope it does not close a live session put off for later. The Cloudfield
+Assistant does not offer `all`; it marks sessions complete one at a time.
 `acknowledge` is the caller's word that it showed them; the server keeps no
 record of a refusal and does not tie `acknowledge` to the warnings it
 returned, so a first call with `acknowledge: true` kills or closes at once.

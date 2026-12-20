@@ -71,12 +71,16 @@ type closeSpec struct {
 	// reported marks the close an agent's report causes, which leaves the
 	// outcome unseen by the run's owner.
 	reported bool
-	// reportedOnly closes only a live run whose reported success awaits
-	// review, checked under the scheduler lock setReview takes.
-	reportedOnly bool
+	// awaiting, when set, closes only a live run whose review is one of
+	// these, checked under the scheduler lock setReview takes.
+	awaiting []domain.RunReview
 	// allowed, when set, is asked under the same lock, and its error
 	// refuses the close.
 	allowed func() error
+	// confirmed, when set, is Mark all complete's check, asked under the
+	// same lock with whether the run is paused; its error refuses the
+	// close.
+	confirmed func(paused bool) error
 	// note is written on the timeline of a live session this close ends,
 	// and of no other.
 	note string
@@ -277,6 +281,31 @@ func (s *Scheduler) reportSuperseded(ctx context.Context, id string) (bool, erro
 
 func reportedIdleReason(reason string) bool {
 	return reason == reportedSuccessReason || reason == reportedFailureReason
+}
+
+// SuccessStands reports whether run's agent reported a success that a turn
+// would set aside: reported in the turn in flight, which shows it when it
+// ends, or shown and awaiting review with no turn since. It is decided
+// under s.mu, where the report is recorded, shown and cleared. A run with no
+// entry, as before recovery after a restart, has no turn in flight, so its
+// stored row decides.
+func (s *Scheduler) SuccessStands(ctx context.Context, run domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry := s.runs[run]; entry != nil {
+		if entry.status.Terminal() || entry.idleReason != reportedSuccessReason {
+			return false
+		}
+		if !entry.idleShown {
+			return true
+		}
+	}
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		slog.Warn("scheduler: read whether a reported success stands", "run", run, "error", err)
+		return false
+	}
+	return r.SuccessStands()
 }
 
 func idleCause(reason string) finishCause {

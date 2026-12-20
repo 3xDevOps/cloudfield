@@ -323,6 +323,8 @@ const describers: Record<EventType, (p: Payload, event: Event) => ReactNode> = {
   'member.access': (p) => memberAccessWords[text(p.action)] ?? 'Your workspace access changed',
   'run.children': (p, e) => {
     if (p.detached) return 'Detached from its parent session'
+    // The server's own event, with no actor, tells how many of the session's subsessions are open.
+    if (!e.actor_id && typeof p.open_subsessions === 'number') return p.open_subsessions === 1 ? '1 open subsession' : `${p.open_subsessions} open subsessions`
     if (p.children === 'on') return <><Who id={e.actor_id} /> allowed subsessions for this session</>
     if (p.children === 'off') return <><Who id={e.actor_id} /> turned subsessions off for this session</>
     return 'Subsessions follow the owner’s setting'

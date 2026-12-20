@@ -14,6 +14,7 @@ import { ListRow } from '@/components/ui/list-row'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { Clamped, RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
+import { useMarkAllComplete } from '@/components/mark-all-complete'
 import { SectionLabel } from '@/components/ui/section-label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatusDot, type Tone } from '@/components/ui/status-dot'
@@ -690,6 +691,8 @@ function NeedsYou() {
   const error = useAttention((s) => s.error)
   const asks = items ? asking(items) : []
   const done = items ? finished(items) : []
+  // The group lists each reported success awaiting review, not those put off for later.
+  const markAll = useMarkAllComplete({ readyOnly: true })
   const member = useStore((s) => s.info?.member.id)
   const looked = useLastLooked(member)
   const defaulted = useAttention((s) => s.defaulted)
@@ -825,12 +828,16 @@ function NeedsYou() {
       )}
       {done.length > 0 && (
         <section aria-labelledby="needs-you-finished" className="mt-6">
-          <SectionLabel as="h2" id="needs-you-finished" className="px-1 pb-1">
-            Finished: review the result · {done.length}
-          </SectionLabel>
+          <div className="flex items-center gap-2 px-1 pb-1">
+            <SectionLabel as="h2" id="needs-you-finished" className="min-w-0">
+              Finished: review the result · {done.length}
+            </SectionLabel>
+            <div className="ml-auto flex">{markAll.button}</div>
+          </div>
           <ul>{done.map((item) => <FinishedItem key={item.run_id} item={item} />)}</ul>
         </section>
       )}
+      {markAll.dialog}
     </div>
     </>
   )
