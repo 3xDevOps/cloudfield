@@ -414,6 +414,39 @@ recorded in your name. After the close the row becomes a strip with
 
 Any new turn clears the review, and a later success report asks again.
 
+#### Mark all complete
+
+**Mark all complete…** on the Finished: review header closes every one of
+your own sessions in that group at once, each the same as **Mark complete**
+on its page. It is on the group's header in the board's list and phone views,
+on the `Finished: review · N` sub-header at the top of Finished in the
+three-column board, and on **Finished: review the result** in Needs you,
+where it takes every workspace and exactly the sessions that group lists:
+not those you put off with **Review later**, nor one showing another row,
+such as a teammate's question. Teammates' sessions in the group are
+never included; the dialog counts them. The board shows it only while it
+is not filtered to another member.
+
+A session with a close warning is left out unless you check it: a kept
+checkout or a branch Cloudfield has not published, open subsessions, unread
+mail, or sessions waiting for it. An open pull request or unmerged commits
+are no warning here, as for **Mark complete**. The server checks each session
+again as it closes it, against what the dialog showed you; one that changed
+since, such as one that gained a warning, reported again, was paused or was
+reopened, is not closed, and the dialog lists it with the server's error
+under `Marked 44 complete. 2 were not closed:`. Each close returns before
+the session's end finishes; the result counts those still ending, as in
+`Marked 44 complete. 2 are still closing.`, and each session's page shows
+its end's progress and any error.
+
+From a shell, `cfd close --all-finished` lists the sessions it leaves out
+and asks `Close 46? [y/N]:` on a terminal; `--force` includes the warned
+ones. It exits 1 when any session was left out or not closed; when a call
+to the server fails, it lists the sessions whose close is not known and
+those not tried. A connector's
+`aether_mark_reviewed` takes `all: true`
+([connectors.md](connectors.md#writes)).
+
 ### Before a close
 
 Closing a session that others still depend on asks first. **Close session…**,

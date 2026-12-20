@@ -71,12 +71,16 @@ type closeSpec struct {
 	// reported marks the close an agent's report causes, which leaves the
 	// outcome unseen by the run's owner.
 	reported bool
-	// reportedOnly closes only a live run whose reported success awaits
-	// review, checked under the scheduler lock setReview takes.
-	reportedOnly bool
+	// awaiting, when set, closes only a live run whose review is one of
+	// these, checked under the scheduler lock setReview takes.
+	awaiting []domain.RunReview
 	// allowed, when set, is asked under the same lock, and its error
 	// refuses the close.
 	allowed func() error
+	// confirmed, when set, is Mark all complete's check, asked under the
+	// same lock with whether the run is paused; its error refuses the
+	// close.
+	confirmed func(paused bool) error
 	// note is written on the timeline of a live session this close ends,
 	// and of no other.
 	note string
