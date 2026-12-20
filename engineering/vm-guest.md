@@ -1451,9 +1451,11 @@ the helper. On every 5-second disk check it calls `DiskBudget` with the
 limit and what the session's disks take on the host. The helper notes each
 filesystem's free blocks (`statfs`) at the call. At once, then every
 250 ms, it counts what is left: the limit, less the server's figure, less
-what each filesystem grew since the call. It then sets each filesystem's
+what each filesystem grew since the call. It then sets each ext4 filesystem's
 `/sys/fs/ext4/<device>/reserved_clusters`, the blocks ext4 gives no writer,
-root included, so that the free space a writer finds is:
+root included, and an XFS checkout disk's reserved block pool
+(`XFS_IOC_SET_RESBLKS`), which XFS gives no writer either, so that the free
+space a writer finds is:
 
 | Filesystem | Free space |
 | --- | --- |
@@ -1492,8 +1494,15 @@ A mount sets the reserve back to its default, so the helper reads each
 reserve on every pass and writes only one that differs. A cold start
 begins again with no budget until the first call. A VM restored from a save
 keeps the helper's budget, and the first call after the wake starts a new
-count. A filesystem without the file, such as XFS, is left alone, though
-its growth still counts. A helper older than the call answers
+count. XFS has no reserve file and no blocks kept for root: its pool,
+which `statfs` counts as used, is set to the free blocks and the pool less
+what is left, never above those, as a larger request takes blocks freed
+later; the helper counts the blocks the pool holds as nobody's writes, and
+a lift or the 30-second expiry gives back the pool the filesystem had at
+its mount. Measured with 1 MiB writes, XFS stops a writer, root included,
+within a write of what is left, and a new file fails about 200 KiB before
+that, a working copy about 1 MiB before. Any other filesystem without the
+file is left alone, though its growth still counts. A helper older than the call answers
 `Unimplemented`: its session has no limit in the guest until its next cold
 start. `TestKVMDiskBudgetFailsWritesAndGivesThemBack` checks it on a real VM.
 

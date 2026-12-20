@@ -2969,9 +2969,13 @@ free is what is left of the limit:
   is a policy number, not a guard for the server: for VMs the server's own
   low-disk guard pauses a session that fills its disk; for containers
   nothing does.
+- A checkout disk on XFS, as a server with `mkfs.xfs` makes them, keeps
+  no share for root: root and other users stop at the same point. A new
+  file fails a little before a write to an existing one does, and a
+  [working copy](coordination.md#working-copies) about 1 MiB before.
 - Where the session's agent does not run as root, root in the session,
   such as a command run with `sudo` or nested Docker's daemon, can also
-  write the share ext4 keeps for root, 5% of each disk. Where the agent
+  write the share ext4 keeps for root, 5% of each ext4 disk. Where the agent
   runs as root, the other way round: a process of another user, such as a
   database in a container writing a volume, is refused that share's worth
   earlier.
