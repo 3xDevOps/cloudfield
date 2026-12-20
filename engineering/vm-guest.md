@@ -1488,7 +1488,12 @@ deleting, renaming, overwriting in place and truncating still work, and
 `df` shows what is left as available. The server's figure trails the
 guest by the writes still in its page cache and by the deletes discard has
 not yet reached the host, so what is left can be off by those until a later
-call. ext4 discards freed blocks at its next journal commit, 5 to 10
+call: a call gives a writer back what its page cache held, up to
+`vm.dirty_ratio` of the VM's memory. On XFS a call also gives back the
+blocks speculative preallocation reserved past a growing file's end,
+which the guest counts as used and the host only once written, so one
+large write can pass the limit by more than on ext4: a 1 GiB VM's XFS
+checkout took 665 MiB against its 512 MiB commit room. ext4 discards freed blocks at its next journal commit, 5 to 10
 seconds after a delete, and XFS at its next log push, 10 to 35 seconds
 after, measured on loop disks; so a pass that sees a filesystem free
 16 MiB or more since the last syncs it, off the pass and one sync at a

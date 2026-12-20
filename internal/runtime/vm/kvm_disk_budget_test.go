@@ -39,9 +39,10 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 	r := &Runtime{vms: h.e}
 	id := runtime.ID(idPrefix + key)
 	// run runs script in the guest for at most two minutes, the guest's own
-	// timeout one under the host's.
+	// timeout one under the host's, also from a cleanup, whose test's
+	// context has ended.
 	run := func(script string) (int, string, string, error) {
-		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 2*time.Minute)
 		defer cancel()
 		return h.e.exec(ctx, key, []string{"timeout", "110", "/bin/sh", "-c", script}, "/workspace")
 	}
@@ -130,23 +131,34 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 	// The checkout is XFS where the runner has mkfs.xfs, held by its
 	// reserved block pool, and ext4 elsewhere.
 	checkoutFS := sh("stat -f -c %T .")
-	const commitRoom = 512 << 20
-	if wrote := fill("fill"); wrote >= 1792<<20 || checkoutFS == "xfs" && (wrote > commitRoom+64<<20 || wrote < commitRoom/2) {
-		t.Errorf("the %s checkout took %d MiB past the limit; want about its 512 MiB commit room", checkoutFS, wrote>>20)
+	// A renewal gives a writer back what the host does not measure yet: the
+	// page cache's dirty data, up to vm.dirty_ratio's 20% of the VM's 1 GiB,
+	// and on XFS the blocks speculative preallocation reserved past the
+	// growing file's end. So the checkout passes its room by up to that.
+	const commitRoom, lag = 512 << 20, 256 << 20
+	if wrote := fill("fill"); wrote >= 1792<<20 || checkoutFS == "xfs" && (wrote > commitRoom+lag || wrote < commitRoom/2) {
+		t.Errorf("the %s checkout took %d MiB past the limit; want its 512 MiB commit room, and no more than %d MiB past it", checkoutFS, wrote>>20, lag>>20)
 	} else {
 		t.Logf("the %s checkout took %d MiB past the limit", checkoutFS, wrote>>20)
 	}
-	// A copy at the limit fails as any write does and leaves nothing; once
-	// files are deleted, it is made.
 	if checkoutFS == "xfs" {
-		if _, err = r.AddCopy(t.Context(), id, "full", ""); err == nil || !strings.Contains(err.Error(), "no space left on device") {
-			t.Errorf("a copy at the limit: %v; want no space left on device", err)
+		copyAtTheLimit(t, r, id, key, sh)
+	}
+	sh("rm -rf fill small /tmp/fill")
+	if checkoutFS == "xfs" {
+		// The guest's budget loop gives the room back within a renewal.
+		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(time.Second) {
+			if _, err = r.AddCopy(t.Context(), id, "full", ""); err == nil || time.Now().After(deadline) {
+				break
+			}
 		}
-		if left := sh("ls -A /workspace-copies 2>/dev/null || true"); strings.Contains(left, "full") {
-			t.Errorf("the refused copy left %q", left)
+		if err != nil {
+			t.Fatalf("a copy once files were deleted: %v", err)
+		}
+		if _, err = r.RemoveCopy(t.Context(), id, "full", true); err != nil {
+			t.Fatal(err)
 		}
 	}
-	sh("rm fill /tmp/fill")
 	// The next write needs its megabyte, and a new file's metadata, under
 	// the limit the host measures, which the guest's flush of the freed
 	// blocks makes true within seconds rather than at the filesystem's own
@@ -164,20 +176,6 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 		}
 	}
 	sh("head -c 1048576 /dev/zero > /tmp/again")
-	if checkoutFS == "xfs" {
-		// The guest's budget loop gives the room back within a renewal.
-		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(time.Second) {
-			if _, err = r.AddCopy(t.Context(), id, "full", ""); err == nil || time.Now().After(deadline) {
-				break
-			}
-		}
-		if err != nil {
-			t.Fatalf("a copy once files were deleted: %v", err)
-		}
-		if _, err = r.RemoveCopy(t.Context(), id, "full", false); err != nil {
-			t.Fatal(err)
-		}
-	}
 
 	// With /tmp full again and the budget told what the host then holds, a
 	// 64 MiB write is refused, and the lift alone lets it through.
@@ -199,4 +197,31 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	sh(more + " && rm /tmp/lifted /tmp/fill")
+}
+
+// copyAtTheLimit asks for a working copy of the session key's XFS checkout
+// once nothing more fits: it fails with the guest's no space left on device
+// and leaves nothing in the copies, in the copy being made or out of sight.
+// The checkout is first synced and renewed, so its budget no longer gives
+// back what the page cache held, then filled with empty files until one
+// cannot be made, which a copy's first folder needs too.
+func copyAtTheLimit(t *testing.T, r *Runtime, id runtime.ID, key string, sh func(string) string) {
+	t.Helper()
+	sh("sync")
+	time.Sleep(3 * time.Second)
+	sh("mkdir -p small && i=0; while : > small/$i 2>/dev/null; do i=$((i+1)); done; echo $i")
+	if _, err := r.AddCopy(t.Context(), id, "full", ""); err == nil || !strings.Contains(err.Error(), "no space left on device") {
+		t.Errorf("a copy at the limit: %v; want no space left on device", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	var out, errOut strings.Builder
+	disk := "/run/aether-guest/checkouts/" + key
+	code, err := r.vms.execAttached(ctx, key, runtime.AttachedExec{
+		Argv: []string{"timeout", "110", "/bin/sh", "-c", "find " + disk + "/copies " + disk + "/copying -mindepth 1 -maxdepth 2 2>/dev/null; true"},
+		User: "0:0", Stdout: &out, Stderr: &errOut,
+	})
+	if err != nil || code != 0 || strings.TrimSpace(out.String()) != "" {
+		t.Errorf("after the refused copy the checkout disk holds %q (exit %d, %v, %s); want nothing in copies/ or copying/", out.String(), code, err, errOut.String())
+	}
 }
