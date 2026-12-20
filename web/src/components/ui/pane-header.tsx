@@ -79,7 +79,7 @@ export function PaneHeader({
       </div>
       {viewSwitch && <div className="ml-2.5 flex shrink-0">{viewSwitch}</div>}
       {/* After the view switch, so a connection problem never moves it. */}
-      {stateLine && <div className="ml-1 flex min-w-0 shrink-[4] items-center text-ui-sm text-icon-faint">{stateLine}</div>}
+      {stateLine && <div className="ml-1 flex min-w-0 shrink-[4] grow items-center text-ui-sm text-icon-faint">{stateLine}</div>}
       {actions && (
         <div role="toolbar" aria-label={actionsLabel} className="ml-auto flex shrink-0 items-center gap-1.5">
           {actions}

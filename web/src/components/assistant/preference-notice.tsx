@@ -99,7 +99,7 @@ export function UsedPreferences({ action, items }: { action: AssistantAction; it
           {items.map((item, i) => (
             <li key={item.id || i} className="min-w-0 break-words">
               {item.text}
-              <span className="text-muted"> · {item.scope === 'workspace' ? 'This workspace' : 'All my workspaces'}</span>
+              <span className="text-muted"> / {item.scope === 'workspace' ? 'This workspace' : 'All my workspaces'}</span>
             </li>
           ))}
         </ul>

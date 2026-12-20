@@ -1,10 +1,9 @@
 import type { ReactNode } from 'react'
-import { cn } from '@/lib/utils'
 
-/** The frame a recommend, order or open screen sits in, beside the rule chip's. */
-export function ScreenCard({ kind, wide, children }: { kind: string; wide?: boolean; children: ReactNode }) {
+/** The card a recommend, order, open or memory screen sits in, on the answer's left edge as the rule chip is. */
+export function ScreenCard({ kind, children }: { kind: string; children: ReactNode }) {
   return (
-    <div data-slot="screen-card" data-kind={kind} className={cn(!wide && 'ml-6', 'flex min-w-0 flex-col gap-2 rounded-panel border border-seam bg-raised px-3 py-2.5 text-ui')}>
+    <div data-slot="screen-card" data-kind={kind} className="flex min-w-0 flex-col gap-2 rounded-card bg-canvas px-3 py-2.5 text-ui shadow-card forced-colors:outline-1 forced-colors:outline-solid">
       {children}
     </div>
   )

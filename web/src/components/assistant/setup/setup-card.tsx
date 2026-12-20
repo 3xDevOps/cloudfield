@@ -21,14 +21,14 @@ export function SetupCard({ form, onReview, onDone, onForm }: {
     setError(null)
     setupApi.save(form, 'kept').then((res) => {
       if (useStore.getState().identityKey !== identity) return
-      if (res.state === 'saved') onDone('Kept your current settings. Change them in Settings → Assistant → How I work.')
+      if (res.state === 'saved') onDone('Kept your current settings. Change them in Settings > Assistant > How I work.')
       else if (res.form) {
         onForm(res.form, res.state === 'conflict'
           ? `Saved on your other device at ${clockTime(res.record.changed_at)}: ${savedLine(res.form, res.form.prefill)}`
           : 'What your team allows here changed since this opened. Check the answers and save again.')
       }
     }, (err: unknown) => {
-      if (useStore.getState().identityKey === identity) setError(`Not saved · ${errorSentence(err)}. Nothing changed.`)
+      if (useStore.getState().identityKey === identity) setError(`Not saved: ${errorSentence(err)}. Nothing changed.`)
     }).finally(() => setBusy(false))
   }
   return (

@@ -68,7 +68,7 @@ export function SetupSlot({ hold }: { hold: boolean }) {
     if (armed && readError && !visit) {
       return (
         <p role="alert" className="mx-3 mt-3 shrink-0 text-ui-sm text-state-failed">
-          The setup questions did not load · {readError}{' '}
+          The setup questions did not load: {readError}{' '}
           <Button variant="link" size="sm" onClick={() => void loadSetup()}>Try again</Button>
         </p>
       )
@@ -80,7 +80,7 @@ export function SetupSlot({ hold }: { hold: boolean }) {
       <div className="mx-3 mt-3 flex flex-col gap-2 text-ui-sm">
         {first === 'failed' ? (
           <>
-            <p role="alert" className="text-state-failed">Not saved · {firstError}. Nothing changed.</p>
+            <p role="alert" className="text-state-failed">Not saved: {firstError}. Nothing changed.</p>
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="secondary" onClick={recordFirstShow}>Try again</Button>
               <Button size="sm" variant="secondary" onClick={dismissSetup}>Back to the conversation</Button>
@@ -88,7 +88,7 @@ export function SetupSlot({ hold }: { hold: boolean }) {
           </>
         ) : first === 'reading' && readError ? (
           <p role="alert" className="text-state-failed">
-            The setup questions did not load · {readError}{' '}
+            The setup questions did not load: {readError}{' '}
             <Button variant="link" size="sm" onClick={readFirstShow}>Try again</Button>
           </p>
         ) : (

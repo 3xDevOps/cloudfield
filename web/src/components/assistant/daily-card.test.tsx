@@ -145,7 +145,7 @@ describe('daily card', () => {
     const input = screen.getByRole('region', { name: /The whole change/ })
     expect(within(input).getByText('line 1')).toBeTruthy()
     expect(within(input).getByText('line 1000')).toBeTruthy()
-    expect(within(input).getByText(`+1000 −0 · 1001 lines · ${formatBytes(new TextEncoder().encode(text).length)}`)).toBeTruthy()
+    expect(within(input).getByText(`+1000 −0 / 1001 lines / ${formatBytes(new TextEncoder().encode(text).length)}`)).toBeTruthy()
     expect(input.querySelector('.bg-diff-add-bg')).not.toBeNull()
     // The buttons sit outside the box that scrolls.
     const scroller = input.querySelector('[data-slot="daily-input"]')!
@@ -388,7 +388,7 @@ describe('a daily card that no longer waits', () => {
   it('done card says where and when it ran', () => {
     const at = '2026-12-15T10:42:00Z'
     render(<DailyEndedCard card={card()} end={{ state: 'done', where: 'your phone', at, result: 'origin/cloudfield/fix-login-redirect is at 7c41e0d.' }} onDismiss={vi.fn()} />)
-    expect(screen.getByText(`Done on your phone · ${clockTime(at)}`)).toBeTruthy()
+    expect(screen.getByText(`Done on your phone at ${clockTime(at)}`)).toBeTruthy()
     expect(screen.getByText('origin/cloudfield/fix-login-redirect is at 7c41e0d.')).toBeTruthy()
     expect(screen.queryByText(asOf)).toBeNull()
   })

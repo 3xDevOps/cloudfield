@@ -509,18 +509,36 @@ From sign-in to a first session.
 
 Cloudfield's own chat helper: it reads sessions and acts for you, with your approval.
 
-- **Template:** a panel docked at the right of any page but a session, opened by **Assistant** in the sidebar or
-  `⌘⇧Space`. Its mark is lucide Sparkles ([status-identity.md](status-identity.md#the-assistant)).
-- **Header:** mark, "Assistant", state badge, Actions, Temporary chat, New conversation, Close. One notice line under
-  it; "+2" folds out the rest.
-- **Conversation:** your messages with where they came from ("from phone / 9:13"); a reads line ("Read 9 sessions /
-  0.4s") and action rows that fold open to input and result; the working pill with the real step.
-- **Cards:** an answer with numbered citations into sessions; launch approvals with a checkbox per launch, Decline all,
-  Approve 3 `⌘Enter`; an agent's question with the Assistant's pick; a session summary.
-- **Dock and composer:** one card at a time above the composer ("1 of 2", Later), its own approvals first. The composer
-  adds a context chip ("Page / Home") and a "Page shared" pill; Send becomes Queue and Stop during a turn.
-- **First open:** sign in an agent, then choose Ask before acting or Act without asking. **Dictation** lands its text in
-  the box with "From dictation / 0:12 / Undo" and never sends.
+- **Template:** an inset panel at the right of any page, 400px at first, 320 to 640px by its left edge; it floats over
+  a page that would keep under 560px and is a full-width sheet on a phone. **Assistant** in the sidebar or `⌘⇧Space`
+  opens it. Its mark is lucide Sparkles ([status-identity.md](status-identity.md#the-assistant)).
+- **Header:** the mark in a 20px tile, "Assistant", a [state badge](status-identity.md#state-badge) (Ready takes the
+  answered mark; Waiting for you whenever a card or request waits; folded under 340px of panel, 440px under a finger,
+  its word then in a tooltip), the agent's name beside it in `text-icon-faint`; the two take only the room the title
+  and buttons leave, the name truncating first. Then Actions, Temporary chat (pressed while on), New conversation, a
+  1px `--seam` divider and Close, so Close stands apart.
+- **Notices:** one [callout](surfaces.md#banners-and-callouts) per problem under the header: a refused or unreadable
+  conversation (failed), approvals held (Needs you), acting without asking (warning, with Change in Settings), expired
+  history (neutral). A stream that is not live is a 30px pill over the end of the conversation (Reconnecting…,
+  Offline. Retrying… with `WifiOff`).
+- **Conversation:** your messages and the Assistant's turns as a session's chat draws them. What it did follows its
+  turn as [cards](surfaces.md#cards): the status mark, the summary, the time; the state and who approved it in the
+  state's colour; then Open, Undo or Retry where they apply, and Details, a fold. Reads fold into one line ("Read 3
+  sessions / 1 failed"). Rules, memory, recommendations, orders and open buttons are cards on the answers' left edge;
+  prompts that wait or never reached the conversation are wells at its end.
+- **Dock and composer:** waiting approval cards and the Assistant's own requests stack above the composer, with a count
+  sentence over two or more ([chat.md](chat.md#the-dock)). The composer is one `rounded-composer` box on `shadow-card`,
+  ringed with focus as a [text field](forms.md) is (a 1px `--text` ring at `--field-focus-ring`):
+  [input chips](controls.md#input-chips) for what the message carries ("Page Home") and Inspect, the text box, then
+  Dictate, Stop during a turn, and Send, a 30px ink square named Queue during a turn. Temporary chat adds one line
+  under the box. A failed Assistant shows its callout with Retry where the composer was, under any waiting cards.
+- **First open:** "Set up the Assistant" over the agents as an [inset list](surfaces.md#inset-list) (logo in colour,
+  why it is not ready, Sign in). Once signed in, "How should your assistant act?" stands where the conversation will:
+  Ask before acting (ink, Recommended) and Act without asking, its warning on screen with `TriangleAlert`.
+- **Empty conversation:** the [empty state](surfaces.md#empty-states)'s circle with Sparkles, "What should I do?", one
+  line on what it asks before doing, the account check (a check for the same account, a warning for another), up to
+  four suggestion chips with an icon each, the page's own first (a chip fills the box and never sends), and the
+  shortcut in a keycap.
 
 ## Command palette and other overlays
 

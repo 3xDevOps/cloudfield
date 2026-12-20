@@ -30,7 +30,7 @@ describe('ScreenStep', () => {
   it('draws a replaced item in its new state', () => {
     const { rerender } = render(<ScreenStep screen={parked} />)
     rerender(<ScreenStep screen={{ ...parked, state: 'shown', rule_id: 'rul-1', rule: { words, enforcement: 'judged' } }} />)
-    expect(screen.getByText('Rule saved · I apply this myself and can miss it')).toBeTruthy()
+    expect(screen.getByText('Rule saved / I apply this myself and can miss it')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Save rule' })).toBeNull()
   })
 

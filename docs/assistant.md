@@ -1537,8 +1537,8 @@ most once.
 
 ### The queue
 
-A message sent while a turn runs is queued: the button reads **Queue**, and
-the message shows at the end of the conversation, numbered under **N queued,
+A message sent while a turn runs is queued: **Send** becomes **Queue** (its
+arrow turns into a list with a plus), and the message shows at the end of the conversation, numbered under **N queued,
 run after this turn**, until its turn starts. Queued messages run in that
 order, each when the turn before it ends.
 **Stop** cancels only the running turn; the next queued message then runs.

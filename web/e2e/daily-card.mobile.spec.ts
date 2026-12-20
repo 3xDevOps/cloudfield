@@ -61,7 +61,7 @@ test('a waiting daily card opens full height from Needs you, and Approve runs it
   await expect.poll(() => planted.confirmed).toEqual([{ confirmation_id: card.id, approve: true, daily_digest: `digest-${card.id}` }])
   planted.end(card, 'succeeded')
   const done = sheet.getByRole('group', { name: 'Resume session', exact: true })
-  await expect(done).toContainText(/Done · \S/)
+  await expect(done).toContainText(/Done at \S/)
   await expect(done.getByRole('region', { name: 'Before it ran' })).toContainText('A new sandbox starts on your account.')
   await expect(done.getByRole('button', { name: 'Open session' })).toBeVisible()
   await expect(waiting).toBeHidden()
@@ -82,7 +82,7 @@ test('Decline ends a waiting daily card and runs nothing', async ({ page, aether
   planted.end(card, 'declined')
   await expect(waiting).toBeHidden()
   await expect(sheet.getByRole('group', { name: /\. You declined$/ })).toBeVisible()
-  await expect(sheet.getByText(/^Done · /)).toBeHidden()
+  await expect(sheet.getByText(/^Done at /)).toBeHidden()
 })
 
 test('Ask again on an expired card asks in one tap, its button in reach', async ({ page, aether }) => {

@@ -91,7 +91,7 @@ export function stateLine(action: AssistantAction, background: boolean): string 
     action.approval === 'approved' ? 'approved by you'
       : action.approval === 'auto-approved' ? 'auto-approved'
         : action.approval?.startsWith('rule ') ? `approved by your rule ${action.approval.slice(5)}`.trim() : undefined,
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' / ')
 }
 
 export function useActionNames(): ActionNames {
@@ -183,7 +183,7 @@ export function ActionCard({ action }: { action: AssistantAction }) {
     return (
       <div data-slot="action-card" data-state={action.state} role="group" aria-label={`${summary}. ${state}`} className="flex min-w-0 items-start gap-2 px-3 text-ui-sm">
         <span className="flex h-5 shrink-0 items-center"><StatusMark tone={tone} /></span>
-        <p className="min-w-0 flex-1 break-words"><span className="text-text">{summary}</span><span className={toneClasses(tone).text}> · {state} below</span></p>
+        <p className="min-w-0 flex-1 break-words"><span className="text-text">{summary}</span><span className="text-icon-faint"> / </span><span className={toneClasses(tone).text}>{state} below</span></p>
       </div>
     )
   }
@@ -199,12 +199,12 @@ export function ActionCard({ action }: { action: AssistantAction }) {
       data-state={action.state}
       role="group"
       aria-label={`${summary}. ${state}`}
-      className="flex min-w-0 flex-col gap-1.5 rounded-panel border border-seam bg-raised px-3 py-2.5 text-ui"
+      className="flex min-w-0 flex-col gap-1.5 rounded-card bg-canvas px-3 py-2.5 text-ui shadow-card forced-colors:outline-1 forced-colors:outline-solid"
     >
       <div className="flex min-w-0 items-start gap-2">
         <span className="flex h-5 shrink-0 items-center"><StatusMark tone={tone} /></span>
         <p className="min-w-0 flex-1 font-medium break-words">{summary}</p>
-        <span className="flex h-5 shrink-0 items-center text-ui-sm text-muted tabular-nums"><RelativeTime at={action.at} /></span>
+        <span className="flex h-5 shrink-0 items-center text-ui-sm text-icon-faint tabular-nums"><RelativeTime at={action.at} /></span>
       </div>
       <p className={cn('pl-5 text-ui-sm', toneClasses(tone).text)}>{state}</p>
       {facts && <p className="pl-5 text-ui-sm break-words text-muted">{facts}</p>}
@@ -233,6 +233,7 @@ export function ActionCard({ action }: { action: AssistantAction }) {
           </Button>
         )}
         <Button variant="quiet" size="sm" aria-expanded={details} onClick={() => setRow(assistantSessionID, action.id, !details)}>
+          <ChevronRight aria-hidden className={cn('size-3.5 transition-transform duration-200 ease-standard motion-reduce:transition-none', details && 'rotate-90')} />
           {details ? 'Hide details' : 'Details'}
         </Button>
       </div>
@@ -294,9 +295,9 @@ export function ReadsLine({ id, actions }: { id: string; actions: AssistantActio
         <span className="flex w-5 shrink-0 justify-center"><StatusMark tone={failed ? 'failed' : running ? 'working' : 'neutral'} /></span>
         <span className="min-w-0 flex-1 break-words">
           {readSummary(actions)}
-          {failed > 0 && <span className="text-state-failed"> · {failed} failed</span>}
+          {failed > 0 && <>{' / '}<span className="text-state-failed">{failed} failed</span></>}
         </span>
-        <ChevronRight aria-hidden className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
+        <ChevronRight aria-hidden className={cn('size-3.5 text-icon-faint transition-transform duration-200 ease-standard motion-reduce:transition-none', open && 'rotate-90')} />
       </Button>
       {open && (
         <ul className="flex min-w-0 flex-col gap-1 pb-1 pl-5">
@@ -308,7 +309,7 @@ export function ReadsLine({ id, actions }: { id: string; actions: AssistantActio
 }
 
 function ReadEntry({ action }: { action: AssistantAction }) {
-  const params = paramRows(action.input).map(([key, value]) => `${key} ${value}`).join(' · ')
+  const params = paramRows(action.input).map(([key, value]) => `${key} ${value}`).join(', ')
   return (
     <li className="flex min-w-0 flex-col gap-1">
       <WholeItem seq={action.seq} />

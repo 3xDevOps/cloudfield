@@ -5,6 +5,7 @@ import { AssistantSheet } from '@/components/assistant/suggestion'
 import { decisionGroupOf, decisionGroups } from '@/components/focus/decisions'
 import { OpenDecision } from '@/components/focus/group'
 import { ChevronRight } from '@/components/icons'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import type { SessionScreen } from '@/lib/session-types'
 import { useAttention } from '@/routes/needs-you/attention'
@@ -45,8 +46,8 @@ export function OrderList({ screen }: { screen: SessionScreen }) {
       show(ids[index + by] ?? null)
     }
     return (
-      <ScreenCard kind="order" wide>
-        <p role="status" className="text-ui-sm text-muted tabular-nums">{fresh > 0 ? `${left} left · ${fresh} new` : `${left} left`}</p>
+      <ScreenCard kind="order">
+        <p role="status" className="text-ui-sm text-muted tabular-nums">{fresh > 0 ? `${left} left / ${fresh} new` : `${left} left`}</p>
         {group
           ? <OpenDecision group={group} questionID={at} stepped onBack={() => show(null)} onOpen={show} showing={(id) => id === shown.current} surface="assistant"
               onHistory={() => {
@@ -77,7 +78,8 @@ export function OrderList({ screen }: { screen: SessionScreen }) {
                 </Button>
               : <p className="flex min-h-11 items-center gap-2 py-1.5 break-words text-muted">
                   <span className="tabular-nums">{`${i + 1}.`}</span>
-                  <span className="min-w-0 flex-1">{screen.lines?.[i]} <span className="text-ui-sm">· Answered</span></span>
+                  <span className="min-w-0 flex-1">{screen.lines?.[i]}</span>
+                  <Badge>Answered</Badge>
                 </p>}
           </li>
         ))}

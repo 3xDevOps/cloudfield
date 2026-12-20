@@ -113,7 +113,7 @@ export function RuleChip({ screen }: { screen: SessionScreen }) {
   const nearest = enforced ? undefined : screen.rule?.sentence
   return (
     <Chip state="saved">
-      <p className="font-medium">{enforced ? 'Rule saved · Enforced' : 'Rule saved · I apply this myself and can miss it'}</p>
+      <p className="font-medium">{enforced ? 'Rule saved / Enforced' : 'Rule saved / I apply this myself and can miss it'}</p>
       {quote}
       {enforced && rule.sentence && <p className="text-ui-sm break-words text-muted"><RuleSentence text={rule.sentence} /></p>}
       {nearest && <p className="text-ui-sm break-words text-text">Enforce instead: <RuleSentence text={nearest} /></p>}
@@ -141,7 +141,7 @@ export function RuleChip({ screen }: { screen: SessionScreen }) {
 
 function Chip({ state, children }: { state: string; children: ReactNode }) {
   return (
-    <div data-slot="rule-chip" data-state={state} className="ml-6 flex min-w-0 flex-col gap-1.5 rounded-panel border border-seam bg-raised px-3 py-2.5 text-ui">
+    <div data-slot="rule-chip" data-state={state} className="flex min-w-0 flex-col gap-1.5 rounded-card bg-canvas px-3 py-2.5 text-ui shadow-card forced-colors:outline-1 forced-colors:outline-solid">
       {children}
     </div>
   )

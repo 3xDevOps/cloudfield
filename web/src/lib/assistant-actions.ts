@@ -657,7 +657,7 @@ export function launchLine(action: AssistantAction, names: ActionNames): string 
     accountWords(record(launch.account), names),
     Object.keys(requested).length > 0 && `fell back from ${accountWords(requested, names)}`,
     fallbackWords(record(launch.fallback), names),
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' / ')
 }
 
 /** A receipt's account: `access` is own, shared (with the member) or other (a teammate's run on their own account). */
@@ -688,7 +688,7 @@ function askedLaunch(action: AssistantAction, result: Record<string, unknown>, n
     harness && [names.agent(harness) ?? harness, text(input.model)].filter(Boolean).join(' '),
     account && (sharer ? `${sharer}'s account, shared` : 'your account'),
     input.no_fallback === true ? 'no fallback' : undefined,
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' / ')
 }
 
 export function watchLine(action: AssistantAction): string | undefined {
@@ -701,6 +701,6 @@ export function watchLine(action: AssistantAction): string | undefined {
     ? deliveries.map((d) => [text(record(d).channel), text(record(d).status)?.replace(/_/g, ' ')].filter(Boolean).join(' ')).filter(Boolean)
     : []
   const line = [text(watch.state), conditions.length > 0 && `on ${conditions.join(', ').replace(/_/g, ' ')}`, last.length > 0 && `last notice: ${last.join(', ')}`]
-    .filter(Boolean).join(' · ')
+    .filter(Boolean).join(' / ')
   return line || undefined
 }
