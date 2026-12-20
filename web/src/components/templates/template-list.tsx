@@ -51,7 +51,7 @@ function CardSchedule({ schedule }: { schedule: Schedule }) {
   const { rule, fire } = scheduleWords(schedule, true)
   return (
     <span className="flex min-w-0">
-      {fire && <span className="shrink-0">{fire} /&nbsp;</span>}
+      {fire && <span className="max-w-full shrink-0 truncate">{fire} /&nbsp;</span>}
       <span className="min-w-0 truncate">{rule}</span>
     </span>
   )

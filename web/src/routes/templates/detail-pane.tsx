@@ -99,7 +99,7 @@ export function DetailPane({
             <FillProgress template={template} typed={typed} />
           </div>
           <PromptFill template={template} typed={typed} onValue={onValue} onHint={setHint} onComplete={() => runIfReady(primary)} />
-          <PromptFooter template={template} typed={typed} hint={hint} primary={primary} className="sticky bottom-0 -mt-2 bg-soft" />
+          <PromptFooter template={template} typed={typed} hint={hint} primary={primary} className="sticky bottom-0 -mx-3 border-t border-seam bg-soft px-3" />
         </div>
         <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2 text-ui text-text">
           <dt className={term}>Model</dt>
