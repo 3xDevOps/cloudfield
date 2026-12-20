@@ -107,8 +107,8 @@ func recordState(rec *slotRecord, req *guestpb.StartHelperRequest) error {
 		// no part beneath the private directory but its last.
 		case !viewPath(at) || slices.Contains(rec.Private, at) || !slices.Contains(rec.Private, filepath.Dir(at)):
 			return fmt.Errorf("%w: %q, where %q is shown, is not directly beneath a private directory of the helper", errInvalid, at, dir)
-		case slices.ContainsFunc(rec.Shown, func(o slotShown) bool { return o.At == at || beneath(dir, o.Dir) || beneath(o.Dir, dir) }):
-			return fmt.Errorf("%w: shown directory %q, or %q where it is shown, is named twice or lies in another", errInvalid, dir, at)
+		case slices.ContainsFunc(rec.Shown, func(o slotShown) bool { return overlaps(at)(o.At) || overlaps(dir)(o.Dir) }):
+			return fmt.Errorf("%w: shown directory %q, or %q where it is shown, is, holds or lies in another's", errInvalid, dir, at)
 		}
 		rec.Shown = append(rec.Shown, slotShown{Dir: dir, At: at})
 	}

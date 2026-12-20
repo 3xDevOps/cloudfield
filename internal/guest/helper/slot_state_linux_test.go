@@ -202,6 +202,16 @@ func TestStartHelperRefusesStateOutsideWhatItNames(t *testing.T) {
 			shows("/home/dev/.agent/kept", "/home/dev/.agent/state/talks")(r)
 			shows("/home/dev/.agent/kept/sub", "/home/dev/.agent/state/sub")(r)
 		},
+		"a directory shown inside where another is shown": func(r *guestpb.StartHelperRequest) {
+			r.Private = append(r.Private, "/home/dev/.agent/state/talks/own")
+			shows("/home/dev/.agent/kept", "/home/dev/.agent/state/talks")(r)
+			shows("/home/dev/.agent/more", "/home/dev/.agent/state/talks/own/more")(r)
+		},
+		"a directory shown over where another is shown": func(r *guestpb.StartHelperRequest) {
+			r.Private = append(r.Private, "/home/dev/.agent/state/talks/own")
+			shows("/home/dev/.agent/more", "/home/dev/.agent/state/talks/own/more")(r)
+			shows("/home/dev/.agent/kept", "/home/dev/.agent/state/talks")(r)
+		},
 		"a shown directory without a layer at all": func(r *guestpb.StartHelperRequest) {
 			r.Overlay, r.Through = nil, nil
 			shows("/home/dev/.agent/kept", "/home/dev/.agent/state/talks")(r)
@@ -448,16 +458,15 @@ func TestAShownDirectoryIsReachedByNoLink(t *testing.T) {
 			_ = unix.Close(fd)
 			t.Errorf("%s: %v", name, err)
 		}
-		// The same in the VM's own directory refuses the start before
-		// anything of the helper is recorded.
-		rec := slotRecord{Overlay: []string{own}, Shown: []slotShown{{Dir: filepath.Join(own, rel)}}}
-		if err := checkSlot(rec); !errors.Is(err, errInvalid) {
+		// The same in the VM's own directory refuses a start, which asks
+		// before anything of the helper is recorded.
+		err := checkShown(slotRecord{Overlay: []string{own}}, filepath.Join(own, rel))
+		if !errors.Is(err, errInvalid) || !strings.Contains(err.Error(), "is reached through a link or is no directory") {
 			t.Errorf("a start shown %s: %v", name, err)
 		}
 	}
 	for _, rel := range []string{".agent/kept", ".agent/absent", "absent/kept"} {
-		rec := slotRecord{Overlay: []string{own}, Shown: []slotShown{{Dir: filepath.Join(own, rel)}}}
-		if err := checkSlot(rec); err != nil {
+		if err := checkShown(slotRecord{Overlay: []string{own}}, filepath.Join(own, rel)); err != nil {
 			t.Errorf("a start shown %s, which no link leads to: %v", rel, err)
 		}
 	}
