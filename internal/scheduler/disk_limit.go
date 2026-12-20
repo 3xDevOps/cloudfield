@@ -25,6 +25,15 @@ const cacheTrimKeep = 8 << 30
 // carries it again.
 const diskShownStep = 1 << 30
 
+// A VM sandbox measured diskOverrunFloor or a diskOverrunShare'th of its
+// bound past its bound, whichever is more, and still growing has something
+// in it that ignores the limit: past what the commit room of each checkout,
+// the disks' root shares and the page cache's lag let a session write.
+const (
+	diskOverrunShare = 4
+	diskOverrunFloor = 4 << 30
+)
+
 const (
 	// diskBudgetCall bounds one call that tells a guest its disk budget, a
 	// local call that answers at once.
@@ -38,6 +47,10 @@ const (
 	diskSizeNote    = "This session's sandbox holds %s of its %s disk limit: %s. Delete what the work no longer needs."
 	diskFullNote    = "This session's sandbox is at its %s disk limit: %s. Writes fail with \"No space left on device\" until files are deleted. The session keeps running."
 	diskAllowedNote = "This session's sandbox started at %s, over its %s disk limit: %s. It may keep that size; writes fail once it grows."
+	diskOverrunNote = "Paused this session: its sandbox holds %s, past its %s disk limit by more than %s, and was still growing. Writes should have failed at the limit, so something in the sandbox ignores it. Nothing was removed. Resume the session and delete files to bring it under the limit."
+	// diskOverrunReason is the reason of a session diskOverrunNote paused,
+	// until a person resumes it.
+	diskOverrunReason = domain.DiskLimitReasonPrefix + "paused at %s, more than %s past its %s limit and still growing; resume it and delete files"
 )
 
 // diskMeasure is the guard's last counted measure of a sandbox: its parts,
@@ -132,12 +145,13 @@ func (s *Scheduler) limitDisks(ctx context.Context) *sync.WaitGroup {
 	}
 	s.vmDiskErr = ""
 	budgets, hasBudgets := s.cfg.Runtime.(runtime.DiskBudgetRuntime)
+	vms, isVM := s.cfg.Runtime.(runtime.DiskUseRuntime)
 	type judged struct {
-		e              *supervised
-		cid            runtime.ID
-		notice, action string
-		shown, push    bool
-		bound, used    int64
+		e                    *supervised
+		cid                  runtime.ID
+		notice, action       string
+		shown, push, overrun bool
+		bound, used          int64
 	}
 	var acts []judged
 	s.mu.Lock()
@@ -152,11 +166,16 @@ func (s *Scheduler) limitDisks(ctx context.Context) *sync.WaitGroup {
 		if !measured || at.Before(e.disk.since) {
 			continue
 		}
+		last := e.disk.parts.Own()
+		if e.disk.at.IsZero() {
+			last = p.Own()
+		}
 		notice, action, shown := s.judgeDiskLocked(e, p, at, hasBudgets)
+		overrun := isVM && s.overrunLocked(e, last, p.Own())
 		// With no limit only a budget a guest still holds is lifted.
 		push := hasBudgets && e.asleepSince.IsZero() && !e.paused && (s.diskLimit() > 0 || e.diskEnforced)
-		if notice != "" || shown || push {
-			acts = append(acts, judged{e, e.containerID, notice, action, shown, push, s.diskBoundLocked(e), p.Own()})
+		if notice != "" || shown || push || overrun {
+			acts = append(acts, judged{e, e.containerID, notice, action, shown, push, overrun, s.diskBoundLocked(e), p.Own()})
 		}
 	}
 	s.mu.Unlock()
@@ -178,8 +197,53 @@ func (s *Scheduler) limitDisks(ctx context.Context) *sync.WaitGroup {
 		if a.notice != "" {
 			s.noticeDisk(ctx, a.e, a.notice, a.action)
 		}
+		if a.overrun {
+			s.holdOverrun(ctx, vms, a.e, a.cid, a.used, a.bound)
+		}
 	}
 	return &told
+}
+
+// overrunLocked records e's sandbox, which held last at the previous
+// measure and holds total now, and reports whether it grew vmDiskGrowth
+// since it was first measured past its bound's margin while it ran: its
+// writes should have failed at the bound. A sleep, or the end of a pause,
+// starts the count again. The caller holds s.mu.
+func (s *Scheduler) overrunLocked(e *supervised, last, total int64) bool {
+	bound := s.diskBoundLocked(e)
+	if bound == 0 || e.paused || !e.asleepSince.IsZero() || total < bound+max(bound/diskOverrunShare, diskOverrunFloor) {
+		e.diskOverrunFrom = 0
+		return false
+	}
+	if e.diskOverrunFrom == 0 {
+		e.diskOverrunFrom = last
+	}
+	return total-e.diskOverrunFrom >= vmDiskGrowth
+}
+
+// holdOverrun pauses e's session, whose sandbox cid holds total, far past
+// its bound and still growing, and stops its VM, as the low-disk hold does,
+// and puts it before its owner until a person resumes it. Nothing is
+// removed.
+func (s *Scheduler) holdOverrun(ctx context.Context, vms runtime.DiskUseRuntime, e *supervised, cid runtime.ID, total, bound int64) {
+	if err := s.Pause(ctx, e.runID, ""); err != nil {
+		slog.Warn("scheduler: disk guard: pause a session far past its disk limit", "run", e.runID, "error", err)
+		return
+	}
+	if err := vms.HoldDisks(ctx, cid); err != nil {
+		slog.Warn("scheduler: disk guard: stop the VM of a session far past its disk limit", "run", e.runID, "error", err)
+	}
+	margin := protocol.DiskSize(max(bound/diskOverrunShare, diskOverrunFloor))
+	s.publishTimeline(ctx, e.workspaceID, e.runID, "", events.TimelineNote, fmt.Sprintf(diskOverrunNote, protocol.DiskSize(total), protocol.DiskSize(bound), margin))
+	logDiskAction(e.runID, "pause")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.runs[e.runID] != e {
+		return
+	}
+	if err := s.transitionLocked(ctx, e.runID, e.workspaceID, e.status, domain.RunNeedsAttention, fmt.Sprintf(diskOverrunReason, protocol.DiskSize(total), margin, protocol.DiskSize(bound)), ""); err != nil {
+		slog.Warn("scheduler: disk guard: show that a session far past its disk limit was paused", "run", e.runID, "error", err)
+	}
 }
 
 // pushDiskBudget tells e's sandbox cid its bound and what it holds, unless

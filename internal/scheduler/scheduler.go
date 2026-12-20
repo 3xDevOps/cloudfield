@@ -1113,19 +1113,23 @@ type supervised struct {
 	// percent again. diskAllowance is the size of a sandbox already over
 	// the limit at its first measure after its start, which it may keep;
 	// diskAdopted marks a sandbox this server did not start, which gets no
-	// new one. diskBudgetMu orders the disk budgets told the sandbox's
+	// new one. diskOverrunFrom is the size the sandbox had when it was
+	// first measured past its bound's margin, until a sleep or the end of a
+	// pause.
+	// diskBudgetMu orders the disk budgets told the sandbox's
 	// guest and an end's lift of them. diskTold is set once its guest
 	// answered one, diskEnforced while it holds the last, and diskBudgetErr
 	// is why it did not take the last, empty once one landed.
-	disk          diskMeasure
-	diskAdopted   bool
-	diskNoticed   bool
-	diskFull      bool
-	diskAllowance int64
-	diskBudgetMu  sync.Mutex
-	diskTold      bool
-	diskEnforced  bool
-	diskBudgetErr string
+	disk            diskMeasure
+	diskAdopted     bool
+	diskNoticed     bool
+	diskFull        bool
+	diskAllowance   int64
+	diskOverrunFrom int64
+	diskBudgetMu    sync.Mutex
+	diskTold        bool
+	diskEnforced    bool
+	diskBudgetErr   string
 	// browserLeft marks a browser companion a sleep could not remove,
 	// which the next Browser call removes before it acts.
 	browserLeft bool

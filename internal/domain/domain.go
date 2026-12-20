@@ -204,8 +204,9 @@ const (
 	WaitBrokenReasonPrefix   = "wait broken: "
 )
 
-// DiskLimitReasonPrefix starts the reason of a session whose sandbox an
-// older server removed at its disk limit.
+// DiskLimitReasonPrefix starts the reason of a session a person must act on
+// for its disk limit: its sandbox grew far past it and was paused, or an
+// older server removed it at the limit.
 const DiskLimitReasonPrefix = "disk limit: "
 
 // AgentNotRunningReasonPrefix starts the reason of a Standard session whose

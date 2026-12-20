@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
@@ -1017,6 +1018,13 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 	entry.resuming = acp
 	s.mu.Unlock()
 	s.setPaused(entry, false)
+	s.mu.Lock()
+	if strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) {
+		if err := s.endServerReasonLocked(ctx, entry); err != nil {
+			slog.Warn("scheduler: take a resumed session off its disk limit's reason", "run", run, "error", err)
+		}
+	}
+	s.mu.Unlock()
 	s.helperEndsDue(ctx, run)
 	terminalsErr := s.RecoverDevelopmentTerminals(ctx, run)
 	var packErr error
@@ -1050,7 +1058,7 @@ func (s *Scheduler) setPaused(entry *supervised, paused bool) {
 	if !paused {
 		entry.personPaused, entry.pausing = false, false
 		entry.quietFrom = time.Now().UTC()
-		entry.diskHeld = false
+		entry.diskHeld, entry.diskOverrunFrom = false, 0
 		// The resume retries the wake its mail is owed.
 		entry.parkedSince, entry.owedWake = entry.quietFrom, ""
 	}
