@@ -73,9 +73,9 @@ workspaces, the palette and `G` then `L`.
 - **Waiting launches** sit first, as a card of rows: an hourglass (a crossed circle once the launch ended), the task in
   `text-ui` 500 over "Waiting for room on the server / asked 3m ago / gives up in 2h", the server's refusal in at most
   two `text-muted` lines, and Cancel launch.
-- **Table** ([surfaces.md](surfaces.md#tables)): Session, Owner, Status, Changed. Session is the title over the agent's
-  muted logo with the agent and model, the branch in code (selectable) and what the session does now, with Resume at
-  its trailing end where the session can resume. Owner is the 20px avatar and the name; no row carries a stripe in the
+- **Table** ([surfaces.md](surfaces.md#tables)): Session, Owner, Status, Changed. Session is the title (two lines at
+  most) over the agent's muted logo with the agent and model and the branch in code (selectable), then what the session
+  does now in full, wrapped, with Resume at its trailing end where the session can resume. Owner is the 20px avatar and the name; no row carries a stripe in the
   owner's colour. Status is the [state badge](status-identity.md#state-badge), then the peach request count that opens
   the session while requests wait. Changed is the relative time, the exact time in its tooltip. The row opens its
   session. Subsessions list under their parent, folded by the chevron before its title, with the tree lines in the
@@ -83,7 +83,7 @@ workspaces, the palette and `G` then `L`.
   under the title.
 - **States:** loading shows three skeleton rows after 200ms; with the server out of reach, a failed callout says
   "Cannot reach the server. Retrying.", or gives the token error word for word once nothing retries. Nothing yet is a
-  framed [empty state](surfaces.md#empty-states), "No sessions yet", with New session. "Show older (12)" follows the
+  framed [empty state](surfaces.md#empty-states), "No sessions yet". "Show older (12)" follows the
   table while older sessions are unread.
 
 ## Needs you
@@ -531,7 +531,8 @@ Who is on the server and what each may do; invitations; workspaces.
   confirms the form, and the budget dialog opens on the current budget with Clear budget at the footer's leading end.
   Add GitHub repository and Import repository are 640px: what was chosen or found sits in a well of label and value
   rows, Advanced folds under the choice, the source's authentication is a segmented control, a deploy key is a code
-  well with Copy, and a failure or an unconfirmed result is a callout with the server's words.
+  well with Copy, and a failure or an unconfirmed result is a callout with the server's words. Help past one line
+  folds under How it works.
 
 ## Linear
 
@@ -542,7 +543,7 @@ The open Linear issues assigned to you, each a session away. The tab shows while
 - **Table:** the head counts the issues ("3 open issues"), then Status, Team and Updated. A 44px row holds the
   identifier in `text-muted` and the title, Linear's own status glyph and name in a neutral tag (never a session
   state's colour), the team key, the compact age, then Start session, or Open session with the still Working mark while
-  a linked session is live, and Open in Linear. Under 52rem of table a row wraps.
+  a linked session is live, and Open in Linear. Under 52rem of table a row wraps, and so does its title.
 - **States:** loading shows skeleton rows after 200ms, and the rows on screen stay while a search reads. A search or
   team that matches nothing says "No issues match" with Clear filters; no issue at all says "No open issues". Without
   a key a needs-you callout says "Linear is not connected" and "Save a personal API key in Settings > Connections >

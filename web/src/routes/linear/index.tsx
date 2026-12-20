@@ -28,7 +28,8 @@ const searchDelay = 250
 /** Issue, status, team, updated and actions; a table narrower than 52rem wraps each row, its cells on lines under the title. */
 const columns = '@min-[52rem]:grid @min-[52rem]:grid-cols-[minmax(190px,1fr)_120px_48px_48px_256px] @min-[52rem]:items-center @min-[52rem]:gap-x-2.5'
 
-type Read = { issues: LinearIssue[] } | { error: string } | null
+/** `filtered`: this read had a search or team, so clearing them cannot say "No open issues" before the new read answers. */
+type Read = { issues: LinearIssue[]; filtered: boolean } | { error: string } | null
 
 function Status({ issue }: { issue: LinearIssue }) {
   return (
@@ -115,7 +116,7 @@ function LinearPage({ client }: RouteProps & { client: Api }) {
     client
       .linearIssues({ ...(team !== allTeams ? { team } : {}), ...(query ? { query } : {}) })
       .then(
-        (issues) => { if (live) setRead({ issues }) },
+        (issues) => { if (live) setRead({ issues, filtered: query !== '' || team !== allTeams }) },
         (err: unknown) => { if (live) setRead({ error: message(err) }) },
       )
     return () => { live = false }
@@ -123,10 +124,10 @@ function LinearPage({ client }: RouteProps & { client: Api }) {
 
   const noKey = status?.connected === false && !status.error
   const refused = status?.refused === true
-  const issues = read && 'issues' in read ? read.issues : null
+  const listed = read && 'issues' in read ? read : null
+  const issues = listed?.issues ?? null
   const loading = useDelayed(read === null)
   const filters = !noKey && !(refused && issues === null)
-  const filtered = query !== '' || team !== allTeams
   const retry = () => { setAttempt((n) => n + 1); void loadLinear(useStore, client) }
   const clearFilters = () => { setTyped(''); setQuery(''); setTeam(allTeams) }
 
@@ -183,7 +184,7 @@ function LinearPage({ client }: RouteProps & { client: Api }) {
                     <li key={issue.identifier} className={cn(columns, 'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 py-2.5 pr-2.5 pl-3.5 transition-colors hover:bg-hover motion-reduce:transition-none @min-[52rem]:min-h-11 @min-[52rem]:py-1.5')}>
                       <span className="flex min-w-0 flex-[1_1_100%] items-baseline gap-2 @min-[52rem]:flex-auto">
                         <span className="shrink-0 text-ui-sm text-muted tabular-nums">{issue.identifier}</span>
-                        <span className="min-w-0 truncate text-ui font-medium text-text" title={issue.title}>{issue.title}</span>
+                        <span className="min-w-0 text-ui font-medium break-words text-text @min-[52rem]:truncate" title={issue.title}>{issue.title}</span>
                       </span>
                       <span className="flex min-w-0"><Status issue={issue} /></span>
                       <span className="truncate text-ui-sm text-muted" title={issue.team?.name}>{issue.team?.key}</span>
@@ -193,7 +194,7 @@ function LinearPage({ client }: RouteProps & { client: Api }) {
                   ))}
                 </ul>
               )}
-              {issues?.length === 0 && (filtered ? (
+              {issues?.length === 0 && (listed?.filtered ? (
                 <EmptyState title="No issues match" action={<Button size="sm" variant="quiet" onClick={clearFilters}>Clear filters</Button>} className="py-10" />
               ) : (
                 <EmptyState icon={<Linear />} title="No open issues" className="py-10">Issues assigned to you in Linear show here.</EmptyState>

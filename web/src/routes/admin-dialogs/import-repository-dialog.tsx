@@ -4,6 +4,7 @@ import { Download } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { CodeBlock } from '@/components/ui/code'
+import { HowItWorks } from '@/components/ui/collapsible'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { FormField } from '@/components/ui/form-field'
@@ -102,20 +103,30 @@ export function ImportRepositoryDialog({ client, onClose, onImported }: { client
           <FormField label="Workspace name"><Input value={name} onChange={(event) => setName(event.target.value)} required /></FormField>
           <FormField label="Source URL"><Input className="font-code placeholder:font-sans" value={source} onChange={(event) => setSource(event.target.value)} placeholder="https://github.com/upstream/repository.git" required /></FormField>
           <FormField label="Source / base branch"><Input className="font-code" value={base} onChange={(event) => setBase(event.target.value)} required /></FormField>
-          <FormField
-            label="Checkout Origin"
-            optional
-            help="Use credential-free URLs. Origin is a separate checkout push destination, never inferred from the read-only source. Publishing requires your own native Git/gh credentials and upstream permission; a deploy key here grants read access only. Use a writable fork or leave Origin blank."
-          >
-            <Input className="font-code placeholder:font-sans" value={origin} onChange={(event) => setOrigin(event.target.value)} placeholder="Leave blank for no push destination" />
-          </FormField>
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <FormField label="Checkout Origin" optional help="Use a credential-free URL you can push to, such as a writable fork, or leave it blank.">
+              <Input className="font-code placeholder:font-sans" value={origin} onChange={(event) => setOrigin(event.target.value)} placeholder="Leave blank for no push destination" />
+            </FormField>
+            <HowItWorks>
+              <p>Origin is a separate checkout push destination, never inferred from the read-only source.</p>
+              <p>Publishing requires your own native Git/gh credentials and upstream permission; a deploy key here grants read access only.</p>
+            </HowItWorks>
+          </div>
           <div className="flex min-w-0 flex-col gap-1.5">
             <Label id="import-auth">Source authentication</Label>
             <RadioPills aria-labelledby="import-auth" value={auth} onValueChange={(value) => setAuth(value as WorkspaceMirrorAuth)}>
               <RadioPillsItem value="public">Public HTTPS</RadioPillsItem>
               <RadioPillsItem value="deploy-key">Read-only deploy key</RadioPillsItem>
             </RadioPills>
-            {auth === 'deploy-key' && <p className="text-ui-sm text-muted">Use GitHub HTTPS or a generic ssh:// source. Import generates a public deploy key without fetching. A repository administrator must install it read-only at the source, then choose Fetch branch and review the commit. Generic SSH requires known_hosts verified with the host administrator, not a blindly trusted scan. Do not reconfigure after installing the key: reconfiguration rotates it.</p>}
+            {auth === 'deploy-key' && <>
+              <p className="text-ui-sm text-muted">A repository administrator must install the generated key read-only at the source.</p>
+              <HowItWorks>
+                <p>Use GitHub HTTPS or a generic ssh:// source. Import generates a public deploy key without fetching.</p>
+                <p>Once the key is installed, choose Fetch branch and review the commit.</p>
+                <p>Generic SSH requires known_hosts verified with the host administrator, not a blindly trusted scan.</p>
+                <p>Do not reconfigure after installing the key: reconfiguration rotates it.</p>
+              </HowItWorks>
+            </>}
           </div>
           {auth === 'deploy-key' && (
             <FormField label="Pinned known_hosts (required for generic SSH)">

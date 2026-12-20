@@ -71,12 +71,7 @@ export function RunList({ runs, empty }: { runs: RunRow[]; empty: string }) {
       )
     }
     return hydrated ? (
-      <EmptyState
-        framed
-        icon={<LayoutGrid />}
-        title={empty}
-        action={<Button size="sm" variant="secondary" onClick={() => useStore.getState().openPaletteDialog('launch')}>New session</Button>}
-      >
+      <EmptyState framed icon={<LayoutGrid />} title={empty}>
         New sessions will appear here as soon as they are launched.
       </EmptyState>
     ) : null
@@ -181,7 +176,7 @@ function Row({
           </CardControls>
         ) : parent && <span aria-hidden className="size-6 shrink-0 coarse:size-11" />}
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <CardTitle onOpen={() => navigate('run', { runId: run.id })} className="line-clamp-1 leading-5 after:rounded-none">
+          <CardTitle onOpen={() => navigate('run', { runId: run.id })} className="leading-5 after:rounded-none">
             {runLabel(run)}
           </CardTitle>
           <span className="flex min-w-0 items-center gap-2 text-ui-sm text-icon-faint">
@@ -190,11 +185,11 @@ function Row({
               {run.model ? `${run.harness} / ${run.model}` : run.harness}
             </span>{' '}
             {/* Above the title's overlay, so the branch can be selected and copied. */}
-            <CardControls className={cn('block max-w-1/2 shrink truncate', branch && 'font-code select-text')} title={branch || undefined}>
+            <CardControls className={cn('block shrink truncate', branch && 'font-code select-text')} title={branch || undefined}>
               {branch || 'No branch assigned'}
-            </CardControls>{' '}
-            {words.detail && <span title={title} className="min-w-0 truncate">{words.detail}</span>}
+            </CardControls>
           </span>
+          {words.detail && <CardControls className="block text-ui-sm break-words text-muted" title={title}>{words.detail}</CardControls>}
         </div>
         <CardControls className="empty:hidden">
           <ResumeIfAllowed run={run} />

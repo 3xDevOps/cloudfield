@@ -30,6 +30,18 @@ describe('run list', () => {
       params: { runId: listed.id },
     })
   })
+
+  it('shows the whole state detail and a two-line title, with the detail above the open overlay', () => {
+    useStore.setState({ hydrated: true, hydrationError: null, streamDead: false })
+    const asking = run({ task: 'ask about the schema', mode: 'headless', status: 'needs-attention', state: 'needs-you', reason: 'blocked: no database access' })
+    render(<RunList runs={listedRuns('', stateContext({ runs: runRecords(asking) }))} empty="No sessions yet" />)
+    const detail = screen.getByText('Blocked: no database access')
+
+    // jsdom has no layout: the detail wraps rather than truncates, and sits above the overlay so its tooltip shows.
+    expect(detail.closest('[data-slot="card-controls"]')).not.toBeNull()
+    expect(detail.className).not.toMatch(/(^|\s)truncate(\s|$)/)
+    expect(screen.getByRole('button', { name: 'ask about the schema' }).className).toContain('line-clamp-2')
+  })
 })
 
 describe('run list Resume', () => {
@@ -169,6 +181,13 @@ describe('run list empty states', () => {
     render(<RunList runs={[]} empty="No sessions yet" />)
     expect(screen.getByText(/cloudfield gui/)).toBeDefined()
     expect(screen.queryByText(/Retrying/)).toBeNull()
+  })
+
+  it('offers no launch of its own when there are no sessions', () => {
+    useStore.setState({ hydrated: true, hydrationError: null, streamDead: false })
+    render(<RunList runs={[]} empty="No sessions yet" />)
+    expect(screen.getByRole('heading', { name: 'No sessions yet' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'New session' })).toBeNull()
   })
 
   it('gives a taskless TUI run a placeholder title', () => {

@@ -6,7 +6,7 @@ import { GitHub } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger, HowItWorks } from '@/components/ui/collapsible'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
@@ -154,19 +154,25 @@ export function GitHubRepositoryDialog({ client = api, onCreated, onClose }: {
                 <div className="flex min-w-0 flex-col gap-4 px-px pt-3 pb-px">
                   <FormField label="Workspace name"><Input value={name} onChange={(event) => setName(event.target.value)} /></FormField>
                   <FormField label="Base branch"><Input className="font-code" value={branch} onChange={(event) => setBranch(event.target.value)} /></FormField>
-                  <FormField label="Publish destination (Origin)" help="The selected repository is suggested when you can write to it. Choose another writable repository or fork, or None to leave publishing unconfigured. Importing does not push code.">
-                    <select className={cn(field, focusRing)} value={origin} onChange={(event) => setOrigin(event.target.value)}>
-                      <option value="">None: do not publish</option>
-                      {repositories.filter((repo) => repo.can_push).map((repo) => <option key={repo.id} value={repo.clone_url}>{repo.full_name}</option>)}
-                    </select>
-                  </FormField>
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <FormField label="Publish destination (Origin)" help="Choose a writable repository or fork, or None to leave publishing unconfigured.">
+                      <select className={cn(field, focusRing)} value={origin} onChange={(event) => setOrigin(event.target.value)}>
+                        <option value="">None: do not publish</option>
+                        {repositories.filter((repo) => repo.can_push).map((repo) => <option key={repo.id} value={repo.clone_url}>{repo.full_name}</option>)}
+                      </select>
+                    </FormField>
+                    <HowItWorks><p>The selected repository is suggested when you can write to it. Importing does not push code.</p></HowItWorks>
+                  </div>
                 </div>
               </CollapsibleContent>
             </Collapsible>
           </section>}
           </GitHubRepositoryPicker>
         </fieldset>}
-        <p className="text-ui-sm text-muted">Your GitHub connection is stored on this server. Sessions you launch can use it. Imported code is shared with workspace members; your credentials are not copied to them.</p>
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <p className="text-ui-sm text-muted">Your GitHub connection is stored on this server, and sessions you launch can use it.</p>
+          <HowItWorks><p>Imported code is shared with workspace members; your credentials are not copied to them.</p></HowItWorks>
+        </div>
         {error && <Callout tone="failed" role="alert"><span className="whitespace-pre-wrap">{error}</span></Callout>}
         {error && !workspace && !uncertain && <p className="text-ui-sm text-muted">Check your GitHub connection and reload repositories if the account or access changed. For an empty repository, add an initial commit on GitHub before importing.</p>}
         {uncertain && <Callout tone="warning" role="alert">{workspace ? 'The last operation could not be confirmed. Check source status before taking another action; do not import again.' : 'The response did not establish whether a workspace was created. Close this dialog and inspect Workspaces before importing again; do not blindly repeat creation.'}</Callout>}
