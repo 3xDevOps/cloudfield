@@ -24,6 +24,8 @@ type CloseDependents struct {
 	// Children lists the attached subsessions that close with it, theirs
 	// included: those not final and not already accepted.
 	Children []domain.RunID
+	// Live lists those of Children still queued, starting or running.
+	Live []domain.RunID
 }
 
 // CloseCheckStore reads what a close would affect.
@@ -67,17 +69,27 @@ func (d *DB) CloseDependents(ctx context.Context, run domain.RunID, recent time.
 	if out.Awaiting, err = d.RunWaiters(ctx, run); err != nil {
 		return out, err
 	}
-	if out.Children, err = d.runIDs(ctx, `WITH RECURSIVE tree(run_id, created_at) AS (
-			SELECT ?1, 0
-			UNION
-			SELECT rc.run_id, rc.created_at FROM run_children rc JOIN tree t ON rc.parent_run_id = t.run_id LEFT JOIN visible_runs r ON r.id = rc.run_id
-			WHERE rc.detached = 0 AND (rc.state IN ('queued', 'launching')
-				OR (rc.state = 'started' AND r.status NOT IN ('merged', 'abandoned', 'failed', 'interrupted') AND NOT (r.status = 'completed' AND r.review = 'accepted'))))
-		SELECT run_id FROM tree WHERE run_id <> ?1 ORDER BY created_at, run_id`, run); err != nil {
+	if out.Children, err = d.runIDs(ctx, closingChildren+`SELECT run_id FROM tree WHERE run_id <> ?1 ORDER BY created_at, run_id`, run); err != nil {
 		return out, fmt.Errorf("store: close dependents: subsessions: %w", err)
+	}
+	if out.Live, err = d.runIDs(ctx, closingChildren+`SELECT t.run_id FROM tree t JOIN run_children rc ON rc.run_id = t.run_id
+		LEFT JOIN visible_runs r ON r.id = t.run_id
+		WHERE t.run_id <> ?1 AND (rc.state IN ('queued', 'launching') OR r.status NOT IN (`+terminalStatuses+`))
+		ORDER BY t.created_at, t.run_id`, run); err != nil {
+		return out, fmt.Errorf("store: close dependents: live subsessions: %w", err)
 	}
 	return out, nil
 }
+
+// closingChildren is the tree of attached subsessions under run ?1 that
+// close with it, and ?1 itself.
+const closingChildren = `WITH RECURSIVE tree(run_id, created_at) AS (
+		SELECT ?1, 0
+		UNION
+		SELECT rc.run_id, rc.created_at FROM run_children rc JOIN tree t ON rc.parent_run_id = t.run_id LEFT JOIN visible_runs r ON r.id = rc.run_id
+		WHERE rc.detached = 0 AND (rc.state IN ('queued', 'launching')
+			OR (rc.state = 'started' AND r.status NOT IN ('merged', 'abandoned', 'failed', 'interrupted') AND NOT (r.status = 'completed' AND r.review = 'accepted'))))
+	`
 
 func (d *DB) RunWaiters(ctx context.Context, run domain.RunID) ([]domain.RunID, error) {
 	ids, err := d.runIDs(ctx, `SELECT DISTINCT w.owner_run_id FROM watches w JOIN visible_runs r ON r.id = w.owner_run_id

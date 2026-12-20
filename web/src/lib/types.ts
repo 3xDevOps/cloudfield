@@ -650,24 +650,23 @@ export interface RunSandbox {
   ended_before?: RunStatus
   /** The sandbox's size at the server's last measure; absent before one and while it has none. */
   disk?: RunDisk
-  /** While `releasing` or `none`, a removal only a person's Resume undoes: `disk`, at its disk limit. Once `none`, `error` holds the size it reached and the limit, or that it held too many files to measure. */
-  released_for?: 'disk'
 }
 
 /**
- * What a sandbox takes of the server's disk, in bytes. `limit_bytes` is absent on a server with no limit.
- * `allowance_bytes` is set for a sandbox that started over the limit, such as with a kept checkout: it is removed only if
- * it grows past that. Over the limit without one, it is removed when it next sleeps.
+ * What a sandbox takes of the server's disk, in bytes. `limit_bytes` and `bound_bytes` are absent on a server with no
+ * limit. `allowance_bytes` is set for a sandbox that started over the limit, such as with a kept checkout, which may keep
+ * that size. `bound_bytes` is where the sandbox's writes fail: the limit, or a little past the allowance.
  */
 export interface RunDisk {
   bytes: number
   limit_bytes?: number
   allowance_bytes?: number
+  bound_bytes?: number
   parts: RunDiskParts
   measured_at: string
 }
 
-/** `bytes` by part: a container's writable layer is `root`, its /tmp `data`. `memory` is a VM's saved memory; `base`, a checkout base no other sandbox uses, is not in `bytes`. */
+/** `bytes` by part: a container's writable layer is `root`, its /tmp `data`. Neither `memory`, a VM's saved memory, nor `base`, a checkout base no other sandbox uses, is in `bytes`. */
 export interface RunDiskParts {
   root?: number
   data?: number

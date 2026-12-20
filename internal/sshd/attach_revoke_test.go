@@ -713,7 +713,6 @@ func TestAttachTakeoverDoesNotEvictBeforeLateAdmission(t *testing.T) {
 }
 
 func TestRunShellAttachDropsOnSteerAndMembershipRevocation(t *testing.T) {
-	t.Parallel()
 	t.Run("steer", func(t *testing.T) {
 		t.Parallel()
 		e := revocableEnv(t)
@@ -756,7 +755,6 @@ func TestRunShellAttachDropsOnSteerAndMembershipRevocation(t *testing.T) {
 // A member removed while using their environment terminal loses the socket
 // and receives the membership-revoked exit status.
 func TestTerminalDropsOnMembershipRevocation(t *testing.T) {
-	t.Parallel()
 	e := revocableEnv(t)
 	e.pty.replay = []byte("scrollback")
 	// A fresh collaborator with no runs: deleting the run owner would trip
@@ -834,7 +832,6 @@ func TestTerminalAssistantLoginStartsOnlyTheSignIn(t *testing.T) {
 // mid-attach. The re-validation ends the attach with the steer-revoked
 // status; before the demotion the same re-validation left it alone.
 func TestAttachDropsWriterOnDemotion(t *testing.T) {
-	t.Parallel()
 	e := revocableEnv(t)
 	collab, cm := addMember(t, e, "Cody", domain.RoleCollaborator, false)
 

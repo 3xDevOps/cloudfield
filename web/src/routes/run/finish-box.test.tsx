@@ -182,13 +182,13 @@ describe('FinishBox', () => {
     expect(api.runReview).not.toHaveBeenCalled()
   })
 
-  it('names what closing affects on the row and asks in a dialog before closing over unfinished subsessions', async () => {
+  it('names what closing affects on the row and asks in a dialog before closing over open subsessions', async () => {
     checks({ warnings: [unmerged, { kind: 'subsessions', detail: '1 subsession closes with it: run_2', run_ids: ['run_2'], count: 1 }] })
     seed({}, [run({ id: 'run_2', title: 'Write the backoff test', parent_run_id: 'run_1', status: 'running', state: 'working' })])
     render(<><Box /><CloseConfirmation /></>)
     const close = await screen.findByRole('button', { name: 'Close anyway…' })
-    expect(button(/^Finished · /).textContent).toBe('Finished · commits not merged into main · 1 unfinished subsession')
-    expect(box()?.textContent).toContain('Unfinished subsessions close with it:Write the backoff test')
+    expect(button(/^Finished · /).textContent).toBe('Finished · commits not merged into main · 1 open subsession')
+    expect(box()?.textContent).toContain('Open subsessions close with it:Write the backoff test')
     fireEvent.click(close)
     const dialog = await screen.findByRole('alertdialog', { name: 'Close this session anyway?' })
     expect(dialog.textContent).toContain('Close anyway commits any uncommitted files to cloudfield/run_1, closes the session and removes its sandbox with the files git ignores. The branch stays;')
@@ -196,6 +196,18 @@ describe('FinishBox', () => {
     expect(api.runReview).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close anyway' }))
     await waitFor(() => expect(api.runReview).toHaveBeenCalledWith('run_1', 'complete'))
+  })
+
+  it('names an ended subsession’s open pull request and asks before closing over it', async () => {
+    checks({ warnings: [
+      { kind: 'subsessions', detail: '1 subsession close with it: run_2', run_ids: ['run_2'] },
+      { kind: 'pull_request', subsession: 'run_2', url: 'https://github.com/acme/shop/pull/9', number: 9, detail: 'Pull request acme/shop#9 was open' },
+    ] })
+    seed({}, [run({ id: 'run_2', title: 'Write the backoff test', parent_run_id: 'run_1', status: 'completed' })])
+    render(<><Box /><CloseConfirmation /></>)
+    await screen.findByRole('button', { name: 'Close anyway…' })
+    expect(button(/^Finished · /).textContent).toBe('Finished · ended subsessions with open work')
+    expect(box()?.textContent).toContain('Write the backoff testPull request acme/shop#9 was open, not merged')
   })
 
   it('closes over unmerged work alone in one click', async () => {

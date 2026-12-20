@@ -15,7 +15,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -1230,7 +1229,6 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 	since := time.Now().UTC()
 	cid := entry.containerID
 	enhanced := entry.acp && entry.launchMode == domain.LaunchACP
-	overLimit := entry.diskAtSleep
 	yielding := entry.yielding
 	s.mu.Unlock()
 	saver, saving := s.saver(cid)
@@ -1270,13 +1268,6 @@ func (s *Scheduler) sleepLive(ctx context.Context, entry *supervised) error {
 			slog.Warn("scheduler: keep a session awake whose work could not be read", "run", run, "error", probeErr)
 		}
 		return errStayAwake
-	}
-	// A mark the sidecar kept across a restart waits for this server's first
-	// measure, which drops it if the sandbox shrank under the limit.
-	if parts, measured := s.lastDiskUse(entry); overLimit && measured {
-		s.endSleep(entry, false)
-		s.releaseForDisk(entry, fmt.Sprintf(diskReachedReason, protocol.DiskSize(parts.Own()), protocol.DiskSize(s.diskLimit())))
-		return nil
 	}
 	if err := s.markAsleep(entry, since); err != nil {
 		s.endSleep(entry, false)

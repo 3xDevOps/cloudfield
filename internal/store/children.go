@@ -56,6 +56,9 @@ type ChildStore interface {
 	// UnfinishedChildren counts parent's attached children still queued,
 	// starting or not done, and their mail to parent unread since since.
 	UnfinishedChildren(ctx context.Context, parent domain.RunID, since time.Time) (unfinished, unread int, err error)
+	// OpenChildren lists parent's attached children that have not ended:
+	// queued, starting, or with a live run in any state.
+	OpenChildren(ctx context.Context, parent domain.RunID) ([]OpenChild, error)
 	ChildSettings(ctx context.Context, member domain.MemberID) (ChildSettings, error)
 	PutChildSettings(ctx context.Context, member domain.MemberID, settings ChildSettings) error
 	SetRunChildren(ctx context.Context, run domain.RunID, value string, setBy domain.MemberID) error
@@ -386,6 +389,37 @@ func (d *DB) UnfinishedChildren(ctx context.Context, parent domain.RunID, since 
 		return 0, 0, fmt.Errorf("store: unfinished subsessions: %w", err)
 	}
 	return unfinished, unread, nil
+}
+
+// OpenChild is an attached child that has not ended. Unfinished is set
+// while its parent still waits on its report.
+type OpenChild struct {
+	RunID      domain.RunID
+	Unfinished bool
+}
+
+func (d *DB) OpenChildren(ctx context.Context, parent domain.RunID) ([]OpenChild, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT rc.run_id, `+childUnfinished+` FROM run_children rc
+		LEFT JOIN visible_runs child ON child.id = rc.run_id
+		WHERE rc.parent_run_id = ? AND rc.detached = 0
+			AND (rc.state IN ('queued', 'launching') OR (rc.state = 'started' AND child.status NOT IN (`+terminalStatuses+`)))
+		ORDER BY rc.created_at, rc.run_id`, parent)
+	if err != nil {
+		return nil, fmt.Errorf("store: open subsessions: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only iteration
+	var out []OpenChild
+	for rows.Next() {
+		var c OpenChild
+		if err := rows.Scan(&c.RunID, &c.Unfinished); err != nil {
+			return nil, fmt.Errorf("store: open subsessions: %w", err)
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: open subsessions: %w", err)
+	}
+	return out, nil
 }
 
 func (d *DB) ChildSettings(ctx context.Context, member domain.MemberID) (ChildSettings, error) {

@@ -1,0 +1,155 @@
+//go:build kvm
+
+package vm
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"golang.org/x/sys/unix"
+)
+
+// TestKVMDiskBudgetFailsWritesAndGivesThemBack gives a session a disk
+// budget 256 MiB above what its disks hold, renewed every second with what
+// the host measures, as the server's guard does. Its user fills /tmp until
+// the write fails with the guest's No space left on device at the limit:
+// the session runs on, and its checkout, which takes 512 MiB past the
+// limit, still takes a write and a commit until it too is full. A delete
+// gives /tmp room again, and once /tmp is full again a limit of 0 lets the
+// write through that it refused. Every write is bounded in size and time, so one the guest
+// lets through or that stalls ends the test, which then logs the guest's
+// disks and the host's room.
+func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
+	h := newCheckoutHost(t)
+	ws := domain.WorkspaceID("wsbudget")
+	base := h.workspace(t, ws, 20)
+	key := fmt.Sprintf("run-vmbudget-%x", time.Now().Unix())
+	h.session(t, ws, key, base, runtime.Mount{HostPath: t.TempDir(), ContainerPath: "/tmp", Kind: runtime.MountScratch})
+	r := &Runtime{vms: h.e}
+	id := runtime.ID(idPrefix + key)
+	// run runs script in the guest for at most two minutes, the guest's own
+	// timeout one under the host's.
+	run := func(script string) (int, string, string, error) {
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+		defer cancel()
+		return h.e.exec(ctx, key, []string{"timeout", "110", "/bin/sh", "-c", script}, "/workspace")
+	}
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		_, out, errOut, err := run("df -k / /tmp /workspace; grep -H . /sys/fs/ext4/*/reserved_clusters; dmesg | tail -40")
+		t.Logf("the guest's disks: %v\n%s%s", err, out, errOut)
+		for _, dir := range []string{filepath.Dir(h.e.path(key, consoleLog)), filepath.Dir(os.Getenv("TMPDIR"))} {
+			var st unix.Statfs_t
+			err := unix.Statfs(dir, &st)
+			t.Logf("the host has %d MiB free under %s: %v", int64(st.Bavail)*st.Bsize>>20, dir, err)
+		}
+		console, _ := os.ReadFile(h.e.path(key, consoleLog))
+		t.Logf("the console's tail:\n%s", console[max(len(console)-4096, 0):])
+	})
+	sh := func(script string) string {
+		t.Helper()
+		code, out, errOut, err := run(script)
+		if err != nil || code != 0 {
+			t.Fatalf("%s: %d %v: %s%s", script, code, err, out, errOut)
+		}
+		return strings.TrimSpace(out)
+	}
+	all, err := h.e.diskUse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const room = 256 << 20
+	limit := all[id].Own() + room
+	// The guest drops a budget nobody renewed for 30 seconds, and the server
+	// renews it with what the host measures.
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			held, useErr := h.e.diskUse()
+			if useErr == nil {
+				useErr = r.SetDiskBudget(t.Context(), id, limit, held[id].Own())
+			}
+			if useErr != nil {
+				t.Errorf("renew the budget: %v", useErr)
+			}
+			select {
+			case <-stop:
+				return
+			case <-time.After(time.Second):
+			}
+		}
+	}()
+	stopRenewing := sync.OnceFunc(func() {
+		close(stop)
+		<-stopped
+	})
+	defer stopRenewing()
+	eventually(t, h.e, key, fmt.Sprintf("[ $(( $(stat -f -c %%a /tmp) * $(stat -f -c %%S /tmp) )) -le %d ] && echo held", room), "held")
+
+	// fill writes to path until the guest refuses, asking for a GiB more
+	// than any room it has, and returns what it took.
+	fill := func(path string) int64 {
+		t.Helper()
+		code, out, errOut, execErr := run("dd if=/dev/zero of=" + path + " bs=1M count=1792")
+		if execErr != nil || code == 0 || !strings.Contains(errOut, "No space left on device") {
+			t.Fatalf("a write to %s past its room: exit %d, %v: %s%s; want the guest's No space left on device", path, code, execErr, out, errOut)
+		}
+		wrote, statErr := strconv.ParseInt(sh("stat -c %s "+path), 10, 64)
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		return wrote
+	}
+	// The host measures a write once the guest flushed it, so a renewal can
+	// give a writer what its page cache still holds.
+	if wrote := fill("/tmp/fill"); wrote < room-64<<20 || wrote >= 1792<<20 {
+		t.Errorf("/tmp took %d MiB before the write failed; want about %d", wrote>>20, room>>20)
+	} else {
+		t.Logf("/tmp took %d MiB of the %d MiB budget", wrote>>20, room>>20)
+	}
+	if info, inspectErr := h.e.inspect(t.Context(), key); inspectErr != nil || info.Exited {
+		t.Fatalf("at the limit the VM reports %+v, %v; want its main process running", info, inspectErr)
+	}
+
+	sh("head -c 33554432 /dev/urandom > room.bin && rm room.bin && echo edit >> src/0/f0.txt && " +
+		"git add src && git -c user.name=Agent -c user.email=agent@localhost commit -qm 'at the limit'")
+	if wrote := fill("fill"); wrote >= 1792<<20 {
+		t.Errorf("the checkout took %d MiB past the limit; want its 512 MiB commit room and no more", wrote>>20)
+	} else {
+		t.Logf("the checkout took %d MiB past the limit", wrote>>20)
+	}
+	sh("rm fill /tmp/fill && head -c 1048576 /dev/zero > /tmp/again")
+
+	// With /tmp full again and the budget told what the host then holds, a
+	// 64 MiB write is refused, and the lift alone lets it through.
+	fill("/tmp/fill")
+	stopRenewing()
+	sh("sync")
+	held, err := h.e.diskUse()
+	if err == nil {
+		err = r.SetDiskBudget(t.Context(), id, limit, held[id].Own())
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	const more = "dd if=/dev/zero of=/tmp/lifted bs=1M count=64"
+	if code, _, errOut, execErr := run(more); execErr != nil || code == 0 || !strings.Contains(errOut, "No space left on device") {
+		t.Fatalf("64 MiB more at the limit: exit %d, %v: %s; want the guest's No space left on device", code, execErr, errOut)
+	}
+	if err = r.SetDiskBudget(t.Context(), id, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	sh(more + " && rm /tmp/lifted /tmp/fill")
+}

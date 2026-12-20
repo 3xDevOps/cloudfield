@@ -33,6 +33,9 @@ type helper interface {
 	Flush(context.Context) error
 	CacheUse(context.Context) (guest.CacheUse, error)
 	TrimCache(ctx context.Context, keepBytes uint64) error
+	// DiskBudget fails with errors.ErrUnsupported from a helper from
+	// before the call.
+	DiskBudget(ctx context.Context, limit, used int64) error
 	StartBrowser(context.Context, guest.BrowserSpec) error
 	PauseBrowser(ctx context.Context, paused bool) error
 	StopBrowser(context.Context) error

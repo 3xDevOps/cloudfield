@@ -110,20 +110,14 @@ func TestResumeOfAnOpenSessionWithNoSandboxSaysItIsStarting(t *testing.T) {
 	// The read after the call can be ahead of the build's first step.
 	releasing := gone
 	releasing.Sandbox = &protocol.RunSandbox{State: protocol.SandboxReleasing, Step: protocol.SandboxStepSave}
-	// The resume is recorded, and answers the removal at the limit.
-	atLimit := gone
-	atLimit.Sandbox = &protocol.RunSandbox{State: protocol.SandboxReleasing, Step: protocol.SandboxStepSave, ReleasedFor: protocol.ReleasedForDisk}
-	for _, after := range []protocol.Run{starting, gone, releasing, atLimit} {
+	for _, after := range []protocol.Run{starting, gone, releasing} {
 		c := fakeControlMethods(t, map[string]*fakeReply{
 			protocol.MethodRunResume: {result: struct{}{}},
 			protocol.MethodRunGet:    reads(gone, after),
 		})
 		var out bytes.Buffer
 		want := "session r1 needs-attention\nits sandbox is starting; a message sent now is delivered once it is up\n"
-		switch {
-		case after.Sandbox.ReleasedFor == protocol.ReleasedForDisk:
-			want = "session r1 needs-attention\nits sandbox is being removed at its disk limit, and a new one starts once that is done; a message sent now is delivered once it is up\n"
-		case after.Sandbox.State == protocol.SandboxReleasing:
+		if after.Sandbox.State == protocol.SandboxReleasing {
 			want = "session r1 needs-attention\nits sandbox is being released, and a new one starts once that is done; a message sent now is delivered once it is up\n"
 		}
 		if err := resumeRun(c, &out, protocol.RunResumeParams{RunID: "r1"}); err != nil || out.String() != want {

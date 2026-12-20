@@ -89,6 +89,88 @@ func (e *supervised) runsHelpersLocked() bool {
 		(e.status == domain.RunRunning || e.status == domain.RunNeedsAttention)
 }
 
+// lockBeside takes entry's lifecycle lock for a pause or a resume and
+// returns the context for what is done under it and what lets it go. For a
+// helper it takes the lock of the session the helper runs beside first, as
+// a publish does, and holds both. The session's lock is held while the
+// helper's is waited for, and a publish keeps the helper's until its
+// commit is received, so that wait has a publish's limit; and it is held
+// for all that follows, so the context it returns for a helper ends at
+// helperPauseLimit.
+func (s *Scheduler) lockBeside(ctx context.Context, entry *supervised) (context.Context, func(), error) {
+	s.mu.Lock()
+	var host *supervised
+	if entry.helper != nil {
+		host = s.runs[entry.helper.host]
+	}
+	s.mu.Unlock()
+	if host == nil {
+		if err := entry.lockLifecycle(ctx); err != nil {
+			return ctx, nil, err
+		}
+		return ctx, entry.lifecycleMu.Unlock, nil
+	}
+	if err := host.lockLifecycle(ctx); err != nil {
+		return ctx, nil, err
+	}
+	wait, cancel := context.WithTimeout(ctx, defaultHelperLimits.Reach)
+	err := entry.lifecycleMu.LockContext(wait)
+	cancel()
+	if err != nil {
+		host.lifecycleMu.Unlock()
+		if ctx.Err() == nil {
+			return ctx, nil, fmt.Errorf("another operation on subsession %s, as a publish whose commit is still being received, did not finish in %s: ask again", entry.runID, defaultHelperLimits.Reach)
+		}
+		return ctx, nil, fmt.Errorf("wait for another operation on subsession %s to finish: %w", entry.runID, err)
+	}
+	limited, cancel := context.WithTimeout(ctx, helperPauseLimit)
+	return limited, func() {
+		cancel()
+		entry.lifecycleMu.Unlock()
+		host.lifecycleMu.Unlock()
+	}, nil
+}
+
+// helperPauseLimit bounds what a pause or a resume of a helper does under
+// the lifecycle lock of the helper's session: the time an end gives the
+// guest to be reached and to answer a thaw.
+var helperPauseLimit = defaultHelperLimits.Reach + defaultHelperLimits.Thaw
+
+// hostPausedLocked refuses a pause or a resume of entry's helper while the
+// session it runs beside is paused: the whole VM stands still then, and
+// that session's resume leaves each helper as its own pause had it. The
+// caller holds Scheduler.mu.
+func (s *Scheduler) hostPausedLocked(entry *supervised) error {
+	if entry.helper == nil {
+		return nil
+	}
+	host := s.runs[entry.helper.host]
+	if host == nil || !host.paused {
+		return nil
+	}
+	if held := s.heldLocked(host.runID); held != nil {
+		return fmt.Errorf("%w: session %s, which this subsession runs beside, is paused: %s", ErrInvalidTransition, host.runID, held.Error())
+	}
+	return fmt.Errorf("%w: session %s, which this subsession runs beside, is paused: resume that session first", ErrInvalidTransition, host.runID)
+}
+
+// standsStill reports run paused, or a helper whose session's VM is frozen
+// with the helper in it. The helper's own record reads as it did: its
+// session's resume runs it on.
+func (s *Scheduler) standsStill(run domain.RunID) bool {
+	if s.Paused(run) {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	if entry == nil || entry.helper == nil {
+		return false
+	}
+	host := s.runs[entry.helper.host]
+	return host != nil && host.pausedAwake()
+}
+
 // sharesVMLocked reports a session with a helper beside it, or with a
 // launch that holds a place for one. The caller holds Scheduler.mu.
 func (e *supervised) sharesVMLocked() bool { return len(e.helpers) > 0 || e.helperHolds > 0 }

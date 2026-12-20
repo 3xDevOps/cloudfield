@@ -761,7 +761,8 @@ What changes:
   session's VM made before its disk was 16 GiB keeps its 32 GiB disk, and a
   VM made before the disk had a size keeps its 128 GiB disk. All the disks of a
   session's VM count toward its
-  [disk limit](failure-handling.md#disk-limit-per-session).
+  [disk limit](failure-handling.md#disk-limit-per-session), at which
+  writes fail the same way.
 - The checkout and each extra repository live on disks of their own, made
   in constant time from a prepared disk per workspace and base commit, and
   git work on them runs inside the VM. A prepared disk the server builds is

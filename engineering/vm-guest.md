@@ -1443,6 +1443,60 @@ was running out of memory
 is saved with neither `Sync` nor the wait, which would let its guest run:
 its saved state holds its page cache too.
 
+## The disk limit
+
+The server holds a session to its
+[disk limit](../docs/failure-handling.md#disk-limit-per-session) through
+the helper. On every 5-second disk check it calls `DiskBudget` with the
+limit and what the session's disks take on the host. The helper notes each
+filesystem's free blocks (`statfs`) at the call. At once, then every
+250 ms, it counts what is left: the limit, less the server's figure, less
+what each filesystem grew since the call. It then sets each filesystem's
+`/sys/fs/ext4/<device>/reserved_clusters`, the blocks ext4 gives no writer,
+root included, so that the free space a writer finds is:
+
+| Filesystem | Free space |
+| --- | --- |
+| A checkout disk | What is left plus 512 MiB, so a session that filled `/tmp`, its caches or its root disk can still edit and commit in its checkouts |
+| The root, data and cache disks | What is left |
+| The state disk | Not held |
+
+Each filesystem's growth is counted at each pass, so writers on different
+disks can each take the same remaining bytes between two passes: a
+session can pass its limit by up to what was left times the number of its
+other disks, less the nearer it is to the limit. That is accepted: the
+limit is a policy number. Root in the guest can also rewrite the reserve
+files and lift the limit altogether; the server's backstop pauses a
+session measured far past its bound and still growing
+([failure-handling.md](../docs/failure-handling.md#who-can-get-past-the-limit)),
+and its low-disk guard pauses one that fills the host's disk.
+
+For a session whose main process (`Boot`'s user) is not root, the reserve
+also covers the blocks ext4 keeps for root, which the git service, running
+as root, can still use. For one whose main process is root it does not,
+so a process of another user, such as a database in a container writing a
+volume, is refused that share's worth earlier. A reserve is never set below the
+one the filesystem had when the helper first read it. A limit of 0, which
+the server sends once a session's agent stopped and before the commit at
+its end, puts that value back, and so does the helper on its own for a
+budget the server has not renewed for 30 seconds, so a server that stopped
+watching never leaves the session's writes failing. A call whose reserve
+could not be written or put back fails. A write past what is left fails with `No space left on device`;
+deleting, renaming, overwriting in place and truncating still work, and
+`df` shows what is left as available. The server's figure trails the
+guest by the writes still in its page cache and by the deletes discard has
+not yet reached the host, so what is left can be off by those until a later
+call.
+
+A mount sets the reserve back to its default, so the helper reads each
+reserve on every pass and writes only one that differs. A cold start
+begins again with no budget until the first call. A VM restored from a save
+keeps the helper's budget, and the first call after the wake starts a new
+count. A filesystem without the file, such as XFS, is left alone, though
+its growth still counts. A helper older than the call answers
+`Unimplemented`: its session has no limit in the guest until its next cold
+start. `TestKVMDiskBudgetFailsWritesAndGivesThemBack` checks it on a real VM.
+
 ## Save and restore
 
 An idle session's VM is first only paused, with Cloud Hypervisor's
@@ -2687,6 +2741,54 @@ A commit is started only in a helper whose environment the VM's record
 holds (`helper_env`): the VM runtime starts no process in any other. The
 end of a helper without it parks with discard at once, with the same note.
 
+A pause of one subsession beside its session freezes that helper's group
+alone (`FreezeHelper`, through the runtime's `Pause` for a helper's ID),
+and its resume thaws it. The session and the other helpers run on, and
+the session stays held awake for it. A pause and the thaw of a resume
+take the session's lifecycle lock and then the subsession's, as a
+publish, a cleanup and the session's end do. The helper's start, its own
+end, recovery, the proof of a pause and what a resume does after the
+thaw take the subsession's lock alone.
+
+- The fact is the subsession's own record (`paused` in its run record),
+  as for a session with a VM of its own, so messages, prompts, exec and
+  the awake count treat it as they treat any paused session. The guest
+  keeps a freeze only in memory: a server that starts freezes a helper
+  its record reads as paused where it thaws any other.
+- The wait for the subsession's lock, with the session's held, ends
+  after 30 seconds. The steps a pause or a resume then makes, to the
+  guest's freeze or thaw, share one context of 60 seconds. That is no
+  cap on how long the locks are held: after the thaw a resume recovers
+  the session's terminals and, when the server holds no connection to
+  the agent, opens one, which has its own limit. What tells of a pause
+  or a resume that is done is published on the caller's context.
+- A freeze that fails leaves the record reading running, as for a
+  session with a VM of its own. If the guest froze the group and its
+  answer did not arrive, a second pause and then a resume set it
+  right. A resume whose thaw fails leaves the record paused, and the
+  next resume thaws.
+- A pause or a resume is refused while the session is paused, with that
+  pause, or the operator's hold behind it, as the reason: the whole VM
+  stands still then. The subsession's own record reads as it did, so a
+  client shows no pause of its own for it. Exec and a side question in
+  it are refused as for a paused session, and its queue offers no
+  prompt for delivery now. The session's resume leaves a helper paused
+  on its own frozen, and so does an operator's release of the session.
+- A publish and a cleanup end with a thaw, so neither runs for a paused
+  subsession: a report's publish and a fetch say it is paused, for its
+  parent to ask for a resume. A member's resume counts as a use, so the
+  cleanup's clock starts again there. The release of an operator's hold
+  thaws without one, and the clock runs on from the last use.
+- Its end and its session's end find that no commit starts in a frozen
+  helper, thaw it, commit and go on in the order above, whoever paused
+  it. A delete ends what is left of an ended run's place with no
+  commit: the helper is quiesced and its tree parked as it stands. It
+  thaws only where the order above does, after a quiesce that failed.
+- A VM that stops under a paused subsession ends the session, as under
+  any helper, and that end boots the VM only to end the helpers: no
+  process of a helper outlives the boot, so none runs while its record
+  reads paused.
+
 While a row is not `removed`, its host cannot change owner (`run.handoff`
 refuses), and neither the host nor the helper is put to sleep or released
 while idle. The host and the helper also refuse what would move or rebuild
@@ -2769,8 +2871,9 @@ up each helper whose row is `placed` and whose host runs
 (`recoverHelper`): it links the sockets again from the run's record,
 attaches to the main process and reaches the agent's keeper. The guest
 is asked only to thaw the helper, which a publish the last server did not
-finish may have left held still; finding the guest and the thaw have the
-limits an end gives them. A helper it cannot
+finish may have left held still, or to freeze one its record reads as
+paused; finding the guest and that call have the limits an end gives
+them. A helper it cannot
 take up, because the host is paused, asleep or ending, the links fail or
 the keeper or the guest does not answer, ends as interrupted by the end
 above, which parks its work and frees the place, and waits while the

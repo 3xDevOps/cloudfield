@@ -90,13 +90,14 @@ caches on a disk of its own that holds at most 32 GiB, which the rule above
 does not reach. Its VM has its own: every 10 minutes, while that disk is more
 than half full, it deletes the least recently used Go build cache files until
 the disk is back to half, again sparing those used in the last hour, and
-down to 8 GiB once the session's sandbox nears its
+down to 8 GiB once the session's sandbox nears or reaches its
 [disk limit](failure-handling.md#disk-limit-per-session). Deleting
 a file that came with the member's caches makes room on the session's disk
 but frees no disk space on the server. Once other tools' caches fill more
 than half the disk, the session keeps only the Go build files it used in the
-last 2 hours. On a full cache disk `go test`, `go vet`, a module download and
-`npm install` fail with `no space left on device`, `bun add` fails with
+last 2 hours. On a full cache disk, or at the disk limit, `go test`,
+`go vet`, a module download and `npm install` fail with
+`no space left on device`, `bun add` fails with
 `error: Fail extracting tarball from <package>`, and `go build` works without
 caching.
 

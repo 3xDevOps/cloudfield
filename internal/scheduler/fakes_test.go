@@ -44,14 +44,16 @@ type fakeRuntime struct {
 	pauseBlock func(context.Context, runtime.ID) error
 	// resumeHook, when set, runs as each Resume starts.
 	resumeHook func()
-	idByName   bool // one id per container name, as the VM runtime gives a session
-	stopErr    error
-	destroyErr error
-	findErr    error
-	findFails  func(key string) bool
-	waitCalls  int
-	startErr   error
-	waitErr    error
+	// resumeBlock, when set, answers each Resume before the runtime does.
+	resumeBlock func(context.Context, runtime.ID) error
+	idByName    bool // one id per container name, as the VM runtime gives a session
+	stopErr     error
+	destroyErr  error
+	findErr     error
+	findFails   func(key string) bool
+	waitCalls   int
+	startErr    error
+	waitErr     error
 	// waitHook runs at the start of every Wait.
 	waitHook    func()
 	inspectWait time.Duration
@@ -320,9 +322,17 @@ func (r *fakeRuntime) Pause(ctx context.Context, id runtime.ID) error {
 	return nil
 }
 
-func (r *fakeRuntime) Resume(_ context.Context, id runtime.ID) error {
+func (r *fakeRuntime) Resume(ctx context.Context, id runtime.ID) error {
 	if r.resumeHook != nil {
 		r.resumeHook()
+	}
+	r.mu.Lock()
+	block := r.resumeBlock
+	r.mu.Unlock()
+	if block != nil {
+		if err := block(ctx, id); err != nil {
+			return err
+		}
 	}
 	c, err := r.get(id)
 	if err != nil {

@@ -145,6 +145,7 @@ describe('system tab', () => {
       ] } } }))
     })
     const sessions = within(await screen.findByRole('list', { name: 'Sessions by size' })).getAllByRole('listitem')
+    expect(screen.getByText(/A VM sandbox's writes fail at its limit until files are deleted\./)).toBeDefined()
     expect(sessions.map((row) => row.textContent)).toEqual(['run_near27.6 GB of 32.0 GB', 'rewrite the checkout flow20.0 GB of 32.0 GB', 'run_kept3.0 GB checkout · sandbox removed'])
     const size = (row: HTMLElement) => within(row).getByText(/ GB/).parentElement!
     expect(size(sessions[0]!).className, 'from 80 percent of its limit').toContain('text-state-needs-you')

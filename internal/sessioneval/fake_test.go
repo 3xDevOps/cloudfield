@@ -80,7 +80,7 @@ func TestStagedSessionThroughTheRealCommand(t *testing.T) {
 	if out, code := cli(t, l, "subsession", "start", "--harness", "claude", "--purpose", "review the fix", "--task", "review HEAD", "--idempotency-key", "k1"); code != coordcli.ExitDenied || !strings.Contains(out, "use a new key") {
 		t.Fatalf("a reused key with another agent: exit %d: %s", code, out)
 	}
-	if out, code := cli(t, l, "report", "success", "--summary", "done"); code != coordcli.ExitDenied || !strings.Contains(out, "1 subsessions are unfinished") {
+	if out, code := cli(t, l, "report", "success", "--summary", "done"); code != coordcli.ExitDenied || !strings.Contains(out, "subsessions are open: ") || !strings.Contains(out, "(still working)") {
 		t.Fatalf("success with a running subsession: exit %d: %s", code, out)
 	}
 	if out, code := cli(t, l, "report", "waiting", "--for", "agents", "--summary", "the codex review"); code != coordcli.ExitOK {

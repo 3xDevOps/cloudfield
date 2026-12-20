@@ -186,6 +186,12 @@ func TestTimedReleaseHonorsASavedRequestAfterRestart(t *testing.T) {
 	e, hr := newWaitEnv(t, time.Hour, true)
 	run, _, request := e.launchAsking(t, hr)
 	e.sleepRun(t, run)
+	// sleepRun can return while sleepLive still holds the lock saveCandidate tries.
+	sleeper := e.entryOf(run)
+	if err := sleeper.lockLifecycle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	sleeper.lifecycleMu.Unlock()
 	candidates := e.sched.memoryCandidates(t.Context())
 	if len(candidates) != 1 || !e.sched.saveCandidate(t.Context(), candidates[0], false) {
 		t.Fatalf("the guard did not save the waiting session: %+v", candidates)

@@ -144,6 +144,13 @@ func handoffAfterStop(t *testing.T, e *testEnv) func() {
 	return stopThenAnswer(t, e, detachedMeanwhile)
 }
 
+// stopRecorded reports whether err answers a parent's stop that was
+// recorded: at once, or, for a session still starting, as not ended yet.
+func stopRecorded(err error) bool {
+	var pe *protocol.Error
+	return err == nil || errors.As(err, &pe) && pe.Code == protocol.CodeInvalidState && strings.Contains(pe.Message, "is still starting or finishing")
+}
+
 // stopThenAnswer is a parent's stop of the one active run, allowed when
 // asked, whose check answers later each time it is asked again.
 func stopThenAnswer(t *testing.T, e *testEnv, later error) func() {
@@ -159,7 +166,7 @@ func stopThenAnswer(t *testing.T, e *testEnv, later error) func() {
 				return later
 			}
 			return nil
-		}); err != nil {
+		}); !stopRecorded(err) {
 			t.Errorf("stop for parent: %v", err)
 		}
 		asked = true
@@ -232,7 +239,7 @@ func TestStopForParentThatStoppedTheContainerStands(t *testing.T) {
 				return detachedMeanwhile
 			}
 			return nil
-		}); err != nil {
+		}); !stopRecorded(err) {
 			t.Errorf("stop for parent: %v", err)
 		}
 		asked = true
@@ -260,7 +267,7 @@ func TestStopForParentStandsWhileItStopsTheContainer(t *testing.T) {
 					return detachedMeanwhile
 				}
 				return nil
-			}); err != nil {
+			}); !stopRecorded(err) {
 				t.Errorf("stop for parent: %v", err)
 			}
 		}()
@@ -551,7 +558,9 @@ func TestStopOutcomes(t *testing.T) {
 				switch {
 				case c.handoff == "before" && !errors.Is(answer, detachedMeanwhile):
 					t.Fatalf("parent's stop = %v, want the refusal %v", answer, detachedMeanwhile)
-				case c.handoff != "before" && answer != nil:
+				case c.stage == "admitted" && answer == nil:
+					t.Fatal("parent's stop at admission answered ok; want it told the session is still starting")
+				case c.handoff != "before" && !stopRecorded(answer):
 					t.Fatalf("parent's stop = %v, want it recorded", answer)
 				}
 			}
