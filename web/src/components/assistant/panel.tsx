@@ -319,9 +319,7 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pt-3">
           {confirmations.map((confirmation) => <NotifiedCard key={confirmation.id} confirmation={confirmation} fill={confirmations.length === 1} />)}
         </div>
-      ) : choiceInBody ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-3"><ApprovalChoice className="my-auto" /></div>
-      ) : !session ? (
+      ) : choiceInBody ? null : !session ? (
         <div className="flex flex-1 flex-col justify-end pt-3"><ConnectionPill stream="connecting" word="Connecting…" /></div>
       ) : setupClaims ? null : hasRows ? (
         <Transcript session={session} />
@@ -339,7 +337,12 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
       )}
       <AssistantDecisions />
       {connection && session?.stream !== 'refused' && hasRows && <ConnectionPill stream={session.stream} word={connection} />}
-      {!choiceInBody && <ApprovalChoice className="max-h-[40dvh]" />}
+      {unasked && (
+        // One element in the body and above the composer, so a choice being saved keeps its state when the first message moves it.
+        <div className={choiceInBody ? 'flex min-h-0 flex-1 flex-col overflow-y-auto py-3' : 'contents'}>
+          <ApprovalChoice className={choiceInBody ? 'my-auto' : 'max-h-[40dvh]'} />
+        </div>
+      )}
       <SetupSlot hold={waiting} />
       <AutoApproveConfirm />
       {!unasked && !setupClaims && <AutoApproveSuggestion busy={running || confirmations.length > 0 || (session?.pending.length ?? 0) > 0} hasRows={hasRows} />}

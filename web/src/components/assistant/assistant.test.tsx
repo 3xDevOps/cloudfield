@@ -1402,6 +1402,22 @@ describe('approval rules', () => {
     expect(within(aside).getByRole('group', { name: 'How should your assistant act?' })).toBe(question)
   })
 
+  it('keeps a choice being saved, and its error, when the first message moves it above the composer', async () => {
+    vi.mocked(api.assistantStatus).mockResolvedValue(status({ approval_chosen: false }))
+    let fail!: (err: Error) => void
+    vi.mocked(api.assistantSettings).mockReturnValue(new Promise((_, reject) => { fail = reject }))
+    const aside = await openPanel()
+    acpOpen()
+    const question = await within(aside).findByRole('group', { name: 'How should your assistant act?' })
+    await userEvent.click(within(question).getByRole('button', { name: 'Ask before acting' }))
+    assistantSocket().items(item('turn_start', 1), say(1, 'user', 'What is running?'))
+    await within(aside).findByText('What is running?')
+    const moved = within(aside).getByRole('group', { name: 'How should your assistant act?' })
+    expect(within(moved).getByRole('button', { name: 'Saving…' })).toHaveProperty('disabled', true)
+    await act(async () => fail(new Error('assistant.settings: store: put assistant settings: disk I/O error')))
+    expect(await within(moved).findByRole('alert')).toHaveProperty('textContent', expect.stringContaining('disk I/O error'))
+  })
+
   it('asks once without the auto-approval suggestion beside it, and not from a failed status', async () => {
     vi.mocked(api.assistantStatus).mockResolvedValue(status({ approval_chosen: false, suggest_auto_approve: true }))
     const aside = await openPanel()
