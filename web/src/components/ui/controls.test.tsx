@@ -126,22 +126,24 @@ test('a small link or text button matches the 12px line it sits in', () => {
   expect(screen.getByRole('button', { name: 'Keep or remove' }).className).not.toContain('text-ui-sm')
 })
 
-test('a busy button keeps its label, puts a spinner in its icon\'s place and ignores clicks', () => {
+test('a busy button keeps its label, puts a spinner in its icon\'s place, reads as unavailable and ignores clicks', () => {
   const onClick = vi.fn()
   render(
     <>
       <Button busy onClick={onClick}><X />Merge</Button>
-      <Button busy>Save</Button>
+      <Button busy aria-disabled={undefined}>Save</Button>
     </>,
   )
   const merge = screen.getByRole('button', { name: 'Merge' })
   expect(merge.getAttribute('aria-busy')).toBe('true')
+  expect(merge.getAttribute('aria-disabled')).toBe('true')
   expect(merge.querySelectorAll('svg')).toHaveLength(1)
   expect(merge.querySelector('[data-slot=spinner]')).not.toBeNull()
   fireEvent.click(merge)
   expect(onClick).not.toHaveBeenCalled()
   const save = screen.getByRole('button', { name: 'Save' })
   expect(save.firstElementChild?.getAttribute('data-slot')).toBe('spinner')
+  expect(save.getAttribute('aria-disabled')).toBe('true')
 })
 
 test('a busy button with no icon puts the spinner over its trailing keycap, so its width holds', () => {

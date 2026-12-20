@@ -110,6 +110,7 @@ export function DiscardDialog() {
           <AlertDialogAction
             variant="danger"
             aria-busy={busy || undefined}
+            aria-disabled={busy || undefined}
             disabled={!held?.length}
             onClick={(event) => {
               event.preventDefault()
