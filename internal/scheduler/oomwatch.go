@@ -164,8 +164,8 @@ func (s *Scheduler) readOOMKill(ctx context.Context, t oomTarget) (limit uint64,
 	return stats.max, s.oom.killedAt[t.container], kills
 }
 
-// oomKillWindow is how long after the kernel killed a process in a session
-// at its memory limit the death of its agent by signal 9 is put down to that.
+// oomKillWindow bounds how long a recent memory kill is useful context
+// for an agent exit. The counter alone cannot identify the victim.
 const oomKillWindow = 2 * time.Minute
 
 func (w *oomWatcher) forget(id runtime.ID) {

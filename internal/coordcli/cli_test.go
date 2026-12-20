@@ -135,20 +135,9 @@ func TestCLIJSONEnvelopeAndStableExit(t *testing.T) {
 	}
 }
 
-func TestCLISkillNamesTheLiveRun(t *testing.T) {
-	status := protocol.CoordStatusResult{RunID: "run-current"}
-	var out bytes.Buffer
-	code, err := writeSkill(&out, &status, coordhooks.OldCLI)
-	if err != nil || code != ExitOK {
-		t.Fatalf("skill = %d, %v", code, err)
-	}
-	if raw := out.String(); !strings.Contains(raw, "Run: run-current\n") {
-		t.Fatalf("skill lost live identity: %s", raw)
-	}
-}
-
-// Outcome guidance is selected by the launch mode and capabilities.
-func TestCLISkillOutcomesFollowTheLaunchMode(t *testing.T) {
+// The skill prints the role card for the live status, so its outcome
+// guidance follows the launch mode and capabilities, and nothing else.
+func TestCLISkillPrintsTheCardForTheLiveStatus(t *testing.T) {
 	reports := []string{protocol.MethodCoordInbox, protocol.MethodCoordReport}
 	backgroundRule := "never report needs-input, waiting or answered"
 	for _, tc := range []struct {
@@ -157,25 +146,34 @@ func TestCLISkillOutcomesFollowTheLaunchMode(t *testing.T) {
 		want, refuse               []string
 	}{
 		{name: "ordinary", capabilities: reports,
-			want: []string{ordinaryOutcomes, "- answered: ", "- needs-input: only", "never report waiting", coordhooks.ReviewRule}, refuse: []string{"- waiting:"}},
+			want: []string{"the session stays open for follow-up", "- answered: ", "- needs-input: only", "never report waiting"}, refuse: []string{"- waiting:"}},
 		{name: "enhanced", enhanced: "1", capabilities: reports,
-			want:   []string{ordinaryOutcomes, "- answered: ", "- needs-input: only", "- waiting: ", "Inbox hooks: not used in Enhanced sessions"},
+			want:   []string{"the session stays open for follow-up", "- answered: ", "- needs-input: only", "- waiting: ", "Inbox hooks: not used in Enhanced sessions"},
 			refuse: []string{"never report waiting", "): missing"}},
 		{name: "background", background: "1", capabilities: reports,
-			want: []string{backgroundOutcomes, backgroundRule}, refuse: []string{"- needs-input", "- waiting", "- answered"}},
+			want: []string{"the session finishes with it", backgroundRule}, refuse: []string{"- needs-input", "- waiting", "- answered"}},
 		{name: "no reports", capabilities: []string{protocol.MethodCoordInbox},
-			want: []string{"aether-internal inbox --wait 30"}, refuse: []string{"- waiting", "REPORT ONCE A TURN"}},
+			want: []string{"`aether-internal inbox --help`"}, refuse: []string{"- waiting", "REPORT ONCE A TURN"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(coordtransport.BackgroundEnv, tc.background)
 			t.Setenv(coordtransport.EnhancedEnv, tc.enhanced)
 			t.Setenv(coordtransport.WakeEnv, "")
-			status := protocol.CoordStatusResult{RunID: "run-current", Capabilities: tc.capabilities}
+			status := protocol.CoordStatusResult{RunID: "run-current", Task: "ship it", Capabilities: tc.capabilities}
 			var out bytes.Buffer
 			if code, err := writeSkill(&out, &status, coordhooks.OldCLI); err != nil || code != ExitOK {
 				t.Fatalf("skill = %d, %v", code, err)
 			}
 			raw := out.String()
+			if card := coordhooks.RoleCard(coordhooks.StatusGuide(status)); !strings.Contains(raw, "Task summary (bounded): ship it\n"+card+"\n") ||
+				!strings.Contains(card, "You are Cloudfield session run-current") {
+				t.Fatalf("skill does not print the task and the live card:\n%s", raw)
+			}
+			for _, removed := range []string{"Run: ", "Inspect current state and messages", "Coordination and completion", "Live development topics", "Team memory:"} {
+				if strings.Contains(raw, removed) {
+					t.Fatalf("skill still prints %q: %s", removed, raw)
+				}
+			}
 			for _, want := range tc.want {
 				if !strings.Contains(raw, want) {
 					t.Fatalf("skill lacks %q: %s", want, raw)
@@ -231,6 +229,31 @@ func TestCLIHelpIsSocketIndependent(t *testing.T) {
 				t.Fatalf("help output = %q", out.String())
 			}
 		})
+	}
+}
+
+// The rules the role card names in one line, or no longer carries, stay in
+// the help of the command they are about.
+func TestRulesThatLeftTheCardStayInCommandHelp(t *testing.T) {
+	for command, want := range map[string][]string{
+		"status":     {"Status is a bounded summary, not the full task."},
+		"send":       {coordhooks.PeerRule, coordhooks.ReceiptRule, coordhooks.UntrustedRule, "retry identical inputs with the same idempotency"},
+		"ask":        {"retry identical inputs with the same idempotency"},
+		"reply":      {"retry identical inputs with the same idempotency"},
+		"subsession": {"retry identical inputs with the same idempotency"},
+		"inbox":      {"where it does not, read the inbox yourself between steps", "A batch holds about 16 KiB: read until a read returns no messages.", "refused while you have mail you have not read", "aether-internal ack <ack_token>", coordhooks.UntrustedRule},
+		"ack":        {"usage: aether-internal ack <ack_token>", "without reading the\nnext one"},
+		"report":     {coordhooks.ReviewRule, coordhooks.WaitingUse, "A Background\nsession finishes at turn end"},
+	} {
+		code, out := runCLI(t, filepath.Join(t.TempDir(), "missing.sock"), []string{command, "--help"}, "")
+		if code != ExitOK {
+			t.Fatalf("%s --help = %d: %s", command, code, out)
+		}
+		for _, want := range want {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s --help lacks %q:\n%s", command, want, out)
+			}
+		}
 	}
 }
 
@@ -564,7 +587,7 @@ func TestCLISkillForAnAgentNamedApartFromItsCommand(t *testing.T) {
 		t.Fatalf("skill = %d, %v", code, err)
 	}
 	raw := out.String()
-	if !strings.Contains(raw, ordinaryOutcomes) {
+	if !strings.Contains(raw, "REPORT ONCE A TURN") {
 		t.Fatalf("skill lacks the outcome guidance: %s", raw)
 	}
 	if !strings.Contains(raw, "Inbox hooks: no packaged integration for harness mycursor; see aether-internal skill --hooks.") {

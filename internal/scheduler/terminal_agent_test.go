@@ -168,6 +168,9 @@ func TestNothingIsTypedIntoATerminalWhoseAgentExited(t *testing.T) {
 		if got := e.sched.Sleep(run).ConversationError; got != why {
 			t.Fatalf("the session says %q, want %q", got, why)
 		}
+		if last := e.sched.LastInterruption(run, true); last == nil || !strings.Contains(last.Reason, "code 0") {
+			t.Fatalf("the shell replaced the agent with no exit status recorded: %+v", last)
+		}
 	})
 	t.Run("the Codex fallback", func(t *testing.T) {
 		t.Parallel()

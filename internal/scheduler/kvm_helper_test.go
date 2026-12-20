@@ -51,7 +51,9 @@ func (h kvmHelperVMs) HelperGit(ctx context.Context, host domain.RunID) (HelperG
 	return git, nil
 }
 
-func (h kvmHelperVMs) TeamHost(host domain.RunID) bool            { return h.vms.TeamHost(host) }
+func (h kvmHelperVMs) HelperValues(host domain.RunID, env, secret []string) error {
+	return h.vms.HelperValues(host, env, secret)
+}
 func (h kvmHelperVMs) HostFrozen(host domain.RunID) (bool, error) { return h.vms.HostFrozen(host) }
 
 func (h kvmHelperVMs) LinkHelperSockets(host domain.RunID, links map[uint32]string) error {
@@ -78,8 +80,8 @@ func (h kvmHelperVMs) HelperSockets(mounts []runtime.Mount, ports []uint32) ([]g
 	return h.vms.HelperSockets(mounts, ports)
 }
 
-func (h kvmHelperVMs) StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) error {
-	return h.vms.StartHelperMain(ctx, id, spec)
+func (h kvmHelperVMs) StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec, secret []string) error {
+	return h.vms.StartHelperMain(ctx, id, spec, secret)
 }
 
 // answeringCoordinator gives each session directory a socket under the
@@ -740,11 +742,7 @@ func TestKVMHelperVMKilled(t *testing.T) {
 		t.Fatalf("slot after the session's end = %+v, want removed with a commit past %s that its park left", slot, child.BaseCommit)
 	}
 	kvmPublished(t, e, child, slot.Head)
-	note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
-	t.Logf("note on the subsession: %s", note)
-	if !strings.Contains(note, slot.Head) {
-		t.Errorf("the note on the subsession does not name the parked commit %s", slot.Head)
-	}
+	waitTimelineNote(t, sub, child.ID, slot.Head)
 	if _, err := vms.Inspect(t.Context(), cid); !errors.Is(err, runtime.ErrNotFound) {
 		t.Errorf("the session's VM after its end: %v, want it gone", err)
 	}

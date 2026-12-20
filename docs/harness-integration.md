@@ -47,7 +47,7 @@ Inside a coordinated session:
 /usr/local/bin/aether-internal inbox --wait 30
 ```
 
-`skill` loads the role and assignment. `status` lists the session's peers and what it
+`skill` prints the role card and the task summary. `status` lists the session's peers and what it
 may do. `inbox --wait 30` is one server-side wait, not a polling loop. It returns
 the messages and an `ack_token`. The agent's next `inbox` read acknowledges that
 batch; to acknowledge it without reading on:

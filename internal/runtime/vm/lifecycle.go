@@ -521,9 +521,9 @@ func (e *engine) waitMain(ctx context.Context, key string, boot int) (int, bool)
 		return rec.ExitCode, true
 	}
 	if gone {
-		slog.Warn("vm runtime: the guest restarted on its own, which ends its VM", "vm", key, "logs", e.logTail(key))
+		slog.Warn("vm runtime: the guest restarted on its own, which ends its VM", "vm", key)
 		e.kill(context.WithoutCancel(ctx), key)
-		rec.Exited, rec.ExitCode = true, lostExitCode
+		rec.Exited, rec.ExitCode, rec.Lost = true, lostExitCode, true
 		return lostExitCode, e.store(rec) == nil
 	}
 	if err := e.finish(ctx, rec, code); err != nil {
@@ -564,8 +564,8 @@ func (e *engine) whileUp(ctx context.Context, key string) (context.Context, cont
 
 // rebooted reads Cloud Hypervisor's event log for a guest reset.
 func (e *engine) rebooted(key string) bool {
-	data, err := os.ReadFile(e.path(key, eventsFile))
-	return err == nil && rebootEvent.Match(data)
+	data, _ := readNoFollow(e.path(key, eventsFile))
+	return rebootEvent.Match(data)
 }
 
 var rebootEvent = regexp.MustCompile(`"event":\s*"rebooting"`)
@@ -586,7 +586,7 @@ func (e *engine) lost(ctx context.Context, key string) (int, error) {
 	if err != nil || up {
 		return -1, err
 	}
-	rec.Exited, rec.ExitCode = true, lostExitCode
+	rec.Exited, rec.ExitCode, rec.Lost = true, lostExitCode, true
 	e.forgetHelper(key)
 	return lostExitCode, e.store(rec)
 }

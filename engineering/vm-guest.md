@@ -2252,9 +2252,10 @@ its parent. A subsession takes a VM of its own when:
 - its agent is not the parent's, or either of the two is not Enhanced;
 - its permission is not the parent's;
 - the parent runs as a carried session;
-- the parent's VM is a team's. A helper's environment is kept in the VM's
-  record, which holds no value of a team's named variables, and
-  `StartHelperMain` refuses one there;
+- the parent's VM is a team's and its record cannot keep the
+  subsession's secret variables (`HelperValues`): one of the workspace's
+  secrets has another value than the VM runs with, or the VM keeps no
+  value under its name. The reason names the variable and never a value;
 - the parent has extra repositories: a helper gets one tree;
 - the agent signs in through the auth broker, or `helperStateOf` finds its
   state does not fit a shared VM;
@@ -2503,16 +2504,19 @@ A saving end leaves nothing of a helper behind while it has tries left
   more after a thaw. Refused again, the helper takes no process, and the
   end parks the tree as it is: the guest parks a tree that was never cut
   as empty, and refuses one that holds uncommitted files.
-- A commit git ends with an error, and a park the guest refuses, end the
+- A commit git ends with an error, a commit the VM starts no process
+  for (`runtime.ErrValuesChanged`), and a park the guest refuses, end the
   try with nothing left behind. The end tries again with the backoff of
   every end and counts these tries on their own, for each helper
-  (`unsaved` and `unsaved_of` in the end's record). A call that did not
-  reach the guest, or that its limit cut short, repeats without being
-  counted and is never followed by a park with discard. After six
-  counted tries the end goes on: it parks with discard, the row records
-  that (`left_behind`), and the note on the subsession names the commit
-  its branch is at and says what was not kept: the files the tree held
-  uncommitted, and the commits its branch did not hold. A later try that
+  (`unsaved` and `unsaved_of` in the end's record). Any other call that
+  did not reach the guest, or that its limit cut short, repeats without
+  being counted and is never followed by a park with discard. After six
+  counted tries the end goes on: it parks with discard. A tree that
+  holds nothing beyond its branch is parked whole and nothing is lost.
+  For any other the row records the loss (`left_behind`), and the note
+  on the subsession names the commit its branch is at and says which
+  kinds of work were not kept, without file names: files the tree held
+  uncommitted, and commits its branch did not hold. A later try that
   finds the helper gone writes the same note from the row. So does one
   that parks again with the helper never thawed: until a thaw the guest
   answers a park with what the earlier park of that quiesce answered,
@@ -2619,6 +2623,65 @@ record (`vm.json`) holds, under `helper_env`, the environment of each
 helper's main process, beside the session's own. The run's record in the
 scheduler's state directory holds the host (`helper_host`) and the host
 socket each of the helper's ports reaches (`helper_links`).
+
+The record of a team's VM holds no value of a variable its spec names in
+`SecretEnv` (`namedValues`), and none of a helper's secret variable
+either (`helperEnv`). A helper's secret variables are the workspace's
+secrets as they are at its start, less the names the server sets
+(`ServerSets`). Each pair of the helper's environment is kept in one of
+three ways:
+
+- A pair that is the VM's own, under a name the VM's spec named, is kept
+  by name alone. Each process of the helper gets the value with the VM's
+  environment (`engine.env`), also after a restart.
+- A secret variable of the helper with another value than the VM's, or
+  one the VM keeps no value of, is refused with an error that names the
+  variable.
+- A pair with another value under a name the VM's spec named, which the
+  helper does not call secret, is kept as given, as the record of any
+  other VM keeps it. By the workspace's list at that start it is a plain
+  variable of the workspace or of the agent's profile, or a value the
+  server sets. It replaces the VM's value in the helper's processes.
+
+A variable the VM's spec named that the helper's environment does not
+hold reaches the helper with the VM's value, as it reaches the session's
+own processes. The record of a VM of no team keeps a helper's environment
+whole.
+
+The comparison is made twice. The placement asks first (`HelperValues`,
+which writes nothing) with the variables the start builds from the
+workspace and the agent's profile (`explicitEnvironment`), so a
+subsession the record would refuse takes a VM of its own.
+`StartHelperMain` compares the whole environment, and its comparison and
+write are one step under the record's lock. The start's environment holds
+settings the placement does not see: the cache defaults such as `GOCACHE`
+where the workspace sets none (`applyCacheEnvironment`), the install
+prefixes, the proxy of an Isolated session, the signing socket
+(`SSH_AUTH_SOCK`), the session's own variables, the agent's launch
+settings, `HOME`, `TERM`, `PATH` and the model's launch variables.
+
+The start refuses only when the final pair under a name the helper calls
+secret differs from the VM's, so the two comparisons can disagree for a
+secret under a name the start then sets, in both directions:
+
+- `HTTPS_PROXY` as a secret of an Isolated session is compared at the
+  placement by its stored value against the proxy the VM runs with. The
+  subsession takes a VM of its own although the start would agree.
+- `PATH` as a secret equal to the value the VM runs with passes the
+  placement. The start puts the home's `.local/bin` before it again, so
+  the final pair differs and the start is refused.
+- `TERM` as a secret is replaced by the start's own value, so a change
+  of it between the two reads refuses nothing.
+
+A secret under any other name that changes between the placement and the
+start refuses that start.
+
+A team's VM whose data disk no longer holds its values as written, or
+has no such file, starts no process (`runtime.ErrValuesChanged`), so no
+commit runs in a helper beside its session. A saving end counts that try
+as it counts one git refused, by the rule under the end's order above. A
+cleanup counts no tries: one whose VM's values change between its
+publish and its commit repeats until the subsession or its session ends.
 
 A server that starts takes up the sessions first and reads, from the rows
 that are not `removed`, which runs are helpers beside each. It then takes

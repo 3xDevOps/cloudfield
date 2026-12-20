@@ -605,15 +605,15 @@ func TestAdapterExit(t *testing.T) {
 	_, _ = io.WriteString(a.k.Stderr(), "boom")
 	_ = a.out.Close()
 	<-a.pumped
-	a.k.Exited(3)
+	a.k.Exited(Exit{Code: 137, PID: 227, Signal: 9})
 
 	select {
 	case <-p.Done():
 	case <-time.After(timeout):
 		t.Fatal("attachment did not end")
 	}
-	if e := p.Exit(); e == nil || e.Code != 3 || e.Stderr != "boom" {
-		t.Fatalf("Exit = %+v, want code 3 with stderr boom", e)
+	if e := p.Exit(); e == nil || e.Code != 137 || e.Signal != 9 || e.PID != 227 || e.Stderr != "boom" {
+		t.Fatalf("Exit = %+v, want signal 9 for pid 227 with stderr boom", e)
 	}
 	if err := p.Err(); err != nil {
 		t.Fatalf("Err = %v, want nil", err)
@@ -627,8 +627,8 @@ func TestAdapterExit(t *testing.T) {
 		t.Fatal("keeper did not end after the ack")
 	}
 	re := a.refusal(Hello{Gen: 2, Token: token})
-	if re.Code != RefusedExited || re.Exit == nil || re.Exit.Code != 3 {
-		t.Fatalf("refusal %+v, want exited with code 3", re)
+	if re.Code != RefusedExited || re.Exit == nil || re.Exit.Code != 137 || re.Exit.Signal != 9 || re.Exit.PID != 227 {
+		t.Fatalf("refusal %+v, want the same signal and process as the live attachment", re)
 	}
 }
 

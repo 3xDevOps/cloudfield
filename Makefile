@@ -354,6 +354,7 @@ test-scripts:
 	sh scripts/ci-classify-areas-test.sh
 	sh scripts/ci-queue-verdict-test.sh
 	sh scripts/ci-reap-queue-runs-test.sh
+	sh scripts/ci-fail-fast-test.sh
 	sh scripts/go-test-shards-test.sh
 	sh scripts/wire-make-test.sh
 	sh scripts/edge-go-version-test.sh
