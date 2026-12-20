@@ -2315,16 +2315,19 @@ whose name ends with that name is not taken for it:
   is a plain ref at the commit is left as it is, with no write.
 
 Either way it leaves the marker `helpers/<run>.parked.<key>` with the
-helper's incarnation, the quiesce it parked in, the commit and the kept
-ref. A park whose checkout does not take the objects or the ref, as on a
+helper's incarnation, the quiesce it parked in, the commit, the kept
+ref and whether the caller set `discard`. Older markers without that
+field count as parks without `discard`.
+
+A park whose checkout does not take the objects or the ref, as on a
 full disk or with the branch locked, fails and changes nothing of the
-tree. With `discard` no later park follows, so the commit goes under the
+tree. With `discard`, the commit goes under the
 kept ref too when the branch could not be moved, and when git cannot read
 where the checkout has the branch; only when the checkout takes neither
 the objects nor that ref does the park end with no commit in the marker
 and `ParkReply.dropped` set, so `RemoveHelper` can free the tree.
 
-A park leaves no marker and stays repeatable when its call ended before it
+A park writes no new marker and stays repeatable when its call ended before it
 did, whatever git said by then and also for a tree that was never cut, when the tree's own repository or a record
 of the guest cannot be read, and, without `discard`, when the checkout
 took nothing. Git whose call ended gets `SIGTERM`, on which it removes the
@@ -2749,8 +2752,7 @@ end holds the subsession as `holdKept` does, from before the row is
 answered as still ending and builds no checkout the discard would take.
 A publish's park with discard (a fetch, or a report that is not the
 subsession's own turn) whose helper then does not thaw is written on the
-row as an end's is (`left_behind`), for the session's end, whose park the
-guest answers with that park's answer.
+row as an end's is (`left_behind`), for the session's end.
 The two ends take the subsession's lifecycle lock one after the other,
 and the one that runs last discards the record: the subsession's own end
 when it finds the row `removed`, the session's end when it finds the
@@ -2856,9 +2858,11 @@ A saving end leaves nothing of a helper behind while it has tries left
   kinds of work were not kept, without file names: files the tree held
   uncommitted, and commits its branch did not hold. A later try that
   finds the helper gone writes the same note from the row. So does one
-  that parks again with the helper never thawed: until a thaw the guest
-  answers a park with what the earlier park of that quiesce answered,
-  whichever way either was asked. Every thaw an end makes that
+  that parks again with the helper never thawed. The guest reuses the
+  answer for that quiesce unless a park without `discard` follows one
+  with it. In that case the guest parks again and may move the checkout's
+  branch for the first time if the earlier park could not, leaving any
+  kept ref in place. Every thaw an end makes that
   succeeds, also the one after a quiesce that failed, clears
   `left_behind` on the row: the tree still holds those files, and the
   commit that follows takes them. Where that write of the row fails
