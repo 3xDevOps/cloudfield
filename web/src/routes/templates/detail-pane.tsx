@@ -103,7 +103,7 @@ export function DetailPane({
         </div>
         <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2 text-ui text-text">
           <dt className={term}>Model</dt>
-          <dd className={template.model ? 'truncate font-code text-ui-sm' : undefined}>{template.model || 'Agent default'}</dd>
+          <dd className={template.model ? 'font-code text-ui-sm break-words' : undefined}>{template.model || 'Agent default'}</dd>
           {template.effort && (
             <>
               <dt className={term}>Effort</dt>
