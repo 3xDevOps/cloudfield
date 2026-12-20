@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Confirm } from '@/components/confirm'
 import { ChevronDown, ChevronRight, ExternalLink, GitBranch } from '@/components/icons'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -7,7 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Spinner } from '@/components/ui/spinner'
 import { StatusMark, toneClasses } from '@/components/ui/status-dot'
 import { CheckPills, ReadinessList, Reviews } from '@/components/workflow/git-checks'
-import { refreshGitLog, useGitLog, useOfferPrimary } from '@/components/workflow/git-data'
+import { PrimaryElsewhere, refreshGitLog, useGitLog, useOfferPrimary } from '@/components/workflow/git-data'
 import { GitGraphView } from '@/components/workflow/git-graph'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
@@ -202,19 +202,20 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
   }
 
   const spinner = (kind: ActionKind) => acting === kind && <Spinner className="text-current" />
+  const main = useContext(PrimaryElsewhere) ? 'secondary' : 'primary'
   const primary = (() => {
     switch (action) {
       case 'review':
-        return <Button size="sm" onClick={() => go('changes')}>Review changes</Button>
+        return <Button size="sm" variant={main} onClick={() => go('changes')}>Review changes</Button>
       case 'open-pr':
         return (
-          <Button size="sm" onClick={() => { go('changes'); openPublish(run.id) }}>
+          <Button size="sm" variant={main} onClick={() => { go('changes'); openPublish(run.id) }}>
             Open pull request
           </Button>
         )
       case 'resolve':
         return (
-          <Button size="sm" disabled={acting !== null} onClick={resolve}>
+          <Button size="sm" variant={main} disabled={acting !== null} onClick={resolve}>
             {spinner('resolve')}
             Ask agent to resolve conflicts
           </Button>
@@ -222,13 +223,13 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
       case 'merge':
         return (
           <span className="inline-flex gap-px">
-            <Button size="sm" className="rounded-r-xs pointer-fine:active:not-aria-disabled:scale-none coarse:active:not-aria-disabled:brightness-100" disabled={acting !== null} onClick={() => pr && setConfirming({ pr, login: feedback?.identity, ready })}>
+            <Button size="sm" variant={main} className="rounded-r-xs pointer-fine:active:not-aria-disabled:scale-none coarse:active:not-aria-disabled:brightness-100" disabled={acting !== null} onClick={() => pr && setConfirming({ pr, login: feedback?.identity, ready })}>
               {spinner('merge')}
               {methodLabel[method]}
             </Button>
             <Menu>
               <MenuTrigger asChild>
-                <Button size="sm" className="rounded-l-xs px-1.5 pointer-fine:active:not-aria-disabled:scale-none coarse:active:not-aria-disabled:brightness-100" disabled={acting !== null} aria-label="Merge method">
+                <Button size="sm" variant={main} className="rounded-l-xs px-1.5 pointer-fine:active:not-aria-disabled:scale-none coarse:active:not-aria-disabled:brightness-100" disabled={acting !== null} aria-label="Merge method">
                   <ChevronDown aria-hidden />
                 </Button>
               </MenuTrigger>

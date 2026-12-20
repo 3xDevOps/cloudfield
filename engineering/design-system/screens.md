@@ -109,6 +109,40 @@ A session's group of decisions is one card: the blocker first with Review blocke
 pictures. A decision opens in place of the list, with its options, pictures at a chosen size, Zoom, and its actions
 pinned to the foot of the page. Pictures out of date or expired are [warnings](foundations.md#warning).
 
+## Review
+
+Finished sessions that wait for a person's decision, in every workspace, read and decided one at a time.
+
+- **Template:** List and detail, with the open session beside the list in the main panel rather than the side panel,
+  since it holds a diff ([layout.md](layout.md#page-templates)). Toolbar: the title, then the owner filter. The tab sits
+  after Needs you with its own count ([layout.md](layout.md#top-bar)).
+- **The list**, 320px wide (256px under 896px of panel) with a 1px `--seam` line on its right: **To review**, newest
+  finished first, then **Kept for later**, each under a 32px sentence-case head with its [count](controls.md#counts-and-tags).
+  A row is a 52px [list row](surfaces.md#rows-and-lists) (60px on touch): the session's status mark, still, level with
+  the title; the title, weight 500 while open; under it the agent's muted logo, the owner's avatar when not yours and
+  "workspace / owner / 4m"; at the trailing end the pull request's checks once the dashboard has read them ("2 failing",
+  "Checks passed") over `+a -d`. A 40px foot shows the `J` `K` keycaps while single-key shortcuts are on.
+- **The open session** fills the rest in three bands. First its facts, capped at 45% of the height and scrolling on
+  their own: the [state badge](status-identity.md#state-badge) and **Open session**; the title in `text-page-title`;
+  the agent's logo in colour and its name, the owner when not you, the workspace and when it finished, joined with
+  " / "; **Task**, then **What it did**, the agent's success report. Then the session's [Changes](#changes) view, as the
+  session shows it. Then the decision.
+- **The decision** is the session's finish row ([Review in a session](#the-sessions-side-panels)) with two more
+  actions after its own: **Open pull request** (secondary, while the session is open and no pull request is), which
+  opens the Publish dialog, and **Close…** (ghost), which opens the Close dialog. The finish row's rules hold here:
+  the fresh check before a close, the confirmation for what closes with it, and Mark complete once a member opened the
+  result, which opening a session here does.
+- **Keys:** Up and Down move focus through the list, Home and End to its ends, Enter opens the session in focus. `J`
+  and `K` open the next and previous session while single-key shortcuts are on. No single key decides.
+- **After a decision** the session leaves the list and stays open with its outcome; its Next to review opens the next
+  one here.
+- **States:** loading is three row-shaped [skeletons](surfaces.md#loading) after 200ms. With nothing loaded and the
+  server out of reach, one callout names the real error. Empty is the [empty state](surfaces.md#empty-states) "Nothing
+  to review" with Open Home, then **Still working**: the sessions on their way, as rows that open them. A success
+  report that cannot be read says so in `text-state-failed` with the error.
+- **Phone:** the list first, then the open session as a screen of its own under a **Review** back button. The page is a
+  tile in More.
+
 ## A session
 
 One agent's work: the conversation on the left, its tools on the right, to read, steer and answer it.

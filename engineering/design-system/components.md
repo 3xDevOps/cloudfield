@@ -24,7 +24,7 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Switch | `Switch` (`switch.tsx`) | `size`: `compact` in list rows and dense panels | [forms.md](forms.md#switches) |
 | Segmented control | `RadioPills`, `RadioPillsItem` (`radio-pills.tsx`); the glide is `SlidingIndicator` (`sliding-indicator.tsx`) | | [controls.md](controls.md#segmented-controls) |
 | In-panel tabs | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent` (`tabs.tsx`) | `look`: `underline`, `segmented` | [controls.md](controls.md#tabs) |
-| Count | `CountBadge` (`count-badge.tsx`) | `tone`: `needs-you` | [controls.md](controls.md#counts-and-tags) |
+| Count | `CountBadge` (`count-badge.tsx`) | `tone`: `needs-you`, `done` | [controls.md](controls.md#counts-and-tags) |
 | Input chip | `InputChip` (`input-chip.tsx`) | `removeLabel` (Remove Session state), `onRemove` | [controls.md](controls.md#input-chips) |
 | Tag | `Badge` (`badge.tsx`) | `tone`: a state's tone, `neutral` or `warning` | [controls.md](controls.md#counts-and-tags) |
 | Keycap | `Kbd` (`kbd.tsx`) | | [controls.md](controls.md#keycaps) |

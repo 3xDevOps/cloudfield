@@ -41,7 +41,7 @@ describe('top bar', () => {
   it('lists every page as a tab in order, Home first, with no menu for the ones that do not fit', () => {
     render(<TopBar />)
     expect(tabs().getAllByRole('button').map((tab) => tab.textContent)).toEqual(
-      ['Home', 'Needs you', 'Agents', 'Environment', 'Files', 'Memory', 'Templates', 'Insights', 'Activity'],
+      ['Home', 'Needs you', 'Review', 'Agents', 'Environment', 'Files', 'Memory', 'Templates', 'Insights', 'Activity'],
     )
     expect(screen.queryByRole('button', { name: 'More navigation' })).toBeNull()
   })
@@ -118,6 +118,26 @@ describe('Needs you tab', () => {
     render(<AppShell />)
     // Home's own Needs you column folds from a button of that name; the shell's button is outside the page.
     expect(screen.queryAllByRole('button', { name: /^Needs you(, \d+ waiting)?$/ }).filter((button) => !button.closest('main'))).toEqual([])
+  })
+})
+
+describe('Review tab', () => {
+  it('counts the finished sessions waiting for a decision in every workspace, in the done colour, and opens Review', async () => {
+    await shell([
+      run({ id: 'run_4', task: 'add retry to the export', status: 'needs-attention', state: 'finished', review: 'ready' }),
+      run({ id: 'run_5', task: 'rename the webhooks', status: 'needs-attention', state: 'finished', review: 'later', workspace_id: otherWorkspace.id }),
+    ])
+    render(<AppShell />)
+    const tab = tabs().getByRole('button', { name: 'Review, 2 to review' })
+    expect(tab.querySelector('[data-slot="count-badge"]')!.className).toContain('text-state-done')
+    fireEvent.click(tab)
+    expect(useStore.getState().route.name).toBe('review')
+  })
+
+  it('shows no count when nothing waits for a decision', async () => {
+    await shell([])
+    render(<AppShell />)
+    expect(tabs().getByRole('button', { name: 'Review' }).textContent).toBe('Review')
   })
 })
 

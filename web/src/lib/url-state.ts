@@ -11,6 +11,7 @@ const pageIDs: Record<string, string> = {
   settings: 'section',
   templates: 'template',
   'needs-you': 'question',
+  review: 'runId',
 }
 
 const keys = ['run', 'view', 'main', 'agent', 'repo', 'page', 'id', 'watch', 'entry', 'tab', 'request', 'assistant', 'card']

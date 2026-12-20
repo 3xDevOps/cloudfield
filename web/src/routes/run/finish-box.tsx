@@ -9,6 +9,7 @@ import { WorkGroup } from '@/components/ui/timeline'
 import { api } from '@/lib/api'
 import { closeBusyText, closeChangedText, closeState, closeWarned, readCloseCheck } from '@/lib/close-check'
 import { canResumeEnded, closeCommand, completable, endWaits, runCommands, useCommandRunner, type Command } from '@/lib/commands'
+import { errorSentence } from '@/lib/format'
 import { handOverFocus } from '@/lib/hooks'
 import { awaitsCompletion, keptCheckout, memberName, outcomeHeld } from '@/lib/needs-you'
 import { useCanResume } from '@/lib/resume'
@@ -29,8 +30,15 @@ const archiveHolding = new Set<CloseWarningKind>(['subsessions', 'awaited'])
 
 const quietLine = 'px-2 text-ui-sm text-muted'
 
-/** Ends a finished session from its own page: what is true of its work, the one close that fits, then Archive. */
-export function FinishBox({ run, className }: { run: RunRecord; className?: string }) {
+/** Ends a finished session from its own page or Review: what is true of its work, the one close that fits, then Archive. */
+export function FinishBox({ run, actions, openRun, className }: {
+  run: RunRecord
+  /** More buttons after the decision's own, as Review adds. */
+  actions?: ReactNode
+  /** Opens the next session to review; its own page unless given. */
+  openRun?: (id: string) => void
+  className?: string
+}) {
   const paused = useStore((s) => s.pausedRuns[run.id])
   const predicting = useStore((s) => Boolean(s.predicting[run.id]))
   const members = useStore((s) => s.members)
@@ -52,7 +60,7 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
     const restore = find('restore')
     // What an interrupted or failed session left is shown to any viewer, who may not archive it.
     if (!canResume && !archive && !restore && !(endedBadly(run) && !run.archived_at)) return null
-    return <Ended key={run.id} run={run} canResume={canResume} archive={archive} restore={restore} pull={find('pull')} stale={stale} className={className} />
+    return <Ended key={run.id} run={run} canResume={canResume} archive={archive} restore={restore} pull={find('pull')} stale={stale} openRun={openRun} className={className} />
   }
   const reported = (run.status === 'running' || run.status === 'needs-attention') && run.state === 'finished' && !notFinishedYet(run)
   if (outcomeHeld(run)) {
@@ -91,6 +99,7 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
       notYet={find('not-yet')}
       later={find('review-later')}
       stale={stale}
+      actions={actions}
       className={className}
     />
   )
@@ -131,7 +140,7 @@ function said(check: RunCloseCheck): string {
   return JSON.stringify([check.merged_pull_request ?? null, check.error?.message ?? null, check.warnings.map((w) => [w.kind, w.subsession ?? '', w.url ?? '', w.run_ids ?? [], w.count ?? 0, w.kind === 'pull_request' ? '' : w.detail]).sort()])
 }
 
-function Review({ run, owner, complete, merged, resumes, canResume, notYet, later, stale, className }: {
+function Review({ run, owner, complete, merged, resumes, canResume, notYet, later, stale, actions, className }: {
   run: RunRecord
   /** The owner's name when the viewer is someone else. */
   owner?: string
@@ -144,11 +153,12 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
   notYet?: Command
   later?: Command
   stale: boolean
+  actions?: ReactNode
   className?: string
 }) {
   const perform = useCommandRunner()
   const openCloseConfirmation = useStore((s) => s.openCloseConfirmation)
-  const summary = useReportedSummary(run)
+  const { summary } = useReportedSummary(run)
   const { check, asked, set, again } = useFinishCheck(run)
   const tracked = usePullRequest(run, false)
   const [reviewing, setReviewing] = useState(false)
@@ -221,6 +231,7 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
         <section aria-label="Finish" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-control border border-seam bg-chrome px-2 py-1">
           <span className="min-w-0 flex-1 text-ui-sm text-muted">Kept for later · <span className="text-text">{title}</span></span>
           <Button size="sm" variant="link" onClick={() => setReviewing(true)}>Review now</Button>
+          {actions}
         </section>
       </div>
     )
@@ -250,6 +261,7 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
             {canResume && <ResumeButton run={run} disabled={busy} />}
             {notYet && <Button size="sm" variant="secondary" hint="Keep working and return to Chat" disabled={busy || notYet.disabled} onClick={() => void perform(notYet)}>Not yet</Button>}
             {(later || run.review === 'later') && <Button size="sm" variant="ghost" hint="Keep the result for review without asking the agent to continue" disabled={busy || later?.disabled} onClick={() => (later ? void perform(later) : setReviewing(false))}>Review later</Button>}
+            {actions}
           </div>
         </div>
         {shown?.error && (
@@ -302,7 +314,7 @@ function phrases(warnings: CloseWarning[], run: RunRecord, pr?: { number: number
 const endedBadly = (run: RunRecord) => run.status === 'failed' || run.status === 'interrupted'
 
 /** A session that has ended: what it ended as, Resume, and the step that takes it out of the lists. */
-function Ended({ run, canResume, archive, restore, pull, stale, className }: { run: RunRecord; canResume: boolean; archive?: Command; restore?: Command; pull?: Command; stale: boolean; className?: string }) {
+function Ended({ run, canResume, archive, restore, pull, stale, openRun, className }: { run: RunRecord; canResume: boolean; archive?: Command; restore?: Command; pull?: Command; stale: boolean; openRun?: (id: string) => void; className?: string }) {
   const perform = useCommandRunner()
   const navigate = useStore((s) => s.navigate)
   const next = useNextToReview(run)
@@ -319,7 +331,7 @@ function Ended({ run, canResume, archive, restore, pull, stale, className }: { r
   const ownWork = Boolean(work?.warnings.some((w) => w.kind === 'unmerged_work' || (w.kind === 'pull_request' && run.last_commit && run.last_commit !== run.base_commit)))
   const what = run.archived_at ? 'Archived' : failed ? (run.status === 'failed' ? 'Failed' : 'Interrupted') : finishedReason(run)
   const onBranch = closedWork(run)
-  const open = (id: string) => navigate('run', { runId: id })
+  const open = openRun ?? ((id: string) => navigate('run', { runId: id }))
   const shelve = async (command: Command) => {
     await perform(command)
     const s = useStore.getState()
@@ -414,21 +426,24 @@ function useNextToReview(run: RunRecord): RunRecord | undefined {
   return useStore((s) => nextToReview(s, run.id))
 }
 
-/** The summary of the run's latest success report, which the server records on the workspace timeline. */
-function useReportedSummary(run: RunRecord): string | undefined {
-  const [summary, setSummary] = useState<string>()
+/** The summary of the run's latest success report, which the server records on the workspace timeline, or why it could not be read. */
+export function useReportedSummary(run: RunRecord): { summary?: string; error?: string; read: boolean } {
+  const [answer, setAnswer] = useState<{ id: string; summary?: string; error?: string }>()
   useEffect(() => {
     let live = true
     api
       .workspaceTimeline({ workspace_id: run.workspace_id, run_id: run.id, types: ['workspace.timeline'], newest: true })
       .then((page) => {
         const reports = page.events.map((e) => (e.payload ?? {}) as TimelinePayload).filter((p) => p.kind === 'report' && p.outcome === 'success')
-        if (live) setSummary(reports.at(-1)?.summary)
+        if (live) setAnswer({ id: run.id, summary: reports.at(-1)?.summary })
       })
-      .catch(() => {})
+      .catch((err: unknown) => {
+        if (live) setAnswer({ id: run.id, error: errorSentence(err) })
+      })
     return () => {
       live = false
     }
   }, [run.workspace_id, run.id, run.review_changed_at])
-  return summary
+  const shown = answer?.id === run.id ? answer : undefined
+  return { summary: shown?.summary, error: shown?.error, read: shown !== undefined }
 }

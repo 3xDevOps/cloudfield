@@ -40,16 +40,19 @@ frame: the top bar without page tabs over one main panel, inset on `--chrome` by
 
 ## Top bar
 
-Page tabs, in this order: **Home**, **Needs you**, **Agents**, **Environment**, **Files**, **Memory**, **Templates**,
+Page tabs, in this order: **Home**, **Needs you**, **Review**, **Agents**, **Environment**, **Files**, **Memory**, **Templates**,
 **Insights**, **Activity**, then the tab of an optional integration while it is connected. Home is the landing page.
 Knowledge is a view inside Memory, not a tab. Members and Settings sit in the
 sidebar's account row; Workspaces opens from the workspace switcher.
 
 - A new area is a view of the area it belongs to, unless people open it every day and it fits none of the tabs; only
-  then is it a tab, placed before Activity. A tab is never a second name for an area that exists.
+  then is it a tab, placed before Activity. Review, the second queue of work for a person, sits after Needs you. A tab
+  is never a second name for an area that exists.
 
 - Tabs are page tabs ([controls.md](controls.md#tabs)), 2px apart; the bar has 6px padding on the left, 10px on the
-  right. **Needs you** carries its count ([status-identity.md](status-identity.md#needs-you-count)).
+  right. **Needs you** carries its count ([status-identity.md](status-identity.md#needs-you-count)); **Review** carries
+  the number of finished sessions waiting for a decision, in the done colour (`CountBadge` `tone="done"`), absent at
+  zero.
 - When the tabs do not fit, the strip scrolls sideways with no scrollbar and fades whichever end hides tabs, over
   22px (`FadeStrip`). A mouse's upright wheel scrolls it too. The current page's tab, and a tab that takes keyboard
   focus, scroll into view. No tab moves into a menu. Home is always first.
@@ -201,7 +204,7 @@ Pick the template that matches the job, then fill it. Rows, cards and dialogs ar
 
 | Template | Use it for | Shape | Pages |
 | --- | --- | --- | --- |
-| List and detail | Browsing items, one open at a time | The list in a centred column; the open item in the side panel | Memory, Templates, Members, Agents |
+| List and detail | Browsing items, one open at a time | The list in a centred column; the open item in the side panel | Memory, Templates, Members, Agents, Review |
 | Single list | One list or table with nothing to open beside it, or a queue worked through from the top | The list in a centred column up to 800px, no side panel | Needs you and its Past questions; any new list page |
 | Board | Everything at a glance, by state | The full panel width; views in the toolbar's view switch | Home |
 | Settings | Many small choices | A 236px nav column, then a centred 658px column of sections | Settings |
@@ -209,7 +212,9 @@ Pick the template that matches the job, then fill it. Rows, cards and dialogs ar
 | Dashboard of tiles | Numbers and charts | A centred column up to 1120px, tiles 16px apart; the time range as a segmented control at the toolbar's right | Insights |
 | Full-bleed tool | A terminal, a browser, a diff, a file tree | The tool fills its panel edge to edge; its own toolbar is the 34px panel head, or one 34px row under it where the controls do not fit there; no page padding | Environment, Files, [workbench](workbench.md) panels |
 
-- **List and detail.** Opening an item fills the side panel and marks its row `bg-selection`.
+- **List and detail.** Opening an item fills the side panel and marks its row `bg-selection`. An item that holds a
+  diff opens beside the list in the main panel instead, the list a fixed column at the left
+  ([Review](screens.md#review)).
 - **Settings.** The nav column sits inside the main panel, beside the content, with a 1px `--seam` line on its right
   and 12px by 10px of padding. It has a search field named Search settings that ends in the `/` keycap while it is
   empty and single-key shortcuts are on (typed words bring back the field's clear button), then groups. A group label
@@ -237,6 +242,7 @@ Pick the template that matches the job, then fill it. Rows, cards and dialogs ar
 | Settings, List and detail, Single list, Dashboard of tiles | The page title 48px below the toolbar, then the controls row |
 | Board | The summary row 12px below the toolbar, the columns 12px below that; no title |
 | Single list with a view switch (Needs you) | The view switch 12px below the toolbar; no title |
+| List and detail with the item beside the list (Review) | The list and the open item start at the toolbar; no title |
 | Full-bleed tool | Nothing: the tool starts at the toolbar |
 
 - **Title.** `text-page-title`, the same words as the toolbar's last crumb. One line under it, 6px below, in `text-ui`
@@ -382,6 +388,7 @@ Shortcuts show as keycaps ([controls.md](controls.md#keycaps)) in buttons (`N` i
 | `⌘.` | Details panel |
 | `U` | The next session that needs you |
 | `J`, `K`, `1` to `4`, `Esc` | On Needs you: the next or previous request, pick one of its answers, put it off |
+| `J`, `K` | On Review: open the next or previous session |
 | `?` | Keyboard shortcuts |
 | `G` then a letter | Go to a page |
 | `Esc` | Close or cancel the topmost thing |

@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils'
  * A count beside a label. It changes at once, so a ticking count never
  * reflows its row; only the Needs you count, peach on its tint, pops as it rises.
  */
-export function CountBadge({ tone, className, children, ...props }: React.ComponentProps<'span'> & { tone?: 'needs-you' }) {
+export function CountBadge({ tone, className, children, ...props }: React.ComponentProps<'span'> & { tone?: 'needs-you' | 'done' }) {
   const pops = usePops(tone === 'needs-you' && typeof children === 'number' ? children : 0)
   return (
     <span
@@ -13,7 +13,7 @@ export function CountBadge({ tone, className, children, ...props }: React.Compon
       data-slot="count-badge"
       className={cn(
         'inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full px-1.25 text-ui-xs font-semibold whitespace-nowrap tabular-nums',
-        tone === 'needs-you' ? 'bg-state-needs-you-soft text-state-needs-you' : 'bg-soft text-muted',
+        tone === 'needs-you' ? 'bg-state-needs-you-soft text-state-needs-you' : tone === 'done' ? 'bg-state-done-soft text-state-done' : 'bg-soft text-muted',
         pops > 0 && 'animate-count-pop motion-reduce:animate-none',
         className,
       )}

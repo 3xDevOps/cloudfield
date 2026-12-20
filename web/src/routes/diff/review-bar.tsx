@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useContext, useRef, useState } from 'react'
 import { Check, MessageSquare, X } from '@/components/icons'
 import {
   AlertDialog,
@@ -11,6 +11,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { PrimaryElsewhere } from '@/components/workflow/git-data'
 import { message } from '@/lib/format'
 import { cn, surface } from '@/lib/utils'
 import { receipt, refusal, useAgentSend } from '@/routes/diff/agent-send'
@@ -54,6 +55,7 @@ export function ReviewBar({
   const latest = useRef({ files, scope })
   latest.current = { files, scope }
   const pinned = comments.filter((comment) => comment.body).length
+  const elsewhere = useContext(PrimaryElsewhere)
 
   const deliver = async () => {
     const { files: shown, scope: at } = latest.current
@@ -112,7 +114,7 @@ export function ReviewBar({
         <Button variant="ghost" size="sm" disabled={Boolean(sending)} onClick={() => setDiscarding(true)}>
           Discard
         </Button>
-        <Button size="sm" busy={Boolean(sending)} disabled={agentSend.blocked !== null} onClick={() => agentSend.dispatch(() => void deliver())}>
+        <Button size="sm" variant={elsewhere ? 'secondary' : 'primary'} busy={Boolean(sending)} disabled={agentSend.blocked !== null} onClick={() => agentSend.dispatch(() => void deliver())}>
           Send to agent
         </Button>
       </span>

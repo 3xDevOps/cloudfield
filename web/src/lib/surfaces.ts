@@ -2,6 +2,7 @@ import {
   BookMarked,
   Bot,
   ChartColumn,
+  ClipboardCheck,
   Compass,
   FileText,
   FolderGit2,
@@ -32,6 +33,8 @@ interface Surface {
 
 export function surfaces(cap: Capability): Surface[] {
   const list: Surface[] = [{ name: 'board', label: 'Home', Icon: House, place: 'nav' }]
+  if (cap.hasMethod('run.review'))
+    list.push({ name: 'review', label: 'Review', Icon: ClipboardCheck, place: 'nav', keywords: 'Finished sessions decide mark complete' })
   if (cap.hasMethod('agent.list'))
     list.push({ name: 'agents', label: 'Agents', Icon: Bot, place: 'nav', keywords: 'Agent config files configuration' })
   if (cap.hasWS('terminal'))

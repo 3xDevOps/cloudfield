@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react'
+import { useContext, useRef, useState } from 'react'
 import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Ellipsis, RefreshCw, WrapText } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from '@/components/ui/menu'
-import { useCardPrimary } from '@/components/workflow/git-data'
+import { PrimaryElsewhere, useCardPrimary } from '@/components/workflow/git-data'
 import { clockTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { CompareMenu } from '@/routes/diff/compare-menu'
@@ -53,6 +53,7 @@ export function SummaryStrip({
   const local = useCanReviewLocally(run)
   const commenting = useReviewing(run.id)
   const cardPrimary = useCardPrimary(run.id)
+  const elsewhere = useContext(PrimaryElsewhere)
   const [reviewing, setReviewing] = useState(false)
   const more = useRef<HTMLButtonElement>(null)
   const additions = files.reduce((sum, file) => sum + file.additions, 0)
@@ -131,7 +132,7 @@ export function SummaryStrip({
         )}
         {publishable && caps.hasMethod('run.git.status') && (
           <span className="ml-1 flex">
-            <PublishDialog key={run.id} run={run} quiet={commenting || cardPrimary} />
+            <PublishDialog key={run.id} run={run} quiet={commenting || cardPrimary || elsewhere} />
           </span>
         )}
       </span>
