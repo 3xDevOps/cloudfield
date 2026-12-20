@@ -79,7 +79,7 @@ test('an Enhanced run streams, answers a permission, takes a message and stops o
   // The chat list still scrolls and measures rows after a turn ends or a block opens, and a click whose
   // button moves between mouse down and up never fires, so these disclosures open from the keyboard.
   await asked.press('Enter')
-  await expect(log.getByText(/Allowed once · run/)).toBeVisible()
+  await expect(log.getByText(/Allowed once \/ run/)).toBeVisible()
   await expect.poll(async () => {
     const [row, view] = await Promise.all([log.getByText('permission: allow').boundingBox(), log.boundingBox()])
     return Boolean(row && view && row.y >= view.y && row.y + row.height <= view.y + view.height)

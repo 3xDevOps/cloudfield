@@ -7,12 +7,13 @@ import { DecisionButtons, type DecisionAnswers } from '@/components/decision-but
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { ChatImage } from '@/components/ui/chat-image'
+import { codeWell } from '@/components/ui/code'
 import { CopyButton } from '@/components/ui/copy-button'
 import { LinkedText, Markdown } from '@/components/ui/markdown'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter, StaleReason } from '@/components/ui/request-choice'
-import { ChartGantt } from '@/components/icons'
+import { ChartGantt, Info } from '@/components/icons'
 import { AssistantRow, EventRow, LiveActivityRow, MessageRow, TurnAuthor, TurnOutcome } from '@/components/ui/timeline'
 import { SenderLine, SenderName } from '@/components/via-mark'
 import { api } from '@/lib/api'
@@ -22,7 +23,7 @@ import { memberName, resolveMember } from '@/lib/member-name'
 import { agentNotRunning } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import type { RoomMessage } from '@/lib/types'
-import { cn } from '@/lib/utils'
+import { cn, focusRingInset } from '@/lib/utils'
 import { inputHint } from '@/lib/run-requests'
 import { RunAgentContext } from '@/routes/run/agent-context'
 import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
@@ -32,6 +33,7 @@ import { NoteMessage } from '@/routes/run/note-thread'
 import type { RunRoom } from '@/routes/run/room'
 import { DeliveryCountdown, mailWakeAnswers, requestCardID } from '@/routes/run/requests'
 import { hasDetail, MoreSteps, StepDetail, StepsBlockHeader, StepView } from '@/routes/run/session-steps'
+import { isReportReminder } from '@/routes/run/stall-recovery'
 import { SubagentGroup } from '@/routes/run/subagent-cards'
 import { sameIdentity, useStore } from '@/store'
 import { agentMailVia, assistantVia } from '@/store/collaboration'
@@ -336,9 +338,33 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
       }
       status={row.behindTurnSince ? `Queued behind a turn running since ${clockTime(row.behindTurnSince)}` : heldForAgent && 'Sends when the agent runs again'}
     >
-      <span ref={text}>{body}</span>
-      {row.failure && <span className="mt-1 block text-ui-sm text-muted">{row.failure}</span>}
+      {(body || row.failure) && (
+        <>
+          <span ref={text}>{body}</span>
+          {row.failure && <span className="mt-1 block text-ui-sm text-muted">{row.failure}</span>}
+        </>
+      )}
     </MessageRow>
+  )
+}
+
+/** Cloudfield's own prompt to the agent, not the person's: a quiet note whose text opens in a well. */
+function ReminderNote({ row, runID }: { row: Extract<SessionRow, { kind: 'user' }>; runID: string }) {
+  const open = useStore((s) => s.expandedRows[runID]?.[row.id] ?? false)
+  return (
+    <div className="flex flex-col gap-1">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => useStore.getState().setSessionRow(runID, row.id, !open)}
+        className={cn(focusRingInset, '-ml-1.5 flex h-7 max-w-[calc(100%+6px)] min-w-0 items-center gap-2 self-start rounded-control px-1.5 text-ui-sm text-icon-faint hover:bg-hover hover:text-muted coarse:h-11')}
+      >
+        <Info aria-hidden className="size-3.5 shrink-0" />
+        <span className="min-w-0 truncate">Cloudfield reminded the agent to report its state</span>
+        <span className="shrink-0 font-medium text-muted">{open ? 'Hide' : 'Show'}</span>
+      </button>
+      {open && <p className={cn(codeWell, 'px-3 py-2 text-ui-sm break-words whitespace-pre-wrap text-muted')}>{row.body}</p>}
+    </div>
   )
 }
 
@@ -405,7 +431,8 @@ function RowBody({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowC
   const name = (id: string) => memberName({ members, mergedInto }, id)
   switch (row.kind) {
     case 'user':
-      return row.via === agentMailVia ? <MailWakeRow row={row} ctx={ctx} /> : <UserRow row={row} ctx={ctx} name={name} />
+      if (row.via === agentMailVia) return <MailWakeRow row={row} ctx={ctx} />
+      return isReportReminder(row.body) ? <ReminderNote row={row} runID={ctx.runID} /> : <UserRow row={row} ctx={ctx} name={name} />
     case 'note':
       return (
         <NoteMessage authorID={row.authorID} authorName={row.authorName} via={row.via} question={row.question} at={row.at} body={row.body} status={row.pending ? 'Sending…' : undefined} />

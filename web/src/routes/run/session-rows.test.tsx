@@ -186,3 +186,52 @@ it('opens a turn under the agent and closes it with its outcome, Copy and Open i
   fireEvent.click(screen.getByRole('button', { name: 'Open in Trace' }))
   expect(openTrace).toHaveBeenCalledOnce()
 })
+
+describe('what a turn shows in full', () => {
+  const at = '2026-08-14T10:00:00Z'
+  const ctx: RowContext = { runID: 'run_1', task: 'task', ownerID: alice.id, hasAgentTerminal: false, openTerminal: () => {}, reveal: () => {} }
+
+  it('wraps a failed session\'s reason instead of cutting it', () => {
+    const text = 'Interrupted: Ended by a server restart with unmerged work on cloudfield/run-ended-1 / open it to continue from the branch'
+    render(<TimelineRow item={{ kind: 'row', key: 'end', row: { kind: 'finished', id: 'end', at, text, tone: 'failed' }, open: false }} ctx={ctx} />)
+    const reason = screen.getByText(text)
+    expect(reason.parentElement!.className.split(' ')).toContain('break-words')
+    expect(reason.parentElement!.className.split(' ')).not.toContain('truncate')
+  })
+
+  it('wraps the whole command an opened step ran', () => {
+    const command = "cd /workspace && go test ./internal/... -run TestFoo -count=1 2>&1 | tail -50"
+    const entry = { id: 't', tool: 'execute', label: `Ran ${command}`, status: 'done' as const, at, command, output: 'ok\n', exitCode: 0 }
+    render(<TimelineRow item={{ kind: 'detail', key: 'd', entry }} ctx={ctx} />)
+    const head = screen.getByText(command).closest('code')!
+    expect(head.className.split(' ')).toEqual(expect.arrayContaining(['break-all', 'whitespace-pre-wrap']))
+    expect(head.className.split(' ')).not.toContain('truncate')
+  })
+
+  it('sets the edited file in code font', () => {
+    const entry = { id: 'e', tool: 'edit', label: 'Edited src/billing.js', status: 'done' as const, at, diffs: [{ path: 'src/billing.js', patch: '-a\n+b' }] }
+    render(<TimelineRow item={{ kind: 'step', key: 's', step: { kind: 'tool', id: 'e', at, entry }, live: false }} ctx={ctx} />)
+    expect(screen.getByText('src/billing.js').className.split(' ')).toContain('font-code')
+    expect(screen.getByRole('button', { name: /^Edited src\/billing\.js/ })).toBeDefined()
+  })
+
+  it('draws no empty bubble over a message that is only files', () => {
+    useStore.setState({ info: serverInfo, members: { [alice.id]: alice } })
+    const { container } = render(<TimelineRow item={{ kind: 'row', key: 'u', row: { kind: 'user', id: 'u', at, body: '', files: ['/workspace/notes.txt'] }, open: false }} ctx={ctx} />)
+    expect(container.querySelector('[data-slot=message-row]')!.firstElementChild!.getAttribute('aria-label')).toBe('Attachments')
+    expect(screen.getByText('notes.txt')).toBeDefined()
+  })
+
+  it('shows Cloudfield\'s report reminder as its own quiet note, with its text behind Show', () => {
+    useStore.setState({ info: serverInfo, members: { [alice.id]: alice }, expandedRows: {} })
+    const body = 'Report your state with aether_report or aether-internal report (answered, waiting) before ending the turn.'
+    const { container } = render(<TimelineRow item={{ kind: 'row', key: 'r', row: { kind: 'user', id: 'r', at, body }, open: false }} ctx={ctx} />)
+    expect(container.querySelector('[data-slot=message-row]')).toBeNull()
+    expect(screen.queryByText(body)).toBeNull()
+    const note = screen.getByRole('button', { name: /^Cloudfield reminded the agent to report its state/ })
+    expect(note.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(note)
+    expect(note.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText(body)).toBeDefined()
+  })
+})

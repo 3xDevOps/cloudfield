@@ -93,13 +93,11 @@ function ToolLabel({ entry }: { entry: WorkItem }) {
     }
     return { add, del }
   }, [entry.diffs])
-  if (entry.command && entry.label.endsWith(entry.command)) {
-    return <>{entry.label.slice(0, -entry.command.length)}<span className="font-code text-text">{entry.command}</span></>
-  }
   if (entry.name) return <><span className="font-code text-text">{entry.name}</span> {entry.target}</>
+  const code = entry.command ?? entry.diffs?.[0]?.path
   return (
     <>
-      {entry.label}
+      {code && entry.label.endsWith(code) ? <>{entry.label.slice(0, -code.length)}<span className="font-code text-text">{code}</span></> : entry.label}
       {counts && <span className="font-code tabular-nums"> <span className="text-diff-add">+{counts.add}</span> <span className="text-diff-del">−{counts.del}</span></span>}
     </>
   )
@@ -194,19 +192,21 @@ function PlanStep({ entries, live }: { entries: PlanEntry[]; live: boolean }) {
   const done = entries.filter((entry) => entry.status === 'completed').length
   return (
     <StepRow>
-      <section aria-label="To-dos" className="my-1 rounded-card bg-soft px-3.5 pt-2.5 pb-1 ring-1 ring-seam ring-inset">
-        <div className="flex h-5.5 min-w-0 items-center gap-2.5 text-ui-sm text-muted">
-          <ListTodo aria-hidden className="size-3.5 shrink-0" />
-          <span className="font-medium text-text">To-dos</span>
-          <span aria-hidden className="ml-auto flex min-w-0 gap-0.75 overflow-hidden">
-            {entries.map((entry, index) => (
-              <span key={index} className={cn('h-1 w-4.5 min-w-0.5 shrink rounded-full', entry.status === 'completed' ? 'bg-state-done' : entry.status === 'in_progress' ? 'bg-state-working' : 'bg-seam')} />
-            ))}
-          </span>
-          <span className="shrink-0 tabular-nums">{done} of {entries.length} done</span>
-        </div>
-        <PlanEntries entries={entries} live={live} />
-      </section>
+      <div className="py-1">
+        <section aria-label="To-dos" className="rounded-card bg-soft px-3.5 pt-2.5 pb-1 ring-1 ring-seam ring-inset">
+          <div className="flex h-5.5 min-w-0 items-center gap-2.5 text-ui-sm text-muted">
+            <ListTodo aria-hidden className="size-3.5 shrink-0" />
+            <span className="font-medium text-text">To-dos</span>
+            <span aria-hidden className="ml-auto flex min-w-0 gap-0.75 overflow-hidden">
+              {entries.map((entry, index) => (
+                <span key={index} className={cn('h-1 w-4.5 min-w-0.5 shrink rounded-full', entry.status === 'completed' ? 'bg-state-done' : entry.status === 'in_progress' ? 'bg-state-working' : 'bg-seam')} />
+              ))}
+            </span>
+            {done < entries.length && <span className="shrink-0 tabular-nums">{done} of {entries.length} done</span>}
+          </div>
+          <PlanEntries entries={entries} live={live} />
+        </section>
+      </div>
     </StepRow>
   )
 }

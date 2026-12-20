@@ -410,7 +410,8 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
 - Your messages are bubbles on the right, with **Copy the message** beside
   the time on hover (always shown on a touch screen). Everything the agent
   writes to you renders Markdown under them; its last message is the answer,
-  with the turn's outcome ("Finished in 12s") and **Copy the reply**.
+  closed by the turn's outcome ("Finished in 12s") with **Copy** and **Open in
+  Trace**. An earlier message in the turn has **Copy the reply** on hover.
 - The work between two of its messages, its thoughts, tool calls, to-dos,
   subagents and answered requests, folds into one header ("Read 2 files, ran
   1 command and edited 1 file"). Click it for one step per call, and click a
@@ -428,7 +429,7 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   with no request, the session says **Waiting for your reply**, and the header's
   **Reply** focuses the composer.
 - Above the composer, a bar lists every subagent and workflow the agent
-  launched ("3 subagents and 1 workflow · 2 running, 1 failed"). It appears
+  launched ("3 subagents and 1 workflow / 2 running, 1 failed"). It appears
   with the first one and starts folded. Click it for one row each, running
   ones first, opened above it so the bar stays where you clicked, and click a row to open that subagent or workflow beside the
   chat. Once the session finishes and every subagent and workflow succeeded,
@@ -454,7 +455,8 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   show inline. **Hide from Session**, under **Agent messages** in Details,
   turns agent messages off.
 - Scrolling near the top loads older items. A failed load shows the server's
-  error with **Retry**.
+  error with **Retry**. Once you scroll up, **Jump to latest** above the
+  composer takes you back to the end.
 - `Esc` in an empty composer moves focus to the timeline. `Esc` again leaves the
   session.
 
@@ -462,8 +464,8 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
 
 Ask any Enhanced agent to include a screenshot in its reply, for example
 `![Desktop preview](sandbox:/tmp/desktop.png)`. Click or tap a picture to
-open it full size. Click again or pinch to zoom. If it fails, check the
-path in **Copy the reply**, then choose **Retry**.
+open it full size. Click again or pinch to zoom. If it fails, copy the
+reply to check the path, then choose **Retry**.
 
 - Relative paths and `/workspace/…` read the session's current checkout.
   For `/tmp/…`, you need permission to steer the session and use its login.

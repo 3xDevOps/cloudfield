@@ -122,10 +122,12 @@ export function MessageRow({
 }) {
   return (
     <div data-slot="message-row" className="group/message ml-auto flex w-fit max-w-[82%] min-w-0 flex-col items-end gap-1.5">
-      <div className="relative max-w-full min-w-0 rounded-dialog rounded-br-chip bg-hover px-3.25 py-2">
-        <ClampedBody>{children}</ClampedBody>
-        {border && <BubbleBorder {...border} />}
-      </div>
+      {children && (
+        <div className="relative max-w-full min-w-0 rounded-dialog rounded-br-chip bg-hover px-3.25 py-2">
+          <ClampedBody>{children}</ClampedBody>
+          {border && <BubbleBorder {...border} />}
+        </div>
+      )}
       {attachments}
       {(copy || author || meta) && (
         <div className="flex max-w-full min-w-0 items-center gap-1 text-ui-sm text-icon-faint tabular-nums">
@@ -156,12 +158,14 @@ export function TurnAuthor({ agent, name, at }: { agent: string; name: string; a
 /** The row that closes a turn: how it ended and when, over a seam, with the turn's actions at the trailing end. */
 export function TurnOutcome({ tone, text, at, actions }: { tone: Tone; text: string; at: string; actions?: React.ReactNode }) {
   return (
-    <div data-slot="turn-outcome" className="flex min-h-7.5 min-w-0 items-center gap-1.75 border-b border-seam pb-0.5 text-ui-sm text-muted tabular-nums">
-      <StatusMark tone={tone} still />
-      <span className="min-w-0 truncate">{text}</span>
-      <span aria-hidden className="text-icon-faint">/</span>
-      <time dateTime={at} className="shrink-0 text-icon-faint">{clockTime(at)}</time>
-      {actions && <span className="ml-auto flex shrink-0 items-center gap-0.5">{actions}</span>}
+    <div data-slot="turn-outcome" className="flex min-h-7.5 min-w-0 items-start gap-1.75 border-b border-seam pb-0.5 text-ui-sm text-muted tabular-nums">
+      <span className="flex h-7 shrink-0 items-center"><StatusMark tone={tone} still /></span>
+      <span className="min-w-0 py-1 leading-5 break-words">
+        <span>{text}</span>
+        <span aria-hidden className="mx-1.75 text-icon-faint">/</span>
+        <time dateTime={at} className="whitespace-nowrap text-icon-faint">{clockTime(at)}</time>
+      </span>
+      {actions && <span className="ml-auto flex h-7 shrink-0 items-center gap-0.5">{actions}</span>}
     </div>
   )
 }
@@ -283,7 +287,7 @@ export function AgentCard({
         {type && <span className="hidden shrink-0 text-muted sm:inline">{type}</span>}
         <span className="ml-auto flex shrink-0 items-center gap-2 text-muted tabular-nums">
           {meta}
-          <span className="text-text">Open</span>
+          {expanded === undefined && <span className="text-text">Open</span>}
         </span>
       </span>
       <span id={progressID} className="min-w-0 truncate pl-5.5 text-muted">{progress}</span>

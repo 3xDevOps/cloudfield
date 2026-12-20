@@ -569,6 +569,7 @@ describe('a workflow', () => {
     const card = await within(log).findByRole('button', { name: 'fix-flaky-tests, Workflow, Running' })
     expect(within(card).getByText('2 of 5 agents')).toBeDefined()
     expect(within(card).getByText('Phase 2 of 2: Fix / 1 running / 1 failed')).toBeDefined()
+    expect(within(card).getByText('Open')).toBeDefined()
 
     socket.items(flow('failed', progress))
     expect(await within(log).findByText('1 of 5 agents failed: exit 1: bad revision')).toBeDefined()
@@ -591,6 +592,7 @@ describe('a workflow', () => {
     const failed = inspector.getByRole('button', { name: 'Bisect login, Failed' })
     expect(failed.getAttribute('aria-expanded')).toBe('true')
     expect(within(failed).getByText('attempt 2')).toBeDefined()
+    expect(within(failed).queryByText('Open')).toBeNull()
     expect(inspector.getByText('sonnet · 4 tool calls · 1K tokens · Workflow agents report status and a short result, not a transcript.')).toBeDefined()
     expect(inspector.getByText('Bisect the login failure')).toBeDefined()
     expect(inspector.getAllByText('exit 1: bad revision')).toHaveLength(1)

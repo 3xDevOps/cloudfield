@@ -46,13 +46,15 @@ work folded; only blocks that arrive later play the entrance ([motion.md](motion
   `text-icon-faint`, and Copy on hover and focus. A teammate's message names them and rings in their member colour
   ([status-identity.md](status-identity.md#where-the-colour-shows)). A sent file is a chip under the bubble.
 - An agent's turn opens with a 20px author row: the agent's logo, its name in `text-ui` 500, the time in
-  `text-icon-faint`. The row shows once per turn, on its first block after a person's message or the last outcome.
-  Prose is `text-prose` in `text-text`, 10px between paragraphs; streaming text ends in a still 7 by 14px caret in
-  `--state-working`. A quote in a reply is a `bg-soft` block with `rounded-control` corners, never a bar on its left.
+  `text-icon-faint`. The row shows once per turn, on its first block after a person's message or the last outcome. Prose
+  is `text-prose` in `text-text`, 10px between paragraphs; streaming text ends in a still 7 by 14px caret in
+  `--state-working`, after its last line of prose or under the block it is still writing. A quote in a reply is a
+  `bg-soft` block with `rounded-control` corners, never a bar on its left.
 - An outcome row closes the turn: 30px, `text-ui-sm` `text-muted`, the outcome's mark (the Check in a ring when it
-  finished) and "Finished in 38s / 2:42 PM", then Copy and Open in Trace as 26px ghost buttons, over a `--seam` line.
-  Under a 460px chat card Open in Trace keeps only its icon. A reply in the middle of a turn shows its time and Copy on
-  hover and focus.
+  finished) and "Finished in 38s / 2:42 PM", then Copy and Open in Trace as 26px ghost buttons, over a `--seam` line. A
+  long outcome, such as a failure's reason, wraps in full; the mark, time and buttons stay on its first line. Under a
+  460px chat card Open in Trace keeps only its icon. A reply in the middle of a turn shows its time and Copy on hover
+  and focus.
 
 ### Work and steps
 
@@ -63,20 +65,22 @@ work folded; only blocks that arrive later play the entrance ([motion.md](motion
   `text-ui-sm` `text-muted` with paths in code font, file chips (22px, `rounded-chip`, `bg-soft`, 12px code), `+a -d`.
   Its status sits at the end: a check and the time, the Working mark and a live timer, or the Needs you mark and
   "Waiting for you" in `--state-needs-you`. A failed command's result is in `--state-failed`.
-- A step with output opens a [code well](surfaces.md#icon-tiles-and-wells) under it: a 30px head with `$ command`, the
-  exit code and Copy, then the output in `text-ui-sm` code, its last line in `text-text`. An edit opens its diff as a
-  [code block](surfaces.md#code-and-diffs) without line numbers: a tool call's patch is a snippet, so its numbers would
-  start at 1.
+- A step with output opens a [code well](surfaces.md#icon-tiles-and-wells) under it: a head at least 30px tall with
+  `$ command` (wrapped in full, never cut), the exit code and Copy, then the output in `text-ui-sm` code, its last line
+  in `text-text`. An edit opens its diff as a [code block](surfaces.md#code-and-diffs) without line numbers: a tool
+  call's patch is a snippet, so its numbers would start at 1.
 - Reasoning: a step row with the Brain icon (`--state-working` while thinking, `text-icon-faint` after), "Thinking" with
   the live shimmer, then "Thought for 6s", and a chevron. Shut, two lines of the reasoning show under it; open, all of
   it, in `text-ui-sm` `text-muted`.
 - To-dos: a `rounded-card` well (`bg-soft`, `--seam` ring). Its head holds "To-dos", a bar of 18 by 4px segments (done
-  `--state-done`, current `--state-working`, open `--seam`) and "2 of 3 done"; then 28px rows, each leading with a mark
-  in a 14px box. A done item shows the Check in a ring in `--state-done` and its text in `text-muted`, never struck
-  through; the current item shows the Working mark (still under reduced motion) and its text in `text-text`; an open
-  item shows no mark and its text in `text-muted`. No ring or dot marks an item.
+  `--state-done`, current `--state-working`, open `--seam`) and "2 of 3 done" until all are done; then 28px rows, each
+  leading with a mark in a 14px box. A done item shows the Check in a ring in `--state-done` and its text in
+  `text-muted`, never struck through; the current item shows the Working mark (still under reduced motion) and its text
+  in `text-text`; an open item shows no mark and its text in `text-muted`. No ring or dot marks an item.
 - Subagent and subsession cards: 48px, `rounded-card`, `shadow-card`; the state's mark, title in `text-ui` 500 over a
-  `text-ui-sm` line of progress, and Open. Several in a row are 6px apart under one summary line. Notes from Cloudfield itself are `text-icon-faint`, with Show to open their text in a well.
+  `text-ui-sm` line of progress, and Open when the card opens the agent beside the chat (a workflow's agent rows fold
+  open in place and show no Open). Several in a row are 6px apart under one summary line. Notes from Cloudfield itself
+  are `text-icon-faint`, with Show to open their text in a well.
 - Event rows say what happened, inline in the log ("The turn stopped / usage limit reached"): one sentence in
   `text-ui-sm` `text-muted`, at least 28px, after a 14px icon or mark. The part after " / " takes its meaning's colour:
   a failure's reason `--state-failed`, "waiting for you" `--state-needs-you`, a settled answer `text-icon-faint`.

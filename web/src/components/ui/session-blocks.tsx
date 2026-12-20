@@ -142,12 +142,14 @@ export function OutputTail({ command, output, exitCode }: { command?: string; ou
   const kept = cut ? lines.slice(-tailLines) : lines
   return (
     <figure data-slot="output-tail" className={cn(well, 'rounded-panel')}>
-      <figcaption className={wellHead}>
-        <code title={command} className="min-w-0 flex-1 truncate font-code text-text">
+      <figcaption className={cn(wellHead, 'h-auto min-h-7.5 items-start')}>
+        <code className="min-w-0 flex-1 py-1.25 font-code leading-5 break-all whitespace-pre-wrap text-text">
           {command && <><span className="text-muted select-none">$ </span><PathText>{command}</PathText></>}
         </code>
-        {exitCode !== undefined && <span className={cn('shrink-0 tabular-nums select-none', exitCode === 0 ? 'text-muted' : 'text-state-failed')}>Exit code {exitCode}</span>}
-        {output && <CopyButton text={output} label="Copy the output" source={shown} reveal={() => flushSync(() => setAll(true))} />}
+        <span className="flex h-7.5 shrink-0 items-center gap-2">
+          {exitCode !== undefined && <span className={cn('tabular-nums select-none', exitCode === 0 ? 'text-muted' : 'text-state-failed')}>Exit code {exitCode}</span>}
+          {output && <CopyButton text={output} label="Copy the output" source={shown} reveal={() => flushSync(() => setAll(true))} />}
+        </span>
       </figcaption>
       {output && (
         <pre className={cn(wellBody, 'max-h-64 text-muted')}>
