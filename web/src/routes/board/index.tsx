@@ -101,8 +101,8 @@ export function Board() {
     <SummaryRow
       needsYou={column('needs-you').cards}
       merges={merges}
-      failed={column('finished').cards.filter((card) => endedBadly(card.state))}
-      failedLeft={olderFinished.failed}
+      failed={finished.cards.filter((card) => endedBadly(card.state))}
+      failedLeft={(showArchived ? olderArchived : olderFinished).failed}
       working={working.length - paused}
       paused={paused}
       onPick={pick}
