@@ -725,11 +725,14 @@ describe('Finished footer', () => {
       history: [runHistory({ finished: 8, archived: 4, owners: [ownerCounts(alice, { finished: 3, archived: 1 }), ownerCounts(bob, { finished: 5, archived: 3 })] })],
     }))
     renderBoard()
+    // The head counts the sessions the server has, read or not.
+    expect(column('Finished').getByRole('heading', { name: 'Finished 8' })).toBeDefined()
 
     fireEvent.click(screen.getByRole('button', { name: 'Show older (7)' }))
     expect(api.runList).toHaveBeenLastCalledWith({ workspace_id: workspace.id, archived: false, top_level: true, ancestors: true, before: '1.run_x' })
     expect(await column('Finished').findByText('landed last month')).toBeDefined()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Show older (6)' })).toBeDefined())
+    expect(column('Finished').getByRole('heading', { name: 'Finished 8' })).toBeDefined()
 
     fireEvent.click(screen.getByRole('button', { name: 'Show archived (4)' }))
     expect(api.runList).toHaveBeenLastCalledWith({ workspace_id: workspace.id, archived: true, top_level: true, ancestors: true })

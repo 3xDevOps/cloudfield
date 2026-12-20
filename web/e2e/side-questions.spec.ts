@@ -23,6 +23,8 @@ for (const harness of ['claude', 'omp', 'pi'] as const) {
     await box.press('Enter')
     const interrupt = page.getByRole('button', { name: 'Interrupt the agent' })
     await expect(interrupt).toBeVisible()
+    // Interrupt shows as the turn starts, before the sent message leaves the box and it takes keys again.
+    await expect(box).toHaveValue('')
 
     await box.pressSequentially('/')
     await expect(page.getByRole('listbox', { name: 'Suggestions' }).getByRole('option').first()).toHaveText(/^\/btw/)
