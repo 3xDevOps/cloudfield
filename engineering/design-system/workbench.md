@@ -44,7 +44,9 @@ Five panels, in this fixed order: **Details**, **Changes** (with its file count)
 - After the bar, **Layout** (28px): a picture of the current layout, the word, a chevron.
 - Each panel is a frame card (`--canvas`, `rounded-panel`, `shadow-panel`) with a `--panel-head-height` (34px) header
   over a 1px `--seam` line: its icon, its name at weight 500, then **Expand**, **Move** and **Close** as 24px icon
-  buttons that name the panel ("Expand Browser").
+  buttons that name the panel ("Expand Browser"). A tool's panel (Terminal, Browser) puts its own toolbar in the
+  header in place of the name (`HeadTools` in `head-tools.tsx`); a press on the toolbar's empty space drags the panel
+  as the icon does.
 - The chat card stays leftmost. Only Expand covers it.
 - In a tile whose chat card shows one of these views (opened in a tile of its own), that view's chip stays pressed and
   does nothing; its tooltip says it is the tile's main view. It keeps the pressed look at full colour, not the disabled

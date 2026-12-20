@@ -143,8 +143,7 @@ palette of their own; they never stand for a state or a warning.
 | --- | --- | --- |
 | `--scrim` | black at 56% | Behind dialogs and sheets. No backdrop blur. |
 | `--scrim-strong` | black at 85% | Behind the full-size image viewer. |
-| `--control-light` | `#89dceb` (sky, the `--accent-mark` value) | The light of the bar that shows who steers a session's terminal or browser, while you do ([motion.md](motion.md#control-bar)). |
-| `--control-dots` | 70% (light 100%) | The strength of the lit dots in the control bar's dot grid. It stays until the bar draws its light without dots. |
+| `--control-light` | `#89dceb` (sky, the `--accent-mark` value) | The light of the bar that shows who steers a session's terminal or browser, while you do: the colour at `--tone-soft` under the control button, fading to `--tone-wash` ([motion.md](motion.md#control-bar)). |
 
 ## Type
 

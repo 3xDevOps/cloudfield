@@ -459,9 +459,9 @@ per page.
 URLs and logged messages can still reveal sensitive information.
 
 To preserve a reviewed capture before cleanup, open **Captures…** from the
-session's **More** menu or a terminal's **Tools**, select it under **Select
-transient captures to retain**, optionally enter verification notes, and
-choose **Retain selected captures**. An agent with the advertised capability uses
+session's **More** menu or a terminal's **Terminal tools**, select it under
+**Select transient captures to retain**, optionally enter verification notes,
+and choose **Retain selected captures**. An agent with the advertised capability uses
 `cloudfield-internal artifact retain` with selected `artifact_ids`, optional
 `verification_notes`, and an `idempotency_key`. This copies only the selected
 PNGs into the existing retained packet storage and returns a

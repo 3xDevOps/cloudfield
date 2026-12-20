@@ -82,7 +82,7 @@ describe('the first page', () => {
     expect(await screen.findByRole('heading', { name: 'Open a page' })).toBeDefined()
     await waitFor(() => expect(document.activeElement).toBe(address()))
     expect(api.devBrowserOpen).not.toHaveBeenCalled()
-    expect(screen.queryByRole('button', { name: /Take control|Take over/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Take control' })).toBeNull()
     submit('localhost:3000')
     expect(await screen.findByText('Starting the browser')).toBeDefined()
     await ready()
@@ -149,7 +149,7 @@ describe('control', () => {
   it('takes a free lease for a toolbar action without asking', async () => {
     render(<BrowserView {...shared} runID="run_1" />)
     await ready()
-    expect(screen.queryByRole('button', { name: /Take control|Take over/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Take control' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
     await waitFor(() => expect(api.devBrowserNavigate).toHaveBeenCalledWith(expect.objectContaining({
       direction: 'reload', page_id: page.page_id, page_revision: page.page_revision, control_generation: 7,
@@ -164,13 +164,13 @@ describe('control', () => {
     expect(await screen.findByText('Pat is driving')).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
     submit('localhost:8080')
-    expect(await screen.findByText('Pat is driving. Take over to use the page.')).toBeDefined()
+    expect(await screen.findByText('Pat is driving. Take control to use the page.')).toBeDefined()
     expect(api.devControlAcquire).not.toHaveBeenCalled()
     expect(api.devBrowserNavigate).not.toHaveBeenCalled()
     expect(address().value).toBe('localhost:8080')
-    fireEvent.click(screen.getByRole('button', { name: 'Take over' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Take control' }))
     await waitFor(() => expect(api.devControlAcquire).toHaveBeenCalledWith(expect.objectContaining({ takeover: true, expected_generation: 9 })))
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Take over' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Take control' })).toBeNull())
   })
 
   it('says the agent is driving', async () => {
@@ -183,7 +183,7 @@ describe('control', () => {
     controller = { ...peer, kind: 'assistant', control_session_id: 'card_drive' }
     render(<BrowserView {...shared} runID="run_1" />)
     expect(await screen.findByText('The Assistant is driving')).toBeDefined()
-    expect(screen.getByRole('button', { name: 'Take over' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Take control' })).toBeDefined()
   })
 
   it('says the Assistant is driving at once while its step holds the page list', async () => {
@@ -195,12 +195,12 @@ describe('control', () => {
     expect(await screen.findByText('The Assistant is driving')).toBeDefined()
   })
 
-  it('offers Take over in a Browser opened while the Assistant’s step holds the page list', async () => {
+  it('offers Take control in a Browser opened while the Assistant’s step holds the page list', async () => {
     controller = { ...peer, kind: 'assistant', control_session_id: 'card_drive' }
     vi.mocked(api.devBrowserPages).mockImplementation(() => new Promise(() => {}))
     render(<BrowserView {...shared} runID="run_1" />)
     expect(await screen.findByText('The Assistant is driving')).toBeDefined()
-    fireEvent.click(screen.getByRole('button', { name: 'Take over' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Take control' }))
     await waitFor(() => expect(api.devControlAcquire).toHaveBeenCalledWith(expect.objectContaining({ surface, takeover: true, expected_generation: 9 })))
   })
 
@@ -237,15 +237,15 @@ describe('control', () => {
     }))
     render(<BrowserView {...shared} runID="run_1" />)
     await screen.findByRole('status', { name: 'Page loading' })
-    fireEvent.click(screen.getByRole('button', { name: 'Take over' }))
-    const waiting = await screen.findByRole('button', { name: 'Taking over when the page finishes loading' })
+    fireEvent.click(screen.getByRole('button', { name: 'Take control' }))
+    const waiting = await screen.findByRole('button', { name: 'Taking control when the page finishes loading' })
     expect(waiting.getAttribute('aria-disabled')).toBe('true')
     fireEvent.click(waiting)
     expect(api.devControlAcquire).toHaveBeenCalledTimes(1)
     vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [page], selected_page_id: page.page_id })
     act(() => land())
     expect(await screen.findByRole('img', { name: 'You are driving' })).toBeDefined()
-    expect(screen.queryByRole('button', { name: /Taking over|Take over/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Taking control|Take control/ })).toBeNull()
   })
 
   describe('Stop steps', () => {
@@ -264,15 +264,15 @@ describe('control', () => {
       vi.mocked(api.devControlAcquire).mockImplementation(() => new Promise(() => {}))
       render(<BrowserView {...shared} runID="run_1" />)
       await screen.findByRole('status', { name: 'Page loading' })
-      fireEvent.click(screen.getByRole('button', { name: 'Take over' }))
-      await screen.findByRole('button', { name: 'Taking over when the page finishes loading' })
+      fireEvent.click(screen.getByRole('button', { name: 'Take control' }))
+      await screen.findByRole('button', { name: 'Taking control when the page finishes loading' })
       fireEvent.click(screen.getByRole('button', { name: 'Stop steps' }))
       expect(await screen.findByText('Stopping before the next step.')).toBeDefined()
       expect(api.dailyDriveStop).toHaveBeenCalledWith('card_drive')
       expect(screen.getByRole('button', { name: 'Stop steps' }).getAttribute('aria-disabled')).toBe('true')
     })
 
-    /** Take over pressed while the page loads, then Stop steps; the takeover is refused as stale once `then` holds the page. */
+    /** Take control pressed while the page loads, then Stop steps; the takeover is refused as stale once `then` holds the page. */
     async function stopThenStale(then: DevController | null) {
       controller = yours
       vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [{ ...page, loading: true }], selected_page_id: page.page_id })
@@ -286,8 +286,8 @@ describe('control', () => {
       })).mockImplementation(acquired)
       render(<BrowserView {...shared} runID="run_1" />)
       await screen.findByRole('status', { name: 'Page loading' })
-      fireEvent.click(screen.getByRole('button', { name: 'Take over' }))
-      await screen.findByRole('button', { name: 'Taking over when the page finishes loading' })
+      fireEvent.click(screen.getByRole('button', { name: 'Take control' }))
+      await screen.findByRole('button', { name: 'Taking control when the page finishes loading' })
       fireEvent.click(screen.getByRole('button', { name: 'Stop steps' }))
       expect(await screen.findByText('Stopping before the next step.')).toBeDefined()
       vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [page], selected_page_id: page.page_id })
@@ -302,18 +302,18 @@ describe('control', () => {
       expect(screen.queryByRole('alert')).toBeNull()
     })
 
-    it('a takeover refused because another member took the page names them and offers Take over again', async () => {
+    it('a takeover refused because another member took the page names them and offers Take control again', async () => {
       await stopThenStale({ ...peer, control_generation: 11 })
       expect(await screen.findByText('Pat is driving')).toBeDefined()
-      expect(screen.getByRole('button', { name: 'Take over' }).getAttribute('aria-disabled')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Take control' }).getAttribute('aria-disabled')).toBeNull()
       expect(screen.getByText('Stopping before the next step.')).toBeDefined()
       expect(screen.queryByRole('alert')).toBeNull()
       expect(api.devControlAcquire).toHaveBeenCalledTimes(1)
     })
 
-    it('a takeover refused because the Assistant holds the page again shows it driving, with Take over', async () => {
+    it('a takeover refused because the Assistant holds the page again shows it driving, with Take control', async () => {
       await stopThenStale({ ...yours, control_generation: 12 })
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Take over' }).getAttribute('aria-disabled')).toBeNull())
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Take control' }).getAttribute('aria-disabled')).toBeNull())
       expect(screen.getByText('The Assistant is driving')).toBeDefined()
       expect(screen.getByText('Stopping before the next step.')).toBeDefined()
       expect(screen.queryByRole('alert')).toBeNull()
@@ -340,7 +340,7 @@ describe('control', () => {
     it("is not offered for another member's Assistant", async () => {
       controller = { ...peer, kind: 'assistant', control_session_id: 'card_drive' }
       render(<BrowserView {...shared} runID="run_1" />)
-      expect(await screen.findByRole('button', { name: 'Take over' })).toBeDefined()
+      expect(await screen.findByRole('button', { name: 'Take control' })).toBeDefined()
       expect(screen.queryByRole('button', { name: 'Stop steps' })).toBeNull()
     })
 
@@ -349,7 +349,7 @@ describe('control', () => {
       for (const card of [steps('pending'), steps('running', 'run_other'), steps('running', 'run_1', 'terminal_steps')]) {
         useStore.setState({ assistantConfirmations: [card] })
         const view = render(<BrowserView {...shared} runID="run_1" />)
-        expect(await screen.findByRole('button', { name: 'Take over' })).toBeDefined()
+        expect(await screen.findByRole('button', { name: 'Take control' })).toBeDefined()
         expect(screen.queryByRole('button', { name: 'Stop steps' })).toBeNull()
         view.unmount()
       }
@@ -377,7 +377,7 @@ describe('control', () => {
     await waitFor(() => expect(api.devControlRelease).toHaveBeenCalledWith({
       run_id: 'run_1', surface, control_session_id: held.control_session_id, control_generation: held.control_generation,
     }))
-    expect(screen.queryByRole('button', { name: /Take control|Take over/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Take control' })).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
     fireEvent.focus(window)
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
@@ -453,7 +453,7 @@ describe('control', () => {
     controller = peer
     vi.mocked(api.devControlAcquire).mockRejectedValue(new Error('Control is held by another member'))
     const view = render(<BrowserView {...shared} runID="run_1" />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Take over' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Take control' }))
     expect((await screen.findByRole('alert')).textContent).toBe('Control is held by another member')
     fireEvent.blur(window)
     view.unmount()
@@ -784,6 +784,59 @@ describe('the viewport', () => {
   })
 })
 
+describe('a narrow panel', () => {
+  it('folds by the toolbar’s own width, which the panel’s buttons share', async () => {
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly report: ResizeObserverCallback) {}
+      observe(target: Element) {
+        const width = target.getAttribute('role') === 'toolbar' ? 250 : 900
+        this.report([{ target, contentRect: { width, height: 600 } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver)
+      }
+      unobserve() {}
+      disconnect() {}
+    })
+    render(<BrowserView {...shared} runID="run_1" />)
+    await ready()
+    for (const name of ['Forward', 'Annotate', 'Screenshot', 'Console and network']) expect(screen.queryByRole('button', { name })).toBeNull()
+    const actions = await menu('Browser actions')
+    for (const name of ['Forward', 'Annotate', 'Screenshot', 'Console and network']) expect(actions.getByRole('menuitem', { name })).toBeDefined()
+    expect(actions.getByRole('menuitemradio', { name: 'Fit the pane' })).toBeDefined()
+  })
+
+  it('keeps the shared page’s size while a notice shows', async () => {
+    const measures: Array<() => void> = []
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly report: ResizeObserverCallback) {}
+      observe(target: Element) {
+        // A notice row takes 30px from whatever is under it.
+        const measure = () => {
+          const notice = document.querySelector('[role=alert]')
+          this.report([{ target, contentRect: { width: 900, height: notice && !target.contains(notice) ? 570 : 600 } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver)
+        }
+        measures.push(measure)
+        measure()
+      }
+      unobserve() {}
+      disconnect() {}
+    })
+    vi.spyOn(api, 'devBrowserViewport').mockImplementation(async (params) => {
+      const fitted = { ...page, width: params.width, height: params.height, viewport_id: `viewport-${params.width}` }
+      vi.mocked(api.devBrowserPages).mockResolvedValue({ pages: [fitted], selected_page_id: page.page_id })
+      return { page: fitted }
+    })
+    vi.spyOn(api, 'devBrowserScreenshot').mockRejectedValue(new Error('Capture quota reached'))
+    render(<BrowserView {...shared} runID="run_1" />)
+    await ready()
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
+    await waitFor(() => expect(api.devBrowserViewport).toHaveBeenCalledWith(expect.objectContaining({ width: 900, height: 600 })))
+    fireEvent.click((await menu('Browser actions')).getByRole('menuitem', { name: 'Screenshot' }))
+    expect(await screen.findByText('Capture quota reached')).toBeDefined()
+    act(() => { for (const measure of measures) measure() })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 600)) })
+    expect(vi.mocked(api.devBrowserViewport).mock.calls.map(([params]) => params.height)).toEqual([600])
+  })
+})
+
 describe('pages', () => {
   const popup: DevBrowserPage = { ...page, page_id: 'page-2', title: 'Authentication popup', url: 'http://localhost:3000/popup' }
 
@@ -929,7 +982,7 @@ describe('closing and resetting', () => {
     await ready()
     for (const name of ['Close page…', 'Reset browser…']) {
       fireEvent.click((await menu('Browser actions')).getByRole('menuitem', { name }))
-      expect(await screen.findByText('Pat is driving. Take over to use the page.')).toBeDefined()
+      expect(await screen.findByText('Pat is driving. Take control to use the page.')).toBeDefined()
       expect(screen.queryByRole('alertdialog')).toBeNull()
     }
     fireEvent.click((await menu('Browser actions')).getByRole('menuitem', { name: 'Screenshot' }))
