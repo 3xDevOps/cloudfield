@@ -37,8 +37,6 @@ export function Board() {
   const owner = useOwnerFilter()
   const self = useStore((s) => s.info?.member.id)
   const markAll = useMarkAllComplete({ workspaceID: activeWorkspace || undefined })
-  // Filtered to another member, the group shows none of the member's own sessions, which are all Mark all complete closes.
-  const markAllButton = (!owner || owner === self) && markAll.button
   const view = useStore((s) => s.boardViews[s.activeWorkspace] ?? 'board')
   const setView = useStore((s) => s.setBoardView)
   const hydrated = useStore((s) => s.hydrated)
@@ -81,6 +79,8 @@ export function Board() {
   // A list folds Finished, so the sessions awaiting review get a group of their own.
   const listed = layout === 'list' && !showArchived
   const review: BoardColumn = { key: 'review', label: groupLabel.review, cards: column('finished').cards.filter((card) => card.group === 'review') }
+  // Mark all complete offers only the member's own sessions; the group also lists other members'.
+  const markAllButton = review.cards.some((card) => card.run.member_id === self) && markAll.button
   const finished = showArchived
     ? { ...column('finished'), cards: archivedCards }
     : listed ? { ...column('finished'), cards: column('finished').cards.filter((card) => card.group !== 'review') } : column('finished')
@@ -141,7 +141,7 @@ export function Board() {
           collapsible={layout === 'list'}
           actions={!showArchived && <FinishedMenu />}
           subheader={layout === 'board' && !showArchived && review.cards.length > 0 && (
-            <div className="flex h-8 items-center gap-2 pr-0.75 pl-2.25">
+            <div className="flex h-8 items-center gap-2 pr-0.75 pl-2.25 coarse:h-11">
               <h3 className="min-w-0 truncate text-ui-sm font-medium text-muted">{groupLabel.review} · {review.cards.length}</h3>
               {markAllButton && <div className="ml-auto flex">{markAllButton}</div>}
             </div>

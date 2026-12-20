@@ -66,6 +66,7 @@ describe('Mark all complete', () => {
     expect(within(warnedList).getByText('Closing anyway.')).toBeTruthy()
     fireEvent.click(screen.getByRole('checkbox', { name: 'Warned run_w1' }))
     expect(screen.queryByRole('heading', { name: /left out/ })).toBeNull()
+    expect(screen.getByRole('heading', { name: '2 have a close warning and are closing anyway' })).toBeTruthy()
     fireEvent.click(screen.getByRole('checkbox', { name: 'Warned run_w1' }))
 
     fireEvent.click(screen.getByRole('button', { name: 'Mark 47 complete' }))
@@ -88,6 +89,30 @@ describe('Mark all complete', () => {
     expect(screen.getByRole('heading', { name: '1 has a close warning and is left out' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '1 without warnings' })).toBeTruthy()
     expect((screen.getByRole('button', { name: 'Mark 1 complete' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('keeps the warned heading when the one warned session is checked', async () => {
+    serve([...clean(1), warned('run_w1')], 0)
+    render(<MarkAllCompleteDialog onClose={vi.fn()} />)
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Warned run_w1' }))
+    expect(screen.getByRole('heading', { name: '1 has a close warning and is closing anyway' })).toBeTruthy()
+  })
+
+  it('locks the choices and every way out while the close runs', async () => {
+    serve([...clean(1), warned('run_w1')], 0)
+    let answer: (res: RunReviewFinishedResult) => void = () => {}
+    render(<MarkAllCompleteDialog onClose={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Warned run_w1' }))
+    expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy()
+    vi.mocked(api.runReviewFinished).mockImplementationOnce(() => new Promise<RunReviewFinishedResult>((resolve) => (answer = resolve)))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mark 2 complete' }))
+    expect((screen.getByRole('checkbox', { name: 'Warned run_w1' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull()
+    answer({ others: 0, runs: [{ run_id: 'run_0', status_seq: 0, warnings: [], closed: true }, { run_id: 'run_w1', status_seq: 0, warnings: [], closed: true }] })
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Marked 2 complete.'))
   })
 
   it('reports each session the server did not close with its error', async () => {

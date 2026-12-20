@@ -30,7 +30,7 @@ export type MarkAllScope = { workspaceID?: string; readyOnly?: boolean }
 export function useMarkAllComplete(scope: MarkAllScope) {
   const [open, setOpen] = useState(false)
   return {
-    button: <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>Mark all complete…</Button>,
+    button: <Button variant="secondary" size="sm" onClick={() => setOpen(true)}>Mark all complete…</Button>,
     dialog: open && <MarkAllCompleteDialog {...scope} onClose={() => setOpen(false)} />,
   }
 }
@@ -146,6 +146,7 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
     <Dialog open onOpenChange={(next) => !running && !next && onCancel()}>
       <DialogContent
         className="max-w-[min(480px,calc(100%-2rem))] grid-rows-[auto_minmax(0,1fr)_auto]"
+        showCloseButton={!running}
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           cancel.current?.focus()
@@ -191,11 +192,11 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
             <div className="flex min-w-0 flex-col divide-y divide-seam [&>section]:py-4 [&>section:first-child]:pt-0 [&>section:last-child]:pb-0">
               {left.length > 0 && (
                 <section className="flex flex-col gap-1.5">
-                  {leftOut > 0 && (
-                    <SectionLabel as="h3">
-                      {leftOut === 1 ? '1 has a close warning and is left out' : `${leftOut} have a close warning and are left out`}
-                    </SectionLabel>
-                  )}
+                  <SectionLabel as="h3">
+                    {leftOut > 0
+                      ? leftOut === 1 ? '1 has a close warning and is left out' : `${leftOut} have a close warning and are left out`
+                      : left.length === 1 ? '1 has a close warning and is closing anyway' : `${left.length} have a close warning and are closing anyway`}
+                  </SectionLabel>
                   <InsetList aria-label="Sessions with a close warning" className="max-h-64 overflow-y-auto">
                     {left.map((row) => {
                       const id = `mark-all-${row.run_id}`
