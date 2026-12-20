@@ -44,6 +44,31 @@ describe('run list', () => {
     expect(detail.className).toContain('w-fit')
     expect(screen.getByRole('button', { name: 'ask about the schema' }).className).toContain('line-clamp-2')
   })
+
+  it('opens the session from its state, detail, time and missing branch, but not from a branch', () => {
+    const away = { name: 'overview', params: {} } as const
+    useStore.setState({ hydrated: true, hydrationError: null, streamDead: false, route: away })
+    const asking = run({ task: 'ask about the schema', mode: 'headless', status: 'needs-attention', state: 'needs-you', reason: 'blocked: no database access' })
+    const branchless = run({ id: 'run_branchless', task: 'sketch a plan', branch: '' })
+    const { container } = render(<RunList runs={listedRuns('', stateContext({ runs: runRecords(asking, branchless) }))} empty="No sessions yet" />)
+
+    fireEvent.click(screen.getByText(asking.branch))
+    expect(useStore.getState().route).toEqual(away)
+
+    const row = screen.getByText('ask about the schema').closest('li')!
+    for (const target of [
+      screen.getByText('Blocked: no database access'),
+      within(row).getByText('Needs you'),
+      row.querySelector('time')!,
+    ]) {
+      useStore.setState({ route: away })
+      fireEvent.click(target)
+      expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: asking.id } })
+    }
+    useStore.setState({ route: away })
+    fireEvent.click(within(container).getByText('No branch assigned'))
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: branchless.id } })
+  })
 })
 
 describe('run list Resume', () => {

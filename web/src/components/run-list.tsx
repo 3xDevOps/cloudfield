@@ -153,6 +153,10 @@ function Row({
   const ownerName = owner?.display_name ?? run.member_id
   return (
     <div
+      // The state, detail and time sit above the title's overlay for their tooltips and still open the session.
+      onClick={(event) => {
+        if (!(event.target as Element).closest('button, [data-run-navigation-exempt]')) navigate('run', { runId: run.id })
+      }}
       className={cn(
         columns,
         'relative flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 py-2 pr-2.5 pl-3.5 transition-colors hover:bg-hover motion-reduce:transition-none @min-[48rem]:min-h-13.5',
@@ -185,7 +189,7 @@ function Row({
               {run.model ? `${run.harness} / ${run.model}` : run.harness}
             </span>{' '}
             {/* Above the title's overlay, so the branch can be selected and copied. */}
-            <CardControls className={cn('block shrink truncate', branch && 'font-code select-text')} title={branch || undefined}>
+            <CardControls className={cn('block shrink truncate', branch && 'font-code select-text')} title={branch || undefined} data-run-navigation-exempt={branch ? '' : undefined}>
               {branch || 'No branch assigned'}
             </CardControls>
           </span>
