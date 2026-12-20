@@ -13,7 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import type { MemoryItem, MemoryKind, MemorySource } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import {
-  dayTitle, groups, kindLabel, kinds, narrowed, sourceGroups, sources,
+  dayTitle, groups, kindLabel, kinds, narrowed, pageSize, sourceGroups, sources,
   type Filter, type Grouping, type Show,
 } from '@/routes/memory/model'
 import { kindIcons } from '@/routes/memory/row'
@@ -231,11 +231,11 @@ export function NoteList({ load, items, grouping, stale, skeleton, listRef, noti
   )
 }
 
-/** Newest first's pages: Newer, a jump to any page by its dates, Older. */
+/** Newest first's pages: Newer, a jump to any page by its dates and place, Older. */
 export function Pager({ pages, at, onPage }: { pages: MemoryItem[][]; at: number; onPage: (page: number) => void }) {
-  const range = (page: MemoryItem[]) => {
+  const range = (page: MemoryItem[], n: number) => {
     const [first, last] = [dayTitle(page[0].created_at), dayTitle(page.at(-1)!.created_at)]
-    return first === last ? first : `${first} - ${last}`
+    return `${first === last ? first : `${first} - ${last}`} (${n * pageSize + 1}-${n * pageSize + page.length})`
   }
   return (
     <nav aria-label="Pages" className="flex min-w-0 items-center gap-2 pt-3">
@@ -243,7 +243,7 @@ export function Pager({ pages, at, onPage }: { pages: MemoryItem[][]; at: number
       <Select value={String(at)} onValueChange={(page) => onPage(Number(page))}>
         <SelectTrigger aria-label="Jump to date" className="w-auto min-w-0"><SelectValue /></SelectTrigger>
         <SelectContent>
-          {pages.map((page, n) => <SelectItem key={n} value={String(n)}>{range(page)}</SelectItem>)}
+          {pages.map((page, n) => <SelectItem key={n} value={String(n)}>{range(page, n)}</SelectItem>)}
         </SelectContent>
       </Select>
       <Button variant="secondary" size="sm" disabled={at === pages.length - 1} onClick={() => onPage(at + 1)}>Older</Button>

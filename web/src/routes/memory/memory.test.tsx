@@ -4,6 +4,7 @@ import { ApiError } from '@/lib/api'
 import { surfaces } from '@/lib/surfaces'
 import type { Event, MemoryItem, MemorySearchParams } from '@/lib/types'
 import { MemoryRoute } from '@/routes/memory'
+import { dayTitle } from '@/routes/memory/model'
 import { useStore } from '@/store'
 import { capability } from '@/lib/capability'
 import { applyEvent } from '@/store/sync'
@@ -352,6 +353,7 @@ describe('memory page', () => {
     render(<MemoryRoute params={{}} client={fakeApi({ memorySearch })} />)
     await waitFor(() => expect(titles()).toEqual(every.slice(0, 48).map((note) => note.title)))
     expect(screen.getByRole('button', { name: 'Newer' })).toHaveProperty('disabled', true)
+    expect(screen.getByRole('combobox', { name: 'Jump to date' }).textContent).toBe(`${dayTitle(every[0].created_at)} - ${dayTitle(every[47].created_at)} (1-48)`)
     fireEvent.click(screen.getByRole('button', { name: 'Older' }))
     fireEvent.click(screen.getByRole('button', { name: 'Older' }))
     fireEvent.click(screen.getByRole('button', { name: 'Older' }))
