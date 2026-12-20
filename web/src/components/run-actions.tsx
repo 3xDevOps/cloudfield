@@ -260,7 +260,7 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
                   }}
                 >
                   <command.Icon aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
-                  <span className="min-w-0 truncate">{command.label}</span>
+                  <span className="min-w-0 break-words">{command.label}</span>
                 </InsetListItem>
               ))}
             </InsetList>
