@@ -1,6 +1,6 @@
 import { toast } from 'sonner'
 import { api, ApiError, type Api, type ApiErrorData, type TypingSignalParams } from '@/lib/api'
-import { edgeHost, errorSentence } from '@/lib/format'
+import { edgeHost, errorSentence, message } from '@/lib/format'
 import { watchForwards } from '@/lib/ports'
 import { watchPush } from '@/lib/push'
 import { backoff, connectEvents, onWake } from '@/lib/stream'
@@ -262,8 +262,8 @@ export async function hydrate(
         memberRead,
         s.readMembers(memberRead),
         readRunList(store, client),
-        // An unreachable conflict radar leaves the chips off; it must not fail hydration.
-        client.runOverlaps().catch(() => []),
+        // An unreachable conflict radar leaves the chips off and the Overlaps view says why; it must not fail hydration.
+        client.runOverlaps().catch((err: unknown) => message(err)),
         // A legacy remote monitor does not serve the endpoint; null keeps the
         // client on its built-in assumptions. A fetch that got no answer
         // (fetch's TypeError) says nothing about the gateway, so the
@@ -333,7 +333,8 @@ export async function hydrate(
           .map((r) => [r.id, r.paused === true]),
       ),
     )
-    s.setOverlaps(overlaps)
+    s.setOverlaps(typeof overlaps === 'string' ? [] : overlaps)
+    if (typeof overlaps === 'string') s.setOverlapsError(overlaps)
     if (signal?.aborted) return false
     // These reads are extras; a failure must not fail hydration.
     await Promise.all([

@@ -52,7 +52,7 @@ Press **Ctrl+K** (**Cmd+K** on macOS) to search for a command.
 
 - [Invite people and choose roles](teams.md). A workspace groups a
   repository, its base branch and the sessions started from it.
-- [Coordinate agents](coordination.md), see which files overlap and
+- [Coordinate agents](coordination.md), see [which files overlap](teams.md#conflict-radar) and
   [share decisions in team memory](memory.md).
 - **Developer nightly** - [Check which workspace rules reached a session](knowledge.md).
 - [Ask the assistant](assistant.md) about your work. It has its own sandbox

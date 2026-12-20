@@ -53,6 +53,17 @@ export function Counts({ additions, deletions }: { additions: number; deletions:
   )
 }
 
+/** A path with its folder in `text-muted`; the folder gives way first, so the file's own name stays in sight. */
+export function PathName({ path, className }: { path: string; className?: string }) {
+  const slash = path.lastIndexOf('/') + 1
+  return (
+    <span className={cn('flex min-w-0 items-center', className)}>
+      {slash > 0 && <span className="min-w-0 shrink-[1000] truncate text-muted">{path.slice(0, slash)}</span>}
+      <span className="max-w-full shrink-0 truncate text-text">{path.slice(slash)}</span>
+    </span>
+  )
+}
+
 /** The run whose review a file's lines join, and the comparison on screen: '' for All changes, else its scope. */
 interface ReviewTarget {
   runID: string
@@ -96,7 +107,6 @@ export const FilePatch = memo(function FilePatch({
   // A long file's lines are virtual; its tab stop has to exist wherever the list is scrolled.
   const kept = useMemo(() => [picker.tab], [picker.tab])
   const noted = written(comments).length
-  const slash = file.path.lastIndexOf('/') + 1
   const tag = statusTag[file.status]
   // Comments start where the code does: after both number columns, the room for the `+` and the sign. A narrow
   // panel has no room to spare for that.
@@ -137,13 +147,7 @@ export const FilePatch = memo(function FilePatch({
     )
   }
 
-  const name = (
-    // The folder gives way first, so the file's own name stays in sight.
-    <span className="flex min-w-0 items-center">
-      {slash > 0 && <span className="min-w-0 shrink-[1000] truncate text-muted">{file.path.slice(0, slash)}</span>}
-      <span className="max-w-full shrink-0 truncate text-text">{file.path.slice(slash)}</span>
-    </span>
-  )
+  const name = <PathName path={file.path} />
   return (
     <section id={id} aria-label={file.path} className={cn('scroll-mt-[var(--diff-top,0px)]', card ? 'px-2 pt-2' : 'border-b border-seam last:border-b-0')}>
       <div className={cn(card && 'rounded-card bg-canvas shadow-card overflow-clip forced-colors:outline-1 forced-colors:outline-solid')}>

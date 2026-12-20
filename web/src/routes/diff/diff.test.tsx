@@ -734,9 +734,10 @@ test('an open overlap disappears as soon as the other session finishes or become
   useStore.setState({ overlaps: { [active.id]: [{ run_id: peerRun.id, member_id: bob.id, files: ['cmd/main.go'] }] } })
   render(<ConflictChips run={runs[active.id]} />)
   fireEvent.click(screen.getByRole('button', { name: '1 overlap' }))
-  expect(screen.getByText('cmd/main.go')).toBeTruthy()
+  const shared = { name: 'Open cmd/main.go in Bob’s changes' }
+  expect(screen.getByRole('button', shared)).toBeTruthy()
   act(() => useStore.setState({ runs: { ...runs, [peerRun.id]: toRecord({ ...peerRun, status: 'completed' }) } }))
-  expect(screen.queryByText('cmd/main.go')).toBeNull()
+  expect(screen.queryByRole('button', shared)).toBeNull()
   act(() => useStore.setState({ runs }))
   expect(screen.getByRole('button', { name: '1 overlap' })).toBeTruthy()
   act(() => useStore.setState({ runs: { [active.id]: runs[active.id] } }))

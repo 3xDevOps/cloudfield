@@ -4,6 +4,7 @@ import type { Touched } from '@/routes/files/explorer'
 import type { FileOps } from '@/routes/files/ops'
 import { childPath, type Selection, sourceKey } from '@/routes/files/sources'
 import { useStore } from '@/store'
+import { currentFiles } from '@/store/diff'
 import { followKey, type FileTreeState } from '@/store/files'
 
 interface Expansion {
@@ -51,11 +52,7 @@ export const indent = (depth: number) => ({ paddingLeft: 8 + depth * 12 })
 /** The files of the session's last current snapshot, or of the one stored before this page loaded, kept up to date
  * as snapshots arrive. */
 export function useTouched(runID: string): Touched {
-  const files = useStore((s) => {
-    const diff = s.diffs[runID]
-    const current = diff?.snapshots.find((snapshot) => !snapshot.notCurrent)
-    return (current ?? (diff?.persisted?.notCurrent ? undefined : diff?.persisted))?.files
-  })
+  const files = useStore((s) => currentFiles(s.diffs[runID]))
   return useMemo(() => touchedBy(files ?? []), [files])
 }
 

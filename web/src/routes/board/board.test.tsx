@@ -755,7 +755,10 @@ describe('Finished footer', () => {
     seed([working, merged])
     renderBoard()
 
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Board', 'Map', 'Lanes'])
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Board', 'Map', 'Lanes', 'Overlaps'])
+    // Short of room only the chosen view keeps its word on screen; the others keep it for assistive tech.
+    expect(screen.getByRole('tab', { name: 'Map' }).querySelector('.sr-only')).not.toBeNull()
+    expect(screen.getByRole('tab', { name: 'Board' }).querySelector('.sr-only')).toBeNull()
     const toggle = screen.getByRole('button', { name: 'Finished 1' })
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByText('landed already')).toBeNull()
