@@ -41,7 +41,7 @@ function SharedFiles({ run, peer }: CardSlotProps & { peer: OverlapPeer }) {
   )
 }
 
-export function ConflictChips({ run, compact }: CardSlotProps) {
+export function ConflictChips({ run, compact, toolbar }: CardSlotProps & { toolbar?: boolean }) {
   // A handoff, loss of access or completion can arrive before the next overlap event.
   const peers = useStore(useShallow((s) => s.overlaps[run.id]?.filter(({ run_id }) => {
     const other = s.runs[run_id]
@@ -52,7 +52,7 @@ export function ConflictChips({ run, compact }: CardSlotProps) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="header" className="font-normal" hint={label}>
+        <Button variant={toolbar ? 'ghost' : 'link'} size={toolbar ? 'header' : 'sm'} className={toolbar ? 'font-normal' : undefined} hint={label}>
           <Users aria-hidden />
           <span>{peers.length} <span className={compact ? 'sr-only' : 'max-md:sr-only'}>{peers.length === 1 ? 'overlap' : 'overlaps'}</span></span>
         </Button>

@@ -96,7 +96,7 @@ export function SummaryStrip({
         </MenuContent>
       </Menu>
       <CompareMenu run={run} comparison={comparison} onSelect={onCompare} />
-      <ConflictChips run={run} />
+      <ConflictChips run={run} toolbar />
       <span className="ml-auto flex items-center gap-0.5">
         <Button variant="ghost" size="icon-sm" label="Wrap lines" aria-pressed={wrap} onClick={() => onWrap(!wrap)}>
           <WrapText />
