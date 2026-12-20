@@ -162,8 +162,8 @@ export function Transcript({ session }: { session: AcpSession }) {
         }}
       >
         {(item: Item | null, index: number) => item === null ? (
-          <div key="older" className="flex justify-center px-3 pt-3">
-            <Button size="sm" variant="ghost" disabled={session.olderLoading} onClick={() => {
+          <div key="older" className="flex flex-wrap items-center justify-center gap-x-2 px-3 pt-3">
+            <Button size="sm" variant="quiet" disabled={session.olderLoading} onClick={() => {
               pin(false)
               void loadOlderAssistant(useStore, api)
             }}>
@@ -186,7 +186,7 @@ export function Transcript({ session }: { session: AcpSession }) {
             className={cn('w-full px-3', item.kind === 'actions' || item.kind === 'queued' || item.kind === 'queue-heading' ? 'pt-2' : rowGap(item), index === count - 1 && 'pb-3', index === 0 && 'pt-3')}
           >
             {item.kind === 'queue-heading'
-              ? <p className="ml-6 text-ui-xs text-muted">{queuedHeading(item.count)}</p>
+              ? <p className="text-ui-sm text-muted">{queuedHeading(item.count)}</p>
               : item.kind === 'queued'
               ? <QueuedPrompt entry={item.entry} position={item.position} next={item.next} />
               : item.kind !== 'actions'

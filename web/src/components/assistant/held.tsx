@@ -114,7 +114,7 @@ function Held({ client, where }: { client: Api; where: 'panel' | 'settings' }) {
       {where === 'settings' && items}
       {/* On touch the link's 44 px tap area must not reach into the button above it. */}
       <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-2 coarse:gap-y-4', where === 'settings' ? 'mt-2' : 'mt-1')}>
-        <Button size="sm" className="max-md:w-full" disabled={busy} onClick={resumeThese}>{busy ? 'Resuming…' : 'Resume these'}</Button>
+        <Button size="sm" variant="secondary" className="max-md:w-full" disabled={busy} onClick={resumeThese}>{busy ? 'Resuming…' : 'Resume these'}</Button>
         {where === 'panel' && (
           <Button variant="link" size="sm" aria-expanded={open} aria-controls={listID} onClick={() => setOpen(!open)}>
             {`What resumes (${list.items.length})`}

@@ -57,7 +57,7 @@ test('a batch shows Stop steps while it runs and marks every step once done', as
   await expect(page.locator('#assistant').getByText('Running. Stop steps ends the batch before its next step.')).toHaveCount(1)
 
   planted.end(resizeCard, 'succeeded')
-  await expect(card).toContainText(/Done · \S/)
+  await expect(card).toContainText(/Done at \S/)
   for (const n of ['✓ 1', '✓ 2', '✓ 3']) await expect(step(card, n)).toBeVisible()
   await expect(card.getByRole('button', { name: 'Stop steps' })).toBeHidden()
 })

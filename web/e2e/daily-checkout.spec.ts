@@ -54,7 +54,7 @@ test('an edit card shows its whole diff, and once approved shows that it was don
   await expect.poll(() => planted.confirmed).toEqual([{ confirmation_id: editCard.id, approve: true, daily_digest: `digest-${editCard.id}` }])
   planted.end(editCard, 'succeeded')
   const done = assistant.getByRole('group', { name: editCard.daily.title, exact: true })
-  await expect(done).toContainText(/Done · \S/)
+  await expect(done).toContainText(/Done at \S/)
   await expect(done.getByRole('region', { name: /^Diff/ })).toContainText('return url.pathname + url.search + url.hash')
   await expect(waiting).toBeHidden()
 })

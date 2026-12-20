@@ -77,7 +77,7 @@ its page in the same pull request. Never build a second copy of a part that has 
 
 | Part | Component (file) | Props the pages use | Rules |
 | --- | --- | --- | --- |
-| Status mark, state badge, state line, unread stroke | `StatusMark`, `StateBadge`, `StateLine`, `UnreadMark` (`status-dot.tsx`); a session's mark comes from `markOf` or `stateMark` in `web/src/lib/status.ts` | `tone`; `mark` (else the tone's own); `still`; `size` 12 or 14; `label` when it is the one copy of the word | [status-identity.md](status-identity.md#status-marks) |
+| Status mark, state badge, state line, unread stroke | `StatusMark`, `StateBadge`, `StateLine`, `UnreadMark` (`status-dot.tsx`); a session's mark comes from `markOf` or `stateMark` in `web/src/lib/status.ts` | `tone`; `mark` (else the tone's own); `still`; `size` 12 or 14; `label` when it is the one copy of the word; `folded` on a badge with no room for its word | [status-identity.md](status-identity.md#status-marks) |
 | Avatar | `Avatar` (`avatar.tsx`) | `name`, `color`, `presence` (`away`, `offline`), a size | [status-identity.md](status-identity.md#member-avatars) |
 | Agent logo | `AgentGlyph` (`agent-glyph.tsx`) | The agent's registry key | [status-identity.md](status-identity.md#agent-logos) |
 | Workspace icon | `WorkspaceIcon` (`workspace-icon.tsx`), the letter tile | `name`; `all` for All workspaces | [status-identity.md](status-identity.md#workspace-icons) |

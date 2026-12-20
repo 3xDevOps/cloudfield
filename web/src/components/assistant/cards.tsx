@@ -96,9 +96,9 @@ export function QueuedPrompt({ entry, position, next }: { entry: AssistantQueueE
   })
   const action = 'h-7 coarse:h-11 coarse:min-w-11'
   return (
-    <div role="group" data-queued={entry.id} aria-label={`${queued ? 'Queued' : 'Not sent'}: ${entry.text}`} className="ml-6 flex min-w-0 flex-col gap-1 rounded-control border border-dashed border-seam px-3 py-2 text-ui-sm">
+    <div role="group" data-queued={entry.id} aria-label={`${queued ? 'Queued' : 'Not sent'}: ${entry.text}`} className="flex min-w-0 flex-col gap-1 rounded-control bg-soft px-3 py-2 text-ui-sm ring-1 ring-seam ring-inset">
       <p className="min-w-0 break-words whitespace-pre-wrap">{position !== undefined && <span className="mr-1.5 text-muted tabular-nums">{position}.</span>}{entry.text}</p>
-      <div className="flex min-w-0 flex-wrap items-center gap-2 text-ui-xs text-muted">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 text-ui-sm text-muted">
         {!queued && <span className="text-state-failed">{entry.state === 'interrupted' ? 'Interrupted' : 'Not sent'}</span>}
         <span>{origin}</span>
         <span className="ml-auto flex gap-1">
@@ -119,8 +119,8 @@ export function QueuedPrompt({ entry, position, next }: { entry: AssistantQueueE
           </Button>
         </span>
       </div>
-      {!queued && entry.error && <p className="text-ui-xs break-words text-state-failed">{entry.error}</p>}
-      {error && <p role="alert" className="text-ui-xs text-state-failed">{error}</p>}
+      {!queued && entry.error && <p className="text-ui-sm break-words text-state-failed">{entry.error}</p>}
+      {error && <p role="alert" className="text-ui-sm text-state-failed">{error}</p>}
     </div>
   )
 }
@@ -199,7 +199,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
           </RequestActions>
           {rule && !daily && (
             <div className="flex min-w-0 flex-col items-stretch gap-1.5">
-              <p className="text-ui-xs text-muted">
+              <p className="text-ui-sm text-muted">
                 {rule.suggested ? 'You approved this kind three times in a row. Or save a rule:' : 'Or save a rule:'}
               </p>
               <Button
@@ -224,13 +224,13 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
           )}
           {error && <p role="alert" className="text-ui-sm text-state-failed">{error}</p>}
           {confirmation.other_member ? (
-            <p className="text-ui-xs text-muted">
+            <p className="text-ui-sm text-muted">
               {isLaunch(confirmation.method)
                 ? `${confirmation.other_owner}'s account pays for this launch, so this asks even with auto-approval on.`
                 : `${confirmation.other_owner} owns this session, so this asks even with auto-approval on.`}
             </p>
           ) : !autoApprove && !rule && !daily && skippable.has(confirmation.method) && (
-            <p className="text-ui-xs"><AssistantSettingsLink>Skip these cards…</AssistantSettingsLink></p>
+            <p className="text-ui-sm"><AssistantSettingsLink>Skip these cards…</AssistantSettingsLink></p>
           )}
         </RequestFooter>
       ) || (daily && driveStoppable(confirmation.method, confirmation.params) && !stopInView ? <DriveStop cardID={confirmation.id} /> : (

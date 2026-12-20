@@ -67,7 +67,7 @@ export function SetupScreen({ form: opened, onDone, onBack, onCancel, onForm = s
       }
       if (res.state === 'form_changed') setProblem('What your team allows here changed since this opened. Check the answers and save again.')
     }, (err: unknown) => {
-      if (useStore.getState().identityKey === identity) setProblem(`Not saved · ${errorSentence(err)}. Nothing changed.`)
+      if (useStore.getState().identityKey === identity) setProblem(`Not saved: ${errorSentence(err)}. Nothing changed.`)
     }).finally(() => setBusy(null))
   }
 
@@ -120,7 +120,7 @@ export function SetupScreen({ form: opened, onDone, onBack, onCancel, onForm = s
           {onCancel && <Button variant="secondary" disabled={busy !== null} onClick={onCancel}>Cancel</Button>}
         </div>
         {firstUse && (
-          <p className="text-muted">Until you choose, I work as {levelName(form, form.prefill.level)}. Change this any time in Settings → Assistant → How I work.</p>
+          <p className="text-muted">Until you choose, I work as {levelName(form, form.prefill.level)}. Change this any time in {'Settings > Assistant > How I work'}.</p>
         )}
       </div>
     </section>

@@ -67,6 +67,13 @@ test('a state badge holds the 12px mark and the word in the state colour', () =>
   expect(screen.getByRole('img', { name: 'Needs you' })).toBeDefined()
 })
 
+test('a folded state badge is a circle round the mark and keeps its word for screen readers', () => {
+  render(<StateBadge tone="working" folded>Generating…</StateBadge>)
+  const word = screen.getByText('Generating…')
+  expect(word.className).toBe('sr-only')
+  expect(word.closest('[data-slot="state-badge"]')!.className).toContain('w-4.5')
+})
+
 test('a state line reads its reason in full text only when the run needs you', () => {
   render(
     <>

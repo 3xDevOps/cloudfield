@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Confirm } from '@/components/confirm'
+import { TriangleAlert } from '@/components/icons'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Callout } from '@/components/ui/callout'
 import { api } from '@/lib/api'
 import type { AssistantSettings } from '@/lib/assistant-types'
 import { carryAnswersFeature } from '@/lib/assistant-setup'
@@ -32,34 +33,35 @@ export function ApprovalChoice() {
       if (useStore.getState().identityKey === identity) setError(errorSentence(err))
     }).finally(() => setSending(null))
   }
+  const option = 'flex min-w-0 flex-col items-start gap-1.5 rounded-control p-3 ring-1 ring-seam ring-inset'
   return (
-    <Callout
-      tone="neutral"
+    <section
       role="group"
       aria-label="How should your assistant act?"
-      title="How should your assistant act?"
-      className="mx-3 mt-3 max-h-[40dvh] shrink-0 overflow-y-auto border border-seam"
+      className="mx-3 mt-3 flex max-h-[40dvh] shrink-0 flex-col gap-3 overflow-y-auto rounded-card bg-canvas p-3.5 shadow-card forced-colors:outline-1 forced-colors:outline-solid"
     >
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-col items-start gap-1">
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="primary" disabled={sending !== null} onClick={() => choose('ask')}>
-              {sending === 'ask' ? 'Saving…' : 'Ask before acting'}
-            </Button>
-            <span className="text-ui-sm text-muted">Recommended</span>
-          </div>
-          <p className="text-ui-sm text-muted">It shows a card before it launches, messages or stops a session, or saves your environment. You can still let one kind of action skip its card from the card itself.</p>
-        </div>
-        <div className="flex flex-col items-start gap-1">
-          <Button size="sm" variant="secondary" disabled={sending !== null} onClick={() => choose('act')}>
-            {sending === 'act' ? 'Turning on…' : 'Act without asking'}
+      <p className="text-ui font-medium text-text">How should your assistant act?</p>
+      <div className={option}>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="primary" disabled={sending !== null} onClick={() => choose('ask')}>
+            {sending === 'ask' ? 'Saving…' : 'Ask before acting'}
           </Button>
-          <p className="text-ui-sm text-muted">{autoApproveWarning} Messaging or stopping another member’s session still asks.</p>
+          <Badge>Recommended</Badge>
         </div>
-        <p className="text-ui-sm text-muted">Until you choose, it asks before acting. Change this in Settings → Assistant.</p>
-        {error && <p role="alert" className="text-ui-sm text-state-failed">{error}</p>}
+        <p className="text-ui-sm text-muted">It shows a card before it launches, messages or stops a session, or saves your environment.</p>
       </div>
-    </Callout>
+      <div className={option}>
+        <Button size="sm" variant="secondary" disabled={sending !== null} onClick={() => choose('act')}>
+          {sending === 'act' ? 'Turning on…' : 'Act without asking'}
+        </Button>
+        <p className="flex gap-1.5 text-ui-sm text-muted">
+          <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-warning" />
+          <span className="min-w-0">{autoApproveWarning} Messaging or stopping another member’s session still asks.</span>
+        </p>
+      </div>
+      <p className="text-ui-sm text-muted">Until you choose, it asks before acting. Change this in {'Settings > Assistant'}.</p>
+      {error && <p role="alert" className="text-ui-sm text-state-failed">{error}</p>}
+    </section>
   )
 }
 

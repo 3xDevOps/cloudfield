@@ -163,8 +163,8 @@ There is one size. The badge has no hover, pressed or focus look: it is never a 
   does.
 - In a row the badge keeps its width and the title truncates first. In a column narrower than the badge, the badge
   takes the column's width and its word ends in an ellipsis; the mark stays.
-- When the session toolbar drops words to fit, the badge drops its word too and closes to an 18px circle round the
-  mark; the word stays in its accessible name.
+- When the session toolbar or the Assistant's header drops words to fit, the badge drops its word too and closes to an
+  18px circle round the mark (`folded`); the word stays in its accessible name.
 
 | Surface | Shows |
 | --- | --- |
@@ -395,4 +395,5 @@ robot for an agent the dashboard knows.
 ### The Assistant
 
 The Cloudfield Assistant is not a coding agent. Its mark is lucide `Sparkles`, never an agent logo, and no agent takes
-`Sparkles`.
+`Sparkles`. It sits in a 20px tile beside the Assistant's name, and alone in the empty state's 42px circle at the
+head of a start; it is `text-muted`, never a state or accent colour.

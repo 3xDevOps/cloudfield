@@ -35,7 +35,7 @@ const answers: Record<Answer, AssistantSettingsParams> = {
 function Answered({ answer }: { answer: Answer }) {
   const line = useRef<HTMLParagraphElement>(null)
   useEffect(() => line.current?.focus(), [])
-  const settings = <AssistantSettingsLink>Settings → Assistant</AssistantSettingsLink>
+  const settings = <AssistantSettingsLink>{'Settings > Assistant'}</AssistantSettingsLink>
   return (
     <p ref={line} role="status" tabIndex={-1} className="mx-3 mb-2 shrink-0 text-ui-sm text-muted outline-none">
       {answer === 'on' && <>Auto-approval is on. Turn it off any time in {settings}.</>}

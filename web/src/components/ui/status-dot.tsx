@@ -154,13 +154,17 @@ export function StatusMark({
   )
 }
 
-/** A pill holding a state's mark and word. It is never a button: put the action beside it. `label` names the mark. */
+/**
+ * A pill holding a state's mark and word. It is never a button: put the action beside it. `label` names the mark.
+ * `folded`, where the row has no room for the word, closes it to a circle round the mark; the word stays for screen readers.
+ */
 export function StateBadge({
   tone,
   mark,
   still,
   label,
   title,
+  folded = false,
   className,
   children,
 }: {
@@ -169,6 +173,7 @@ export function StateBadge({
   still?: boolean
   label?: string
   title?: string
+  folded?: boolean
   className?: string
   children: React.ReactNode
 }) {
@@ -177,10 +182,16 @@ export function StateBadge({
       data-slot="state-badge"
       data-tone={tone}
       title={title}
-      className={cn('inline-flex h-4.5 max-w-full min-w-0 shrink-0 items-center gap-1.25 rounded-full pr-2 pl-1.5 text-ui-xs font-medium whitespace-nowrap', classes[tone].text, classes[tone].soft, className)}
+      className={cn(
+        'inline-flex h-4.5 max-w-full min-w-0 shrink-0 items-center rounded-full text-ui-xs font-medium whitespace-nowrap',
+        folded ? 'w-4.5 justify-center' : 'gap-1.25 pr-2 pl-1.5',
+        classes[tone].text,
+        classes[tone].soft,
+        className,
+      )}
     >
       <StatusMark tone={tone} mark={mark} still={still} size={12} label={label} />
-      <span className="min-w-0 truncate">{children}</span>
+      <span className={folded ? 'sr-only' : 'min-w-0 truncate'}>{children}</span>
     </span>
   )
 }

@@ -29,7 +29,7 @@ test('an order opens each decision, a recommend shows beside its question, and a
   await page.reload()
   await planted.screens(2)
   await expect(order.getByText('2 to answer')).toBeVisible()
-  await expect(order.getByText('· Answered')).toBeVisible()
+  await expect(order.getByText('Answered', { exact: true })).toBeVisible()
 
   const openQuestion = assistant.getByRole('button', { name: 'Open question' })
   await openQuestion.focus()
