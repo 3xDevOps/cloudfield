@@ -1021,11 +1021,11 @@ after the key and value of `config set`.
 | `run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced Claude Code session keeps its container running before Cloudfield stops it until its next use, and how long an idle session VM runs before it falls asleep ([Idle sleep](failure-handling.md#idle-sleep)). A value you set applies to both. `0` keeps every session awake. |
 | `vm-unload-after` | `1h` | How long a sleeping session VM stays paused in memory, where it wakes in milliseconds, before Cloudfield saves it to disk; sooner when the host is short of memory ([Sessions in VMs](failure-handling.md#sessions-in-vms)). `0` saves it as it falls asleep. |
 | `sleep-waiting-sessions` | off | Let a session VM that only waits fall asleep after `run-sleep-after`: an Enhanced session that is **Disconnected**, and an Enhanced session whose agent waits for your answer to a request, which stays paused in memory with the request until your answer wakes it ([Sessions in VMs](failure-handling.md#sessions-in-vms)). |
-| `run-release-after` | `48h` | How long an open session goes unused before Cloudfield commits its work to its branch and removes its sandbox, with the files git ignores and its processes. The session stays open, and its next message, mail or **Resume** starts a new sandbox ([Idle release](failure-handling.md#idle-release)). `0` releases nothing on the clock; low disk still releases sleeping sandboxes, and `run-disk` any sandbox. |
+| `run-release-after` | `48h` | How long an open session goes unused before Cloudfield commits its work to its branch and removes its sandbox, with the files git ignores and its processes. The session stays open, and its next message, mail or **Resume** starts a new sandbox ([Idle release](failure-handling.md#idle-release)). `0` releases nothing on the clock; low disk still releases sleeping sandboxes. |
 | `finished-release-after` | `0` (off) | How long after its agent reported finished, its last use and its last work a sleeping session's sandbox is released, as `run-release-after` releases one ([Release after an agent finishes](failure-handling.md#release-after-an-agent-finishes)). The server keeps the sandbox until it verifies the saved work and can retry a start that has to wait for capacity. |
 | `helper-release-after` | `0` (off) | The same for a subsession, counted from when its parent's agent read its report. One whose report was not read waits `finished-release-after`. |
 | `usage-metrics` | off | Record awake sessions and disk use and serve [team usage totals](#read-team-usage) on a local socket. [Individual records](privacy.md#optional-team-usage-records) persist after session deletion. |
-| `run-disk` | `0` (32 GiB) | The disk one session's sandbox is held to, in bytes, saved memory included; Docker run inside a container session is not counted. At it Cloudfield commits the work to the branch and removes the sandbox; the session stays open, and only a person's **Resume** starts a new one, or a Background session ends ([Disk limit per session](failure-handling.md#disk-limit-per-session)). Negative sets no limit; sizes are still measured and shown. |
+| `run-disk` | `0` (32 GiB) | The disk one session's sandbox is held to, in bytes; saved memory is left out, and so is Docker run inside a container session. At it writes in a VM session fail with `No space left on device` until files are deleted, and nothing is stopped or removed; a container session is only warned ([Disk limit per session](failure-handling.md#disk-limit-per-session)). Negative sets no limit; sizes are still measured and shown. |
 | `browser-image` | `ghcr.io/3xdevops/cloudfield-browser:<release>` when the release's `aether-release.json` lists it, else `ghcr.io/3xdevops/aether-browser:<release>` ([the standard image](environments.md#the-standard-image) says how the server decides) | The image a session's **Browser** tab starts from. Set it and updates stop moving it. `CLOUDFIELD_BROWSER_IMAGE` in the env file sets it when neither `server.conf` nor the command line does; `AETHER_BROWSER_IMAGE` still works. |
 | `conflict-coordination` | on | Let overlapping sessions message each other ([coordination.md](coordination.md)). |
 | `awake-settings` | off | Let a super admin bound how many sessions are awake at once and the CPU kept for each ([Awake sessions](environments.md#awake-sessions)). While off, `server.awake_settings` and `server.awake` are refused and the dashboard shows neither the settings nor a waiting launch's list of awake sessions. Settings saved while it was on stay in force: clear them before turning it off. |
@@ -2337,10 +2337,10 @@ starts a new one ([Idle release](failure-handling.md#idle-release)).
 ### Upgrading to a disk limit per session
 
 From this release each session's sandbox is held to `run-disk` (32 GiB)
-of the server's disk, saved memory included; Docker run inside a container
-session is not counted. At the limit its work is committed to its branch
-and the sandbox removed; the session stays open until a person resumes it,
-and a Background session ends
+of the server's disk; saved memory is not counted, nor is Docker run
+inside a container session. At the limit a write in a VM session fails
+with `No space left on device` until files are deleted; nothing is
+stopped or removed, and a container session is only warned
 ([Disk limit per session](failure-handling.md#disk-limit-per-session)).
 
 - **The first start.** Nothing is migrated or deleted. Every open
@@ -2349,23 +2349,19 @@ and a Background session ends
   about 10 minutes, on containers.
 - **Over 80%.** One timeline note and one mail to the agent per sandbox,
   and in a VM a trim of its Go build cache to 8 GiB.
-- **Over the limit.** No sandbox is removed at its first measure. Each
-  gets a note that it goes when its session next sleeps, and goes then,
-  or as soon as it grows 64 MiB, or by the 48-hour clock. Before that
-  happens, `cfd sessions` and **Insights › System › Storage** show which
-  sandboxes are over; delete what they no longer need, or raise the
-  limit, such as to 64 GiB with `sudo cfd-server config set run-disk
+- **Older VMs.** A VM booted by an earlier release does not fail writes at
+  its limit until it next starts from its disks; until then it is only
+  warned.
+- **Over the limit.** A sandbox already over the limit gets no allowance:
+  once its VM holds the limit, its writes fail until its session deletes
+  files. Before then, `cfd sessions` and **Insights › System › Storage**
+  show which sandboxes are over; delete what they no longer need, or raise
+  the limit, such as to 64 GiB with `sudo cfd-server config set run-disk
   68719476736` and `sudo systemctl restart cloudfield-server`.
-- **Saved memory.** A sleeping VM whose save would pass the limit is
-  stopped at its save instead, and its processes end; its next wake starts
-  from its disks.
 - **Smaller data disks.** New session VMs get a 16 GiB data disk plus
   the swap file, so `/tmp` fills at about 15 GiB. A VM made before keeps
   its 32 GiB disk until its session gets a new sandbox. Environment
   terminal, assistant and agent updater VMs keep 32 GiB.
-- **Files git ignores**, such as `.env`, `node_modules` or build output,
-  go with each removal, as do installed packages, `/tmp`, the build cache
-  and running processes.
 
 ### Upgrading to the Assistant's memory
 
