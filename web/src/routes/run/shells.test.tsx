@@ -444,7 +444,7 @@ it('counts only shells people started against the limit, and says so in place', 
   await waitFor(() => expect(api.devTerminalStart).toHaveBeenCalledTimes(1))
   await act(async () => { await useStore.getState().syncShellTerminals('run_1', (await api.devTerminalList({ run_id: 'run_1' })).terminals) })
   expect(screen.getByRole('button', { name: 'New shell' }).getAttribute('aria-disabled')).toBe('true')
-  expect(screen.getByText('At most 4 shells besides the agent’s')).toBeTruthy()
+  expect(screen.getByText('At most 4 shells besides the agent’s').className).toContain('coarse:not-sr-only')
   fireEvent.click(screen.getByRole('button', { name: 'New shell' }))
   expect(api.devTerminalStart).toHaveBeenCalledTimes(1)
   view.unmount()
