@@ -1826,6 +1826,26 @@ describe('onboarding wizard', () => {
     expect(steps()[2]).toBe('3First sessionNot started')
   })
 
+  it('names a skipped step skipped after a jump back before it', async () => {
+    seed({ onboardingStep: 'First session', onboardingFurthest: 'First session', onboardingAgentSkipped: true })
+    render(<OnboardingRoute params={{}} client={fakeApi()} />)
+    const steps = screen.getByRole('list', { name: 'Steps' })
+    fireEvent.click(within(steps).getByRole('button', { name: /Repository, visited/ }))
+
+    expect(within(steps).getByRole('button', { name: /^2\. Agent, skipped/ })).toBeDefined()
+  })
+
+  it('scrolls the current step back into view when a result line arrives', async () => {
+    seed({ onboardingStep: 'First session', onboardingFurthest: 'First session', onboardingAgentSkipped: false })
+    render(<OnboardingRoute params={{}} client={fakeApi({ agentList: vi.fn(() => new Promise<AgentInfo[]>(() => {})) })} />)
+    const scroll = vi.mocked(Element.prototype.scrollIntoView)
+    scroll.mockClear()
+
+    act(() => useStore.getState().setAgentList(useStore.getState().identityKey, [agentInfo({ display_name: 'Claude Code', installed: true })]))
+
+    await waitFor(() => expect(scroll.mock.contexts).toContain(screen.getByRole('listitem', { current: 'step' })))
+  })
+
   it('jumps between the steps it has reached from the header', async () => {
     seed()
     render(<OnboardingRoute params={{}} client={fakeApi()} />)

@@ -89,7 +89,7 @@ export function WorkspaceCreate({ client, onCreated, onRefresh }: {
 
   return <section aria-label="Add workspace" className="flex min-w-0 flex-col gap-3">
     <h3 className="text-title text-text">Add a workspace</h3>
-    <div className={cn('grid gap-3', canGitHub && !packaged ? 'md:grid-cols-3' : 'sm:grid-cols-2')}>
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-3">
       {canGitHub && option(GitHub, 'From GitHub', 'Pick a repository from your GitHub account, private ones included.',
         <Button size="sm" disabled={busy || uncertain} onClick={() => setChoice('github')}><GitHub aria-hidden />Add GitHub repository</Button>)}
       {option(Cable, 'From a Git URL', 'Public, or private with a read-only deploy key.', canImport

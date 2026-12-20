@@ -30,7 +30,8 @@ Sign-in, choosing a server and every screen that blocks the app (cannot reach th
 frame: the top bar without page tabs over one main panel, inset on `--chrome` by `--panel-gap` like the app's.
 
 - The top bar keeps its right end: the mark, the release string and, in the desktop app, the window controls. **Back**
-  sits at its start when a server is already linked; who is signed in and **Sign out** sit before the mark.
+  sits at its start when a server is already linked; who is signed in and a ghost **Sign out** sit before the mark. A
+  phone drops the words "Signed in as" but keeps the login.
 - The panel holds a centred column that starts 10 to 16% of the window down: 416px for sign-in, 560px for Your servers,
   640px for a blocking screen. It scrolls inside the panel.
 - A blocking screen leads with its 32px [icon tile](surfaces.md#icon-tiles-and-wells) in its tone, then a `text-ui-sm`

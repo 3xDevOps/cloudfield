@@ -92,7 +92,7 @@ export function RepositoryStep({
   }
 
   const identity = caps.hasMethod('member.git') && (
-    <section aria-labelledby="repository-git-identity" className="flex flex-col gap-3 self-stretch">
+    <section aria-labelledby="repository-git-identity" className="flex flex-col gap-3 self-stretch border-t border-seam pt-3">
       <div className="flex items-center gap-2">
         <h3 id="repository-git-identity" className="text-title text-text">Git identity</h3>
         <Badge>Optional</Badge>

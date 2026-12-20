@@ -311,8 +311,8 @@ From sign-in to a first session.
 
 - **Outside the app:** sign-in, server choice and every blocking state share the
   [frame outside the app](layout.md#outside-the-app).
-- **Sign in** with GitHub; the device code shows one character per slot with **Copy code** and **Open sign-in page**.
-  Your servers lists each server with its role and state, tagged Invited or Current; a trust check shows the server ID
+- **Sign in** with GitHub; the device code shows one character per slot, inline boxes that select and copy as one
+  string, with **Copy code** and **Open sign-in page**. Your servers lists each server with its role and state, tagged Invited or Current; a trust check shows the server ID
   before **Trust and join**. Cannot reach the server names what failed, with **Retry connection**, other saved servers
   and the raw error; Update required gives the server's words, **Update now** and the terminal command.
 - **Wizard:** a step bar (Repository, Agent, First session) with a [result line](surfaces.md#steps) under each step,

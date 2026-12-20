@@ -279,14 +279,14 @@ function SignInBody({ signIn: { phase, error, revoked, starting, signIn }, prima
   )
 }
 
-/** The one-time code in read-only slots, one per character, split where the code has its dash. It stays one string
- * to select and copy. */
+/** The one-time code in read-only slots, one per character, split where the code has its dash. The slots stay inline
+ * boxes in a block: a flex or grid row would copy one character per line. */
 function DeviceCode({ code, ref }: { code: string; ref: Ref<HTMLSpanElement> }) {
   return (
-    <span ref={ref} data-slot="device-code" className="flex items-center gap-1 font-code text-stat text-text select-all sm:gap-1.5">
+    <span ref={ref} data-slot="device-code" className="block font-code text-stat whitespace-nowrap text-text select-all">
       {[...code].map((char, i) => (char === '-'
-        ? <span key={i} className="mx-1 text-muted">-</span>
-        : <span key={i} className="grid h-11 w-8 place-items-center rounded-control bg-soft shadow-thumb sm:w-9">{char}</span>))}
+        ? <span key={i} className="mx-1.5 text-muted">-</span>
+        : <span key={i} className="mx-0.5 inline-grid h-11 w-8 place-items-center rounded-control bg-soft shadow-thumb sm:mx-0.75 sm:w-9">{char}</span>))}
     </span>
   )
 }
@@ -400,10 +400,10 @@ export function EdgeSignIn({
   const identity = (
     <span className="flex min-w-0 items-center gap-2 text-ui text-muted">
       <Avatar name={login} size="header" />
-      <span className="min-w-0 truncate max-sm:sr-only">
-        Signed in as <span className="font-medium text-text">{who}</span>
+      <span className="min-w-0 truncate">
+        <span className="max-sm:sr-only">Signed in as </span><span className="font-medium text-text">{who}</span>
       </span>
-      <Button size="sm" variant="secondary" onClick={() => (cut ? setConfirming(true) : void signOut().catch((err: unknown) => toast.error(message(err))))}>
+      <Button size="sm" variant="ghost" onClick={() => (cut ? setConfirming(true) : void signOut().catch((err: unknown) => toast.error(message(err))))}>
         Sign out
       </Button>
     </span>

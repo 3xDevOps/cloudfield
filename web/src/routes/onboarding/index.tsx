@@ -67,7 +67,7 @@ export function OnboardingRoute({ client = api }: RouteProps & { client?: Api })
   const bar = useRef<HTMLDivElement>(null)
   useEffect(() => {
     bar.current?.querySelector('[aria-current="step"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [currentStep])
+  }, [currentStep, results.join('|')])
 
   return (
     <div className="flex h-full min-w-0 flex-col">
@@ -83,7 +83,7 @@ export function OnboardingRoute({ client = api }: RouteProps & { client?: Api })
       <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
         <div className="mx-auto flex w-full max-w-180 min-w-0 flex-col gap-9 px-4 pt-8 sm:px-6">
           <div ref={bar} className="-mx-1.5 flex min-w-0">
-            <FadeStrip className="px-1.5 py-1">
+            <FadeStrip className="scroll-px-5.5 px-1.5 py-1">
               <StepIndicator
                 steps={[...onboardingSteps]}
                 current={currentStep}
