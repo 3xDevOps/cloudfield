@@ -166,6 +166,9 @@ function WaitLine({ run }: { run: RunRecord }) {
   )
 }
 
+/** The narrowest the state's reason shows; under it the reason goes whole. */
+const reasonFloor = 96
+
 /**
  * The state's dot and label, for which `chip` stands in, then on a wide row the reason and what the session runs as.
  * `compact` is a row under 800px, where the per-use badge names who pays instead of the account line.
@@ -212,7 +215,7 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
   const part = 'flex h-full min-w-0 items-center gap-1.5'
   const [reasonRef, reason] = useElementSize<HTMLDivElement>()
   // Under its 96px floor the reason goes whole, so that it and not the state's label gives way.
-  const short = reason.width > 0 && reason.width < 96
+  const short = reason.width > 0 && reason.width < reasonFloor
   const bare = narrow || (short && !squeeze)
   return (
     <>
@@ -373,13 +376,14 @@ const controlParts: FoldPart[] = ['pile', 'words', 'name', 'count']
 
 /**
  * The parts a desktop header row has folded to stay inside its width, of `parts` in the order they fold. A part folds while
- * the row overflows, and while a part after it is folded, so no part stays on screen over one people use more; the last
- * folded comes back once the state's reason, which takes the row's spare room, holds the room it took again. That room is
+ * the row overflows or leaves the state's reason, which takes the row's spare room, under `floor`, and while a part after
+ * it is folded, so no part stays on screen over one people use more; the last folded comes back once the reason holds the
+ * room it took again over its floor. That room is
  * how much the row's content, all but the reason, narrowed as the part folded, measured once it has, for the `width` the
  * row was laid out for, its `layout`, and the multiplayer controls' words, `controls`. A part that folds or unfolds with
  * the keyboard on it, in the row or in a menu the row opened, hands `refocus` the element that left.
  */
-function useRowFold(row: HTMLElement | null, width: number, layout: string, controls: string, parts: FoldPart[], refocus: (lost: Element) => void) {
+function useRowFold(row: HTMLElement | null, width: number, layout: string, controls: string, parts: FoldPart[], floor: number, refocus: (lost: Element) => void) {
   const [fold, setFold] = useState<Partial<Record<FoldPart, { content: number; width: number; layout: string; controls: string; room?: number }>>>({})
   const [, remeasure] = useReducer((n: number) => n + 1, 0)
   const held = useRef<Element | null>(null)
@@ -399,12 +403,13 @@ function useRowFold(row: HTMLElement | null, width: number, layout: string, cont
     // The next part folds only once the last one's room is known.
     const pending = parts.find((part) => fold[part] && fold[part].room === undefined)
     if (pending) return { ...fold, [pending]: { ...fold[pending], room: fold[pending]!.content - content } }
-    const overflows = row.scrollWidth > row.clientWidth
+    // A row with no layout has no room to keep.
+    const overflows = row.scrollWidth > row.clientWidth || row.clientWidth > 0 && room < floor
     const next = parts.find((part, i) => !fold[part] && (overflows || parts.slice(i + 1).some((later) => fold[later])))
     if (next) return { ...fold, [next]: { content, width, layout, controls } }
     const last = parts.filter((part) => fold[part]).at(-1)
     // Two pixels spare keep a part measured a pixel short from folding and unfolding in turn.
-    if (!overflows && last && room > fold[last]!.room! + 2) return { ...fold, [last]: undefined }
+    if (!overflows && last && room - floor > fold[last]!.room! + 2) return { ...fold, [last]: undefined }
   }
   useLayoutEffect(() => {
     const lost = held.current
@@ -533,6 +538,8 @@ export function RunHeader({
     `${narrow} ${compact} ${ownLogin}`,
     said,
     parts,
+    // A narrow row draws no reason.
+    narrow ? 0 : reasonFloor,
     // A Side questions toggle that folds hands the keyboard to More, where it went.
     (lost) => lost.matches(`[aria-controls="${sideQuestionsID}"]`) && header!.querySelector<HTMLElement>('[aria-label=More]')?.focus(),
   )

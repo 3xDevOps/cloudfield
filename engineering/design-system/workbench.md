@@ -21,10 +21,11 @@ right:
    on the tile that carries the session's controls.
 6. A 1px by 18px `--seam` rule, the [panel bar](#panels) and **Layout**, on every tile.
 
-**Show sidebar** sits in the tile strip above the toolbar while the sidebar is hidden. When the toolbar runs short it gives
-way in this order: the parent crumb and the word "Layout" drop, the branch shortens to 112px, the state badge and the
-people drop their words, then the chips drop theirs; only then do Side questions and the pull request move into the
-session menu. The panel bar never folds and never leaves the toolbar.
+**Show sidebar** sits in the tile strip above the toolbar while the sidebar is hidden. The reason truncates down to 96px;
+when the toolbar runs shorter it gives way in this order: the parent crumb and the word "Layout" drop, the branch shortens
+to 112px, the state badge and the people drop their words, then the chips drop theirs; only then do Side questions and the
+pull request move into the session menu. The reason goes only when all of that leaves it under 96px. The panel bar never
+folds and never leaves the toolbar.
 
 ## The chat card
 
