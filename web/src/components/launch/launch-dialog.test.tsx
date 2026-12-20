@@ -2722,7 +2722,10 @@ describe('login', () => {
     })
 
     it('leaves the sign-in dialog the only dialog exposed while it is open over the launch', async () => {
+      useStore.setState({ info: { ...serverInfo, features: ['dictation'] } })
       await open()
+      expect(screen.getByRole('button', { name: 'Dictate' })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: /^Session limits/ }))
       render(<SignInSheet onClose={() => {}}><DialogTitle>Add a Claude Code login</DialogTitle></SignInSheet>)
       expect(screen.getByRole('dialog')).toBe(screen.getByRole('dialog', { name: 'Add a Claude Code login' }))
     })
