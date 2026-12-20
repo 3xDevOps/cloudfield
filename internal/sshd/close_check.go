@@ -101,7 +101,7 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 	if err != nil {
 		return nil, false, rpcError(err)
 	}
-	deps, err := s.cfg.Store.CloseDependents(ctx, id, time.Now().Add(-recentMail))
+	deps, err := s.cfg.Store.CloseDependents(ctx, id, time.Now().Add(-recentMail), run.SuccessStands())
 	if err != nil {
 		return nil, false, rpcError(err)
 	}

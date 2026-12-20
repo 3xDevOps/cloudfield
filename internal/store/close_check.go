@@ -15,7 +15,9 @@ import (
 type CloseDependents struct {
 	// Messages counts the mail from other runs that asks it something and
 	// it has not acknowledged, and any mail since the recent cutoff from
-	// runs other than its parent and subsessions.
+	// runs other than its parent and subsessions. While its success stands,
+	// it leaves out the quiet mail of attached subsessions that ended: that
+	// mail is held from waking it (RunMessage.Quiet).
 	Messages int
 	// Senders lists the runs that sent that mail.
 	Senders []domain.RunID
@@ -30,7 +32,7 @@ type CloseDependents struct {
 
 // CloseCheckStore reads what a close would affect.
 type CloseCheckStore interface {
-	CloseDependents(ctx context.Context, run domain.RunID, recent time.Time) (CloseDependents, error)
+	CloseDependents(ctx context.Context, run domain.RunID, recent time.Time, successStands bool) (CloseDependents, error)
 	// RunWaiters lists the live runs with a pending wait on run finishing.
 	RunWaiters(ctx context.Context, run domain.RunID) ([]domain.RunID, error)
 	// RunLastChange is when run's status, reason or activity last changed,
@@ -38,17 +40,19 @@ type CloseCheckStore interface {
 	RunLastChange(ctx context.Context, run domain.RunID) (time.Time, error)
 }
 
-func (d *DB) CloseDependents(ctx context.Context, run domain.RunID, recent time.Time) (CloseDependents, error) {
+func (d *DB) CloseDependents(ctx context.Context, run domain.RunID, recent time.Time, successStands bool) (CloseDependents, error) {
 	var out CloseDependents
 	since, err := encodeTime(recent)
 	if err != nil {
 		return out, fmt.Errorf("store: close dependents: %w", err)
 	}
 	rows, err := d.db.QueryContext(ctx, `SELECT from_run, COUNT(*) FROM run_messages
-		WHERE to_run = ?1 AND from_run <> ?1 AND ((acked_at IS NULL AND retired_at IS NULL AND kind <> 'reply')
+		WHERE to_run = ?1 AND from_run <> ?1 AND ((acked_at IS NULL AND retired_at IS NULL AND kind <> 'reply'
+				AND NOT (?3 AND quiet = 1 AND from_run IN (SELECT rc.run_id FROM run_children rc
+					WHERE rc.parent_run_id = ?1 AND rc.detached = 0 AND NOT (`+openChild+`))))
 			OR (created_at > ?2 AND from_run NOT IN (SELECT parent_run_id FROM run_children WHERE run_id = ?1
 				UNION SELECT run_id FROM run_children WHERE parent_run_id = ?1)))
-		GROUP BY from_run ORDER BY MIN(created_at), from_run`, run, since)
+		GROUP BY from_run ORDER BY MIN(created_at), from_run`, run, since, successStands)
 	if err != nil {
 		return out, fmt.Errorf("store: close dependents: messages: %w", err)
 	}
