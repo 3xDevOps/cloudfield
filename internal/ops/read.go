@@ -184,7 +184,11 @@ type runRow struct {
 	LaunchedByID string `json:"launched_by_id,omitempty"`
 	// WaitingUntil holds the specs of the session's pending wait conditions.
 	WaitingUntil []string `json:"waiting_until,omitempty"`
-	Untrusted    *runText `json:"untrusted,omitempty"`
+	// OpenSubsessions and Waiting are set while the session's reported
+	// success waits for its open subsessions before Finished: review.
+	OpenSubsessions int      `json:"open_subsessions,omitempty"`
+	Waiting         string   `json:"waiting,omitempty"`
+	Untrusted       *runText `json:"untrusted,omitempty"`
 }
 
 type runText struct {
@@ -213,6 +217,14 @@ func rowOf(r protocol.Run, l links, workspaces map[string]string) runRow {
 	for _, w := range r.WaitConditions {
 		if w.State == protocol.WaitPending {
 			row.WaitingUntil = append(row.WaitingUntil, w.Spec)
+		}
+	}
+	reported := domain.Run{Status: domain.RunStatus(r.Status), Activity: domain.RunActivity(r.Activity), Review: domain.RunReview(r.Review),
+		OpenSubsessions: r.OpenSubsessions, ParentRunID: domain.RunID(r.ParentRunID), Detached: r.Detached}
+	if reported.WaitsForSubsessions(false) {
+		row.OpenSubsessions, row.Waiting = r.OpenSubsessions, "Reported success; waiting for 1 open subsession before Finished: review"
+		if r.OpenSubsessions > 1 {
+			row.Waiting = fmt.Sprintf("Reported success; waiting for %d open subsessions before Finished: review", r.OpenSubsessions)
 		}
 	}
 	return row
@@ -579,6 +591,9 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	}
 	if len(row.WaitingUntil) > 0 {
 		summary += " Waiting until " + strings.Join(row.WaitingUntil, " or ") + "."
+	}
+	if row.Waiting != "" {
+		summary += " " + row.Waiting + "."
 	}
 	switch {
 	case r.ConversationError == "":

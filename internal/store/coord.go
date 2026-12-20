@@ -108,7 +108,9 @@ type RunMessage struct {
 	RetiredAt      *time.Time
 	// Quiet marks mail that starts no turn in its recipient: nothing
 	// prompts or wakes the agent for it, and it is announced where other
-	// unread mail is. Set only on an append.
+	// unread mail is. Quiet mail from another run is a subsession's mail to
+	// its parent, which starts no turn only while the parent's reported
+	// success stands, as asked at each wake. Set only on an append.
 	Quiet bool
 }
 

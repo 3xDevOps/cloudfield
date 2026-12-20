@@ -864,7 +864,7 @@ func TestParentEndCascadesAndChildEndNotifiesOnce(t *testing.T) {
 	}
 	ended := 0
 	for _, m := range h.mail.sent {
-		if m.from == domain.RunID(stopped.RunID) && strings.Contains(m.body, "without a final report") {
+		if m.from == domain.RunID(stopped.RunID) && strings.Contains(m.body, "with no new final report") {
 			ended++
 		}
 	}
@@ -1150,7 +1150,7 @@ func TestNoticesSurviveAFailedDelivery(t *testing.T) {
 	h.settle()
 	notices := 0
 	for _, m := range h.mail.sent {
-		if strings.Contains(m.body, first.RunID) && strings.Contains(m.body, "without a final report") {
+		if strings.Contains(m.body, first.RunID) && strings.Contains(m.body, "with no new final report") {
 			notices++
 		}
 	}

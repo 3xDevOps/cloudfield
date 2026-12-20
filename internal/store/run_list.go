@@ -280,7 +280,8 @@ func (f RunFilter) finished() (string, []any, error) {
 }
 
 // awaitsReview keeps the terminal runs whose owner has still to mark their
-// success complete (domain.Run.AwaitsReview). Its first two terms are
+// success complete (domain.Run.AwaitsReview), with those that wait for an
+// open subsession first (domain.Run.WaitsForSubsessions). Its first two terms are
 // idx_runs_review's WHERE, word for word, so SQLite may read that index.
 const awaitsReview = `r.status = 'completed' AND r.review IN ('ready', 'later') AND NOT EXISTS (
 		SELECT 1 FROM run_children c WHERE c.run_id = r.id AND c.parent_run_id <> '' AND c.detached = 0)`

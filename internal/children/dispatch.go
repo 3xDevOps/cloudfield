@@ -488,7 +488,9 @@ func (s *Service) settle(ctx context.Context) error {
 			return err
 		} else if err != nil {
 			// The notice's key makes a resend after a failed mark a no-op.
-			msg := fmt.Sprintf("Subsession %s (%s) ended %s without a final report", c.RunID, c.Purpose, child.Status)
+			// "New" stays true for one that reported before a person
+			// reopened it, whose earlier report a reopen set aside.
+			msg := fmt.Sprintf("Subsession %s (%s) ended %s with no new final report", c.RunID, c.Purpose, child.Status)
 			if child.Reason != "" {
 				msg += ": " + child.Reason
 			}
