@@ -491,20 +491,20 @@ func TestDiskBudgetHoldsARealXFSFilesystem(t *testing.T) {
 		t.Fatal(err)
 	}
 	fill := func() int64 {
-		f, err := os.Create(filepath.Join(mnt, "fill"))
-		if err != nil {
-			t.Fatal(err)
+		f, createErr := os.Create(filepath.Join(mnt, "fill"))
+		if createErr != nil {
+			t.Fatal(createErr)
 		}
 		defer func() { _ = f.Close() }()
 		chunk, written := make([]byte, 1<<20), int64(0)
 		for {
-			n, err := f.Write(chunk)
+			n, writeErr := f.Write(chunk)
 			written += int64(n)
-			if errors.Is(err, unix.ENOSPC) {
+			if errors.Is(writeErr, unix.ENOSPC) {
 				return written
 			}
-			if err != nil {
-				t.Fatal(err)
+			if writeErr != nil {
+				t.Fatal(writeErr)
 			}
 		}
 	}
@@ -523,5 +523,140 @@ func TestDiskBudgetHoldsARealXFSFilesystem(t *testing.T) {
 	}
 	if pool, err := xfsPool(mnt, nil); err != nil || pool.Resblks != first.Resblks {
 		t.Errorf("after the lift the pool is %+v, %v; want the mount's %d", pool, err, first.Resblks)
+	}
+}
+
+// A tick that sees a filesystem free freedFlush or more since the last
+// tick flushes it, off the tick and once at a time; growth, a smaller
+// fall and a fall while its flush runs flush nothing.
+func TestAFallInUseFlushesThatDisk(t *testing.T) {
+	t.Parallel()
+	data := &fakeExt4{free: imageFree, rootReserved: imageRootResv, reserve: imageReserve}
+	b := fakeBudget(t, nil, map[string]*fakeExt4{"data": data})
+	checkout := &fakeXFS{free: xfsFree, resblks: xfsDefault}
+	addXFS(t, b, "checkout", checkout, true)
+	started, release := make(chan string, 4), make(chan struct{})
+	b.flush = func(path string) error {
+		started <- path
+		<-release
+		return nil
+	}
+	flushed := func(step string, want ...string) {
+		t.Helper()
+		var got []string
+		for {
+			select {
+			case p := <-started:
+				got = append(got, p)
+				continue
+			case <-time.After(50 * time.Millisecond):
+			}
+			break
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: flushed %q, want %q", step, got, want)
+		}
+	}
+	const mib = 1 << 20 >> 12
+	if err := b.set(10<<30, 5<<30); err != nil {
+		t.Fatal(err)
+	}
+	b.tick()
+	flushed("the first tick")
+	data.free -= 512 * mib
+	b.tick()
+	flushed("a write")
+	data.free += 8 * mib
+	checkout.free += 15 * mib
+	b.tick()
+	flushed("deletes under 16 MiB")
+	data.free += 504 * mib
+	checkout.free += 64 * mib
+	b.tick()
+	flushed("deletes of 504 and 64 MiB", "/mnt/checkout", "/mnt/data")
+	data.free += 64 * mib
+	b.tick()
+	flushed("a delete while the flush runs")
+	close(release)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		b.mu.Lock()
+		running := slices.ContainsFunc(b.disks, func(d budgetDisk) bool { return d.flushing })
+		b.mu.Unlock()
+		if !running {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the flushes did not end")
+		}
+	}
+	data.free += 64 * mib
+	b.tick()
+	flushed("a delete once the flush ended", "/mnt/data")
+}
+
+// On real loop disks mounted with discard, as root, a flush once statfs
+// shows a delete hands what it freed back to the disk's file within a
+// second or so: ext4's and XFS's own discards come 5 to 35 seconds later.
+func TestAFlushGivesFreedBlocksBackAtOnce(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to mount a filesystem")
+	}
+	for _, mkfs := range [][]string{{"mkfs.ext4", "-q", "-F"}, {"mkfs.xfs", "-q"}} {
+		t.Run(mkfs[0], func(t *testing.T) {
+			if _, err := exec.LookPath(mkfs[0]); err != nil {
+				t.Skipf("needs %s", mkfs[0])
+			}
+			dir := t.TempDir()
+			img, mnt := filepath.Join(dir, "disk.img"), filepath.Join(dir, "mnt")
+			run := func(args ...string) string {
+				out, err := exec.Command(args[0], args[1:]...).CombinedOutput()
+				if err != nil {
+					t.Fatalf("%v: %v: %s", args, err, out)
+				}
+				return strings.TrimSpace(string(out))
+			}
+			run("truncate", "-s", "1G", img)
+			run(append(mkfs, img)...)
+			if err := os.Mkdir(mnt, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			loop := run("losetup", "--find", "--show", img)
+			t.Cleanup(func() { run("losetup", "--detach", loop) })
+			run("mount", "-o", "discard", loop, mnt)
+			t.Cleanup(func() { run("umount", mnt) })
+			held := func() int64 {
+				var st unix.Stat_t
+				if err := unix.Stat(img, &st); err != nil {
+					t.Fatal(err)
+				}
+				return st.Blocks * 512
+			}
+			free := func() int64 {
+				var st unix.Statfs_t
+				if err := unix.Statfs(mnt, &st); err != nil {
+					t.Fatal(err)
+				}
+				return int64(st.Bfree) * st.Bsize
+			}
+			run("dd", "if=/dev/urandom", "of="+filepath.Join(mnt, "f"), "bs=1M", "count=64", "conv=fsync")
+			before, freeBefore := held(), free()
+			if err := os.Remove(filepath.Join(mnt, "f")); err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(5 * time.Second); free() < freeBefore+48<<20; time.Sleep(10 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("statfs never showed the delete")
+				}
+			}
+			if err := flushFreed(mnt); err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(3 * time.Second); held() > before-48<<20; time.Sleep(50 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("the disk's file holds %d MiB 3 seconds after the flush, %d before the delete; want the 64 MiB back", held()>>20, before>>20)
+				}
+			}
+		})
 	}
 }

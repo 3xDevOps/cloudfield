@@ -33,6 +33,9 @@ const (
 	// whose /tmp, caches or root disk reached its limit can still edit and
 	// commit in its checkouts.
 	commitRoom = 512 << 20
+	// freedFlush is how much a filesystem must free between two ticks for
+	// the loop to hand its freed blocks to the host at once (flushFreed).
+	freedFlush = 16 << 20
 )
 
 // budgetDisk is a filesystem whose growth counts toward the session's disk
@@ -45,6 +48,10 @@ type budgetDisk struct {
 	xfs           bool
 	checkout      bool
 	seen          bool
+	// lastFree is its free blocks at the last tick, and flushing is set
+	// while a flushFreed of it runs.
+	lastFree uint64
+	flushing bool
 	// firstSeen is the reserve it had when first seen, and rootReserved
 	// the blocks only root may use, both in blocks.
 	firstSeen, rootReserved int64
@@ -63,8 +70,9 @@ type diskBudget struct {
 	writeFile func(string, []byte) error
 	// pool reads XFS's reserved block pool at a path, and sets it to blocks
 	// unless that is nil.
-	pool func(path string, blocks *uint64) (xfsResblks, error)
-	now  func() time.Time
+	pool  func(path string, blocks *uint64) (xfsResblks, error)
+	flush func(path string) error
+	now   func() time.Time
 
 	mu    sync.Mutex
 	disks []budgetDisk
@@ -84,7 +92,7 @@ type diskBudget struct {
 func newDiskBudget(disks []budgetDisk) *diskBudget {
 	return &diskBudget{
 		statfs: unix.Statfs, readFile: os.ReadFile, writeFile: func(p string, data []byte) error { return os.WriteFile(p, data, 0) },
-		pool: xfsPool, now: time.Now, disks: disks,
+		pool: xfsPool, flush: flushFreed, now: time.Now, disks: disks,
 	}
 }
 
@@ -175,9 +183,51 @@ func (b *diskBudget) tick() {
 	now, err := b.read()
 	if err == nil {
 		err = b.apply(now)
+		b.startFlushes(now)
 	}
 	b.log(err)
 	b.budgeted = b.limit > 0 || err != nil
+}
+
+// startFlushes starts a flush of each filesystem that freed freedFlush or
+// more since the last tick, unless one of it runs: the host counts freed
+// blocks only once their discard reaches it, and the next budget counts
+// what the host measured.
+func (b *diskBudget) startFlushes(now []unix.Statfs_t) {
+	for i := range b.disks {
+		d := &b.disks[i]
+		freed := now[i].Bsize > 0 && d.lastFree > 0 && int64(now[i].Bfree)-int64(d.lastFree) >= freedFlush/now[i].Bsize
+		d.lastFree = now[i].Bfree
+		if !freed || d.flushing {
+			continue
+		}
+		d.flushing = true
+		path := d.path
+		go func() {
+			err := b.flush(path)
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			d.flushing = false
+			if err != nil {
+				slog.Warn("guest: hand a disk's freed blocks to the host", "path", path, "error", err)
+			}
+		}()
+	}
+}
+
+// flushFreed has the filesystem at path discard the blocks it freed now
+// rather than on its own time, by forcing its journal or log. Measured on
+// loop disks mounted with discard, from when statfs shows a delete: ext4
+// discards them at its next journal commit, 5 to 10 seconds later, XFS at
+// its next log push, 10 to 35 seconds later; after a syncfs both have
+// within a second.
+func flushFreed(path string) error {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	return unix.Syncfs(fd)
 }
 
 // read takes each filesystem's statfs, and the reserve of one it has not
@@ -237,8 +287,8 @@ func (b *diskBudget) apply(now []unix.Statfs_t) error {
 // ext4's reserve holds nothing statfs counts.
 func (b *diskBudget) reserveOf(d budgetDisk) (set, held int64, err error) {
 	if d.xfs {
-		pool, err := b.pool(d.path, nil)
-		return int64(pool.Resblks), int64(pool.Avail), err
+		pool, poolErr := b.pool(d.path, nil)
+		return int64(pool.Resblks), int64(pool.Avail), poolErr
 	}
 	data, err := b.readFile(d.reserve)
 	if err != nil {
