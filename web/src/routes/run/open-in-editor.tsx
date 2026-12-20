@@ -71,7 +71,7 @@ export function useOpenInEditor(run: Steerable): { item: ExtraItem | null; dialo
           returnTo.current?.focus()
         }}
       >
-        <DialogHeader>
+        <DialogHeader icon={<SquareCode />}>
           <DialogTitle>Open in editor</DialogTitle>
           <DialogDescription>Your editor connects to this session over SSH and opens its checkout.</DialogDescription>
         </DialogHeader>

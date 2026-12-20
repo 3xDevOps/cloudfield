@@ -119,8 +119,10 @@ page until it gets it.
   window margin; taller content scrolls in the body. In the phone layout (under 768px)
   a dialog becomes a [bottom sheet](#sheets).
 - Surface: `bg-raised`, `rounded-dialog` (16px), `shadow-dialog`, over `--scrim` (no blur).
-- Header: padding 16px, 14px trailing, 12px gap. A 32px [icon tile](#icon-tiles-and-wells) names the kind; a person
-  gets their avatar; only Delete and Kill get `bg-state-failed-soft` with a `text-state-failed` icon. The title is the
+- Header: padding 16px, 14px trailing, 12px gap. A 32px [icon tile](#icon-tiles-and-wells) names the kind: the icon of
+  the command that opened it, passed as `icon` to `DialogHeader` or `AlertDialogHeader`; a person gets their avatar;
+  only Delete and Kill get `bg-state-failed-soft` with a `text-state-failed` icon (`danger`). A list of people or
+  targets to pick from, such as Hand off, is an [inset list](#inset-list) of rows. The title is the
   question, in `text-title`; a form that creates something takes a noun instead (New session, New schedule). Under it
   the subject (a session title in `text-ui` 500, one line) and at most one sentence in `text-muted`. A 26px close button
   sits top right, except on an alert.

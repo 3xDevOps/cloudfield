@@ -122,7 +122,7 @@ describe('subagents in the session view', () => {
     open()
     act(() => useStore.getState().upsertRun(run({ mode: 'acp', acp: true, status: 'running', state: 'waiting-agents' })))
     acpSocket().open({}, [item('turn_start', 1), launch(1, 'a1', 'Find usages', 'in_progress'), launch(1, 'a2', 'Check tests', 'in_progress')])
-    return screen.findByText('· 2 agents running')
+    return screen.findByText('/ 2 agents running')
   }
 
   const mode = () => screen.queryByText('Enhanced', { selector: 'header *' })

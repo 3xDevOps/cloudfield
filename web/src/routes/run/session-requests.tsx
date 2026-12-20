@@ -4,6 +4,7 @@ import { Wrench } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
+import { HowItWorks } from '@/components/ui/collapsible'
 import { IconTile } from '@/components/ui/icon-tile'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter, RequestPills } from '@/components/ui/request-choice'
@@ -21,8 +22,8 @@ import { useRunAgent } from '@/routes/run/agent-context'
 import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
 import { FormFields, missingRequired } from '@/routes/run/session-form'
 import { answerWord, type Choice, choicePlan, type Headline, plainHeadline, requestHeadline } from '@/routes/run/request-options'
-import { alwaysOffer, type AlwaysOffer } from '@/routes/run/auto-allow'
-import { AlwaysAllowChoices, readAfterAlways, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
+import { alwaysOffer, type AlwaysOffer, stillAsked } from '@/routes/run/auto-allow'
+import { AlwaysAllowChoices, MemberAlwaysNote, readAfterAlways, SessionAlwaysNote, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { LinkSection, PermissionSections, requestDescription, useWholeItem } from '@/routes/run/request-preview'
 import { useStore } from '@/store'
 import type { RunRecord } from '@/store/runs'
@@ -95,6 +96,18 @@ interface Answering {
 
 const busyKey = (optionID: string, always?: Always) => (always ? `${optionID}:${always}` : optionID)
 
+type Scope = 'once' | 'agent' | Always
+
+const scopeLabel: Record<Scope, string> = { once: 'Just once', agent: "Agent's own rule", session: 'This session', member: 'All my sessions' }
+
+/** The main answer's words for a Cloudfield scope; the agent's own scopes keep its words. */
+const alwaysAnswer: Record<Always, string> = { session: 'Always allow in this session', member: 'Always allow in all my sessions' }
+
+/**
+ * A request's answers. With the agent's own Just once and rule, How long holds them and Cloudfield's Always allow
+ * scopes too: picking a scope says what it does, and the main answer, renamed for it, is the second press. Digits
+ * answer only what is on screen, never an Always allow.
+ */
 function Choices({ request, call, who, answering, canAnswer, incomplete, values, focused, aside, always }: {
   request: SessionRequest
   call: SessionToolCall | undefined
@@ -107,46 +120,55 @@ function Choices({ request, call, who, answering, canAnswer, incomplete, values,
   aside?: React.ReactNode
   always?: AlwaysOffer
 }) {
-  const [lasting, setLasting] = useState<'once' | 'always'>('once')
+  const [scope, setScope] = useState<Scope>('once')
   const late = usePastDeadline(answering.busy !== null)
   const plan = choicePlan(request, call)
-  const choices = plan.kind === 'pills' ? [plan.once, plan.always, plan.deny, ...plan.extras].filter((c) => c !== undefined) : plan.choices
   const stale = useStale()
-  const blocked = (choice: Choice) => stale || !canAnswer || answering.busy !== null || (incomplete && choice.option.id === 'accept')
+  const busy = answering.busy !== null
+  const blocked = (choice: Choice) => stale || !canAnswer || busy || (incomplete && choice.option.id === 'accept')
   const pick = (choice: Choice | undefined) => {
     if (!choice || blocked(choice)) return
     answering.answer(choice.option.id, choice.option.id === 'accept' && request.kind === 'question' ? values : undefined)
   }
-  const byDigit = (digit: number) => () => pick(choices.find((c) => c.digit === digit))
-  useKeybindings('request', focused ? {
-    'request-option-1': byDigit(1),
-    'request-option-2': byDigit(2),
-    'request-option-3': byDigit(3),
-    'request-option-4': byDigit(4),
-  } : {})
   const sending = late ? stillWaiting : 'Sending…'
+  const danger = call?.tool_kind === 'delete'
   // Beside Cloudfield's own Always allow, the agent's allow_always is named for the narrower rule it is.
   const name = (choice: Choice) => (always && plan.kind === 'buttons' && choice.option.kind === 'allow_always' ? `${choice.option.name} (agent's rule)` : choice.option.name)
   const label = (choice: Choice) => (answering.busy === choice.option.id ? sending : name(choice))
   const action = (choice: Choice, variant: 'primary' | 'secondary' | 'danger' | 'quiet', key = choice.option.id) => (
     <RequestAction key={key} label={label(choice)} digit={choice.digit} variant={variant} disabled={blocked(choice)} onClick={() => pick(choice)} />
   )
-  const allow = plan.kind === 'pills' ? (lasting === 'once' ? plan.once : plan.always) : undefined
+  const scopes: Scope[] = plan.kind === 'pills' ? ['once', 'agent', ...(always ? ['session' as const] : []), ...(always?.member ? ['member' as const] : [])] : []
+  const widened = scope === 'session' || scope === 'member' ? scope : undefined
+  const allow = plan.kind === 'pills' ? (scope === 'once' ? plan.once : scope === 'agent' ? plan.always : undefined) : undefined
+  const shown = plan.kind === 'pills' ? [plan.deny, allow, ...plan.extras].filter((c) => c !== undefined) : plan.choices
+  const byDigit = (digit: number) => () => pick(shown.find((c) => c.digit === digit))
+  useKeybindings('request', focused ? {
+    'request-option-1': byDigit(1),
+    'request-option-2': byDigit(2),
+    'request-option-3': byDigit(3),
+    'request-option-4': byDigit(4),
+  } : {})
+  const alwaysOff = stale || !canAnswer || busy
   return (
     <>
+    {plan.kind === 'pills' && (
+      <div className="flex min-w-0 flex-col gap-2 px-3.5 pb-3.5">
+        <RequestPills
+          value={scope}
+          onValueChange={(value) => setScope(value as Scope)}
+          disabled={!canAnswer || busy}
+          items={scopes.map((value) => ({ value, label: scopeLabel[value] }))}
+        />
+        {scope === 'agent' && <p className="text-ui-sm text-muted">{who} saves a rule for requests like this one and stops asking for them.</p>}
+        {widened === 'session' && <SessionAlwaysNote />}
+        {widened === 'member' && <MemberAlwaysNote ownChoice={always!.ownChoice} />}
+        {widened && <HowItWorks><p>{stillAsked}</p></HowItWorks>}
+      </div>
+    )}
     <RequestFooter>
-      {plan.kind === 'pills' && (
-        <>
-          <RequestPills
-            value={lasting}
-            onValueChange={(value) => setLasting(value as 'once' | 'always')}
-            disabled={!canAnswer || answering.busy !== null}
-            items={[{ value: 'once', label: 'Just once' }, { value: 'always', label: "Agent's own rule" }]}
-          />
-          {(lasting === 'always' || always) && <p className="text-ui-xs text-muted">Agent&apos;s own rule: {who} saves a rule for requests like this one and stops asking for them.</p>}
-        </>
-      )}
       <RequestActions
+        keys={shown.some((choice) => choice.digit !== undefined)}
         extras={(aside || (plan.kind === 'pills' && plan.extras.length > 0)) && (
           <>
             {plan.kind === 'pills' && plan.extras.map((choice) => action(choice, 'quiet'))}
@@ -158,19 +180,28 @@ function Choices({ request, call, who, answering, canAnswer, incomplete, values,
         {plan.kind === 'pills' ? (
           <>
             {plan.deny && action(plan.deny, 'secondary')}
-            {allow && action(allow, call?.tool_kind === 'delete' ? 'danger' : 'primary', 'allow')}
+            {allow && action(allow, danger ? 'danger' : 'primary', 'allow')}
+            {widened && always && (
+              <RequestAction
+                key="allow"
+                label={answering.busy === busyKey(always.optionID, widened) ? sending : alwaysAnswer[widened]}
+                variant={danger ? 'danger' : 'primary'}
+                disabled={alwaysOff}
+                onClick={() => { if (!alwaysOff) answering.answer(always.optionID, undefined, widened) }}
+              />
+            )}
           </>
-        ) : plan.choices.map((choice) => action(choice, choice.primary ? (call?.tool_kind === 'delete' ? 'danger' : 'primary') : 'secondary'))}
+        ) : plan.choices.map((choice) => action(choice, choice.primary ? (danger ? 'danger' : 'primary') : 'secondary'))}
       </RequestActions>
-      {answering.error && <p role="alert" className="text-ui-sm text-state-failed">{answering.error}</p>}
+      {answering.error && <p role="alert" className="text-ui-sm break-words text-state-failed">{answering.error}</p>}
     </RequestFooter>
     {/* Below the sticky answers, never in them: on a phone the answers must not grow over the command or diff being approved. */}
-    {always && (
+    {always && plan.kind === 'buttons' && (
       <AlwaysAllowChoices
         offer={always}
-        className="border-t border-seam bg-chrome px-4 pt-3 pb-3.5"
+        className="border-t border-seam px-4 pt-3 pb-3.5"
         label={(scope, text) => (answering.busy === busyKey(always.optionID, scope) ? sending : text)}
-        disabled={stale || !canAnswer || answering.busy !== null}
+        disabled={alwaysOff}
         onAnswer={(scope) => answering.answer(always.optionID, undefined, scope)}
       />
     )}

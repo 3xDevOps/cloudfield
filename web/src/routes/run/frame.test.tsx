@@ -969,7 +969,7 @@ describe('switching the mode from More', () => {
     claude({ enhanced_installed: false })
     open()
     await waitFor(() => expect(useStore.getState().agentList).not.toBeNull())
-    expect((await openMore()).getByRole('menuitem', { name: /Enhanced adapter not installed · Set up/ })).toBeDefined()
+    expect((await openMore()).getByRole('menuitem', { name: /Enhanced adapter not installed \/ Set up/ })).toBeDefined()
   })
 
   it('disables the item with the reason after an early refusal', async () => {
@@ -1332,7 +1332,7 @@ describe('run details', () => {
     const gib = 1024 ** 3
     open({ sandbox: { state: 'ending', step: 'Saving work', disk: { bytes: 33 * gib, limit_bytes: 32 * gib, parts: { data: 33 * gib }, measured_at: new Date().toISOString() } } })
     const facts = within((await details()).getByRole('region', { name: 'Details' }))
-    expect(facts.getByText('Closing')).toBeDefined()
+    expect(facts.getByText('Sandbox', { selector: 'dt' }).nextElementSibling?.textContent).toBe('Closing')
     expect(facts.queryByText('Sandbox size')).toBeNull()
   })
 

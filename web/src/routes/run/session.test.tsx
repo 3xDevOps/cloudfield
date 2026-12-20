@@ -739,7 +739,7 @@ describe('the Enhanced session view', () => {
     const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
     expect(screen.getByText('Answer the request above to continue.')).toBeDefined()
     expect(within(card).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Just once', "Agent's own rule"])
-    expect(within(card).getAllByRole('button').map((b) => [b.textContent, b.getAttribute('aria-keyshortcuts')])).toEqual([['Reject2', '2'], ['Allow1', '1']])
+    expect(within(card).getAllByRole('button').filter((b) => b.hasAttribute('aria-keyshortcuts')).map((b) => [b.textContent, b.getAttribute('aria-keyshortcuts')])).toEqual([['Reject2', '2'], ['Allow1', '1']])
     act(() => card.focus())
     await userEvent.keyboard('1')
     await waitFor(() => expect(api.runInputAnswer).toHaveBeenCalledWith(
@@ -765,26 +765,30 @@ describe('the Enhanced session view', () => {
       ])
     }
 
-    it('offers both choices beside the answers, without digits, and answers allow_once with always', async () => {
+    it('offers both scopes in How long, without digits, and answers allow_once with always', async () => {
       vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'ask', sessions: 4 } })
       vi.mocked(api.runGet).mockResolvedValue(run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow: { from: 'session', set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'card', client: 'dashboard' } }))
       openRequest()
       const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
-      const always = within(card).getByRole('group', { name: 'Always allow' })
-      expect(within(always).getAllByRole('button').map((b) => [b.textContent, b.getAttribute('aria-keyshortcuts')])).toEqual([
-        ['Always allow in this session', null],
-        ['Always allow in all my sessions', null],
-      ])
-      expect(await within(card).findByText('Allows this and every later tool request in your 4 running Enhanced sessions, and in Enhanced sessions you launch from now on. Turn it off in Settings > Launch.')).toBeDefined()
-      expect(within(card).getByText(/^Allows this and every later tool request in this session and its subsessions/)).toBeDefined()
-      expect(within(card).getByText('Sudo requests, plan approvals, questions and link requests still ask you.')).toBeDefined()
+      expect(within(card).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Just once', "Agent's own rule", 'This session', 'All my sessions'])
       act(() => card.focus())
       await userEvent.keyboard('1')
       await waitFor(() => expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'allow', expect.anything(), undefined, undefined))
-      await userEvent.click(within(always).getByRole('button', { name: 'Always allow in this session' }))
+      await userEvent.click(within(card).getByRole('radio', { name: 'This session' }))
+      expect(within(card).getByText(/^Allows this and every later tool request in this session and its subsessions/)).toBeDefined()
+      await userEvent.click(within(card).getByRole('button', { name: 'How it works' }))
+      expect(within(card).getByText('Sudo requests, plan approvals, questions and link requests still ask you.')).toBeDefined()
+      const session = within(card).getByRole('button', { name: 'Always allow in this session' })
+      expect(session.getAttribute('aria-keyshortcuts')).toBeNull()
+      // Digits answer only what is on screen, and never an Always allow.
+      await userEvent.keyboard('1')
+      expect(api.runInputAnswer).toHaveBeenCalledTimes(1)
+      await userEvent.click(session)
       await waitFor(() => expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'allow', expect.anything(), undefined, 'session'))
       await waitFor(() => expect(useStore.getState().runs.run_1?.auto_allow?.from).toBe('session'))
-      await userEvent.click(within(always).getByRole('button', { name: 'Always allow in all my sessions' }))
+      await userEvent.click(within(card).getByRole('radio', { name: 'All my sessions' }))
+      expect(await within(card).findByText('Allows this and every later tool request in your 4 running Enhanced sessions, and in Enhanced sessions you launch from now on. Turn it off in Settings > Launch.')).toBeDefined()
+      await userEvent.click(within(card).getByRole('button', { name: 'Always allow in all my sessions' }))
       await waitFor(() => expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'allow', expect.anything(), undefined, 'member'))
     })
 
@@ -792,6 +796,7 @@ describe('the Enhanced session view', () => {
       vi.mocked(api.runInputAnswer).mockRejectedValue(new Error('run.input.answer: always goes only with a pending permission request\'s allow_once option'))
       openRequest()
       const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+      await userEvent.click(within(card).getByRole('radio', { name: 'This session' }))
       await userEvent.click(within(card).getByRole('button', { name: 'Always allow in this session' }))
       expect((await within(card).findByRole('alert')).textContent).toContain('always goes only with a pending permission request\'s allow_once option')
     })
@@ -799,13 +804,14 @@ describe('the Enhanced session view', () => {
     it('offers all my sessions only to the member who launched and owns the session', async () => {
       openRequest({ launched_by: '' })
       const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
-      expect(within(card).getByRole('button', { name: 'Always allow in this session' })).toBeDefined()
-      expect(within(card).queryByRole('button', { name: 'Always allow in all my sessions' })).toBeNull()
+      expect(within(card).getByRole('radio', { name: 'This session' })).toBeDefined()
+      expect(within(card).queryByRole('radio', { name: 'All my sessions' })).toBeNull()
     })
 
     it('offers neither on a request whose tool kind the server does not name', async () => {
       openRequest({}, permission)
       const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+      expect(within(card).queryByRole('radio', { name: 'This session' })).toBeNull()
       expect(within(card).queryByRole('group', { name: 'Always allow' })).toBeNull()
     })
 
@@ -952,7 +958,7 @@ describe('the Enhanced session view', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Details' }))
     const needs = within(within(await screen.findByRole('complementary', { name: 'Session details' })).getByRole('region', { name: 'Needs you' }))
     expect(needs.queryByRole('generic', { name: /Allow this command\?/ })).toBeNull()
-    fireEvent.click(needs.getByRole('button', { name: '1 request, shown below the timeline' }))
+    fireEvent.click(needs.getByRole('button', { name: /1 request, shown below the timeline$/ }))
     await waitFor(() => expect(document.activeElement?.id).toBe('session-request-docked-run_1'))
   })
 
@@ -960,7 +966,7 @@ describe('the Enhanced session view', () => {
     const question = { id: 'req_2', kind: 'question' as const, title: 'Which database?', status: 'pending' as const, schema: { type: 'object', properties: { db: { type: 'string', title: 'Database' } } }, options: [{ id: 'accept', name: 'Accept' }, { id: 'decline', name: 'Decline' }] }
     open()
     acpSocket().open({ has_control: true, control_generation: 2, state: state({ turn_in_flight: true, pending: [question] }) }, [item('turn_start', 1), item('request', 1, { request: question })])
-    await userEvent.type(await screen.findByRole('textbox', { name: 'Database' }), 'postgres')
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Database Optional' }), 'postgres')
     await userEvent.click(screen.getByRole('button', { name: 'Accept' }))
     expect(api.runInputAnswer).toHaveBeenCalledWith('run_1', 'req_2', 'accept', expect.anything(), { db: 'postgres' }, undefined)
   })
@@ -1157,10 +1163,10 @@ describe('the Enhanced session view', () => {
     acpSocket().open({ has_control: true, control_generation: 2, state: state({ turn_in_flight: true, pending: [question] }) }, [item('turn_start', 1), item('request', 1, { request: question })])
     const accept = await screen.findByRole('button', { name: 'Accept' })
     expect((accept as HTMLButtonElement).disabled).toBe(true)
-    const port = screen.getByRole('spinbutton', { name: 'Port' })
+    const port = screen.getByRole('spinbutton', { name: 'Port Optional' })
     await userEvent.type(port, '5')
     await userEvent.clear(port)
-    await pickOption(screen.getByRole('combobox', { name: 'Database (required)' }), 'sqlite')
+    await pickOption(screen.getByRole('combobox', { name: 'Database' }), 'sqlite')
     const enabled = screen.getByRole('button', { name: 'Accept' }) as HTMLButtonElement
     expect(enabled.disabled).toBe(false)
     await userEvent.click(enabled)

@@ -65,14 +65,23 @@ function FileRows({ diffs }: { diffs: { path: string; patch: string }[] }) {
   )
 }
 
+/** The command to approve in a code well: one line per line of it, scrolling sideways, with Copy at its top end. */
+export function CommandWell({ command }: { command: string }) {
+  const block = useRef<HTMLPreElement>(null)
+  return (
+    <RequestSection name="Command">
+      <div className="relative min-w-0">
+        <CodeBlock ref={block} className="max-h-40 min-h-9.5 overflow-auto border-0 bg-soft py-2 pr-10 pl-3 leading-5 ring-1 ring-seam ring-inset">
+          <span aria-hidden className="text-icon-faint select-none">$ </span>{command}
+        </CodeBlock>
+        <CopyButton text={command} label="Copy command" source={block} className="absolute top-1.75 right-1.75 coarse:-top-0.75 coarse:-right-0.75" />
+      </div>
+    </RequestSection>
+  )
+}
+
 function CallSection({ call }: { call: SessionToolCall }) {
-  if (call.tool_kind === 'execute') {
-    return (
-      <RequestSection label="Command">
-        <CodeBlock className="max-h-40 overflow-y-auto p-2 break-all whitespace-pre-wrap">{call.title}</CodeBlock>
-      </RequestSection>
-    )
-  }
+  if (call.tool_kind === 'execute') return <CommandWell command={call.title} />
   if (call.diffs?.length) {
     return (
       <RequestSection label="Files" count={call.diffs.length}>
@@ -117,9 +126,9 @@ export function useWholeItem(sessionID: string, item: SessionItem | undefined): 
 export function PermissionSections({ call, whole }: { call: SessionToolCall | undefined; whole: WholeItem }) {
   return (
     <>
-      {whole.loading && <p className="border-t border-seam px-4 py-3 text-ui-sm text-muted">Loading the full change…</p>}
-      {whole.error && <p role="alert" className="border-t border-seam px-4 py-3 text-ui-sm text-state-failed">The full change could not be read: {whole.error}</p>}
-      {whole.cut && <p className="border-t border-seam px-4 py-3 text-ui-sm text-muted">This call is longer than the conversation log keeps, so the preview may be incomplete.</p>}
+      {whole.loading && <p className="px-3.5 pb-3.5 text-ui-sm text-muted">Loading the full change…</p>}
+      {whole.error && <p role="alert" className="px-3.5 pb-3.5 text-ui-sm break-words text-state-failed">The full change could not be read: {whole.error}</p>}
+      {whole.cut && <p className="px-3.5 pb-3.5 text-ui-sm text-muted">This call is longer than the conversation log keeps, so the preview may be incomplete.</p>}
       {call && !whole.loading && <CallSection call={call} />}
     </>
   )

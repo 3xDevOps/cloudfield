@@ -115,7 +115,7 @@ function ChildRow({ child }: { child: Child }) {
         {child.detached && <Badge>Detached</Badge>}
       </div>
       <p className="pl-5.5 text-ui-sm text-muted">
-        {[label, [child.harness, child.model].filter(Boolean).join(' · ')].join(' · ')} · <Account child={child} /> · {child.cost_usd === undefined ? 'Cost not reported' : money.format(child.cost_usd)}
+        {[label, [child.harness, child.model].filter(Boolean).join(' / ')].join(' / ')} / <Account child={child} /> / {child.cost_usd === undefined ? 'Cost not reported' : money.format(child.cost_usd)}
       </p>
       {child.report && <p className="pl-5.5 text-ui-sm break-words">{child.report.summary}</p>}
       {child.error && (waiting

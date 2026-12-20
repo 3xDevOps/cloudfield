@@ -43,9 +43,7 @@ it('raises only the chosen pill, on a sunk track the others sit in', () => {
   )
 
   expect(screen.getByRole('radiogroup', { name: 'How long' }).className).toMatch(/\bbg-soft\b.*\bshadow-sunk\b/)
-  const chosen = screen.getByRole('radio', { name: 'Just once' }).className
-  const other = screen.getByRole('radio', { name: "Agent's own rule" }).className
-  expect(chosen).toContain('data-[state=checked]:bg-raised')
-  // A fill on the other pill would match the chosen one's under the pointer, leaving no way to tell which holds.
-  expect(other).not.toMatch(/(?<![:\w-])bg-/)
+  expect(screen.getByRole('radio', { name: 'Just once' }).getAttribute('aria-checked')).toBe('true')
+  // One highlight glides under the chosen pill; a fill on a pill would match it under the pointer, leaving no way to tell which holds.
+  for (const name of ['Just once', "Agent's own rule"]) expect(screen.getByRole('radio', { name }).className).not.toMatch(/(?<![:\w-])bg-/)
 })

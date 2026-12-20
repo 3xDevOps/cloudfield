@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { Square } from '@/components/icons'
 import { RunCommandConfirmation } from '@/components/run-command-confirmation'
 import { api } from '@/lib/api'
 import type { Child, Run } from '@/lib/types'
@@ -233,7 +234,7 @@ describe('kill confirmation', () => {
       run({ id: 'run_c2', parent_run_id: 'run_1', status: 'completed' }),
       run({ id: 'run_c3', parent_run_id: 'run_1', detached: true }),
     ])
-    render(<RunCommandConfirmation run={toRecord(parent)} confirmation={confirmation} onConfirm={vi.fn()} onClose={() => {}} />)
+    render(<RunCommandConfirmation run={toRecord(parent)} command={{ id: 'kill', label: 'Kill session', Icon: Square, confirm: confirmation, perform: () => {} }} onConfirm={vi.fn()} onClose={() => {}} />)
     const dialog = screen.getByRole('alertdialog')
     expect(within(dialog).getByText('Its unfinished subsession stops too, with any sessions it started.')).toBeDefined()
   })

@@ -4,6 +4,7 @@ import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { IconTile } from '@/components/ui/icon-tile'
+import { StatusMark } from '@/components/ui/status-dot'
 import { Clamped, RequestCard, RequestTimeBar } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { Textarea } from '@/components/ui/textarea'
@@ -19,7 +20,9 @@ import type { RoomMessage, RunInputRequest } from '@/lib/types'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import type { RunNavigation } from '@/routes/run/header'
 import type { RunRoom } from '@/routes/run/room'
-import { SessionRequestCard } from '@/routes/run/session-requests'
+import { CommandWell } from '@/routes/run/request-preview'
+import { requestAnnouncement, SessionRequestCard } from '@/routes/run/session-requests'
+import { useRunAgent } from '@/routes/run/agent-context'
 import { useStore } from '@/store'
 import { agentMailVia, heldFor, queuedSteers, sentVia, unansweredQuestions } from '@/store/collaboration'
 import { useSelf, useStale } from '@/store/hooks'
@@ -154,12 +157,7 @@ function SudoCard({ run, request }: { run: RunRecord; request: RunInputRequest }
       id={requestCardID.input(request.id)}
       avatar={<IconTile aria-hidden><AgentGlyph agent={run.harness} className="size-4" /></IconTile>}
       title="The agent asks to run a command as root"
-      description={(
-        <>
-          <Clamped className="max-h-[6lh]">{request.title}</Clamped>
-          <p>Automatic tool approvals never cover sudo requests.</p>
-        </>
-      )}
+      description="Automatic tool approvals never cover sudo requests."
       footer={(
         <RequestFooter>
           {mayAllow
@@ -170,10 +168,27 @@ function SudoCard({ run, request }: { run: RunRecord; request: RunInputRequest }
                   {mayDeny && <RequestActions><RequestAction label="Deny" onClick={() => void decide(false)} /></RequestActions>}
                 </>
               )}
-          {error && <p role="alert" className="text-ui-sm text-state-failed">{error}</p>}
+          {error && <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>}
         </RequestFooter>
       )}
-    />
+    >
+      {request.title && <CommandWell command={request.title} />}
+    </RequestCard>
+  )
+}
+
+/** Where Chat docks the session's requests under its log: what the first asks, and a press that goes to it. */
+function DockedRequests({ run, requests, onShow }: { run: RunRecord; requests: SessionRequest[]; onShow: () => void }) {
+  const who = useRunAgent()?.agentName ?? 'The agent'
+  const asks = useStore((s) => requestAnnouncement(s.acpSessions[run.id], requests[0]!, who))
+  return (
+    <Button variant="ghost" className="h-auto w-full items-start justify-start gap-3 rounded-card px-3 py-2.5 text-left font-normal whitespace-normal shadow-card" onClick={onShow}>
+      <IconTile aria-hidden className="size-8 bg-state-needs-you-soft"><StatusMark tone="needs-you" /></IconTile>
+      <span className="flex min-w-0 flex-col">
+        <span className="line-clamp-2 font-medium break-words text-text">{asks}</span>
+        <span className="text-ui-sm text-muted">{requests.length === 1 ? '1 request' : `${requests.length} requests`}, shown below the timeline</span>
+      </span>
+    </Button>
   )
 }
 
@@ -202,9 +217,7 @@ export function NeedsYouCards({ run, agent, room, nav, docked }: {
     <div className="flex flex-col gap-2">
       {sudo.map((request) => <SudoCard key={request.id} run={run} request={request} />)}
       {docked && sessionRequests.length > 0 ? (
-        <Button variant="link" size="sm" className="self-start" onClick={nav.focusRequest}>
-          {sessionRequests.length === 1 ? '1 request' : `${sessionRequests.length} requests`}, shown below the timeline
-        </Button>
+        <DockedRequests run={run} requests={sessionRequests} onShow={nav.focusRequest} />
       ) : sessionRequests.map((request) => (
         <SessionRequestCard key={request.id} id={requestCardID.input(request.id)} run={run} request={request} agent={agent} />
       ))}

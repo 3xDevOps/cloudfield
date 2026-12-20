@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { CloseWarnings, useCloseCheck } from '@/components/close-warnings'
-import { Archive, Check, GitMerge } from '@/components/icons'
+import { Archive, Check, CircleCheck, GitMerge } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -67,9 +67,9 @@ export function CloseDialog() {
         }}
         size="lg"
         className="grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0">
-        <DialogHeader className="min-w-0 border-b px-3 py-3 pr-10 sm:px-4">
+        <DialogHeader className="min-w-0 border-b px-3 py-3 pr-10 sm:px-4" icon={<CircleCheck />}>
           <DialogTitle>Close this session?</DialogTitle>
-          {run && <p className="truncate text-ui-sm font-medium" title={runLabel(run)}>{runLabel(run)}</p>}
+          {run && <p className="truncate text-ui font-medium text-text" title={runLabel(run)}>{runLabel(run)}</p>}
           <DialogDescription>
             Closing does not push, merge or close a pull request.
             {canComplete && ' Mark complete to finish without reporting a merge or abandoning the task.'}

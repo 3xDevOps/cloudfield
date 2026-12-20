@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Camera } from '@/components/icons'
 import { Annotate } from '@/components/focus/annotate'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -202,7 +203,7 @@ function CapturesSession({ runID, workspaceID, client = api, open, onOpenChange:
   }
   const content = (
     <>
-          <DialogHeader>
+          <DialogHeader icon={<Camera />}>
             <DialogTitle>Captures</DialogTitle>
             <DialogDescription>Screenshots and retained captures for this session. They record what was seen, not that it was verified.</DialogDescription>
           </DialogHeader>

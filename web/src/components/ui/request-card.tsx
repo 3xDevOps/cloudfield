@@ -5,6 +5,9 @@ import { ProgressBar } from '@/components/ui/progress-bar'
 import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { cn, focusRingInset } from '@/lib/utils'
 
+/** A request card's lift and its 1.5px Needs you ring; any other tone keeps the card's own edge. */
+export const requestLift = 'shadow-[0_0_0_1.5px_var(--state-needs-you),var(--lit-shadow),var(--overlay-drop)]'
+
 export function RequestCard({
   title,
   avatar,
@@ -24,6 +27,7 @@ export function RequestCard({
   meta?: React.ReactNode
   tone?: Tone
   description?: React.ReactNode
+  /** A 2px bar along the top edge that drains toward a deadline. */
   timeBar?: React.ReactNode
   footer?: React.ReactNode
 }) {
@@ -38,33 +42,31 @@ export function RequestCard({
       aria-labelledby={props['aria-label'] ? undefined : titleID}
       aria-describedby={description ? descriptionID : undefined}
       className={cn(
-        '@container flex flex-col overflow-clip rounded-panel border border-seam bg-raised text-ui text-text outline-none',
+        '@container flex flex-col overflow-clip rounded-card bg-canvas text-ui text-text outline-none',
+        tone === 'needs-you' ? requestLift : 'shadow-card',
         focusRingInset,
         className,
       )}
       {...props}
     >
-      <div className="px-4 pt-3.5 pb-3">
-        <div className="flex min-w-0 items-start gap-2.5">
-          {avatar && <span className="flex size-7 shrink-0 items-center justify-center">{avatar}</span>}
-          <div className={cn('min-w-0 flex-1', centered && 'pt-1')}>
+      {timeBar}
+      <div className="p-3.5">
+        <div className="flex min-w-0 items-start gap-3">
+          {avatar && <span className="flex size-8 shrink-0 items-center justify-center [&>[data-slot=icon-tile]]:size-8">{avatar}</span>}
+          <div className={cn('min-w-0 flex-1', centered && 'pt-1.5')}>
             <p id={titleID} className="font-medium break-words">{title}</p>
             {source !== undefined && (
-              <p className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted [&_svg]:size-3.5 [&_svg]:shrink-0">{source}</p>
+              <p className="flex min-w-0 items-center gap-1.5 text-ui-sm text-icon-faint [&_svg]:size-3.5 [&_svg]:shrink-0">{source}</p>
             )}
           </div>
-          {meta !== undefined && <div className={cn('flex h-5 shrink-0 items-center gap-1 text-ui-sm text-muted tabular-nums', centered && 'mt-1')}>{meta}</div>}
-          <span className={cn('flex h-5 shrink-0 items-center', centered && 'mt-1')}><StatusMark tone={tone} /></span>
+          {meta !== undefined && <div className={cn('flex h-5 shrink-0 items-center gap-1 text-ui-sm text-muted tabular-nums', centered && 'mt-1.5')}>{meta}</div>}
+          {tone !== 'needs-you' && <span className={cn('flex h-5 shrink-0 items-center', centered && 'mt-1.5')}><StatusMark tone={tone} /></span>}
         </div>
         {description && (
-          <div className={cn('mt-2.5 flex min-w-0 gap-2.5', avatar && '@min-[21rem]:ml-9.5')}>
-            <span aria-hidden className="w-0.5 shrink-0 self-stretch rounded-full bg-icon-faint/30" />
-            <div id={descriptionID} className="min-w-0 flex-1 text-ui-sm break-words whitespace-pre-wrap text-muted">{description}</div>
-          </div>
+          <div id={descriptionID} data-slot="request-description" className={cn('mt-2 min-w-0 text-ui-sm break-words whitespace-pre-wrap text-muted', avatar && '@min-[21rem]:ml-11')}>{description}</div>
         )}
       </div>
       {children}
-      {timeBar}
       {footer}
     </div>
   )

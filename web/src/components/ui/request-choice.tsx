@@ -1,17 +1,17 @@
-import { RadioGroup as RadioGroupPrimitive } from 'radix-ui'
 import { createContext, useContext } from 'react'
 import type * as React from 'react'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
+import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { TextSwap } from '@/components/ui/text-swap'
-import { cn, focusRing } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { useStale } from '@/store/hooks'
 
 export function RequestFooter({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
       data-slot="request-footer"
-      className={cn('sticky bottom-0 flex min-w-0 flex-col gap-2 border-t border-seam bg-chrome px-4 pt-3 pb-3.5', className)}
+      className={cn('sticky bottom-0 flex min-w-0 flex-col gap-2.5 border-t border-seam bg-canvas pt-2.5 pr-3 pb-3 pl-4', className)}
       {...props}
     />
   )
@@ -27,9 +27,12 @@ export function StaleReason() {
   return stale && !shown ? <span className="self-center text-ui-sm text-muted">Reconnect to act</span> : null
 }
 
-export function RequestActions({ extras, className, children }: { extras?: React.ReactNode; className?: string; children: React.ReactNode }) {
+/** `keys`: the answers carry digits, so a fine pointer gets the hint that a number answers. */
+export function RequestActions({ extras, keys = false, className, children }: { extras?: React.ReactNode; keys?: boolean; className?: string; children: React.ReactNode }) {
+  const stale = useStale()
   return (
     <div className={cn('flex min-w-0 flex-wrap items-center gap-2 coarse:gap-3', className)}>
+      {keys && !extras && !stale && <span aria-hidden className="text-ui-sm text-icon-faint coarse:hidden">Press a number to answer</span>}
       {extras}
       <StaleReason />
       <div className="ml-auto flex min-w-0 flex-1 flex-wrap justify-end gap-2 coarse:gap-3 @min-[21rem]:flex-none [&>*]:flex-1 @min-[21rem]:[&>*]:flex-none max-md:@min-[21rem]:flex-1 max-md:@min-[21rem]:[&>*]:flex-1">
@@ -62,8 +65,7 @@ export function RequestAction({ label, digit, variant = 'secondary', className, 
   )
 }
 
-const ignoredKeys = ['Home', 'End', 'PageUp', 'PageDown']
-
+/** How long an answer holds: one full-width segmented control. */
 export function RequestPills({ value, onValueChange, items, disabled }: {
   value: string
   onValueChange: (value: string) => void
@@ -71,33 +73,9 @@ export function RequestPills({ value, onValueChange, items, disabled }: {
   disabled?: boolean
 }) {
   return (
-    <RadioGroupPrimitive.Root
-      data-slot="request-pills"
-      aria-label="How long"
-      value={value}
-      onValueChange={onValueChange}
-      disabled={disabled}
-      orientation="horizontal"
-      className="flex min-w-0 rounded-control bg-soft p-0.75 shadow-sunk"
-    >
-      {items.map((item) => (
-        <RadioGroupPrimitive.Item
-          key={item.value}
-          value={item.value}
-          onKeyDown={(event) => {
-            if (ignoredKeys.includes(event.key)) event.preventDefault()
-          }}
-          className={cn(
-            focusRing,
-            'flex h-5.5 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-chip px-2 text-ui-sm font-medium text-muted coarse:h-11',
-            'transition-[color,background-color,box-shadow] duration-hover ease-hover motion-reduce:transition-none',
-            'hover:text-text disabled:cursor-not-allowed disabled:opacity-50',
-            'data-[state=checked]:bg-raised data-[state=checked]:text-text data-[state=checked]:shadow-thumb',
-          )}
-        >
-          {item.label}
-        </RadioGroupPrimitive.Item>
-      ))}
-    </RadioGroupPrimitive.Root>
+    <RadioPills aria-label="How long" value={value} onValueChange={onValueChange} disabled={disabled} className="w-full">
+      {/* Two to a row in a narrow card, where four words in one row would run together. */}
+      {items.map((item) => <RadioPillsItem key={item.value} value={item.value} className="grow basis-2/5 @min-[28rem]:basis-0">{item.label}</RadioPillsItem>)}
+    </RadioPills>
   )
 }
