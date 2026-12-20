@@ -119,6 +119,13 @@ service Guest {
   // the record and the trees for a repeat.
   rpc RemoveHelper(RemoveHelperRequest) returns (RemoveHelperReply);
   rpc HelperStats(HelperStatsRequest) returns (HelperStatsReply);
+  // StopHelperProcess ends every process of a helper's process that was
+  // spawned with own_group, and answers once none is left. An ID the guest
+  // holds no record of is kept as exited, so a Spawn with it that comes
+  // later starts nothing. FAILED_PRECONDITION reports a ref the guest does
+  // not hold and a process without a cgroup of its own or of another
+  // helper; DEADLINE_EXCEEDED processes that did not end in time.
+  rpc StopHelperProcess(StopHelperProcessRequest) returns (StopHelperProcessReply);
 }
 
 message InfoRequest {}
@@ -167,7 +174,18 @@ message Process {
   // the process runs in that helper's cgroup, namespaces and mounts, and
   // is refused once the guest holds another life of the run.
   HelperRef helper = 9;
+  // own_group, only with helper, starts the process in a cgroup of its
+  // own inside the helper's, which StopHelperProcess ends as a whole.
+  bool own_group = 10;
 }
+
+message StopHelperProcessRequest {
+  HelperRef helper = 1;
+  // id is the Process.id of the Spawn.
+  string id = 2;
+}
+
+message StopHelperProcessReply {}
 
 message BootRequest {
   Process main = 1;

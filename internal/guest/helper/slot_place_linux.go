@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -24,6 +26,71 @@ var vmSlots = slotSystem{
 	upper:   func(s *slot, i int) string { return filepath.Join(dataRoot, s.layers(i), "upper") },
 	dialDir: (*slot).dialDir,
 	files:   writeSlotFiles,
+	group:   commandCgroup,
+}
+
+// commandSeq numbers the cgroups of commands, so no name is used twice in
+// a boot.
+var commandSeq atomic.Uint64
+
+// commandCgroup makes exec-<n> in the slot's cgroup, beside procs and
+// agent: the slot's freeze, limits, counters and removal cover it. It and
+// its files are root's, so only a process that moves itself out, to procs,
+// leaves it. The kill and the count go through the directory that was
+// made, by its descriptor.
+func commandCgroup(s *slot) (*commandGroup, error) {
+	path := filepath.Join(s.cgroup, "exec-"+strconv.FormatUint(commandSeq.Add(1), 10))
+	if err := os.Mkdir(path, 0o755); err != nil {
+		return nil, err
+	}
+	dir, err := os.Open(path)
+	if err != nil {
+		return nil, errors.Join(err, os.Remove(path))
+	}
+	// A removed cgroup held nothing, and its descriptor's number may be
+	// another directory's by now.
+	var mu sync.Mutex
+	removed := false
+	return &commandGroup{
+		owner: s, dir: dir,
+		kill: func() error {
+			mu.Lock()
+			defer mu.Unlock()
+			if removed {
+				return nil
+			}
+			fd, openErr := unix.Openat(int(dir.Fd()), "cgroup.kill", unix.O_WRONLY|unix.O_CLOEXEC, 0)
+			if openErr != nil {
+				return openErr
+			}
+			_, writeErr := unix.Write(fd, []byte("1"))
+			return errors.Join(writeErr, unix.Close(fd))
+		},
+		populated: func() (bool, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if removed {
+				return false, nil
+			}
+			fd, openErr := unix.Openat(int(dir.Fd()), "cgroup.events", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+			if openErr != nil {
+				return false, openErr
+			}
+			events := make([]byte, 256)
+			n, readErr := unix.Read(fd, events)
+			_ = unix.Close(fd)
+			return !slices.Contains(strings.Split(string(events[:max(n, 0)]), "\n"), "populated 0"), readErr
+		},
+		remove: func() error {
+			mu.Lock()
+			defer mu.Unlock()
+			if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+				return rmErr
+			}
+			removed = true
+			return dir.Close()
+		},
+	}, nil
 }
 
 // holderID names a slot's holder in the process table.
@@ -310,7 +377,8 @@ func clearSlot(ctx context.Context, _ *slots, s *slot) error {
 		_ = s.procs.Close()
 		s.procs = nil
 	}
-	for _, dir := range []string{filepath.Join(cgroup, "agent"), filepath.Join(cgroup, "procs"), cgroup} {
+	commands, _ := filepath.Glob(filepath.Join(cgroup, "exec-*"))
+	for _, dir := range append(commands, filepath.Join(cgroup, "agent"), filepath.Join(cgroup, "procs"), cgroup) {
 		if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove the helper's cgroup: %w", err)
 		}
