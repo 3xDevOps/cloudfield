@@ -4,6 +4,8 @@ package scheduler
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"golang.org/x/sys/unix"
 )
 
 // TestKVMDiskLimitFailsWritesAndKeepsTheSession has an Enhanced session's
@@ -42,6 +45,18 @@ func TestKVMDiskLimitFailsWritesAndKeepsTheSession(t *testing.T) {
 		cctx, ccancel := context.WithTimeout(context.Background(), time.Minute)
 		defer ccancel()
 		_ = vms.Destroy(cctx, cid)
+	})
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		_, out, errOut, err := vms.Exec(ctx, cid, []string{"sh", "-c", "df -k / /tmp /workspace; grep -H . /sys/fs/ext4/*/reserved_clusters; dmesg | tail -40"}, "")
+		t.Logf("the guest's disks: %v\n%s%s", err, out, errOut)
+		var st unix.Statfs_t
+		err = unix.Statfs(filepath.Dir(os.Getenv("TMPDIR")), &st)
+		t.Logf("the host has %d MiB free beside the test's store: %v", int64(st.Bavail)*st.Bsize>>20, err)
 	})
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 	sess := e.sched.acp.session(run.ID)
@@ -74,7 +89,7 @@ func TestKVMDiskLimitFailsWritesAndKeepsTheSession(t *testing.T) {
 		return parseErr == nil && avail < limit
 	})
 
-	said, ended := kvmTurn(t, e, run.ID, 2, acpmock.PromptRun+"head -c 1610612736 /dev/zero > /tmp/big; echo tmp=$?")
+	said, ended := kvmTurn(t, e, run.ID, 2, acpmock.PromptRun+"timeout 110 head -c 1610612736 /dev/zero > /tmp/big; echo tmp=$?")
 	if !ended || !strings.Contains(said, "No space left on device") || !strings.Contains(said, "tmp=1") {
 		t.Fatalf("a write to /tmp past the limit printed %q, turn ended %v; want No space left on device and the turn ended", said, ended)
 	}
@@ -83,7 +98,7 @@ func TestKVMDiskLimitFailsWritesAndKeepsTheSession(t *testing.T) {
 	if said, ended = kvmTurn(t, e, run.ID, 3, acpmock.PromptRun+commit); !ended || !strings.Contains(said, "commit=0") {
 		t.Fatalf("a write and a commit in the checkout at the limit printed %q, turn ended %v; want both done", said, ended)
 	}
-	said, ended = kvmTurn(t, e, run.ID, 4, acpmock.PromptRun+"head -c 1610612736 /dev/zero > /workspace/big; echo checkout=$?")
+	said, ended = kvmTurn(t, e, run.ID, 4, acpmock.PromptRun+"timeout 110 head -c 1610612736 /dev/zero > /workspace/big; echo checkout=$?")
 	if !ended || !strings.Contains(said, "No space left on device") || !strings.Contains(said, "checkout=1") {
 		t.Fatalf("a write to the checkout past its commit room printed %q, turn ended %v; want No space left on device and the turn ended", said, ended)
 	}
