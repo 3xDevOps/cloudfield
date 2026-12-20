@@ -129,28 +129,27 @@ func TestStoreBuildsXFSBesideAnOlderExt4PreparedDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	ext4Only(old)
-	fill := func(_ context.Context, dir string) error {
-		checkout := filepath.Join(dir, "checkout")
-		if err := os.Mkdir(checkout, 0o755); err != nil {
-			return err
+	fill := func(_ context.Context, root string) error {
+		checkout := filepath.Join(root, "checkout")
+		fillErr := os.Mkdir(checkout, 0o755)
+		if fillErr == nil {
+			fillErr = os.WriteFile(filepath.Join(checkout, "f"), bytes.Repeat([]byte("x"), 1<<20), 0o644)
 		}
-		if err := os.WriteFile(filepath.Join(checkout, "f"), bytes.Repeat([]byte("x"), 1<<20), 0o644); err != nil {
-			return err
-		}
-		if err := os.Symlink("f", filepath.Join(checkout, "link")); err != nil {
-			return err
+		if fillErr == nil {
+			fillErr = os.Symlink("f", filepath.Join(checkout, "link"))
 		}
 		for _, name := range []string{"", "f", "link"} {
-			if err := os.Lchown(filepath.Join(checkout, name), 1001, 1001); err != nil {
-				return err
+			if fillErr == nil {
+				fillErr = os.Lchown(filepath.Join(checkout, name), 1001, 1001)
 			}
 		}
-		return nil
+		return fillErr
 	}
 	disks := t.TempDir()
 	kept := filepath.Join(disks, "kept.qcow2")
-	if base, err := old.NewCheckoutDisk(t.Context(), "k", 1<<30, noNeed, fill, kept); err != nil || base != "prepared:k" {
-		t.Fatalf("an older server's checkout disk over %q, %v", base, err)
+	oldBase, err := old.NewCheckoutDisk(t.Context(), "k", 1<<30, noNeed, fill, kept)
+	if err != nil || oldBase != "prepared:k" {
+		t.Fatalf("an older server's checkout disk over %q, %v", oldBase, err)
 	}
 
 	s, err := Open(dir, "/nonexistent/vmlinux", nil, unchecked)
