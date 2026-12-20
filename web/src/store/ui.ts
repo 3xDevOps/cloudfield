@@ -112,6 +112,9 @@ export function onboardingStepIndex(step: OnboardingStep): number {
 export const minSidebarWidth = 220
 export const maxSidebarWidth = 420
 const defaultSidebarWidth = 258
+export const minSidePanelWidth = 280
+export const maxSidePanelWidth = 640
+const defaultSidePanelWidth = 340
 
 export type LaunchDefaults = Record<string, { mode: LaunchMode; model?: string; at: number }>
 
@@ -141,6 +144,9 @@ export interface UiSlice {
   runBench: BenchLayout
   /** The layouts a person saved from the workbench's Layout menu. */
   savedBenches: BenchLayout[]
+  /** A page's side panel, beside the main panel on every page but a session. */
+  sidePanelWidth: number
+  sidePanelOpen: boolean
   sidebarCollapsed: boolean
   sidebarDrawerOpen: boolean
   terminalDockHeight: number
@@ -212,6 +218,8 @@ export interface UiSlice {
   setSidebarWidth: (width: number) => void
   setRunBench: (layout: BenchLayout) => void
   setSavedBenches: (layouts: BenchLayout[]) => void
+  setSidePanelWidth: (width: number) => void
+  setSidePanelOpen: (open: boolean) => void
   setSidebarDrawerOpen: (open: boolean) => void
   setTerminalDockHeight: (height: number) => void
   setTerminalFontSize: (size: number) => void
@@ -264,6 +272,8 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   sidebarWidth: defaultSidebarWidth,
   runBench: defaultLayout,
   savedBenches: [],
+  sidePanelWidth: defaultSidePanelWidth,
+  sidePanelOpen: true,
   sidebarCollapsed: false,
   sidebarDrawerOpen: false,
   terminalDockHeight: 280,
@@ -310,6 +320,8 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
     }),
   setRunBench: (runBench) => set({ runBench }),
   setSavedBenches: (savedBenches) => set({ savedBenches }),
+  setSidePanelWidth: (width) => set({ sidePanelWidth: Math.min(maxSidePanelWidth, Math.max(minSidePanelWidth, Math.round(width))) }),
+  setSidePanelOpen: (sidePanelOpen) => set({ sidePanelOpen }),
   setTerminalDockHeight: (height) => set({ terminalDockHeight: clampDockHeight(height) }),
   setTerminalFontSize: (size) => set({ terminalFontSize: clampTerminalFontSize(size), terminalFitWidth: false }),
   fitTerminalWidth: () => set({ terminalFitWidth: true }),

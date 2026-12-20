@@ -43,6 +43,7 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Table | None yet: rows on a card | | [surfaces.md](surfaces.md#tables) |
 | Fold | `Collapsible`, `CollapsibleTrigger`, `CollapsibleContent` (`collapsible.tsx`); the "How it works" fold is `HowItWorks` there | | [surfaces.md](surfaces.md#folds) |
 | Panel header | `PaneHeader` (`pane-header.tsx`) | | [surfaces.md](surfaces.md#panels) |
+| Side panel | `SidePanel`, `SidePanelToggle` (`web/src/components/shell/side-panel.tsx`) | `SidePanel`: `label`, `tab` (an icon and the view's name), `actions` | [layout.md](layout.md#main-panel-and-side-panel) |
 | Page body | `PageBody` (`page-body.tsx`) | `width`: `settings` (a 658px column), `md`, `lg`, `xl` | [layout.md](layout.md#page-head) |
 | Group heading | `SectionLabel` (`section-label.tsx`) | | [tokens.md](tokens.md#scale) |
 | Settings section and row | `SettingsSection`, `SettingRow` (`web/src/routes/settings/layout.tsx`) | `SettingsSection`: `title`, `scope`, `description`, `tone="danger"`; `SettingRow`: `label`, `help`, `control`, `labelFor` | [layout.md](layout.md#page-templates) |

@@ -23,8 +23,9 @@ interface Surface {
   label: string
   Icon: LucideIcon
   /** `nav` rows sit in the header, `admin` rows at the sidebar's bottom,
+   * `view` pages are a view of another page that the palette still reaches,
    * and `link` pages are reached only from a link elsewhere in the dashboard. */
-  place: 'nav' | 'admin' | 'link'
+  place: 'nav' | 'admin' | 'view' | 'link'
   keywords?: string
   tabs?: string[]
 }
@@ -38,9 +39,9 @@ export function surfaces(cap: Capability): Surface[] {
   if (cap.hasMethod('files.tree') || cap.hasMethod('home.tree'))
     list.push({ name: 'files', label: 'Files', Icon: FolderTree, place: 'nav' })
   if (cap.hasMethod('memory.search'))
-    list.push({ name: 'memory', label: 'Memory', Icon: BookMarked, place: 'nav', keywords: 'Team memory notes brief pins' })
+    list.push({ name: 'memory', label: 'Memory', Icon: BookMarked, place: 'nav', keywords: 'Team memory notes brief pins', tabs: ['knowledge'] })
   if (cap.hasMethod('knowledge.list') && cap.knowledgeOn)
-    list.push({ name: 'knowledge', label: 'Knowledge', Icon: ScrollText, place: 'nav', keywords: 'Rules directives proposals hold' })
+    list.push({ name: 'knowledge', label: 'Knowledge', Icon: ScrollText, place: 'view', keywords: 'Rules directives proposals hold' })
   if (cap.hasMethod('template.save'))
     list.push({ name: 'templates', label: 'Templates', Icon: FileText, place: 'nav' })
   // A server older than insights.get still reports disk use, which Insights › System shows.

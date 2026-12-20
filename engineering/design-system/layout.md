@@ -170,9 +170,14 @@ Every main panel starts with a toolbar: `--toolbar-height` (44px), padding 0 8px
   `min-h-0` on flex children). Scrollbars are thin, with a `--seam` thumb on a clear track.
 - The page never scrolls sideways. Code, diffs, terminals and wide tables scroll inside their own surface.
 - **Side panel.** Any page but a session may have one side panel at its right: a 44px strip of 26px tabs over its view.
-  The selected tab is `bg-canvas` with `shadow-thumb`. It starts at `--side-panel-width` (340px) or the width the page
-  sets, and a person drags its left edge between 280 and 640px (16px per arrow key). The toolbar's last button, **Show
-  side panel** / **Hide side panel**, toggles it; it slides shut over `--duration-glide` and keeps its content mounted.
+  The selected tab is `bg-canvas` with `shadow-thumb`, the strip ends in the view's own actions (Close note), and a
+  `--seam` line runs under it. It starts at `--side-panel-width` (340px), and a person drags its left edge between 280
+  and 640px (16px per arrow key), never so far that the main panel narrows below 560px (`minReadableWidth`). The
+  toolbar's last button, **Show side panel** / **Hide side panel**, toggles it; it slides shut over `--duration-glide`
+  and keeps its content mounted. Width and open state are kept on the device, one for every page. An item opened
+  into it takes focus, and `Esc` inside it closes the item and returns focus to its row. A phone has no side panel,
+  nor does a window where even a 280px panel would leave the main panel under 560px: what it would show opens as a
+  [dialog](surfaces.md#dialogs), a [bottom sheet](surfaces.md#sheets) on a phone.
 - A session page has the workbench instead (below).
 
 ## Page templates

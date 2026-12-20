@@ -7,6 +7,7 @@ import { CenterView, focusView } from '@/components/shell/center-view'
 import { ConnectionAnnouncer } from '@/components/shell/connection'
 import { useNavShortcuts } from '@/components/shell/nav-shortcuts'
 import { PhoneTabBar } from '@/components/shell/phone-tab-bar'
+import { SidePanelSlot } from '@/components/shell/side-panel'
 import { Sidebar } from '@/components/shell/sidebar'
 import { SignedOutAlert } from '@/components/shell/signed-out-alert'
 import { StaleBanner } from '@/components/shell/stale-banner'
@@ -62,6 +63,7 @@ export function AppShell() {
         >
           <CenterView />
         </main>
+        <SidePanelSlot />
         <AssistantPanel />
       </div>
       {mobile || badge ? <AttentionFeed /> : <QuestionFeed />}
