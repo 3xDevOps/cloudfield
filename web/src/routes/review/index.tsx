@@ -26,7 +26,8 @@ import { registerRoute, type RouteProps } from '@/routes/registry'
 import { useReviewQueue, useStillWorking } from '@/routes/review/queue'
 import { Result } from '@/routes/review/result'
 import { useStore } from '@/store'
-import type { RunRow } from '@/store/selectors'
+import { ownerFilterOf } from '@/store/hooks'
+import { ownedBy, type RunRow } from '@/store/selectors'
 
 const rowButton = '[data-slot=list-row] > button'
 
@@ -38,7 +39,11 @@ function Review({ params }: RouteProps) {
   const mobile = useIsMobile()
   const { ready, later } = useReviewQueue()
   const listed = [...ready, ...later]
-  const selected = useStore((s) => (params.runId ? s.runs[params.runId] : undefined))
+  // A decided session stays open after it leaves the list, unless the owner filter now hides it.
+  const selected = useStore((s) => {
+    const run = params.runId ? s.runs[params.runId] : undefined
+    return run && ownedBy(s, run, ownerFilterOf(s)) ? run : undefined
+  })
   const hydrated = useStore((s) => s.hydrated)
   const error = useStore((s) => (s.hydrated ? null : s.hydrationError))
   const dead = useStore((s) => s.streamDead)

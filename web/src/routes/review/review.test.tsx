@@ -47,6 +47,7 @@ function seed(runs: Run[], over: Partial<ReturnType<typeof useStore.getState>> =
     predicting: {},
     closeConfirmation: null,
     singleKeyShortcuts: true,
+    ownerFilter: '',
     route: { name: 'review', params: {} },
     ...over,
   })
@@ -145,6 +146,22 @@ describe('Review', () => {
     const finish = within(screen.getByRole('article', { name: 'First task' })).getByRole('region', { name: 'Finish' })
     fireEvent.click(await within(finish).findByRole('button', { name: 'Next to review: Bob’s task' }))
     expect(useStore.getState().route).toEqual({ name: 'review', params: { runId: 'run_bob' } })
+  })
+
+  it('opens the chosen owner’s newest, or says there is nothing, when the owner filter hides the open one', () => {
+    seed([finished('run_a', 'First task', 5), finished('run_bob', 'Bob’s task', 1, { member_id: bob.id })], { route: { name: 'review', params: { runId: 'run_bob' } } })
+    render(<Page />)
+    act(() => useStore.getState().setOwnerFilter(alice.id))
+    expect(useStore.getState().route).toEqual({ name: 'review', params: { runId: 'run_a' } })
+    expect(screen.getByRole('article', { name: 'First task' })).toBeTruthy()
+    act(() => useStore.getState().patchRun('run_a', { status: 'completed', state: '', review: 'accepted', finished_at: new Date().toISOString() }))
+    expect(screen.getByRole('article', { name: 'First task' })).toBeTruthy()
+    act(() => useStore.getState().setOwnerFilter(bob.id))
+    expect(useStore.getState().route).toEqual({ name: 'review', params: { runId: 'run_bob' } })
+    act(() => useStore.getState().patchRun('run_bob', { status: 'completed', state: '', review: 'accepted', finished_at: new Date().toISOString() }))
+    act(() => useStore.getState().setOwnerFilter(alice.id))
+    expect(screen.queryByRole('article')).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Nothing to review' })).toBeTruthy()
   })
 
   it('says there is nothing to review and names what is still working', () => {
