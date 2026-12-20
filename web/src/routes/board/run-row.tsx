@@ -67,12 +67,13 @@ export const RunRow = memo(function RunRow({ card, agentName }: { card: BoardCar
               <CardTitle onOpen={() => navigate('run', { runId: run.id })} className="line-clamp-1 after:rounded-control">{facts.title}</CardTitle>
               {run.protected && <ProtectedMark />}
             </div>
-            <div title={facts.sentence} className="flex h-4.5 min-w-0 items-center gap-2 text-ui-sm">
+            {/* What the session does takes only the room left, so it truncates in place and the facts after it wrap instead. */}
+            <div title={facts.sentence} className="flex min-h-4.5 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-ui-sm">
               <SessionAgent card={card} agentName={agentName} className="@5xl:hidden" />
               {addsToGroup(card, facts.label) && <StateBadge tone={facts.tone} mark={facts.mark}>{facts.label}</StateBadge>}
               <RelativeTime compact at={facts.since} className="shrink-0 text-muted tabular-nums @lg:hidden" />
-              {facts.description && (facts.live ? <Shimmer text={facts.description} className="block min-w-0 truncate" /> : (
-                <span className={cn('min-w-0 truncate', needsYou ? 'text-text' : 'text-muted')}>{facts.description}</span>
+              {facts.description && (facts.live ? <Shimmer text={facts.description} className="block min-w-0 max-w-max grow basis-0 truncate" /> : (
+                <span className={cn('min-w-0 max-w-max grow basis-0 truncate', needsYou ? 'text-text' : 'text-muted')}>{facts.description}</span>
               ))}
               {card.workspaceName && <span className="max-w-1/3 shrink-0 truncate text-muted">{card.workspaceName}</span>}
               {card.childRuns && <span className="shrink-0 text-muted"><ChildRunCounts summary={card.childRuns} /></span>}

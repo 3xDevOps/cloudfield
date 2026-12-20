@@ -19,13 +19,14 @@ Every session in the chosen workspace by state, so a person sees what needs them
   as first crumb, the view switch (Board, List, Map, Lanes), the owner filter.
 - **Summary row**, 12px under the toolbar and shared by every view: the Needs you and failed counts as
   [filter chips](controls.md#filter-chips) with a chevron ("4 need you", "1 failed") that list what they count, merge
-  proposals among what needs you; picking one opens it where it is answered, or on Map brings it into view. Then the
-  Working mark with "3 working / 1 paused" in `text-ui-sm` `text-muted`, the `U` keycap with "next that needs you"
-  while single-key shortcuts are on, then the view's own options at the trailing end: on Map the session count, Show
-  older, Show archived and the workspace scope; on Lanes the session count, Show archived, Show, Show finished, Legend,
-  the grouping, the workspace scope and the time window. Its controls are 28px tall and its selects fit their value,
-  so the row keeps its height from view to view; under 1024px of row the "next that needs you" words and the Lanes
-  session count give way first. It is Home's own row, not a frame status bar.
+  proposals among what needs you, archived failures while Show archived is on; picking one opens it where it is
+  answered, or on Map brings it into view. Then the Working mark with "3 working / 1 paused" in `text-ui-sm`
+  `text-muted`, the `U` keycap with "next that needs you" while single-key shortcuts are on, then the view's own
+  options at the trailing end: on Map the session count, Show older, Show archived and the workspace scope; on Lanes
+  the session count, Show archived, Show, Show finished, Legend, the grouping, the workspace scope and the time
+  window. Its controls are 28px tall and its selects fit their value, so the row keeps its height from view to view;
+  under 1024px of row the "next that needs you" words and the Lanes session count give way first. It is Home's own
+  row, not a frame status bar.
 - **Board:** columns Needs you, Working, Finished, 12px under the summary row and 8px apart; every column folds. A
   [card](surfaces.md#cards): agent logo and title (two lines at most); what it asks or does, the live step shimmering;
   the [state badge](status-identity.md#state-badge) only where it adds to the column, age, `+a -d`, the owner's avatar
@@ -48,9 +49,10 @@ Every session in the chosen workspace by state, so a person sees what needs them
   the owner when not yours, `+a -d`, the age, then any overlap count, the action and Resume, all visible at rest; a
   control never sits under the title, where a finger-sized target would cover it. Columns drop as the list
   narrows: Agent under 1024px, Owner under 768px, Changes and Age under 512px; what a dropped column held (the agent
-  logo, the owner's avatar, `+a -d`, the age) joins the line under the title. Groups (Needs you, Finished: review,
-  Working, Finished) fold with a chevron, their menu still on the folded head; Finished starts folded. Under 648px of
-  page, Board draws this list.
+  logo, the owner's avatar, `+a -d`, the age) joins the line under the title. There what the session does truncates
+  first, and a fact that still does not fit wraps to a third line, never under the action. Groups (Needs you, Finished:
+  review, Working, Finished) fold with a chevron, their menu still on the folded head; Finished starts folded. Under
+  648px of page, Board draws this list.
 - **Map** draws owner frames of session trees in a `--chrome` well; each session is the board card at a fixed size,
   its badge always shown, the model and workspace after the age (truncated first), an overlap count as its icon and
   number, with its subsessions' fold. Zoom out, the zoom, zoom in and Fit float at the canvas's bottom
