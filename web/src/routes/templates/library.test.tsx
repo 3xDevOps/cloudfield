@@ -140,10 +140,10 @@ describe('template library', () => {
 
     const shown = () => screen.getAllByRole('option').map((o) => o.getAttribute('aria-label'))
     await screen.findByRole('option', { name: 'Template dep-audit' })
-    fireEvent.click(await screen.findByRole('radio', { name: /^Scheduled/ }))
+    fireEvent.click(await screen.findByRole('radio', { name: 'Scheduled, 1' }))
     expect(shown()).toEqual(['Template dep-audit'])
     expect(screen.getByText('1 of 2')).toBeDefined()
-    fireEvent.click(screen.getByRole('radio', { name: /^By hand/ }))
+    fireEvent.click(screen.getByRole('radio', { name: 'By hand, 1' }))
     expect(shown()).toEqual([`Template ${template.name}`])
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search templates' }), { target: { value: 'advisories' } })
     expect(screen.getByText('No templates match')).toBeDefined()

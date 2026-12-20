@@ -6,6 +6,7 @@ import type { Typed } from '@/components/templates/prompt-fill'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { EmptyState } from '@/components/ui/empty-state'
 import { SearchField } from '@/components/ui/input'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { RelativeTime } from '@/components/ui/relative-time'
@@ -26,8 +27,8 @@ const moves: Record<string, (i: number, last: number) => number> = {
 
 type Show = 'all' | 'scheduled' | 'manual'
 
-/** Cards fill the row, three at most, each at least 15rem wide. */
-export const cardGrid = 'grid grid-cols-[repeat(auto-fill,minmax(max(15rem,calc((100%-1.5rem)/3)),1fr))] gap-3'
+/** Cards fill the row, three at most, each at least 15rem wide unless the row itself is narrower. */
+export const cardGrid = 'grid grid-cols-[repeat(auto-fill,minmax(max(min(15rem,100%),calc((100%-1.5rem)/3)),1fr))] gap-3'
 
 /** For an overlay's onEscapeKeyDown: Escape in a non-empty template search clears it rather than closing the overlay. */
 export function keepEscapeForSearch(event: globalThis.KeyboardEvent) {
@@ -38,7 +39,7 @@ export function keepEscapeForSearch(event: globalThis.KeyboardEvent) {
 /** A schedule in words, and when it next launches or, once none is due, when it last did; `lead` starts a line. */
 export function scheduleWords(schedule: Schedule, lead = false): { rule: ReactNode; fire: ReactNode } {
   const shown = describeRule(schedule.cron)
-  const rule = 'words' in shown ? shown.words : <><code className="font-code">{shown.cron}</code> {shown.zone}</>
+  const rule = 'words' in shown ? shown.words[0]!.toUpperCase() + shown.words.slice(1) : <><code className="font-code">{shown.cron}</code> {shown.zone}</>
   const fire = schedule.next_fire_at
     ? <>{lead ? 'Launches' : 'launches'} <RelativeTime at={schedule.next_fire_at} /></>
     : schedule.last_fire_at && <>{lead ? 'Last launched' : 'last launched'} <RelativeTime at={schedule.last_fire_at} /></>
@@ -56,7 +57,6 @@ function CardSchedule({ schedule }: { schedule: Schedule }) {
   )
 }
 
-/** The task in a card: its blanks as chips holding the value a launch would use, or the blank's name. */
 function TaskExcerpt({ template, typed }: { template: Template; typed: Typed }) {
   return (
     <p className="line-clamp-2 min-h-10 text-ui-sm leading-5 break-words text-muted">
@@ -90,7 +90,6 @@ export function TemplateList({
   typedOf,
   page = false,
   autoFocus,
-  className,
 }: {
   templates: Template[]
   schedules: Schedule[]
@@ -100,7 +99,6 @@ export function TemplateList({
   typedOf?: (template: Template) => Typed
   page?: boolean
   autoFocus?: boolean
-  className?: string
 }) {
   const [query, setQuery] = useState('')
   const [show, setShow] = useState<Show>('all')
@@ -171,17 +169,21 @@ export function TemplateList({
     </SearchField>
   )
 
-  const count = (n: number) => <span className="font-normal text-icon-faint tabular-nums">{n}</span>
+  const segment = (value: Show, label: string, n: number) => (
+    <RadioPillsItem value={value} aria-label={`${label}, ${n}`}>
+      {label}<span className="font-normal text-muted tabular-nums">{n}</span>
+    </RadioPillsItem>
+  )
 
   return (
-    <div className={cn('flex min-h-0 flex-col', page ? 'gap-4' : 'gap-2', className)}>
+    <div className={cn('flex min-h-0 flex-col', page ? 'gap-4' : 'gap-2')}>
       {page ? (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {search}
           <RadioPills aria-label="Show" value={show} onValueChange={(value) => setShow(value as Show)}>
-            <RadioPillsItem value="all">All{count(templates.length)}</RadioPillsItem>
-            <RadioPillsItem value="scheduled">Scheduled{count(scheduledCount)}</RadioPillsItem>
-            <RadioPillsItem value="manual">By hand{count(templates.length - scheduledCount)}</RadioPillsItem>
+            {segment('all', 'All', templates.length)}
+            {segment('scheduled', 'Scheduled', scheduledCount)}
+            {segment('manual', 'By hand', templates.length - scheduledCount)}
           </RadioPills>
           {narrowed && <span className="ml-auto text-ui-sm text-icon-faint tabular-nums">{visible.length} of {templates.length}</span>}
         </div>
@@ -197,11 +199,9 @@ export function TemplateList({
         )}
       >
         {!cards && <SlidingIndicator activeKey={visible.some((t) => t.name === selected) ? selected : undefined} className="rounded-control bg-selection" />}
-        {visible.length === 0 && (
-          <p className={cn('flex shrink-0 items-center gap-1 text-ui text-muted', page ? 'col-span-full py-6 justify-center' : 'h-(--row-height) px-2')}>
-            No templates match
-            {page && <Button variant="quiet" onClick={clear}>Clear filters</Button>}
-          </p>
+        {visible.length === 0 && (page
+          ? <EmptyState title="No templates match" action={<Button variant="quiet" onClick={clear}>Clear filters</Button>} className="col-span-full py-12" />
+          : <p className="flex h-(--row-height) shrink-0 items-center px-2 text-ui text-muted">No templates match</p>
         )}
         {visible.map((template) => {
           const on = template.name === selected

@@ -266,14 +266,16 @@ Reusable tasks a person launches by hand or on a schedule.
   count on each, and "3 of 9" while either narrows the list.
 - **Card:** the templates are cards in a grid of at most three columns. A card holds the agent's logo in colour and the
   name, on two lines at most, with the mode at the right; the task in two lines with its blanks as chips (a value in
-  `--accent-text` on its soft fill, an empty blank outlined); then the schedule in words and when it launches next
-  ("Mondays at 06:00 Europe/Berlin, launches tomorrow"), or "By hand". The whole card is one option of the list: a
-  click or the arrow keys open it in the side panel, and the selected card takes `bg-selection`.
+  `--accent-text` on its soft fill, an empty blank outlined); then when it launches next and the schedule in words
+  ("Launches tomorrow / Mondays at 06:00 Europe/Berlin"; a narrow card cuts the rule), or "By hand". The whole card is
+  one option of the list: a click or the arrow keys open it in the side panel, and the selected card takes
+  `bg-selection`.
 - **Side panel:** the agent and mode, the name in `text-title`, "Saved 3 weeks ago"; **Edit**, **Schedule** and `⋯`
   (Duplicate…, Delete…); the task in a well: "Task" with one 8 by 4px stroke per blank (`--accent-mark` once filled,
   `--control-border` before) and "1 of 2 filled", the sentence with a field at each blank, the Preview, the status line
   (the token estimate, the focused blank's default, "Fill 1 more to launch", "Copied to clipboard"), **Copy** and
-  **Launch**; then the facts: Model, Effort, Schedule, Budget ("a hint, not a cap").
+  **Launch**, which stay at the panel's bottom edge while a long task scrolls; then the facts: Model, Effort, Schedule
+  with the rule first ("Mondays at 06:00 Europe/Berlin, launches tomorrow"), Budget ("a hint, not a cap").
 - **Dialogs:** New, Edit and Duplicate template: Name, Task, the default of each parameter, Agent with its logo, Mode
   as a segmented control with its line, Model and Effort. Schedule: Repeats (Daily, Weekly, Monthly, Cron) as a
   segmented control, days as checkboxes, a time and a time zone, the rule it saves and, once saved, the next launch in

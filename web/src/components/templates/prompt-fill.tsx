@@ -199,7 +199,7 @@ export function PromptFooter({ template, typed, hint, primary, className }: {
   const ask = (on: boolean) => () => setAsking(on)
   return (
     <div data-slot="prompt-footer" className={cn('@container shrink-0', className)}>
-      <div className="flex flex-col gap-2 @min-[28rem]:h-11 @min-[28rem]:flex-row @min-[28rem]:items-center coarse:@min-[28rem]:h-14">
+      <div className="flex flex-col gap-2 py-2 @min-[28rem]:h-11 @min-[28rem]:py-0 @min-[28rem]:flex-row @min-[28rem]:items-center coarse:@min-[28rem]:h-14">
         <span className="min-w-0 flex-1 text-ui-sm text-muted">
           <TextSwap swapKey={state} mode="crossfade" className="w-full" layerClassName="min-w-0 truncate">
             {state === 'copied' ? (

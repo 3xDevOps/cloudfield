@@ -17,7 +17,6 @@ function ScheduleFact({ schedule }: { schedule: Schedule }) {
   return <>{rule}{fire && <>, {fire}</>}</>
 }
 
-/** The open template: who runs it, its actions, the fill-in task with Copy and the primary action, then its facts. */
 export function DetailPane({
   template,
   schedule,
@@ -94,13 +93,13 @@ export function DetailPane({
             )}
           </div>
         )}
-        <div className="flex min-w-0 flex-col gap-3 rounded-card bg-soft p-3">
+        <div className="flex min-w-0 flex-col gap-3 rounded-card bg-soft px-3 pt-3 pb-1 [&_input]:scroll-mb-24">
           <div className="flex min-w-0 items-center justify-between gap-2">
             <span className="text-ui-sm font-medium text-muted">Task</span>
             <FillProgress template={template} typed={typed} />
           </div>
           <PromptFill template={template} typed={typed} onValue={onValue} onHint={setHint} onComplete={() => runIfReady(primary)} />
-          <PromptFooter template={template} typed={typed} hint={hint} primary={primary} />
+          <PromptFooter template={template} typed={typed} hint={hint} primary={primary} className="sticky bottom-0 -mt-2 bg-soft" />
         </div>
         <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2 text-ui text-text">
           <dt className={term}>Model</dt>
