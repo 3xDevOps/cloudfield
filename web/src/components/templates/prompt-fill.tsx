@@ -53,7 +53,7 @@ export function FillProgress({ template, typed }: { template: Template; typed: T
         {names.map((name, i) => (
           <span
             key={name}
-            className={cn('size-1.5 rounded-full transition-colors duration-250 motion-reduce:transition-none', i < filled ? 'bg-accent' : 'bg-seam')}
+            className={cn('h-1 w-2 rounded-full transition-colors duration-250 motion-reduce:transition-none', i < filled ? 'bg-accent' : 'bg-control')}
           />
         ))}
       </span>
@@ -109,7 +109,7 @@ export function PromptFill({
               key={i}
               className={cn(
                 fieldBox,
-                'transition-colors duration-130 focus-within:outline-1 focus-within:-outline-offset-1 focus-within:outline-accent focus-within:transition-none motion-reduce:transition-none',
+                'transition-colors duration-130 focus-within:shadow-field-focus focus-within:transition-none motion-reduce:transition-none',
                 value === undefined ? emptyLook : filledLook,
               )}
             >
@@ -148,7 +148,7 @@ export function PromptFill({
           <div
             role="region"
             aria-labelledby={captionID}
-            className="max-h-64 overflow-y-auto rounded-control border border-seam bg-chrome px-3 py-2 text-ui break-words whitespace-pre-wrap text-muted"
+            className="max-h-64 overflow-y-auto rounded-control px-3 py-2 text-ui break-words whitespace-pre-wrap text-muted ring-1 ring-seam ring-inset"
           >
             {parts.map((part, i) => {
               if ('text' in part) return <span key={i}>{part.text}</span>
@@ -180,8 +180,8 @@ export function runIfReady(action: PrimaryAction) {
 }
 
 /**
- * The footer band: a status slot, Copy and the primary action, which stays aria-disabled until every placeholder has a
- * value. `className` styles the band's row, such as a content column.
+ * A status slot, Copy and the primary action, which stays aria-disabled until every placeholder has a value. Under
+ * 28rem of room the status takes its own row above the buttons. `className` places it, such as a band under a list.
  */
 export function PromptFooter({ template, typed, hint, primary, className }: {
   template: Template
@@ -190,7 +190,7 @@ export function PromptFooter({ template, typed, hint, primary, className }: {
   primary: PrimaryAction
   className?: string
 }) {
-  const [copied, flashCopied] = useTimedFlag(2000)
+  const [copied, flashCopied] = useTimedFlag(1400)
   const [asking, setAsking] = useState(false)
   const missing = missingNames(template, typed).length
   const text = renderTask(template, typed)
@@ -198,47 +198,50 @@ export function PromptFooter({ template, typed, hint, primary, className }: {
   const state = copied ? 'copied' : asking && missing > 0 ? 'fill' : shownHint ? `hint:${shownHint}` : 'tokens'
   const ask = (on: boolean) => () => setAsking(on)
   return (
-    <div data-slot="prompt-footer" className="@container shrink-0 border-t border-seam bg-chrome">
-      <div className={cn('flex h-11 items-center gap-2 px-4 coarse:h-14', className)}>
+    <div data-slot="prompt-footer" className={cn('@container shrink-0', className)}>
+      <div className="flex flex-col gap-2 @min-[28rem]:h-11 @min-[28rem]:flex-row @min-[28rem]:items-center coarse:@min-[28rem]:h-14">
         <span className="min-w-0 flex-1 text-ui-sm text-muted">
           <TextSwap swapKey={state} mode="crossfade" className="w-full" layerClassName="min-w-0 truncate">
             {state === 'copied' ? (
-              <span className="inline-flex items-center gap-1 text-accent"><Check aria-hidden className="size-3" />Copied to clipboard</span>
+              <span className="inline-flex items-center gap-1"><Check aria-hidden className="size-3 text-state-done" />Copied to clipboard</span>
             ) : state === 'fill' ? (
               `Fill ${missing} more to ${primary.text.toLowerCase()}`
             ) : shownHint ? (
-              <><span className="font-medium text-text">{shownHint}</span> · {hintFor(template, shownHint)}</>
+              <><span className="font-medium text-text">{shownHint}</span>, {hintFor(template, shownHint)}</>
             ) : (
               `~${tokenEstimate(text)} tokens`
             )}
           </TextSwap>
         </span>
         <span role="status" className="sr-only">{copied ? 'Prompt copied' : ''}</span>
-        <Button
-          variant="secondary"
-          size="sm"
-          aria-label="Copy prompt"
-          onClick={async () => {
-            if (await copyText(text, null, { quiet: true })) flashCopied()
-          }}
-        >
-          <IconSwap swapped={copied} from={<Copy aria-hidden className="size-3" />} to={<Check aria-hidden className="size-3 text-accent" />} />
-          <span className="hidden @min-[28rem]:inline">Copy</span>
-        </Button>
-        <Button
-          size="sm"
-          aria-label={primary.pending ? undefined : primary.label}
-          aria-disabled={missing > 0 || undefined}
-          disabled={primary.disabled || Boolean(primary.pending)}
-          onClick={() => missing === 0 && primary.run()}
-          onPointerEnter={ask(true)}
-          onPointerLeave={ask(false)}
-          onFocus={ask(true)}
-          onBlur={ask(false)}
-        >
-          {primary.pending ?? primary.text}
-          <ArrowRight aria-hidden className="size-3" />
-        </Button>
+        <div className="flex shrink-0 items-center justify-end gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-label="Copy prompt"
+            onClick={async () => {
+              if (await copyText(text, null, { quiet: true })) flashCopied()
+            }}
+          >
+            <IconSwap swapped={copied} from={<Copy aria-hidden />} to={<Check aria-hidden className="text-state-done" />} />
+            Copy
+          </Button>
+          <Button
+            size="sm"
+            aria-label={primary.pending ? undefined : primary.label}
+            aria-disabled={missing > 0 || undefined}
+            disabled={primary.disabled || Boolean(primary.pending)}
+            onClick={() => missing === 0 && primary.run()}
+            onPointerEnter={ask(true)}
+            onPointerLeave={ask(false)}
+            onFocus={ask(true)}
+            onBlur={ask(false)}
+            busy={Boolean(primary.pending)}
+          >
+            {primary.pending ?? primary.text}
+            <ArrowRight aria-hidden />
+          </Button>
+        </div>
       </div>
     </div>
   )

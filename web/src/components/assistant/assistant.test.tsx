@@ -112,7 +112,8 @@ describe('opening the assistant', () => {
     const aside = await panel()
     expect(button.getAttribute('aria-expanded')).toBe('true')
     expect(aside.nextElementSibling).toBeNull()
-    expect(aside.previousElementSibling?.id).toBe('main')
+    expect(aside.previousElementSibling?.id).toBe('side-panel-slot')
+    expect(aside.previousElementSibling?.previousElementSibling?.id).toBe('main')
 
     await userEvent.click(within(aside).getByRole('button', { name: 'Close assistant' }))
     expect(screen.queryByRole('complementary', { name: 'Assistant' })).toBeNull()

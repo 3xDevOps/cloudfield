@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { toast } from 'sonner'
 import { draftKey, reopen, toastFailure, useReopenHost } from '@/components/failure'
+import { FileText, Plus } from '@/components/icons'
+import { SidePanel, SidePanelToggle } from '@/components/shell/side-panel'
+import { WorkspaceSwitcher } from '@/components/shell/workspace-switcher'
 import { launchParams } from '@/components/templates/placeholders'
 import { useTypedValues, type Typed } from '@/components/templates/prompt-fill'
-import { TemplateList } from '@/components/templates/template-list'
+import { cardGrid, TemplateList } from '@/components/templates/template-list'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -322,8 +325,8 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
   }
 
   const newTemplate = canSave && workspaceID && (
-    <Button variant="secondary" size="sm" onClick={() => setForm({ kind: 'new' })}>
-      New template
+    <Button size="sm" onClick={() => setForm({ kind: 'new' })}>
+      <Plus />New template
     </Button>
   )
 
@@ -333,67 +336,97 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
     return phone ? undefined : (list[at + 1] ?? list[at - 1])?.name
   }
 
-  const listPane = (
-    <div className={phone ? 'flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3' : 'flex w-64 shrink-0 flex-col gap-3 border-r border-seam p-3'}>
-      {phone && unknown && <Callout tone="neutral">That template is not in this workspace.</Callout>}
+  const detail = selected && (
+    <DetailPane
+      template={selected}
+      schedule={schedules.find((s) => s.template === selected.name)}
+      agentName={agentNames[selected.harness] ?? selected.harness}
+      typed={values.of(selected)}
+      onValue={(name, value) => values.set(selected, name, value)}
+      saving={saving('template', selected.name)}
+      primary={{
+        text: 'Launch',
+        label: `Launch ${selected.name}`,
+        pending: launching === launchAction(selected.name) ? 'Launching…' : undefined,
+        // Every Launch holds while one is in flight, since each ends by opening its run.
+        disabled: launching !== null || saving('template', selected.name),
+        run: () => void launch(selected, values.of(selected)),
+      }}
+      onBack={phone ? () => navigate('templates') : undefined}
+      onEdit={canSave ? () => setForm({ kind: 'edit', template: selected }) : undefined}
+      onSchedule={canSchedule ? () => setScheduling({ template: selected }) : undefined}
+      onDuplicate={canSave ? () => setForm({ kind: 'duplicate', template: selected }) : undefined}
+      onDelete={caps.hasMethod('template.delete') ? () => setDeleting({ template: selected }) : undefined}
+    />
+  )
+
+  const notices = (
+    <>
+      {unknown && <Callout tone="neutral">That template is not in this workspace.</Callout>}
       {readError && <FailureCallout error={readError} onRetry={read} />}
+    </>
+  )
+
+  const body = templates?.length === 0 ? (
+    <>
+      {notices}
+      <EmptyState icon={<FileText />} title="No templates yet" action={newTemplate} className="py-12">
+        Save a task you launch often, then start it in one step or on a schedule.
+      </EmptyState>
+    </>
+  ) : (
+    <>
+      {notices}
       {templates ? (
         <TemplateList
+          page
           templates={templates}
           schedules={schedules}
           agentNames={agentNames}
           selected={selected?.name}
-          onSelect={select}
-          className="flex-1"
+          onSelect={(name) => {
+            select(name)
+            useStore.getState().setSidePanelOpen(true)
+          }}
+          typedOf={values.of}
         />
       ) : (
         loading && !readError && (
-          <div aria-label="Loading templates" className="flex flex-col gap-1">
-            {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-8" />)}
+          <div role="status" aria-label="Loading templates" className={phone ? 'flex flex-col gap-px' : cardGrid}>
+            {[0, 1, 2, 3].map((i) => phone ? <Skeleton key={i} className="h-(--row-height) rounded-control" /> : (
+              <div key={i} className="flex flex-col gap-2 rounded-card bg-canvas pt-3 pr-3 pb-2.5 pl-3.5 shadow-card">
+                <Skeleton className="h-2.5 w-3/5 rounded-full" />
+                <Skeleton className="h-2.5 w-full rounded-full" />
+                <Skeleton className="h-2.5 w-2/5 rounded-full" />
+              </div>
+            ))}
           </div>
         )
       )}
-    </div>
+    </>
   )
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
-      <ViewHeader title="Templates" actions={templates?.length ? newTemplate : undefined} />
-      {templates?.length === 0 ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {readError && <div className="mx-auto max-w-sm px-4 pt-4"><FailureCallout error={readError} onRetry={read} /></div>}
-          <EmptyState title="No templates yet" action={newTemplate}>
-            A template saves a task you launch often, so it starts again in one step or on a schedule.
-          </EmptyState>
-        </div>
+      <ViewHeader
+        title="Templates"
+        parents={workspaceID ? [{ node: <WorkspaceSwitcher crumb /> }] : undefined}
+        actions={templates?.length ? <>{newTemplate}<SidePanelToggle /></> : undefined}
+      />
+      {phone && selected ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">{detail}</div>
       ) : (
-        <div className="flex min-h-0 flex-1">
-          {!(phone && selected) && listPane}
-          {selected && (
-            <DetailPane
-              template={selected}
-              schedule={schedules.find((s) => s.template === selected.name)}
-              agentName={agentNames[selected.harness] ?? selected.harness}
-              typed={values.of(selected)}
-              onValue={(name, value) => values.set(selected, name, value)}
-              saving={saving('template', selected.name)}
-              primary={{
-                text: 'Launch',
-                label: `Launch ${selected.name}`,
-                pending: launching === launchAction(selected.name) ? 'Launching…' : undefined,
-                // Every Launch holds while one is in flight, since each ends by opening its run.
-                disabled: launching !== null || saving('template', selected.name),
-                run: () => void launch(selected, values.of(selected)),
-              }}
-              notice={unknown && <Callout tone="neutral">That template is not in this workspace.</Callout>}
-              onBack={phone ? () => navigate('templates') : undefined}
-              onEdit={canSave ? () => setForm({ kind: 'edit', template: selected }) : undefined}
-              onSchedule={canSchedule ? () => setScheduling({ template: selected }) : undefined}
-              onDuplicate={canSave ? () => setForm({ kind: 'duplicate', template: selected }) : undefined}
-              onDelete={caps.hasMethod('template.delete') ? () => setDeleting({ template: selected }) : undefined}
-            />
-          )}
+        <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+          <div className="mx-auto flex w-full max-w-260 min-w-0 flex-col gap-4 px-3 py-3 md:px-6 md:pt-12 md:pb-8">
+            <p aria-hidden className="text-page-title text-text max-md:hidden">Templates</p>
+            {body}
+          </div>
         </div>
+      )}
+      {!phone && detail && (
+        <SidePanel label="Template" tab={<><FileText />Template</>}>
+          {detail}
+        </SidePanel>
       )}
 
       {form && (
@@ -426,7 +459,7 @@ export function TemplatesRoute({ params, client = api }: RouteProps & { client?:
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Schedule {scheduling.template.name}</DialogTitle>
-              <DialogDescription>The server launches this template at each occurrence. One missed while the server was down is skipped.</DialogDescription>
+              <DialogDescription>A launch missed while the server was down is skipped.</DialogDescription>
             </DialogHeader>
             <ScheduleEditor
               key={scheduling.template.name}

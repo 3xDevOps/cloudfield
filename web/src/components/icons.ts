@@ -90,6 +90,7 @@ import {
   CornerDownLeft as LucideCornerDownLeft,
   Download as LucideDownload,
   GitMerge as LucideGitMerge,
+  Hand as LucideHand,
   Hourglass as LucideHourglass,
   House as LucideHouse,
   KeyRound as LucideKeyRound,
@@ -311,6 +312,7 @@ export const CloudOff = icon(LucideCloudOff)
 export const CornerDownLeft = icon(LucideCornerDownLeft)
 export const Download = icon(LucideDownload)
 export const GitMerge = icon(LucideGitMerge)
+export const Hand = icon(LucideHand)
 export const Hourglass = icon(LucideHourglass)
 export const House = icon(LucideHouse)
 export const KeyRound = icon(LucideKeyRound)

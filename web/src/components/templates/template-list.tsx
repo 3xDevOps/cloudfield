@@ -1,20 +1,33 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { modeLabel } from '@/components/launch/modes'
-import { Clock } from '@/components/icons'
-import { matchesSearch } from '@/components/templates/placeholders'
+import { Clock, Hand } from '@/components/icons'
+import { effective, matchesSearch, segments } from '@/components/templates/placeholders'
+import type { Typed } from '@/components/templates/prompt-fill'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
-import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 import { SearchField } from '@/components/ui/input'
+import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
+import { RelativeTime } from '@/components/ui/relative-time'
 import { SlidingIndicator } from '@/components/ui/sliding-indicator'
+import { useIsMobile } from '@/lib/breakpoints'
 import type { Schedule, Template } from '@/lib/types'
 import { cn, focusRingInset } from '@/lib/utils'
+import { describeRule } from '@/routes/templates/schedule'
 
 const moves: Record<string, (i: number, last: number) => number> = {
   ArrowDown: (i, last) => Math.min(i + 1, last),
+  ArrowRight: (i, last) => Math.min(i + 1, last),
   ArrowUp: (i) => Math.max(i - 1, 0),
+  ArrowLeft: (i) => Math.max(i - 1, 0),
   Home: () => 0,
   End: (_, last) => last,
 }
+
+type Show = 'all' | 'scheduled' | 'manual'
+
+/** Cards fill the row, three at most, each at least 15rem wide. */
+export const cardGrid = 'grid grid-cols-[repeat(auto-fill,minmax(max(15rem,calc((100%-1.5rem)/3)),1fr))] gap-3'
 
 /** For an overlay's onEscapeKeyDown: Escape in a non-empty template search clears it rather than closing the overlay. */
 export function keepEscapeForSearch(event: globalThis.KeyboardEvent) {
@@ -22,9 +35,51 @@ export function keepEscapeForSearch(event: globalThis.KeyboardEvent) {
   if (target instanceof HTMLInputElement && target.dataset.templateSearch !== undefined && target.value) event.preventDefault()
 }
 
+/** A schedule in words, and when it next launches or, once none is due, when it last did; `lead` starts a line. */
+export function scheduleWords(schedule: Schedule, lead = false): { rule: ReactNode; fire: ReactNode } {
+  const shown = describeRule(schedule.cron)
+  const rule = 'words' in shown ? shown.words : <><code className="font-code">{shown.cron}</code> {shown.zone}</>
+  const fire = schedule.next_fire_at
+    ? <>{lead ? 'Launches' : 'launches'} <RelativeTime at={schedule.next_fire_at} /></>
+    : schedule.last_fire_at && <>{lead ? 'Last launched' : 'last launched'} <RelativeTime at={schedule.last_fire_at} /></>
+  return { rule, fire }
+}
+
+/** The next launch first, since the rule is what truncates on a narrow card. */
+function CardSchedule({ schedule }: { schedule: Schedule }) {
+  const { rule, fire } = scheduleWords(schedule, true)
+  return (
+    <span className="flex min-w-0">
+      {fire && <span className="shrink-0">{fire} /&nbsp;</span>}
+      <span className="min-w-0 truncate">{rule}</span>
+    </span>
+  )
+}
+
+/** The task in a card: its blanks as chips holding the value a launch would use, or the blank's name. */
+function TaskExcerpt({ template, typed }: { template: Template; typed: Typed }) {
+  return (
+    <p className="line-clamp-2 min-h-10 text-ui-sm leading-5 break-words text-muted">
+      {segments(template.task).map((part, i) => {
+        if ('text' in part) return <span key={i}>{part.text}</span>
+        const value = effective(template, typed, part.name)
+        return (
+          <span
+            key={i}
+            className={cn('rounded-chip px-1 py-px box-decoration-clone', value === undefined ? 'text-text ring-1 ring-seam ring-inset' : 'bg-accent-soft font-medium text-accent')}
+          >
+            {value || part.name}
+          </span>
+        )
+      })}
+    </p>
+  )
+}
+
 /**
  * The searchable listbox of a workspace's templates, sorted as given. The arrow keys, Home and End move the
- * selection and focus together; ArrowDown in the search enters the list.
+ * selection and focus together; ArrowDown in the search enters the list. On the Templates page (`page`) it adds the
+ * All / Scheduled / By hand filter and, beside a phone's rows, shows each template as a card.
  */
 export function TemplateList({
   templates,
@@ -32,6 +87,8 @@ export function TemplateList({
   agentNames,
   selected,
   onSelect,
+  typedOf,
+  page = false,
   autoFocus,
   className,
 }: {
@@ -40,14 +97,25 @@ export function TemplateList({
   agentNames: Record<string, string>
   selected: string | undefined
   onSelect: (name: string) => void
+  typedOf?: (template: Template) => Typed
+  page?: boolean
   autoFocus?: boolean
   className?: string
 }) {
   const [query, setQuery] = useState('')
+  const [show, setShow] = useState<Show>('all')
   const listID = useId()
   const scheduledID = useId()
   const options = useRef(new Map<string, HTMLElement>())
-  const visible = templates.filter((t) => matchesSearch(t, agentNames[t.harness] ?? t.harness, query))
+  const phone = useIsMobile()
+  const cards = page && !phone
+  const scheduleOf = (name: string) => schedules.find((s) => s.template === name)
+  const scheduledCount = templates.filter((t) => scheduleOf(t.name)).length
+  const visible = templates.filter((t) => {
+    if (show !== 'all' && (show === 'scheduled') !== Boolean(scheduleOf(t.name))) return false
+    return matchesSearch(t, agentNames[t.harness] ?? t.harness, query)
+  })
+  const narrowed = Boolean(query.trim()) || show !== 'all'
   const focusable = visible.some((t) => t.name === selected) ? selected : visible[0]?.name
   useLayoutEffect(() => {
     if (selected) options.current.get(selected)?.scrollIntoView({ block: 'nearest' })
@@ -68,65 +136,129 @@ export function TemplateList({
     const target = visible[move(visible.findIndex((t) => t.name === name), visible.length - 1)]
     if (target) moveTo(target.name)
   }
-  return (
-    <div className={cn('flex min-h-0 flex-col gap-2', className)}>
-      <SearchField
-          className="shrink-0 [&>input]:pr-14"
-          data-template-search=""
-          autoFocus={autoFocus}
-          aria-label="Search templates"
-          aria-controls={listID}
-          placeholder="Search templates"
-          value={query}
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape' && query) {
-              e.preventDefault()
-              setQuery('')
-            } else if (e.key === 'ArrowDown' && focusable) {
-              e.preventDefault()
-              moveTo(focusable)
-            }
-          }}
-      >
+  const clear = () => {
+    setQuery('')
+    setShow('all')
+  }
+
+  const search = (
+    <SearchField
+      className={cn('shrink-0', page ? 'w-62 max-w-full [&>input]:h-7 coarse:w-full coarse:[&>input]:h-11' : '[&>input]:pr-14')}
+      data-template-search=""
+      autoFocus={autoFocus}
+      aria-label="Search templates"
+      aria-controls={listID}
+      placeholder="Search templates"
+      value={query}
+      autoComplete="off"
+      spellCheck={false}
+      onChange={(e) => setQuery(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && query) {
+          e.preventDefault()
+          setQuery('')
+        } else if (e.key === 'ArrowDown' && focusable) {
+          e.preventDefault()
+          moveTo(focusable)
+        }
+      }}
+    >
+      {!page && (
         <span className="pointer-events-none absolute right-2.5 text-ui-sm text-icon-faint tabular-nums">
           {query.trim() ? `${visible.length} of ${templates.length}` : templates.length}
         </span>
-      </SearchField>
+      )}
+    </SearchField>
+  )
+
+  const count = (n: number) => <span className="font-normal text-icon-faint tabular-nums">{n}</span>
+
+  return (
+    <div className={cn('flex min-h-0 flex-col', page ? 'gap-4' : 'gap-2', className)}>
+      {page ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {search}
+          <RadioPills aria-label="Show" value={show} onValueChange={(value) => setShow(value as Show)}>
+            <RadioPillsItem value="all">All{count(templates.length)}</RadioPillsItem>
+            <RadioPillsItem value="scheduled">Scheduled{count(scheduledCount)}</RadioPillsItem>
+            <RadioPillsItem value="manual">By hand{count(templates.length - scheduledCount)}</RadioPillsItem>
+          </RadioPills>
+          {narrowed && <span className="ml-auto text-ui-sm text-icon-faint tabular-nums">{visible.length} of {templates.length}</span>}
+        </div>
+      ) : search}
       <span id={scheduledID} hidden>Scheduled</span>
-      <div id={listID} role="listbox" aria-label="Templates" className="relative -mx-1 flex min-h-0 flex-col gap-0.5 overflow-y-auto px-1 pb-1">
-        <SlidingIndicator activeKey={visible.some((t) => t.name === selected) ? selected : undefined} className="rounded-control bg-selection" />
-        {visible.length === 0 && <p className="flex h-8 shrink-0 items-center px-2 text-ui text-muted">No templates match</p>}
+      <div
+        id={listID}
+        role="listbox"
+        aria-label="Templates"
+        className={cn(
+          'relative min-h-0',
+          cards ? cardGrid : '-mx-1 flex flex-col gap-px overflow-y-auto px-1 pb-1',
+        )}
+      >
+        {!cards && <SlidingIndicator activeKey={visible.some((t) => t.name === selected) ? selected : undefined} className="rounded-control bg-selection" />}
+        {visible.length === 0 && (
+          <p className={cn('flex shrink-0 items-center gap-1 text-ui text-muted', page ? 'col-span-full py-6 justify-center' : 'h-(--row-height) px-2')}>
+            No templates match
+            {page && <Button variant="quiet" onClick={clear}>Clear filters</Button>}
+          </p>
+        )}
         {visible.map((template) => {
           const on = template.name === selected
-          const scheduled = schedules.some((s) => s.template === template.name)
+          const schedule = scheduleOf(template.name)
+          const option = {
+            ref: (el: HTMLElement | null) => {
+              if (el) options.current.set(template.name, el)
+              else options.current.delete(template.name)
+            },
+            role: 'option',
+            'aria-selected': on,
+            'aria-label': `Template ${template.name}`,
+            'aria-describedby': schedule ? scheduledID : undefined,
+            tabIndex: template.name === focusable ? 0 : -1,
+            onClick: () => onSelect(template.name),
+            onKeyDown: (e: KeyboardEvent) => onOptionKey(e, template.name),
+          }
+          if (cards) {
+            // On a selected card quiet text moves from --icon-faint to --text-muted, which keeps its contrast there.
+            const quiet = on ? 'text-muted' : 'text-icon-faint'
+            return (
+              <Card
+                key={template.name}
+                {...option}
+                className={cn(
+                  focusRingInset,
+                  'cursor-default rounded-card pt-3 pr-3 pb-2.5 pl-3.5',
+                  on ? 'bg-selection hover:bg-selection' : 'bg-canvas hover:bg-canvas',
+                )}
+              >
+                <span className="flex min-w-0 items-start gap-2">
+                  <AgentGlyph agent={template.harness} colored className="mt-0.75 size-3.25" />
+                  <span className="line-clamp-2 min-w-0 flex-1 text-ui font-medium break-words text-text">{template.name}</span>
+                  <span className={cn('max-w-2/5 shrink-0 truncate text-ui-sm leading-5', quiet)}>{modeLabel(template.mode)}</span>
+                </span>
+                <TaskExcerpt template={template} typed={typedOf?.(template) ?? {}} />
+                <span className={cn('mt-1.5 flex min-w-0 items-center gap-1.5 text-ui-sm whitespace-nowrap tabular-nums [&_svg]:size-3.25 [&_svg]:shrink-0', quiet)}>
+                  {schedule ? <Clock aria-hidden /> : <Hand aria-hidden />}
+                  {schedule ? <CardSchedule schedule={schedule} /> : 'By hand'}
+                </span>
+              </Card>
+            )
+          }
           return (
             <div
               key={template.name}
-              ref={(el) => {
-                if (el) options.current.set(template.name, el)
-                else options.current.delete(template.name)
-              }}
-              role="option"
-              aria-selected={on}
-              aria-label={`Template ${template.name}`}
-              aria-describedby={scheduled ? scheduledID : undefined}
-              tabIndex={template.name === focusable ? 0 : -1}
+              {...option}
               data-indicator-key={template.name}
-              onClick={() => onSelect(template.name)}
-              onKeyDown={(e) => onOptionKey(e, template.name)}
               className={cn(
                 focusRingInset,
-                'relative flex h-8 shrink-0 cursor-default items-center gap-2 rounded-control px-2 text-ui outline-none coarse:h-11',
-                !on && 'transition-colors duration-100 hover:bg-hover motion-reduce:transition-none',
+                'relative flex h-(--row-height) shrink-0 cursor-default items-center gap-2 rounded-control px-2.5 text-ui coarse:h-11',
+                !on && 'transition-colors duration-hover hover:bg-hover motion-reduce:transition-none',
               )}
             >
-              <AgentGlyph agent={template.harness} />
+              <AgentGlyph agent={template.harness} className="size-3.25" />
               <span className={cn('min-w-0 flex-1 truncate', on ? 'font-medium text-text' : 'text-muted')}>{template.name}</span>
-              {scheduled && <Clock aria-hidden className="size-3 shrink-0 text-icon-faint" />}
-              <Badge>{modeLabel(template.mode)}</Badge>
+              {schedule && <Clock aria-hidden className="size-3.25 shrink-0 text-icon-faint" />}
             </div>
           )
         })}

@@ -119,6 +119,9 @@ export const maxRunDetailsWidth = 560
 const defaultRunDetailsWidth = 320
 export const minRunPanelWidth = 320
 const defaultRunPanelWidth = 480
+export const minSidePanelWidth = 280
+export const maxSidePanelWidth = 640
+const defaultSidePanelWidth = 340
 
 /** Each stored share a positive number of a view the session page knows; the rest dropped. */
 export function normalizeRunPanelShares(value: unknown): Partial<Record<RunView, number>> {
@@ -156,6 +159,9 @@ export interface UiSlice {
   runPanelWidth: number
   /** How the column's height is shared between the panels open in it, by view. */
   runPanelShares: Partial<Record<RunView, number>>
+  /** A page's side panel, beside the main panel on every page but a session. */
+  sidePanelWidth: number
+  sidePanelOpen: boolean
   sidebarCollapsed: boolean
   sidebarDrawerOpen: boolean
   terminalDockHeight: number
@@ -229,6 +235,8 @@ export interface UiSlice {
   setRunDetailsWidth: (width: number) => void
   setRunPanelWidth: (width: number) => void
   setRunPanelShares: (shares: Partial<Record<RunView, number>>) => void
+  setSidePanelWidth: (width: number) => void
+  setSidePanelOpen: (open: boolean) => void
   setSidebarDrawerOpen: (open: boolean) => void
   setTerminalDockHeight: (height: number) => void
   setTerminalFontSize: (size: number) => void
@@ -283,6 +291,8 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   runDetailsWidth: defaultRunDetailsWidth,
   runPanelWidth: defaultRunPanelWidth,
   runPanelShares: {},
+  sidePanelWidth: defaultSidePanelWidth,
+  sidePanelOpen: true,
   sidebarCollapsed: false,
   sidebarDrawerOpen: false,
   terminalDockHeight: 280,
@@ -331,6 +341,8 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   setRunDetailsWidth: (width) => set({ runDetailsWidth: Math.min(maxRunDetailsWidth, Math.max(minRunDetailsWidth, width)) }),
   setRunPanelWidth: (width) => set({ runPanelWidth: Math.max(minRunPanelWidth, Math.round(width)) }),
   setRunPanelShares: (shares) => set((s) => ({ runPanelShares: { ...s.runPanelShares, ...shares } })),
+  setSidePanelWidth: (width) => set({ sidePanelWidth: Math.min(maxSidePanelWidth, Math.max(minSidePanelWidth, Math.round(width))) }),
+  setSidePanelOpen: (sidePanelOpen) => set({ sidePanelOpen }),
   setTerminalDockHeight: (height) => set({ terminalDockHeight: clampDockHeight(height) }),
   setTerminalFontSize: (size) => set({ terminalFontSize: clampTerminalFontSize(size), terminalFitWidth: false }),
   fitTerminalWidth: () => set({ terminalFitWidth: true }),

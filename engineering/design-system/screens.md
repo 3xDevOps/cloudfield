@@ -261,17 +261,26 @@ Team memory: the notes agents and people write, and what the next session gets.
 
 Reusable tasks a person launches by hand or on a schedule.
 
-- **Template:** List and detail. Views **Templates** and **Schedules**; search with a count while filtering ("3 of 9");
-  All / Scheduled / By hand.
-- **Card:** logo and name; the task in two lines, blanks as chips (filled in `--accent-text` `#89dceb`, empty outlined);
-  agent, mode, model; the schedule ("Daily at 03:00 / in 16h 20m") with a [switch](forms.md#switches), or "Launched
-  by hand"; the last launch in its state's colour; **Launch**, which asks for empty blanks first.
-- **Side panel:** Edit, Schedule, Launches, `⋯`; the fill-in sentence ("1 of 2"), Copy, Launch `⌘Enter`; the schedule in
-  words with its time zone and next three launches (Skip); the last launches.
-- **Schedules:** a week of launches as lanes on a day ruler, Pause all, and a warning when two start together.
-- **Editor:** a full page: the task with `{{blanks}}`, the schedule (Not scheduled, Daily, Weekly, Monthly, Cron; time
-  zone; one sentence in words), agent and sandbox, Danger zone; the side panel previews the launch and its CLI commands.
-- **Empty:** "No templates yet", New template, the CLI command, three starters with Add.
+- **Template:** List and detail ([layout.md](layout.md#page-templates)). The toolbar reads "project / Templates" and
+  holds **New template**. The controls row holds the search, All / Scheduled / By hand as a segmented control with a
+  count on each, and "3 of 9" while either narrows the list.
+- **Card:** the templates are cards in a grid of at most three columns. A card holds the agent's logo in colour and the
+  name, on two lines at most, with the mode at the right; the task in two lines with its blanks as chips (a value in
+  `--accent-text` on its soft fill, an empty blank outlined); then the schedule in words and when it launches next
+  ("Mondays at 06:00 Europe/Berlin, launches tomorrow"), or "By hand". The whole card is one option of the list: a
+  click or the arrow keys open it in the side panel, and the selected card takes `bg-selection`.
+- **Side panel:** the agent and mode, the name in `text-title`, "Saved 3 weeks ago"; **Edit**, **Schedule** and `⋯`
+  (Duplicate…, Delete…); the task in a well: "Task" with one 8 by 4px stroke per blank (`--accent-mark` once filled,
+  `--control-border` before) and "1 of 2 filled", the sentence with a field at each blank, the Preview, the status line
+  (the token estimate, the focused blank's default, "Fill 1 more to launch", "Copied to clipboard"), **Copy** and
+  **Launch**; then the facts: Model, Effort, Schedule, Budget ("a hint, not a cap").
+- **Dialogs:** New, Edit and Duplicate template: Name, Task, the default of each parameter, Agent with its logo, Mode
+  as a segmented control with its line, Model and Effort. Schedule: Repeats (Daily, Weekly, Monthly, Cron) as a
+  segmented control, days as checkboxes, a time and a time zone, the rule it saves and, once saved, the next launch in
+  your own time; **Unschedule** beside **Schedule**. Delete is an alert.
+- **Empty:** "No templates yet", one line, **New template**.
+- **Phone:** the same search and filter over the templates as rows; a template opens as its own page with
+  **Templates** to go back.
 
 ## Members
 

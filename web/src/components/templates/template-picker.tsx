@@ -119,7 +119,7 @@ export function TemplatePicker({
                 </div>
                 <p className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
                   <AgentGlyph agent={selected.harness} />
-                  <span className="truncate">{names[selected.harness] ?? selected.harness} · {selected.model || 'agent default'}{selected.effort && ` · ${selected.effort}`}</span>
+                  <span className="truncate">{names[selected.harness] ?? selected.harness} / {selected.model || 'Agent default'}{selected.effort && ` / ${selected.effort}`}</span>
                 </p>
               </div>
               <PromptFill
@@ -133,7 +133,7 @@ export function TemplatePicker({
           </div>
         )}
       </div>
-      {selected && primary && (!phone || detail) && <PromptFooter template={selected} typed={typed} hint={hint} primary={primary} className="px-3" />}
+      {selected && primary && (!phone || detail) && <PromptFooter template={selected} typed={typed} hint={hint} primary={primary} className="border-t border-seam bg-chrome px-3" />}
     </div>
   )
 }
