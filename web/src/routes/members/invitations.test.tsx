@@ -126,6 +126,7 @@ describe('invitations', () => {
 
     const list = within((await section()).getByRole('list', { name: 'Open invitations' }))
     expect(list.getByText('@octocat').closest('li')!.textContent).toContain('expires in 7 days / invited by youCollaboratormain-repo')
+    expect(list.getByText('main-repo').className).not.toContain('truncate')
     expect(list.getByText('dev@example.com').closest('li')!.textContent).toContain('expires in 7 days / invited by BobViewer')
     expect(list.getByText('old@example.com on google')).toBeDefined()
     expect(list.getByText(/^Links to Bob/)).toBeDefined()
@@ -204,6 +205,14 @@ describe('invitations', () => {
 
     expect(await screen.findByRole('dialog', { name: 'new@example.com is invited' })).toBeDefined()
     expect(client.memberInvitationCreate).toHaveBeenCalledWith({ email: 'new@example.com', role: 'viewer' })
+  })
+
+  it('opens with focus in the username field, so typing at once fills it', async () => {
+    seed()
+    render(<MembersRoute params={{}} client={fakeApi()} />)
+    const dialog = await inviteDialog()
+
+    await waitFor(() => expect(document.activeElement).toBe(dialog.getByLabelText('GitHub username')))
   })
 
   it('moves focus to the email field when switching to invite by email, and back', async () => {
