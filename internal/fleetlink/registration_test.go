@@ -185,8 +185,12 @@ func TestADeniedReportWaitsBeforeTheNext(t *testing.T) {
 	// The machine passes its checks meanwhile: its state changes from
 	// testing to ready, and that is not reported before the wait is over.
 	time.Sleep(500 * time.Millisecond)
-	if seen := f.seen(); len(seen) != 1 || seen[0].State != fleet.StateTesting {
-		t.Fatalf("the service received %d reports after it denied the first, want that one only: %+v", len(seen), seen)
+	var states []string
+	for _, r := range f.seen() {
+		states = append(states, r.State)
+	}
+	if len(states) != 1 || states[0] != fleet.StateTesting {
+		t.Fatalf("the service received %d reports (%s) after it denied the first, want that one only", len(states), strings.Join(states, ", "))
 	}
 }
 
