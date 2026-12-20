@@ -428,8 +428,8 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
             <span className="hidden @sm/head:inline">Shell</span>
           </Button>
           {shells.atLimit && (
-            // The disabled + Shell says why in its tooltip; the head keeps its room for the tabs.
-            <span role="status" className="sr-only">
+            // The disabled + Shell says why in its tooltip, which a tap never opens, so a touch screen shows the words.
+            <span role="status" className="sr-only coarse:not-sr-only coarse:shrink-0 coarse:px-1 coarse:text-ui-sm coarse:text-muted">
               At most {maxOwnShells} shells{dock.terminals.some(agentStarted) && ' besides the agent’s'}
             </span>
           )}
