@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"net/netip"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -46,6 +47,10 @@ func (h helperVMs) LinkHelperSockets(host domain.RunID, links map[uint32]string)
 
 func (h helperVMs) UnlinkHelperSockets(host domain.RunID, ports []uint32) {
 	h.vms.UnlinkHelperSockets(host, ports)
+}
+
+func (h helperVMs) HelperAddress(ctx context.Context, host, run domain.RunID) (netip.Addr, error) {
+	return h.vms.HelperAddress(ctx, host, run)
 }
 
 func (h helperVMs) HelperID(host domain.RunID, ref guest.HelperRef) runtime.ID {

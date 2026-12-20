@@ -202,6 +202,9 @@ func (r *Runtime) ForgetHelper(id runtime.ID) {
 	if err := r.vms.setHelperEnv(context.Background(), place, nil, nil, true); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 		slog.Warn("vm runtime: forget a helper's environment", "vm", place.key, "helper", place.helper.Run, "error", err)
 	}
+	if err := r.vms.forgetHelperAddr(context.Background(), place); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+		slog.Warn("vm runtime: forget a helper's address", "vm", place.key, "helper", place.helper.Run, "error", err)
+	}
 }
 
 // HostFrozen reports whether the record of host's VM reads its session as

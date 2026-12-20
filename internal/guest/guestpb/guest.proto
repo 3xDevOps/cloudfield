@@ -452,6 +452,11 @@ message StartHelperRequest {
   // keeper listens there. PID 1 makes one the VM lacks with that owner and
   // mode.
   repeated string root_private = 13;
+  // address, when set, is the IPv4 address every packet of the helper
+  // leaves the VM under, which the host routes to this VM. Without it the
+  // helper's packets leave under the VM's own. A repeat names the same
+  // one. A guest older than the field takes it as not set.
+  string address = 14;
 }
 
 // HelperLoopback makes the guest listen on 127.0.0.1:port inside the

@@ -179,8 +179,13 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	if err = hr.LinkHelperSockets(sb.host, links); err != nil {
 		return fail("link the helper's sockets", err)
 	}
+	address, err := hr.HelperAddress(ctx, sb.host, run.ID)
+	if err != nil {
+		return fail("give the helper an address", err)
+	}
 	tree := string(run.ID)
 	err = g.StartHelper(ctx, guest.HelperSpec{
+		Address: address,
 		Ref:     ref,
 		Trees:   []guest.HelperTree{{Key: tree, ParentKey: string(sb.host), Commit: run.BaseCommit, Branch: run.Branch}},
 		Sockets: sockets, Files: files,

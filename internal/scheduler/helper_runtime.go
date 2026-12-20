@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"net/netip"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -39,6 +40,11 @@ type HelperRuntime interface {
 	// socket links names, until UnlinkHelperSockets or the VM's next boot.
 	LinkHelperSockets(host domain.RunID, links map[uint32]string) error
 	UnlinkHelperSockets(host domain.RunID, ports []uint32)
+	// HelperAddress is the address the packets of the helper run leave
+	// host's VM under, which the egress proxy counts as run's, until
+	// ForgetHelper. It is the zero address where they leave under the
+	// VM's own.
+	HelperAddress(ctx context.Context, host, run domain.RunID) (netip.Addr, error)
 	// HelperID is the runtime ID of the helper ref beside host's session:
 	// commands the scheduler starts under it run in the helper, and a call
 	// that is not made for helpers finds no sandbox by it.
