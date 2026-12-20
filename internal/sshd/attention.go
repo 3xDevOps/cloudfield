@@ -689,7 +689,7 @@ var attentionRows = []attentionRow{
 		background: true,
 		completed:  true,
 		holds: func(r *attentionRun, _ attentionViewer) bool {
-			return r.run.Review == domain.ReviewReady && r.run.AwaitsReview(false) && !(r.live() && r.ending)
+			return r.run.Review == domain.ReviewReady && r.run.AwaitsReview(false) && (!r.live() || !r.ending)
 		},
 		resolvers: owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
