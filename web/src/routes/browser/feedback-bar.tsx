@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, MessageSquare, X } from '@/components/icons'
+import { Check, CircleX, MessageSquare, X } from '@/components/icons'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -89,7 +89,7 @@ export function FeedbackBar({ run, agent, agentName }: { run: RunRecord; agent: 
     }
   }
 
-  const bar = 'flex min-h-8 min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-seam bg-chrome px-3 py-0.5 text-ui-sm'
+  const bar = 'flex min-h-10 min-w-0 shrink-0 animate-fade-in flex-wrap items-center gap-x-2 gap-y-1 border-b border-seam py-1.5 pr-1.5 pl-3 text-ui-sm motion-reduce:animate-none'
   if (confirmed === 0) {
     if (!sent) return null
     const { text, tone } = receipt(delivered ?? sent.message, sent.what, agentName)
@@ -116,13 +116,18 @@ export function FeedbackBar({ run, agent, agentName }: { run: RunRecord; agent: 
         <MessageSquare aria-hidden className="size-3.5 shrink-0 text-muted" />
         <span className="min-w-0 break-words">{what}</span>
       </span>
-      {error && <p role="alert" className="min-w-0 flex-1 basis-40 break-words text-state-failed">{error}</p>}
+      {error && (
+        <p role="alert" className="flex min-w-0 flex-1 basis-40 items-start gap-1.5 break-words text-state-failed">
+          <CircleX aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span className="min-w-0">{error}</span>
+        </p>
+      )}
       {agentSend.note && <p className="min-w-0 flex-1 basis-40 text-muted">{agentSend.note}</p>}
       <span className="ml-auto flex shrink-0 items-center gap-1">
         <Button variant="ghost" size="sm" disabled={Boolean(sending)} onClick={() => setDiscarding(true)}>
           Discard
         </Button>
-        <Button size="sm" disabled={Boolean(sending) || agentSend.blocked !== null} onClick={() => agentSend.dispatch(() => void deliver())}>
+        <Button size="sm" busy={Boolean(sending)} disabled={!sending && agentSend.blocked !== null} onClick={() => agentSend.dispatch(() => void deliver())}>
           {sending ? 'Sending…' : 'Send to agent'}
         </Button>
       </span>

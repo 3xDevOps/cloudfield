@@ -225,8 +225,9 @@ Turns, tool calls, subagents and subsessions on one time axis: who did what and 
   tooltip.
 - **Workflow:** a subagent that ran a workflow script shows, in its inspector, a stat row (Agents done "3 of 5",
   Running, Failed, Tokens) over a 4px bar of the same shares and one note that workflow agents report a status and a
-  short result; then the agents, grouped by phase in a [step list](surfaces.md#steps), each a ringed box that opens to
-  its prompt, result or error; then the Log and Script folds.
+  short result; then the agents, grouped by phase in a [step list](surfaces.md#steps), each a flat row in a box with a
+  1px `--seam` border (hover `bg-hover`, focus an inset ring, no Open) that opens to its prompt, result or error; then
+  the Log and Script folds.
 - **States:** a skeleton of span rows while connecting; "No turns yet" before the first turn; "Switching to Standard…";
   "Jump to now / 2 new" when scrolled away from the live end; "≥" before figures from partial history. Under 561px the
   names take most of each row, durations move beside them and the slowest span shows a snail.
@@ -235,30 +236,48 @@ Turns, tool calls, subagents and subsessions on one time axis: who did what and 
 
 A browser in the session's sandbox, shared by the agent and people. Minimum 360px wide.
 
-- **Page tabs**, then the panel head as its toolbar: Back, Forward, Reload; the address, its icon saying where the page
-  runs (the server or this computer); the viewport; **Ports** with its count; Annotate, Screenshot, Page log, Browser
-  actions.
-- **Driver row** between toolbar and page: "The agent is driving / Claude Code / since 2:41 PM" with **Take control**. The
-  driver shows by identity: a person's avatar in their colour ring, or the agent in `--state-working`. While someone
-  else drives, the page is inert and ringed. Notices (Starting, Browser paused with the server's reason, Connection
-  lost) sit in this row, never over the page.
-- **Page log** folds to one line under the page; console and network rows tick to send to the agent. **Empty:** "Open a
-  page" with the listening ports. A page smaller than its pane is centred, never enlarged.
+- **The panel head** is its toolbar: Back, Forward, Reload; the address field, a pill whose leading icon says where the
+  page runs (the server or this computer), with the viewport (Fit, Desktop, Tablet, Phone) as a chip at its end and a
+  2px line sweeping along its foot while the page loads; **Ports** with its count; Annotate, Screenshot, Console and
+  network (with the count of unseen rows in `--state-failed`), Browser actions. In the desktop app, Desktop | Server
+  browser joins it. While you drive, your avatar with its control ring ends the row ("You are driving").
+- The toolbar's own width decides the folds, a touch control counting half as wide again and Open in my browser and
+  your avatar taking their own room first: under 580px (760px with Desktop | Server browser) the viewport chip and the
+  switch move into Browser actions; under 380px Forward and Console and network do too; under 300px Annotate,
+  Screenshot and Open in my browser do too, and the address shrinks before anything runs under the panel's own buttons. Browser actions always holds New page, Screenshot, Close page… and Reset
+  browser….
+- **Page tabs**, from two pages, sit under the head as chips: the page's title, a spinner while it loads, the unread
+  stroke on a page opened since you looked, Close on the current tab and **+** for New page.
+- **Driver row** under the head while someone else drives: their identity (a person's avatar with its control ring, the
+  agent's logo or the Assistant's mark in `--state-working`), "The agent is driving", then **Take control** and, for
+  your own Assistant, **Stop steps**. The page is ringed in the driver's colour. Notices sit in a row under it, an info
+  icon or a red `CircleX` first, never over the page; the page scales down a little beside one rather than resizing.
+- **Console and network** opens as a strip under the page; its rows tick to send them to the agent. **Empty:** "Open a
+  page" with the listening ports in a card. Before a page: Checking, Starting, Browser paused, Browser connection lost
+  and Browser unavailable, each with its own tile and the server's reason. A page smaller than its pane is centred,
+  never enlarged.
 
 ### Terminal
 
 The agent's terminal and the session's shells. Minimum 340px wide.
 
-- **The panel head** is its one toolbar: tabs as chips (agent logo on agent-started shells, `+ Shell`); Find, Copy,
-  Paste, Upload image, text size and the tools menu; then who controls it, by identity (a person's avatar in their
-  colour ring, or the agent in `--state-working`): "You control" with **Release**, or "Bob Tran controls" with **Request
-  control** ([motion.md](motion.md#control-bar)). xterm draws the terminal; only its chrome follows this system.
-- Find ("3 of 7") and the history reader's "Back to live" float over the output: nothing ever resizes the grid.
-- **States** in the strip: Reconnecting, Offline, Sandbox starting, Closing / read-only. An Enhanced session has no
-  agent tab: "No agent terminal" with Open shell.
-- **Environment**, your own long-lived sandbox, is a page on the same terminal: Running badge, Stop…, **Save
-  environment** (ink), a menu with Forward port and Reset to standard; a side column says what new sessions get, which
-  agents are signed in and which ports are forwarded. Stop is off while a save runs.
+- **The panel head** is its one toolbar: tabs as chips (agent logo on the Agent tab and on agent-started shells,
+  `+ Shell`); Find, Copy selection, Paste, Upload image and the text size, then **Terminal tools** with every one
+  of them; then who controls it, by identity (a person's avatar with its control ring, or the agent's logo in
+  `--state-working`): "You control" with **Release**, or "Bob Tran controls" with **Request control**
+  ([motion.md](motion.md#control-bar)). Short of room, Upload, Paste, Copy and the size fold into the menu in that
+  order, "You control" keeps its avatar only, `+ Shell` its icon, then Find folds too; the tabs scroll sideways with a
+  fade at the hidden edge and keep the chosen one in view. xterm draws the terminal; only its chrome follows this system.
+- Find floats at the top right of the output, and "No matches" turns red; reading recorded output shows **Back to
+  live** `End` at its foot. Nothing ever resizes the grid. A wait is one pill on the terminal's fill: Starting the
+  session's sandbox, Loading the latest state, Restoring terminal history.
+- **States** in the head: Reconnecting (a spinner), Offline (`WifiOff`, red), Sandbox starting (the Starting mark),
+  Closing / read-only (a lock). An Enhanced session has no agent tab: "No agent terminal" with Open shell.
+- **Environment**, your own long-lived sandbox, is a page on the same terminal frame: its head holds Running (or
+  Stopped) with "started 12m ago", **Stop…**, **Save environment** (ink) and a menu with Forward port and Reset to
+  standard. The tab chips (`main` and up to six) and the terminal's tools share one head. A side column, from 896px of
+  page, says what new sessions get. Stop is off while a save runs. On a phone the actions take a row of their own
+  under the tabs, and Running or Stopped leads the line under that.
 
 ### Files
 

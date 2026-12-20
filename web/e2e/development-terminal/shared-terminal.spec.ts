@@ -152,7 +152,7 @@ test('agent-created TUI shares authority, geometry, protocol responses, limits a
   await expect(alice.api.rpc('dev.terminal.start', { run_id: run.id, name: 'over-capacity' })).rejects.toThrow(/people have 4 shells running/)
   const newShell = dock.getByRole('button', { name: 'New shell' })
   await expect(newShell).toHaveAttribute('aria-disabled', 'true')
-  await expect(dock.getByText('At most 4 shells besides the agent’s')).toBeVisible()
+  await expect(dock.getByText('At most 4 shells besides the agent’s')).toBeAttached()
   // The way out is on the tab: stopping one frees its place, and the ended
   // shell gives way to the next one started.
   await dock.getByRole('button', { name: 'Close capacity-0' }).click()

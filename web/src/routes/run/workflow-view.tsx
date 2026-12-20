@@ -67,7 +67,7 @@ function AgentRow({ runID, foldKey, row, live }: { runID: string; foldKey: strin
     row.tokens && `${usageFormat.format(row.tokens)} tokens`,
   ].filter(Boolean).join(' / ')
   return (
-    <li className="overflow-hidden rounded-control ring-1 ring-seam ring-inset">
+    <li className="overflow-hidden rounded-control border border-seam">
       <AgentCard
         dot={<StatusMark tone={tone} mark={mark} />}
         label={row.label}

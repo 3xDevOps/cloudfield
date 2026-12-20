@@ -4745,17 +4745,6 @@ and below 30rem **Multiplayer** keeps only its icon. The controller summary
 truncates at 12rem instead of wrapping. Offline or
 failed presence reads mark the retained roster **(last known)**. Control and
 presence failures stay beside the action rather than inside a closed composer.
-With a mouse or touch pointer on the multiplayer strip, `useDotFade`
-(`routes/run/dot-fade.ts`) swaps the strip's dot texture for SVG copies of
-it and springs each dot away from the pointer. Pointer speed adds a
-two-branch V wake, and a click or tap swells the nearby dots under a spreading
-ring. The clear bars behind text damp motion to 25%. The effect is decoration,
-so the strip is not a tab stop and takes no keys. The hook listens on the strip
-alone: a touch's implicit capture keeps a drag's moves there, and `touch-pan-y` keeps a horizontal touch drag from turning into
-a pan. Events only record the pointer; each animation frame measures the strip
-and its clear bars once, moves the dots, and rewrites only those not at rest.
-When every dot is back at rest the SVG is removed and the static texture
-returns. With reduced motion the strip keeps the static texture.
 
 ACP control uses the same server-timed request, seven-second holder dialog,
 cancellation and server acknowledgement as Standard sessions. Streaming updates
@@ -4765,29 +4754,21 @@ on any state but live. Explicit control choices and revocations stop
 automatic acquisition for the open stream; release carries the current lease
 generation. Takeover denials belong to the requester, not the holder.
 
-`MultiplayerControls` renders `ControlMatrix` as the strip's background,
-and `TerminalPane` renders it behind the agent terminal's toolbar. The
-component is a neutral dot layer, one `radial-gradient` tile, under a
-colored copy of the same dots. While the strip's dots move, `useDotFade`
-removes these backgrounds and draws each layer's dots as an SVG inside the
-same element, red hold copy included, so the clipping, masks, colors and paint
-order below apply unchanged.
-The bars give each group of text and buttons `.control-matrix-clear`, a 90%
-`--chrome` fill with a blurred shadow of the same colour that hides the dots
-under the group and fades them back in around it. A rule on the matrix's
-siblings turns `text-muted` on the bar to `--text`. The copy is clipped from the
-left by `--control-reach`, a registered `@property` number (1 empty, 0 full),
-so it is revealed from the right edge, where the control button sits. The
+`MultiplayerControls` renders `ControlLight` (`components/control-light.tsx`)
+as the strip's background, and `TerminalPane` renders it behind the agent
+terminal's toolbar. The light is a tint, not a texture: the control colour
+fading from `--tone-soft` at the bar's right end to `--tone-wash`, and it
+does not answer the pointer. A rule on the light's siblings turns
+`text-muted` on the bar to `--text`. The tint is clipped from the left by
+`--control-reach`, a registered `@property` number (1 empty, 0 full), so it
+is revealed from the right edge, where the control button sits. The
 acquisition, release and takeover animations drive `--control-reach` and
-`color` on the colored layer. Its opacity is a separate animation: 70%
-while the dots move or a hold is under way, then half once acquisition
-settles. Behind the terminal toolbar it then breathes on an infinite 8-second
-loop; on the multiplayer strip, whose dots answer the pointer, it holds still.
-During a hold `--control-hold` moves a 4rem gradient mask that fades the
-`--control-light` dots out and a red copy in. In
+`color`; once acquisition settles the light holds still. During a hold
+`--control-hold` moves a 4rem gradient mask that fades the `--control-light`
+tint out and a red copy in. In
 Enhanced sessions its appearance follows the acknowledged ACP lease, not the
 unused agent terminal's history or connection state, and it shows on every
-view that shows the strip; a desktop tile draws no matrix for an Enhanced
+view that shows the strip; a desktop tile draws no light for an Enhanced
 session. Voluntary release retracts it; takeover
 feedback requires an explicit revocation matching the held session and
 generation. Disconnects, permission loss and other fencing return it to
@@ -5968,9 +5949,10 @@ which has no turns or timed tool calls.
 ### Terminal view
 
 `TerminalView` (`terminal-view.tsx`) stacks the agent's `TerminalPane` and
-the selected shell under one toolbar, a 32px strip (44px on touch): the
-terminal tabs (**Agent**, then each shell; one menu under 768px), **+ Shell**,
-the **Tools** menu, and on the right the presence summary with
+the selected shell under one toolbar, the panel head in the workbench or a
+34px strip of its own (52px on touch): the terminal tabs as chips in a
+`FadeStrip` (**Agent**, then each shell; one menu under 768px), **+ Shell**,
+**Find**, the **Terminal tools** menu, and on the right the presence summary with
 `ControlButton` ([Multiplayer controls](#multiplayer-controls)) and the connection word only
 while a live session's attach is not live. On a desktop, a terminal this tab
 does not control is drawn scaled: at the text size that fits its
@@ -5978,8 +5960,8 @@ controller's grid into the pane's width, scrolling when it is taller. The
 size stops at 70% of the chosen one; a wider grid scrolls sideways. Its
 presence moves to a line under the terminal that names the controller beside
 the control button: **Request control** while someone controls, **Take
-control** once nobody does. The toolbar keeps the dot matrix only while this
-tab controls. The attach still asks the server for the grid the pane holds at
+control** once nobody does. The toolbar keeps the control light only while
+this tab controls. The attach still asks the server for the grid the pane holds at
 the chosen text size, so taking control and a lone watcher get a terminal
 that fits. Tile focus changes nothing about a terminal: a focus click sends
 no resize and no reattach. A finished session reads "Container
@@ -6052,12 +6034,12 @@ releases it afterwards; `StopShellDialog` asks first when someone else holds
 it. A member without steer permission gets "You can view this session but not
 open a shell in it" in place of the terminal.
 
-`TerminalTools` in `src/components/terminal-pane.tsx` is the **Tools** menu
-(named "Terminal tools"): **Find** (**Find in recorded output** while
+`TerminalTools` in `src/components/terminal-pane.tsx` is the **Terminal
+tools** menu (a sliders icon): **Find** (**Find in recorded output** while
 reading history), the text size with **Smaller text**, **Larger text** and
 **Reset text size**, **Copy selection**, **Copy screen**, **Paste**,
-**Upload image…** and, on a session, **Captures…**. On `phoneScreen` the
-trigger is icon-only so the toolbar fits 360px, and, except while reading recorded history (drawn at the
+**Upload image…** and, on a session, **Captures…**. On `phoneScreen`, except
+while reading recorded history (drawn at the
 chosen size), the size items follow `useTextSizeStepper` (below), with
 **Fit to width** in place of the reset. It is one menu at every
 width; on a phone a menu longer than six items opens as a bottom sheet.
@@ -6270,11 +6252,11 @@ oscillate. 80 columns fit a 360px screen at about 7px. The fitted size is
 not stored: the store keeps `terminalFitWidth` (persisted, default on) beside
 `terminalFontSize`, and `setTerminalFontSize` turns fitting off.
 `useTextSizeStepper` (`terminal-keys.tsx`) backs the sheet's bottom row -
-**A−**, the drawn size with **Fit**, **A+** - and the phone's Tools menu: a
+**A−**, the drawn size with **Fit**, **A+** - and the phone's Terminal tools menu: a
 step is one whole pixel from the drawn size, and a step down to the fitted
 size or below the 8px zoom minimum returns to fitting, so **A−** is disabled
-while fitted. Only a phone shows the stepper; a tablet keeps the Tools
-items. A two-finger pinch on the host draws the size live in 0.5px steps;
+while fitted. Only a phone shows the stepper; a tablet keeps the Terminal
+tools items. A two-finger pinch on the host draws the size live in 0.5px steps;
 on release it returns to fitting when it ends at or below the size fitting
 would draw or below 8px, and otherwise stores the size rounded to a whole
 pixel.
@@ -6346,8 +6328,8 @@ and the Environment keep native xterm scrollback.
   other tab controls", with "(last known)" while the status is stale) and
   **Take control**, or **Request control** while someone else controls
   ([Multiplayer controls](#multiplayer-controls)). Live, acknowledged local
-  control reads "You control" with a secondary **Release**, plus `--control-light`
-  dots behind the terminal toolbar while input is writable
+  control reads "You control" with a secondary **Release**, plus the
+  `--control-light` tint behind the terminal toolbar while input is writable
   ([Control bar](design-system/motion.md#control-bar)). They
   never change layout, and return to neutral during replay or history
   reading and after release, mirroring, disconnect or a refused write. Starting sessions keep their spinner;
@@ -6984,26 +6966,30 @@ error the same way:
 dev.browser.status: scheduler: the session has no live environment: the session is provisioning
 ```
 
-**One row of chrome** (`index.tsx`), a `toolbar` named "Browser":
+**One row of chrome** (`index.tsx`), a `toolbar` named "Browser", in the
+panel head in the workbench. The toolbar's own width, measured, decides what
+folds into **Browser actions**, with touch controls counted half as wide again
+and **Open in my browser** and your avatar taking their own room first:
 
 - **Back**, **Forward** and **Reload**, icon buttons whose tooltips carry
   their shortcuts. Reload is a spinner while a navigation this tab started is
-  in flight. In a pane narrower than 480px, Forward is the first item of
+  in flight. In a toolbar narrower than 380px, Forward is the first item of
   **Browser actions** after the Viewport choices, and keeps its shortcut.
 - The **Address** field (`address-bar.tsx`).
 - **Ports** (`ports.tsx`): how many ports the session is listening on, with their
   list behind it.
 - **Keyboard**, on a coarse pointer only: it opens the phone's keyboard for
   the page, which a tap on the page deliberately does not.
-- **Annotate**, a toggle; see Annotate below. A phone's row has no room for
-  one more button, so there Annotate starts from **Browser actions**, and
+- **Annotate**, a toggle; see Annotate below. Under 300px it starts from
+  **Browser actions**, with **Screenshot** and **Open in my browser**, and
   while it is on its toggle takes the place of **Keyboard**.
 - **Console and network**, a toggle that counts the rows not yet seen; see
-  Console and network below. In a pane narrower than 480px it is in **Browser
+  Console and network below. In a toolbar narrower than 380px it is in **Browser
   actions**, and that button carries a short red stroke instead of the count.
-- **Viewport**, a menu: **Fit the pane**, **Desktop** 1280 × 800, **Tablet**
-  820 × 1180, **Phone** 390 × 844. In a pane narrower than 480px the same
-  choices head the **Browser actions** menu instead.
+- **Viewport**, a chip at the address field's end that opens a menu: **Fit the
+  pane**, **Desktop** 1280 × 800, **Tablet** 820 × 1180, **Phone** 390 × 844.
+  In a toolbar narrower than 580px (760px with Desktop | Server browser) the
+  same choices head the **Browser actions** menu instead.
 - **Browser actions**: **New page**, **Screenshot**, **Release control**
   while this tab drives, **Close page…** and **Reset browser…**.
 - Who is driving, when it is not nobody; see Control below.
@@ -7085,11 +7071,12 @@ while the Browser is what its user is working in:
   the lease without asking and then acts, so the first click lands on the
   page. A click beside a page that does not fill the pane takes it too. There
   is no **Take control** button.
-- This tab driving: a pointer mark in the toolbar, **You are driving** beside
-  it in a wide pane, and **Release control** in **Browser actions**.
-- Someone else driving: the toolbar names them ("The agent is driving", "Pat
-  is driving", "You are driving in another tab") beside one **Take over**
-  button, which displaces exactly the lease it shows. Until then every action
+- This tab driving: your avatar with its control ring ends the toolbar,
+  **You are driving** beside it in a wide head, and **Release control** in
+  **Browser actions**.
+- Someone else driving: the driver row under the head names them ("The agent
+  is driving", "Pat is driving", "You are driving in another tab") beside one
+  **Take control** button, which displaces exactly the lease it shows. Until then every action
   here does nothing but say who is driving.
 - The user goes elsewhere: the tab releases its lease, so the agent or a
   teammate can drive. Elsewhere is the window losing focus or being hidden,
@@ -7742,7 +7729,7 @@ opener.
 
 ### Captures
 
-**Captures…** in More (and in the terminal's **Tools** menu) opens
+**Captures…** in More (and in the terminal's **Terminal tools** menu) opens
 `routes/run/captures.tsx`, a dialog titled **Captures** (a bottom sheet on
 phones, positioned against the viewport so the session view's scroll containers
 cannot clip it). Captures record what was seen, not that it was verified. The
@@ -9606,8 +9593,8 @@ at all. A member on their own saved image is offered the install-and-save that
 keeps it first, and told that `cloudfield env reset` removes it. A member on the
 server's standard image is told an admin runs the command, or just to reopen
 the terminal when the image has already moved without them. Every remedy the
-copy names is reachable from the dock right below: **Save environment**, or
-**Environment actions** for **Reset to standard…** and **Stop environment…**.
+copy names is reachable from the dock right below: **Save environment**,
+**Stop…**, or **Reset to standard…** in **Environment actions**.
 **Check again** re-runs the probe, because none of those three restarts the
 container by itself.
 

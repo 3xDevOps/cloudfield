@@ -28,6 +28,7 @@ import { useReducedMotion } from '@/lib/hooks'
 import { keyboardBusy } from '@/lib/keys'
 import { play } from '@/lib/motion'
 import { cn } from '@/lib/utils'
+import { HeadSlotProvider, useAttach, useHeadSlot } from '@/components/ui/head-tools'
 
 export interface BenchPanel {
   id: string
@@ -48,6 +49,8 @@ export interface BenchPanel {
   own?: boolean
   /** The shortcut that opens and closes it, for its chip's tooltip. */
   keys?: string
+  /** Its tool's toolbar fills the header, in place of the name. */
+  tools?: boolean
 }
 
 export interface BenchConfig {
@@ -320,7 +323,7 @@ export function useWorkbench(config: BenchConfig) {
   }
   useLayoutEffect(follow, [drag, drop])
   const startMove = (id: string, adding: boolean) => (event: ReactPointerEvent<HTMLElement>) => {
-    if (event.button !== 0 || event.pointerType === 'touch' || big || !geo || (!adding && (event.target as Element).closest('button'))) return
+    if (event.button !== 0 || event.pointerType === 'touch' || big || !geo || (!adding && (event.target as Element).closest('button, a, input, [role=tab], [role=listbox]'))) return
     const [x0, y0] = [event.clientX, event.clientY]
     const pressed = event.currentTarget.getBoundingClientRect()
     const root = area.current!
@@ -448,8 +451,9 @@ function MoveMenu({ bench, id }: { bench: Bench; id: string }) {
   )
 }
 
-function PanelHead({ bench, panel, folded }: { bench: Bench; panel: BenchPanel; folded: boolean }) {
+function PanelHead({ bench, panel, folded, slot }: { bench: Bench; panel: BenchPanel; folded: boolean; slot: HTMLElement | null }) {
   const big = bench.big === panel.id
+  const tools = useAttach(slot)
   return (
     <div
       data-bench-head=""
@@ -465,7 +469,7 @@ function PanelHead({ bench, panel, folded }: { bench: Bench; panel: BenchPanel; 
         <panel.Icon aria-hidden className={cn(!big && 'group-hover/head:opacity-0')} />
         <GripVertical aria-hidden className={cn('opacity-0', !big && 'group-hover/head:opacity-100')} />
       </span>
-      <span className="min-w-0 flex-1 truncate text-ui font-medium">{panel.label}</span>
+      {panel.tools && !folded ? <div ref={tools} className="contents" /> : <span className="min-w-0 flex-1 truncate text-ui font-medium">{panel.label}</span>}
       {folded ? (
         <Button variant="ghost" size="header" className="text-ui-sm font-normal" onClick={() => bench.keep(panel.id, 'expand', () => bench.bump(panel.id))}>
           Show
@@ -506,6 +510,22 @@ function PanelHead({ bench, panel, folded }: { bench: Bench; panel: BenchPanel; 
         </Button>
       )}
     </div>
+  )
+}
+
+/** A panel's header and body; a panel with `tools` lends its header to the toolbar its body draws. */
+function PanelContent({ bench, panel, folded, children }: { bench: Bench; panel: BenchPanel; folded: boolean; children: ReactNode }) {
+  const slot = useHeadSlot()
+  const body = (
+    <div data-bench-body="" hidden={folded} className="relative h-[calc(var(--bh,100%)-var(--panel-head-height))] w-[var(--bw,100%)] flex-none">
+      {children}
+    </div>
+  )
+  return (
+    <>
+      <PanelHead bench={bench} panel={panel} folded={folded} slot={panel.tools ? slot : null} />
+      {panel.tools && slot ? <HeadSlotProvider value={{ node: slot, grab: bench.startMove(panel.id, false) }}>{body}</HeadSlotProvider> : body}
+    </>
   )
 }
 
@@ -594,10 +614,7 @@ export function BenchArea({ bench, chat, body, bare = false }: { bench: Bench; c
                 flash === id && 'ring-[1.5px] ring-accent',
               )}
             >
-              <PanelHead bench={bench} panel={panel} folded={folded} />
-              <div data-bench-body="" hidden={folded} className="relative h-[calc(var(--bh,100%)-var(--panel-head-height))] w-[var(--bw,100%)] flex-none">
-                {body(id)}
-              </div>
+              <PanelContent bench={bench} panel={panel} folded={folded}>{body(id)}</PanelContent>
             </Card>
           </div>
         )

@@ -269,6 +269,7 @@ export function AgentCard({
   onOpen: () => void
 }) {
   const progressID = useId()
+  const fold = expanded !== undefined
   return (
     <button
       type="button"
@@ -279,7 +280,14 @@ export function AgentCard({
       aria-expanded={expanded}
       onClick={onOpen}
       // Chromium 130, in the desktop app's Electron 33, gives a button align-items: flex-start: each line would take its text's width and never truncate.
-      className={cn(focusRing, 'flex min-h-12 w-full min-w-0 flex-col items-stretch justify-center gap-0.5 rounded-card bg-canvas px-3 py-1.5 text-left text-ui-sm shadow-card transition-shadow duration-hover ease-hover hover:shadow-card-hover motion-reduce:transition-none coarse:min-h-14', current && 'bg-selection')}
+      // A fold row sits in its own clipped box, so it keeps its focus ring and hover inside its edges.
+      className={cn(
+        'flex min-h-12 w-full min-w-0 flex-col items-stretch justify-center gap-0.5 px-3 py-1.5 text-left text-ui-sm coarse:min-h-14',
+        fold
+          ? cn(focusRingInset, 'rounded-control hover:bg-hover')
+          : cn(focusRing, 'rounded-card bg-canvas shadow-card transition-shadow duration-hover ease-hover hover:shadow-card-hover motion-reduce:transition-none'),
+        current && 'bg-selection',
+      )}
     >
       <span className="flex min-w-0 items-center gap-2">
         {dot}
@@ -287,7 +295,7 @@ export function AgentCard({
         {type && <span className="hidden shrink-0 text-muted sm:inline">{type}</span>}
         <span className="ml-auto flex shrink-0 items-center gap-2 text-muted tabular-nums">
           {meta}
-          {expanded === undefined && <span className="text-text">Open</span>}
+          {!fold && <span className="text-text">Open</span>}
         </span>
       </span>
       <span id={progressID} className="min-w-0 truncate pl-5.5 text-muted">{progress}</span>
