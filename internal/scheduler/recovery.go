@@ -801,6 +801,9 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 		s.recoverUnstarted(ctx, r)
 		return
 	}
+	// The session's own sandbox started its agent: it has the files kept of
+	// its conversation, which a later sandbox must not go back to.
+	s.dropKeptConversation(r.ID)
 	// A move to another account the previous process did not finish. With
 	// the move's own container, the run is on the new account and an
 	// Enhanced session gets the continuation it is owed. With the old container on a row already

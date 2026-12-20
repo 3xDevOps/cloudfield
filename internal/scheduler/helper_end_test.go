@@ -39,6 +39,15 @@ type fakeHelperGuest struct {
 	started  []guest.HelperSpec
 	// noKeepers is a guest from before helpers had root's directories.
 	noKeepers bool
+	// conversation is what a read of the helper's layer sends: a path
+	// starts a file, an empty one carries more of it. asked are the
+	// patterns of the last read.
+	conversation []sentFile
+	asked        []string
+	// wrote is what WriteHomeFiles got, by home and path, and held the
+	// files it answers the home held already.
+	wrote map[string]string
+	held  []string
 }
 
 func (f *fakeHelperGuest) did(ctx context.Context, call string) error {
@@ -373,4 +382,44 @@ func TestAFailedStartLeavesNoStartingSlot(t *testing.T) {
 	if c.slots.state != store.HelperEnding {
 		t.Fatalf("slot of a start that failed and could not be quiesced = %s, want ending", c.slots.state)
 	}
+}
+
+type sentFile struct{ path, data string }
+
+func (f *fakeHelperGuest) ReadHelperConversation(ctx context.Context, _ guest.HelperRef, patterns []string, take func(string, []byte) error) error {
+	if err := f.needsQuiesce("read"); err != nil {
+		return err
+	}
+	if err := f.did(ctx, "read"); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.asked = patterns
+	files := slices.Clone(f.conversation)
+	f.mu.Unlock()
+	for _, file := range files {
+		if err := take(file.path, []byte(file.data)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (f *fakeHelperGuest) WriteHomeFiles(ctx context.Context, home string, files func(func(string, []byte) error) error) (written, kept []string, err error) {
+	if err = f.did(ctx, "write"); err != nil {
+		return nil, nil, err
+	}
+	got := map[string]string{}
+	var name string
+	err = files(func(path string, data []byte) error {
+		if path != "" {
+			name = home + "/" + path
+			written = append(written, path)
+		}
+		got[name] += string(data)
+		return nil
+	})
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.wrote = got
+	return written, f.held, err
 }

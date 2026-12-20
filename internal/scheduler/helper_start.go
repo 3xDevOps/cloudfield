@@ -235,7 +235,7 @@ const helperCommitScript = `git add -A && { git diff --cached --quiet || git com
 // endHelper ends run's helper without saving anything of it: what the
 // session's checkout cannot take is left behind.
 func (s *Scheduler) endHelper(ctx context.Context, run domain.RunID) error {
-	_, _, err := s.endHelperWhere(ctx, run, "", false, false, false)
+	_, _, err := s.endHelperWhere(ctx, run, "", false, false, false, nil)
 	return err
 }
 
@@ -252,7 +252,7 @@ func (s *Scheduler) endHelper(ctx context.Context, run domain.RunID) error {
 // tries have run out, and only then is what cannot be saved left behind.
 // With first the parked commit is published before anything of the helper
 // is removed, and a publish that fails ends the call.
-func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit string, lost, spent, first bool) (ended helperEnded, up bool, err error) {
+func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit string, lost, spent, first bool, keep func(context.Context, HelperGuest, guest.HelperRef)) (ended helperEnded, up bool, err error) {
 	slots := s.cfg.HelperSlots
 	slot, err := slots.GetHelperSlot(ctx, run)
 	if errors.Is(err, store.ErrNotFound) || err == nil && slot.State == store.HelperRemoved {
@@ -309,6 +309,7 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 		ender := helperEnder{
 			guest: g, git: git, slots: slots, limits: defaultHelperLimits, now: func() time.Time { return time.Now().UTC() },
 			unlink: func(ports []uint32) { hr.UnlinkHelperSockets(slot.Host, ports) },
+			keep:   keep,
 		}
 		if first {
 			ender.parked = func(ctx context.Context, head string) error {
@@ -490,7 +491,7 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 		if commit != "" && !lost {
 			lift()
 		}
-		ended, up, err := s.endHelperWhere(ctx, slot.Run, commit, lost, intent.unsavedSpent(slot.Run), false)
+		ended, up, err := s.endHelperWhere(ctx, slot.Run, commit, lost, intent.unsavedSpent(slot.Run), false, nil)
 		if helper != nil {
 			helper.lifecycleMu.Unlock()
 		}

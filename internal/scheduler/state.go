@@ -837,6 +837,7 @@ func (s *Scheduler) removeSidecar(run domain.RunID) {
 	}
 	s.releaseCoordination(run)
 	s.removeSandboxFiles(run)
+	s.dropKeptConversation(run)
 }
 
 // removeSandboxFiles removes what the server keeps for run's sandbox alone.

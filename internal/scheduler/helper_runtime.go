@@ -17,6 +17,8 @@ type HelperGuest interface {
 	FreezeHelper(ctx context.Context, ref guest.HelperRef, frozen bool) error
 	QuiesceHelper(ctx context.Context, ref guest.HelperRef) error
 	CopyHelperHome(ctx context.Context, ref guest.HelperRef, discard bool) (guest.HelperCopy, error)
+	ReadHelperConversation(ctx context.Context, ref guest.HelperRef, patterns []string, take func(path string, data []byte) error) error
+	WriteHomeFiles(ctx context.Context, home string, files func(send func(path string, data []byte) error) error) (written, kept []string, err error)
 	RemoveHelper(ctx context.Context, ref guest.HelperRef) error
 }
 

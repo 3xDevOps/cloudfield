@@ -396,7 +396,8 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		if releasing {
 			// The agent kept its conversation in the helper's home, which
 			// was copied into the session's: the next sandbox, the
-			// subsession's own, starts a new one.
+			// subsession's own, starts a new one unless a handoff's move
+			// kept the conversation's files for it.
 			run, err := s.cfg.Store.GetRun(ctx, entry.runID)
 			if err != nil {
 				s.retryEnd(entry, fmt.Errorf("read the subsession whose tree was removed: %w", err))
@@ -405,7 +406,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			s.mu.Lock()
 			session := cmp.Or(run.HarnessSessionID, entry.agentSessionID)
 			s.mu.Unlock()
-			if session != "" {
+			if session != "" && !s.conversationKept(run, session) {
 				if err = s.forgetLost(ctx, entry, run, session, fmt.Sprintf(helperCleanedConversation, entry.helper.host)); err != nil {
 					s.retryEnd(entry, err)
 					return

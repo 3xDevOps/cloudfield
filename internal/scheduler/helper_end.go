@@ -50,6 +50,9 @@ type helperEnder struct {
 	// left before anything of the helper is removed. Its error ends the
 	// call with the helper held still.
 	parked func(ctx context.Context, head string) error
+	// keep, when set, is given the quiesced helper before it is removed,
+	// to read what the caller keeps of it. It cannot stop the end.
+	keep func(ctx context.Context, g HelperGuest, ref guest.HelperRef)
 }
 
 // helperEnded is what the end of a helper left.
@@ -155,6 +158,9 @@ func (e helperEnder) end(ctx context.Context, slot *store.HelperSlot, trees []st
 	ended.Kept, ended.Refused = copied.Kept, copied.Refused
 	if err != nil {
 		return ended, err
+	}
+	if e.keep != nil {
+		e.keep(ctx, e.guest, ref)
 	}
 	if err = e.call(ctx, e.limits.Remove, func(ctx context.Context) error { return e.guest.RemoveHelper(ctx, ref) }); err != nil {
 		return ended, err

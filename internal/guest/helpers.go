@@ -2,7 +2,9 @@ package guest
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
@@ -178,6 +180,62 @@ func (c *Client) CopyHelperHome(ctx context.Context, ref HelperRef, discard bool
 		out.Refused[r.GetPath()] = r.GetReason()
 	}
 	return out, nil
+}
+
+// MaxConversationBytes bounds the files of one conversation that
+// ReadHelperConversation sends and WriteHomeFiles takes.
+const MaxConversationBytes = 64 << 20
+
+// ReadHelperConversation gives take the regular files of a quiesced
+// helper's layer that match patterns, paths relative to the helper's home:
+// a call with a path starts that file, those that follow without one carry
+// more of it. Nothing take got is whole unless the call returns nil.
+func (c *Client) ReadHelperConversation(ctx context.Context, ref HelperRef, patterns []string, take func(path string, data []byte) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream, err := c.api.ReadHelperConversation(ctx, &guestpb.ReadHelperConversationRequest{Helper: ref.proto(), Patterns: patterns})
+	for err == nil {
+		var chunk *guestpb.HomeFileChunk
+		if chunk, err = stream.Recv(); errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err == nil {
+			if takeErr := take(chunk.GetPath(), chunk.GetData()); takeErr != nil {
+				return takeErr
+			}
+		}
+	}
+	return fmt.Errorf("guest: read the conversation of helper %s: %w", ref.Run, err)
+}
+
+// WriteHomeFiles writes the files that files sends, each started by a call
+// with its path relative to home, beneath the directory home of the VM as
+// that directory's owner. It replaces nothing: kept lists the files the
+// home held already. The caller sends it before the session's agent
+// starts. A failed call leaves none of its files.
+func (c *Client) WriteHomeFiles(ctx context.Context, home string, files func(send func(path string, data []byte) error) error) (written, kept []string, err error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream, err := c.api.WriteHomeFiles(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("guest: write files beneath %s: %w", home, err)
+	}
+	first := home
+	err = files(func(path string, data []byte) error {
+		chunk := &guestpb.WriteHomeFilesChunk{Home: first, File: &guestpb.HomeFileChunk{Path: path, Data: data}}
+		first = ""
+		return stream.Send(chunk)
+	})
+	// A send that failed with io.EOF means the call ended; its status
+	// comes with the reply.
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, nil, err
+	}
+	reply, err := stream.CloseAndRecv()
+	if err != nil {
+		return nil, nil, fmt.Errorf("guest: write files beneath %s: %w", home, err)
+	}
+	return reply.GetWritten(), reply.GetKept(), nil
 }
 
 // RemoveHelper ends a quiesced helper and removes what StartHelper made.

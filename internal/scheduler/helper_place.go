@@ -266,7 +266,7 @@ func (s *Scheduler) closeLostPlace(ctx context.Context, slot *store.HelperSlot) 
 	var ended helperEnded
 	var up bool
 	if err == nil {
-		ended, up, err = s.endHelperWhere(ctx, slot.Run, "", false, false, false)
+		ended, up, err = s.endHelperWhere(ctx, slot.Run, "", false, false, false, nil)
 	}
 	if err != nil {
 		slog.Warn("scheduler: recovery: close a subsession's place whose session has ended", "run", slot.Run, "session", slot.Host, "error", err)
