@@ -70,28 +70,28 @@ func (f *fakeHelperGuest) took() string {
 	return list
 }
 
-// askedFor counts the sets the guest was asked to take whose co-author
-// list names who.
-func (f *fakeHelperGuest) askedFor(who string) int {
+// askedForBob counts the sets the guest was asked to take whose co-author
+// list names bob@example.com.
+func (f *fakeHelperGuest) askedForBob() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	n := 0
 	for _, files := range f.setsAsked {
-		if list, _ := coAuthorsIn(files); strings.Contains(list, who) {
+		if list, _ := coAuthorsIn(files); strings.Contains(list, "bob@example.com") {
 			n++
 		}
 	}
 	return n
 }
 
-// refuseSets has answer decide each set whose co-author list names who,
-// by how many such sets came before it and itself.
-func (f *fakeHelperGuest) refuseSets(who string, answer func(n int) error) {
+// refuseBobSets has answer decide each set whose co-author list names
+// bob@example.com, by how many such sets came before it and itself.
+func (f *fakeHelperGuest) refuseBobSets(answer func(n int) error) {
 	var n atomic.Int32
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.failSet = func(_ context.Context, files []guest.HelperFile) error {
-		if list, _ := coAuthorsIn(files); strings.Contains(list, who) {
+		if list, _ := coAuthorsIn(files); strings.Contains(list, "bob@example.com") {
 			return answer(int(n.Add(1)))
 		}
 		return nil
@@ -168,7 +168,7 @@ func TestTheCoordinatorHandedOutKeepsItsOwnCalls(t *testing.T) {
 func TestHelperSessionFilesAreSentAgainAfterAFailedCall(t *testing.T) {
 	t.Parallel()
 	e, vms, _, child := newHelperFilesEnv(t, newFiledCoordinator(t), false)
-	vms.guest.refuseSets("bob@example.com", func(n int) error {
+	vms.guest.refuseBobSets(func(n int) error {
 		if n == 1 {
 			return status.Error(codes.Unavailable, "the guest does not answer")
 		}
@@ -179,7 +179,7 @@ func TestHelperSessionFilesAreSentAgainAfterAFailedCall(t *testing.T) {
 	waitFor(t, "the guest to take the co-author list at the second try", func() bool {
 		return strings.Contains(vms.guest.took(), "bob@example.com")
 	})
-	if asked := vms.guest.askedFor("bob@example.com"); asked != 2 {
+	if asked := vms.guest.askedForBob(); asked != 2 {
 		t.Fatalf("the guest was asked %d times, want a try that failed and one that did not", asked)
 	}
 }
@@ -190,7 +190,7 @@ func TestHelperSessionFilesEndOnTheLastWrite(t *testing.T) {
 	t.Parallel()
 	e, vms, _, child := newHelperFilesEnv(t, newFiledCoordinator(t), false)
 	entered, release := make(chan struct{}), make(chan struct{})
-	vms.guest.refuseSets("bob@example.com", func(n int) error {
+	vms.guest.refuseBobSets(func(n int) error {
 		if n == 1 {
 			close(entered)
 			<-release
@@ -211,7 +211,7 @@ func TestHelperSessionFilesEndOnTheLastWrite(t *testing.T) {
 		list := vms.guest.took()
 		return strings.Contains(list, "bob@example.com") && strings.Contains(list, "carol@example.com") && !filesSending(e, child.ID)
 	})
-	if asked := vms.guest.askedFor("bob@example.com"); asked != 2 {
+	if asked := vms.guest.askedForBob(); asked != 2 {
 		t.Fatalf("the guest was asked %d times, want the call under way and one after it", asked)
 	}
 }
@@ -239,15 +239,15 @@ func TestHelperSessionFilesAreSentWhenAServerStarts(t *testing.T) {
 func TestHelperSessionFilesStopForAHelperThatIsGone(t *testing.T) {
 	t.Parallel()
 	e, vms, _, child := newHelperFilesEnv(t, newFiledCoordinator(t), false)
-	vms.guest.refuseSets("bob@example.com", func(int) error {
+	vms.guest.refuseBobSets(func(int) error {
 		return status.Error(codes.FailedPrecondition, "the call names another incarnation of the helper")
 	})
 	bob := newSteerer(t, e, "Bob", "Bob Steer", "bob@example.com")
 	e.sched.RecordSteer(t.Context(), child.ID, bob.ID)
 	waitFor(t, "the guest's refusal, and the sending to end", func() bool {
-		return vms.guest.askedFor("bob@example.com") > 0 && !filesSending(e, child.ID)
+		return vms.guest.askedForBob() > 0 && !filesSending(e, child.ID)
 	})
-	if asked := vms.guest.askedFor("bob@example.com"); asked != 1 {
+	if asked := vms.guest.askedForBob(); asked != 1 {
 		t.Fatalf("the guest was asked %d times for a helper it no longer holds, want once", asked)
 	}
 }
@@ -265,7 +265,7 @@ func TestHelperSessionFilesStopWhenThePlaceCloses(t *testing.T) {
 	bob := newSteerer(t, e, "Bob", "Bob Steer", "bob@example.com")
 	e.sched.RecordSteer(t.Context(), child.ID, bob.ID)
 	waitFor(t, "the sending to end", func() bool { return !filesSending(e, child.ID) })
-	if asked := vms.guest.askedFor("bob@example.com"); asked != 0 {
+	if asked := vms.guest.askedForBob(); asked != 0 {
 		t.Fatalf("the guest was asked %d times for a place that is ending, want none", asked)
 	}
 }
@@ -274,12 +274,12 @@ func TestHelperSessionFilesStopWhenThePlaceCloses(t *testing.T) {
 func TestASchedulerStopsWhileHelperSessionFilesFail(t *testing.T) {
 	t.Parallel()
 	e, vms, _, child := newHelperFilesEnv(t, newFiledCoordinator(t), false)
-	vms.guest.refuseSets("bob@example.com", func(int) error {
+	vms.guest.refuseBobSets(func(int) error {
 		return status.Error(codes.Unavailable, "the guest does not answer")
 	})
 	bob := newSteerer(t, e, "Bob", "Bob Steer", "bob@example.com")
 	e.sched.RecordSteer(t.Context(), child.ID, bob.ID)
-	waitFor(t, "a try that failed", func() bool { return vms.guest.askedFor("bob@example.com") > 0 })
+	waitFor(t, "a try that failed", func() bool { return vms.guest.askedForBob() > 0 })
 	closed := make(chan error, 1)
 	go func() { closed <- e.sched.Close() }()
 	select {
