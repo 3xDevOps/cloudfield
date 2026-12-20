@@ -84,11 +84,26 @@ describe('a session\'s question in Needs you', () => {
     const [pick, fallback] = answers.getAllByRole('button')
     expect(pick!.getAttribute('aria-label')).toBe('Answer: Merge now')
     expect(within(pick!).getByText('Its pick')).toBeDefined()
-    expect(document.getElementById(pick!.getAttribute('aria-describedby')!)?.textContent).toBe('checks are green')
+    expect(pick!.getAttribute('aria-keyshortcuts')).toBe('1')
+    const described = (row: HTMLElement) => row.getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)!.textContent).join(' ')
+    expect(described(pick!)).toBe('Its pick checks are green')
+    expect(described(fallback!)).toBe('Default')
     expect(within(fallback!).getByText(/^Default/).getAttribute('title')).toBe(new Date('2026-12-04T15:00:00Z').toLocaleString())
     fireEvent.click(answers.getByRole('button', { name: 'Answer: Wait for the review' }))
     await waitFor(() => expect(answer).toHaveBeenCalledWith('q-1', { option_id: 'wait' }))
     expect(await card.findByText('Answered')).toBeDefined()
+  })
+
+  it('keeps its height once answered, and no longer says the default is coming', async () => {
+    const answer = vi.spyOn(api, 'questionAnswer').mockResolvedValue({ state: 'answered' })
+    onTestFinished(() => answer.mockRestore())
+    const { cards } = await showNeedsYou([ask('run_a', question({ recommends: 'wait' }))])
+    const card = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))
+    fireEvent.click(card.getByRole('button', { name: 'Answer: Merge now' }))
+    expect(await card.findByText('Answered')).toBeDefined()
+    expect(card.queryByText(/^Its pick:/)).toBeNull()
+    expect(card.queryByText(/^Your Assistant recommends:/)).toBeNull()
+    expect(card.queryByText(/^Default:/)).toBeNull()
   })
 
   it('says above its answers why the viewer\'s Assistant did not answer it alone', async () => {
@@ -271,6 +286,16 @@ describe('went ahead on their default', () => {
     fireEvent.click(card.getByRole('button', { name: 'Answer: Merge now' }))
     await waitFor(() => expect(answer).toHaveBeenCalledWith('q-2', { option_id: 'merge' }))
     expect(await card.findByText('Sent: the session reads it after its default')).toBeDefined()
+  })
+
+  it('keeps its pick and the Assistant\'s on a different answer when both are the default it went ahead with', async () => {
+    const went = { ...ask('run_d', question({ id: 'q-2', state: 'defaulted', answers: true, pick: 'wait', recommends: 'wait' })), since: new Date().toISOString() }
+    await showNeedsYou([ask('run_a', question({}))], [went])
+    const card = within(within(screen.getByRole('region', { name: /^Went ahead on their default\s*1$/ })).getByRole('group', { name: 'session run_d: Merge #12 now?' }))
+    fireEvent.click(card.getByRole('button', { name: 'Send a different answer' }))
+    expect(card.getByRole('button', { name: 'Answer: Merge now' }).getAttribute('aria-keyshortcuts')).toBeNull()
+    expect(card.getByText(/^Its pick:/).textContent).toBe('Its pick: Wait for the review / checks are green')
+    expect(card.getByText(/^Your Assistant recommends:/).textContent).toBe('Your Assistant recommends: Wait for the review')
   })
 
   it('reads the defaults since the last look, and records the look only from a read it showed', async () => {
