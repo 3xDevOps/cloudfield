@@ -340,11 +340,14 @@ func (e *Engine) PublishHelperBranch(ctx context.Context, run, host domain.RunID
 	if err != nil {
 		return "", err
 	}
-	// The guest packs from its checked copy of the checkout's objects, which
-	// a snapshot or a read of HEAD brings up to date. A park moves a ref
-	// that is not HEAD, so no snapshot followed it: this read does, as the
-	// one before a session's own publish.
-	if _, err = g.Head(step, string(host)); err != nil {
+	// The guest packs from its checked copy of the checkout's objects. A park
+	// moves a ref that is not HEAD, so no snapshot brought the copy up to
+	// date: this call does. A guest from before the call does it on a read
+	// of HEAD, which needs a HEAD that names a commit.
+	if err = g.RefreshObjects(step, string(host)); errors.Is(err, guest.ErrGuestRefreshOutdated) {
+		_, err = g.Head(step, string(host))
+	}
+	if err != nil {
 		return "", vmErr(err)
 	}
 	return e.publishVMHead(ctx, run, host, meta, head)

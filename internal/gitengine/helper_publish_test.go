@@ -55,7 +55,19 @@ func TestASubsessionsBranchIsPublishedFromItsSessionsCheckout(t *testing.T) {
 	}
 }
 
-// silentHead is a git service that answers no read of a checkout's HEAD.
+// silentRefresh is a git service that answers no refresh of its copy of a
+// checkout's objects.
+type silentRefresh struct {
+	guestpb.UnimplementedGitServer
+}
+
+func (silentRefresh) RefreshObjects(ctx context.Context, _ *guestpb.RefreshObjectsRequest) (*guestpb.RefreshObjectsReply, error) {
+	<-ctx.Done()
+	return nil, status.FromContextError(ctx.Err()).Err()
+}
+
+// silentHead is a git service from before RefreshObjects that answers no
+// read of a checkout's HEAD.
 type silentHead struct {
 	guestpb.UnimplementedGitServer
 }
@@ -66,10 +78,15 @@ func (silentHead) Head(ctx context.Context, _ *guestpb.HeadRequest) (*guestpb.He
 }
 
 // A publish whose caller has no deadline, as an end's, does not wait on a
-// session's git service that does not answer: finding the service and
-// reading the checkout's HEAD share one limit.
+// session's git service that does not answer: finding the service, the
+// refresh of its copy of the checkout's objects and, on a guest from before
+// that call, the read of the checkout's HEAD share one limit.
 func TestASubsessionsPublishDoesNotWaitOnAGitServiceThatDoesNotAnswer(t *testing.T) {
-	for name, found := range map[string]bool{"the service is not found": false, "HEAD is not read": true} {
+	for name, server := range map[string]guestpb.GitServer{
+		"the service is not found":          nil,
+		"the copy is not refreshed":         silentRefresh{},
+		"an older guest's HEAD is not read": silentHead{},
+	} {
 		t.Run(name, func(t *testing.T) {
 			r := started(t)
 			const sub domain.RunID = "sub1"
@@ -81,7 +98,7 @@ func TestASubsessionsPublishDoesNotWaitOnAGitServiceThatDoesNotAnswer(t *testing
 				<-ctx.Done()
 				return nil, ctx.Err()
 			}
-			if found {
+			if server != nil {
 				sockDir, err := os.MkdirTemp("", "vs")
 				if err != nil {
 					t.Fatal(err)
@@ -93,7 +110,7 @@ func TestASubsessionsPublishDoesNotWaitOnAGitServiceThatDoesNotAnswer(t *testing
 					t.Fatal(err)
 				}
 				srv := grpc.NewServer()
-				guestpb.RegisterGitServer(srv, silentHead{})
+				guestpb.RegisterGitServer(srv, server)
 				go func() { _ = srv.Serve(vsockListener{listener}) }()
 				t.Cleanup(srv.Stop)
 				client, err := guest.DialGit(socket)

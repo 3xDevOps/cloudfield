@@ -1885,6 +1885,7 @@ port
 | `Counted` | Runs a call that counts new content: a stage for evidence, a snapshot's objects, the live patch or a Files diff. Whatever the call counts, the guest asks about on the stream, at most 4,096 blob ids at a time, and the server answers which ones the workspace repository lacks; then the reply follows. A snapshot's pack holds of the blobs only those. |
 | `Patch` | Renders the live diff, counting every blob; between a helper and a server that both have `Counted`, the live patch goes through it. |
 | `Head` | Returns the commit HEAD names. |
+| `RefreshObjects` | Brings the git service's checked copy of the checkout's objects, which `Objects` packs from, up to date with the object files the checkout holds now, whatever HEAD names. It is the step a read of HEAD and a snapshot make first, with the same check of every file. The server calls it before it publishes a subsession's parked commit ([Placing a subsession as a helper](#placing-a-subsession-as-a-helper)). A helper from before it answers `Unimplemented`, and the server reads `Head` instead. |
 | `Observe` | Returns the commit HEAD names and whether the checkout's files and a copy of its index match it, ignored files aside, read from a synthetic index of HEAD so the checkout's own index is never written; an error if HEAD moved during the read or a repository sits at a gitlink path. The server takes the commit only when it holds it. The server calls it around each screenshot and for an answer to a question with pictures ([coordination.md](coordination.md#development-terminals-browser-and-captures)). A helper from before it answers `Unimplemented`, which leaves the checkout's state unknown. |
 | `Stage` | Writes a tree of the whole checkout over a copy of the checkout's own index, as the server stages a checkout on its disk, with no size bound: for the final commit, and for evidence from a helper older than `Counted`, whose tree the server then receives with `Objects` and counts itself. A helper with `Counted` asked by a server older than it stages evidence within the evidence bound instead, counting every blob. |
 | `Install` | Stores the objects of a pack the server sends in the checkout, applies ref updates in one transaction, and for a commit makes the staged index the checkout's. It runs git as the checkout's owner. Before `Setup` it takes objects alone: the objects of the `head` a resumed session's first boot checks out. It keeps the pack as a pack with `index-pack --strict`, which syncs it to disk before a ref names its objects: the commit at a session's end and a subsession's branch are stored this way. For the [spare session](../docs/enhanced-sessions.md#spare-sessions) a launch claims, the server asks for no sync, and a pack of fewer than 100 objects is unpacked into loose objects with `unpack-objects --strict`, as `git fetch` unpacks one (`transfer.unpackLimit`). git does not sync a loose object, and the sync is most of what storing a small pack costs. The files, index and refs the `Switch` that follows writes are not synced by git either, and the launch's session is a person's from the claim on: until all of it is on the disk, a VM that stops without a clean shutdown (a host power loss, a killed monitor) comes up with refs that name missing or empty objects, so `HEAD` does not resolve. The kernel alone writes it within about 30 seconds; `Switch` bounds that with a sync of its own. |
@@ -2600,15 +2601,20 @@ never destroy a sandbox by the helper's ID.
 The run's branch in the workspace's repository moves only by a publish
 from the parent's checkout: the run has no checkout of its own
 (`gitengine.Engine.PublishHelperBranch` copies the parked commit from the
-parent's VM and moves the branch as a session's publish does). It asks the
-guest for the checkout's `Head` first and ignores the answer: the guest
-packs from its checked copy of the checkout's objects, which that read
-brings up to date, and a park moves a ref that is not HEAD, so no snapshot
-did. That read and the lookup of the git service share one limit, the
-engine's step for a record of a VM's HEAD (30 s): an end's context has
-none, and the receive's own starts later. A checkout whose HEAD names no
-commit, as after `git switch --orphan`, fails that read, so nothing of the
-subsession is published until the session's HEAD has a commit.
+parent's VM and moves the branch as a session's publish does). It calls the
+guest's `RefreshObjects` first: the guest packs from its checked copy of
+the checkout's objects, which that call brings up to date, and a park moves
+a ref that is not HEAD, so no snapshot did. The call does not read HEAD, so
+the publish is the same where the session's HEAD names no commit, as after
+`git switch --orphan`. A call that fails, as for an object file the check
+refuses, fails the publish. A guest from before the call answers
+`Unimplemented`, and only then the server asks for the checkout's `Head`
+instead and ignores the answer: that read brings the copy up to date too,
+and fails where HEAD names no commit, so on such a guest nothing of the
+subsession is published until the session's HEAD has a commit. These calls
+and the lookup of the git service share one limit, the engine's step for a
+record of a VM's HEAD (30 s): an end's context has none, and the receive's
+own starts later.
 Three things publish it:
 
 - A report of success or failure by a subsession that stays open

@@ -42,6 +42,11 @@ service Git {
   rpc Patch(PatchRequest) returns (PatchReply);
   // Head returns the commit the checkout's HEAD names.
   rpc Head(HeadRequest) returns (HeadReply);
+  // RefreshObjects brings the checked copy of the checkout's objects, which
+  // Objects packs from, up to date with the object files the checkout holds
+  // now, whatever its HEAD names: each file is checked as before any read
+  // of the checkout.
+  rpc RefreshObjects(RefreshObjectsRequest) returns (RefreshObjectsReply);
   // Observe reads the checkout now: the commit HEAD names, and whether
   // its files are exactly that commit's.
   rpc Observe(ObserveRequest) returns (ObserveReply);
@@ -299,6 +304,12 @@ message HeadRequest {
 message HeadReply {
   string commit = 1;
 }
+
+message RefreshObjectsRequest {
+  string key = 1;
+}
+
+message RefreshObjectsReply {}
 
 message ObserveRequest {
   string key = 1;

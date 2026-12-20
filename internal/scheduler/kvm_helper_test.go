@@ -220,7 +220,13 @@ func kvmGitEnv(t *testing.T, vmMutate func(*vm.Config), mutate func(*Config)) (*
 // names of the tests are short because each is part of the path of a socket in the test's directory.
 func kvmHelperPair(t *testing.T, mutate ...func(*Config)) (e *testEnv, vms *vm.Runtime, parent, child *domain.Run, cid, hid runtime.ID) {
 	t.Helper()
-	e, vms = kvmGitEnv(t, func(c *vm.Config) { c.Helpers = true }, func(cfg *Config) {
+	return kvmHelperPairOn(t, func(*vm.Config) {}, mutate...)
+}
+
+// kvmHelperPairOn is kvmHelperPair in VMs that vmMutate changed.
+func kvmHelperPairOn(t *testing.T, vmMutate func(*vm.Config), mutate ...func(*Config)) (e *testEnv, vms *vm.Runtime, parent, child *domain.Run, cid, hid runtime.ID) {
+	t.Helper()
+	e, vms = kvmGitEnv(t, func(c *vm.Config) { c.Helpers = true; vmMutate(c) }, func(cfg *Config) {
 		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = kvmHelperVMs{cfg.Runtime.(*vm.Runtime)}, true, 4
 		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
 		proxy := egress.New(cfg.Runtime.(*vm.Runtime), cfg.Store.(storetest.Unscoped).WithSpares(), cfg.Bus)

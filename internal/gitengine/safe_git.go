@@ -296,16 +296,26 @@ func (e *Engine) checkoutHead(ctx context.Context, run domain.RunID, checkout st
 	return e.checkedHead(ctx, run, checkout, head)
 }
 
-func (e *Engine) checkedHead(ctx context.Context, run domain.RunID, checkout, head string) (string, error) {
+// refreshedStore returns run's snapshot store once the checked copy of
+// checkout's objects that it reads is up to date (scratchObjects).
+func (e *Engine) refreshedStore(ctx context.Context, run domain.RunID, checkout string) (string, error) {
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
 		return "", err
 	}
-	if _, objectsErr := e.scratchObjects(ctx, store, checkout, run); objectsErr != nil {
-		return "", objectsErr
+	if _, err = e.scratchObjects(ctx, store, checkout, run); err != nil {
+		return "", err
 	}
-	if ensureErr := e.ensureScratchGitDir(ctx, store, checkout); ensureErr != nil {
-		return "", ensureErr
+	if err = e.ensureScratchGitDir(ctx, store, checkout); err != nil {
+		return "", err
+	}
+	return store, nil
+}
+
+func (e *Engine) checkedHead(ctx context.Context, run domain.RunID, checkout, head string) (string, error) {
+	store, err := e.refreshedStore(ctx, run, checkout)
+	if err != nil {
+		return "", err
 	}
 	kind, err := e.git(ctx, store, "cat-file", "-t", head)
 	if err != nil {
