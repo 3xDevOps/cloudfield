@@ -224,9 +224,8 @@ func (s *Scheduler) publishHelperLocked(ctx context.Context, entry, host *superv
 	}
 	if thawErr := ender.call(held, ender.limits.Thaw, func(ctx context.Context) error { return g.FreezeHelper(ctx, ref, false) }); thawErr != nil {
 		// A helper left held still answers no prompt, so its subsession
-		// ends. Its place and tree stay for its session's end, whose park
-		// the guest answers as it answered this one: the row says what
-		// this one left behind.
+		// ends. Its place and tree stay for its session's end. The row
+		// records what this park left behind.
 		if discarded {
 			record, written := context.WithTimeout(held, ender.limits.Reach)
 			err = errors.Join(err, slots.SetHelperSlotParked(record, slot.Run, slot.Incarnation, parked.Head, parked.Kept, true, ender.now()))

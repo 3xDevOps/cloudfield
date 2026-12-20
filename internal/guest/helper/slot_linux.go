@@ -148,6 +148,7 @@ func parkedPath(dir, run, key string) string { return filepath.Join(dir, run+".p
 type parkedMark struct {
 	Incarnation string `json:"incarnation"`
 	Quiesces    uint64 `json:"quiesces"`
+	Discard     bool   `json:"discard,omitempty"`
 	Head        string `json:"head,omitempty"`
 	Kept        string `json:"kept,omitempty"`
 	Dropped     bool   `json:"dropped,omitempty"`
