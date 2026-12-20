@@ -105,13 +105,13 @@ describe('the Sandbox size row', () => {
 
   it('draws the size in the needs-you colour with a warning icon from 80 percent of the limit, and in the failed colour with an alert icon at its bound', () => {
     const headline = (bytes: number, bound?: number) => row({ ...measured, bytes, limit_bytes: 32 * gib, bound_bytes: bound }).firstElementChild!
-    expect(headline(25.6 * gib).className).toContain('text-state-needs-you')
+    expect(headline(25.6 * gib).className).toContain('text-state-warning')
     expect(headline(25.6 * gib).querySelector('svg')).not.toBeNull()
-    expect(headline(25.5 * gib).className).not.toContain('text-state-needs-you')
+    expect(headline(25.5 * gib).className).not.toContain('text-state-warning')
     expect(headline(25.5 * gib).querySelector('svg')).toBeNull()
     expect(headline(32 * gib, 32 * gib).className).toContain('text-state-failed')
-    expect(headline(32 * gib, 32 * gib).className).not.toContain('text-state-needs-you')
-    expect(headline(32 * gib).className).toContain('text-state-needs-you')
+    expect(headline(32 * gib, 32 * gib).className).not.toContain('text-state-warning')
+    expect(headline(32 * gib).className).toContain('text-state-warning')
   })
 
   it('says at its bound, right under the size, that writes fail and the session keeps running, short of it that they will, and with an allowance that it may keep its size', () => {

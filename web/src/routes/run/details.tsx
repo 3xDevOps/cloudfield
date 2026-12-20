@@ -281,7 +281,7 @@ export function SandboxSize({ disk }: { disk: RunDisk }) {
     : near ? 'At the limit, writes fail until files are deleted.' : undefined
   return (
     <Row label="Sandbox size">
-      <span className={cn('flex gap-1.5', full ? 'text-state-failed' : near && 'text-state-needs-you')}>
+      <span className={cn('flex gap-1.5', full ? 'text-state-failed' : near && 'text-state-warning')}>
         {full ? <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" /> : near && <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />}
         <span>{formatBytes(disk.bytes, true)}{limit !== undefined && ` of its ${formatBytes(limit, true)} limit`}</span>
       </span>
