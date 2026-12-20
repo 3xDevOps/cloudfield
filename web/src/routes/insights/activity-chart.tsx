@@ -1,7 +1,7 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import type { InsightsResult } from '@/lib/types'
-import { cn, surface } from '@/lib/utils'
+import { cn, focusRingInset, surface } from '@/lib/utils'
 import { chartDays, dayLabel, dayWords, memberTags, outcomeKeys, plural, stackTop, type Day, type OutcomeKey, type Slice } from '@/routes/insights/model'
 
 const stripes = 'repeating-linear-gradient(45deg, color-mix(in srgb, var(--canvas) 55%, transparent) 0 2px, transparent 2px 5px)'
@@ -13,8 +13,10 @@ const outcomes: Record<OutcomeKey, { label: string; fill: string; texture?: CSSP
   abandoned: { label: 'Abandoned', fill: 'bg-state-paused' },
 }
 
-/** Member colours are series hues that no state or warning uses. */
-const memberFills = ['bg-series-1', 'bg-series-3', 'bg-series-5']
+const memberColor = (color: string): CSSProperties => ({ backgroundColor: color || 'var(--icon-faint)' })
+
+/** The plot is 10rem tall; a part's count is printed inside it when the part is at least 0.875rem. */
+const countFits = 0.0875
 
 export function Swatch({ fill, style }: { fill: string; style?: CSSProperties }) {
   return <span aria-hidden className={cn('size-2 shrink-0 rounded-xs', fill)} style={style} />
@@ -22,26 +24,30 @@ export function Swatch({ fill, style }: { fill: string; style?: CSSProperties })
 
 type Stack = 'outcome' | 'member'
 
-function Member({ name, tag, fill }: { name: string; tag: string; fill: string }) {
+function Member({ name, tag, color }: { name: string; tag: string; color: string }) {
   return (
     <>
-      <Swatch fill={fill} />
+      <Swatch fill="" style={memberColor(color)} />
       <span className="font-medium tabular-nums text-text">{tag}</span>
       <span className="min-w-0 truncate">{name}</span>
     </>
   )
 }
 
-function Bar({ day, stack, top, fillOf }: { day: Day; stack: Stack; top: number; fillOf: (id: string) => string }) {
+function Bar({ day, stack, top }: { day: Day; stack: Stack; top: number }) {
   const parts = stack === 'outcome'
     ? outcomeKeys.map((key) => ({ key, count: day.counts[key], fill: outcomes[key].fill, texture: outcomes[key].texture }))
-    : day.byMember.map((m: Slice) => ({ key: m.id, count: m.count, fill: fillOf(m.id), texture: undefined }))
+    : day.byMember.map((m: Slice) => ({ key: m.id, count: m.count, fill: '', texture: memberColor(m.color) }))
   const height = (day.total / top) * 100
   return (
     <>
       <div className="flex w-full max-w-8 flex-col-reverse overflow-hidden rounded-t-xs" style={{ height: `${height}%` }}>
         {parts.filter((part) => part.count > 0).map((part) => (
-          <div key={part.key} data-part={part.key} className={cn('border-t border-canvas first:border-t-0', part.fill)} style={{ ...part.texture, height: `${(part.count / day.total) * 100}%` }} />
+          <div key={part.key} data-part={part.key} className={cn('flex items-center justify-center border-t border-canvas first:border-t-0', part.fill)} style={{ ...part.texture, height: `${(part.count / day.total) * 100}%` }}>
+            {stack === 'outcome' && part.count / top >= countFits && (
+              <span aria-hidden className={cn('rounded-xs px-0.5 text-ui-xs leading-none font-medium tabular-nums text-on-done', part.fill)}>{part.count}</span>
+            )}
+          </div>
         ))}
       </div>
       {day.total > 0 && (
@@ -53,11 +59,11 @@ function Bar({ day, stack, top, fillOf }: { day: Day; stack: Stack; top: number;
   )
 }
 
-function Tooltip({ day, index, count, tags, team, fillOf }: { day: Day; index: number; count: number; tags: Record<string, string>; team: boolean; fillOf: (id: string) => string }) {
-  // Beside the bar, never over it: right of the first half's bars, left of the rest.
-  const side: CSSProperties = index < count / 2 ? { left: `${((index + 1) / count) * 100}%` } : { right: `${((count - index) / count) * 100}%` }
+function Tooltip({ day, index, count, tags, team }: { day: Day; index: number; count: number; tags: Record<string, string>; team: boolean }) {
+  // Beside the bar: right of the first half's bars, left of the rest; slid back inside the plot (100cqw) where it would cross its edge.
+  const beside = index < count / 2 ? `${(index + 1) / count} * 100cqw + 0.25rem` : `${index / count} * 100cqw - 0.25rem - 100%`
   return (
-    <div role="tooltip" className={cn(surface, 'pointer-events-none absolute top-0 z-10 mx-1 w-max max-w-60 px-3 py-2 text-ui-sm')} style={side}>
+    <div role="tooltip" className={cn(surface, 'pointer-events-none absolute top-0 left-0 z-10 w-max max-w-60 px-3 py-2 text-ui-sm')} style={{ translate: `clamp(0px, ${beside}, 100cqw - 100%)` }}>
       <p className="mb-1.5 border-b border-seam pb-1.5 font-medium">{dayLabel(day.start, { weekday: 'short', month: 'short', day: 'numeric' })}</p>
       <ul className="flex flex-col gap-1">
         {outcomeKeys.map((key) => (
@@ -69,7 +75,7 @@ function Tooltip({ day, index, count, tags, team, fillOf }: { day: Day; index: n
             </span>
             {team && day.members[key].map((slice) => (
               <span key={slice.id} className="flex min-w-0 items-center gap-1.5 pl-3.5 text-muted">
-                <Member name={slice.name} tag={tags[slice.id]} fill={fillOf(slice.id)} />
+                <Member name={slice.name} tag={tags[slice.id]} color={slice.color} />
                 <span className="ml-auto pl-4 tabular-nums">{slice.count}</span>
               </span>
             ))}
@@ -96,7 +102,6 @@ export function ActivityChart({ result, team }: { result: InsightsResult; team: 
   const total = days.reduce((sum, d) => sum + d.total, 0)
   const members = result.outcomes.members
   const tags = memberTags(members)
-  const fillOf = (id: string) => memberFills[Math.max(0, members.findIndex((m) => m.member_id === id)) % memberFills.length]
   const onKeyDown = (event: KeyboardEvent, index: number) => {
     const keys: Record<string, number> = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: days.length - 1 }
     if (!(event.key in keys)) return
@@ -121,15 +126,26 @@ export function ActivityChart({ result, team }: { result: InsightsResult; team: 
               <RadioPillsItem value="member">By member</RadioPillsItem>
             </RadioPills>
           )}
-          <ul aria-label="Legend" className="flex flex-wrap gap-x-3 gap-y-1 text-ui-sm text-muted">
-            {outcomeKeys.map((key) => (
-              <li key={key} className="flex items-center gap-1.5">
-                <Swatch fill={outcomes[key].fill} style={outcomes[key].texture} />
-                {outcomes[key].label}
-                <span className="font-medium tabular-nums text-text">{result.outcomes.runs[key]}</span>
-              </li>
-            ))}
-          </ul>
+          {stack === 'outcome' ? (
+            <ul aria-label="Legend" className="flex flex-wrap gap-x-3 gap-y-1 text-ui-sm text-muted">
+              {outcomeKeys.map((key) => (
+                <li key={key} className="flex items-center gap-1.5">
+                  <Swatch fill={outcomes[key].fill} style={outcomes[key].texture} />
+                  {outcomes[key].label}
+                  <span className="font-medium tabular-nums text-text">{result.outcomes.runs[key]}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <ul aria-label="Members" className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-ui-sm text-muted">
+              {members.map((m) => (
+                <li key={m.member_id} className="flex min-w-0 items-center gap-1.5">
+                  <Member name={m.display_name} tag={tags[m.member_id]} color={m.color} />
+                  <span className="font-medium tabular-nums text-text">{m.runs.done + m.runs.failed + m.runs.abandoned}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </div>
       <div className="flex min-w-0 gap-2">
@@ -138,8 +154,8 @@ export function ActivityChart({ result, team }: { result: InsightsResult; team: 
             <span key={i} className="absolute right-0 -translate-y-1/2" style={{ top: `calc(1.25rem + (100% - 1.25rem) * ${i / 2})` }}>{value}</span>
           ))}
         </div>
-        <div className="relative min-w-0 flex-1" onMouseLeave={() => setHovered(null)}>
-          {active !== null && <Tooltip day={days[active]} index={active} count={days.length} tags={tags} team={team} fillOf={fillOf} />}
+        <div className="@container relative min-w-0 flex-1" onMouseLeave={() => setHovered(null)}>
+          {active !== null && <Tooltip day={days[active]} index={active} count={days.length} tags={tags} team={team} />}
           <div className="relative h-45 pt-5">
             <div aria-hidden className="pointer-events-none absolute inset-x-0 top-5 bottom-0 flex flex-col justify-between">
               <span className="border-t border-dashed border-seam" />
@@ -169,9 +185,9 @@ export function ActivityChart({ result, team }: { result: InsightsResult; team: 
                   onKeyDown={(event) => onKeyDown(event, i)}
                   data-active={active === i || undefined}
                   data-dimmed={(active !== null && active !== i) || undefined}
-                  className="relative flex min-w-0 flex-1 flex-col items-center justify-end rounded-t-control outline-none transition-opacity focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus data-active:bg-hover data-dimmed:opacity-40 motion-reduce:transition-none"
+                  className={cn(focusRingInset, 'relative flex min-w-0 flex-1 flex-col items-center justify-end rounded-t-control transition-opacity data-active:bg-hover data-dimmed:opacity-40 motion-reduce:transition-none')}
                 >
-                  <Bar day={day} stack={stack} top={top} fillOf={fillOf} />
+                  <Bar day={day} stack={stack} top={top} />
                 </div>
               ))}
             </div>
@@ -189,15 +205,6 @@ export function ActivityChart({ result, team }: { result: InsightsResult; team: 
           </div>
         </div>
       </div>
-      {team && (
-        <ul aria-label="Members" className="flex flex-wrap gap-x-4 gap-y-1 pl-8 text-ui-sm text-muted">
-          {members.map((m) => (
-            <li key={m.member_id} className="flex min-w-0 items-center gap-1.5">
-              <Member name={m.display_name} tag={tags[m.member_id]} fill={fillOf(m.member_id)} />
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   )
 }

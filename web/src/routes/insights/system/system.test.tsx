@@ -84,6 +84,7 @@ describe('system tab', () => {
     expect(rows()[0]!.textContent).toContain('4.0 GB / 25% of host1.0 GB of 8.0 GB limit')
     expect(rows()[1]!.textContent).toContain('3.5 GB of 8.0 GB limit')
     expect(rows()[1]!.textContent).not.toContain('of host')
+    expect(rows()[1]!.querySelector('[data-slot="progress-fill"]')!.className, 'a polled value never glides').toContain('transition-none')
     expect(screen.getByText(/"of host" is everything its VM holds of the host's memory/)).toBeDefined()
   })
 
@@ -151,6 +152,7 @@ describe('system tab', () => {
     expect(size(sessions[0]!).querySelector('svg')).not.toBeNull()
     expect(size(sessions[1]!).className).not.toContain('text-state-warning')
     expect(size(sessions[1]!).querySelector('svg')).toBeNull()
+    expect(within(sessions[1]!).getByText('rewrite the checkout flow').className, 'a long name wraps').toContain('break-words')
 
     fireEvent.click(within(sessions[2]!).getByRole('button'))
 

@@ -1,5 +1,6 @@
 import { memo, type ReactNode } from 'react'
 import { describeEvent, Who } from '@/components/event-words'
+import { Server } from '@/components/icons'
 import { deliveryWord, MessageKindGlyph, Participants } from '@/components/messages/message-row'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
@@ -54,7 +55,7 @@ function RunLink({ runID }: { runID: string }) {
   const navigate = useStore((s) => s.navigate)
   if (!run) return null
   return (
-    <Button variant="quiet" size="sm" className="block max-w-full min-w-0 justify-self-start truncate [grid-area:meta]" onClick={() => navigate('run', { runId: run.id })}>
+    <Button variant="quiet" size="sm" className="block max-w-full min-w-0 justify-self-start truncate [grid-area:meta]" title={runLabel(run)} onClick={() => navigate('run', { runId: run.id })}>
       {runLabel(run)}
     </Button>
   )
@@ -83,18 +84,19 @@ function Row({ time, state, who, children, runID }: { time: string; state?: Pres
 
 function RunAgent({ runID }: { runID?: string }) {
   const harness = useStore((s) => s.runs[runID ?? '']?.harness)
-  return harness ? <IconTile className="size-6 rounded-control-sm"><AgentGlyph agent={harness} /></IconTile> : null
+  return <IconTile className="size-6 rounded-control-sm">{harness ? <AgentGlyph agent={harness} /> : <Server />}</IconTile>
 }
 
-function MemberAvatar({ id }: { id: string }) {
+/** The member who acted; otherwise the session's agent, or the server for an event of neither. */
+function MemberAvatar({ id, runID }: { id: string; runID?: string }) {
   const member = useStore((s) => resolveMember(s, id).member)
-  return member ? <Avatar name={member.display_name} color={member.color} size="header" /> : null
+  return member ? <Avatar name={member.display_name} color={member.color} size="header" /> : <RunAgent runID={runID} />
 }
 
 export const VisitRow = memo(function VisitRow({ visit }: { visit: Visit }) {
   const self = useStore((s) => s.info?.member.id === visit.memberID)
   return (
-    <Row time={visit.time} who={<MemberAvatar id={visit.memberID} />} runID={visit.runID}>
+    <Row time={visit.time} who={<MemberAvatar id={visit.memberID} runID={visit.runID} />} runID={visit.runID}>
       <Who id={visit.memberID} /> {visit.open ? `${self ? 'are' : 'is'} viewing the session` : 'viewed the session'}
     </Row>
   )
@@ -123,7 +125,7 @@ export const EventRow = memo(function EventRow({ event, raw }: { event: Event; r
     <Row
       time={event.time}
       state={status}
-      who={message ? <IconTile className="size-6 rounded-control-sm"><MessageKindGlyph kind={kind} /></IconTile> : mailWake ? <RunAgent runID={event.run_id} /> : <MemberAvatar id={event.actor_id} />}
+      who={message ? <IconTile className="size-6 rounded-control-sm"><MessageKindGlyph kind={kind} /></IconTile> : mailWake ? <RunAgent runID={event.run_id} /> : <MemberAvatar id={event.actor_id} runID={event.run_id} />}
       runID={message ? undefined : event.run_id}
     >
       {body(event)}

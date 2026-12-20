@@ -205,7 +205,7 @@ function Rows({ stats, metric, rows, result, capacity }: { stats: SystemStats; m
                   <span className={cn('tabular-nums', near ? 'text-state-warning' : 'text-muted')}>{formatBytes(c.memory_bytes)} of {formatBytes(limit)} limit</span>
                 )}
                 {share !== undefined && (
-                  <ProgressBar value={share * 100} className="w-full" fillClassName={near ? 'bg-state-warning' : 'bg-icon-faint'} />
+                  <ProgressBar value={share * 100} className="w-full" fillClassName={cn('transition-none', near ? 'bg-state-warning' : 'bg-icon-faint')} />
                 )}
                 {(near || throttled) && (
                   <span className="flex flex-wrap justify-end gap-1">

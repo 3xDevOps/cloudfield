@@ -41,8 +41,9 @@ test('Insights counts a finished run and keeps it across period and scope', asyn
     await expect(section.getByRole('img')).toHaveCount(7)
     await expect(section.getByRole('img', { name: /sessions 1 done/ })).toHaveCount(1)
   }
+  await expect(mine.getByRole('radio', { name: 'By member' })).toHaveCount(0)
+  await team.getByRole('radio', { name: 'By member' }).click()
   await expect(team.getByRole('list', { name: 'Members' }).getByRole('listitem')).toHaveCount(1)
-  await expect(mine.getByRole('list', { name: 'Members' })).toHaveCount(0)
 
   const work = page.getByRole('region', { name: 'Finished work' })
   await expect(work.getByRole('listitem')).toHaveCount(1)
@@ -133,8 +134,9 @@ test('Insights dims the other days while one is hovered, for me and for the team
     await expect.poll(() => opacity(0)).toBe('0.4')
     expect(await opacity(2)).toBe('1')
   }
-  await expect(team.getByRole('list', { name: 'Members' })).toContainText('BObob')
   await expect(team.getByRole('list', { name: 'Legend' })).toContainText('Failed5')
+  await team.getByRole('radio', { name: 'By member' }).click()
+  await expect(team.getByRole('list', { name: 'Members' })).toContainText('BObob')
   await page.mouse.move(0, 0)
   await expect(page.locator('[data-dimmed]')).toHaveCount(0)
   await page.screenshot({ path: test.info().outputPath('insights.png'), fullPage: true })

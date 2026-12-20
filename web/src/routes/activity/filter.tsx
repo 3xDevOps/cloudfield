@@ -152,7 +152,7 @@ export function ActivityFilter({
           {narrowed > 0 && <CountBadge>{narrowed}</CountBadge>}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" aria-label="Filter activity" className="flex w-[min(320px,calc(100vw-16px))] flex-col gap-3">
+      <PopoverContent align="start" aria-label="Filter activity" className="flex w-[min(320px,calc(100vw-16px))] flex-col gap-3">
         {workspace && <FilterSelect {...workspace} />}
         <FilterSelect label="Show" value={kind} onChange={onKind} options={kinds} />
         {fields.map((field) => <FilterSelect key={field.label} {...field} />)}

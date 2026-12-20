@@ -220,8 +220,9 @@ The workspace's log: what happened, and who did it.
   messages** is a choice of Show: it puts the search field first in the row, narrows by sender, recipient and thread,
   and counts what the search keeps ("12 of 40").
 - **Feed:** newest first, rows divided by `--seam`: the time (relative, the exact time on hover), a 24px tile (the
-  member's avatar, the agent's logo for its mail, an icon for an agent message's kind), the sentence after the state's
-  mark, and the session under it as a quiet link. A raw row shows the event type in code and its payload.
+  member who acted, else the session's agent logo, or the server icon for an event of neither; an icon for an agent
+  message's kind), the sentence after the state's mark, and the session under it as a quiet link with its full name on
+  hover. A raw row shows the event type in code and its payload.
 - **States:** a skeleton of eight rows in the same grid; a failed read is a failed callout with Retry above the list;
   **Load older** and the page-budget note end the list.
 - **Empty** says what appears here ("Nothing here yet"); with a filter it is the no-match state in
@@ -234,8 +235,9 @@ How sessions ended, what they cost, where the time went, and whether the server 
 - **Template:** Dashboard of tiles. Toolbar: **Insights**, the view switch **Activity** | **System** (icons only on a
   phone), then at its right the workspace select on Activity, or the time range **5m** | **15m** | **1h** on System.
 - **Activity:** **My statistics** and **Team statistics**, each three stat tiles over "Sessions ended per day": one
-  stacked bar per day (Done, Failed with its stripe, Abandoned), its total on top, a dashed scale of three lines and a
-  legend that counts each outcome; the team's chart switches **By outcome** | **By member**. Below them, for your
+  stacked bar per day (Done, Failed with its stripe, Abandoned), its total on top and each part's count inside it where
+  it fits, a dashed scale of three lines and a legend that counts each outcome; the team's chart switches **By
+  outcome** | **By member**, and By member swaps the legend for the members and their counts. Below them, for your
   sessions: **Finished work** as a table (two-line rows when the column is narrow), **Last 26 weeks** beside **Time**,
   **By workspace** and **By agent** (one split bar per row and the Launched, Finished and Failed counts), and the
   **Usage** fold, whose head shows the cost floor ("at least $4.12 / 90K in, 10K out").

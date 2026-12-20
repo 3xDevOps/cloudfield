@@ -245,6 +245,7 @@ describe('activity feed', () => {
     expect(row).not.toBeNull()
     expect(row?.querySelector('[data-slot="status-mark"]')).toBeNull()
     expect(row?.querySelector(`time[datetime="${deadline}"]`)).not.toBeNull()
+    expect(row?.querySelector('[data-slot="agent-glyph"]')).not.toBeNull()
     const record = useStore.getState().runs.run_1
     act(() => useStore.setState({ feed: [{ ...retention, payload: {} }] }))
     expect(screen.queryByText(cause, { exact: false })).toBeNull()
@@ -256,7 +257,9 @@ describe('activity feed', () => {
     seed()
     render(<ActivityRoute params={{}} client={feedApi()} />)
     const row = (await screen.findByText(/waiting on a question/)).closest('li') as HTMLElement
-    fireEvent.click(within(row).getByRole('button', { name: 'rewrite the checkout flow' }))
+    const link = within(row).getByRole('button', { name: 'rewrite the checkout flow' })
+    expect(link.getAttribute('title')).toBe('rewrite the checkout flow')
+    fireEvent.click(link)
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_1' } })
   })
 
@@ -433,7 +436,7 @@ describe('activity filter', () => {
   it('offers no workspace choice when there is only one', async () => {
     seed()
     render(<ActivityRoute params={{}} client={feedApi()} />)
-    await openFilter()
+    expect((await openFilter()).getAttribute('data-align')).toBe('start')
     expect(screen.queryByLabelText('Workspace')).toBeNull()
     expect(screen.getByLabelText('Show')).toBeDefined()
   })
@@ -493,6 +496,7 @@ describe('agent message history', () => {
     render(<ActivityRoute params={{}} client={mailApi()} />)
     await showMessages()
     await vi.waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(3))
+    expect(screen.getByRole('searchbox', { name: 'Search agent messages' }).className).toContain('h-7')
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search agent messages' }), { target: { value: 'cents' } })
     await vi.waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(2))
     expect(screen.getByText('2 of 3')).toBeDefined()

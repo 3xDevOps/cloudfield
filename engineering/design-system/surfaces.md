@@ -318,20 +318,21 @@ Set up dialog, a step list down a launch.
 Charts are hand-drawn SVG; Insights > System uses recharts (`ChartContainer`, `web/src/components/ui/chart.tsx`).
 Charts draw at once, with no growth on first view ([motion.md](motion.md#numbers)).
 
-- Marks use `fill-*` and `stroke-*` token utilities or `currentColor`, never an inline colour, and carry no shadow. An
-  area is a flat tint of its colour at `--tone-soft`; no gradients.
+- Marks use `fill-*` and `stroke-*` token utilities or `currentColor`, never an inline colour except a member's own,
+  and carry no shadow. An area is a flat tint of its colour at `--tone-soft`; no gradients.
 - Outcomes take the state colours: Done `--state-done`, Failed `--state-failed`, Abandoned `--state-paused`. Categories
-  take `--series-*` in order, line charts skipping slot 6 (peach). Members take series colours that are no state's or
-  the warning's hue (`--series-1`, `--series-3`, `--series-5`), with their avatar beside the swatch.
+  take `--series-*` in order, line charts skipping slot 6 (peach). Members take their own member colour, with their
+  initials beside the swatch.
 - Nothing depends on colour alone: every colour has a text legend, failed bars also carry a stripe texture, and every
   mark is named by its label or a summary.
 - Axis and legend text in `text-ui-xs` or `text-ui-sm`, `text-muted`, tabular figures; gridlines dashed `--seam`.
 - A sequential scale (the activity heatmap): zero is a faint `--text` wash; levels 1 to 4 are `--accent-mark` at 24%,
   46%, 70% and 100%. A neutral count is a `fill-icon-faint` bar; an empty track is at `--opacity-track` (0.2).
-- Legends count their series ("Failed 3"). The tooltip (`bg-raised`, `rounded-panel`, `shadow-overlay`) shows on
-  hover and keyboard focus, on the chart under the pointer only, and sits beside the bar it reads, never over it: the
-  date over a `--seam` line, a row per series with its swatch and count, then the total. A chart is one tab stop;
-  Left, Right, Home and End move between points, and each point is named by its label (`role="img"`).
+- Legends count their series ("Failed 3"), and a stacked part prints its count inside it where the count fits. The
+  tooltip (`bg-raised`, `rounded-panel`, `shadow-overlay`) shows on hover and keyboard focus, on the chart under the
+  pointer only, and sits beside the bar it reads, slid back inside the chart where it would cross its edge: the date
+  over a `--seam` line, a row per series with its swatch and count, then the total. A chart is one tab stop; Left,
+  Right, Home and End move between points, and each point is named by its label (`role="img"`).
 - A chart scaled with `preserveAspectRatio="none"` draws its strokes with `vector-effect: non-scaling-stroke`.
 - The context window's grid cells and legend swatches are `rounded-xs` (2px).
 - Stat tile (`StatTile`): a card with the label in `text-ui-sm` `text-muted`, the figure in `text-stat` (24/28, 500)

@@ -163,7 +163,7 @@ function Sessions({ sessions }: { sessions: DiskSession[] }) {
           const near = nearDiskLimit(session.bytes, session.limit_bytes)
           return (
             <InsetListItem key={session.run_id} className="text-ui-sm text-muted" onOpen={() => navigate('run', { runId: session.run_id })}>
-              <span className="min-w-0 flex-1 truncate text-ui text-text">{names.owner('run', session.run_id) ?? session.run_id}</span>
+              <span className="min-w-0 flex-1 break-words text-ui text-text">{names.owner('run', session.run_id) ?? session.run_id}</span>
               {session.limit_bytes && !session.kept ? (
                 <ProgressBar value={session.bytes} max={session.limit_bytes} className="hidden w-30 shrink-0 @min-[36rem]/insights:block" fillClassName={near ? 'bg-state-warning' : undefined} />
               ) : null}

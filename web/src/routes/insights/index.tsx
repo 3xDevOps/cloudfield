@@ -196,7 +196,7 @@ export function InsightsRoute({ client = api }: RouteProps & { client?: Api }) {
                 )}
                 {mine.load.kind === 'ready' && mine.load.result.needs_you > 0 && (
                   <Button variant="secondary" size="sm" className="self-start" onClick={() => navigate('board')}>
-                    <StatusMark tone="needs-you" still size={12} />
+                    <StatusMark tone="needs-you" size={12} />
                     {plural(mine.load.result.needs_you, 'session')} {mine.load.result.needs_you === 1 ? 'needs' : 'need'} you
                   </Button>
                 )}
@@ -235,12 +235,13 @@ function Details({
   agentNames: Record<string, string>
   prErrors: Record<string, string>
 }) {
+  const heatmap = result.heatmap.some((d) => d.runs > 0)
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <p className="text-ui-sm text-muted">The sections below cover only your sessions in the last 7 days.</p>
       <FinishedList runs={result.recent} workspaceOf={workspaceOf} agentNames={agentNames} prErrors={prErrors} />
-      <div className="grid min-w-0 grid-cols-1 gap-4 @min-[64rem]/insights:grid-cols-[auto_minmax(0,1fr)]">
-        {result.heatmap.some((d) => d.runs > 0) && (
+      <div className={cn('grid min-w-0 grid-cols-1 gap-4', heatmap && '@min-[64rem]/insights:grid-cols-[auto_minmax(0,1fr)]')}>
+        {heatmap && (
           <Panel title="Last 26 weeks">
             <Heatmap days={result.heatmap} />
           </Panel>

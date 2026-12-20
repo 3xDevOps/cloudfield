@@ -55,8 +55,8 @@ A form is a stack of rows, each a label, its control and at most one hint line.
 - **Search fields** are `SearchField` (`input.tsx`): the 14px search icon in `--icon-faint` leads, 10px in, and the text
   starts 32px in. They end with the keycap of the key that focuses them, and name what they search in the placeholder:
   "Search schedules". The browser's own clear button stays unless the field puts its own action at the trailing end (a
-  clear button, a count). On a page it sits in the controls row at 28px tall and 248px wide, and `/` focuses it
-  ([layout.md](layout.md#page-head)). The sidebar's search box is raised instead of sunk because it sits on `--chrome`
+  clear button, a count). On a page it sits in the controls row at 28px tall (`size="sm"`) and 248px wide, and `/`
+  focuses it ([layout.md](layout.md#page-head)). The sidebar's search box is raised instead of sunk because it sits on `--chrome`
   ([layout.md](layout.md#sidebar)).
 - **Number fields** put − and + steppers inside the right end; they stop at the limits. A unit sits in the prefix or
   suffix. A port or ID shows no thousands separator.

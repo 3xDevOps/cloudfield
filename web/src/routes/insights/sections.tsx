@@ -155,10 +155,10 @@ function PullRequest({ run, error }: { run: InsightsRun; error?: string }) {
   return error ? <Tooltip content={`Could not refresh this pull request: ${error}`}>{link}</Tooltip> : link
 }
 
-/** Grid areas for a two-line row, and the table's columns once the card is wide. */
+/** A two-line row while the card is narrow; once wide, a row of the table's columns, each as wide as its longest value. */
 const finishedRow = cn(
-  'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1 [grid-template-areas:"title_ended"_"meta_meta"]',
-  '@min-[56rem]/insights:grid-cols-[minmax(0,1fr)_6.5rem_10rem_8rem_3.5rem_6.5rem_7rem] @min-[56rem]/insights:[grid-template-areas:"title_outcome_agent_workspace_took_ended_pr"]',
+  'grid min-w-0 items-center gap-x-2.5 gap-y-1 @max-[56rem]/insights:grid-cols-[minmax(0,1fr)_auto] @max-[56rem]/insights:[grid-template-areas:"title_ended"_"meta_meta"]',
+  '@min-[56rem]/insights:col-span-full @min-[56rem]/insights:grid-cols-subgrid',
 )
 
 function Sep() {
@@ -170,29 +170,29 @@ function FinishedRow({ run, workspace, agent, prError }: { run: InsightsRun; wor
   const { label, tone } = outcome(run)
   return (
     <li className={cn(finishedRow, 'relative min-h-11 rounded-control px-2.5 py-2 transition-colors hover:bg-hover motion-reduce:transition-none')}>
-      <div className="min-w-0 [grid-area:title]">
-        <CardTitle onOpen={() => navigate('run', { runId: run.run_id })} className="line-clamp-1 after:rounded-control">
+      <div className="min-w-0 @max-[56rem]/insights:[grid-area:title] @min-[56rem]/insights:[grid-area:1/1]">
+        <CardTitle onOpen={() => navigate('run', { runId: run.run_id })} className="after:rounded-control">
           {run.title || 'Untitled session'}
         </CardTitle>
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-ui-sm text-muted [grid-area:meta] @min-[56rem]/insights:contents">
-        <span className="@min-[56rem]/insights:[grid-area:outcome]"><Badge tone={tone}>{label}</Badge></span>
-        <span className="flex min-w-0 items-center gap-1.5 @min-[56rem]/insights:[grid-area:agent]">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-ui-sm text-muted @max-[56rem]/insights:[grid-area:meta] @min-[56rem]/insights:contents">
+        <span className="@min-[56rem]/insights:[grid-area:1/2]"><Badge tone={tone}>{label}</Badge></span>
+        <span className="flex min-w-0 items-center gap-1.5 @min-[56rem]/insights:[grid-area:1/3]">
           <AgentGlyph agent={run.harness} className="size-3.25" />
           <span className="truncate">{agent}</span>
         </span>
         <Sep />
-        <span className="truncate @min-[56rem]/insights:[grid-area:workspace]">{workspace}</span>
+        <span className="truncate @min-[56rem]/insights:[grid-area:1/4]">{workspace}</span>
         <Sep />
-        <span className="tabular-nums @min-[56rem]/insights:[grid-area:took] @min-[56rem]/insights:text-right">{duration(run.duration_seconds)}</span>
+        <span className="tabular-nums @min-[56rem]/insights:[grid-area:1/5] @min-[56rem]/insights:text-right">{duration(run.duration_seconds)}</span>
         {run.pr_url && (
           <>
             <Sep />
-            <CardControls className="@min-[56rem]/insights:[grid-area:pr]"><PullRequest run={run} error={prError} /></CardControls>
+            <CardControls className="@min-[56rem]/insights:[grid-area:1/7]"><PullRequest run={run} error={prError} /></CardControls>
           </>
         )}
       </div>
-      <RelativeTime at={run.finished_at} className="text-right text-ui-sm whitespace-nowrap tabular-nums text-muted [grid-area:ended]" />
+      <RelativeTime at={run.finished_at} className="text-right text-ui-sm whitespace-nowrap tabular-nums text-muted @max-[56rem]/insights:[grid-area:ended] @min-[56rem]/insights:[grid-area:1/6]" />
     </li>
   )
 }
@@ -214,7 +214,7 @@ export function FinishedList({
     <Panel title="Finished work" note={runs.length >= 50 ? 'The 50 most recent sessions that ended in the last 7 days.' : undefined}>
       {runs.length === 0 && <p className="text-ui text-muted">No sessions ended in the last 7 days.</p>}
       {runs.length > 0 && (
-        <div className="-mx-2.5 flex min-w-0 flex-col">
+        <div className="-mx-2.5 flex min-w-0 flex-col @min-[56rem]/insights:grid @min-[56rem]/insights:grid-cols-[minmax(12rem,1fr)_repeat(6,auto)] @min-[56rem]/insights:gap-x-2.5">
           <div aria-hidden className={cn(finishedRow, 'hidden h-9 border-b border-seam px-2.5 text-ui-sm text-icon-faint @min-[56rem]/insights:grid')}>
             <span>Session</span>
             <span>Outcome</span>
@@ -224,7 +224,7 @@ export function FinishedList({
             <span className="text-right">Ended</span>
             <span>Pull request</span>
           </div>
-          <ul className="flex min-w-0 flex-col pt-1">
+          <ul className="flex min-w-0 flex-col pt-1 @min-[56rem]/insights:col-span-full @min-[56rem]/insights:grid @min-[56rem]/insights:grid-cols-subgrid">
             {shown.map((run) => (
               <FinishedRow key={run.run_id} run={run} workspace={workspaceOf(run.workspace_id)} agent={agentLabel(run.harness, run.model, agentNames)} prError={prErrors[run.run_id]} />
             ))}
@@ -279,9 +279,9 @@ function Bars({ title, rows }: { title: string; rows: BreakdownRow[] }) {
                       ))}
                     </span>
                   </span>
-                  <span className="text-right text-text">{row.launched}</span>
-                  <span className="text-right text-text">{row.finished}</span>
-                  <span className={cn('text-right', row.failed > 0 ? 'text-state-failed' : 'text-muted')}>{row.failed}</span>
+                  <span className="text-right text-text">{row.launched}<span className="sr-only"> launched</span></span>
+                  <span className="text-right text-text">{row.finished}<span className="sr-only"> finished</span></span>
+                  <span className={cn('text-right', row.failed > 0 ? 'text-state-failed' : 'text-muted')}>{row.failed}<span className="sr-only"> failed</span></span>
                 </li>
               )
             })}

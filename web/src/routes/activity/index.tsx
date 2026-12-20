@@ -133,7 +133,8 @@ export function ActivityRoute({ params, client = api }: RouteProps & { client?: 
             placeholder="Search messages"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            className="w-56 max-sm:w-full"
+            size="sm"
+            className="w-62 max-sm:w-full"
           />
         )}
         {controls}
