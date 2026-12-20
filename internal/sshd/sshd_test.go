@@ -389,6 +389,8 @@ type fakeRuns struct {
 	acpReplayed map[domain.RunID][]acphost.Request
 	// onSettle, when set, runs in SettleSleep.
 	onSettle func()
+	// onMove, when set, answers MoveHelperOut.
+	onMove func(domain.RunID) error
 	// onRevoke, when set, answers RevokeHandedOffPack.
 	onRevoke func(domain.RunID) error
 	// cleared lists the workspaces ClearWithdrawnPacks swept.
@@ -783,6 +785,16 @@ func (f *fakeRuns) TryHoldOwnership(run domain.RunID) (func(), bool) {
 		return func() {}, true
 	}
 	return onHold(run)
+}
+
+func (f *fakeRuns) MoveHelperOut(_ context.Context, run domain.RunID) error {
+	f.mu.Lock()
+	onMove := f.onMove
+	f.mu.Unlock()
+	if onMove == nil {
+		return nil
+	}
+	return onMove(run)
 }
 
 func (f *fakeRuns) RevokeHandedOffPack(_ context.Context, run domain.RunID) error {

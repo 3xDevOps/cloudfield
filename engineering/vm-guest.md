@@ -2835,9 +2835,64 @@ thaw take the subsession's lock alone.
   process of a helper outlives the boot, so none runs while its record
   reads paused.
 
-While a row is not `removed`, its host cannot change owner (`run.handoff`
-refuses), and neither the host nor the helper is put to sleep or released
-while idle. The host and the helper also refuse what would move or rebuild
+While a row is not `removed`, neither its host nor its helper changes owner
+(`run.handoff` refuses), and neither is put to sleep or released while
+idle.
+
+A handoff of the helper's run moves it out of the VM first
+(`MoveHelperOut`, `internal/scheduler/helper_move.go`), on a server started
+with `-shared-helpers`:
+
+- The handler makes its checks under the lock a handoff takes
+  (`authorizationMu`), lets go of that lock, asks for the move, takes it
+  again and makes every check again before it changes the owner. A handoff
+  its first checks refuse moves nothing. The move takes the session's
+  lifecycle lock and then the subsession's, which a change of account
+  holds while it waits for `authorizationMu`. The read lock on the
+  workspace that every guarded call holds stays held during the move.
+- The move is a cleanup without its clock. It publishes as a report does,
+  with a commit of what the tree holds. A publish that fails refuses the
+  handoff and leaves the subsession beside its session: running, unless
+  the thaw after the park failed, which ends the subsession as
+  interrupted with its place kept, as for any publish. The move then
+  records the same release, whose note says the handoff was asked for.
+  The run is open with no sandbox, its conversation is a new one, and its
+  next start is a sandbox of its own, on the home and login it was
+  launched with.
+- A subsession that is paused, or that an operator holds, and one beside a
+  session that is held, is not moved, and the handoff is refused with that
+  reason. The holds, and that the session still runs, are read again
+  after the publish, which lets go of the session's lock at its thaw: one
+  that landed meanwhile refuses the handoff and no release is recorded.
+  A hold, a pause or a stop of the session's VM that lands after that
+  read finds a release like a cleanup's: its try fails or waits, the
+  handoff is answered as below, and a resume of the session or its end
+  makes the next try due.
+- The move has five minutes in all, counted from before it takes the two
+  locks; the publish and the release share them. They do not cut a park
+  or a thaw short, which go on without the caller. A release that has not
+  ended by then is answered with "still being moved out". One whose try
+  failed waits for its next try, normally 15 minutes later at first; a
+  resume of the session or the session's end makes it due at once. It is
+  answered with that try's error and the time of the next:
+  "is not out of the sandbox of session ... yet: ...; Cloudfield tries
+  again from ...; hand it off again once it is out", or "its next try is
+  due now" in place of the time. Both have the code `unavailable`.
+- A handoff asked for while a release is recorded and not done gets the
+  same answer and asks the guest for nothing. The run's record is asked
+  for that, not the row: the release closes the row before it has cleared
+  the conversation, and the row goes when its session is deleted. A
+  server that starts answers once it has taken up the sessions the last
+  one left. The release goes on, also after a restart, and the handoff
+  made once it is done finds a session with no place.
+- The release records why it was made, in its stored reason and in the
+  note on the subsession. No change of owner that was asked for is kept:
+  a server that stops between the release and the change of owner leaves
+  the run with its owner, and the next server hands nothing over on its
+  own.
+
+The session's own handoff stays refused while a row beside it is not
+`removed`. The host and the helper also refuse what would move or rebuild
 the VM (`sharedVMRefusalLocked`): a mode switch, a change of account and
 the start of a new sandbox. A server that starts reads the live rows
 before it takes up any session (`readLeftHelpers`), so these hold after a
