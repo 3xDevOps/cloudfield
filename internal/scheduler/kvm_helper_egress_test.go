@@ -81,7 +81,9 @@ func TestKVMHelperEgressRun(t *testing.T) {
 			return answer, noted
 		}
 	}
+	// own is the address each sender's connection began from where it runs.
 	var vmAddress string
+	own := map[runtime.ID]string{}
 	for _, c := range []struct {
 		from string
 		id   runtime.ID
@@ -92,8 +94,9 @@ func TestKVMHelperEgressRun(t *testing.T) {
 		if !strings.HasPrefix(answer, "403 from ") || !slices.Equal(noted, []domain.RunID{c.run}) {
 			t.Errorf("a request of the %s: %q, noted on %v; want it refused and noted on %s alone", c.from, answer, noted, c.run)
 		}
+		own[c.id] = strings.TrimPrefix(answer, "403 from ")
 		if c.run == parent.ID {
-			vmAddress = strings.TrimPrefix(answer, "403 from ")
+			vmAddress = own[c.id]
 		}
 	}
 	if _, parseErr := netip.ParseAddr(vmAddress); parseErr != nil {
@@ -135,6 +138,19 @@ try:
 except OSError as e:
     print("no answer:", e)
 ' `
+	// Bound to the address its connections begin from anyway, the script
+	// reaches the proxy, so no answer below is the address's doing.
+	for _, c := range []struct {
+		from string
+		id   runtime.ID
+		run  domain.RunID
+	}{{"first helper", hid, child.ID}, {"session", cid, parent.ID}} {
+		host := strings.ReplaceAll(c.from+" as itself", " ", "-") + ".example.org"
+		answer, noted := asked(c.id, host, bound+own[c.id]+" "+proxyHost+" "+proxyPort+" "+host)
+		if !strings.HasPrefix(answer, "answered ") || !strings.Contains(answer, " 403") || !slices.Equal(noted, []domain.RunID{c.run}) {
+			t.Fatalf("a request of the %s bound to its own address %s: %q, noted on %v; want it refused and noted on %s alone", c.from, own[c.id], answer, noted, c.run)
+		}
+	}
 	for _, c := range []struct {
 		from, as string
 		id       runtime.ID
