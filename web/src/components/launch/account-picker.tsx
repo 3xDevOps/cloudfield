@@ -70,7 +70,7 @@ export function readiness(status: AccountStatus | undefined, harness: string, ow
     const fullest = Math.max(...windows.map((window) => window.used_percent))
     const used = Math.round(fullest)
     const meter = tone(fullest)
-    const className = meter === 'done' ? 'text-text' : meter === 'failed' ? 'text-state-failed' : 'text-state-needs-you'
+    const className = meter === 'normal' ? 'text-text' : 'text-state-warning'
     return provider?.status === 'stale'
       ? { text: `${used}% used · stale`, className, title: provider.error }
       : { text: `${used}% used`, className }

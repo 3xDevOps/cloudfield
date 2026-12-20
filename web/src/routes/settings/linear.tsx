@@ -72,10 +72,10 @@ function LinearBody({ client }: { client: Api }) {
 
   if (!served) return null
 
-  const keyHelp = <>Create one in Linear under Settings → Account → Security &amp; access; <a className={link} href="https://linear.app/docs/api-and-webhooks" target="_blank" rel="noreferrer">Linear&apos;s API guide</a> shows where. Save checks the key with Linear first. The server keeps it for your account only.</>
+  const keyHelp = <>Create one in Linear under Settings → Account → Security &amp; access (<a className={link} href="https://linear.app/docs/api-and-webhooks" target="_blank" rel="noreferrer">Linear&apos;s API guide</a>). Only your account uses it.</>
 
   return (
-    <SettingsSection title="Linear" id="linear" scope="Your account">
+    <SettingsSection title="Linear" id="linear">
       {status === null ? (
         <SettingRow label="Personal API key" help="Loading…" />
       ) : status.connected && status.error ? (

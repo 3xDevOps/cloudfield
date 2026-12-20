@@ -22,7 +22,7 @@ function show(entry: string) {
 describe('Quarantined and Keep or remove', () => {
   it('a quarantined entry opens in the reader as plain text with its source and one Keep and Drop', async () => {
     show(':quarantined')
-    expect(await screen.findByRole('heading', { name: 'Quarantined · 1 of 50' })).toBeDefined()
+    expect(await screen.findByRole('heading', { name: 'Quarantined: 1 of 50' })).toBeDefined()
     const list = screen.getByRole('list', { name: 'Quarantined' })
     expect(within(list).queryByRole('button', { name: 'Keep' })).toBeNull()
     fireEvent.click(within(list).getByRole('button', { name: /context\/payment-api-upgrade\.md/ }))

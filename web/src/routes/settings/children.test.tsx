@@ -24,12 +24,12 @@ function show(methods = ['*'], over: Parameters<typeof fakeApi>[0] = {}) {
   return client
 }
 
-const box = (name: string) => screen.getByRole('checkbox', { name })
+const box = (name: string) => screen.getByRole('switch', { name })
 
 describe('child run settings', () => {
   it('is hidden where the server has no child runs', () => {
     const client = show(['run.list'])
-    expect(screen.queryByRole('checkbox', { name: childRunsLabel })).toBeNull()
+    expect(screen.queryByRole('switch', { name: childRunsLabel })).toBeNull()
     expect(client.childSettings).not.toHaveBeenCalled()
   })
 

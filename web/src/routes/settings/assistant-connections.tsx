@@ -106,7 +106,7 @@ function Connections({ page, removalOnly, onEmpty, entry, reopen }: {
             {alternatives && <div ref={list} className="flex flex-wrap gap-2">
               {!rows?.some((row) => !row.disabled && !row.configuration_required && row.id !== alternatives) && <p>No other connection is enabled.</p>}
               {rows?.filter((row) => !row.disabled && !row.configuration_required && row.id !== alternatives).map((row) =>
-                <Button key={row.id} size="sm" variant="secondary" onClick={() => document.getElementById('connection-' + row.id)?.scrollIntoView({ block: 'start' })}>{row.label} · Open connection</Button>)}
+                <Button key={row.id} size="sm" variant="secondary" onClick={() => document.getElementById('connection-' + row.id)?.scrollIntoView({ block: 'start' })}>Open {row.label}</Button>)}
             </div>}
           </SettingRow>}
           {rows?.map((row) => <ConnectionRow key={JSON.stringify([row.id, row.generation, row.epoch, catalog.admin])} page={page}
@@ -227,7 +227,7 @@ function ConnectionRow({ page, row, admin, images, imageError, removalOnly, targ
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => setDisable(false)}>Cancel</Button>
       </>}>Disable {row.label} for everyone? Members will need to sign in again and tools will need review.</Callout>}
       {edit && <ConnectionEditor page={page} row={row} images={images} imageError={imageError} enable={edit === 'enable'} cancel={() => setEdit(undefined)} done={() => { setEdit(undefined); refresh() }} />}
-      {detail && <p className="text-ui-sm text-muted">{row.reviewed} reviewed · {row.awaiting_review} awaiting review{admin && row.requests > 0 && ` · ${row.requests} shared`}</p>}
+      {detail && <p className="text-ui-sm text-muted">{row.reviewed} reviewed / {row.awaiting_review} awaiting review{admin && row.requests > 0 && ` / ${row.requests} shared`}</p>}
       {error && <Callout role="alert" tone="failed" actions={<Button variant="secondary" size="sm" onClick={() => { setError(undefined); refresh() }}>Review changes</Button>}><ConnectionFailure error={error} /></Callout>}
       {expanded && detail && !error && (pending || tools === undefined ? <p>Loading…</p> : tools.length === 0 ? <p>Refresh tools to check this connection.</p> :
         tools.map((tool) => <ToolDecision key={JSON.stringify([tool.pin, tool.tool_revision, tool.review_revision, tool.request_id])} tool={tool} admin={admin}
@@ -278,8 +278,8 @@ function ToolDecision({ tool, admin, page, row, focused, choose, refresh, confli
   }
 
   return (
-    <article className="flex min-w-0 flex-col gap-2 rounded-panel border border-seam bg-chrome p-3 text-ui-sm [overflow-wrap:anywhere]">
-      <h4 className="font-medium text-text">{tool.name} · {tool.reviewed ? tool.class === 'read' ? 'Read' : 'Write' : 'Awaiting review'}</h4>
+    <article className="flex min-w-0 flex-col gap-2 rounded-control bg-soft px-3 py-2.5 text-ui-sm ring-1 ring-seam [overflow-wrap:anywhere]">
+      <h4 className="flex min-w-0 flex-wrap items-center gap-2 font-medium text-text">{tool.name}{' '}<Badge>{tool.reviewed ? tool.class === 'read' ? 'Read' : 'Write' : 'Awaiting review'}</Badge></h4>
       {tool.title && <p>{tool.title}</p>}
       {tool.description && <p className="whitespace-pre-wrap">{tool.description}</p>}
       <pre className="max-h-64 min-w-0 overflow-y-auto whitespace-pre-wrap rounded-control bg-raised p-2 select-text">{[

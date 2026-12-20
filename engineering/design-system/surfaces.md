@@ -52,7 +52,8 @@ diff.
   a 14px chevron-right in `text-icon-faint` that turns 90 degrees when open, the title in `text-ui` 500 `text-text` and
   its count; children are 30px rows indented 30px ([motion.md](motion.md#folds)). Folds stacked above the composer open
   upward, so the header stays under the pointer. The "How it works" fold under a help line
-  ([wording.md](wording.md#where-detail-goes)) has the same chevron and starts closed.
+  ([wording.md](wording.md#where-detail-goes)) has the same chevron and starts closed: `HowItWorks`, a 24px trigger
+  in `text-ui-sm` `text-muted` and its text 6px under it in the same style.
 
 ### Inset list
 

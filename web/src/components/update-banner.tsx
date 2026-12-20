@@ -42,7 +42,7 @@ import type {
 import { memberName } from '@/lib/member-name'
 import { cn, focusRing } from '@/lib/utils'
 import { buildLabel, compareVersions } from '@/lib/version'
-import { AutoUpdateChoice, autoUpdateMeaning, AutoUpdateNoteText } from '@/routes/settings/auto-update'
+import { AutoUpdateChoice, AutoUpdateNoteText } from '@/routes/settings/auto-update'
 import { useStore } from '@/store'
 import { useCapability, useCommandName, useIsSuperAdmin } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
@@ -147,7 +147,7 @@ function AutoUpdateNotice({ client }: { client: Api }) {
       </div>
       <div className={bannerContent}>
         <p className="font-medium">Automatic server updates are now a choice</p>
-        {note ? <AutoUpdateNoteText dropped={note === 'dropped'} /> : <p className="text-ui-sm text-muted">{autoUpdateMeaning[status.auto_update]}</p>}
+        {note && <AutoUpdateNoteText dropped={note === 'dropped'} />}
         <AutoUpdateChoice status={status} client={client} />
       </div>
     </div>

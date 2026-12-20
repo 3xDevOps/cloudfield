@@ -19,7 +19,7 @@ export function Room({ label, free, total, keep, booked = 0, need }: { label: st
           value={free}
           max={total}
           className="h-2"
-          fillClassName={free >= line ? 'bg-state-done' : 'bg-state-failed'}
+          fillClassName={free >= line ? 'bg-accent' : 'bg-state-failed'}
         />
         <span aria-hidden className="absolute -top-1 h-4 w-0.5 -translate-x-1/2 rounded-full bg-text ring-1 ring-canvas" style={{ left: `${Math.min(100, (line / Math.max(total, 1)) * 100)}%` }} />
       </div>

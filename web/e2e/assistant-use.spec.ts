@@ -32,7 +32,7 @@ async function openSetting(page: Page, base: string) {
   url.searchParams.set('page', 'settings')
   url.searchParams.set('id', 'assistant')
   await page.goto(url.toString())
-  const toggle = page.getByRole('checkbox', { name: 'Use the Assistant' })
+  const toggle = page.getByRole('switch', { name: 'Use the Assistant' })
   await expect(toggle).toBeEnabled()
   return toggle
 }
@@ -53,7 +53,7 @@ test('turning the assistant off hides it everywhere but its setting, and on brin
 
   const toggle = await openSetting(page, alice.url)
   await expect(toggle).toBeChecked()
-  await expect(page.getByText('Nothing starts for it until you send it a message.')).toBeVisible()
+  await expect(page.getByText('Turning it off hides it everywhere but this page and ends a running turn. Your conversation is kept.')).toBeVisible()
   await toggle.click()
   await expect(toggle).not.toBeChecked()
   await expect(toggle).toBeEnabled()

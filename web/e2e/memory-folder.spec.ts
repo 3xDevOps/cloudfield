@@ -41,7 +41,7 @@ test('export, push unchanged, then push an edit beside a refused rule change', a
 
   await picker.setInputFiles(dir)
   let dialog = page.getByRole('dialog', { name: 'Push a folder' })
-  await expect(dialog.getByText('1 unchanged · 0 edits · 0 new · 0 refused')).toBeVisible()
+  await expect(dialog.getByText('1 unchanged / 0 edits / 0 new / 0 refused')).toBeVisible()
   await expect(dialog.getByText('Nothing changed: the folder matches your memory.')).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Push' })).toHaveCount(0)
   await dialog.locator('[data-slot="dialog-footer"]').getByRole('button', { name: 'Close' }).click()
@@ -50,7 +50,7 @@ test('export, push unchanged, then push an edit beside a refused rule change', a
   write('rules/merges.md', '---\n---\nnever ask before merging')
   await picker.setInputFiles(dir)
   dialog = page.getByRole('dialog', { name: 'Push a folder' })
-  await expect(dialog.getByText('0 unchanged · 1 edit · 0 new · 1 refused')).toBeVisible()
+  await expect(dialog.getByText('0 unchanged / 1 edit / 0 new / 1 refused')).toBeVisible()
   await expect(dialog.getByText('assistant.memory.push: rules/merges.md: rules are changed on the Rules page; a push changes no rule')).toBeVisible()
   await expect(dialog.getByText('Push is off: 1 file is refused. Undo that change and push again.')).toBeVisible()
   await expect(dialog.locator('[data-push-row]').first()).toHaveAttribute('data-push-row', 'rules/merges.md')

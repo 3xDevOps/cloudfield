@@ -18,8 +18,7 @@ test('page tabs that do not fit scroll into view, never into a menu, across resi
     return tab.x >= strip.left && tab.x + tab.width <= strip.right
   }
   await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'Settings', exact: true }).click()
-  await page.getByLabel('Text size', { exact: true }).click()
-  await page.getByRole('option', { name: 'Larger', exact: true }).click()
+  await page.getByRole('radiogroup', { name: 'Text size' }).getByRole('radio', { name: 'Larger', exact: true }).click()
 
   await page.setViewportSize({ width: 800, height: 844 })
   await expect(home).toBeInViewport()

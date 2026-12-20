@@ -278,10 +278,9 @@ export function WatchDetail({ watchID, client, onClose }: { watchID: string; cli
             <DialogDescription asChild>
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                 <span>{targetKindLabel(watch.target)}</span>
-                <span aria-hidden>·</span>
-                {sourceLabel(watch) && <><span>{sourceLabel(watch)}</span><span aria-hidden>·</span></>}
+                {sourceLabel(watch) && <span>{sourceLabel(watch)}</span>}
                 <span>{watch.conditions.map((c) => conditionLabel(watch.target.kind, c)).join(', ')}</span>
-                <span aria-hidden>·</span><LinkTo link={targetLink(watch.target)}>Open {watch.target.kind === 'pr' ? 'pull request' : 'session'}</LinkTo>
+                <LinkTo link={targetLink(watch.target)}>Open {watch.target.kind === 'pr' ? 'pull request' : 'session'}</LinkTo>
               </div>
             </DialogDescription>
           )}

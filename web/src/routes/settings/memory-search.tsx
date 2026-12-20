@@ -98,7 +98,7 @@ export function SearchResults({ client, query, onOpen }: { client: Api; query: s
         {hit.state === 'quarantined' && <Badge tone="warning">Quarantined</Badge>}
       </span>
       <Excerpt body={hit.body} query={query} />
-      <span className="text-ui-sm text-muted">{`${stateWords[hit.state]} · ${trustWords[hit.trust]}`}</span>
+      <span className="text-ui-sm text-muted">{`${stateWords[hit.state]} / ${trustWords[hit.trust]}`}</span>
     </InsetListItem>
   )
 
@@ -114,7 +114,7 @@ export function SearchResults({ client, query, onOpen }: { client: Api; query: s
       {trusted.length > 0 && <InsetList>{trusted.map(row)}</InsetList>}
       {untrusted.length > 0 && (
         <div className="flex flex-col gap-1.5">
-          <SectionLabel as="h3">{`Untrusted · ${untrusted.length}`}</SectionLabel>
+          <SectionLabel as="h3">{`Untrusted: ${untrusted.length}`}</SectionLabel>
           <InsetList>{untrusted.map(row)}</InsetList>
         </div>
       )}

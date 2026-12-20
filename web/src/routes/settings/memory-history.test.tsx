@@ -20,9 +20,9 @@ describe('EntryHistory', () => {
     const rows = within(list).getAllByRole('listitem')
     expect(rows.map((li) => li.querySelector('span.text-ui')!.textContent)).toEqual(['Version 3', 'Version 2', 'Version 1'])
     expect(rows.map((li) => li.querySelector('span.text-ui-sm')!.textContent)).toEqual([
-      '14 Dec · you',
-      '14 Dec · you',
-      '14 Dec · your Assistant',
+      '14 Dec by you',
+      '14 Dec by you',
+      '14 Dec by your Assistant',
     ].map((line) => expect.stringMatching(new RegExp(`^${line.replace('14 Dec', '(14 Dec|today \\d\\d:\\d\\d)')}$`))))
     expect(await screen.findByText(/two green runs in a row/)).toBeDefined()
     expect(server.api.assistantMemoryHistory).toHaveBeenCalledWith({ id: 'mem-rel', from: 2, to: 3 })

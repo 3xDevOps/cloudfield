@@ -3,7 +3,7 @@ import { useAssistantAllowed } from '@/components/assistant/button'
 import { Brain } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Checkbox } from '@/components/ui/checkbox'
+import { Switch } from '@/components/ui/switch'
 import { EmptyState } from '@/components/ui/empty-state'
 import { FailureCallout } from '@/components/ui/failure-callout'
 import { SearchField } from '@/components/ui/input'
@@ -18,6 +18,7 @@ import type { Preference } from '@/lib/types'
 import { PortableSection } from '@/routes/settings/memory-portable'
 import { MemoryBrowser } from '@/routes/settings/memory-browser'
 import { forgetWarning, PreferenceRow, type Scope, ScopePills } from '@/routes/settings/memory-row'
+import { HowItWorks } from '@/components/ui/collapsible'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { assistantSessionID } from '@/store/assistant'
@@ -70,7 +71,6 @@ function MemoryBody({ client }: { client: Api }) {
   const [saving, setSaving] = useState(false)
   const [flash, setFlash] = useState<string | null>(null)
   const skeleton = useDelayed(load.kind === 'loading')
-  const textID = useId()
   const searchID = useId()
 
   useEffect(() => {
@@ -182,48 +182,49 @@ function MemoryBody({ client }: { client: Api }) {
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <div className="flex flex-col gap-1 text-ui text-muted">
-        <p>Only you can see these. Teammates, admins, your sessions and connected apps can&apos;t. Server operators can read the server database.</p>
-        <p>The assistant uses them when they fit; what you say in a message always wins.</p>
-      </div>
+    <div className="flex min-w-0 flex-col gap-8">
       {load.kind === 'failed' && <FailureCallout error={load.error} onRetry={() => setAttempt((n) => n + 1)} />}
       {entry && load.kind === 'ready' && !found && <Callout tone="neutral">That preference no longer exists. It may have been forgotten.</Callout>}
       {assistant && (
-        <SettingsSection title="Assistant" id="preferences-enabled" scope="Your account">
+        <SettingsSection title="Assistant" id="preferences-enabled">
           <SettingRow
             label={preferencesLabel}
             labelFor="settings-preferences-enabled"
             help={enabled === false
-              ? "Off. The assistant doesn't read or save your preferences. They stay here until you turn this on. This setting applies only while Use the Assistant (Settings → Assistant) is on."
-              : 'On. The assistant reads these when they fit and saves new ones when you ask it to remember. This setting applies only while Use the Assistant (Settings → Assistant) is on.'}
+              ? "The Assistant doesn't read or save your preferences. They stay here until you turn this on."
+              : 'The Assistant reads these when they fit and saves new ones when you ask it to remember.'}
             control={(
-              <Checkbox
+              <Switch
                 id="settings-preferences-enabled"
                 checked={enabled !== false}
                 disabled={enabled === null || saving}
-                onCheckedChange={(checked) => void setUse(checked === true)}
+                onCheckedChange={(checked) => void setUse(checked)}
               />
             )}
           >
+            <HowItWorks>
+              <p>The Assistant uses a preference when it fits; what you say in a message always wins.</p>
+              <p>Applies only while Use the Assistant (Settings &gt; Assistant) is on.</p>
+            </HowItWorks>
             {toggleError && <Callout tone="failed" role="alert">{toggleError}</Callout>}
           </SettingRow>
         </SettingsSection>
       )}
-      <section id="preference-list" aria-label="Preferences" className="flex min-w-0 scroll-mt-4 flex-col gap-3">
+      <SettingsSection title="Add a preference" id="preference-list" description="Only you can see these. Server operators can read the server database.">
         <form
-          className="flex min-w-0 flex-col gap-2"
+          className="flex min-w-0 flex-col gap-2.5 py-3 pr-3 pl-3.5"
           onSubmit={(event) => {
             event.preventDefault()
             if (text.trim() && !adding) void add()
           }}
         >
-          <label htmlFor={textID} className="text-ui font-medium text-text">Add a preference</label>
-          <Textarea id={textID} rows={2} value={text} placeholder="Prefer table output" onChange={(event) => setText(event.target.value)} />
+          <Textarea aria-label="Add a preference" rows={2} value={text} placeholder="Prefer table output" onChange={(event) => setText(event.target.value)} />
           <ScopePills label="Applies to" value={scope === 'workspace' && !activeWorkspace ? 'all' : scope} onChange={setScope} />
           {addError && <Callout tone="failed" role="alert">{addError}</Callout>}
           <Button type="submit" size="sm" className="self-start" disabled={adding || text.trim() === ''}>{adding ? 'Adding…' : 'Add'}</Button>
         </form>
+      </SettingsSection>
+      <section aria-label="Preferences" className="flex min-w-0 flex-col gap-3">
         {forgotten && (
           <Callout
             tone="neutral"

@@ -99,8 +99,8 @@ describe('sign-ins export', () => {
     expect(memberSignInsExport).toHaveBeenCalledWith({ dry_run: true })
     const rows = await within(dialog).findByRole('list', { name: 'Sign-ins in the file' })
     expect(within(rows).getAllByRole('listitem').map((r) => r.textContent)).toEqual([
-      'claude · defaultsubscription, max, ada@example.com2 other fields of its file left out, never copiedMoves',
-      'codex · defaultAPI keyCopy',
+      'claude / defaultsubscription, max, ada@example.com2 other fields of its file left out, never copiedMoves',
+      'codex / defaultAPI keyCopy',
     ])
     const leftOut = within(dialog).getByRole('list', { name: 'Left out' })
     expect(within(leftOut).getAllByRole('listitem').map((l) => l.textContent)).toEqual([
@@ -338,8 +338,8 @@ describe('sign-ins import', () => {
     expect(memberSignInsImport).toHaveBeenCalledWith({ content_base64: b64(sealed), passphrase: pass, dry_run: true }, expect.any(AbortSignal))
     const rows = await within(dialog).findByRole('list', { name: 'Sign-ins in the file' })
     expect(within(rows).getAllByRole('listitem').map((r) => r.textContent)).toEqual([
-      'claude · importedsubscription; the file says max, ada@example.comWould add as login "imported", not sharedMoves',
-      'codex · defaultAPI keyWould skip: sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin',
+      'claude / importedsubscription; the file says max, ada@example.comWould add as login "imported", not sharedMoves',
+      'codex / defaultAPI keyWould skip: sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin',
     ])
     expect([...rows.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['cloudfield terminal', 'codex login --with-api-key'])
     expect(dialog.textContent).toContain('From cloudfield-logins-2026-12-03.age, exported 2026-12-03, format 1.')
@@ -366,10 +366,10 @@ describe('sign-ins import', () => {
     await userEvent.type(within(dialog).getByLabelText('Passphrase'), 'made-up-passphrase-of-this-test')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Preview' }))
     const rows = await within(dialog).findByRole('list', { name: 'Sign-ins in the file' })
-    expect(within(rows).getAllByRole('listitem')[1].textContent).toBe('linear · defaultAPI keyWould save as your Linear key')
+    expect(within(rows).getAllByRole('listitem')[1].textContent).toBe('linear / defaultAPI keyWould save as your Linear key')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Import 2 sign-ins' }))
     await within(dialog).findByText('Added as logins: imported (claude).')
-    expect(within(within(dialog).getByRole('list', { name: 'Sign-ins in the file' })).getAllByRole('listitem')[1].textContent).toBe('linear · defaultAPI keySaved as your Linear key')
+    expect(within(within(dialog).getByRole('list', { name: 'Sign-ins in the file' })).getAllByRole('listitem')[1].textContent).toBe('linear / defaultAPI keySaved as your Linear key')
   })
 
   it('reads the Linear status again after the import saves a Linear key', async () => {
@@ -385,7 +385,7 @@ describe('sign-ins import', () => {
     await waitFor(() => expect(useStore.getState().linear).toEqual({ connected: true, name: 'Ada Lovelace' }))
   })
 
-  it('names Settings → Connections → Linear when a lost reply may have saved a Linear key', async () => {
+  it('names Settings > Connections > Linear when a lost reply may have saved a Linear key', async () => {
     const signIns = [importPreview().sign_ins[0], { agent: 'linear', login: 'default', kind: 'API key', outcome: 'add' } as const]
     const memberSignInsImport = vi.fn(async (p: { dry_run?: boolean }) => {
       if (p.dry_run) return importPreview({ sign_ins: signIns, sign_in_again: [] })
@@ -395,7 +395,7 @@ describe('sign-ins import', () => {
     await userEvent.type(within(dialog).getByLabelText('Passphrase'), 'made-up-passphrase-of-this-test')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Preview' }))
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 2 sign-ins' }))
-    expect((await within(dialog).findByRole('alert')).textContent).toContain('check your logins in Settings → Agents, your Linear key in Settings → Connections → Linear and the Last sign-ins import line')
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('check your logins in Settings > Agents, your Linear key in Settings > Connections > Linear and the Last sign-ins import line')
   })
 
   it('shows a wrong passphrase and a changed plan in the server’s words, and previews again', async () => {
@@ -554,7 +554,7 @@ describe('through the real API client', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Preview' }))
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Import 1 sign-in' }))
     const alert = await within(dialog).findByRole('alert')
-    expect(alert.textContent).toBe(`${message}. No answer arrived, so whether the import went ahead is unknown: check your logins in Settings → Agents and the Last sign-ins import line on Settings → Memory before you import again.`)
+    expect(alert.textContent).toBe(`${message}. No answer arrived, so whether the import went ahead is unknown: check your logins in Settings > Agents and the Last sign-ins import line on Settings > Memory before you import again.`)
     expect(within(dialog).getByRole('button', { name: 'Import 1 sign-in' }).hasAttribute('disabled')).toBe(true)
     expect(within(dialog).queryByRole('button', { name: 'Preview again' })).toBeNull()
   })
@@ -591,7 +591,7 @@ describe('through the real API client', () => {
     await userEvent.click(await within(dialog).findByRole('checkbox', { name: /Sign-ins/ }))
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Make one for me' }))
     await userEvent.click(within(dialog).getByRole('button', { name: 'Download both files' }))
-    expect((await within(dialog).findByRole('alert')).textContent).toMatch(/^server unreachable: ssh: connection reset by peer; the download of cloudfield-export-[\d-]+\.json started; no answer arrived, so the server may have made the sign-ins file: the Last sign-ins export line on Settings → Memory shows the time and caller of your latest one, which this attempt may or may not be$/)
+    expect((await within(dialog).findByRole('alert')).textContent).toMatch(/^server unreachable: ssh: connection reset by peer; the download of cloudfield-export-[\d-]+\.json started; no answer arrived, so the server may have made the sign-ins file: the Last sign-ins export line on Settings > Memory shows the time and caller of your latest one, which this attempt may or may not be$/)
     expect(leaveAsks()).toBe(false)
     await userEvent.click(within(dialog).getByRole('button', { name: 'Make the sign-ins file' }))
     await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toMatch(/^the download of cloudfield-export-[\d-]+\.json started; the sign-ins file arrived damaged: its SHA-256 is [0-9a-f]{64}, the server sent f{64}; it was not saved, and its export is in your audit history$/))

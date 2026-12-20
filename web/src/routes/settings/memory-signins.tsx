@@ -71,7 +71,7 @@ export function SignInsPreview({ plan }: { plan: MemberSignInsExportResult }) {
               {plan.sign_ins.map((s, n) => (
                 <InsetListItem key={n} className="flex-wrap items-start">
                   <span className="flex min-w-0 flex-[1_1_12rem] flex-col">
-                    <span className="text-ui break-words text-text">{s.agent} · {visible(s.login)}</span>
+                    <span className="text-ui break-words text-text">{s.agent} / {visible(s.login)}</span>
                     <span className="text-ui-sm break-words text-muted">{visible(s.account ? `${s.kind}, ${s.account}` : s.kind)}</span>
                     {(s.dropped ?? 0) > 0 && <span className="text-ui-sm text-muted">{counted(s.dropped!, 'other field')} of its file left out, never copied</span>}
                   </span>
@@ -82,7 +82,7 @@ export function SignInsPreview({ plan }: { plan: MemberSignInsExportResult }) {
           )}
       {plan.left_out.length > 0 && (
         <div className="flex min-w-0 flex-col gap-1">
-          <p className="text-ui font-medium text-text">Left out · {plan.left_out.length}</p>
+          <p className="text-ui font-medium text-text">Left out: {plan.left_out.length}</p>
           <ul aria-label="Left out" className="flex min-w-0 flex-col gap-1 text-ui-sm text-muted">
             {plan.left_out.map((l, n) => <li key={n} className="break-words">{capitalised(escapeInvisible(l.item))}: <Reason text={l.reason} /></li>)}
           </ul>
@@ -199,7 +199,7 @@ function SignInRow({ s, done }: { s: MemberSignInImport; done: boolean }) {
   return (
     <InsetListItem className="flex-wrap items-start">
       <span className="flex min-w-0 flex-[1_1_12rem] flex-col">
-        <span className="text-ui break-words text-text">{s.agent} · {visible(s.login)}</span>
+        <span className="text-ui break-words text-text">{s.agent} / {visible(s.login)}</span>
         <span className="text-ui-sm break-words text-muted">{visible(s.kind)}{s.account && <>; the file says {visible(s.account)}</>}</span>
         <span className="text-ui-sm break-words text-muted">{words[done ? 1 : 0]}{s.outcome === 'add' ? ' ' : ': '}{action}</span>
       </span>
@@ -287,8 +287,8 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
     } catch (err) {
       if (!open.current) return
       if (outcomeUnknown(err)) {
-        const where = savesLinear(preview) ? 'your logins in Settings → Agents, your Linear key in Settings → Connections → Linear' : 'your logins in Settings → Agents'
-        setError({ text: `${errorSentence(err)}. No answer arrived, so whether the import went ahead is unknown: check ${where} and the Last sign-ins import line on Settings → Memory before you import again.`, unknown: true })
+        const where = savesLinear(preview) ? 'your logins in Settings > Agents, your Linear key in Settings > Connections > Linear' : 'your logins in Settings > Agents'
+        setError({ text: `${errorSentence(err)}. No answer arrived, so whether the import went ahead is unknown: check ${where} and the Last sign-ins import line on Settings > Memory before you import again.`, unknown: true })
         onImported()
         if (savesLinear(preview)) void loadLinear(useStore, client)
       } else {

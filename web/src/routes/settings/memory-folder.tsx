@@ -70,7 +70,7 @@ const newEntries = (n: number) => (n === 1 ? '1 new entry' : `${n} new entries`)
 
 export function pushCounts(items: MemoryPushItem[]): string {
   const edits = count(items, 'edit')
-  return `${count(items, 'unchanged')} unchanged · ${edits} ${edits === 1 ? 'edit' : 'edits'} · ${count(items, 'new')} new · ${count(items, 'refused')} refused`
+  return `${count(items, 'unchanged')} unchanged / ${edits} ${edits === 1 ? 'edit' : 'edits'} / ${count(items, 'new')} new / ${count(items, 'refused')} refused`
 }
 
 /** The words after a push; nothing written reads as nothing changed. */

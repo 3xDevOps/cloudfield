@@ -100,12 +100,12 @@ export function PortableSection({ client, onImported }: { client: Api; onImporte
   const sealed = file !== null && signInsIn && file.name.toLowerCase().endsWith('.age')
   return (
     <>
-      <SettingsSection title="Export and import" id="export-import">
+      <SettingsSection title="Export and import" id="export-import" description="One file with your preferences, the team-memory notes you typed and your environment recipe.">
         <SettingRow
-          label="One file with your preferences, the team-memory notes you typed and your environment recipe"
+          label="Not a full copy of your data"
           help={signInsOut
-            ? 'Not a full copy of your data: no sessions, transcripts or other files. Your sign-ins go in a second, encrypted file only when you tick them.'
-            : 'Not a full copy of your data: no sessions, transcripts, other files or sign-ins.'}
+            ? 'No sessions, transcripts or other files. Your sign-ins go in a second, encrypted file only when you tick them.'
+            : 'No sessions, transcripts, other files or sign-ins.'}
           stackControl
           control={(
             <>
@@ -306,7 +306,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
       } catch (err) {
         if (err instanceof ApiError && err.code === codeConflict) setListed((n) => n + 1)
         throw new Error(outcomeUnknown(err)
-          ? `${errorSentence(err)}; ${started}no answer arrived, so the server may have made the sign-ins file: the Last sign-ins export line on Settings → Memory shows the time and caller of your latest one, which this attempt may or may not be`
+          ? `${errorSentence(err)}; ${started}no answer arrived, so the server may have made the sign-ins file: the Last sign-ins export line on Settings > Memory shows the time and caller of your latest one, which this attempt may or may not be`
           : `${errorSentence(err)}; ${started}no sign-ins file was returned`)
       }
       const bytes = decodeBase64(result.content_base64 ?? '')
@@ -378,7 +378,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
         {!plan && !shownError && only.length > 0 && <Skeleton className="h-10" />}
         {plan && plan.left_out.length > 0 && (
           <div className="flex min-w-0 flex-col gap-1">
-            <p className="text-ui font-medium text-text">Left out · {plan.left_out.length}</p>
+            <p className="text-ui font-medium text-text">Left out: {plan.left_out.length}</p>
             <CodeBlock>{plan.left_out.map((l) => `${escapeInvisible(l.item)}: ${escapeInvisible(l.reason)}`).join('\n')}</CodeBlock>
           </div>
         )}
@@ -386,7 +386,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
           <div className="flex flex-col gap-1 text-ui-sm text-muted">
             <p>Never in the JSON file: {plan.never_included.join(', ')}.</p>
             <p>Secret scan: {`${plan.scan.scanner} ${plan.scan.version}`.trim()}, {counted(secrets, 'item')} left out. It finds what its rules find, not every secret.</p>
-            {!empty && <p className="break-all">{name} · {formatBytes(plan.size)}</p>}
+            {!empty && <p className="break-all">{name}, {formatBytes(plan.size)}</p>}
           </div>
         )}
         {signInsServed && (
@@ -488,7 +488,7 @@ function useWorkspaceOptions(): { options: Option[]; named: Map<string, number> 
       return {
         id: w.id,
         name: w.name,
-        suffix: <> <span className="whitespace-nowrap">({w.id})</span>{[visible(w.base_branch), owner && `Owner: ${visible(owner)}`].filter(Boolean).map((part) => ` · ${part}`).join('')}</>,
+        suffix: <> <span className="whitespace-nowrap">({w.id})</span>{[visible(w.base_branch), owner && `Owner: ${visible(owner)}`].filter(Boolean).map((part) => `, ${part}`).join('')}</>,
         description: w.origin ? visible(w.origin) : undefined,
       }
     })

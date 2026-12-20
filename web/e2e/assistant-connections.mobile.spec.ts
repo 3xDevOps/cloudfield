@@ -9,7 +9,7 @@ for (const width of [360, 430]) {
     await signInAdmin(admin, aether.server)
     const row = await openConnections(page, admin, true)
     await row.getByText('Save review').click()
-    await expect(row.getByRole('heading', { name: 'find_book · Write' })).toBeVisible()
+    await expect(row.getByRole('heading', { name: 'find_book Write' })).toBeVisible()
     expect(await row.locator('pre').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
   })
 }

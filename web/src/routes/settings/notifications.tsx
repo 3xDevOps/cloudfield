@@ -2,16 +2,18 @@ import { type ReactNode, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Code } from '@/components/ui/code'
 import { ApiError, codeUnavailable, type Api } from '@/lib/api'
 import { desktopBridge } from '@/components/shell/window-bar'
 import { Input } from '@/components/ui/input'
-import { Radio, RadioGroup } from '@/components/ui/radio'
+import { ChoiceCard, RadioGroup } from '@/components/ui/radio'
+import { Switch } from '@/components/ui/switch'
+import { Badge } from '@/components/ui/badge'
 import type { NotifyLevel, NotifyPrefs, NotifyPrefsSetParams, SlackLinkResult, SlackStatusResult } from '@/lib/types'
 import { browserZone, errorSentence } from '@/lib/format'
 import { androidShell } from '@/lib/android-push'
 import { disablePush, enablePush, readPush, testPush, watchAndroidPushState, type PushState } from '@/lib/push'
+import { HowItWorks } from '@/components/ui/collapsible'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 
@@ -35,7 +37,7 @@ function help(state: PushState | null, gateway: string | undefined, hinted = fal
     return 'This browser blocks notifications from this dashboard. Allow them in its site settings, then reload.'
   }
   if (state.kind !== 'unsupported') {
-    return 'When one of your sessions asks for a permission or an answer, waits for your reply, or reports a result to review. Tapping the notification opens the session.'
+    return 'Tapping a notification opens its session.'
   }
   switch (state.why) {
     case 'desktop':
@@ -109,7 +111,7 @@ export function SlackSection({ client }: { client: Api }) {
   }
 
   return (
-    <SettingsSection title="Slack" id="slack" scope="Your account">
+    <SettingsSection title="Slack" id="slack">
       <SettingRow label="Direct messages" help={help} control={control}>
         {status?.configured && !status.connected && status.error && (
           <Callout tone="failed">The server is not connected to Slack: {status.error}</Callout>
@@ -163,7 +165,7 @@ function InstallHint({ onDismiss }: { onDismiss: () => void }) {
         }}>Dismiss</Button>
       )}
     >
-      Needs iOS 16.4 or later. In Safari, tap <b>Share</b> (the square with an arrow; under ⋯ if hidden), then <b>Add to Home Screen</b>. Chrome on iOS can add it too. Open Cloudfield from the new icon and turn this on there.
+      Needs iOS 16.4 or later. <Guide to="add-it-to-your-home-screen">Add Cloudfield to your home screen</Guide>, then turn this on there.
     </Callout>
   )
 }
@@ -226,11 +228,11 @@ export function PushSection({ client, onSubscriptionChange }: { client: Api; onS
         labelFor={install ? undefined : 'settings-push'}
         help={help(state, gateway, install && !dismissed)}
         control={install ? undefined : (
-          <Checkbox
+          <Switch
             id="settings-push"
             checked={on}
             disabled={busy || (state?.kind !== 'on' && state?.kind !== 'off' && !(state?.kind === 'unsupported' && state.why === 'distributor'))}
-            onCheckedChange={(checked) => act((checked === true ? enablePush(client) : disablePush(client)).finally(() => onSubscriptionChange?.()))}
+            onCheckedChange={(checked) => act((checked ? enablePush(client) : disablePush(client)).finally(() => onSubscriptionChange?.()))}
           />
         )}
       >
@@ -242,7 +244,7 @@ export function PushSection({ client, onSubscriptionChange }: { client: Api; onS
         {on && (
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             <Button size="sm" variant="secondary" disabled={busy} onClick={test}>Send test notification</Button>
-            {sent && <p role="status" className="text-ui-sm text-muted">Sent. It should appear on this device in a few seconds.</p>}
+            {sent && <p role="status" className="text-ui-sm text-muted">Sent. It appears in a few seconds.</p>}
           </div>
         )}
         {failure && <Callout tone="failed" role="alert">{failure}</Callout>}
@@ -269,7 +271,7 @@ function destinations(prefs: NotifyPrefs, unavailable: string | null): string {
         ? 'No push device subscribed'
         : `Push to ${devices} ${devices === 1 ? 'device' : 'devices'}`
   const desktop = desktopBridge() ? 'this desktop app while it is open' : 'the desktop app while it is open'
-  return `${push} · ${desktop} · in-app on every dashboard.`
+  return `${push}, ${desktop} and in-app on every dashboard.`
 }
 
 /** Watch notices: whether they push, and the hours they wait. */
@@ -327,16 +329,11 @@ export function WatchNotifySection({ client, subscriptions = 0 }: { client: Api;
   const savedZone = savedDigest.tz || 'UTC'
   const here = browserZone()
   return (
-    <SettingsSection title="When to notify" scope="Your account">
+    <SettingsSection title="When to notify">
       <SettingRow
         id="level"
         label={<span id="settings-level-label">How often</span>}
-        help={(
-          <>
-            <Guide page="failure-handling" to="needs-you">Needs you</Guide> is what waits on you: a question, a permission, a blocked or failed session.
-            {prefs?.destinations.push_devices === 0 && ' No device receives pushes yet; this takes effect once one does.'}
-          </>
-        )}
+        help={prefs?.destinations.push_devices === 0 ? 'Quiet hours hold all of them. No device receives pushes yet; this applies once one does.' : 'Quiet hours hold all of them.'}
       >
         <RadioGroup
           aria-labelledby="settings-level-label"
@@ -345,19 +342,22 @@ export function WatchNotifySection({ client, subscriptions = 0 }: { client: Api;
           onValueChange={(next) => prefs && save({ level: next as NotifyLevel, quiet_hours: prefs.quiet_hours }, 'level')}
         >
           {([
-            { level: 'blockers', label: 'Blockers now, the rest daily', help: `Needs you and assistant cards at once, except during quiet hours; ${later} in one digest daily at ${savedDigest.at}.` },
-            { level: 'batched', label: 'Blockers now, the rest every half hour', help: `Needs you and assistant cards at once, except during quiet hours; ${later} in a digest on each half hour.` },
-            { level: 'all', label: 'Everything at once', help: 'Every push as it happens, except during quiet hours.' },
+            { level: 'blockers', label: 'Needs you now, the rest daily', help: `The rest in one digest at ${savedDigest.at}.` },
+            { level: 'batched', label: 'Needs you now, the rest every 30 minutes', help: 'The rest in a digest on each half hour.' },
+            { level: 'all', label: 'Everything at once', help: 'Every push as it happens.' },
           ] satisfies { level: NotifyLevel; label: string; help: string }[]).map((l) => (
-            <label key={l.level} className="flex min-w-0 cursor-pointer items-start gap-2 py-1 coarse:min-h-11">
-              <Radio value={l.level} aria-labelledby={`settings-level-${l.level}-label`} aria-describedby={`settings-level-${l.level}`} className="mt-0.5" />
-              <span className="flex min-w-0 flex-col gap-0.5">
-                <span id={`settings-level-${l.level}-label`} className="text-ui text-text">{l.label}{l.level === 'batched' && <span className="text-muted"> (default)</span>}</span>
-                <span id={`settings-level-${l.level}`} className="text-ui-sm text-muted">{l.help}</span>
-              </span>
-            </label>
+            <ChoiceCard
+              key={l.level}
+              value={l.level}
+              label={<>{l.label}{l.level === 'batched' && <Badge>Default</Badge>}</>}
+              description={l.help}
+            />
           ))}
         </RadioGroup>
+        <HowItWorks>
+          <p><Guide page="failure-handling" to="needs-you">Needs you</Guide> is what waits on you: a question, a permission, a blocked or failed session. Needs you and Assistant cards push at once.</p>
+          <p>The rest is {later}.</p>
+        </HowItWorks>
         {level === 'blockers' && (
           <div className="flex min-w-0 flex-col gap-1.5">
             <label htmlFor="settings-digest-at" className="text-ui-sm text-muted">Daily digest at ({savedZone})</label>
@@ -383,7 +383,7 @@ export function WatchNotifySection({ client, subscriptions = 0 }: { client: Api;
         label="Watch notifications on push devices"
         labelFor="settings-watch-push"
         help={prefs ? destinations(prefs, unavailable) : error ? null : 'Reading your preferences…'}
-        control={<Checkbox id="settings-watch-push" checked={prefs?.push ?? false} disabled={busy || !prefs} onCheckedChange={(on) => prefs && save({ push: on === true, quiet_hours: prefs.quiet_hours }, 'watch-push')} />}
+        control={<Switch id="settings-watch-push" checked={prefs?.push ?? false} disabled={busy || !prefs} onCheckedChange={(on) => prefs && save({ push: on, quiet_hours: prefs.quiet_hours }, 'watch-push')} />}
       >
         {error?.row === 'watch-push' && <Callout tone="failed" role="alert">{error.text}</Callout>}
         {error && !prefs && <TryAgain onClick={() => { setError(null); setAttempt((n) => n + 1) }} />}
@@ -392,16 +392,17 @@ export function WatchNotifySection({ client, subscriptions = 0 }: { client: Api;
         id="quiet-hours"
         label="Quiet hours"
         labelFor="settings-quiet-hours"
-        help="Every push waits, Needs you included, then arrives in one digest when they end. In-app notices and the desktop app are not held."
+        help={held ? `No pushes ${held.start} to ${held.end}, Needs you included. One digest follows.` : 'Pushes wait until they end, Needs you included, then arrive in one digest.'}
         control={(
-          <Checkbox
+          <Switch
             id="settings-quiet-hours"
             checked={Boolean(held)}
             disabled={busy || !prefs}
-            onCheckedChange={(on) => prefs && save({ quiet_hours: on === true ? quiet : undefined }, 'quiet-hours')}
+            onCheckedChange={(on) => prefs && save({ quiet_hours: on ? quiet : undefined }, 'quiet-hours')}
           />
         )}
       >
+        <HowItWorks><p>In-app notices and the desktop app are not held.</p></HowItWorks>
         {held && (
           <div className="flex min-w-0 flex-wrap items-start gap-3">
             <label className="flex flex-col gap-1.5 text-ui-sm text-muted">

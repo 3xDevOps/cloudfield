@@ -32,7 +32,7 @@ function sourceLine(preference: Preference): string {
   if (preference.source !== 'assistant') return 'Added in Settings'
   // No field dates the quoted message: created_at keeps the first save after a replace, and updated_at also moves on scope and on/off changes.
   if (Date.parse(preference.updated_at) !== Date.parse(preference.created_at)) return 'You said in the assistant'
-  return `You said in the assistant · ${new Date(preference.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
+  return `You said in the Assistant on ${new Date(preference.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
 }
 
 type Mode = 'view' | 'edit' | 'forget'
@@ -121,7 +121,7 @@ export function PreferenceRow({ preference, client, workspaceName, activeWorkspa
               </p>
               <p className="flex flex-wrap gap-x-1.5 text-ui-sm text-muted">
                 <span>Updated <RelativeTime at={preference.updated_at} /></span>
-                <span>· {preference.last_used_at ? <>Last used <RelativeTime at={preference.last_used_at} /></> : 'Not used yet'}</span>
+                <span><span className="text-icon-faint">/ </span>{preference.last_used_at ? <>Last used <RelativeTime at={preference.last_used_at} /></> : 'Not used yet'}</span>
               </p>
             </div>
             {mode === 'view' && (

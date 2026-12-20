@@ -210,18 +210,18 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
   const notice = hydrated && target && !linked && !access.pending && <Callout tone="neutral">That setting is not available here.</Callout>
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <ViewHeader title="Settings" />
+      <ViewHeader title={current?.title ?? 'Settings'} parents={current && [{ label: 'Settings', onClick: () => navigate('settings') }]} />
       <div className="flex min-h-0 flex-1">
         {!(phone && current) && (
-          <div className={phone ? 'min-w-0 flex-1 overflow-y-auto' : 'w-56 shrink-0 overflow-y-auto border-r border-seam'}>
+          <div className={phone ? 'min-w-0 flex-1 overflow-y-auto' : 'w-59 shrink-0 overflow-y-auto border-r border-seam'}>
             {phone && notice && <div className="px-3 pt-3">{notice}</div>}
             <SettingsNav onSearch={access.onSearch} input={search} shown={shown} visible={visible} current={current?.id} phone={phone} />
           </div>
         )}
         {current && (
           <section aria-labelledby={headingID} className={cn('min-w-0 flex-1 overflow-y-auto', phone && current.id === 'rules' && 'scroll-pb-20')}>
-            <PageBody key={current.id} width={current.id === 'memory' && memory ? 'xl' : 'md'}>
-              {!(phone && ((memory && current.id === 'memory' && params.entry) || ruleOpen)) && <div className="flex min-w-0 flex-col items-start gap-1">
+            <PageBody key={current.id} width={current.id === 'memory' && memory ? 'xl' : 'settings'} className="pb-16 sm:pt-12">
+              {!(phone && ((memory && current.id === 'memory' && params.entry) || ruleOpen)) && <div className="flex min-w-0 flex-col items-start gap-1.5">
                 {phone && (
                   <Button
                     variant="ghost"
@@ -233,8 +233,8 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
                   </Button>
                 )}
                 {notice}
-                <h2 ref={heading} id={headingID} tabIndex={-1} className="text-title text-text outline-none">{current.title}</h2>
-                <p className="text-ui text-muted">{current.purpose}</p>
+                <h2 ref={heading} id={headingID} tabIndex={-1} className="text-page-title text-text outline-none">{current.title}</h2>
+                <p className="max-w-145 text-ui text-muted">{current.purpose}</p>
               </div>}
               {bodies[current.id](client, access, target === 'assistant-connections' ? params.entry : undefined)}
             </PageBody>

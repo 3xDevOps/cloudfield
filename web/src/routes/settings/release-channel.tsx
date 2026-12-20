@@ -11,7 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
+import { ChoiceCard, RadioGroup } from '@/components/ui/radio'
 import { Spinner } from '@/components/ui/spinner'
 import { api, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
@@ -63,7 +63,7 @@ export function ReleaseChannelSection({ client = api }: { client?: Api } = {}) {
   if (!offered) return null
   if (!status) {
     return (
-      <SettingsSection title="Release channel" scope="Server">
+      <SettingsSection title="Release channel">
         <SettingRow id="release-channel" label="Release channel" help="Reading the release channel…" />
       </SettingsSection>
     )
@@ -110,35 +110,39 @@ export function ReleaseChannelSection({ client = api }: { client?: Api } = {}) {
     }
   }
 
-  const published = status.channel_pointers?.[current]?.published_at
-  const publishedAge = published ? daysAgo(published) : ''
+  const publishedAge = (channel: ReleaseChannel) => {
+    const published = status.channel_pointers?.[channel]?.published_at
+    return published ? daysAgo(published) : ''
+  }
   const promotable = canSet && (current === 'nightly' || current === 'beta')
 
   return (
-    <SettingsSection title="Release channel" scope={canSet ? 'Server · super admin' : 'Server'}>
+    <SettingsSection title="Release channel" scope="Super admins only">
       <SettingRow
         id="release-channel"
         label="Channel"
-        help={
-          <>
-            <p>Which builds this server installs. Apps and the CLI connected to it follow it.</p>
-            <p>{[meaning[current], publishedAge && `${label[current]} last published ${publishedAge}.`, status.channel_pending && 'This server has not chosen a channel yet and follows beta.', !canSet && 'Only a super admin can change it.'].filter(Boolean).join(' ')}</p>
-          </>
-        }
-        control={
-          canSet ? (
-            <div className="flex items-center gap-2">
-              <RadioPills aria-label="Release channel" value={current} disabled={busy} onValueChange={(v) => void choose(v as ReleaseChannel)}>
-                {channels.map((c) => (
-                  <RadioPillsItem key={c} value={c}>{label[c]}</RadioPillsItem>
-                ))}
-              </RadioPills>
-            </div>
-          ) : undefined
-        }
+        help={[
+          'Which builds this server installs. Apps and the CLI connected to it follow it.',
+          status.channel_pending && 'This server has not chosen a channel yet and follows beta.',
+          !canSet && `${meaning[current]}${publishedAge(current) ? ` Last published ${publishedAge(current)}.` : ''} Only a super admin can change it.`,
+        ].filter(Boolean).join(' ')}
+        control={!canSet && <Badge>{label[current]}</Badge>}
       >
+        {canSet && (
+          <div className="@container">
+            <RadioGroup aria-label="Release channel" value={current} disabled={busy} className="@min-[34rem]:grid-cols-3" onValueChange={(v) => void choose(v as ReleaseChannel)}>
+              {channels.map((c) => (
+                <ChoiceCard
+                  key={c}
+                  value={c}
+                  label={label[c]}
+                  description={`${meaning[c]}${publishedAge(c) ? ` Last published ${publishedAge(c)}.` : ''}`}
+                />
+              ))}
+            </RadioGroup>
+          </div>
+        )}
         {checking && <p role="status" className="flex items-center gap-1.5 text-ui-sm text-muted"><Spinner />Checking {checking}…</p>}
-        {!canSet && <div><Badge>{label[current]}</Badge></div>}
         {kept && (
           <div role="status" className="space-y-1 text-ui-sm text-muted">
             <p>The pending update to {kept.version} was kept, because the server could not check whether the {label[kept.channel]} channel takes it. It is still refused at its idle moment if it does not:</p>

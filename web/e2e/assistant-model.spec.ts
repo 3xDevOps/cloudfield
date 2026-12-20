@@ -117,7 +117,7 @@ const states: { name: string; widths: number[]; plant: Plant; act?: (page: Page)
   },
   {
     name: 'no-agent', widths: [1440, 360], plant: { agent: false },
-    act: async (page) => { await expect(page.getByText('Choose the assistant’s agent first: open the assistant and sign in.')).toBeVisible() },
+    act: async (page) => { await expect(page.getByText('Choose the Assistant’s agent first: open the Assistant and sign in.')).toBeVisible() },
   },
   {
     name: 'loading', widths: [1440, 360], plant: { reading: true },

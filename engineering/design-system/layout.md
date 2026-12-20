@@ -192,10 +192,23 @@ Pick the template that matches the job, then fill it. Rows, cards and dialogs ar
 - **List and detail.** Opening an item fills the side panel and marks its row `bg-selection`.
 - **Inbox.** The queue column has a 1px `--seam` line on its right and narrows to 290px under 1280px of window. The
   focus column centres one item at most 580px wide. A key legend sits at the queue's foot.
-- **Settings.** The nav column sits inside the main panel, beside the content. It has a search field, then groups
-  ("You", "This computer", "Server") of 30px rows with icons; the current row is `bg-selection` and glides. The content
-  column has the page title in `text-page-title` and one quiet line, then sections: a `text-title` heading with an
-  optional scope tag ("This browser"), then a card of rows.
+- **Settings.** The nav column sits inside the main panel, beside the content, with a 1px `--seam` line on its right
+  and 12px by 10px of padding. It has a search field named Search settings that ends in the `/` keycap while it is
+  empty and single-key shortcuts are on (typed words bring back the field's clear button), then groups. A group label
+  ("You", "This computer", "Server") is sentence case, never an eyebrow: `text-ui-sm` `--icon-faint` in a 30px line.
+  Its rows are 30px with a 14px icon and the label in `text-muted`; hover turns the label `--text`; the current row is
+  `bg-selection` with its label `--text` at 500, and that fill glides between rows. While a search has words, the
+  results take the groups' place: each hit's label, wrapping, with the page it belongs to under it in `text-ui-sm`
+  `text-muted`, under a "3 settings" or "No settings match" line. On a phone the nav is the whole page and a page
+  opens with a "Settings" back button above its title.
+- **A settings page** has its title in `text-page-title` and one line in `text-ui` `text-muted`, then sections 32px
+  apart. A section is a `text-title` heading, an optional scope beside it as a 12px icon and a word in `text-muted`
+  (This browser, This device, Admins only; a setting of your own account has none), an optional one-line description,
+  then a card of rows: `rounded-card`, `bg-canvas`, `shadow-card`, rows divided by `--seam` hairlines and clipped to
+  the corners. A row has 12px above and below, 14px leading and 12px trailing: the label in `text-ui` 500 and at most
+  one help line in `text-ui-sm` `text-muted` on the left, the control at the trailing end, and anything more (a list,
+  choice cards, an error, a "How it works" fold) 10px under them. A destructive section's card adds a ring of
+  `--state-failed` at 33%. Notes inside a row are wells ([surfaces.md](surfaces.md#icon-tiles-and-wells)).
 - Sections on a page stand 32px apart ([foundations.md](foundations.md#spacing)). How each template's top starts is in
   [Page head](#page-head).
 

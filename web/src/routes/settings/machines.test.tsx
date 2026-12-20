@@ -72,7 +72,7 @@ describe('Machines', () => {
     expect(screen.getByText("Memory is under the launch line and the server's memory stall is at its limit.")).toBeDefined()
     expect(screen.getByText('2.0 GiB available of 16.0 GiB. Starts still taking their memory raise the line, and waking a VM saved to disk needs the memory it saved.')).toBeDefined()
     expect(screen.getByRole('meter', { name: 'Memory available' }).getAttribute('aria-valuetext')).toBe('2.0\u00a0GiB free of 16.0\u00a0GiB; the launch line is 3.6\u00a0GiB')
-    expect(screen.getByText(/12\.5% · at 10%, launches are refused/)).toBeDefined()
+    expect(screen.getByText(/12\.5%, at 10%, launches are refused/)).toBeDefined()
     expect(screen.getByText('200.0 GiB free of 500.0 GiB.')).toBeDefined()
     expect(screen.getByText('Frozen by the memory brake').nextElementSibling?.textContent).toBe('1')
     expect(screen.getByText('Asleep on disk').nextElementSibling?.textContent).toBe('5')
