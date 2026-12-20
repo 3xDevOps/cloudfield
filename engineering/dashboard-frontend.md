@@ -7564,13 +7564,17 @@ and applies again once there is room. Sections (`details.tsx`):
   alike: the answer does not say which line is which), Sandbox size (the
   session's `sandbox.disk` while the sandbox is awake or asleep: the size
   against its limit, in the needs-you colour with a warning icon from 80
-  percent of it, then each part on its own line, largest first, with saved
-  memory and the checkout base marked "(not counted)", then when it was
-  measured on a muted line. At `bound_bytes`, where the sandbox's writes
-  fail, a line says "At its limit: writes in the session fail with "No space
-  left on device" until files are deleted. Nothing is removed."; short of it,
-  a sandbox over its limit with an allowance says "Started over its limit and
-  may keep that size: writes fail once it grows."
+  percent of it and in the failed colour with an alert icon at
+  `bound_bytes`, which the server sends only where the sandbox's writes
+  fail. Under it, at `bound_bytes`, a line in the text colour says "Writes
+  fail with "No space left on device" until files are deleted. The session
+  keeps running.", the quoted error never broken across lines; short of it,
+  with `bound_bytes` set, a muted line says "Started over its limit and may
+  keep that size: writes fail once it grows." for a sandbox over its limit
+  with an allowance, or from 80 percent "At the limit, writes fail until
+  files are deleted." Then each part on its own line, largest first, then
+  saved memory and the checkout base, each with a muted "not counted" kept
+  on its size's line, then when it was measured on a muted line.
   Every size of the disk limit, here, in Storage and in the Activity line,
   is in GB to one decimal, as the server writes them), Archived, and **Last
   reason**, the server's `run.reason`, so a parked error or stall detail the

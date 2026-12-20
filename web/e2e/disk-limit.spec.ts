@@ -27,14 +27,13 @@ test('a sandbox at its disk limit stays, and Details says its writes fail until 
       },
     },
   })
-  const full = 'At its limit: writes in the session fail with "No space left on device" until files are deleted. Nothing is removed.'
+  const full = 'Writes fail with "No space left on device" until files are deleted. The session keeps running.'
 
   await page.goto(`${url}&run=run-ended-1`)
   const facts = page.getByRole('complementary', { name: 'Session details' }).getByRole('region', { name: 'Details' })
   await expect(facts).toContainText('SandboxSaved to disk while asleep')
-  await expect(facts).toContainText('Sandbox size32.0 GB of its 32.0 GB limit')
-  await expect(facts).toContainText('saved memory (not counted) 3.0 GB')
-  await expect(facts).toContainText(full)
+  await expect(facts).toContainText(`Sandbox size32.0 GB of its 32.0 GB limit${full}data disk with /tmp`)
+  await expect(facts).toContainText('checkouts 2.0 GBsaved memory 3.0 GB not countedmeasured')
   await expect(page.getByRole('main')).not.toContainText('removed at its disk limit')
   await page.screenshot({ path: testInfo.outputPath('disk-limit-full-desktop.png'), animations: 'disabled' })
 
@@ -57,7 +56,7 @@ test('Details shows a sandbox\'s size against its limit, and Insights › Storag
     status: 'running', state: 'finished', reason: undefined, finished_at: null, finish_unopened: false, asleep_since: ago(30),
     sandbox: {
       state: 'asleep',
-      disk: { bytes: 28 * GiB, limit_bytes: 32 * GiB, parts: { root: 2 * GiB, data: 15 * GiB, cache: 9 * GiB, checkouts: 2 * GiB }, measured_at: ago(31) },
+      disk: { bytes: 28 * GiB, limit_bytes: 32 * GiB, bound_bytes: 32 * GiB, parts: { root: 2 * GiB, data: 15 * GiB, cache: 9 * GiB, checkouts: 2 * GiB }, measured_at: ago(31) },
     },
   })
   const sessions = [{ run_id: 'run-ended-1', bytes: 28 * GiB, limit_bytes: 32 * GiB }, { run_id: 'run-kept-1', bytes: 3 * GiB, kept: true }]
@@ -69,7 +68,7 @@ test('Details shows a sandbox\'s size against its limit, and Insights › Storag
 
   await page.goto(`${url}&run=run-ended-1`)
   const facts = page.getByRole('complementary', { name: 'Session details' }).getByRole('region', { name: 'Details' })
-  await expect(facts).toContainText('Sandbox size28.0 GB of its 32.0 GB limit')
+  await expect(facts).toContainText('Sandbox size28.0 GB of its 32.0 GB limitAt the limit, writes fail until files are deleted.data disk with /tmp')
   await expect(facts).toContainText('data disk with /tmp 15.0 GBbuild cache 9.0 GBroot disk 2.0 GBcheckouts 2.0 GBmeasured')
   await page.screenshot({ path: testInfo.outputPath('disk-size-details-desktop.png'), animations: 'disabled' })
 

@@ -257,27 +257,38 @@ const diskParts: [keyof RunDiskParts, string][] = [
   ['cache', 'build cache'],
   ['state', 'agent state'],
   ['checkouts', 'checkouts'],
-  ['memory', 'saved memory (not counted)'],
-  ['base', 'checkout base (not counted)'],
+  ['memory', 'saved memory'],
+  ['base', 'checkout base'],
 ]
 
-/** The sandbox's size at the server's last measure against its limit, its parts largest first, and what happens at the limit. */
+const notCounted = (key: keyof RunDiskParts) => key === 'memory' || key === 'base'
+
+/** The sandbox's size at the server's last measure against its limit, what happens at the limit where writes fail at it, its parts largest first and those that do not count last, and when it was measured. */
 export function SandboxSize({ disk }: { disk: RunDisk }) {
   const limit = disk.limit_bytes
-  const parts = diskParts.filter(([key]) => disk.parts[key]).sort(([a], [b]) => disk.parts[b]! - disk.parts[a]!)
-  const near = nearDiskLimit(disk.bytes, limit)
-  const note = disk.bound_bytes && disk.bytes >= disk.bound_bytes
-    ? 'At its limit: writes in the session fail with "No space left on device" until files are deleted. Nothing is removed.'
-    : disk.allowance_bytes && limit !== undefined && disk.bytes >= limit ? 'Started over its limit and may keep that size: writes fail once it grows.' : undefined
+  const parts = diskParts
+    .filter(([key]) => disk.parts[key])
+    .sort(([a], [b]) => Number(notCounted(a)) - Number(notCounted(b)) || disk.parts[b]! - disk.parts[a]!)
+  const full = disk.bound_bytes !== undefined && disk.bytes >= disk.bound_bytes
+  const near = !full && nearDiskLimit(disk.bytes, limit)
+  const ahead = !disk.bound_bytes || full ? undefined
+    : disk.allowance_bytes && limit !== undefined && disk.bytes >= limit ? 'Started over its limit and may keep that size: writes fail once it grows.'
+    : near ? 'At the limit, writes fail until files are deleted.' : undefined
   return (
     <Row label="Sandbox size">
-      <span className={cn('flex gap-1.5', near && 'text-state-needs-you')}>
-        {near && <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />}
+      <span className={cn('flex gap-1.5', full ? 'text-state-failed' : near && 'text-state-needs-you')}>
+        {full ? <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" /> : near && <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />}
         <span>{formatBytes(disk.bytes, true)}{limit !== undefined && ` of its ${formatBytes(limit, true)} limit`}</span>
       </span>
-      {parts.map(([key, name]) => <span key={key} className="block">{name} <span className="whitespace-nowrap">{formatBytes(disk.parts[key]!, true)}</span></span>)}
+      {full && <span className="block">Writes fail with <span className="whitespace-nowrap">&quot;No space left on device&quot;</span> until files are deleted. The session keeps running.</span>}
+      {ahead && <span className="block text-muted">{ahead}</span>}
+      {parts.map(([key, name]) => (
+        <span key={key} className="block">
+          {name}{' '}
+          <span className="whitespace-nowrap">{formatBytes(disk.parts[key]!, true)}{notCounted(key) && <span className="text-muted"> not counted</span>}</span>
+        </span>
+      ))}
       <span className="block text-muted">measured <RelativeTime at={disk.measured_at} /></span>
-      {note && <span className="block text-muted">{note}</span>}
     </Row>
   )
 }
