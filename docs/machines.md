@@ -285,6 +285,235 @@ To stop running bare VMs for the server, set `"bare_vms"` to `false` in
 that file and restart `aether-host.service`: the host makes no new one and
 still ends the ones it has at their ends.
 
+## Commands that are off by default
+
+`host selftest`, `host drain` and `host join --fleet` exist only when the
+command runs with `CLOUDFIELD_WORKER_PREVIEW=1` in its environment. Without
+it they are unknown commands, `host join` has no `--fleet` flag, and the
+usage text names none of them. `host serve` and `host status` need no
+switch: they follow what a join wrote.
+
+The three sections below describe them.
+
+## Check a machine
+
+`host selftest` reads the settings that decide whether a machine is fit
+to run session VMs, and prints each with what it read:
+
+```sh
+sudo CLOUDFIELD_WORKER_PREVIEW=1 cfd-server host selftest --profile shared
+```
+
+```text
+ok    hyperthreading         hyperthreading is off
+ok    nested-virtualization  neither kvm_intel nor kvm_amd is loaded
+ok    page-merging           this kernel has no page merging
+FAIL  swap                   swap is on (/swapfile) and must be off
+ok    mitigations            the kernel command line turns no mitigation off
+```
+
+It exits 1 when a line says `FAIL`. `--profile` says what the machine is
+for, and so which lines can fail:
+
+- `own`, the default: every session on the machine is your own team's.
+  The host settings are reported as `warn` and never fail; KVM and the
+  clock can.
+- `shared`: the machine runs session VMs of teams that must not reach
+  each other. Every line can fail.
+- `control`: the machine runs the servers that other machines work for.
+  It is held to the same lines as `shared`.
+
+| Check | Passes when | Read from |
+| --- | --- | --- |
+| `hyperthreading` | simultaneous multithreading is off | `/sys/devices/system/cpu/smt/active` |
+| `nested-virtualization` | the loaded KVM module does not offer it to guests | `/sys/module/kvm_intel/parameters/nested`, `/sys/module/kvm_amd/parameters/nested` |
+| `page-merging` | kernel same-page merging is not running | `/sys/kernel/mm/ksm/run` |
+| `swap` | no swap is on | `/proc/swaps` |
+| `mitigations` | the kernel command line turns no CPU mitigation off | `/proc/cmdline` |
+| `microcode` | every processor's microcode is at or above the minimum for its model | `/proc/cpuinfo` |
+| `disk-encryption` | the filesystem that holds the session VMs (`<data-dir>/vm`, or the data directory before that exists) is on a LUKS or plain dm-crypt device, directly or through other layers; a dm-integrity or dm-verity device is such a layer and does not count | `/sys/dev/block/<device>/dm/uuid`, then the devices under it |
+| `kvm` | `/dev/kvm` opens | `/dev/kvm` |
+| `clock` | the kernel says a time service has set the clock | `adjtimex` |
+
+The microcode minimums come from the fleet service a machine joined
+([below](#join-a-fleet-service)). A machine that joined none has no list,
+so `microcode` fails under `shared` and `control`: a CPU that is not in
+the list never passes.
+
+## Drain a machine
+
+Drain a host before you take it down:
+
+```sh
+sudo CLOUDFIELD_WORKER_PREVIEW=1 cfd-server host drain
+```
+
+It writes `<data-dir>/host/drain.json`. From then on the host refuses the
+`admit` call that precedes every new session VM, and the `create` of a
+start it admitted earlier, with `this machine has been draining since
+<time> and takes no new session VM`. The VMs already on it are untouched:
+each leaves when the primary stops and destroys it. A VM that was being
+made when the drain began is finished and counts as on the machine from
+then on.
+`host status` counts them:
+
+```text
+drain: draining since 2026-12-18 09:00:00 UTC, 2 session VMs left
+```
+
+`host drain --cancel` removes the mark, and the host takes new session VMs
+again.
+
+## Join a fleet service
+
+A **fleet service** admits machines to a pool of **workers**, machines
+that run session VMs for more than one Cloudfield server. This repository
+holds the worker's side only: the commands below and the calls they make.
+A worker dials out to the service over HTTPS and listens on nothing. In
+this release a worker joins, tests itself, reports and drains; it runs no
+session VM yet.
+
+A machine joins one server or one fleet, never both; each join refuses a
+data directory the other wrote. One join of a data directory runs at a
+time: a second is refused with `another join of this machine is running
+and holds <data-dir>/host/join.lock`. A machine joins a fleet once, and a
+data directory that holds a drain a fleet ordered joins none.
+
+1. Write the service's address and key to a file, such as
+   `/etc/cloudfield/fleet.json`:
+
+   ```json
+   {
+     "url": "https://fleet.example:8443",
+     "pin": "sha256:<unpadded base64url SHA-256 of the service's public key>"
+   }
+   ```
+
+   `pin` is the SHA-256 of the SubjectPublicKeyInfo of the service's own
+   TLS certificate. The worker accepts that key and no other: certificate
+   authorities, the certificate's names and redirects play no part.
+
+2. Join with a token the service's operator gave you:
+
+   ```sh
+   sudo CLOUDFIELD_WORKER_PREVIEW=1 cfd-server host join --fleet /etc/cloudfield/fleet.json --token-file /run/cloudfield/join-token
+   ```
+
+   Without `--token-file` the command asks for the token with input
+   hidden, or reads it from stdin. The token is never an argument. Where
+   the file holds `"identity": "aws"`, the machine presents the identity
+   document EC2 signs for the instance instead, read from the instance
+   metadata service, and takes no token; a join by cloud-init then needs
+   no secret at all.
+
+   The command signs the request with this machine's key at
+   `<data-dir>/ssh/host_ed25519_key`, creating it first. The service
+   answers with the worker's id, its **cell** (the pool the service put
+   it in), the operator's signing keys, a certificate for this machine's
+   key and the settings the machine is held to. The command checks every signature, writes them to
+   `<data-dir>/host/fleet.json` (mode `0600`), and installs and restarts
+   `aether-host.service`; `--no-service` leaves that to you.
+
+   The service decides how long a token works and how often. If the
+   service answered and this machine cannot accept the answer, the
+   command says the token or identity is spent: ask for a new one. If no
+   answer arrives, or the service answers HTTP 503, the command sends
+   the join again every 5 seconds for 2 minutes, with the same key and
+   the same token or identity. Any other refusal ends it at once.
+
+3. Read the result:
+
+   ```sh
+   sudo cfd-server host status
+   ```
+
+   ```text
+   fleet: https://fleet.example:8443, worker worker-1, cell cell-1
+   state: refused (controller_rtt), reported 2026-12-18 09:00:15 UTC
+     controller_rtt: the round trip to 192.0.2.10:8443 is 11 ms, over the limit of 3 ms
+   ```
+
+   It exits 0 when the service took a report within the last minute, and
+   3 when not. After a report the service did not take it prints why, and
+   when the service last took one:
+
+   ```text
+   the fleet service did not take the last report: <error>
+   the fleet service last took a report at 2026-12-18 09:00:00 UTC
+   ```
+
+### What a worker reports
+
+`host serve` tests the machine and sends the service a signed report
+when it starts, whenever the state changes, and every 15 seconds. A report
+holds the state, one reason code, the machine's CPU count, memory and
+data disk (the filesystem that holds the session VMs), the measured
+round trip, the SHA-256 of the running binary and the number of session
+VMs. The text of a failed check stays on the
+machine, in `<data-dir>/host/fleet-status.json`, which `host status`
+prints.
+
+| State | Meaning |
+| --- | --- |
+| `testing` | `host serve` has started and has not finished the checks |
+| `ready` | every check passed |
+| `refused` | a check failed; the reason names the first |
+| `draining` | the machine takes no new session VM and still holds some (`sessions_active`), or holds none and cannot show that each one it held was released (`receipt_missing`) |
+| `drained` | the machine is draining, holds none, and has never taken a VM call |
+
+The checks are those of [`host selftest`](#check-a-machine) under the
+profile the service set, and two more:
+
+- `build`: the SHA-256 of the running binary is the one the service
+  expects. It is read from the running process, so after an update that
+  has not restarted `host serve` it is still the old build's.
+- `controller_rtt`: the round trip to each machine the service names is
+  at most 3 ms. The worker makes 60 TCP connections to each and takes the
+  median, rounded up to the microsecond; the slowest target counts. The
+  service can lower the limit and cannot raise it. A target that does not answer is
+  `controller_unreachable`. A passing measurement is repeated every 5
+  minutes, a failing one with every report.
+
+On a joined worker `host selftest` takes no `--profile` and runs all of
+these.
+
+The service renews the machine's certificate in its replies, and can
+send the operator's newer signing keys and the cell's deny list: the
+workers, servers and teams the cell no longer trusts. The worker keeps
+the newest list in `<data-dir>/host/fleet.json`. Each report names the
+last reply the worker applied in full; a reply with a document it cannot
+check, or of a kind it does not read, is not applied in full, and `host
+status` prints why:
+
+```text
+the fleet service took the last report, and this machine did not apply its reply: <error>
+```
+
+A report the service denies is retried 5 minutes later, whatever changes
+on the machine meanwhile; one it could not take is retried at the next
+interval. A reply the worker cannot decode counts as a report the service
+took and a reply that was not applied.
+
+### A drain the service orders
+
+A reply can carry a drain order, signed by the operator's key for this
+worker. The worker marks itself draining as `host drain` does, with the
+order's id and deadline, and reports `draining` at once. It reports
+`drained` when no session VM directory is left under `<data-dir>/vm` and
+`<data-dir>/host/journal.jsonl`, the record of VM calls, does not exist.
+A machine that has taken a VM call stays `draining` with `receipt_missing`:
+this release cannot check that each VM's work was received elsewhere
+before the VM left. It destroys nothing itself and never removes itself
+from the pool. An order past its
+dates starts no drain; the order a worker already serves can be sent
+again at any time and changes nothing. A worker serves one order: another
+one is refused while the first stands, and its reply is not applied.
+
+`host drain` starts the same drain on the machine. `host drain --cancel`
+ends only a drain started there that no order has taken over: for an
+ordered one it answers `the fleet ordered this drain, and only the fleet
+ends it`.
+
 ## What a host is not
 
 - It is not a member and signs in as none: a host's key under any other SSH
