@@ -611,7 +611,8 @@ leaving it. It sits at the far right of every toolbar ([layout.md](layout.md#too
   [Needs you](#needs-you) page, answered in place; **Working**, rows with the status mark, the title, the to-dos done
   ("2/3") where the agent reports them and the age; **Since you looked**, the sessions in Finished and Finished: review
   that nobody has opened, each with **Open**. A sticky footer over a `--seam` line holds **Open Needs
-  you**, **Open Home** and "⌘J opens this anywhere". With nothing in it the panel is the "All quiet" empty state;
+  you**, **Open Home** and "⌘J opens this anywhere". A refused answer stays as a callout until dismissed, as on
+  Needs you, even once its question has left the list. With nothing in it the panel is the "All quiet" empty state;
   before the sessions list has loaded it is a skeleton, or the error that stopped the load.
 - **Keys and focus:** opening moves focus into the panel; `Esc` closes it and returns focus to the pill; every
   navigation closes it, one to the page already on screen too.

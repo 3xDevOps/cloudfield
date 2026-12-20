@@ -3,7 +3,8 @@ import { Profiler } from 'react'
 import { StatusPill, StatusWatch, useStatus } from '@/components/shell/status-pill'
 import { api } from '@/lib/api'
 import type { AttentionItem, Run } from '@/lib/types'
-import { useAttention } from '@/routes/needs-you/attention'
+import { useAnswerRefusals } from '@/routes/needs-you/ask-card'
+import { refreshAttention, useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { hydrate } from '@/store/sync'
@@ -110,6 +111,33 @@ describe('status pill', () => {
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(document.activeElement).toBe(pill())
+  })
+
+  it('keeps a refused answer in view once its question leaves the list, and is not All quiet while it shows', async () => {
+    const answer = vi.spyOn(api, 'questionAnswer').mockRejectedValue(new Error('question.answer: answered by Bob first'))
+    onTestFinished(() => {
+      answer.mockRestore()
+      useAnswerRefusals.setState({}, true)
+    })
+    const ask: AttentionItem = {
+      workspace_id: workspace.id, harness: 'claude', since: '2026-08-14T10:02:00Z', kind: 'ask', run_id: 'run_ask', title: 'set up the database',
+      reason: 'Question from the agent', question: { id: 'q_db', text: 'Which database?', source: 'needs-input', urgency: 'blocking', state: 'open', options: [{ id: 'pg', label: 'Postgres' }] },
+    }
+    await setup([asking], [ask])
+    render(<><StatusWatch /><StatusPill /></>)
+    fireEvent.click(pill())
+    const panel = within(await screen.findByRole('dialog', { name: 'Status' }))
+    fireEvent.click(await panel.findByRole('button', { name: /Postgres/ }))
+    await waitFor(() => expect(useAnswerRefusals.getState().q_db).toBeDefined())
+
+    vi.mocked(api.attentionList).mockResolvedValue({ items: [] })
+    await act(() => refreshAttention())
+    act(() => useStore.getState().upsertRun({ ...asking, status: 'running', state: 'working', reason: undefined }))
+    expect((await panel.findByText('Your answer to set up the database')).closest('[role=alert]')!.textContent).toContain('answered by Bob first')
+
+    act(() => useStore.setState({ runs: {} }))
+    expect(panel.getByText('Your answer to set up the database')).toBeDefined()
+    expect(panel.queryByText('All quiet')).toBeNull()
   })
 
   it('names nothing quiet before the sessions list loads, and the panel shows why it has not', async () => {

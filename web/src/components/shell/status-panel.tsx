@@ -15,7 +15,7 @@ import { useDelayed } from '@/lib/hooks'
 import { shortcutLabel } from '@/lib/keybindings'
 import { markOf, runLabel, stateDetail, stateTone } from '@/lib/status'
 import { MergeProposalCard } from '@/routes/board/merge-card'
-import { AnswerRefusals } from '@/routes/needs-you/ask-card'
+import { AnswerRefusals, useAnswerRefusals } from '@/routes/needs-you/ask-card'
 import { asking, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useWaitingCards } from '@/routes/needs-you/attention'
 import { keyOf, WaitingCard } from '@/routes/needs-you/waiting-card'
 import { useStore } from '@/store'
@@ -106,7 +106,8 @@ function Waiting({ fallback }: { fallback: RunRow[] }) {
   const rows = supported ? [] : fallback
   const count = shown.length + merges.length + rows.length
   const feed = supported && <Feed />
-  if (count === 0 && !loading && !error) return feed
+  const refusals = <AnswerRefusals listed={shown.flatMap(({ item }) => (item.question ? [item.question.id] : []))} />
+  if (count === 0 && !loading && !error) return <>{feed}{refusals}</>
   return (
     <Section title="Needs you" count={count}>
       {feed}
@@ -116,7 +117,7 @@ function Waiting({ fallback }: { fallback: RunRow[] }) {
         </Callout>
       )}
       {loading && <Skeleton aria-label="Loading" className="h-24 rounded-card" />}
-      <AnswerRefusals listed={shown.flatMap(({ item }) => (item.question ? [item.question.id] : []))} />
+      {refusals}
       {shown.length > 0 && (
         <ul className="flex flex-col gap-2">
           {shown.map(({ key, item, group }) => <WaitingCard key={key} item={item} group={group} />)}
@@ -156,7 +157,8 @@ export function StatusPanel() {
   const counts = statusCounts(groups, useWaitingCards())
   const hydrated = useStore((s) => s.hydrated)
   const error = useStore((s) => (s.hydrated ? null : s.hydrationError))
-  const empty = counts.needs + counts.working + since.length === 0
+  const refusing = useAnswerRefusals((s) => Object.keys(s).length > 0)
+  const empty = !refusing && counts.needs + counts.working + since.length === 0
   return (
     <div className="flex flex-col">
       <div className="flex flex-col gap-4 p-3">
