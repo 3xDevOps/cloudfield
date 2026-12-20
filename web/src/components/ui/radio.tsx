@@ -5,7 +5,7 @@ import { coarseHitArea } from '@/components/ui/checkbox'
 import { cn, focusRing } from '@/lib/utils'
 
 const box = 'grid size-4 shrink-0 place-items-center rounded-full border-[1.5px] border-control transition-colors motion-reduce:transition-none'
-const dot = 'size-1.5 rounded-full bg-on-accent transition-[opacity,scale] duration-200 ease-enter motion-reduce:transition-none'
+const dot = 'size-1.5 rounded-full bg-on-accent transition-[opacity,scale] duration-200 ease-enter motion-reduce:transition-none forced-colors:bg-[CanvasText]'
 
 export function RadioGroup({ className, ...props }: React.ComponentProps<typeof RadioGroupPrimitive.Root>) {
   return <RadioGroupPrimitive.Root data-slot="radio-group" className={cn('grid gap-2', className)} {...props} />

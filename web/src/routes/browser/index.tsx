@@ -755,6 +755,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       </Button>
       <AddressBar url={page && page.url !== 'about:blank' ? page.url : ''} going={going} disabled={!status?.available} ports={page ? ports?.list ?? [] : []} input={address} onSubmit={go} onOpened={focusPage}
         loading={loading || page?.loading}
+        compact={compact}
         place={<Tooltip content={local ? 'Runs on this computer' : 'Runs on the server, beside the session'}><span role="img" aria-label={local ? 'Runs on this computer' : 'Runs on the server'} className="pointer-events-auto flex"><PlaceIcon /></span></Tooltip>}
         trailing={wide && (
           <Menu>

@@ -68,7 +68,7 @@ function ReadError({ fault, error, onRetry }: { fault: Fault; error: string; onR
   const retry = <Button size="sm" variant={fault === 'refused' ? 'secondary' : 'primary'} onClick={onRetry}>Retry</Button>
   return (
     <Callout
-      tone={fault === 'no-key' ? 'needs-you' : 'failed'}
+      tone={fault === 'no-key' ? 'neutral' : 'failed'}
       role="alert"
       title={fault === 'no-key' ? 'Linear is not connected' : fault === 'refused' ? 'Linear refused your API key' : 'Could not load issues'}
       actions={

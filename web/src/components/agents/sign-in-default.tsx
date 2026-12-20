@@ -213,7 +213,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
     return (
       <>
         {header}
-        <Callout tone="needs-you">{name} is not installed. Choose Set up on the Agents page to install it before signing in.</Callout>
+        <Callout tone="warning">{name} is not installed. Choose Set up on the Agents page to install it before signing in.</Callout>
         <div className={dialogFooterClass}>
           <Button onClick={() => { onClose(); useStore.getState().navigate('agents') }}>Open Agents</Button>
         </div>

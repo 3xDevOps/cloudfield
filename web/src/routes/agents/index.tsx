@@ -442,7 +442,7 @@ function AgentsPage({ client }: { client: Api }) {
             {agents && agents.length > 0 && (
               <Directory
                 notice={loadError}
-                mark={signIn || pending ? 'working' : !issues.length ? 'done' : issues.some(needsSignIn) ? 'needs-you' : 'warning'}
+                mark={signIn || pending ? 'working' : !issues.length ? 'done' : 'warning'}
                 headline={headline}
                 settingsPanel={settingsPanel}
                 summary={(agent) => agent === codex && namedCodex ? null : summary(agent)}

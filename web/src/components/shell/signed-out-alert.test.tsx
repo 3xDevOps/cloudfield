@@ -26,6 +26,7 @@ describe('SignedOutAlert', () => {
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Claude Code is signed out')
     expect(alert.textContent).toContain(fileProblem)
+    expect(alert.getAttribute('data-tone')).toBe('warning')
     const again = within(alert).getByRole('button', { name: 'Sign in to Claude Code again' })
     expect(again.textContent).toBe('Sign in again')
     fireEvent.click(again)

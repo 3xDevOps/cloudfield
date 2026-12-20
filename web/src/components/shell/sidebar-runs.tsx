@@ -6,7 +6,7 @@ import { RunActions, type MenuPoint } from '@/components/run-actions'
 import { RunDetails, RunDetailsGroup } from '@/components/shell/run-details'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
-import { Button } from '@/components/ui/button'
+import { Button, coarseTarget } from '@/components/ui/button'
 import { ArrowUpRight, ChevronRight, Columns2, Copy, MessageSquare, Network, Play } from '@/components/icons'
 import { OwnerHiddenLine } from '@/components/owner-filter'
 import { ProtectedMark } from '@/components/protected-mark'
@@ -592,7 +592,7 @@ function AnswerButton({ run, resumes, labelled }: { run: RunRecord; resumes: boo
     }
   }
   return labelled ? (
-    <Button variant="primary" size="sm" tabIndex={-1} onClick={answer}>{action.label}</Button>
+    <Button variant="primary" size="sm" tabIndex={-1} className={cn('relative coarse:h-8', coarseTarget)} onClick={answer}>{action.label}</Button>
   ) : (
     <Button variant="ghost" size="icon-sm" tabIndex={-1} label={action.label} onClick={answer}>
       {action.kind === 'reply' ? <MessageSquare /> : <ArrowUpRight />}

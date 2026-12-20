@@ -198,6 +198,9 @@ describe('run rows', () => {
     atViewport(1024, { pointer: 'coarse' })
     render(<AppShell />)
     expect(answer().textContent).toBe('Reply')
+    // Drawn shorter than its 44px target, so the ink buttons of neighbouring rows stay apart.
+    expect(answer().className).toContain('coarse:h-8')
+    expect(answer().className).toContain('coarse:after:h-11')
   })
 
   it('shows Resume in place of the meta at rest on a coarse pointer', () => {

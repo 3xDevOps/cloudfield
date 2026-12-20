@@ -89,7 +89,9 @@ A control nobody can see is a control nobody uses.
 - A view has one `primary`: a page, a dialog, a popover, a focused panel. Sessions shown side by side are tiles; in a
   tile that is not focused, `primary` draws as `secondary`, so the split view still shows one main action.
 - One exception: on Home, each card in the Needs you column draws its one action (Answer, Reply, Review) as
-  `primary`, since each card is its own item waiting on you. Every other card action is `secondary`.
+  `primary`, since each card is its own item waiting on you, and so does each Needs you row's labelled Answer in the
+  phone's Sessions list. Every other card action is `secondary`. In a 45px row that Answer is drawn 32px tall over its
+  44px touch target, so the buttons of neighbouring rows stay apart.
 - Toasts, banners and callouts float over a view that has its own main action, so their actions (Retry, Update now)
   are `secondary`.
 - Buttons in a row sit 8px apart. In a dialog or popover footer they sit at the right end, the main action last and

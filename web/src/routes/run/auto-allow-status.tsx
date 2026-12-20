@@ -11,6 +11,7 @@ import { memberName } from '@/lib/member-name'
 import { allowed } from '@/lib/permissions'
 import type { Run } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { Row } from '@/routes/run/details'
 import { type AlwaysOffer, autoAllowFeature, autoAllowLabel, autoAllowLive, autoAllowSource, followTarget, implicitAllow, memberAlwaysNote, ownChoice, permissionPromptDefaultsFeature, sessionAlwaysNote, stillAsked } from '@/routes/run/auto-allow'
 import { sameIdentity, useStore } from '@/store'
 import { useSelf } from '@/store/hooks'
@@ -103,9 +104,6 @@ function useSetBy(run: Run): string {
   return useStore((s) => (run.auto_allow && run.auto_allow.source !== 'default' ? memberName(s, run.auto_allow.set_by) : ''))
 }
 
-// A button in the narrow Details column wraps its words rather than reaching past the panel's edge.
-const wraps = 'h-auto min-h-7 max-w-full py-1 text-left whitespace-normal'
-
 export function AutoAllowStatus({ run }: { run: Run }) {
   useLaunchDefaultsRead()
   const viewer = useStore((s) => s.info?.member.id)
@@ -154,7 +152,37 @@ export function AutoAllowStatus({ run }: { run: Run }) {
       <>its parent session has Always allow on, turned on by {follow.auto.set_by === viewer ? 'you' : parentSetBy} <RelativeTime at={follow.auto.set_at} />; this session does not follow it</>
     )
   return (
-    <div className="flex min-w-0 flex-col gap-1.5">
+    <Row
+      label="Permission prompts"
+      below={(
+        <>
+          {(auto || offers) && (
+            <div className="flex flex-wrap gap-2">
+              {auto && <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('off')}>{busy ? 'Turning off…' : 'Turn off in this session'}</Button>}
+              {offers && turnOn && <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('on')}>{busy ? 'Turning on…' : 'Allow in this session'}</Button>}
+              {offers && follow && (
+                <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => void set('inherit')}>
+                  {busy ? 'Sending…' : follow.to === 'parent' ? 'Follow its parent session' : 'Follow my setting'}
+                </Button>
+              )}
+            </div>
+          )}
+          {(turnOn || follow) && holder !== undefined && <p className="text-ui-sm text-muted">{holder} controls this session, so Always allow can be turned on only once they release it.</p>}
+          {offers && turnOn && <p className="text-ui-sm text-muted">Allow in this session also replaces Ask choices in attached subsessions.</p>}
+          {defaults && <HowItWorks><p>Changes affect only future Enhanced tool requests. Pending requests and launch options stay unchanged.</p></HowItWorks>}
+          {offers && follow && (
+            <p className="text-ui-sm text-muted">
+              {follow.to === 'parent'
+                ? "Following it, this session takes its parent session's choice instead of its own."
+                : 'Following it, this session stops asking you for tool requests.'}
+            </p>
+          )}
+          {auto?.from === 'member' && auto.source !== 'default' && auto.set_by === viewer && <p className="text-ui-sm text-muted">Your setting stays on for your other sessions; turn it off for all of them in Settings &gt; Launch.</p>}
+          {auto?.from === 'parent' && <p className="text-ui-sm text-muted">Its parent session stays on; turn it off there to stop it for every session under it.</p>}
+          {error && <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>}
+        </>
+      )}
+    >
       {auto ? (
         <p>
           <span className="font-medium">{autoAllowLabel(auto)}</span>
@@ -165,31 +193,7 @@ export function AutoAllowStatus({ run }: { run: Run }) {
       ) : (
         <p>Asks you{follow && <span className="text-muted"> / {followText}</span>}</p>
       )}
-      {(auto || offers) && (
-        <div className="flex flex-wrap gap-2">
-          {auto && <Button size="sm" variant="secondary" className={wraps} disabled={busy || stale} onClick={() => void set('off')}>{busy ? 'Turning off…' : 'Turn off in this session'}</Button>}
-          {offers && turnOn && <Button size="sm" variant="secondary" className={wraps} disabled={busy || stale} onClick={() => void set('on')}>{busy ? 'Turning on…' : 'Allow in this session'}</Button>}
-          {offers && follow && (
-            <Button size="sm" variant="secondary" className={wraps} disabled={busy || stale} onClick={() => void set('inherit')}>
-              {busy ? 'Sending…' : follow.to === 'parent' ? 'Follow its parent session' : 'Follow my setting'}
-            </Button>
-          )}
-        </div>
-      )}
-      {(turnOn || follow) && holder !== undefined && <p className="text-ui-sm text-muted">{holder} controls this session, so Always allow can be turned on only once they release it.</p>}
-      {offers && turnOn && <p className="text-ui-sm text-muted">Allow in this session also replaces Ask choices in attached subsessions.</p>}
-      {defaults && <HowItWorks><p>Changes affect only future Enhanced tool requests. Pending requests and launch options stay unchanged.</p></HowItWorks>}
-      {offers && follow && (
-        <p className="text-ui-sm text-muted">
-          {follow.to === 'parent'
-            ? "Following it, this session takes its parent session's choice instead of its own."
-            : 'Following it, this session stops asking you for tool requests.'}
-        </p>
-      )}
-      {auto?.from === 'member' && auto.source !== 'default' && auto.set_by === viewer && <p className="text-ui-sm text-muted">Your setting stays on for your other sessions; turn it off for all of them in Settings &gt; Launch.</p>}
-      {auto?.from === 'parent' && <p className="text-ui-sm text-muted">Its parent session stays on; turn it off there to stop it for every session under it.</p>}
-      {error && <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>}
-    </div>
+    </Row>
   )
 }
 

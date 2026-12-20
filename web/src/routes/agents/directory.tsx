@@ -21,7 +21,7 @@ export function AgentsColumn({ children }: { children: ReactNode }) {
 export function Directory({ agents, notice, headline, mark, detail, settingsPanel, ...actions }: ComponentProps<typeof AgentList> & {
   notice: ReactNode
   headline: string
-  mark: 'working' | 'done' | 'needs-you' | 'warning'
+  mark: 'working' | 'done' | 'warning'
   detail: ReactNode
   settingsPanel: ReactNode
 }) {

@@ -122,7 +122,7 @@ test('a replay reconnect that goes live clears the edge refusal before it', asyn
   await expect(problem).toContainText('has no live registration for server')
   await expect(problem).toContainText('aether-server edge status')
   // The announcer is screen-reader only; the line on screen must say the same.
-  const line = page.getByText(/^Server registration failed \/ /).filter({ visible: true })
+  const line = page.getByText(/^Server registration failed: /).filter({ visible: true })
   await expect(line.first()).toBeVisible()
   await expect(line.first()).toContainText('has no live registration for server')
   await expect(footer).toHaveAccessibleName(/, Unreachable$/)

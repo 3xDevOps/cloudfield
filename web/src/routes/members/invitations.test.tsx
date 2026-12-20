@@ -129,7 +129,8 @@ describe('invitations', () => {
     expect(list.getByText('main-repo').className).not.toContain('truncate')
     expect(list.getByText('dev@example.com').closest('li')!.textContent).toContain('expires in 7 days / invited by BobViewer')
     expect(list.getByText('old@example.com on google')).toBeDefined()
-    expect(list.getByText(/^Links to Bob/)).toBeDefined()
+    // A phone has no tooltip, so the line wraps there and is cut only in the table layout.
+    expect(list.getByText(/^Links to Bob/).className.split(' ')).not.toContain('truncate')
     expect(list.getByRole('button', { name: 'New link for @octocat' })).toBeDefined()
     expect(list.getByRole('button', { name: 'New link for dev@example.com' })).toBeDefined()
     expect(list.queryByRole('button', { name: 'New link for @bob-gh' })).toBeNull()

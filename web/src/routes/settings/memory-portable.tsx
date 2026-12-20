@@ -416,7 +416,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
           </Callout>
         )}
         {sealed && (
-          <Callout tone="needs-you" role="status" title="The sign-ins file is ready">
+          <Callout tone="warning" role="status" title="The sign-ins file is ready">
             {sealed.requested
               ? 'Download started. If your browser did not save it, select Save the sign-ins file again; it is kept until this dialog closes.'
               : 'Select Save the sign-ins file. Closing this dialog first discards it; its export is already in your audit history.'}
@@ -720,7 +720,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
         {nothing && items.length > 0 && (
           <p className="text-ui text-text">{nothingWords(items)}</p>
         )}
-        {warnings.length > 0 && <Callout tone="needs-you" role="status" title="Pinned">{warnings.map((warning, n) => <p key={n}>{warning}</p>)}</Callout>}
+        {warnings.length > 0 && <Callout tone="warning" role="status" title="Pinned">{warnings.map((warning, n) => <p key={n}>{warning}</p>)}</Callout>}
         {error && (
           <Callout
             tone="failed"

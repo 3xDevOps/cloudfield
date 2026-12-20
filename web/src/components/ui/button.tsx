@@ -12,7 +12,7 @@ const controlMotion =
 // The pseudo-element grows the click target 2px past the painted square, so neighbours 2px apart (gap-0.5) never overlap.
 const hitbox = 'relative after:absolute after:-inset-0.5'
 
-const coarseTarget = 'coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2'
+export const coarseTarget = 'coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2'
 
 const buttonVariants = cva(
   // An `aria-disabled` control stays focusable and keeps its pointer, so each

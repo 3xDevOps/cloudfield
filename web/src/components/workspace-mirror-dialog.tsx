@@ -239,7 +239,7 @@ export function WorkspaceMirrorDialog({
               {needsHostKey && <FormField label="Pinned known_hosts" help="Verify the host key with the host administrator before pasting it here.">
                 <Textarea value={knownHosts} onChange={(event) => setKnownHosts(event.target.value)} placeholder="git.example.com ssh-ed25519 …" rows={3} className="max-h-80" required />
               </FormField>}
-              {editing && <Callout tone="needs-you">Replacing the source resets commit approval.{result.auth === 'deploy-key' && ' The existing key will stop working. Revoke it at the Git host.'}</Callout>}
+              {editing && <Callout tone="warning">Replacing the source resets commit approval.{result.auth === 'deploy-key' && ' The existing key will stop working. Revoke it at the Git host.'}</Callout>}
               {(auth !== 'github' || choice) && <p className="text-ui-sm text-muted">Members get the code, not your credentials. This won't change where sessions push.</p>}
             </fieldset>
           </form>}
@@ -247,7 +247,7 @@ export function WorkspaceMirrorDialog({
             <RepositorySource source={result} />
             {disabling ? <p role="status">Disconnect in progress. Retry to finish cleanup.</p> : <>
               {result.last_error && !error?.includes(result.last_error) && <Callout tone="failed" role="status" className="break-words">{result.last_error}</Callout>}
-              {result.warning && <Callout tone="needs-you">{result.warning}</Callout>}
+              {result.warning && <Callout tone="warning">{result.warning}</Callout>}
               {candidate && <div className="space-y-2 rounded-panel border border-seam bg-canvas p-3">
                 <div className="flex items-center justify-between gap-2">
                   <p className="flex items-center gap-1.5 font-medium"><GitCommitHorizontal aria-hidden className="size-4 shrink-0" />Start new sessions from this commit?</p>

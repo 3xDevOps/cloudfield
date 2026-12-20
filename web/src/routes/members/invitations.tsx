@@ -227,7 +227,7 @@ export function InvitationsSection({ client, onNewLink }: { client: Api; onNewLi
                 <Who
                   face={<IconTile className="size-7.5 rounded-full"><Mail className="size-3.5" /></IconTile>}
                   name={who}
-                  line={<span className="min-w-0 truncate" title={line}>{line}{invitation.provisional && <> / <Creating /></>}</span>}
+                  line={<span className="min-w-0 break-words @min-[50rem]:truncate" title={line}>{line}{invitation.provisional && <> / <Creating /></>}</span>}
                 />
                 <span className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 pl-10.5 @min-[50rem]:contents">
                   <span className={cn(cell, 'empty:@max-[50rem]:hidden')}>{invitation.role && !invitation.member_id && <RoleText role={invitation.role} />}</span>

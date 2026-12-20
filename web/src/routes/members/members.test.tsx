@@ -5,6 +5,7 @@ import { ApiError } from '@/lib/api'
 import type { Device, Invitation, Member, MemberIdentities, MemberList } from '@/lib/types'
 import { MembersRoute } from '@/routes/members'
 import { namesOf } from '@/routes/members/roster'
+import { tableColumns } from '@/routes/members/table'
 import { useStore, type RootState } from '@/store'
 import { optimisticDeadlineMs } from '@/store/optimistic'
 import { applyEvent } from '@/store/sync'
@@ -736,4 +737,8 @@ describe('members who cannot sign in', () => {
     await within(screen.getByRole('region', { name: 'People' })).findByText('Erin')
     expect(screen.queryByText("Can't sign in")).toBeNull()
   })
+})
+
+test('the role and workspaces columns grow with the text size, so a role is not cut at Larger', () => {
+  expect(tableColumns).toContain('_calc(var(--text-ui-sm)*11.7)_var(--workspaces-column)_')
 })

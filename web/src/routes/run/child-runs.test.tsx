@@ -252,10 +252,10 @@ describe('the subsessions items of the More menu', () => {
     expect(items({ children: 'off' }).map((item) => item.label)).toEqual(['Allow subsessions'])
   })
 
-  it('says a session with no setting of its own follows Settings, so neither item reads as the current one', () => {
-    expect(items({}).map((item) => [item.label, item.description])).toEqual([
-      ['Allow subsessions', 'The agent may start other agents as subsessions. Now it follows Settings > Subsessions.'],
-      ['Turn off subsessions', 'New subsessions are refused; running ones continue. Now it follows Settings > Subsessions.'],
+  it('says once, above both items, that a session with no setting of its own follows Settings', () => {
+    expect(items({}).map((item) => [item.heading, item.label, item.description])).toEqual([
+      ['This session follows Settings > Subsessions', 'Allow subsessions', 'The agent may start other agents as subsessions.'],
+      [undefined, 'Turn off subsessions', 'New subsessions are refused; running ones continue.'],
     ])
   })
 })

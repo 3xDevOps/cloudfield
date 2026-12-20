@@ -798,6 +798,7 @@ describe('a narrow panel', () => {
     render(<BrowserView {...shared} runID="run_1" />)
     await ready()
     for (const name of ['Forward', 'Annotate', 'Screenshot', 'Console and network']) expect(screen.queryByRole('button', { name })).toBeNull()
+    expect(screen.getByRole('combobox', { name: 'Address' }).getAttribute('placeholder')).toBe('Address')
     const actions = await menu('Browser actions')
     for (const name of ['Forward', 'Annotate', 'Screenshot', 'Console and network']) expect(actions.getByRole('menuitem', { name })).toBeDefined()
     expect(actions.getByRole('menuitemradio', { name: 'Fit the pane' })).toBeDefined()

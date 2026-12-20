@@ -37,7 +37,7 @@ export function useSourceCheck(client: Api, workspaceID: string | undefined, giv
           if (source.enabled) {
             // files.tree reads the original local base, not the mirror's branch.
             const ready = source.status === 'ready' && source.accepted_commit
-            const error = ready ? null : source.last_error || `Source is ${source.status ?? 'pending'}. ${isAdmin ? 'Finish setup' : 'Ask a workspace admin to finish setup'} in Workspace settings → Repository before launching.`
+            const error = ready ? null : source.last_error || `Source is ${source.status ?? 'pending'}. ${isAdmin ? 'Finish setup' : 'Ask a workspace admin to finish setup'} in Workspace settings > Repository before launching.`
             setCheck({ workspace: workspaceID, branch: source.branch, error })
             return
           }

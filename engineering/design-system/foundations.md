@@ -95,7 +95,8 @@ disconnects. Which state takes which, and why: [status-identity.md](status-ident
 ### Warning
 
 `--state-warning` (yellow) marks a warning: incomplete or risky content, a limit at 80% or more, "At its
-limit", and the Root access and Always allow tags.
+limit", an agent or login signed out, work not published or parked, a server or app too old, and the Root access and
+Always allow tags. Peach stays for what Needs you lists and counts, and for a session stopped until its person acts.
 
 - A warning shows the `TriangleAlert` icon in `--state-warning`, in an icon tile or inline. A callout or toast adds a
   `--tone-wash` wash and a `--tone-ring` ring of the same colour; its text stays `--text`.
@@ -171,7 +172,8 @@ every step.
   table cell keeps its width.
 - A name written in a right-to-left script reads from its own start: the shared row, card and tab titles take their
   direction from their text (`unicode-bidi: plaintext`) and stay aligned left, so a cut title ends in an ellipsis on
-  its left and its first words stay in view.
+  its left and its first words stay in view. A row that adds words to a name ("<title> / <workspace>", "<name>
+  proposes ...") wraps each name in `<bdi>`, so a right-to-left name cannot turn the whole row around.
 - Wide windows do not stretch text into long lines; page widths are in [layout.md](layout.md#widths).
 
 ## Alignment

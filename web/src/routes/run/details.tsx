@@ -229,11 +229,13 @@ function Notes({ run, room, nav, inset, focus, onFocused, wide }: { run: RunReco
 }
 
 /** A label and its value: the label 124px wide, 84px in a Details panel under 300px. */
-export function Row({ label, children }: { label: React.ReactNode; children: React.ReactNode }) {
+/** `below` spans the label's column too, for buttons and notes the value column is too narrow for. */
+export function Row({ label, children, below }: { label: React.ReactNode; children: React.ReactNode; below?: React.ReactNode }) {
   return (
     <div className="grid grid-cols-[84px_minmax(0,1fr)] gap-x-3 py-1.25 @min-[300px]/details:grid-cols-[124px_minmax(0,1fr)]">
       <dt className="text-muted">{label}</dt>
       <dd className="min-w-0 break-words text-text">{children}</dd>
+      {below && <dd className="col-span-full mt-1.5 flex min-w-0 flex-col gap-1.5 break-words text-text empty:hidden">{below}</dd>}
     </div>
   )
 }
@@ -657,7 +659,7 @@ function Facts({ run, agent, agentName, inset, cardReason }: { run: RunRecord; a
             <span className="min-w-0">{agentName} / {modeLabel[run.mode] ?? run.mode}</span>
           </span>
         </Row>
-        {autoAllow && <Row label="Permission prompts"><AutoAllowStatus run={run} /></Row>}
+        {autoAllow && <AutoAllowStatus run={run} />}
         <Row label="Sandbox">{container(run, parks)}</Row>
         <Held run={run} />
         {run.sandbox?.disk && (run.sandbox.state === 'awake' || run.sandbox.state === 'asleep') && <SandboxSize disk={run.sandbox.disk} />}

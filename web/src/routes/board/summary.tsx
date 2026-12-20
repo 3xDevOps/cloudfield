@@ -109,7 +109,7 @@ function Chip({ kind, cards, merges = [], unread = 0, onPick }: {
           {merges.map((proposal, index) => (
             <li key={proposal.id}>
               <ListRow leading={<Users className="text-state-needs-you!" />} title={proposal.refusal} onClick={() => pick(() => reopen('sign-ins', null))}>
-                {proposers[index]} proposes merging their sign-ins
+                <bdi>{proposers[index]}</bdi> proposes merging their sign-ins
               </ListRow>
             </li>
           ))}

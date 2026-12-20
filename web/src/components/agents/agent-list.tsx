@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useRef } from 'react'
 import { enhancedSupported, label, ready, signedOutState, supportWords } from '@/components/agents/agent-copy'
 import { savedCodexKind } from '@/components/agents/codex-login'
-import { Ellipsis, LogIn, Play, Plus, RotateCw, Trash2 } from '@/components/icons'
+import { Ellipsis, LogIn, Play, Plus, RotateCw, Trash2, TriangleAlert } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -151,7 +151,7 @@ export function AgentList({
                 <span className={cn('text-ui font-medium text-text', !compactAction && 'truncate')}>{name}</span>
                 <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-sm text-muted">
                   <span className={compactAction ? 'inline-flex min-w-0 items-center gap-1.5' : 'contents'}>
-                    <StatusMark tone={problem ? 'needs-you' : available ? 'done' : 'neutral'} />
+                    {problem ? <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /> : <StatusMark tone={available ? 'done' : 'neutral'} />}
                     <span>{facts(agent, !!compactAction)}</span>
                   </span>
                   <span className={compactAction ? 'inline-flex items-center gap-1.5' : 'contents'}>
@@ -187,8 +187,7 @@ export function AgentList({
         const status = problem
           ? shown && shown.length > 1 ? `default login ${signedOutState(agent).toLowerCase()}` : signedOutState(agent)
           : !available ? 'No login found' : issue ?? (agent.login_found === undefined ? 'Installed' : onRun ? 'Ready' : 'Login found')
-        const badge = problem || !available ? <StateBadge tone="needs-you">{status}</StateBadge>
-          : issue === 'Needs attention' ? <Badge tone="warning">{status}</Badge>
+        const badge = problem || !available || issue === 'Needs attention' ? <Badge tone="warning">{status}</Badge>
           : <StateBadge tone={issue ? 'working' : 'done'}>{status}</StateBadge>
         return (
           <li key={agent.name} className={cn(row, selected === agent.name && 'bg-selection')}>

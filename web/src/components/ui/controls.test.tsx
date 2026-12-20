@@ -7,7 +7,7 @@ import { CountBadge } from '@/components/ui/count-badge'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { Kbd } from '@/components/ui/kbd'
-import { Radio, RadioGroup } from '@/components/ui/radio'
+import { ChoiceCard, Radio, RadioGroup } from '@/components/ui/radio'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -269,6 +269,17 @@ test('a switch keeps an edge and a thumb in forced colors', () => {
   const track = screen.getByRole('switch', { name: 'Notify' })
   expect(track.className).toContain('border-transparent')
   expect(track.firstElementChild!.className).toContain('forced-colors:bg-[CanvasText]!')
+})
+
+test('a chosen choice card keeps its dot in forced colors', () => {
+  render(
+    <RadioGroup defaultValue="stable" aria-label="Release channel">
+      <ChoiceCard value="stable" label="Stable" />
+      <ChoiceCard value="beta" label="Beta" />
+    </RadioGroup>,
+  )
+  const dot = screen.getByRole('radio', { name: 'Stable' }).firstElementChild!.firstElementChild!
+  expect(dot.className).toContain('forced-colors:bg-[CanvasText]')
 })
 
 test('a checkbox toggles with Space and grows its hit area on a coarse pointer', async () => {

@@ -2438,7 +2438,7 @@ Map's merge-proposal and device strips, and follows the owner filter. The toolba
 - **Time window**: 1h, 6h, 24h or 7d. Without a choice it opens on 1h while
   any session is working, else 6h. Ctrl/Cmd-scroll zooms around the pointer and
   the control then reads **Custom**.
-- **Show**: which relationships to draw (Agent messages, Overlaps).
+- **Links**: which relationships to draw (Agent messages, Overlaps).
 - **Group lanes by**: status or owner.
 - **Show finished**: a switch; off, finished sessions draw no lane at all
   (see Sections). While **Archived** is on, it reads on and is disabled.
@@ -4820,8 +4820,9 @@ which drops those messages from the timeline; the choice is per session, in
 viewport; the next `Esc` is the session's `leave-run`.
 
 The Chat composer is the same height in every [tile](#session-tiles),
-focused or not, so focusing a tile moves nothing in its Chat. A tile on Changes,
-Files or Trace docks a one-line field under a seam: a draft's first line,
+focused or not, so focusing a tile moves nothing in its Chat. Trace keeps
+the whole composer, as Chat does. A tile on Changes or Files docks a
+one-line field under a seam: a draft's first line,
 "+N lines" when it has more, and a **Send** icon, for an
 Enhanced session this tab may steer, while the session's Chat is not on
 screen (a Chat that panels cover all of counts as not on screen), no

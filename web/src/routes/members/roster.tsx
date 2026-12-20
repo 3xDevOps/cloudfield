@@ -276,7 +276,7 @@ export function Roster({ client, invited, alone }: { client: Api; invited?: Reac
             line={cannot
               ? (
                 <>
-                  <Badge tone="needs-you">Can&apos;t sign in</Badge>
+                  <Badge tone="warning">Can&apos;t sign in</Badge>
                   <Button size="sm" variant="quiet" aria-label={`Attach a GitHub account to ${member.display_name}`} onClick={() => setAttaching(member)}>
                     <GitHub aria-hidden />
                     Attach

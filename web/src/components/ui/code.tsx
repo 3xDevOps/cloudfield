@@ -12,7 +12,7 @@ export function Code({ className, ...props }: React.ComponentProps<'code'>) {
 }
 
 /** A well: the quiet block inside a card, dialog or panel that holds facts or output; a code well adds machine text to it. */
-export const well = 'rounded-control bg-soft ring-1 ring-seam ring-inset'
+export const well = 'rounded-control border border-seam bg-soft'
 
 export function CodeBlock({ className, ...props }: React.ComponentProps<'pre'>) {
   return (

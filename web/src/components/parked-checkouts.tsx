@@ -31,7 +31,7 @@ export function ParkedCheckouts({ run, controls = true, className = '' }: { run:
   if (!parks || (!parks.parked.length && !parks.incomplete)) return null
   return (
     <div className={`min-w-0 shrink-0 ${className}`}>
-      <Callout tone={parks.incomplete ? 'needs-you' : 'neutral'} role="status" aria-label="Parked checkout" icon={false} className="@container min-h-0 rounded-control px-2 py-0.5">
+      <Callout tone={parks.incomplete ? 'warning' : 'neutral'} role="status" aria-label="Parked checkout" icon={false} className="@container min-h-0 rounded-control px-2 py-0.5">
         {parks.incomplete
           ? <Incomplete run={run} incomplete={parks.incomplete} controls={controls} reload={reload} />
           : <Parked run={run} parked={parks.parked} controls={controls} reload={reload} />}

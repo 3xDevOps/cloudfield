@@ -105,7 +105,7 @@ export function WorkspaceCreate({ client, onCreated, onRefresh }: {
         <FormField label="Base branch" help="The branch that already exists in your clone. Nothing is uploaded until you push it."><Input value={base} onChange={(event) => setBase(event.target.value)} required /></FormField>
       </fieldset>
       {error && <Callout tone="failed" role="alert" className="whitespace-pre-wrap">{error}</Callout>}
-      {uncertain && <Callout tone="needs-you" role="alert">Creation could not be confirmed. Inspect the refreshed workspace list before trying again; if it exists, open it and link your clone there.</Callout>}
+      {uncertain && <Callout tone="warning" role="alert">Creation could not be confirmed. Inspect the refreshed workspace list before trying again; if it exists, open it and link your clone there.</Callout>}
       <div><Button type="submit" size="sm" disabled={busy || uncertain || !name.trim() || !base.trim()}>{late ? stillWaiting : busy ? 'Creating…' : 'Create workspace'}</Button></div>
     </form> : <div className="flex flex-col gap-2 pt-1 text-ui">
       <p>This hosted gateway cannot reach your clone. On the computer holding it, open the desktop app or run <Code>cloudfield gui</Code> connected to this server, then choose <strong>Create from local clone</strong>.</p>

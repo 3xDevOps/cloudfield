@@ -138,7 +138,7 @@ export function useConnectionProblem(): string | null {
   if (link?.server_configured === false) return null
   if (unreachable) {
     const layer = at?.layer ? pathLayer[at.layer] : layerOf(unreachable, link)
-    return `${layer} failed / ${unreachableSentence(cli, unreachable, link, at, retiredText)}`
+    return `${layer} failed: ${unreachableSentence(cli, unreachable, link, at, retiredText)}`
   }
   if (connection === 'live' || connection === 'connecting') return null
   return connectionLabel[connection]

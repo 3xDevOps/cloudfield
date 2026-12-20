@@ -245,7 +245,9 @@ The session's facts and rarer actions. Minimum 300px wide; `⌘.` opens and clos
 - Label and value [rows](surfaces.md#rows-and-lists) in `text-ui`, labels 124px wide (84px under a 300px panel):
   Status (badge and sentence), Owner, Agent (its logo, then agent / mode), Permission prompts, Sandbox and its size,
   then the account and login, who controls and who watches, Linear, Created, Changed, the last reason and the task.
-  Nothing here folds: who pays, which login and the current state stay on the surface
+  A row's buttons and notes (Permission prompts' Allow, Turn off and Follow) sit on a line of their own under the
+  label and value, across the row's whole width, so their labels stay on one line in a narrow panel. Nothing here
+  folds: who pays, which login and the current state stay on the surface
   ([wording.md](wording.md#never-fold)).
 - Then sections divided by `--seam` lines, each under a `text-ui` 500 title: **Waiting until**, **Branch and pull
   requests** (the branch in a code well that copies it, base, starting commit, the pull requests and their checks),
@@ -403,8 +405,8 @@ Write the task, pick agent, model, mode and workspace, launch.
   - **Mode:** the mode's icon and word. Each option has one line on what it does, or why this agent cannot run it;
     "Set up Enhanced…" ends the list when the mode only needs installing.
   - **Workspace:** the workspace tile and name, and the branch the session starts from in code font.
-- **Note slot,** under the text box: one line per note, failures first, then what needs you, warnings and facts, so
-  the worst comes first. A note is a 14px sign in its tone (`CircleX` failed, `CircleAlert` needs you, `TriangleAlert`
+- **Note slot,** under the text box: one line per note, failures first, then warnings (a signed-out agent or login
+  among them) and facts, so the worst comes first. A note is a 14px sign in its tone (`CircleX` failed, `TriangleAlert`
   warning, `Info` in `--icon-faint` for a fact), the sentence in `text-ui-sm` `--text`, the detail under it in
   `--text-muted` (a login's problem in code font), and its one action as a card-size secondary button at the trailing
   end: Retry account read, Sign in again, Set up an agent, Add a workspace. The parts are `LaunchNote`
@@ -449,8 +451,8 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
   default mode as a quiet select, the main action as a Small button (Run, Sign in, Sign in again, Log in) and `⋯`
   (Set up again; Remove… in `--state-failed`). A signed-out login's real error sits under the row, indented to the
   name, in code and in full.
-- **Badges:** Ready, Installed and Login found are Done; No login found, Signed out and Sign-in refused are Needs you;
-  Sign-in in progress is Working; Needs attention (a limit, Automatic off, a read error) is a warning tag.
+- **Badges:** Ready, Installed and Login found are Done; Sign-in in progress is Working; No login found, Signed out,
+  Sign-in refused and Needs attention (a limit, Automatic off, a read error) are warning tags.
 - **Under a row**, indented to the name: Claude Code's logins line ("Automatic / Tries work first", **N logins**),
   Codex's default and private logins, the default login's [meters](surfaces.md#loading), a limit line, and **Switch
   account**, **Add named login** and **Add private login** as ghost Small buttons; then its notices: a running

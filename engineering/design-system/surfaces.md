@@ -78,9 +78,9 @@ build its rows on a [card](#cards).
 | --- | --- |
 | Header row | 36px, `text-ui-sm` `--icon-faint`, over a 1px `--seam` line; the same padding as the rows |
 | Row | 44px with one line; at least 54px with a 30px avatar and two lines. Padding 14px leading, 10px trailing; 10px between columns |
-| First column | Takes the remaining width, at least 190px. The name in `text-ui` 500 `text-text`; a second line in `text-ui-sm` `--icon-faint` |
+| First column | Takes the remaining width, at least 150px. The name in `text-ui` 500 `text-text`; a second line in `text-ui-sm` `--icon-faint` |
 | Other cells | `text-ui-sm` `text-muted`, figures in `tabular-nums`; a person is a 20px avatar and their name |
-| Fixed columns | Each fits its longest value at Default text size, on the 4px grid: a select (a role) 140px, a count 96px, a person 144px, the `...` menu 30px |
+| Fixed columns | Each fits its longest value at Default text size, on the 4px grid: a select (a role) 140px, a count 96px, a person 144px, the `...` menu 30px. A column of words, such as a role or "Every workspace", is sized in `--text-ui-sm` (`calc(var(--text-ui-sm)*11.7)` for 140px) so it grows with the text size |
 | Groups | A group row is a `text-eyebrow` label, its count and at most one short note, with a `--seam` line above it; rows inside a group have no dividers |
 | Hover, selected, focus | `bg-hover`; `bg-selection` while the row's detail is open; `focusRingInset` |
 
@@ -105,13 +105,13 @@ lit edge and the icon in `text-muted`, or for a tone `bg-<tone>-soft` with the i
 | 28px | 14px | `rounded-control` | Banners and callouts, hover-card previews |
 | 32px | 16px | `rounded-control` | Dialog headers, request and moment card heads |
 
-A well is a quiet block inside a card, dialog or panel that holds facts or output: `bg-soft`, a 1px `--seam` ring
-drawn inside its edge, padding 10px 12px, `rounded-control` inside a card or dialog and `rounded-panel` when it stands
-alone in a panel. Every well takes its surface from one class, `well` (`code.tsx`), and adds only its padding and
-type. A code well is a well of machine text (`CodeBlock`): `font-code` 12/20 `text-text`, padding 8px 12px, Copy at
-its trailing top. Its
-lines do not wrap and it scrolls sideways, except an error and a command you are asked to approve, which wrap, so
-the whole of it is in view.
+A well is a quiet block inside a card, dialog or panel that holds facts or output: `bg-soft`, a 1px `--seam` border
+(not an inset ring: line numbers and diff tints inside would paint over a ring, and forced colours drop it), padding
+10px 12px, `rounded-control` inside a card or dialog and `rounded-panel` when it stands alone in a panel. Every well
+takes its surface from one class, `well` (`code.tsx`), and adds only its padding and type. A code well is a well of
+machine text (`CodeBlock`): `font-code` 12/20 `text-text`, padding 8px 12px, Copy at its trailing top. Its lines do
+not wrap and it scrolls sideways, except an error and a command you are asked to approve, which wrap, so the whole of
+it is in view.
 
 ## Panels
 
@@ -244,8 +244,8 @@ problem is.
 | Tone | Colour and icon | For |
 | --- | --- | --- |
 | Failed | `--state-failed`, `CircleX` | Something broke: not connected, a read failed, an update failed |
-| Needs you | `--state-needs-you`, `CircleAlert` | The person must act: sign in again, the server is too old |
-| Warning | `--state-warning`, `TriangleAlert` | Incomplete or risky content; a limit at 80% or more, or at its limit |
+| Needs you | `--state-needs-you`, `CircleAlert` | A session or a request waits on the person: a session stopped until they sign in again |
+| Warning | `--state-warning`, `TriangleAlert` | Incomplete or risky content; a limit at 80% or more, or at its limit; an agent or login signed out; work not published or parked; a server or app too old |
 | Info | `--accent-mark`, `Info` | News: an update is available |
 | Working | `--state-working`, `Spinner` | Something runs: an update applying its steps |
 | Done | `--state-done`, `CircleCheck` | It worked: the update is in |
@@ -314,7 +314,7 @@ Set up dialog, a step list down a launch.
 
 ## Code and diffs
 
-- A code block: `rounded-panel`, a well (`bg-soft`), a 1px `--seam` ring. A 36px header over a `--seam` line: a file
+- A code block: `rounded-panel`, a well (`bg-soft`), a 1px `--seam` border. A 36px header over a `--seam` line: a file
   icon, the path in 12px code `text-text`, `+a -d`, then "Show all 64 lines" and Copy at the trailing end.
 - Body: `--font-code` 12/20 with 8px above and below; line numbers in a 34px column, right aligned, `text-muted` (faint
   text does not hold on `bg-soft`), and they stay put while the lines scroll; a 16px sign column. Lines never wrap; the
@@ -406,8 +406,9 @@ The Trace view draws a session's turns, tool calls and subagents as bars on one 
 - Stats strip: 12px above and below, cells split by 1px `--seam` lines, each a label in `text-ui-sm` `text-muted` over
   its figure in `text-prose` 500 `tabular-nums`; one row while each cell gets 96px, else two rows; under 561px three to
   a row. The last cell fills its row.
-- Jump to now is a Small `secondary` pill at the foot's centre, `bg-raised` with `shadow-overlay`, that enters like an
-  overlay and names what arrived since the person scrolled away ("Jump to now / 2 new").
+- Jump to now is a Small `secondary` button centred in a bar under the rows, over a `--seam` line, so it never covers
+  the last row. It enters like an overlay and names what arrived since the person scrolled away ("Jump to now / 2
+  new").
 
 ## Lanes
 
