@@ -321,6 +321,7 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 	entry.starting, entry.startErr = &intent, ""
 	entry.paused, entry.personPaused = false, false
 	entry.disk, entry.diskAdopted, entry.diskNoticed, entry.diskFull, entry.diskAllowance = diskMeasure{}, false, false, false, 0
+	entry.diskTold, entry.diskEnforced = false, false
 	buildCtx, stop := context.WithCancelCause(runtime.WithParts(runtime.WithSteps(s.superCtx)))
 	if ctx.Value(shellWake{}) != nil {
 		buildCtx = context.WithValue(buildCtx, shellWake{}, true)

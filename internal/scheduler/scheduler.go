@@ -443,13 +443,11 @@ type Scheduler struct {
 	// vmDiskMu serializes the disk guard's checks. vmDiskBase is each VM's
 	// disk use when the filesystem first fell below the reserve, held while
 	// vmDiskLow until it recovers. vmDiskErr is the last measure's error,
-	// logged once until it changes. diskBudgetMu orders the guard's disk
-	// budgets before an end's lift of one.
-	vmDiskMu     sync.Mutex
-	vmDiskLow    bool
-	vmDiskBase   map[runtime.ID]int64
-	vmDiskErr    string
-	diskBudgetMu sync.Mutex
+	// logged once until it changes.
+	vmDiskMu   sync.Mutex
+	vmDiskLow  bool
+	vmDiskBase map[runtime.ID]int64
+	vmDiskErr  string
 
 	// vmMemoryMu serializes the memory guard's checks. vmMemoryLow holds
 	// from the host falling short of memory until it has its stop level
@@ -1112,13 +1110,18 @@ type supervised struct {
 	// percent again. diskAllowance is the size of a sandbox already over
 	// the limit at its first measure after its start, which it may keep;
 	// diskAdopted marks a sandbox this server did not start, which gets no
-	// new one. diskBudgetErr is why the sandbox did not take the last disk
-	// budget the guard told it, empty once one landed.
+	// new one. diskBudgetMu orders the disk budgets told the sandbox's
+	// guest and an end's lift of them. diskTold is set once its guest
+	// answered one, diskEnforced while it holds the last, and diskBudgetErr
+	// is why it did not take the last, empty once one landed.
 	disk          diskMeasure
 	diskAdopted   bool
 	diskNoticed   bool
 	diskFull      bool
 	diskAllowance int64
+	diskBudgetMu  sync.Mutex
+	diskTold      bool
+	diskEnforced  bool
 	diskBudgetErr string
 	// browserLeft marks a browser companion a sleep could not remove,
 	// which the next Browser call removes before it acts.

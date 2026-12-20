@@ -43,13 +43,15 @@ func (d *diskSizes) read(context.Context) (map[domain.RunID]runtime.DiskParts, t
 type budget struct{ limit, used int64 }
 
 // limitRuntime records the build cache trims and the disk budgets asked of
-// it. A sandbox in old has a guest that predates disk budgets.
+// it. A sandbox in old has a guest that predates disk budgets, and one in
+// answer has its guest answer as that function does.
 type limitRuntime struct {
 	*fakeRuntime
 	mu      sync.Mutex
 	trims   map[runtime.ID][]int64
 	budgets map[runtime.ID][]budget
 	old     map[runtime.ID]bool
+	answer  map[runtime.ID]func(context.Context) error
 }
 
 func (r *limitRuntime) TrimCache(_ context.Context, id runtime.ID, keep int64) error {
@@ -59,7 +61,15 @@ func (r *limitRuntime) TrimCache(_ context.Context, id runtime.ID, keep int64) e
 	return nil
 }
 
-func (r *limitRuntime) SetDiskBudget(_ context.Context, id runtime.ID, limit, used int64) error {
+func (r *limitRuntime) SetDiskBudget(ctx context.Context, id runtime.ID, limit, used int64) error {
+	r.mu.Lock()
+	answer := r.answer[id]
+	r.mu.Unlock()
+	if answer != nil {
+		if err := answer(ctx); err != nil {
+			return err
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.old[id] {
@@ -114,7 +124,8 @@ func diskEnv(t *testing.T) (*testEnv, *diskSizes, *limitRuntime, *noticeCoordina
 		cfg.RunDiskBytes = 10 * gib
 		cfg.SessionDisks = sizes.read
 		cfg.captureAnswer = 50 * time.Millisecond
-		rt = &limitRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime), trims: map[runtime.ID][]int64{}, budgets: map[runtime.ID][]budget{}, old: map[runtime.ID]bool{}}
+		rt = &limitRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime), trims: map[runtime.ID][]int64{}, budgets: map[runtime.ID][]budget{}, old: map[runtime.ID]bool{},
+			answer: map[runtime.ID]func(context.Context) error{}}
 		cfg.Runtime = rt
 	})
 	c := &noticeCoordinator{fakeCoordinator: &fakeCoordinator{root: filepath.Join(t.TempDir(), "coord")}, notices: map[domain.RunID][]string{}}
@@ -176,7 +187,7 @@ func TestTheAgentIsWarnedOnceAtEightyPercent(t *testing.T) {
 	e.sched.guardVMDisks(t.Context())
 	got := diskNotes(t, e, sub, run.ID)
 	if len(got) != 1 || !strings.HasPrefix(got[0], "This session's sandbox holds 8.5 GB of its 10.0 GB disk limit: data disk with /tmp 8.5 GB. ") ||
-		!strings.Contains(got[0], `writes fail with "No space left on device" until files are deleted; nothing is removed. df -h shows what is left.`) {
+		!strings.Contains(got[0], `writes fail with "No space left on device" until files are deleted; the session keeps running. df -h shows what is left.`) {
 		t.Fatalf("notes past 80%% = %q; want one with the size, the limit, the largest part and that writes fail", got)
 	}
 	waitFor(t, "the agent's notice and the cache trim", func() bool {
@@ -255,7 +266,7 @@ func TestNothingIsRemovedAtTheDiskLimit(t *testing.T) {
 			e.sched.guardVMDisks(ctx)
 
 			got := diskNotes(t, e, sub, run.ID)
-			want := `This session's sandbox is at its 10.0 GB disk limit: data disk with /tmp 10.0 GB. Writes fail with "No space left on device" until files are deleted. Nothing was stopped or removed.`
+			want := `This session's sandbox is at its 10.0 GB disk limit: data disk with /tmp 10.0 GB. Writes fail with "No space left on device" until files are deleted. The session keeps running.`
 			if len(got) != 1 || got[0] != want {
 				t.Fatalf("notes = %q; want only %q", got, want)
 			}
@@ -356,8 +367,8 @@ func TestARestartGivesASandboxAtItsLimitNoAllowance(t *testing.T) {
 }
 
 // A sandbox whose guest predates disk budgets is logged once, is never
-// released or told that its writes fail, and keeps the notice at 80
-// percent.
+// released, and is told only what it holds, as a container is: its writes
+// do not fail, so it shows no bound.
 func TestASandboxWithAnOldGuestIsLoggedOnceAndKept(t *testing.T) {
 	logs := captureLog(t)
 	e, sizes, rt, _ := diskEnv(t)
@@ -372,11 +383,12 @@ func TestASandboxWithAnOldGuestIsLoggedOnceAndKept(t *testing.T) {
 	if lines := logs.of("scheduler: disk guard: this sandbox's guest predates disk budgets; its writes do not fail at its limit until it next boots", run.ID); len(lines) != 1 {
 		t.Fatalf("old guest lines = %q; want one", lines)
 	}
-	if got := diskNotes(t, e, sub, run.ID); len(got) != 1 || !strings.HasPrefix(got[0], "This session's sandbox holds 10.0 GB of its 10.0 GB disk limit") {
-		t.Fatalf("notes = %q; want only the one at 80%%", got)
+	want := "This session's sandbox holds 10.0 GB of its 10.0 GB disk limit: data disk with /tmp 10.0 GB. Delete what the work no longer needs."
+	if got := diskNotes(t, e, sub, run.ID); len(got) != 1 || got[0] != want {
+		t.Fatalf("notes = %q; want only %q", got, want)
 	}
-	if got := e.sched.Sandbox(run.ID); got.State != protocol.SandboxAwake || e.rt.byName(string(run.ID)).currentState() != "running" {
-		t.Fatalf("sandbox %+v; want it kept", got)
+	if got := e.sched.Sandbox(run.ID); got.State != protocol.SandboxAwake || got.Disk.BoundBytes != 0 || e.rt.byName(string(run.ID)).currentState() != "running" {
+		t.Fatalf("sandbox %+v; want it kept, with no bound", got)
 	}
 }
 
@@ -392,10 +404,11 @@ func TestSavedMemoryDoesNotCountTowardTheLimit(t *testing.T) {
 	sizes.sizes[run.ID] = runtime.DiskParts{Data: 8*gib + gib/2, Memory: 4 * gib}
 	sizes.mu.Unlock()
 	e.sched.guardVMDisks(t.Context())
+	e.sched.guardVMDisks(t.Context())
 	if d := e.sched.Sandbox(run.ID).Disk; d == nil || d.Bytes != 8*gib+gib/2 || d.Parts.Memory != 4*gib {
 		t.Fatalf("sandbox disk = %+v; want 8.5 GiB counted and the saved memory shown apart", d)
 	}
-	if got := rt.budgetsOf(e.cid(t, run.ID)); !slices.Equal(got, []budget{{10 * gib, 8*gib + gib/2}}) {
+	if got := rt.budgetsOf(e.cid(t, run.ID)); !slices.Equal(got, []budget{{10 * gib, 8*gib + gib/2}, {10 * gib, 8*gib + gib/2}}) {
 		t.Fatalf("budgets = %v; want the saved memory left out", got)
 	}
 	if got := diskNotes(t, e, sub, run.ID); len(got) != 1 || !strings.HasPrefix(got[0], "This session's sandbox holds 8.5 GB of its 10.0 GB disk limit: data disk with /tmp 8.5 GB. ") {
@@ -514,17 +527,128 @@ func TestASessionAnOlderServerParkedAtItsDiskLimitStartsAgain(t *testing.T) {
 	}
 }
 
-// The end of a session lifts its sandbox's disk budget before it commits
-// the work, and the guard tells it none after that.
+// A guest that does not answer costs the guard one short call: the tick
+// ends, and every other sandbox is told its budget.
+func TestAGuestThatDoesNotAnswerHoldsUpNoOtherSandbox(t *testing.T) {
+	t.Parallel()
+	e, sizes, rt, _ := diskEnv(t)
+	silent, other := e.idleSession(t), e.idleSession(t)
+	rt.mu.Lock()
+	rt.answer[e.cid(t, silent.ID)] = func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	rt.mu.Unlock()
+	sizes.set(silent.ID, 5*gib)
+	sizes.set(other.ID, 5*gib)
+	ticked := make(chan struct{})
+	go func() {
+		defer close(ticked)
+		e.sched.guardVMDisks(t.Context())
+	}()
+	select {
+	case <-ticked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the guard's check waits on a guest that does not answer")
+	}
+	if got := rt.budgetsOf(e.cid(t, other.ID)); !slices.Equal(got, []budget{{10 * gib, 5 * gib}}) {
+		t.Fatalf("budgets of the other sandbox = %v; want its budget", got)
+	}
+	if got := e.sched.Sandbox(silent.ID).Disk; got.BoundBytes != 0 {
+		t.Fatalf("disk of the sandbox whose guest did not answer = %+v; want no bound", got)
+	}
+}
+
+// While one guest's call hangs, the guard tells the other sandboxes their
+// budgets and the end of another session lifts its own.
+func TestAHangingGuestHoldsUpNoEnd(t *testing.T) {
+	t.Parallel()
+	e, sizes, rt, _ := diskEnv(t)
+	hung, ended := e.idleSession(t), e.idleSession(t)
+	cid := e.cid(t, ended.ID)
+	entered, release := make(chan struct{}), make(chan struct{})
+	rt.mu.Lock()
+	rt.answer[e.cid(t, hung.ID)] = func(context.Context) error {
+		close(entered)
+		<-release
+		return nil
+	}
+	rt.mu.Unlock()
+	released := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(released)
+	sizes.set(hung.ID, 5*gib)
+	sizes.set(ended.ID, 5*gib)
+	ticked := make(chan struct{})
+	go func() {
+		defer close(ticked)
+		e.sched.guardVMDisks(t.Context())
+	}()
+	<-entered
+	waitFor(t, "the other sandbox's budget", func() bool { return len(rt.budgetsOf(cid)) == 1 })
+	e.git.mu.Lock()
+	e.git.vm = true
+	e.git.mu.Unlock()
+	if err := e.sched.CloseRun(t.Context(), ended.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatal(err)
+	}
+	e.waitEnded(t, ended.ID)
+	if got := rt.budgetsOf(cid); !slices.Equal(got, []budget{{10 * gib, 5 * gib}, {0, 0}}) {
+		t.Fatalf("budgets of the ended session = %v; want its budget, then the lift", got)
+	}
+	released()
+	<-ticked
+}
+
+// After a restart the guard tells a session nothing until its guest
+// answered a budget, and then what holds: a sandbox found over the limit
+// is told once that its writes fail.
+func TestARestartToldNothingBeforeTheGuestAnswered(t *testing.T) {
+	t.Parallel()
+	e, sizes, rt, _ := diskEnv(t)
+	ctx := t.Context()
+	sub := e.subscribe(t)
+	run := e.idleSession(t)
+	sizes.set(run.ID, 5*gib)
+	e.sched.guardVMDisks(ctx)
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sizes.set(run.ID, 10*gib+1)
+	e.sched = e.newScheduler(t, rt, newFakePTY())
+	if err := e.sched.recoverRuns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.guardVMDisks(ctx)
+	if got := diskNotes(t, e, sub, run.ID); len(got) != 0 {
+		t.Fatalf("notes at the first measure after a restart = %q; want none before the guest answered", got)
+	}
+	e.sched.guardVMDisks(ctx)
+	e.sched.guardVMDisks(ctx)
+	if got := diskNotes(t, e, sub, run.ID); len(got) != 1 || !strings.HasPrefix(got[0], "This session's sandbox is at its 10.0 GB disk limit: ") {
+		t.Fatalf("notes once the guest answered = %q; want the one at the limit", got)
+	}
+}
+
+// The end of a session lifts its sandbox's disk budget once its agent
+// stopped and before it commits the work, and the guard tells it none
+// after that.
 func TestTheBudgetIsLiftedBeforeTheEndCommits(t *testing.T) {
 	t.Parallel()
 	e, sizes, rt, _ := diskEnv(t)
 	run := e.idleSession(t)
 	cid := e.cid(t, run.ID)
 	fillToLimit(t, e, sizes, run.ID)
-	atCommit := make(chan []budget, 1)
+	atStop, atCommit := make(chan []budget, 1), make(chan []budget, 1)
 	e.git.mu.Lock()
 	e.git.vm = true
+	e.git.stopWatchHook = func(stopped domain.RunID) {
+		if stopped == run.ID {
+			select {
+			case atStop <- rt.budgetsOf(cid):
+			default:
+			}
+		}
+	}
 	e.git.commitHook = func(committed domain.RunID, _ string) {
 		if committed == run.ID {
 			select {
@@ -540,6 +664,14 @@ func TestTheBudgetIsLiftedBeforeTheEndCommits(t *testing.T) {
 	e.waitEnded(t, run.ID)
 	e.sched.guardVMDisks(t.Context())
 	want := []budget{{10 * gib, 5 * gib}, {10 * gib, 10*gib + 1}, {0, 0}}
+	select {
+	case told := <-atStop:
+		if !slices.Equal(told, want[:2]) {
+			t.Fatalf("budgets as the agent stopped %v; want %v, the limit still held", told, want[:2])
+		}
+	default:
+		t.Fatal("the end stopped no diff watch")
+	}
 	select {
 	case told := <-atCommit:
 		if !slices.Equal(told, want) || !slices.Equal(rt.budgetsOf(cid), want) {
@@ -718,18 +850,22 @@ func TestTheAllowanceSurvivesARestart(t *testing.T) {
 	}
 }
 
-// A server restarted with no limit drops the allowance an earlier one kept
-// and lifts the sandbox's budget.
+// With no limit the guard drops the allowance a sandbox kept, lifts a
+// budget its guest still holds once, and then tells it nothing; a sandbox
+// that holds none is not told at all.
 func TestNoLimitDropsTheAllowanceAndLiftsTheBudget(t *testing.T) {
 	t.Parallel()
 	e, sizes, rt, _ := diskEnv(t)
 	e.sched.cfg.RunDiskBytes = -1
 	run, _ := e.launchFake(t, "kept over the limit by a server that had one")
+	other, _ := e.launchFake(t, "never held a budget")
 	entry := e.entryOf(run.ID)
 	e.sched.mu.Lock()
-	entry.diskAllowance, entry.diskFull = 12*gib, true
+	entry.diskAllowance, entry.diskFull, entry.diskEnforced = 12*gib, true, true
 	e.sched.mu.Unlock()
 	sizes.set(run.ID, 12*gib)
+	sizes.set(other.ID, 5*gib)
+	e.sched.guardVMDisks(t.Context())
 	e.sched.guardVMDisks(t.Context())
 	e.sched.mu.Lock()
 	allowance, full := entry.diskAllowance, entry.diskFull
@@ -738,7 +874,10 @@ func TestNoLimitDropsTheAllowanceAndLiftsTheBudget(t *testing.T) {
 		t.Fatalf("allowance %d, at the limit %v with no limit; want neither", allowance, full)
 	}
 	if got := rt.budgetsOf(e.cid(t, run.ID)); !slices.Equal(got, []budget{{0, 12 * gib}}) {
-		t.Fatalf("budgets = %v; want it lifted", got)
+		t.Fatalf("budgets = %v; want it lifted once", got)
+	}
+	if got := rt.budgetsOf(e.cid(t, other.ID)); len(got) != 0 {
+		t.Fatalf("budgets of a sandbox that held none = %v; want none", got)
 	}
 }
 

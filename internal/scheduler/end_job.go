@@ -346,11 +346,8 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			down, frozen = true, true
 		}
 	}
-	if !helper && !spare && !down {
-		s.liftDiskBudget(ctx, entry.runID, cid)
-		if !s.endHelpersBeside(ctx, entry, &intent, cid, paused, held) {
-			return
-		}
+	if !helper && !spare && !down && !s.endHelpersBeside(ctx, entry, &intent, cid, paused, held) {
+		return
 	}
 	if cid == "" && !gone {
 		// A record from before its sandbox's ID was known names it by key.
@@ -372,6 +369,9 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		withdrew = s.withdrawRequests(ctx, entry)
 	}
 	wasFinal := s.stopForEnd(ctx, entry, cid, asleep || frozen, spare)
+	if !helper && !spare && !down {
+		s.liftDiskBudget(ctx, entry, cid)
+	}
 	if withdrew != "" && enhanced {
 		s.acp.switchNotice(entry.runID, "info", "Request withdrawn", fmt.Sprintf(withdrawnNoticeNote, withdrew))
 	}
@@ -680,7 +680,7 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 		case err == nil:
 			freeVM, booted = release, true
 			// A VM restored from its saved memory holds the budget it slept with.
-			s.liftDiskBudget(ctx, run, cid)
+			s.liftDiskBudget(ctx, entry, cid)
 		case errors.Is(err, errEndWaits) || s.superCtx.Err() != nil:
 			stopped = true
 		case intent.Kind == endKindReleasing && errors.As(err, new(*captureBootFailure)):

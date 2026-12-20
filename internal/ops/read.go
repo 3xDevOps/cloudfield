@@ -553,11 +553,11 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 		case d.BoundBytes == 0:
 			summary += fmt.Sprintf(", of a %s limit", protocol.DiskSize(d.LimitBytes))
 		case d.Bytes >= d.BoundBytes:
-			summary += fmt.Sprintf(", at its %s disk limit: writes in it fail with \"No space left on device\" until files are deleted; nothing is removed", protocol.DiskSize(d.BoundBytes))
+			summary += fmt.Sprintf(", at its %s disk limit: writes in it fail with \"No space left on device\" until files are deleted; the session keeps running", protocol.DiskSize(d.BoundBytes))
 		case d.AllowanceBytes > 0:
 			summary += fmt.Sprintf(", over its %s limit: it started at %s, which it may keep, and writes fail once it grows past %s", protocol.DiskSize(d.LimitBytes), protocol.DiskSize(d.AllowanceBytes), protocol.DiskSize(d.BoundBytes))
 		default:
-			summary += fmt.Sprintf(", of a %s limit at which writes in it fail; nothing is removed", protocol.DiskSize(d.LimitBytes))
+			summary += fmt.Sprintf(", of a %s limit at which writes in it fail", protocol.DiskSize(d.LimitBytes))
 		}
 		summary += "."
 	}

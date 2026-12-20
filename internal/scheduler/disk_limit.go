@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -25,9 +26,17 @@ const cacheTrimKeep = 8 << 30
 const diskShownStep = 1 << 30
 
 const (
-	diskNearNote    = "This session's sandbox holds %s of its %s disk limit: %s. At the limit writes fail with \"No space left on device\" until files are deleted; nothing is removed. df -h shows what is left."
+	// diskBudgetCall bounds one call that tells a guest its disk budget, a
+	// local call that answers at once.
+	diskBudgetCall = time.Second
+	// diskBudgetCalls is how many guests the guard tells at once.
+	diskBudgetCalls = 8
+)
+
+const (
+	diskNearNote    = "This session's sandbox holds %s of its %s disk limit: %s. At the limit writes fail with \"No space left on device\" until files are deleted; the session keeps running. df -h shows what is left."
 	diskSizeNote    = "This session's sandbox holds %s of its %s disk limit: %s. Delete what the work no longer needs."
-	diskFullNote    = "This session's sandbox is at its %s disk limit: %s. Writes fail with \"No space left on device\" until files are deleted. Nothing was stopped or removed."
+	diskFullNote    = "This session's sandbox is at its %s disk limit: %s. Writes fail with \"No space left on device\" until files are deleted. The session keeps running."
 	diskAllowedNote = "This session's sandbox started at %s, over its %s disk limit: %s. It may keep that size; writes fail once it grows."
 )
 
@@ -57,21 +66,21 @@ func (s *Scheduler) diskBoundLocked(e *supervised) int64 {
 }
 
 // sandboxDiskLocked is e's sandbox size as the wire reports it, nil before
-// its first measure, with its bound only where the runtime fails writes at
-// it. The caller holds s.mu.
+// its first measure, with its allowance and bound only while its guest
+// holds a budget. The caller holds s.mu.
 func (s *Scheduler) sandboxDiskLocked(e *supervised) *protocol.RunDisk {
 	if e.disk.at.IsZero() {
 		return nil
 	}
 	p := e.disk.parts
-	var bound int64
-	if _, enforced := s.cfg.Runtime.(runtime.DiskBudgetRuntime); enforced {
-		bound = s.diskBoundLocked(e)
-	}
-	return &protocol.RunDisk{
-		Bytes: p.Own(), LimitBytes: s.diskLimit(), AllowanceBytes: e.diskAllowance, BoundBytes: bound, MeasuredAt: e.disk.at.UTC().Format(time.RFC3339),
+	d := &protocol.RunDisk{
+		Bytes: p.Own(), LimitBytes: s.diskLimit(), MeasuredAt: e.disk.at.UTC().Format(time.RFC3339),
 		Parts: protocol.RunDiskParts{Root: p.Root, Data: p.Data, Cache: p.Cache, State: p.State, Checkouts: p.Checkouts, Memory: p.Memory, Base: p.Base},
 	}
+	if e.diskEnforced {
+		d.AllowanceBytes, d.BoundBytes = e.diskAllowance, s.diskBoundLocked(e)
+	}
+	return d
 }
 
 // sandboxDisks measures every session's sandbox, by session, and returns
@@ -107,8 +116,11 @@ func (s *Scheduler) sandboxDisks(ctx context.Context, now time.Time) (map[domain
 // adopted keeps the allowance its record had, if any. A session is told
 // once while awake that its sandbox nears the limit, and once each time it
 // reaches its bound from under 80 percent. A sandbox a change is under way
-// in is left for the next check. The caller holds vmDiskMu.
-func (s *Scheduler) limitDisks(ctx context.Context) {
+// in is left for the next check. The budgets are told off the caller's
+// locks, a few guests at a time; the caller holds vmDiskMu and waits on
+// the returned group for them.
+func (s *Scheduler) limitDisks(ctx context.Context) *sync.WaitGroup {
+	var told sync.WaitGroup
 	now := time.Now().UTC()
 	sizes, at, err := s.sandboxDisks(ctx, now)
 	if err != nil {
@@ -116,10 +128,10 @@ func (s *Scheduler) limitDisks(ctx context.Context) {
 			slog.Warn("scheduler: disk guard: measure the sessions' sandboxes", "error", err)
 		}
 		s.vmDiskErr = err.Error()
-		return
+		return &told
 	}
 	s.vmDiskErr = ""
-	budgets, enforced := s.cfg.Runtime.(runtime.DiskBudgetRuntime)
+	budgets, hasBudgets := s.cfg.Runtime.(runtime.DiskBudgetRuntime)
 	type judged struct {
 		e              *supervised
 		cid            runtime.ID
@@ -128,10 +140,6 @@ func (s *Scheduler) limitDisks(ctx context.Context) {
 		bound, used    int64
 	}
 	var acts []judged
-	// An end lifts its sandbox's budget under diskBudgetMu once it is
-	// recorded, which this check then sees: no budget it read before lands
-	// after the lift.
-	s.diskBudgetMu.Lock()
 	s.mu.Lock()
 	for _, e := range s.runs {
 		if e.containerID == "" || e.gone || e.spare != nil || !e.status.Live() || e.changeHoldLocked() != "" {
@@ -144,19 +152,25 @@ func (s *Scheduler) limitDisks(ctx context.Context) {
 		if !measured || at.Before(e.disk.since) {
 			continue
 		}
-		notice, action, shown := s.judgeDiskLocked(e, p, at, enforced)
-		push := enforced && e.asleepSince.IsZero() && !e.paused
+		notice, action, shown := s.judgeDiskLocked(e, p, at, hasBudgets)
+		// With no limit only a budget a guest still holds is lifted.
+		push := hasBudgets && e.asleepSince.IsZero() && !e.paused && (s.diskLimit() > 0 || e.diskEnforced)
 		if notice != "" || shown || push {
 			acts = append(acts, judged{e, e.containerID, notice, action, shown, push, s.diskBoundLocked(e), p.Own()})
 		}
 	}
 	s.mu.Unlock()
+	calls := make(chan struct{}, diskBudgetCalls)
 	for _, a := range acts {
-		if a.push {
-			s.pushDiskBudget(ctx, budgets, a.e, a.cid, a.bound, a.used)
+		if !a.push {
+			continue
 		}
+		told.Go(func() {
+			calls <- struct{}{}
+			defer func() { <-calls }()
+			s.pushDiskBudget(ctx, budgets, a.e, a.cid, a.bound, a.used)
+		})
 	}
-	s.diskBudgetMu.Unlock()
 	for _, a := range acts {
 		if a.shown {
 			s.publishSleepAgent(a.e, "", true)
@@ -165,12 +179,25 @@ func (s *Scheduler) limitDisks(ctx context.Context) {
 			s.noticeDisk(ctx, a.e, a.notice, a.action)
 		}
 	}
+	return &told
 }
 
-// pushDiskBudget tells e's sandbox cid its bound and what it holds. Its
-// error is logged once until it changes: a guest too old to enforce one
-// stays so until a boot runs the server's. The caller holds diskBudgetMu.
+// pushDiskBudget tells e's sandbox cid its bound and what it holds, unless
+// a change of the sandbox began since the guard judged it: an end lifts
+// the budget under the same lock once it is recorded, so no budget lands
+// after the lift. Its error is logged once until it changes: a guest too
+// old to enforce one stays so until a boot runs the server's.
 func (s *Scheduler) pushDiskBudget(ctx context.Context, budgets runtime.DiskBudgetRuntime, e *supervised, cid runtime.ID, bound, used int64) {
+	e.diskBudgetMu.Lock()
+	defer e.diskBudgetMu.Unlock()
+	s.mu.Lock()
+	current := s.runs[e.runID] == e && e.containerID == cid && e.changeHoldLocked() == "" && e.asleepSince.IsZero() && !e.paused
+	s.mu.Unlock()
+	if !current {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, diskBudgetCall)
+	defer cancel()
 	err := budgets.SetDiskBudget(ctx, cid, bound, used)
 	var failed string
 	if err != nil {
@@ -178,7 +205,7 @@ func (s *Scheduler) pushDiskBudget(ctx context.Context, budgets runtime.DiskBudg
 	}
 	s.mu.Lock()
 	changed := failed != e.diskBudgetErr
-	e.diskBudgetErr = failed
+	e.diskBudgetErr, e.diskTold, e.diskEnforced = failed, true, err == nil && bound > 0
 	s.mu.Unlock()
 	switch {
 	case !changed || err == nil:
@@ -189,31 +216,35 @@ func (s *Scheduler) pushDiskBudget(ctx context.Context, budgets runtime.DiskBudg
 	}
 }
 
-// liftDiskBudget lifts the disk budget of run's sandbox cid, whose guest
+// liftDiskBudget lifts the disk budget of entry's sandbox cid, whose guest
 // holds its checkouts, so the end's own commit is not refused at the limit.
-// The caller recorded the end.
-func (s *Scheduler) liftDiskBudget(ctx context.Context, run domain.RunID, cid runtime.ID) {
+// A lift that fails is only logged: the guest drops a budget nobody
+// renews. The caller recorded the end.
+func (s *Scheduler) liftDiskBudget(ctx context.Context, entry *supervised, cid runtime.ID) {
 	budgets, ok := s.cfg.Runtime.(runtime.DiskBudgetRuntime)
-	if !ok || cid == "" || !s.cfg.Git.IsVMCheckout(run) {
+	if !ok || cid == "" || !s.cfg.Git.IsVMCheckout(entry.runID) {
 		return
 	}
-	s.diskBudgetMu.Lock()
-	defer s.diskBudgetMu.Unlock()
+	entry.diskBudgetMu.Lock()
+	defer entry.diskBudgetMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, diskBudgetCall)
+	defer cancel()
 	if err := budgets.SetDiskBudget(ctx, cid, 0, 0); err != nil && !errors.Is(err, runtime.ErrDiskBudgetUnsupported) {
-		slog.Warn("scheduler: lift the disk budget of a sandbox for its end's commit", "run", run, "error", err)
+		slog.Warn("scheduler: lift the disk budget of a sandbox for its end's commit", "run", entry.runID, "error", err)
 	}
 }
 
 // judgeDiskLocked records p, read at at, as e's measure and returns the
 // notice e's session is owed, with its log action, and whether the sleep
-// event should carry the new size. With enforced, the runtime fails writes
-// at the bound, which the session is told it reached once the sandbox took
-// its last budget; a sandbox this server started, over the limit at its
-// first measure, keeps that size as its allowance, which owes the session
-// the notice again, and an adopted one gets none. Without, the session is
-// only told what its sandbox holds. One whose files were too many to count
-// is not judged. The caller holds s.mu.
-func (s *Scheduler) judgeDiskLocked(e *supervised, p runtime.DiskParts, at time.Time, enforced bool) (notice, action string, shown bool) {
+// event should carry the new size. With hasBudgets the runtime can fail
+// writes at the bound: a sandbox this server started, over the limit at
+// its first measure, keeps that size as its allowance, which owes the
+// session the notice again, and an adopted one gets none; its session is
+// told nothing until its guest answered a budget, and that writes fail
+// only once its guest holds one. Otherwise the session is only told what
+// its sandbox holds. One whose files were too many to count is not judged.
+// The caller holds s.mu.
+func (s *Scheduler) judgeDiskLocked(e *supervised, p runtime.DiskParts, at time.Time, hasBudgets bool) (notice, action string, shown bool) {
 	first := e.disk.at.IsZero()
 	limit, total := s.diskLimit(), p.Own()
 	near := limit - limit/5
@@ -243,25 +274,24 @@ func (s *Scheduler) judgeDiskLocked(e *supervised, p runtime.DiskParts, at time.
 	switch {
 	case total < limit:
 		e.diskAllowance = 0
-	case first && !e.diskAdopted && enforced:
+	case first && !e.diskAdopted && hasBudgets:
 		e.diskAllowance, e.diskNoticed = total, false
 	}
-	bound, awake := s.diskBoundLocked(e), e.asleepSince.IsZero()
 	switch {
 	case total < near:
 		e.diskFull = false
-	case !awake:
-	case enforced && e.diskBudgetErr == "" && !e.diskFull && total >= bound:
+	case !e.asleepSince.IsZero(), hasBudgets && !e.diskTold:
+	case e.diskEnforced && !e.diskFull && total >= s.diskBoundLocked(e):
 		e.diskFull, e.diskNoticed = true, true
-		notice, action = fmt.Sprintf(diskFullNote, protocol.DiskSize(bound), diskPartsText(p)), "full"
+		notice, action = fmt.Sprintf(diskFullNote, protocol.DiskSize(s.diskBoundLocked(e)), diskPartsText(p)), "full"
 	case !e.diskNoticed:
 		e.diskNoticed, action = true, "notice"
-		text := diskNearNote
+		text := diskSizeNote
 		switch {
-		case !enforced:
-			text = diskSizeNote
-		case e.diskAllowance > 0:
+		case e.diskEnforced && e.diskAllowance > 0:
 			text = diskAllowedNote
+		case e.diskEnforced:
+			text = diskNearNote
 		}
 		notice = fmt.Sprintf(text, protocol.DiskSize(total), protocol.DiskSize(limit), diskPartsText(p))
 	}

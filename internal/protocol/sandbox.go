@@ -94,11 +94,12 @@ func DiskSize(n int64) string { return fmt.Sprintf("%.1f GB", float64(n)/(1<<30)
 
 // RunDisk is what a sandbox takes of the server's disk, in bytes, as of
 // MeasuredAt (RFC 3339). LimitBytes is the server's disk limit per
-// sandbox, absent on a server with no limit. AllowanceBytes is set for a
-// sandbox that was over the limit when it started, such as one that
-// reattached a large kept checkout: it may keep that size. BoundBytes is
-// the size at which the sandbox's writes fail, the limit or a little past
-// the allowance, absent with no limit. Nothing is removed at it.
+// sandbox, absent on a server with no limit. The other two are set only
+// while the sandbox's guest holds a budget, which fails its writes:
+// AllowanceBytes for a sandbox that was over the limit when it started,
+// such as one that reattached a large kept checkout, which may keep that
+// size, and BoundBytes, the size at which its writes fail, the limit or a
+// little past the allowance.
 type RunDisk struct {
 	Bytes          int64        `json:"bytes"`
 	LimitBytes     int64        `json:"limit_bytes,omitempty"`

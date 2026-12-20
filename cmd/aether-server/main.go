@@ -510,7 +510,7 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.usageMetrics = fs.Bool("usage-metrics", false, "record session usage and serve team totals on usage.sock in the data directory")
 	o.runDisk = fs.Int64("run-disk", 0,
 		"disk ceiling in bytes per session sandbox, saved memory left out: at it writes in a VM session fail with \"No space left on device\" until files are deleted, "+
-			"and nothing is stopped or removed (0 = automatic 32GiB, negative = no limit)")
+			"and the session keeps running (0 = automatic 32GiB, negative = no limit)")
 	o.containerRuntime = fs.String("container-runtime", server.DefaultContainerRuntime,
 		"OCI runtime for run and member environment containers: auto uses sysbox-runc when Docker has it registered "+
 			"(Docker inside sessions without --privileged), otherwise the daemon default; any other value is used as given, e.g. runc to opt out")

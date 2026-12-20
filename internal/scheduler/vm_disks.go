@@ -61,7 +61,8 @@ func (s *Scheduler) watchVMDisks(ctx context.Context) {
 func (s *Scheduler) guardVMDisks(ctx context.Context) {
 	s.vmDiskMu.Lock()
 	defer s.vmDiskMu.Unlock()
-	s.limitDisks(ctx)
+	told := s.limitDisks(ctx)
+	defer told.Wait()
 	vms, ok := s.cfg.Runtime.(runtime.DiskUseRuntime)
 	if !ok {
 		return

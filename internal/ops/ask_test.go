@@ -299,7 +299,7 @@ func TestSessionSaysWhereItsSandboxIs(t *testing.T) {
 		t.Fatalf("a session with no sandbox = %q", text)
 	}
 	text, out = get(&protocol.RunSandbox{State: protocol.SandboxAwake, Disk: &protocol.RunDisk{Bytes: 25 << 29, LimitBytes: 32 << 30, BoundBytes: 32 << 30, Parts: protocol.RunDiskParts{Data: 25 << 29}}})
-	if !strings.Contains(text, "Its sandbox takes 12.5 GB of disk, of a 32.0 GB limit at which writes in it fail; nothing is removed.") || out["disk"].(map[string]any)["limit_bytes"] != float64(32<<30) {
+	if !strings.Contains(text, "Its sandbox takes 12.5 GB of disk, of a 32.0 GB limit at which writes in it fail.") || out["disk"].(map[string]any)["limit_bytes"] != float64(32<<30) {
 		t.Fatalf("a measured sandbox = %q %v, want its size and limit", text, out)
 	}
 	text, _ = get(&protocol.RunSandbox{State: protocol.SandboxAwake, Disk: &protocol.RunDisk{Bytes: 40 << 30, LimitBytes: 32 << 30, AllowanceBytes: 40 << 30, BoundBytes: 40<<30 + 64<<20}})
@@ -307,7 +307,7 @@ func TestSessionSaysWhereItsSandboxIs(t *testing.T) {
 		t.Fatalf("a sandbox kept over the limit = %q, want its writes to fail only once it grows past its allowance", text)
 	}
 	text, _ = get(&protocol.RunSandbox{State: protocol.SandboxAwake, Disk: &protocol.RunDisk{Bytes: 32 << 30, LimitBytes: 32 << 30, BoundBytes: 32 << 30}})
-	if !strings.Contains(text, `Its sandbox takes 32.0 GB of disk, at its 32.0 GB disk limit: writes in it fail with "No space left on device" until files are deleted; nothing is removed.`) {
+	if !strings.Contains(text, `Its sandbox takes 32.0 GB of disk, at its 32.0 GB disk limit: writes in it fail with "No space left on device" until files are deleted; the session keeps running.`) {
 		t.Fatalf("a sandbox at its limit = %q, want its writes to fail and nothing removed", text)
 	}
 	// A container's writes do not fail at its limit, so it has no bound.
