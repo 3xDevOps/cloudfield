@@ -3,7 +3,11 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { message } from '@/lib/format'
+import { Settings } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
+import { Checkbox } from '@/components/ui/checkbox'
+import { codeWell } from '@/components/ui/code'
 import {
   Dialog,
   DialogContent,
@@ -21,9 +25,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
 import { api, type Api } from '@/lib/api'
 import { useReturnFocus } from '@/lib/hooks'
+import { cn } from '@/lib/utils'
 import type { ChildLimits } from '@/lib/types'
 import { useStore } from '@/store'
 import { useCapability, useCommandName } from '@/store/hooks'
@@ -105,32 +109,30 @@ export function WorkspaceSettingsDialog({
 
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent size="lg" className="grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden" {...returnFocus}>
-        <DialogHeader>
+      <DialogContent className="grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden" {...returnFocus}>
+        <DialogHeader icon={<Settings />}>
           <DialogTitle>Workspace settings</DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="truncate font-medium text-text">
             {workspace ? workspace.name : workspaceID}
           </DialogDescription>
         </DialogHeader>
         <form
           id="workspace-settings"
-          className="min-h-0 space-y-3 overflow-y-auto -mx-1 px-1"
+          className="-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto px-1"
           onSubmit={(e) => {
             e.preventDefault()
             void save()
           }}
         >
-          <div className="border-y bg-chrome px-3 py-2.5">
-            <p className="text-ui-sm font-medium text-muted">Base branch</p>
-            <p className="mt-1 break-all font-code text-ui" aria-label="Base branch">
+          <div className={cn(codeWell, 'px-3 py-2.5 text-ui-sm')}>
+            <p className="text-muted">Base branch</p>
+            <p className="mt-0.5 font-code break-all text-text" aria-label="Base branch">
               {workspace?.base_branch || 'unknown'}
             </p>
-            <p className="mt-1 text-ui-sm text-muted">
-              New sessions fork from this branch.
-            </p>
+            <p className="mt-0.5 text-muted">New sessions fork from this branch.</p>
           </div>
           {branchPrefix !== undefined && (
-            <div className="min-w-0 space-y-1.5 text-ui">
+            <div className="flex min-w-0 flex-col gap-1.5">
               <Label htmlFor="workspace-branch-prefix">Session branch prefix</Label>
               <Input
                 ref={prefixField}
@@ -160,8 +162,8 @@ export function WorkspaceSettingsDialog({
               </p>
             </div>
           )}
-          <div className="min-w-0 space-y-1.5 text-ui">
-            <Label htmlFor="workspace-steer">Who may message others&apos; runs</Label>
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <Label htmlFor="workspace-steer">Who may message others&apos; sessions</Label>
             <Select
               value={steerOthers || everyone}
               onValueChange={(value) => setSteerOthers(value === everyone ? '' : value)}
@@ -170,21 +172,21 @@ export function WorkspaceSettingsDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={everyone}>everyone who can message sessions</SelectItem>
-                <SelectItem value="admins_only">admins only</SelectItem>
+                <SelectItem value={everyone}>Everyone who can message sessions</SelectItem>
+                <SelectItem value="admins_only">Admins only</SelectItem>
               </SelectContent>
             </Select>
             <p id="workspace-steer-help" className="text-ui-sm text-muted">
-              Applies to runs started by another member.
+              Applies to sessions started by another member.
             </p>
           </div>
           {questions !== undefined && (
-            <div className="min-w-0 space-y-1 text-ui">
+            <div className="flex min-w-0 flex-col gap-1.5">
               <div className="flex items-center gap-2">
-                <Switch
+                <Checkbox
                   id="workspace-questions"
                   checked={questions}
-                  onCheckedChange={setQuestions}
+                  onCheckedChange={(checked) => setQuestions(checked === true)}
                   aria-describedby="workspace-questions-help"
                 />
                 <Label htmlFor="workspace-questions">Questions</Label>
@@ -194,23 +196,24 @@ export function WorkspaceSettingsDialog({
               </p>
               <p id="workspace-questions-help" className="text-ui-sm text-muted">
                 Questions is {questions ? 'on' : 'off'}. Turn it {questions ? 'off' : 'on'} here or with{' '}
-                <code className="whitespace-nowrap font-code">{cli} workspace settings --questions {questions ? 'off' : 'on'}</code>.
+                <code className="font-code whitespace-nowrap">{cli} workspace settings --questions {questions ? 'off' : 'on'}</code>.
               </p>
             </div>
           )}
           {limitsOffered && (
-            <fieldset className="min-w-0 space-y-2 border-t pt-3 text-ui">
-              <legend className="float-left mb-1 font-medium">Subsessions</legend>
-              <p className="clear-left text-ui-sm text-muted">Limits for each tree of sessions that agents start from one another.</p>
-              {limitsError && <p role="alert" className="text-ui-sm text-state-failed">{limitsError}</p>}
+            <fieldset className="flex min-w-0 flex-col gap-1.5">
+              <legend className="contents text-ui font-medium text-text">Subsessions</legend>
+              <p className="text-ui-sm text-muted">Limits for each tree of sessions that agents start from one another.</p>
+              {limitsError && <Callout tone="failed" role="alert">{limitsError}</Callout>}
               {limits && limitFields.map(({ key, label, help }) => (
-                <div key={key} className="grid grid-cols-[minmax(0,1fr)_6rem] items-center gap-x-3">
-                  <Label htmlFor={`workspace-child-${key}`}>{label}</Label>
+                <div key={key} className="grid grid-cols-[minmax(0,1fr)_6rem] items-center gap-x-3 gap-y-1.5">
+                  <Label htmlFor={`workspace-child-${key}`} className="font-normal">{label}</Label>
                   <Input
                     id={`workspace-child-${key}`}
                     type="number"
                     min={1}
                     required
+                    className="tabular-nums"
                     value={limits[key]}
                     aria-describedby={`workspace-child-${key}-help`}
                     onChange={(event) => setLimits({ ...limits, [key]: event.target.value })}
@@ -220,13 +223,9 @@ export function WorkspaceSettingsDialog({
               ))}
             </fieldset>
           )}
-          {error && !prefixError && (
-            <p role="alert" className="text-ui-sm text-state-failed">
-              {error}
-            </p>
-          )}
+          {error && !prefixError && <Callout tone="failed" role="alert">{error}</Callout>}
         </form>
-        <DialogFooter className="border-t pt-3">
+        <DialogFooter>
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>

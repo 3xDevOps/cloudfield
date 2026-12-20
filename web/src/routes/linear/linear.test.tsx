@@ -92,6 +92,43 @@ describe('linear page', () => {
     await waitFor(() => expect(linearIssues).toHaveBeenLastCalledWith({ query: 'rounding' }))
   })
 
+  it('offers Clear filters when a search matches nothing', async () => {
+    const linearIssues = vi.fn<Api['linearIssues']>(async (params) => (params?.query ? [] : [issue]))
+    renderPage({ linearIssues })
+    await screen.findByText(issue.title)
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nothing' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear filters' }))
+
+    await screen.findByText(issue.title)
+    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('')
+  })
+
+  it('keeps No issues match until the cleared search answers', async () => {
+    let answer: (issues: LinearIssue[]) => void = () => {}
+    let unfiltered = 0
+    const linearIssues = vi.fn<Api['linearIssues']>((params) => {
+      if (params?.query) return Promise.resolve([])
+      return unfiltered++ === 0 ? Promise.resolve([issue]) : new Promise((resolve) => { answer = resolve })
+    })
+    renderPage({ linearIssues })
+    await screen.findByText(issue.title)
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nothing' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear filters' }))
+
+    expect(screen.queryByText('No open issues')).toBeNull()
+    act(() => answer([issue]))
+    await screen.findByText(issue.title)
+  })
+
+  it('wraps an issue title in the narrow layout and truncates it only in the wide one', async () => {
+    renderPage()
+    const title = await screen.findByText(issue.title)
+    expect(title.className).not.toMatch(/(^|\s)truncate(\s|$)/)
+    expect(title.className).toContain('@min-[52rem]:truncate')
+  })
+
   it('sends the chosen team to linear.issues', async () => {
     const linearIssues = vi.fn(async () => [issue])
     renderPage({ linearIssues })
@@ -138,7 +175,7 @@ describe('linear page', () => {
 
     await screen.findByText('Linear is not connected')
 
-    expect(screen.getByRole('alert').textContent).toContain('linear: not connected')
+    expect(screen.getByRole('alert').textContent).toContain('Save a personal API key in Settings > Connections > Linear.')
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
     expect(screen.queryByRole('searchbox')).toBeNull()
     expect(screen.getByRole('button', { name: 'Open Linear settings' })).toBeTruthy()

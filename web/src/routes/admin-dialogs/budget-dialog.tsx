@@ -3,7 +3,9 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { message } from '@/lib/format'
+import { Coins } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 import {
   Dialog,
   DialogContent,
@@ -12,8 +14,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { api, type Api } from '@/lib/api'
 import { useReturnFocus } from '@/lib/hooks'
 import { useStore } from '@/store'
@@ -60,8 +62,8 @@ export function BudgetDialog({
 
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent size="lg" className="grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden" {...returnFocus}>
-        <DialogHeader>
+      <DialogContent className="grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden" {...returnFocus}>
+        <DialogHeader icon={<Coins />}>
           <DialogTitle>Workspace budget</DialogTitle>
           <DialogDescription>
             A budget warns and reports; it never stops a session.
@@ -69,60 +71,29 @@ export function BudgetDialog({
         </DialogHeader>
         <form
           id="budget-set"
-          className="min-h-0 space-y-3 overflow-y-auto -mx-1 px-1"
+          className="-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto px-1"
           onSubmit={(e) => {
             e.preventDefault()
             void save(false)
           }}
         >
-          <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-            <div className="min-w-0 space-y-1.5">
-              <Label htmlFor="budget-limit">Limit (USD)</Label>
-              <Input
-                id="budget-limit"
-                autoFocus
-                type="number"
-                min="0"
-                step="any"
-                value={limit}
-                onChange={(e) => setLimit(e.target.value)}
-                aria-describedby="budget-limit-help"
-              />
-              <p id="budget-limit-help" className="text-ui-sm text-muted">
-                Maximum spend reported for this workspace.
-              </p>
-            </div>
-            <div className="min-w-0 space-y-1.5">
-              <Label htmlFor="budget-warn">Warn at (USD)</Label>
-              <Input
-                id="budget-warn"
-                type="number"
-                min="0"
-                step="any"
-                value={warn}
-                onChange={(e) => setWarn(e.target.value)}
-                aria-describedby="budget-warn-help"
-              />
-              <p id="budget-warn-help" className="text-ui-sm text-muted">
-                Optional threshold for an early warning.
-              </p>
-            </div>
-          </div>
-          {error && (
-            <p role="alert" className="text-ui-sm text-state-failed">
-              {error}
-            </p>
-          )}
+          <FormField label="Limit (USD)" help="Maximum spend reported for this workspace.">
+            <Input autoFocus type="number" min="0" step="any" className="tabular-nums" value={limit} onChange={(e) => setLimit(e.target.value)} />
+          </FormField>
+          <FormField label="Warn at (USD)" optional help="A threshold for an early warning.">
+            <Input type="number" min="0" step="any" className="tabular-nums" value={warn} onChange={(e) => setWarn(e.target.value)} />
+          </FormField>
+          {error && <Callout tone="failed" role="alert">{error}</Callout>}
         </form>
-        <DialogFooter className="border-t pt-3">
-          <Button variant="ghost" disabled={busy !== null} onClick={() => void save(true)}>
+        <DialogFooter>
+          <Button variant="ghost" className="md:mr-auto" disabled={busy !== null} onClick={() => void save(true)}>
             {busy === 'clear' ? (late ? stillWaiting : 'Clearing…') : 'Clear budget'}
           </Button>
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" form="budget-set" disabled={busy !== null || !limitValid}>
-            {busy === 'set' ? (late ? stillWaiting : 'Saving…') : 'Set'}
+            {busy === 'set' ? (late ? stillWaiting : 'Saving…') : 'Set budget'}
           </Button>
         </DialogFooter>
       </DialogContent>

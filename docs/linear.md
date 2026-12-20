@@ -57,11 +57,11 @@ issues with the key of whoever asks.
 
 The **Linear** page lists up to 50 open issues assigned to you: identifier,
 title, status, team and last update. Search matches the title, and
-the team filter narrows the list to one team. A refused or missing key shows
-the error with **Open Linear settings**, which opens **Settings**,
-**Connections**, **Linear**. The no-key error,
-`Linear is not connected: save a personal API key in Settings → Connections → Linear`,
-is Cloudfield's own message, not Linear's.
+the team filter narrows the list to one team; when nothing matches,
+**Clear filters** empties both. Without a saved key the page says
+**Linear is not connected** and points to **Settings > Connections >
+Linear**. A refused key shows Linear's own error. Both offer **Open Linear
+settings**, which opens that page.
 
 **Start session** on a row opens the launch dialog with the task
 `<ID> <title>` and a chip, `<ID> · will be linked`, with an **Unlink** button.

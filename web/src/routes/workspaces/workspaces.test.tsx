@@ -43,7 +43,7 @@ describe('workspaces view', () => {
     const dialog = within(await screen.findByRole('dialog'))
     fireEvent.change(dialog.getByLabelText('Workspace name'), { target: { value: 'private-project' } })
     fireEvent.change(dialog.getByLabelText('Source URL'), { target: { value: 'ssh://git@example.test/team/project.git' } })
-    fireEvent.change(dialog.getByLabelText('Source authentication'), { target: { value: 'deploy-key' } })
+    fireEvent.click(dialog.getByRole('radio', { name: 'Read-only deploy key' }))
     fireEvent.click(dialog.getByRole('button', { name: 'Import repository' }))
     await dialog.findByText('source authentication not installed')
     expect(dialog.queryByRole('button', { name: 'Import repository' })).toBeNull()

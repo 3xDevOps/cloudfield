@@ -163,7 +163,7 @@ Every main panel starts with a toolbar: `--toolbar-height` (44px), padding 0 8px
 2. Crumbs: parent crumbs are 28px links in `--icon-faint`, `--text` on `bg-hover-chrome` under the pointer, each at
    most 160px with an ellipsis and its whole name in a tooltip, then a quiet " / ". The last crumb is the page or
    session title in `--text` at weight 500, and the page's `h1`. A parent crumb that drops out of sight leaves the tab
-   order too. A page's one quiet line (a scope such as "Workspace settings", or a connection problem) follows the
+   order too. A page's one quiet line (a scope such as "Agent messages", or a connection problem) follows the
    title, or the view switch where the page has one, so the switch never moves; it is `text-ui-sm` `--icon-faint`
    and truncates before the title.
 3. The state badge, on a session ([status-identity.md](status-identity.md#state-badge)).
@@ -284,6 +284,7 @@ Maximum widths of content columns:
 | A session's chat and its composer | 680px, less 56px of side margin when the card is narrower |
 | Settings sections | 658px; 800px for wide pages |
 | A single list or queue page | 800px |
+| A table page (Members, Manage workspaces, All workspaces, Linear) | 896px |
 | Agents | 940px |
 | The Memory notes list | 980px |
 | Template cards, three columns at most | 1040px |
