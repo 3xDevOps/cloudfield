@@ -61,7 +61,7 @@ export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwne
               {where && <span title={where} className="max-w-fit min-w-0 grow basis-0 truncate">{where}</span>}
               <SessionChanges runId={run.id} />
               <CardControls className="empty:hidden">
-                <Slot name="card:meta" run={run} />
+                <Slot name="card:meta" run={run} compact />
               </CardControls>
             </span>
             {showOwner && <Avatar name={owner} color={card.owner?.color} size="header" />}

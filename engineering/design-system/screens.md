@@ -52,7 +52,8 @@ Every session in the chosen workspace by state, so a person sees what needs them
   Working, Finished) fold with a chevron, their menu still on the folded head; Finished starts folded. Under 648px of
   page, Board draws this list.
 - **Map** draws owner frames of session trees in a `--chrome` well; each session is the board card at a fixed size,
-  its badge always shown, the model and workspace after the age (truncated first), with its subsessions' fold. Zoom out, the zoom, zoom in and Fit float at the canvas's bottom
+  its badge always shown, the model and workspace after the age (truncated first), an overlap count as its icon and
+  number, with its subsessions' fold. Zoom out, the zoom, zoom in and Fit float at the canvas's bottom
   right. Live updates never move a node or reset the camera. **Lanes** draws one [lane](surfaces.md#lanes) per session
   on a time axis; a status section's head is its column's mark, name and count.
 - **States:** loading shows two card-shaped [skeletons](surfaces.md#loading) per column after 200ms. With nothing

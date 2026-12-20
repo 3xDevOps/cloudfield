@@ -350,6 +350,14 @@ it('names the model and workspace on a card, where a touch screen can read them'
   expect(within(screen.getByRole('article')).getByText('opus / website')).toBeDefined()
 })
 
+it('draws a card’s overlap count without its word, so the fixed card keeps it beside the badge and action', () => {
+  const mine = card({ id: 'run_a' })
+  const other = card({ id: 'run_b', task: 'other' })
+  useStore.setState({ runs: { run_a: mine.run, run_b: other.run }, overlaps: { run_a: [{ run_id: 'run_b', member_id: alice.id, files: ['a.ts'] }] } })
+  render(<RunMap cards={[mine, other]} scope={workspace.id} agentNames={{}} />)
+  expect(within(screen.getByRole('button', { name: '1 overlap' })).getByText('overlap').className).toBe('sr-only')
+})
+
 it('shows the empty message with no runs, including after a filter removes every run', () => {
   const view = render(<RunMap cards={[]} scope={workspace.id} agentNames={{}} />)
   expect(screen.getByText('No sessions in this view.')).toBeDefined()
