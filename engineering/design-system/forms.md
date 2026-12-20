@@ -23,8 +23,9 @@ A form is a stack of rows, each a label, its control and at most one hint line.
 
 `Input` and `Textarea`, wrapped in `FormField`, which ties the label, hint and error to the control.
 
-- Label: `text-ui` 500 `text-text`, 6px above the field. An optional field adds the word Optional after it in
-  `text-ui-sm` `--icon-faint`, 6px away, on the same baseline. A required field gets no mark.
+- Label: `text-ui` 500 `text-text`, 6px above the field. An optional field (`FormField` `optional`) adds the word
+  Optional after it in `text-ui-sm` `text-muted`, 6px away, on the same baseline and outside the label, so the field's
+  name stays its label. A required field gets no mark.
 - Field: 32px (`h-8`), 10px side padding, `rounded-control`, `bg-canvas`, `text-ui` `text-text`; placeholder
   `--icon-faint`. Machine values (IDs, scripts, paths, commands) use `font-code` at 12px.
 - Hint: one line 6px below, `text-ui-sm` `--text-muted` on every surface. An error replaces the hint in
@@ -132,12 +133,13 @@ Use checkboxes for several of a list, or for a yes-or-no choice in a form confir
   `--on-accent` dot fades and scales in (200ms, `--ease-enter`).
 - A group whose options each need a sentence is a stack of choice cards (`ChoiceCard`), 8px apart. A card is
   `rounded-card`, `bg-canvas`, `shadow-card`, 12px by 14px padding: the mark, 12px gap, the name in 500 (a tag such as
-  Default or Team limit may follow it) and one `text-ui-sm` `text-muted` line. Three cards whose lines are short sit
-  side by side once their own column is 34rem wide (`@container` on the group's parent, `@min-[34rem]:grid-cols-3`),
-  so every meaning shows before the choice; the window's width does not decide, since the same group sits in a page
-  column and in a dialog. Hover takes the hover fill; the chosen card adds a 1.5px ring of `--text` at 55% and a check
-  at its trailing end. It is the one selected item that takes a ring. A card whose whole surface is the radio item
-  draws its mark with `RadioMark`, the same circle and dot.
+  Default or Team limit may follow it) and one `text-ui-sm` `text-muted` line. A card that holds more, such as a
+  preview of a mode, puts it in the card's children. Three cards whose lines are short sit side by side once their own
+  column is 34rem wide (`@container` on the group's parent, `@min-[34rem]:grid-cols-3`), so every meaning shows before
+  the choice; the window's width does not decide, since the same group sits in a page column and in a dialog. Hover
+  takes the hover fill; the chosen card adds a 1.5px ring of `--text` at 55% and a check at its trailing end
+  (`shadow-card-chosen`). It is the one selected item that takes a ring. Another surface whose whole area is the radio
+  item draws its mark with `RadioMark`, the same circle and dot.
 - A risky choice keeps its consequence on its card: "Each sudo waits for you. The agent can still change your home."
 - The group is one tab stop (`role="radiogroup"`); arrow keys move the choice and the focus together. Options with no
   sentence of their own are a [segmented control](controls.md#segmented-controls).

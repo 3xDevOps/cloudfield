@@ -3868,9 +3868,9 @@ alike, which sets `no_fallback`. On a phone the Login field, its lines and
 the switch sit in the sheet above **More options**, in view whether it is
 shut or open. The menu is as wide as the
 field and its options wrap; each shows as muted detail "Tries <name> first"
-for Automatic, and for a login its kind and plan ("Subscription · pro",
+for Automatic, and for a login its kind and plan ("Subscription / pro",
 "Console · billed per use"), an Automatic that is off, and
-"At its limit (<window>) · resets in …", by the same rule as the Agents
+"At its limit (<window>), resets in …", by the same rule as the Agents
 page, when the dialog already read its usage (the default login's, read with the account's when there are several
 accounts; the dialog reads no usage per login). A teammate's account never
 shows it: only a login's owner names one.
@@ -9003,10 +9003,9 @@ returns focus to **Compare modes**.
 While `agent.list` is pending, three row skeletons appear after 200ms.
 Before the first install, **Available agents** lists each CLI, its modes
 and **Set up** where available. After the first install, the heading
-counts agents ready to run or needing attention. **More agents** shows
-the remaining setup actions beside the installed agents at 900 px of
-page width and below them on narrower screens. The phone shortcut moves
-focus to the gallery heading.
+counts agents ready to run or needing attention. **More agents** lists
+the remaining setup actions below the installed agents, and the **More
+agents** link beside the heading moves focus to that list's heading.
 If the gateway offers neither `agent.install` nor a terminal socket, both
 catalogs show a command to run on your computer for each uninstalled
 shipped agent, such as `cloudfield agent add codex`. The command uses
@@ -9049,8 +9048,9 @@ deleted (`~/.local/bin/<executable>`, plus the Enhanced adapter's link, or the
 member's definition) and what stays; a refusal appears in the open dialog, and
 success reloads the shared agent list, so the launcher's picker updates too.
 
-The main action and **More** precede the login and mode controls
-in tab order. Mode moves below the name on narrow rows. Agents without Enhanced support show "No Enhanced mode"
+Tab order follows each row from left to right: **Default mode**, the main
+action, **More**, then the login controls under the row. Mode moves below
+the name on narrow rows. Agents without Enhanced support show "No Enhanced mode"
 beside **Default mode** and keep Standard and Background available.
 **Default mode** writes `launchDefaults` without changing
 which agent **New session** preselects.
@@ -9123,7 +9123,7 @@ until **Retry** lands a list. "Logins not read" and **Retry** appear above
 the login list or on the Claude Code row when no list is visible.
 Each login shows its name, kind and plan, "Tried first" on the
 first eligible automatic login, a **Billed per use** badge,
-and, in the needs-you colour with a gauge icon, "At its limit (<window>) ·
+and, in the needs-you colour with a gauge icon, "At its limit (<window>),
 resets in …" while its 5-hour or 7-day window is at 95% or more (the
 server's `ExhaustedPercent`) in a current (`ok`) read, naming the window that
 resets last: those are the windows and the read the server starts and moves
@@ -9480,7 +9480,7 @@ has no event, so it reads again every 60 seconds while the page is visible,
 on window focus, and when one of the member's runs gets a new
 `enhanced turn failed: ` or `enhanced session failed: ` reason.
 
-Expand **Agent settings** to see **GitHub** and the other available controls.
+The **Agent settings** section lists **GitHub** and the other available controls.
 On the Agents page, **Git identity** appears when the gateway serves
 `member.git`. It explains that agents commit with the name and email in
 the member's Profile and opens it with **Set it in Profile**.

@@ -5,12 +5,14 @@ import { cn } from '@/lib/utils'
 
 export function FormField({
   label,
+  optional = false,
   help,
   error,
   children,
   className,
 }: {
   label: React.ReactNode
+  optional?: boolean
   help?: React.ReactNode
   error?: React.ReactNode
   children: React.ReactElement
@@ -21,7 +23,12 @@ export function FormField({
   const line = error || help
   return (
     <div data-slot="form-field" className={cn('flex flex-col gap-1.5', className)}>
-      <Label htmlFor={id}>{label}</Label>
+      {optional ? (
+        <div className="flex items-baseline gap-1.5">
+          <Label htmlFor={id}>{label}</Label>
+          <span className="text-ui-sm text-muted">Optional</span>
+        </div>
+      ) : <Label htmlFor={id}>{label}</Label>}
       <Slot.Root id={id} aria-describedby={line ? lineID : undefined} aria-invalid={error ? true : undefined}>
         {children}
       </Slot.Root>

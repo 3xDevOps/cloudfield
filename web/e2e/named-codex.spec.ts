@@ -32,7 +32,7 @@ for (const width of [390, 1440]) {
     const manage = page.getByRole('button', { name: /Manage private Codex logins/ })
     await manage.click()
     const panel = page.getByRole('region', { name: 'Private Codex logins' })
-    await expect(panel.getByRole('meter', { name: 'Login work Primary left' })).toBeVisible()
+    await expect(panel.getByRole('meter', { name: 'Login work Primary used' })).toBeVisible()
     await expect(panel.getByRole('switch')).toHaveCount(0)
     await expect(panel.getByRole('button', { name: 'Replace API key for project' })).toBeVisible()
     await panel.getByRole('button', { name: 'All agents' }).click()

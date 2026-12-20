@@ -42,35 +42,35 @@ export function RadioMark({ className }: { className?: string }) {
   )
 }
 
-/** One option of a group whose options each need a sentence: the whole card is the radio item. */
+/** One option of a group whose options each need a sentence: the whole card is the radio item. A card that holds more, such as a preview, puts it in its children and names itself with `aria-labelledby`. */
 export function ChoiceCard({
   label,
   description,
   className,
   children,
   ...props
-}: Omit<React.ComponentProps<typeof RadioGroupPrimitive.Item>, 'children'> & { label: React.ReactNode; description?: React.ReactNode; children?: React.ReactNode }) {
+}: Omit<React.ComponentProps<typeof RadioGroupPrimitive.Item>, 'children'> & { label?: React.ReactNode; description?: React.ReactNode; children?: React.ReactNode }) {
   const id = useId()
   return (
     <RadioGroupPrimitive.Item
       data-slot="choice-card"
-      aria-labelledby={`${id}-label`}
+      aria-labelledby={label ? `${id}-label` : undefined}
       aria-describedby={description ? `${id}-description` : undefined}
       className={cn(
         focusRing,
-        'group relative flex min-w-0 cursor-pointer items-start gap-3 rounded-card border border-transparent bg-canvas py-3 pr-8 pl-3.5 text-left shadow-card transition-[background-color,box-shadow] motion-reduce:transition-none',
-        'hover:enabled:bg-hover data-[state=checked]:ring-[1.5px] data-[state=checked]:ring-text/55 disabled:cursor-not-allowed disabled:opacity-muted',
+        'group flex min-w-0 cursor-pointer items-start gap-3 rounded-card border border-transparent bg-canvas px-3.5 py-3 text-left shadow-card transition-[background-color,box-shadow] duration-hover motion-reduce:transition-none',
+        'hover:enabled:bg-hover data-[state=checked]:shadow-card-chosen disabled:cursor-not-allowed disabled:opacity-muted',
         className,
       )}
       {...props}
     >
       <RadioMark className="mt-0.5" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span id={`${id}-label`} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui font-medium text-text">{label}</span>
+        {label && <span id={`${id}-label`} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui font-medium text-text">{label}</span>}
         {description && <span id={`${id}-description`} className="text-ui-sm text-muted">{description}</span>}
         {children}
       </span>
-      <Check aria-hidden className="absolute top-3.75 right-3 size-3.5 text-text opacity-0 group-data-[state=checked]:opacity-100" />
+      <Check aria-hidden className="mt-0.5 size-3.5 shrink-0 text-text opacity-0 group-data-[state=checked]:opacity-100" />
     </RadioGroupPrimitive.Item>
   )
 }

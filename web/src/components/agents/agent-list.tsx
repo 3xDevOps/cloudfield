@@ -1,13 +1,14 @@
 import { type ReactNode, useEffect, useRef } from 'react'
 import { enhancedSupported, label, ready, signedOutState, supportWords } from '@/components/agents/agent-copy'
 import { savedCodexKind } from '@/components/agents/codex-login'
-import { CircleAlert, CircleCheck, Ellipsis, LogIn, Play, Plus } from '@/components/icons'
+import { Ellipsis, LogIn, Play, Plus, RotateCw, Trash2 } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { IconTile } from '@/components/ui/icon-tile'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
-import { StatusMark } from '@/components/ui/status-dot'
+import { StateBadge, StatusMark } from '@/components/ui/status-dot'
 import { cn, focusRingInset } from '@/lib/utils'
 import type { AgentInfo, AgentLogin } from '@/lib/types'
 
@@ -22,16 +23,19 @@ function facts(agent: AgentInfo, inSettings: boolean): string {
   if (inSettings && agent.installed === undefined) return 'Installation unknown'
   if (agent.installed !== true) return 'Not installed'
   const kind = savedCodexKind(agent)
-  if (agent.login_problem) return kind ? `${signedOutState(agent)} · ${kind}` : signedOutState(agent)
+  if (agent.login_problem) return kind ? `${signedOutState(agent)} / ${kind}` : signedOutState(agent)
   if (agent.login_found === undefined) return 'Installed'
   if (inSettings && !agent.login_found && agent.source === 'shipped' && (agent.name === 'claude' || agent.name === 'codex')) {
-    return 'Installed · No default login found'
+    return 'Installed / No default login found'
   }
-  const login = kind ? `Login found · ${kind}` : agent.login_found ? 'Login found' : 'No login found'
-  return `Installed · ${login}`
+  const login = kind ? `Login found / ${kind}` : agent.login_found ? 'Login found' : 'No login found'
+  return `Installed / ${login}`
 }
 
-export const agentAction = 'bg-action text-on-accent hover:not-aria-disabled:bg-action-hover hover:not-aria-disabled:text-on-accent'
+// Narrow: tile, name, action, menu, with the badge and mode on a second line. From 44rem every row shares the columns.
+const row = 'grid min-w-0 grid-cols-[1.75rem_minmax(0,1fr)_auto_auto] items-center gap-x-2.5 gap-y-1.5 py-2.5 pr-2.5 pl-3.5 @min-[44rem]/list:grid-cols-[1.75rem_minmax(0,1fr)_8.5rem_8.5rem_8rem_auto]'
+const actionCell = 'col-start-3 row-start-1 flex justify-end @min-[44rem]/list:col-start-5'
+const menuCell = 'col-start-4 row-start-1 flex w-7 justify-center coarse:w-11 @max-[44rem]/list:empty:hidden @min-[44rem]/list:col-start-6'
 
 export function AgentList({
   agents,
@@ -89,7 +93,11 @@ export function AgentList({
   }, [returnFocusTo])
   const List = settings ? 'ul' : InsetList
   return (
-    <List ref={list} aria-label={listLabel} className={settings ? '@container/list min-w-0' : undefined}>
+    <List
+      ref={list}
+      aria-label={listLabel}
+      className={settings ? '@container/list flex min-w-0 flex-col divide-y divide-seam overflow-hidden rounded-card bg-canvas shadow-card' : undefined}
+    >
       {agents.map((agent) => {
         const name = label(agent)
         const glyph = agent.glyph ?? agent.name
@@ -104,36 +112,28 @@ export function AgentList({
         const problem = installed && agent.login_problem
         const recover = runnable && signIn && problem
         const action = runnable ? 'Run' : signIn ? signInWords : installed ? 'Log in' : 'Set up'
-        const accent = settings && installed && (runnable || signIn)
         const button = (runnable || signIn || setup) && (
           <Button
-            size={settings ? 'md' : 'sm'}
-            variant={accent ? 'ghost' : agent.name === primary && !recover ? 'primary' : 'secondary'}
-            className={settings ? cn(
-              'h-11 min-w-21 coarse:min-h-11',
-              installed ? 'gap-2 px-3.5 font-semibold @min-[27rem]/list:h-8.5 @min-[27rem]/list:min-w-20' : 'sm:h-8',
-              accent && agentAction,
-            ) : undefined}
+            size="sm"
+            variant={agent.name === primary && !recover ? 'primary' : 'secondary'}
             data-agent-action={agent.name}
             aria-label={!runnable && signIn ? `${signInWords} to ${name}` : `${action} ${name}`}
             onClick={() => (runnable ? onRun(agent) : signIn ? signIn(agent) : setup?.(agent))}
           >
-            {settings && runnable && <Play className="size-4" />}
-            {settings && !runnable && signIn && <LogIn className={cn('size-4', problem && '@min-[27rem]/list:@max-[32rem]/list:hidden')} />}
-            {settings && !installed && <Plus className="size-4" />}
+            {settings && (runnable ? <Play /> : installed ? <LogIn /> : <Plus />)}
             {action}
           </Button>
         )
         const more = ((runnable && setup) || removable) && (
           <Menu>
             <MenuTrigger asChild>
-              <Button size="icon" variant="ghost" label={`More for ${name}`} className={settings ? 'size-11 coarse:min-h-11 coarse:min-w-11 @min-[27rem]/list:size-8.5' : undefined}>
+              <Button size="icon" variant="ghost" label={`More for ${name}`}>
                 <Ellipsis />
               </Button>
             </MenuTrigger>
             <MenuContent align="end">
-              {runnable && setup && <MenuItem onSelect={() => setup(agent)}>Set up again</MenuItem>}
-              {removable && <MenuItem onSelect={() => onRemove(agent)}>Remove…</MenuItem>}
+              {runnable && setup && <MenuItem icon={<RotateCw />} onSelect={() => setup(agent)}>Set up again</MenuItem>}
+              {removable && <MenuItem icon={<Trash2 />} tone="danger" onSelect={() => onRemove(agent)}>Remove…</MenuItem>}
             </MenuContent>
           </Menu>
         )
@@ -155,7 +155,7 @@ export function AgentList({
                     <span>{facts(agent, !!compactAction)}</span>
                   </span>
                   <span className={compactAction ? 'inline-flex items-center gap-1.5' : 'contents'}>
-                    <span aria-hidden>·</span>
+                    <span aria-hidden className="text-icon-faint">/</span>
                     {support}
                   </span>
                 </span>
@@ -166,71 +166,48 @@ export function AgentList({
             </InsetListItem>
           )
         }
+        const tile = <IconTile><AgentGlyph agent={glyph} colored className="size-4" /></IconTile>
         if (!installed) {
           return (
-            <li key={agent.name} className="flex min-w-0 items-center gap-4 py-3 sm:min-h-20 @max-[19rem]/list:gap-2">
-              <span className="grid w-8 shrink-0 place-items-center sm:w-9">
-                <AgentGlyph agent={glyph} colored className="size-6.5 sm:size-7.5" />
-              </span>
-              <div className="flex min-w-0 flex-1 flex-col text-ui-sm wrap-anywhere text-muted sm:gap-0.5">
-                <span className="text-prose font-medium text-text sm:font-semibold">{name}</span>
+            <li key={agent.name} className={row}>
+              {tile}
+              <div className="col-start-2 row-start-1 flex min-w-0 flex-col text-ui-sm text-muted @min-[44rem]/list:col-end-5">
+                <h3 className="truncate text-ui font-medium text-text">{name}</h3>
                 {support}
                 {installCli && agent.source === 'shipped' && (
-                  <code className="mt-1 font-code text-text select-all">{installCli} agent add {agent.name}</code>
+                  <code className="mt-1 font-code wrap-anywhere text-text select-all">{installCli} agent add {agent.name}</code>
                 )}
               </div>
-              {button}
-              {more}
+              <div className={actionCell}>{button}</div>
+              <div className={menuCell}>{more}</div>
             </li>
           )
         }
         const issue = warning?.(agent)
-        const needsLogin = !available || !!problem || !!issue
-        const StateIcon = needsLogin ? CircleAlert : CircleCheck
         const status = problem
           ? shown && shown.length > 1 ? `default login ${signedOutState(agent).toLowerCase()}` : signedOutState(agent)
           : !available ? 'No login found' : issue ?? (agent.login_found === undefined ? 'Installed' : onRun ? 'Ready' : 'Login found')
+        const badge = problem || !available ? <StateBadge tone="needs-you">{status}</StateBadge>
+          : issue === 'Needs attention' ? <Badge tone="warning">{status}</Badge>
+          : <StateBadge tone={issue ? 'working' : 'done'}>{status}</StateBadge>
         return (
-          <li key={agent.name} className={cn(
-            'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 border-t border-seam py-3.5 @max-[19rem]/list:grid-cols-1',
-            '@min-[27rem]/list:grid-cols-[minmax(0,1fr)_auto_auto] @min-[27rem]/list:gap-x-2.5 @min-[27rem]/list:gap-y-2 @min-[27rem]/list:py-6',
-            selected === agent.name && 'relative -mx-6 border-transparent bg-chrome px-6 before:absolute before:inset-y-0 before:left-0 before:w-0.75 before:bg-accent [&+li]:border-transparent',
-          )}>
-            <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-3">
-              <span className="grid w-9 shrink-0 place-items-center @min-[27rem]/list:w-11">
-                <AgentGlyph agent={glyph} colored className="size-8 @min-[27rem]/list:size-9" />
-              </span>
-              <div className="min-w-0 wrap-anywhere">
-                <h3 className="text-title @min-[27rem]/list:text-[length:calc(var(--text-title)+2px)] @min-[27rem]/list:leading-6.5">{name}</h3>
-                <div className={cn('flex items-center gap-1.25 text-ui-sm leading-5 font-medium @min-[27rem]/list:mt-0.5', needsLogin ? 'text-state-needs-you' : 'text-state-done')}>
-                  <StateIcon aria-hidden className="size-3.5 shrink-0" />{status}
-                </div>
-              </div>
+          <li key={agent.name} className={cn(row, selected === agent.name && 'bg-selection')}>
+            {tile}
+            <h3 className="col-start-2 row-start-1 min-w-0 truncate text-ui font-medium text-text">{name}</h3>
+            <div className="col-start-2 col-end-[-1] row-start-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 @min-[44rem]/list:contents">
+              <div className="flex min-w-0 @min-[44rem]/list:col-start-3 @min-[44rem]/list:row-start-1">{badge}</div>
+              {mode && <div className="min-w-0 @min-[44rem]/list:col-start-4 @min-[44rem]/list:row-start-1">{mode(agent)}</div>}
             </div>
-            <div className={cn('col-end-[-1] row-start-1 flex items-center gap-1 @max-[19rem]/list:row-start-2 @max-[19rem]/list:justify-between @min-[27rem]/list:gap-2.5', more && '-mr-2')}>
-              {button}
-              {more}
-            </div>
-            <div className="col-span-full flex min-w-0 flex-col gap-2 empty:hidden @min-[27rem]/list:pl-14">
-              {problem && problem.toLowerCase() !== status.toLowerCase() && <span className="font-code text-ui-sm wrap-anywhere text-muted">{problem}</span>}
-              {summary?.(agent)}
-            </div>
-            <div className="col-span-full flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 @min-[27rem]/list:contents">
-              {mode && (
-                <div className={cn(
-                  'min-w-0 @min-[27rem]/list:col-start-2 @min-[27rem]/list:row-start-1',
-                  selected === agent.name && '@min-[27rem]/list:[&_[data-slot=select-trigger]]:bg-canvas',
-                )}>
-                  {mode(agent)}
-                </div>
-              )}
-              <div className="col-span-full contents min-w-0 flex-wrap items-center gap-x-4 gap-y-1 empty:hidden @min-[27rem]/list:mt-0.5 @min-[27rem]/list:flex @min-[27rem]/list:pl-14">
+            <div className={actionCell}>{button}</div>
+            <div className={menuCell}>{more}</div>
+            <div className="col-start-2 col-end-[-1] row-start-3 hidden min-w-0 flex-col gap-2.5 has-[>:not(:empty)]:flex @min-[44rem]/list:row-start-2">
+              {problem && problem.toLowerCase() !== status.toLowerCase() && <p className="font-code text-ui-sm wrap-anywhere text-muted">{problem}</p>}
+              <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 empty:hidden">
                 {settings(agent, !!runnable, recover && (
-                  <Button variant="secondary" className="h-11 coarse:min-h-11 @min-[27rem]/list:h-8.5" aria-label={`Sign in again to ${name}`} onClick={() => signIn(agent)}>Sign in again</Button>
+                  <Button size="sm" variant="secondary" aria-label={`Sign in again to ${name}`} onClick={() => signIn(agent)}>Sign in again</Button>
                 ))}
               </div>
-            </div>
-            <div className="col-span-full flex min-w-0 flex-col gap-2 empty:hidden @min-[27rem]/list:pl-14">
+              {summary?.(agent)}
               {below?.(agent)}
             </div>
           </li>

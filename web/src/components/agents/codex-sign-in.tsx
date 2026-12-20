@@ -2,7 +2,7 @@ import { useCallback, useId, useRef, useState } from 'react'
 import { codexBusy, codexDevice, loginInUse, savedCodexKind, useNamedCodex } from '@/components/agents/codex-login'
 import { loginFor } from '@/components/agents/agent-copy'
 import { SignInChoices, StepBody } from '@/components/agents/sign-in-parts'
-import { Shield } from '@/components/icons'
+import { TriangleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -95,7 +95,7 @@ export function CodexSignIn({ agent, named, missingLink, initial = 'device', opt
             {key && here ? 'Review the options and enter your key again.' : 'Review the options before continuing.'}
           </Callout>
         )}
-        {named?.replacing ? <p className="text-ui font-medium">{key ? 'OpenAI API key · billed per use' : 'ChatGPT device code'}</p> : <SignInChoices options={choices} value={method} onChange={(next) => {
+        {named?.replacing ? <p className="text-ui font-medium">{key ? 'OpenAI API key, billed per use' : 'ChatGPT device code'}</p> : <SignInChoices options={choices} value={method} onChange={(next) => {
           setMethod(next)
           setHasValue(false)
           setInvalid(false)
@@ -124,7 +124,7 @@ export function CodexSignIn({ agent, named, missingLink, initial = 'device', opt
               />
               {invalid && <p role="alert" className="text-ui-sm text-state-failed">Enter one key of up to 4096 printable ASCII characters without spaces.</p>}
               <p id={id} className="flex items-start gap-1.5 text-ui-sm text-text">
-                <Shield className="size-4 shrink-0 text-state-needs-you" />
+                <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-warning" />
                 Masked here. {named ? 'Only use this login with trusted code. The session can read the saved key.' : 'Anyone with access to your Cloudfield home can read the saved key.'}
               </p>
             </div>

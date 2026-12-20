@@ -48,7 +48,7 @@ export function RemoveAgent({ agent, client, onRemoved, focusAfterRemoval, onClo
             ) : (
               <>
                 Deletes <Code>~/.local/bin/{executable}</Code>
-                {agent.enhanced_installed === true && agent.enhanced === 'adapter' && " and its Enhanced adapter's link"} from your environment. New sessions can't start it; running sessions keep going.
+                {agent.enhanced_installed === true && agent.enhanced === 'adapter' && " and its Enhanced adapter's link"} from your Environment. New sessions can't start it; running sessions keep going.
                 Its login, settings and package files stay. <Name>Set up</Name> installs it again.
               </>
             )}
@@ -77,7 +77,7 @@ export function RemoveAgent({ agent, client, onRemoved, focusAfterRemoval, onClo
               )
             }}
           >
-            Remove
+            {busy ? 'Removing…' : 'Remove'}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

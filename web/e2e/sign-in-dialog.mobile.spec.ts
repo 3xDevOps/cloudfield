@@ -42,7 +42,7 @@ test('adds a login from a full-height sheet whose terminal text can be selected 
   await openAgents(page, alice)
   const add = claudeRow(page).getByRole('button', { name: agentLabels.addLogin })
   await expect(add).toBeVisible()
-  expect((await add.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  expect(await add.evaluate((button) => Number.parseFloat(getComputedStyle(button, '::after').height))).toBe(44)
   await add.tap()
   const dialog = signInDialog(page)
   const viewport = page.viewportSize()!
@@ -121,7 +121,7 @@ test('adds a login from a full-height sheet whose terminal text can be selected 
   await expect(logins.getByRole('listitem', { name: 'Login phone' }).getByRole('switch', { name: 'Automatic' })).toBeVisible()
   const footer = logins.getByRole('button', { name: agentLabels.addLogin })
   await expect(footer).toBeVisible()
-  expect((await footer.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  expect(await footer.evaluate((button) => Number.parseFloat(getComputedStyle(button, '::after').height))).toBe(44)
   await footer.tap()
   await expect(dialog.getByRole('textbox', { name: 'Name' })).toBeEditable()
 })

@@ -214,7 +214,8 @@ problem is.
   sentence in `text-ui` 500, then the detail in `text-ui-sm` `text-muted` on the same line, wrapping under it when
   narrow: one flow, never two columns; a detail that is its own paragraph, a list or a command starts under the
   sentence. At the trailing end one Small `secondary` button, and Dismiss where it can go away. The buttons drop under
-  the text, at the trailing end, when the text would get narrower than 192px. A banner's one button is `secondary`
+  the text, at the trailing end, when the text would get narrower than 192px, and wrap onto a second line when they
+  are wider than the callout. A banner's one button is `secondary`
   even when it is Update now ([controls.md](controls.md#one-main-action-per-view)); a second choice such as Continue
   anyway is a `quiet` text button.
 - A notice that is one block of text, such as a raw error, has no sentence above it: the block is `text-ui` at 400.
@@ -271,6 +272,9 @@ never "Nothing here."
 - A meter is a labelled progress bar for a limit: the label at the left in `text-ui-sm` `text-muted`; at the right the
   value in `text-ui-sm` 500 `text-text` and " of {limit}" in `text-muted`, `tabular-nums`; the bar 6px under them. The
   fill is `--accent-mark`, and `--state-warning` from 80% of the limit, at the limit included.
+- A usage window of an agent login (`LoginMeters`, `web/src/components/agents/login-meters.tsx`) reads its share
+  used ("42% used") in place of " of {limit}", with its reset time under the bar in `text-ui-sm` `text-muted`; its
+  track is the fill's colour at `--tone-ring`.
 
 ## Steps
 

@@ -224,6 +224,7 @@ gets its edge back as a forced-colors outline or a transparent 1px border
 | `shadow-panel` | `0 0 0 1px` `--text` at 6% | Frame panels: the main panel, side panels, workbench panels. |
 | `shadow-card` | lit, `0 0 0 1px` `--text` at 7%, `0 1px 2px rgb(0 0 0 / 30%)` | Cards. |
 | `shadow-card-hover` | lit, `0 0 0 1px` `--text` at 9%, `0 6px 16px -8px rgb(0 0 0 / 60%)` | A card that opens something, under the pointer. |
+| `shadow-card-chosen` | lit, `0 0 0 1.5px` `--text` at 55% | The chosen choice card. |
 | `shadow-button` | lit, `inset 0 0 0 1px var(--seam)` | Secondary buttons on `bg-soft`. Hover changes the fill to `bg-hover`, not the shadow. |
 | `shadow-thumb` | lit, `0 0 0 1px` `--text` at 9%, `0 1px 2px rgb(0 0 0 / 30%)` | The raised piece in a sunk track: a segmented control's chosen segment, a pressed chip in a toggle bar; the sidebar's search box. |
 | `shadow-keycap` | lit, `inset 0 0 0 1px` and `inset 0 -2px 0`, both `currentColor` at 24% | Keyboard keys. `currentColor` keeps a keycap right on the primary button. |

@@ -202,19 +202,47 @@ Write the task, pick agent, model, mode and workspace, launch.
 
 ## Agents
 
-Which agent CLIs are ready, which need a sign-in, and the defaults New session uses.
+Which agent CLIs are installed and ready, which need a sign-in, and the defaults New session uses.
 
-- **Template:** [List and detail](layout.md#page-templates). Toolbar: "4 ready / 2 need sign-in / 1 failed / 1
-  installing" in rolling figures, Compare modes, Add agent. A view switch: **Agents** or **Logins and limits**.
-- **Cards** grouped Ready to run, Needs attention, Installing: [logo](status-identity.md#agent-logos) tile, name, badge,
-  one facts line, mode and model chips, the default login's 5-hour meter (in `--state-warning` from 80%), **Run**. A
-  card needing attention shows the real error in a code well and its one fix (Sign in again, Try again, Sign in).
-- **Detail panel:** Run, `⋯`; Defaults for New session (mode as a [segmented control](controls.md#segmented-controls),
-  model); Logins with Add named login. A login row: order and drag handle, name, badge, Switch account; 5-hour and 7-day
-  meters with resets, reading "% used", in `--state-warning` from 80% and "At its limit" at 100%; Automatic and Use for
-  shares switches.
-- **Set up** is one dialog with a step bar for every flow: Install, Name, Sign in, Done.
-- **Narrow:** one column of cards under 640px of page; the count words hide under 660px.
+- **Template:** [List and detail](layout.md#page-templates), the list in a centred column up to 940px. Toolbar:
+  **Compare modes** and **Add agent…**; the counts are the installed heading in the page, not a toolbar line. Sections
+  stand 32px apart.
+- **Installed:** a heading that counts the agents ("2 ready to run / 1 needs sign-in", "Sign-in in progress",
+  "Installed"), at one size in every state, after its status mark; then one [card](surfaces.md#cards) of rows divided
+  by `--seam` lines. A row, left to right: the [logo](status-identity.md#agent-logos) in colour on a 28px
+  [icon tile](surfaces.md#icon-tiles-and-wells), the name, the [state badge](status-identity.md#state-badge), the
+  default mode as a quiet select, the main action as a Small button (Run, Sign in, Sign in again, Log in) and `⋯`
+  (Set up again; Remove… in `--state-failed`). A signed-out login's real error sits under the row, indented to the
+  name, in code and in full.
+- **Badges:** Ready, Installed and Login found are Done; No login found, Signed out and Sign-in refused are Needs you;
+  Sign-in in progress is Working; Needs attention (a limit, Automatic off, a read error) is a warning tag.
+- **Under a row**, indented to the name: Claude Code's logins line ("Automatic / Tries work first", **N logins**),
+  Codex's default and private logins, the default login's [meters](surfaces.md#loading), a limit line, and **Switch
+  account**, **Add named login** and **Add private login** as ghost Small buttons; then its notices: a running
+  sign-in as a working callout, a failed login read with Retry.
+- **Columns:** from 704px of list every row shares them: tile, name, badge (136px), mode (136px), action (128px),
+  `⋯`. Narrower, the badge and mode move to a second line under the name.
+- **More agents** (**Available agents**, listed first, before any install): the same card and rows with "Standard /
+  Enhanced" and **Set up**; on a dashboard that cannot install, the `cloudfield agent add <name>` command. Before any
+  install the first **Set up** is the page's ink button. A quiet **More agents** link beside the installed heading
+  jumps to it.
+- **Agent settings:** the heading, "Shared by all your agents.", and a card of three [folds](surfaces.md#folds): Git
+  identity, GitHub, Agent config files. Connect GitHub and Copy prompt are `secondary`: neither is the page's main
+  action.
+- **Logins:** **N logins** opens Claude Code's logins (**N private logins**, Codex's) beside the list from 900px of
+  page, in half the page up to 640px after a `--seam` line, its 44px head sticking while it scrolls; below 900px they
+  open as a full page with **All agents**. The row whose logins are open takes `bg-selection`. A login row: its rank,
+  the name, a Tried first badge, **Move up** and **Move down**, `⋯` (Rename, Remove); kind and account on one line;
+  on the default login, that it cannot be renamed or removed; meters; Automatic and Use for shares as compact [switches](forms.md#switches); its sign-in action. Above the list one
+  line of help with How logins work, the sharing line, and a How it works fold.
+- **Meters** read the share used ("42% used") over the reset time, in `--state-warning` from 80%.
+- **Set up** is a page of numbered steps (how sessions show it, install and log in, check); a step that is done takes
+  the Check mark in place of its number. The mode choice is two [choice cards](forms.md#radios-and-choice-cards) with a
+  still preview each.
+- **Sign-in dialog:** 640px, a [step bar](surfaces.md#steps) (Name, Sign in, Done), a spinner beside every wait, the
+  sign-in link and Paste code in a well over the terminal.
+- **States:** loading is a skeleton of the card; a failed list read is a failed callout with Retry above Agent
+  settings; no agents is the empty state with **Add agent…**.
 
 ## Activity
 

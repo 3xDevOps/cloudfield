@@ -29,7 +29,7 @@ export function GitHubSection({
   onOpen: () => void
 }) {
   const isAdmin = useIsAdmin()
-  if (isAdmin) return <GitHubConnection client={client} />
+  if (isAdmin) return <GitHubConnection client={client} quiet />
   return (
     <section aria-label="Connect GitHub" className="flex min-w-0 flex-col items-start gap-2">
       <p className="text-ui text-text">

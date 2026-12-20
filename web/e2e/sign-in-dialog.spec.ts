@@ -26,7 +26,7 @@ test('adds a subscription login and shows what was added with its switches live'
   await expect(dialog.getByText(/If you do not finish, it stops in about 1[45] minutes and adds nothing\./)).toBeVisible()
   await pasteCode(dialog, 'sub-ada')
   await expect(dialog.getByRole('heading', { name: 'Added team-max' })).toBeVisible({ timeout: 60_000 })
-  await expect(dialog.getByRole('status').first()).toHaveText('Subscription · max · ada@example.com · Test Org')
+  await expect(dialog.getByRole('status').first()).toHaveText('Subscription / max / ada@example.com / Test Org')
   await expect(dialog.getByText('Added second in your Claude Code login order.')).toBeVisible()
   const share = dialog.getByRole('switch', { name: 'Use for shares' })
   await expect(share).toBeChecked()
@@ -37,7 +37,7 @@ test('adds a subscription login and shows what was added with its switches live'
   await claudeRow(page).getByRole('button', { name: /^Manage logins, / }).click()
   await expect(page.getByRole('heading', { name: 'Claude Code logins' })).toBeFocused()
   const row = page.getByRole('listitem', { name: 'Login team-max' })
-  await expect(row).toContainText('ada@example.com · Test Org')
+  await expect(row).toContainText('ada@example.com / Test Org')
   await expect(row.getByRole('switch', { name: 'Use for shares' })).not.toBeChecked()
 })
 
@@ -99,7 +99,7 @@ test('a Console login is added unshared and says why', async ({ page, aether }) 
   await expect(dialog.locator('.xterm-rows')).toContainText('stand-in claude: started as: claude auth login --console')
   await pasteCode(dialog, 'console-api')
   await expect(dialog.getByRole('heading', { name: 'Added api' })).toBeVisible({ timeout: 60_000 })
-  await expect(dialog.getByRole('status').first()).toContainText('Console · api@example.com · Test Org')
+  await expect(dialog.getByRole('status').first()).toContainText('Console / api@example.com / Test Org')
   await expect(dialog.getByRole('switch', { name: 'Use for shares' })).not.toBeChecked()
   await expect(dialog.getByText(/^Off, because a teammate's session here would be charged per use to Test Org\./)).toBeVisible()
 })
@@ -248,9 +248,9 @@ test('Switch account beside Run signs a signed-in default login in with the Cons
     await expect(dialog.getByRole('button', { name: 'Done' })).toBeVisible({ timeout: 60_000 })
     if (code === 'console-ivy') {
       await expect(dialog.getByRole('alert')).toHaveText(/^Claude Code may still use your Claude subscription: ~\/\.claude\/\.credentials\.json still holds it, though you chose Anthropic Console\. /)
-      await expect(dialog.getByRole('status').first()).toHaveText('Subscription · max')
+      await expect(dialog.getByRole('status').first()).toHaveText('Subscription / max')
     } else {
-      await expect(dialog.getByRole('status').first()).toHaveText('Console · ivy@example.com · Test OrgBilled per useBilled per use to Test Org')
+      await expect(dialog.getByRole('status').first()).toHaveText('Console / ivy@example.com / Test OrgBilled per useBilled per use to Test Org')
       await expect(dialog.getByRole('alert')).toHaveCount(0)
     }
     await dialog.getByRole('button', { name: 'Done' }).click()

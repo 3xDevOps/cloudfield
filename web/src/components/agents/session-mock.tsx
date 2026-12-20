@@ -13,7 +13,7 @@ function WorkLine({ tool }: { tool: SessionToolCall }) {
 
 export function SessionMock({ items }: { items: SessionItem[] }) {
   return (
-    <span aria-hidden className="flex min-h-40 flex-col gap-2 overflow-hidden rounded-control border border-seam bg-canvas p-3">
+    <span aria-hidden className="flex min-h-28 flex-col gap-2 overflow-hidden rounded-control bg-soft p-3 ring-1 ring-seam ring-inset">
       {items.map((item) => {
         const { message, tool_call: tool } = item
         if (message?.role === 'user') {
