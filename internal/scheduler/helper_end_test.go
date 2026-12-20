@@ -48,15 +48,15 @@ type fakeHelperGuest struct {
 	// files it answers the home held already.
 	wrote map[string]string
 	held  []string
-	// asked is every set of session-directory files the guest was asked
+	// setsAsked is every set of session-directory files the guest was asked
 	// to take and sets those it took; failSet refuses one.
-	asked, sets [][]guest.HelperFile
-	failSet     func(ctx context.Context, files []guest.HelperFile) error
+	setsAsked, sets [][]guest.HelperFile
+	failSet         func(ctx context.Context, files []guest.HelperFile) error
 }
 
 func (f *fakeHelperGuest) SetHelperFiles(ctx context.Context, _ guest.HelperRef, files []guest.HelperFile) error {
 	f.mu.Lock()
-	f.asked = append(f.asked, files)
+	f.setsAsked = append(f.setsAsked, files)
 	fail := f.failSet
 	f.mu.Unlock()
 	if fail != nil {

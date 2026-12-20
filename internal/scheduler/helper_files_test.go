@@ -76,7 +76,7 @@ func (f *fakeHelperGuest) askedFor(who string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	n := 0
-	for _, files := range f.asked {
+	for _, files := range f.setsAsked {
 		if list, _ := coAuthorsIn(files); strings.Contains(list, who) {
 			n++
 		}
@@ -128,7 +128,7 @@ func TestSessionFilesOfASessionMakeNoGuestCall(t *testing.T) {
 	bob := newSteerer(t, e, "Bob", "Bob Steer", "bob@example.com")
 	e.sched.RecordSteer(t.Context(), parent.ID, bob.ID)
 	vms.guest.mu.Lock()
-	asked := len(vms.guest.asked)
+	asked := len(vms.guest.setsAsked)
 	vms.guest.mu.Unlock()
 	if asked != 0 {
 		t.Fatalf("the guest was asked to take %d sets of files for a session that is no helper", asked)
@@ -302,14 +302,14 @@ func TestAHelperSessionDirectoryThatCannotBeReadSendsNothing(t *testing.T) {
 	e, vms, parent, child := newHelperFilesEnv(t, newFiledCoordinator(t), false)
 	waitFor(t, "the sending after the start to end", func() bool { return !filesSending(e, child.ID) })
 	vms.guest.mu.Lock()
-	before := len(vms.guest.asked)
+	before := len(vms.guest.setsAsked)
 	vms.guest.mu.Unlock()
 	e.sched.mu.Lock()
 	ref := e.sched.runs[child.ID].helper.ref
 	e.sched.mu.Unlock()
 	again, err := e.sched.setHelperFiles(child.ID, parent.ID, ref, filepath.Join(t.TempDir(), "gone"))
 	vms.guest.mu.Lock()
-	after := len(vms.guest.asked)
+	after := len(vms.guest.setsAsked)
 	vms.guest.mu.Unlock()
 	if err == nil || !again || after != before {
 		t.Fatalf("a directory that cannot be read: %v, tried again = %v, %d sets sent; want an error to try again after and nothing sent", err, again, after-before)
