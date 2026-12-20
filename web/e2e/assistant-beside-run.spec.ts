@@ -1,7 +1,8 @@
 // The assistant opened beside a run, at a window wide enough to dock it and
 // at one too narrow. Either way the run keeps a readable width and stays
-// usable: Details stays a panel of the workbench, lying over the chat rather
-// than squeezing it, and a floating assistant has no backdrop over the run.
+// usable: where Details no longer fits beside a readable chat it closes and
+// opens on demand as a panel lying over the chat rather than squeezing it, and
+// a floating assistant has no backdrop over the run.
 
 import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures'
@@ -49,16 +50,16 @@ test('the assistant beside a run leaves the run readable and usable', async ({ p
   await toggle.click()
   await expect(assistant).toBeVisible()
   await expect(assistant.getByRole('heading', { level: 2, name: 'Assistant' })).toBeVisible()
-  await expect(inlineDetails).toBeVisible()
+  await expect(inlineDetails).toHaveCount(0)
   expect(await mainWidth(page)).toBeGreaterThanOrEqual(readable)
   const docked = await assistant.boundingBox()
   const main = await page.locator('#main').boundingBox()
   expect(docked!.x).toBeGreaterThanOrEqual(main!.x + main!.width - 1)
 
-  await views.hide('Details')
-  await expect(inlineDetails).toHaveCount(0)
   await views.show('Details')
   await expect(inlineDetails).toBeVisible()
+  await views.hide('Details')
+  await expect(inlineDetails).toHaveCount(0)
 
   await assistant.getByRole('button', { name: 'Close assistant' }).click()
   await expect(assistant).toHaveCount(0)

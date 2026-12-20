@@ -24,7 +24,8 @@ right:
 **Show sidebar** sits in the tile strip above the toolbar while the sidebar is hidden. When the toolbar runs short it gives
 way in this order: the parent crumb and the word "Layout" drop, the branch shortens to 112px, the state badge and the
 people drop their words, then the chips drop theirs; only then do Side questions and the pull request move into the
-session menu. The panel bar never folds and never leaves the toolbar.
+session menu. The reason truncates down to 96px, and the crumb, the word "Layout" and the branch's length give way to keep
+it there; under 96px the reason goes before anything else does. The panel bar never folds and never leaves the toolbar.
 
 ## The chat card
 
