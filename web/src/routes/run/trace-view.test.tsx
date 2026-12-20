@@ -90,7 +90,7 @@ describe('TraceView', () => {
     act(() => call.focus())
     fireEvent.keyDown(call, { key: 'Enter' })
     const detail = await screen.findByRole('dialog', { name: 'Ran npm test c3 details' })
-    expect(within(detail).getByText('Tool call · Bash')).toBeDefined()
+    expect(within(detail).getByText('Tool call / Bash')).toBeDefined()
     expect(within(detail).getByRole('button', { name: 'Copy command' })).toBeDefined()
     fireEvent.click(within(detail).getByRole('button', { name: /Zoom to this span/ }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -173,7 +173,7 @@ describe('TraceView', () => {
 
   it('says when the agent has not started a turn', () => {
     show([])
-    expect(screen.getByText('The agent has not started a turn yet.')).toBeDefined()
+    expect(screen.getByRole('heading', { name: 'No turns yet' })).toBeDefined()
   })
 
   it('renders only the rows in view past 200', async () => {
@@ -244,6 +244,20 @@ describe('TraceView following the end', () => {
     layout.view = 60
     act(() => layout.reports.forEach((report) => report()))
     expect(layout.top).toBe(scroller.scrollHeight)
+  })
+
+  it('counts the spans that started since the person scrolled away on Jump to now', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.parse('2026-10-06T10:00:05.500Z'))
+    try {
+      show(live())
+      atEnd(40)
+      expect(screen.getByRole('button', { name: 'Jump to now' })).toBeDefined()
+      append(run2(1, 'c2', 'completed'))
+      expect(screen.getByRole('button', { name: /^Jump to now/ }).textContent).toBe('Jump to now/ 1 new')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('leaves a person who scrolled up a little where they are when a call updates in place', () => {

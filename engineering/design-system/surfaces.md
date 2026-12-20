@@ -341,17 +341,30 @@ Charts draw at once, with no growth on first view ([motion.md](motion.md#numbers
 
 The Trace view draws a session's turns, tool calls and subagents as bars on one time axis.
 
-- Rows 30px, a resizable name column, 14px indent per level; selected `bg-selection`, keyboard focus an inset ring.
+- Rows 30px (44px on touch); the name column is 30% of the trace, from 256px to 400px, or 72% of a trace under 561px
+  wide; 14px indent per level (10px narrow), six levels at most. Each row: a chevron when it has children, a 20px
+  [icon tile](#icon-tiles-and-wells) with the kind's icon or the agent's logo on the session and a subsession, the
+  name in `text-ui` (500 for a parent), its detail in `text-ui-sm` `text-muted`, then "+N" when folded or the span's
+  status mark when it waits, failed or runs. Hover `bg-hover`; selected `bg-selection` with the name at 500; keyboard
+  focus an inset ring.
 - Bars are 14px tall, 8px from the row's top, 4px radius: their colour at `--tone-ring` (20%) with a 0.75px inner edge
-  at 55%, a failed bar at `--tone-strong` (33%). Running is `--state-working` with the live shimmer; a finished step
-  `--accent-mark`; a finished session or subsession `--state-done`; failed `--state-failed`; waiting on a person
-  `--state-needs-you`; stopped `--state-paused`; a turn or group `--text` at 7% with its edge at 14%.
-- Segments inside a bar are 6px tall: model time in `--text` at 22%, tool calls in the accent. The session's own row
-  draws its state history: each state's span in its soft fill; idle, ended and other neutral spans in `--text` at
-  `--tone-soft`.
-- The duration sits after the bar, or inside its end when there is no room. "Slowest" is a neutral chip, not a warning.
-- Idle stretches are drawn short with an "idle 10m" label in the axis; history not loaded is hatched; the now line is
-  1px of `--state-working` at 70%.
+  at 55%, a failed bar at `--tone-strong` (33%); hovered or selected, the edge is 1px at full colour. Running is
+  `--state-working` with the live shimmer; a finished step `--accent-mark`; a finished subsession `--state-done`;
+  failed `--state-failed`; waiting on a person `--state-needs-you`; stopped `--state-paused`; a turn, a group or the
+  session `--text` at 7% with its edge at 14%.
+- Segments inside a bar are 6px tall: model time in `--text` at `--tone-soft`, tool calls in the accent. The session's
+  own row draws its state history: each state's span in its soft fill; idle, ended and other neutral spans in `--text`
+  at `--tone-soft`.
+- The duration sits 6px after the bar in `text-ui-sm`; near the track's end it slides back by its own width over the
+  bar's end. "Slowest" is a neutral [badge](controls.md#counts-and-tags) after it, not a warning; under 561px the
+  duration moves into the name column and the slowest span shows a snail.
+- Gridlines are 1px of `--text` at `--tone-wash`. Idle stretches are drawn short, as a `--chrome` band with `--seam`
+  edges and an "idle 10m" label in the axis; history not loaded is hatched; the now line is 1px of `--state-working`
+  at 70% under a 6px cap on the axis.
+- Stats strip: 12px above and below, cells split by 1px `--seam` lines, each a label in `text-ui-sm` `text-muted` over
+  its figure in `text-prose` 500 `tabular-nums`; under 561px three to a row.
+- Jump to now is a Small `secondary` pill at the foot's centre, `bg-raised` with `shadow-overlay`, that enters like an
+  overlay and names what arrived since the person scrolled away ("Jump to now / 2 new").
 
 ## Lanes
 

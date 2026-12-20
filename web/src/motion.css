@@ -419,6 +419,44 @@
       --trace-origin var(--duration-glide) var(--ease-glide);
   }
 
+  /* A bar: its tone at --tone-ring with a 0.75px inner edge at 55%; a turn or a group is a neutral ink bar. */
+  .trace-bar {
+    --bar: var(--accent-mark);
+    background-color: color-mix(in srgb, var(--bar) var(--tone-ring), transparent);
+    box-shadow: inset 0 0 0 0.75px color-mix(in srgb, var(--bar) 55%, transparent);
+  }
+
+  .trace-bar[data-tone='working'] {
+    --bar: var(--state-working);
+  }
+
+  .trace-bar[data-tone='done'] {
+    --bar: var(--state-done);
+  }
+
+  .trace-bar[data-tone='needs-you'] {
+    --bar: var(--state-needs-you);
+  }
+
+  .trace-bar[data-tone='paused'] {
+    --bar: var(--state-paused);
+  }
+
+  .trace-bar[data-tone='failed'] {
+    --bar: var(--state-failed);
+    background-color: color-mix(in srgb, var(--bar) var(--tone-strong), transparent);
+  }
+
+  .trace-bar[data-tone='group'] {
+    --bar: var(--text);
+    background-color: color-mix(in srgb, var(--bar) 7%, transparent);
+    box-shadow: inset 0 0 0 0.75px color-mix(in srgb, var(--bar) 14%, transparent);
+  }
+
+  [role='treeitem']:is(:hover, [data-selected]) .trace-bar:not([data-tone='group']) {
+    box-shadow: inset 0 0 0 1px var(--bar);
+  }
+
   /* A running bar: the live shimmer's band crosses the fill. */
   .trace-live {
     overflow: hidden;

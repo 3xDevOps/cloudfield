@@ -394,5 +394,5 @@ change that first builds the component; nothing else repeats it.
 | Tooltip | Opens after 250ms; at once within 300ms of another closing |
 | Toast | Stays 5s, then leaves, unless it is sticky or loading ([surfaces.md](surfaces.md#toasts)) |
 | Workbench | A window resize commits after 120ms without change |
-| Off-scale tints | Activity heatmap levels `--accent-mark` at 24%, 46%, 70% and 100%; a Trace bar's inner edge 55%, the Trace now line `--state-working` at 70%, the running Trace bar's light 35%; the workspace letter tile `--accent-mark` at 16%; the sticky note `--accent-mark` at 24% over `--canvas`, its edge at 38% |
+| Off-scale tints | Activity heatmap levels `--accent-mark` at 24%, 46%, 70% and 100%; a Trace bar's inner edge 55%, a Trace turn or group bar `--text` at 7% with its edge at 14%, the Trace now line `--state-working` at 70%, the running Trace bar's light 35%; the workspace letter tile `--accent-mark` at 16%; the sticky note `--accent-mark` at 24% over `--canvas`, its edge at 38% |
 | Launch splash | Its timeline, scoped to `launch-splash` in `index.css` ([motion.md](motion.md#launch-splash)) |

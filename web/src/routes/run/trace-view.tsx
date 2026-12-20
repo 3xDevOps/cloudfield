@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { Virtualizer, type VirtualizerHandle } from 'virtua'
-import { ArrowDown } from '@/components/icons'
+import { ArrowDown, ChartGantt } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { EmptyState } from '@/components/ui/empty-state'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Spinner } from '@/components/ui/spinner'
 import { virtualizeAbove } from '@/components/workflow/workflow-tree'
 import { useIsMobile } from '@/lib/breakpoints'
 import { clockTime } from '@/lib/format'
-import { useElementSize } from '@/lib/hooks'
+import { useDelayed, useElementSize } from '@/lib/hooks'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import type { RunNavigation } from '@/routes/run/header'
@@ -24,7 +26,7 @@ import { useStore } from '@/store'
 import type { RunRecord } from '@/store/runs'
 import { SubsessionsNotice } from '@/routes/run/subsessions-notice'
 import { loadOlderItems } from '@/store/session-stream'
-import { findSpan, parentIDs, pathOf } from '@/store/trace'
+import { findSpan, parentIDs, pathOf, type Span } from '@/store/trace'
 import { axisAt, axisMarks, withHeadroom } from '@/store/trace-axis'
 import { emptyTraceView, type TraceView as TraceViewState } from '@/store/trace-log'
 import { flattenTrace, type TraceRow } from '@/store/trace-rows'
@@ -32,6 +34,8 @@ import { flattenTrace, type TraceRow } from '@/store/trace-rows'
 /** Below this width the names take most of each row and the time column narrows to a share of it. */
 const narrowBelow = 561
 const narrowTrack = { share: 0.28, min: 104, max: 168 }
+/** Wide, the names take a share of the trace, so a big window shows more of a long name. */
+const wideTree = { share: 0.3, max: 400 }
 
 const zoomPad = 0.05
 const labelRoom = 40
@@ -39,6 +43,15 @@ const freshAtMost = 8
 const bottomSlack = 4
 const atEnd = (node: HTMLElement) => node.scrollTop + node.clientHeight >= node.scrollHeight - bottomSlack
 const modeName = { tui: 'Standard', acp: 'Enhanced' }
+const noticeRow = 'h-auto min-h-9 rounded-control bg-text/3 px-3 ring-1 ring-seam ring-inset'
+
+/** The connecting skeleton's rows: the name's share of its pane, and the bar's start and length as shares of the track. */
+const skeletonRows = [[0.6, 0, 0.3], [0.45, 0.05, 0.12], [0.55, 0.2, 0.25], [0.4, 0.3, 0.15], [0.5, 0.4, 0.3], [0.35, 0.5, 0.18]] as const
+
+/** Spans that started after `since`: what arrived while the person looked away. */
+function startedAfter(span: Span, since: number): number {
+  return span.children.reduce((sum, child) => sum + (child.start > since ? 1 : 0) + startedAfter(child, since), 0)
+}
 
 export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) {
   const data = useTraceData(run)
@@ -56,10 +69,11 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
   const [listRef, list] = useElementSize<HTMLDivElement>()
   const wide = frame.width === 0 || frame.width >= narrowBelow
   const width = list.width || frame.width
+  const widePane = Math.round(Math.min(wideTree.max, Math.max(treeWidth, width * wideTree.share)))
   const track = wide
-    ? Math.max(0, width - treeWidth - trackGap)
+    ? Math.max(0, width - widePane - trackGap)
     : Math.round(Math.min(narrowTrack.max, Math.max(narrowTrack.min, width * narrowTrack.share)))
-  const pane = wide ? treeWidth : Math.max(0, width - track - narrowGap)
+  const pane = wide ? widePane : Math.max(0, width - track - narrowGap)
 
   const zoomSpan = ui.zoom ? findSpan(root, ui.zoom) : undefined
   let origin = 0
@@ -99,6 +113,10 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
   const virtual = rows.length > virtualizeAbove
   const pinned = useRef(true)
   const [following, setFollowing] = useState(true)
+  const leftAt = useRef(now)
+  useEffect(() => {
+    if (following) leftAt.current = now
+  }, [following, now])
   const elements = useRef(new Map<string, HTMLElement>())
   const pending = useRef<string | null>(null)
 
@@ -300,7 +318,9 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
   const selectedIndex = rows.findIndex((row) => row.key === selected)
   const keep = [activeIndex, selectedIndex].filter((index) => index >= 0)
   const connecting = !session || (session.stream === 'connecting' && session.turns.length === 0)
+  const skeleton = useDelayed(connecting)
   const noTurns = !connecting && root.children.length === 0
+  const arrived = live && !following ? startedAfter(root, leftAt.current) : 0
 
   return (
     <TraceClock value={{ now, nowA }}>
@@ -321,14 +341,18 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
           wide={wide}
           onErrors={nextError}
         />
-        <HistoryNotice run={run} paged={data.paged} />
-        <SubsessionsNotice run={run} className="border-b border-seam px-4" />
-        {!wide && root.laneError && <Callout tone="failed" title="Status history not read" className="m-2">{root.laneError}</Callout>}
+        <div className="flex shrink-0 flex-col gap-1.5 border-b border-seam px-3 py-2.5 empty:hidden">
+          <HistoryNotices run={run} paged={data.paged} />
+          <SubsessionsNotice run={run} className={noticeRow} />
+          {!wide && root.laneError && <Callout tone="failed" role="alert" title="Status history not read">{root.laneError}</Callout>}
+        </div>
         <div className="relative flex min-h-0 flex-1 flex-col">
           <TraceAxisHeader
             marks={marks}
             pane={pane}
             track={track}
+            shown={rows.length - 1}
+            total={root.size}
             zoomed={Boolean(zoomSpan)}
             onWholeRun={() => setView({ zoom: undefined })}
             onExpand={(open) => {
@@ -359,14 +383,26 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
                 ) : (
                   rows.map(item)
                 )}
-                {connecting && Array.from({ length: 6 }, (_, i) => (
-                  <div key={i} className="flex h-7.5 items-center px-4">
-                    <Skeleton className="h-3.5 w-full" />
+                {connecting && skeleton && skeletonRows.map(([name, from, length], i) => (
+                  <div key={i} aria-hidden className="relative flex h-7.5 items-center">
+                    <div className="flex h-full items-center pl-12" style={{ width: pane }}>
+                      <Skeleton className="h-2.5 rounded-full" style={{ width: `${name * 100}%` }} />
+                    </div>
+                    <Skeleton className="absolute top-2 h-3.5 rounded-[4px]" style={{ left: pane + from * track, width: length * track }} />
                   </div>
                 ))}
-                {noTurns && <p className="px-4 py-2 text-ui-sm text-muted">The agent has not started a turn yet.</p>}
-                {run.switching && <p role="status" className="px-4 py-2 text-ui-sm text-muted">Switching to {modeName[run.switching]}…</p>}
+                {run.switching && (
+                  <p role="status" className="flex h-7.5 items-center gap-2 px-4 text-ui-sm text-muted">
+                    <Spinner />
+                    Switching to {modeName[run.switching]}…
+                  </p>
+                )}
               </div>
+              {noTurns && (
+                <EmptyState icon={<ChartGantt />} title="No turns yet" className="py-12">
+                  Each turn appears here as a bar, with its tool calls and subagents inside.
+                </EmptyState>
+              )}
             </div>
           </div>
           {live && <TraceNowMarker pane={pane} track={track} />}
@@ -374,7 +410,7 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
             <Button
               variant="secondary"
               size="sm"
-              className="absolute right-4 bottom-4 z-20"
+              className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2 animate-overlay-in rounded-full bg-raised shadow-overlay motion-reduce:animate-none"
               onClick={() => {
                 pinned.current = true
                 setFollowing(true)
@@ -384,6 +420,7 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
             >
               <ArrowDown />
               Jump to now
+              {arrived > 0 && <span className="font-normal text-muted">/ {arrived} new</span>}
             </Button>
           )}
         </div>
@@ -403,7 +440,7 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
               sideOffset={0}
               aria-label={selectedRow ? `${selectedRow.span.label} details` : undefined}
               collisionBoundary={frameNode}
-              className="w-[min(322px,calc(100vw-16px))]"
+              className="w-[min(340px,calc(100vw-16px))] p-4"
               onCloseAutoFocus={(event) => {
                 event.preventDefault()
                 if (selected) elements.current.get(selected)?.focus()
@@ -422,7 +459,7 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
   )
 }
 
-function HistoryNotice({ run, paged }: { run: RunRecord; paged: boolean }) {
+function HistoryNotices({ run, paged }: { run: RunRecord; paged: boolean }) {
   const session = useStore((s) => s.acpSessions[run.id])
   if (!session) return null
   const first = session.turns[0]?.items[0]?.time
@@ -430,18 +467,19 @@ function HistoryNotice({ run, paged }: { run: RunRecord; paged: boolean }) {
   return (
     <>
       {session.olderError && (
-        <Callout tone="failed" title="Earlier items could not be read" className="m-2" actions={<Button size="sm" variant="secondary" onClick={load}>Retry</Button>}>
+        <Callout tone="failed" role="alert" title="Earlier items could not be read" actions={<Button size="sm" variant="secondary" onClick={load}>Retry</Button>}>
           {session.olderError}
         </Callout>
       )}
       {session.more && !session.olderError && (
-        <div role="status" className="flex h-8 shrink-0 items-center gap-2 border-b border-seam px-4 text-ui-sm text-muted">
-          {session.olderLoading ? 'Loading earlier history…' : 'Earlier history not loaded'}
-          {paged && !session.olderLoading && <Button variant="link" className="text-ui-sm" onClick={load}>Load earlier</Button>}
+        <div role="status" className={cn('flex items-center gap-2 text-ui-sm text-muted', noticeRow)}>
+          {session.olderLoading && <Spinner />}
+          <span className="min-w-0 truncate">{session.olderLoading ? 'Loading earlier history…' : 'Earlier history not loaded'}</span>
+          {paged && !session.olderLoading && <Button variant="secondary" size="header" className="ml-auto" onClick={load}>Load earlier</Button>}
         </div>
       )}
       {session.truncatedBefore && first && (
-        <p role="status" className={cn('flex h-8 shrink-0 items-center border-b border-seam px-4 text-ui-sm text-muted')}>
+        <p role="status" className={cn('flex items-center text-ui-sm text-muted', noticeRow)}>
           History before {clockTime(first)} expired on the server.
         </p>
       )}

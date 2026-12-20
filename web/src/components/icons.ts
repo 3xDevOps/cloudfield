@@ -96,6 +96,7 @@ import {
   List as LucideList,
   LogIn as LucideLogIn,
   MessageCircleQuestion as LucideMessageCircleQuestion,
+  Snail as LucideSnail,
   MessageSquarePlus as LucideMessageSquarePlus,
   MessagesSquare as LucideMessagesSquare,
   Monitor as LucideMonitor,
@@ -319,6 +320,7 @@ export const KeyRound = icon(LucideKeyRound)
 export const List = icon(LucideList)
 export const LogIn = icon(LucideLogIn)
 export const MessageCircleQuestion = icon(LucideMessageCircleQuestion)
+export const Snail = icon(LucideSnail)
 export const MessageSquarePlus = icon(LucideMessageSquarePlus)
 export const MessagesSquare = icon(LucideMessagesSquare)
 export const Monitor = icon(LucideMonitor)
