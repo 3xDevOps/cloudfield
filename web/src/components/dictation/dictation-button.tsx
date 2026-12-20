@@ -322,7 +322,7 @@ export function DictationButton({ textarea, onInsert, hints, className }: {
     onContextMenu: (event: React.MouseEvent) => event.preventDefault(),
   }
 
-  const pill = 'mr-2 min-w-28 justify-center gap-2 px-3 tabular-nums coarse:min-w-32'
+  const pill = 'min-w-28 justify-center gap-2 px-3 tabular-nums pointer-fine:mr-2'
   return (
     <span ref={mine} data-dictation className="inline-flex shrink-0">
       {phase.kind !== 'idle' && (

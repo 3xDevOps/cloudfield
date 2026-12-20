@@ -59,7 +59,7 @@ function Participant({ runID, label }: { runID: string; label?: ParticipantLabel
 
 export function Participants({ from, to, label }: { from: string; to: string; label?: ParticipantLabel }) {
   return (
-    <span className="inline-flex max-w-full min-w-0 items-center gap-1 align-bottom">
+    <span className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-x-1 align-bottom">
       <Participant runID={from} label={label} />
       <ArrowRight aria-label="to" role="img" className="size-3 shrink-0 text-icon-faint" />
       <Participant runID={to} label={label} />
