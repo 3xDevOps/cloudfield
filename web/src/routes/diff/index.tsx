@@ -180,7 +180,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
       <div
         ref={scroller}
         style={{ '--diff-top': `${toolbar.height}px` } as CSSProperties}
-        className="min-w-0 flex-1 scroll-pb-14 overflow-x-hidden overflow-y-auto"
+        className="min-w-0 flex-1 scroll-pb-14 overflow-x-hidden overflow-y-auto coarse:scroll-pb-16"
       >
         <div ref={setContent} className="relative flex flex-col pb-2">
           <div className="p-2 empty:hidden">
