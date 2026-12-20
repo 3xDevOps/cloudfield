@@ -2,11 +2,18 @@ package guest
 
 import (
 	"context"
+	"regexp"
 
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+var copyName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+
+// ValidCopyName reports whether name is one a working copy may have: 1 to
+// 32 lowercase letters, digits and -, starting with a letter or digit.
+func ValidCopyName(name string) bool { return copyName.MatchString(name) }
 
 // Copy is a working copy of a session's checkout
 // (engineering/vm-guest.md#working-copies), as untrusted as everything the

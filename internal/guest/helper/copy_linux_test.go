@@ -17,6 +17,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc/codes"
@@ -55,7 +56,7 @@ func newCopyService(t *testing.T) (*gitService, string) {
 	runGit(t, main, "commit", "--quiet", "-m", "first")
 	return &gitService{
 		disks: disks, targets: map[string]string{copyKey: main}, workspaces: map[string]domain.WorkspaceID{copyKey: "ws"},
-		showCopies: linkCopies,
+		showCopies: linkCopies, syncFS: syncFilesystem,
 	}, main
 }
 
@@ -110,7 +111,7 @@ func TestCopyNames(t *testing.T) {
 		"a": true, "review-2": true, "0": true, strings.Repeat("a", 32): true,
 		"": false, strings.Repeat("a", 33): false, "-a": false, "A": false, "a_b": false, "a/b": false, "..": false, "a.b": false,
 	} {
-		if copyName.MatchString(name) != ok {
+		if guest.ValidCopyName(name) != ok {
 			t.Errorf("name %q taken = %t, want %t", name, !ok, ok)
 		}
 	}
@@ -398,7 +399,7 @@ func TestCopiesShareTheCheckoutsBlocksOnXFS(t *testing.T) {
 	runGit(t, main, "init", "--quiet", "--initial-branch=main")
 	runGit(t, main, "add", "-A")
 	runGit(t, main, "commit", "--quiet", "-m", "first")
-	s := &gitService{disks: filepath.Dir(disk), targets: map[string]string{copyKey: main}, workspaces: map[string]domain.WorkspaceID{copyKey: "ws"}, showCopies: bindCopies}
+	s := &gitService{disks: filepath.Dir(disk), targets: map[string]string{copyKey: main}, workspaces: map[string]domain.WorkspaceID{copyKey: "ws"}, showCopies: bindCopies, syncFS: syncFilesystem}
 
 	ended, cancel := context.WithCancel(ctx)
 	cancel()
@@ -638,7 +639,7 @@ func TestABrokenCopyIsListedAndRemovedWithDiscard(t *testing.T) {
 		t.Skipf("this filesystem cannot count own bytes: %s", c[1].GetBroken())
 	}
 	_, err = s.CopyRemove(ctx, &guestpb.CopyRemoveRequest{Key: copyKey, Name: "bad"})
-	if msg := status.Convert(err).Message(); status.Code(err) != codes.FailedPrecondition || !strings.Contains(msg, errNoRepo.Error()) || !strings.Contains(msg, "--discard") {
+	if msg := status.Convert(err).Message(); status.Code(err) != codes.FailedPrecondition || !strings.Contains(msg, "no .git folder") || !strings.Contains(msg, "--discard") {
 		t.Fatalf("remove of a broken copy answered %v", err)
 	}
 	if _, err = os.Lstat(bad); err != nil {
@@ -714,5 +715,107 @@ func TestCopyCallsStopWhenTheyEnd(t *testing.T) {
 	defer stop()
 	if _, err = s.CopyList(waiting, &guestpb.CopyListRequest{Key: copyKey}); status.Code(err) != codes.DeadlineExceeded {
 		t.Errorf("a list behind a running call answered %v", err)
+	}
+}
+
+// manyTags tags the commit at in the repository at dir n times.
+func manyTags(t *testing.T, dir, at string, n int) {
+	t.Helper()
+	var lines strings.Builder
+	for i := range n {
+		fmt.Fprintf(&lines, "create refs/tags/t%d %s\n", i, at)
+	}
+	cmd := exec.Command("git", "-C", dir, "update-ref", "--stdin")
+	cmd.Stdin = strings.NewReader(lines.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("tag: %v: %s", err, out)
+	}
+}
+
+// A discard of a copy git can read keeps its commits: an unborn branch,
+// as after git switch --orphan, holds none, and every other ref is kept.
+// Only a copy without a repository is let go without a keep; any other
+// failure to keep leaves the copy, here more refs than one keep takes.
+func TestADiscardKeepsTheCommitsOfACopyItCanRead(t *testing.T) {
+	ctx := testContext(t)
+	s, main := newCopyService(t)
+	dir := placeCopy(t, s, "o", "main-o")
+	made := commitFile(t, dir, "o.txt", "o")
+	runGit(t, dir, "checkout", "--quiet", "--orphan", "docs")
+	reply, err := s.CopyRemove(ctx, &guestpb.CopyRemoveRequest{Key: copyKey, Name: "o", Discard: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept := reply.GetKept(); len(kept) != 1 || kept[0].GetRef() != "refs/heads/main-o" || runGit(t, main, "rev-parse", "main-o") != made {
+		t.Fatalf("the discard kept %v, want main-o at %s", kept, made)
+	}
+	dir = placeCopy(t, s, "m", "main-m")
+	manyTags(t, dir, commitFile(t, dir, "m.txt", "m"), maxCopyRefs+1)
+	if _, err = s.CopyRemove(ctx, &guestpb.CopyRemoveRequest{Key: copyKey, Name: "m", Discard: true}); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "stays") {
+		t.Fatalf("a discard that cannot keep answered %v", err)
+	}
+	if _, err = os.Lstat(dir); err != nil {
+		t.Fatalf("the copy that could not be kept is gone: %v", err)
+	}
+}
+
+// What origin has, as the copy's own remote-tracking refs of origin say,
+// is neither kept nor counted: a fetch in a copy brings every tag.
+func TestTagsOriginHasAreNotKept(t *testing.T) {
+	ctx := testContext(t)
+	s, main := newCopyService(t)
+	dir := placeCopy(t, s, "t", "main-t")
+	fetched := commitFile(t, dir, "upstream.txt", "upstream")
+	runGit(t, dir, "update-ref", "refs/remotes/origin/main", fetched)
+	runGit(t, dir, "reset", "--quiet", "--hard", "HEAD~1")
+	manyTags(t, dir, fetched, maxCopyRefs+1)
+	if !copyHeld(ctx, main, dir) {
+		t.Fatal("a copy whose tags only origin's commits has counts as not held")
+	}
+	reply, err := s.CopyRemove(ctx, &guestpb.CopyRemoveRequest{Key: copyKey, Name: "t"})
+	if err != nil || len(reply.GetKept()) != 0 {
+		t.Fatalf("remove kept %v: %v; want nothing", reply.GetKept(), err)
+	}
+	if got := runGit(t, main, "for-each-ref", keptCopies); got != "" {
+		t.Errorf("the checkout keeps %s", got)
+	}
+}
+
+// A call that ended before the branch is named is answered as ended, not
+// as a name git refuses.
+func TestAnEndedCallIsNotABadBranchName(t *testing.T) {
+	s, main := newCopyService(t)
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := copyBranch(ended, main, filepath.Join(s.disks, copyKey, copiesDir), "x", ""); status.Code(err) != codes.Canceled {
+		t.Fatalf("copyBranch of an ended call: %v", err)
+	}
+}
+
+// A removal writes the checkout's filesystem to disk after the keep and
+// before it deletes the copy, and puts the copy back when it cannot; the
+// end's collect writes it too.
+func TestCopiesWriteTheKeepToDisk(t *testing.T) {
+	ctx := testContext(t)
+	s, main := newCopyService(t)
+	dir := placeCopy(t, s, "d", "main-d")
+	made := commitFile(t, dir, "d.txt", "d")
+	var synced []string
+	s.syncFS = func(at string) error {
+		_, statErr := os.Lstat(filepath.Join(s.disks, copyKey, copiesDir, removingDir))
+		synced = append(synced, fmt.Sprintf("%s kept=%t hidden=%t", at, runGitQuiet(main, "rev-parse", "main-d") == made, statErr == nil))
+		return errors.New("disk gone")
+	}
+	if _, err := s.CopyRemove(ctx, &guestpb.CopyRemoveRequest{Key: copyKey, Name: "d"}); err == nil || !strings.Contains(err.Error(), "disk gone") {
+		t.Fatalf("a removal whose keep cannot reach the disk answered %v", err)
+	}
+	if _, err := os.Lstat(dir); err != nil {
+		t.Fatalf("the copy is gone though its keep is not on disk: %v", err)
+	}
+	if _, err := s.CopyCollect(ctx, &guestpb.CopyCollectRequest{Key: copyKey, Message: "wip", AuthorName: "A", AuthorEmail: "a@example.test"}); err == nil {
+		t.Fatal("a collect whose keep cannot reach the disk succeeded")
+	}
+	if len(synced) != 2 || synced[0] != main+" kept=true hidden=true" || !strings.HasPrefix(synced[1], main+" kept=true") {
+		t.Fatalf("synced %q, want the checkout after each keep, the copy not yet deleted", synced)
 	}
 }

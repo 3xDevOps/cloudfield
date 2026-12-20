@@ -10,13 +10,13 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
 
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc/codes"
@@ -44,8 +44,6 @@ const (
 	// maxCopyRefs bounds the refs and stash entries of a copy one keep reads.
 	maxCopyRefs = 1024
 )
-
-var copyName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
 // errNoClones is the refusal of a copy on a disk whose filesystem cannot
 // clone files.
@@ -107,7 +105,7 @@ func (s *gitService) enterCopies(ctx context.Context, key string) (func(), error
 
 func (s *gitService) CopyAdd(ctx context.Context, req *guestpb.CopyAddRequest) (*guestpb.Copy, error) {
 	key, name := req.GetKey(), req.GetName()
-	if !copyName.MatchString(name) {
+	if !guest.ValidCopyName(name) {
 		return nil, status.Errorf(codes.InvalidArgument, "copy name %q is not 1 to 32 lowercase letters, digits and -, starting with a letter or digit", name)
 	}
 	release, err := s.enterCopies(ctx, key)
@@ -371,7 +369,7 @@ func copyNames(disk string) ([]string, error) {
 	}
 	var names []string
 	for _, e := range entries {
-		if e.IsDir() && copyName.MatchString(e.Name()) {
+		if e.IsDir() && guest.ValidCopyName(e.Name()) {
 			names = append(names, e.Name())
 		}
 	}
@@ -553,7 +551,7 @@ func (s *gitService) CopyRemove(ctx context.Context, req *guestpb.CopyRemoveRequ
 	}
 	defer release()
 	copies := filepath.Join(s.disks, key, copiesDir)
-	if !copyName.MatchString(name) {
+	if !guest.ValidCopyName(name) {
 		return nil, status.Errorf(codes.NotFound, "no copy %q", name)
 	}
 	if _, err = os.Lstat(filepath.Join(copies, name)); err != nil {
@@ -570,6 +568,12 @@ func (s *gitService) CopyRemove(ctx context.Context, req *guestpb.CopyRemoveRequ
 	}
 	main := s.target(key)
 	kept, err := keepRemoved(ctx, main, filepath.Join(main+copiesSuffix, removingDir, hidden), name, req.GetDiscard())
+	if err == nil {
+		// What the reply names as kept is on the disk before the copy goes.
+		if err = s.syncFS(main); err != nil {
+			err = status.Errorf(codes.Internal, "write the kept commits of copy %q to disk: %v", name, err)
+		}
+	}
 	if err != nil {
 		if backErr := os.Rename(filepath.Join(copies, removingDir, hidden), filepath.Join(copies, name)); backErr != nil {
 			return nil, status.Errorf(codes.Internal, "%v; and put copy %q back: %v", err, name, backErr)
@@ -592,27 +596,27 @@ func (s *gitService) CopyRemove(ctx context.Context, req *guestpb.CopyRemoveRequ
 }
 
 // keepRemoved gives the checkout at main the commits of copy name, now at
-// dir, refusing a copy with uncommitted files, or one it cannot read,
-// unless discard is set. Of a copy it cannot read, discard keeps nothing.
+// dir, refusing a copy with uncommitted files unless discard is set. Only
+// a copy without a repository, which holds no commit, is let go without a
+// keep, and only with discard; any other failure keeps the copy.
 func keepRemoved(ctx context.Context, main, dir, name string, discard bool) ([]*guestpb.KeptBranch, error) {
-	unreadable := func(err error) error {
-		return status.Errorf(codes.FailedPrecondition, "copy %q cannot be read (%v): remove it with --discard, which deletes it", name, err)
-	}
 	if !discard {
 		changed, err := copyChanged(ctx, dir)
-		if err != nil {
-			return nil, unreadable(err)
-		}
-		if changed {
+		switch {
+		case errors.Is(err, errNoRepo):
+			return nil, status.Errorf(codes.FailedPrecondition, "copy %q has no .git folder, so it holds no commit: remove it with --discard, which deletes its files", name)
+		case err != nil:
+			return nil, status.Errorf(codes.FailedPrecondition, "copy %q stays, as git cannot read it: %v", name, err)
+		case changed:
 			return nil, status.Errorf(codes.FailedPrecondition, "copy %q has uncommitted files: commit them, or remove it with --discard", name)
 		}
 	}
 	refs, err := copyRefs(ctx, main, dir)
 	switch {
-	case err != nil && discard && ctx.Err() == nil:
+	case errors.Is(err, errNoRepo):
 		return nil, nil
 	case err != nil:
-		return nil, unreadable(err)
+		return nil, status.Errorf(codes.FailedPrecondition, "copy %q stays, as its commits cannot be listed: %v", name, err)
 	}
 	kept, err := keepCopy(ctx, main, dir, name, refs)
 	if err != nil {
@@ -646,6 +650,11 @@ func (s *gitService) CopyCollect(ctx context.Context, req *guestpb.CopyCollectRe
 		}
 		if err != nil {
 			failed = append(failed, fmt.Errorf("copy %q: %w", name, err))
+		}
+	}
+	if len(names) > 0 {
+		if err = s.syncFS(main); err != nil {
+			failed = append(failed, fmt.Errorf("write the kept commits to disk: %w", err))
 		}
 	}
 	if err = errors.Join(failed...); err != nil {

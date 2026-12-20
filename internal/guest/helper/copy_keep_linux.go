@@ -2,8 +2,10 @@ package helper
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -26,18 +28,19 @@ type copyRef struct {
 // checkout already keeps.
 const maxKeptNames = 100
 
-// copyRefs lists every commit the copy at dir holds under a name that the
-// checkout at main may lack: each local branch, a detached HEAD, each ref
-// that points at a commit, a tag's at the commit it names, and each stash
-// entry. What main holds under the same name, and the remote-tracking
-// refs of origin, whose commits origin has, are left out.
+// copyRefs lists every commit the copy at dir holds that neither the
+// checkout at main holds nor origin, as the copy's own remote-tracking refs
+// of origin say: each local branch's, a detached HEAD's, each other ref's
+// that names a commit, a tag's included, and each stash entry's. A ref main
+// has under the same name and object is left out. An unborn branch holds
+// no commit.
 func copyRefs(ctx context.Context, main, dir string) ([]copyRef, error) {
 	if !hasRepo(dir) {
 		return nil, errNoRepo
 	}
 	theirs, err := gitRefs(ctx, main)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read the checkout's refs: %w", err)
 	}
 	mine, err := gitRefs(ctx, dir)
 	if err != nil {
@@ -54,16 +57,17 @@ func copyRefs(ctx context.Context, main, dir string) ([]copyRef, error) {
 			refs = append(refs, copyRef{strings.TrimPrefix(name, "refs/"), r.commit, r.commit, false})
 		}
 	}
-	at, err := ownerGitOutput(ctx, dir, nil, "rev-parse", "--symbolic-full-name", "HEAD")
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(at) == "HEAD" {
+	// symbolic-ref answers 1 for a detached HEAD alone; a branch, born or
+	// not, is among the refs.
+	var exit *exec.ExitError
+	if _, err = ownerGitOutput(ctx, dir, nil, "symbolic-ref", "--quiet", "HEAD"); errors.As(err, &exit) && exit.ExitCode() == 1 {
 		head, headErr := ownerGitOutput(ctx, dir, nil, "rev-parse", "--verify", "HEAD^{commit}")
 		if headErr != nil {
 			return nil, headErr
 		}
 		refs = append(refs, copyRef{"HEAD", "HEAD", strings.TrimSpace(head), false})
+	} else if err != nil {
+		return nil, err
 	}
 	if _, ok := mine["refs/stash"]; ok {
 		stashes, stashErr := stashEntries(ctx, dir)
@@ -73,7 +77,7 @@ func copyRefs(ctx context.Context, main, dir string) ([]copyRef, error) {
 		var held map[string]bool
 		if _, ok = theirs["refs/stash"]; ok {
 			if held, err = stashSet(ctx, main); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("read the checkout's stash: %w", err)
 			}
 		}
 		for i, commit := range stashes {
@@ -82,10 +86,68 @@ func copyRefs(ctx context.Context, main, dir string) ([]copyRef, error) {
 			}
 		}
 	}
+	if refs, err = unheld(ctx, main, dir, refs); err != nil {
+		return nil, err
+	}
 	if len(refs) > maxCopyRefs {
-		return nil, fmt.Errorf("it holds more than %d refs and stash entries the checkout lacks", maxCopyRefs)
+		return nil, fmt.Errorf("it holds more than %d refs and stash entries whose commits neither the checkout nor origin has", maxCopyRefs)
 	}
 	return refs, nil
+}
+
+// unheld is refs without those whose commit origin's remote-tracking refs
+// in the copy at dir reach, and without those the branches of the checkout
+// at main, or the refs it keeps copies' commits in, reach. Each repository
+// is asked once for all of them.
+func unheld(ctx context.Context, main, dir string, refs []copyRef) ([]copyRef, error) {
+	commits := make([]string, len(refs))
+	for i, r := range refs {
+		commits[i] = r.commit
+	}
+	beyondOrigin, err := unreached(ctx, dir, commits, "--remotes=origin")
+	if err != nil {
+		return nil, err
+	}
+	present, err := hasObjects(ctx, main, commits)
+	if err != nil {
+		return nil, fmt.Errorf("read the checkout's objects: %w", err)
+	}
+	beyondMain, err := unreached(ctx, main, slices.DeleteFunc(slices.Clone(commits), func(c string) bool { return !present[c] }), "--branches", "--glob="+keptCopies)
+	if err != nil {
+		return nil, fmt.Errorf("read the checkout's history: %w", err)
+	}
+	return slices.DeleteFunc(refs, func(r copyRef) bool {
+		return !beyondOrigin[r.commit] || present[r.commit] && !beyondMain[r.commit]
+	}), nil
+}
+
+// unreached is every commit of the repository at dir that commits reach
+// and the refs exclude names do not.
+func unreached(ctx context.Context, dir string, commits []string, exclude ...string) (map[string]bool, error) {
+	set := map[string]bool{}
+	if len(commits) == 0 {
+		return set, nil
+	}
+	out, err := ownerGitOutput(ctx, dir, strings.NewReader(strings.Join(commits, "\n")+"\n"), append([]string{"rev-list", "--stdin", "--not"}, exclude...)...)
+	for _, c := range strings.Fields(out) {
+		set[c] = true
+	}
+	return set, err
+}
+
+// hasObjects reports which of ids the repository at dir holds.
+func hasObjects(ctx context.Context, dir string, ids []string) (map[string]bool, error) {
+	set := map[string]bool{}
+	if len(ids) == 0 {
+		return set, nil
+	}
+	out, err := ownerGitOutput(ctx, dir, strings.NewReader(strings.Join(ids, "\n")+"\n"), "cat-file", "--batch-check=%(objectname)")
+	for line := range strings.Lines(out) {
+		if id := strings.TrimSpace(line); !strings.HasSuffix(id, " missing") {
+			set[id] = true
+		}
+	}
+	return set, err
 }
 
 // gitRef is a ref's object and, where that object is or names a commit,
@@ -123,7 +185,7 @@ func gitRefs(ctx context.Context, dir string) (map[string]gitRef, error) {
 
 // stashEntries are the commits of the stash at dir, newest first.
 func stashEntries(ctx context.Context, dir string) ([]string, error) {
-	out, err := ownerGitOutput(ctx, dir, nil, "log", "--walk-reflogs", "--max-count="+strconv.Itoa(maxCopyRefs+1), "--format=%H", "refs/stash", "--")
+	out, err := ownerGitOutput(ctx, dir, nil, "log", "--walk-reflogs", "--format=%H", "refs/stash", "--")
 	if err != nil {
 		return nil, err
 	}
@@ -139,24 +201,35 @@ func stashSet(ctx context.Context, dir string) (map[string]bool, error) {
 	return set, err
 }
 
-// reached reports whether a branch of the checkout at main, or a ref it
-// keeps a copy's commits in, holds commit.
-func reached(ctx context.Context, main, commit string) bool {
-	out, err := ownerGitOutput(ctx, main, nil, "rev-list", "-n1", commit, "--not", "--branches", "--glob="+keptCopies)
-	return err == nil && strings.TrimSpace(out) == ""
-}
-
-// keepCopy gives the checkout at main every commit of refs, of the copy
-// name at dir, that main does not hold yet (keepRef).
+// keepCopy gives the checkout at main the commits refs, of the copy name at
+// dir, name: one fetch puts each where it goes first, and each the fetch
+// could not put there goes where keepRef finds room.
 func keepCopy(ctx context.Context, main, dir, name string, refs []copyRef) ([]*guestpb.KeptBranch, error) {
-	var kept []*guestpb.KeptBranch
-	for _, r := range refs {
-		if reached(ctx, main, r.commit) {
-			continue
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	first, specs := make([]string, len(refs)), make([]string, len(refs))
+	for i, r := range refs {
+		first[i] = keptCopies + name + "/" + r.label
+		if r.branch {
+			first[i] = "refs/heads/" + r.label
 		}
-		to, err := keepRef(ctx, main, dir, name, r)
-		if err != nil {
-			return kept, fmt.Errorf("keep %s: %w", r.label, err)
+		specs[i] = r.src + ":" + first[i]
+	}
+	// What this fetch does not update, as a branch main has checked out,
+	// is fetched alone below.
+	_ = fetchInto(ctx, main, dir, specs...)
+	landed, err := gitRefs(ctx, main)
+	if err != nil {
+		return nil, fmt.Errorf("read the checkout's refs: %w", err)
+	}
+	var kept []*guestpb.KeptBranch
+	for i, r := range refs {
+		to := first[i]
+		if landed[to].commit != r.commit {
+			if to, err = keepRef(ctx, main, dir, name, r); err != nil {
+				return kept, fmt.Errorf("keep %s: %w", r.label, err)
+			}
 		}
 		kept = append(kept, &guestpb.KeptBranch{Branch: r.label, Ref: to, Commit: r.commit})
 	}
@@ -192,18 +265,17 @@ func keepRef(ctx context.Context, main, dir, name string, r copyRef) (string, er
 	return "", fmt.Errorf("the checkout keeps %s and %d more names for other commits", base, maxKeptNames-1)
 }
 
-// fetchInto runs a fetch of refspec from the copy at dir into the checkout
+// fetchInto runs a fetch of refspecs from the copy at dir into the checkout
 // at main, never forced: git rejects an update that is not a fast-forward
 // with a line that names it [rejected].
-func fetchInto(ctx context.Context, main, dir, refspec string) error {
-	return ownerGit(ctx, main, nil, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-gc",
-		"--end-of-options", dir, refspec)
+func fetchInto(ctx context.Context, main, dir string, refspecs ...string) error {
+	return ownerGit(ctx, main, nil, append([]string{"fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-gc",
+		"--end-of-options", dir}, refspecs...)...)
 }
 
 // uncarriedCopies names each copy on key's disk whose work its checkout
-// does not hold: files no commit holds, or a commit copyRefs lists that no
-// branch of the checkout, nor a ref it keeps a copy's commits in, reaches.
-// A copy that cannot be read is named too.
+// does not hold: files no commit holds, or a commit copyRefs lists. A copy
+// that cannot be read is named too.
 func (s *gitService) uncarriedCopies(ctx context.Context, key string) ([]gitengine.UncarriedWork, error) {
 	release, err := s.enterCopies(ctx, key)
 	if err != nil {
@@ -230,13 +302,5 @@ func copyHeld(ctx context.Context, main, dir string) bool {
 		return false
 	}
 	refs, err := copyRefs(ctx, main, dir)
-	if err != nil {
-		return false
-	}
-	for _, r := range refs {
-		if !reached(ctx, main, r.commit) {
-			return false
-		}
-	}
-	return true
+	return err == nil && len(refs) == 0
 }
