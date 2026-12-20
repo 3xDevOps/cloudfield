@@ -35,18 +35,17 @@ type fakeWaker struct {
 	turn         int64
 	inFlight     bool
 	stops        map[int64]string
-	// unbuilt are the sessions with no sandbox, startErr the error their
-	// last start left, and releasedFor what removed their sandbox.
-	unbuilt     map[domain.RunID]bool
-	startErr    string
-	releasedFor string
+	// unbuilt are the sessions with no sandbox, and startErr the error
+	// their last start left.
+	unbuilt  map[domain.RunID]bool
+	startErr string
 }
 
 func (w *fakeWaker) Sandbox(run domain.RunID) protocol.RunSandbox {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.unbuilt[run] {
-		return protocol.RunSandbox{State: protocol.SandboxNone, Error: w.startErr, ReleasedFor: w.releasedFor}
+		return protocol.RunSandbox{State: protocol.SandboxNone, Error: w.startErr}
 	}
 	return protocol.RunSandbox{State: protocol.SandboxAwake}
 }
@@ -970,13 +969,6 @@ func TestAStoredNoticeStartsNoSandbox(t *testing.T) {
 	receipt, rpcErr = h.svc.Send(ctx, a, sendParams(b, "and now"))
 	if want = fmt.Sprintf(stored, "whose sandbox did not start", owner.MemberID, b); rpcErr != nil || receipt.RecipientStatus != want {
 		t.Fatalf("receipt after a failed start = %q, %v; want %q", receipt.RecipientStatus, rpcErr, want)
-	}
-	waker.mu.Lock()
-	waker.startErr, waker.releasedFor = "33.1 GB of 32.0 GB", protocol.ReleasedForDisk
-	waker.mu.Unlock()
-	receipt, rpcErr = h.svc.Send(ctx, a, sendParams(b, "and then"))
-	if want = fmt.Sprintf(stored, "whose sandbox Cloudfield removed at its disk limit", owner.MemberID, b); rpcErr != nil || receipt.RecipientStatus != want {
-		t.Fatalf("receipt after a removal at the disk limit = %q, %v; want %q", receipt.RecipientStatus, rpcErr, want)
 	}
 	if n := waker.count(); n != 1 {
 		t.Fatalf("mail to a session nothing starts woke it: %d wakes", n)

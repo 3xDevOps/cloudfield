@@ -37,7 +37,7 @@ func TestOpsMethodsFitTheirConnectorScope(t *testing.T) {
 		if o.Scope == "" {
 			continue
 		}
-		for _, method := range o.Methods {
+		for _, method := range slices.Concat(o.Methods, o.ConnectorMethods) {
 			if assistantReads[method] && o.Access {
 				continue
 			}

@@ -855,9 +855,7 @@ more**. Then comes its inline answer:
   uncertain keeps its draft.
 - Everything else has one button that opens the session. Where the session
   can resume, **Resume** joins it, or replaces a plain **Open**, since the
-  card's title opens the session; a session removed at its disk limit keeps
-  **Open** beside **Resume**, since a new sandbox can fill the same way. On
-  a phone the two share the row.
+  card's title opens the session. On a phone the two share the row.
 
 Setup notices the board shows, such as letting agents use Docker, sit above
 the cards. While the first read is in flight two skeleton cards show; a failed
@@ -2836,7 +2834,7 @@ they come from the room, which the session's `state` does not cover, so push and
 | `state` `needs-you` after an `account share revoked: ` or `login share revoked: ` stop | owner | the server's reason, with **Open** |
 | `state` `needs-you` with an Enhanced `turn interrupted` or `turn ended: <stop reason>` reason | owner | Turn interrupted · reply to continue / Stopped: the reply reached its token limit · reply to continue, with **Reply** |
 | `state` `needs-you` with `stalled` set ([stalled](../docs/failure-handling.md#stalled)) | owner | Stalled: <the reason without `wait broken: ` or `Stalled: `>. `owed-wake` adds " · reply to continue" and gets **Reply**; `ready-not-queued` ends with what to do and gets **Reply**, a message that can ask the agent to queue the pull request; `message-behind-turn` gets **Open**, because a message would wait behind the same turn (on the session's own page, whose header and Details card have no button for a session-wide **Open**, Chat's composer has **Interrupt** while the turn runs); a rule the dashboard does not know, and any stalled Background session, get **Open** and no instruction of their own. A `wait broken: ` or `Stalled: ` reason that ends with one of those rules' instructions reads as that rule while `stalled` is missing. On the Needs you page a stalled row's action follows the `attention.list` item's `stalled`, or the rule its reason names, as its words do; it is **Open** too when the loaded session is held on a rule a message does not answer, and for a `ready-not-queued` item whose session is not loaded yet (the item does not say whether the session is Background). A row that offers **Open** drops " · reply to continue" from the server's reason, and a reply typed before the row turned so stays in sight with "A message no longer answers what this session needs. Open it instead." and is not sent. A needs-input item that names no stall keeps the action it had before stalls |
-| `state` `needs-you` with a `disk limit: ` reason | owner | Sandbox removed at its disk limit: the server's words after `disk limit: `, with **Open**, which **Resume** replaces on a card; the Needs you page shows both |
+| `state` `needs-you` with a `disk limit: ` reason, which only an older server wrote when it removed a sandbox at its disk limit | owner | the reason as written, with **Open**, which **Resume** replaces where the session can resume |
 | `state` `needs-you`, any other reason: a permission or question not loaded yet | owner | Open the session to see its request, with **Open** |
 | `state` `failed` with `outcome_unseen` (labelled Failed) | owner | Agent reported failure; review the result / the reason: Turn failed: … |
 | `interrupted`, or `failed` without `outcome_unseen`, unopened (labelled Interrupted or Failed) | owner | Ended by a server restart before it finished · open it to see where it stopped / Ended: … before it finished · …, `Ended: failed` for no reason, with **Open** |
@@ -5665,21 +5663,9 @@ the start error; the session header reads **Sandbox did not start** with
 the error, and a board card or row **Agent not running** with `Sandbox did
 not start: <error>`. **Close session** joins it when `ended_before` is set,
 and calls `run.close`, which ends the session again as it had ended. A viewer who may
-not steer sees the error and no buttons. A sandbox removed at its disk limit
-(`released_for` `disk`) is instead the row **Sandbox removed at its disk
-limit** in the needs-you colour, with the server's words after `disk limit: `
-and **Resume**, never named Retry. Opened, it says how much the sandbox
-held, that the work was saved, naming the branch when no branch is
-unpublished, what went with the sandbox, and that messages wait for a
-person; a viewer who may not steer reads that a member who may steer can
-resume it. The header reads **Sandbox removed at its disk limit**, followed
-by the server's words, and Details' Sandbox row "Removed at its disk
-limit"; on a phone, whose Details sheet covers the header, the sheet's
-Needs you card carries **Resume**
-([Disk limit per session](../docs/failure-handling.md#disk-limit-per-session)). Its
-message box reads `Message the agent - sending resumes the session`, and
-nothing typed into it or into the terminal starts a sandbox: only a
-person's Resume does, which **Resume and send** is. An open session with no sandbox
+not steer sees the error and no buttons. A session an older server parked
+at its disk limit, with a `disk limit: ` reason, is an open session with no
+sandbox like any other. An open session with no sandbox
 and no error reads **No sandbox since <time>** in the header, from
 `released_at`; above a Standard session's terminal, where no message box
 is, it is the row **No sandbox since <time>**, followed by "· type to start
@@ -5689,9 +5675,10 @@ the terminal's toolbar names the sandbox alone, with no controller or
 **Take control**, as it does while one starts. While there is no sandbox the Enhanced failure
 row is hidden, and a Standard session's agent row offers neither **Resume**
 nor **Start a new conversation**: the header's **Resume** builds the
-sandbox. When any `publish_refusals` entry is `kept`, the disk-limit row
-and the phone's Details sheet omit their **Resume**, and the terminal
-omits the **No sandbox since** row.
+sandbox. On a phone, whose Details sheet covers the header, the sheet's
+Needs you card carries **Resume** where it has no action of its own. When
+any `publish_refusals` entry is `kept`, the phone's Details sheet omits its
+**Resume**, and the terminal omits the **No sandbox since** row.
 
 An ended session the viewer can resume keeps its message box in Chat, in
 both modes. With the box empty its **Send** is disabled, since the header
@@ -5725,8 +5712,7 @@ new one on its branch." After a failed start an empty box shows its
 disabled **Send** instead, and the row's and the header's **Retry** start
 one. Typing in the box starts the sandbox through `run.wake`,
 once each time the session lost it (`released_at`), except while the
-session is paused, after a start that failed, while one is under way, and
-for a sandbox removed, or being removed, at its disk limit.
+session is paused, after a start that failed, or while one is under way.
 
 A message the server holds with a `cause` reads **Waits for the sandbox**,
 **Waits for the agent** or **Waits for a conversation**. Its author gets
@@ -7582,10 +7568,17 @@ and applies again once there is room. Sections (`details.tsx`):
   alike: the answer does not say which line is which), Sandbox size (the
   session's `sandbox.disk` while the sandbox is awake or asleep: the size
   against its limit, in the needs-you colour with a warning icon from 80
-  percent of it, then each part on its own line, largest first, then when it
-  was measured on a muted line; over the limit, a line says "Started <size>
-  over its limit. Cloudfield removes it only if it grows." when it has an
-  allowance, and otherwise that it goes at its next sleep or once it grows.
+  percent of it and in the failed colour with an alert icon at
+  `bound_bytes`, which the server sends only where the sandbox's writes
+  fail. Under it, at `bound_bytes`, a line in the text colour says "Writes
+  fail with "No space left on device" until files are deleted. The session
+  keeps running.", the quoted error never broken across lines; short of it,
+  with `bound_bytes` set, a muted line says "Started over its limit and may
+  keep that size: writes fail once it grows." for a sandbox over its limit
+  with an allowance, or from 80 percent "At the limit, writes fail until
+  files are deleted." Then each part on its own line, largest first, then
+  saved memory and the checkout base, each with a muted "not counted" kept
+  on its size's line, then when it was measured on a muted line.
   Every size of the disk limit, here, in Storage and in the Activity line,
   is in GB to one decimal, as the server writes them), Archived, and **Last
   reason**, the server's `run.reason`, so a parked error or stall detail the
@@ -7955,8 +7948,9 @@ in **Needs you**.
   whether it was delivered.
   `run.sleep` rows that carry a `sandbox` block read it: "Closing: saving
   work" while the session's end runs, "Sandbox removed" once it is done,
-  "Starting sandbox" with its step, "Sandbox removed at its disk limit"
-  with the reason, or "Sandbox did not start" with the error. A `run.sleep`
+  "Starting sandbox" with its step, "Sandbox did not start" with the error,
+  or, in an older server's event, "Sandbox removed at its disk limit" with
+  the size it reached. A `run.sleep`
   with `reread: true` carries only a new measure of the sandbox's size: it
   patches the session and is left out of the feed, and with **Show** set to
   Sleep it reads "Sandbox measured" with the size. `run.retention`, which servers before this release sent, also sets

@@ -224,7 +224,7 @@ func TestAnOrdinaryWriteMakesNoCarryStatement(t *testing.T) {
 	}
 	hideCarryTables(t, db)
 	for name, scope := range map[string]*carryScope{"as written": db.scope, "as read at open": opened} {
-		d := &DB{db: db.db, launch: db.launch, scope: scope}
+		d := &DB{db: db.db, launch: db.launch, scope: scope, stmts: newStatements()}
 		run := mustCreateRun(t, d, ws.ID, bo.ID, domain.RunRunning)
 		sub := childOf(t, d, run, bo.ID, "ordinary-child-"+name)
 		if _, err = d.UpdateRunStatus(ctx, run.ID, domain.RunNeedsAttention, "blocked: a reason", "", nil, nil); err != nil {

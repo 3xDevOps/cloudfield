@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -74,13 +75,21 @@ func Monitor(args []string) error {
 			served <- home.Serve(listener, *l.Home, home.Reserve{Dir: dir, MinFree: l.MinFreeDisk}, filepath.Join(dir, homeLocksFile))
 		}()
 	}
-	return runHypervisor(l.Args, ambient, served, flush)
+	// Save the invocation before starting the child: if the monitor is
+	// killed, only systemd can report what happened. Diagnostics are best
+	// effort and never change how the monitor exits.
+	out, err := os.OpenFile(filepath.Join(dir, monitorExit), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err == nil {
+		defer func() { _ = out.Close() }()
+		_, _ = fmt.Fprintln(out, os.Getenv("INVOCATION_ID"))
+	}
+	return runHypervisor(l.Args, ambient, served, flush, out)
 }
 
 // runHypervisor runs Cloud Hypervisor, with ambient as its capabilities,
 // and exits as it does. The unit's stop signals every process in it, so the
 // monitor only waits for its child.
-func runHypervisor(args []string, ambient []uintptr, served <-chan error, flush func()) error {
+func runHypervisor(args []string, ambient []uintptr, served <-chan error, flush func(), out *os.File) error {
 	signal.Notify(make(chan os.Signal, 1), unix.SIGTERM, unix.SIGINT, unix.SIGHUP)
 	cmd := exec.Command(cloudHypervisor, args...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
@@ -90,14 +99,21 @@ func runHypervisor(args []string, ambient []uintptr, served <-chan error, flush 
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
+	finished := func(service bool) {
+		flush()
+		if out != nil && cmd.ProcessState != nil {
+			status := cmd.ProcessState.Sys().(syscall.WaitStatus)
+			_ = json.NewEncoder(out).Encode(hypervisorExit{Code: status.ExitStatus(), Signal: int(status.Signal()), FileService: service})
+		}
+	}
 	select {
 	case err := <-served:
 		_ = cmd.Process.Kill()
 		<-exited
-		flush()
+		finished(true)
 		return fmt.Errorf("vm monitor: the file service stopped: %w", err)
 	case err := <-exited:
-		flush()
+		finished(false)
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {

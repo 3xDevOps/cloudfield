@@ -453,14 +453,15 @@ var outsidePaths = func() map[string][]string {
 		run = `account_login account_login_name auto_allow.client auto_allow.from auto_allow.set_at auto_allow.set_by
 			auto_allow.source auto_allow_lost_by auto_allow_off base_branch base_commit base_source branch cause
 			checkout_refused.error checkout_refused.reported checkout_refused.since child_purpose children
-			conversation_error effort fallback_account_member_ids[] harness last_commit linear_issue linear_issue_url liveness.connected_at
+			conversation_error effort fallback_account_member_ids[] harness last_commit last_interruption.at
+			last_interruption.console_until last_interruption.evidence last_interruption.reason linear_issue linear_issue_url liveness.connected_at
 			liveness.last_progress_at liveness.phase liveness.transport mode model model_error pending_inputs[].for
 			pending_inputs[].id pending_inputs[].kind pending_inputs[].session_id pending_inputs[].title permission
 			publish_refusals[].branch publish_refusals[].command publish_refusals[].error publish_refusals[].head
 			publish_refusals[].note publish_refusals[].outcome publish_refusals[].retry_reason reason refused_model
 			repos[].base_branch repos[].branch repos[].name repos[].path repos[].working_branch repos[].workspace_id review
 			sandbox.disk.measured_at sandbox.ended_before sandbox.error sandbox.instance sandbox.released_at
-			sandbox.released_for sandbox.retry_at sandbox.state sandbox.step stalled start_pr.base_branch start_pr.head_branch
+			sandbox.retry_at sandbox.state sandbox.step stalled start_pr.base_branch start_pr.head_branch
 			start_pr.head_repository start_pr.number start_pr.repository start_pr.title state subsessions.next_before
 			switching task title turn_started_at via working_branch wait.detail wait.error wait.kind wait_conditions[].created_at
 			wait_conditions[].delivered_at wait_conditions[].detail wait_conditions[].ended_by_member_id
@@ -485,7 +486,7 @@ var outsidePaths = func() map[string][]string {
 			question.options[].pictures[].digest question.options[].pictures[].packet_id
 			question.options[].pictures[].revision question.options[].pictures[].viewport question.pick question.recommends
 			question.pictures_requested.at question.state
-			question.urgency reason released_for request.id request.kind request.options[].id request.options[].kind
+			question.urgency reason request.id request.kind request.options[].id request.options[].kind
 			request.options[].label request.schema request.title request.tool_kind request.url stalled title
 			hold.error`
 		message = `agent_delivery anchor.kind anchor.path attachments[] behind_turn_since cause correlation_id

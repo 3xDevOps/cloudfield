@@ -1792,3 +1792,77 @@ func TestAnExpiredWatchsQueuedNoticeLeavesTheDigest(t *testing.T) {
 		t.Fatalf("push of an expired watch's notice = %+v, want dropped from the digest", d)
 	}
 }
+
+// A watched success that waits for a subsession opened after it reads so,
+// live and once completed, and its finish is not announced again.
+func TestAWatchedSuccessReadsAsWaitingForItsSubsession(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	lead := h.run(h.bob, "Lead")
+	w := h.watch(h.ada, runTarget(lead)).Watch
+	if _, err := h.db.FinishRunReported(h.ctx, lead.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatalf("FinishRunReported: %v", err)
+	}
+	h.publish(lead.ID, events.RunStatusPayload{To: domain.RunNeedsAttention, Activity: domain.ActivityFinished})
+	h.eventually("the finish announced", func() bool { return len(h.notices(w.ID)) == 1 })
+	fired := h.watchState(w.ID).Fired[protocol.WatchFinished]
+	if _, _, err := h.db.ReserveChild(h.ctx, &domain.ChildReservation{ParentRunID: lead.ID, RootRunID: lead.ID, TreeKey: string(lead.ID),
+		WorkspaceID: h.ws.ID, OwnerID: h.bob.ID, AccountID: h.bob.ID, Harness: "codex", Mode: domain.LaunchACP, Purpose: "review",
+		Task: "review", IdempotencyKey: "k1", RequestHash: "h1"}); err != nil {
+		t.Fatalf("ReserveChild: %v", err)
+	}
+	summary := func() string {
+		var observed protocol.WatchObserved
+		_ = json.Unmarshal(h.watchState(w.ID).Observed, &observed)
+		return observed.Summary
+	}
+	const waiting = "Reported success; waiting for 1 open subsession"
+	h.publish(lead.ID, events.RunChildrenPayload{OpenSubsessions: 1})
+	h.eventually("the live success read as waiting", func() bool { return summary() == waiting })
+	if _, err := h.db.FinishRunReported(h.ctx, lead.ID, domain.RunCompleted, domain.ReportedSuccessReason, "", nil, nil); err != nil {
+		t.Fatalf("FinishRunReported: %v", err)
+	}
+	h.publish(lead.ID, events.RunStatusPayload{From: domain.RunNeedsAttention, To: domain.RunCompleted, Reason: domain.ReportedSuccessReason})
+	h.eventually("the completion read", func() bool {
+		var observed protocol.WatchObserved
+		_ = json.Unmarshal(h.watchState(w.ID).Observed, &observed)
+		return observed.RunStatus == string(domain.RunCompleted)
+	})
+	if got := summary(); got != waiting {
+		t.Fatalf("summary of the completed success = %q, want %q", got, waiting)
+	}
+	if got := h.watchState(w.ID).Fired[protocol.WatchFinished]; got != fired {
+		t.Fatalf("finished key = %q, want the one fired, %q", got, fired)
+	}
+	if n := len(h.notices(w.ID)); n != 1 {
+		t.Fatalf("notices = %d, want the one finish", n)
+	}
+}
+
+// A finished notice held for quiet hours is dropped from the digest when
+// the success waits for a subsession opened since.
+func TestAHeldFinishIsDroppedWhileTheSuccessWaitsForASubsession(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	h.quiet(h.ada)
+	lead := h.run(h.bob, "Lead")
+	w := h.watch(h.ada, runTarget(lead)).Watch
+	if _, err := h.db.FinishRunReported(h.ctx, lead.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatalf("FinishRunReported: %v", err)
+	}
+	h.publish(lead.ID, events.RunStatusPayload{To: domain.RunNeedsAttention, Activity: domain.ActivityFinished})
+	h.eventually("the finish held", func() bool { return h.pushStatus(w.ID) == protocol.WatchStatusHeldQuiet })
+	if _, _, err := h.db.ReserveChild(h.ctx, &domain.ChildReservation{ParentRunID: lead.ID, RootRunID: lead.ID, TreeKey: string(lead.ID),
+		WorkspaceID: h.ws.ID, OwnerID: h.bob.ID, AccountID: h.bob.ID, Harness: "codex", Mode: domain.LaunchACP, Purpose: "review",
+		Task: "review", IdempotencyKey: "k1", RequestHash: "h1"}); err != nil {
+		t.Fatalf("ReserveChild: %v", err)
+	}
+	h.digest(h.ada.ID)
+	if d := pushOf(h.notices(w.ID)[0]); d.Status != protocol.WatchStatusCleared || d.Detail != "Resolved before the digest was sent" {
+		t.Fatalf("push of the finish = %+v, want dropped while the success waits", d)
+	}
+	if n := phone.received.Load(); n != 0 {
+		t.Fatalf("device received %d pushes, want none", n)
+	}
+}

@@ -39,6 +39,7 @@ const (
 	consolePipe   = "console.pipe"
 	eventsFile    = "events.json"
 	monitorLog    = "monitor.log"
+	monitorExit   = "monitor.exit"
 	// homeLocksFile is the file service's "1" while the VM holds a home
 	// file lock, "0" while it holds none.
 	homeLocksFile = "home-locks"
@@ -101,6 +102,11 @@ type record struct {
 	// Net is the VM's network index, or offline.
 	Net    int  `json:"net"`
 	Egress bool `json:"egress,omitempty"`
+	// HelperEnv is, per run of a helper beside the VM's session, the
+	// environment of that helper's main process, which every later process
+	// of the helper gets over Env: what the record of a VM of the helper's
+	// own would hold as Env.
+	HelperEnv map[string][]string `json:"helper_env,omitempty"`
 	// UnitID is the uid and gid the VM's unit runs as, its own among the
 	// VMs in the data directory; zero until its first launch by a server
 	// that gives one.
@@ -132,6 +138,10 @@ type record struct {
 	// restore resumed the saved state, which matches the disks only while
 	// none of those times has moved; unset until a restore resumes it.
 	Resumed map[string]int64 `json:"resumed,omitempty"`
+	// Helpers means a boot of the VM ran helpers beside its session. Every
+	// later boot does too, whatever Config.Helpers says by then: the VM's
+	// disks may hold helpers, which only such a guest places again and ends.
+	Helpers bool `json:"helpers,omitempty"`
 	// Frozen means Pause froze the session's processes, which stay frozen
 	// through a save and restore until Resume or the next boot.
 	Frozen bool `json:"frozen,omitempty"`
@@ -157,6 +167,8 @@ type record struct {
 	Exited   bool      `json:"exited,omitempty"`
 	ExitCode int       `json:"exit_code,omitempty"`
 	ExitedAt time.Time `json:"exited_at,omitzero"`
+	// Lost distinguishes a VM that vanished from a Main that exited 255.
+	Lost bool `json:"lost,omitempty"`
 }
 
 // session reports whether the VM runs a session: its kind says so. A

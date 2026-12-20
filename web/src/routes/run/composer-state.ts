@@ -133,10 +133,20 @@ export const pillHint: Record<Pill, string> = {
   ask: 'Asks a side question. The agent keeps working, and the question stays out of its conversation.',
 }
 
-/** Where Resume starts a session's new sandbox from when the server keeps a checkout parked for it, or undefined. */
-function parkedStart(parks?: RunParks): string | undefined {
+export const fromParked = 'from the parked checkout'
+export const fromReadable = 'from the images the server could read'
+export const fromBranch = 'from the session\'s branch'
+
+/**
+ * Where Resume starts a session's new sandbox from when the server keeps a checkout parked for it, or undefined. Each
+ * checkout comes back from an image the server could read, whatever other image of it the server could not, and a
+ * checkout with no such image starts from the session's branch.
+ */
+export function parkedStart(parks?: RunParks): typeof fromParked | typeof fromReadable | typeof fromBranch | undefined {
   if (!parks?.parked.length) return undefined
-  return parks.parked.some((p) => !p.readable) ? 'from the session\'s branch' : 'from the parked checkout'
+  const readable = new Set(parks.parked.filter((p) => p.readable).map((p) => p.checkout))
+  if (!readable.size) return fromBranch
+  return parks.parked.every((p) => readable.has(p.checkout)) ? fromParked : fromReadable
 }
 
 /**

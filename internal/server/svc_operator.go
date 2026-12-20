@@ -97,6 +97,9 @@ func (s *operatorService) Start(ctx context.Context) error {
 	mux.HandleFunc("POST /v1/sessions/{run}/release", s.releaseSession)
 	mux.HandleFunc("GET /v1/sessions/holds", s.listHolds)
 	mux.HandleFunc("POST /v1/sessions/{run}/pause-unattended", s.pauseUnattended)
+	if s.d.Config.OperatorMembership {
+		mux.HandleFunc("POST /v1/membership", s.membership)
+	}
 	lifetime, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	s.http = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return lifetime }}

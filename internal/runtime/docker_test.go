@@ -88,6 +88,20 @@ func dockerWaitInspectResponse() container.InspectResponse {
 	}
 }
 
+func TestDockerExitCodeAloneDoesNotProveOOM(t *testing.T) {
+	for _, oom := range []bool{false, true} {
+		d := &Docker{waitClient: fakeDockerWaitClient{
+			inspect: func(context.Context, string) (container.InspectResponse, error) {
+				return container.InspectResponse{State: &container.State{Status: container.StateExited, ExitCode: 137, OOMKilled: oom}}, nil
+			},
+		}}
+		f, err := d.SandboxFailure(t.Context(), "session", 137)
+		if err != nil || !strings.Contains(f.Reason, "137") || strings.Contains(f.Reason, "out-of-memory") != oom || strings.Contains(f.Reason, "unknown") == oom {
+			t.Fatalf("with OOMKilled=%t: %q, %v", oom, f.Reason, err)
+		}
+	}
+}
+
 func TestDockerWaitNormalizesInspectNotFound(t *testing.T) {
 	dockerErr := errors.Join(errors.New("inspect request failed"), cerrdefs.ErrNotFound)
 	d := &Docker{waitClient: fakeDockerWaitClient{

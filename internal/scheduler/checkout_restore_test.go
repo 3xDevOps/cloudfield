@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // The scheduler reads a session's saved checkout images through its
@@ -28,7 +29,7 @@ func parkedSession(t *testing.T, extras int) (*Scheduler, *parkRuntime, domain.R
 	t.Helper()
 	ctx := t.Context()
 	data := t.TempDir()
-	db, err := store.OpenDurable(filepath.Join(data, "server.db"))
+	db, err := storetest.OpenDurable(filepath.Join(data, "server.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

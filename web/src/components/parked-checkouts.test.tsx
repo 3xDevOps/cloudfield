@@ -54,6 +54,9 @@ function Box({ id = 'run_1' }: { id?: string }) {
 
 const said = () => screen.getByRole('status').textContent?.replace(/\s+/g, ' ') ?? ''
 
+/** The one image's row that carries `label`. */
+const row = (label: string) => screen.getByText(label).closest('div')!
+
 describe('ParkedCheckouts', () => {
   afterEach(() => {
     cleanup()
@@ -89,6 +92,7 @@ describe('ParkedCheckouts', () => {
     expect(said()).toContain('Resume starts a new sandbox from the parked checkout. Export downloads the raw disk image as it is. Discard deletes it and any work saved only there.')
     expect(said()).toContain('Only you, the session owner, can see or use this. The server keeps it until you discard it, a resumed sandbox\'s work is saved, or the session is deleted.')
     expect(said()).not.toContain(';')
+    expect(screen.queryByText('Resume uses this image')).toBeNull()
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(expect.arrayContaining(['Export', 'Discard…']))
     expect(screen.getByTestId('state').textContent).toBe('No sandbox')
     expect(screen.getByTestId('hint').textContent).toBe('The session has no sandbox. Resume starts a new one from the parked checkout.')
@@ -101,12 +105,74 @@ describe('ParkedCheckouts', () => {
     show({ parked: [{ ...parked, readable: false }] })
     fireEvent.click(await screen.findByRole('button', { name: /Checkout parked/ }))
     expect(said()).toContain('The server could not read this image.')
-    expect(said()).toContain('Resume starts a new sandbox from the session\'s branch, without an image the server could not read.')
+    expect(screen.queryByText('Unreadable, export only')).toBeNull()
+    expect(said()).toContain('Resume starts a new sandbox from the session\'s branch, without an image the server could not read. Export downloads')
+    expect(said()).toContain('Only you, the session owner, can see or use this. The server keeps an image it could not read until you discard it or delete the session.')
+    expect(said()).not.toContain('work is saved')
+    expect(said()).not.toContain('Saving the resumed')
     expect(screen.getByRole('button', { name: 'Export' })).toBeDefined()
     expect(screen.getByRole('button', { name: 'Discard…' })).toBeDefined()
     expect(screen.getByTestId('hint').textContent).toBe('The session has no sandbox. Resume starts a new one from the session\'s branch.')
     expect(screen.getByTestId('ended').textContent).toBe('This session has finished. Resume starts a new sandbox from the session\'s branch; running processes and installed packages do not come back.')
     expect(screen.getByTestId('terminal').textContent).toContain('Resume starts a new one from the session\'s branch.')
+  })
+
+  it('says a later image the server could read is what Resume restores and what a save removes, beside one it could not read', async () => {
+    const older = { ...parked, readable: false }
+    const newer = { ...parked, manifest: 'c5'.repeat(32), sha256: '6f'.repeat(32) }
+    show({ parked: [older, newer] })
+    // Two images of one checkout are one parked checkout, and every line that says where Resume starts agrees.
+    fireEvent.click(await screen.findByRole('button', { name: /Checkout parked.*2 images, 6\.0 GB kept on the server/ }))
+    expect(screen.getByTestId('hint').textContent).toBe('The session has no sandbox. Resume starts a new one from the parked checkout.')
+    expect(screen.getByTestId('ended').textContent).toBe('This session has finished. Resume starts a new sandbox from the parked checkout; running processes and installed packages do not come back.')
+    expect(screen.getByTestId('terminal').textContent).toContain('Resume starts a new one from the parked checkout.')
+    fireEvent.click(screen.getByRole('button', { name: 'Discard…' }))
+    expect(screen.getByRole('alertdialog').textContent).toContain('Discard the parked checkout?')
+    expect(screen.getByRole('alertdialog').textContent).toContain('This deletes the 2 disk images, 6.0 GB in all,')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    // Each row says what Resume does with its own image, so nobody has to work out which of the two it restores.
+    expect(within(row('Resume uses this image')).getByTitle(newer.sha256)).toBeDefined()
+    expect(within(row('Unreadable, export only')).getByTitle(older.sha256)).toBeDefined()
+    for (const label of ['Resume uses this image', 'Unreadable, export only']) {
+      expect(row(label).textContent).toContain('The server parked the whole checkout as a 3.0 GB disk image 20 minutes ago.')
+      expect(row(label).textContent).toContain('To check an export: 3,221,225,472 bytes, SHA-256')
+      expect(within(row(label)).getByRole('button', { name: 'Export' })).toBeDefined()
+      expect(within(row(label)).getByRole('button', { name: 'Copy SHA-256' })).toBeDefined()
+    }
+    // One checkout needs no name on its rows, and the reason both images share is said once.
+    expect(said()).not.toContain('session repository')
+    expect(said()).not.toContain('The server could not read this image.')
+    expect(said().split(parked.reason)).toHaveLength(2)
+    expect(said()).toContain('Resume starts a new sandbox from the image labelled for it. Export downloads')
+    expect(said()).toContain('The server keeps an image it could not read until you discard it or delete the session. Saving the resumed sandbox\'s work removes the image Resume uses.')
+    expect(said()).not.toContain('work is saved, or')
+    expect(said()).not.toContain(';')
+  })
+
+  it('keeps each image\'s own reason on its row when the reasons differ', async () => {
+    const older = { ...parked, readable: false, reason: 'The server could not read this sandbox\'s Git work: the checkout disk did not mount.' }
+    const newer = { ...parked, manifest: 'c5'.repeat(32), sha256: '6f'.repeat(32) }
+    show({ parked: [older, newer] })
+    fireEvent.click(await screen.findByRole('button', { name: /Checkout parked/ }))
+    expect(row('Unreadable, export only').textContent).toContain(older.reason)
+    expect(row('Unreadable, export only').textContent).not.toContain(newer.reason)
+    expect(row('Resume uses this image').textContent).toContain(newer.reason)
+    expect(row('Resume uses this image').textContent).not.toContain(older.reason)
+  })
+
+  it('says which checkouts Resume takes from the branch when the server could read only some', async () => {
+    const docs = { ...parked, checkout: 'run_1-docs', repo: 'docs', manifest: 'b4'.repeat(32), readable: false }
+    const site = { ...parked, checkout: 'run_1-site', repo: 'site', manifest: 'd6'.repeat(32) }
+    show({ parked: [parked, docs, site] })
+    fireEvent.click(await screen.findByRole('button', { name: /3 checkouts parked.*9\.0 GB kept on the server/ }))
+    expect(screen.getByTestId('hint').textContent).toBe('The session has no sandbox. Resume starts a new one from the images the server could read.')
+    expect(screen.getByTestId('ended').textContent).toBe('This session has finished. Resume starts a new sandbox from the images the server could read; running processes and installed packages do not come back.')
+    expect(said()).toContain('Resume starts a new sandbox from the images the server could read, and from the session\'s branch for a checkout it could not read. Export downloads')
+    expect(said()).toContain('The server keeps an image it could not read until you discard it or delete the session. Saving the resumed sandbox\'s work removes the images Resume uses.')
+    expect(screen.getAllByText('Resume uses this image')).toHaveLength(2)
+    expect(row('Unreadable, export only').textContent).toContain('docs: Unreadable, export only')
+    // Three rows with one reason say it once, above them.
+    expect(said().split(parked.reason)).toHaveLength(2)
   })
 
   it('discards exactly the images it showed, after asking, and reads the server again', async () => {
@@ -167,6 +233,30 @@ describe('ParkedCheckouts', () => {
     Object.defineProperty(frame, 'contentDocument', { value: { body: { textContent: '{"error":{"message":"run.parks: only the member who owns session run_1 may"}}' } } })
     fireEvent.load(frame)
     expect((await screen.findByRole('alert')).textContent).toBe('Export failed: run.parks: only the member who owns session run_1 may')
+    submit.mockRestore()
+    window.sessionStorage.removeItem('aether.token')
+  })
+
+  it('keeps a row with its own image when one checkout has two images and one of them goes', async () => {
+    window.sessionStorage.setItem('aether.token', 'test-token')
+    const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {})
+    const older = { ...parked, readable: false }
+    const newer = { ...parked, manifest: 'c5'.repeat(32), sha256: '6f'.repeat(32) }
+    show({ parked: [older, newer] })
+    fireEvent.click(await screen.findByRole('button', { name: /Checkout parked/ }))
+    // Without a clipboard, Copy shows the whole digest of its own row.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Copy SHA-256' })[1]!)
+    await waitFor(() => expect(screen.getByTitle(newer.sha256).className).not.toContain('truncate'))
+    expect(screen.getByTitle(older.sha256).className).toContain('truncate')
+    // A refused export reads the server again, which now keeps the newer image alone.
+    vi.mocked(api.runParks).mockResolvedValue({ parked: [newer] })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Export' })[0]!)
+    const frame = document.querySelector<HTMLIFrameElement>('iframe[name="park-export"]')!
+    Object.defineProperty(frame, 'contentWindow', { value: { location: { href: 'http://localhost/api/runs/run_1/parks' } } })
+    Object.defineProperty(frame, 'contentDocument', { value: { body: { textContent: '{"error":{"message":"run.parks: no such parked checkout"}}' } } })
+    fireEvent.load(frame)
+    await waitFor(() => expect(screen.queryByTitle(older.sha256)).toBeNull())
+    expect(screen.getByTitle(newer.sha256).className).not.toContain('truncate')
     submit.mockRestore()
     window.sessionStorage.removeItem('aether.token')
   })

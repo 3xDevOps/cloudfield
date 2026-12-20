@@ -15,6 +15,7 @@ export function RequestCard({
   meta,
   tone = 'needs-you',
   badge,
+  lineage,
   description,
   timeBar,
   footer,
@@ -24,6 +25,8 @@ export function RequestCard({
 }: Omit<React.ComponentProps<'div'>, 'title'> & {
   title: React.ReactNode
   avatar?: React.ReactNode
+  /** Server-written, under the title: kept out of the description, which holds the agent's own words. */
+  lineage?: React.ReactNode
   source?: React.ReactNode
   meta?: React.ReactNode
   tone?: Tone
@@ -36,14 +39,16 @@ export function RequestCard({
 }) {
   const titleID = useId()
   const descriptionID = useId()
+  const lineageID = useId()
   const centered = avatar && source === undefined
+  const describedBy = [lineage && lineageID, description && descriptionID].filter(Boolean).join(' ')
   return (
     <div
       data-slot="request-card"
       role="group"
       tabIndex={-1}
       aria-labelledby={props['aria-label'] ? undefined : titleID}
-      aria-describedby={description ? descriptionID : undefined}
+      aria-describedby={describedBy || undefined}
       className={cn(
         'group/request @container flex flex-col overflow-clip rounded-card bg-canvas text-ui text-text outline-none',
         tone === 'needs-you' ? requestLift : 'shadow-card',
@@ -58,6 +63,7 @@ export function RequestCard({
           {avatar && <span className="flex size-8 shrink-0 items-center justify-center [&>[data-slot=icon-tile]]:size-8">{avatar}</span>}
           <div className={cn('min-w-0 flex-1', centered && 'pt-1.5')}>
             <p id={titleID} className="font-medium break-words">{title}</p>
+            {lineage && <div id={lineageID}>{lineage}</div>}
             {source !== undefined && (
               <p className="flex min-w-0 items-center gap-1.5 text-ui-sm text-icon-faint [&_svg]:size-3.5 [&_svg]:shrink-0">{source}</p>
             )}

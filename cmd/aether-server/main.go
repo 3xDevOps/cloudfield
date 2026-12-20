@@ -367,6 +367,7 @@ type serveOptions struct {
 	config               map[string]string
 	dataDir              *string
 	operatorFile         *string
+	operatorMembership   *bool
 	durableCommits       *bool
 	addr                 *string
 	webPort              *int
@@ -376,6 +377,7 @@ type serveOptions struct {
 	tailnetSignIn        *bool
 	edgeURL              *edgeURLValue
 	edgeReviewer         *bool
+	provisioningFile     *string
 	assistantSandbox     *bool
 	assistantWake        *bool
 	assistantAccess      *bool
@@ -386,9 +388,13 @@ type serveOptions struct {
 	assistantMemory      *bool
 	assistantScreens     *bool
 	carryGitWork         *bool
+	lifecycleSocket      *string
+	sleepAfter           *time.Duration
 	agentUpdate          *bool
 	gitView              *bool
 	limitNotices         *bool
+	sharedHelpers        *bool
+	helpersPerVM         *int
 	sleepWaiting         *bool
 	stallThreshold       *time.Duration
 	firstEventGrace      *time.Duration
@@ -418,6 +424,7 @@ type serveOptions struct {
 func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o := &serveOptions{}
 	o.operatorFile = fs.String("operator-file", "", "root-owned JSON file with operator limits and compute policy")
+	o.operatorMembership = fs.Bool("operator-membership", false, "answer POST /v1/membership on operator.sock with one account's role and revision; needs -operator-file")
 	o.dataDir = fs.String("data-dir", server.DefaultDataDir, "server data directory")
 	o.durableCommits = fs.Bool("durable-commits", false, "sync database commits and session history to disk before acknowledging them")
 	o.addr = fs.String("addr", server.DefaultAddr, "SSH listen address")
@@ -442,6 +449,9 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.edgeReviewer = fs.Bool("edge-reviewer", false,
 		"let a connector authorized by the edge's reviewer account, for an app directory's review, act as the member an admin binds it to "+
 			"with cloudfield member link --reviewer; changed only on this host")
+	o.provisioningFile = fs.String("provisioning-file", "",
+		"provisioning file of a server a program made: the server takes its first owner from the signed owner statement in it, "+
+			"and has no claim codes (empty = off; docs/edge.md)")
 	o.assistantSandbox = fs.Bool("assistant-sandbox", false, "run every Assistant turn in its sandbox")
 	o.assistantWake = fs.Bool("assistant-wake", false,
 		"let each member's Assistant look at their sessions' needs while they are away and prepare picks (needs assistant-sandbox)")
@@ -458,12 +468,20 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)")
 	o.assistantScreens = fs.Bool("assistant-screens", false,
 		"let the Assistant recommend, order questions and offer buttons that open a place (aether_present's recommend, order and open kinds), and announce them to clients; takes effect only while -assistant-memory is on (default off)")
+	o.lifecycleSocket = fs.String("lifecycle-socket", "",
+		"unix socket for a supervisor on this machine: it answers whether the server is ready and whether anything uses it, "+
+			"and stops the server once nothing has for -controller-sleep-after (empty = no socket, the server never stops by itself)")
+	o.sleepAfter = fs.Duration("controller-sleep-after", server.DefaultSleepAfter,
+		"how long nothing must have used the server before -lifecycle-socket lets it stop")
 	o.carryGitWork = fs.Bool("carry-git-work", false,
 		"when a sandbox is removed, copy its checkout's stashes, local tags, notes, other refs, linked worktree heads and the heads of an unfinished merge or rebase to the session's private archive, and put them back in its next sandbox, instead of keeping the checkout for them (default off)")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
 	o.limitNotices = fs.Bool("limit-notices", false,
 		"tell a session's agent when the session runs into a limit, such as a process killed for memory, and answer cloudfield-internal size")
+	o.sharedHelpers = fs.Bool("shared-helpers", false,
+		"run a subsession beside its session, in the session's VM, where the two may share one; a server restart interrupts a subsession that runs this way; off gives every subsession a VM of its own")
+	o.helpersPerVM = fs.Int("helpers-per-vm", 4, "with shared-helpers, how many subsessions one session's VM holds beside the session, from 1 to 64")
 	o.stallThreshold = fs.Duration("stall-threshold", 0,
 		"how long a session may go with no output and no file changes before it parks needs-attention (0 = 10m)")
 	o.firstEventGrace = fs.Duration("first-event-grace", 0,
@@ -498,8 +516,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	fs.Var(o.runPids, "run-pids", "process ceiling per session/member environment (0 = automatic 4096)")
 	o.usageMetrics = fs.Bool("usage-metrics", false, "record session usage and serve team totals on usage.sock in the data directory")
 	o.runDisk = fs.Int64("run-disk", 0,
-		"disk ceiling in bytes per session sandbox, saved memory included: at it the work is committed to the session's branch and the sandbox removed, "+
-			"and the session stays open for a person to resume, or a Background session ends (0 = automatic 32GiB, negative = no limit)")
+		"disk ceiling in bytes per session sandbox, saved memory left out: at it writes in a VM session fail with \"No space left on device\" until files are deleted, "+
+			"and the session keeps running (0 = automatic 32GiB, negative = no limit)")
 	o.containerRuntime = fs.String("container-runtime", server.DefaultContainerRuntime,
 		"OCI runtime for run and member environment containers: auto uses sysbox-runc when Docker has it registered "+
 			"(Docker inside sessions without --privileged), otherwise the daemon default; any other value is used as given, e.g. runc to opt out")
@@ -552,6 +570,12 @@ func serve(args []string) error {
 	}
 	if *o.assistantActions && !*o.assistantAccess {
 		return errors.New("-assistant-actions needs -assistant-access: turn both on, or neither")
+	}
+	if *o.operatorMembership && *o.operatorFile == "" {
+		return errors.New("-operator-membership needs -operator-file: the lookup answers only for the operator file's team")
+	}
+	if *o.sharedHelpers && (*o.helpersPerVM < 1 || *o.helpersPerVM > 64) {
+		return fmt.Errorf("-helpers-per-vm %d: want a number from 1 to 64", *o.helpersPerVM)
 	}
 
 	var harnesses map[string]scheduler.HarnessSpec
@@ -616,9 +640,10 @@ func serve(args []string) error {
 		Harnesses:       harnesses,
 		NoTailnetSignIn: !*o.tailnetSignIn,
 
-		EdgeURL:      string(*o.edgeURL),
-		EdgeReviewer: *o.edgeReviewer,
-		ConfigPath:   *configPath,
+		EdgeURL:          string(*o.edgeURL),
+		EdgeReviewer:     *o.edgeReviewer,
+		ProvisioningFile: *o.provisioningFile,
+		ConfigPath:       *configPath,
 
 		AssistantSandbox:      *o.assistantSandbox,
 		AssistantWake:         *o.assistantWake,
@@ -637,7 +662,14 @@ func serve(args []string) error {
 
 		GitView: *o.gitView,
 
+		LifecycleSocket: *o.lifecycleSocket,
+		SleepAfter:      *o.sleepAfter,
+		Sleep:           func() { stopServe(errors.New("stopping because nothing used the server")) },
+
 		LimitNotices: *o.limitNotices,
+
+		SharedHelpers: *o.sharedHelpers,
+		HelpersPerVM:  *o.helpersPerVM,
 
 		// The one place a process is granted the right to replace itself
 		// and to ask systemd for a restart. Nothing else supplies it, so
@@ -661,6 +693,7 @@ func serve(args []string) error {
 		RunPidsLimit:         int64(*o.runPids),
 		RunDiskBytes:         *o.runDisk,
 		UsageMetrics:         *o.usageMetrics,
+		OperatorMembership:   *o.operatorMembership,
 
 		ContainerRuntime: *o.containerRuntime,
 		SessionRuntime:   *o.sessionRuntime,

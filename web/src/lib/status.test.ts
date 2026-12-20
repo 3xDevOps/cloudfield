@@ -194,20 +194,16 @@ describe('run presentation', () => {
     expect(groupOf(failed)).toBe('working')
   })
 
-  it('reads a sandbox removed at its disk limit as needing its owner with the real size, never as a failed start', () => {
-    const reached = 'the sandbox reached 33.0 GiB, past its disk limit of 32.0 GiB'
-    const over = { status: 'needs-attention', state: 'needs-you', reason: `disk limit: ${reached}`, sandbox: { state: 'none', error: reached, released_for: 'disk' } } as const
-    const owner = shown(over)
+  it('reads a session an older server parked at its disk limit as any session with no sandbox, its reason as written', () => {
+    const released = '2026-08-14T10:30:00Z'
+    const parked = { status: 'needs-attention', state: 'needs-you', reason: 'disk limit: 33.1 GB of 32.0 GB', sandbox: { state: 'none', released_at: released } } as const
+    const owner = shown(parked)
     expect(owner.state).toBe('needs-you')
-    expect(owner.reason).toBe(`Sandbox removed at its disk limit: ${reached}`)
+    expect(owner.reason).toBe('disk limit: 33.1 GB of 32.0 GB')
     expect(groupOf(owner)).toBe('needs-you')
-    expect(stateLine(shown({ ...over, member_id: bob.id }))).toBe(`Waiting for ${bob.display_name}`)
-    const record = toRecord(run(over))
-    expect(headerStateName(record, owner)).toBe('Sandbox removed at its disk limit')
+    const record = toRecord(run(parked))
+    expect(headerStateName(record, owner)).toBe(`No sandbox since ${clockTime(released)}`)
     expect(resumeLabel(record)).toBe('Resume')
-    const resumed = shown({ status: 'needs-attention', state: 'waiting', reason: 'agent idle', sandbox: { state: 'awake' } })
-    expect(groupOf(resumed), 'the status the server reports after a Resume').not.toBe('needs-you')
-    expect(resumed.reason).not.toContain('Sandbox removed')
   })
 
   it('reads a reported success as Finished: review, never Needs you, until the owner answers it', () => {
@@ -227,6 +223,18 @@ describe('run presentation', () => {
     expect(groupOf(teammate)).toBe('review')
     expect(stateLabel.ready).toBe('Finished: review')
     expect(groupLabel.review).toBe('Finished: review')
+  })
+
+  it('reads a reported success with an open subsession as waiting for it, and Finished: review once none is open', () => {
+    const reported = { status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' } as const
+    const waiting = shown({ ...reported, open_subsessions: 2 })
+    expect(waiting).toEqual({ state: 'waiting-agents', reason: 'Waiting for 2 subsessions', next: 'It reported success with subsessions still open.' })
+    expect(stateWords(waiting).label).toBe('Waiting for 2 subsessions')
+    expect(headerStateName(toRecord(run({ ...reported, open_subsessions: 2 })), waiting)).toBe('Waiting for 2 subsessions')
+    expect(groupOf(waiting)).toBe('working')
+    expect(shown({ ...reported, open_subsessions: 1 }).reason).toBe('Waiting for 1 subsession')
+    expect(shown({ status: 'completed', review: 'later', open_subsessions: 1 }).state).toBe('waiting-agents')
+    expect(shown({ ...reported, open_subsessions: 0 }).state).toBe('ready')
   })
 
   it.each(['ready', 'later'] as const)('keeps a %s review visible alongside a kept checkout', (review) => {

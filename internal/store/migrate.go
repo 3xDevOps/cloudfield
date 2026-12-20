@@ -4881,6 +4881,68 @@ CREATE TABLE parked_checkouts (
 );
 CREATE UNIQUE INDEX selected_park ON parked_checkouts(run_id, checkout) WHERE selected = 1;
 `,
+	// v206: helpers that run beside their session in its VM
+	// (store/helper_slots.go). A removed helper gives its place back.
+	`
+CREATE TABLE helper_slots (
+	run_id       TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	host_run_id  TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	generation   INTEGER NOT NULL,
+	incarnation  TEXT NOT NULL,
+	state        TEXT NOT NULL CHECK (state IN ('starting', 'placed', 'ending', 'removed')),
+	place        INTEGER CHECK (place >= 0),
+	head         TEXT NOT NULL DEFAULT '',
+	kept_ref     TEXT NOT NULL DEFAULT '',
+	left_behind  INTEGER NOT NULL DEFAULT 0,
+	created_at   INTEGER NOT NULL,
+	updated_at   INTEGER NOT NULL,
+	CHECK ((state = 'removed') = (place IS NULL)),
+	CHECK (run_id <> host_run_id)
+);
+CREATE UNIQUE INDEX helper_slots_place ON helper_slots (host_run_id, place) WHERE place IS NOT NULL;
+`,
+	// v207: the receipts of a stopped sandbox's captured work, one set per
+	// session (store/captures_linux.go).
+	`
+CREATE TABLE captured_work (
+	run_id     TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	checkout   TEXT NOT NULL,
+	kind       TEXT NOT NULL CHECK (kind IN ('tree', 'carry', 'state')),
+	generation INTEGER NOT NULL,
+	wake       INTEGER NOT NULL CHECK (wake > 0),
+	manifest   BLOB NOT NULL CHECK (length(manifest) = 32),
+	receipt    BLOB NOT NULL,
+	released   INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0, 1)),
+	PRIMARY KEY (run_id, checkout, kind)
+) WITHOUT ROWID;
+`,
+	// v208: membership revisions. An identity's revision is replaced in
+	// the statement that binds it, moves it to another member, or changes
+	// its member's role, approval or merge state, so it commits or rolls
+	// back with that write. A merge also replaces the revisions the
+	// surviving member already had. ADD COLUMN takes no random default: the
+	// insert trigger fills new rows and the UPDATE fills existing ones.
+	`
+ALTER TABLE member_identities ADD COLUMN revision TEXT NOT NULL DEFAULT '';
+UPDATE member_identities SET revision = lower(hex(randomblob(16)));
+CREATE TRIGGER membership_revision_bind AFTER INSERT ON member_identities
+BEGIN
+	UPDATE member_identities SET revision = lower(hex(randomblob(16)))
+		WHERE provider = NEW.provider AND subject = NEW.subject;
+END;
+CREATE TRIGGER membership_revision_rebind AFTER UPDATE OF provider, subject, member_id ON member_identities
+WHEN NEW.provider <> OLD.provider OR NEW.subject <> OLD.subject OR NEW.member_id <> OLD.member_id
+BEGIN
+	UPDATE member_identities SET revision = lower(hex(randomblob(16)))
+		WHERE provider = NEW.provider AND subject = NEW.subject;
+END;
+CREATE TRIGGER membership_revision_member AFTER UPDATE OF role, pending, merged_into ON members
+WHEN NEW.role <> OLD.role OR NEW.pending <> OLD.pending OR NEW.merged_into <> OLD.merged_into
+BEGIN
+	UPDATE member_identities SET revision = lower(hex(randomblob(16)))
+		WHERE member_id = NEW.id OR (NEW.merged_into <> OLD.merged_into AND member_id = NEW.merged_into);
+END;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

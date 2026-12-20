@@ -81,9 +81,11 @@ type answerInput struct {
 }
 
 type reviewInput struct {
-	RunID       string `json:"run_id"`
-	Action      string `json:"action"`
-	Acknowledge bool   `json:"acknowledge,omitempty"`
+	RunID       string   `json:"run_id,omitempty"`
+	Action      string   `json:"action"`
+	Acknowledge bool     `json:"acknowledge,omitempty"`
+	All         bool     `json:"all,omitempty"`
+	RunIDs      []string `json:"run_ids,omitempty"`
 }
 
 type decideInput struct {
@@ -104,7 +106,7 @@ type stopInput struct {
 
 const idempotencyRule = " Reuse idempotency_key on a retry; "
 
-const closeRule = " Refused with any close warnings; show them to the user, then retry with acknowledge true."
+const closeRule = " Refused on close warnings; show them to the user, then retry with acknowledge true."
 
 // killRule follows closeRule in the description of the op that kills.
 const killRule = " A kill without acknowledge is refused, with what it loses."
@@ -120,7 +122,7 @@ var writeOps = []Op{
 		protocol.MethodRunGet, protocol.MethodRunLaunch, protocol.MethodTemplateLaunch),
 	opOf("aether_message_session", "Message session", ScopeWrite, false, nextRuns,
 		"Use this when the user wants to tell a session's agent something, which cannot be taken back; it waits up to 45s if another member controls the session."+
-			idempotencyRule+"aether_get_session with it later reads the message's state, such as accepted while delivery runs. Without one, a repeat within 60s of a message not refused is sent once.", messageRun).hints(true, true).
+			idempotencyRule+"aether_get_session with it later reads the message's state. Without one, a repeat within 60s of a message not refused is sent once.", messageRun).hints(true, true).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunInject),
 	opOf("aether_answer", "Answer question", ScopeWrite, true, nextAttention,
 		"Use this when an aether_needs_attention item's answer_with is aether_answer: option_id (and values) for an agent's question, else answer.", answer).hints(true, true).inWake("reason").
@@ -134,10 +136,11 @@ var writeOps = []Op{
 			"or a Standard session's stopped agent started on its recorded conversation.", pauseRun(protocol.MethodRunResume, "Resumed")).hints(false, true).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunResume, protocol.MethodRunGet),
 	opOf("aether_mark_reviewed", "Mark session reviewed", ScopeWrite, true, nextRuns,
-		"Use this when the user has checked a session's reported success: complete accepts it and closes the session, later puts it off, not-yet says the work is not finished."+closeRule, markReviewed).
+		"Use this when the user has checked a session's reported success: complete accepts and closes it, later puts it off, not-yet says the work is not finished."+closeRule, markReviewed).
 		enum("action", protocol.RunReviewComplete, protocol.RunReviewLater, protocol.RunReviewNotYet).hints(true, false).
-		offer(TierConfirmed).behindAccess().
-		calling(protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodRunCloseCheck, protocol.MethodRunReview),
+		offer(TierConfirmed).behindAccess().hide(Assistant, "all", "run_ids").
+		calling(protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodRunCloseCheck, protocol.MethodRunReview).
+		onConnector(" all takes every own one; warned ones return for run_ids.", protocol.MethodRunReviewFinished),
 }
 
 var controlOps = []Op{
@@ -952,12 +955,6 @@ func acted(ctx context.Context, read Call, l links, id, did string) (string, any
 	case r.Sandbox.State == protocol.SandboxEnding:
 		out["sandbox"] = r.Sandbox.State
 		sandbox = "; Cloudfield is saving its work and removing its sandbox, and aether_get_session says when that is done"
-	case r.Sandbox.State == protocol.SandboxReleasing && r.Sandbox.ReleasedFor == protocol.ReleasedForDisk && did == "Resumed":
-		out["sandbox"] = r.Sandbox.State
-		sandbox = "; Cloudfield is saving its work and removing its sandbox at its disk limit, and a new one starts once that is done"
-	case r.Sandbox.ReleasedFor == protocol.ReleasedForDisk:
-		out["sandbox"] = r.Sandbox.State
-		sandbox = "; its sandbox reached its disk limit and is removed, so messages wait and none starts until a person resumes it, as aether_resume_session does"
 	case r.Sandbox.State == protocol.SandboxReleasing:
 		out["sandbox"] = r.Sandbox.State
 		sandbox = "; Cloudfield is saving its work and removing its sandbox, and a new one starts once that is done"
@@ -990,6 +987,9 @@ func pauseRun(method, did string) func(context.Context, calls, runIDInput) (stri
 // markReviewed completes only a run whose reported success awaits review:
 // run.review complete closes any live run, which is control's to do.
 func markReviewed(ctx context.Context, c calls, in reviewInput) (string, any, error) {
+	if in.All {
+		return markAllReviewed(ctx, c, in)
+	}
 	if in.Action == protocol.RunReviewComplete {
 		r, err := getRunRecord(ctx, c.read, in.RunID)
 		if err != nil {
@@ -1004,6 +1004,144 @@ func markReviewed(ctx context.Context, c calls, in reviewInput) (string, any, er
 		}
 	}
 	return runAction(ctx, c, protocol.MethodRunReview, in.RunID, "Marked reviewed ("+in.Action+")", protocol.RunReviewParams{RunID: in.RunID, Action: in.Action})
+}
+
+// markAllReviewed completes the caller's own sessions in Finished: review
+// without close warnings and returns the warned ones, each with run_id the
+// shownID of what was shown; acknowledged, it closes the run_ids chosen of
+// those, a session that changed since being shown again instead. The
+// server checks each again as it closes.
+func markAllReviewed(ctx context.Context, c calls, in reviewInput) (string, any, error) {
+	switch {
+	case in.Action != protocol.RunReviewComplete || in.RunID != "":
+		return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "all takes action complete and no run_id"}
+	case in.RunIDs != nil && len(in.RunIDs) == 0:
+		return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "run_ids is empty: name the warned sessions the user chose, or leave it out to close every session without warnings"}
+	case in.Acknowledge && len(in.RunIDs) == 0:
+		return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "all with acknowledge closes run_ids, the warned sessions the user chose; none were given"}
+	case !in.Acknowledge && len(in.RunIDs) > 0:
+		return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "all with run_ids closes the warned sessions the user chose, and needs acknowledge true; without run_ids it closes every session without warnings"}
+	}
+	var chosen []protocol.ReviewFinishedClose
+	for _, id := range in.RunIDs {
+		shown, ok := parseShownID(id)
+		if !ok {
+			return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("run_ids entry %q is not a run_id listed under untrusted.warned", id)}
+		}
+		chosen = append(chosen, shown)
+	}
+	var check protocol.RunReviewFinishedResult
+	if err := c.act(ctx, protocol.MethodRunReviewFinished, protocol.RunReviewFinishedParams{}, &check); err != nil {
+		return "", nil, err
+	}
+	var closes []protocol.ReviewFinishedClose
+	var warned []protocol.RunReviewFinished
+	others := 0
+	if in.Acknowledge {
+		rows := map[string]protocol.RunReviewFinished{}
+		for _, row := range check.Runs {
+			rows[row.RunID] = row
+		}
+		for _, shown := range chosen {
+			// One not listed now goes to the server, which says why.
+			row, ok := rows[shown.RunID]
+			if ok && (row.Error != nil || row.StatusSeq != shown.StatusSeq || !slices.Equal(row.Acknowledge, shown.Acknowledge)) {
+				warned = append(warned, row)
+				continue
+			}
+			closes = append(closes, shown)
+		}
+	} else {
+		others = check.Others
+		for _, row := range check.Runs {
+			if row.Error != nil || len(row.Warnings) > 0 {
+				warned = append(warned, row)
+			} else {
+				closes = append(closes, row.Shown(false))
+			}
+		}
+	}
+	for i := range warned {
+		warned[i].RunID = shownID(warned[i])
+	}
+	closed, ending, failed := []string{}, []string{}, []protocol.RunReviewFinished{}
+	unconfirmed, unattempted := []string{}, []string{}
+	var stopped error
+	for start := 0; start < len(closes); start += protocol.MaxReviewFinishedRuns {
+		batch := closes[start:min(start+protocol.MaxReviewFinishedRuns, len(closes))]
+		var res protocol.RunReviewFinishedResult
+		if stopped = c.act(ctx, protocol.MethodRunReviewFinished, protocol.RunReviewFinishedParams{Close: batch}, &res); stopped != nil {
+			for _, shown := range closes[start:] {
+				if len(unconfirmed) < len(batch) {
+					unconfirmed = append(unconfirmed, shown.RunID)
+				} else {
+					unattempted = append(unattempted, shown.RunID)
+				}
+			}
+			break
+		}
+		for _, row := range res.Runs {
+			switch {
+			case !row.Closed:
+				failed = append(failed, row)
+			case row.Ending:
+				ending = append(ending, row.RunID)
+				fallthrough
+			default:
+				closed = append(closed, row.RunID)
+			}
+		}
+	}
+	said := fmt.Sprintf("Marked %d complete.", len(closed))
+	switch n := len(ending); {
+	case n == 1:
+		said += " 1 is still closing."
+	case n > 1:
+		said += fmt.Sprintf(" %d are still closing.", n)
+	}
+	if len(failed) > 0 {
+		said += fmt.Sprintf(" %d were not closed; their errors are under untrusted.not_closed.", len(failed))
+	}
+	if stopped != nil {
+		said += fmt.Sprintf(" Closing stopped: %v. Whether the %d under unconfirmed closed is not known; the %d under not_attempted were not tried.", stopped, len(unconfirmed), len(unattempted))
+	}
+	if len(warned) > 0 {
+		said += fmt.Sprintf(" %d have close warnings and were left out, listed under untrusted.warned; show them to the user, then retry with acknowledge true and the run_ids they choose.", len(warned))
+	}
+	if others > 0 {
+		said += fmt.Sprintf(" %d sessions of other members are not included.", others)
+	}
+	out := map[string]any{"closed": closed, "ending": ending, "others": others,
+		"untrusted": map[string]any{"not_closed": failed, "warned": warned}}
+	if stopped != nil {
+		out["unconfirmed"], out["not_attempted"] = unconfirmed, unattempted
+	}
+	return said, out, nil
+}
+
+// shownID names a warned session as it was shown: its id, status_seq and
+// acknowledge, which a retry closes it as.
+func shownID(row protocol.RunReviewFinished) string {
+	return row.RunID + "@" + strconv.FormatInt(row.StatusSeq, 10) + "@" + strings.Join(row.Acknowledge, "+")
+}
+
+func parseShownID(id string) (protocol.ReviewFinishedClose, bool) {
+	parts := strings.Split(id, "@")
+	if len(parts) != 3 || parts[0] == "" {
+		return protocol.ReviewFinishedClose{}, false
+	}
+	seq, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil || seq < 0 {
+		return protocol.ReviewFinishedClose{}, false
+	}
+	shown := protocol.ReviewFinishedClose{RunID: parts[0], StatusSeq: seq}
+	if parts[2] != "" {
+		shown.Acknowledge = strings.Split(parts[2], "+")
+		if slices.Contains(shown.Acknowledge, "") {
+			return protocol.ReviewFinishedClose{}, false
+		}
+	}
+	return shown, true
 }
 
 // killLoses is what a kill refuses with until it is acknowledged.

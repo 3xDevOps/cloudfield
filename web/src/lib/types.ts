@@ -269,7 +269,7 @@ interface WaitObserved {
   run_status?: string
 }
 
-export type CloseWarningKind = 'protected' | 'pull_request' | 'unmerged_work' | 'messages' | 'awaited' | 'subsessions'
+export type CloseWarningKind = 'protected' | 'pull_request' | 'unmerged_work' | 'messages' | 'awaited' | 'subsessions' | 'unpublished'
 
 export type CloseOutcome = 'merged' | 'abandoned' | 'completed'
 
@@ -295,6 +295,34 @@ export interface RunCloseCheck {
   /** When the run's status, reason or activity last changed; absent from older servers. */
   idle_since?: string
   error?: { code: number; message: string }
+}
+
+/** One of the caller's sessions in Finished: review, from `run.review_finished`: left out while it has warnings or an error, unless acknowledged. */
+export interface RunReviewFinished {
+  run_id: string
+  workspace_id?: string
+  title?: string
+  status_seq: number
+  warnings: CloseWarning[]
+  /** What closing it despite its warnings acknowledges, one entry for each; send it back as shown. */
+  acknowledge?: string[]
+  error?: { code: number; message: string }
+  closed?: boolean
+  /** Closed, with its end still running. */
+  ending?: boolean
+}
+
+/** One session for `run.review_finished` to close, as its check showed it: `acknowledge` is the row's, for the warnings closed anyway. */
+export interface ReviewFinishedClose {
+  run_id: string
+  status_seq: number
+  acknowledge?: string[]
+}
+
+/** `others` counts the sessions of other members in the group, never included. */
+export interface RunReviewFinishedResult {
+  runs: RunReviewFinished[]
+  others: number
 }
 
 /** One item version, or with `session` one session, a context pack named (`knowledge.delivery`, docs/knowledge.md). */
@@ -512,6 +540,8 @@ export interface Run {
   child_purpose?: string
   /** A detached child keeps its lineage but no longer counts toward its parent. */
   detached?: boolean
+  /** Attached subsessions not ended yet: queued, starting or live in any state. A reported success waits for them before it reads Finished: review. */
+  open_subsessions?: number
   /** The run's own child-run setting; absent follows the owner's. */
   children?: RunChildrenSetting
   task: string
@@ -576,6 +606,8 @@ export interface Run {
   wait_conditions?: WaitCondition[]
   /** Last run.status reason, sanitized like the event payload. */
   reason?: string
+  /** Only on run.get. Evidence is private transcript text, not a status reason. */
+  last_interruption?: { at: string; reason: string; evidence?: string; console_until?: string }
   /** Decorated by the gateway from the scheduler; absent on legacy servers. */
   paused?: boolean
   /** A person's Resume of the session waits for a free awake session; a pause stops the wait. */
@@ -648,24 +680,23 @@ export interface RunSandbox {
   ended_before?: RunStatus
   /** The sandbox's size at the server's last measure; absent before one and while it has none. */
   disk?: RunDisk
-  /** While `releasing` or `none`, a removal only a person's Resume undoes: `disk`, at its disk limit. Once `none`, `error` holds the size it reached and the limit, or that it held too many files to measure. */
-  released_for?: 'disk'
 }
 
 /**
- * What a sandbox takes of the server's disk, in bytes. `limit_bytes` is absent on a server with no limit.
- * `allowance_bytes` is set for a sandbox that started over the limit, such as with a kept checkout: it is removed only if
- * it grows past that. Over the limit without one, it is removed when it next sleeps.
+ * What a sandbox takes of the server's disk, in bytes. `limit_bytes` and `bound_bytes` are absent on a server with no
+ * limit. `allowance_bytes` is set for a sandbox that started over the limit, such as with a kept checkout, which may keep
+ * that size. `bound_bytes` is where the sandbox's writes fail: the limit, or a little past the allowance.
  */
 export interface RunDisk {
   bytes: number
   limit_bytes?: number
   allowance_bytes?: number
+  bound_bytes?: number
   parts: RunDiskParts
   measured_at: string
 }
 
-/** `bytes` by part: a container's writable layer is `root`, its /tmp `data`. `memory` is a VM's saved memory; `base`, a checkout base no other sandbox uses, is not in `bytes`. */
+/** `bytes` by part: a container's writable layer is `root`, its /tmp `data`. Neither `memory`, a VM's saved memory, nor `base`, a checkout base no other sandbox uses, is in `bytes`. */
 export interface RunDiskParts {
   root?: number
   data?: number

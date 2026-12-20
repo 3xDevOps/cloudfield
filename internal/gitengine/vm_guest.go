@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -191,13 +192,22 @@ func (e *Engine) stageCommitLocked(ctx context.Context, key domain.RunID, checko
 	if err = os.Remove(index + ".lock"); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", before, fmt.Errorf("gitengine: clear the stale commit index lock of %s: %w", key, err)
 	}
-	if err = e.copyCheckoutIndex(checkout, index); err != nil {
+	written, err := e.copyCheckoutIndex(checkout, index)
+	if err != nil {
 		return "", before, fmt.Errorf("gitengine: copy the index of %s: %w", key, err)
 	}
 	if out, _, treeErr := e.gitStaged(ctx, checkout, index, 256, "write-tree"); treeErr != nil {
 		before.Problem = treeErr.Error()
 	} else if before.Tree = strings.TrimSpace(out); !validObjectID(before.Tree) {
 		before = StagedBefore{Problem: fmt.Sprintf("git write-tree returned %q, not an object id", before.Tree)}
+	}
+	// write-tree rewrote the copy. Under an index newer than the checkout's
+	// own, git takes a file edited to the same size in the second it was
+	// staged for unchanged.
+	if !written.IsZero() {
+		if err = os.Chtimes(index, written, written); err != nil {
+			return "", before, err
+		}
 	}
 	if _, _, err = e.gitStaged(ctx, checkout, index, 0, "add", "-A"); err != nil {
 		return "", before, err
@@ -246,29 +256,34 @@ func (e *Engine) CommitIndex(ctx context.Context, key domain.RunID, tree string,
 }
 
 // copyCheckoutIndex makes index a copy of the checkout's own, at most
-// maxCommitIndexBytes, or removes it when the checkout has none.
-func (e *Engine) copyCheckoutIndex(checkout, index string) error {
+// maxCommitIndexBytes, and returns when the checkout's was written, or
+// removes it when the checkout has none.
+func (e *Engine) copyCheckoutIndex(checkout, index string) (written time.Time, err error) {
 	src, err := e.openCheckoutGitFile(checkout, "index")
 	if errors.Is(err, os.ErrNotExist) {
 		if err = os.Remove(index); errors.Is(err, os.ErrNotExist) {
-			return nil
+			return written, nil
 		}
-		return err
+		return written, err
 	}
 	if err != nil {
-		return err
+		return written, err
 	}
 	defer func() { _ = src.Close() }()
+	info, err := src.Stat()
+	if err != nil {
+		return written, err
+	}
 	dst, err := os.OpenFile(index, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
-		return err
+		return written, err
 	}
 	n, err := io.Copy(dst, io.LimitReader(src, maxCommitIndexBytes+1))
 	if err = errors.Join(err, dst.Close()); err != nil {
-		return err
+		return written, err
 	}
 	if n > maxCommitIndexBytes {
-		return fmt.Errorf("the checkout's index exceeds %d bytes", maxCommitIndexBytes)
+		return written, fmt.Errorf("the checkout's index exceeds %d bytes", maxCommitIndexBytes)
 	}
-	return nil
+	return info.ModTime(), nil
 }

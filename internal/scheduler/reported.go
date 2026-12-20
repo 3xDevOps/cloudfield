@@ -71,12 +71,16 @@ type closeSpec struct {
 	// reported marks the close an agent's report causes, which leaves the
 	// outcome unseen by the run's owner.
 	reported bool
-	// reportedOnly closes only a live run whose reported success awaits
-	// review, checked under the scheduler lock setReview takes.
-	reportedOnly bool
+	// awaiting, when set, closes only a live run whose review is one of
+	// these, checked under the scheduler lock setReview takes.
+	awaiting []domain.RunReview
 	// allowed, when set, is asked under the same lock, and its error
 	// refuses the close.
 	allowed func() error
+	// confirmed, when set, is Mark all complete's check, asked under the
+	// same lock with whether the run is paused; its error refuses the
+	// close.
+	confirmed func(paused bool) error
 	// note is written on the timeline of a live session this close ends,
 	// and of no other.
 	note string
@@ -230,7 +234,15 @@ func (s *Scheduler) FinishReported(ctx context.Context, run domain.RunID, report
 		return err
 	}
 	if entry.launchMode.Interactive() {
-		return outboxFenced(run, reportID, s.recordIdleReportLocked(ctx, entry, reportID, reportedClose(outcome).reason, reportedAt))
+		first := entry.idleReportID != reportID
+		err := s.recordIdleReportLocked(ctx, entry, reportID, reportedClose(outcome).reason, reportedAt)
+		if err == nil && first && entry.idleReportID == reportID && entry.helper != nil && s.superCtx.Err() == nil {
+			// A helper's work is in its session's VM alone until it is
+			// published; one that ends at its report is published by its end.
+			s.wg.Add(1)
+			go s.publishReportedHelper(entry, reportID, outcome)
+		}
+		return outboxFenced(run, reportID, err)
 	}
 	if entry.reported == outcome {
 		return nil
@@ -269,6 +281,31 @@ func (s *Scheduler) reportSuperseded(ctx context.Context, id string) (bool, erro
 
 func reportedIdleReason(reason string) bool {
 	return reason == reportedSuccessReason || reason == reportedFailureReason
+}
+
+// SuccessStands reports whether run's agent reported a success that a turn
+// would set aside: reported in the turn in flight, which shows it when it
+// ends, or shown and awaiting review with no turn since. It is decided
+// under s.mu, where the report is recorded, shown and cleared. A run with no
+// entry, as before recovery after a restart, has no turn in flight, so its
+// stored row decides.
+func (s *Scheduler) SuccessStands(ctx context.Context, run domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry := s.runs[run]; entry != nil {
+		if entry.status.Terminal() || entry.idleReason != reportedSuccessReason {
+			return false
+		}
+		if !entry.idleShown {
+			return true
+		}
+	}
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		slog.Warn("scheduler: read whether a reported success stands", "run", run, "error", err)
+		return false
+	}
+	return r.SuccessStands()
 }
 
 func idleCause(reason string) finishCause {
@@ -373,7 +410,8 @@ func (s *Scheduler) overrideExitLocked(ctx context.Context, run domain.RunID, re
 	}
 	base, note := withoutCleanupNote(r.Reason)
 	exited := (r.Status == domain.RunCompleted && base == exitedCompletedReason) ||
-		(r.Status == domain.RunFailed && strings.HasPrefix(base, exitedFailedReasonPrefix))
+		(r.Status == domain.RunFailed && strings.HasPrefix(base, exitedFailedReasonPrefix)) ||
+		((r.Status == domain.RunCompleted || r.Status == domain.RunFailed) && strings.HasPrefix(base, sandboxStoppedPrefix))
 	if !exited {
 		return nil
 	}

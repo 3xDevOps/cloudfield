@@ -843,3 +843,67 @@ func TestAScheduledStartKeepsItsPlaceUntilItsWaitIsOver(t *testing.T) {
 		t.Fatalf("the session the schedule's start named: %v", err)
 	}
 }
+
+func (e *testEnv) checkRunningSleeper(t *testing.T, run domain.RunID) {
+	t.Helper()
+	if got := e.awakeRuns(); len(got) != 1 || got[0] != run {
+		t.Errorf("awake sessions %v, want only %s", got, run)
+	}
+	other, err := e.sched.admitLaunch(t.Context(), domain.StartAsk{Member: e.member.ID})
+	other.release()
+	if !errors.Is(err, ErrAwakeLimit) {
+		t.Errorf("another launch with the VM still running: %v, want the awake limit", err)
+	}
+}
+
+func TestAwakeCountAfterFailedHalt(t *testing.T) {
+	t.Parallel()
+	p := &proofs{err: errors.New("one tree has no copy")}
+	e, vr := takebackEnv(t, p, true)
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
+	run := e.finishedAsleep(t, 2*time.Hour)
+	cid := e.cid(t, run)
+	if !vr.Halted(t.Context(), cid) || len(e.awakeRuns()) != 0 {
+		t.Fatal("a successful halt should free the place")
+	}
+	vr.setHaltErr(errors.New("no answer"))
+	e.takeBack(t, p, run, "F5: one tree has no copy")
+	if vr.Halted(t.Context(), cid) {
+		t.Fatal("the VM halted")
+	}
+	e.checkRunningSleeper(t, run)
+	vr.setHaltErr(nil)
+	e.waitAwake(t, e.sched, run, cid, vr)
+	if got := e.awakeRuns(); len(got) != 1 || got[0] != run {
+		t.Fatalf("awake after retry: %v", got)
+	}
+}
+
+func TestAwakeCountAfterFailedUnload(t *testing.T) {
+	t.Parallel()
+	p := &proofs{err: errors.New("one tree has no copy")}
+	e, vr := takebackEnv(t, p, true)
+	run := e.finishedAsleep(t, 2*time.Hour)
+	e.takeBack(t, p, run, "F5: one tree has no copy")
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
+	entry := e.entryOf(run)
+	vr.saveMu.Lock()
+	vr.saveErr = errors.New("cannot save")
+	vr.saveMu.Unlock()
+	haltErr := errors.New("cannot halt")
+	vr.setHaltErr(haltErr)
+	if err := e.sched.unloadIdle(t.Context(), entry); !errors.Is(err, haltErr) {
+		t.Fatalf("failed unload: %v", err)
+	}
+	e.checkRunningSleeper(t, run)
+	vr.setHaltErr(nil)
+	vr.saveMu.Lock()
+	vr.saveErr = nil
+	vr.saveMu.Unlock()
+	if err := e.sched.saveRecoveredAsleep(t.Context(), entry, vr); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.awakeRuns(); len(got) != 0 {
+		t.Fatalf("after save: %v", got)
+	}
+}

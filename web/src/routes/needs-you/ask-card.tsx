@@ -11,6 +11,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { Clamped, listedRequest, RequestCard } from '@/components/ui/request-card'
 import { AnswerRows, listedFooter, RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
 import { StateBadge } from '@/components/ui/status-dot'
+import { leadLine } from '@/routes/needs-you/lead-line'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
 import { useSecondsUntil } from '@/lib/hooks'
@@ -354,6 +355,7 @@ export function AskCard({ item, wentAhead = false, focused = false, onAnswerAgai
             <span className="line-clamp-2">{item.title}</span>
           </Button>
         )}
+        lineage={leadLine(run)}
         source={(
           <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             {item.since && <RelativeTime at={item.since} />}

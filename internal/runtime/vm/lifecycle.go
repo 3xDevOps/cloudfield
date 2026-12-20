@@ -17,6 +17,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 const (
@@ -520,9 +521,9 @@ func (e *engine) waitMain(ctx context.Context, key string, boot int) (int, bool)
 		return rec.ExitCode, true
 	}
 	if gone {
-		slog.Warn("vm runtime: the guest restarted on its own, which ends its VM", "vm", key, "logs", e.logTail(key))
+		slog.Warn("vm runtime: the guest restarted on its own, which ends its VM", "vm", key)
 		e.kill(context.WithoutCancel(ctx), key)
-		rec.Exited, rec.ExitCode = true, lostExitCode
+		rec.Exited, rec.ExitCode, rec.Lost = true, lostExitCode, true
 		return lostExitCode, e.store(rec) == nil
 	}
 	if err := e.finish(ctx, rec, code); err != nil {
@@ -563,8 +564,8 @@ func (e *engine) whileUp(ctx context.Context, key string) (context.Context, cont
 
 // rebooted reads Cloud Hypervisor's event log for a guest reset.
 func (e *engine) rebooted(key string) bool {
-	data, err := os.ReadFile(e.path(key, eventsFile))
-	return err == nil && rebootEvent.Match(data)
+	data, _ := readNoFollow(e.path(key, eventsFile))
+	return rebootEvent.Match(data)
 }
 
 var rebootEvent = regexp.MustCompile(`"event":\s*"rebooting"`)
@@ -585,10 +586,14 @@ func (e *engine) lost(ctx context.Context, key string) (int, error) {
 	if err != nil || up {
 		return -1, err
 	}
-	rec.Exited, rec.ExitCode = true, lostExitCode
+	rec.Exited, rec.ExitCode, rec.Lost = true, lostExitCode, true
 	e.forgetHelper(key)
 	return lostExitCode, e.store(rec)
 }
+
+// removeAll removes a VM's directory. Tests cut it short, as a server that
+// stops does.
+var removeAll = os.RemoveAll
 
 // destroy removes the VM, every file it had and the shared disks only it
 // read through; a missing VM is not an error. The key's lock stays: a caller
@@ -664,13 +669,19 @@ func (e *engine) destroyWithState(ctx context.Context, key string, visit func(*o
 		e.retireCache(rec)
 	}
 	// The copy goes first and the directory last: a destroy cut short
-	// leaves either the VM whole or a directory with no record.
-	for _, path := range []string{e.path(key, recordFile), e.recordPath(key)} {
+	// leaves either the VM whole or a directory with no record. The rescue
+	// VM's record stays for endRescue: every rescue uses its one name, and
+	// only the record proves what a destroy cut short left there.
+	records := []string{e.path(key, recordFile), e.recordPath(key)}
+	if loadErr == nil && rec.Kind == vmkind.Rescue {
+		records = nil
+	}
+	for _, path := range records {
 		if err = os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("vm runtime: remove VM %s: %w", key, err)
 		}
 	}
-	if err = os.RemoveAll(e.dir(key)); err != nil {
+	if err = removeAll(e.dir(key)); err != nil {
 		return fmt.Errorf("vm runtime: remove VM %s: %w", key, err)
 	}
 	e.mu.Lock()

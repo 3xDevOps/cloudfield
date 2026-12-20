@@ -15,6 +15,7 @@ describe('snapshot cache', () => {
     live.getState().setInfo({ ...serverInfo, member: { ...serverInfo.member, git_email: 'me@example.test' }, disk: { used_bytes: 1 } as ServerInfo['disk'] })
     live.getState().setIdentityKey('origin\u0000host\u0000m1')
     live.getState().setMembers([{ id: 'm1', display_name: 'Ann', color: '', role: 'admin', git_email: 'ann@example.test' }])
+    live.getState().upsertRun(run({ last_interruption: { at: '2026-08-14T10:20:00Z', reason: 'Agent killed', evidence: 'private guest text' } }))
     live.getState().setHydrated(true)
     saveSnapshot(live)
 
@@ -22,6 +23,7 @@ describe('snapshot cache', () => {
     expect(raw).not.toContain('ann@example.test')
     expect(raw).not.toContain('me@example.test')
     expect(raw).not.toContain('used_bytes')
+    expect(raw).not.toContain('private guest text')
 
     const fresh = createRootStore()
     paintSnapshot(fresh)

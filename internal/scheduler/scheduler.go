@@ -177,6 +177,16 @@ type Config struct {
 	// LimitNotices tells a session's agent of the limits the session runs
 	// into and answers run.size.
 	LimitNotices bool
+	// Helpers is how the scheduler reaches the helpers in session VMs, and
+	// PlaceHelpers lets a subsession run as one beside its parent, in the
+	// parent's VM, where placeHelper allows it; HelperRoom is how many
+	// helpers one VM holds. Without PlaceHelpers every subsession gets a
+	// VM of its own, and the helpers an earlier server placed are still
+	// ended through Helpers. HelperSlots keeps the helpers placed.
+	Helpers      HelperRuntime
+	PlaceHelpers bool
+	HelperRoom   int
+	HelperSlots  store.HelperSlotStore
 	// RunSleepAfter is how long an Enhanced session of an agent with
 	// harness.Capabilities.Sleep stays idle before its
 	// container is stopped; zero keeps every session awake. VMSleepAfter is
@@ -228,7 +238,7 @@ type Config struct {
 	RunMemoryBytes int64
 	RunPidsLimit   int64
 	// RunDiskBytes bounds what one session's sandbox takes of the server's
-	// disk, saved memory included: zero selects 32 GiB, and a negative value
+	// disk, saved memory left out: zero selects 32 GiB, and a negative value
 	// measures every sandbox without a bound.
 	RunDiskBytes int64
 	// SessionDisks reads what each session's container takes of the disk,
@@ -268,6 +278,7 @@ type Config struct {
 	// Test-only overrides: turnTail of defaultTurnTail, agentSettle of
 	// tuiSettle,
 	// captureAnswer of captureAnswerWait,
+	// conversationCopy of conversationCopyLimit,
 	// harnessUpdateContext of context.WithTimeout for a harness update,
 	// hostMemory of the memory guard's /proc/meminfo read, wakeWaited,
 	// called when Wake's wait for a wake under way ends,
@@ -281,6 +292,7 @@ type Config struct {
 	reattachTimeout      time.Duration
 	turnTail             time.Duration
 	captureAnswer        time.Duration
+	conversationCopy     time.Duration
 	uncarriedCheck       time.Duration
 	harnessUpdateContext func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 	filesystemCapacity   func(string) (disk.Usage, error)
@@ -320,9 +332,16 @@ func defaultHarnesses() map[string]HarnessSpec {
 type Scheduler struct {
 	images    checkoutImages
 	parks     checkoutParks
+	capture   workCapturer
+	captures  captureStore
 	parkIndex parkIndex
 
+	interruptionMu sync.Mutex // serializes replacement and expiry of dead VM consoles
+
 	setupStarts sync.Map // member whose cache lock is held to starting container ID
+	// leftHelpers holds, while recovery installs the runs, the helpers the
+	// stored places name beside each session. Guarded by mu.
+	leftHelpers map[domain.RunID][]domain.RunID
 	// recoveredConfined holds, while recovery installs a run, the stored
 	// confinement of its newest sandbox.
 	recoveredConfined sync.Map // domain.RunID to carry.Confinement
@@ -397,9 +416,10 @@ type Scheduler struct {
 	// Only one start saves idle VMs at a time, under vmMemoryMu. Other
 	// probes need to count its claim without waiting for the saves.
 	savingFor atomic.Pointer[memoryClaim]
-	// startsClosed refuses every admission once a server update is
-	// committed (CloseStarts). Guarded by capacityGate.
-	startsClosed bool
+	// startsClosed counts what refuses every admission: a server update
+	// that is committed (CloseStarts) and a sleep being checked
+	// (SleepHolds). Each reopens only its own. Guarded by capacityGate.
+	startsClosed int
 	rebooting    atomic.Bool
 
 	// members is what the spare sessions follow of each member, and
@@ -640,7 +660,18 @@ type supervised struct {
 	runID       domain.RunID
 	workspaceID domain.WorkspaceID
 	containerID runtime.ID
-	task        string
+	// helper is set for a run that runs beside its session, in that
+	// session's VM, and has no sandbox of its own: containerID is then the
+	// helper's runtime ID. helpers holds the runs that are helpers beside
+	// this one, and helperHolds counts the launches that hold a place
+	// beside it and have not taken one yet.
+	helper      *helperSandbox
+	helpers     map[domain.RunID]struct{}
+	helperHolds int
+	// canCopy is what the sandbox's guest said of whether its checkout
+	// disk can make working copies; nil until it said.
+	canCopy *bool
+	task    string
 	// packed is the launch's reading of its workspace's knowledge switch,
 	// and launchPack the context pack its provision resolved, which its
 	// task or its Enhanced agent's first conversation carries.
@@ -821,6 +852,10 @@ type supervised struct {
 	// agent command, zero when none has: the terminal takes no typed input
 	// until the settle time after it.
 	agentStartedAt time.Time
+	// conversationReturned says this start wrote the kept files of the
+	// session's conversation into its new sandbox, which then has it. The
+	// files stay kept until the start is recorded as done.
+	conversationReturned bool
 	// conversationLeft says a person chose to leave the conversation the
 	// session recorded, as the timeline says, until another opens.
 	conversationLeft bool
@@ -1081,20 +1116,30 @@ type supervised struct {
 	// release withdrew, until a new sandbox's line says it.
 	releaseDue string
 	withdrawn  string
-	// disk is the disk guard's last measure of the sandbox. diskAdopted
-	// marks a sandbox this server did not start, which its first measure
-	// over the limit marks diskAtSleep: released at its next sleep, not
-	// at once. diskNoticed is set once the session was told it nears the
-	// limit, and diskAllowance is the size of a sandbox already over the
-	// limit at its first measure after its start, which it may keep.
-	// releasedFor is protocol.ReleasedForDisk once a release at the limit
-	// left the session with no sandbox, until a new one starts.
-	disk          diskMeasure
-	diskAdopted   bool
-	diskNoticed   bool
-	diskAllowance int64
-	diskAtSleep   bool
-	releasedFor   string
+	// disk is the disk guard's last measure of the sandbox. diskNoticed is
+	// set once the session was told it nears the limit, and diskFull once
+	// it was told its sandbox reached its bound, until it is under 80
+	// percent again. diskAllowance is the size of a sandbox already over
+	// the limit at its first measure after its start, which it may keep;
+	// diskAdopted marks a sandbox this server did not start, which gets no
+	// new one. diskOverrunFrom is the size the sandbox had when it was
+	// first measured past its bound's margin, until a sleep or the end of a
+	// pause.
+	// diskBudgetMu orders the disk budgets told the sandbox's
+	// guest and an end's lift of them. diskTold is set once its guest
+	// answered one, diskEnforced while it holds the last, and diskBudgetErr
+	// is the class of why it did not take the last (budgetFailure), empty
+	// once one landed.
+	disk            diskMeasure
+	diskAdopted     bool
+	diskNoticed     bool
+	diskFull        bool
+	diskAllowance   int64
+	diskOverrunFrom int64
+	diskBudgetMu    sync.Mutex
+	diskTold        bool
+	diskEnforced    bool
+	diskBudgetErr   string
 	// browserLeft marks a browser companion a sleep could not remove,
 	// which the next Browser call removes before it acts.
 	browserLeft bool
@@ -1269,6 +1314,9 @@ func New(cfg Config) (*Scheduler, error) {
 	if cfg.captureAnswer <= 0 {
 		cfg.captureAnswer = captureAnswerWait
 	}
+	if cfg.conversationCopy <= 0 {
+		cfg.conversationCopy = conversationCopyLimit
+	}
 	if cfg.uncarriedCheck <= 0 {
 		cfg.uncarriedCheck = uncarriedCheckTimeout
 	}
@@ -1345,6 +1393,8 @@ func New(cfg Config) (*Scheduler, error) {
 	if cfg.StateObjects != nil {
 		s.images, _ = cfg.Git.(checkoutImages)
 		s.parks, _ = cfg.StatePoints.(checkoutParks)
+		s.capture, _ = cfg.Git.(workCapturer)
+		s.captures, _ = cfg.StatePoints.(captureStore)
 	}
 	s.parkIndex, _ = cfg.Store.(parkIndex)
 	if cfg.WorkProof == nil && cfg.StateObjects != nil {
@@ -1483,6 +1533,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	}
 	sweep := time.NewTicker(interval)
 	defer sweep.Stop()
+	s.sweepConsoles(ctx)
 	s.sweepRecovery()
 	s.goRetryKept(ctx)
 	s.sweepCaches(ctx, false)
@@ -1512,6 +1563,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			s.sweepRetained(ctx)
 			s.flushLastUsed(ctx)
 			s.releaseIdle(ctx)
+			s.cleanHelpers(ctx, time.Now().UTC())
 			s.drainOne(ctx)
 			s.drainEvidencePublications(ctx)
 			s.tickUpdates(ctx)
@@ -1523,6 +1575,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 				s.reclaimMu.Unlock()
 			}
 		case <-gc.C:
+			s.sweepConsoles(ctx)
 			s.sweepRecovery()
 			s.goRetryKept(ctx)
 			s.cleanupTerminalSidecars(ctx)

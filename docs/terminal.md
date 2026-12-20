@@ -172,9 +172,7 @@ sandbox**, or **Sandbox starting** while one is built, alone: no
 controller and no control button. Above the terminal, a session with no
 sandbox shows the row **No sandbox since <time>** with **Resume**, which
 starts a new one on its branch; a key typed in the terminal starts one too,
-unless the session is paused, its last start failed, or its sandbox was
-removed at its [disk limit](failure-handling.md#disk-limit-per-session),
-which shows the row **Sandbox removed at its disk limit** instead. If the
+unless the session is paused or its last start failed. If the
 server [kept the checkout](failure-handling.md#a-kept-checkout), choose
 **Resume** in the session header. It starts a new sandbox with that checkout
 instead of a fresh copy of the branch. Without permission to steer, the
@@ -809,6 +807,25 @@ lines it left out. It exits when the session ends.
 `cfd sessions <session-id>` shows how to answer a pending request. A
 Standard session has no conversation to follow, so `--follow` is refused
 there; `cfd attach <session-id> --read-only` watches its terminal.
+
+### Saved VM console
+
+After a VM stops unexpectedly, its session owner can read the last 64 KiB
+of the serial console for up to 7 days, even after starting a new sandbox:
+
+```sh
+cfd logs <session-id> --console
+cfd logs <session-id> --console --limit 50
+```
+
+`--limit` selects the last lines. This is a saved log, not a live stream:
+`--follow` does not apply. The next lost VM replaces it. Deleting the
+session removes it. A Docker sandbox has no VM console. If no console is
+available, [check the recorded cause](failure-handling.md#why-a-session-stopped)
+with `cfd sessions <session-id>`. Treat console output as private: programs
+in the guest can write to it.
+
+### Export a session
 
 **Export session** in a session's **More** menu downloads
 `<session-id>.md` for a live, finished or failed session: a header (title,

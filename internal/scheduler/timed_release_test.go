@@ -186,6 +186,12 @@ func TestTimedReleaseHonorsASavedRequestAfterRestart(t *testing.T) {
 	e, hr := newWaitEnv(t, time.Hour, true)
 	run, _, request := e.launchAsking(t, hr)
 	e.sleepRun(t, run)
+	// sleepRun can return while sleepLive still holds the lock saveCandidate tries.
+	sleeper := e.entryOf(run)
+	if err := sleeper.lockLifecycle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	sleeper.lifecycleMu.Unlock()
 	candidates := e.sched.memoryCandidates(t.Context())
 	if len(candidates) != 1 || !e.sched.saveCandidate(t.Context(), candidates[0], false) {
 		t.Fatalf("the guard did not save the waiting session: %+v", candidates)
@@ -222,7 +228,7 @@ func TestTimedReleaseHonorsASavedRequestAfterRestart(t *testing.T) {
 }
 
 func TestAFinishedSessionIsReleasedOnceItsHourPassed(t *testing.T) {
-	t.Parallel()
+	logs := captureLog(t)
 	p := &proofs{}
 	e := timedEnv(t, p)
 	early := e.finishedAsleep(t, 59*time.Minute)
@@ -238,6 +244,7 @@ func TestAFinishedSessionIsReleasedOnceItsHourPassed(t *testing.T) {
 	sub := e.subscribe(t)
 	e.releasePasses(t, run)
 	e.waitReleased(t, run)
+	checkActionLog(t, logs, run, "scheduler: timed release done", "rule=finished", "kept=false")
 	if p.asked() != 1 {
 		t.Fatalf("the release asked for proof of %d sandboxes, want the one it removed", p.asked())
 	}
@@ -439,7 +446,7 @@ func TestAUseDuringATimedReleaseTakesItBack(t *testing.T) {
 	seen := timedIntent{Rule: timedFinished, Sandbox: sandboxInstance(entry), Asleep: entry.asleepSince}
 	cid := entry.containerID
 	e.sched.mu.Unlock()
-	ok, startAfter := e.sched.proveTimed(t.Context(), entry, seen, cid, true)
+	ok, startAfter := e.sched.proveTimed(t.Context(), entry, seen, cid, true, nil)
 	e.sched.mu.Lock()
 	taken := entry.end == nil && !entry.finalizing
 	e.sched.mu.Unlock()
@@ -503,7 +510,7 @@ func TestAStartDuringATimedReleaseProofKeepsTheSandbox(t *testing.T) {
 			t.Fatalf("start during proof: %v", err)
 		}
 	}
-	ok, startAfter := e.sched.proveTimed(t.Context(), entry, seen, cid, true)
+	ok, startAfter := e.sched.proveTimed(t.Context(), entry, seen, cid, true, nil)
 	if ok || !startAfter || e.timedHold(run) != "F3: a person used the session" {
 		t.Fatalf("release %v, start after %v, hold %q", ok, startAfter, e.timedHold(run))
 	}
@@ -522,13 +529,13 @@ func TestATimedReleaseIsTakenBackWhenTheSandboxRanSinceTheCheck(t *testing.T) {
 	seen := timedIntent{Rule: timedFinished, Sandbox: sandboxInstance(entry), Asleep: entry.asleepSince.Add(-time.Minute)}
 	cid := entry.containerID
 	e.sched.mu.Unlock()
-	if ok, _ := e.sched.proveTimed(t.Context(), entry, seen, cid, true); ok || p.asked() != 0 || e.timedHold(run) != "F3: the sandbox ran since the check" {
+	if ok, _ := e.sched.proveTimed(t.Context(), entry, seen, cid, true, nil); ok || p.asked() != 0 || e.timedHold(run) != "F3: the sandbox ran since the check" {
 		t.Fatalf("goes on %v, proof asked %d times, held by %q; want it taken back unproven", ok, p.asked(), e.timedHold(run))
 	}
 	e.sched.mu.Lock()
 	entry.end, entry.finalizing, seen.Asleep, seen.Base = &endIntent{Kind: endKindReleasing}, true, entry.asleepSince, entry.lastUsed
 	e.sched.mu.Unlock()
-	if ok, _ := e.sched.proveTimed(t.Context(), entry, seen, cid, false); ok || p.asked() != 0 || e.timedHold(run) != "F5: the session's work could not be committed and published" {
+	if ok, _ := e.sched.proveTimed(t.Context(), entry, seen, cid, false, nil); ok || p.asked() != 0 || e.timedHold(run) != "F5: the session's work could not be committed and published" {
 		t.Fatalf("with its work not saved: goes on %v, proof asked %d times, held by %q", ok, p.asked(), e.timedHold(run))
 	}
 }

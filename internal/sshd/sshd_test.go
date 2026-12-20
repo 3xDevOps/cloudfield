@@ -389,6 +389,8 @@ type fakeRuns struct {
 	acpReplayed map[domain.RunID][]acphost.Request
 	// onSettle, when set, runs in SettleSleep.
 	onSettle func()
+	// onMove, when set, answers MoveHelperOut.
+	onMove func(domain.RunID) error
 	// onRevoke, when set, answers RevokeHandedOffPack.
 	onRevoke func(domain.RunID) error
 	// cleared lists the workspaces ClearWithdrawnPacks swept.
@@ -477,6 +479,11 @@ type fakeRuns struct {
 	// owned are the runs Owned reports.
 	owned    []domain.RunID
 	refusals map[domain.RunID][]protocol.PublishRefusal
+	// refusalsErr fails ReadPublishRefusals.
+	refusalsErr error
+	// reviewFinished, when set, answers ReviewFinished in place of a
+	// completed run.
+	reviewFinished func(run domain.RunID, awaiting []domain.RunReview, confirmed func(paused bool) error) (*domain.Run, error)
 	// republished lists each run RetryPublish tried; republishedTo is
 	// what the try leaves of its refusals.
 	republished   []domain.RunID
@@ -518,6 +525,12 @@ func (f *fakeRuns) PublishRefusals(_ context.Context, run *domain.Run) []protoco
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.refusals[run.ID]
+}
+
+func (f *fakeRuns) ReadPublishRefusals(_ context.Context, run *domain.Run) ([]protocol.PublishRefusal, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.refusals[run.ID], f.refusalsErr
 }
 
 func (f *fakeRuns) RetryPublish(_ context.Context, run *domain.Run) ([]protocol.PublishRefusal, error) {
@@ -774,6 +787,16 @@ func (f *fakeRuns) TryHoldOwnership(run domain.RunID) (func(), bool) {
 	return onHold(run)
 }
 
+func (f *fakeRuns) MoveHelperOut(_ context.Context, run domain.RunID) error {
+	f.mu.Lock()
+	onMove := f.onMove
+	f.mu.Unlock()
+	if onMove == nil {
+		return nil
+	}
+	return onMove(run)
+}
+
 func (f *fakeRuns) RevokeHandedOffPack(_ context.Context, run domain.RunID) error {
 	f.mu.Lock()
 	onRevoke := f.onRevoke
@@ -865,6 +888,22 @@ func (f *fakeRuns) Review(ctx context.Context, run domain.RunID, actor domain.Me
 		Task: "t", Harness: "claude", Mode: domain.LaunchTUI,
 		Status: domain.RunCompleted, Review: domain.ReviewAccepted, CreatedAt: time.Now().UTC(),
 	}, nil
+}
+
+func (f *fakeRuns) ReviewFinished(_ context.Context, run domain.RunID, actor domain.MemberID, awaiting []domain.RunReview, confirmed func(paused bool) error) (*domain.Run, error) {
+	f.mu.Lock()
+	answer, paused := f.reviewFinished, f.paused[run]
+	f.mu.Unlock()
+	if answer != nil {
+		return answer(run, awaiting, confirmed)
+	}
+	if err := confirmed(paused); err != nil {
+		return nil, err
+	}
+	if err := f.record(fmt.Sprintf("review-finished:%s:%s", run, actor)); err != nil {
+		return nil, err
+	}
+	return &domain.Run{ID: run, MemberID: actor, Status: domain.RunCompleted, Review: domain.ReviewAccepted}, nil
 }
 
 func (f *fakeRuns) Pause(_ context.Context, run domain.RunID, actor domain.MemberID) error {

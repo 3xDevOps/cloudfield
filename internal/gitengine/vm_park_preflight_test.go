@@ -1,6 +1,7 @@
 package gitengine
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -35,7 +36,7 @@ func TestAParkIsRefusedBeforeTheVMStopsForADiskWithNoRecordedBase(t *testing.T) 
 		if meta, err = e.readRunMeta(run); err != nil || meta.DiskBase != "" {
 			t.Fatalf("base of an existing disk %q, %v", meta.DiskBase, err)
 		}
-		if err = e.CanFlattenVMCheckout(run); err == nil || !strings.Contains(err.Error(), "was not recorded") {
+		if err = e.CanFlattenVMCheckout(run); !errors.Is(err, ErrDiskBaseUnrecorded) {
 			t.Fatalf("check: %v", err)
 		}
 	})

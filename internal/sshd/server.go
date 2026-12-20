@@ -62,11 +62,12 @@ type Config struct {
 	Store            store.Store
 	// RunLimits are the server's flags with the automatic values filled in,
 	// what a run gets when neither an admin nor the launch sets a limit.
-	RunLimits domain.RunLimits
-	Bus       events.Bus
-	Git       GitTransport
-	PTY       PTYAttacher
-	Runs      RunController
+	RunLimits  domain.RunLimits
+	SessionVMs bool
+	Bus        events.Bus
+	Git        GitTransport
+	PTY        PTYAttacher
+	Runs       RunController
 	// Recovered closes once the scheduler recovered the sessions a restart
 	// left, so no waiting launch starts before that.
 	Recovered       <-chan struct{}
@@ -333,8 +334,24 @@ type Server struct {
 	// Expanded control frames retain their slot through dispatch/response.
 	controlFrames map[domain.MemberID]struct{}
 	closed        bool
-	baseCtx       context.Context
-	baseCancel    context.CancelFunc
+	// hostLinks counts the connections in conns that are worker hosts'
+	// links, localCalls the in-process calls under way, and lastUse is when
+	// a member's connection or call last began or ended. quiet, set while
+	// the server is closed to clients (CloseToClients), holds each new
+	// connection until it is closed: held counts those, arrived records
+	// that one came, or a call, and stopping that the server stays closed
+	// (KeepClosed). opening counts the connections the edge was told to
+	// send that are not in conns or held yet (EdgeConnOpening).
+	hostLinks  int
+	localCalls int
+	lastUse    time.Time
+	quiet      chan struct{}
+	held       int
+	opening    atomic.Int32
+	arrived    bool
+	stopping   bool
+	baseCtx    context.Context
+	baseCancel context.CancelFunc
 
 	// controlMu lets takeover cancel the displaced transport immediately;
 	// the control service remains the fenced source of truth. Incarnations
@@ -604,6 +621,9 @@ func (s *Server) Close() error {
 	s.mu.Lock()
 	if !s.closed {
 		s.closed = true
+		if s.quiet != nil && !s.stopping {
+			close(s.quiet)
+		}
 		cancel = s.baseCancel
 		if s.ln != nil {
 			_ = s.ln.Close()
@@ -638,7 +658,19 @@ func (s *Server) authCtx() context.Context {
 func (s *Server) trackConn(c net.Conn) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
+	if o, ok := c.(interface{ EdgeConnCounted() }); ok {
+		o.EdgeConnCounted()
+	}
+	for s.quiet != nil && !s.closed && !s.stopping {
+		held := s.quiet
+		s.arrived = true
+		s.held++
+		s.mu.Unlock()
+		<-held
+		s.mu.Lock()
+		s.held--
+	}
+	if s.closed || s.stopping {
 		return false
 	}
 	s.conns[c] = struct{}{}
@@ -648,6 +680,9 @@ func (s *Server) trackConn(c net.Conn) bool {
 func (s *Server) untrackConn(c net.Conn) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, bound := s.connIdentities[c]; bound {
+		s.lastUse = time.Now()
+	}
 	delete(s.conns, c)
 	delete(s.connIdentities, c)
 }

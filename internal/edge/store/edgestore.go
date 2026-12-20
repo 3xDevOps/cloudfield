@@ -422,6 +422,40 @@ END;
 ALTER TABLE servers ADD COLUMN signs_since INTEGER;
 `}, {floor: 1, sql: `
 ALTER TABLE directory_entries ADD COLUMN join_by_sign_in INTEGER NOT NULL DEFAULT 0;
+`}, {floor: 6, sql: `
+CREATE TABLE provision_receipts (
+ server_id TEXT PRIMARY KEY NOT NULL,
+ installation_id TEXT NOT NULL UNIQUE,
+ statement_id TEXT NOT NULL UNIQUE,
+ provisioning_sha256 TEXT NOT NULL,
+ issued_at INTEGER NOT NULL,
+ not_after INTEGER NOT NULL,
+ account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL
+);
+CREATE INDEX provision_account ON provision_receipts(account_id);
+
+CREATE TRIGGER provision_remove AFTER DELETE ON servers BEGIN
+ UPDATE provision_receipts SET account_id = NULL WHERE server_id = OLD.id;
+END;
+CREATE TRIGGER provision_replace AFTER INSERT ON servers BEGIN
+ UPDATE provision_receipts SET account_id = NULL WHERE server_id = NEW.id;
+END;
+CREATE TRIGGER provision_change AFTER UPDATE OF id, kind, owner_type, owner_account_id, claimed_at ON servers
+WHEN OLD.id IS NOT NEW.id OR OLD.kind IS NOT NEW.kind OR OLD.owner_type IS NOT NEW.owner_type
+ OR OLD.owner_account_id IS NOT NEW.owner_account_id OR OLD.claimed_at IS NOT NEW.claimed_at BEGIN
+ UPDATE provision_receipts SET account_id = NULL WHERE server_id = OLD.id;
+END;
+CREATE TRIGGER provision_identity AFTER UPDATE OF provider, subject ON accounts
+WHEN OLD.provider IS NOT NEW.provider OR OLD.subject IS NOT NEW.subject BEGIN
+ UPDATE provision_receipts SET account_id = NULL WHERE account_id = OLD.id;
+END;
+CREATE TRIGGER provision_account_block AFTER INSERT ON blocked_accounts BEGIN
+ UPDATE provision_receipts SET account_id = NULL WHERE account_id =
+  (SELECT id FROM accounts WHERE provider = NEW.provider AND subject = NEW.subject);
+END;
+CREATE TRIGGER provision_server_block AFTER INSERT ON blocked_servers BEGIN
+ UPDATE provision_receipts SET account_id = NULL WHERE server_id = NEW.id;
+END;
 `}}
 
 // Schema is a database's schema version and the compat floor recorded

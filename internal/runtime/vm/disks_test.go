@@ -494,6 +494,72 @@ func TestStateCaptureRequiresStoppedGuest(t *testing.T) {
 	}
 }
 
+func TestStoppedVisitWithoutStateDisk(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", sessionSpec("run-a"))
+	rt := &Runtime{vms: h.engine}
+	id := runtime.ID(idPrefix + "run-a")
+	var visits []uint64
+	visit := func(disk *os.File, wake uint64, _ bool) error {
+		if disk != nil {
+			t.Fatalf("visited a state disk %s", disk.Name())
+		}
+		visits = append(visits, wake)
+		return nil
+	}
+	if err := rt.WithStoppedState(t.Context(), id, visit); err != nil || len(visits) != 0 {
+		t.Fatalf("running guest: visits %v, err %v", visits, err)
+	}
+	if err := h.engine.save(t.Context(), "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.WithStoppedState(t.Context(), id, visit); err != nil || len(visits) != 1 || visits[0] != 1 {
+		t.Fatalf("saved guest: visits %v, err %v", visits, err)
+	}
+}
+
+// Work staged while a session is frozen is of the wake its save keeps; the
+// restore and the thaw after it take new ones.
+func TestFrozenWakeSurvivesTheSaveOnly(t *testing.T) {
+	h := newHarness(t)
+	h.createWithCheckoutDisk("run-b")
+	rt := &Runtime{vms: h.engine}
+	id := runtime.ID(idPrefix + "run-b")
+	if _, err := rt.FrozenWake(t.Context(), id); err == nil {
+		t.Fatal("read the wake of a session that runs")
+	}
+	if err := h.engine.pause(t.Context(), "run-b"); err != nil {
+		t.Fatal(err)
+	}
+	wake, err := rt.FrozenWake(t.Context(), id)
+	if err != nil || wake == 0 {
+		t.Fatalf("frozen wake %d, %v", wake, err)
+	}
+	if err = h.engine.save(t.Context(), "run-b"); err != nil {
+		t.Fatal(err)
+	}
+	var stopped uint64
+	if err = rt.WithStoppedState(t.Context(), id, func(_ *os.File, at uint64, _ bool) error {
+		stopped = at
+		return nil
+	}); err != nil || stopped != wake {
+		t.Fatalf("stopped at wake %d, staged at %d: %v", stopped, wake, err)
+	}
+	if err = h.engine.restore(t.Context(), "run-b"); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.engine.resume(t.Context(), "run-b"); err != nil {
+		t.Fatal(err)
+	}
+	if h.guest("run-b").isSessionFrozen() {
+		t.Fatal("the session stayed frozen after its wake")
+	}
+	rec, err := h.engine.load("run-b")
+	if err != nil || rec.WakeCount <= wake {
+		t.Fatalf("wake after the restore %d, staged %d: %v", rec.WakeCount, wake, err)
+	}
+}
+
 func TestLiveStateCloneLeavesNoFile(t *testing.T) {
 	h := newHarness(t)
 	dir := t.TempDir()

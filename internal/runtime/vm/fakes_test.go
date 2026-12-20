@@ -752,6 +752,10 @@ type fakeHelper struct {
 	// trims are the targets of each TrimCache, which answers trimErr.
 	trims   []uint64
 	trimErr error
+	// budgets are the limit and use of each DiskBudget, which answers
+	// budgetErr.
+	budgets   [][2]int64
+	budgetErr error
 	// unresponsive makes calls fail as a guest that stopped answering does.
 	unresponsive bool
 	stats        guest.Stats
@@ -777,6 +781,10 @@ type fakeHelper struct {
 	// slowConnects is how many of the next Connects get no answer before
 	// their context ends, and connects counts every Connect.
 	slowConnects, connects int
+	// helperSockets has the guest reach a helper's sockets, and
+	// helperConnects are the helpers it was asked to.
+	helperSockets  bool
+	helperConnects []guest.HelperRef
 }
 
 func (g *fakeHelper) Ping(ctx context.Context) (guest.Info, error) {
@@ -876,6 +884,19 @@ func (g *fakeHelper) control(key, execID, claim, action string) string {
 	}
 	data, _ := json.Marshal(state)
 	return string(data)
+}
+
+// ConnectHelper is Connect for a guest that reaches a helper's sockets,
+// and is counted as one too.
+func (g *fakeHelper) ConnectHelper(ctx context.Context, ref guest.HelperRef, id, path string) (process, error) {
+	g.mu.Lock()
+	if !g.helperSockets {
+		g.mu.Unlock()
+		return nil, errors.ErrUnsupported
+	}
+	g.helperConnects = append(g.helperConnects, ref)
+	g.mu.Unlock()
+	return g.Connect(ctx, id, path)
 }
 
 // Connect reaches a running supervisor's control socket once sockets is
@@ -1008,6 +1029,13 @@ func (g *fakeHelper) TrimCache(_ context.Context, keepBytes uint64) error {
 	defer g.mu.Unlock()
 	g.trims = append(g.trims, keepBytes)
 	return g.trimErr
+}
+
+func (g *fakeHelper) DiskBudget(_ context.Context, limit, used int64) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.budgets = append(g.budgets, [2]int64{limit, used})
+	return g.budgetErr
 }
 
 func (g *fakeHelper) Close() error { return nil }

@@ -198,6 +198,7 @@ func (s *Scheduler) reserveWithSaves(ctx context.Context, claim *memoryClaim, re
 // save going, which ends the pass as it ends a guard check. Caller holds
 // vmMemoryMu.
 func (s *Scheduler) saveIdleVMs(ctx context.Context, need uint64) bool {
+	need += s.rescueMemory()
 	candidates := s.memoryCandidates(ctx)
 	var idle uint64
 	for _, c := range candidates {
@@ -424,11 +425,9 @@ func (s *Scheduler) lockHoldersFirst(candidates []memoryCandidate, working bool)
 // filesystem, which holds the VMs' disks: above its reserve, in the room
 // kept for memory saves, less what the writes under way have booked. The
 // save books it again as it starts. A VM whose memory is unknown does not
-// fit: its save could write anything. Nor does one whose saved memory would
-// take its sandbox past its disk limit: the sleep sweep stops that VM
-// instead of saving it.
+// fit: its save could write anything.
 func (s *Scheduler) saveFits(c memoryCandidate) bool {
-	if c.memory == 0 || s.saveOverLimit(c.e, c.memory) {
+	if c.memory == 0 {
 		return false
 	}
 	release, err := s.bookSave(c.memory)

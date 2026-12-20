@@ -199,7 +199,7 @@ func TestKVMDiskPartsMatchDu(t *testing.T) {
 	if err = h.e.cfg.Images.(*vmimage.Store).ForgetCheckoutDisks(string(ws)); err != nil {
 		t.Fatal(err)
 	}
-	prepared := filepath.Join(filepath.Dir(h.repos), "vm", "images", "prepared", "checkout-"+string(ws)+"-"+base+"-1000-1000", "disk.raw")
+	prepared := filepath.Join(filepath.Dir(h.repos), "vm", "images", "prepared", "checkout-"+string(ws)+"-"+base+"-1000-1000.xfs", "disk.raw")
 	if got, want := parts().Base, du(prepared); got == 0 || got != want {
 		t.Errorf("with no kept disk the base part is %d bytes, du of the prepared disk %d", got, want)
 	}
