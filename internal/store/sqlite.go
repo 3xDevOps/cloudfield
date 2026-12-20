@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/attribution"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 
 	sqlite "modernc.org/sqlite" // pure-Go sqlite driver
@@ -670,16 +671,18 @@ func (d *DB) ListHarnessDefinitions(ctx context.Context, member domain.MemberID)
 // Members
 
 func (d *DB) CreateMember(ctx context.Context, m *domain.Member) error {
-	return insertMember(ctx, d.db, m)
+	return d.inTx(ctx, func(tx *sql.Tx) error { return insertMember(ctx, tx, m) })
 }
 
 type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-// insertMember inserts m. public_key signs nobody in any more; it stays so
-// an earlier release still opens the database.
-func insertMember(ctx context.Context, q execer, m *domain.Member) error {
+// insertMember inserts m, drawing its colors when m has none, after every
+// member there is: tx serializes the draws, so two joins never take the
+// same color. public_key signs nobody in any more; it stays so an earlier
+// release still opens the database.
+func insertMember(ctx context.Context, tx *sql.Tx, m *domain.Member) error {
 	if !m.Role.Valid() {
 		return fmt.Errorf("store: create member: invalid role %q", m.Role)
 	}
@@ -695,11 +698,20 @@ func insertMember(ctx context.Context, q execer, m *domain.Member) error {
 	if err != nil {
 		return fmt.Errorf("store: create member: %w", err)
 	}
-	err = notFoundOnZeroRows(q.ExecContext(ctx,
-		`INSERT INTO members (id, display_name, public_key, tailnet_login, pending, color, role, created_at, image, git_name, git_email)
-		 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 WHERE ?3 = '' OR `+keyFree("members", "?3"),
-		id, m.DisplayName, key, m.TailnetLogin, m.Pending, m.Color, m.Role, createdAt, m.Image,
-		m.GitName, m.GitEmail,
+	colors := &domain.Member{ID: domain.MemberID(id), Color: m.Color, ColorLight: m.ColorLight}
+	if m.Color == "" {
+		members, err := listMembers(ctx, tx)
+		if err != nil {
+			return fmt.Errorf("store: create member: %w", err)
+		}
+		drawColors(append(members, colors), func(o *domain.Member, _ attribution.Theme) bool { return o == colors })
+	}
+	err = notFoundOnZeroRows(tx.ExecContext(ctx,
+		`INSERT INTO members (id, display_name, public_key, tailnet_login, pending, color, color_light, color_chosen, role,
+		 created_at, image, git_name, git_email)
+		 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13 WHERE ?3 = '' OR `+keyFree("members", "?3"),
+		id, m.DisplayName, key, m.TailnetLogin, m.Pending, colors.Color, colors.ColorLight, m.ColorChosen, m.Role, createdAt,
+		m.Image, m.GitName, m.GitEmail,
 	))
 	if errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("store: create member: %w", ErrKeyHeld)
@@ -707,7 +719,7 @@ func insertMember(ctx context.Context, q execer, m *domain.Member) error {
 	if err != nil {
 		return fmt.Errorf("store: create member: %w", mapConstraint(err, ErrNotFound))
 	}
-	m.ID, m.PublicKey, m.CreatedAt = domain.MemberID(id), key, ts
+	m.ID, m.PublicKey, m.CreatedAt, m.Color, m.ColorLight = domain.MemberID(id), key, ts, colors.Color, colors.ColorLight
 	return nil
 }
 
@@ -729,15 +741,15 @@ func scanMember(row interface{ Scan(...any) error }) (*domain.Member, error) {
 		createdAt int64
 	)
 	if err := row.Scan(&m.ID, &m.DisplayName, &m.PublicKey, &m.TailnetLogin, &m.Pending,
-		&m.Color, &m.Role, &createdAt, &m.Image, &m.GitName, &m.GitEmail); err != nil {
+		&m.Color, &m.ColorLight, &m.ColorChosen, &m.Role, &createdAt, &m.Image, &m.GitName, &m.GitEmail); err != nil {
 		return nil, err
 	}
 	m.CreatedAt = decodeTime(createdAt)
 	return &m, nil
 }
 
-const memberCols = `id, display_name, public_key, tailnet_login, pending, color, role, created_at, image,
-	git_name, git_email`
+const memberCols = `id, display_name, public_key, tailnet_login, pending, color, color_light, color_chosen, role,
+	created_at, image, git_name, git_email`
 
 func (d *DB) GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error) {
 	var mergedInto string
@@ -814,15 +826,6 @@ func (d *DB) UpdateMemberDisplayName(ctx context.Context, id domain.MemberID, na
 	return err
 }
 
-func (d *DB) UpdateMemberColor(ctx context.Context, id domain.MemberID, color string) error {
-	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
-		`UPDATE members SET color = ? WHERE id = ?`, color, id))
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		err = fmt.Errorf("store: update member color: %w", err)
-	}
-	return err
-}
-
 // UpdateMemberImage sets only the member's saved environment image.
 func (d *DB) UpdateMemberImage(ctx context.Context, id domain.MemberID, image string) error {
 	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
@@ -834,7 +837,13 @@ func (d *DB) UpdateMemberImage(ctx context.Context, id domain.MemberID, image st
 }
 
 func (d *DB) ListMembers(ctx context.Context) ([]*domain.Member, error) {
-	rows, err := d.db.QueryContext(ctx,
+	return listMembers(ctx, d.db)
+}
+
+// listMembers lists every member but those a merge absorbed, in join
+// order.
+func listMembers(ctx context.Context, q queryer) ([]*domain.Member, error) {
+	rows, err := q.QueryContext(ctx,
 		`SELECT `+memberCols+` FROM members WHERE merged_into = '' ORDER BY created_at, rowid`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list members: %w", err)

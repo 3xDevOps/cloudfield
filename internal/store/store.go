@@ -118,9 +118,15 @@ type Store interface {
 	// UpdateMemberGitIdentity sets only the member's git author name and
 	// address. Either may be empty, restoring that half's fallback.
 	UpdateMemberGitIdentity(ctx context.Context, id domain.MemberID, name, email string) error
-	// UpdateMemberDisplayName and UpdateMemberColor set only that field.
+	// UpdateMemberDisplayName sets only that field.
 	UpdateMemberDisplayName(ctx context.Context, id domain.MemberID, name string) error
-	UpdateMemberColor(ctx context.Context, id domain.MemberID, color string) error
+	// SetMemberColor stores color, a normalized #rrggbb, as member id's
+	// chosen color on both themes, and draws again, on each theme, the
+	// color of every drawn member closer than attribution.MinDistance to
+	// it. With "" it hands a chosen color back: it draws id's colors,
+	// holding everyone else's. It returns id as stored and every member
+	// whose colors changed. Members draw in one transaction at a time.
+	SetMemberColor(ctx context.Context, id domain.MemberID, color string) (*domain.Member, []*domain.Member, error)
 	// SetMemberRole sets member id's role and returns the one it had, in
 	// one transaction: it refuses demoting the last approved super admin
 	// (ErrLastSuperAdmin) and demoting below admin a member who owns

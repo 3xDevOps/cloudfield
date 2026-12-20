@@ -47,7 +47,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	s.mu.Lock()
 	dashboardURL, dashboardErr := s.tailnetDashboardURL, s.tailnetDashboardErr
 	s.mu.Unlock()
-	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox, protocol.FeatureDiscard, protocol.FeatureResumeBackground, protocol.FeatureRelease, protocol.FeatureBranchStart}
+	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox, protocol.FeatureDiscard, protocol.FeatureResumeBackground, protocol.FeatureRelease, protocol.FeatureBranchStart, protocol.FeatureAutomaticColor}
 	if s.parkControls() != nil {
 		features = append(features, protocol.FeatureParkedCheckouts)
 	}

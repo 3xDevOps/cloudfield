@@ -20,7 +20,7 @@ func init() {
 		short: "list, color, set the git identity of, set your assistant's auto-approval and approval rules and resume them, pull and push your assistant's memory as files, change the role of, link, list or unlink the sign-ins of, merge, transfer server ownership to, or remove members",
 		usage: "cloudfield member list\n" +
 			"cloudfield member remove <member-id>\n" +
-			"cloudfield member color <#rrggbb> [<member-id>]\n" +
+			"cloudfield member color <#rrggbb|auto> [<member-id>]\n" +
 			"cloudfield member git [--name <name>] [--email <email>] [<member-id>]\n" +
 			"cloudfield member assistant [--auto-approve <on|off>]\n" +
 			"cloudfield member assistant rules [--revoke <rule-id>]\n" +
@@ -97,7 +97,7 @@ func memberList() error {
 		}
 		color := term.IsTerminal(int(os.Stdout.Fd()))
 		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		_, _ = fmt.Fprintln(tw, "ID\tNAME\tROLE\tPENDING")
+		_, _ = fmt.Fprintln(tw, "ID\tNAME\tROLE\tPENDING\tCOLOR\tLIGHT\tPICK")
 		for _, m := range ml.Members {
 			pending := ""
 			if m.Pending {
@@ -107,7 +107,7 @@ func memberList() error {
 			if color {
 				name = attribution.Sprint(m.Color, name)
 			}
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", m.ID, name, m.Role, pending)
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", m.ID, name, m.Role, pending, strings.Join(colorCells(m), "\t"))
 		}
 		return tw.Flush()
 	})

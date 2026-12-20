@@ -1061,10 +1061,23 @@ model`, and an `--effort` it does not take fails with the error in
 
 ### Attribution
 
-Each member has a color, shown on session rows, message banners and timeline dots.
-Change yours with `cfd member color <#rrggbb>` and your display name under
-**Profile → Display name**. Every privileged act (message, stop, approve, hand
-off, change settings) is recorded in the timeline with who did it.
+Each member has a color, shown on session rows, message banners and timeline
+dots. The server draws it when the member joins: one shade for the dark theme
+and one for the light theme, each with at least 3:1 contrast on that theme's
+background and kept apart from every other member's; in a team of more than
+about a dozen, two colors can come close. `cfd member list` shows both (`COLOR`
+is the dark theme's, also used in the terminal; `LIGHT` the light theme's) and,
+under `PICK`, whether the color is `auto` or `chosen`.
+
+`cfd member color <#rrggbb>` chooses your color for both themes. Any member
+whose drawn color is too close to it gets a new one; a chosen color never
+moves. `cfd member color auto` hands the choice back to the server. On a
+server updated from a release without drawn colors, a color outside the eight
+that release handed out (`#e6194b`, `#3cb44b`, `#ffe119`, `#4363d8`, `#f58231`,
+`#911eb4`, `#46f0f0`, `#f032e6`) counts as chosen; one of the eight is drawn
+again. Change your display name under **Profile → Display name**. Every
+privileged act (message, stop, approve, hand off, change settings) is recorded
+in the timeline with who did it.
 
 Set your git identity under **Profile → Git identity**, or `cfd member git
 --name "Dana Lee" --email dana@example.com`. The agent in a session commits as

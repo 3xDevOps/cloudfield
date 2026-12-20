@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/attribution"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	grants "github.com/3xDevOps/cloudfield/internal/grant"
 	"github.com/3xDevOps/cloudfield/internal/linear/api"
@@ -191,11 +190,11 @@ func (s *Server) colorCard(ctx context.Context, member domain.MemberID, p protoc
 	if perr != nil {
 		return protocol.DailyCard{}, perr
 	}
-	color, err := attribution.Normalize(p.Color)
+	color, err := chosenColor(p)
 	if err != nil {
 		return protocol.DailyCard{}, invalidParams(err.Error())
 	}
-	return protocol.DailyCard{Title: "Change your color", Confirm: "Change", Lines: []protocol.DailyLine{line("Color", beforeAfter(m.Color, color))},
+	return protocol.DailyCard{Title: "Change your color", Confirm: "Change", Lines: []protocol.DailyLine{line("Color", beforeAfter(m.Color, cmp.Or(color, "automatic")))},
 		Facts: []protocol.DailyFact{fact("color", "Your color", m.Color)}}, nil
 }
 

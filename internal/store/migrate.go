@@ -4943,6 +4943,13 @@ BEGIN
 		WHERE member_id = NEW.id OR (NEW.merged_into <> OLD.merged_into AND member_id = NEW.merged_into);
 END;
 `,
+	// v209: a member's color per theme. color stays the dark theme's and
+	// color_light is the light theme's; color_chosen marks a color the
+	// member picked, held on both. migrateMemberColors fills them in.
+	`
+ALTER TABLE members ADD COLUMN color_light TEXT NOT NULL DEFAULT '';
+ALTER TABLE members ADD COLUMN color_chosen INTEGER NOT NULL DEFAULT 0 CHECK (color_chosen IN (0, 1));
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
@@ -5157,6 +5164,11 @@ func applyMigration(db *sql.DB, version int, existing bool) (int, error) {
 			return 0, fmt.Errorf("store: migration %d: %w", version, onErr)
 		}
 		questionsTurnedOn = intersectWorkspaces(questionsOff, on)
+	}
+	if version == memberColorsMigration {
+		if err := migrateMemberColors(ctx, tx); err != nil {
+			return 0, fmt.Errorf("store: migration %d: %w", version, err)
+		}
 	}
 	if version == 1 {
 		if _, err := tx.Exec(newDatabaseMarker); err != nil {

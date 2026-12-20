@@ -324,7 +324,13 @@ type Workspace struct {
 type Member struct {
 	ID          string `json:"id"`
 	DisplayName string `json:"display_name"`
+	// Color is the member's color on the dark theme and in the terminal,
+	// ColorLight theirs on the light theme; an older server sends no
+	// ColorLight and shows Color on both. ColorChosen marks a color the
+	// member picked; otherwise the server draws it.
 	Color       string `json:"color"`
+	ColorLight  string `json:"color_light,omitempty"`
+	ColorChosen bool   `json:"color_chosen,omitempty"`
 	Role        string `json:"role"`
 	// Empty means the fallback identity applies.
 	GitName  string `json:"git_name,omitempty"`
@@ -506,6 +512,8 @@ func MemberFromDomain(m *domain.Member) Member {
 		ID:          string(m.ID),
 		DisplayName: m.DisplayName,
 		Color:       m.Color,
+		ColorLight:  m.ColorLight,
+		ColorChosen: m.ColorChosen,
 		Role:        string(m.Role),
 		GitName:     m.GitName,
 		GitEmail:    m.GitEmail,
@@ -645,11 +653,18 @@ type AccountMemberParams struct {
 }
 
 // MemberColorParams: empty MemberID means the caller; anyone else requires
-// the admin role.
+// the admin role. Color is the member's chosen color on both themes;
+// Automatic, without Color, hands the choice back to the server.
 type MemberColorParams struct {
-	MemberID string `json:"member_id,omitempty"`
-	Color    string `json:"color"`
+	MemberID  string `json:"member_id,omitempty"`
+	Color     string `json:"color"`
+	Automatic bool   `json:"automatic,omitempty"`
 }
+
+// FeatureAutomaticColor marks a server that draws each member a color per
+// theme and whose member.color takes automatic. An older server refuses
+// automatic as an invalid color.
+const FeatureAutomaticColor = "automatic-color"
 
 type MemberColorResult struct {
 	Member Member `json:"member"`

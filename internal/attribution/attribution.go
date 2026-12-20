@@ -1,7 +1,7 @@
 // Package attribution is the single home for member attribution colors:
-// the canonical palette, least-used color assignment, hex validation,
-// and the terminal render helpers every surface shares, including the
-// rule for when a stream may be colored at all.
+// drawing each member a color per theme, hex validation, and the terminal
+// render helpers every surface shares, including the rule for when a
+// stream may be colored at all.
 package attribution
 
 import (
@@ -9,31 +9,6 @@ import (
 	"strconv"
 	"strings"
 )
-
-// Palette is the colorblind-safe palette members draw their attribution
-// color from. Order matters: it is the tie-break for NextColor.
-var Palette = []string{
-	"#e6194b", "#3cb44b", "#ffe119", "#4363d8",
-	"#f58231", "#911eb4", "#46f0f0", "#f032e6",
-}
-
-// NextColor picks the least-used palette color among taken (case-
-// insensitive hex compare), breaking ties by palette index. Colors in
-// taken that are not in the palette are ignored. Unlike indexing by
-// member count, this stays balanced after member churn.
-func NextColor(taken []string) string {
-	counts := make(map[string]int, len(Palette))
-	for _, t := range taken {
-		counts[strings.ToLower(strings.TrimSpace(t))]++
-	}
-	best := 0
-	for i, c := range Palette[1:] {
-		if counts[c] < counts[Palette[best]] {
-			best = i + 1
-		}
-	}
-	return Palette[best]
-}
 
 // Normalize validates a #RRGGBB hex color (leading # optional) and
 // returns it lowercased with the leading #.

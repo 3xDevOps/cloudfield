@@ -492,14 +492,14 @@ var outsidePaths = func() map[string][]string {
 		message = `agent_delivery anchor.kind anchor.path attachments[] behind_turn_since cause correlation_id
 			failure.code failure.message failure.retryable resolution`
 		workspace = "base_branch branch_prefix created_at origin role steer_others"
-		account   = "color git_email git_name role"
+		account   = "color color_chosen color_light git_email git_name role"
 		posted    = "not_delivered outcome"
 		mirror    = `accepted_commit branch key_fingerprint last_error observed_commit public_key source_identity
 			source_url`
 		launchDefaults = `defaults.agent defaults.agents invalid[].field invalid[].reason invalid[].value unknown[].field
 			unknown[].reason unknown[].value`
 		template = "effort harness model params task"
-		member   = "color git_email git_name"
+		member   = "color color_chosen color_light git_email git_name"
 		note     = "body commit files[] harness pr_state pr_url source_ref title"
 	)
 	runResult := under("run.", run) + ` pull_requests[].base_branch pull_requests[].head_branch

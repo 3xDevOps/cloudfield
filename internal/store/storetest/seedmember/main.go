@@ -16,7 +16,6 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/attribution"
 	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
@@ -68,15 +67,7 @@ func run(ctx context.Context, dataDir, name string, role domain.Role) error {
 		return err
 	}
 	defer db.Close() //nolint:errcheck // every change is committed before Close
-	members, err := db.ListMembers(ctx)
-	if err != nil {
-		return err
-	}
-	colors := make([]string, len(members))
-	for i, m := range members {
-		colors[i] = m.Color
-	}
-	m := &domain.Member{DisplayName: name, Color: attribution.NextColor(colors), Role: role}
+	m := &domain.Member{DisplayName: name, Role: role}
 	if err = storetest.GitHubMember(ctx, db, m, device.PublicKey()); err != nil {
 		return err
 	}
