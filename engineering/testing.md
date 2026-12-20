@@ -1757,6 +1757,15 @@ tests. Building, signing and installing are in
 `scripts/android-verify-signature-test.sh`, both in `make test-scripts`,
 cover the version code and the signature check with the SDK tools stubbed.
 
+`make android ANDROID_GRADLE_FLAGS=--offline` makes Gradle resolve every
+dependency from the Gradle home (`ANDROID_GRADLE_HOME`) and fail where one
+is missing. The wrapper still downloads a Gradle distribution the home
+lacks, and `android-cli` still fetches its Go modules and npm packages.
+The `release-build` job builds that way first when it restored a cache. It
+builds with the network when that build fails or no cache was restored.
+On `main` it saves the cache after a build that used the network or
+downloaded a distribution, and after no other.
+
 ## The guest kernel
 
 `make kernel` builds `dist/aether-vmlinux-x86_64`, the kernel session VMs
