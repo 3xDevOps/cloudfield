@@ -294,8 +294,8 @@ func TestReviewFinishedCompletesASuccessPutOffForLater(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if asked != 1 {
-		t.Fatalf("confirmed asked %d times, want once", asked)
+	if asked == 0 {
+		t.Fatal("confirmed never asked")
 	}
 	// It answers before the end, which writes the status, then the
 	// acceptance.
@@ -303,6 +303,80 @@ func TestReviewFinishedCompletesASuccessPutOffForLater(t *testing.T) {
 		r, err := e.db.GetRun(ctx, run.ID)
 		return err == nil && r.Status == domain.RunCompleted && r.Review == domain.ReviewAccepted
 	})
+}
+
+// TestReviewFinishedConfirmsUnderTheLock: Mark all complete's check is
+// asked only while s.mu is held, so a Review later that moves status_seq
+// after the session was read is seen and refuses the close.
+func TestReviewFinishedConfirmsUnderTheLock(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	run, _ := e.launchFake(t, "put off while closing")
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	if _, err := e.db.UpdateRunStatus(ctx, run.ID, domain.RunNeedsAttention, "agent reported success", domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.db.SetRunReview(ctx, run.ID, domain.ReviewReady, ""); err != nil {
+		t.Fatal(err)
+	}
+	shown, err := e.db.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.sched.Review(ctx, run.ID, e.member.ID, protocol.RunReviewLater, false); err != nil {
+		t.Fatal(err)
+	}
+	changed := errors.New("changed")
+	_, err = e.sched.ReviewFinished(ctx, run.ID, e.member.ID, finishedReviews, func(bool) error {
+		if e.sched.mu.TryLock() {
+			e.sched.mu.Unlock()
+			t.Error("confirmed asked without s.mu")
+		}
+		current, gerr := e.db.GetRun(ctx, run.ID)
+		if gerr != nil {
+			return gerr
+		}
+		if current.StatusSeq != shown.StatusSeq {
+			return changed
+		}
+		return nil
+	})
+	if !errors.Is(err, changed) {
+		t.Fatalf("Mark all complete after Review later = %v, want %v", err, changed)
+	}
+	if r, gerr := e.db.GetRun(ctx, run.ID); gerr != nil || !r.Status.Live() || r.Review != domain.ReviewLater {
+		t.Fatalf("refused session = %+v, %v; want still open and later", r, gerr)
+	}
+}
+
+// TestReviewFinishedAcceptsAHandedOffChild: a completed subsession handed
+// off to another member is a session of its own, and Mark all complete accepts it.
+func TestReviewFinishedAcceptsAHandedOffChild(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	child := attachedChild(t, e)
+	if err := e.sched.closeRun(ctx, child, humanClose(domain.RunCompleted, e.member.ID)); err != nil {
+		t.Fatal(err)
+	}
+	e.waitEnded(t, child)
+	if _, _, err := e.db.SetRunReview(ctx, child, domain.ReviewReady, ""); err != nil {
+		t.Fatal(err)
+	}
+	bea := newSteerer(t, e, "Bea", "Bea", "bea@example.com")
+	if err := e.db.TransferRun(ctx, child, bea.ID); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := e.db.GetChild(ctx, child); err != nil || !c.Detached {
+		t.Fatalf("child detached = %v, %v; want handed off", c != nil && c.Detached, err)
+	}
+	if _, err := e.sched.ReviewFinished(ctx, child, bea.ID, finishedReviews, func(bool) error { return nil }); err != nil {
+		t.Fatalf("Mark all complete of a handed-off child = %v, want nil", err)
+	}
+	if r, err := e.db.GetRun(ctx, child); err != nil || r.Status != domain.RunCompleted || r.Review != domain.ReviewAccepted {
+		t.Fatalf("handed-off child = %s review %q, %v; want completed and accepted", r.Status, r.Review, err)
+	}
 }
 
 var finishedReviews = []domain.RunReview{domain.ReviewReady, domain.ReviewLater}

@@ -129,7 +129,7 @@ var writeOps = []Op{
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodRunRoomPost, protocol.MethodRunInputRespond, protocol.MethodRunGet,
 		protocol.MethodRunRoomList, protocol.MethodQuestionAnswer),
 	opOf("aether_pause_session", "Pause session", ScopeWrite, true, nextRuns,
-		"Use this when the user wants an awake live session frozen until aether_resume_session. It keeps its memory. A pause is not use: after 48 hours unused the server removes a paused Standard or Enhanced session's sandbox; it stays paused until aether_resume_session starts a new one.", pauseRun(protocol.MethodRunPause, "Paused")).
+		"Use this when the user wants an awake live session frozen until aether_resume_session. It keeps its memory. A pause is not use: after 48 hours unused the server removes a paused Standard or Enhanced session's sandbox; it stays open and paused until aether_resume_session starts a new one.", pauseRun(protocol.MethodRunPause, "Paused")).
 		offer(TierReversible).calling(protocol.MethodServerInfo, protocol.MethodRunPause, protocol.MethodRunGet),
 	opOf("aether_resume_session", "Resume session", ScopeWrite, true, nextRuns,
 		"Use this when the user wants a paused, ended or no-sandbox session going again (an ended Background one as Standard), "+
@@ -140,7 +140,7 @@ var writeOps = []Op{
 		enum("action", protocol.RunReviewComplete, protocol.RunReviewLater, protocol.RunReviewNotYet).hints(true, false).
 		offer(TierConfirmed).behindAccess().hide(Assistant, "all", "run_ids").
 		calling(protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodRunCloseCheck, protocol.MethodRunReview).
-		onConnector(" all takes every own one; warned ones come back for run_ids.", protocol.MethodRunReviewFinished),
+		onConnector(" all takes every own one; warned ones return for run_ids.", protocol.MethodRunReviewFinished),
 }
 
 var controlOps = []Op{
@@ -1013,17 +1013,28 @@ func markReviewed(ctx context.Context, c calls, in reviewInput) (string, any, er
 }
 
 // markAllReviewed completes the caller's own sessions in Finished: review
-// without close warnings and returns the warned ones; acknowledged, it
-// closes run_ids despite the warnings they had when checked. The server
-// checks each again as it closes.
+// without close warnings and returns the warned ones, each with run_id the
+// shownID of what was shown; acknowledged, it closes the run_ids chosen of
+// those, a session that changed since being shown again instead. The
+// server checks each again as it closes.
 func markAllReviewed(ctx context.Context, c calls, in reviewInput) (string, any, error) {
 	switch {
 	case in.Action != protocol.RunReviewComplete || in.RunID != "":
 		return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "all takes action complete and no run_id"}
+	case in.RunIDs != nil && len(in.RunIDs) == 0:
+		return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "run_ids is empty: name the warned sessions the user chose, or leave it out to close every session without warnings"}
 	case in.Acknowledge && len(in.RunIDs) == 0:
 		return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "all with acknowledge closes run_ids, the warned sessions the user chose; none were given"}
 	case !in.Acknowledge && len(in.RunIDs) > 0:
 		return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: "all with run_ids closes the warned sessions the user chose, and needs acknowledge true; without run_ids it closes every session without warnings"}
+	}
+	var chosen []protocol.ReviewFinishedClose
+	for _, id := range in.RunIDs {
+		shown, ok := parseShownID(id)
+		if !ok {
+			return "", nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: fmt.Sprintf("run_ids entry %q is not a run_id listed under untrusted.warned", id)}
+		}
+		chosen = append(chosen, shown)
 	}
 	var check protocol.RunReviewFinishedResult
 	if err := c.act(ctx, protocol.MethodRunReviewFinished, protocol.RunReviewFinishedParams{}, &check); err != nil {
@@ -1037,12 +1048,14 @@ func markAllReviewed(ctx context.Context, c calls, in reviewInput) (string, any,
 		for _, row := range check.Runs {
 			rows[row.RunID] = row
 		}
-		for _, id := range in.RunIDs {
-			row, ok := rows[id]
-			if !ok {
-				row.RunID = id
+		for _, shown := range chosen {
+			// One not listed now goes to the server, which says why.
+			row, ok := rows[shown.RunID]
+			if ok && (row.Error != nil || row.StatusSeq != shown.StatusSeq || !slices.Equal(row.Acknowledge, shown.Acknowledge)) {
+				warned = append(warned, row)
+				continue
 			}
-			closes = append(closes, row.Shown(true))
+			closes = append(closes, shown)
 		}
 	} else {
 		others = check.Others
@@ -1054,11 +1067,24 @@ func markAllReviewed(ctx context.Context, c calls, in reviewInput) (string, any,
 			}
 		}
 	}
+	for i := range warned {
+		warned[i].RunID = shownID(warned[i])
+	}
 	closed, ending, failed := []string{}, []string{}, []protocol.RunReviewFinished{}
-	for batch := range slices.Chunk(closes, protocol.MaxReviewFinishedRuns) {
+	unconfirmed, unattempted := []string{}, []string{}
+	var stopped error
+	for start := 0; start < len(closes); start += protocol.MaxReviewFinishedRuns {
+		batch := closes[start:min(start+protocol.MaxReviewFinishedRuns, len(closes))]
 		var res protocol.RunReviewFinishedResult
-		if err := c.act(ctx, protocol.MethodRunReviewFinished, protocol.RunReviewFinishedParams{Close: batch}, &res); err != nil {
-			return "", nil, err
+		if stopped = c.act(ctx, protocol.MethodRunReviewFinished, protocol.RunReviewFinishedParams{Close: batch}, &res); stopped != nil {
+			for _, shown := range closes[start:] {
+				if len(unconfirmed) < len(batch) {
+					unconfirmed = append(unconfirmed, shown.RunID)
+				} else {
+					unattempted = append(unattempted, shown.RunID)
+				}
+			}
+			break
 		}
 		for _, row := range res.Runs {
 			switch {
@@ -1082,14 +1108,46 @@ func markAllReviewed(ctx context.Context, c calls, in reviewInput) (string, any,
 	if len(failed) > 0 {
 		said += fmt.Sprintf(" %d were not closed; their errors are under untrusted.not_closed.", len(failed))
 	}
+	if stopped != nil {
+		said += fmt.Sprintf(" Closing stopped: %v. Whether the %d under unconfirmed closed is not known; the %d under not_attempted were not tried.", stopped, len(unconfirmed), len(unattempted))
+	}
 	if len(warned) > 0 {
 		said += fmt.Sprintf(" %d have close warnings and were left out, listed under untrusted.warned; show them to the user, then retry with acknowledge true and the run_ids they choose.", len(warned))
 	}
 	if others > 0 {
 		said += fmt.Sprintf(" %d sessions of other members are not included.", others)
 	}
-	return said, map[string]any{"closed": closed, "ending": ending, "others": others,
-		"untrusted": map[string]any{"not_closed": failed, "warned": warned}}, nil
+	out := map[string]any{"closed": closed, "ending": ending, "others": others,
+		"untrusted": map[string]any{"not_closed": failed, "warned": warned}}
+	if stopped != nil {
+		out["unconfirmed"], out["not_attempted"] = unconfirmed, unattempted
+	}
+	return said, out, nil
+}
+
+// shownID names a warned session as it was shown: its id, status_seq and
+// acknowledge, which a retry closes it as.
+func shownID(row protocol.RunReviewFinished) string {
+	return row.RunID + "@" + strconv.FormatInt(row.StatusSeq, 10) + "@" + strings.Join(row.Acknowledge, "+")
+}
+
+func parseShownID(id string) (protocol.ReviewFinishedClose, bool) {
+	parts := strings.Split(id, "@")
+	if len(parts) != 3 || parts[0] == "" {
+		return protocol.ReviewFinishedClose{}, false
+	}
+	seq, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil || seq < 0 {
+		return protocol.ReviewFinishedClose{}, false
+	}
+	shown := protocol.ReviewFinishedClose{RunID: parts[0], StatusSeq: seq}
+	if parts[2] != "" {
+		shown.Acknowledge = strings.Split(parts[2], "+")
+		if slices.Contains(shown.Acknowledge, "") {
+			return protocol.ReviewFinishedClose{}, false
+		}
+	}
+	return shown, true
 }
 
 // killLoses is what a kill refuses with until it is acknowledged.

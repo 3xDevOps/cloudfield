@@ -420,8 +420,9 @@ your own sessions in that group at once, each the same as **Mark complete**
 on its page. It is on the group's header in the board's list and phone views,
 on the `Finished: review · N` sub-header at the top of Finished in the
 three-column board, and on **Finished: review the result** in Needs you,
-where it takes every workspace and leaves out sessions you put off with
-**Review later**, as that group does. Teammates' sessions in the group are
+where it takes every workspace and exactly the sessions that group lists:
+not those you put off with **Review later**, nor one showing another row,
+such as a teammate's question. Teammates' sessions in the group are
 never included; the dialog counts them. The board shows it only while it
 is not filtered to another member.
 
@@ -439,7 +440,9 @@ its end's progress and any error.
 
 From a shell, `cfd close --all-finished` lists the sessions it leaves out
 and asks `Close 46? [y/N]:` on a terminal; `--force` includes the warned
-ones. It exits 1 when any session was left out or not closed. A connector's
+ones. It exits 1 when any session was left out or not closed; when a call
+to the server fails, it lists the sessions whose close is not known and
+those not tried. A connector's
 `aether_mark_reviewed` takes `all: true`
 ([connectors.md](connectors.md#writes)).
 

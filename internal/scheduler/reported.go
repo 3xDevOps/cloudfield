@@ -77,6 +77,10 @@ type closeSpec struct {
 	// allowed, when set, is asked under the same lock, and its error
 	// refuses the close.
 	allowed func() error
+	// confirmed, when set, is Mark all complete's check, asked under the
+	// same lock with whether the run is paused; its error refuses the
+	// close.
+	confirmed func(paused bool) error
 	// note is written on the timeline of a live session this close ends,
 	// and of no other.
 	note string

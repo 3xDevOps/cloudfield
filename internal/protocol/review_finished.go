@@ -1,5 +1,7 @@
 package protocol
 
+import "strconv"
+
 // MethodRunReviewFinished marks the caller's own sessions in Finished:
 // review complete, each as run.review complete does. Without Close it only
 // checks: every session in the group, the caller's with the warnings that
@@ -25,9 +27,9 @@ type RunReviewFinishedParams struct {
 }
 
 // ReviewFinishedClose is one session to close: StatusSeq is the status_seq
-// its check returned, and Acknowledge the kinds of the close warnings the
-// caller was shown and closes it despite. It is not closed when its status
-// moved past StatusSeq or it has a warning of another kind.
+// its check returned, and Acknowledge the acknowledge of the row it showed,
+// whose warnings the caller closes it despite. It is not closed when its
+// status moved past StatusSeq or it has a warning not acknowledged.
 type ReviewFinishedClose struct {
 	RunID       string   `json:"run_id"`
 	StatusSeq   int64    `json:"status_seq"`
@@ -35,15 +37,17 @@ type ReviewFinishedClose struct {
 }
 
 // RunReviewFinished is one of the caller's sessions. A session with
-// warnings or an error is left out unless acknowledged; Closed reports a
-// close that took effect, Ending one whose end still runs, and Error one
-// that did not take effect.
+// warnings or an error is left out unless acknowledged, with Acknowledge,
+// one Acknowledgement of each warning; Closed reports a close that took
+// effect, Ending one whose end still runs, and Error one that did not take
+// effect.
 type RunReviewFinished struct {
 	RunID       string         `json:"run_id"`
 	WorkspaceID string         `json:"workspace_id,omitempty"`
 	Title       string         `json:"title,omitempty"`
 	StatusSeq   int64          `json:"status_seq"`
 	Warnings    []CloseWarning `json:"warnings"`
+	Acknowledge []string       `json:"acknowledge,omitempty"`
 	Error       *Error         `json:"error,omitempty"`
 	Closed      bool           `json:"closed,omitempty"`
 	Ending      bool           `json:"ending,omitempty"`
@@ -61,9 +65,21 @@ type RunReviewFinishedResult struct {
 func (row RunReviewFinished) Shown(acknowledge bool) ReviewFinishedClose {
 	c := ReviewFinishedClose{RunID: row.RunID, StatusSeq: row.StatusSeq}
 	if acknowledge {
-		for _, w := range row.Warnings {
-			c.Acknowledge = append(c.Acknowledge, w.Kind)
-		}
+		c.Acknowledge = row.Acknowledge
 	}
 	return c
+}
+
+// Acknowledgement is what acknowledging w covers: its kind, for the
+// subsession it is about and the count shown, so a warning that appears
+// or grows after the check is not covered.
+func (w CloseWarning) Acknowledgement() string {
+	key := w.Kind
+	if w.Subsession != "" {
+		key += "/" + w.Subsession
+	}
+	if w.Count > 0 {
+		key += "#" + strconv.Itoa(w.Count)
+	}
+	return key
 }

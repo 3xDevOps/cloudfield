@@ -666,6 +666,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     runClose: vi.fn(async () => run({ status: 'merged' })),
     runReview: vi.fn(async (runID: string, action: 'complete' | 'later' | 'not-yet') =>
       run({ id: runID, status: action === 'complete' ? 'completed' : 'needs-attention', state: action === 'complete' ? '' : 'finished', review: ({ complete: 'accepted', later: 'later', 'not-yet': '' } as const)[action] })),
+    runReviewFinished: vi.fn<Api['runReviewFinished']>(async () => needsOverride('runReviewFinished')),
     runHandoff: vi.fn(async () => ({})),
     runRoomList: vi.fn(async () => ({ messages: [] })),
     coordMessagesList: vi.fn(async () => ({ messages: [] })),

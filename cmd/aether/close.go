@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 
 	"golang.org/x/term"
@@ -33,13 +32,13 @@ func runClose(args []string) error {
 	outcome := fs.String("outcome", "", "record completed, merged or abandoned; this does not merge branches or pull requests")
 	force := fs.Bool("force", false, "close without asking even with close warnings, as answering yes does")
 	allFinished := fs.Bool("all-finished", false, "mark every one of your sessions in Finished: review complete; those with a close warning are left out unless --force")
-	runID, err := closeArgs(fs, args)
+	runID, given, err := closeArgs(fs, args)
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, named(closeUsage))
 	}
 	interactive := term.IsTerminal(int(os.Stdin.Fd()))
 	if *allFinished {
-		if runID != "" || *outcome != "" && *outcome != "completed" {
+		if given || *outcome != "" && *outcome != "completed" {
 			return errors.New(named(closeUsage))
 		}
 		return withControl(func(c *protocol.Client) error {
@@ -169,26 +168,36 @@ func closeAllFinished(c *protocol.Client, force, interactive bool, in io.Reader,
 		}
 	}
 	var failed []protocol.RunReviewFinished
-	ending := 0
-	for batch := range slices.Chunk(closing, protocol.MaxReviewFinishedRuns) {
+	ending, closed := 0, 0
+	for start := 0; start < n; start += protocol.MaxReviewFinishedRuns {
+		batch := closing[start:min(start+protocol.MaxReviewFinishedRuns, n)]
 		p := protocol.RunReviewFinishedParams{}
 		for _, row := range batch {
 			p.Close = append(p.Close, row.Shown(force))
 		}
 		var res protocol.RunReviewFinishedResult
 		if err := c.Call(protocol.MethodRunReviewFinished, p, &res); err != nil {
-			return err
+			_, _ = fmt.Fprintf(out, "Marked %d complete before closing stopped. Whether these closed is not known:\n", closed)
+			for i, row := range closing[start:] {
+				if i == len(batch) {
+					_, _ = fmt.Fprintln(out, "Not tried:")
+				}
+				_, _ = fmt.Fprintf(out, "  %s\n", finishedLabel(row))
+			}
+			return fmt.Errorf("cloudfield close: closing stopped: %w", err)
 		}
 		for _, row := range res.Runs {
 			switch {
 			case !row.Closed:
 				failed = append(failed, row)
+				continue
 			case row.Ending:
 				ending++
 			}
+			closed++
 		}
 	}
-	said := fmt.Sprintf("Marked %d complete.", n-len(failed))
+	said := fmt.Sprintf("Marked %d complete.", closed)
 	if ending > 0 {
 		said += fmt.Sprintf(" %d %s still closing.", ending, pick(ending, "is", "are"))
 	}
@@ -211,18 +220,20 @@ func closeAllFinished(c *protocol.Client, force, interactive bool, in io.Reader,
 }
 
 // closeArgs is parseLeadingArg that also takes no session id, which
-// --all-finished closes without.
-func closeArgs(fs *flag.FlagSet, args []string) (string, error) {
+// --all-finished closes without; given is whether one was passed, empty
+// or not.
+func closeArgs(fs *flag.FlagSet, args []string) (string, bool, error) {
 	if len(args) > 0 && (args[0] == "-" || !strings.HasPrefix(args[0], "-")) {
-		return parseLeadingArg(fs, args)
+		id, err := parseLeadingArg(fs, args)
+		return id, true, err
 	}
 	if err := fs.Parse(args); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if fs.NArg() > 1 {
-		return "", errors.New("expected at most one positional argument")
+		return "", false, errors.New("expected at most one positional argument")
 	}
-	return fs.Arg(0), nil
+	return fs.Arg(0), fs.NArg() == 1, nil
 }
 
 func finishedLabel(row protocol.RunReviewFinished) string {

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -31,25 +30,20 @@ func (s *Scheduler) Review(ctx context.Context, run domain.RunID, actor domain.M
 	if reportedOnly {
 		awaiting = []domain.RunReview{domain.ReviewReady}
 	}
-	return s.review(ctx, run, actor, action, awaiting, nil)
+	return s.review(ctx, run, actor, action, awaiting, nil, nil)
 }
 
 // ReviewFinished is Review's complete of a run in Finished: review, for
 // Mark all complete: a live run's review must be one of awaiting.
-// confirmed is asked once, at the first check under s.mu (and the run's
-// lifecycle lock for a live run's close), with whether the run is paused;
-// its error refuses the close. It does not wait for a live run's end,
-// which goes on and writes the acceptance, so one call can close many runs
-// inside a caller's time limit; the run it returns is still live then.
+// confirmed is asked under s.mu wherever the close or the acceptance is
+// decided, and the run's lifecycle lock for a live run's close, with
+// whether the run is paused; its error refuses it. It does not wait for a
+// live run's end, which goes on and writes the acceptance, so one call can
+// close many runs inside a caller's time limit; the run it returns is
+// still live then.
 func (s *Scheduler) ReviewFinished(ctx context.Context, run domain.RunID, actor domain.MemberID, awaiting []domain.RunReview, confirmed func(paused bool) error) (*domain.Run, error) {
 	ctx = context.WithValue(ctx, answerKey{}, time.Now())
-	var once sync.Once
-	var refusal error
-	allowed := func() error {
-		once.Do(func() { refusal = confirmed(s.pausedLocked(run)) })
-		return refusal
-	}
-	return s.review(ctx, run, actor, protocol.RunReviewComplete, awaiting, allowed)
+	return s.review(ctx, run, actor, protocol.RunReviewComplete, awaiting, nil, confirmed)
 }
 
 // CloseForParent closes a child run as actor when its parent closed with
@@ -58,7 +52,7 @@ func (s *Scheduler) ReviewFinished(ctx context.Context, run domain.RunID, actor 
 // under, and its error refuses it.
 func (s *Scheduler) CloseForParent(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, attached func() error) error {
 	if outcome == domain.RunCompleted {
-		_, err := s.review(ctx, run, actor, protocol.RunReviewComplete, nil, attached)
+		_, err := s.review(ctx, run, actor, protocol.RunReviewComplete, nil, attached, nil)
 		return err
 	}
 	spec := humanClose(outcome, actor)
@@ -77,7 +71,9 @@ func refusedAs(err error, allowed func() error) error {
 	return err
 }
 
-func (s *Scheduler) review(ctx context.Context, run domain.RunID, actor domain.MemberID, action string, awaiting []domain.RunReview, allowed func() error) (*domain.Run, error) {
+// review is Review; allowed guards a parent's close of its child, and
+// confirmed a Mark all complete's.
+func (s *Scheduler) review(ctx context.Context, run domain.RunID, actor domain.MemberID, action string, awaiting []domain.RunReview, allowed func() error, confirmed func(paused bool) error) (*domain.Run, error) {
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
 		return nil, err
@@ -106,7 +102,7 @@ func (s *Scheduler) review(ctx context.Context, run domain.RunID, actor domain.M
 	case r.Status.Live():
 		spec := humanClose(domain.RunCompleted, actor)
 		spec.awaiting = awaiting
-		spec.allowed = allowed
+		spec.allowed, spec.confirmed = allowed, confirmed
 		spec.accept = true
 		var closed, ending bool
 		spec.wrote, spec.ending = &closed, &ending
@@ -119,6 +115,10 @@ func (s *Scheduler) review(ctx context.Context, run domain.RunID, actor domain.M
 		if ending {
 			return s.cfg.Store.GetRun(ctx, run)
 		}
+		if !closed && confirmed != nil {
+			// It closed meanwhile, not by this close.
+			return s.acceptConfirmed(ctx, run, actor, confirmed)
+		}
 		fresh, err := s.setReview(ctx, run, actor, allowed, domain.ReviewAccepted, "", domain.ReviewReady, domain.ReviewLater)
 		if err != nil && closed && allowed != nil && allowed() != nil {
 			// The close took effect while attached; only the acceptance is refused.
@@ -127,8 +127,21 @@ func (s *Scheduler) review(ctx context.Context, run domain.RunID, actor domain.M
 		return fresh, err
 	case r.Status != domain.RunCompleted:
 		return nil, fmt.Errorf("%w: a %s session cannot be marked complete", ErrInvalidTransition, r.Status)
+	case confirmed != nil:
+		return s.acceptConfirmed(ctx, run, actor, confirmed)
 	}
 	return s.setReview(ctx, run, actor, allowed, domain.ReviewAccepted, "", domain.ReviewReady, domain.ReviewLater)
+}
+
+// acceptConfirmed accepts a completed run's outcome once confirmed, asked
+// under s.mu, allows it.
+func (s *Scheduler) acceptConfirmed(ctx context.Context, run domain.RunID, actor domain.MemberID, confirmed func(paused bool) error) (*domain.Run, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if refusal := confirmed(s.pausedLocked(run)); refusal != nil {
+		return nil, refusal
+	}
+	return s.setReviewLocked(ctx, run, actor, nil, domain.ReviewAccepted, "", domain.ReviewReady, domain.ReviewLater)
 }
 
 // setReview moves the run's review and announces it. s.mu orders the write

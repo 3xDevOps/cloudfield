@@ -1301,15 +1301,19 @@ func (s *Scheduler) closeByMember(ctx context.Context, run domain.RunID, spec cl
 	return s.dismissFinished(ctx, run, spec.actor)
 }
 
-// closeRefusalLocked refuses a close its spec's allowed refuses, and an
-// awaiting close of a run that is
-// neither live with its review one of spec.awaiting nor already
+// closeRefusalLocked refuses a close its spec's allowed or confirmed
+// refuses, and an awaiting close of a run that is neither live with its review one of spec.awaiting nor already
 // completed, as by a concurrent complete, whose acceptance setReview checks.
 // The caller holds s.mu, under which setReview moves the review, and the
 // run's lifecycle lock when it has an owner, under which Relaunch reopens it.
 func (s *Scheduler) closeRefusalLocked(ctx context.Context, run domain.RunID, spec closeSpec) error {
 	if spec.allowed != nil {
 		if err := spec.allowed(); err != nil {
+			return err
+		}
+	}
+	if spec.confirmed != nil {
+		if err := spec.confirmed(s.pausedLocked(run)); err != nil {
 			return err
 		}
 	}

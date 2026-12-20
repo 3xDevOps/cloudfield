@@ -948,8 +948,12 @@ abandoned: ...` says what a kill loses and names the pause.
 [Mark all complete](failure-handling.md#mark-all-complete): it completes every one of
 your own sessions in Finished: review that has no close warning, and lists
 the rest under `untrusted.warned` with their warnings. To close some of those
-anyway, call it again with `all: true`, `acknowledge: true` and their ids in
-`run_ids`; `run_ids` without `acknowledge` is refused. Without the control
+anyway, call it again with `all: true`, `acknowledge: true` and their `run_id`
+values from `untrusted.warned` (such as `run-…@7@messages#1`) in `run_ids`;
+each is closed only as it was listed, and one that changed since is listed
+again. `run_ids` without `acknowledge`, or empty, is refused. If a call fails
+partway, the result lists what was closed, the sessions whose close is not
+known under `unconfirmed`, and those not tried under `not_attempted`. Without the control
 scope it does not close a live session put off for later. The Cloudfield
 Assistant does not offer `all`; it marks sessions complete one at a time.
 `acknowledge` is the caller's word that it showed them; the server keeps no

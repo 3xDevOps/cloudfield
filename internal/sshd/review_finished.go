@@ -58,15 +58,35 @@ func (s *Server) runReviewFinished(ctx context.Context, member domain.MemberID, 
 	} else if workspaces, err = s.reachableWorkspaces(ctx, actor); err != nil {
 		return nil, rpcError(err)
 	}
+	conn, _ := ctx.Value(connIdentityKey{}).(connIdentity)
+	var names func(domain.MemberID) string
+	if p.ReadyOnly {
+		if names, err = s.memberNames(ctx, actor); err != nil {
+			return nil, rpcError(err)
+		}
+	}
 	out := protocol.RunReviewFinishedResult{Runs: []protocol.RunReviewFinished{}}
 	for _, ws := range workspaces {
 		runs, lerr := s.cfg.Store.ListCurrentRuns(ctx, store.RunFilter{Workspace: ws.ID}, false, nil)
 		if lerr != nil {
 			return nil, rpcError(lerr)
 		}
+		role, _ := actor.RoleIn(ws.ID)
+		viewer := attentionViewer{id: member, admin: role == domain.RoleAdmin, name: names, person: conn.connector == ""}
 		for _, run := range runs {
-			if !s.awaitsFinishedReview(run) || !reachesRun(actor, run) || p.ReadyOnly && run.Review != domain.ReviewReady {
+			if !s.awaitsFinishedReview(run) || !reachesRun(actor, run) {
 				continue
+			}
+			if p.ReadyOnly {
+				// Needs you lists a session under Finished only when that
+				// is its row, not one asking something first.
+				listed, aerr := s.listedReady(ctx, run, viewer)
+				if aerr != nil {
+					return nil, rpcError(aerr)
+				}
+				if !listed {
+					continue
+				}
 			}
 			if run.MemberID != member {
 				out.Others++
@@ -74,10 +94,30 @@ func (s *Server) runReviewFinished(ctx context.Context, member domain.MemberID, 
 			}
 			row := s.finishedRow(ctx, actor, run)
 			row.Warnings, row.Error = s.finishedWarnings(ctx, actor, run)
+			row.Acknowledge = acknowledgements(row.Warnings)
 			out.Runs = append(out.Runs, row)
 		}
 	}
 	return out, nil
+}
+
+// listedReady is whether attention.list gives run viewer's Finished: review
+// row.
+func (s *Server) listedReady(ctx context.Context, run *domain.Run, viewer attentionViewer) (bool, error) {
+	r, err := s.attentionRun(ctx, run)
+	if err != nil || r == nil {
+		return false, err
+	}
+	item, ok := attentionItem(r, viewer)
+	return ok && item.Kind == protocol.AttentionKindReady, nil
+}
+
+func acknowledgements(warnings []protocol.CloseWarning) []string {
+	var out []string
+	for _, w := range warnings {
+		out = append(out, w.Acknowledgement())
+	}
+	return out
 }
 
 // closeFinished closes each session of closes that is still the caller's,
@@ -102,36 +142,42 @@ func (s *Server) closeFinished(ctx context.Context, member domain.MemberID, clos
 // hold, and the scheduler's lock the close is decided under. Nothing about
 // a session that is not the caller's is returned.
 func (s *Server) closeOneFinished(ctx context.Context, member domain.MemberID, c protocol.ReviewFinishedClose) protocol.RunReviewFinished {
-	row := protocol.RunReviewFinished{RunID: c.RunID, Warnings: []protocol.CloseWarning{}}
 	id := domain.RunID(c.RunID)
 	run, actor, perr := s.ownFinished(ctx, member, id)
 	if perr != nil {
-		row.Error = perr
-		return row
+		return refusedRow(c.RunID, perr)
 	}
-	row = s.finishedRow(ctx, actor, run)
+	row := s.finishedRow(ctx, actor, run)
 	if !s.awaitsFinishedReview(run) {
 		row.Error = notFinished(run, s.cfg.Runs.Paused(run.ID))
 		return row
 	}
 	warnings, perr := s.finishedWarnings(ctx, actor, run)
-	row.Warnings = warnings
+	row.Warnings, row.Acknowledge = warnings, acknowledgements(warnings)
 	if perr != nil {
 		row.Error = perr
 		return row
 	}
 	var unseen []string
 	for _, w := range warnings {
-		if !slices.Contains(c.Acknowledge, w.Kind) {
+		if !slices.Contains(c.Acknowledge, w.Acknowledgement()) {
 			unseen = append(unseen, w.Detail)
 		}
 	}
 	if len(unseen) > 0 {
+		if _, _, lost := s.ownFinished(ctx, member, id); lost != nil {
+			return refusedRow(c.RunID, lost)
+		}
 		row.Error = &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s has a close warning: %s", id, strings.Join(unseen, "; "))}
 		return row
 	}
 	done, perr := s.closeFinishedLocked(ctx, member, run.WorkspaceID, id, c.StatusSeq)
 	if perr != nil {
+		// What was read about a session that is no longer the caller's,
+		// or that they no longer reach, is not returned.
+		if perr.Code == protocol.CodeDenied || perr.Code == protocol.CodeNotFound {
+			return refusedRow(c.RunID, perr)
+		}
 		row.Error = perr
 		return row
 	}
@@ -207,6 +253,10 @@ func (s *Server) ownFinished(ctx context.Context, member domain.MemberID, id dom
 		return nil, actor, notYours(id)
 	}
 	return run, actor, nil
+}
+
+func refusedRow(id string, perr *protocol.Error) protocol.RunReviewFinished {
+	return protocol.RunReviewFinished{RunID: id, Warnings: []protocol.CloseWarning{}, Error: perr}
 }
 
 func notYours(id domain.RunID) *protocol.Error {

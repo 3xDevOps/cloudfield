@@ -1,25 +1,29 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
-import { vi } from 'vitest'
 import { toast } from 'sonner'
 import { MarkAllCompleteDialog, useMarkAllComplete } from '@/components/mark-all-complete'
-import type { ReviewFinishedClose, RunReviewFinished } from '@/lib/types'
+import { api } from '@/lib/api'
+import type { ReviewFinishedClose, RunReviewFinished, RunReviewFinishedResult } from '@/lib/types'
 import { useStore } from '@/store'
 
-const mocks = vi.hoisted(() => ({ runReviewFinished: vi.fn() }))
-
-vi.mock('@/lib/api', () => ({ api: mocks }))
+vi.mock('@/lib/api', async () => {
+  const { fakeApi } = await import('@/test/fixtures')
+  const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api')
+  return { ...actual, api: fakeApi() }
+})
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+
 
 const clean = (n: number): RunReviewFinished[] =>
   Array.from({ length: n }, (_, i) => ({ run_id: `run_${i}`, title: `Task ${i}`, status_seq: 10 + i, warnings: [] }))
 const warned = (id: string): RunReviewFinished => ({
   run_id: id, status_seq: 7, title: `Warned ${id}`, warnings: [{ kind: 'messages', detail: `1 message from run_x is unread or arrived in the last 30 minutes`, count: 1 }],
+  acknowledge: ['messages#1'],
 })
 
 /** The check answers `runs`; a close answers each id closed, and still ending when `ending` names it, unless `refused` names it. */
 function serve(runs: RunReviewFinished[], others: number, refused: Record<string, string> = {}, ending: string[] = []) {
-  mocks.runReviewFinished.mockImplementation(async (params: { close?: ReviewFinishedClose[] }) => {
+  vi.mocked(api.runReviewFinished).mockImplementation(async (params: { close?: ReviewFinishedClose[] }): Promise<RunReviewFinishedResult> => {
     if (!params.close) return { runs, others }
     return {
       others: 0,
@@ -42,7 +46,7 @@ describe('Mark all complete', () => {
     render(<MarkAllCompleteDialog workspaceID="wsp_1" onClose={onClose} />)
 
     expect(await screen.findByRole('heading', { name: 'Mark 46 sessions complete?' })).toBeTruthy()
-    expect(mocks.runReviewFinished).toHaveBeenCalledWith({ workspace_id: 'wsp_1' })
+    expect(vi.mocked(api.runReviewFinished)).toHaveBeenCalledWith({ workspace_id: 'wsp_1' })
     expect(screen.getByText('Each is closed as completed, the same as Mark complete on its page. Only your own sessions are included.')).toBeTruthy()
     expect(screen.getByText('3 sessions of other members are not included.')).toBeTruthy()
     expect(screen.getByRole('heading', { name: '2 have a close warning and are left out' })).toBeTruthy()
@@ -66,10 +70,10 @@ describe('Mark all complete', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Mark 47 complete' }))
     await waitFor(() => expect(onClose).toHaveBeenCalled())
-    expect(mocks.runReviewFinished).toHaveBeenCalledTimes(2)
-    expect(mocks.runReviewFinished).toHaveBeenLastCalledWith({ close: [
+    expect(vi.mocked(api.runReviewFinished)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(api.runReviewFinished)).toHaveBeenLastCalledWith({ close: [
       ...clean(46).map((row) => ({ run_id: row.run_id, status_seq: row.status_seq })),
-      { run_id: 'run_w2', status_seq: 7, acknowledge: ['messages'] },
+      { run_id: 'run_w2', status_seq: 7, acknowledge: ['messages#1'] },
     ] })
     expect(toast.success).toHaveBeenCalledWith('Marked 47 complete.')
   })
@@ -79,7 +83,7 @@ describe('Mark all complete', () => {
     render(<MarkAllCompleteDialog readyOnly onClose={vi.fn()} />)
 
     expect(await screen.findByRole('heading', { name: 'Mark 1 session complete?' })).toBeTruthy()
-    expect(mocks.runReviewFinished).toHaveBeenCalledWith({ ready_only: true })
+    expect(vi.mocked(api.runReviewFinished)).toHaveBeenCalledWith({ ready_only: true })
     expect(screen.getByText('1 session of another member is not included.')).toBeTruthy()
     expect(screen.getByRole('heading', { name: '1 has a close warning and is left out' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '1 without warnings' })).toBeTruthy()

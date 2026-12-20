@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -155,7 +156,8 @@ func TestCloseAllFinished(t *testing.T) {
 	check := protocol.RunReviewFinishedResult{Others: 3, Runs: []protocol.RunReviewFinished{
 		{RunID: "run-1", Title: "Fix login", StatusSeq: 4, Warnings: []protocol.CloseWarning{}},
 		{RunID: "run-2", StatusSeq: 5, Warnings: []protocol.CloseWarning{}},
-		{RunID: "run-3", Title: "Docs", StatusSeq: 6, Warnings: []protocol.CloseWarning{{Kind: protocol.CloseWarningMessages, Detail: "1 message from run-9 is unread"}}},
+		{RunID: "run-3", Title: "Docs", StatusSeq: 6, Warnings: []protocol.CloseWarning{{Kind: protocol.CloseWarningMessages, Count: 1, Detail: "1 message from run-9 is unread"}},
+			Acknowledge: []string{"messages#1"}},
 	}}
 	for _, tc := range []struct {
 		name               string
@@ -170,7 +172,7 @@ func TestCloseAllFinished(t *testing.T) {
 		{name: "unattended", wantClose: `{"close":[{"run_id":"run-1","status_seq":4},{"run_id":"run-2","status_seq":5}]}`,
 			wantErr: named("cloudfield close: 1 session with a close warning was left out; --force includes them")},
 		{name: "force", force: true, interactive: true,
-			wantClose: `{"close":[{"run_id":"run-1","status_seq":4},{"run_id":"run-2","status_seq":5},{"run_id":"run-3","status_seq":6,"acknowledge":["messages"]}]}`},
+			wantClose: `{"close":[{"run_id":"run-1","status_seq":4},{"run_id":"run-2","status_seq":5},{"run_id":"run-3","status_seq":6,"acknowledge":["messages#1"]}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var closed json.RawMessage
@@ -237,7 +239,45 @@ func TestCloseAllFinishedParses(t *testing.T) {
 			t.Errorf("close %v = %v, want it to reach the server", args, err)
 		}
 	}
-	if err := runClose([]string{"--all-finished", "run-1"}); err == nil || !strings.Contains(err.Error(), "usage:") {
-		t.Errorf("close --all-finished run-1 = %v, want the usage", err)
+	for _, args := range [][]string{{"--all-finished", "run-1"}, {"--all-finished", ""}, {"", "--all-finished"}, {"--all-finished", "", ""}} {
+		if err := runClose(args); err == nil || !strings.Contains(err.Error(), "usage:") {
+			t.Errorf("close %q = %v, want the usage", args, err)
+		}
+	}
+}
+
+// When a later call of close --all-finished fails, what earlier calls
+// closed is reported, then the sessions whose close is not known and those
+// not tried, with the error.
+func TestCloseAllFinishedReportsAFailedCall(t *testing.T) {
+	check := protocol.RunReviewFinishedResult{}
+	for i := range 450 {
+		check.Runs = append(check.Runs, protocol.RunReviewFinished{RunID: fmt.Sprintf("run-%d", i), Warnings: []protocol.CloseWarning{}})
+	}
+	reply := &fakeReply{byParams: func(raw json.RawMessage) any {
+		var p protocol.RunReviewFinishedParams
+		_ = json.Unmarshal(raw, &p)
+		if len(p.Close) == 0 {
+			return check
+		}
+		if p.Close[0].RunID != "run-0" {
+			return &protocol.Error{Code: protocol.CodeInternal, Message: "gateway timeout"}
+		}
+		res := protocol.RunReviewFinishedResult{}
+		for _, c := range p.Close {
+			res.Runs = append(res.Runs, protocol.RunReviewFinished{RunID: c.RunID, Closed: true})
+		}
+		return res
+	}}
+	c := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodRunReviewFinished: reply})
+	var out, errOut bytes.Buffer
+	err := closeAllFinished(c, false, false, strings.NewReader(""), &out, &errOut)
+	if err == nil || !strings.Contains(err.Error(), "closing stopped") || !strings.Contains(err.Error(), "gateway timeout") {
+		t.Fatalf("closeAllFinished = %v, want the failed call's error", err)
+	}
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if len(lines) != 252 || lines[0] != "Marked 200 complete before closing stopped. Whether these closed is not known:" ||
+		lines[1] != "  run-200" || lines[201] != "Not tried:" || lines[202] != "  run-400" {
+		t.Fatalf("stdout = %d lines, starting %q", len(lines), lines[:3])
 	}
 }

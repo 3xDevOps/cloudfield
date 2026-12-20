@@ -35,6 +35,7 @@ var readsSessionText = map[string]string{
 	protocol.MethodPRQueue:               "prQueue: prLine of each entry",
 	protocol.MethodRunChildren:           "runChildren: WireChild",
 	protocol.MethodRunCloseCheck:         "visibleRuns: Title",
+	protocol.MethodRunReviewFinished:     "finishedRow: Title; finishedWarnings: closeWarnings (visibleRuns, workWarnings) and Line",
 	protocol.MethodServerAwake:           "serverAwake: DomainRun, then its title or task",
 	protocol.MethodRunEvidenceGet:        "wirePackets: WirePacket",
 	protocol.MethodRunEvidenceList:       "wirePackets: WirePacket",

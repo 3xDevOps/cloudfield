@@ -203,3 +203,114 @@ func TestRunReviewFinishedClosesOwnCleanSessions(t *testing.T) {
 		t.Fatalf("close with an unreadable refusal = %+v, want not closed", row)
 	}
 }
+
+func finishedRun(t *testing.T, e *testEnv, title string, owner domain.MemberID, live bool) *domain.Run {
+	t.Helper()
+	r := &domain.Run{WorkspaceID: e.ws.ID, MemberID: owner, Task: title, Title: title, Harness: "claude",
+		Mode: domain.LaunchTUI, Status: domain.RunCompleted}
+	if err := e.db.CreateRun(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	if live {
+		if _, err := e.db.UpdateRunStatus(t.Context(), r.ID, domain.RunNeedsAttention, "agent reported success", domain.ActivityFinished, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := e.db.SetRunReview(t.Context(), r.ID, domain.ReviewReady, ""); err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.db.GetRun(t.Context(), r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func reviewFinishedCall(t *testing.T, e *testEnv, p protocol.RunReviewFinishedParams) map[domain.RunID]protocol.RunReviewFinished {
+	t.Helper()
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, perr := e.srv.runReviewFinished(t.Context(), e.member.ID, raw)
+	if perr != nil {
+		t.Fatalf("run.review_finished %+v: %v", p, perr)
+	}
+	out := map[domain.RunID]protocol.RunReviewFinished{}
+	for _, row := range res.(protocol.RunReviewFinishedResult).Runs {
+		out[domain.RunID(row.RunID)] = row
+	}
+	return out
+}
+
+// An acknowledgement covers the warnings shown, not one of the same kind
+// that grew after the check.
+func TestRunReviewFinishedAcknowledgesWhatWasShown(t *testing.T) {
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	warned := finishedRun(t, e, "warned", e.member.ID, false)
+	sender := finishedRun(t, e, "sender", e.member.ID, true)
+	mail := func() {
+		if err := e.db.AppendRunMessage(ctx, &store.RunMessage{WorkspaceID: e.ws.ID, FromRun: sender.ID, ToRun: warned.ID, Body: "hi",
+			Kind: store.RunMessageKindMessage, CreatedAt: time.Now()}, 100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mail()
+	row := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{})[warned.ID]
+	if !slices.Equal(row.Acknowledge, []string{"messages#1"}) {
+		t.Fatalf("acknowledge = %q, want the one message shown", row.Acknowledge)
+	}
+	mail()
+	done := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{Close: []protocol.ReviewFinishedClose{row.Shown(true)}})[warned.ID]
+	if done.Closed || done.Error == nil || !strings.Contains(done.Error.Message, "2 messages") {
+		t.Fatalf("close after a second message = %+v, want refused with it", done)
+	}
+}
+
+// A session handed to a teammate as it closes comes back with its id and
+// the refusal only.
+func TestRunReviewFinishedHandedOffAtTheLock(t *testing.T) {
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	_, teammate := addMember(t, e, "teammate", domain.RoleCollaborator, false)
+	run := finishedRun(t, e, "handed off", e.member.ID, false)
+	e.runs.mu.Lock()
+	e.runs.reviewFinished = func(id domain.RunID, _ []domain.RunReview, confirmed func(bool) error) (*domain.Run, error) {
+		if err := e.db.TransferRun(ctx, id, teammate.ID); err != nil {
+			return nil, err
+		}
+		return nil, confirmed(false)
+	}
+	e.runs.mu.Unlock()
+	row := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{})[run.ID]
+	done := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{Close: []protocol.ReviewFinishedClose{row.Shown(false)}})[run.ID]
+	if done.Closed || done.Error == nil || !strings.Contains(done.Error.Message, "is not yours") {
+		t.Fatalf("close of a session handed off = %+v, want refused as not yours", done)
+	}
+	if done.Title != "" || done.WorkspaceID != "" || done.StatusSeq != 0 || len(done.Warnings) != 0 || len(done.Acknowledge) != 0 {
+		t.Fatalf("handed-off session returned %+v, want only its id and the refusal", done)
+	}
+}
+
+// ready_only takes exactly the sessions Needs you lists under Finished:
+// one asked a teammate's question shows that row instead.
+func TestRunReviewFinishedReadyOnlyIsNeedsYousGroup(t *testing.T) {
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	_, teammate := addMember(t, e, "teammate", domain.RoleCollaborator, false)
+	plain := finishedRun(t, e, "plain", e.member.ID, true)
+	asked := finishedRun(t, e, "asked", e.member.ID, true)
+	if err := e.store.CreateRoomMessage(ctx, &store.RoomMessage{WorkspaceID: e.ws.ID, RunID: asked.ID, ActorID: teammate.ID,
+		Kind: store.RoomMessageQuestion, Body: "Is the migration safe?", IdempotencyKey: "q"}); err != nil {
+		t.Fatal(err)
+	}
+	listed := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})
+	if listed[plain.ID].Kind != protocol.AttentionKindReady || listed[asked.ID].Kind != protocol.AttentionKindRoomQuestion {
+		t.Fatalf("attention.list = %+v, want plain finished and asked a room question", listed)
+	}
+	got := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{ReadyOnly: true})
+	if _, ok := got[plain.ID]; !ok || len(got) != 1 {
+		t.Fatalf("ready_only = %+v, want only %s", got, plain.ID)
+	}
+}

@@ -39,7 +39,7 @@ test('Mark all complete closes 42 finished sessions and one confirmed warned ses
         ...own.map((run) => ({ run_id: run.id, workspace_id: workspace, title: run.title, status_seq: run.status_seq, warnings: [] })),
         { run_id: warned.id, workspace_id: workspace, title: warned.title, status_seq: warned.status_seq, warnings: [
           { kind: 'messages', count: 1, detail: '1 message from run-bob-1 (Profile the checkout page) is unread or arrived in the last 30 minutes' },
-        ] },
+        ], acknowledge: ['messages#1'] },
       ] } })
     }
     closes.push(params.close)
@@ -65,5 +65,5 @@ test('Mark all complete closes 42 finished sessions and one confirmed warned ses
 
   await expect(page.getByText('Marked 43 complete.')).toBeVisible()
   await expect(dialog).toBeHidden()
-  expect(closes).toEqual([[...own.map((run) => ({ run_id: run.id, status_seq: 3 })), { run_id: warned.id, status_seq: 3, acknowledge: ['messages'] }]])
+  expect(closes).toEqual([[...own.map((run) => ({ run_id: run.id, status_seq: 3 })), { run_id: warned.id, status_seq: 3, acknowledge: ['messages#1'] }]])
 })

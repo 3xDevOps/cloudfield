@@ -67,7 +67,7 @@ export function MarkAllCompleteDialog({ workspaceID, readyOnly, onClose }: MarkA
     const closes = check.runs.filter((row) => !warned(row) || selected.has(row.run_id)).map((row) => ({
       run_id: row.run_id,
       status_seq: row.status_seq,
-      ...(selected.has(row.run_id) && row.warnings.length > 0 ? { acknowledge: row.warnings.map((w) => w.kind) } : {}),
+      ...(selected.has(row.run_id) && row.acknowledge?.length ? { acknowledge: row.acknowledge } : {}),
     }))
     setRunning(true)
     setError(undefined)
