@@ -49,8 +49,8 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 		if !t.Failed() {
 			return
 		}
-		_, out, errOut, err := run("df -k / /tmp /workspace; stat -f /workspace; grep -H . /sys/fs/ext4/*/reserved_clusters; dmesg | tail -40")
-		t.Logf("the guest's disks: %v\n%s%s", err, out, errOut)
+		code, out, errOut, err := run("df -k / /tmp /workspace 2>&1; stat -f /workspace 2>&1; grep -H . /sys/fs/ext4/*/reserved_clusters 2>&1; dmesg 2>&1 | tail -40")
+		t.Logf("the guest's disks, exit %d (%v):\n%s\n%s", code, err, out, errOut)
 		for _, dir := range []string{filepath.Dir(h.e.path(key, consoleLog)), filepath.Dir(os.Getenv("TMPDIR"))} {
 			var st unix.Statfs_t
 			err := unix.Statfs(dir, &st)
@@ -146,7 +146,24 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 			t.Errorf("the refused copy left %q", left)
 		}
 	}
-	sh("rm fill /tmp/fill && head -c 1048576 /dev/zero > /tmp/again")
+	sh("rm fill /tmp/fill")
+	// The next write needs its megabyte, and a new file's metadata, under
+	// the limit the host measures, which the guest's flush of the freed
+	// blocks makes true within seconds rather than at the filesystem's own
+	// discard.
+	for deadline := time.Now().Add(3 * time.Minute); ; time.Sleep(time.Second) {
+		held, useErr := h.e.diskUse()
+		if useErr != nil {
+			t.Fatal(useErr)
+		}
+		if limit-held[id].Own() >= 2<<20 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the host still measures %d bytes of a %d byte limit 3 minutes after the delete", held[id].Own(), limit)
+		}
+	}
+	sh("head -c 1048576 /dev/zero > /tmp/again")
 	if checkoutFS == "xfs" {
 		// The guest's budget loop gives the room back within a renewal.
 		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(time.Second) {

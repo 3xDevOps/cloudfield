@@ -52,8 +52,11 @@ func TestKVMDiskLimitFailsWritesAndKeepsTheSession(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		_, out, errOut, err := vms.Exec(ctx, cid, []string{"sh", "-c", "df -k / /tmp /workspace; grep -H . /sys/fs/ext4/*/reserved_clusters; dmesg | tail -40"}, "")
-		t.Logf("the guest's disks: %v\n%s%s", err, out, errOut)
+		code, out, errOut, err := vms.Exec(ctx, cid, []string{"sh", "-c", "df -k / /tmp /workspace 2>&1; stat -f /workspace 2>&1; grep -H . /sys/fs/ext4/*/reserved_clusters 2>&1; dmesg 2>&1 | tail -40"}, "")
+		t.Logf("the guest's disks, exit %d (%v):\n%s\n%s", code, err, out, errOut)
+		if d := e.sched.Sandbox(run.ID).Disk; d != nil {
+			t.Logf("the host's last measure: %d bytes of a %d byte bound", d.Bytes, d.BoundBytes)
+		}
 		var st unix.Statfs_t
 		err = unix.Statfs(filepath.Dir(os.Getenv("TMPDIR")), &st)
 		t.Logf("the host has %d MiB free beside the test's store: %v", int64(st.Bavail)*st.Bsize>>20, err)
@@ -117,13 +120,18 @@ func TestKVMDiskLimitFailsWritesAndKeepsTheSession(t *testing.T) {
 	if said, ended = kvmTurn(t, e, run.ID, 5, acpmock.PromptRun+"rm -f /tmp/big /workspace/big && sync; echo removed=$?"); !ended || !strings.Contains(said, "removed=0") {
 		t.Fatalf("the delete printed %q, turn ended %v", said, ended)
 	}
-	// Discard hands the deleted blocks back to the host on its own time.
+	// The next write needs its megabyte, and a new file's metadata, under
+	// the bound the host measures, which the guest's flush of the freed
+	// blocks makes true within seconds rather than at the filesystem's own
+	// discard.
+	const next = 1 << 20
 	for deadline := time.Now().Add(3 * time.Minute); ; time.Sleep(time.Second) {
-		if d := e.sched.Sandbox(run.ID).Disk; d.Bytes < full-256<<20 {
+		if d := e.sched.Sandbox(run.ID).Disk; d.BoundBytes-d.Bytes >= 2*next {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the host still measures %d bytes 3 minutes after the delete, %d at the limit", e.sched.Sandbox(run.ID).Disk.Bytes, full)
+			d := e.sched.Sandbox(run.ID).Disk
+			t.Fatalf("the host still measures %d bytes of a %d byte bound 3 minutes after the delete, %d at the limit", d.Bytes, d.BoundBytes, full)
 		}
 	}
 	said, ended = kvmTurn(t, e, run.ID, 6, acpmock.PromptRun+"head -c 1048576 /dev/zero > /tmp/again; echo again=$?; git -C /workspace log --format=%s")
