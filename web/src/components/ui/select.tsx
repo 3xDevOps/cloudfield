@@ -26,28 +26,32 @@ export function SelectValue({
   return <SelectPrimitive.Value data-slot="select-value" {...props} />
 }
 
-/** `look="pill"` draws the trigger as a ghost pill in a composer's tools row, sized to its value. */
+/**
+ * `look="pill"` draws the trigger as a ghost pill in a composer's tools row, sized to its value. `look="quiet"` is for a
+ * value in a table cell: no field fill or edge until the pointer is on it or its list is open.
+ */
 export function SelectTrigger({
   className,
   children,
   look = 'field',
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Trigger> & { look?: 'field' | 'pill' }) {
+}: React.ComponentProps<typeof SelectPrimitive.Trigger> & { look?: 'field' | 'pill' | 'quiet' }) {
   return (
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
       className={cn(
-        look === 'field' ? cn(field, 'flex justify-between gap-2 data-[state=open]:shadow-field-focus') : pill,
+        look === 'pill' ? pill : cn(field, 'flex justify-between gap-2 data-[state=open]:shadow-field-focus'),
         focusRing,
         'items-center text-left',
         '[&>span]:min-w-0 [&>span]:flex-1 [&>span]:truncate data-[placeholder]:text-icon-faint',
+        look === 'quiet' && 'h-7 bg-transparent px-2 shadow-none hover:bg-hover hover:shadow-none data-[state=open]:bg-hover data-[state=open]:shadow-none',
         className,
       )}
       {...props}
     >
       {children}
       <SelectPrimitive.Icon asChild>
-        <ChevronDown className={cn('shrink-0 text-icon-faint', look === 'field' ? 'size-3.5' : 'size-3')} />
+        <ChevronDown className={cn('shrink-0 text-icon-faint', look === 'pill' ? 'size-3' : 'size-3.5')} />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   )

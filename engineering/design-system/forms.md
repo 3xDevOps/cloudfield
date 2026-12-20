@@ -21,7 +21,9 @@ A form is a stack of rows, each a label, its control and at most one hint line.
 
 ## Fields
 
-`Input` and `Textarea`, wrapped in `FormField`, which ties the label, hint and error to the control.
+`Input` and `Textarea`, wrapped in `FormField`, which ties the label, hint and error to the control. A field whose
+value comes in kinds (a GitHub username or an email) puts the [segmented control](controls.md#segmented-controls)
+that picks the kind at the right end of the label row (`action`), so the label is not said twice.
 
 - Label: `text-ui` 500 `text-text`, 6px above the field. An optional field (`FormField` `optional`) adds the word
   Optional after it in `text-ui-sm` `text-muted`, 6px away, on the same baseline and outside the label, so the field's
@@ -90,6 +92,9 @@ keys differ by browser.
 
 - The trigger is a field: 32px, the field states, the chosen value with its icon (an agent's logo, a workspace's
   picture), and an `--icon-faint` chevron at the right that stays still when the list opens.
+- A value changed in place in a table cell, such as a member's role, uses the quiet trigger (`look="quiet"`): 28px, no
+  field fill or edge at rest, `bg-hover` under the pointer and while its list is open, so a column of them reads as
+  text.
 - A select is not a text field: keyboard focus on its trigger is the sky `focusRing`, as on every other control. So is
   a button drawn as a field, such as a popover's field trigger (`PopoverFieldTrigger`).
 - Open, the trigger takes `shadow-field-focus` and the list opens 6px below on a [menu](controls.md#menus) surface, at

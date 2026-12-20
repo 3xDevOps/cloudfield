@@ -122,23 +122,22 @@ describe('repository page', () => {
   it('shows the session branch prefix, with Change… for an admin only', () => {
     seed({ workspaces: { [workspace.id]: { ...workspace, branch_prefix: 'team/' } } })
     const { unmount } = render(<WorkspaceView params={{ workspaceId: workspace.id }} client={fakeApi()} />)
-    let section = within(screen.getByRole('region', { name: 'Session branch prefix' }))
-    expect(section.getByText('team/')).toBeDefined()
-    expect(section.getByText((_, el) => el?.tagName === 'DIV' && el.textContent === "New sessions' branches are named team/<name>. Applies to names made after a change.")).toBeDefined()
-    expect(section.getByRole('button', { name: 'Change…' })).toBeDefined()
+    let section = within(screen.getByRole('region', { name: 'Sessions' }))
+    expect(section.getByText('Session branch prefix')).toBeDefined()
+    expect(section.getByText((_, el) => el?.tagName === 'DIV' && el.textContent === 'New branches look like team/<name>. Applies to names made after a change.')).toBeDefined()
+    expect(section.getAllByRole('button', { name: 'Change…' }).length).toBeGreaterThan(0)
     unmount()
 
     seed({ workspaces: { [workspace.id]: { ...workspace, branch_prefix: '' } }, info: { ...serverInfo, member: bob } })
     const second = render(<WorkspaceView params={{ workspaceId: workspace.id }} client={fakeApi()} />)
-    section = within(screen.getByRole('region', { name: 'Session branch prefix' }))
-    expect(section.getByText('No prefix')).toBeDefined()
-    expect(section.getByText((_, el) => el?.tagName === 'DIV' && el.textContent === "New sessions' branches are named <name>, with no prefix. Applies to names made after a change.")).toBeDefined()
+    section = within(screen.getByRole('region', { name: 'Sessions' }))
+    expect(section.getByText((_, el) => el?.tagName === 'DIV' && el.textContent === 'No prefix: new branches are named <name>. Applies to names made after a change.')).toBeDefined()
     expect(section.queryByRole('button', { name: 'Change…' })).toBeNull()
     second.unmount()
 
     seed()
     render(<WorkspaceView params={{ workspaceId: workspace.id }} client={fakeApi()} />)
-    expect(screen.queryByRole('region', { name: 'Session branch prefix' })).toBeNull()
+    expect(screen.queryByText('Session branch prefix')).toBeNull()
   })
 
   it('lets an admin edit the environment, and scrolls to it when opened for it', async () => {
@@ -158,7 +157,7 @@ describe('repository page', () => {
     const client = fakeApi({ workspaceAccessList: vi.fn(async () => ({ workspace_id: workspace.id, owner_member_id: bob.id, grants: [] })) })
     render(<WorkspaceView params={{ workspaceId: workspace.id }} client={client} />)
 
-    expect(screen.getByText(/^Owner: Bob\. /)).toBeDefined()
+    expect(screen.getByText(/^Bob owns it\. /)).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'Access…' }))
     expect(await screen.findByRole('dialog', { name: `Access to ${workspace.name}` })).toBeDefined()
   })

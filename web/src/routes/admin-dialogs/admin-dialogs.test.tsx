@@ -226,6 +226,16 @@ describe('workspace settings branch prefix', () => {
 })
 
 describe('budget dialog', () => {
+  it('opens on the budget it changes', async () => {
+    seed()
+    useStore.setState({ budgets: { [workspace.id]: budget(workspace.id, { budget: { workspace_id: workspace.id, limit_usd: 50, warn_usd: 40 } }) } })
+    render(<BudgetDialog workspaceID={workspace.id} client={fakeApi()} onClose={() => {}} />)
+
+    const dialog = within(await screen.findByRole('dialog'))
+    expect((dialog.getByLabelText(/Limit/) as HTMLInputElement).value).toBe('50')
+    expect((dialog.getByLabelText(/Warn/) as HTMLInputElement).value).toBe('40')
+  })
+
   it('sets a cap on the workspace', async () => {
     const client = fakeApi({
       budgetSet: vi.fn(async () => budget(workspace.id)),

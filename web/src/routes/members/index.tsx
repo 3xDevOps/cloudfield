@@ -14,7 +14,7 @@ import { Roster } from '@/routes/members/roster'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { sameIdentity, useStore } from '@/store'
 import { loadEdge } from '@/store/edge'
-import { useCapability, useIsAdmin } from '@/store/hooks'
+import { useCapability, useIsAdmin, useIsSuperAdmin } from '@/store/hooks'
 
 interface Inviting {
   draft?: InviteDraft
@@ -26,6 +26,7 @@ interface Inviting {
 function MembersPage({ client }: { client: Api }) {
   const caps = useCapability()
   const isAdmin = useIsAdmin()
+  const superAdmin = useIsSuperAdmin()
   const members = useStore((s) => s.members)
   const invitations = useStore((s) => s.invitations)
   const [inviting, setInviting] = useState<Inviting | null>(null)
@@ -82,25 +83,28 @@ function MembersPage({ client }: { client: Api }) {
 
   const newLink = (invitation: Invitation) => void invite(draftOf(invitation), invitation)
 
-  const inviteButton = <Button onClick={() => setInviting({})}><UserPlus aria-hidden />Invite member</Button>
+  const inviteButton = (size?: 'sm') => <Button size={size} onClick={() => setInviting({})}><UserPlus aria-hidden />Invite member</Button>
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
-      <ViewHeader title="Members" />
+      <ViewHeader title="Members" actions={canInvite && !alone && inviteButton('sm')} />
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <PageBody width="lg" className="gap-6">
-          <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-            <p className="text-ui text-muted">{people.length === 1 ? '1 member' : `${people.length} members`}</p>
-            {canInvite && !alone && <span className="ml-auto">{inviteButton}</span>}
+        <PageBody width="lg" className="@container gap-4 md:pt-12">
+          <div className="flex min-w-0 flex-col gap-1.5 pb-2">
+            <p aria-hidden className="text-page-title text-text max-md:hidden">Members</p>
+            <p className="max-w-145 text-ui text-muted">
+              {superAdmin ? 'Who can use this server and what they may do.' : 'You see super admins and the members of workspaces you can use.'}
+            </p>
           </div>
-          <Roster client={client} />
+          <Roster
+            client={client}
+            alone={alone}
+            invited={isAdmin && caps.hasMethod('member.invitation.list') && <InvitationsSection client={client} onNewLink={newLink} />}
+          />
           {alone && (
-            <EmptyState icon={<Users />} title="Invite your team" action={inviteButton} className="py-10">
+            <EmptyState icon={<Users />} title="Invite your team" action={inviteButton()} className="py-10">
               Teammates sign in with GitHub. Invite them by their GitHub username.
             </EmptyState>
-          )}
-          {isAdmin && caps.hasMethod('member.invitation.list') && (
-            <InvitationsSection client={client} onNewLink={newLink} />
           )}
         </PageBody>
       </div>

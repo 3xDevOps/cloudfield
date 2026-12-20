@@ -40,7 +40,7 @@ describe('GitHub repository onboarding', () => {
     const onCreated = vi.fn()
     render(<GitHubRepositoryDialog client={client} onCreated={onCreated} onClose={vi.fn()} />)
     await select()
-    expect(screen.getByRole('region', { name: 'Selected repository' }).textContent).toContain('Branch: trunk')
+    expect(screen.getByRole('region', { name: 'Selected repository' }).textContent).toContain('branch: trunk')
     expect(client.workspaceImport).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Review repository' }))
     const outcome = await screen.findByRole('region', { name: 'Review repository revision' })

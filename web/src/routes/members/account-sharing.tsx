@@ -1,8 +1,10 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { Info, TriangleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { FailureCallout } from '@/components/ui/failure-callout'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import type { Api } from '@/lib/api'
 import type { Member } from '@/lib/types'
 import { StopEnvironmentDialog } from '@/routes/environment/stop-environment-dialog'
@@ -18,8 +20,9 @@ export interface AccountSharing {
   sharesWithMe: (member: string) => boolean
   pending: ReadonlySet<string>
   toggle: (member: Member) => void
-  /** The first-share advice and failed changes, shown above the roster. */
+  /** The first-share advice and failed changes, shown above the members' rows. */
   notices: ReactNode
+  hasNotices: boolean
 }
 
 /** The viewer's agent account shares, read once and changed one teammate at a time. */
@@ -126,9 +129,10 @@ export function useAccountSharing(client: Api): AccountSharing {
     }), { key: member.id })
   }
 
+  const advice = firstShare && (terminalRunning || terminalUnread)
   const notices = (
     <>
-      {firstShare && (terminalRunning || terminalUnread) && (
+      {advice && (
         <Callout
           tone="needs-you"
           role="status"
@@ -161,16 +165,51 @@ export function useAccountSharing(client: Api): AccountSharing {
     pending,
     toggle,
     notices,
+    hasNotices: !!advice || failures.length > 0 || stopping,
   }
 }
 
-export function AccountSharingNote() {
+const explainer = 'What sharing your agent logins allows'
+
+function Explainer() {
   return (
-    <Collapsible>
-      <CollapsibleTrigger><span className="text-muted">What sharing your agent logins allows</span></CollapsibleTrigger>
-      <CollapsibleContent className="flex flex-col gap-2 pt-1 pl-4">
-        <p className="text-ui-sm text-muted">With <span className="text-text">Can use my agent logins</span> on, they launch sessions on your agent logins and quota; the sessions they start stay theirs. Their sessions can use, refresh, replace or log out your agent logins. Your environment, files and GitHub login are not shared, and running agents are not stopped when you stop sharing.</p>
-        <p className="text-ui-sm text-muted">Except omp: an omp share hands over your whole omp agent directory, where their sessions can plant code your own omp conversations run with your home. Share omp only with someone you would give your home to.</p>
+    <div className="flex min-w-0 flex-col gap-2 text-ui-sm text-muted">
+      <p>
+        With <span className="text-text">Can use my agent logins</span> on, they launch on your agent logins and quota, and their sessions can
+        refresh, replace or sign out those logins. Your environment, files and GitHub login stay private. Stopping sharing stops no running agent.
+      </p>
+      <p className="flex gap-1.5 text-text">
+        <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-warning" />
+        <span>omp shares your whole omp directory: their sessions can plant code your own omp runs with your home. Share omp only with someone you trust with your home.</span>
+      </p>
+    </div>
+  )
+}
+
+/** The sharing column's head: the explainer beside the switches it explains. */
+export function SharingInfo() {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button size="icon-sm" variant="ghost" label={explainer} className="size-5 text-icon-faint">
+          <Info className="size-3.5" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="flex w-80 flex-col gap-2">
+        <h3 className="text-ui font-medium text-text">{explainer}</h3>
+        <Explainer />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+/** On a phone the table has no column heads, so the explainer folds above it. */
+export function AccountSharingNote({ className }: { className?: string }) {
+  return (
+    <Collapsible className={className}>
+      <CollapsibleTrigger><span className="text-muted">{explainer}</span></CollapsibleTrigger>
+      <CollapsibleContent className="pt-1 pl-4">
+        <Explainer />
       </CollapsibleContent>
     </Collapsible>
   )

@@ -53,6 +53,21 @@ describe('workspaces view', () => {
     expect(client.workspaceMirrorAdopt).not.toHaveBeenCalled()
   })
 
+  it('reads the list again when the signed-in identity changes while the first read is out', async () => {
+    seed({ hydrated: false, identityKey: 'before' })
+    let answer: (list: typeof workspace[]) => void = () => {}
+    const workspaceListFull = vi.fn()
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+      .mockResolvedValue([workspace])
+    render(<WorkspacesRoute params={{}} client={fakeApi({ workspaceListFull })} />)
+
+    act(() => useStore.setState({ identityKey: 'after' }))
+    await act(async () => answer([workspace]))
+
+    expect(await screen.findByRole('list', { name: 'Workspace list' })).toBeDefined()
+    expect(workspaceListFull).toHaveBeenCalledTimes(2)
+  })
+
   it('shows placeholder rows until the workspace list arrives', async () => {
     seed({ hydrated: false })
     render(<WorkspacesRoute params={{}} client={fakeApi({ workspaceListFull: vi.fn(() => new Promise<never>(() => {})) })} />)

@@ -65,7 +65,7 @@ function ownerChoice(member: Member, selfID: string | undefined, current: string
 }
 
 function grantedRole(member: Member) {
-  return member.role === 'admin' ? 'Admin · joins as a collaborator' : roleLabel[member.role]
+  return member.role === 'admin' ? 'Admin / joins as a collaborator' : roleLabel[member.role]
 }
 
 function MemberLine({ member, id, detail, selfID }: { member?: Member; id: string; detail: string; selfID: string | undefined }) {
@@ -166,7 +166,7 @@ export function WorkspaceAccessDialog({ workspaceID, client, onClose, canChangeO
             <>
               <InsetList aria-label="Owner">
                 <InsetListItem>
-                  <MemberLine member={owner} id={access.owner_member_id} detail={owner ? `Owner · ${roleLabel[owner.role]}` : 'Owner'} selfID={selfID} />
+                  <MemberLine member={owner} id={access.owner_member_id} detail={owner ? `Owner / ${roleLabel[owner.role]}` : 'Owner'} selfID={selfID} />
                   {canChangeOwner && <Button size="sm" variant="secondary" onClick={() => setChangingOwner(true)}>Change owner…</Button>}
                 </InsetListItem>
               </InsetList>
@@ -191,8 +191,8 @@ export function WorkspaceAccessDialog({ workspaceID, client, onClose, canChangeO
                     const detail = unknown.has(member.id)
                       ? 'Granted'
                       : everywhere
-                        ? 'Super admin · reaches every workspace'
-                        : locked ? `${roleLabel[member.role]} · only a super admin changes an admin's access` : grantedRole(member)
+                        ? 'Super admin / reaches every workspace'
+                        : locked ? `${roleLabel[member.role]} / only a super admin changes an admin's access` : grantedRole(member)
                     return (
                       <InsetListItem key={member.id}>
                         <Checkbox

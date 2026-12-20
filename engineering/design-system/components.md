@@ -14,10 +14,10 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Button, icon button | `Button` (`button.tsx`) | `variant`: `primary`, `secondary`, `ghost`, `danger`, `link`, `quiet`; `size`: `lg`, `md`, `sm`, `card`, `header`, or `icon`, `icon-sm`; `label` (required for an icon button), `hint`, `busy` | [controls.md](controls.md#buttons) |
 | Copy button | `CopyButton` (`copy-button.tsx`) | `text`; `label` for the icon button, or words as `children` with `variant` and `size` | [controls.md](controls.md#buttons) |
 | Label swap, icon swap | `TextSwap`, `IconSwap` (`text-swap.tsx`) | The state that keys the swap | [motion.md](motion.md#content-swap) |
-| Field, text area | `Input` (`input.tsx`), `Textarea` (`textarea.tsx`), in `FormField` (`form-field.tsx`) with `Label` (`label.tsx`) | `FormField`: `label`, `optional`, `help`, `error` (replaces the help) | [forms.md](forms.md#fields) |
+| Field, text area | `Input` (`input.tsx`), `Textarea` (`textarea.tsx`), in `FormField` (`form-field.tsx`) with `Label` (`label.tsx`) | `FormField`: `label`, `optional`, `action` (a control at the label row's trailing end), `help`, `error` (replaces the help) | [forms.md](forms.md#fields) |
 | Search field | `SearchField` (`input.tsx`) | The input's props; `className` places the box; `children` sit at its trailing end | [forms.md](forms.md#fields) |
 | Time field | None yet | | [forms.md](forms.md#fields) |
-| Select | `Select`, `SelectTrigger`, `SelectContent`, `SelectItem` (`select.tsx`) | `SelectTrigger`: `look`: `field`, `pill`; `SelectItem`: `description`, `detail` | [forms.md](forms.md#selects-and-comboboxes) |
+| Select | `Select`, `SelectTrigger`, `SelectContent`, `SelectItem` (`select.tsx`) | `SelectTrigger`: `look`: `field`, `pill`, `quiet`; `SelectItem`: `description`, `detail` | [forms.md](forms.md#selects-and-comboboxes) |
 | Popover and its field trigger | `Popover`, `PopoverContent`, `PopoverFieldTrigger` (`popover.tsx`) | `PopoverFieldTrigger`: `look`: `field`, `pill` | [surfaces.md](surfaces.md#popovers) |
 | Checkbox | `Checkbox` (`checkbox.tsx`) | | [forms.md](forms.md#checkboxes) |
 | Radio, choice card | `RadioGroup`, `Radio`, `ChoiceCard`, `RadioMark` (`radio.tsx`) | `ChoiceCard`: `label`, `description`, or a fuller body as children; `RadioMark` alone inside another surface that is the radio item | [forms.md](forms.md#radios-and-choice-cards) |

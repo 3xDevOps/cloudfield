@@ -59,7 +59,8 @@ export function ProfileDialog({ open, onOpenChange, client = api }: { open: bool
           <DialogDescription className="flex items-center gap-2">
             <Avatar name={self.display_name} color={color} size="header" />
             <span className="text-text">{self.display_name}</span>
-            <span>· {roleLabel[self.role]}</span>
+            <span className="text-icon-faint">/</span>
+            <span>{roleLabel[self.role]}</span>
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-w-0 flex-col gap-6">

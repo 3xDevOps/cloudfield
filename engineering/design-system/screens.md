@@ -425,18 +425,30 @@ Reusable tasks a person launches by hand or on a schedule.
 
 Who is on the server and what each may do; invitations; workspaces.
 
-- **Template:** List and detail. Toolbar: **Invite member** (ink). A title and one line; a stat strip (members online,
-  needs an admin, invitations, spend against budgets); the controls row with search and the role filter
-  ([layout.md](layout.md#page-head)).
-- **Table** ([surfaces.md](surfaces.md#tables)): Member, Role, Workspaces, Devices, Can use my agent logins; groups
-  Needs you, Members, Invited. Role is a select with each role's one line. Remove sits in the row menu; your own row's
-  menu opens Profile and Sign-ins. **Team map**, the second view, draws each member over the sessions they run.
-- **Invite** is a dialog: GitHub usernames as [input chips](controls.md#input-chips), role as four choice cards,
-  workspaces, a live list of what they will be able to do; the result gives one link per person with Copy link.
-- **Workspaces** (Manage workspaces): cards with the [workspace icon](status-identity.md#workspace-icons), repository,
-  base branch, counts and budget meter; Open on Home, Access…, Settings. The last card adds a workspace.
-- **Workspace settings** use the Settings template: Repository, Sessions, Session setup, Team and budget, Danger zone
-  (type the name to delete). A save bar appears only for unsaved session setup.
+- **Template:** List and detail. Toolbar: **Invite member** (ink). A title and one line (non-super-admins read who
+  they see instead); for admins a stat strip: Members with how many are online, Needs an admin (peach for a super
+  admin while someone waits), Invitations with how many expire within a day, and, where logins can be shared, Use
+  your agent logins with how many share theirs with you. On a phone the cells sit two to a row. A team of one sees
+  no strip, only Invite your team.
+- **Table** ([surfaces.md](surfaces.md#tables)): Member, Role, Workspaces, Devices, Uses my logins (its head holds an
+  info button with what sharing allows; on a phone, where the head is gone, the same words fold above the table);
+  groups Needs an admin (tailnet sign-ins waiting for a GitHub account), Members, Invited. Role is a quiet select
+  with each role's icon and one line. A member with no GitHub account sits first in Members, with a "Can't sign in"
+  tag and Attach under the name; their devices stay in Devices. Devices unfold under the row. Remove is a ghost icon
+  button at the row's end, faint until the row is hovered. The Workspaces column closes for a viewer who can neither
+  see nor change anyone's. Each sharing switch is named for its member; where the head is gone its label shows beside
+  it. The table wraps to two-line rows by its own width (under 50rem), not the window's, so an open sidebar or
+  Assistant never pushes a column out of the card.
+- **Invited rows:** a mail tile, who, "expires in 6 days / invited by you" (wrapping, never cut), role, workspaces,
+  then Copy link when the link is known or New link (its tooltip says the old link stops working) and Revoke.
+- **Invite** is a 640px dialog: the field with a Username / Email switch at the right end of its label row, role as
+  four choice cards two to a row, workspaces; the result gives the link with Copy link, Invite another and Done.
+- **Attach a GitHub account** is two numbered steps: the username, then the command that appears once it is valid.
+- **Workspaces** (Manage workspaces): one table card of workspaces with the
+  [workspace icon](status-identity.md#workspace-icons), name, Current, "on main, you own it", the budget as spent of
+  limit over a meter, then Access…, Settings and Open. Under 44rem of card the rows wrap and Budget hides.
+- **Workspace settings** use the settings page shape: Repository, Sessions (branch prefix, messages to others'
+  sessions, subsessions), Environment, Team and budget, Danger zone. The budget dialog opens on the current budget.
 
 ## Settings
 
