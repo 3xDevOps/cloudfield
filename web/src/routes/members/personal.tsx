@@ -234,6 +234,8 @@ function ColorChoice({ client, self, member, name }: { client: Api; self: string
       confirm: (answer) => {
         answered()
         confirmMember(self, { color: answer.color, color_dark: answer.color_dark, color_chosen: answer.color_chosen }, patch)
+        // Saved, so the server's choice is shown from now on, also when another device turns it back to automatic.
+        setPicking(false)
       },
       revert: () => revertMember(self, patch),
     }), { key: 'colour' })

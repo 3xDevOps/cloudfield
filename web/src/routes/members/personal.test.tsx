@@ -246,6 +246,18 @@ describe('profile dialog', () => {
       expect(colour().getByRole('radio', { name: 'Choose your own' }).getAttribute('aria-checked')).toBe('true')
     })
 
+    it('shows Automatic once another device hands back the colour you picked here', async () => {
+      const client = fakeApi({ memberColor: vi.fn(async () => ({ ...alice, color: '#078872', color_chosen: true })) })
+      drawn()
+      render(<ProfileDialog open onOpenChange={() => {}} client={client} />)
+      fireEvent.click(colour().getByRole('radio', { name: 'Choose your own' }))
+      fireEvent.click(colour().getByRole('button', { name: 'Set colour #078872' }))
+      await waitFor(() => expect(pressed('Set colour #078872')).toBe('true'))
+
+      act(() => useStore.getState().setMemberList({ members: [{ ...alice, color: '#4a7bd0', color_dark: '#63afff', color_chosen: false }, bob] }))
+      expect(colour().getByRole('radio', { name: 'Automatic, from your picture' }).getAttribute('aria-checked')).toBe('true')
+    })
+
     it('keeps focus on Any colour once a colour is picked there', async () => {
       const client = fakeApi({ memberColor: vi.fn(async () => ({ ...alice, color: '#123456', color_chosen: true })) })
       drawn({ color: '#078872', color_dark: undefined, color_chosen: true })
