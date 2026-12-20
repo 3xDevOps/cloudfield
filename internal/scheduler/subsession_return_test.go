@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/children"
 	"github.com/3xDevOps/cloudfield/internal/coord"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -310,6 +312,59 @@ func TestASubsessionEndBeforeTheSuccessTurnEndsStartsNoTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.wokenFor(t, 2)
+}
+
+// A lead resting on its success with an unread end notice, whose agent's
+// hook waits for mail on a server that has not yet recovered the lead, is
+// not woken: with no scheduler entry the stored success decides.
+func TestAHookWaitBeforeRecoveryKeepsAStoredSuccess(t *testing.T) {
+	t.Parallel()
+	r := newReturnEnv(t)
+	ctx := t.Context()
+	sub := r.sub(t, "Rewrite the cart reducer", false)
+	r.start(t)
+	waitFor(t, "the lead counting its subsession", func() bool { return r.read(t, r.db).OpenSubsessions == 1 })
+	if err := r.sched.FinishReported(ctx, r.lead, "lead-success", domain.RunCompleted, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	r.close(t, sub)
+	r.wantNoWake(t, 1, "close "+string(sub))
+	before := r.wantSuccess(t, 0)
+
+	r.sched.mu.Lock()
+	entry := r.sched.runs[r.lead]
+	delete(r.sched.runs, r.lead)
+	r.sched.mu.Unlock()
+	defer func() {
+		r.sched.mu.Lock()
+		r.sched.runs[r.lead] = entry
+		r.sched.mu.Unlock()
+	}()
+	restarted := r.newCoord(t, "coord-restarted")
+	if _, err := restarted.Provision(ctx, r.lead, nil); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.Dial("unix", filepath.Join(r.dir, "coord-restarted", string(r.lead), coordtransport.SocketName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	var status protocol.CoordStatusResult
+	if err = protocol.NewClient(conn).Call(protocol.MethodCoordHookStatus, protocol.CoordHookStatusParams{}, &status); err != nil {
+		t.Fatal(err)
+	}
+	if !status.WaitSupported || status.WakeAdmitted || status.Unread != 0 {
+		t.Fatalf("hook wait = wait supported %v, wake admitted %v, %d unread; want supported, no wake, the end notice left quiet",
+			status.WaitSupported, status.WakeAdmitted, status.Unread)
+	}
+	select {
+	case run := <-r.wakes:
+		t.Fatalf("the hook wait admitted a wake of %s", run)
+	default:
+	}
+	if after := r.wantSuccess(t, 0); after.NeedKey() != before.NeedKey() {
+		t.Fatalf("need key %q after the hook wait, want %q", after.NeedKey(), before.NeedKey())
+	}
 }
 
 // countTurns counts the turns run's agent ended.

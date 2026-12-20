@@ -239,8 +239,16 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 		reading = s.inboxConsumers[run] > 0
 		s.mu.Unlock()
 		var prompt strings.Builder
-		// The turn may have ended while admission waited.
+		// The turn may have ended while admission waited, and a success
+		// reported in it made a subsession's mail quiet.
 		steers := s.cfg.Waker.InTurn(run)
+		if loud {
+			quietNow, quietErr := s.quietMail(ctx, run, ids)
+			if quietErr != nil {
+				return quietErr
+			}
+			loud, quiet = s.unwoken(run, ids, read, quietNow)
+		}
 		quietHeld = quiet && !loud && !steers
 		if len(ids) > 0 && !reading && !quietHeld {
 			prompt.WriteString(protocol.CoordInboxContext(len(ids)))

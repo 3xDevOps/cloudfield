@@ -84,7 +84,9 @@ model must cover it.
   from `children.go` `NotifyQuiet`, and a subsession's mail to its parent
   while `Config.SuccessStands` says the parent's success stands) counts as
   unwoken only for a session in a turn that takes a steer. When that turn ends before the steer is
-  written, nothing is written and nothing is marked. The hook wait path
+  written, nothing is written and nothing is marked. Admission asks again
+  for mail that was loud, so mail a success reported while admission
+  waited made quiet is held the same way. The hook wait path
   (`wakingMail`) leaves quiet mail out. With no quiet mail every step is as
   the model has it.
 - `socket.go` `Release` deletes the session's wake state, and
