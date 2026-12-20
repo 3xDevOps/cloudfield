@@ -19,6 +19,8 @@ import { useStore } from '@/store'
 const folded = 5
 /** Below this width the clusters share one column beside the sources. */
 const twoColumns = 760
+/** Below this width, as on a phone, the sources sit above the clusters and no lines are drawn. */
+const beside = 560
 
 type Wire = { id: string; from: string; d: string; past: boolean }
 
@@ -136,6 +138,7 @@ export function MemoryMap({ items, selected, agents, onOpen }: {
   ).map((item) => item.id) : []), [items, needle])
   const groups = useMemo(() => clusters(items, byKind), [items, byKind])
   const two = width >= twoColumns
+  const stacked = width < beside
   const [left, right] = useMemo(() => (two ? balance(groups) : [[], groups]), [groups, two])
 
   const origins = useMemo(() => {
@@ -223,14 +226,16 @@ export function MemoryMap({ items, selected, agents, onOpen }: {
       {needle && matches.size === 0 && (
         <EmptyState title="No notes match" action={<Button variant="quiet" onClick={() => setQuery('')}>Clear search</Button>} className="py-8" />
       )}
-      <div ref={box} className={cn('relative grid items-start gap-x-14 gap-y-4', two ? 'grid-cols-[minmax(0,1fr)_minmax(11rem,15rem)_minmax(0,1fr)]' : 'grid-cols-[minmax(10rem,13rem)_minmax(0,1fr)]')}>
-        <svg aria-hidden className="pointer-events-none absolute inset-0 size-full overflow-visible" fill="none">
-          {wires.map((wire) => (
-            <path key={wire.id} d={wire.d} strokeWidth={1}
-              strokeDasharray={wire.past ? '3 3' : undefined}
-              className={cn('transition-[stroke] duration-200 motion-reduce:transition-none', litWire(wire) ? 'stroke-text' : focusing ? 'stroke-seam' : 'stroke-icon-faint')} />
-          ))}
-        </svg>
+      <div ref={box} className={cn('relative grid items-start gap-x-14 gap-y-4', stacked ? 'grid-cols-1' : two ? 'grid-cols-[minmax(0,1fr)_minmax(11rem,15rem)_minmax(0,1fr)]' : 'grid-cols-[minmax(10rem,13rem)_minmax(0,1fr)]')}>
+        {!stacked && (
+          <svg aria-hidden className="pointer-events-none absolute inset-0 size-full overflow-visible" fill="none">
+            {wires.map((wire) => (
+              <path key={wire.id} d={wire.d} strokeWidth={1}
+                strokeDasharray={wire.past ? '3 3' : undefined}
+                className={cn('transition-[stroke] duration-200 motion-reduce:transition-none', litWire(wire) ? 'stroke-text' : focusing ? 'stroke-seam' : 'stroke-icon-faint')} />
+            ))}
+          </svg>
+        )}
         {two && (
           <div className="flex min-w-0 flex-col gap-4">
             {left.map((cluster) => <ClusterBox key={cluster.key} cluster={cluster} dim={dim} lit={lit} selected={selected} onOpen={onOpen} onPoint={setPointed} />)}
@@ -258,7 +263,7 @@ export function MemoryMap({ items, selected, agents, onOpen }: {
                 {origin.harness ? <AgentGlyph agent={origin.harness} className="mt-0.5 size-3.5 shrink-0 text-muted" /> : Icon && <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-icon-faint" />}
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="line-clamp-2 text-ui break-words text-text">{origin.title}</span>
-                  <span className="truncate text-ui-sm text-muted">{origin.meta}</span>
+                  {origin.meta && <span className="truncate text-ui-sm text-muted">{origin.meta}</span>}
                 </span>
                 <CountBadge>{origin.items.length}</CountBadge>
               </Button>

@@ -3,7 +3,7 @@ import { toast } from 'sonner'
 import { useShallow } from 'zustand/react/shallow'
 import { BookMarked, Brain, Network, Plus, ScrollText, X } from '@/components/icons'
 import { useConnectionProblem } from '@/components/shell/connection'
-import { SidePanel, SidePanelToggle } from '@/components/shell/side-panel'
+import { SidePanel, SidePanelToggle, useSidePanelDocks } from '@/components/shell/side-panel'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -25,12 +25,12 @@ import { agentDisplayNames, useAgentList } from '@/routes/agents/use-agents'
 import { KnowledgeView, useKnowledgeOn, WriteRuleButton } from '@/routes/knowledge'
 import { Composer } from '@/routes/memory/add-note'
 import { BriefSummary, BriefView, pinsUsed, ShapeBrief } from '@/routes/memory/brief'
-import { MemoryHistory } from '@/routes/memory/history'
-import { allNotes, briefMaxBytes, byteLength, capNotice, counts, filterKey, listed, narrowed, type Filter, type Grouping } from '@/routes/memory/model'
+import { MemoryHistory, partialHistory, useHistory } from '@/routes/memory/history'
+import { allNotes, briefMaxBytes, byteLength, capNotice, counts, datedPages, filterKey, listed, narrowed, type Filter, type Grouping } from '@/routes/memory/model'
 import { NoteDetail } from '@/routes/memory/note'
-import { Column, Controls, EmptyNotes, NoteList } from '@/routes/memory/notes'
+import { Column, Controls, EmptyNotes, NoteList, Pager } from '@/routes/memory/notes'
 import { NoteRow } from '@/routes/memory/row'
-import { useNotes } from '@/routes/memory/use-notes'
+import { useNotes, type Load } from '@/routes/memory/use-notes'
 import { undoMs, useRemoval } from '@/routes/memory/use-removal'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { useStore } from '@/store'
@@ -53,11 +53,13 @@ type Draft = { replaces?: MemoryItem }
 /** Older addresses name Overview, List and Timeline, which are Notes now. */
 const viewOf = (tab?: string): View => (tab === 'map' || tab === 'brief' || tab === 'knowledge' ? tab : 'notes')
 
-/** The note after this row in the whole list, else the one before it. */
-function nearest(list: HTMLElement, row: Element, fallback: HTMLElement | null): HTMLElement | null {
+/** The note after this one in the whole list, else the one before it; never its own copy under another file's fold. */
+function nearest(list: HTMLElement, id: string, fallback: HTMLElement | null): HTMLElement | null {
   const rows = [...list.querySelectorAll<HTMLElement>('[data-card-open]')]
-  const at = rows.findIndex((button) => row.contains(button))
-  return rows.slice(at + 1).find((button) => !row.contains(button)) ?? rows[at - 1] ?? fallback
+  const other = (button: HTMLElement) => button.closest<HTMLElement>('[data-glide-key]')?.dataset.glideKey !== id
+  const at = rows.findIndex((button) => !other(button))
+  if (at < 0) return fallback
+  return rows.slice(at + 1).find(other) ?? rows[at - 1] ?? fallback
 }
 
 /** How full the brief is, as a 13px ring beside the view's name. */
@@ -80,6 +82,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   const hasPreferences = useCapability().hasMethod('preference.list')
   const problem = useConnectionProblem()
   const mobile = useIsMobile()
+  const docked = useSidePanelDocks()
   const { agents } = useAgentList(client)
   const agentNames = useMemo(() => agentDisplayNames(agents), [agents])
   const [picked, setPicked] = useState<string | null>(null)
@@ -100,9 +103,14 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [writingRule, setWritingRule] = useState(false)
   const [mapItems, setMapItems] = useState<MemoryItem[]>([])
+  const [page, setPage] = useState(0)
   const notes = useNotes(client, workspaceID, view === 'notes' ? words : '', view === 'notes' ? filter : allNotes)
   const removal = useRemoval(client, workspaceID, notes.refresh)
   const { load, refresh } = notes
+  const dated = view === 'notes' && grouping === 'newest' && !words
+  const history = useHistory(client, workspaceID, dated ? notes.all : null, removal.hidden)
+  const pages = useMemo(() => datedPages(history.items ?? [], filter), [history.items, filter])
+  const at = Math.min(page, Math.max(0, pages.length - 1))
 
   useLayoutEffect(() => {
     setOpen(null)
@@ -132,6 +140,8 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
     setWritingRule(false)
   }, [workspaceID])
 
+  useEffect(() => setPage(0), [workspaceID, filter, dated])
+
   // The composer unmounts as it closes, so focus goes back by hand: to what opened it, or to Add note once that is gone.
   const compose = useCallback((next: Draft) => {
     composerOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -150,7 +160,14 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   )
   const tally = useMemo(() => (notes.all ? counts(notes.all, removal.hidden) : undefined), [notes.all, removal.hidden])
   const stale = load.kind === 'ready' && (filterKey(load.filter) !== filterKey(filter) || load.words !== words)
-  const skeleton = useDelayed(load.kind === 'loading' && !notes.waiting)
+  const shownLoad: Load = !dated
+    ? load
+    : history.error
+      ? { kind: 'failed', message: history.error }
+      : history.items
+        ? { kind: 'ready', words: '', filter, items: pages[at] ?? [], newestStart: 0, pinsFull: false, full: false }
+        : { kind: 'loading' }
+  const skeleton = useDelayed(shownLoad.kind === 'loading' && !notes.waiting)
 
   // Entrances only for what the viewer did not just read: a new filter or
   // search fades the list in, and a few rows arriving in place enter one by one.
@@ -223,23 +240,28 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
     }
     toast('Note removed', { id: undoToast, description: removal.pending.title, duration: undoMs, action: { label: 'Undo', onClick: undo } })
   }, [removal.pending, undo])
+  // Leaving the page sends a waiting removal at once, so its Undo leaves with the page.
+  useEffect(() => () => {
+    toast.dismiss(undoToast)
+  }, [])
 
   // A removed row unmounts with its focus, so a keyboard user lands on the next row, else the previous one, else Add note.
-  const listItem = useCallback((id: string) => listRef.current?.querySelector(`[data-glide-key="${id}"]`)?.closest('li'), [])
   const remove = useCallback((item: MemoryItem) => {
-    const row = listItem(item.id)
-    const next = row && listRef.current ? nearest(listRef.current, row, addRef.current) : addRef.current
+    const next = listRef.current ? nearest(listRef.current, item.id, addRef.current) : addRef.current
     setOpen(null)
     glide('remove')
     removal.remove(item)
     next?.focus()
-  }, [glide, listItem, removal])
+  }, [glide, removal])
 
-  const openNote = useCallback((item: MemoryItem) => {
-    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    setOpen(item.id)
+  const showNote = useCallback((id: string) => {
+    setOpen(id)
     useStore.getState().setSidePanelOpen(true)
   }, [])
+  const openNote = useCallback((item: MemoryItem) => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    showNote(item.id)
+  }, [showNote])
   const closeNote = () => {
     setOpen(null)
     opener.current?.focus()
@@ -256,7 +278,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
     else toast.success(result.duplicate ? 'Already kept' : 'Note added', { description: item.title })
     reveal.current = view === 'notes' ? { id: item.id, flash: Boolean(result.duplicate) } : null
     setDraft(null)
-    if (replaced || result.duplicate) setOpen(item.id)
+    if (replaced || result.duplicate) showNote(item.id)
     refresh()
   }
 
@@ -279,26 +301,25 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
       setOpen(null)
       navigate('memory', value === 'notes' ? {} : { tab: value })
     }}>
-      <RadioPillsItem value="notes" aria-label="Notes"><BookMarked aria-hidden />{label('Notes')}{tally?.all && <span aria-hidden className="font-normal text-icon-faint tabular-nums">{tally.all}</span>}</RadioPillsItem>
+      <RadioPillsItem value="notes" aria-label="Notes"><BookMarked aria-hidden />{label('Notes')}{tally?.all && <span aria-hidden className="font-normal text-muted tabular-nums">{tally.all}</span>}</RadioPillsItem>
       <RadioPillsItem value="map" aria-label="Map"><Network aria-hidden />{label('Map')}</RadioPillsItem>
       <RadioPillsItem value="brief" aria-label={briefName}><Ring share={briefBytes / briefMaxBytes} />{label(briefName)}</RadioPillsItem>
       {knowledgeOn && <RadioPillsItem value="knowledge" aria-label="Knowledge"><ScrollText aria-hidden />{label('Knowledge')}</RadioPillsItem>}
     </RadioPills>
   )
 
+  const workspaceSelect = (className: string) => (
+    <Select value={workspaceID} onValueChange={setPicked}>
+      <SelectTrigger aria-label="Workspace" className={className}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {workspaces.map((w) => <SelectItem key={w.id} value={w.id}>{w.name}</SelectItem>)}
+      </SelectContent>
+    </Select>
+  )
   const workspaceCrumb = workspace && (workspaces.length > 1
-    ? {
-        node: (
-          <Select value={workspaceID} onValueChange={setPicked}>
-            <SelectTrigger aria-label="Workspace" className={cn(crumbLook, 'h-7 w-auto gap-1 border-0 bg-transparent shadow-none [&>span]:truncate')}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {workspaces.map((w) => <SelectItem key={w.id} value={w.id}>{w.name}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        ),
-      }
+    ? { node: workspaceSelect(cn(crumbLook, 'h-7 w-auto gap-1 border-0 bg-transparent shadow-none [&>span]:truncate')) }
     : { label: workspace.name, onClick: () => navigate('board') })
 
   const actions = workspaceID && (
@@ -331,6 +352,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
       agents={agentNames}
       items={view === 'map' ? mapItems : items}
       used={used}
+      focus={docked}
       onOpen={setOpen}
       onChanged={refresh}
       onReplace={(item) => compose({ replaces: item })}
@@ -339,7 +361,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   )
 
   const panel = ready && view !== 'knowledge' && (open && detail ? (
-    <SidePanel label="Note" tab={<><BookMarked />Note</>} actions={<Button variant="ghost" size="icon-sm" label="Close note" onClick={closeNote}><X /></Button>}>
+    <SidePanel label="Note" tab={<><BookMarked />Note</>} actions={<Button variant="ghost" size="icon-sm" label="Close note" onClick={closeNote}><X /></Button>} onEscape={closeNote}>
       {detail}
     </SidePanel>
   ) : (
@@ -355,6 +377,8 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
       <ViewHeader title="Memory" parents={workspaceCrumb ? [workspaceCrumb] : undefined} titleAdornment={views || undefined} actions={actions || undefined} />
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto pb-[var(--keyboard-inset,0px)]">
         <Column wide={view === 'map'}>
+          {/* A phone drops the crumbs, so the workspace switch moves into the page. */}
+          {mobile && workspace && workspaces.length > 1 && workspaceSelect('mb-3 w-auto max-w-full self-start')}
           {notes.waiting && (
             <Callout tone="neutral" role="status">{problem ?? 'Connecting'}. Team memory loads once the server connection is live.</Callout>
           )}
@@ -374,24 +398,30 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
                 onTyped={setTyped}
                 onClear={clearSearch}
                 searchRef={searchRef}
-                shown={items.length}
+                shown={dated ? pages.reduce((n, list) => n + list.length, 0) : items.length}
                 total={tally?.all}
               />
               <NoteList
-                load={load}
-                items={items}
+                load={shownLoad}
+                items={dated ? pages[at] ?? [] : items}
                 grouping={grouping}
-                stale={stale}
+                stale={!dated && stale}
                 skeleton={skeleton}
                 listRef={listRef}
-                notice={load.kind === 'ready' ? capNotice(load, load.words) : ''}
-                onRetry={() => void notes.readList()}
+                notice={dated ? (history.partial ? partialHistory : '') : load.kind === 'ready' ? capNotice(load, load.words) : ''}
+                onRetry={dated ? history.retry : () => void notes.readList()}
                 onReset={() => {
                   setFilter(allNotes)
                   clearSearch()
                 }}
                 row={row}
               />
+              {dated && pages.length > 1 && (
+                <Pager pages={pages} at={at} onPage={(next) => {
+                  setPage(next)
+                  if (scroller.current) scroller.current.scrollTop = 0
+                }} />
+              )}
             </>
           ))}
           {ready && view === 'map' && (
@@ -399,7 +429,7 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
               selected={open} agents={agentNames} onOpen={openNote} onItems={setMapItems} />
           )}
           {ready && view === 'brief' && (
-            <BriefView brief={notes.brief} knowledge={knowledge} canWrite={canWrite} onOpen={setOpen}
+            <BriefView brief={notes.brief} knowledge={knowledge} canWrite={canWrite} onOpen={showNote}
               pinner={(id) => (items.find((note) => note.id === id)?.pinned_by === selfID ? 'you' : undefined)}
               onUnpin={(id) => {
                 const item = items.find((note) => note.id === id)
@@ -410,9 +440,9 @@ export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
           {ready && view === 'knowledge' && <KnowledgeView client={client} workspaceID={workspaceID} writing={writingRule} onWriting={setWritingRule} />}
         </Column>
       </div>
-      {mobile ? detail && (
+      {!docked ? detail && (
         <Dialog open onOpenChange={(next) => !next && setOpen(null)}>
-          <DialogContent aria-describedby={undefined} className="gap-0 px-0 pt-2">
+          <DialogContent aria-describedby={undefined} className="gap-0 px-0">
             <DialogHeader className="px-4"><DialogTitle>Note</DialogTitle></DialogHeader>
             {detail}
           </DialogContent>

@@ -2,11 +2,12 @@ import { useLayoutEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { PanelRight } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { useIsMobile } from '@/lib/breakpoints'
+import { minReadableWidth, useIsMobile } from '@/lib/breakpoints'
 import { useDrag } from '@/lib/hooks'
 import { splitterTarget } from '@/lib/keys'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
+import { useMainWidth } from '@/store/hooks'
 import { maxSidePanelWidth, minSidePanelWidth } from '@/store/ui'
 
 const slotID = 'side-panel-slot'
@@ -17,11 +18,22 @@ export function SidePanelSlot() {
   return <div id={slotID} className="contents" />
 }
 
+/** How wide the side panel may be beside the main panel; under its narrowest, a page shows what it holds as a dialog or sheet. */
+function useRoom(): number {
+  const room = useMainWidth() - minReadableWidth
+  return useIsMobile() || room < minSidePanelWidth ? 0 : room
+}
+
+/** Whether the page's side panel docks: never on a phone, nor where the main panel would be left narrower than it reads. */
+export function useSidePanelDocks(): boolean {
+  return useRoom() > 0
+}
+
 /** The toolbar's last button, which shows and hides the page's side panel. */
 export function SidePanelToggle() {
   const open = useStore((s) => s.sidePanelOpen)
   const setOpen = useStore((s) => s.setSidePanelOpen)
-  if (useIsMobile()) return null
+  if (!useSidePanelDocks()) return null
   return (
     <Button variant="ghost" size="icon" label={open ? 'Hide side panel' : 'Show side panel'} aria-controls={panelID} aria-expanded={open} onClick={() => setOpen(!open)}>
       <PanelRight />
@@ -32,25 +44,29 @@ export function SidePanelToggle() {
 /**
  * A page's side panel: an inset panel at the frame's right with a 44px strip
  * holding its tab, over its view. A person drags its left edge between 280
- * and 640px; it slides shut and keeps its content mounted. A phone has none.
+ * and 640px, never so far that the main panel narrows past what it reads;
+ * it slides shut and keeps its content mounted. A phone has none.
  */
-export function SidePanel({ label, tab, actions, children }: {
+export function SidePanel({ label, tab, actions, onEscape, children }: {
   label: string
   /** The strip's tab: an icon and the view's name. */
   tab: ReactNode
   actions?: ReactNode
+  /** Esc anywhere in the panel that nothing above it took, such as closing the open item. */
+  onEscape?: () => void
   children: ReactNode
 }) {
-  const mobile = useIsMobile()
+  const room = useRoom()
   const open = useStore((s) => s.sidePanelOpen)
-  const width = useStore((s) => s.sidePanelWidth)
+  const width = useStore((s) => Math.min(s.sidePanelWidth, room))
+  const max = Math.min(maxSidePanelWidth, room)
   const setWidth = useStore((s) => s.setSidePanelWidth)
   const beginDrag = useDrag()
   const [dragging, setDragging] = useState(false)
   // Looked up once mounted; outside the app frame, as in a test, the panel stays where the page renders it.
   const [slot, setSlot] = useState<HTMLElement | null | undefined>(undefined)
   useLayoutEffect(() => setSlot(document.getElementById(slotID)), [])
-  if (mobile || slot === undefined) return null
+  if (!room || slot === undefined) return null
 
   const startResize = (event: React.PointerEvent) => {
     event.preventDefault()
@@ -67,7 +83,7 @@ export function SidePanel({ label, tab, actions, children }: {
   }
 
   const resizeKey = (event: React.KeyboardEvent) => {
-    const next = splitterTarget(event.key, { value: width, min: minSidePanelWidth, max: maxSidePanelWidth, grow: 'ArrowLeft', shrink: 'ArrowRight' })
+    const next = splitterTarget(event.key, { value: width, min: minSidePanelWidth, max, grow: 'ArrowLeft', shrink: 'ArrowRight' })
     if (next === null) return
     event.preventDefault()
     setWidth(next)
@@ -79,6 +95,11 @@ export function SidePanel({ label, tab, actions, children }: {
       aria-label={label}
       inert={!open}
       style={{ width: open ? width : 0 }}
+      onKeyDown={(event) => {
+        if (!onEscape || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
+        event.preventDefault()
+        onEscape()
+      }}
       className={cn(
         'relative h-full shrink-0 rounded-panel bg-canvas forced-colors:outline-1 forced-colors:outline-solid',
         open ? 'ml-(--panel-gap) shadow-panel' : 'invisible ml-0',
@@ -103,7 +124,7 @@ export function SidePanel({ label, tab, actions, children }: {
         aria-controls={panelID}
         aria-valuenow={width}
         aria-valuemin={minSidePanelWidth}
-        aria-valuemax={maxSidePanelWidth}
+        aria-valuemax={max}
         tabIndex={0}
         onPointerDown={startResize}
         onKeyDown={resizeKey}

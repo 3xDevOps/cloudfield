@@ -250,6 +250,17 @@ describe('knowledge page, Rules tab', () => {
     await waitFor(() => expect(success).toHaveBeenCalledWith('Proposed kn-new0000001; a person who may make it active approves it'))
   })
 
+  it('keeps a rule being written when a click lands outside its dialog', async () => {
+    seed(alice, 'admin')
+    render(<KnowledgeRoute params={{}} client={client()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Write rule' }))
+    fireEvent.change(form().getByRole('textbox', { name: 'Rule' }), { target: { value: 'Half a rule' } })
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)))
+    fireEvent.pointerDown(document.body)
+    fireEvent.click(document.body)
+    expect(form().getByRole('textbox', { name: 'Rule' })).toHaveProperty('value', 'Half a rule')
+  })
+
   it('says when a list stops at the 100 knowledge.list returns', async () => {
     seed(alice, 'admin')
     const many = Array.from({ length: 100 }, (_, i) => item({ id: `kn-p${i}`, state: 'proposed', owner_id: bob.id, body: `Proposal ${i}` }))

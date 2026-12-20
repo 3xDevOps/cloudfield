@@ -102,7 +102,7 @@ type Load = { kind: 'loading' } | { kind: 'ready'; result: MemoryShowResult } | 
  * text, the actions a member who may change it gets, its facts, where it
  * came from, its history and related notes. Replace and Remove go to the page.
  */
-export function NoteDetail({ workspaceID, id, client, canWrite, agents, items, used, onOpen, onChanged, onReplace, onRemove }: {
+export function NoteDetail({ workspaceID, id, client, canWrite, agents, items, used, focus = false, onOpen, onChanged, onReplace, onRemove }: {
   workspaceID: string
   id: string
   client: Api
@@ -111,6 +111,8 @@ export function NoteDetail({ workspaceID, id, client, canWrite, agents, items, u
   /** The notes the page holds, for Related. */
   items: MemoryItem[]
   used?: PinsUsed
+  /** Move focus to the note's title once it loads, as a dialog would; the side panel does not take it by itself. */
+  focus?: boolean
   onOpen: (id: string) => void
   onChanged: () => void
   onReplace: (item: MemoryItem) => void
@@ -122,6 +124,8 @@ export function NoteDetail({ workspaceID, id, client, canWrite, agents, items, u
   const [notice, setNotice] = useState<{ done: string; warnings: string[] } | null>(null)
   const [relatedShown, setRelatedShown] = useState(relatedStep)
   const request = useRef(0)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const focused = useRef(!focus)
   const self = useSelf(workspaceID)
   const mergedInto = useStore((s) => s.mergedInto)
   const reach = useStore((s) => s.reachChanges)
@@ -129,6 +133,7 @@ export function NoteDetail({ workspaceID, id, client, canWrite, agents, items, u
   const navigate = useStore((s) => s.navigate)
   const item = load.kind === 'ready' ? load.result.item : undefined
   const author = useName(item?.author_id, item?.author_name, 'an unknown member')
+  const pinner = useName(item?.pinned_by, item?.pinned_by_name, 'a member')
   const selfName = useStore((s) => s.info?.member.display_name)
   const authorColor = useStore((s) => (item?.author_id ? s.members[mergedInto[item.author_id] ?? item.author_id]?.color : undefined))
 
@@ -153,6 +158,12 @@ export function NoteDetail({ workspaceID, id, client, canWrite, agents, items, u
   useEffect(() => () => {
     request.current++
   }, [])
+
+  useEffect(() => {
+    if (load.kind !== 'ready' || focused.current) return
+    focused.current = true
+    heading.current?.focus()
+  }, [load.kind])
 
   const act = async (done: string, call: () => Promise<MemoryPinResult>) => {
     const at = request.current
@@ -202,10 +213,10 @@ export function NoteDetail({ workspaceID, id, client, canWrite, agents, items, u
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap gap-1.5">
           <Badge><KindIcon aria-hidden />{kindLabel[note.kind]}</Badge>
-          {note.pinned_at && <Badge><Pin aria-hidden className="fill-current" />{note.scope === 'member' ? 'Pinned for me' : 'Pinned'}</Badge>}
+          {note.pinned_at && <Badge><Pin aria-hidden className="fill-current" />{note.scope === 'member' ? `Pinned for ${pinner}` : 'Pinned'}</Badge>}
           {past && <Badge>Superseded</Badge>}
         </div>
-        <h3 id={`note-${note.id}`} className="text-title break-words whitespace-pre-wrap text-text">{note.title}</h3>
+        <h3 ref={heading} id={`note-${note.id}`} tabIndex={-1} className="text-title break-words whitespace-pre-wrap text-text outline-none">{note.title}</h3>
         {note.body !== note.title && <p className="text-prose break-words whitespace-pre-wrap text-text">{body}</p>}
       </div>
       {writable && (
@@ -251,7 +262,7 @@ export function NoteDetail({ workspaceID, id, client, canWrite, agents, items, u
         <Fact term="ID">
           <span className="inline-flex min-w-0 items-center gap-1">
             <Code className="truncate">{note.id}</Code>
-            <CopyButton text={note.id} label="Copy note ID" className="-my-1" />
+            <CopyButton text={note.id} label="Copy note ID" className="-my-1 coarse:-my-3" />
           </span>
         </Fact>
       </dl>
@@ -273,7 +284,6 @@ export function NoteDetail({ workspaceID, id, client, canWrite, agents, items, u
           <ol aria-label="Supersede chain" className="flex min-w-0 flex-col">
             {chain.map((other) => (
               <li key={other.id} className="flex min-w-0 items-center gap-2 py-1">
-                <span aria-hidden className={cn('size-2 shrink-0 rounded-full', other.id === note.id ? 'bg-text' : 'ring-1 ring-icon-faint')} />
                 {other.id === note.id
                   ? <span aria-current="true" className="min-w-0 truncate text-ui font-medium text-text">{other.title}</span>
                   : <Button variant="quiet" className={cn('block min-w-0 shrink truncate', superseded(other) && 'line-through')} onClick={() => onOpen(other.id)}>{other.title}</Button>}

@@ -38,7 +38,7 @@ export function sources(items: MemoryItem[], runTitle: (id: string) => string | 
     const name = who(item)
     const source = map.get(key) ?? (item.run_id
       ? { key, title: runTitle(item.run_id) || 'A session', meta: [item.harness && (agents[item.harness] ?? item.harness), name.charAt(0).toUpperCase() + name.slice(1)].filter(Boolean).join(' / '), harness: item.harness, items: [] }
-      : { key, title: sourceWords(item, name, agents), meta: 'in the dashboard', items: [] })
+      : { key, title: sourceWords(item, name, agents), meta: '', items: [] })
     source.items.push(item)
     map.set(key, source)
   }

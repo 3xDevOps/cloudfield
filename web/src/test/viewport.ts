@@ -113,3 +113,10 @@ export function atViewport(
     })
   }
 }
+
+/** A window this wide, for a component that sizes itself from `window.innerWidth`; media queries keep their answers. */
+export function atWindowWidth(width: number) {
+  const previous = window.innerWidth
+  onTestFinished(() => report(previous, window.innerHeight))
+  report(width, window.innerHeight)
+}

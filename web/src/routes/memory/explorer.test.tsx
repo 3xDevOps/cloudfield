@@ -30,6 +30,18 @@ it('finds a note beyond the first 100 on the map and opens it with what it share
   expect(related.getByText('Same session')).toBeDefined()
 })
 
+it('stacks the map on a narrow screen with the sources first and no lines, and claims no place for a typed note', async () => {
+  seedMemory()
+  useStore.setState({ route: { name: 'memory', params: { tab: 'map' } } })
+  const typed = memoryItem({ id: 'note-typed00001', title: 'Typed from a terminal' })
+  render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items: [typed, agentNote] })) })} />)
+  const source = await screen.findByRole('button', { name: /^Typed by you/ })
+  expect(source.textContent).not.toContain('dashboard')
+  expect(source.compareDocumentPosition(screen.getByRole('button', { name: /^Typed from a terminal/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  // jsdom lays nothing out, so the map is as narrow as a phone.
+  expect(document.querySelector('path[stroke-width="1"]')).toBeNull()
+})
+
 it('connects visible replacements, PRs and exact paths, never just a matching filename or PR number', () => {
   const shared = memoryItem({ id: 'shared', files: ['internal/scheduler/lease.go'] })
   const pr = memoryItem({ id: 'pull', pr_url: agentNote.pr_url })

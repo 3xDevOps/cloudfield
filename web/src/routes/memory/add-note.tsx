@@ -10,8 +10,10 @@ import { Input } from '@/components/ui/input'
 import { Kbd } from '@/components/ui/kbd'
 import { Label } from '@/components/ui/label'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import type { Api } from '@/lib/api'
+import { useIsMobile } from '@/lib/breakpoints'
 import { message } from '@/lib/format'
 import { formatKeys } from '@/lib/keybindings'
 import type { MemoryAddParams, MemoryAddResult, MemoryItem } from '@/lib/types'
@@ -54,6 +56,7 @@ export function Composer({ workspaceID, client, replaces, onAdded, onRefresh, on
   // The server moves a replaced note's pin, in its own scope, to the replacement.
   const pinMoves = Boolean(replaces?.pinned_at)
   const self = useSelf()
+  const mobile = useIsMobile()
   const scopeLabel = pinMoves && replaces?.scope === 'member' && replaces.pinned_by !== self.id
     ? `Only for ${replaces.pinned_by_name || 'its member'}'s sessions' briefs`
     : "Only for my sessions' briefs"
@@ -100,6 +103,7 @@ export function Composer({ workspaceID, client, replaces, onAdded, onRefresh, on
       <DialogContent
         size="lg"
         {...(replaces ? {} : { 'aria-describedby': undefined })}
+        onInteractOutside={(event) => event.preventDefault()}
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           titleRef.current?.focus()
@@ -121,12 +125,22 @@ export function Composer({ workspaceID, client, replaces, onAdded, onRefresh, on
         <div className="flex min-w-0 flex-col gap-4">
           <div className="flex flex-col gap-1.5">
             <span id={`${id}-kind`} className="text-ui font-medium text-text">Kind</span>
-            <RadioPills aria-labelledby={`${id}-kind`} value={kind} onValueChange={(value) => setKind(value as MemoryAddParams['kind'])}>
-              {writableKinds.map((k) => {
-                const Icon = kindIcons[k]
-                return <RadioPillsItem key={k} value={k}><Icon aria-hidden />{kindLabel[k]}</RadioPillsItem>
-              })}
-            </RadioPills>
+            {/* Four kinds do not fit one segmented track at phone width. */}
+            {mobile ? (
+              <Select value={kind} onValueChange={(value) => setKind(value as MemoryAddParams['kind'])}>
+                <SelectTrigger aria-labelledby={`${id}-kind`}><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {writableKinds.map((k) => <SelectItem key={k} value={k}>{kindLabel[k]}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            ) : (
+              <RadioPills aria-labelledby={`${id}-kind`} value={kind} onValueChange={(value) => setKind(value as MemoryAddParams['kind'])}>
+                {writableKinds.map((k) => {
+                  const Icon = kindIcons[k]
+                  return <RadioPillsItem key={k} value={k}><Icon aria-hidden />{kindLabel[k]}</RadioPillsItem>
+                })}
+              </RadioPills>
+            )}
           </div>
           <FormField label="Title" help="Sessions see the title first; a pin puts it in every brief.">
             <Input ref={titleRef} value={title} placeholder="Money is integer cents everywhere" onChange={(e) => setTitle(e.target.value.replace(/\n/g, ' '))} />
@@ -174,7 +188,7 @@ export function Composer({ workspaceID, client, replaces, onAdded, onRefresh, on
           {error && <Callout tone="failed" role="alert">{error}</Callout>}
         </div>
         <DialogFooter>
-          <span className="mr-auto flex items-center gap-1 text-ui-xs text-muted tabular-nums max-md:hidden">
+          <span className="mr-auto flex items-center gap-1 text-ui-xs text-muted tabular-nums max-md:order-last">
             <span className="mr-2">{`${byteLength(text).toLocaleString()} of ${noteMaxBytes.toLocaleString()} bytes`}</span>
             <span className="flex items-center gap-1 coarse:hidden"><Kbd>{formatKeys('$mod+Enter')}</Kbd>save</span>
           </span>

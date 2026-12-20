@@ -34,7 +34,7 @@ test('a note added and pinned on the Memory page enters the brief', async ({ pag
 
   await page.getByRole('radiogroup', { name: 'Memory view' }).getByRole('radio', { name: 'Next session' }).click()
   await page.getByRole('radio', { name: 'Exact text' }).click()
-  const brief = page.getByRole('region', { name: 'Brief' }).locator('pre')
+  const brief = page.getByRole('region', { name: 'Brief', exact: true }).locator('pre')
   await expect(brief).toContainText(/- note-\w+ convention \(.+\): Use bun in web\/; never npm\./)
   const { text } = await alice.api.rpc<{ text: string }>('memory.brief', { workspace_id: workspaces[0].id })
   expect(await brief.textContent()).toBe(text)
@@ -144,8 +144,8 @@ test('the map joins notes to where they came from, a note shows what it shares, 
   await expect(panel).toContainText('Superseded')
 
   await page.getByRole('radiogroup', { name: 'Memory view' }).getByRole('radio', { name: 'Next session' }).click()
-  await expect(page.getByRole('region', { name: 'Brief' })).toContainText('Run Bun commands from web/.')
-  await expect(page.getByRole('region', { name: 'Brief' })).not.toContainText('Keep search local to each workspace.')
+  await expect(page.getByRole('region', { name: 'Brief', exact: true })).toContainText('Run Bun commands from web/.')
+  await expect(page.getByRole('region', { name: 'Brief', exact: true })).not.toContainText('Keep search local to each workspace.')
   await shot('next-session')
   await page.getByRole('radiogroup', { name: 'Memory view' }).getByRole('radio', { name: 'Notes' }).click()
   await expect(page.getByRole('searchbox', { name: 'Search notes' })).toBeVisible()

@@ -105,7 +105,7 @@ export const NoteRow = memo(function NoteRow({
         <span className="truncate">{sourceWords(item, who, agents)}</span>
       </span>
       <Avatar name={who === 'you' ? selfName ?? 'You' : who} color={color} className="@max-md/notes:hidden" />
-      <RelativeTime at={item.created_at} compact className="w-8 shrink-0 text-right text-ui-sm text-icon-faint tabular-nums" />
+      <RelativeTime at={item.created_at} compact className="w-8 shrink-0 text-right text-ui-sm text-icon-faint tabular-nums group-hover/row:text-muted group-data-selected/row:text-muted" />
       <CardControls className="size-6 shrink-0 justify-center coarse:size-11">
         {pinnable ? (
           <Button variant="ghost" size="icon-sm" label={pinLabel(item)} disabled={pinning} onClick={() => void togglePin()}

@@ -176,9 +176,11 @@ and the Map and Next session views below are for developer nightly.
 The dashboard's **Memory** page has the same operations, except export and
 import, which are on **Settings > Memory**. **Notes** folds notes by kind,
 cited file or day, with search, **Show** (All, Pinned, Superseded) and
-**Filter** (kind, and where a note came from). A note opens in the side
-panel, with its facts, its history of replacements and related notes; on a
-phone it opens as a sheet. **Map** draws each note beside the session or
+**Filter** (kind, and where a note came from). **Newest first** pages
+through every note, 48 at a time, with **Newer**, **Older** and **Jump to
+date**. A note opens in the side panel, with its facts, its history of
+replacements and related notes; `Esc` closes it. In a narrow window it
+opens as a dialog, and on a phone as a sheet. **Map** draws each note beside the session or
 person that wrote it. **Next session** shows your brief by part, as readable
 lines or its exact text, with what each pin would cost. **Add note** takes a
 title, details and cited files one per line, and **Replace…** on a live note

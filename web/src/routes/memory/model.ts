@@ -133,6 +133,20 @@ export function capNotice({ pinsFull, full }: Listing, words: string): string {
   return `${pins}${rest}.${words ? '' : ' Search to find older ones.'}`
 }
 
+/** Notes a page of Newest first holds, which reads every note rather than the newest 100. */
+export const pageSize = 48
+
+/** What the filter keeps of every note, newest first, a page at a time; memory.search applies the same rules. */
+export function datedPages(items: MemoryItem[], filter: Filter): MemoryItem[][] {
+  const kept = items
+    .filter((item) => (filter.show === 'superseded') === superseded(item) && (filter.show !== 'pinned' || Boolean(item.pinned_at))
+      && (!filter.kind || item.kind === filter.kind) && (!filter.source || item.source === filter.source))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+  const pages: MemoryItem[][] = []
+  for (let at = 0; at < kept.length; at += pageSize) pages.push(kept.slice(at, at + pageSize))
+  return pages
+}
+
 export type Grouping = 'kind' | 'file' | 'newest'
 
 export type Group = { key: string; title: string; items: MemoryItem[] }

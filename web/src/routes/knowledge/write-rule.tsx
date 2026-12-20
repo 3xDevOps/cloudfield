@@ -81,7 +81,7 @@ export function WriteRule({ workspaceID, workspaceName, actor, runOwner, client,
 
   return (
     <Dialog open onOpenChange={(next) => !next && !busy && onCancel()}>
-      <DialogContent size="lg">
+      <DialogContent size="lg" onInteractOutside={(event) => event.preventDefault()}>
         <DialogHeader>
           <DialogTitle>{writes ? 'Write a rule' : 'Propose a rule'}</DialogTitle>
           <DialogDescription>

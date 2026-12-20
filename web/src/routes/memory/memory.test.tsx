@@ -71,7 +71,7 @@ describe('memory page', () => {
 
     fireEvent.keyDown(screen.getByRole('button', { name: 'Group by File' }), { key: 'Enter' })
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Newest first' }))
-    expect(titles()).toEqual([agentNote.title, outcome.title, workspacePin.title, answer.title, myPin.title])
+    await waitFor(() => expect(titles()).toEqual([agentNote.title, outcome.title, workspacePin.title, answer.title, myPin.title]))
   })
 
   it('counts All and Pinned from the unfiltered read, each kind and source in the Filter menu, and leaves Superseded uncounted', async () => {
@@ -211,6 +211,8 @@ describe('memory page', () => {
     showFilter('Pinned')
     expect(within(show).getByRole('radio', { name: /^Pinned/ }).getAttribute('aria-checked')).toBe('true')
     await waitFor(() => expect(titles()).toEqual([workspacePin.title, myPin.title]))
+    const controls = within(screen.getByRole('toolbar', { name: 'Notes controls' }))
+    expect(controls.getByText('2 of 5')).toBeDefined()
 
     showFilter('All')
     filterBy('Agent notes')
@@ -230,6 +232,7 @@ describe('memory page', () => {
     showFilter('Superseded')
     await waitFor(() => expect(titles()).toEqual([replaced.title]))
     expect(memorySearch).toHaveBeenLastCalledWith({ workspace_id: workspace.id, limit: 100, replaced: true })
+    expect(controls.queryByText(/ of \d/)).toBeNull()
     expect(within(rowOf(replaced.title)).getByText('Superseded')).toBeDefined()
 
     memorySearch.mockResolvedValue({ items: [] })
@@ -322,7 +325,7 @@ describe('memory page', () => {
     expect(memoryBrief).toHaveBeenCalledWith(workspace.id)
   })
 
-  it('keeps the workspace in the toolbar and the views beside it on a phone', async () => {
+  it('keeps the workspace switch, the views and the Kind choice within reach on a phone, with no side panel', async () => {
     const phone = vi.spyOn(window, 'matchMedia').mockImplementation((query) =>
       Object.assign(new EventTarget(), { matches: query.includes('max-width'), media: query }) as unknown as MediaQueryList)
     onTestFinished(() => phone.mockRestore())
@@ -330,8 +333,30 @@ describe('memory page', () => {
     useStore.setState({ workspaces: { [workspace.id]: workspace, [otherWorkspace.id]: otherWorkspace } })
     render(<MemoryRoute params={{}} client={fakeApi({ memoryBrief: vi.fn(async () => ({ text: '' })) })} />)
     expect(await screen.findByRole('radiogroup', { name: 'Memory view' })).toBeDefined()
+    expect(screen.getByRole('combobox', { name: 'Workspace' })).toBeDefined()
     expect(screen.queryByRole('complementary')).toBeNull()
     expect(screen.queryByRole('button', { name: /side panel/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Add note' }))
+    expect(within(screen.getByRole('dialog', { name: 'New note' })).getByRole('combobox', { name: 'Kind' })).toBeDefined()
+  })
+
+  it('pages Newest first through every note, 48 at a time, past the newest 100', async () => {
+    seed()
+    useStore.setState({ route: { name: 'memory', params: { tab: 'timeline' } } })
+    const every = Array.from({ length: 150 }, (_, i) => memoryItem({
+      id: `note-hour${String(i).padStart(6, '0')}`, title: `Note ${i}`, body: `Note ${i}`, created_at: new Date(Date.UTC(2026, 9, 18) - i * 3_600_000).toISOString(),
+    }))
+    const memorySearch = vi.fn(async (params: MemorySearchParams) => (params.all
+      ? params.cursor ? { items: every.slice(100), next_cursor: '' } : { items: every.slice(0, 100), next_cursor: 'older' }
+      : { items: params.pinned ? [] : every.slice(0, 100) }))
+    render(<MemoryRoute params={{}} client={fakeApi({ memorySearch })} />)
+    await waitFor(() => expect(titles()).toEqual(every.slice(0, 48).map((note) => note.title)))
+    expect(screen.getByRole('button', { name: 'Newer' })).toHaveProperty('disabled', true)
+    fireEvent.click(screen.getByRole('button', { name: 'Older' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Older' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Older' }))
+    expect(titles()).toEqual(every.slice(144).map((note) => note.title))
+    expect(screen.getByRole('button', { name: 'Older' })).toHaveProperty('disabled', true)
   })
 
   it('offers no writes to a viewer', async () => {

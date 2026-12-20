@@ -10,22 +10,17 @@ import { MemoryMap } from '@/routes/memory/map'
 
 type Snapshot = { items: MemoryItem[]; partial: boolean }
 
-// Every note, replaced ones too, keyed by workspace. Finish a pass before
-// starting another so frequent memory.change events cannot starve the view.
-export function MemoryHistory({ client, workspaceID, revision, hidden, selected, agents, onOpen, onItems }: {
-  client: Api
-  workspaceID: string
-  revision: Listing | null
-  hidden: ReadonlySet<string>
-  selected: string | null
-  agents: Record<string, string>
-  onOpen: (item: MemoryItem) => void
-  /** Every note the map holds, for the open note's Related. */
-  onItems: (items: MemoryItem[]) => void
-}) {
+export const partialHistory = `This server only returned the newest ${listLimit} notes. Update the server to explore the full history.`
+
+/**
+ * Every note, replaced ones too, read again for each new `revision`; none
+ * while `revision` is null. Finish a pass before starting another so
+ * frequent memory.change events cannot starve the view.
+ */
+export function useHistory(client: Api, workspaceID: string, revision: Listing | null, hidden: ReadonlySet<string>) {
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const [error, setError] = useState('')
-  const [retry, setRetry] = useState(0)
+  const [retries, setRetries] = useState(0)
   const refresh = useRef<() => void>(undefined)
   const checking = !revision
 
@@ -73,10 +68,26 @@ export function MemoryHistory({ client, workspaceID, revision, hidden, selected,
 
   useEffect(() => {
     if (revision) refresh.current?.()
-  }, [client, workspaceID, revision, retry])
+  }, [client, workspaceID, revision, retries])
   const items = useMemo(() => checking ? undefined : snapshot?.items.filter((note) => !hidden.has(note.id)), [checking, snapshot, hidden])
+  return { items, partial: Boolean(snapshot?.partial), error, retry: () => setRetries((n) => n + 1) }
+}
+
+/** The Map over every note, keyed by workspace. */
+export function MemoryHistory({ client, workspaceID, revision, hidden, selected, agents, onOpen, onItems }: {
+  client: Api
+  workspaceID: string
+  revision: Listing | null
+  hidden: ReadonlySet<string>
+  selected: string | null
+  agents: Record<string, string>
+  onOpen: (item: MemoryItem) => void
+  /** Every note the map holds, for the open note's Related. */
+  onItems: (items: MemoryItem[]) => void
+}) {
+  const { items, partial, error, retry } = useHistory(client, workspaceID, revision, hidden)
   useEffect(() => onItems(items ?? []), [items, onItems])
-  if (error) return <FailureCallout error={error} onRetry={() => setRetry((n) => n + 1)} />
+  if (error) return <FailureCallout error={error} onRetry={retry} />
   if (!items) {
     return (
       <div role="status" aria-label="Reading workspace notes" className="grid grid-cols-3 gap-6 pt-4">
@@ -86,7 +97,7 @@ export function MemoryHistory({ client, workspaceID, revision, hidden, selected,
   }
   return (
     <>
-      {snapshot?.partial && <Callout tone="neutral" className="mb-3">This server only returned the newest {listLimit} notes. Update the server to explore the full history.</Callout>}
+      {partial && <Callout tone="neutral" className="mb-3">{partialHistory}</Callout>}
       <MemoryMap items={items} selected={selected} agents={agents} onOpen={onOpen} />
     </>
   )

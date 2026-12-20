@@ -11,6 +11,7 @@ import { alice, bob, fakeApi, memoryItem, workspace } from '@/test/fixtures'
 import {
   agentNote, composer, filterBy, liveNotes, myPin, notePanel, outcome, replaced, rowOf, search, seedMemory as seed, titles, typeNote, workspacePin,
 } from '@/test/memory'
+import { atWindowWidth } from '@/test/viewport'
 
 const title = (dock: ReturnType<typeof composer>) => dock.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
 
@@ -350,7 +351,7 @@ describe('memory page writes', () => {
     const only = panel.getByRole('button', { name: 'Pin for me only' })
     expect(panel.queryByRole('button', { name: 'Pin' })).toBeNull()
     fireEvent.click(only)
-    expect(await panel.findByText('Pinned for you')).toBeDefined()
+    expect(await panel.findAllByText('Pinned for you')).toHaveLength(2)
     expect(memoryPin).toHaveBeenCalledWith(workspace.id, mine.id, 'member')
   })
 
@@ -582,5 +583,87 @@ describe('memory page writes', () => {
     expect(panel.getByRole('button', { name: 'Remove' })).toBeDefined()
     expect(panel.queryByRole('button', { name: 'Replace…' })).toBeNull()
     expect(panel.queryByRole('button', { name: /^Pin/ })).toBeNull()
+  })
+
+  it("names the member another member's personal pin is for", async () => {
+    seed()
+    const bobs = memoryItem({ id: 'note-bobpin0001', scope: 'member', author_id: bob.id, author_name: 'Bob', pinned_by: bob.id, pinned_by_name: 'Bob', pinned_at: '2026-10-18T10:00:00Z' })
+    render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items: [bobs] })), memoryShow: vi.fn(async () => ({ item: bobs })) })} />)
+    const panel = await open(bobs)
+    expect(panel.getAllByText('Pinned for Bob')).toHaveLength(2)
+    expect(panel.queryByText('Pinned for me')).toBeNull()
+  })
+
+  it('opens a pin from Next session in the side panel, showing the panel the viewer hid', async () => {
+    seed()
+    useStore.setState({ route: { name: 'memory', params: { tab: 'brief' } }, sidePanelOpen: false })
+    const text = `<team-memory workspace="main-repo">\nPinned:\n- ${workspacePin.id} convention (Bob): ${workspacePin.title}\n</team-memory>`
+    const memoryBrief = vi.fn(async () => ({ text, context: { pins: [{ id: workspacePin.id, title: workspacePin.title, scope: 'workspace' as const }] } }))
+    render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items: [workspacePin] })), memoryShow: vi.fn(async () => ({ item: workspacePin })), memoryBrief })} />)
+    fireEvent.click(await within(await screen.findByRole('region', { name: 'Brief' })).findByRole('button', { name: workspacePin.title }))
+    expect(await within(await notePanel()).findByRole('heading', { name: workspacePin.title })).toBeDefined()
+    expect(useStore.getState().sidePanelOpen).toBe(true)
+  })
+
+  it('takes focus into the open note, and Escape closes it and hands focus back to its row', async () => {
+    seed()
+    render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items: [agentNote, outcome] })), memoryShow: vi.fn(async () => ({ item: agentNote })) })} />)
+    const row = await screen.findByRole('button', { name: agentNote.title })
+    row.focus()
+    fireEvent.click(row)
+    const heading = await within(await notePanel()).findByRole('heading', { name: agentNote.title })
+    await waitFor(() => expect(document.activeElement).toBe(heading))
+    fireEvent.keyDown(heading, { key: 'Escape' })
+    expect(screen.queryByRole('complementary', { name: 'Note' })).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: agentNote.title }))
+  })
+
+  it('moves focus past every copy of a removed note grouped by file', async () => {
+    seed()
+    const both = memoryItem({ id: 'note-both000001', title: 'Cites two files', files: ['a/one.go', 'b/two.go'] })
+    const last = memoryItem({ id: 'note-last000001', title: 'Cites the second file', files: ['b/two.go'], created_at: '2026-10-17T09:00:00Z' })
+    const notes = [both, last]
+    render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items: notes })), memoryShow: vi.fn(async (_, id) => ({ item: notes.find((n) => n.id === id)! })), memoryRm: vi.fn(async (_, id) => ({ ids: [id] })) })} />)
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'Group by Kind' }), { key: 'Enter' })
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'File' }))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: both.title })).toHaveLength(2))
+    fireEvent.click(screen.getAllByRole('button', { name: both.title })[0])
+    const panel = within(await notePanel())
+    fireEvent.click(await panel.findByRole('button', { name: 'Remove' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: last.title }))
+  })
+
+  it('takes the Undo toast away with the page, since leaving sends the removal', async () => {
+    seed()
+    const memoryRm = vi.fn<Api['memoryRm']>(async (_, id) => ({ ids: [id] }))
+    const { rerender } = render(<><Toaster /><MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items: [workspacePin, agentNote] })), memoryShow: vi.fn(async () => ({ item: agentNote })), memoryRm })} /></>)
+    fireEvent.click((await open(agentNote)).getByRole('button', { name: 'Remove' }))
+    expect(await screen.findByText('Note removed')).toBeDefined()
+    const dismiss = vi.spyOn(toast, 'dismiss')
+    rerender(<><Toaster /></>)
+    expect(memoryRm).toHaveBeenCalledWith(workspace.id, agentNote.id)
+    expect(dismiss).toHaveBeenCalled()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull())
+  })
+
+  it('keeps the draft when a click lands outside the composer', async () => {
+    seed()
+    render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items: [agentNote] })) })} />)
+    await screen.findByRole('list', { name: 'Notes' })
+    typeNote(addNote(), 'Half a thought')
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)))
+    fireEvent.pointerDown(document.body)
+    fireEvent.click(document.body)
+    expect(title(composer())).toHaveProperty('value', 'Half a thought')
+  })
+
+  it('opens a note as a dialog where the window leaves the notes no room for the side panel', async () => {
+    seed()
+    atWindowWidth(900)
+    render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items: [agentNote] })), memoryShow: vi.fn(async () => ({ item: agentNote })) })} />)
+    fireEvent.click(await screen.findByRole('button', { name: agentNote.title }))
+    expect(await within(await screen.findByRole('dialog', { name: 'Note' })).findByRole('heading', { name: agentNote.title })).toBeDefined()
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(screen.queryByRole('button', { name: /side panel/ })).toBeNull()
   })
 })

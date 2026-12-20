@@ -8,11 +8,12 @@ import { FailureCallout } from '@/components/ui/failure-callout'
 import { SearchField } from '@/components/ui/input'
 import { Menu, MenuContent, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { MemoryItem, MemoryKind, MemorySource } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import {
-  groups, kindLabel, kinds, narrowed, sourceGroups, sources,
+  dayTitle, groups, kindLabel, kinds, narrowed, sourceGroups, sources,
   type Filter, type Grouping, type Show,
 } from '@/routes/memory/model'
 import { kindIcons } from '@/routes/memory/row'
@@ -88,7 +89,7 @@ export function Controls({ filter, onFilter, grouping, onGrouping, counts, typed
         {shows.map(({ value, label }) => (
           <RadioPillsItem key={value} value={value}>
             {label}
-            {counts?.[value] && <> <span className="font-normal text-icon-faint tabular-nums">{counts[value]}</span></>}
+            {counts?.[value] && <> <span className="font-normal text-muted tabular-nums">{counts[value]}</span></>}
           </RadioPillsItem>
         ))}
       </RadioPills>
@@ -105,7 +106,7 @@ export function Controls({ filter, onFilter, grouping, onGrouping, counts, typed
               return (
                 <MenuRadioItem key={kind} value={kind} icon={<Icon />}>
                   {kindLabel[kind]}
-                  {counts?.[`kind:${kind}`] && <> <span className="ml-auto pl-3 text-ui-sm text-icon-faint tabular-nums">{counts[`kind:${kind}`]}</span></>}
+                  {counts?.[`kind:${kind}`] && <> <span className="ml-auto pl-3 text-ui-sm text-muted tabular-nums">{counts[`kind:${kind}`]}</span></>}
                 </MenuRadioItem>
               )
             })}
@@ -117,7 +118,7 @@ export function Controls({ filter, onFilter, grouping, onGrouping, counts, typed
             {sources.map((source) => (
               <MenuRadioItem key={source} value={source}>
                 {sourceGroups[source]}
-                {counts?.[`source:${source}`] && <> <span className="ml-auto pl-3 text-ui-sm text-icon-faint tabular-nums">{counts[`source:${source}`]}</span></>}
+                {counts?.[`source:${source}`] && <> <span className="ml-auto pl-3 text-ui-sm text-muted tabular-nums">{counts[`source:${source}`]}</span></>}
               </MenuRadioItem>
             ))}
           </MenuRadioGroup>
@@ -139,7 +140,8 @@ export function Controls({ filter, onFilter, grouping, onGrouping, counts, typed
           </MenuRadioGroup>
         </MenuContent>
       </Menu>
-      {(typed || narrowed(filter)) && total && (
+      {/* The All read leaves replaced notes out, so Superseded has no total to count against. */}
+      {(typed || narrowed(filter)) && filter.show !== 'superseded' && total && (
         <span className="ml-auto text-ui-sm text-icon-faint tabular-nums">{`${shown} of ${total}`}</span>
       )}
     </div>
@@ -229,6 +231,26 @@ export function NoteList({ load, items, grouping, stale, skeleton, listRef, noti
   )
 }
 
+/** Newest first's pages: Newer, a jump to any page by its dates, Older. */
+export function Pager({ pages, at, onPage }: { pages: MemoryItem[][]; at: number; onPage: (page: number) => void }) {
+  const range = (page: MemoryItem[]) => {
+    const [first, last] = [dayTitle(page[0].created_at), dayTitle(page.at(-1)!.created_at)]
+    return first === last ? first : `${first} - ${last}`
+  }
+  return (
+    <nav aria-label="Pages" className="flex min-w-0 items-center gap-2 pt-3">
+      <Button variant="secondary" size="sm" disabled={at === 0} onClick={() => onPage(at - 1)}>Newer</Button>
+      <Select value={String(at)} onValueChange={(page) => onPage(Number(page))}>
+        <SelectTrigger aria-label="Jump to date" className="w-auto min-w-0"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          {pages.map((page, n) => <SelectItem key={n} value={String(n)}>{range(page)}</SelectItem>)}
+        </SelectContent>
+      </Select>
+      <Button variant="secondary" size="sm" disabled={at === pages.length - 1} onClick={() => onPage(at + 1)}>Older</Button>
+    </nav>
+  )
+}
+
 /** A workspace with no notes yet: what fills it, the one action, how it works and the command. */
 export function EmptyNotes({ canWrite, onAdd }: { canWrite: boolean; onAdd: () => void }) {
   const cli = useCommandName()
@@ -236,6 +258,7 @@ export function EmptyNotes({ canWrite, onAdd }: { canWrite: boolean; onAdd: () =
     <div className="flex flex-col gap-4 pt-4">
       <EmptyState
         framed
+        className="w-full"
         title="No notes yet"
         action={canWrite && <Button variant="secondary" size="sm" onClick={onAdd}><Plus />Add the first note</Button>}
       >
