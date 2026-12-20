@@ -9,7 +9,7 @@ import { Explorer } from '@/routes/files/explorer'
 import { ExplorerProvider } from '@/routes/files/explorer-provider'
 import { type Scope, scopeID, ScopePicker } from '@/routes/files/explorer-scope'
 import type { FileTarget } from '@/routes/files/paths'
-import { touchedPaths, TreeExpansion } from '@/routes/files/explorer-state'
+import { TreeExpansion, useTouched } from '@/routes/files/explorer-state'
 import { FileEditor } from '@/routes/files/lazy-editor'
 import { useFileOps } from '@/routes/files/ops'
 import { closeTab, FilesPane } from '@/routes/files/pane'
@@ -89,6 +89,7 @@ export function FilesRoute({ params, client = api }: RouteProps & { client?: Api
   const wanted = params.home ? 'home' : filesScope
   const scope = scopes.find((item) => item.id === wanted) ?? scopes.find((item) => item.id === `base:${activeWorkspace}`) ?? scopes.find((item) => item.id !== 'home') ?? scopes[0]
   const ops = useFileOps(scope?.source ?? homeSource, client)
+  const touched = useTouched(scope?.source.kind === 'workspace' ? scope.source.runID : '')
 
   const pick = (id: string) => {
     setFilesScope(id)
@@ -110,14 +111,13 @@ export function FilesRoute({ params, client = api }: RouteProps & { client?: Api
     <TreeExpansion reveal={selection}>
       <ExplorerProvider key={identityKey} ops={ops} onOpen={(path, target, preview) => select(scope.source, path, target, preview)}>
         <div className="flex h-full min-h-0 min-w-0 flex-col">
-          <ViewHeader title="Files" />
+          <ViewHeader title="Files" titleAdornment={scopes.length > 1 && <ScopePicker scopes={scopes} value={scope} onChange={pick} />} />
           <FilesPane
             page
-            location={scopes.length > 1 && <ScopePicker scopes={scopes} value={scope} onChange={pick} />}
             tree={
               <Explorer
                 openPath={selection && sourceKey(selection, selection.path) === ops.key(selection.path) ? selection.path : null}
-                touched={scope.source.kind === 'workspace' && scope.source.runID ? touchedPaths(scope.source.runID) : undefined}
+                touched={touched}
                 actions={scope.run && <OpenInEditorButton run={scope.run} />}
               />
             }

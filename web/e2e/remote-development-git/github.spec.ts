@@ -221,7 +221,7 @@ test('publishes the reviewed fork head, discovers the exact PR, and sends only s
     try {
       await createPR(uncertainBranch)
       const outcome = pr.getByRole('region', { name: 'PR creation outcome' })
-      await expect(outcome).toContainText('Created: no · Reconciled: yes')
+      await expect(outcome).toContainText('Created: no, reconciled: yes')
       await expect(outcome).toContainText('successful real GitHub POST response discarded')
       await expect(openPR).toHaveCount(0)
       await page.screenshot({ path: test.info().outputPath('real-post-response-loss-reconciled.png'), fullPage: true })

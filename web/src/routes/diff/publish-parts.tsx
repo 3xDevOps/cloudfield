@@ -1,4 +1,5 @@
 import type * as React from 'react'
+import { TriangleAlert } from '@/components/icons'
 import { Checkbox } from '@/components/ui/checkbox'
 import { CodeBlock } from '@/components/ui/code'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -9,6 +10,16 @@ export function InlineError({ children }: { children?: string }) {
   return (
     <p role="alert" className="text-ui-sm break-words whitespace-pre-wrap text-state-failed">
       {children}
+    </p>
+  )
+}
+
+/** Something risky or incomplete to know before the next action: the warning's icon, the sentence in `--text`. */
+export function Warning({ role, children }: { role?: 'alert' | 'status'; children: React.ReactNode }) {
+  return (
+    <p role={role} className="flex min-w-0 gap-1.5 text-ui-sm text-text [overflow-wrap:anywhere]">
+      <TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0 text-state-warning" />
+      <span className="min-w-0">{children}</span>
     </p>
   )
 }
@@ -31,8 +42,8 @@ export function Diagnostics({ output, error }: { output: RunRepoCommandOutput; e
         <Collapsible defaultOpen={!!error || output.exit_code !== 0} className="min-w-0">
           <CollapsibleTrigger>
             <span className="text-ui-sm text-muted">
-              Native diagnostics · exit {output.exit_code}
-              {output.truncated ? ' · truncated' : ''}
+              Native diagnostics, exit {output.exit_code}
+              {output.truncated ? ', truncated' : ''}
             </span>
           </CollapsibleTrigger>
           <CollapsibleContent>
@@ -51,7 +62,7 @@ export function Diagnostics({ output, error }: { output: RunRepoCommandOutput; e
 
 export function Outcome({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <section aria-label={label} className="grid gap-1 rounded-panel border border-seam bg-chrome p-2 text-ui-sm">
+    <section aria-label={label} className="grid gap-1 rounded-control bg-soft px-3 py-2.5 text-ui-sm ring-1 ring-seam ring-inset">
       {children}
     </section>
   )

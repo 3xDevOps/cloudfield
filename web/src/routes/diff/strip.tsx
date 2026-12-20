@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
-import { ChevronDown, Ellipsis, RefreshCw, WrapText } from '@/components/icons'
+import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Ellipsis, RefreshCw, WrapText } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
+import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from '@/components/ui/menu'
 import { useCardPrimary } from '@/components/workflow/git-data'
 import { clockTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -59,7 +59,7 @@ export function SummaryStrip({
   const deletions = files.reduce((sum, file) => sum + file.deletions, 0)
   const counts = (
     <>
-      <span>
+      <span className="text-text">
         {files.length} file{files.length === 1 ? '' : 's'}
       </span>
       <span className="@max-[640px]:sr-only">
@@ -73,12 +73,12 @@ export function SummaryStrip({
     <div
       role="group"
       aria-label="Changes"
-      className="flex min-h-8 min-w-0 shrink-0 flex-wrap items-center gap-x-1 gap-y-0.5 border-b border-seam bg-chrome py-0.5 pr-2 pl-2 text-ui-sm text-muted"
+      className="flex min-h-(--panel-head-height) min-w-0 shrink-0 flex-wrap items-center gap-x-1 gap-y-0.5 border-b border-seam bg-canvas py-1 pr-1.5 pl-2 text-ui-sm text-muted"
     >
       <span className="hidden items-center gap-2 px-1 tabular-nums @min-[780px]:flex">{counts}</span>
       <Menu>
         <MenuTrigger asChild>
-          <Button variant="ghost" size="sm" disabled={files.length === 0} className="tabular-nums @min-[780px]:hidden">
+          <Button variant="ghost" size="header" disabled={files.length === 0} className="gap-2 font-normal tabular-nums @min-[780px]:hidden">
             {counts}
             <ChevronDown />
           </Button>
@@ -97,48 +97,43 @@ export function SummaryStrip({
       </Menu>
       <CompareMenu run={run} comparison={comparison} onSelect={onCompare} />
       <ConflictChips run={run} />
-      <span className="ml-auto flex items-center gap-1">
-        <Button
-          variant={wrap ? 'secondary' : 'ghost'}
-          size="icon-sm"
-          label="Wrap lines"
-          aria-pressed={wrap}
-          onClick={() => onWrap(!wrap)}
-        >
+      <span className="ml-auto flex items-center gap-0.5">
+        <Button variant="ghost" size="icon-sm" label="Wrap lines" aria-pressed={wrap} onClick={() => onWrap(!wrap)}>
           <WrapText />
         </Button>
+        <Button variant="ghost" size="icon-sm" label="Expand all files" disabled={files.length === 0} onClick={() => onCollapseAll(false)}>
+          <ChevronsUpDown />
+        </Button>
+        <Button variant="ghost" size="icon-sm" label="Collapse all files" disabled={files.length === 0} onClick={() => onCollapseAll(true)}>
+          <ChevronsDownUp />
+        </Button>
         {behind ? (
-          <Button variant="secondary" size="sm" onClick={onRefresh}>
+          <Button variant="secondary" size="header" className="mx-0.5" onClick={onRefresh}>
             <RefreshCw className={cn(loading && 'animate-spin motion-reduce:animate-none')} />
-            New changes · Refresh
+            Load new changes
           </Button>
         ) : (
           <Button variant="ghost" size="icon-sm" label="Refresh" onClick={onRefresh}>
             <RefreshCw className={cn(loading && 'animate-spin motion-reduce:animate-none')} />
           </Button>
         )}
-        <Menu>
-          <MenuTrigger asChild>
-            <Button ref={more} variant="ghost" size="icon-sm" label="More">
-              <Ellipsis />
-            </Button>
-          </MenuTrigger>
-          <MenuContent align="end">
-            <MenuItem disabled={files.length === 0} onSelect={() => onCollapseAll(false)}>
-              Expand all files
-            </MenuItem>
-            <MenuItem disabled={files.length === 0} onSelect={() => onCollapseAll(true)}>
-              Collapse all files
-            </MenuItem>
-            {local && (
-              <>
-                <MenuSeparator />
-                <MenuItem onSelect={() => setReviewing(true)}>Review locally…</MenuItem>
-              </>
-            )}
-          </MenuContent>
-        </Menu>
-        {publishable && caps.hasMethod('run.git.status') && <PublishDialog key={run.id} run={run} quiet={commenting || cardPrimary} />}
+        {local && (
+          <Menu>
+            <MenuTrigger asChild>
+              <Button ref={more} variant="ghost" size="icon-sm" label="More">
+                <Ellipsis />
+              </Button>
+            </MenuTrigger>
+            <MenuContent align="end">
+              <MenuItem onSelect={() => setReviewing(true)}>Review locally…</MenuItem>
+            </MenuContent>
+          </Menu>
+        )}
+        {publishable && caps.hasMethod('run.git.status') && (
+          <span className="ml-1 flex">
+            <PublishDialog key={run.id} run={run} quiet={commenting || cardPrimary} />
+          </span>
+        )}
       </span>
       {local && <ReviewLocallyDialog run={run} open={reviewing} onOpenChange={setReviewing} returnFocus={more} />}
     </div>

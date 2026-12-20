@@ -133,7 +133,8 @@ One agent's work: the conversation on the left, its tools on the right, to read,
 ## The session's side panels
 
 A session's tools are [workbench](workbench.md) panels, several open at once: Details, Changes, Files,
-Terminal, Browser. A tool's own toolbar is its panel head (34px). Trace is a view of the chat card and Review a
+Terminal, Browser. A tool's own toolbar is its panel head (34px), or one 34px row under it where its controls do not
+fit there (Changes, Files). Trace is a view of the chat card and Review a
 decision; both read the same session.
 
 ### Details
@@ -156,15 +157,21 @@ The session's facts and rarer actions. Minimum 300px wide; `⌘.` opens and clos
 
 The diff, read and commented on before it is published. Minimum 360px wide.
 
-- **Toolbar:** compare picker ("All changes vs main"), "4 files +86 -12", Unified | Split, Wrap, Expand or Collapse all,
-  Refresh, Review locally, **Publish…** (ink).
-- **File rail:** a tree or list with a filter, comment counts, `+a -d`, a check once viewed, "1 of 4 viewed".
-- **Body:** notices in one card, one row each; [file cards](surfaces.md#code-and-diffs) with a sticky header. Split
-  falls back to unified under about 900px; over 100 files or 1500 lines the list is virtualised.
-- **Comments:** hover a line for `+`, Comment with `⌘Enter`. The tray ("3 comments on 2 files") holds Discard… and
-  **Send to agent**, which takes the ink while comments wait.
-- **Publish** is a three-step [dialog](surfaces.md#dialogs): Commit, Push, Pull request, each with its own action and
-  error. **Playback**, the second mode, replays the agent's edits on a turn timeline.
+- **Toolbar:** a 34px row under the panel head: "4 files +86 -12" (under 780px a button that lists the files), the
+  compare picker (All changes; secondary while it shows less), the overlaps chip, then Wrap, Expand all, Collapse all,
+  Refresh ("Load new changes" while a large diff waits), `⋯` with Review locally…, and **Publish…** (ink).
+- **File rail:** from 780px wide, the changed files: type icon, name, folder, a letter for added, deleted and binary
+  files, `+a -d`. The last file jumped to is selected.
+- **Body:** the [git card](surfaces.md#cards), then the toolbar, then the notices in one
+  [notice card](surfaces.md#banners-and-callouts), a row each, then [file cards](surfaces.md#code-and-diffs) with a
+  sticky header. Over 100 files or 1500 lines the list is virtualised. Empty says what it compares against; loading
+  is a file card's skeleton.
+- **Comments:** hover a line for `+`, Comment with `⌘Enter`. The review tray ("3 comments") floats at the foot of the
+  list with Discard and **Send to agent**, which takes the ink while comments wait; once sent it holds the receipt and
+  Open the chat.
+- **Publish** is a 640px [dialog](surfaces.md#dialogs) with Commit (its path count) and Push as tabs, each with its own
+  action and error; warnings show the warning icon beside the sentence. A pull request's checks and review comments
+  open from its status beside the repository.
 
 ### Review
 
@@ -234,13 +241,18 @@ The agent's terminal and the session's shells. Minimum 340px wide.
 
 The session's checkout as a tree and an editor. Minimum 260px wide. The same pieces make the **Files** page.
 
-- **Tree** ([surfaces.md](surfaces.md#file-trees)): Files | Search; `+a -d` on files the session changed; a lock on
-  credential files; the open file's row in `bg-selection` (`--text` at 12%).
-- **Editor:** tabs (a preview tab in italics, an unsaved mark), the path, File | Changes, Find, Download, Open in
-  editor, **Save** `⌘S`, a status line. CodeMirror draws the code.
-- **Files page:** a location picker (My files, a base branch, a live session), Go to file `⌘P`, Upload, New file, New
-  folder. A base branch is "View and edit only" and Save becomes Commit….
-- **States:** a folder overview with a drop zone; changed on disk, with a compare; too large to open; unsaved on close.
+- **Tree** ([surfaces.md](surfaces.md#file-trees)): Go to file `⌘P` and Files | Search above it; a toolbar with
+  Upload, New file, New folder, Download, Refresh, Collapse all and Open in editor; `+a -d` on files the session
+  changed; a lock on credential files; the open file at weight 500, its row in `bg-selection` while no other row is
+  selected.
+- **Editor:** tabs (a preview tab in italics, a pencil while unsaved, which turns into the close button under the
+  pointer), the path, Preview | Source | Changes, the viewer's own facts, Word wrap, Find, **Save** `⌘S`. CodeMirror
+  draws the code. The Changes tab is this file's [file card](surfaces.md#code-and-diffs).
+- **Files page:** a location picker (My files, a base branch, a live session with its status mark) at the right of
+  the page toolbar; on a phone it fills that row. On a base branch the add actions are off with the reason in their
+  tooltip, and Save becomes Commit….
+- **States:** with no file open, a dashed drop zone for the folder the toolbar acts in; changed on disk, a warning
+  callout with Compare; too large to open; closing a tab with unsaved edits asks first in an alert.
 
 ## New session
 

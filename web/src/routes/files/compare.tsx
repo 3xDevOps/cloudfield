@@ -4,8 +4,8 @@ import { syntaxHighlighting } from '@codemirror/language'
 import { getChunks, MergeView, unifiedMergeView } from '@codemirror/merge'
 import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers } from '@codemirror/view'
+import { Badge } from '@/components/ui/badge'
 import { useElementSize } from '@/lib/hooks'
-import { cn } from '@/lib/utils'
 import { editorHighlight, editorTheme, languageFor, wrapLines } from '@/routes/files/document'
 import { TextMenu, textMenu } from '@/routes/files/text-menu'
 import { plainAbove } from '@/routes/files/viewers/registry'
@@ -72,18 +72,19 @@ export function Compare({ path, mine, theirs, onChange }: { path: string; mine: 
     }
   }, [measured, unified, theirs, path])
 
-  const swatch = (color: string) => <span aria-hidden className={cn('size-2 shrink-0 rounded-full', color)} />
+  const theirsTag = <Badge className="bg-diff-del-bg text-diff-del">On disk, read-only</Badge>
+  const mineTag = <Badge className="bg-diff-add-bg text-diff-add">Your edits</Badge>
   return (
     <div ref={measure} className="flex min-h-0 flex-1 flex-col">
       {unified ? (
-        <div className="flex shrink-0 items-center gap-3 border-b border-seam px-3 py-1 text-ui-xs text-muted">
-          <p className="flex items-center gap-1.5">{swatch('bg-diff-del')}On disk, read-only</p>
-          <p className="flex items-center gap-1.5">{swatch('bg-diff-add')}Your edits</p>
+        <div className="flex shrink-0 items-center gap-2 border-b border-seam px-3 py-1.5">
+          {theirsTag}
+          {mineTag}
         </div>
       ) : (
-        <div className="flex shrink-0 border-b border-seam text-ui-xs text-muted">
-          <p className="flex-1 border-l-2 border-diff-del px-3 py-1">On disk, read-only</p>
-          <p className="flex-1 border-l-2 border-diff-add px-3 py-1">Your edits</p>
+        <div className="flex shrink-0 border-b border-seam">
+          <p className="flex flex-1 px-3 py-1.5">{theirsTag}</p>
+          <p className="flex flex-1 border-l border-seam px-3 py-1.5">{mineTag}</p>
         </div>
       )}
       <div ref={host} className="min-h-0 flex-1 overflow-auto" />

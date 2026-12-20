@@ -19,10 +19,10 @@ function SharedFiles({ run, peer }: CardSlotProps & { peer: OverlapPeer }) {
   const base = other.base_branch
   return (
     <li className="grid min-w-0 gap-0.5 py-2 last:pb-0">
-      <p className="truncate font-medium">{who} · {runLabel(other)}</p>
+      <p className="truncate font-medium">{who} <span className="font-normal text-icon-faint">/</span> {runLabel(other)}</p>
       <p className="break-all text-muted">
         <span className="font-code">{branch === 'HEAD' ? 'Detached HEAD' : branch}</span>
-        {base && <> · {base === run.base_branch ? 'same base' : 'base'} <span className="font-code">{base}</span></>}
+        {base && <>, {base === run.base_branch ? 'same base' : 'base'} <span className="font-code">{base}</span></>}
       </p>
       {peer.files.map((path) => (
         <Button
@@ -52,7 +52,7 @@ export function ConflictChips({ run, compact }: CardSlotProps) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="link" size="sm" hint={label}>
+        <Button variant="ghost" size="header" className="font-normal" hint={label}>
           <Users aria-hidden />
           <span>{peers.length} <span className={compact ? 'sr-only' : 'max-md:sr-only'}>{peers.length === 1 ? 'overlap' : 'overlaps'}</span></span>
         </Button>

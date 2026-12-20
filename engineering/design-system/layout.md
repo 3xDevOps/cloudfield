@@ -207,7 +207,7 @@ Pick the template that matches the job, then fill it. Rows, cards and dialogs ar
 | Settings | Many small choices | A 236px nav column, then a centred 658px column of sections | Settings |
 | Form in a dialog | A short task that returns you to where you were | A dialog over the page ([surfaces.md](surfaces.md#dialogs)) | Hand off, Close session, Forward a port |
 | Dashboard of tiles | Numbers and charts | A centred column up to 1120px, tiles 16px apart; the time range as a segmented control at the toolbar's right | Insights |
-| Full-bleed tool | A terminal, a browser, a diff, a file tree | The tool fills its panel edge to edge; its own toolbar is the 34px panel head; no page padding | Environment, Files, [workbench](workbench.md) panels |
+| Full-bleed tool | A terminal, a browser, a diff, a file tree | The tool fills its panel edge to edge; its own toolbar is the 34px panel head, or one 34px row under it where the controls do not fit there; no page padding | Environment, Files, [workbench](workbench.md) panels |
 
 - **List and detail.** Opening an item fills the side panel and marks its row `bg-selection`.
 - **Settings.** The nav column sits inside the main panel, beside the content, with a 1px `--seam` line on its right
