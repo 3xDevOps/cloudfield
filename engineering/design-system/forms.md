@@ -24,7 +24,8 @@ A form is a stack of rows, each a label, its control and at most one hint line.
 `Input` and `Textarea`, wrapped in `FormField`, which ties the label, hint and error to the control.
 
 - Label: `text-ui` 500 `text-text`, 6px above the field. An optional field adds the word Optional after it in
-  `text-ui-sm` `--icon-faint`, 6px away, on the same baseline. A required field gets no mark.
+  `text-ui-sm` `--icon-faint`, 6px away, on the same baseline. A required field gets no visible mark; its control
+  carries `aria-required`.
 - Field: 32px (`h-8`), 10px side padding, `rounded-control`, `bg-canvas`, `text-ui` `text-text`; placeholder
   `--icon-faint`. Machine values (IDs, scripts, paths, commands) use `font-code` at 12px.
 - Hint: one line 6px below, `text-ui-sm` `--text-muted` on every surface. An error replaces the hint in
