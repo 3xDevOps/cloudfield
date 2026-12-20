@@ -29,7 +29,7 @@ import { useDelayed } from '@/lib/hooks'
 import { redirectRoute } from '@/lib/url-state'
 import { useCanResume } from '@/lib/resume'
 import { memberName } from '@/lib/member-name'
-import { needsYouConditions, openAction, plainNeedsInputAction, replyAnswers, replyRefused, stallInReason, stallOf, type PrimaryAction } from '@/lib/needs-you'
+import { needsYouConditions, openAction, outcomeHeld, plainNeedsInputAction, replyAnswers, replyRefused, stallInReason, stallOf, type PrimaryAction } from '@/lib/needs-you'
 import { groupOf, presentRun } from '@/lib/status'
 import type { AttentionItem, RoomPostResult, RunInputRespondResult } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -39,7 +39,7 @@ import { ProposalsReadError } from '@/routes/members/sign-ins'
 import { LeadLine } from '@/routes/needs-you/lead-line'
 import { asking, finished, freshAttention, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
 import { pinnedActions } from '@/components/focus/decision'
-import { decisionGroupOf, decisionGroups, isDecision } from '@/components/focus/decisions'
+import { decisionGroupOf, decisionGroups, isDecision, type DecisionGroup } from '@/components/focus/decisions'
 import { DecisionGroupCard, OpenDecision, useAnsweredGroups, useSentNote } from '@/components/focus/group'
 import { AnswerRefusals, answeredHere, AskCard } from '@/routes/needs-you/ask-card'
 import { AssistantCardRow } from '@/routes/needs-you/assistant-card-row'
@@ -58,6 +58,7 @@ import { useCapability, useIsSuperAdmin, useStale } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import { stateContextOf } from '@/store/selectors'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
+import { useHeldRuns } from '@/store/run-history'
 
 const tones: Partial<Record<AttentionItem['kind'], Tone>> = { failed: 'failed', conversation: 'disconnected', disconnected: 'disconnected', ready: 'review', ended: 'interrupted' }
 
@@ -672,6 +673,12 @@ function WentAhead(props: React.ComponentProps<typeof AskCard>) {
   return <AskCard {...props} sent={sent} />
 }
 
+function DecisionCard({ group }: { group: DecisionGroup }) {
+  const navigate = useStore((s) => s.navigate)
+  const run = useStore((s) => s.runs[group.item.run_id])
+  return <DecisionGroupCard group={group} onOpen={(question) => navigate('needs-you', { question })} description={run && outcomeHeld(run) && <LeadLine run={run} />} />
+}
+
 /** A phone's shell keeps the list in step; a wider window reached by link does it here. */
 function Feed() {
   useAttentionFeed()
@@ -723,6 +730,8 @@ function NeedsYou() {
   // Read only while the list shows: Past questions or a decision open in Focus hides what went ahead since the last look.
   useMarkLooked(opened || tab !== 'waiting' ? undefined : member, looked)
   const listed = [...asks, ...went].flatMap((item) => (item.question ? [item.question.id] : []))
+  // A load leaves out finished subsessions, whose questions still list here with their lead named.
+  useHeldRuns([...asks, ...went].flatMap((item) => (item.question ? [item.run_id] : [])))
   const link = focus && !opened ? (items === null ? (error ? 'failed' : 'loading') : !listed.includes(focus) && !answeredHere.has(focus) ? 'closed' : undefined) : undefined
   const answeredGroups = useAnsweredGroups(decisions)
   const readError = link === 'failed' ? (
@@ -797,14 +806,14 @@ function NeedsYou() {
       <AnswerRefusals listed={listed} />
       {answeredGroups.length > 0 && (
         <ul aria-label="Answered decisions" className="mb-3 flex flex-col gap-3">
-          {answeredGroups.map((group) => <DecisionGroupCard key={group.key} group={group} onOpen={(question) => navigate('needs-you', { question })} />)}
+          {answeredGroups.map((group) => <DecisionCard key={group.key} group={group} />)}
         </ul>
       )}
       {asks.length > 0 && (
         <ul aria-label="Needs you" className="flex flex-col gap-3">
           {asks.map((item) => {
             const group = decisionGroupOf(decisions, item.question?.id)
-            if (group) return group.item === item ? <DecisionGroupCard key={group.key} group={group} onOpen={(question) => navigate('needs-you', { question })} /> : null
+            if (group) return group.item === item ? <DecisionCard key={group.key} group={group} /> : null
             return item.question ? <AskCard key={item.question.id} item={item} focused={item.question.id === focus} />
               : item.kind === 'assistant_card' && item.card ? <AssistantCardRow key={item.card.id} item={item} card={item.card} />
                 : <AttentionCard key={item.request?.carry ? item.request.id : item.run_id} item={item} focus={item.request?.carry === true && item.request.id === linked?.params.request ? linked : undefined} />
