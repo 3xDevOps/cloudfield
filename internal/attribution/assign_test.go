@@ -3,6 +3,7 @@ package attribution
 import (
 	"encoding/json"
 	"math"
+	"math/rand/v2"
 	"os"
 	"regexp"
 	"slices"
@@ -120,6 +121,27 @@ func TestTwelveMembersWithRandomPicturesAllClearTheMinimumDistance(t *testing.T)
 		for _, theme := range Themes {
 			if d := minPairDistance(Assign(teams[name].Members[:12], theme)); d < MinDistance {
 				t.Errorf("%s %s: %.3f", name, theme, d)
+			}
+		}
+	}
+}
+
+// The ids are shaped like the store's: mem- and ten Crockford characters.
+func TestThirteenMembersWithoutPicturesAllClearTheMinimumDistance(t *testing.T) {
+	const crockford = "0123456789abcdefghjkmnpqrstvwxyz"
+	r := rand.New(rand.NewPCG(1, 0))
+	for team := range 20 {
+		members := make([]MemberInput, 13)
+		for i := range members {
+			id := []byte("mem-")
+			for range 10 {
+				id = append(id, crockford[r.IntN(len(crockford))])
+			}
+			members[i].ID = string(id)
+		}
+		for _, theme := range Themes {
+			if d := minPairDistance(Assign(members, theme)); d < MinDistance {
+				t.Errorf("team %d %s: %.3f", team, theme, d)
 			}
 		}
 	}
