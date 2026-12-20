@@ -558,7 +558,7 @@ Cloudfield's own chat helper: it reads sessions and acts for you, with your appr
   a page that would keep under 560px and is a full-width sheet on a phone. **Assistant** in the sidebar or `⌘⇧Space`
   opens it. Its mark is lucide Sparkles ([status-identity.md](status-identity.md#the-assistant)).
 - **Header:** the mark in a 20px tile, "Assistant", a [state badge](status-identity.md#state-badge) (Ready takes the
-  answered mark; Waiting for you whenever a card or request waits; folded under 340px of panel, 440px under a finger,
+  answered mark; Waiting for you whenever a card or request waits; folded under 380px of panel, 480px under a finger,
   its word then in a tooltip), the agent's name beside it in `text-icon-faint`; the two take only the room the title
   and buttons leave, the name truncating first. Then Actions, Temporary chat (pressed while on), New conversation, a
   1px `--seam` divider and Close, so Close stands apart.
