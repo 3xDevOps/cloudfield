@@ -837,7 +837,9 @@ gets a line naming them.
 A feature line appears only where the session has the feature: terminals and
 Git with `dev.terminal.start`, the browser with `dev.browser.open`,
 subsessions with `child.start`, peer messages with `coord.send`, the inbox
-with `coord.inbox` and team memory with `memory.search`. With `child.options`
+with `coord.inbox`, team memory with `memory.search` and
+[working copies](#working-copies) with `run.copy`, which only a live
+status lists. With `child.options`
 but not `child.start`, the subsession line says subsessions are not available
 and that `cloudfield-internal subsession options` gives the reason. A
 Background session gets no subsession line. The untrusted-message rule comes
@@ -1494,6 +1496,65 @@ cloudfield-internal size
 With `limit-notices` off, `size` fails with
 `run.size: limit notices are off on this server (limit-notices)` and code
 `-32004`.
+
+### Working copies
+
+A working copy is a second checkout of the session's project for parallel
+work, such as a review or a second approach, with everything the checkout
+holds: ignored files such as `node_modules`, `.venv` and build output, and
+`.git`. It is a clone of every file on the checkout's own disk, so it
+stores only what changes, and it counts toward the
+[disk limit](failure-handling.md#disk-limit-per-session) with those
+changes only. Status lists the capability `run.copy` only for a session
+in its own VM whose checkout disk is XFS: one made after the server could
+build XFS ([environments.md](environments.md#sessions-in-virtual-machines)).
+
+```sh
+cloudfield-internal copy add review
+cloudfield-internal copy list
+cloudfield-internal copy remove review
+```
+
+`copy add <name> [--branch <branch>]` calls `run.copy.add`. The name is 1
+to 32 of `a-z`, `0-9` and `-`, starting with a letter or digit. The copy
+appears at `/workspace-copies/<name>` on a new branch,
+`<current branch>-<name>` unless `--branch` names one the checkout does not
+have, and starts with the checkout's uncommitted and untracked files as
+they are:
+
+```json
+{"schema_version":"v3","ok":true,"result":{"name":"review","path":"/workspace-copies/review","branch":"cloudfield/fix-login-review","head":"<commit>","uncommitted":false,"own_bytes":0}}
+```
+
+`copy list` calls `run.copy.list` and returns `copies`, each in that shape.
+`own_bytes` is what only that copy holds, so thirteen copies of a large
+tree show megabytes, not gigabytes. `copy remove <name> [--discard]` calls
+`run.copy.remove`. It refuses a copy with uncommitted files that git does
+not ignore unless `--discard` drops them, then gives `/workspace` every
+commit of the copy it lacks: each branch as `/workspace`'s branch of that
+name when `/workspace` has none or can fast-forward it, and otherwise,
+like a detached HEAD, as `refs/cloudfield/copies/<name>/<branch>`. `kept`
+names each: `{"kept":[{"branch":"...","ref":"refs/heads/...","commit":"..."}]}`.
+A copy whose commits `/workspace` could not take stays. The end of the
+session does the same for every copy after committing its files
+([A kept checkout](failure-handling.md#a-kept-checkout)).
+
+Refusals:
+
+| Code | Message |
+| --- | --- |
+| `-32002` | `run.copy.add: this session's checkout disk cannot make cheap copies (it was made before working copies existed); a new session's can` |
+| `-32003` | `run.copy.add: copy "<name>" exists`, or `run.copy.add: the checkout has a branch <branch> already: name another` |
+| `-32602` | an invalid name or branch |
+| `-32002` | `run.copy.remove: copy "<name>" has uncommitted files: commit them, or remove it with --discard` |
+| `-32004` | a session that is not in a VM of its own, or whose sandbox is not live |
+
+What runs at a copy's path, measured: npm, cargo and git work unchanged,
+and Go rebuilds only the copy's own packages, none with `-trimpath`. A Python venv's console scripts and `activate` still name
+`/workspace`: `.venv/bin/python` and `python -m <module>` work, or replace
+the old path in `.venv/bin/*` and `.venv/pyvenv.cfg`. A CMake build folder
+keeps building `/workspace`'s sources until
+`rm build/CMakeCache.txt && cmake -S . -B build`.
 
 ### Send a message
 

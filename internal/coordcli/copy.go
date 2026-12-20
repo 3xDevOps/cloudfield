@@ -22,8 +22,8 @@ the session after committing a copy's files, keep each copy branch in
 /workspace: as that branch, or as refs/cloudfield/copies/<name>/<branch>
 where /workspace has it elsewhere. The result names where each went.
 
-At a copy's path npm, bun, cargo and git work unchanged; go rebuilds only
-the copy's own packages. A Python venv's console scripts and activate name
+At a copy's path npm, cargo and git work unchanged; go rebuilds only the
+copy's own packages. A Python venv's console scripts and activate name
 /workspace: run .venv/bin/python or python -m <module>, or replace the old
 path in .venv/bin/* and .venv/pyvenv.cfg. A CMake build folder builds
 /workspace's sources until rm build/CMakeCache.txt && cmake -S . -B build.

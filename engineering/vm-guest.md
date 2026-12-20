@@ -1934,6 +1934,57 @@ workspace repository under the ref `refs/aether/sessions/<run-id>`, so
 `git gc` there never prunes it
 ([What stays after a session ends](../docs/failure-handling.md#what-stays-after-a-session-ends)).
 
+### Working copies
+
+A working copy is `copies/<name>` on the primary checkout's disk, beside
+`checkout/`: a clone of the whole checkout directory, ignored files,
+dependencies and `.git` included, that shares the checkout's blocks until
+one side writes them ([Working copies](../docs/coordination.md#working-copies)).
+The folder is the only record. The git service's `CopyAdd`, `CopyList`,
+`CopyRemove` and `CopyCollect` calls work on it, one at a time, and the
+session sees `copies/` through a bind at the checkout's target with
+`-copies` added (`/workspace-copies`). The service makes the bind at the
+first copy; the helper makes it again at boot for a disk that has
+`copies/`. A helper, whose mount namespace is private, sees the bind
+read-only when it was made before the helper started, and not at all
+otherwise.
+
+`CopyAdd` refuses a disk that is not XFS (`statfs`) before it writes
+anything. It walks the checkout in Go beneath an `os.Root`, so a symlink
+the session plants never leads the walk off the checkout, into
+`copying/<name>`, which the session cannot see: directories, symlinks and
+hard links are made again, each regular file is cloned with `FICLONE`, and
+owners, modes and times follow. A socket, device or pipe is left out. An
+`EOPNOTSUPP` or `EXDEV` from `FICLONE`, an XFS without reflink, refuses the
+call too, with the copy removed. The copy then moves into `copies/` and
+`git switch -c` runs in it as the checkout's owner, as every git the
+service runs in a checkout does: hooks and fsmonitor off, no system or
+global config. `cp -a --reflink=always`, which makes the same clones, took
+1.8 to 3.1 seconds and 32 MiB of metadata for a 60,000-file tree, and 1.7
+seconds and 25 MiB for a checkout with an 822 MB `node_modules` on the
+guest kernel.
+
+A copy's own bytes are the extents `FS_IOC_FIEMAP` does not flag shared,
+after writing each file back (`FIEMAP_FLAG_SYNC`): until then a write over
+a shared block still maps the shared block. The disk limit needs no part
+for copies: the checkout disk's blocks already count only what they
+changed.
+
+`CopyRemove` and `CopyCollect` give the checkout every commit of a copy
+it does not reach from its branches or `refs/cloudfield/copies/`: each
+local branch is fetched into the checkout's branch of that name, which git
+creates or fast-forwards and refuses where it would move a diverged or
+checked-out branch; then it goes to
+`refs/cloudfield/copies/<copy>/<branch>`, as does a detached HEAD, under
+`HEAD`. Only a keep that took everything lets `CopyRemove` delete the copy.
+The server calls `CopyCollect` before a session's final commit, on its own
+one-minute budget: it commits each copy's files no commit holds with the
+final commit's message and author, then keeps. `Uncarried` names, with the
+kind `working copy`, every copy whose files or commits the checkout does
+not hold, so the end keeps the checkout disk, and the git engine lists the
+refs under `refs/cloudfield/copies/` as local branches, which the end saves
+as it saves any other.
+
 ## Helpers
 
 A helper is a session that works for the VM's session and runs beside it in
