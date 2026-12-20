@@ -64,7 +64,7 @@ export function useFileSuggestions(workspaceID: string, runID: string, query: st
     .slice(0, 50)
     .map((entry) => ({
       id: `${dir}${entry.name}`,
-      label: `${dir}${entry.name}${entry.kind === 'dir' ? '/' : ''}`,
+      label: `${entry.name}${entry.kind === 'dir' ? '/' : ''}`,
       insert: entry.kind === 'dir' ? `@${dir}${entry.name}/` : `@${dir}${entry.name} `,
       folder: entry.kind === 'dir',
     }))

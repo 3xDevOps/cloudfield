@@ -25,7 +25,8 @@ tray the shell draws nothing of its own.
    trailing ones, never the send slot.
 4. Tray: a 36px strip in the shell under the box: the session's working branch in code font with Copy (never under
    96px), To-dos `n of m` with the current one in `text-text`, subagents, and at the trailing end the changed files
-   with `+a -d`, then Review. An item is a 26px ghost button: its mark or icon, the words in `text-ui-sm` `text-muted`,
+   with `+a -d`, then Review, which keep their whole width while the branch and the to-do truncate. An item is a 26px
+   ghost button: its mark or icon, the words in `text-ui-sm` `text-muted`,
    the count in `text-text` 500, and a chevron that turns up while its list is open. Each item opens its list above the items, inside the shell, one at a
    time. A changes note (the diff is not current, or could not be read) takes a line in `--state-failed` above the
    items, with Review or Retry. The tray shows under Chat only, also under the gate.
@@ -45,9 +46,9 @@ tray the shell draws nothing of its own.
 - Errors: a refused send, option or upload shows the exact error as a failed [callout](surfaces.md#banners-and-callouts) above the box,
   with Dismiss; a refused resume is a callout row titled "Resume failed".
 - Suggestions: `/` and `@` open a list 8px above the box (`bg-raised`, `rounded-panel`, `shadow-overlay`), headed
-  Commands or Files in `text-eyebrow`. Rows are 32px: a 14px icon in `text-icon-faint`, the command or path in
-  `text-ui-sm` code in `text-text`, its description in `text-muted`; the picked row is on `bg-hover` with an Enter
-  keycap.
+  Commands or Files in `text-eyebrow`. Rows are 32px: a 14px icon in `text-icon-faint`, the command, or the file or
+  folder name within the typed folder, in `text-ui-sm` code in `text-text`, its description in `text-muted`; the picked
+  row is on `bg-hover` with an Enter keycap. Picking a file inserts its whole path.
 - Drop: dragged files show an overlay inset 6px with a 1.5px dashed edge, an upload icon and one line on what a drop
   does. A drop that attaches turns the edge `--accent-mark` with an accent wash (`--tone-wash`); a refused one keeps a
   `--control-border` edge and no wash. Over the whole chat the overlay lays an 80% `--canvas` scrim and sets its line
