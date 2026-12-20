@@ -89,6 +89,8 @@ keys differ by browser.
 
 - The trigger is a field: 32px, the field states, the chosen value with its icon (an agent's logo, a workspace's
   picture), and an `--icon-faint` chevron at the right that stays still when the list opens.
+- A value changed in place in a table cell, such as a member's role, uses the quiet trigger (`quiet`): 28px, no field
+  fill or edge at rest, `bg-hover` under the pointer and while its list is open, so a column of them reads as text.
 - A select is not a text field: keyboard focus on its trigger is the sky `focusRing`, as on every other control. So is
   a button drawn as a field, such as a popover's field trigger (`PopoverFieldTrigger`).
 - Open, the trigger takes `shadow-field-focus` and the list opens 6px below on a [menu](controls.md#menus) surface, at
@@ -130,11 +132,14 @@ Use checkboxes for several of a list, or for a yes-or-no choice in a form confir
 
 - The radio mark is a 16px circle with a 1.5px `--control-border` ring. Chosen, it fills with `bg-action` and a 6px
   `--on-accent` dot fades and scales in (200ms, `--ease-enter`).
-- A group whose options each need a sentence is a stack of choice cards, 8px apart. A card is `rounded-card`,
-  `bg-canvas`, `shadow-card`, 12px by 14px padding: the mark, 12px gap, the name in 500 and one `text-ui-sm`
-  `text-muted` line. Hover takes the hover fill; the chosen card adds a 1.5px ring of `--text` at 55% and a check at its
-  trailing end. It is the one selected item that takes a ring. A card whose whole surface is the radio item draws its
-  mark with `RadioMark`, the same circle and dot.
+- A group whose options each need a sentence is a stack of choice cards (`ChoiceCard`), 8px apart. A card is
+  `rounded-card`, `bg-canvas`, `shadow-card`, 12px by 14px padding: the mark, 12px gap, the name in 500 (a tag such as
+  Default or Team limit may follow it) and one `text-ui-sm` `text-muted` line. Three cards whose lines are short sit
+  side by side once their own column is 34rem wide (`@container` on the group's parent, `@min-[34rem]:grid-cols-3`),
+  so every meaning shows before the choice; the window's width does not decide, since the same group sits in a page
+  column and in a dialog. Hover takes the hover fill; the chosen card adds a 1.5px ring of `--text` at 55% and a check
+  at its trailing end. It is the one selected item that takes a ring. A card whose whole surface is the radio item
+  draws its mark with `RadioMark`, the same circle and dot.
 - A risky choice keeps its consequence on its card: "Each sudo waits for you. The agent can still change your home."
 - The group is one tab stop (`role="radiogroup"`); arrow keys move the choice and the focus together. Options with no
   sentence of their own are a [segmented control](controls.md#segmented-controls).

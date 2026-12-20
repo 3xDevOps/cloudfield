@@ -32,6 +32,10 @@ import {
   Search as LucideSearch,
   Settings as LucideSettings,
   Shield as LucideShield,
+  ShieldCheck as LucideShieldCheck,
+  Mail as LucideMail,
+  Laptop as LucideLaptop,
+  Link2 as LucideLink2,
   Sparkles as LucideSparkles,
   Square as LucideSquare,
   SquareTerminal as LucideSquareTerminal,
@@ -250,6 +254,10 @@ export const RefreshCw = icon(LucideRefreshCw)
 export const Search = icon(LucideSearch)
 export const Settings = icon(LucideSettings)
 export const Shield = icon(LucideShield)
+export const ShieldCheck = icon(LucideShieldCheck)
+export const Mail = icon(LucideMail)
+export const Laptop = icon(LucideLaptop)
+export const Link2 = icon(LucideLink2)
 /** Interrupt. */
 export const Sparkles = icon(LucideSparkles)
 export const Square = icon(LucideSquare)

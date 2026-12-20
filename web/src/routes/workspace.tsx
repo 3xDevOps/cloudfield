@@ -77,6 +77,9 @@ export function WorkspaceView({ params, client = api }: RouteProps & { client?: 
     )
   }
   const adminOnly = workspace.steer_others === 'admins_only'
+  const changeSettings = isAdmin && caps.hasMethod('workspace.settings') && (
+    <Button size="sm" variant="secondary" onClick={() => setDialog('settings')}>Change…</Button>
+  )
 
   return (
     <div className="flex h-full min-w-0 flex-col">
@@ -86,10 +89,11 @@ export function WorkspaceView({ params, client = api }: RouteProps & { client?: 
         subtitle="Workspace settings"
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <PageBody>
-          <section aria-label="Repository" className="flex min-w-0 flex-col gap-2">
+        <PageBody className="md:pt-12">
+          <p aria-hidden className="-mb-4 text-page-title text-text max-md:hidden">Workspace settings</p>
+          <section aria-label="Repository" className="flex min-w-0 flex-col gap-2.5">
             <h2 className="text-title">Repository</h2>
-            <div className="rounded-panel border border-seam p-4">
+            <div className="rounded-card bg-canvas p-4 shadow-card">
               <WorkspaceRepository
                 key={workspace.id}
                 client={client}
@@ -99,17 +103,27 @@ export function WorkspaceView({ params, client = api }: RouteProps & { client?: 
               />
             </div>
           </section>
-          {workspace.branch_prefix !== undefined && (
-            <SettingsSection title="Session branch prefix" heading="h2">
+          <SettingsSection title="Sessions" heading="h2">
+            {workspace.branch_prefix !== undefined && (
               <SettingRow
-                label={workspace.branch_prefix ? <Code>{workspace.branch_prefix}</Code> : 'No prefix'}
-                help={<>New sessions&apos; branches are named {workspace.branch_prefix ? <Code>{workspace.branch_prefix}&lt;name&gt;</Code> : <><Code>&lt;name&gt;</Code>, with no prefix</>}. Applies to names made after a change.</>}
-                control={isAdmin && caps.hasMethod('workspace.settings') && (
-                  <Button size="sm" variant="secondary" onClick={() => setDialog('settings')}>Change…</Button>
-                )}
+                label="Session branch prefix"
+                help={workspace.branch_prefix
+                  ? <>New branches look like <Code>{workspace.branch_prefix}&lt;name&gt;</Code>. Applies to names made after a change.</>
+                  : <>No prefix: new branches are named <Code>&lt;name&gt;</Code>. Applies to names made after a change.</>}
+                control={changeSettings}
               />
-            </SettingsSection>
-          )}
+            )}
+            <SettingRow
+              label="Messages to others' sessions"
+              help={adminOnly
+                ? 'Only admins may message sessions started by other members.'
+                : 'Any member who can message sessions may also message sessions started by others.'}
+              control={changeSettings}
+            />
+            {caps.hasMethod('workspace.child_limits') && (
+              <ChildLimitsRow client={client} workspaceID={workspaceID} seq={settingsClosed} control={changeSettings} />
+            )}
+          </SettingsSection>
           {caps.hasMethod('workspace.environment.get') && (
             <WorkspaceEnvironmentSection
               key={workspace.id}
@@ -119,13 +133,13 @@ export function WorkspaceView({ params, client = api }: RouteProps & { client?: 
               reveal={params.section === 'environment'}
             />
           )}
-          <SettingsSection title="Team" heading="h2">
+          <SettingsSection title="Team and budget" heading="h2">
             {scoped && ownerName && (
               <SettingRow
                 label="Access"
                 help={granted === null || !canAccess
-                  ? `Owner: ${ownerName}. The owner, super admins and the members granted access can use this workspace.`
-                  : `Owner: ${ownerName}. Granted to ${granted} ${granted === 1 ? 'member' : 'members'}; super admins always have access.`}
+                  ? `${ownerName === 'you' ? 'You own it' : `${ownerName} owns it`}. The owner, super admins and the members granted access can use this workspace.`
+                  : `${ownerName === 'you' ? 'You own it' : `${ownerName} owns it`}. Granted to ${granted} ${granted === 1 ? 'member' : 'members'}; super admins always have access.`}
                 control={canAccess && (
                   <Button size="sm" variant="secondary" onClick={() => setDialog('access')}>Access…</Button>
                 )}
@@ -138,25 +152,6 @@ export function WorkspaceView({ params, client = api }: RouteProps & { client?: 
                 <Button size="sm" variant="secondary" onClick={() => setDialog('budget')}>Set budget…</Button>
               )}
             />
-            <SettingRow
-              label="Messages to others' sessions"
-              help={adminOnly
-                ? 'Only admins may message sessions started by other members.'
-                : 'Any member who can message sessions may also message sessions started by others.'}
-              control={isAdmin && caps.hasMethod('workspace.settings') && (
-                <Button size="sm" variant="secondary" onClick={() => setDialog('settings')}>Change…</Button>
-              )}
-            />
-            {caps.hasMethod('workspace.child_limits') && (
-              <ChildLimitsRow
-                client={client}
-                workspaceID={workspaceID}
-                seq={settingsClosed}
-                control={isAdmin && caps.hasMethod('workspace.settings') && (
-                  <Button size="sm" variant="secondary" onClick={() => setDialog('settings')}>Change…</Button>
-                )}
-              />
-            )}
           </SettingsSection>
           {isAdmin && caps.hasMethod('workspace.delete') && (
             <SettingsSection title="Danger zone" heading="h2" tone="danger">

@@ -52,7 +52,7 @@ describe('signed-in devices', () => {
     seed()
     render(<SignedInDevices client={fakeApi()} onRevoked={() => {}} devices={[device(), device({ id: 'dev_2', label: 'phone', account: 'bob-work' })]} />)
 
-    expect(screen.getByText('phone').closest('li')!.textContent).toContain('@bob-work · ')
+    expect(screen.getByText('phone').closest('li')!.textContent).toContain('@bob-work / ')
   })
 
   it('says so when nothing is signed in', () => {

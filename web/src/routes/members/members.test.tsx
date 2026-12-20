@@ -65,7 +65,7 @@ describe('members page', () => {
     seed()
     render(<MembersRoute params={{}} client={api()} />)
 
-    expect(screen.getByText('2 members')).toBeDefined()
+    expect(within(screen.getByRole('group', { name: 'Members' })).getByText('2')).toBeDefined()
     expect(screen.getByRole('button', { name: 'Invite member' })).toBeDefined()
     expect(within(screen.getByRole('region', { name: 'People' })).getByRole('heading', { level: 2 }).textContent).toBe('Members 2')
     expect(await within(row('Bob')).findByText('@mem_bob-gh')).toBeDefined()
@@ -85,13 +85,13 @@ describe('members page', () => {
     })
     render(<MembersRoute params={{}} client={client} />)
 
-    await waitFor(() => expect(within(row('Bob')).getByText('shares their agent logins with you')).toBeDefined())
+    await waitFor(() => expect(within(row('Bob')).getByText('Shares with you')).toBeDefined())
     expect(within(row('Bob')).getByText('Online')).toBeDefined()
     expect(within(row('Bob')).getByRole('combobox', { name: 'Role of Bob' }).textContent).toBe('Collaborator')
     expect(within(row('Bob')).getByRole('switch', { name: 'Bob can use my agent logins' }).getAttribute('aria-checked')).toBe('false')
     expect(within(row('Bob')).getByText('Can use my agent logins')).toBeDefined()
     expect(row('Vera').textContent).toMatch(/seen .+ ago/)
-    expect(within(row('Vera')).queryByText('shares their agent logins with you')).toBeNull()
+    expect(within(row('Vera')).queryByText('Shares with you')).toBeNull()
     expect(within(row('Alice')).getByText('(you)')).toBeDefined()
     expect(within(row('Alice')).queryByRole('switch')).toBeNull()
     expect(within(row('Alice')).queryByRole('button', { name: 'Remove Alice' })).toBeNull()
@@ -107,7 +107,7 @@ describe('members page', () => {
 
     await waitFor(() => expect(within(row('Bob')).getByRole('button', { name: '1 workspace of Bob' }).textContent).toBe('1 workspace'))
     expect(within(row('Bob')).getAllByText('1 workspace')).toHaveLength(1)
-    expect(within(row('Alice')).getByText('every workspace')).toBeDefined()
+    expect(within(row('Alice')).getByText('Every workspace')).toBeDefined()
   })
 
   it('opens a member’s signed-in devices on their row, each with Sign out', async () => {
@@ -242,7 +242,7 @@ describe('members page', () => {
     expect(screen.queryByRole('button', { name: 'Attach a GitHub account to Cara' })).toBeNull()
     expect(screen.getByText('Waiting for a super admin')).toBeDefined()
     expect(screen.queryByRole('region', { name: 'Invitations' })).toBeNull()
-    expect(screen.queryByRole('region', { name: 'Members without a GitHub account' })).toBeNull()
+    expect(screen.queryByText("Can't sign in")).toBeNull()
     // Only their own sign-ins are read.
     await vi.waitFor(() => expect(client.memberIdentityList).toHaveBeenCalledWith(bob.id))
     expect(vi.mocked(client.memberIdentityList).mock.calls.map(([id]) => id)).not.toContain(vera.id)
@@ -274,12 +274,13 @@ describe('members page', () => {
     render(<MembersRoute params={{}} client={pendingClient()} />)
 
     const waiting = within(await screen.findByRole('region', { name: 'Pending members' }))
-    expect(await waiting.findByText('Tailscale login cara@example.com · not a member yet · joins as Collaborator')).toBeDefined()
-    expect(waiting.getByRole('heading', { name: 'Waiting for a GitHub account 1' })).toBeDefined()
+    expect(await waiting.findByText('Tailscale login cara@example.com')).toBeDefined()
+    expect(waiting.getByText('Waiting for GitHub')).toBeDefined()
+    expect(within(waiting.getByRole('listitem', { name: 'Cara' })).getByText('Collaborator')).toBeDefined()
+    expect(waiting.getByRole('heading', { name: /Needs an admin 1$/ })).toBeDefined()
     expect(waiting.getByRole('img', { name: 'Needs you' })).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
     expect(within(screen.getByRole('region', { name: 'People' })).queryByText('Cara')).toBeNull()
-    expect(screen.queryByRole('region', { name: 'Members without a GitHub account' })).toBeNull()
 
     fireEvent.click(waiting.getByRole('button', { name: 'Attach a GitHub account to Cara' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Attach a GitHub account to Cara' }))
@@ -659,36 +660,25 @@ describe('members who cannot sign in', () => {
 
   const tailnetOn = { ...serverInfo, tailnet_identity_auth: true }
 
-  it('tells a super admin which members have no GitHub account, leaving out tailnet members where tailnet sign-in is on', async () => {
+  it('marks the rows of members with no GitHub account, leaving out tailnet members where tailnet sign-in is on', async () => {
     seed({ members: { [alice.id]: alice, [bob.id]: bob, [erin.id]: erin, [tess.id]: tess }, info: tailnetOn })
     render(<MembersRoute params={{}} client={client()} />)
 
-    const notice = within(await screen.findByRole('region', { name: 'Members without a GitHub account' }))
-    expect(notice.getByText("Erin can't sign in")).toBeDefined()
-    expect(notice.getByText('Members sign in with GitHub, and this member has no GitHub account yet.')).toBeDefined()
-    expect(notice.queryByText('Tess')).toBeNull()
+    expect(await within(row('Erin')).findByText("Can't sign in")).toBeDefined()
+    expect(within(row('Erin')).getByText('No GitHub account')).toBeDefined()
     expect(within(row('Erin')).queryByText(/^@/)).toBeNull()
+    expect(within(row('Erin')).queryByText('Offline')).toBeNull()
+    expect(within(row('Tess')).queryByText("Can't sign in")).toBeNull()
+    expect(within(screen.getByRole('group', { name: 'Needs an admin' })).getByText("1 can't sign in")).toBeDefined()
   })
 
   it('counts a tailnet member who has no GitHub account where tailnet sign-in is off', async () => {
     seed({ members: { [alice.id]: alice, [bob.id]: bob, [erin.id]: erin, [tess.id]: tess } })
     render(<MembersRoute params={{}} client={client()} />)
 
-    const notice = within(await screen.findByRole('region', { name: 'Members without a GitHub account' }))
-    expect(notice.getByText("2 members can't sign in")).toBeDefined()
-    expect(notice.getByText('Tess')).toBeDefined()
-    expect(await within(row('Tess')).findByRole('button', { name: "Can't sign in" })).toBeDefined()
-  })
-
-  it("marks the row of a member who cannot sign in, and takes the super admin to its Attach button", async () => {
-    seed({ members: { [alice.id]: alice, [bob.id]: bob, [erin.id]: erin, [tess.id]: tess }, info: tailnetOn })
-    render(<MembersRoute params={{}} client={client()} />)
-
-    fireEvent.click(await within(row('Erin')).findByRole('button', { name: "Can't sign in" }))
-
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Attach a GitHub account to Erin' }))
-    expect(within(row('Erin')).queryByText('Offline')).toBeNull()
-    expect(within(row('Tess')).queryByRole('button', { name: "Can't sign in" })).toBeNull()
+    expect(await within(row('Tess')).findByText("Can't sign in")).toBeDefined()
+    expect(within(row('Tess')).getByRole('button', { name: 'Attach a GitHub account to Tess' })).toBeDefined()
+    expect(within(screen.getByRole('group', { name: 'Needs an admin' })).getByText("2 can't sign in")).toBeDefined()
   })
 
   it('gives the command that attaches a GitHub account to another member', async () => {
@@ -697,7 +687,8 @@ describe('members who cannot sign in', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Attach a GitHub account to Erin' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Attach a GitHub account to Erin' }))
-    expect(dialog.getByText("Enter Erin's GitHub username, then run this in a terminal where cloudfield is linked to this server. It prints a link for Erin to open while signed in to GitHub. When Erin opens it, they can sign in again.")).toBeDefined()
+    expect(dialog.getByText('The command prints a link for Erin to open while signed in to GitHub. When Erin opens it, they can sign in again.')).toBeDefined()
+    expect(dialog.getByText('The command shows once the username is valid.')).toBeDefined()
     fireEvent.change(dialog.getByLabelText('Their GitHub username'), { target: { value: 'https://github.com/erin-s' } })
 
     expect(dialog.getByText('cloudfield member link --github erin-s --member mem_erin')).toBeDefined()
@@ -716,6 +707,6 @@ describe('members who cannot sign in', () => {
     render(<MembersRoute params={{}} client={client()} />)
 
     await within(screen.getByRole('region', { name: 'People' })).findByText('Erin')
-    expect(screen.queryByRole('region', { name: 'Members without a GitHub account' })).toBeNull()
+    expect(screen.queryByText("Can't sign in")).toBeNull()
   })
 })

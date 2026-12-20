@@ -105,7 +105,7 @@ export function ImportRepositoryDialog({ client, onClose, onImported }: { client
         {uncertain && <p role="alert" className="text-ui-sm">The response did not establish whether a workspace was created. Close this dialog and inspect the refreshed workspace list before considering another import. Do not blindly repeat creation.</p>}
         {result && <section aria-label="Import outcome" className="space-y-2 border p-3 text-ui-sm">
           <p>Created: {result.created ? 'yes' : 'no'}</p>
-          {result.created && <p className="break-all">Retained workspace: <strong>{result.workspace.name}</strong> · <code>{result.workspace.id}</code></p>}
+          {result.created && <p className="break-all">Retained workspace: <strong>{result.workspace.name}</strong> <code>{result.workspace.id}</code></p>}
           <p>Source state: {result.mirror.status ?? (result.mirror.enabled ? 'Unknown' : 'Not configured')}</p>
           <p className="break-all">Observed candidate: <code>{result.mirror.observed_commit || 'None'}</code></p>
           <p>Candidate generation: {result.mirror.generation ?? 'Unavailable'}</p>

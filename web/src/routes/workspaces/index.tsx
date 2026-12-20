@@ -1,23 +1,40 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { FolderGit2 } from '@/components/icons'
+import { ArrowRight, Plus, Settings, Users } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { PageBody } from '@/components/ui/page-body'
-import { SectionLabel } from '@/components/ui/section-label'
+import { ProgressBar } from '@/components/ui/progress-bar'
 import { Skeleton } from '@/components/ui/skeleton'
+import { WorkspaceIcon } from '@/components/ui/workspace-icon'
 import { ViewHeader } from '@/components/view-header'
 import { WorkspaceCreate } from '@/components/workspace-create'
 import { api, type Api } from '@/lib/api'
 import { useDelayed } from '@/lib/hooks'
-import { message } from '@/lib/format'
-import type { Workspace } from '@/lib/types'
+import { message, money } from '@/lib/format'
+import type { BudgetReport, Workspace } from '@/lib/types'
+import { cn, focusRingInset } from '@/lib/utils'
 import { WorkspaceAccessDialog } from '@/routes/workspaces/access-dialog'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { isAdminRole } from '@/lib/permissions'
 import { sameIdentity, useStore } from '@/store'
 import { useCapability, useIsAdmin, useIsSuperAdmin, useSelfRole, useWorkspaceAccessServer } from '@/store/hooks'
+
+const columns = 'md:grid md:grid-cols-[minmax(220px,1fr)_168px_auto] md:items-center md:gap-x-4'
+
+function Budget({ report }: { report?: BudgetReport }) {
+  if (!report?.budget) return <span className="text-icon-faint">No budget</span>
+  const { limit_usd: limit } = report.budget
+  return (
+    <span className="flex min-w-0 flex-col gap-1.5">
+      <span className="truncate tabular-nums">
+        {money.format(report.spend.cost_usd)}{report.advisory && '+'} of {money.format(limit)}
+      </span>
+      <ProgressBar value={report.spend.cost_usd} max={limit} className="w-full max-w-36"
+        fillClassName={report.state === 'exceeded' ? 'bg-state-failed' : report.state === 'warn' ? 'bg-state-warning' : 'bg-icon-faint'} />
+    </span>
+  )
+}
 
 export function WorkspacesRoute({ client = api }: RouteProps & { client?: Api }) {
   const caps = useCapability()
@@ -26,6 +43,7 @@ export function WorkspacesRoute({ client = api }: RouteProps & { client?: Api })
   const superAdmin = useIsSuperAdmin()
   const scoped = useWorkspaceAccessServer()
   const members = useStore((s) => s.members)
+  const budgets = useStore((s) => s.budgets)
   const canAdd = isAdmin && (caps.hasMethod('workspace.add') || caps.hasMethod('workspace.import'))
   const navigate = useStore((s) => s.navigate)
   const active = useStore((s) => s.activeWorkspace)
@@ -64,17 +82,19 @@ export function WorkspacesRoute({ client = api }: RouteProps & { client?: Api })
     )
   }, [caps, client])
 
+  // A read answered for an identity that has since changed is dropped, so the new identity reads again.
+  const identity = useStore((s) => s.identityKey)
   useEffect(() => {
     void refetch()
     return () => { fetchVersion.current += 1 }
-  }, [refetch])
+  }, [refetch, identity])
 
   const administers = (workspace: Workspace) => isAdminRole(workspace.role ?? selfRole)
   const selfID = useStore((s) => s.info?.member.id)
   const ownerOf = (workspace: Workspace) => {
     const id = workspace.owner_member_id
     if (!id) return ''
-    return id === selfID ? 'you' : members[id]?.display_name ?? id
+    return id === selfID ? 'you own it' : `${members[id]?.display_name ?? id} owns it`
   }
 
   const open = (workspace: Workspace) => {
@@ -94,17 +114,19 @@ export function WorkspacesRoute({ client = api }: RouteProps & { client?: Api })
         title="Manage workspaces"
         actions={canAdd && !empty && (
           <Button size="sm" variant={adding ? 'secondary' : 'primary'} aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
+            {!adding && <Plus aria-hidden />}
             {adding ? 'Cancel' : 'Add workspace'}
           </Button>
         )}
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <PageBody>
-          <p className="text-ui text-muted">
-            A workspace is one repository and the base branch its sessions start from. The sidebar shows one workspace at a time.
-          </p>
+        <PageBody width="lg" className="gap-6 md:pt-12">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <p aria-hidden className="text-page-title text-text max-md:hidden">Manage workspaces</p>
+            <p className="max-w-145 text-ui text-muted">A workspace is a repository and the base branch sessions start from. The sidebar shows one at a time.</p>
+          </div>
           {showCreate && (
-            <div className="rounded-panel border border-seam p-4">
+            <div className="rounded-card bg-canvas p-4 shadow-card">
               <WorkspaceCreate client={client} onRefresh={() => void refetch()} onCreated={(workspace, source) => {
                 useStore.getState().upsertWorkspace(workspace)
                 setAdding(false)
@@ -118,48 +140,53 @@ export function WorkspacesRoute({ client = api }: RouteProps & { client?: Api })
               {error}
             </Callout>
           )}
-          <section aria-label="Workspaces" className="flex min-w-0 flex-col gap-2">
-            <SectionLabel as="h2">{loaded ? `${workspaces.length} ${workspaces.length === 1 ? 'workspace' : 'workspaces'}` : 'Workspaces'}</SectionLabel>
+          <section aria-label="Workspaces" className="flex min-w-0 flex-col overflow-hidden rounded-card bg-canvas shadow-card">
+            <div className={cn(columns, 'flex h-9 items-center border-b border-seam pr-2.5 pl-3.5 text-ui-sm text-icon-faint')}>
+              <h2 className="text-ui-sm font-normal">{loaded ? `${workspaces.length} ${workspaces.length === 1 ? 'workspace' : 'workspaces'}` : 'Workspaces'}</h2>
+              <span className="max-md:hidden">Budget</span>
+            </div>
             {loading && (
-              <div role="status" aria-label="Loading workspaces" className="flex flex-col gap-0.5">
+              <div role="status" aria-label="Loading workspaces" className="flex flex-col gap-1 p-2">
                 {[0, 1, 2].map((row) => <Skeleton key={row} className="h-11" />)}
               </div>
             )}
-            {empty && <p className="text-ui text-muted">{canAdd ? 'No workspaces yet. Add the first one above.' : 'No workspaces yet. An admin adds the first one.'}</p>}
+            {empty && <p className="px-3.5 py-6 text-center text-ui text-muted">{canAdd ? 'No workspaces yet. Add the first one above.' : 'No workspaces yet. An admin adds the first one.'}</p>}
             {loaded && workspaces.length > 0 && (
-              <InsetList aria-label="Workspace list">
+              <ul aria-label="Workspace list" className="flex min-w-0 flex-col py-1">
                 {workspaces.map((workspace) => (
-                  <InsetListItem key={workspace.id} className="flex-wrap">
-                    <FolderGit2 aria-hidden className="size-4 shrink-0 text-muted" />
-                    <span className="flex min-w-0 flex-[1_1_12rem] flex-col items-start">
-                      <span className="flex max-w-full min-w-0 items-center gap-2">
-                        <Button
-                          variant="link"
-                          aria-label={`Open ${workspace.name}`}
-                          className="min-w-0 max-w-full shrink justify-start truncate font-medium"
-                          onClick={() => open(workspace)}
-                        >
-                          {workspace.name}
-                        </Button>
-                        {workspace.id === active && <Badge>Current</Badge>}
-                      </span>
-                      <span className="max-w-full truncate text-ui-sm text-muted">
-                        {[workspace.base_branch, ownerOf(workspace) && `Owner: ${ownerOf(workspace)}`].filter(Boolean).join(' · ')}
+                  <li key={workspace.id} className={cn(columns, focusRingInset, 'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 py-2.5 pr-2.5 pl-3.5 transition-colors hover:bg-hover motion-reduce:transition-none md:min-h-13.5 md:py-1.5')}>
+                    <span className="flex min-w-0 flex-[1_1_14rem] items-center gap-3">
+                      <WorkspaceIcon name={workspace.name} className="size-7.5 rounded-control text-ui" />
+                      <span className="flex min-w-0 flex-col">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="min-w-0 truncate text-ui font-medium text-text">{workspace.name}</span>
+                          {workspace.id === active && <Badge>Current</Badge>}
+                        </span>
+                        <span className="truncate text-ui-sm text-icon-faint">
+                          {[workspace.base_branch && `on ${workspace.base_branch}`, ownerOf(workspace)].filter(Boolean).join(', ')}
+                        </span>
                       </span>
                     </span>
-                    <span className="flex shrink-0 items-center gap-2 max-sm:pl-7">
+                    <span className="min-w-0 text-ui-sm text-muted max-md:hidden"><Budget report={budgets[workspace.id]} /></span>
+                    <span className="flex shrink-0 items-center justify-end gap-1.5 max-md:w-full max-md:pl-10.5">
                       {scoped && administers(workspace) && caps.hasMethod('workspace.access.list') && (
-                        <Button size="sm" variant="secondary" aria-label={`Access to ${workspace.name}`} onClick={() => setAccessing(workspace)}>
+                        <Button size="sm" variant="ghost" aria-label={`Access to ${workspace.name}`} onClick={() => setAccessing(workspace)}>
+                          <Users aria-hidden />
                           Access…
                         </Button>
                       )}
                       <Button size="sm" variant="secondary" aria-label={`Settings for ${workspace.name}`} onClick={() => navigate('workspace', { workspaceId: workspace.id })}>
+                        <Settings aria-hidden />
                         Settings
                       </Button>
+                      <Button size="sm" variant="ghost" aria-label={`Open ${workspace.name}`} onClick={() => open(workspace)}>
+                        Open
+                        <ArrowRight aria-hidden />
+                      </Button>
                     </span>
-                  </InsetListItem>
+                  </li>
                 ))}
-              </InsetList>
+              </ul>
             )}
           </section>
         </PageBody>

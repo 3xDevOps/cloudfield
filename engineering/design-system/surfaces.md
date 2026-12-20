@@ -79,8 +79,13 @@ build its rows on a [card](#cards).
 | Groups | A group row is a `text-eyebrow` label, its count and at most one short note, with a `--seam` line above it; rows inside a group have no dividers |
 | Hover, selected, focus | `bg-hover`; `bg-selection` while the row's detail is open; `focusRingInset` |
 
-- Labels and cells truncate. A value a person changes in place, such as a member's role, is a select in its cell;
-  actions follow [Row actions](controls.md#row-actions).
+- Labels and cells truncate. A value a person changes in place, such as a member's role, is a quiet select in its
+  cell ([forms.md](forms.md#selects-and-comboboxes)); actions follow [Row actions](controls.md#row-actions).
+- A row that unfolds detail, such as a member's devices, keeps `bg-hover` while open and shows the detail under its
+  first column's text, across the remaining columns.
+- Counts that summarise the table sit in a stat strip above it: one card of equal cells split by `--seam` hairlines,
+  each a `text-ui-sm` label, the figure in `text-stat` and one `text-ui-sm` `--icon-faint` line. A figure that waits
+  on the viewer takes `--state-needs-you`.
 - Under 768px a table becomes an [inset list](#inset-list) ([layout.md](layout.md#phone)).
 
 ## Icon tiles and wells

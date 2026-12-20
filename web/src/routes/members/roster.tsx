@@ -1,14 +1,12 @@
-import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { ChevronDown, GitHub, Trash2 } from '@/components/icons'
+import { ChevronRight, GitHub, Trash2 } from '@/components/icons'
 import { Confirm } from '@/components/confirm'
-import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { CountBadge } from '@/components/ui/count-badge'
+import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { FailureCallout } from '@/components/ui/failure-callout'
-import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
@@ -17,11 +15,13 @@ import { ApiError, codeDenied, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { isAdminRole } from '@/lib/permissions'
 import type { Member, MemberIdentities, WorkspaceAccess } from '@/lib/types'
-import { cn, focusRingInset } from '@/lib/utils'
-import { AccountSharingNote, useAccountSharing } from '@/routes/members/account-sharing'
+import { chevronTurn, cn } from '@/lib/utils'
+import { AccountSharingNote, SharingInfo, useAccountSharing } from '@/routes/members/account-sharing'
 import { SignedInDevices, signedIn } from '@/routes/members/devices'
 import { MemberAccessDialog } from '@/routes/members/member-access'
-import { AttachDialog, attachButtonID, cannotSignIn, NoGitHubNotice } from '@/routes/members/no-github'
+import { AttachDialog, attachButtonID, cannotSignIn } from '@/routes/members/no-github'
+import { LinkDialog } from '@/routes/members/sign-ins'
+import { cell, Face, Group, MembersTable, roleIcon, Stats, tableRow, Who } from '@/routes/members/table'
 import { administered } from '@/routes/members/workspace-picker'
 import { useFailure } from '@/components/failure'
 import { sameIdentity, useStore } from '@/store'
@@ -121,13 +121,31 @@ const reaches = (access: WorkspaceAccess, id: string) => access.owner_member_id 
 
 const rowID = (member: Member) => `member-${member.id}`
 
-export function Roster({ client }: { client: Api }) {
+export function RoleText({ role }: { role: Member['role'] }) {
+  const Icon = roleIcon[role]
+  return (
+    <span className="flex min-w-0 items-center gap-1.5 md:px-2">
+      <Icon aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
+      <span className="truncate">{roleLabel[role]}</span>
+    </span>
+  )
+}
+
+/** "1 to let in / 1 can't sign in", leaving out a part that is zero. */
+const waitingLine = (pending: number, stranded: number) =>
+  [pending > 0 && `${pending} to let in`, stranded > 0 && `${stranded} can't sign in`].filter(Boolean).join(' / ') || 'Nobody waiting'
+
+const expiresSoon = (at: string) => Date.parse(at) - Date.now() < 86_400_000
+
+export function Roster({ client, invited }: { client: Api; invited?: ReactNode }) {
   const members = useStore((s) => s.members)
   const setMemberList = useStore((s) => s.setMemberList)
   const presence = useStore((s) => s.presence)
+  const invitations = useStore((s) => s.invitations)
   const self = useStore((s) => s.info?.member)
   const tailnetSignIn = useStore((s) => !!s.info?.tailnet_identity_auth)
   const caps = useCapability()
+  const isAdmin = useIsAdmin()
   const superAdmin = useIsSuperAdmin()
   const scoped = useWorkspaceAccessServer()
   const selfRole = useSelfRole()
@@ -218,167 +236,196 @@ export function Roster({ client }: { client: Api }) {
   const canRemove = superAdmin && caps.hasMethod('member.remove')
   const canAccess = scoped && caps.hasMethod('workspace.access.grant') && caps.hasMethod('workspace.access.revoke') && administered(workspaces, selfRole).length > 0
   const held = removing !== null && refused?.id === removing.id && stillHeld(refused.error)
+  const stranded = (member: Member) => superAdmin && !!signIns[member.id] && cannotSignIn(signIns[member.id], tailnetSignIn)
   const workspaceCount = (member: Member) => {
     if (!superAdmin || !scoped || Object.keys(access).length === 0) return null
-    if (member.role === 'super_admin') return 'every workspace'
+    if (member.role === 'super_admin') return 'Every workspace'
     const n = Object.values(access).filter((a) => reaches(a, member.id)).length
     return n === 1 ? '1 workspace' : `${n} workspaces`
+  }
+  const sharable = canShare && people.length > 1
+  const strandedCount = people.filter(stranded).length
+
+  const memberRow = (member: Member) => {
+    const you = member.id === self?.id
+    const seen = lastSeen.get(member.id)
+    const github = signIns[member.id]?.identities.find((i) => i.provider === 'github')?.login
+    const devices = signIns[member.id] ? signedIn(signIns[member.id].devices) : null
+    const devicesLabel = devices?.length === 1 ? '1 device' : `${devices?.length} devices`
+    const expanded = open.has(member.id) && !!devices?.length
+    const count = workspaceCount(member)
+    const editsAccess = canAccess && !you && member.role !== 'super_admin' && (superAdmin || member.role !== 'admin')
+    const cannot = stranded(member)
+    const presenceWord = online.has(member.id)
+      ? <span className="text-text">Online</span>
+      : <span>{seen ? <>seen <RelativeTime at={seen} /></> : 'Offline'}</span>
+    return (
+      <Collapsible key={member.id} asChild open={expanded}>
+        <li id={rowID(member)} tabIndex={-1} aria-label={member.display_name} className={cn(tableRow, expanded && 'bg-hover')}>
+          <Who
+            face={<Face member={member} presence={online.has(member.id) ? undefined : 'offline'} />}
+            name={member.display_name}
+            you={you}
+            line={cannot
+              ? <><Badge tone="needs-you">Can&apos;t sign in</Badge><span className="truncate">No GitHub account</span></>
+              : <>{github && <><span className="min-w-0 truncate">@{github}</span><span aria-hidden>/</span></>}<span className="shrink-0">{presenceWord}</span></>}
+          />
+          <span className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 pl-10.5 md:contents">
+            <span className={cn(cell, 'empty:max-md:hidden')}>
+              {canRole
+                ? (
+                  <Select value={member.role} onValueChange={(role) => changeRole(member, role as Member['role'])}>
+                    <SelectTrigger quiet aria-label={`Role of ${member.display_name}`} className="w-full max-md:w-36">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {roles.filter((role) => scoped || role !== 'super_admin').map((role) => {
+                        const Icon = roleIcon[role]
+                        return (
+                          <SelectItem key={role} value={role} description={roleDescription[role]}>
+                            <span className="inline-flex items-center gap-1.5"><Icon aria-hidden className="size-3.5 shrink-0 text-icon-faint" />{roleLabel[role]}</span>
+                          </SelectItem>
+                        )
+                      })}
+                    </SelectContent>
+                  </Select>
+                )
+                : <RoleText role={member.role} />}
+            </span>
+            <span className={cn(cell, 'empty:max-md:hidden')}>
+              {editsAccess
+                ? (
+                  <Button size="sm" variant="ghost" className="max-w-full justify-start px-2" aria-label={`${count ?? 'Workspaces'} of ${member.display_name}`} onClick={() => setAccessing(member)}>
+                    <span className="truncate">{count ?? 'Workspaces'}</span>
+                  </Button>
+                )
+                : count && <span className="truncate md:px-2">{count}</span>}
+            </span>
+            <span className={cn(cell, 'empty:max-md:hidden')}>
+              {cannot
+                ? (
+                  <Button id={attachButtonID(member)} size="sm" variant="secondary" aria-label={`Attach a GitHub account to ${member.display_name}`} onClick={() => setAttaching(member)}>
+                    <GitHub aria-hidden />
+                    Attach
+                  </Button>
+                )
+                : devices && (devices.length > 0
+                  ? (
+                    <Button size="sm" variant="ghost" className="px-2" aria-expanded={expanded} aria-controls={`devices-${member.id}`}
+                      aria-label={`${devicesLabel} of ${member.display_name}`} onClick={() => toggle(member.id)}>
+                      {devicesLabel}
+                      <ChevronRight aria-hidden className={cn('size-3.5', chevronTurn, expanded && 'rotate-90')} />
+                    </Button>
+                  )
+                  : <span className="md:px-2">None</span>)}
+            </span>
+            <span className={cn(cell, 'gap-2 empty:max-md:hidden')}>
+              {canShare && !you && (
+                <>
+                  <Switch
+                    size="compact"
+                    id={`share-${member.id}`}
+                    aria-label={`${member.display_name} can use my agent logins`}
+                    checked={sharing.shares(member.id)}
+                    disabled={sharing.pending.has(member.id)}
+                    onCheckedChange={() => sharing.toggle(member)}
+                  />
+                  <label htmlFor={`share-${member.id}`} className="whitespace-nowrap text-text md:sr-only">Can use my agent logins</label>
+                </>
+              )}
+              {!you && sharing.sharesWithMe(member.id) && <Badge className="min-w-0">Shares with you</Badge>}
+            </span>
+          </span>
+          <span className="max-md:absolute max-md:top-2 max-md:right-2">
+            {canRemove && !you && (
+              <Button variant="ghost" size="icon" className="text-icon-faint group-hover/row:text-muted" label={`Remove ${member.display_name}`} onClick={() => askRemove(member)}>
+                <Trash2 />
+              </Button>
+            )}
+          </span>
+          <CollapsibleContent id={`devices-${member.id}`} className="w-full min-w-0 md:col-span-full">
+            {devices && (
+              <div className="pt-1 pb-2 pl-10.5">
+                <SignedInDevices client={client} devices={devices} owner={you ? undefined : member.display_name}
+                  onRevoked={() => reloadSignIns(member.id)} focusAfter={() => document.getElementById(rowID(member))?.focus()} />
+              </div>
+            )}
+          </CollapsibleContent>
+        </li>
+      </Collapsible>
+    )
   }
 
   return (
     <>
+      {isAdmin && (
+        <Stats cells={[
+          { label: 'Members', value: people.length, line: `${people.filter((m) => online.has(m.id)).length} online now` },
+          { label: 'Needs an admin', value: pending.length + strandedCount, needsYou: superAdmin, line: waitingLine(pending.length, strandedCount) },
+          invitations && caps.hasMethod('member.invitation.list') && {
+            label: 'Invitations',
+            value: invitations.length,
+            line: invitations.length === 0
+              ? 'None open'
+              : `${invitations.filter((i) => !i.provisional && expiresSoon(i.expires_at)).length} expire within a day`,
+          },
+          sharable && {
+            label: 'Use your agent logins',
+            value: people.filter((m) => m.id !== self?.id && sharing.shares(m.id)).length,
+            line: `${people.filter((m) => m.id !== self?.id && sharing.sharesWithMe(m.id)).length} share theirs with you`,
+          },
+        ]} />
+      )}
       {failures.map((failure) => <FailureCallout key={failure.id} error={failure.error} onRetry={failure.retry} />)}
       {[...new Set(Object.values(signInErrors))].map((error) => (
         <Callout key={error} tone="failed" role="alert" title={`Could not read the sign-ins of ${all.filter((m) => signInErrors[m.id] === error).map((m) => m.display_name).join(', ')}`}>
           {error}
         </Callout>
       ))}
-      {pending.length > 0 && (
-        <section aria-label="Pending members" className="flex min-w-0 flex-col gap-2">
-          <h2 className="flex items-center gap-1.5 text-title">Waiting for a GitHub account <CountBadge>{pending.length}</CountBadge></h2>
-          <InsetList>
-            {pending.map((member) => {
-              const login = signIns[member.id]?.tailnet_login
-              return (
-                <InsetListItem key={member.id} className="flex-wrap gap-y-2">
-                  <Avatar name={member.display_name} color={member.color} size="header" className="size-7" />
-                  <span className="flex min-w-0 flex-[1_1_14rem] flex-col max-sm:basis-0">
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      {superAdmin && <StatusMark tone="needs-you" label="Needs you" />}
-                      <span className="truncate text-ui font-medium text-text">{member.display_name}</span>
-                    </span>
-                    <span className="text-ui-sm break-words text-muted">
-                      {login && `Tailscale login ${login} · `}not a member yet · joins as {roleLabel[member.role]}
-                    </span>
-                  </span>
-                  <span className="ml-auto flex shrink-0 items-center justify-end gap-2 max-sm:w-full">
-                    {canRemove && <Button variant="ghost" onClick={() => askRemove(member)}>Decline</Button>}
-                    {superAdmin
-                      ? (
-                        <Button variant="secondary" aria-label={`Attach a GitHub account to ${member.display_name}`} onClick={() => setAttaching(member)}>
-                          <GitHub aria-hidden />
-                          Attach GitHub account
-                        </Button>
-                      )
-                      : <span className="text-ui-sm text-muted">Waiting for a super admin</span>}
-                  </span>
-                </InsetListItem>
-              )
-            })}
-          </InsetList>
-        </section>
-      )}
-      {superAdmin && <NoGitHubNotice client={client} members={people.filter((m) => signIns[m.id])} signIns={signIns} />}
-      <section aria-label="People" className="flex min-w-0 flex-col gap-2">
-        <h2 className="flex items-center gap-1.5 text-title">Members <CountBadge>{people.length}</CountBadge></h2>
-        {!superAdmin && <p className="text-ui-sm text-muted">You see super admins and the members of workspaces you can use.</p>}
-        {canShare && people.length > 1 && <AccountSharingNote />}
-        {sharing.notices}
-        <ul className="flex min-w-0 flex-col divide-y divide-seam rounded-panel border border-seam">
-          {people.map((member) => {
-            const you = member.id === self?.id
-            const seen = lastSeen.get(member.id)
-            const github = signIns[member.id]?.identities.find((i) => i.provider === 'github')?.login
-            const devices = signIns[member.id] ? signedIn(signIns[member.id].devices) : []
-            const devicesLabel = devices.length === 1 ? '1 device' : `${devices.length} devices`
-            const expanded = open.has(member.id) && devices.length > 0
-            const count = workspaceCount(member)
-            const editsAccess = canAccess && !you && member.role !== 'super_admin' && (superAdmin || member.role !== 'admin')
-            const stranded = superAdmin && !!signIns[member.id] && cannotSignIn(signIns[member.id], tailnetSignIn)
-            const meta = [
-              github && <span key="login" className="truncate">@{github}</span>,
-              !canRole && <span key="role">{roleLabel[member.role]}</span>,
-              count && !editsAccess && <span key="count">{count}</span>,
-              stranded
-                ? (
-                  <Button key="seen" variant="quiet" className="rounded-chip" onClick={() => document.getElementById(attachButtonID(member))?.focus()}>
-                    <Badge tone="needs-you">Can&apos;t sign in</Badge>
-                  </Button>
-                )
-                : online.has(member.id)
-                  ? <span key="seen" className="text-text">Online</span>
-                  : <span key="seen">{seen ? <>seen <RelativeTime at={seen} /></> : 'Offline'}</span>,
-              !you && sharing.sharesWithMe(member.id) && <span key="shares">shares their agent logins with you</span>,
-              devices.length > 0 && (
-                <Button key="devices" variant="quiet" className="text-ui-sm" aria-expanded={expanded} aria-controls={`devices-${member.id}`}
-                  aria-label={`${devicesLabel} of ${member.display_name}`} onClick={() => toggle(member.id)}>
-                  {devicesLabel}
-                  <ChevronDown aria-hidden className={cn('size-3.5 transition-transform duration-200 motion-reduce:transition-none', expanded && 'rotate-180')} />
-                </Button>
-              ),
-            ].filter((part): part is ReactElement => !!part)
-            return (
-              <li key={member.id} id={rowID(member)} tabIndex={-1} aria-label={member.display_name} className={cn(focusRingInset, 'relative flex min-w-0 flex-col')}>
-                <div className="flex min-w-0 flex-wrap items-center gap-3 px-3 py-2.5">
-                  <Avatar name={member.display_name} color={member.color} presence={online.has(member.id) ? undefined : 'offline'} size="header" className="size-7" />
-                  <span className={cn('flex min-w-0 flex-[1_1_14rem] flex-col max-sm:basis-0', canRemove && 'max-sm:pr-10')}>
-                    <span className="flex min-w-0 items-baseline gap-1">
-                      <span className="min-w-0 truncate text-ui font-medium text-text">{member.display_name}</span>
-                      {you && <span className="shrink-0 text-ui-sm text-muted">(you)</span>}
-                    </span>
-                    {/* A dot that starts a wrapped line falls outside the clip. */}
-                    <span className="flex min-w-0 flex-wrap items-center gap-x-4 text-ui-sm text-muted [clip-path:inset(-4px)]">
-                      {meta.map((part, i) => (
-                        <span key={part.key} className="relative flex min-w-0 items-center">
-                          {i > 0 && <span aria-hidden className="absolute -left-2.5 w-1 text-center">·</span>}
-                          {part}
-                        </span>
-                      ))}
-                    </span>
-                  </span>
-                  {((canShare && !you) || canRole || canAccess || canRemove) && (
-                    <span className="ml-auto flex shrink-0 flex-wrap items-center gap-x-2 gap-y-3 max-sm:order-last max-sm:w-full max-sm:pl-10">
-                      {canShare && !you && (
-                        <span className="flex items-center gap-2 max-sm:w-full sm:mr-2">
-                          <Switch
-                            size="compact"
-                            id={`share-${member.id}`}
-                            aria-label={`${member.display_name} can use my agent logins`}
-                            checked={sharing.shares(member.id)}
-                            disabled={sharing.pending.has(member.id)}
-                            onCheckedChange={() => sharing.toggle(member)}
-                          />
-                          <label htmlFor={`share-${member.id}`} className="text-ui-sm whitespace-nowrap text-text">Can use my agent logins</label>
-                        </span>
-                      )}
-                      {canRole && (
-                        <Select value={member.role} onValueChange={(role) => changeRole(member, role as Member['role'])}>
-                          <SelectTrigger aria-label={`Role of ${member.display_name}`} className="h-7 w-32 max-sm:flex-1">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {roles.filter((role) => scoped || role !== 'super_admin').map((role) => (
-                              <SelectItem key={role} value={role} description={roleDescription[role]}>{roleLabel[role]}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      )}
-                      {canAccess && (editsAccess
-                        ? <Button variant="secondary" className="w-30" aria-label={`${count ?? 'Workspaces'} of ${member.display_name}`} onClick={() => setAccessing(member)}>{count ?? 'Workspaces'}</Button>
-                        : <span aria-hidden className="w-30" />)}
-                      {/* On a phone the trash button moves to the row's corner, so the role select and the workspaces button fit on one line. */}
-                      {canRemove && (you
-                        ? <span aria-hidden className="w-7 max-sm:hidden coarse:w-11" />
-                        : (
-                          <Button variant="ghost" size="icon" className="max-sm:absolute max-sm:top-1.5 max-sm:right-1.5" label={`Remove ${member.display_name}`} onClick={() => askRemove(member)}>
-                            <Trash2 />
+      {sharable && <AccountSharingNote className="md:hidden" />}
+      <MembersTable sharing={sharable && <>Uses my logins<SharingInfo /></>}>
+        {pending.length > 0 && (
+          <Group aria-label="Pending members" label="Needs an admin" count={pending.length} note="Asked to join from the tailnet."
+            mark={superAdmin && <StatusMark tone="needs-you" size={12} label="Needs you" />}>
+            <ul className="flex min-w-0 flex-col">
+              {pending.map((member) => {
+                const login = signIns[member.id]?.tailnet_login
+                return (
+                  <li key={member.id} aria-label={member.display_name} className={tableRow}>
+                    <Who
+                      face={<Face member={member} />}
+                      name={member.display_name}
+                      line={<><Badge tone={superAdmin ? 'needs-you' : undefined}>Waiting for GitHub</Badge>{login && <span className="truncate">Tailscale login {login}</span>}</>}
+                    />
+                    <span className={cn(cell, 'max-md:pl-10.5')}><RoleText role={member.role} /></span>
+                    <span className="flex min-w-0 items-center justify-end gap-2 max-md:w-full md:col-span-4">
+                      {canRemove && <Button size="sm" variant="ghost" onClick={() => askRemove(member)}>Decline</Button>}
+                      {superAdmin
+                        ? (
+                          <Button size="sm" variant="secondary" aria-label={`Attach a GitHub account to ${member.display_name}`} onClick={() => setAttaching(member)}>
+                            <GitHub aria-hidden />
+                            Attach GitHub account
                           </Button>
-                        ))}
+                        )
+                        : <span className="truncate text-ui-sm text-muted">Waiting for a super admin</span>}
                     </span>
-                  )}
-                  {expanded && (
-                    <div id={`devices-${member.id}`} className="flex w-full min-w-0 flex-col gap-1.5 pl-10">
-                      <SignedInDevices client={client} devices={devices} owner={you ? undefined : member.display_name}
-                        onRevoked={() => reloadSignIns(member.id)} focusAfter={() => document.getElementById(rowID(member))?.focus()} />
-                    </div>
-                  )}
-                </div>
-              </li>
-            )
-          })}
-        </ul>
-      </section>
-      {attaching && <AttachDialog member={attaching} onClose={() => setAttaching(null)} />}
+                  </li>
+                )
+              })}
+            </ul>
+          </Group>
+        )}
+        <Group aria-label="People" label="Members" count={people.length}>
+          {(sharing.hasNotices || failures.length > 0) && <div className="flex min-w-0 flex-col gap-2 px-3.5 pb-2">{sharing.notices}</div>}
+          <ul className="flex min-w-0 flex-col">
+            {people.map(memberRow)}
+          </ul>
+        </Group>
+        {invited}
+      </MembersTable>
+      {attaching && (attaching.id === self?.id
+        ? <LinkDialog client={client} self={attaching} onClose={() => setAttaching(null)} />
+        : <AttachDialog member={attaching} onClose={() => setAttaching(null)} />)}
       {accessing && (
         <MemberAccessDialog client={client} member={accessing} access={access} onChanged={reloadAccess} onClose={() => setAccessing(null)} />
       )}

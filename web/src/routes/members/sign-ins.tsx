@@ -346,7 +346,7 @@ function GetCode({ client, self, onMerged }: { client: Api; self: Member; onMerg
           <CopyField label="Merge code" value={code.code} />
           <p role="timer" aria-live="off" className="text-ui-sm tabular-nums text-muted">This code {countdown}. It works once.</p>
           <p className="text-ui text-text">
-            On your other sign-in, open Profile › Sign-ins › Merge with another member › I have a merge code, or run{' '}
+            On your other sign-in, open Profile &gt; Sign-ins &gt; Merge with another member &gt; I have a merge code, or run{' '}
             <Code>cloudfield member merge {code.code}</Code>.
           </p>
           <p className="text-ui-sm text-muted">
@@ -453,7 +453,7 @@ function Proposed({ proposal, minted }: { proposal: MergeProposal; minted: Merge
   const cli = useCommandName()
   return (
     <Callout tone="done" role="status" title="Merge proposed">
-      {minted.display_name} must accept it on the other sign-in: Profile › Sign-ins, or <Code>cloudfield member merge accept</Code>. Until then nothing
+      {minted.display_name} must accept it on the other sign-in: Profile &gt; Sign-ins, or <Code>cloudfield member merge accept</Code>. Until then nothing
       changes. The proposal is open until <RelativeTime at={proposal.expires_at} />; <Code>{cli} member merge cancel</Code> drops it.
     </Callout>
   )
@@ -632,7 +632,7 @@ function Side({ title, member }: { title: string; member: MergeMember }) {
     ...(member.logins?.length ? [['Added logins', (
       <ul aria-label="Added logins">
         {member.logins.map((login) => (
-          <li key={login.id}>{login.name} <span className="text-muted">· {agentName(login.agent)} · <span className="font-code whitespace-nowrap">{login.id}</span></span></li>
+          <li key={login.id}>{login.name} <span className="text-muted">/ {agentName(login.agent)} / <span className="font-code whitespace-nowrap">{login.id}</span></span></li>
         ))}
       </ul>
     )] as [string, ReactNode]] : []),

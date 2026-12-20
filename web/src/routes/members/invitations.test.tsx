@@ -115,13 +115,13 @@ describe('invitations', () => {
     render(<MembersRoute params={{}} client={client} />)
 
     const list = within((await section()).getByRole('list', { name: 'Open invitations' }))
-    expect(list.getByText('@octocat').closest('li')!.textContent).toContain('Collaborator · main-repo · invited by you · expires in 7 days')
-    expect(list.getByText('dev@example.com').closest('li')!.textContent).toContain('Viewer · invited by Bob · expires in 7 days')
+    expect(list.getByText('@octocat').closest('li')!.textContent).toContain('expires in 7 days / invited by youCollaboratormain-repo')
+    expect(list.getByText('dev@example.com').closest('li')!.textContent).toContain('expires in 7 days / invited by BobViewer')
     expect(list.getByText('old@example.com on google')).toBeDefined()
     expect(list.getByText(/^Links to Bob/)).toBeDefined()
-    expect(list.getByRole('button', { name: 'Copy link for @octocat' })).toBeDefined()
-    expect(list.getByRole('button', { name: 'Copy link for dev@example.com' })).toBeDefined()
-    expect(list.queryByRole('button', { name: 'Copy link for @bob-gh' })).toBeNull()
+    expect(list.getByRole('button', { name: 'New link for @octocat' })).toBeDefined()
+    expect(list.getByRole('button', { name: 'New link for dev@example.com' })).toBeDefined()
+    expect(list.queryByRole('button', { name: 'New link for @bob-gh' })).toBeNull()
   })
 
   it('invites a GitHub username and says they can join by signing in, with the link to send too', async () => {
@@ -137,11 +137,11 @@ describe('invitations', () => {
     const done = within(await screen.findByRole('dialog', { name: '@octocat is invited' }))
     expect(client.memberInvitationCreate).toHaveBeenCalledWith({ login: 'octocat', role: 'collaborator' })
     expect(
-      done.getByText('Tell @octocat to sign in to Cloudfield with GitHub and select Join. Or send them this link: it opens this server directly, with no ID to check.'),
+      done.getByText('Send them this link, or ask them to sign in to Cloudfield with GitHub and select Join.'),
     ).toBeDefined()
     expect((done.getByLabelText('Invite link') as HTMLInputElement).value).toBe(joinLink)
     expect(done.getByText('Collaborator')).toBeDefined()
-    expect(done.getByText('The invitation expires in 7 days. It stays under Invitations until they join.')).toBeDefined()
+    expect(done.getByText('It opens this server directly, with no ID to check. The invitation expires in 7 days and stays under Invited until they join.')).toBeDefined()
     fireEvent.click(done.getByRole('button', { name: 'Copy link' }))
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(joinLink))
     expect(await done.findByRole('button', { name: 'Copied' })).toBeDefined()
@@ -187,7 +187,7 @@ describe('invitations', () => {
     render(<MembersRoute params={{}} client={client} />)
     const dialog = await inviteDialog()
 
-    fireEvent.click(dialog.getByRole('button', { name: 'Invite by email instead' }))
+    fireEvent.click(dialog.getByRole('radio', { name: 'Email' }))
     fireEvent.change(dialog.getByLabelText('Email of their GitHub account'), { target: { value: 'new@example.com' } })
     fireEvent.click(dialog.getByRole('radio', { name: /^Viewer/ }))
     fireEvent.click(dialog.getByRole('button', { name: 'Create invite' }))
@@ -201,9 +201,9 @@ describe('invitations', () => {
     render(<MembersRoute params={{}} client={fakeApi()} />)
     const dialog = await inviteDialog()
 
-    fireEvent.click(dialog.getByRole('button', { name: 'Invite by email instead' }))
+    fireEvent.click(dialog.getByRole('radio', { name: 'Email' }))
     expect(document.activeElement).toBe(dialog.getByLabelText('Email of their GitHub account'))
-    fireEvent.click(dialog.getByRole('button', { name: 'Invite by GitHub username instead' }))
+    fireEvent.click(dialog.getByRole('radio', { name: 'GitHub username' }))
     expect(document.activeElement).toBe(dialog.getByLabelText('GitHub username'))
   })
 
@@ -216,7 +216,8 @@ describe('invitations', () => {
     invite(dialog, 'octocat')
 
     const done = within(await screen.findByRole('dialog', { name: '@octocat is invited' }))
-    expect(done.getByText('Viewer · main-repo')).toBeDefined()
+    expect(done.getByText('Viewer')).toBeDefined()
+    expect(done.getByText('main-repo')).toBeDefined()
   })
 
   it('describes each role in one line', async () => {
@@ -224,7 +225,7 @@ describe('invitations', () => {
     render(<MembersRoute params={{}} client={fakeApi()} />)
     const dialog = await inviteDialog()
 
-    expect(dialog.getAllByRole('radio').map((r) => document.querySelector(`label[for="${r.id}"]`)?.textContent)).toEqual([
+    expect(within(dialog.getByRole('radiogroup', { name: 'Role' })).getAllByRole('radio').map((r) => r.textContent)).toEqual([
       'ViewerCan watch sessions.',
       'CollaboratorCan launch and steer sessions.',
       'AdminCan create workspaces and manage the ones they own.',
@@ -261,7 +262,7 @@ describe('invitations', () => {
 
     expect(dialog.getByRole('button', { name: 'Creating…' }).hasAttribute('disabled')).toBe(true)
     const invitations = await section()
-    expect(invitations.getByText('@octocat').closest('li')!.textContent).toContain('Collaborator · invited by you · Creating…')
+    expect(invitations.getByText('@octocat').closest('li')!.textContent).toContain('invited by you / Creating…Collaborator')
     expect(invitations.queryByRole('button', { name: /^Revoke invitation/, hidden: true })).toBeNull()
     await act(async () => answer(result(invitation())))
     expect(invitations.getAllByText('@octocat')).toHaveLength(1)
@@ -461,7 +462,7 @@ describe('invitations', () => {
     })
     render(<MembersRoute params={{}} client={client} />)
 
-    fireEvent.click(await (await section()).findByRole('button', { name: 'Copy link for @octocat' }))
+    fireEvent.click(await (await section()).findByRole('button', { name: 'New link for @octocat' }))
 
     const done = within(await screen.findByRole('dialog', { name: '@octocat is invited' }))
     expect((done.getByLabelText('Invite link') as HTMLInputElement).value).toBe(`${joinLink}2`)
@@ -479,7 +480,7 @@ describe('invitations', () => {
     })
     render(<MembersRoute params={{}} client={client} />)
 
-    const copy = await (await section()).findByRole('button', { name: 'Copy link for @octocat' })
+    const copy = await (await section()).findByRole('button', { name: 'New link for @octocat' })
     copy.focus()
     fireEvent.click(copy)
     const done = within(await screen.findByRole('dialog', { name: '@octocat is invited' }))
@@ -503,7 +504,7 @@ describe('invitations', () => {
     })
     render(<MembersRoute params={{}} client={client} />)
 
-    fireEvent.click(await (await section()).findByRole('button', { name: 'Copy link for @octocat' }))
+    fireEvent.click(await (await section()).findByRole('button', { name: 'New link for @octocat' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Invite a member' }))
     expect((await dialog.findByRole('alert')).textContent).toBe(`${heading} ${directoryFull}`)
     expect(dialog.getByText(/^@octocat already has an invitation/)).toBeDefined()
@@ -550,7 +551,7 @@ describe('invitations', () => {
     })
     render(<MembersRoute params={{}} client={client} />)
 
-    fireEvent.click(await (await section()).findByRole('button', { name: 'Copy link for @octocat' }))
+    fireEvent.click(await (await section()).findByRole('button', { name: 'New link for @octocat' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Invite a member' }))
     await dialog.findByRole('alert')
     invite(dialog, 'dana')
@@ -771,7 +772,7 @@ describe('a server that cannot invite yet', () => {
     await vi.waitFor(() => expect(useStore.getState().edge?.claimed).toBe(false))
     const dialog = await inviteDialog()
 
-    expect(dialog.getByText('Connect your GitHub account in Settings › Remote access, then invite.')).toBeDefined()
+    expect(dialog.getByText('Connect your GitHub account in Settings > Remote access, then invite.')).toBeDefined()
     fireEvent.click(dialog.getByRole('button', { name: 'Open Remote access' }))
     expect(useStore.getState().route).toEqual({ name: 'settings', params: { section: 'edge' } })
   })
@@ -784,7 +785,7 @@ describe('a server that cannot invite yet', () => {
     await vi.waitFor(() => expect(useStore.getState().edge?.claimed).toBe(false))
     const dialog = await inviteDialog()
 
-    expect(dialog.getByText('A super admin connects their GitHub account in Settings › Remote access first.')).toBeDefined()
+    expect(dialog.getByText('A super admin connects their GitHub account in Settings > Remote access first.')).toBeDefined()
     expect(dialog.queryByRole('button', { name: 'Open Remote access' })).toBeNull()
   })
 

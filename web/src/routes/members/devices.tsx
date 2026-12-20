@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { Confirm } from '@/components/confirm'
+import { Laptop } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { IconTile } from '@/components/ui/icon-tile'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { RelativeTime } from '@/components/ui/relative-time'
 import type { Api } from '@/lib/api'
@@ -34,10 +36,11 @@ export function SignedInDevices({ client, devices, owner, onRevoked, focusAfter 
       <InsetList aria-label={owner ? `Signed-in devices of ${owner}` : 'Your signed-in devices'}>
         {shown.map((device) => (
           <InsetListItem key={device.id} className="py-1.5">
+            <IconTile className="size-6 rounded-control-sm"><Laptop className="size-3.5" /></IconTile>
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-ui text-text">{device.label}</span>
               <span className="truncate text-ui-sm text-muted">
-                {accounts > 1 && `@${device.account} · `}
+                {accounts > 1 && `@${device.account} / `}
                 {device.last_seen_at ? <>seen <RelativeTime at={device.last_seen_at} /></> : <>signed in <RelativeTime at={device.created_at} /></>}
               </span>
             </span>

@@ -136,7 +136,7 @@ export function GitHubRepositoryDialog({ client = api, onCreated, onClose }: {
           }}>
           {(repositories) => selected && <section aria-label="Selected repository" className="space-y-2 border-t pt-3 text-ui-sm">
             <p>Selected: <strong>{selected.full_name}</strong></p>
-            <p>Workspace: {name} · Branch: {branch || 'No default branch available'}</p>
+            <p>Workspace: {name}, branch: {branch || 'No default branch available'}</p>
             <p>Publish changes to: <strong>{origin === selected.clone_url ? selected.full_name : origin || 'Not configured'}</strong></p>
             {!origin && <p className="text-muted">You can run agents with read-only source access. Choose a writable repository or fork under Advanced to publish their changes.</p>}
             {!selected.default_branch && <p role="status">This repository has no default branch. Add an initial commit on GitHub, then reload repositories, or specify an existing branch under Advanced.</p>}
@@ -159,7 +159,7 @@ export function GitHubRepositoryDialog({ client = api, onCreated, onClose }: {
         {error && !workspace && !uncertain && <p className="text-ui-sm">Check your GitHub connection and reload repositories if the account or access changed. For an empty repository, add an initial commit on GitHub before importing.</p>}
         {uncertain && <p role="alert" className="text-ui-sm">{workspace ? 'The last operation could not be confirmed. Check source status before taking another action; do not import again.' : 'The response did not establish whether a workspace was created. Close this dialog and inspect Workspaces before importing again; do not blindly repeat creation.'}</p>}
         {workspace && <section aria-label="Review repository revision" className="space-y-2 border-y py-3 text-ui">
-          <p>Workspace: <strong>{workspace.name}</strong> · <code className="break-all text-ui-sm">{workspace.id}</code></p>
+          <p>Workspace: <strong>{workspace.name}</strong> <code className="break-all text-ui-sm">{workspace.id}</code></p>
           <p className="break-all text-ui-sm">Source: {mirror?.source_url ?? selected?.full_name}</p>
           <p>Use <strong>{mirror?.branch ?? workspace.base_branch}</strong> for new sessions.</p>
           <p className="break-all text-ui-sm">Publish changes to: {workspace.origin || 'Not configured'}</p>

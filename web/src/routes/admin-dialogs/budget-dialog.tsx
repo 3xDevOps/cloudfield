@@ -16,6 +16,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { api, type Api } from '@/lib/api'
 import { useReturnFocus } from '@/lib/hooks'
+import { useStore } from '@/store'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 
 export function BudgetDialog({
@@ -27,8 +28,8 @@ export function BudgetDialog({
   client?: Api
   onClose: () => void
 }) {
-  const [limit, setLimit] = useState('')
-  const [warn, setWarn] = useState('')
+  const [limit, setLimit] = useState(() => String(useStore.getState().budgets[workspaceID]?.budget?.limit_usd ?? ''))
+  const [warn, setWarn] = useState(() => String(useStore.getState().budgets[workspaceID]?.budget?.warn_usd ?? ''))
   const [busy, setBusy] = useState<'set' | 'clear' | null>(null)
   const late = usePastDeadline(busy !== null)
   const [error, setError] = useState<string | null>(null)

@@ -26,11 +26,13 @@ export function SelectValue({
   return <SelectPrimitive.Value data-slot="select-value" {...props} />
 }
 
+/** `quiet` is for a value in a table cell: no field fill or edge until the pointer is on it or its list is open. */
 export function SelectTrigger({
   className,
+  quiet = false,
   children,
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Trigger>) {
+}: React.ComponentProps<typeof SelectPrimitive.Trigger> & { quiet?: boolean }) {
   return (
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
@@ -39,6 +41,7 @@ export function SelectTrigger({
         focusRing,
         'flex items-center justify-between gap-2 text-left data-[state=open]:shadow-field-focus',
         '[&>span]:min-w-0 [&>span]:flex-1 [&>span]:truncate data-[placeholder]:text-icon-faint',
+        quiet && 'h-7 bg-transparent px-2 shadow-none hover:bg-hover hover:shadow-none data-[state=open]:bg-hover data-[state=open]:shadow-none',
         className,
       )}
       {...props}
