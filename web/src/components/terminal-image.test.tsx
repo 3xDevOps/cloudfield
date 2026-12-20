@@ -120,12 +120,14 @@ describe('terminal image upload', () => {
     expect(validateTerminalImage(imageFile('x.png', 'image/png', 8 * 1024 * 1024 + 1))).toContain('8 MiB')
   })
 
-  it('inserts the quoted remote path without submitting the shell command', async () => {
+  it('inserts the quoted remote path without submitting the shell command, then hands the terminal the keyboard', async () => {
+    const textarea = document.createElement('textarea')
+    document.body.append(textarea)
     const terminal = {
-      textarea: document.createElement('textarea'),
+      textarea,
       paste: vi.fn(),
     } as unknown as Terminal
-    const focus = vi.fn()
+    const focus = vi.fn(() => textarea.focus())
     vi.spyOn(api, 'uploadTerminalImage').mockResolvedValue({ path: "/home/member/a'b.png" })
     function FocusProbe() {
       const image = useTerminalImage({ terminal, imageTargetKey: 'main', focusTerminal: focus })
@@ -143,6 +145,7 @@ describe('terminal image upload', () => {
 
     await waitFor(() => expect(terminal.paste).toHaveBeenCalledOnce())
     expect(terminal.paste).toHaveBeenCalledWith("'/home/member/a'\\''b.png'")
+    await waitFor(() => expect(document.activeElement).toBe(textarea))
     expect(focus).toHaveBeenCalledOnce()
   })
 
