@@ -451,7 +451,8 @@ errors. A session's `wait_conditions` keep the parsed spec, kind,
 repository, number, target session, state, outcome, observed checks and times
 outside it; each condition's summary, detail and the errors GitHub or delivery
 returned sit under `untrusted.wait_conditions`, by id. A list row's
-`waiting_until` holds the specs still pending. Untrusted text is cut to 200 characters for titles, check names, commit
+`waiting_until` holds the specs still pending; `open_subsessions` and `waiting` are set while a
+reported success waits for its open subsessions before it reads Finished: review. Untrusted text is cut to 200 characters for titles, check names, commit
 subjects, a list row's reason or last report, and a watch notice's title and body; 300 for each pull request review or
 comment; 2000 for a conversation item;
 12000 for a diff; and 600 for everything else, such as tasks, reports,
@@ -469,11 +470,8 @@ expires after 10 minutes, then the rest oldest first. A
 rule's name, with `since`, when the server found the rule to hold, and is
 answered with `aether_message_session`; a `message-behind-turn` item's
 `answer_with` names the dashboard instead, where its turn is interrupted,
-because a message would wait behind that turn. A session whose sandbox was
-removed at its [disk limit](failure-handling.md#disk-limit-per-session) is
-a `needs-input` item answered with `aether_resume_session`, since a message
-starts no new sandbox. `aether_session_changes` lists 20 commits and up to 10 diff
-files of 6000 bytes, 12000 in all, per page, and returns `next_commits_offset`
+because a message would wait behind that turn. `aether_session_changes`
+lists 20 commits and up to 10 diff files of 6000 bytes, 12000 in all, per page, and returns `next_commits_offset`
 and `next_diff_file` for the next page, `diff_clipped_files` with the numbers of
 files cut at 6000 bytes, and `diff_truncated: true` when the server cut the diff
 before paging, so files past the cut are missing. The diff is the worktree
@@ -831,16 +829,16 @@ controls the session; only a person starts a new conversation
 ([When the agent exits](terminal.md#when-the-agent-exits)).
 
 For an open session with no sandbox it gives the step of a start under way,
-that the last start failed, or that Cloudfield saved its work and removed
-the sandbox at its disk limit (`sandbox.released_for` `disk`), with the
-error or the size and limit under `untrusted.sandbox_error`; nothing starts
-another until a person resumes the session, which `aether_resume_session`
-does ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
-While a release at the disk limit runs, `released_for` is already `disk`
-and it says a message waits for that Resume.
-For a measured sandbox it gives the size and the limit, and for one that
-started over the limit that it is removed only if it grows past that size;
-`disk` holds the measure's parts and time
+or that the last start failed, with the error under
+`untrusted.sandbox_error`; nothing starts another until a person resumes
+the session, which `aether_resume_session` does
+([Resuming an ended session](failure-handling.md#resuming-an-ended-session)).
+For a measured sandbox it gives the size and the limit; where the
+sandbox's writes fail at it, a VM whose guest holds the limit, that they
+fail with `No space left on device` once it is at that limit, and for one
+that started over the limit the size it may keep. `disk` holds the
+measure's parts and time, and there `disk.bound_bytes` the size at which
+writes fail
 ([Disk limit per session](failure-handling.md#disk-limit-per-session)).
 
 ### Progress evidence

@@ -125,16 +125,23 @@ func (s *Scheduler) attachHelper(ctx context.Context, entry *supervised, sc side
 	}
 	// A publish the last server did not finish left the helper held still.
 	// A guest that does not answer in the time an end gives it holds no
-	// server's start.
+	// server's start. A helper its record reads as paused is frozen
+	// instead: the guest keeps a freeze only until its VM's next boot.
+	s.mu.Lock()
+	paused := entry.paused
+	s.mu.Unlock()
 	reach, cancel := context.WithTimeout(ctx, defaultHelperLimits.Reach)
 	g, err := hr.HelperGuest(reach, slot.Host)
 	cancel()
 	if err == nil {
 		thaw, cancel := context.WithTimeout(ctx, defaultHelperLimits.Thaw)
-		err = g.FreezeHelper(thaw, ref, false)
+		err = g.FreezeHelper(thaw, ref, paused)
 		cancel()
 	}
-	if err != nil {
+	switch {
+	case err != nil && paused:
+		return fmt.Errorf("hold it still, as it was paused: %w", err)
+	case err != nil:
 		return fmt.Errorf("let it run on: %w", err)
 	}
 	if err = hr.LinkHelperSockets(slot.Host, sc.HelperLinks); err != nil {

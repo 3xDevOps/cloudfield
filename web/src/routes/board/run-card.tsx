@@ -7,6 +7,7 @@ import { Card, CardControls, CardTitle } from '@/components/ui/card'
 import { Popover, PopoverAnchor } from '@/components/ui/popover'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { waitsForSubsessions } from '@/lib/needs-you'
 import { useCanResume } from '@/lib/resume'
 import { runLabel, stateLabel, stateTitle, stateWords, toneOf } from '@/lib/status'
 import { useClock } from '@/lib/clock'
@@ -80,7 +81,7 @@ export const RunCard = memo(function RunCard({ card, agentName }: {
             <span className="sr-only @min-[365px]:not-sr-only @min-[365px]:max-w-40 @min-[365px]:shrink-0 @min-[365px]:truncate">
               {agentName ?? run.harness}
             </span>
-            {card.childRuns && <ChildRunCounts summary={card.childRuns} />}
+            {card.childRuns && <ChildRunCounts summary={card.childRuns} counted={!(state === 'waiting-agents' && waitsForSubsessions(run))} />}
             <Avatar name={owner} color={card.owner?.color} />
             {snapshot?.notCurrent ? (
               <span className="shrink-0 text-state-failed" title={notCurrentLine(snapshot.notCurrent, now)}>Diff not current</span>
@@ -129,12 +130,13 @@ const childStates: { key: keyof TreeSummary['counts']; tone: Tone; words: string
   { key: 'failed', tone: 'failed', words: 'failed' },
 ]
 
-function ChildRunCounts({ summary }: { summary: TreeSummary }) {
+/** `counted`: false where the state's label already counts the open subsessions. */
+function ChildRunCounts({ summary, counted }: { summary: TreeSummary; counted: boolean }) {
   const { counts } = summary
   const shown = childStates.filter(({ key }) => counts[key] > 0)
   return (
     <span className="flex shrink-0 items-center gap-2 tabular-nums">
-      <span>{childRunsText(summary)}</span>
+      {counted && <span>{childRunsText(summary)}</span>}
       {shown.map(({ key, tone, words }) => (
         <span key={key} role="img" aria-label={`${counts[key]} ${words}`} title={`${counts[key]} ${words}`} className="flex items-center gap-1">
           <StatusDot tone={tone} />

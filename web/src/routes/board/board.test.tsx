@@ -327,6 +327,18 @@ describe('board columns', () => {
     expect(cardOf('still going').queryByText('Paused')).toBeNull()
   })
 
+  it('counts the open subsessions of a success that waits for them once, in its state, beside their state dots', () => {
+    const lead = run({ id: 'run_lead', task: 'lead the checkout', status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready', open_subsessions: 2 })
+    seed([lead, ...['run_a', 'run_b'].map((id) => run({ id, task: `helper ${id}`, status: 'running', parent_run_id: lead.id }))])
+    renderBoard()
+    const card = cardOf('lead the checkout')
+
+    expect(column('Working').getByText('lead the checkout')).toBeDefined()
+    expect(card.getByText('Waiting for 2 subsessions')).toBeDefined()
+    expect(card.queryByText('2 subsessions')).toBeNull()
+    expect(card.getByRole('img', { name: '2 working' })).toBeDefined()
+  })
+
   it('renders an overlap count on a card', () => {
     seed([working, run({ id: 'run_peer', member_id: bob.id })])
     useStore.setState({ overlaps: { [working.id]: [{ run_id: 'run_peer', member_id: bob.id, files: ['src/a.ts'] }] } })

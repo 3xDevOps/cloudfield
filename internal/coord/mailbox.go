@@ -951,6 +951,7 @@ func (s *Service) enqueueChildReport(ctx context.Context, report *store.CoordRep
 		WorkspaceID: report.WorkspaceID, FromRun: report.RunID, ToRun: target.ID,
 		Kind: store.RunMessageKindMessage, Body: report.Summary, CorrelationID: report.ID,
 		IdempotencyKey: "coord-report-" + string(report.Outcome) + ":" + report.ID + ":" + string(target.ID),
+		Quiet:          true,
 	}
 	if err = s.cfg.Mail.RetireProvisionalReports(ctx, report.RunID, target.ID, report.CreatedAt); err != nil {
 		return fmt.Errorf("enqueue subsession report: %w", err)
@@ -1311,10 +1312,9 @@ func (s *Service) receiptStatus(ctx context.Context, method string, to domain.Ru
 		return string(recipient), nil
 	}
 	// The mail is stored and starts nothing: the session is paused, its last
-	// start failed, its sandbox reached its disk limit, or its terminal's
-	// agent would not come back.
+	// start failed, or its terminal's agent would not come back.
 	sandbox := s.cfg.Waker.Sandbox(to)
-	if sandbox.State == protocol.SandboxNone && sandbox.ReleasedFor != protocol.ReleasedForDisk {
+	if sandbox.State == protocol.SandboxNone {
 		if s.cfg.Waker.Wakeable(to) {
 			return string(recipient), nil
 		}
@@ -1322,16 +1322,13 @@ func (s *Service) receiptStatus(ctx context.Context, method string, to domain.Ru
 		// is unwakeable too, but its sandbox is already back.
 		sandbox = s.cfg.Waker.Sandbox(to)
 	}
-	if sandbox.ReleasedFor == protocol.ReleasedForDisk || sandbox.State == protocol.SandboxNone {
+	if sandbox.State == protocol.SandboxNone {
 		target, err := s.cfg.Store.GetRun(ctx, to)
 		if err != nil {
 			return "", internalError(method, err)
 		}
 		why := "with no sandbox"
-		switch {
-		case sandbox.ReleasedFor == protocol.ReleasedForDisk:
-			why = "whose sandbox Cloudfield removed at its disk limit"
-		case sandbox.Error != "":
+		if sandbox.Error != "" {
 			why = "whose sandbox did not start"
 		}
 		return fmt.Sprintf("%s, %s, and this message starts none: it is read once its owner %s, or another member who may steer it, resumes the session with Resume or `cloudfield resume %s`",

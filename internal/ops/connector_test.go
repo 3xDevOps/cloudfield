@@ -435,6 +435,22 @@ func TestConnectorReadTools(t *testing.T) {
 		t.Fatalf("aether_get_session of a refused model = %v", out)
 	}
 
+	lead := testRun
+	lead.Status, lead.Activity, lead.Review, lead.OpenSubsessions = "needs-attention", "finished", "ready", 2
+	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: lead})
+	text, out = run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1"})
+	if row := out["run"].(map[string]any); row["open_subsessions"] != float64(2) ||
+		row["waiting"] != "Reported success; waiting for 2 open subsessions before Finished: review" ||
+		!strings.Contains(text, " Reported success; waiting for 2 open subsessions before Finished: review.") {
+		t.Fatalf("aether_get_session of a success waiting for its subsessions = %q %v", text, out)
+	}
+	listed := f.answers[protocol.MethodRunList]
+	f.answers[protocol.MethodRunList] = returns(protocol.RunListResult{Runs: []protocol.Run{lead}})
+	if _, out = run(t, cs, "aether_list_sessions", map[string]any{}); out["runs"].([]any)[0].(map[string]any)["open_subsessions"] != float64(2) {
+		t.Fatalf("aether_list_sessions of a success waiting for its subsessions = %v", out)
+	}
+	f.answers[protocol.MethodRunList] = listed
+
 	waiter := testRun
 	waiter.WaitConditions = []protocol.WaitCondition{
 		{ID: "wait-1", Spec: "pr:o/r#7:checks", Kind: protocol.WaitKindPRChecks, Repo: "o/r", Number: 7, State: protocol.WaitPending,
@@ -576,14 +592,6 @@ func TestConnectorReadTools(t *testing.T) {
 	if later := out["items"].([]any)[0].(map[string]any); later["stalled"] != "some-later-rule" || later["reason"] != "Stalled: some-later-rule" ||
 		!strings.Contains(later["untrusted"].(map[string]any)["reason"].(string), "no words for") {
 		t.Fatalf("a row stalled by a later rule = %v, want its own rule named and the reason under untrusted", later)
-	}
-
-	// A message does not bring back a session removed at its disk limit.
-	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{{
-		Kind: protocol.AttentionKindNeedsInput, RunID: "run-disk", ReleasedFor: protocol.ReleasedForDisk, Reason: "Sandbox removed at its disk limit: 33.1 GB of 32.0 GB"}}})
-	_, out = run(t, cs, "aether_needs_attention", nil)
-	if disk := out["items"].([]any)[0].(map[string]any); disk["answer_with"] != "aether_resume_session" || !strings.Contains(disk["reason"].(string), "removed at its disk limit") {
-		t.Fatalf("a session removed at its disk limit = %v, want the removal named and a Resume to answer it", disk)
 	}
 
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{

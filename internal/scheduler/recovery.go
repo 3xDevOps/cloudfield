@@ -1419,6 +1419,11 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 			(shownWait == "" || !strings.HasPrefix(r.Reason, waitBrokenReasonPrefix) && !behindShown && r.Reason != turnEndedReason && !parkedOnStop(r))) {
 		sc.IdleShown = false
 	}
+	// An older server parked a session at its disk limit with the size it
+	// reached as its start error, which no start failed.
+	if r.Reason == domain.DiskLimitReasonPrefix+sc.StartError {
+		sc.StartError = ""
+	}
 	timed := seedTimed(s.timedOn(), r, sc, time.Now().UTC(), s.cfg.PollInterval)
 	var asleepSince, lastUsedSaved time.Time
 	if sc.AsleepSince != nil {
@@ -1576,9 +1581,8 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		withdrawn:     sc.Withdrawn,
 		diskAdopted:   true,
 		diskNoticed:   sc.DiskNoticed,
+		diskFull:      sc.DiskFull,
 		diskAllowance: sc.DiskAllowance,
-		diskAtSleep:   sc.DiskAtSleep,
-		releasedFor:   sc.ReleasedFor,
 		helpers:       leftHelperSet(s.leftHelpers[r.ID]),
 	}
 }

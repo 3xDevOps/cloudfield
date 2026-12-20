@@ -40,6 +40,7 @@ const (
 	Guest_Sync_FullMethodName           = "/aether.guest.v1.Guest/Sync"
 	Guest_CacheUse_FullMethodName       = "/aether.guest.v1.Guest/CacheUse"
 	Guest_TrimCache_FullMethodName      = "/aether.guest.v1.Guest/TrimCache"
+	Guest_DiskBudget_FullMethodName     = "/aether.guest.v1.Guest/DiskBudget"
 	Guest_Browser_FullMethodName        = "/aether.guest.v1.Guest/Browser"
 	Guest_Connect_FullMethodName        = "/aether.guest.v1.Guest/Connect"
 	Guest_ConnectHelper_FullMethodName  = "/aether.guest.v1.Guest/ConnectHelper"
@@ -91,6 +92,13 @@ type GuestClient interface {
 	// cache volume, as the helper's own trim does down to half the volume,
 	// until the volume holds keep_bytes or no entry older than 2 hours is left.
 	TrimCache(ctx context.Context, in *TrimCacheRequest, opts ...grpc.CallOption) (*TrimCacheReply, error)
+	// DiskBudget gives the session its disk limit and the bytes the host
+	// measured its disks hold. Until the next call, for at most 30 seconds,
+	// the helper keeps the writes to the root, data and cache disks within
+	// what is left of the limit, and to each checkout disk within that plus
+	// 512 MiB, so a write past it fails with "No space left on device". A
+	// limit of 0 lifts it. It fails when a disk could not be held or let go.
+	DiskBudget(ctx context.Context, in *DiskBudgetRequest, opts ...grpc.CallOption) (*DiskBudgetReply, error)
 	// Browser starts, pauses, resumes or stops the development browser's
 	// companion, which runs from the disk with serial "browser" in a root,
 	// cgroup and IPC namespace of its own.
@@ -318,6 +326,16 @@ func (c *guestClient) TrimCache(ctx context.Context, in *TrimCacheRequest, opts 
 	return out, nil
 }
 
+func (c *guestClient) DiskBudget(ctx context.Context, in *DiskBudgetRequest, opts ...grpc.CallOption) (*DiskBudgetReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DiskBudgetReply)
+	err := c.cc.Invoke(ctx, Guest_DiskBudget_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *guestClient) Browser(ctx context.Context, in *BrowserRequest, opts ...grpc.CallOption) (*BrowserReply, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(BrowserReply)
@@ -448,6 +466,13 @@ type GuestServer interface {
 	// cache volume, as the helper's own trim does down to half the volume,
 	// until the volume holds keep_bytes or no entry older than 2 hours is left.
 	TrimCache(context.Context, *TrimCacheRequest) (*TrimCacheReply, error)
+	// DiskBudget gives the session its disk limit and the bytes the host
+	// measured its disks hold. Until the next call, for at most 30 seconds,
+	// the helper keeps the writes to the root, data and cache disks within
+	// what is left of the limit, and to each checkout disk within that plus
+	// 512 MiB, so a write past it fails with "No space left on device". A
+	// limit of 0 lifts it. It fails when a disk could not be held or let go.
+	DiskBudget(context.Context, *DiskBudgetRequest) (*DiskBudgetReply, error)
 	// Browser starts, pauses, resumes or stops the development browser's
 	// companion, which runs from the disk with serial "browser" in a root,
 	// cgroup and IPC namespace of its own.
@@ -555,6 +580,9 @@ func (UnimplementedGuestServer) CacheUse(context.Context, *CacheUseRequest) (*Ca
 }
 func (UnimplementedGuestServer) TrimCache(context.Context, *TrimCacheRequest) (*TrimCacheReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method TrimCache not implemented")
+}
+func (UnimplementedGuestServer) DiskBudget(context.Context, *DiskBudgetRequest) (*DiskBudgetReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method DiskBudget not implemented")
 }
 func (UnimplementedGuestServer) Browser(context.Context, *BrowserRequest) (*BrowserReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Browser not implemented")
@@ -910,6 +938,24 @@ func _Guest_TrimCache_Handler(srv interface{}, ctx context.Context, dec func(int
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Guest_DiskBudget_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DiskBudgetRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServer).DiskBudget(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Guest_DiskBudget_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServer).DiskBudget(ctx, req.(*DiskBudgetRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Guest_Browser_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(BrowserRequest)
 	if err := dec(in); err != nil {
@@ -1146,6 +1192,10 @@ var Guest_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "TrimCache",
 			Handler:    _Guest_TrimCache_Handler,
+		},
+		{
+			MethodName: "DiskBudget",
+			Handler:    _Guest_DiskBudget_Handler,
 		},
 		{
 			MethodName: "Browser",

@@ -1471,9 +1471,9 @@ words in its reason, so a summary its agent reports never reads as one.
 A parent's success report is refused while any of its subsessions is open,
 even one that already reported: it collects each and ends it with
 `subsession cancel`, or reports another outcome
-([coordination.md](coordination.md#subsessions)). Nothing stops a subsession
-started or resumed after that success report, which can then still be open
-under a session in Finished: review. A subsession that reported success stays open until its
+([coordination.md](coordination.md#subsessions)). One started or resumed
+after that success report keeps the parent in **Waiting for 1 subsession**,
+not Finished: review, until it ends. A subsession that reported success stays open until its
 parent or a person ends it; after 48 hours without use its sandbox is
 released like any session's, and its parent's mail starts a new one
 ([Idle release](failure-handling.md#idle-release)). A

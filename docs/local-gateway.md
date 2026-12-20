@@ -975,14 +975,12 @@ clears, or, while an end or release waits after a failed boot or sandbox removal
 failure, with `retry_at`, when the end tries again (RFC 3339),
 `released_at`, when an open session lost
 its sandbox, `ended_before`, the status a resume reopened the session
-from, until a start succeeds, `released_for`, `disk` from the start of a
-removal at the session's disk limit, while the state is `releasing` and
-then `none`, with the size reached and the limit in `error` once it is
-`none` (such as `33.1 GB of 32.0 GB`), and `disk`, the sandbox's size at the server's last measure,
+from, until a start succeeds, and `disk`, the sandbox's size at the server's last measure,
 absent while it starts or has none: `bytes`, `limit_bytes` (absent with no
-limit), `allowance_bytes`, the size it started at over the limit and may
-keep, `parts` (`root`, `data`, `cache`, `state`, `checkouts`, `memory` and
-`base`, each absent when zero; `bytes` leaves out `base`) and `measured_at` (RFC 3339)
+limit), `allowance_bytes`, the size a VM sandbox started at over the limit and may
+keep, `bound_bytes`, the size at which a VM's writes fail, the limit or
+`allowance_bytes` plus 64 MiB (both absent with no limit and while the sandbox's writes do not fail: in a container, or a VM whose guest holds no limit), `parts` (`root`, `data`, `cache`, `state`, `checkouts`, `memory` and
+`base`, each absent when zero; `bytes` leaves out `memory` and `base`) and `measured_at` (RFC 3339)
 ([Disk limit per session](failure-handling.md#disk-limit-per-session)). A session this server holds no record of,
 such as an ended one whose end is done, reads `none`.
 
@@ -1833,11 +1831,7 @@ harness, reason, since}` plus what answering it needs. A
 [stalled](failure-handling.md#stalled) session's item is a `needs-input` one
 that also carries `stalled`, the rule's name (`owed-wake`,
 `ready-not-queued` or `message-behind-turn`); its reason starts `Stalled: `
-and its `since` is when the server found the rule to hold. A session whose
-sandbox was removed at its
-[disk limit](failure-handling.md#disk-limit-per-session) is a `needs-input`
-item with `released_for` `disk` and the reason `Sandbox removed at its disk
-limit: <size> of <limit>`; only `run.resume` answers it. `kind` is one of
+and its `since` is when the server found the rule to hold. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
 `conversation`, `disconnected`,
 `blocked`, `needs-input`, `ready`, `failed`, `ended`, `checkout-kept`,

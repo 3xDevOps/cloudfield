@@ -31,20 +31,18 @@ func TestTheWireNamesAnEndAndAKeptCheckout(t *testing.T) {
 	}
 }
 
-// A measured sandbox carries its size, its limit and its non-empty parts; one
-// removed at its limit says so, and a server with no limit leaves it out.
-func TestTheWireCarriesASandboxSizeAndADiskRelease(t *testing.T) {
-	released := "2026-12-12T10:00:00Z"
+// A measured sandbox carries its size, its limit, the bound its writes fail
+// at and its non-empty parts, and a server with no limit leaves them out.
+func TestTheWireCarriesASandboxSize(t *testing.T) {
+	measured := "2026-12-12T10:00:00Z"
 	for _, c := range []struct {
 		value RunSandbox
 		want  string
 	}{
-		{RunSandbox{State: SandboxAwake, Disk: &RunDisk{Bytes: 30, LimitBytes: 32, AllowanceBytes: 31, Parts: RunDiskParts{Data: 20, Checkouts: 10}, MeasuredAt: released}},
-			`{"state":"awake","disk":{"bytes":30,"limit_bytes":32,"allowance_bytes":31,"parts":{"data":20,"checkouts":10},"measured_at":"2026-12-12T10:00:00Z"}}`},
-		{RunSandbox{State: SandboxAsleep, Disk: &RunDisk{Bytes: 5, Parts: RunDiskParts{Root: 4, Memory: 1}, MeasuredAt: released}},
-			`{"state":"asleep","disk":{"bytes":5,"parts":{"root":4,"memory":1},"measured_at":"2026-12-12T10:00:00Z"}}`},
-		{RunSandbox{State: SandboxNone, Error: "full", ReleasedAt: &released, ReleasedFor: ReleasedForDisk},
-			`{"state":"none","error":"full","released_at":"2026-12-12T10:00:00Z","released_for":"disk"}`},
+		{RunSandbox{State: SandboxAwake, Disk: &RunDisk{Bytes: 30, LimitBytes: 32, AllowanceBytes: 31, BoundBytes: 33, Parts: RunDiskParts{Data: 20, Checkouts: 10}, MeasuredAt: measured}},
+			`{"state":"awake","disk":{"bytes":30,"limit_bytes":32,"allowance_bytes":31,"bound_bytes":33,"parts":{"data":20,"checkouts":10},"measured_at":"2026-12-12T10:00:00Z"}}`},
+		{RunSandbox{State: SandboxAsleep, Disk: &RunDisk{Bytes: 4, Parts: RunDiskParts{Root: 4, Memory: 1}, MeasuredAt: measured}},
+			`{"state":"asleep","disk":{"bytes":4,"parts":{"root":4,"memory":1},"measured_at":"2026-12-12T10:00:00Z"}}`},
 	} {
 		raw, err := json.Marshal(c.value)
 		if err != nil {

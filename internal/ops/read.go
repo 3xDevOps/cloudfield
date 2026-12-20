@@ -184,7 +184,11 @@ type runRow struct {
 	LaunchedByID string `json:"launched_by_id,omitempty"`
 	// WaitingUntil holds the specs of the session's pending wait conditions.
 	WaitingUntil []string `json:"waiting_until,omitempty"`
-	Untrusted    *runText `json:"untrusted,omitempty"`
+	// OpenSubsessions and Waiting are set while the session's reported
+	// success waits for its open subsessions before Finished: review.
+	OpenSubsessions int      `json:"open_subsessions,omitempty"`
+	Waiting         string   `json:"waiting,omitempty"`
+	Untrusted       *runText `json:"untrusted,omitempty"`
 }
 
 type runText struct {
@@ -213,6 +217,14 @@ func rowOf(r protocol.Run, l links, workspaces map[string]string) runRow {
 	for _, w := range r.WaitConditions {
 		if w.State == protocol.WaitPending {
 			row.WaitingUntil = append(row.WaitingUntil, w.Spec)
+		}
+	}
+	reported := domain.Run{Status: domain.RunStatus(r.Status), Activity: domain.RunActivity(r.Activity), Review: domain.RunReview(r.Review),
+		OpenSubsessions: r.OpenSubsessions, ParentRunID: domain.RunID(r.ParentRunID), Detached: r.Detached}
+	if reported.WaitsForSubsessions(false) {
+		row.OpenSubsessions, row.Waiting = r.OpenSubsessions, "Reported success; waiting for 1 open subsession before Finished: review"
+		if r.OpenSubsessions > 1 {
+			row.Waiting = fmt.Sprintf("Reported success; waiting for %d open subsessions before Finished: review", r.OpenSubsessions)
 		}
 	}
 	return row
@@ -295,7 +307,7 @@ func listRuns(ctx context.Context, c calls, in connectorListRunsInput) (string, 
 		// A session's own row is its priority need; its questions only
 		// stand for it when it has none.
 		if _, set := waiting[it.RunID]; it.Kind != protocol.AttentionKindReady && (it.Kind != protocol.AttentionKindAsk || !set) {
-			waiting[it.RunID] = attentionLabel(it)
+			waiting[it.RunID] = attentionLabel(it.Kind)
 		}
 	}
 	people, err := memberNames(ctx, c)
@@ -529,19 +541,14 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 		}
 	}
 	if sb := r.Sandbox; sb != nil && (sb.State == protocol.SandboxNone || sb.State == protocol.SandboxStarting || sb.State == protocol.SandboxEnding || sb.State == protocol.SandboxReleasing) {
-		out["sandbox"] = map[string]any{"state": sb.State, "step": sb.Step, "released_at": sb.ReleasedAt, "released_for": sb.ReleasedFor}
+		out["sandbox"] = map[string]any{"state": sb.State, "step": sb.Step, "released_at": sb.ReleasedAt}
 		switch {
 		case sb.State == protocol.SandboxStarting:
 			summary += fmt.Sprintf(" Its sandbox is starting (%s).", sb.Step)
 		case sb.State == protocol.SandboxEnding:
 			summary += fmt.Sprintf(" Cloudfield is saving its work and removing its sandbox (%s).", sb.Step)
-		case sb.State == protocol.SandboxReleasing && sb.ReleasedFor == protocol.ReleasedForDisk:
-			summary += fmt.Sprintf(" Cloudfield is saving its work and removing its sandbox at its disk limit (%s); the session stays open, messages wait, and none starts until a person resumes it, as aether_resume_session does.", sb.Step)
 		case sb.State == protocol.SandboxReleasing:
 			summary += fmt.Sprintf(" Cloudfield is saving its work and removing its sandbox (%s); the session stays open, and aether_resume_session or a message starts a new sandbox.", sb.Step)
-		case sb.ReleasedFor == protocol.ReleasedForDisk:
-			untrusted["sandbox_error"] = clip(sb.Error, maxReport)
-			summary += " It has no sandbox: Cloudfield saved its work and removed it at its disk limit (untrusted.sandbox_error); messages wait, and none starts until a person resumes it, as aether_resume_session does."
 		case sb.Error != "":
 			untrusted["sandbox_error"] = clip(sb.Error, maxReport)
 			summary += " It has no sandbox: the last start failed (untrusted.sandbox_error), and none starts until a person resumes it, as aether_resume_session does."
@@ -555,12 +562,14 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 		summary += " Its sandbox takes " + protocol.DiskSize(d.Bytes) + " of disk"
 		switch {
 		case d.LimitBytes == 0:
+		case d.BoundBytes == 0:
+			summary += fmt.Sprintf(", of a %s limit", protocol.DiskSize(d.LimitBytes))
+		case d.Bytes >= d.BoundBytes:
+			summary += fmt.Sprintf(", at its %s disk limit: writes in it fail with \"No space left on device\" until files are deleted; the session keeps running", protocol.DiskSize(d.BoundBytes))
 		case d.AllowanceBytes > 0:
-			summary += fmt.Sprintf(", over its %s limit: it started over it, so Cloudfield saves its work and removes the sandbox only if it grows past %s", protocol.DiskSize(d.LimitBytes), protocol.DiskSize(d.AllowanceBytes))
-		case d.Bytes >= d.LimitBytes && sb.State != protocol.SandboxEnding && sb.State != protocol.SandboxReleasing:
-			summary += fmt.Sprintf(", over its %s limit: Cloudfield saves its work and removes the sandbox when the session next sleeps or once it grows", protocol.DiskSize(d.LimitBytes))
+			summary += fmt.Sprintf(", over its %s limit: it started at %s, which it may keep, and writes fail once it grows past %s", protocol.DiskSize(d.LimitBytes), protocol.DiskSize(d.AllowanceBytes), protocol.DiskSize(d.BoundBytes))
 		default:
-			summary += fmt.Sprintf(", of a %s limit at which Cloudfield saves its work and removes the sandbox", protocol.DiskSize(d.LimitBytes))
+			summary += fmt.Sprintf(", of a %s limit at which writes in it fail", protocol.DiskSize(d.LimitBytes))
 		}
 		summary += "."
 	}
@@ -582,6 +591,9 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	}
 	if len(row.WaitingUntil) > 0 {
 		summary += " Waiting until " + strings.Join(row.WaitingUntil, " or ") + "."
+	}
+	if row.Waiting != "" {
+		summary += " " + row.Waiting + "."
 	}
 	switch {
 	case r.ConversationError == "":
@@ -610,7 +622,7 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 				}
 				out["needs_you"] = row
 			}
-			summary += " " + attentionLabel(it) + "."
+			summary += " " + attentionLabel(it.Kind) + "."
 		}
 	}
 	if len(questions) > 0 {

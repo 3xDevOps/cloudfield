@@ -312,11 +312,7 @@ func printRunView(w io.Writer, v runView, controller string) error {
 	}
 	switch s := v.Sandbox; {
 	case ending(s):
-		state := s.State
-		if s.ReleasedFor == protocol.ReleasedForDisk {
-			state += " at its disk limit"
-		}
-		_, _ = fmt.Fprintf(tw, "sandbox\t%s: %s\n", state, s.Step)
+		_, _ = fmt.Fprintf(tw, "sandbox\t%s: %s\n", s.State, s.Step)
 		if s.Error != "" {
 			failed := "end failed"
 			if s.State == protocol.SandboxReleasing {
@@ -346,11 +342,7 @@ func printRunView(w io.Writer, v runView, controller string) error {
 		}
 		_, _ = fmt.Fprintf(tw, "sandbox\t%s\n", line)
 	}
-	switch s := v.Sandbox; {
-	case s == nil:
-	case s.ReleasedFor == protocol.ReleasedForDisk && !ending(s):
-		_, _ = fmt.Fprintf(tw, "removed\tat its disk limit: %s\n", printable(s.Error))
-	case s.Error != "" && !ending(s):
+	if s := v.Sandbox; s != nil && s.Error != "" && !ending(s) {
 		_, _ = fmt.Fprintf(tw, "start failed\t%s\n", printable(s.Error))
 	}
 	if s := v.Sandbox; s != nil && s.Disk != nil {
@@ -433,10 +425,10 @@ func diskWords(s *protocol.RunSandbox) string {
 	switch {
 	case d.LimitBytes == 0:
 		line += ", no limit"
+	case d.BoundBytes > 0 && d.Bytes >= d.BoundBytes:
+		line += fmt.Sprintf(" of a %s limit; at its limit, so writes in it fail until files are deleted", protocol.DiskSize(d.LimitBytes))
 	case d.AllowanceBytes > 0:
-		line += fmt.Sprintf(" of a %s limit; it started over it, so it is removed only if it grows past %s", protocol.DiskSize(d.LimitBytes), protocol.DiskSize(d.AllowanceBytes))
-	case d.Bytes >= d.LimitBytes && !ending(s):
-		line += fmt.Sprintf(" of a %s limit; over it, so it is removed when it next sleeps or grows", protocol.DiskSize(d.LimitBytes))
+		line += fmt.Sprintf(" of a %s limit; it started over it, at %s, which it may keep, and writes fail once it grows", protocol.DiskSize(d.LimitBytes), protocol.DiskSize(d.AllowanceBytes))
 	default:
 		line += fmt.Sprintf(" of a %s limit", protocol.DiskSize(d.LimitBytes))
 	}
@@ -594,7 +586,7 @@ func domainRun(r protocol.Run) *domain.Run {
 	return &domain.Run{
 		Status: domain.RunStatus(r.Status), Activity: domain.RunActivity(r.Activity), Reason: r.Reason,
 		OutcomeUnseen: r.OutcomeUnseen, Review: domain.RunReview(r.Review),
-		ParentRunID: domain.RunID(r.ParentRunID), Detached: r.Detached,
+		ParentRunID: domain.RunID(r.ParentRunID), Detached: r.Detached, OpenSubsessions: r.OpenSubsessions,
 	}
 }
 
@@ -724,11 +716,17 @@ const agentNotRunning = "Agent not running"
 
 // displayStatus is the dashboard's label for a live run's state, else for
 // its status. A reported success awaiting review (domain.Run.AwaitsReview)
-// is Finished: review, live or completed; a subsession's, which is for its
-// parent agent only, is Finished: reported to its parent. A live Standard
-// run whose terminal runs a shell is Agent not running.
+// is Finished: review, live or completed, once no subsession of it is
+// open; a subsession's, which is for its parent agent only, is Finished:
+// reported to its parent. A live Standard run whose terminal runs a shell
+// is Agent not running.
 func displayStatus(r protocol.Run) string {
 	switch run := domainRun(r); {
+	case run.WaitsForSubsessions(false):
+		if run.OpenSubsessions == 1 {
+			return "Waiting for 1 subsession"
+		}
+		return fmt.Sprintf("Waiting for %d subsessions", run.OpenSubsessions)
 	case run.AwaitsReview(false):
 		return "Finished: review"
 	case run.OutcomeHeld() && (run.Review == domain.ReviewReady || run.Review == domain.ReviewLater):

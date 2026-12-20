@@ -44,6 +44,13 @@ service Guest {
   // cache volume, as the helper's own trim does down to half the volume,
   // until the volume holds keep_bytes or no entry older than 2 hours is left.
   rpc TrimCache(TrimCacheRequest) returns (TrimCacheReply);
+  // DiskBudget gives the session its disk limit and the bytes the host
+  // measured its disks hold. Until the next call, for at most 30 seconds,
+  // the helper keeps the writes to the root, data and cache disks within
+  // what is left of the limit, and to each checkout disk within that plus
+  // 512 MiB, so a write past it fails with "No space left on device". A
+  // limit of 0 lifts it. It fails when a disk could not be held or let go.
+  rpc DiskBudget(DiskBudgetRequest) returns (DiskBudgetReply);
   // Browser starts, pauses, resumes or stops the development browser's
   // companion, which runs from the disk with serial "browser" in a root,
   // cgroup and IPC namespace of its own.
@@ -316,6 +323,13 @@ message TrimCacheRequest {
 }
 
 message TrimCacheReply {}
+
+message DiskBudgetRequest {
+  int64 limit_bytes = 1;
+  int64 used_bytes = 2;
+}
+
+message DiskBudgetReply {}
 
 message BrowserRequest {
   enum Action {

@@ -955,12 +955,6 @@ func acted(ctx context.Context, read Call, l links, id, did string) (string, any
 	case r.Sandbox.State == protocol.SandboxEnding:
 		out["sandbox"] = r.Sandbox.State
 		sandbox = "; Cloudfield is saving its work and removing its sandbox, and aether_get_session says when that is done"
-	case r.Sandbox.State == protocol.SandboxReleasing && r.Sandbox.ReleasedFor == protocol.ReleasedForDisk && did == "Resumed":
-		out["sandbox"] = r.Sandbox.State
-		sandbox = "; Cloudfield is saving its work and removing its sandbox at its disk limit, and a new one starts once that is done"
-	case r.Sandbox.ReleasedFor == protocol.ReleasedForDisk:
-		out["sandbox"] = r.Sandbox.State
-		sandbox = "; its sandbox reached its disk limit and is removed, so messages wait and none starts until a person resumes it, as aether_resume_session does"
 	case r.Sandbox.State == protocol.SandboxReleasing:
 		out["sandbox"] = r.Sandbox.State
 		sandbox = "; Cloudfield is saving its work and removing its sandbox, and a new one starts once that is done"

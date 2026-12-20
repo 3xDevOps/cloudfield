@@ -10,9 +10,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -153,20 +157,16 @@ func kvmPublished(t *testing.T, e *testEnv, run *domain.Run, head string) {
 	}
 }
 
-// kvmHelperPair launches an Isolated Enhanced session in a real VM and,
-// through the scheduler's own placement and start, a subsession beside it.
-// It returns once the subsession's first turn ended, which its agent's
-// keeper, reached through the guest's call for a helper's socket, carried.
-// The scheduler has the git engine and the egress proxy a server gives it:
-// the guest runs helpers only beside a session whose checkout is on a disk
-// of its own, and an Isolated session starts with egress control. The
-// names of the tests are short because each is part of the path of a socket in the test's directory.
-func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *domain.Run, cid, hid runtime.ID) {
+// kvmGitEnv is kvmEnhancedEnv with the git engine a server gives the
+// scheduler, whose checkouts are VM disks of their own, an image with git,
+// and a workspace repository of one commit.
+func kvmGitEnv(t *testing.T, vmMutate func(*vm.Config), mutate func(*Config)) (*testEnv, *vm.Runtime) {
 	t.Helper()
 	repos, disks := t.TempDir(), &kvmCheckouts{}
 	var images gitengine.VMDisks
-	e, vms = kvmEnhancedEnv(t, func(c *vm.Config) {
-		c.Helpers, c.CheckoutDisks, images = true, disks, c.Images.(gitengine.VMDisks)
+	e, vms := kvmEnhancedEnv(t, func(c *vm.Config) {
+		c.CheckoutDisks, images = disks, c.Images.(gitengine.VMDisks)
+		vmMutate(c)
 	}, func(cfg *Config) {
 		git, err := gitengine.New(gitengine.Config{
 			ReposDir: repos, CheckoutsDir: t.TempDir(), Bus: cfg.Bus,
@@ -177,16 +177,11 @@ func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *do
 		}
 		t.Cleanup(func() { _ = git.Close() })
 		disks.Engine, cfg.Git, cfg.StandardImage = git, git, kvmHelperImage
-		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = kvmHelperVMs{cfg.Runtime.(*vm.Runtime)}, true, 4
-		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
 		// TestMain keeps the tests off the host's procfs, which the boot
 		// for an end reads for the host's memory.
 		cfg.hostMemory = func() (total, available uint64, err error) { return 32 << 30, 24 << 30, nil }
-		proxy := egress.New(cfg.Runtime.(*vm.Runtime), cfg.Store.(storetest.Unscoped).WithSpares(), cfg.Bus)
-		t.Cleanup(func() { _ = proxy.Close() })
-		cfg.Egress = proxy
+		mutate(cfg)
 	})
-	e.sched.UseCoordination(answeringCoordinator{&fakeCoordinator{root: t.TempDir()}, t}, t.TempDir(), false)
 	seed := t.TempDir()
 	kvmHostGit(t, seed, "init", "--quiet", "--initial-branch=main")
 	if err := os.WriteFile(filepath.Join(seed, "README"), []byte("seed\n"), 0o644); err != nil {
@@ -199,6 +194,27 @@ func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *do
 	e.base.mu.Lock()
 	e.base.result.Commit = kvmHostGit(t, repo, "rev-parse", "main")
 	e.base.mu.Unlock()
+	return e, vms
+}
+
+// kvmHelperPair launches an Isolated Enhanced session in a real VM and,
+// through the scheduler's own placement and start, a subsession beside it.
+// It returns once the subsession's first turn ended, which its agent's
+// keeper, reached through the guest's call for a helper's socket, carried.
+// The scheduler has the git engine and the egress proxy a server gives it:
+// the guest runs helpers only beside a session whose checkout is on a disk
+// of its own, and an Isolated session starts with egress control. The
+// names of the tests are short because each is part of the path of a socket in the test's directory.
+func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *domain.Run, cid, hid runtime.ID) {
+	t.Helper()
+	e, vms = kvmGitEnv(t, func(c *vm.Config) { c.Helpers = true }, func(cfg *Config) {
+		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = kvmHelperVMs{cfg.Runtime.(*vm.Runtime)}, true, 4
+		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
+		proxy := egress.New(cfg.Runtime.(*vm.Runtime), cfg.Store.(storetest.Unscoped).WithSpares(), cfg.Bus)
+		t.Cleanup(func() { _ = proxy.Close() })
+		cfg.Egress = proxy
+	})
+	e.sched.UseCoordination(answeringCoordinator{&fakeCoordinator{root: t.TempDir()}, t}, t.TempDir(), false)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	isolated := domain.LaunchOptions{Permission: domain.PermissionIsolated}
@@ -783,5 +799,141 @@ func TestKVMHelperRestartVMKilled(t *testing.T) {
 	kvmPublished(t, e, child, slot.Head)
 	if _, err := vms.Inspect(t.Context(), cid); !errors.Is(err, runtime.ErrNotFound) {
 		t.Errorf("the session's VM after its end: %v, want it gone", err)
+	}
+}
+
+// TestKVMHelperPause pauses one of two subsessions beside a session in its
+// real VM. Each of the three runs a process that writes the VM's clock to
+// a file of its own ten times a second, so what ran in a stretch of time
+// is read afterwards: nothing can be read in a paused subsession. Over a
+// stretch inside the pause the paused one wrote nothing while the other
+// two went on, and the same holds after the session itself was paused and
+// resumed. No process starts in the paused one. After its resume it goes
+// on and answers a prompt, and its end, made while it is paused again,
+// saves what its tree held uncommitted.
+func TestKVMHelperPause(t *testing.T) {
+	e, vms, parent, child, cid, hid := kvmHelperPair(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	other, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP,
+		domain.LaunchOptions{Permission: domain.PermissionIsolated, HelperHost: parent.ID})
+	if err != nil {
+		t.Fatalf("launch the second subsession: %v", err)
+	}
+	waitItems(t, e.sched, other.ID, "the second subsession's turn", turnEnded("end_turn", 1))
+	sc, err := e.sched.readSidecar(other.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oid := runtime.ID(sc.ContainerID)
+	if slot := kvmSlot(t, e, other.ID); slot.State != store.HelperPlaced {
+		t.Fatalf("the second subsession's slot = %+v, want placed", slot)
+	}
+	const ticking = `nohup bash -c 'while :; do date +%s >> /tmp/pause-ticks; sleep 0.1; done' >/dev/null 2>&1 &`
+	for _, id := range []runtime.ID{cid, hid, oid} {
+		kvmSh(t, vms, id, "/", ticking)
+	}
+	number := func(id runtime.ID, script string) int {
+		t.Helper()
+		n, convErr := strconv.Atoi(kvmSh(t, vms, id, "/", script))
+		if convErr != nil {
+			t.Fatal(convErr)
+		}
+		return n
+	}
+	// stretch is four seconds of the VM's clock, read in the session, and
+	// ticked counts the ticks a process wrote in the whole seconds strictly
+	// inside one: three, which is thirty ticks of a process that runs.
+	stretch := func() [2]int {
+		t.Helper()
+		from := number(cid, "date +%s")
+		time.Sleep(4 * time.Second)
+		return [2]int{from, number(cid, "date +%s")}
+	}
+	ticked := func(id runtime.ID, in [2]int) int {
+		t.Helper()
+		return number(id, "n=0; while read -r s; do if (( s > "+strconv.Itoa(in[0])+" && s < "+strconv.Itoa(in[1])+" )); then n=$((n+1)); fi; done < /tmp/pause-ticks; echo $n")
+	}
+	for _, id := range []runtime.ID{cid, hid, oid} {
+		waitFor(t, "the process in "+string(id)+" to tick", func() bool {
+			return number(id, "if [ -f /tmp/pause-ticks ]; then wc -l < /tmp/pause-ticks; else echo 0; fi") > 0
+		})
+	}
+
+	if err = e.sched.Pause(ctx, child.ID, e.member.ID); err != nil {
+		t.Fatalf("pause the subsession: %v", err)
+	}
+	if !e.sched.Paused(child.ID) || e.sched.Paused(parent.ID) || e.sched.Paused(other.ID) {
+		t.Fatalf("paused: subsession %v, session %v, second subsession %v; want the first alone",
+			e.sched.Paused(child.ID), e.sched.Paused(parent.ID), e.sched.Paused(other.ID))
+	}
+	if code, _, _, execErr := vms.Exec(ctx, hid, []string{"/bin/true"}, "/"); status.Code(execErr) != codes.FailedPrecondition {
+		t.Fatalf("a process in the paused subsession: exit %d, %v; want the guest to refuse it as one that takes no process", code, execErr)
+	}
+	paused := stretch()
+
+	// The session's own pause and resume leave the subsession as its pause
+	// had it.
+	if err = e.sched.Pause(ctx, parent.ID, e.member.ID); err != nil {
+		t.Fatalf("pause the session: %v", err)
+	}
+	if err = e.sched.Resume(ctx, parent.ID, e.member.ID); err != nil {
+		t.Fatalf("resume the session: %v", err)
+	}
+	if !e.sched.Paused(child.ID) || e.sched.Paused(parent.ID) {
+		t.Fatalf("after the session's resume: subsession paused %v, session paused %v; want the subsession alone", e.sched.Paused(child.ID), e.sched.Paused(parent.ID))
+	}
+	after := stretch()
+
+	if err = e.sched.Resume(ctx, child.ID, e.member.ID); err != nil {
+		t.Fatalf("resume the subsession: %v", err)
+	}
+	if e.sched.Paused(child.ID) {
+		t.Fatal("the resumed subsession reads paused")
+	}
+	for what, in := range map[string][2]int{"the subsession's pause": paused, "the session's pause and resume": after} {
+		if held := ticked(hid, in); held != 0 {
+			t.Errorf("in three seconds after %s the paused subsession's process ticked %d times, want none", what, held)
+		}
+		if s, o := ticked(cid, in), ticked(oid, in); s < 10 || o < 10 {
+			t.Errorf("in three seconds after %s the session's process ticked %d times and the second subsession's %d, want both to run on", what, s, o)
+		}
+	}
+	const lines = "wc -l < /tmp/pause-ticks"
+	resumed := number(hid, lines)
+	time.Sleep(2 * time.Second)
+	if made := number(hid, lines) - resumed; made < 5 {
+		t.Fatalf("the resumed subsession's process ticked %d times in two seconds, want it to go on", made)
+	}
+	if _, err = e.sched.Inject(ctx, child.ID, e.member.ID, domain.AgentPrompt{Text: "after the pause"}, false, nil); err != nil {
+		t.Fatalf("a prompt after the resume: %v", err)
+	}
+	waitItems(t, e.sched, child.ID, "the turn after the resume", turnEnded("end_turn", 2))
+
+	// A paused subsession ends: its end thaws it for the commit of what its
+	// tree holds.
+	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > kept-through-the-pause")
+	if err = e.sched.Pause(ctx, child.ID, e.member.ID); err != nil {
+		t.Fatalf("pause the subsession again: %v", err)
+	}
+	for _, run := range []domain.RunID{child.ID, other.ID} {
+		// A Kill may answer before the end is through, and the run reads
+		// ended only after its branch is published.
+		if err = e.sched.Kill(ctx, run, e.member.ID); err != nil {
+			t.Fatalf("end subsession %s: %v", run, err)
+		}
+		waitFor(t, "subsession "+string(run)+" to read ended", func() bool {
+			e.sched.drainOne(ctx)
+			got, getErr := e.db.GetRun(ctx, run)
+			return getErr == nil && got.Status.Terminal()
+		})
+	}
+	slot := kvmSlot(t, e, child.ID)
+	if slot.State != store.HelperRemoved || slot.Head == "" {
+		t.Fatalf("slot of the subsession that ended paused = %+v, want removed with the commit its park left", slot)
+	}
+	kvmPublished(t, e, child, slot.Head)
+	if made := kvmSh(t, vms, cid, e.cfg.WorktreeMount, "git -c safe.directory='*' show "+slot.Head+":kept-through-the-pause"); made != "made" {
+		t.Errorf("the commit of the subsession that ended paused holds %q for the file its tree held, want it as written", made)
 	}
 }

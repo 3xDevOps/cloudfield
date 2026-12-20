@@ -272,20 +272,15 @@ func (s *Server) noSandbox(run domain.RunID) bool {
 // startSandbox starts the build of a sandbox for run, which has none, for a
 // call of member that does not wait for it, and returns why none starts:
 // empty once one is starting. Only a resume starts one for a paused
-// session, after a start that failed, or at the disk limit. During any
-// other release the scheduler records the start, and the build begins once
-// the release is done.
+// session, or after a start that failed. During a release the scheduler
+// records the start, and the build begins once the release is done.
 func (s *Server) startSandbox(run domain.RunID, member domain.MemberID) string {
 	switch sandbox := s.cfg.Runs.Sandbox(run); {
 	case sandbox.State == protocol.SandboxStarting:
 		return ""
-	case sandbox.State == protocol.SandboxReleasing && sandbox.ReleasedFor == protocol.ReleasedForDisk:
-		return "the session's sandbox is being removed at its disk limit; only a person's Resume starts a new one"
 	case sandbox.State == protocol.SandboxReleasing:
 	case s.cfg.Runs.Paused(run):
 		return "the session is paused; resume it to start its sandbox"
-	case sandbox.ReleasedFor == protocol.ReleasedForDisk:
-		return "the session's sandbox was removed at its disk limit (" + sandbox.Error + "); only a person's Resume starts a new one"
 	case sandbox.Error != "":
 		return "the session's sandbox did not start; resume the session to try again: " + sandbox.Error
 	}

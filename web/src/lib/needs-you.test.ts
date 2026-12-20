@@ -69,6 +69,7 @@ describe("an open session's diff a refusal stopped", () => {
   it.each([
     ['a failure its owner saw', { status: 'needs-attention', state: 'failed', outcome_unseen: false }],
     ['a success its owner reviewed', { status: 'needs-attention', state: 'finished', review: 'accepted' }],
+    ['a success that waits for its open subsession', { status: 'needs-attention', state: 'finished', review: 'ready', open_subsessions: 1 }],
   ] satisfies [string, Partial<Run>][])('is listed beside %s', (_, over) => {
     expect(needsYou(refused(over), stateContext())?.id).toBe('checkout-refused')
   })

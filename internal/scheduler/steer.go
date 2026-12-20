@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
@@ -806,10 +807,12 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 	if refused != nil {
 		return refused
 	}
-	if err := entry.lockLifecycle(ctx); err != nil {
-		return err
+	caller := ctx
+	ctx, unlock, lockErr := s.lockBeside(ctx, entry)
+	if lockErr != nil {
+		return lockErr
 	}
-	defer entry.lifecycleMu.Unlock()
+	defer unlock()
 	s.mu.Lock()
 	// With no sandbox to freeze, the pause is the record's alone.
 	if s.runs[run] == entry && entry.gone && entry.starting == nil && !entry.status.Terminal() && !entry.finalizing {
@@ -827,7 +830,7 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 		if err != nil {
 			return fmt.Errorf("record the pause: %w", err)
 		}
-		s.publishTimeline(ctx, workspace, run, actor, events.TimelinePause, "")
+		s.publishTimeline(caller, workspace, run, actor, events.TimelinePause, "")
 		return nil
 	}
 	if s.runs[run] != entry || entry.containerID == "" ||
@@ -838,6 +841,10 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 	if !entry.asleepSince.IsZero() {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: session is asleep and its container is already stopped", ErrInvalidTransition)
+	}
+	if err := s.hostPausedLocked(entry); err != nil {
+		s.mu.Unlock()
+		return err
 	}
 	if entry.paused {
 		s.mu.Unlock()
@@ -872,7 +879,7 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 	entry.personPaused, entry.pauseNote, entry.pausing = actor != "", "", false
 	s.mu.Unlock()
 	s.setPaused(entry, true)
-	s.publishTimeline(ctx, workspace, run, actor, events.TimelinePause, "")
+	s.publishTimeline(caller, workspace, run, actor, events.TimelinePause, "")
 	return nil
 }
 
@@ -919,11 +926,14 @@ func (s *Scheduler) confirmPauses(ctx context.Context) {
 func (s *Scheduler) confirmPause(ctx context.Context, entry *supervised) error {
 	s.mu.Lock()
 	cid, unproved := entry.containerID, s.runs[entry.runID] == entry && entry.pausing
+	// The runtime answers for the VM a helper runs in, not for the helper,
+	// and a freeze of one that is frozen changes nothing.
+	helper := entry.helper != nil
 	s.mu.Unlock()
 	if !unproved {
 		return nil
 	}
-	if info, err := s.cfg.Runtime.Inspect(ctx, cid); err != nil || !info.Paused {
+	if info, err := s.cfg.Runtime.Inspect(ctx, cid); helper || err != nil || !info.Paused {
 		if err = s.cfg.Runtime.Pause(ctx, cid); err != nil {
 			return err
 		}
@@ -1015,17 +1025,19 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 	if asleep {
 		return s.WakeRun(ctx, run, actor)
 	}
-	if err := entry.lockLifecycle(ctx); err != nil {
-		return err
+	caller := ctx
+	ctx, unlock, lockErr := s.lockBeside(ctx, entry)
+	if lockErr != nil {
+		return lockErr
 	}
 	s.mu.Lock()
 	// A sleep that held the lifecycle lock may have finished meanwhile.
 	if !entry.asleepSince.IsZero() {
 		s.mu.Unlock()
-		entry.lifecycleMu.Unlock()
+		unlock()
 		return s.WakeRun(ctx, run, actor)
 	}
-	defer entry.lifecycleMu.Unlock()
+	defer unlock()
 	if held := s.heldForLocked(ctx, run); held != nil {
 		s.mu.Unlock()
 		return held
@@ -1034,6 +1046,10 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 		entry.status.Terminal() || entry.destroyPending || entry.finalizing {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: retained or terminal sessions must use Relaunch", ErrInvalidTransition)
+	}
+	if err := s.hostPausedLocked(entry); err != nil {
+		s.mu.Unlock()
+		return err
 	}
 	if !entry.paused {
 		s.mu.Unlock()
@@ -1085,6 +1101,16 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 	entry.resuming = acp
 	s.mu.Unlock()
 	s.setPaused(entry, false)
+	// The limit of the steps to here does not cut short what records and
+	// tells of a resume that is done.
+	ctx = caller
+	s.mu.Lock()
+	if strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) {
+		if err := s.endServerReasonLocked(ctx, entry); err != nil {
+			slog.Warn("scheduler: take a resumed session off its disk limit's reason", "run", run, "error", err)
+		}
+	}
+	s.mu.Unlock()
 	s.helperEndsDue(ctx, run)
 	terminalsErr := s.RecoverDevelopmentTerminals(ctx, run)
 	var packErr error
@@ -1118,7 +1144,7 @@ func (s *Scheduler) setPaused(entry *supervised, paused bool) {
 	if !paused {
 		entry.personPaused, entry.pausing = false, false
 		entry.quietFrom = time.Now().UTC()
-		entry.diskHeld = false
+		entry.diskHeld, entry.diskOverrunFrom = false, 0
 		// The resume retries the wake its mail is owed.
 		entry.parkedSince, entry.owedWake = entry.quietFrom, ""
 	}
@@ -1203,10 +1229,9 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 	// A shell takes no message, and none wakes the sandbox it runs in. A
 	// session with no sandbox keeps one for the agent its next sandbox
 	// starts; the sender's call starts that sandbox, not the message. A
-	// release starts one once it is done; at the disk limit only a Resume
-	// does.
+	// release starts one once it is done.
 	if live && (entry.gone || entry.shellLocked() || entry.releasingLocked()) {
-		if entry.releasingLocked() && !entry.end.Disk {
+		if entry.releasingLocked() {
 			if err := s.recordStartAfterLocked(entry, false); err != nil {
 				s.mu.Unlock()
 				return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)

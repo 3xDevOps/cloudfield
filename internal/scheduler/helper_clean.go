@@ -57,6 +57,9 @@ func (s *Scheduler) cleanHoldLocked(e *supervised, now time.Time) string {
 	switch {
 	case e.helper == nil || e.gone:
 		return "it has no tree beside a session"
+	case e.paused:
+		// A publish ends with a thaw, which would undo the pause.
+		return "it is paused"
 	case e.idleReportID == "" || !reportedIdleReason(e.idleReason):
 		return "it has not reported since its last turn"
 	case e.end != nil || !e.status.Live() || !e.launchMode.Interactive():
@@ -213,7 +216,7 @@ func (s *Scheduler) cleanHelper(ctx context.Context, entry, host *supervised, re
 		slog.Debug(helperKeptLog, "run", entry.runID, "reason", hold)
 		return
 	}
-	done, err := s.recordReleaseLocked(entry, endIntent{Reason: reason, LastUsed: entry.lastUsed}, s.runJob)
+	done, err := s.recordReleaseLocked(entry, endIntent{Reason: reason, LastUsed: entry.lastUsed})
 	if done == nil {
 		entry.lifecycleMu.Unlock()
 	}
