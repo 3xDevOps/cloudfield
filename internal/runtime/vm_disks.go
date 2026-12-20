@@ -27,7 +27,8 @@ func (p DiskParts) Total() int64 {
 }
 
 // Own is what the container's own writes take. It leaves out Memory, which
-// exists only while it sleeps and is bounded by its memory, and Base, which
+// is kept while it sleeps and while it runs again from it, and is bounded
+// by its memory, and Base, which
 // grows when another container or a kept disk lets go of it.
 func (p DiskParts) Own() int64 {
 	return p.Root + p.Data + p.Cache + p.State + p.Checkouts

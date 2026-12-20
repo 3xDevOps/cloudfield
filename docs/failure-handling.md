@@ -2872,7 +2872,8 @@ sudo journalctl -u aether-server | grep -E 'scheduler: ((timed|sandbox) release 
 A timed release gives its `rule`. Other releases give their `cause` as
 `requested`, `idle` or `low_disk` (the host needs space). The disk guard
 logs `action=notice` when it warns a session at 80% of its limit and
-`action=full` when the session reached it.
+`action=full` when the session reached it, and `action=pause` when it
+paused one far past it.
 
 Each release line gives the session ID in `run` and the time the successful
 attempt took in `duration_ms`. `kept=true` means the checkout stayed on
@@ -2901,16 +2902,21 @@ counted below, to `--run-disk` (default 32 GiB). In a session's virtual
 machine (VM), a write past the limit fails with `No space left on device`
 until files are deleted. Nothing is stopped, frozen, committed or removed:
 the session, its turn and its sandbox keep running, interactive and
-Background sessions alike. A session in a container is only warned. A
-negative `--run-disk` sets no limit; sandboxes are still measured and
+Background sessions alike. The limit is held by the session's own guest,
+so root in the VM can ignore it; a sandbox that does and keeps growing far
+past it is paused ([who can get past it](#who-can-get-past-the-limit)). A
+session in a container is only warned and has no disk bound at all:
+nothing stops it filling the server's disk, so do not run untrusted work
+in one. A negative `--run-disk` sets no limit; sandboxes are still measured and
 their sizes shown. Sizes and limits read in GB of 2^30 bytes with one
 decimal, such as `33.1 GB of 32.0 GB`.
 
 **What counts**, by the blocks each holds on the server. In a VM: the root
 disk, the data disk (`/tmp`, nested Docker, an Isolated home's writes, the
 swap file), the cache disk, the state disk and each checkout disk. Not
-counted: the saved memory of a sleeping VM, shown as a part, which the
-session cannot delete, so saving it never stops a VM for the limit; the
+counted: a VM's saved memory, kept while it sleeps and while a VM woken
+from it runs, shown as a part, which the session cannot delete, so saving
+it never stops a VM for the limit; the
 image a root disk starts from; the prepared disk a checkout
 disk was cut from, shown as `checkout base` while no other session uses it
 and it is not kept for the next launch; the member caches a cache disk
@@ -2960,8 +2966,9 @@ free is what is left of the limit:
   different disks can each take the same remaining bytes between two
   counts. A session can pass its limit by up to what was left times the
   number of its other disks, less the nearer it is to the limit. The limit
-  is a policy number, not a guard for the server: the server's own
-  low-disk guard keeps its disk from filling.
+  is a policy number, not a guard for the server: for VMs the server's own
+  low-disk guard pauses a session that fills its disk; for containers
+  nothing does.
 - Where the session's agent does not run as root, root in the session,
   such as a command run with `sudo` or nested Docker's daemon, can also
   write the share ext4 keeps for root, 5% of each disk. Where the agent
@@ -3044,6 +3051,26 @@ sessions <session-id>`; `aether_get_session`; and **Sessions by size** in
 Blocks two files share through a reflink count in each. A member cache
 replaced while a session runs stays on disk for that session alone,
 uncounted.
+
+### Who can get past the limit
+
+The session's guest holds the limit, so any process with root in the VM,
+in a session with root access or through nested Docker's daemon, can lift
+it altogether, not only use the root share. The server keeps a backstop:
+once a VM sandbox measures past its limit, or the size it may keep, by a
+quarter of that, at least 4 GiB, and has grown 64 MiB since it was first
+measured there, the server pauses the session and stops its VM, notes
+`Paused this session: its sandbox holds <size>, past its <limit> disk
+limit by more than <margin>, and was still growing. Writes should have
+failed at the limit, so something in the sandbox ignores it. Nothing was
+removed. Resume the session and delete files to bring it under the
+limit.`, and puts it in Needs you with the reason `disk limit: paused at
+<size>, ...`. Nothing is removed, and an end still saves its work. A
+person's **Resume** lets it run again; it is paused again once it grows
+another 64 MiB. So a VM sandbox that ignores its limit grows at most to
+its limit, plus that margin, plus 64 MiB or what it writes within one
+5-second measure, whichever is more. The server logs `scheduler: disk
+limit action` with `action=pause`. A container has no such bound.
 
 ## What stays after a session ends
 

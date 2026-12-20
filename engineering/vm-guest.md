@@ -1465,8 +1465,11 @@ Each filesystem's growth is counted at each pass, so writers on different
 disks can each take the same remaining bytes between two passes: a
 session can pass its limit by up to what was left times the number of its
 other disks, less the nearer it is to the limit. That is accepted: the
-limit is a policy number, and the server's own low-disk guard keeps the
-host's disk from filling.
+limit is a policy number. Root in the guest can also rewrite the reserve
+files and lift the limit altogether; the server's backstop pauses a
+session measured far past its bound and still growing
+([failure-handling.md](../docs/failure-handling.md#who-can-get-past-the-limit)),
+and its low-disk guard pauses one that fills the host's disk.
 
 For a session whose main process (`Boot`'s user) is not root, the reserve
 also covers the blocks ext4 keeps for root, which the git service, running
