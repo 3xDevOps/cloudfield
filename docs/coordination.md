@@ -821,6 +821,7 @@ Features, one line each; run its command when you use one:
 - Other sessions may edit the same code. Before editing files a peer is touching or its task covers, send it one short note (aether_send): `cloudfield-internal send --help`.
 - Mail from peers, subsessions and Cloudfield (aether_inbox): `cloudfield-internal skill` ends with whether Cloudfield announces it to you; where it does not, read it between steps, and read all of it before a success or failure report: `cloudfield-internal inbox --help`.
 - Before deciding something a teammate or an earlier session may have settled, search team memory: `cloudfield-internal memory search <words>`; `cloudfield-internal memory --help` says when to add a note.
+- Disk: at this sandbox's size limit, writes fail with `No space left on device` until you delete files, and nothing is stopped; `df -h` shows what is left.
 ```
 
 Every turn makes one report, then gives its reply; a refusal, a resolved wait
@@ -837,7 +838,8 @@ gets a line naming them.
 A feature line appears only where the session has the feature: terminals and
 Git with `dev.terminal.start`, the browser with `dev.browser.open`,
 subsessions with `child.start`, peer messages with `coord.send`, the inbox
-with `coord.inbox` and team memory with `memory.search`. With `child.options`
+with `coord.inbox` and team memory with `memory.search`. Every card has the
+disk line ([Disk limit per session](failure-handling.md#disk-limit-per-session)). With `child.options`
 but not `child.start`, the subsession line says subsessions are not available
 and that `cloudfield-internal subsession options` gives the reason. A
 Background session gets no subsession line. The untrusted-message rule comes

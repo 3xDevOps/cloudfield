@@ -134,6 +134,7 @@ const (
 	// AskOwnerLine is for a run mail wakes, the only runs coord.ask to
 	// owner serves.
 	AskOwnerLine = "Need your owner's decision? Ask with a default and keep working, never in prose (aether_ask to owner): `aether-internal ask --help`."
+	DiskLine     = "Disk: at this sandbox's size limit, writes fail with `No space left on device` until you delete files, and nothing is stopped; `df -h` shows what is left."
 	MemoryLine   = "Before deciding something a teammate or an earlier session may have settled, search team memory: `aether-internal memory search <words>`; `aether-internal memory --help` says when to add a note."
 )
 
@@ -354,7 +355,7 @@ func features(g Guide) []string {
 	if g.has(protocol.MethodMemorySearch) {
 		lines = append(lines, MemoryLine)
 	}
-	return lines
+	return append(lines, DiskLine)
 }
 
 // RoleCard is everything an Aether-hosted agent is told at start: who it
@@ -406,8 +407,6 @@ func RoleCard(g Guide) string {
 		write(UntrustedRule + "\n")
 	}
 	write(AbsolutePathRule + "\n")
-	if lines := features(g); len(lines) > 0 {
-		write("Features, one line each; run its command when you use one:\n- " + strings.Join(lines, "\n- ") + "\n")
-	}
+	write("Features, one line each; run its command when you use one:\n- " + strings.Join(features(g), "\n- ") + "\n")
 	return strings.TrimSuffix(b.String(), "\n")
 }
