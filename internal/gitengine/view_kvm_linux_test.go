@@ -576,13 +576,13 @@ func TestKVMGitViewRemovesACheckoutKeptElsewhere(t *testing.T) {
 }
 
 // TestKVMGitEngineInAView runs this package's other tests again with every
-// engine's view on.
+// engine's view on, in four processes at once: few of them call t.Parallel.
 func TestKVMGitEngineInAView(t *testing.T) {
-	args := []string{"-test.count=1", "-test.skip=^TestKVM"}
+	args := []string{"../../scripts/go-test-shards.sh", "4", os.Args[0], "-test.count=1", "-test.skip=^TestKVM"}
 	if deadline, ok := t.Deadline(); ok {
 		args = append(args, "-test.timeout="+time.Until(deadline).Truncate(time.Second).String())
 	}
-	cmd := exec.CommandContext(t.Context(), os.Args[0], args...)
+	cmd := exec.CommandContext(t.Context(), "sh", args...)
 	cmd.Env = append(os.Environ(), "AETHER_TEST_GIT_VIEW=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("this package's tests with the view on: %v\n%s", err, out)

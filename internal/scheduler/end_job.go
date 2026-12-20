@@ -323,6 +323,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	diskEnd := intent.Disk && !entry.launchMode.Interactive()
 	cid, asleep := entry.containerID, !entry.asleepSince.IsZero()
 	frozen := entry.paused || entry.exitObserved
+	exited, code, interactive := entry.exitObserved, entry.exitCode, entry.launchMode.Interactive()
 	spare, gone, conns, enhanced := entry.spare != nil, entry.gone, entry.conns, entry.acp
 	// A helper has no sandbox to freeze or look for: its session's VM is
 	// not its own.
@@ -382,6 +383,17 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		withdrew = s.withdrawRequests(ctx, entry)
 	}
 	wasFinal := s.stopForEnd(ctx, entry, cid, asleep || frozen, spare)
+	if exited && !helper && !spare && !releasing && intent.Step == protocol.SandboxStepSave &&
+		(intent.Reason == exitedCompletedReason || strings.HasPrefix(intent.Reason, exitedFailedReasonPrefix)) &&
+		(interactive || code > 128 || code < 0) {
+		if why := s.sandboxExit(ctx, entry, code); why != "" {
+			if _, output, ok := strings.Cut(intent.Reason, ": "); ok {
+				why += " " + output
+			}
+			intent.Reason = why
+			s.updateEnd(entry, func(i *endIntent) { i.Reason = why })
+		}
+	}
 	if withdrew != "" && enhanced {
 		notice := withdrawnNoticeNote
 		if intent.Disk {
@@ -394,6 +406,33 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	if helper {
 		if !s.endHelperSandbox(ctx, entry, &intent) {
 			return
+		}
+		if releasing {
+			// The agent kept its conversation in the helper's home, which
+			// was copied into the session's: the next sandbox, the
+			// subsession's own, starts a new one.
+			run, err := s.cfg.Store.GetRun(ctx, entry.runID)
+			if err != nil {
+				s.retryEnd(entry, fmt.Errorf("read the subsession whose tree was removed: %w", err))
+				return
+			}
+			s.mu.Lock()
+			session := cmp.Or(run.HarnessSessionID, entry.agentSessionID)
+			s.mu.Unlock()
+			if session != "" {
+				if err = s.forgetLost(ctx, entry, run, session, fmt.Sprintf(helperCleanedConversation, entry.helper.host)); err != nil {
+					s.retryEnd(entry, err)
+					return
+				}
+			}
+			// The next sandbox, the subsession's own, starts from the
+			// published branch.
+			if err = s.cfg.Git.DiscardRunCheckout(ctx, entry.runID); err != nil {
+				slog.Warn("scheduler: remove the checkout record of a subsession whose tree was removed", "run", entry.runID, "error", err)
+			}
+			if released, startAfter = s.releaseDone(ctx, entry, nil, releaseResult{began: began, conns: conns, removed: true, saved: true}); released {
+				return
+			}
 		}
 		if !s.writeEnd(ctx, entry) {
 			return

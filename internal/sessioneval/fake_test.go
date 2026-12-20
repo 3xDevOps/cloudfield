@@ -60,12 +60,12 @@ func TestStagedSessionThroughTheRealCommand(t *testing.T) {
 	if out, err := exec.CommandContext(t.Context(), "git", "-C", l.Repo, "status", "--porcelain").CombinedOutput(); err != nil || len(out) != 0 {
 		t.Fatalf("the fixture is not a clean committed repository: %v: %s", err, out)
 	}
-	if !strings.Contains(l.Instructions, "skill subsessions` says how") {
+	if !strings.Contains(l.Instructions, "skill subsessions`.") {
 		t.Fatalf("the instructions are not the role card of a session that may start subsessions:\n%s", l.Instructions)
 	}
 
 	skill, code := cli(t, l, "skill")
-	for _, want := range []string{"Run: " + runID, "Task summary (bounded): fix the discount", "When to start one, the steps, the task format and the account rules", "- waiting: ", "Inbox hooks (claude): loaded by this session's launch"} {
+	for _, want := range []string{"You are Cloudfield session " + runID, "Task summary (bounded): fix the discount", "skill subsessions`.", "- waiting: ", "Inbox hooks (claude): loaded by this session's launch"} {
 		if code != coordcli.ExitOK || !strings.Contains(skill, want) {
 			t.Fatalf("skill (exit %d) lacks %q:\n%s", code, want, skill)
 		}
@@ -111,7 +111,7 @@ func TestStagedSessionThroughTheRealCommand(t *testing.T) {
 
 func TestSubsessionCannotStartSubsessions(t *testing.T) {
 	l := stageMode(t, Scenario{Prompt: "fix the discount", Parent: "run-parent"}, ModeEnhanced)
-	if !strings.Contains(l.Instructions, "Session run-parent started you as its subsession") || strings.Contains(l.Instructions, "skill subsessions` says how") {
+	if !strings.Contains(l.Instructions, "Session run-parent started you as its subsession") || strings.Contains(l.Instructions, "skill subsessions`.") {
 		t.Fatalf("the instructions are not a subsession's role card:\n%s", l.Instructions)
 	}
 

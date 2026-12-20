@@ -948,6 +948,45 @@ func TestACutShortLooseObjectNamesItsFile(t *testing.T) {
 	}
 }
 
+func TestCheckoutReaderRetriesACutShortObjectOnceItChanges(t *testing.T) {
+	e, checkout := checkedCheckout(t)
+	putFile(t, filepath.Join(checkout, "retry.txt"), "content to repair\n")
+	id := runCheckoutGit(t, checkout, "hash-object", "-w", "retry.txt")
+	path := filepath.Join(checkout, ".git", "objects", id[:2], id[2:])
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Truncate(path, int64(len(data)/2)); err != nil {
+		t.Fatal(err)
+	}
+
+	scans := 0
+	looseFolderOpened = func(string) { scans++ }
+	t.Cleanup(func() { looseFolderOpened = nil })
+	for attempt := range 2 {
+		scans = 0
+		_, err = checkedGit(t, e, checkout, "rev-parse", "--git-dir")
+		if !Refused(err) || !strings.Contains(err.Error(), "is cut short") {
+			t.Fatalf("read %d = %v, want a cut-short refusal", attempt, err)
+		}
+		if attempt == 1 && scans != 0 {
+			t.Fatalf("scanned %d folders again with the same cut-short object", scans)
+		}
+	}
+
+	if err = os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := checkedGit(t, e, checkout, "cat-file", "blob", id)
+	if err != nil || got != "content to repair" {
+		t.Fatalf("read repaired object = %q, %v", got, err)
+	}
+}
+
 // rawObject writes into the checkout a loose object of kind holding body,
 // as git would not, and returns its id.
 func rawObject(t *testing.T, checkout, kind, body string) string {

@@ -5,6 +5,7 @@ import { api, ApiError } from '@/lib/api'
 import type { CloseWarning, Run } from '@/lib/types'
 import { trackPullRequest } from '@/routes/diff/publish-pr'
 import { FinishBox } from '@/routes/run/finish-box'
+import { useRecordedPullRequestReads } from '@/routes/run/session-pull-requests'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { alice, bob, run, serverInfo } from '@/test/fixtures'
@@ -477,6 +478,22 @@ describe('FinishBox', () => {
       expect(button('Archive')).toHaveProperty('disabled', false)
       fireEvent.click(button('Check again'))
       await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    })
+
+    it('shows the kernel evidence once beside the full failure reason without repeating the interruption', async () => {
+      const last = { at: '2026-08-14T10:20:00Z', reason: 'Kernel panic.', evidence: 'panic: not syncing' }
+      const reason = `Sandbox stopped: ${last.reason} Work could not be captured.`
+      seed({ status: 'failed', state: '', review: undefined, reason, finished_at: last.at })
+      const record = useStore.getState().runs.run_1!
+      vi.mocked(api.runWithPullRequests).mockResolvedValueOnce({ run: { ...record, last_interruption: last } })
+      function EndedSession() {
+        useRecordedPullRequestReads(record)
+        return <FinishBox run={record} />
+      }
+      render(<EndedSession />)
+      expect(await screen.findByText(last.evidence)).toBeTruthy()
+      expect(box()?.textContent).toContain(reason)
+      expect(box()?.textContent?.split(last.reason)).toHaveLength(2)
     })
 
     it('shows how a failed session ended', () => {

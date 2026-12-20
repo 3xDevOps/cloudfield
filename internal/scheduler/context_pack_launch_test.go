@@ -403,6 +403,7 @@ func TestKnowledgeAgentExitDuringTheFirstPromptIsNoRefusal(t *testing.T) {
 				for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 					if execs := rt.all(); len(execs) > 0 && len(execs[0].wire.prompts(t)) > 0 {
 						execs[0].exitCode.Store(137)
+						execs[0].exitSignal.Store(9)
 						_, _ = execs[0].Stop(context.WithoutCancel(t.Context()), 0)
 						return
 					}

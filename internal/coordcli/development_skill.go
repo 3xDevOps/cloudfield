@@ -203,26 +203,6 @@ func skillDevelopmentCommands(status *protocol.CoordStatusResult, group string) 
 	return commands
 }
 
-func writeDevelopmentEntrypoints(out io.Writer, status *protocol.CoordStatusResult) error {
-	var topics []string
-	var terminalView string
-	if len(skillDevelopmentCommands(status, "terminal")) > 0 {
-		topics = append(topics, "terminal")
-		terminalView = "Terminals started with aether-internal terminal appear in the session's Terminal view in the dashboard; your own shell tool's sessions do not.\n"
-	}
-	if len(skillDevelopmentCommands(status, "browser")) > 0 {
-		topics = append(topics, "browser")
-	}
-	if hasSkillCapability(status, protocol.MethodDevTerminalStart) {
-		topics = append(topics, "git")
-	}
-	if len(topics) == 0 {
-		return nil
-	}
-	_, err := fmt.Fprintf(out, "Live development topics (load only what you need):\n  aether-internal skill <%s>\n%sNative Git guidance does not assert installed tools or push authority.\n", strings.Join(topics, "|"), terminalView)
-	return err
-}
-
 func writeDevelopmentSkill(out io.Writer, status *protocol.CoordStatusResult, topic string) (int, error) {
 	if status == nil {
 		if _, err := io.WriteString(out, "No mounted session socket: no live "+topic+" capabilities can be discovered.\n"+generalDiscovery); err != nil {

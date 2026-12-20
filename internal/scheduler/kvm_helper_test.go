@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/egress"
@@ -46,7 +47,9 @@ func (h kvmHelperVMs) HelperGit(ctx context.Context, host domain.RunID) (HelperG
 	return git, nil
 }
 
-func (h kvmHelperVMs) TeamHost(host domain.RunID) bool            { return h.vms.TeamHost(host) }
+func (h kvmHelperVMs) HelperValues(host domain.RunID, env, secret []string) error {
+	return h.vms.HelperValues(host, env, secret)
+}
 func (h kvmHelperVMs) HostFrozen(host domain.RunID) (bool, error) { return h.vms.HostFrozen(host) }
 
 func (h kvmHelperVMs) LinkHelperSockets(host domain.RunID, links map[uint32]string) error {
@@ -73,8 +76,8 @@ func (h kvmHelperVMs) HelperSockets(mounts []runtime.Mount, ports []uint32) ([]g
 	return h.vms.HelperSockets(mounts, ports)
 }
 
-func (h kvmHelperVMs) StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) error {
-	return h.vms.StartHelperMain(ctx, id, spec)
+func (h kvmHelperVMs) StartHelperMain(ctx context.Context, id runtime.ID, spec runtime.ExecSpec, secret []string) error {
+	return h.vms.StartHelperMain(ctx, id, spec, secret)
 }
 
 // answeringCoordinator gives each session directory a socket under the
@@ -587,6 +590,125 @@ func TestKVMHelperReportPublishes(t *testing.T) {
 	}
 }
 
+// TestKVMHelperCleanup has a subsession beside its session report with a
+// file it did not commit, its parent's inbox return the report, and the
+// time pass. The cleanup publishes the subsession's work and removes its
+// helper from the guest, and the subsession stays open with no sandbox
+// while its session runs on, and the workspace's repository holds the
+// file on the subsession's branch. Its next start gives it a VM of its
+// own: the file is in its tree at the published commit, its place stays
+// removed, and its agent starts a new conversation.
+func TestKVMHelperCleanup(t *testing.T) {
+	e, vms, parent, child, _, hid := kvmHelperPair(t)
+	ctx := t.Context()
+	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > before-cleanup")
+	before := e.sched.acp.session(child.ID)
+	at := time.Now().UTC()
+	report := &store.CoordReport{WorkspaceID: e.ws.ID, RunID: child.ID, Outcome: store.CoordOutcomeSuccess, Summary: "done", IdempotencyKey: "first", CreatedAt: at}
+	if err := e.db.AppendCoordReport(ctx, report); err != nil {
+		t.Fatal(err)
+	}
+	mail := &store.RunMessage{WorkspaceID: e.ws.ID, FromRun: child.ID, ToRun: parent.ID, Body: "done", CorrelationID: report.ID, IdempotencyKey: "mail-first"}
+	if err := e.db.AppendRunMessage(ctx, mail, 16); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.FinishReported(ctx, child.ID, report.ID, domain.RunCompleted, at); err != nil {
+		t.Fatal(err)
+	}
+	// The row has the commit before the workspace's repository does: the
+	// look waits for the publish to return.
+	waitFor(t, "the report's park", func() bool {
+		head := kvmSlot(t, e, child.ID).Head
+		return head != "" && head != child.BaseCommit
+	})
+	// The inbox returns an earlier batch again until it is acknowledged.
+	_, token, _, err := e.db.DeliverRunMessages(ctx, parent.ID, "", 16)
+	if err == nil {
+		_, _, _, err = e.db.DeliverRunMessages(ctx, parent.ID, token, 16)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !e.cleaned(t, child.ID, time.Now().UTC().Add(16*time.Minute)) {
+		t.Fatalf("slot after the time = %+v, want removed", kvmSlot(t, e, child.ID))
+	}
+	first := kvmSlot(t, e, child.ID)
+	if first.Head == "" || first.Head == child.BaseCommit || first.LeftBehind {
+		t.Fatalf("slot after the cleanup = %+v, want the published commit and nothing left behind", first)
+	}
+	row, err := e.db.GetRun(ctx, child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.HarnessSessionID != "" {
+		t.Fatalf("the subsession records the conversation %s after the cleanup, want none", row.HarnessSessionID)
+	}
+	kvmPublished(t, e, row, first.Head)
+	repo, err := e.cfg.Git.(*gitengine.Engine).InitWorkspaceRepo(ctx, e.ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := kvmHostGit(t, repo, "show", "refs/heads/"+row.Branch+":before-cleanup"); got != "made" {
+		t.Fatalf("the published branch holds %q in the file the subsession left uncommitted, want it committed", got)
+	}
+	if code, _, _, execErr := vms.Exec(ctx, hid, []string{"/bin/true"}, "/"); execErr == nil {
+		t.Fatalf("a command in the removed helper ran and exited %d, want it refused", code)
+	}
+	for _, run := range []domain.RunID{child.ID, parent.ID} {
+		if got, getErr := e.db.GetRun(ctx, run); getErr != nil || got.Status.Terminal() {
+			t.Fatalf("session %s after the cleanup = %+v, %v; want it open", run, got, getErr)
+		}
+	}
+
+	// The harness ends the session's VM alone.
+	t.Cleanup(func() {
+		cctx, ccancel := context.WithTimeout(context.Background(), time.Minute)
+		defer ccancel()
+		if id, findErr := vms.FindByCreationKey(cctx, string(child.ID)); findErr == nil {
+			_ = vms.Destroy(cctx, id)
+		}
+	})
+	if err = e.sched.WakeRun(ctx, child.ID, e.member.ID); err != nil {
+		t.Fatalf("the start a message asks for after the cleanup: %v", err)
+	}
+	own, err := vms.FindByCreationKey(ctx, string(child.ID))
+	if err != nil {
+		t.Fatalf("the VM of the subsession's own: %v", err)
+	}
+	if after := kvmSlot(t, e, child.ID); after.State != store.HelperRemoved || after.Incarnation != first.Incarnation {
+		t.Fatalf("slot after the new start = %+v, want the removed place of %s", after, first.Incarnation)
+	}
+	if got, want := kvmSh(t, vms, own, e.cfg.WorktreeMount, "cat before-cleanup && git rev-parse HEAD && git status --porcelain"), "made\n"+first.Head; got != want {
+		t.Fatalf("the tree in the subsession's own VM holds %q, want %q", got, want)
+	}
+	// The cleanup's stop took the session of the agent it stopped from the
+	// driver. The stand-in agent gives every conversation the same id, so
+	// the new one is known by its session, not by its id.
+	var opened *acphost.Session
+	waitFor(t, "the agent in the subsession's own VM to open a session", func() bool {
+		opened = e.sched.acp.session(child.ID)
+		return opened != nil && opened != before
+	})
+	waitFor(t, "the subsession to record its new conversation", func() bool {
+		got, getErr := e.db.GetRun(ctx, child.ID)
+		return getErr == nil && got.HarnessSessionID != ""
+	})
+	// The log keeps the turns of the conversation before.
+	earlier := acphost.LastItem(opened.Log(), acphost.KindTurnEnd).Seq
+	if _, err = e.sched.Inject(ctx, child.ID, e.member.ID, domain.AgentPrompt{Text: "after the cleanup"}, false, nil); err != nil {
+		t.Fatalf("a prompt after the cleanup: %v", err)
+	}
+	waitFor(t, "the turn after the cleanup", func() bool {
+		sess := e.sched.acp.session(child.ID)
+		if sess != opened {
+			return false
+		}
+		end := acphost.LastItem(sess.Log(), acphost.KindTurnEnd)
+		return end.Seq > earlier && end.StopReason == "end_turn"
+	})
+}
+
 // TestKVMHelperVMKilled kills the VM of a session under a live helper with
 // an uncommitted file. The session's end boots the VM from its disks,
 // where the guest places the helper again from its record, commits and
@@ -616,11 +738,7 @@ func TestKVMHelperVMKilled(t *testing.T) {
 		t.Fatalf("slot after the session's end = %+v, want removed with a commit past %s that its park left", slot, child.BaseCommit)
 	}
 	kvmPublished(t, e, child, slot.Head)
-	note := waitTimelineEvent(t, sub, child.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
-	t.Logf("note on the subsession: %s", note)
-	if !strings.Contains(note, slot.Head) {
-		t.Errorf("the note on the subsession does not name the parked commit %s", slot.Head)
-	}
+	waitTimelineNote(t, sub, child.ID, slot.Head)
 	if _, err := vms.Inspect(t.Context(), cid); !errors.Is(err, runtime.ErrNotFound) {
 		t.Errorf("the session's VM after its end: %v, want it gone", err)
 	}

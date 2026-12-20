@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -17,12 +18,14 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
+const logsUsage = "cloudfield logs <session-id> [--limit <n>] [--follow|--console]"
+
 func init() {
 	register(command{
 		name:    "logs",
-		short:   "print what a session's agent did as plain text: terminal lines, or an Enhanced session's conversation, live with --follow",
-		usage:   "cloudfield logs <session-id> [--limit <n>] [--follow]",
-		example: "cloudfield logs run-d6ay38tj8j --limit 50\ncloudfield logs run-d6ay38tj8j --follow",
+		short:   "print terminal lines, an Enhanced session's conversation (live with --follow), or a stopped VM's console (--console)",
+		usage:   logsUsage,
+		example: "cloudfield logs run-d6ay38tj8j --limit 50\ncloudfield logs run-d6ay38tj8j --follow\ncloudfield logs run-d6ay38tj8j --console",
 		flags:   true,
 		run:     runLogs,
 	})
@@ -37,14 +40,18 @@ const thoughtHead = "thought: "
 
 func runLogs(args []string) error {
 	fs := newFlagSet("logs")
-	limit := fs.Int("limit", 200, "print the newest N terminal lines, or the newest N lines of an Enhanced session's conversation")
+	limit := fs.Int("limit", 200, "print the newest N lines (all retained lines by default with --console)")
+	console := fs.Bool("console", false, "print the saved end of the VM console after an interruption")
 	follow := fs.Bool("follow", false, "keep printing an Enhanced session's conversation as it is written, until the session ends")
 	runID, err := parseLeadingArg(fs, args)
 	if err != nil {
-		return fmt.Errorf(named("%w\nusage: cloudfield logs <session-id> [--limit N] [--follow]"), err)
+		return fmt.Errorf(named("%w\nusage: "+logsUsage), err)
 	}
 	if runID == "" || *limit < 1 {
-		return errors.New(named("usage: cloudfield logs <session-id> [--limit N] [--follow]"))
+		return errors.New(named("usage: " + logsUsage))
+	}
+	if *console && *follow {
+		return errors.New(named("cloudfield logs: --console is saved output and cannot be used with --follow"))
 	}
 	cfg, err := cli.Load()
 	if err != nil {
@@ -60,11 +67,47 @@ func runLogs(args []string) error {
 		return err
 	}
 	defer func() { _ = c.Close() }()
+	if *console {
+		lines := 0
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "limit" {
+				lines = *limit
+			}
+		})
+		return olderServer(printConsole(c, os.Stdout, runID, lines))
+	}
 	var open acpOpen
 	if *follow {
 		open = conn.ACPStream
 	}
 	return olderServer(printLogs(c, os.Stdout, runID, *limit, open))
+}
+
+func printConsole(c *protocol.Client, w io.Writer, runID string, limit int) error {
+	var res protocol.RunConsoleResult
+	if err := c.Call(protocol.MethodRunConsole, protocol.RunIDParams{RunID: runID}, &res); err != nil {
+		return err
+	}
+	// Count from the end, including a final partial line but not its optional newline.
+	text := res.Text
+	end := len(strings.TrimSuffix(text, "\n"))
+	for ; limit > 0; limit-- {
+		end = strings.LastIndexByte(text[:end], '\n')
+		if end < 0 {
+			break
+		}
+		if limit == 1 {
+			text = text[end+1:]
+		}
+	}
+	out := bufio.NewWriter(w)
+	for line := range strings.Lines(text) {
+		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+		if _, err := fmt.Fprintln(out, printable(line)); err != nil {
+			return err
+		}
+	}
+	return out.Flush()
 }
 
 func printLogs(c *protocol.Client, w io.Writer, runID string, limit int, open acpOpen) error {
