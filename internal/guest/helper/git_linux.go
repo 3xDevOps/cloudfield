@@ -197,7 +197,11 @@ func mountCheckout(m guest.CheckoutMount) error {
 			return err
 		}
 	}
-	return nil
+	copies := filepath.Join(disk, copiesDir)
+	if _, err := os.Stat(copies); err != nil {
+		return nil
+	}
+	return bindCopies(copies, m.Target+copiesSuffix)
 }
 
 // checkoutFS is the filesystem on the checkout disk at device and the
@@ -233,6 +237,13 @@ type gitService struct {
 	slots slotPaths
 	// cutting serializes Cut and Park.
 	cutting sync.Mutex
+	// disks is where each checkout's disk is mounted, which holds its
+	// working copies.
+	disks string
+	// copying serializes the calls on working copies, which showCopies
+	// shows the session.
+	copying    sync.Mutex
+	showCopies func(copies, shown string) error
 	// syncFS syncs the filesystem a directory is on.
 	syncFS func(dir string) error
 
@@ -260,7 +271,7 @@ type gitWatch struct {
 // which mounts placed there.
 func newGitService(cfg gitengine.Config, mounts []guest.CheckoutMount) (*gitService, error) {
 	s := &gitService{
-		dir: cfg.CheckoutsDir, targets: map[string]string{}, syncFS: syncFilesystem,
+		dir: cfg.CheckoutsDir, targets: map[string]string{}, syncFS: syncFilesystem, disks: disksDir, showCopies: bindCopies,
 		watches: map[string]*gitWatch{}, watched: map[string]chan struct{}{}, workspaces: map[string]domain.WorkspaceID{},
 	}
 	for _, m := range mounts {
@@ -799,6 +810,11 @@ func (s *gitService) Uncarried(ctx context.Context, req *guestpb.UncarriedReques
 	if err != nil {
 		return nil, gitStatus(err)
 	}
+	copies, err := s.uncarriedCopies(ctx, req.GetKey())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list the working copies: %v", err)
+	}
+	found = append(found, copies...)
 	reply := &guestpb.UncarriedReply{}
 	for _, w := range found {
 		reply.Work = append(reply.Work, &guestpb.UncarriedWork{Kind: w.Kind, Name: w.Name, Commit: w.Commit})
