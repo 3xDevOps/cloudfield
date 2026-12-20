@@ -91,6 +91,10 @@ func (l *Local) Call(ctx context.Context, method string, params json.RawMessage)
 		}
 		ctx = domain.WithVia(context.WithValue(ctx, connIdentityKey{}, *l.id), l.id.connectorClient)
 	}
+	if !l.s.beginCall() {
+		return nil, errClientsClosed()
+	}
+	defer l.s.endCall()
 	return l.s.dispatch(ctx, l.member, method, params)
 }
 

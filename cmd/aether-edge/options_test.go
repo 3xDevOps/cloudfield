@@ -589,6 +589,12 @@ func TestEveryVariableTakesItsCloudfieldName(t *testing.T) {
 	}, {
 		"AETHER_EDGE_SIGNIN_ORIGIN": "https://auth.example.test", "AETHER_EDGE_RELAY_ORIGIN": "https://edge.example.test",
 		"AETHER_EDGE_REGIONAL_RELAYS": "https://relay-us.example.net",
+	}}, {{
+		"AETHER_EDGE_SIGNIN_ORIGIN": "https://auth.example.test", "AETHER_EDGE_RELAY_ORIGIN": "https://edge.example.test",
+		"AETHER_EDGE_WAKE_SOCKET": "/run/starter/a.sock",
+	}, {
+		"AETHER_EDGE_SIGNIN_ORIGIN": "https://auth.example.test", "AETHER_EDGE_RELAY_ORIGIN": "https://edge.example.test",
+		"AETHER_EDGE_WAKE_SOCKET": "/run/starter/b.sock",
 	}}}
 	source, err := os.ReadFile("options.go")
 	if err != nil {
