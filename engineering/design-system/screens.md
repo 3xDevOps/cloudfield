@@ -309,8 +309,9 @@ Write the task, pick agent, model, mode and workspace, launch.
   launch, joined by ` / `: the access level ("Default access", Root access in `--state-warning` with its triangle),
   permission prompts other than Default, whose account, the picked login, "Billed per use" with `Coins` when the
   launch can start on or move to a login billed per use, a starting point other than the default ("on orders",
-  "Continue #12"), a typed branch name, extra repos ("+1 repo"), session limits and a changed Subsessions. Folded by
-  default; it opens itself when the server refuses the branch name and for a restored draft with a starting point. Inside, in
+  "Continue #12"), a typed branch name, extra repos ("+1 repo"), session limits and a changed Subsessions, on one line
+  that ends in an ellipsis when it runs out of room. Folded by default; it opens itself when the server refuses the
+  branch name and for a restored draft with a starting point. Inside, in
   groups split by a `--seam` line: the starting point and New branch name (Optional); Account, Login with "Move to
   another login when one runs out", Fallback and Save as default; Permission as
   [choice cards](forms.md#radios-and-choice-cards) that keep their consequence, and Permission prompts; Subsessions
