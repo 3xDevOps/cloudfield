@@ -301,9 +301,13 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 	ports := helperPorts(slot.Place)
 	// What the host keeps of the helper goes before its slot is closed, so
 	// an end that stops at that write, and is made again, leaves none of it.
-	removed := func(ports []uint32) {
+	// While the runtime still keeps some of it the slot stays open.
+	removed := func(ports []uint32) error {
 		hr.UnlinkHelperSockets(slot.Host, ports)
-		hr.ForgetHelper(hr.HelperID(slot.Host, ref))
+		if forgetErr := hr.ForgetHelper(hr.HelperID(slot.Host, ref)); forgetErr != nil {
+			return fmt.Errorf("forget the helper: %w", forgetErr)
+		}
+		return nil
 	}
 	s.mu.Lock()
 	host := s.runs[slot.Host]
@@ -316,8 +320,9 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 		return helperEnded{}, false, fmt.Errorf("scheduler: session %s, which subsession %s runs beside, is not taken up yet", slot.Host, slot.Run)
 	}
 	if !up {
-		removed(ports)
-		err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, time.Now().UTC(), store.HelperStarting, store.HelperPlaced, store.HelperEnding)
+		if err = removed(ports); err == nil {
+			err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, time.Now().UTC(), store.HelperStarting, store.HelperPlaced, store.HelperEnding)
+		}
 	} else {
 		if slot.State == store.HelperStarting {
 			// Recorded before the guest is asked, so that a start that
@@ -411,11 +416,12 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 			// NOT_FOUND is the guest's answer for a helper it holds no
 			// record of, as when its start wrote none or its removal ended
 			// before the row moved: nothing of it is left to park or remove.
-			removed(ports)
-			// A removal ended only after a park, which the row holds.
-			ended.Head, ended.KeptRef, ended.Discarded = slot.Head, slot.KeptRef, slot.LeftBehind
-			ended.NoRecord = slot.Head == ""
-			err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, ender.now(), store.HelperEnding)
+			if err = removed(ports); err == nil {
+				// A removal ended only after a park, which the row holds.
+				ended.Head, ended.KeptRef, ended.Discarded = slot.Head, slot.KeptRef, slot.LeftBehind
+				ended.NoRecord = slot.Head == ""
+				err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, ender.now(), store.HelperEnding)
+			}
 		}
 		if errors.Is(err, errQuiesce) && status.Code(err) == codes.FailedPrecondition {
 			// FAILED_PRECONDITION at the quiesce is a helper the guest is
@@ -424,9 +430,10 @@ func (s *Scheduler) endHelperWhere(ctx context.Context, run domain.RunID, commit
 			// The removal is made again. The guest refuses it for any
 			// other helper it gives this code for, and the end waits.
 			if ender.call(ctx, ender.limits.Remove, func(ctx context.Context) error { return g.RemoveHelper(ctx, ref) }) == nil {
-				removed(ports)
-				ended.Head, ended.KeptRef, ended.Discarded = slot.Head, slot.KeptRef, slot.LeftBehind
-				err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, ender.now(), store.HelperEnding)
+				if err = removed(ports); err == nil {
+					ended.Head, ended.KeptRef, ended.Discarded = slot.Head, slot.KeptRef, slot.LeftBehind
+					err = slots.MoveHelperSlot(ctx, slot.Run, slot.Incarnation, store.HelperRemoved, ender.now(), store.HelperEnding)
+				}
 			}
 		}
 		ended.Uncommitted = save && ended.Discarded

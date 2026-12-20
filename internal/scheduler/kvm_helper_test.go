@@ -75,7 +75,7 @@ func (h kvmHelperVMs) HelperID(host domain.RunID, ref guest.HelperRef) runtime.I
 
 func (h kvmHelperVMs) HelperEnvKept(id runtime.ID) (bool, error) { return h.vms.HelperEnvKept(id) }
 
-func (h kvmHelperVMs) ForgetHelper(id runtime.ID) { h.vms.ForgetHelper(id) }
+func (h kvmHelperVMs) ForgetHelper(id runtime.ID) error { return h.vms.ForgetHelper(id) }
 
 func (h kvmHelperVMs) HelperUser(ctx context.Context, host domain.RunID) (int, int, error) {
 	return h.vms.HelperUser(ctx, host)

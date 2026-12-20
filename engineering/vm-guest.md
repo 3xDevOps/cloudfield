@@ -2310,7 +2310,9 @@ session with egress control sends under an address of its own:
 - `ForgetHelper`, which follows the guest's removal of the helper and
   comes before the write that closes its slot, takes the address out of
   the record and removes the route. An end that stops at that write is
-  made again and finds nothing left to forget. A connection is
+  made again and finds nothing left to forget. A forget that fails, as when
+  the record cannot be written, holds the slot open: the end reports
+  `forget the helper` and is made again. A connection is
   counted as the run it began as until it ends, and the removal ended the
   helper's processes before.
 

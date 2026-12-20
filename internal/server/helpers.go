@@ -59,7 +59,7 @@ func (h helperVMs) HelperID(host domain.RunID, ref guest.HelperRef) runtime.ID {
 
 func (h helperVMs) HelperEnvKept(id runtime.ID) (bool, error) { return h.vms.HelperEnvKept(id) }
 
-func (h helperVMs) ForgetHelper(id runtime.ID) { h.vms.ForgetHelper(id) }
+func (h helperVMs) ForgetHelper(id runtime.ID) error { return h.vms.ForgetHelper(id) }
 
 func (h helperVMs) HelperValues(host domain.RunID, env, secret []string) error {
 	return h.vms.HelperValues(host, env, secret)

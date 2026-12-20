@@ -6,7 +6,6 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -193,18 +192,26 @@ func (e *engine) setHelperEnv(ctx context.Context, place execPlace, env, secret 
 }
 
 // ForgetHelper drops what the runtime keeps of the helper id names, once
-// its guest removed it. A VM that is gone keeps nothing.
-func (r *Runtime) ForgetHelper(id runtime.ID) {
+// its guest removed it. A VM that is gone keeps nothing. Its error is of a
+// record that still holds some of it: the caller asks again.
+func (r *Runtime) ForgetHelper(id runtime.ID) error {
 	place, ok := helperPlace(id)
 	if !ok {
-		return
+		return nil
 	}
-	if err := r.vms.setHelperEnv(context.Background(), place, nil, nil, true); err != nil && !errors.Is(err, runtime.ErrNotFound) {
-		slog.Warn("vm runtime: forget a helper's environment", "vm", place.key, "helper", place.helper.Run, "error", err)
+	envErr := r.vms.setHelperEnv(context.Background(), place, nil, nil, true)
+	if envErr != nil && !errors.Is(envErr, runtime.ErrNotFound) {
+		envErr = fmt.Errorf("vm runtime: forget the environment of helper %s in VM %s: %w", place.helper.Run, place.key, envErr)
+	} else {
+		envErr = nil
 	}
-	if err := r.vms.forgetHelperAddr(context.Background(), place); err != nil && !errors.Is(err, runtime.ErrNotFound) {
-		slog.Warn("vm runtime: forget a helper's address", "vm", place.key, "helper", place.helper.Run, "error", err)
+	addrErr := r.vms.forgetHelperAddr(context.Background(), place)
+	if addrErr != nil && !errors.Is(addrErr, runtime.ErrNotFound) {
+		addrErr = fmt.Errorf("vm runtime: forget the address of helper %s in VM %s: %w", place.helper.Run, place.key, addrErr)
+	} else {
+		addrErr = nil
 	}
+	return errors.Join(envErr, addrErr)
 }
 
 // HostFrozen reports whether the record of host's VM reads its session as

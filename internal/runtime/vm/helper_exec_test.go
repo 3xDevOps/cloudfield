@@ -154,7 +154,9 @@ func TestAHelpersEnvironmentOutlivesTheServerThatStartedIt(t *testing.T) {
 	if kept, err := later.HelperEnvKept(id); err != nil || !kept {
 		t.Fatalf("the helper's environment is kept = %v, %v; want it kept", kept, err)
 	}
-	later.ForgetHelper(id)
+	if err := later.ForgetHelper(id); err != nil {
+		t.Fatal(err)
+	}
 	if kept, err := later.HelperEnvKept(id); err != nil || kept {
 		t.Fatalf("a forgotten helper's environment is kept = %v, %v; want it gone", kept, err)
 	}

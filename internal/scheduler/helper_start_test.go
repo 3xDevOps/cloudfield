@@ -43,6 +43,8 @@ type fakeHelperVMs struct {
 	unlinked []uint32
 	// address is what every helper's packets leave the VM under.
 	address netip.Addr
+	// forgetErr is what the next ForgetHelper answers, once.
+	forgetErr error
 	// down reports a session whose VM does not run: its guest answers
 	// nothing.
 	down func(domain.RunID) bool
@@ -132,10 +134,15 @@ func (f *fakeHelperVMs) HelperEnvKept(id runtime.ID) (bool, error) {
 	_, kept := f.mains[id]
 	return kept, nil
 }
-func (f *fakeHelperVMs) ForgetHelper(id runtime.ID) {
+func (f *fakeHelperVMs) ForgetHelper(id runtime.ID) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.forgetErr; err != nil {
+		f.forgetErr = nil
+		return err
+	}
 	delete(f.mains, id)
+	return nil
 }
 func (f *fakeHelperVMs) HostFrozen(host domain.RunID) (bool, error) {
 	c := f.rt.byName(string(host))

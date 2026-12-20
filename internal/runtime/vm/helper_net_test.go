@@ -113,7 +113,9 @@ func TestAForgottenHelpersAddressIsNotGivenToTheNext(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := h.commands()
-	rt.ForgetHelper(HelperID("run-a", guest.HelperRef{Run: "run-c", Incarnation: "life"}))
+	if err = rt.ForgetHelper(HelperID("run-a", guest.HelperRef{Run: "run-c", Incarnation: "life"})); err != nil {
+		t.Fatal(err)
+	}
 	if want := []string{"ip route del " + first.String() + "/32 dev aethervme1"}; !slices.Equal(*calls, want) {
 		t.Errorf("forgetting the helper ran %v, want %v", *calls, want)
 	}
@@ -130,12 +132,48 @@ func TestAForgottenHelpersAddressIsNotGivenToTheNext(t *testing.T) {
 		t.Fatal(err)
 	}
 	*calls = nil
-	rt.ForgetHelper(HelperID("run-a", guest.HelperRef{Run: "run-d", Incarnation: "life"}))
+	if err = rt.ForgetHelper(HelperID("run-a", guest.HelperRef{Run: "run-d", Incarnation: "life"})); err != nil {
+		t.Fatal(err)
+	}
 	if slices.ContainsFunc(*calls, func(call string) bool { return strings.HasPrefix(call, "ip route del") }) {
 		t.Errorf("forgetting the helper of a stopped VM ran %v, want no route removed", *calls)
 	}
 	if got, keyErr := h.engine.egressKey(next); !errors.Is(keyErr, runtime.ErrNotFound) {
 		t.Errorf("the address of a helper forgotten while its VM is stopped names %q, %v; want nobody", got, keyErr)
+	}
+}
+
+// A forget whose write of the record fails says so and leaves the address
+// naming its run; the next one frees it.
+func TestAHelpersAddressStaysRecordedWhenItsForgetFails(t *testing.T) {
+	h := newHarness(t)
+	h.createStarted("run-a", egressSpec("run-a"))
+	rt := &Runtime{vms: h.engine}
+	addr, err := rt.HelperAddress(t.Context(), "run-a", "run-c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := HelperID("run-a", guest.HelperRef{Run: "run-c", Incarnation: "life"})
+	// The record's copy in the VM's directory is written first, and no
+	// file is renamed over a directory.
+	kept := h.engine.path("run-a", recordFile)
+	if err = errors.Join(os.Remove(kept), os.Mkdir(kept, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	if err = rt.ForgetHelper(id); err == nil || !strings.Contains(err.Error(), "forget the address of helper run-c in VM run-a") {
+		t.Fatalf("a forget whose write fails = %v, want its error with the helper and the VM", err)
+	}
+	if got, keyErr := h.engine.egressKey(addr); keyErr != nil || got != "run-c" {
+		t.Fatalf("after the forget that failed %s names %q, %v; want run-c", addr, got, keyErr)
+	}
+	if err = os.Remove(kept); err != nil {
+		t.Fatal(err)
+	}
+	if err = rt.ForgetHelper(id); err != nil {
+		t.Fatalf("the next forget = %v", err)
+	}
+	if got, keyErr := h.engine.egressKey(addr); !errors.Is(keyErr, runtime.ErrNotFound) {
+		t.Errorf("after the next forget %s names %q, %v; want nobody", addr, got, keyErr)
 	}
 }
 

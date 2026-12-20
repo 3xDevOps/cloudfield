@@ -69,8 +69,9 @@ type HelperRuntime interface {
 	HostFrozen(host domain.RunID) (bool, error)
 	// ForgetHelper drops what the runtime keeps of a removed helper. It is
 	// asked before the helper's slot is closed, and again by an end that
-	// is made again.
-	ForgetHelper(id runtime.ID)
+	// is made again. After its error the runtime may still keep some of
+	// it, and the slot stays open.
+	ForgetHelper(id runtime.ID) error
 	// HelperUser is the user host's session runs as, which a helper of it
 	// runs as too.
 	HelperUser(ctx context.Context, host domain.RunID) (uid, gid int, err error)
