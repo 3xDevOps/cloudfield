@@ -27,7 +27,7 @@ that picks the kind at the right end of the label row (`action`), so the label i
 
 - Label: `text-ui` 500 `text-text`, 6px above the field. An optional field (`FormField` `optional`) adds the word
   Optional after it in `text-ui-sm` `text-muted`, 6px away, on the same baseline and outside the label, so the field's
-  name stays its label. A required field gets no mark.
+  name stays its label. A required field gets no visible mark; its control carries `aria-required`.
 - Field: 32px (`h-8`), 10px side padding, `rounded-control`, `bg-canvas`, `text-ui` `text-text`; placeholder
   `--icon-faint`. Machine values (IDs, scripts, paths, commands) use `font-code` at 12px.
 - Hint: one line 6px below, `text-ui-sm` `--text-muted` on every surface. An error replaces the hint in

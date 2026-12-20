@@ -432,7 +432,7 @@ function useCaptureRetention({ runID, client, onRetained }: CaptureRetentionProp
   return (
     <Collapsible open={expanded} onOpenChange={setExpanded} className="border-b border-seam px-3 py-2">
       <CollapsibleTrigger className="-ml-1 text-ui-sm font-medium">Select transient captures to retain</CollapsibleTrigger>
-      <CollapsibleContent className="overflow-hidden">
+      <CollapsibleContent>
         <p className="mt-2 text-ui-xs text-muted">Verify first, then deliberately retain before report or cleanup. A transient capture ID alone is not a durable record.</p>
         <div className="mt-2 flex items-center justify-between gap-2">
           <span className="text-ui-xs text-muted">{selected.length}/64 selected</span>

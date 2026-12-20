@@ -28,8 +28,9 @@ export function missingRequired(schema: unknown, values: Record<string, unknown>
   return required.some((name) => values[name] === undefined || values[name] === '')
 }
 
-function EnumField({ label, help, options, value, onChange }: {
+function EnumField({ label, required, help, options, value, onChange }: {
   label: React.ReactNode
+  required?: true
   help?: string
   options: string[]
   value: string | undefined
@@ -40,7 +41,7 @@ function EnumField({ label, help, options, value, onChange }: {
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={id}>{label}</Label>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger id={id} aria-describedby={help ? `${id}-help` : undefined}>
+        <SelectTrigger id={id} aria-required={required} aria-describedby={help ? `${id}-help` : undefined}>
           <SelectValue placeholder="Choose one" />
         </SelectTrigger>
         <SelectContent>
@@ -68,24 +69,26 @@ export function FormFields({ schema, values, onChange }: {
     <div className="flex flex-col gap-4">
       {fieldsOf(schema).map(([name, field]) => {
         const title = field.title ?? field.description ?? name
-        const label = required.has(name) ? title : <>{title} <small className="text-ui font-normal text-muted">Optional</small></>
+        const needed = required.has(name) || undefined
+        const label = needed ? title : <>{title} <small className="text-ui font-normal text-muted">Optional</small></>
         const help = field.title ? field.description : undefined
         if (field.type === 'boolean') {
           return (
             <label key={name} className="flex items-center gap-2 text-ui">
-              <Checkbox checked={values[name] === true} onCheckedChange={(checked) => set(name, checked === true)} />
+              <Checkbox aria-required={needed} checked={values[name] === true} onCheckedChange={(checked) => set(name, checked === true)} />
               {label}
             </label>
           )
         }
         if (field.enum) {
-          return <EnumField key={name} label={label} help={help} options={field.enum} value={values[name] as string | undefined} onChange={(value) => set(name, value)} />
+          return <EnumField key={name} label={label} required={needed} help={help} options={field.enum} value={values[name] as string | undefined} onChange={(value) => set(name, value)} />
         }
         const numeric = field.type === 'number' || field.type === 'integer'
         return (
           <FormField key={name} label={label} help={help}>
             <Input
               type={numeric ? 'number' : 'text'}
+              aria-required={needed}
               value={String(values[name] ?? '')}
               onChange={(event) => {
                 const text = event.target.value
