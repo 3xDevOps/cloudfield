@@ -282,12 +282,9 @@ export function SandboxSize({ disk }: { disk: RunDisk }) {
       </span>
       {full && <span className="block">Writes fail with <span className="whitespace-nowrap">&quot;No space left on device&quot;</span> until files are deleted. The session keeps running.</span>}
       {ahead && <span className="block text-muted">{ahead}</span>}
-      {parts.map(([key, name]) => (
-        <span key={key} className="block">
-          {name}{' '}
-          <span className="whitespace-nowrap">{formatBytes(disk.parts[key]!, true)}{notCounted(key) && <span className="text-muted"> not counted</span>}</span>
-        </span>
-      ))}
+      {parts.map(([key, name]) => notCounted(key)
+        ? <span key={key} className="block"><span className="whitespace-nowrap">{name} {formatBytes(disk.parts[key]!, true)}</span> <span className="text-muted">not counted</span></span>
+        : <span key={key} className="block">{name} <span className="whitespace-nowrap">{formatBytes(disk.parts[key]!, true)}</span></span>)}
       <span className="block text-muted">measured <RelativeTime at={disk.measured_at} /></span>
     </Row>
   )

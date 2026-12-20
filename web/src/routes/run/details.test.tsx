@@ -69,8 +69,8 @@ describe('the Sandbox size row', () => {
   it('gives the size against its limit to a tenth, then each counted part on its own line largest first, then the parts that do not count, then when it was measured', () => {
     expect(lines({ ...measured, bytes: 16 * gib, limit_bytes: 32 * gib }))
       .toEqual(['16.0 GB of its 32.0 GB limit', 'data disk with /tmp 9.0 GB', 'build cache 4.0 GB', 'root disk 2.0 GB', 'checkouts 0.5 GB', 'saved memory 1.0 GB not counted', 'measured 1 minute ago'])
-    expect([...row({ ...measured, bytes: 16 * gib }).querySelectorAll('.whitespace-nowrap')].map((size) => size.textContent)).toEqual(['9.0 GB', '4.0 GB', '2.0 GB', '0.5 GB', '1.0 GB not counted'])
-    expect(row({ ...measured, bytes: 16 * gib }).querySelector('.whitespace-nowrap .text-muted')?.textContent).toBe(' not counted')
+    expect([...row({ ...measured, bytes: 16 * gib }).querySelectorAll('.whitespace-nowrap')].map((size) => size.textContent)).toEqual(['9.0 GB', '4.0 GB', '2.0 GB', '0.5 GB', 'saved memory 1.0 GB'])
+    expect(row({ ...measured, bytes: 16 * gib }).querySelector('.text-muted')?.textContent).toBe('not counted')
     expect(size({ ...measured, bytes: 16 * gib })).not.toContain('limit')
   })
 
