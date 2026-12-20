@@ -15,7 +15,7 @@ test('outside clicks discard blank drafts and preserve drafts with tasks', async
   const dialog = page.getByRole('dialog', { name: 'New session' })
   const palette = page.getByRole('dialog', { name: 'Command Palette' })
   const resume = page.getByRole('button', { name: 'Resume new session draft' })
-  const mode = dialog.getByRole('combobox', { name: 'Mode' })
+  const mode = dialog.getByRole('combobox', { name: 'Mode', exact: true })
   // The form is modal: a click beside it lands on its scrim.
   const outside = () => page.mouse.click(1420, 880)
   await open.click()
