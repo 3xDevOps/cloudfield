@@ -30,11 +30,20 @@ const (
 	maxSeed      = 64
 	maxLoopbacks = 8
 	maxThrough   = 32
+	maxShown     = 8
 	// wholeFiles has a layer hold all of every file it holds anything of,
 	// and each under the name the slot sees: the copy of a slot's
 	// conversations reads the layer's files, not the slot's view.
 	wholeFiles = ",metacopy=off,redirect_dir=off"
 )
+
+// slotShown is a directory of a slot's layer, Dir, that the slot also finds
+// at At, directly beneath one of its private directories: its agent writes
+// there what a copy takes from the layer at Dir.
+type slotShown struct {
+	Dir string `json:"dir"`
+	At  string `json:"at"`
+}
 
 // viewPath accepts a path of the VM a slot may get something of its own
 // over: absolute, clean, not the root and not the guest's own.
@@ -86,6 +95,22 @@ func recordState(rec *slotRecord, req *guestpb.StartHelperRequest) error {
 			return fmt.Errorf("%w: conversation directory %q holds a file the helper writes through", errInvalid, dir)
 		}
 		rec.Conversations = append(rec.Conversations, dir)
+	}
+	for _, sh := range req.GetShown() {
+		dir, at := sh.GetDir(), sh.GetAt()
+		switch {
+		case !viewPath(dir) || len(rec.Shown) == maxShown || !slices.ContainsFunc(rec.Overlay, func(o string) bool { return dir != o && beneath(dir, o) }):
+			return fmt.Errorf("%w: shown directory %q is beneath no layered directory of the helper", errInvalid, dir)
+		case slices.ContainsFunc(rec.Private, func(p string) bool { return beneath(dir, p) || beneath(p, dir) }):
+			return fmt.Errorf("%w: shown directory %q holds or lies in a private one", errInvalid, dir)
+		// A process of the helper mounts it at this path, so the path has
+		// no part beneath the private directory but its last.
+		case !viewPath(at) || slices.Contains(rec.Private, at) || !slices.Contains(rec.Private, filepath.Dir(at)):
+			return fmt.Errorf("%w: %q, where %q is shown, is not directly beneath a private directory of the helper", errInvalid, at, dir)
+		case slices.ContainsFunc(rec.Shown, func(o slotShown) bool { return o.At == at || beneath(dir, o.Dir) || beneath(o.Dir, dir) }):
+			return fmt.Errorf("%w: shown directory %q, or %q where it is shown, is named twice or lies in another", errInvalid, dir, at)
+		}
+		rec.Shown = append(rec.Shown, slotShown{Dir: dir, At: at})
 	}
 	for _, file := range req.GetSeed() {
 		if !viewPath(file) || len(rec.Seed) == maxSeed || !slices.ContainsFunc(rec.Private, func(p string) bool { return file != p && beneath(file, p) }) {
@@ -168,6 +193,33 @@ func checkSlot(rec slotRecord) error {
 		}
 		_ = unix.Close(fd)
 	}
+	for _, sh := range rec.Shown {
+		if err := checkShown(rec, sh.Dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkShown refuses a directory to show that the VM has as anything but a
+// directory reached by no link beneath its layered directory. One the VM
+// lacks the placement makes in the slot's layer.
+func checkShown(rec slotRecord, dir string) error {
+	i := slices.IndexFunc(rec.Overlay, func(o string) bool { return beneath(dir, o) })
+	root, err := unix.Open(rec.Overlay[i], unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("%w: layered directory %s: %v", errInvalid, rec.Overlay[i], err)
+	}
+	fd, err := openIn(root, strings.TrimPrefix(dir, rec.Overlay[i]+"/"), unix.O_PATH|unix.O_DIRECTORY)
+	_ = unix.Close(root)
+	switch {
+	case err == nil:
+		_ = unix.Close(fd)
+	case notADirectory(err):
+		return fmt.Errorf("%w: %s is reached through a link or is no directory", errInvalid, dir)
+	case !errors.Is(err, unix.ENOENT):
+		return err
+	}
 	return nil
 }
 
@@ -225,6 +277,85 @@ func (s *slot) placeThrough() error {
 		_ = unix.Close(fd)
 		if err != nil {
 			return fmt.Errorf("bind %s: %w", path, err)
+		}
+	}
+	return nil
+}
+
+// shown is where PID 1 binds the i-th directory of the slot's record's Shown
+// for the slot's processes to take.
+func (s *slot) shown(i int) string {
+	return filepath.Join(s.dir(), "shown", strconv.Itoa(i))
+}
+
+// ownDir opens the directory rel beneath root and follows no link on the
+// way or at the end. A part that is missing it makes, with root's owner and
+// the mode a copy gives a conversation directory it makes.
+func ownDir(root, rel string) (int, error) {
+	fd, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
+	}
+	var owner unix.Stat_t
+	if err = unix.Fstat(fd, &owner); err != nil {
+		_ = unix.Close(fd)
+		return -1, err
+	}
+	for _, name := range strings.Split(rel, "/") {
+		next, openErr := openIn(fd, name, unix.O_PATH|unix.O_DIRECTORY)
+		if errors.Is(openErr, unix.ENOENT) {
+			if openErr = unix.Mkdirat(fd, name, 0o700); openErr == nil {
+				// The owner goes to the directory that was opened, not to
+				// what its name leads to by then.
+				if next, openErr = openIn(fd, name, unix.O_RDONLY|unix.O_DIRECTORY); openErr == nil {
+					if openErr = unix.Fchown(next, int(owner.Uid), int(owner.Gid)); openErr != nil {
+						_ = unix.Close(next)
+					}
+				}
+			}
+		}
+		_ = unix.Close(fd)
+		if notADirectory(openErr) {
+			return -1, fmt.Errorf("%w: %s beneath %s is a link or no directory", errInvalid, name, root)
+		}
+		if openErr != nil {
+			return -1, fmt.Errorf("%s beneath %s: %w", name, root, openErr)
+		}
+		fd = next
+	}
+	return fd, nil
+}
+
+// placeShown makes, in the slot's private directory, each directory the
+// slot is shown something at, and binds what it is shown there, a directory
+// of the slot's layer as ownDir opened it, where the slot's processes take
+// it. A link the slot left at either refuses the placement.
+func (s *slot) placeShown() error {
+	for i, sh := range s.rec.Shown {
+		at, err := ownDir(s.private(slices.Index(s.rec.Private, filepath.Dir(sh.At))), filepath.Base(sh.At))
+		if err != nil {
+			return fmt.Errorf("%s: %w", sh.At, err)
+		}
+		_ = unix.Close(at)
+		target := s.shown(i)
+		mounted, err := isMountPoint(target)
+		if err != nil {
+			return err
+		}
+		if mounted {
+			continue
+		}
+		layer := slices.IndexFunc(s.rec.Overlay, func(o string) bool { return beneath(sh.Dir, o) })
+		dir, err := ownDir(s.overlay(layer), strings.TrimPrefix(sh.Dir, s.rec.Overlay[layer]+"/"))
+		if err != nil {
+			return fmt.Errorf("%s: %w", sh.Dir, err)
+		}
+		if err = ensureTarget(target, true); err == nil {
+			err = unix.Mount("/proc/self/fd/"+strconv.Itoa(dir), target, "", unix.MS_BIND, "")
+		}
+		_ = unix.Close(dir)
+		if err != nil {
+			return fmt.Errorf("bind %s: %w", sh.Dir, err)
 		}
 	}
 	return nil

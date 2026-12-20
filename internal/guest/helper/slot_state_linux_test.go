@@ -30,6 +30,13 @@ func homeStart(run string) *guestpb.StartHelperRequest {
 	return req
 }
 
+// shows adds a directory of the helper's layer that it finds at at as well.
+func shows(dir, at string) func(*guestpb.StartHelperRequest) {
+	return func(r *guestpb.StartHelperRequest) {
+		r.Shown = append(r.Shown, &guestpb.HelperShown{Dir: dir, At: at})
+	}
+}
+
 func TestAHelpersViewBindsItsHomeShallowToDeep(t *testing.T) {
 	cfg := guest.Config{Checkouts: []guest.CheckoutMount{{Key: "co", Target: "/home/dev/project"}}}
 	table, err := newSlots(t.TempDir(), nil, cfg, (&countedSlots{}).system())
@@ -41,10 +48,19 @@ func TestAHelpersViewBindsItsHomeShallowToDeep(t *testing.T) {
 	req := homeStart("a")
 	req.Private = append(req.Private, "/home/dev/.local/bin/cache")
 	req.Conversations = []string{"/home/dev/.agent/talks"}
+	// The agent looks in its state directory for a directory of the home.
+	shown := []slotShown{{Dir: "/home/dev/.agent/kept", At: "/home/dev/.agent/state/talks"}}
+	req.Shown = []*guestpb.HelperShown{{Dir: shown[0].Dir, At: shown[0].At}}
 	if err = table.start(t.Context(), req); err != nil {
 		t.Fatal(err)
 	}
 	s := table.byRun["a"]
+	// A repeat of the start that names another directory changes nothing of
+	// the helper, as with everything else a start names.
+	req.Shown[0].Dir = "/home/dev/.agent/other"
+	if err = table.start(t.Context(), req); err != nil || !slices.Equal(s.rec.Shown, shown) {
+		t.Fatalf("a repeated start that names another shown directory: %v, and the helper is shown %+v", err, s.rec.Shown)
+	}
 	s.cgroup = filepath.Join(slotCgroups, "a")
 	// What the VM has mounted: the home, a login file and a program
 	// directory in it, the session's own state directory with a mount
@@ -53,7 +69,7 @@ func TestAHelpersViewBindsItsHomeShallowToDeep(t *testing.T) {
 	for _, point := range []string{
 		"/", "/home/dev", "/home/dev/.agent/login.json", "/home/dev/.agent/account.json", "/home/dev/.local/bin",
 		"/home/dev/.agent/talks/index.json",
-		"/home/dev/.agent/state", "/home/dev/.agent/state/inner",
+		"/home/dev/.agent/state", "/home/dev/.agent/state/inner", "/home/dev/.agent/state/talks",
 		"/home/dev/project", "/home/dev/project/vendor", privateDir + "/data", "/tmp",
 	} {
 		mounts[point] = true
@@ -97,6 +113,12 @@ func TestAHelpersViewBindsItsHomeShallowToDeep(t *testing.T) {
 	}
 	if state := at["/home/dev/.agent/state"]; state.Source != s.private(0) || state.ReadOnly {
 		t.Errorf("the state directory is bound as %+v, want the helper's own %s", state, s.private(0))
+	}
+	// Where the session has the home's directory mounted in its state
+	// directory, the helper finds its own layer's, as the guest bound it,
+	// to write.
+	if talks := at["/home/dev/.agent/state/talks"]; talks.Source != s.shown(0) || talks.ReadOnly {
+		t.Errorf("the shown directory is bound as %+v, want %s, writable", talks, s.shown(0))
 	}
 	if tree := at["/home/dev/project"]; tree.Source == "/home/dev/project" || tree.ReadOnly {
 		t.Errorf("the checkout is bound as %+v, want the helper's tree", tree)
@@ -158,6 +180,36 @@ func TestStartHelperRefusesStateOutsideWhatItNames(t *testing.T) {
 		},
 		"a loopback port named twice": func(r *guestpb.StartHelperRequest) {
 			r.Loopbacks = append(r.Loopbacks, r.Loopbacks[0])
+		},
+		"a shown directory outside every layer":      shows("/etc/agent", "/home/dev/.agent/state/talks"),
+		"a shown directory that is a layer":          shows("/home/dev", "/home/dev/.agent/state/talks"),
+		"a shown directory that is not clean":        shows("/home/dev/x/../../../etc", "/home/dev/.agent/state/talks"),
+		"a shown directory in a private one":         shows("/home/dev/.agent/state/kept", "/home/dev/.agent/state/talks"),
+		"a shown directory that holds a private one": shows("/home/dev/.agent", "/home/dev/.agent/state/talks"),
+		"a directory shown outside a private one":    shows("/home/dev/.agent/kept", "/home/dev/.agent/talks"),
+		"a directory shown at a private one":         shows("/home/dev/.agent/kept", "/home/dev/.agent/state"),
+		"a directory shown deeper in a private one":  shows("/home/dev/.agent/kept", "/home/dev/.agent/state/deep/talks"),
+		"a directory shown at a path that climbs":    shows("/home/dev/.agent/kept", "/home/dev/.agent/state/../talks"),
+		"a directory shown at a private one in another": func(r *guestpb.StartHelperRequest) {
+			r.Private = append(r.Private, "/home/dev/.agent/state/inner")
+			shows("/home/dev/.agent/kept", "/home/dev/.agent/state/inner")(r)
+		},
+		"two directories shown at one path": func(r *guestpb.StartHelperRequest) {
+			shows("/home/dev/.agent/kept", "/home/dev/.agent/state/talks")(r)
+			shows("/home/dev/.agent/more", "/home/dev/.agent/state/talks")(r)
+		},
+		"a shown directory inside another": func(r *guestpb.StartHelperRequest) {
+			shows("/home/dev/.agent/kept", "/home/dev/.agent/state/talks")(r)
+			shows("/home/dev/.agent/kept/sub", "/home/dev/.agent/state/sub")(r)
+		},
+		"a shown directory without a layer at all": func(r *guestpb.StartHelperRequest) {
+			r.Overlay, r.Through = nil, nil
+			shows("/home/dev/.agent/kept", "/home/dev/.agent/state/talks")(r)
+		},
+		"more shown directories than a helper gets": func(r *guestpb.StartHelperRequest) {
+			for i := range maxShown + 1 {
+				shows("/home/dev/.agent/kept"+strconv.Itoa(i), "/home/dev/.agent/state/talks"+strconv.Itoa(i))(r)
+			}
 		},
 	} {
 		req := homeStart("a")
@@ -342,6 +394,78 @@ func TestAPathThroughIsARegularFileNoLinkLeadsTo(t *testing.T) {
 		if err = checkSlot(rec); !errors.Is(err, errInvalid) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// The directory a helper is shown, and the one it is shown at, are reached
+// by no link, whatever the helper left where the guest looks: a link or a
+// file there refuses the placement and nothing is made behind it.
+func TestAShownDirectoryIsReachedByNoLink(t *testing.T) {
+	root := t.TempDir()
+	own, outside := filepath.Join(root, "own"), filepath.Join(root, "outside")
+	for _, dir := range []string{own, outside} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A directory that is missing is made, its parents too, for the owner
+	// alone; one that is there is opened as it is.
+	for range 2 {
+		fd, err := ownDir(own, ".agent/kept")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var st, there unix.Stat_t
+		err = errors.Join(unix.Fstat(fd, &st), unix.Stat(filepath.Join(own, ".agent/kept"), &there), unix.Close(fd))
+		if err != nil || st.Ino != there.Ino || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+			t.Fatalf("the opened directory is %+v, the one at its path %+v, %v", st, there, err)
+		}
+		for _, made := range []string{".agent", ".agent/kept"} {
+			if info, statErr := os.Stat(filepath.Join(own, made)); statErr != nil || info.Mode().Perm() != 0o700 {
+				t.Fatalf("%s was made as %v, %v, want mode 0700", made, info, statErr)
+			}
+		}
+	}
+	if err := os.WriteFile(filepath.Join(own, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"out": outside, "dangling": filepath.Join(outside, "absent"), "near": ".agent"} {
+		if err := os.Symlink(target, filepath.Join(own, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, rel := range map[string]string{
+		"a link out of the directory":          "out",
+		"a link to nothing":                    "dangling",
+		"a link inside the directory":          "near",
+		"a regular file":                       "file",
+		"a directory behind a link out":        "out/talks",
+		"a directory behind a link to nothing": "dangling/talks",
+		"a directory behind a link inside":     "near/talks",
+		"a directory beneath a regular file":   "file/talks",
+	} {
+		if fd, err := ownDir(own, rel); !errors.Is(err, errInvalid) {
+			_ = unix.Close(fd)
+			t.Errorf("%s: %v", name, err)
+		}
+		// The same in the VM's own directory refuses the start before
+		// anything of the helper is recorded.
+		rec := slotRecord{Overlay: []string{own}, Shown: []slotShown{{Dir: filepath.Join(own, rel)}}}
+		if err := checkSlot(rec); !errors.Is(err, errInvalid) {
+			t.Errorf("a start shown %s: %v", name, err)
+		}
+	}
+	for _, rel := range []string{".agent/kept", ".agent/absent", "absent/kept"} {
+		rec := slotRecord{Overlay: []string{own}, Shown: []slotShown{{Dir: filepath.Join(own, rel)}}}
+		if err := checkSlot(rec); err != nil {
+			t.Errorf("a start shown %s, which no link leads to: %v", rel, err)
+		}
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Fatalf("outside the directory there is now %v, %v", entries, err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(own, ".agent")); err != nil || len(entries) != 1 {
+		t.Fatalf("the directory a link names holds %v, %v", entries, err)
 	}
 }
 

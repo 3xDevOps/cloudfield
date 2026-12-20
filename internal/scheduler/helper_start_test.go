@@ -310,6 +310,57 @@ func TestASubsessionStartsOnlyBesideAGuestThatKeepsRootsDirectories(t *testing.T
 	}
 }
 
+// An agent that looks for its conversations inside a directory a helper
+// gets its own of starts beside its session only where the guest says, at
+// the start itself, that it shows the helper its layer's there: the start
+// asks nothing of a guest that does not, and takes no place. A guest that
+// does is told which directories.
+func TestASubsessionStartsOnlyBesideAGuestThatShowsItsLayer(t *testing.T) {
+	t.Parallel()
+	e, _, vms := newHelperEnv(t, func(cfg *Config) {
+		cfg.Harnesses["omp"] = HarnessSpec{TUIArgs: []string{"fake-agent", "{task}"}, ACPArgs: []string{"acp-mock"}}
+	})
+	parent, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "lead the work", "omp", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, parent.ID)
+	_, err = e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err == nil || !strings.Contains(err.Error(), "shows a helper no directory of its layer") {
+		t.Fatalf("launch = %v, want it refused for the guest", err)
+	}
+	if got := vms.guest.made(); len(got) != 0 {
+		t.Fatalf("guest calls = %v, want none", got)
+	}
+	slots, err := e.cfg.HelperSlots.LiveHelperSlots(t.Context())
+	if err != nil || len(slots) != 0 {
+		t.Fatalf("live slots = %+v, %v; want none", slots, err)
+	}
+
+	vms.guest.mu.Lock()
+	vms.guest.shown = true
+	vms.guest.mu.Unlock()
+	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, child.ID)
+	vms.guest.mu.Lock()
+	started := slices.Clone(vms.guest.started)
+	vms.guest.mu.Unlock()
+	e.sched.mu.Lock()
+	home := e.sched.runs[parent.ID].home
+	e.sched.mu.Unlock()
+	want := []guest.HelperShown{
+		{Dir: filepath.Join(home, ".omp/plugins"), At: filepath.Join(home, ".local/share/omp/plugins")},
+		{Dir: filepath.Join(home, ".omp/agent/sessions"), At: filepath.Join(home, ".local/share/omp/sessions")},
+		{Dir: filepath.Join(home, ".omp/agent/blobs"), At: filepath.Join(home, ".local/share/omp/blobs")},
+	}
+	if len(started) != 1 || !slices.Equal(started[0].Shown, want) {
+		t.Fatalf("the guest started %+v, want one helper shown %+v", started, want)
+	}
+}
+
 // A start that fails after the subsession took its place ends through the
 // guest's order and leaves the place free.
 func TestASubsessionThatDoesNotStartBesideItsSessionLeavesNoPlace(t *testing.T) {

@@ -144,6 +144,7 @@ message InfoReply {
   // capabilities names what this helper does beyond its protocol number.
   // "helpers": it answers the Helper calls. "helper-keepers": a helper
   // gets root_private directories and the guest answers ConnectHelper.
+  // "helper-shown": the guest reads StartHelperRequest.shown.
   repeated string capabilities = 5;
   // helper_lacks names what a helper beside the session does not get from
   // this guest, each a reason to give a helper that needs it a VM of its
@@ -474,6 +475,21 @@ message StartHelperRequest {
   // keeper listens there. PID 1 makes one the VM lacks with that owner and
   // mode.
   repeated string root_private = 13;
+  // shown are directories of the helper's layer that the helper also finds
+  // inside a private directory. Only a guest that reports "helper-shown"
+  // reads them.
+  repeated HelperShown shown = 15;
+}
+
+// HelperShown shows the helper the directory dir, which lies beneath an
+// overlay directory and outside every private one, at the path at as well,
+// which lies directly beneath a private directory: what the helper writes
+// at at stays in its layer at dir. The guest reaches both without a link,
+// makes the one that is missing in the helper's own layer or private
+// directory, and binds dir as it opened it.
+message HelperShown {
+  string dir = 1;
+  string at = 2;
 }
 
 // HelperLoopback makes the guest listen on 127.0.0.1:port inside the

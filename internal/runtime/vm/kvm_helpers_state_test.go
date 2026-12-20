@@ -96,14 +96,17 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 		".agent/login/token.json": "token-1\n", ".agent/pinned.json": "pin-1\n",
 		".agent/talks/one.txt": "talk-1\n", ".agent/notes.txt": "notes-1\n",
 		".agent/account.json": "account-1\n", ".agent/talks/old.txt": "old-1\n",
+		".agent/kept/session.jsonl": "session-kept\n",
 	})
-	for _, dir := range []string{filepath.Join(home, ".agent/state"), filepath.Join(state, "0")} {
+	for _, dir := range []string{filepath.Join(home, ".agent/state"), filepath.Join(state, "0/talks")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink("pinned.json", filepath.Join(home, ".agent/link.json")); err != nil {
-		t.Fatal(err)
+	for link, target := range map[string]string{".agent/link.json": "pinned.json", ".agent/kept-link": "kept"} {
+		if err := os.Symlink(target, filepath.Join(home, link)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, dir := range []string{home, state} {
 		err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
@@ -126,6 +129,9 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 		runtime.Mount{HostPath: home, Subpath: ".agent/pinned.json", ContainerPath: vmHome + "/.agent/pinned.json"},
 		runtime.Mount{HostPath: home, Subpath: ".agent/account.json", ContainerPath: vmHome + "/.agent/account.json"},
 		runtime.Mount{HostPath: state, Subpath: "0", ContainerPath: vmHome + "/.agent/state", Kind: runtime.MountState},
+		// The made-up agent looks in its state directory for transcripts
+		// the home keeps, as oh-my-pi does in its data directory.
+		runtime.Mount{HostPath: home, Subpath: ".agent/kept", ContainerPath: vmHome + "/.agent/state/talks"},
 		runtime.Mount{HostPath: self, ContainerPath: "/opt/aether-vmtest", ReadOnly: true},
 	)
 	v := &helperVM{h: h, rt: rt, key: key, refs: map[string]guest.HelperRef{}}
@@ -144,8 +150,15 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 			Through:   []string{vmHome + "/.agent/login/token.json", vmHome + "/.agent/pinned.json"},
 			Loopbacks: []guest.Loopback{{Port: 47630, Path: "/run/agent-broker/broker.sock"}},
 			// The made-up agent keeps its conversations here.
-			Conversations: []string{vmHome + "/.agent/talks"},
-			UID:           1000, GID: 1000,
+			Conversations: []string{vmHome + "/.agent/talks", vmHome + "/.agent/kept", vmHome + "/.agent/absent/made"},
+			// It writes some of them in its state directory, where the
+			// helper finds its layer's directory: one the home has, and one
+			// it lacks, which the guest makes in the layer.
+			Shown: []guest.HelperShown{
+				{Dir: vmHome + "/.agent/kept", At: vmHome + "/.agent/state/talks"},
+				{Dir: vmHome + "/.agent/absent/made", At: vmHome + "/.agent/state/made"},
+			},
+			UID: 1000, GID: 1000,
 		}
 		namedSocket(t, filepath.Join(sockets, name+".sock"), name)
 	}
@@ -175,20 +188,26 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 	}
 	start()
 	info, err := v.client.Ping(t.Context())
-	if err != nil || !slices.Equal(info.HelperLacks, []string{guest.HelperLacksDocker, guest.HelperLacksLiveDiff}) {
-		t.Fatalf("the guest lists %v as what a helper lacks, %v", info.HelperLacks, err)
+	if err != nil || !info.HelperShown || !slices.Equal(info.HelperLacks, []string{guest.HelperLacksDocker, guest.HelperLacksLiveDiff}) {
+		t.Fatalf("the guest says %+v of what a helper gets and lacks, %v", info, err)
 	}
 	// A helper writes through nothing but a regular file the VM has, which
-	// no link leads to; a refused start leaves no helper.
-	for name, through := range map[string]string{
-		"a directory": "/.agent/talks", "a link": "/.agent/link.json", "a missing file": "/.agent/absent.json",
+	// no link leads to, and is shown no directory of the home that a link
+	// leads to; a refused start leaves no helper.
+	for name, change := range map[string]func(*guest.HelperSpec){
+		"writes through a directory":    func(s *guest.HelperSpec) { s.Through = []string{vmHome + "/.agent/talks"} },
+		"writes through a link":         func(s *guest.HelperSpec) { s.Through = []string{vmHome + "/.agent/link.json"} },
+		"writes through a missing file": func(s *guest.HelperSpec) { s.Through = []string{vmHome + "/.agent/absent.json"} },
+		"is shown what a link leads to": func(s *guest.HelperSpec) {
+			s.Shown = []guest.HelperShown{{Dir: vmHome + "/.agent/kept-link", At: vmHome + "/.agent/state/talks"}}
+		},
 	} {
 		refused := specs["a"]
 		refused.Ref.Run, refused.Trees = "hx", []guest.HelperTree{{Key: "tx", ParentKey: key, Commit: base, Branch: "task/x"}}
 		refused.Sockets = []guest.Socket{{Port: guest.HelperPortBase + 9, Path: "/run/agent-broker/broker.sock"}}
-		refused.Through = []string{vmHome + through}
+		change(&refused)
 		if err = v.client.StartHelper(t.Context(), refused); err == nil {
-			t.Fatalf("a helper started that writes through %s", name)
+			t.Fatalf("a helper started that %s", name)
 		}
 	}
 	if samples, statsErr := v.client.HelperStats(t.Context()); statsErr != nil || len(samples) != 2 {
@@ -254,6 +273,29 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 		// Its conversations also go in directories the home does not have
 		// yet, with modes of their own.
 		v.sh(t, "h"+name, fmt.Sprintf(`d="$HOME/.agent/talks/new-%[1]s" && mkdir -p "$d/deeper" && chmod 750 "$d" && chmod 711 "$d/deeper" && echo %[1]s-new > "$d/one.txt" && echo %[1]s-deeper > "$d/deeper/two.txt"`, name))
+		// What its agent writes in its state directory, where it is shown
+		// its layer, it reads back under the home's name.
+		v.sh(t, "h"+name, fmt.Sprintf(`echo %[1]s-kept > "$HOME/.agent/state/talks/%[1]s.jsonl" && echo %[1]s-made > "$HOME/.agent/state/made/%[1]s.txt"`, name))
+	}
+	// shown is what each helper finds where it is shown its layer, and what
+	// the session and the host have of that before a copy: nothing.
+	shown := func() {
+		t.Helper()
+		for _, name := range []string{"a", "b"} {
+			want := strings.Join([]string{name + "-kept", name + "-kept", name + "-made", name + "-made", "session-kept", name + ".jsonl session.jsonl"}, "\n")
+			if got := v.sh(t, "h"+name, fmt.Sprintf(`cat "$HOME/.agent/state/talks/%[1]s.jsonl" "$HOME/.agent/kept/%[1]s.jsonl" "$HOME/.agent/state/made/%[1]s.txt" "$HOME/.agent/absent/made/%[1]s.txt" "$HOME/.agent/state/talks/session.jsonl"; ls "$HOME/.agent/state/talks" | tr '\n' ' '`, name)); got != want {
+				t.Fatalf("helper %s reads\n%s\nwhere it is shown its layer, want\n%s", name, got, want)
+			}
+		}
+		if got := v.sh(t, "", `ls "$HOME/.agent/kept" | tr '\n' ' '; ls "$HOME/.agent/state/talks" | tr '\n' ' '; ls -d "$HOME/.agent/absent" "$HOME/.agent/state/made" 2>/dev/null | grep -c .; true`); got != "session.jsonl session.jsonl 0" {
+			t.Fatalf("the session reads %q of what the helpers wrote where they are shown their layers", got)
+		}
+		if entries, readErr := os.ReadDir(filepath.Join(home, ".agent/kept")); readErr != nil || len(entries) != 1 {
+			t.Fatalf("the host home holds %v, %v of what the helpers wrote where they are shown their layers", entries, readErr)
+		}
+		if _, statErr := os.Lstat(filepath.Join(home, ".agent/absent")); statErr == nil {
+			t.Fatal("a directory the guest made in a helper's layer reached the host")
+		}
 	}
 	// A layer holds all of a file its helper changed only the mode of: the
 	// copy of the conversations reads the layer's files.
@@ -263,7 +305,7 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 	// Its state directory starts with the session's config file, and its
 	// database works there.
 	for _, name := range []string{"a", "b"} {
-		if got := v.sh(t, "h"+name, `cat "$HOME/.agent/state/config.json"; ls "$HOME/.agent/state" | tr '\n' ' '`); got != "config-1\nconfig.json" {
+		if got := v.sh(t, "h"+name, `cat "$HOME/.agent/state/config.json"; ls "$HOME/.agent/state" | tr '\n' ' '`); got != "config-1\nconfig.json made talks" {
 			t.Fatalf("helper %s starts with %q in its state directory", name, got)
 		}
 		v.sh(t, "h"+name, fmt.Sprintf(`echo config-%s > "$HOME/.agent/state/config.json"`, name))
@@ -297,6 +339,7 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 		}
 	}
 	own()
+	shown()
 
 	// The VM boots again: the helpers start again and find what they had.
 	run := domain.RunID(key)
@@ -314,6 +357,7 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 	everyone("three\nthree")
 	accounts()
 	own()
+	shown()
 	for _, name := range []string{"a", "b"} {
 		if got := v.sh(t, "h"+name, useDatabase); got != "rows 2" {
 			t.Fatalf("helper %s's database after the boot: %q", name, got)
@@ -340,7 +384,10 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 		for range 2 {
 			copied, copyErr := v.client.CopyHelperHome(t.Context(), s.Ref, false)
 			talks := vmHome + "/.agent/talks/"
-			if copyErr != nil || !slices.Equal(copied.Copied, []string{talks + name + ".jsonl", talks + "new-" + name + "/deeper/two.txt", talks + "new-" + name + "/one.txt"}) ||
+			if copyErr != nil || !slices.Equal(copied.Copied, []string{
+				vmHome + "/.agent/absent/made/" + name + ".txt", vmHome + "/.agent/kept/" + name + ".jsonl",
+				talks + name + ".jsonl", talks + "new-" + name + "/deeper/two.txt", talks + "new-" + name + "/one.txt",
+			}) ||
 				!slices.Equal(copied.Kept, []string{vmHome + "/.agent/talks/old.txt", vmHome + "/.agent/talks/one.txt"}) || len(copied.Refused) != 0 || copied.Dropped {
 				t.Fatalf("the copy of helper %s's conversations: %+v, %v", name, copied, copyErr)
 			}
@@ -351,6 +398,15 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 		transcript, statErr := os.Stat(filepath.Join(home, ".agent/talks", name+".jsonl"))
 		if statErr != nil || transcript.Sys().(*syscall.Stat_t).Uid != 1000 || host(".agent/talks/"+name+".jsonl") != name+"-transcript" {
 			t.Fatalf("the host home holds %v, %v of helper %s's transcript", transcript, statErr, name)
+		}
+		// What the helper's agent wrote in its state directory is in the
+		// home under the home's name, also where the home had no such
+		// directory, and the session finds it where its own agent looks.
+		if got := host(".agent/kept/"+name+".jsonl") + " " + host(".agent/absent/made/"+name+".txt"); got != name+"-kept "+name+"-made" {
+			t.Fatalf("the host home holds %q of what helper %s wrote where it is shown its layer", got, name)
+		}
+		if got := v.sh(t, "", fmt.Sprintf(`cat "$HOME/.agent/state/talks/%s.jsonl"`, name)); got != name+"-kept" {
+			t.Fatalf("the session reads %q of helper %s's transcript where its agent looks", got, name)
 		}
 		// The directories the copy made are the home owner's, with the
 		// modes the helper gave them, for the session and on the host.
