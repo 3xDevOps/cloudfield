@@ -197,7 +197,7 @@ it('names what an extra repo\'s patch left out until a refetched one leaves noth
   seed({ repo: docs.id })
   useStore.setState({ connection: 'live' })
   renderDiff()
-  await waitFor(() => expect(leftOutIn(document.body)).toContain('data/dump.sql\u00a0· 200 MiB'))
+  await waitFor(() => expect(leftOutIn(document.body)).toContain('data/dump.sql, 200 MiB'))
 
   leftOut({})
   act(() => useStore.getState().noteRepoDiff(multi.id))
@@ -211,8 +211,8 @@ it('names under All repos what each repo\'s patch left out', async () => {
   useStore.setState({ connection: 'live' })
   renderDiff()
 
-  await waitFor(() => expect(leftOutIn(screen.getByRole('region', { name: 'main-repo' }))).toBe('Left out of the diff main.bin\u00a0· 200 MiBUntracked files over 128 MiB stay in the checkout but are not in the diff. Delete them, move them out of the checkout, or add them to .gitignore to remove this notice.'))
-  await waitFor(() => expect(leftOutIn(screen.getByRole('region', { name: 'docs-site' }))).toContain('docs.bin\u00a0· 200 MiB'))
+  await waitFor(() => expect(leftOutIn(screen.getByRole('region', { name: 'main-repo' }))).toBe('Left out of the diff main.bin, 200 MiBUntracked files over 128 MiB stay in the checkout but not in the diff. Delete them, move them, or add them to .gitignore.'))
+  await waitFor(() => expect(leftOutIn(screen.getByRole('region', { name: 'docs-site' }))).toContain('docs.bin, 200 MiB'))
   expect(leftOutIn(screen.getByRole('region', { name: 'docs-site' }))).not.toContain('main.bin')
   expect(api.workspaceTimeline).not.toHaveBeenCalled()
 })

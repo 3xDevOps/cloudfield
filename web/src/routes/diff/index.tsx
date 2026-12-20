@@ -2,7 +2,6 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSPrope
 import { Virtualizer, type VirtualizerHandle } from 'virtua'
 import { GitBranch } from '@/components/icons'
 import { MissingRun } from '@/components/missing-run'
-import { Callout } from '@/components/ui/callout'
 import { EmptyState } from '@/components/ui/empty-state'
 import { refreshGitLog, useAhead } from '@/components/workflow/git-data'
 import { GitFlow } from '@/components/workflow/git-flow'
@@ -15,6 +14,7 @@ import { FileList } from '@/routes/diff/file-list'
 import { isLargeDiff, scrollWithin, useOffsetTop } from '@/routes/diff/large-diff'
 import { Land } from '@/routes/diff/land'
 import { LeftOutNotice } from '@/routes/diff/left-out'
+import { Notice, Notices } from '@/routes/diff/notices'
 import { parsePatch, type PatchFile } from '@/routes/diff/parse'
 import { collapsedByDefault, FilePatch } from '@/routes/diff/patch-view'
 import { PublishHosts } from '@/routes/diff/publish-dialog'
@@ -160,6 +160,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
 
   const canOpen = hasFiles(run, caps)
   const openable = (file: PatchFile) => file.status !== 'deleted' && file.status !== 'binary'
+  const isCollapsed = (file: PatchFile) => collapsed[file.path] ?? collapsedByDefault(file)
   const patchAt = (file: PatchFile, index: number) => (
     <FilePatch
       key={file.path}
@@ -167,7 +168,8 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
       file={file}
       wrap={wrap}
       lineNumbers
-      collapsed={collapsed[file.path] ?? collapsedByDefault(file)}
+      card
+      collapsed={isCollapsed(file)}
       onCollapsedChange={toggle}
       onOpen={canOpen && openable(file) ? open : undefined}
       review={review}
@@ -181,8 +183,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
         style={{ '--diff-top': `${toolbar.height}px` } as CSSProperties}
         className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto"
       >
-        <div ref={setContent} className="relative">
-          <Land run={run} />
+        <div ref={setContent} className="relative pb-2">
           <div className="p-2 empty:hidden">
             <GitFlow runId={run.id} compact={pane.height > 0 && pane.height < fullCardHeight} onChanges />
           </div>
@@ -202,45 +203,48 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
                 if ((run.status === 'running' || run.status === 'needs-attention') && caps.hasMethod('run.git.log')) refreshGitLog(runID)
               }}
               onJump={jump}
+              anyOpen={files.some((file) => !isCollapsed(file))}
               onCollapseAll={(next) => setCollapsed(Object.fromEntries(files.map((file) => [file.path, next])))}
               publishable={!state.recorded && (comparison.kind !== 'all' || files.length > 0 || ahead > 0 || (!!run.working_branch && run.working_branch !== 'HEAD'))}
               asOf={notCurrent ? state.verifiedAt : undefined}
             />
-            <ReviewBar run={run} agent={agent} agentName={agentName} files={files} scope={scope} />
           </div>
+          <Notices>
+            <Land run={run} />
+            {answered && state.recorded && (
+              <Notice tone="neutral" role="status">
+                {comparison.kind === 'all'
+                  ? 'Checkout removed. Showing the last recorded changes.'
+                  : 'Checkout removed. Showing changes up to the last recorded snapshot.'}
+              </Notice>
+            )}
+            {(historyNotice?.historyGap || historyNotice?.snapshotError) && (
+              <Notice tone={historyNotice.snapshotError ? 'failed' : 'warning'} role="status">
+                {historyNotice.snapshotError && <p>{historyNotice.snapshotError}</p>}
+                <p>Some snapshot history is unavailable. All changes is separate and still shows the session's changes against its base.</p>
+              </Notice>
+            )}
+            {notCurrent && (
+              <Notice tone="failed" role="status" title={`Diff not current since ${clockTime(notCurrent.since)}`}>
+                <span className="block text-text">{notCurrent.error}</span>
+                <SessionReported text={notCurrent.reported} />
+              </Notice>
+            )}
+            <LeftOutNotice files={newest?.leftOut} />
+            {failed && (
+              <Notice tone="failed" role="alert">
+                {state.error ?? 'The diff could not be loaded.'}
+                {files.length > 0 && <p className="text-ui-sm text-muted">The changes below are from the last diff that loaded.</p>}
+                {comparison.kind !== 'all' && <p className="text-ui-sm text-muted">Choose All changes to view the session's changes against its base.</p>}
+              </Notice>
+            )}
+            {truncated && (
+              <Notice tone="warning" role="status">
+                The server returned an incomplete diff. Refresh it or fetch the session branch to read the complete change.
+              </Notice>
+            )}
+          </Notices>
           {(files.length > 0 || (!loading && !failed)) && <Unplaced runID={runID} files={files} scope={scope} />}
-          {answered && state.recorded && (
-            <Callout tone="neutral" role="status" className="m-2">
-              {comparison.kind === 'all'
-                ? 'Checkout removed. Showing the last recorded changes.'
-                : 'Checkout removed. Showing changes up to the last recorded snapshot.'}
-            </Callout>
-          )}
-          {(historyNotice?.historyGap || historyNotice?.snapshotError) && (
-            <Callout tone={historyNotice.snapshotError ? 'failed' : 'needs-you'} role="status" className="m-2">
-              {historyNotice.snapshotError && <p>{historyNotice.snapshotError}</p>}
-              <p>Some snapshot history is unavailable. All changes is separate and still shows the session's changes against its base.</p>
-            </Callout>
-          )}
-          {notCurrent && (
-            <Callout tone="failed" role="status" className="m-2" title={`Diff not current since ${clockTime(notCurrent.since)}`}>
-              <p>{notCurrent.error}</p>
-              <SessionReported text={notCurrent.reported} />
-            </Callout>
-          )}
-          <LeftOutNotice files={newest?.leftOut} />
-          {failed && (
-            <Callout tone="failed" role="alert" className="m-2">
-              {state.error ?? 'The diff could not be loaded.'}
-              {files.length > 0 && <p>The changes below are from the last diff that loaded.</p>}
-              {comparison.kind !== 'all' && <p>Choose All changes to view the session's changes against its base.</p>}
-            </Callout>
-          )}
-          {truncated && (
-            <Callout tone="needs-you" className="m-2">
-              The server returned an incomplete diff. Refresh it or fetch the session branch to read the complete change.
-            </Callout>
-          )}
           {virtual ? (
             <div ref={setStart} onFocus={(event) => {
               const id = (event.target as HTMLElement).closest('section')?.id ?? ''
@@ -260,6 +264,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
             files.map(patchAt)
           )}
           {files.length === 0 && !failed && <Empty comparison={comparison} loading={loading} recorded={state.recorded} against={against} />}
+          <ReviewBar run={run} agent={agent} agentName={agentName} files={files} scope={scope} />
         </div>
       </div>
     </div>

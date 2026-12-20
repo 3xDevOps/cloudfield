@@ -7,12 +7,12 @@ import { Textarea } from '@/components/ui/textarea'
 import type { RunGitChange } from '@/lib/types'
 import { parsePatch } from '@/routes/diff/parse'
 import { FilePatch } from '@/routes/diff/patch-view'
-import { Actual, Diagnostics, Heading, InlineError, Outcome } from '@/routes/diff/publish-parts'
+import { Actual, Diagnostics, Heading, InlineError, Outcome, Warning } from '@/routes/diff/publish-parts'
 import type { Publish } from '@/routes/diff/publish-state'
 
 function changeMeta(change: RunGitChange): string {
-  const state = change.untracked ? 'Untracked' : `Staged / index: ${change.index || '-'} · Worktree: ${change.worktree || '-'}`
-  return change.conflicted ? `${state} · Conflicted` : state
+  const state = change.untracked ? 'Untracked' : `Index: ${change.index || '-'}, worktree: ${change.worktree || '-'}`
+  return change.conflicted ? `${state}, conflicted` : state
 }
 
 export function CommitStep({ p, wrap, onContinue }: { p: Publish; wrap: boolean; onContinue: () => void }) {
@@ -26,9 +26,7 @@ export function CommitStep({ p, wrap, onContinue }: { p: Publish; wrap: boolean;
           <Heading>Changed, staged and untracked paths</Heading>
         </legend>
         {status.truncated && (
-          <p role="alert" className="text-ui-sm text-state-needs-you">
-            Native status is incomplete. Only the exact paths returned below can be selected.
-          </p>
+          <Warning role="alert">Native status is incomplete. Only the exact paths returned below can be selected.</Warning>
         )}
         {changes.length > 0 ? (
           <InsetList>
@@ -70,7 +68,7 @@ export function CommitStep({ p, wrap, onContinue }: { p: Publish; wrap: boolean;
         <section
           key={index}
           aria-label={index ? 'Selected staged diff' : 'Selected worktree diff'}
-          className="min-w-0 overflow-hidden rounded-panel border border-seam"
+          className="min-w-0 overflow-clip rounded-card bg-canvas shadow-card"
         >
           <div className="px-2 py-1.5">
             <h3 className="text-ui-sm font-medium text-muted">{index ? 'Staged diff' : 'Worktree diff (tracked paths)'}</h3>
@@ -98,9 +96,7 @@ export function CommitStep({ p, wrap, onContinue }: { p: Publish; wrap: boolean;
             </div>
           )}
           {preview.file?.truncated && (
-            <p role="alert" className="text-ui-sm text-state-needs-you">
-              Untracked preview is truncated. Review this file in the session before committing with native Git.
-            </p>
+            <Warning role="alert">Untracked preview is truncated. Review this file in the session before committing with native Git.</Warning>
           )}
         </section>
       ))}
@@ -122,14 +118,12 @@ export function CommitStep({ p, wrap, onContinue }: { p: Publish; wrap: boolean;
       {p.commit && (
         <Outcome label="Commit outcome">
           <p>
-            Committed: {p.commit.committed ? 'yes' : 'no'} · Index updated: {p.commit.index_updated ? 'yes' : 'no'} · Hooks run:{' '}
+            Committed: {p.commit.committed ? 'yes' : 'no'}, index updated: {p.commit.index_updated ? 'yes' : 'no'}, hooks run:{' '}
             {p.commit.hooks_run ? 'yes' : 'no'}
           </p>
           {p.commit.head && <p className="font-code break-all">Commit HEAD: {p.commit.head}</p>}
           {p.commit.committed && !p.commit.index_updated && (
-            <p role="alert" className="text-state-needs-you">
-              The commit exists, but the index was not fully updated. Inspect native status; do not repeat this commit.
-            </p>
+            <Warning role="alert">The commit exists, but the index was not fully updated. Inspect native status; do not repeat this commit.</Warning>
           )}
           <Actual actual={p.commit.actual} />
           <Diagnostics output={p.commit.output} error={p.commit.error} />

@@ -248,7 +248,7 @@ describe('Selection and keyboard', () => {
     fireEvent.click(row('notes'))
     const box = (name: string) => row(name).closest('[data-slot=list-row]')!
     expect(row('todo.md').getAttribute('aria-current')).toBe('true')
-    expect(box('todo.md').className).toContain('before:bg-accent')
+    expect(box('todo.md').className).toContain('font-medium')
     expect(box('todo.md').hasAttribute('data-selected')).toBe(false)
     expect(box('notes').hasAttribute('data-selected')).toBe(true)
   })
@@ -513,7 +513,7 @@ describe('Upload', () => {
     await choose('Files…')
     fireEvent.change(screen.getByLabelText('Files to upload'), { target: { files: [named('a.txt'), named('b.txt'), named('c.txt'), big] } })
     const column = within(screen.getByRole('complementary', { name: 'Files' }))
-    await waitFor(() => expect(within(column.getByRole('status')).getByText(/^Uploading 1 of 4 to ~\/notes · a\.txt · 0 B of /)).toBeDefined())
+    await waitFor(() => expect(within(column.getByRole('status')).getByText(/^Uploading 1 of 4 to ~\/notes: a\.txt, 0 B of /)).toBeDefined())
     await waitFor(() => expect(homeUpload).toHaveBeenCalledTimes(1))
     first.resolve({})
 

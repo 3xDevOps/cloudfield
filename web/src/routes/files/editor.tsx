@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { openSearchPanel } from '@codemirror/search'
 import type { EditorView } from '@codemirror/view'
-import { ArrowLeft, TextSearch, WrapText, X } from '@/components/icons'
+import { ArrowLeft, Pencil, TextSearch, WrapText, X } from '@/components/icons'
 import { ErrorBoundary } from '@/components/lazy-chunk'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -85,6 +85,7 @@ export function FileEditor({
   const [comparing, setComparing] = useState<string | null>(null)
   const [discarding, setDiscarding] = useState<string | null>(null)
   if (discarding !== null && discarding !== key) setDiscarding(null)
+  const [closing, setClosing] = useState<Selection | null>(null)
   const [chosen, setChosen] = useState<{ key: string; view: string } | null>(null)
   const [editorView, setEditorView] = useState<EditorView | null>(null)
   const wrap = useStore((s) => s.editorWrap)
@@ -200,6 +201,12 @@ export function FileEditor({
   const shownPath = (file: Selection) => (file.kind === 'home' ? tildePath(file.path) : file.path)
   const path = shownPath(selection)
   const folder = path.slice(0, path.lastIndexOf('/') + 1)
+  // Unsaved edits ask first; the tab closes once they are discarded.
+  const close = (tab: Selection) => {
+    const tabDraft = drafts[sourceKey(tab, tab.path)]
+    if (tabDraft && (tabDraft.content !== tabDraft.baseContent || tabDraft.saving)) setClosing(tab)
+    else onClose(tab)
+  }
 
   return (
     <article className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
@@ -226,20 +233,20 @@ export function FileEditor({
                     <TabsTrigger
                       key={tabKey}
                       value={tabKey}
-                      title={`${shownPath(tab)} · ${tab.label}${tab.preview ? ' · preview: the next file opened takes this tab; double-click to keep it' : ''}`}
+                      title={`${shownPath(tab)}, ${tab.label}${tab.preview ? '. Preview: the next file opened takes this tab; double-click to keep it.' : ''}`}
                       aria-keyshortcuts="Delete"
                       className={cn('group/tab', tab.preview && 'italic')}
                       onKeyDown={(event) => {
-                        if (event.key === 'Delete') onClose(tab)
+                        if (event.key === 'Delete') close(tab)
                       }}
                       onAuxClick={(event) => {
-                        if (event.button === 1) onClose(tab)
+                        if (event.button === 1) close(tab)
                       }}
                       onDoubleClick={() => useStore.getState().pinFileTab(tabKey)}
                     >
                       {name}
                       <span className="relative -mr-1 flex items-center gap-1.5">
-                        {dirty && <span role="img" aria-label="Unsaved changes" className="size-1.5 rounded-full bg-text pointer-fine:absolute pointer-fine:inset-0 pointer-fine:m-auto pointer-fine:group-hover/tab:hidden pointer-fine:group-focus-visible/tab:hidden" />}
+                        {dirty && <Pencil role="img" aria-label="Unsaved changes" aria-hidden={false} className="size-3 text-muted pointer-fine:absolute pointer-fine:inset-0 pointer-fine:m-auto pointer-fine:group-hover/tab:hidden pointer-fine:group-focus-visible/tab:hidden" />}
                         <span
                           aria-hidden
                           title={`Close ${shownPath(tab)}`}
@@ -250,7 +257,7 @@ export function FileEditor({
                           }}
                           onClick={(event) => {
                             event.stopPropagation()
-                            onClose(tab)
+                            close(tab)
                           }}
                         >
                           <X />
@@ -263,15 +270,16 @@ export function FileEditor({
             </FadeStrip>
           </Tabs>
         </div>
-        <div className="flex h-8 min-w-0 items-center justify-end gap-1 px-3 coarse:h-11 coarse:px-2">
+        {/* In a narrow panel the actions wrap to a second line rather than run off its edge. */}
+        <div className="flex min-h-8 min-w-0 flex-wrap items-center justify-end gap-1 px-3 coarse:min-h-11 coarse:px-2">
           <p title={path} className="@container/path mr-1 min-w-0 flex-1 truncate text-left font-code text-ui-sm text-muted [direction:rtl]">
             {/* A full row leaves a sliver too narrow for even the ellipsis. */}
             <span dir="ltr" className="@max-[2rem]/path:hidden">{folder}<span className="text-text">{path.slice(folder.length)}</span></span>
           </p>
           {text && !canEdit && <Badge title="You can read this file but not change it.">Read-only</Badge>}
           {showSave && (
-            <Button size="sm" disabled={!canSave} hint={base ? `Commit to ${branch}: one commit, not pushed` : undefined} onClick={primary}>
-              {draft?.saving ? (base ? 'Committing…' : 'Saving…') : base ? 'Commit…' : 'Save'}
+            <Button size="sm" busy={draft?.saving} disabled={!canSave && !draft?.saving} hint={base ? `Commit to ${branch}: one commit, not pushed` : undefined} onClick={primary}>
+              {base ? 'Commit…' : 'Save'}
             </Button>
           )}
           {(runFile || previews) && (
@@ -311,9 +319,9 @@ export function FileEditor({
       </header>
       {changedOnDisk && (
         <Callout
-          tone="needs-you"
+          tone="warning"
           role="status"
-          className="m-1.5 px-2"
+          className="m-2"
           title="This file changed on disk since you started editing."
           actions={(
             <>
@@ -376,6 +384,19 @@ export function FileEditor({
           onCommit={async () => {
             if (await save()) setCommitting(false)
           }}
+        />
+      )}
+      {closing && (
+        <Confirm
+          title="Discard unsaved edits?"
+          description={<>Closing the tab discards your edits to <span className="font-code text-text">{shownPath(closing)}</span>.</>}
+          tone="danger"
+          action="Discard edits"
+          onConfirm={async () => {
+            clearDraft(sourceKey(closing, closing.path))
+            onClose(closing)
+          }}
+          onClose={() => setClosing(null)}
         />
       )}
       {discarding === key && (

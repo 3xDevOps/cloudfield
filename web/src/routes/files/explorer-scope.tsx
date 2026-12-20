@@ -3,7 +3,8 @@ import { Check, FolderGit2, GitBranch, User } from '@/components/icons'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverFieldTrigger } from '@/components/ui/popover'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { stateName } from '@/lib/status'
+import { StatusMark } from '@/components/ui/status-dot'
+import { markOf, stateName, toneOf } from '@/lib/status'
 import type { FileSource } from '@/routes/files/sources'
 import { useRunPresentation, useRunSince } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
@@ -24,21 +25,27 @@ export const scopeID = (source: FileSource) => (source.kind === 'home' ? 'home' 
 
 function RunState({ run }: { run: RunRecord }) {
   const shown = useRunPresentation(run)
-  return <>{stateName(shown)} · <RelativeTime at={useRunSince(run, shown.state)} compact title={undefined} /></>
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      <StatusMark tone={toneOf(shown)} mark={markOf(shown)} size={12} />
+      {stateName(shown)} <span className="text-icon-faint">/</span> <RelativeTime at={useRunSince(run, shown.state)} compact title={undefined} />
+    </span>
+  )
 }
 
 function ScopeIcon({ scope }: { scope: Scope }) {
   return scope.source.kind === 'home' ? <User aria-hidden /> : scope.id.startsWith('run:') ? <FolderGit2 aria-hidden /> : <GitBranch aria-hidden />
 }
 
-/** A searchable list of every scope: My files under Personal, then each workspace's base branch and sessions. */
+/** A searchable list of every scope: My files under Personal, then each workspace's base branch and sessions. It
+ * sits in the page's toolbar, after the title. */
 export function ScopePicker({ scopes, value, onChange }: { scopes: Scope[]; value: Scope; onChange: (id: string) => void }) {
   const [open, setOpen] = useState(false)
   const groups = [...new Set(scopes.map((scope) => scope.group))]
   return (
-    <div className="shrink-0 border-b border-seam p-2">
+    <div className="flex min-w-0 shrink">
       <Popover modal open={open} onOpenChange={setOpen}>
-        <PopoverFieldTrigger aria-label="Location" className="w-full [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted">
+        <PopoverFieldTrigger aria-label="Location" className="h-7 w-auto max-w-80 min-w-0 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted">
           <span className="flex min-w-0 flex-1 items-center gap-2">
             <ScopeIcon scope={value} />
             <span className="min-w-0 truncate">{value.label}</span>

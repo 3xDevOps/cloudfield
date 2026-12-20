@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { message } from '@/lib/format'
-import { cn } from '@/lib/utils'
+import { cn, surface } from '@/lib/utils'
 import { receipt, refusal, useAgentSend } from '@/routes/diff/agent-send'
 import type { PatchFile } from '@/routes/diff/parse'
 import { patchReview, review, reviewEntries, reviewMessage, useReview, written, type Review } from '@/routes/diff/review'
@@ -25,6 +25,9 @@ function plural(count: number): string {
 }
 
 let sends = 0
+
+// The tray floats over the bottom of the diff while its files scroll under it.
+const tray = cn(surface, 'sticky bottom-2 z-20 mx-2 mt-2 flex min-h-11 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1.5 pr-1.5 pl-3 text-ui')
 
 export function ReviewBar({
   run,
@@ -81,11 +84,11 @@ export function ReviewBar({
     if (!sent) return null
     const { text, tone } = receipt(delivered ?? sent.message, plural(sent.count), agentName)
     return (
-      <div role="group" aria-label="Review" className="flex min-h-8 min-w-0 shrink-0 flex-wrap items-center gap-x-2 border-b border-seam bg-chrome px-3 py-0.5 text-ui-sm">
+      <div role="group" aria-label="Review" className={tray}>
         {tone === 'done' && <Check aria-hidden className="size-3.5 shrink-0 text-state-done" />}
-        <p role="status" className={cn('min-w-0 flex-1', tone === 'failed' ? 'text-state-failed' : 'text-text')}>
+        <p role="status" className={cn('min-w-0 flex-1 basis-48', tone === 'failed' ? 'text-state-failed' : 'text-text')}>
           {text}{' '}
-          <Button variant="link" size="sm" onClick={() => useStore.getState().navigate('run', { runId: run.id, view: 'session' })}>
+          <Button variant="link" onClick={() => useStore.getState().navigate('run', { runId: run.id, view: 'session' })}>
             Open the chat
           </Button>
         </p>
@@ -98,19 +101,19 @@ export function ReviewBar({
 
   const count = written(comments).length
   return (
-    <div role="group" aria-label="Review" className="flex min-h-8 min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-seam bg-chrome px-3 py-0.5 text-ui-sm">
+    <div role="group" aria-label="Review" className={tray}>
       <span className="flex shrink-0 items-center gap-1.5 font-medium text-text tabular-nums">
         <MessageSquare aria-hidden className="size-3.5 text-muted" />
         {plural(count)}
       </span>
-      {error && <p role="alert" className="min-w-0 flex-1 basis-40 break-words text-state-failed">{error}</p>}
-      {agentSend.note && <p className="min-w-0 flex-1 basis-40 text-muted">{agentSend.note}</p>}
-      <span className="ml-auto flex shrink-0 items-center gap-1">
+      {error && <p role="alert" className="min-w-0 flex-1 basis-40 break-words text-ui-sm text-state-failed">{error}</p>}
+      {agentSend.note && <p className="min-w-0 flex-1 basis-40 text-ui-sm text-muted">{agentSend.note}</p>}
+      <span className="ml-auto flex shrink-0 items-center gap-2">
         <Button variant="ghost" size="sm" disabled={Boolean(sending)} onClick={() => setDiscarding(true)}>
           Discard
         </Button>
-        <Button size="sm" disabled={Boolean(sending) || agentSend.blocked !== null} onClick={() => agentSend.dispatch(() => void deliver())}>
-          {sending ? 'Sending…' : 'Send to agent'}
+        <Button size="sm" busy={Boolean(sending)} disabled={agentSend.blocked !== null} onClick={() => agentSend.dispatch(() => void deliver())}>
+          Send to agent
         </Button>
       </span>
       <AlertDialog open={discarding} onOpenChange={setDiscarding}>

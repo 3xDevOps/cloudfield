@@ -41,21 +41,35 @@ export function CommentCard({
     else onRemoved?.()
   }
 
+  const extend = !comment.body && !draft && !outdated
+  // Edit and Delete show while the card is hovered or holds focus; a touch screen has no hover, so there they stay.
+  const quiet = 'pointer-fine:opacity-0 pointer-fine:group-hover/comment:opacity-100 pointer-fine:group-focus-within/comment:opacity-100'
   return (
-    <article aria-label={`Comment on ${where}`} className="flex max-w-[46rem] flex-col gap-2 rounded-panel border border-seam bg-canvas px-3 py-2 text-ui text-text">
-      <header className="flex min-h-6 min-w-0 items-center gap-2 text-ui-sm text-muted">
-        <span className="min-w-0 flex-1">
-          {outdated ? 'Outdated: the diff no longer shows these lines. It is sent with this quote.' : `${label.includes('-') ? 'Lines' : 'Line'} ${label}`}
-        </span>
+    <article
+      aria-label={`Comment on ${where}`}
+      className="group/comment flex max-w-160 flex-col gap-2 rounded-card bg-raised bg-linear-to-b from-accent/(--tone-wash) to-accent/(--tone-wash) px-3 py-2.5 text-ui text-text shadow-lit ring-1 ring-accent/(--tone-ring) ring-inset forced-colors:outline-1 forced-colors:outline-solid"
+    >
+      <header className="flex min-h-6 min-w-0 items-center gap-2">
+        <p className="min-w-0 flex-1 truncate">
+          {outdated ? (
+            <span className="text-ui-sm text-muted">Outdated: the diff no longer shows these lines. It is sent with this quote.</span>
+          ) : (
+            <>
+              <span className="font-medium tabular-nums">{label.includes('-') ? 'Lines' : 'Line'} {label}</span>
+              {extend && <span className="ml-2 text-ui-sm text-muted">{coarse ? 'Tap' : 'Shift-click'} a line to extend</span>}
+            </>
+          )}
+        </p>
         {!editing && (
           <>
-            <Button ref={edit} variant="ghost" size="icon-sm" label="Edit comment" onClick={() => editComment(runID, comment)}>
+            <Button ref={edit} variant="ghost" size="icon-sm" label="Edit comment" className={quiet} onClick={() => editComment(runID, comment)}>
               <Pencil />
             </Button>
             <Button
               variant="ghost"
               size="icon-sm"
               label="Delete comment"
+              className={quiet}
               onClick={() => {
                 removeComment(runID, comment.id)
                 onRemoved?.()
@@ -87,10 +101,7 @@ export function CommentCard({
               }
             }}
           />
-          <div className="flex min-w-0 items-center gap-2">
-            <p className="min-w-0 flex-1 text-ui-sm text-muted">
-              {!comment.body && !draft && !outdated && `${coarse ? 'Tap' : 'Shift-click'} another line to make it a range.`}
-            </p>
+          <div className="flex min-w-0 items-center justify-end gap-2">
             <Button variant="ghost" size="sm" onClick={() => close(false)}>
               Cancel
             </Button>

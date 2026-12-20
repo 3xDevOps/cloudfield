@@ -105,10 +105,6 @@ function renderDiff(over?: Partial<AgentTerminal>) {
   return render(<ChangesView runID={active.id} agent={agent(over)} agentName="Claude Code" />, { wrapper: RouteParams })
 }
 
-function openMenu(name: RegExp | string) {
-  fireEvent.pointerDown(screen.getByRole('button', { name }), { button: 0, ctrlKey: false })
-}
-
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(api.workspaceTimeline).mockResolvedValue({ events: [], next_seq: 0, more: false })
@@ -173,12 +169,11 @@ test('expand all and collapse all come from the strip', () => {
   seed(ready)
   renderDiff()
 
-  openMenu('More')
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Expand all files' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse all files' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Expand all files' }))
   expect(screen.getByText(diffLine('-CREATE TABLE t (id INT);'))).toBeTruthy()
 
-  openMenu('More')
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Collapse all files' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse all files' }))
   expect(screen.queryByText(diffLine('+new line'))).toBeNull()
   expect(screen.queryByText(diffLine('+hello'))).toBeNull()
 })
@@ -350,10 +345,10 @@ test('messages and commits load from history when the view opens, newest first, 
   await waitFor(() => expect(useStore.getState().diffs[active.id].anchors).toHaveLength(2))
   expect(api.workspaceTimeline).toHaveBeenCalledWith({ workspace_id: workspace.id, run_id: active.id, types: ['workspace.timeline', 'git.branch'], newest: true, limit: 200 })
   openCompare()
-  expect((await screen.findByRole('option', { name: /parse flags/ })).textContent).toContain(`c0ffee1 · ${clockTime(hour(11))}`)
+  expect((await screen.findByRole('option', { name: /parse flags/ })).textContent).toContain(`c0ffee1 at ${clockTime(hour(11))}`)
   expect(screen.getAllByRole('option').slice(1).map((row) => row.textContent)).toEqual([
     expect.stringContaining('parse flags'),
-    `fix the parser${alice.display_name} · ${clockTime(hour(10))}`,
+    `fix the parser${alice.display_name} / ${clockTime(hour(10))}`,
     'Load older messages and commits',
   ])
 
@@ -374,14 +369,14 @@ test('search keeps the rows that hold the words, newest first, and the row showi
   const texts = () => screen.getAllByRole('option').map((row) => row.textContent)
   expect(texts()).toEqual([
     expect.stringContaining('All changes'),
-    `tidy the parserYou · ${clockTime(hour(9))}`,
-    `add a lexer testYour Assistant · ${clockTime(hour(8))}`,
-    `the parser drops a tokenYou · ${clockTime(hour(7))}`,
+    `tidy the parserYou / ${clockTime(hour(9))}`,
+    `add a lexer testYour Assistant / ${clockTime(hour(8))}`,
+    `the parser drops a tokenYou / ${clockTime(hour(7))}`,
   ])
   expect(within(screen.getByRole('option', { name: /^All changes/ })).getByLabelText('Showing')).toBeTruthy()
 
   fireEvent.change(screen.getByPlaceholderText('Search messages and commits…'), { target: { value: 'PARSER' } })
-  expect(texts()).toEqual([`tidy the parserYou · ${clockTime(hour(9))}`, `the parser drops a tokenYou · ${clockTime(hour(7))}`])
+  expect(texts()).toEqual([`tidy the parserYou / ${clockTime(hour(9))}`, `the parser drops a tokenYou / ${clockTime(hour(7))}`])
   fireEvent.change(screen.getByPlaceholderText('Search messages and commits…'), { target: { value: 'prs' } })
   expect(screen.queryAllByRole('option')).toEqual([])
   expect(screen.getByText('Nothing matches.')).toBeTruthy()
@@ -578,7 +573,7 @@ test('a large patch since a message waits for Refresh like a large cumulative on
   expect(await screen.findByRole('region', { name: 'min.js' })).toBeTruthy()
 
   act(() => useStore.getState().noteDiffSnapshot(active.id, { time: hour(11), files: [], tree: 'tree2' }))
-  fireEvent.click(await screen.findByRole('button', { name: 'New changes · Refresh' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Load new changes' }))
   await waitFor(() => expect(api.runPatch).toHaveBeenCalledTimes(2))
   expect(api.runPatch).toHaveBeenLastCalledWith(active.id, { from: 'tree1' })
 })
@@ -640,19 +635,19 @@ test('names the untracked files the newest snapshot left out, as plain text', as
 
   const notice = (await screen.findByText('Left out of the diff')).closest('[role=status]')!
   expect([...notice.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
-    'data/dump.sql\u00a0· 900 MiB',
-    '<img src=x onerror=alert(1)>.bin\u00a0· 300 MiB',
-    'models/weights.safetensors\u00a0· 129 MiB',
+    'data/dump.sql, 900 MiB',
+    '<img src=x onerror=alert(1)>.bin, 300 MiB',
+    'models/weights.safetensors, 129 MiB',
   ])
   expect(notice.querySelector('img')).toBeNull()
-  expect(notice.textContent).toContain('Untracked files over 128 MiB stay in the checkout but are not in the diff. Delete them, move them out of the checkout, or add them to .gitignore to remove this notice.')
+  expect(notice.textContent).toContain('Untracked files over 128 MiB stay in the checkout but not in the diff. Delete them, move them, or add them to .gitignore.')
 })
 
 test('the left-out notice goes once a newer snapshot leaves nothing out', () => {
   const older: DiffSnapshot = { time: hour(11), files: [], tree: 'tree1', leftOut: [{ path: 'dump.sql', size: 200 * 1024 * 1024 }] }
   seed({ ...ready, snapshots: [older] })
   renderDiff()
-  expect(screen.getByText('Left out of the diff').closest('[role=status]')?.textContent).toContain('dump.sql\u00a0· 200 MiB')
+  expect(screen.getByText('Left out of the diff').closest('[role=status]')?.textContent).toContain('dump.sql, 200 MiB')
 
   act(() => useStore.getState().setDiff(active.id, { snapshots: [{ time: hour(12), files: [], tree: 'tree2' }, older] }))
   expect(screen.queryByText('Left out of the diff')).toBeNull()
@@ -1237,14 +1232,14 @@ test('a large patch is not refetched on a new snapshot; the strip offers New cha
   renderDiff()
 
   act(() => useStore.getState().noteDiffSnapshot(active.id, { time: '2026-08-14T10:03:00Z', files: [{ path: 'newer.txt', additions: 1, deletions: 0 }] }))
-  const refresh = await screen.findByRole('button', { name: 'New changes · Refresh' })
+  const refresh = await screen.findByRole('button', { name: 'Load new changes' })
   expect(api.runPatch).not.toHaveBeenCalled()
   expect(screen.queryByRole('region', { name: 'newer.txt' })).toBeNull()
 
   fireEvent.click(refresh)
   expect(await screen.findByRole('region', { name: 'newer.txt' })).toBeTruthy()
   expect(api.runPatch).toHaveBeenCalledTimes(1)
-  expect(screen.queryByRole('button', { name: 'New changes · Refresh' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Load new changes' })).toBeNull()
 })
 
 test('a failed refresh of a large patch keeps it on screen with the server error', async () => {
@@ -1253,7 +1248,7 @@ test('a failed refresh of a large patch keeps it on screen with the server error
   renderDiff()
 
   act(() => useStore.getState().noteDiffSnapshot(active.id, { time: '2026-08-14T10:03:00Z', files: [] }))
-  fireEvent.click(await screen.findByRole('button', { name: 'New changes · Refresh' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Load new changes' }))
 
   expect((await screen.findByRole('alert')).textContent).toContain('patch store unavailable')
   expect(screen.getByRole('region', { name: 'cmd/main.go' })).toBeTruthy()
