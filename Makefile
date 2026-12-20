@@ -123,6 +123,10 @@ WIN_PATCH   = $(word 3,$(subst ., ,$(WIN_VERSION)))
 # survives between builds. See docs/install.md and CONTRIBUTING.md.
 ANDROID_IMAGE       := ghcr.io/cirruslabs/android-sdk@sha256:f9b3ea9ed2b5fc9522adae82c7b4622ab7aa54207ef532c8e615a347dca08f31
 ANDROID_GRADLE_HOME ?= $(HOME)/.cache/aether/android-gradle
+# --offline makes Gradle resolve every dependency from that cache and fail
+# where one is missing; CI passes it first so a build does not wait on a
+# package site.
+ANDROID_GRADLE_FLAGS ?=
 ANDROID_APKSIGNER   := /opt/android-sdk-linux/build-tools/36.0.0/apksigner
 ANDROID_AAPT2       := /opt/android-sdk-linux/build-tools/36.0.0/aapt2
 
@@ -470,7 +474,7 @@ android: android-cli
 	fi
 	@[ -z '$(ANDROID_SIGNING)$(ANDROID_BUILD_ARGS)' ] || sh scripts/android-version-code.sh $(ANDROID_CODE_ARGS) >/dev/null
 	$(ANDROID_RUN) $(ANDROID_SIGNING) $(ANDROID_IMAGE) \
-		./gradlew --console=plain test assembleCloudfieldRelease assembleAetherRelease bundleCloudfieldRelease \
+		./gradlew --console=plain $(ANDROID_GRADLE_FLAGS) test assembleCloudfieldRelease assembleAetherRelease bundleCloudfieldRelease \
 			'-PaetherVersionName=$(ANDROID_VERSION_NAME)' -PaetherVersionCode=$(ANDROID_VERSION_CODE)
 	cp android/app/build/outputs/apk/cloudfield/release/app-cloudfield-$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK_NEW)
 	cp android/app/build/outputs/apk/aether/release/app-aether-$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK)

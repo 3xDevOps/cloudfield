@@ -312,6 +312,8 @@ type slotSystem struct {
 	// files writes the files of the slot's session directory, as its
 	// record holds them, where a placed slot reads them.
 	files func(t *slots, s *slot) error
+	// group makes a cgroup of its own for one command of the slot.
+	group func(s *slot) (*commandGroup, error)
 }
 
 // slots are the helpers of the VM's session.
@@ -652,7 +654,24 @@ func (t *slots) admit(ref *guestpb.HelperRef) (spawnSpec, func(), error) {
 			return spawnSpec{}, nil, fmt.Errorf("%w: tree %s of helper %s is not cut: %v", errPaused, tree.Key, run, err)
 		}
 	}
-	return spawnSpec{cgroup: s.procs, slot: s.view()}, s.op.RUnlock, nil
+	return spawnSpec{cgroup: s.procs, slot: s.view(), owner: s}, s.op.RUnlock, nil
+}
+
+// stopCommand ends the command id of the helper ref names, also in a
+// frozen or quiesced helper, which is not thawed for it. It holds the
+// slot shared while it waits, so a removal of the helper waits for it and
+// clears no cgroup beneath it.
+func (t *slots) stopCommand(ctx context.Context, ref *guestpb.HelperRef, id string) error {
+	s, err := t.held(ref)
+	if err != nil {
+		return err
+	}
+	s.op.RLock()
+	defer s.op.RUnlock()
+	if s.gone {
+		return fmt.Errorf("%w: helper %s was removed", errStale, s.rec.Run)
+	}
+	return t.procs.stop(ctx, s, id)
 }
 
 // remove ends a quiesced slot whose every tree is parked. The record says

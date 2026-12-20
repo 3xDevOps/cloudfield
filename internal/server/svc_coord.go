@@ -86,6 +86,7 @@ func init() {
 			SuccessStands:     d.Runs.SuccessStands,
 			CLI:               d.Runs.RunCLI,
 			Events:            memberEvents,
+			PictureQuestions:  true,
 		})
 		if err != nil {
 			return nil, err
