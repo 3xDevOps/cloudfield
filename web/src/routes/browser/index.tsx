@@ -881,7 +881,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
               : <Avatar name={driverName} member={driverMember} control />}
           <span className="min-w-0 flex-1 truncate text-ui font-medium">{driver}</span>
         </span>
-        <span className="ml-auto flex flex-wrap items-center gap-2">
+        <span className="ml-auto flex flex-wrap items-center gap-2 *:grow">
           <Button variant="secondary" size="sm" aria-disabled={pending !== null || undefined} onClick={takeOver}>
             {pending === 'takeover' ? (page?.loading ? 'Taking control when the page finishes loading' : 'Taking control') : 'Take control'}
           </Button>
