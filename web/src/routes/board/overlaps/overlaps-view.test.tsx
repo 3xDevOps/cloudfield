@@ -50,16 +50,23 @@ function seed(runs: Run[], over: Partial<ReturnType<typeof useStore.getState>> =
 }
 
 it('lists a file two live sessions change, and opening it shows both with the actions the member may take', async () => {
-  seed([mine, theirs])
+  // The side panel was hidden on another page; picking a file shows it again.
+  seed([mine, theirs], { sidePanelOpen: false })
   vi.mocked(api.filesDiff).mockResolvedValue({ patch: 'diff --git a/src/api/router.ts b/src/api/router.ts\n--- a/src/api/router.ts\n+++ b/src/api/router.ts\n@@ -14,1 +14,1 @@\n-a\n+b\n', truncated: false })
   render(<Board />)
   expect(screen.getByRole('heading', { name: '1 file is changed by more than one live session' })).toBeDefined()
   const table = within(screen.getByRole('region', { name: 'Shared files by session' }))
   expect(table.getByRole('button', { name: 'Round invoice totals to cents changes src/api/router.ts' })).toBeDefined()
+  // Your own band and cards carry no avatar; other people's do.
+  expect(table.queryByRole('img', { name: 'You' })).toBeNull()
+  expect(table.getByRole('img', { name: 'Bob' })).toBeDefined()
 
   fireEvent.click(table.getByRole('button', { name: /^src\/api\/router\.ts/ }))
+  expect(useStore.getState().sidePanelOpen).toBe(true)
   const yours = within(screen.getByRole('article', { name: 'Add rate limiting to the public API' }))
   const bobs = within(screen.getByRole('article', { name: 'Round invoice totals to cents' }))
+  expect(yours.queryByRole('img', { name: 'Alice' })).toBeNull()
+  expect(bobs.getByRole('img', { name: 'Bob' })).toBeDefined()
   expect(yours.getByRole('button', { name: 'Message the agent' })).toBeDefined()
   // Only admins may steer other people's sessions in this workspace.
   expect(bobs.queryByRole('button', { name: 'Message the agent' })).toBeNull()
@@ -115,14 +122,15 @@ it('reads a session’s changes once, only for sessions without a live snapshot'
 })
 
 it('draws the same table in a card’s overlap popover, and opens the Overlaps view at its file', () => {
-  seed([mine, theirs], { boardViews: {}, route: { name: 'run', params: { runId: 'run_mine' } } })
+  seed([mine, theirs], { boardViews: {}, route: { name: 'run', params: { runId: 'run_mine' } }, sidePanelOpen: false })
   render(<ConflictChips run={useStore.getState().runs.run_mine} />)
   fireEvent.click(screen.getByRole('button', { name: '1 overlap' }))
   const popover = within(screen.getByRole('dialog', { name: 'Shared files' }))
   expect(popover.getByRole('button', { name: 'Open src/api/router.ts in Bob’s changes' })).toBeDefined()
+  expect(popover.getByRole('button', { name: 'Open src/api/router.ts in this session’s changes' })).toBeDefined()
   expect(popover.getByText('+3')).toBeDefined()
   fireEvent.click(popover.getByRole('button', { name: 'Open in Overlaps' }))
-  expect(useStore.getState()).toMatchObject({ boardViews: { [workspace.id]: 'overlaps' }, overlapFile: 'src/api/router.ts', route: { name: 'board' } })
+  expect(useStore.getState()).toMatchObject({ boardViews: { [workspace.id]: 'overlaps' }, overlapFile: 'src/api/router.ts', sidePanelOpen: true, route: { name: 'board' } })
 })
 
 it('says when every session adds the file, without reading lines', () => {
@@ -150,4 +158,17 @@ it('folds an owner’s sessions into one column that counts them', async () => {
   fireEvent.click(table.getByRole('button', { name: 'Fold your sessions' }))
   expect(table.getByRole('columnheader', { name: '2 sessions' })).toBeDefined()
   expect(table.getByRole('button', { name: 'Show your 2 sessions' }).getAttribute('aria-expanded')).toBe('false')
+})
+
+it('fades the table’s right edge while sessions sit past it', () => {
+  const size = (name: 'scrollWidth' | 'clientWidth', px: number) => vi.spyOn(HTMLElement.prototype, name, 'get').mockReturnValue(px)
+  const spies = [size('scrollWidth', 900), size('clientWidth', 600)]
+  onTestFinished(() => spies.forEach((spy) => spy.mockRestore()))
+  seed([mine, theirs])
+  render(<Board />)
+  const region = screen.getByRole('region', { name: 'Shared files by session' })
+  expect(region.hasAttribute('data-more')).toBe(true)
+  Object.defineProperty(region, 'scrollLeft', { value: 300 })
+  fireEvent.scroll(region)
+  expect(region.hasAttribute('data-more')).toBe(false)
 })

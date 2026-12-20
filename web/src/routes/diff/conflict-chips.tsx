@@ -48,7 +48,7 @@ function SharedFiles({ run, peers }: CardSlotProps & { peers: OverlapPeer[] }) {
           columns={grid.sessions.map((other) => ({ key: other.id, runs: [other] }))}
           head={(other) => (other.id === run.id ? 'This session' : undefined)}
           onEdit={open}
-          editLabel={(path, other) => `Open ${path} in ${names[other.id] ?? other.member_id}’s changes`}
+          editLabel={(path, other) => `Open ${path} in ${other.id === run.id ? 'this session' : names[other.id] ?? other.member_id}’s changes`}
         />
       </div>
       <ul className="divide-y divide-seam">

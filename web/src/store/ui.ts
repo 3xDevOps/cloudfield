@@ -367,11 +367,11 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
     })),
   setOwnerFilter: (ownerFilter) => set({ ownerFilter }),
   setBoardView: (scope, view) => set((s) => ({ boardViews: { ...s.boardViews, [scope]: view } })),
-  setOverlapFile: (path) => set({ overlapFile: path }),
+  setOverlapFile: (path) => set(path ? { overlapFile: path, sidePanelOpen: true } : { overlapFile: path }),
   openOverlaps: (workspace, path) => {
     const s = get()
     if (workspace && workspace !== s.activeWorkspace) s.setActiveWorkspace(workspace)
-    set((state) => ({ boardViews: { ...state.boardViews, [workspace]: 'overlaps' }, ...(path !== undefined && { overlapFile: path }) }))
+    set((state) => ({ boardViews: { ...state.boardViews, [workspace]: 'overlaps' }, ...(path && { overlapFile: path, sidePanelOpen: true }) }))
     get().navigate('board')
   },
   setBoardMapAllWorkspaces: (boardMapAllWorkspaces) => set({ boardMapAllWorkspaces }),

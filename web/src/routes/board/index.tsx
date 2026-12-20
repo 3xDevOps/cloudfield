@@ -8,9 +8,11 @@ import { SysboxNudge } from '@/components/sysbox-nudge'
 import { Callout } from '@/components/ui/callout'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tooltip } from '@/components/ui/tooltip'
 import { ViewHeader } from '@/components/view-header'
 import { clearDonePlan } from '@/lib/commands'
 import { idleArchivePlan } from '@/lib/idle-archive'
+import { useIsMobile } from '@/lib/breakpoints'
 import { useDelayed } from '@/lib/hooks'
 import { useKeybindings } from '@/lib/keybindings'
 import { cn } from '@/lib/utils'
@@ -59,6 +61,7 @@ export function Board() {
   const area = useRef<HTMLDivElement>(null)
   const listScroll = useRef<HTMLDivElement>(null)
   const [measure, fits] = useFitsColumns()
+  const mobile = useIsMobile()
   const areaRef = useCallback((node: HTMLDivElement | null) => {
     area.current = node
     measure(node)
@@ -205,13 +208,18 @@ export function Board() {
       <div ref={areaRef} className="flex h-full min-w-0 flex-col">
         <ViewHeader title="Home" parents={[{ node: <WorkspaceSwitcher crumb /> }]} titleAdornment={!firstRun && (
           <TabsList look="segmented" aria-label="Board view">
-            {views.filter((choice) => fits || choice.value !== 'list').map(({ value, label, Icon }) => (
-              <TabsTrigger key={value} value={value}>
-                <Icon />
-                {/* Short of room only the chosen view keeps its word, so every view fits a phone. */}
-                <span className={cn(!fits && value !== tab && 'sr-only')}>{label}</span>
-              </TabsTrigger>
-            ))}
+            {views.filter((choice) => fits || choice.value !== 'list').map(({ value, label, Icon }) => {
+              // Short of room on a desktop only the chosen view keeps its word; a phone wraps the switch onto a row of its own.
+              const bare = !fits && !mobile && value !== tab
+              return (
+                <Tooltip key={value} content={label} disabled={!bare}>
+                  <TabsTrigger value={value}>
+                    <Icon />
+                    <span className={cn(bare && 'sr-only')}>{label}</span>
+                  </TabsTrigger>
+                </Tooltip>
+              )
+            })}
           </TabsList>
         )} actions={!firstRun && <><OwnerFilter />{layout === 'overlaps' && <SidePanelToggle />}</>} />
         <TabsContent

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useLayoutEffect, useState, type ReactNode } from 'react'
 import { ChevronsDownUp, ChevronsUpDown } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
@@ -25,6 +25,8 @@ export interface Band {
   name: string
   /** "your" or "Bob’s", for the fold button's name. */
   whose: string
+  /** The viewer's own band, which shows no avatar. */
+  you: boolean
   color?: string
   columns: number
   folded: boolean
@@ -55,9 +57,32 @@ export function OverlapTable({ label, files, columns, bands, selected, onSelect,
 }) {
   const mobile = useIsMobile()
   const largest = Math.max(1, ...files.flatMap((file) => Object.values(file.edits).map((edit) => (edit ? edit.additions + edit.deletions : 0))))
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
+  const [more, setMore] = useState(false)
+  // Overlay scrollbars show nothing at rest, so the right edge fades while sessions sit past it.
+  useLayoutEffect(() => {
+    if (!scroller) return
+    const measure = () => setMore(scroller.scrollLeft < scroller.scrollWidth - scroller.clientWidth - 1)
+    measure()
+    scroller.addEventListener('scroll', measure, { passive: true })
+    const observer = new ResizeObserver(measure)
+    observer.observe(scroller)
+    if (scroller.firstElementChild) observer.observe(scroller.firstElementChild)
+    return () => {
+      scroller.removeEventListener('scroll', measure)
+      observer.disconnect()
+    }
+  }, [scroller])
   if (mobile) return <PhoneList label={label} files={files} sessions={columns.flatMap((column) => column.runs)} onSelect={onSelect} onEdit={onEdit} editLabel={editLabel} />
   return (
-    <div role="region" aria-label={label} tabIndex={-1} className="min-w-0 overflow-x-auto overscroll-x-contain [scrollbar-width:thin]">
+    <div
+      ref={setScroller}
+      role="region"
+      aria-label={label}
+      tabIndex={-1}
+      data-more={more || undefined}
+      className="min-w-0 overflow-x-auto overscroll-x-contain [scrollbar-width:thin] data-more:[mask-image:linear-gradient(to_left,transparent,black_2rem)]"
+    >
       <table className="min-w-full border-separate border-spacing-0 text-ui-sm">
         <thead>
           {bands && (
@@ -65,8 +90,9 @@ export function OverlapTable({ label, files, columns, bands, selected, onSelect,
               <th aria-hidden className={cn(sticky, 'border-b border-seam')} />
               {bands.map((band) => (
                 <th key={band.owner} colSpan={band.columns} scope="colgroup" className="h-8 border-b border-l border-seam px-2 font-normal">
-                  <span className="flex min-w-0 items-center justify-center gap-1.5">
-                    <Avatar name={band.name} color={band.color} size="header" />
+                  {/* Held beside the file column, so a band wider than the view keeps its name and fold in sight. */}
+                  <span className="sticky left-50 flex w-fit max-w-full min-w-0 items-center gap-1.5">
+                    {!band.you && <Avatar name={band.name} color={band.color} size="header" />}
                     <span className="min-w-0 truncate text-text">{band.name}</span>
                     {band.sessions > 1 && onFold && (
                       <Button
@@ -113,6 +139,7 @@ export function OverlapTable({ label, files, columns, bands, selected, onSelect,
                       className={cn(focusRingInset, 'h-auto w-full min-w-0 flex-col items-start gap-0.5 rounded-none px-3.5 py-2 text-left font-normal hover:not-aria-disabled:bg-transparent coarse:h-auto', picked && 'font-medium')}
                       // The folder and the name are separate boxes, which a browser would name with a space between.
                       aria-label={`${file.path}, ${meta}`}
+                      hint={file.path}
                       aria-current={picked || undefined}
                       onClick={() => onSelect(file.path)}
                     >
