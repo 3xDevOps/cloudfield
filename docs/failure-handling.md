@@ -3823,52 +3823,58 @@ What only you can settle stays until you do:
 - **Delete run** deletes the checkout with the session.
 
 A checkout disk whose VM is gone holds the only copy of the work that never
-reached the server. The disk is
+reached the server. **Resume** is the way to it: the new sandbox's VM boots
+on the kept disk, and the work is in its checkout. When the session cannot
+resume, an admin copies the commits out. The disk is
 `<data dir>/checkouts/<run-id>/disk.qcow2`, a qcow2 disk over a prepared
-disk, with the checkout in `checkout/`. An admin copies its commits out:
-`qemu-img` (from `qemu-utils`, which the server's VM setup installs) makes a
-raw copy, the checkout's objects and refs go into a new bare repository,
-and git runs as the admin's own user on that repository, never on the
-checkout's. `blkid` names the copy's filesystem:
+disk, with the checkout in `checkout/`. `qemu-img` (from `qemu-utils`,
+which the server's VM setup installs) makes a raw copy, and `blkid` names
+its filesystem:
 
 ```sh
 sudo qemu-img convert -O raw /var/lib/aether/checkouts/<run-id>/disk.qcow2 /tmp/<run-id>.img
 sudo chown "$USER" /tmp/<run-id>.img
-mkdir /tmp/<run-id>.git
 blkid -o value -s TYPE /tmp/<run-id>.img
 ```
 
-On `ext4`, `debugfs` (from `e2fsprogs`) copies them without mounting
-the disk:
+On `ext4`, `debugfs` (from `e2fsprogs`) copies the objects and refs into a
+new bare repository as the admin's own user, without mounting the disk,
+and git runs on that repository, never on the checkout's:
 
 ```sh
+mkdir /tmp/<run-id>.git
 debugfs -R 'rdump /checkout/.git/objects /checkout/.git/refs /tmp/<run-id>.git' /tmp/<run-id>.img
 debugfs -R 'dump /checkout/.git/packed-refs /tmp/<run-id>.git/packed-refs' /tmp/<run-id>.img
-```
-
-The second `debugfs` command reports an error when the checkout has no
-`packed-refs`; that is harmless. On `xfs`, the copy is mounted read-only,
-without replaying its log, and unmounted once they are copied:
-
-```sh
-mkdir /tmp/<run-id>.mnt
-sudo mount -o loop,ro,norecovery,nouuid,nosuid,nodev,noexec /tmp/<run-id>.img /tmp/<run-id>.mnt
-sudo cp -r /tmp/<run-id>.mnt/checkout/.git/objects /tmp/<run-id>.mnt/checkout/.git/refs /tmp/<run-id>.git
-sudo cp /tmp/<run-id>.mnt/checkout/.git/packed-refs /tmp/<run-id>.git
-sudo umount /tmp/<run-id>.mnt
-sudo chown -R "$USER" /tmp/<run-id>.git
-```
-
-The second `cp` reports an error when the checkout has no `packed-refs`;
-that is harmless too. Then, for either:
-
-```sh
 find /tmp/<run-id>.git -type l -delete
 rm -f /tmp/<run-id>.git/objects/info/alternates
 git init --quiet --bare /tmp/<run-id>.git
 git --git-dir=/tmp/<run-id>.git --no-pager log --oneline --all -5
 git --git-dir=/tmp/<run-id>.git bundle create /tmp/<run-id>.bundle --all
 ```
+
+The second `debugfs` command reports an error when the checkout has no
+`packed-refs`; that is harmless.
+
+On `xfs`, no tool reads the files without mounting the disk, and the
+server must never mount it: the session wrote that filesystem, which the
+server's kernel would then parse, and a copy made with privilege would
+follow the links and make the device files the session left in it. Attach
+the raw copy read-only as a second disk of a throwaway Linux VM that has
+git, on any machine but the server. Inside that VM, mount it read-only
+without replaying its log (`lsblk` names the disk, often `/dev/vdb`), and
+let git read the checkout over its own transport, which copies objects
+and refs, never files, links or devices:
+
+```sh
+mkdir /mnt/disk
+mount -o ro,norecovery,nouuid,nosuid,nodev,noexec /dev/vdb /mnt/disk
+git -c safe.directory='*' clone --quiet --mirror --no-local /mnt/disk/checkout /tmp/<run-id>.git
+git --git-dir=/tmp/<run-id>.git bundle create /tmp/<run-id>.bundle --all
+umount /mnt/disk
+```
+
+The bundle holds every ref, the stash's newest entry among them, but not
+the older entries of the stash. Copy the bundle out and delete the VM.
 
 `git fetch /tmp/<run-id>.bundle` in any clone then brings the commits in.
 
