@@ -202,7 +202,7 @@ function StickyCard({ note, index, run, error, retryable, onResolve, onDismissEr
     >
       <ScratchStrokes draw={scratch} />
       <div className="flex min-w-0 items-center gap-2 text-ui">
-        <Avatar name={name} color={member?.color} size="header" />
+        <Avatar name={name} member={member} size="header" />
         <SenderLine name={name} via={note.via} className="sticky-note__header font-medium" />
         {isProvisional(note)
           ? <span className="ml-auto shrink-0 pl-2 text-ui-sm">Sending…</span>

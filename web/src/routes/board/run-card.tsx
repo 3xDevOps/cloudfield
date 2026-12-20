@@ -52,7 +52,7 @@ export function useSessionFacts(card: BoardCard) {
     resumes,
     /** False where the label already counts the open subsessions. */
     countsChildren: !(state === 'waiting-agents' && waitsForSubsessions(run)),
-    owner: mine ? undefined : { name: card.owner?.display_name ?? run.member_id, color: card.owner?.color },
+    owner: mine ? undefined : { name: card.owner?.display_name ?? run.member_id, member: card.owner },
   }
 }
 
@@ -148,7 +148,7 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
               </CardControls>
             </span>
             <span className="ml-auto flex shrink-0 items-center gap-2 empty:hidden">
-              {facts.owner && <Avatar name={facts.owner.name} color={facts.owner.color} size="header" />}
+              {facts.owner && <Avatar name={facts.owner.name} member={facts.owner.member} size="header" />}
               <SessionActions card={card} facts={facts} onReply={() => setReplying(run.id, true)} />
             </span>
           </div>

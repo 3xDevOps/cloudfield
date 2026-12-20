@@ -9,6 +9,7 @@ import { prefersReducedMotion } from '@/lib/hooks'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { play } from '@/lib/motion'
 import { agentNotRunning } from '@/lib/needs-you'
+import type { Member } from '@/lib/types'
 import { chevronTurn, cn, focusRingInset } from '@/lib/utils'
 import { useSharingDrafts } from '@/routes/run/typing-signal'
 import { useStore } from '@/store'
@@ -60,13 +61,13 @@ export function useWakeOnTyping(run: RunRecord, maySteer: boolean, shell = false
 interface Draft {
   id: string
   name: string
-  color?: string
+  member?: Member
   text: string
   active: boolean
 }
 
 function DraftPreview({ draft, hidden, onToggle }: { draft: Draft; hidden?: boolean; onToggle: () => void }) {
-  const { name, color, text, active } = draft
+  const { name, member, text, active } = draft
   const [expanded, setExpanded] = useState(false)
   const [lines, setLines] = useState(1)
   const viewport = useRef<HTMLSpanElement>(null)
@@ -121,7 +122,7 @@ function DraftPreview({ draft, hidden, onToggle }: { draft: Draft; hidden?: bool
 
   return (
     <div className="flex min-w-0 shrink-0 items-center gap-2 motion-safe:animate-fade-in">
-      <Avatar name={name} color={color} size="header" className={lines > 1 || expanded ? 'self-end' : undefined} />
+      <Avatar name={name} member={member} size="header" className={lines > 1 || expanded ? 'self-end' : undefined} />
       <div className="flex min-w-0 flex-1 items-center rounded-composer border border-seam bg-chrome transition-colors hover:bg-hover-chrome motion-reduce:transition-none">
         <Button
           variant="ghost"
@@ -172,7 +173,7 @@ function DraftStack({ drafts }: { drafts: Draft[] }) {
             <PopoverTrigger asChild>
               <Button variant="ghost" size="sm" className="group">
                 <span className="flex -space-x-1" aria-hidden>
-                  {more.slice(0, 3).map(({ id, name, color }) => <Avatar key={id} name={name} color={color} size="header" />)}
+                  {more.slice(0, 3).map(({ id, name, member }) => <Avatar key={id} name={name} member={member} size="header" />)}
                 </span>
                 {more.length} {visible.length > 0 && 'more '}{more.length === 1 ? 'draft' : 'drafts'}
                 <ChevronUp aria-hidden className={cn(chevronTurn, 'group-data-[state=open]:rotate-180')} />
@@ -210,7 +211,7 @@ export function TypingIndicator({ runID, className }: { runID: string; className
     const active = activeUntil > now
     if (active) typing.push(name)
     if (!text) legacy.push(name)
-    else drafts.push({ id, name, color: resolveMember({ members, mergedInto }, id).member?.color, text, active })
+    else drafts.push({ id, name, member: resolveMember({ members, mergedInto }, id).member, text, active })
   }
   return (
     <>

@@ -1085,15 +1085,18 @@ repository is set, and for each again once a day; GitHub is never asked from
 your browser. What the server sends and keeps is in
 [privacy.md](privacy.md#member-pictures-and-workspace-icons).
 
-`cfd member color <#rrggbb>` chooses your color for both themes. Any member
-whose drawn color is too close to it gets a new one; a chosen color never
-moves. `cfd member color auto` hands the choice back to the server. On a
-server updated from a release without drawn colors, a color outside the eight
-that release handed out (`#e6194b`, `#3cb44b`, `#ffe119`, `#4363d8`, `#f58231`,
-`#911eb4`, `#46f0f0`, `#f032e6`) counts as chosen; one of the eight is drawn
-again. Change your display name under **Profile → Display name**. Every
-privileged act (message, stop, approve, hand off, change settings) is recorded
-in the timeline with who did it.
+`cfd member color <#rrggbb>`, or **Profile → Colour → Choose your own** in the
+dashboard, chooses your color for both themes. Any member whose drawn color is
+too close to it gets a new one; a chosen color never moves. `cfd member color
+auto`, or **Automatic, from your picture** there, hands the choice back to the
+server. **Profile → Picture** has **Refresh from GitHub**, which asks GitHub
+for your picture now and shows GitHub's error if it fails. On a server updated
+from a release without drawn colors, a color outside the eight that release
+handed out (`#e6194b`, `#3cb44b`, `#ffe119`, `#4363d8`, `#f58231`, `#911eb4`,
+`#46f0f0`, `#f032e6`) counts as chosen; one of the eight is drawn again. Change
+your display name under **Profile → Display name**. Every privileged act
+(message, stop, approve, hand off, change settings) is recorded in the timeline
+with who did it.
 
 Set your git identity under **Profile → Git identity**, or `cfd member git
 --name "Dana Lee" --email dana@example.com`. The agent in a session commits as

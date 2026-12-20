@@ -7,6 +7,7 @@ import { StatusMark } from '@/components/ui/status-dot'
 import { Tooltip } from '@/components/ui/tooltip'
 import { useIsMobile } from '@/lib/breakpoints'
 import { markOf, presentRun, runLabel, stateLabel, stateTone } from '@/lib/status'
+import type { Member } from '@/lib/types'
 import { cn, focusRingInset } from '@/lib/utils'
 import type { SharedFile } from '@/routes/board/overlaps/model'
 import { Counts, PathName } from '@/routes/diff/patch-view'
@@ -27,7 +28,7 @@ export interface Band {
   whose: string
   /** The viewer's own band, which shows no avatar. */
   you: boolean
-  color?: string
+  member?: Member
   columns: number
   folded: boolean
   sessions: number
@@ -92,7 +93,7 @@ export function OverlapTable({ label, files, columns, bands, selected, onSelect,
                 <th key={band.owner} colSpan={band.columns} scope="colgroup" className="h-8 border-b border-l border-seam px-2 font-normal">
                   {/* Held beside the file column, so a band wider than the view keeps its name and fold in sight. */}
                   <span className="sticky left-50 flex w-fit max-w-full min-w-0 items-center gap-1.5">
-                    {!band.you && <Avatar name={band.name} color={band.color} size="header" />}
+                    {!band.you && <Avatar name={band.name} member={band.member} size="header" />}
                     <span className="min-w-0 truncate text-text">{band.name}</span>
                     {band.sessions > 1 && onFold && (
                       <Button

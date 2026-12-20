@@ -39,7 +39,7 @@ export function WorkspaceSwitcher({ needsYou, crumb = false, className }: { need
 
   const name = (
     <>
-      <WorkspaceIcon name={current?.name} />
+      <WorkspaceIcon workspace={current} />
       <span className={cn('min-w-0 truncate text-left', !crumb && 'font-semibold text-text')}>{current?.name ?? 'No workspace'}</span>
     </>
   )
@@ -84,7 +84,7 @@ export function WorkspaceSwitcher({ needsYou, crumb = false, className }: { need
                     value={workspace.id}
                     aria-label={count > 0 ? `${workspace.name}, ${needsYouLabel(count)}` : workspace.name}
                   >
-                    <WorkspaceIcon name={workspace.name} />
+                    <WorkspaceIcon workspace={workspace} />
                     <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
                     {count > 0 && <CountBadge tone="needs-you" aria-hidden>{count}</CountBadge>}
                   </MenuRadioItem>

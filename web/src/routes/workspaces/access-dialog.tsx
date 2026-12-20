@@ -71,7 +71,7 @@ function grantedRole(member: Member) {
 function MemberLine({ member, id, detail, selfID }: { member?: Member; id: string; detail: string; selfID: string | undefined }) {
   return (
     <>
-      <span aria-hidden className="contents"><Avatar name={member?.display_name ?? id} color={member?.color} size="header" /></span>
+      <span aria-hidden className="contents"><Avatar name={member?.display_name ?? id} member={member} size="header" /></span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-ui font-medium text-text">{member ? <PickerName member={member} selfID={selfID} /> : id}</span>
         <span className="truncate text-ui-sm text-muted">{detail}</span>
