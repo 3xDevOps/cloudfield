@@ -207,6 +207,14 @@ describe('invitations', () => {
     expect(client.memberInvitationCreate).toHaveBeenCalledWith({ email: 'new@example.com', role: 'viewer' })
   })
 
+  it('opens with focus in the username field, so typing at once fills it', async () => {
+    seed()
+    render(<MembersRoute params={{}} client={fakeApi()} />)
+    const dialog = await inviteDialog()
+
+    await waitFor(() => expect(document.activeElement).toBe(dialog.getByLabelText('GitHub username')))
+  })
+
   it('moves focus to the email field when switching to invite by email, and back', async () => {
     seed()
     render(<MembersRoute params={{}} client={fakeApi()} />)

@@ -425,9 +425,9 @@ function InviteForm({ draft, error, pending, onClose, onInvite, onNewLink }: {
         )}
       >
         {by === 'login' ? (
-          <AtInput ref={field} value={who} onChange={setWho} onBlur={() => setTouched(true)} />
+          <AtInput ref={field} autoFocus value={who} onChange={setWho} onBlur={() => setTouched(true)} />
         ) : (
-          <Input ref={field} type="email" autoComplete="off" placeholder="dana@example.com" value={who} onChange={(e) => setWho(e.target.value)} onBlur={() => setTouched(true)} />
+          <Input ref={field} autoFocus type="email" autoComplete="off" placeholder="dana@example.com" value={who} onChange={(e) => setWho(e.target.value)} onBlur={() => setTouched(true)} />
         )}
       </FormField>
       <div className="@container flex min-w-0 flex-col gap-1.5">
