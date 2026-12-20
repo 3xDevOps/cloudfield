@@ -56,23 +56,19 @@ func (s *Service) handleChild(ctx context.Context, run domain.RunID, method stri
 
 // Notify appends a server-written message from one run to another, which
 // no route authorizes, and wakes the recipient. A retry with the same key
-// adds nothing.
+// adds nothing. The children service sends it from a subsession to its
+// parent, or from the parent to itself; the subsession's is stored quiet,
+// which wakes the parent only while its reported success does not stand
+// (Config.SuccessStands).
 func (s *Service) Notify(ctx context.Context, from, to domain.RunID, body, correlation, key string) error {
-	_, err := s.NotifyRun(ctx, from, to, "", body, correlation, key)
-	return err
-}
-
-// NotifyQuietly is Notify for a notice that starts no turn
-// (RunMessage.Quiet).
-func (s *Service) NotifyQuietly(ctx context.Context, from, to domain.RunID, body, correlation, key string) error {
-	_, err := s.notifyRun(ctx, from, to, "", body, correlation, key, false, true)
+	_, err := s.notifyRun(ctx, from, to, "", body, correlation, key, false, from != to)
 	return err
 }
 
 // NotifyStored is Notify for a notice the server sends on its own clock: a
 // recipient with no sandbox keeps it unread, and none is started for it.
 func (s *Service) NotifyStored(ctx context.Context, from, to domain.RunID, body, correlation, key string) error {
-	_, err := s.notifyRun(ctx, from, to, "", body, correlation, key, true, false)
+	_, err := s.notifyRun(ctx, from, to, "", body, correlation, key, true, from != to)
 	return err
 }
 
@@ -100,11 +96,7 @@ func (s *Service) notifyRun(ctx context.Context, from, to, source domain.RunID, 
 	if err != nil {
 		return false, fmt.Errorf("notify session %s: %w", to, err)
 	}
-	if created && quiet {
-		s.mu.Lock()
-		s.offerQuietLocked(to)
-		s.mu.Unlock()
-	} else if created {
+	if created {
 		if stored && s.cfg.Waker != nil && s.cfg.Waker.Sandbox(to).State == protocol.SandboxNone {
 			// Counted as woken for, so it starts no sandbox by itself; the
 			// agent reads it with the mail that does.
@@ -140,20 +132,14 @@ func (s *Service) NotifyQuiet(ctx context.Context, run domain.RunID, body, key s
 	}
 	if created {
 		s.mu.Lock()
-		s.offerQuietLocked(run)
+		if waiter := s.inboxWaiters[run]; waiter != nil {
+			close(waiter.ch)
+			delete(s.inboxWaiters, run)
+		}
+		s.wakeEnhancedLocked(run)
 		s.mu.Unlock()
 	}
 	return msg.ID, nil
-}
-
-// offerQuietLocked hands run's new quiet mail to an inbox read waiting for
-// mail and to a turn in flight; it starts no turn. The caller holds s.mu.
-func (s *Service) offerQuietLocked(run domain.RunID) {
-	if waiter := s.inboxWaiters[run]; waiter != nil {
-		close(waiter.ch)
-		delete(s.inboxWaiters, run)
-	}
-	s.wakeEnhancedLocked(run)
 }
 
 // cleanNoticeText turns control characters into spaces, keeping a

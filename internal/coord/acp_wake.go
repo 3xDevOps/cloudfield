@@ -165,7 +165,7 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 	if len(ids) < protocol.CoordMaxUnread {
 		read = s.readInTurn(run)
 	}
-	quietIDs, err := s.quietMail(ctx, ids)
+	quietIDs, err := s.quietMail(ctx, run, ids)
 	if err != nil {
 		slog.Warn("coord: enhanced wake: list quiet mail", "run", run, "error", err)
 		return false
@@ -324,7 +324,7 @@ func (s *Service) TypeHeldWake(ctx context.Context, run domain.RunID) (bool, err
 	s.mu.Lock()
 	reading := s.inboxConsumers[run] > 0
 	s.mu.Unlock()
-	quiet, err := s.quietMail(ctx, ids)
+	quiet, err := s.quietMail(ctx, run, ids)
 	if err != nil {
 		return false, fmt.Errorf("coord: typed wake: list quiet mail: %w", err)
 	}
@@ -422,14 +422,16 @@ func (s *Service) unwoken(run domain.RunID, ids []string, read, quietIDs map[str
 	return loud, quiet
 }
 
-// quietMail is those of ids, one listing of a session's unread mail, that
-// start no turn.
-func (s *Service) quietMail(ctx context.Context, ids []string) (map[string]struct{}, error) {
+// quietMail is those of ids, one listing of run's unread mail, that start
+// no turn now. A subsession's quiet mail wakes a parent whose success no
+// longer stands, so it is asked at each wake, not when the mail is stored.
+func (s *Service) quietMail(ctx context.Context, run domain.RunID, ids []string) (map[string]struct{}, error) {
 	mail, ok := s.cfg.Mail.(store.QuietRunMessageIDsStore)
-	if !ok {
+	if !ok || len(ids) == 0 {
 		return nil, nil
 	}
-	return mail.ListQuietRunMessageIDs(ctx, ids)
+	stands := s.cfg.SuccessStands != nil && s.cfg.SuccessStands(ctx, run)
+	return mail.ListQuietRunMessageIDs(ctx, ids, stands)
 }
 
 // wakingMail is run's unread mail that may start a turn: all of it but the
@@ -439,7 +441,7 @@ func (s *Service) wakingMail(ctx context.Context, run domain.RunID) ([]string, e
 	if err != nil {
 		return nil, err
 	}
-	quiet, err := s.quietMail(ctx, ids)
+	quiet, err := s.quietMail(ctx, run, ids)
 	if err != nil {
 		return nil, err
 	}

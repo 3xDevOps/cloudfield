@@ -279,6 +279,28 @@ func reportedIdleReason(reason string) bool {
 	return reason == reportedSuccessReason || reason == reportedFailureReason
 }
 
+// SuccessStands reports whether run's agent reported a success that a turn
+// would set aside: reported in the turn in flight, which shows it when it
+// ends, or shown and awaiting review with no turn since. It is decided
+// under s.mu, where the report is recorded, shown and cleared.
+func (s *Scheduler) SuccessStands(ctx context.Context, run domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	if entry == nil || entry.status.Terminal() || entry.idleReason != reportedSuccessReason {
+		return false
+	}
+	if !entry.idleShown {
+		return true
+	}
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		slog.Warn("scheduler: read whether a reported success stands", "run", run, "error", err)
+		return false
+	}
+	return r.SuccessStands()
+}
+
 func idleCause(reason string) finishCause {
 	if reportedIdleReason(reason) || failedReason(reason) {
 		return causeReported

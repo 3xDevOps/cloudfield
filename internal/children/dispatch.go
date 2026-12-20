@@ -487,20 +487,12 @@ func (s *Service) settle(ctx context.Context) error {
 		if _, err := s.cfg.Store.LatestCoordReport(ctx, c.RunID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		} else if err != nil {
-			before, beforeErr := s.cfg.Store.ReportBeforeReopen(ctx, c.RunID)
-			if beforeErr != nil && !errors.Is(beforeErr, store.ErrNotFound) {
-				return beforeErr
-			}
 			// The notice's key makes a resend after a failed mark a no-op.
-			msg := fmt.Sprintf("Subsession %s (%s) ended %s without a final report", c.RunID, c.Purpose, child.Status)
-			if before != nil {
-				msg = fmt.Sprintf("Subsession %s (%s) ended %s with no final report since it was reopened", c.RunID, c.Purpose, child.Status)
-			}
+			// "New" stays true for one that reported before a person
+			// reopened it, whose earlier report a reopen set aside.
+			msg := fmt.Sprintf("Subsession %s (%s) ended %s with no new final report", c.RunID, c.Purpose, child.Status)
 			if child.Reason != "" {
 				msg += ": " + child.Reason
-			}
-			if before != nil {
-				msg += fmt.Sprintf("\nIts final report before the reopen, %s at %s: %s", before.Outcome, before.CreatedAt.UTC().Format(time.RFC3339), truncateSummary(before.Summary))
 			}
 			if latest, err := s.cfg.Store.LatestReportOfAnyOutcome(ctx, c.RunID); err == nil {
 				msg += fmt.Sprintf("\nIts latest report, %s at %s: %s", latest.Outcome, latest.CreatedAt.UTC().Format(time.RFC3339), truncateSummary(latest.Summary))

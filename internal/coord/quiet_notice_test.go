@@ -182,11 +182,11 @@ func (m *listedMail) ListUnackedRunMessageIDs(ctx context.Context, run domain.Ru
 	return ids, err
 }
 
-func (m *listedMail) ListQuietRunMessageIDs(ctx context.Context, ids []string) (map[string]struct{}, error) {
+func (m *listedMail) ListQuietRunMessageIDs(ctx context.Context, ids []string, successStands bool) (map[string]struct{}, error) {
 	if m.failing {
 		return nil, errors.New("the store is busy")
 	}
-	return m.db.ListQuietRunMessageIDs(ctx, ids)
+	return m.db.ListQuietRunMessageIDs(ctx, ids, successStands)
 }
 
 // typedWaker types its wakes into run's terminal.

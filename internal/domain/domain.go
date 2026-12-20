@@ -332,8 +332,7 @@ func (r *Run) reportedForReview(paused bool) bool {
 
 // SuccessStands reports whether the run is live and rests on a success
 // its agent reported that awaits review, whether or not it waits for
-// subsessions. Mail about its subsessions starts no turn for it: a turn
-// would set that success aside.
+// subsessions.
 func (r *Run) SuccessStands() bool {
 	return r.Status.Live() && r.reportedForReview(false)
 }

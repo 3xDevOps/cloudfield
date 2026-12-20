@@ -96,11 +96,9 @@ type Agents interface {
 // Mailer delivers a server-written message from one run to another and
 // wakes the recipient. NotifyStored is for a notice sent on a clock: a
 // recipient with no sandbox keeps it, and none is started for it.
-// NotifyQuietly wakes no one: the recipient reads it with its next mail.
 type Mailer interface {
 	Notify(ctx context.Context, from, to domain.RunID, body, correlation, key string) error
 	NotifyStored(ctx context.Context, from, to domain.RunID, body, correlation, key string) error
-	NotifyQuietly(ctx context.Context, from, to domain.RunID, body, correlation, key string) error
 }
 
 // Admitter is the workspace budget gate.
@@ -371,7 +369,6 @@ func (s *Service) notify(ctx context.Context, from, to domain.RunID, body, key s
 }
 
 // mailTo is notify; stored, it starts no sandbox for a parent that has none.
-// A parent whose reported success stands is woken by neither.
 func (s *Service) mailTo(ctx context.Context, from, to domain.RunID, body, key string, stored bool) error {
 	s.mu.Lock()
 	mail := s.mail
@@ -379,16 +376,8 @@ func (s *Service) mailTo(ctx context.Context, from, to domain.RunID, body, key s
 	if mail == nil {
 		return errors.New("subsessions: the coordination mailbox is not connected")
 	}
-	parent, err := s.cfg.Store.GetRun(ctx, to)
-	if err != nil {
-		slog.Warn("children: read the parent to notify", "child", from, "parent", to, "error", err)
-		return err
-	}
 	send := mail.Notify
-	switch {
-	case parent.SuccessStands():
-		send = mail.NotifyQuietly
-	case stored:
+	if stored {
 		send = mail.NotifyStored
 	}
 	if err := send(ctx, from, to, body, "", key); err != nil {

@@ -2422,9 +2422,9 @@ OpenCode give none, so their report reads `(none)` and still wakes the parent
 ([what a turn end sends](#lifecycle-status-is-separate)). A Standard
 subsession of an agent without
 [status reporting](harnesses.md#status-reporting) forwards nothing. A
-subsession that ends without a final report sends
-one message saying so (`with no final report since it was reopened`, and
-the report set aside, for one a person reopened), with its latest report of any outcome (summary and
+subsession that ends with no final report, none at all or none since a
+person reopened it, sends one message saying so (`Subsession <id>
+(<purpose>) ended <status> with no new final report`), with its latest report of any outcome (summary and
 time) and its branch. A live attached subsession that has been waiting (for
 anything), `answered`, or waiting on a `needs-input` answer for over an hour
 while its parent is live sends the parent one message per quiet spell: its
@@ -2464,8 +2464,10 @@ Cloudfield never ends a subsession because its parent reported. A
 subsession started, or resumed by a person, after the success report keeps
 the parent out of Finished: review: it shows `Waiting for 1 subsession`
 (`Waiting for 2 subsessions`) until the last open one ends, then returns to
-Finished: review and is announced again, once; mail about the subsession
-reaches the parent without waking its agent. Its success report and review
+Finished: review and is announced again, once. A subsession's report,
+provisional report and end notice wake the parent's agent only while its
+success does not stand: they wait unread through it, and wake the agent
+once it is set aside, as when a person sends the parent a message. Its success report and review
 stay as recorded ([failure-handling.md](failure-handling.md#needs-you)).
 
 A subsession its parent cancels ends `completed` with the

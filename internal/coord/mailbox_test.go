@@ -1092,32 +1092,57 @@ func TestChildSuccessAndFailureReportsReachTheParent(t *testing.T) {
 	}
 }
 
-// A subsession's report to a lead whose success stands is mail that starts
-// no turn; to a lead at work it wakes the lead as before.
-func TestASubsessionReportToAFinishedLeadStartsNoTurn(t *testing.T) {
+// Mail a subsession sends its parent, its report, its end notice or its
+// provisional report, starts no turn while the parent's reported success
+// stands, as asked at the wake and not when the mail was stored: once that
+// success no longer stands, as when a person puts the parent back to work,
+// the same mail wakes it.
+func TestSubsessionMailWakesALeadOnlyWhileItsSuccessDoesNotStand(t *testing.T) {
 	ctx := context.Background()
-	for _, standing := range []bool{true, false} {
-		t.Run(fmt.Sprintf("success stands %v", standing), func(t *testing.T) {
-			h := newHarness(t, 2, func(c *Config) { c.Evidence = &coordReportEvidenceCapture{id: "failure-packet"} })
+	for _, kind := range []string{"report", "end notice", "provisional report"} {
+		t.Run(kind, func(t *testing.T) {
+			waker := newFakeWaker()
+			var stands atomic.Bool
+			stands.Store(true)
+			h := newHarness(t, 2, func(c *Config) {
+				c.Evidence = &coordReportEvidenceCapture{id: "failure-packet"}
+				c.WakeAdmission = allowHookWake
+				c.Waker = waker
+				c.SuccessStands = func(context.Context, domain.RunID) bool { return stands.Load() }
+			})
 			child, parent := h.run(0), h.run(1)
 			h.svc.cfg.Children = parentOf{child: child, parent: parent}
-			if standing {
-				if _, err := h.db.FinishRunReported(ctx, parent, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+			waker.endTurn(parent)
+			switch kind {
+			case "report":
+				if _, rpcErr := h.svc.CoordReport(ctx, child, protocol.CoordReportParams{
+					Outcome: protocol.CoordOutcomeFailure, Summary: "tests fail", IdempotencyKey: "failed",
+				}); rpcErr != nil {
+					t.Fatalf("report failure: %v", rpcErr)
+				}
+			case "end notice":
+				if err := h.svc.Notify(ctx, child, parent, "Subsession ended completed with no new final report: closed", "", "child-ended:1"); err != nil {
+					t.Fatal(err)
+				}
+			case "provisional report":
+				// A reopened subsession's question, held for the provisional
+				// delay before it is forwarded.
+				if err := h.svc.ProvisionalReport(ctx, child, time.Now().Add(-time.Minute), "Which database should the cart use?"); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if _, rpcErr := h.svc.CoordReport(ctx, child, protocol.CoordReportParams{
-				Outcome: protocol.CoordOutcomeFailure, Summary: "tests fail", IdempotencyKey: "failed",
-			}); rpcErr != nil {
-				t.Fatalf("report failure: %v", rpcErr)
+			if ids, err := h.db.ListUnackedRunMessageIDs(ctx, parent, protocol.CoordMaxUnread); err != nil || len(ids) != 1 {
+				t.Fatalf("lead's unread mail = %v, %v; want the %s", ids, err, kind)
 			}
-			ids, err := h.db.ListUnackedRunMessageIDs(ctx, parent, protocol.CoordMaxUnread)
-			if err != nil || len(ids) != 1 {
-				t.Fatalf("lead's unread mail = %v, %v; want the report", ids, err)
+			h.svc.wakeEnhanced(parent)
+			time.Sleep(200 * time.Millisecond)
+			if n := waker.count(); n != 0 {
+				t.Fatalf("the %s woke a lead whose success stands: %d wakes", kind, n)
 			}
-			quiet, err := h.db.ListQuietRunMessageIDs(ctx, ids)
-			if err != nil || (len(quiet) == 1) != standing {
-				t.Fatalf("quiet = %v, %v; want the report quiet only while the lead's success stands (%v)", quiet, err, standing)
+			stands.Store(false)
+			h.svc.WakeIdle(parent)
+			if got, want := waker.next(t), protocol.CoordInboxContext(1)+protocol.CoordReportReminder; got != want {
+				t.Fatalf("wake of the lead back at work = %q, want %q", got, want)
 			}
 		})
 	}

@@ -77,6 +77,7 @@ func (s *Service) ProvisionalReport(ctx context.Context, run domain.RunID, since
 		Kind: store.RunMessageKindMessage, Body: header + message,
 		CorrelationID:  store.ProvisionalReportPrefix + turn,
 		IdempotencyKey: "coord-provisional:" + turn + ":" + string(target.ID),
+		Quiet:          true,
 	})
 	if err != nil {
 		return fmt.Errorf("enqueue provisional report: %w", err)

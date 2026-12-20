@@ -360,16 +360,8 @@ type fakeMail struct {
 	fail bool
 	db   *store.DB
 	errs []error
-	// stored counts the notices sent as ones that start no sandbox, and
-	// quiet those that wake no one.
-	stored, quiet int
-}
-
-func (m *fakeMail) NotifyQuietly(ctx context.Context, from, to domain.RunID, body, correlation, key string) error {
-	m.mu.Lock()
-	m.quiet++
-	m.mu.Unlock()
-	return m.Notify(ctx, from, to, body, correlation, key)
+	// stored counts the notices sent as ones that start no sandbox.
+	stored int
 }
 
 func (m *fakeMail) Notify(ctx context.Context, from, to domain.RunID, body, _, key string) error {
@@ -867,7 +859,7 @@ func TestParentEndCascadesAndChildEndNotifiesOnce(t *testing.T) {
 	}
 	ended := 0
 	for _, m := range h.mail.sent {
-		if m.from == domain.RunID(stopped.RunID) && strings.Contains(m.body, "without a final report") {
+		if m.from == domain.RunID(stopped.RunID) && strings.Contains(m.body, "with no new final report") {
 			ended++
 		}
 	}
@@ -1153,7 +1145,7 @@ func TestNoticesSurviveAFailedDelivery(t *testing.T) {
 	h.settle()
 	notices := 0
 	for _, m := range h.mail.sent {
-		if strings.Contains(m.body, first.RunID) && strings.Contains(m.body, "without a final report") {
+		if strings.Contains(m.body, first.RunID) && strings.Contains(m.body, "with no new final report") {
 			notices++
 		}
 	}

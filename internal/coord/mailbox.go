@@ -951,7 +951,7 @@ func (s *Service) enqueueChildReport(ctx context.Context, report *store.CoordRep
 		WorkspaceID: report.WorkspaceID, FromRun: report.RunID, ToRun: target.ID,
 		Kind: store.RunMessageKindMessage, Body: report.Summary, CorrelationID: report.ID,
 		IdempotencyKey: "coord-report-" + string(report.Outcome) + ":" + report.ID + ":" + string(target.ID),
-		Quiet:          target.SuccessStands(),
+		Quiet:          true,
 	}
 	if err = s.cfg.Mail.RetireProvisionalReports(ctx, report.RunID, target.ID, report.CreatedAt); err != nil {
 		return fmt.Errorf("enqueue subsession report: %w", err)
@@ -960,11 +960,7 @@ func (s *Service) enqueueChildReport(ctx context.Context, report *store.CoordRep
 	if err != nil {
 		return fmt.Errorf("enqueue subsession report: %w", err)
 	}
-	if created && msg.Quiet {
-		s.mu.Lock()
-		s.offerQuietLocked(target.ID)
-		s.mu.Unlock()
-	} else if created {
+	if created {
 		s.wakeInbox(target.ID)
 	}
 	return nil

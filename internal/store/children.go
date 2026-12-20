@@ -73,9 +73,6 @@ type ChildStore interface {
 	LatestReportOfAnyOutcome(ctx context.Context, run domain.RunID) (LatestReport, error)
 	// LatestCoordReport is run's newest finalized terminal report.
 	LatestCoordReport(ctx context.Context, run domain.RunID) (*CoordReport, error)
-	// ReportBeforeReopen is run's newest finalized terminal report a reopen
-	// set aside so its agent could report again, or ErrNotFound.
-	ReportBeforeReopen(ctx context.Context, run domain.RunID) (*CoordReport, error)
 	WorkspaceChildLimits(ctx context.Context, ws domain.WorkspaceID) (domain.ChildLimits, error)
 	SetWorkspaceChildLimits(ctx context.Context, ws domain.WorkspaceID, limits domain.ChildLimits) error
 }
@@ -538,20 +535,6 @@ func (d *DB) LatestCoordReport(ctx context.Context, run domain.RunID) (*CoordRep
 	}
 	if err != nil {
 		return nil, fmt.Errorf("store: latest coord report: %w", err)
-	}
-	return report, nil
-}
-
-func (d *DB) ReportBeforeReopen(ctx context.Context, run domain.RunID) (*CoordReport, error) {
-	report, err := scanCoordReport(d.db.QueryRowContext(ctx,
-		`SELECT `+coordReportCols+` FROM coord_reports WHERE run_id = ? AND state = ? AND superseded_at IS NOT NULL
-		   AND outcome IN ('success', 'failure')
-		 ORDER BY created_at DESC, rowid DESC LIMIT 1`, run, CoordReportFinalized))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("store: report before reopen: %w", err)
 	}
 	return report, nil
 }

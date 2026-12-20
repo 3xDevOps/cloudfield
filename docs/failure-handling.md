@@ -484,10 +484,11 @@ yet. The dashboard and `cfd sessions` show `Waiting for 1 subsession`
 (`Waiting for 2 subsessions`), `attention.list` leaves it out, and nothing
 is announced. Its run page lists each open subsession with its state and
 offers **Close session…**, whose confirmation lists those that close with
-it. Mail about a subsession, such as its report or the notice of an end
-without one, reaches a parent whose success stands without waking its
-agent, so when the last one ends the session is back in Finished: review
-and is announced once more. A detached subsession never counts. When the
+it. A subsession's report, provisional report or end notice reaches a
+parent whose success stands without waking its agent, so when the last one
+ends the session is back in Finished: review and is announced once more.
+The mail wakes the agent once that success is set aside, as when a person
+sends the session a message. A detached subsession never counts. When the
 last one stops counting without ending, because it was handed to another
 member, cancelled or refused before it started, or deleted, the session
 returns to Finished: review without that second announcement. A
