@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // agentNotRunningReason leads the reason of a Standard session parked
@@ -52,15 +53,18 @@ func (s *Scheduler) wentWithSandbox(run *domain.Run, profile harness.Profile) bo
 	return run.Permission == domain.PermissionIsolated && (len(profile.ConversationFiles) > 0 || len(profile.VMState) == 0 || !s.sessionVMs())
 }
 
-// forgetLost clears the conversation old that entry records once it went
-// with the session's sandbox. The timeline holds the id from the moment the
-// record no longer does.
-func (s *Scheduler) forgetLost(ctx context.Context, entry *supervised, run *domain.Run, old string) error {
+// lostWithSandbox is why an Isolated session's conversation does not
+// outlive its sandbox.
+const lostWithSandbox = "it was kept in this Isolated session's own copy of the home, which went with its sandbox"
+
+// forgetLost clears the conversation old that entry records once its next
+// sandbox cannot go on with it, and notes why. The timeline holds the id
+// from the moment the record no longer does.
+func (s *Scheduler) forgetLost(ctx context.Context, entry *supervised, run *domain.Run, old, why string) error {
 	if err := s.cfg.Store.SetRunAgentSession(ctx, run.ID, ""); err != nil {
 		return fmt.Errorf("clear the recorded conversation: %w", err)
 	}
-	s.publishAgentNote(ctx, run.WorkspaceID, run.ID, "",
-		"conversation "+old+" is gone: it was kept in this Isolated session's own copy of the home, which went with its sandbox")
+	s.publishAgentNote(ctx, run.WorkspaceID, run.ID, "", "conversation "+old+" is gone: "+why)
 	if err := s.acp.persist(entry, func() { entry.agentSessionID, entry.conversationLeft = "", true }); err != nil {
 		return fmt.Errorf("clear the recorded conversation: %w", err)
 	}
@@ -84,7 +88,7 @@ func (s *Scheduler) terminalBoot(ctx context.Context, entry *supervised, run *do
 	lost := rebuilt && s.wentWithSandbox(run, profile)
 	returns, why := conversationReturns(profile, run.Harness, session, lost)
 	if lost && session != "" {
-		if err = s.forgetLost(ctx, entry, run, session); err != nil {
+		if err = s.forgetLost(ctx, entry, run, session, lostWithSandbox); err != nil {
 			return nil, nil, "", err
 		}
 		session = ""
@@ -202,7 +206,8 @@ func (s *Scheduler) syncTerminal(ctx context.Context, entry *supervised) (bool, 
 	}
 	// A reason recorded with no exit, as a boot's, is whole as it stands.
 	why := recorded
-	if code, exited := agentExit(state); exited {
+	code, exited := agentExit(state)
+	if exited {
 		why = fmt.Sprintf("the agent exited with code %d", code)
 	} else if why == "" {
 		why = "the terminal runs a shell"
@@ -211,6 +216,9 @@ func (s *Scheduler) syncTerminal(ctx context.Context, entry *supervised) (bool, 
 	}
 	if whyNot != "" {
 		why += "; " + whyNot
+	}
+	if exited && recorded != why {
+		s.noteInterruption(ctx, entry.workspaceID, entry.runID, runtime.Failure{Reason: fmt.Sprintf("The agent exited with code %d.", code)})
 	}
 	s.setConversationError(entry, why, returns)
 	if err := s.ReportAgentState(ctx, entry.runID, agentstatus.Report{

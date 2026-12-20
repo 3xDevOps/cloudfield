@@ -136,13 +136,22 @@ func SecretValues(names, env []string) []string {
 
 const secretMask = "***"
 
-// SetupOutput masks exact secret values, longest first so a secret holding
-// another is masked whole, then keeps the last setupOutputLimit bytes. cut
-// says output already lost its beginning, which may have split a secret: the
+// MaskOverlap is the extra prefix a bounded reader needs when a cut
+// could split a secret. Masking can expand each byte into secretMask.
+func MaskOverlap(secrets []string) int {
+	longest := 0
+	for _, value := range secrets {
+		longest = max(longest, len(value))
+	}
+	return len(secretMask) * longest
+}
+
+// MaskSecrets masks exact values, longest first so a secret holding
+// another is masked whole. A cut at the start may split a secret: the
 // span that could hold its remainder is dropped. That span is measured after
 // masking, where a shorter secret inside the remainder can have grown it to
 // len(secretMask) times its length.
-func SetupOutput(output string, cut bool, secrets []string) string {
+func MaskSecrets(output string, cut bool, secrets []string) string {
 	if len(secrets) > 0 {
 		slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
 		pairs := make([]string, 0, 2*len(secrets))
@@ -154,6 +163,12 @@ func SetupOutput(output string, cut bool, secrets []string) string {
 			output = output[min(len(secretMask)*len(secrets[0]), len(output)):]
 		}
 	}
+	return output
+}
+
+// SetupOutput keeps the last setupOutputLimit bytes after masking secrets.
+func SetupOutput(output string, cut bool, secrets []string) string {
+	output = MaskSecrets(output, cut, secrets)
 	if cut || len(output) > setupOutputLimit {
 		output = output[max(0, len(output)-setupOutputLimit):]
 		if i := strings.IndexByte(output, '\n'); i >= 0 {

@@ -42,6 +42,7 @@ type options struct {
 	acmeEmail      string
 	acmeDirectory  string
 	egressBudget   int64
+	wakeSocket     string
 	github         *edge.OAuthApp
 	// morePairs are the origin pairs --origin-pairs names, served beside
 	// --signin-origin and --relay-origin.
@@ -99,6 +100,9 @@ func parseOptions(args []string, environ func(string) string) (options, error) {
 		"ACME directory URL")
 	budget := fs.String("egress-budget", env("AETHER_EDGE_EGRESS_BUDGET", "0"),
 		"bytes the relay may send per calendar month (UTC) before it throttles every connection; 0 = no budget")
+	fs.StringVar(&o.wakeSocket, "wake-socket", env("AETHER_EDGE_WAKE_SOCKET", ""),
+		"unix socket of a program on this machine that starts servers: the relay posts {\"server_id\":\"<id>\"} to "+relay.PathWake+
+			" there when a member connects to a claimed server that is not connected, and holds the connection while it enrolls; empty refuses the connection at once")
 	fs.StringVar(&o.openAIChallenge, "openai-challenge", env("AETHER_EDGE_OPENAI_CHALLENGE", ""),
 		"OpenAI's domain verification token for the relay host, served as text/plain at <relay origin>"+edgeproto.PathOpenAIChallenge+"; empty serves 404")
 	reviewerFile := fs.String("reviewer-account-file", env("AETHER_EDGE_REVIEWER_ACCOUNT_FILE", ""),

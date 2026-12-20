@@ -453,6 +453,8 @@ function workRow(calls: { id: string; at: string; tool: AgentPayload }[], result
   return stepsBlock(`work:${calls[0]!.id}`, steps, calls[0]!.at)
 }
 
+export const interruptionPrefix = 'Session interrupted: '
+
 export interface TimelinePayload {
   kind?: string
   message?: string
@@ -472,6 +474,9 @@ function timelineRow(event: Event, name: (id: string) => string): SessionRow | n
   const who = event.actor_id ? name(event.actor_id) : 'The agent'
   const base = { id: event.id, at: event.time }
   switch (p.kind) {
+    case 'note':
+      if (!p.message?.startsWith(interruptionPrefix)) return null
+      return { ...base, kind: 'event', text: 'Session interrupted', detail: p.message.slice(interruptionPrefix.length), tone: 'failed', plain: true, full: true }
     case 'steer':
       return { ...base, kind: 'user', authorID: event.actor_id, via: p.via === agentMailVia ? undefined : p.via, body: p.message ?? '', delivery: 'Sent' }
     case 'pause':

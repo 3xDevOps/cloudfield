@@ -45,7 +45,7 @@ subsession with send --to <subsession>; it asks you with ask --to <your session>
 A subsession is closed 24 hours after its success report if nothing happens in
 it: list then shows its ended_at, and send returns -32004 with how to go on
 from its branch.
-`
+` + retryUsage
 
 func childCommand(ctx context.Context, socket string, args []string, in io.Reader, errOut io.Writer) (any, error) {
 	if len(args) == 0 {
@@ -158,23 +158,10 @@ func readTask(task, file string, in io.Reader) (string, error) {
 	return string(data), nil
 }
 
-// childSkill is the child-run guidance for status's capabilities.
-func childSkill(status *protocol.CoordStatusResult) string {
-	switch {
-	case slices.Contains(status.Capabilities, protocol.MethodChildStart):
-		return "Subsessions: `aether-internal subsession start` runs part of your task as a separate Cloudfield session with a fresh context and its own sandbox and branch, on any installed agent and model, on this session's account for this session's agent or your session owner's own account otherwise; its report reaches your inbox and wakes you. " +
-			coordhooks.OneSessionRule + " " + coordhooks.ReviewerRule + " " + coordhooks.SubsessionRule + " Honor the number of subsessions and agents the user asks for. " +
-			"When to start one, the steps, the task format and the account rules: `aether-internal skill subsessions`. " +
-			"Account for unfinished subsessions before reporting success. A subsession idle or waiting for over an hour, or stopped on an error for a minute, is reported to your inbox: check it, then wake it with `send --to <subsession>` or stop it with `subsession cancel`.\n"
-	case slices.Contains(status.Capabilities, protocol.MethodChildOptions):
-		return "Subsessions: not available to this session now; `aether-internal subsession options` gives the reason. If the user asks for one, tell them that reason.\n"
-	}
-	return ""
-}
-
-const subsessionTopic = `Subsessions: separate Cloudfield sessions you start, then collect. Each has a fresh
-context and its own sandbox, branch and setup time, and appears under this
-session in the dashboard, where people can watch and steer it.
+const subsessionTopic = `Subsessions: separate Cloudfield sessions you start, then collect, on any
+installed agent and model. Each has a fresh context and its own sandbox, branch
+and setup time, and appears under this session in the dashboard, where people
+can watch and steer it.
 ` + coordhooks.OneSessionRule + `
 ` + coordhooks.ReviewerRule + `
 Reserve a subsession for a large, independent stream of work that:
@@ -195,10 +182,12 @@ Steps:
    to verify, and what its final report must contain. Use repository-relative
    paths: it runs in another sandbox.
 4. Keep working on your part. Its report arrives in your inbox. When only
-   subsessions remain, wait for them the way aether-internal skill says for this
+   subsessions remain, wait for them the way your role card says for this
    session: report waiting --for agents where mail wakes you, otherwise
    aether-internal inbox --wait 30 inside your turn. A success report is refused
-   while one is unfinished.
+   while one is unfinished. One idle or waiting for over an hour, or stopped
+   on an error for a minute, is reported to your inbox: check it, then wake it
+   with send --to <subsession> or stop it with subsession cancel.
 5. aether-internal subsession fetch --run-id <id>, then merge or cherry-pick
    refs/remotes/children/<id> and verify before you report success.
 Accounts: a subsession of this session's agent starts on this session's
@@ -212,15 +201,14 @@ A subsession cannot start subsessions.
 `
 
 func writeSubsessionSkill(out io.Writer, status *protocol.CoordStatusResult) (int, error) {
-	text := "No mounted session socket: whether this session may start subsessions cannot be discovered.\n"
+	text := "Subsessions: this server offers none.\n"
 	switch {
-	case status != nil && slices.Contains(status.Capabilities, protocol.MethodChildStart):
+	case status == nil:
+		text = "No mounted session socket: whether this session may start subsessions cannot be discovered.\n"
+	case slices.Contains(status.Capabilities, protocol.MethodChildStart):
 		text = subsessionTopic
-	case status != nil:
-		text = childSkill(status)
-	}
-	if text == "" {
-		text = "Subsessions: this server offers none.\n"
+	case slices.Contains(status.Capabilities, protocol.MethodChildOptions):
+		text = coordhooks.NoSubsessionLine + "\n"
 	}
 	if _, err := io.WriteString(out, text); err != nil {
 		return ExitFailure, fmt.Errorf("write subsessions skill: %w", err)

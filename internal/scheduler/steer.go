@@ -574,6 +574,9 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 		if err := os.Remove(s.sidecarPath(run)); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("scheduler: delete session sidecar: %w", err)
 		}
+		if err := s.removeInterruption(run); err != nil {
+			return fmt.Errorf("scheduler: delete session diagnostics: %w", err)
+		}
 		if err := s.removeVMDatabases(run); err != nil {
 			return err
 		}

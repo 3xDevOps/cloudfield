@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // reconnected clears the disconnect the run's previous session reported, so
@@ -180,13 +181,15 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 		return
 	}
 	var cause error
-	var killedBy int
-	switch exit := r.exit(); {
+	exit := r.exit()
+	// Keep the existing restart policy for shell-style exit codes, even
+	// when the keeper knows the process exited without a signal.
+	restartCode := exit != nil && exit.Code > 128 && exit.Code < 128+64
+	switch {
 	case exit != nil:
 		cause = fmt.Errorf("the agent's ACP server exited with code %d", exit.Code)
-		// The keeper reports a death by signal as 128 plus the signal.
-		if exit.Code > 128 && exit.Code < 128+64 {
-			killedBy = exit.Code - 128
+		if exit.Signal != 0 {
+			cause = fmt.Errorf("the agent was killed by signal %d (exit code %d)", exit.Signal, exit.Code)
 		}
 		_, _ = r.stderr.Write([]byte(exit.Stderr))
 		_, _ = r.exec.Wait(ctx)
@@ -195,8 +198,10 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 		_, _ = r.exec.Stop(ctx, acpStopGrace)
 	default:
 		status, err := r.exec.Wait(ctx)
-		cause = fmt.Errorf("the agent's ACP server exited with code %d", status.Code)
-		if err != nil {
+		if err == nil {
+			exit = &acpkeeper.Exit{Code: status.Code}
+			cause = fmt.Errorf("the agent's ACP server exited with code %d", status.Code)
+		} else {
 			cause = fmt.Errorf("the agent's ACP server closed its output: %w", err)
 			_, _ = r.exec.Stop(ctx, acpStopGrace)
 		}
@@ -217,21 +222,30 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 	}
 	d.s.mu.Lock()
 	stopped := entry.stopNoticeLocked()
-	restart := killedBy != 0 && stopped == "" && entry.launchMode != domain.LaunchHeadless
+	target := oomTarget{entry.containerID, entry.workspaceID, entry.runID}
+	restart := restartCode && stopped == "" && entry.launchMode != domain.LaunchHeadless
 	again := restart && time.Since(entry.sessionLostAt) < acpLostAgain
 	if restart {
 		entry.sessionLostAt = time.Now()
 	}
 	d.s.mu.Unlock()
+	var failure runtime.Failure
+	if stopped == "" {
+		failure = d.s.agentExitFailure(target, exit)
+	}
 	switch {
 	case again:
-		cause = fmt.Errorf("%w; it was killed within %d minutes of its last restart, so Cloudfield did not restart it again", cause, int(acpLostAgain.Minutes()))
+		why := "exited"
+		if exit.Signal != 0 {
+			why = "was killed"
+		}
+		cause = fmt.Errorf("%w; it %s within %d minutes of its last restart, so Cloudfield did not restart it again", cause, why, int(acpLostAgain.Minutes()))
 	case restart:
 		// An agent started on a host short of memory takes back what its
 		// kill freed, and the next kill may land on another session.
 		available, floor, err := d.s.hostMemory()
 		if err != nil || available >= floor {
-			d.restartKilled(entry, killedBy)
+			d.restartAfterExit(entry, target, exit, failure)
 			return
 		}
 		cause = fmt.Errorf("%w; the host has %s of memory available, under the %s every launch keeps free, so Cloudfield did not restart it", cause, formatGiB(available), formatGiB(floor))
@@ -241,7 +255,14 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 		d.notice(entry.runID, "info", "Enhanced agent stopped", stopped)
 		idle.Reason = acpEndedReason + stopped
 	} else {
-		d.notice(entry.runID, "error", "Enhanced agent exited", cause.Error())
+		d.s.noteInterruption(context.Background(), entry.workspaceID, entry.runID, failure)
+		title, detail := "Enhanced agent exited", cause.Error()
+		if exit == nil {
+			title = "Agent connection lost"
+		} else if failure.Evidence != "" {
+			detail = failureText(failure) + "\n" + detail
+		}
+		d.notice(entry.runID, "error", title, detail)
 	}
 	if d.oneShot(entry) {
 		d.endOneShot(entry, r, false, idle)
@@ -250,12 +271,10 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 	d.report(entry.runID, idle)
 }
 
-// restartKilled starts the agent a signal killed again and restores its
-// conversation, under the run's op lock. watch's acpLostAgain guard keeps an
-// agent that is killed on every start from restarting in a loop. Close
+// restartAfterExit restores the conversation under the run's op lock. Close
 // waits for the restart; a server already shutting down leaves the dead
 // agent to the next server's open, which restores the session.
-func (d *acpDriver) restartKilled(entry *supervised, sig int) {
+func (d *acpDriver) restartAfterExit(entry *supervised, target oomTarget, exit *acpkeeper.Exit, failure runtime.Failure) {
 	d.s.mu.Lock()
 	closing := d.s.superCtx.Err() != nil
 	if !closing {
@@ -266,21 +285,22 @@ func (d *acpDriver) restartKilled(entry *supervised, sig int) {
 		return
 	}
 	defer d.s.wg.Done()
-	why := "The agent's ACP server was killed"
-	// The kernel's OOM killer sends signal 9.
-	if sig == 9 {
-		d.s.mu.Lock()
-		target := oomTarget{entry.containerID, entry.workspaceID, entry.runID}
-		d.s.mu.Unlock()
-		if limit, at := d.s.checkOOMKill(context.Background(), target); time.Since(at) < oomKillWindow {
-			why = "This session ran out of memory"
+	title := "Agent exited"
+	if exit.Signal != 0 {
+		title = "Agent killed"
+	}
+	if exit.Code == 137 {
+		limit, at := d.s.checkOOMKill(context.Background(), target)
+		if failure.Evidence == "" && time.Since(at) < oomKillWindow {
+			failure.Evidence = "The kernel recently killed a process for memory in this session"
 			if limit > 0 {
-				why += " at its " + formatGiB(limit) + " limit"
+				failure.Evidence += " at its " + formatGiB(limit) + " limit"
 			}
-			why += ", and the kernel killed the agent's ACP server"
+			failure.Evidence += "."
 		}
 	}
-	d.notice(entry.runID, "warning", "Agent killed", fmt.Sprintf("%s (signal %d). Cloudfield is restarting the agent and restoring the conversation from its history. A turn that was in flight shows Turn interrupted and was lost with its commands and background tasks: send that message again.", why, sig))
+	d.s.noteInterruption(context.Background(), entry.workspaceID, entry.runID, failure)
+	d.notice(entry.runID, "warning", title, failureText(failure)+"\nCloudfield is restarting the agent and restoring the conversation from its history. A turn that was in flight shows Turn interrupted and was lost with its commands and background tasks: send that message again.")
 	defer d.needGuest(entry)()
 	ctx, cancel := context.WithTimeout(context.Background(), acpConnectTimeout)
 	defer cancel()
@@ -302,7 +322,9 @@ func (d *acpDriver) takenOver(entry *supervised, lost *acpRun) {
 		return
 	}
 	slog.Warn("scheduler: another attacher took over the agent's keeper", "run", entry.runID)
-	d.notice(entry.runID, "error", "Agent connection taken over", "Another process attached to the agent's keeper, so Cloudfield is restarting the agent and restoring its conversation.")
+	const reason = "Another process attached to the agent's keeper, so Cloudfield is restarting the agent and restoring its conversation."
+	d.s.noteInterruption(context.Background(), entry.workspaceID, entry.runID, runtime.Failure{Reason: reason})
+	d.notice(entry.runID, "error", "Agent connection taken over", reason)
 	// open stops the keeper the run still records as its exec.
 	d.record(entry, func() { entry.agentKeeper = nil })
 	defer d.needGuest(entry)()
