@@ -8,6 +8,7 @@ import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { hydrate } from '@/store/sync'
 import { fakeApi, run, workspace } from '@/test/fixtures'
+import { atViewport } from '@/test/viewport'
 
 Element.prototype.scrollIntoView = vi.fn()
 
@@ -109,6 +110,43 @@ describe('status pill', () => {
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(document.activeElement).toBe(pill())
+  })
+
+  it('names nothing quiet before the sessions list loads, and the panel shows why it has not', async () => {
+    await setup([])
+    useStore.setState({ hydrated: false, hydrationError: 'connection refused' })
+    render(<><StatusWatch /><StatusPill /></>)
+    expect(pill().getAttribute('aria-label')).toBe('Status: Loading sessions')
+    expect(pill().textContent).not.toContain('All quiet')
+
+    fireEvent.click(pill())
+    const panel = within(await screen.findByRole('dialog', { name: 'Status' }))
+    expect(panel.getByRole('alert').textContent).toContain('connection refused')
+    expect(panel.queryByText('All quiet')).toBeNull()
+  })
+
+  it('draws no arrival flag on a phone, where it would run off the screen, and still announces it', async () => {
+    atViewport(360, { pointer: 'coarse' })
+    await setup([working])
+    render(<><StatusWatch /><StatusPill compact urgent /></>)
+    act(() => useStore.getState().upsertRun({ ...working, status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which branch?' }))
+
+    expect(screen.getByRole('status').textContent).toBe('rewrite the checkout flow: Needs you')
+    expect(pill().parentElement!.textContent).not.toContain('rewrite the checkout flow')
+  })
+
+  it('opens from its shortcut in a text field on Windows and Linux, and closes on a link to the page on screen', async () => {
+    await setup([working])
+    render(<><StatusWatch /><input aria-label="Note" /><StatusPill /></>)
+
+    const field = screen.getByRole('textbox', { name: 'Note' })
+    field.focus()
+    fireEvent.keyDown(field, { key: 'j', code: 'KeyJ', altKey: true })
+    const panel = within(await screen.findByRole('dialog', { name: 'Status' }))
+
+    fireEvent.click(panel.getByRole('button', { name: 'Open Home' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(useStore.getState().route.name).toBe('board')
   })
 
   it('does not render again for a store change that leaves its numbers alone', async () => {

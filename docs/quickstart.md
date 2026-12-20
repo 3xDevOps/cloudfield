@@ -397,8 +397,8 @@ the sessions that failed and the ones working, for example
 `3 need you / 1 failed / 2 working`. Its first number is the count on the
 **Needs you** tab. A failed session waits there until it is opened, so it
 counts in both of the first two numbers. The pill reads **All quiet** when
-nothing works or waits. When a session starts needing you, fails or
-finishes, the pill names it for six seconds.
+nothing works or waits. On a computer, when a session starts needing you,
+fails or finishes, the pill names it for six seconds.
 
 Click the pill, or press **Cmd+J** on macOS or **Alt+J** on Windows and
 Linux, to open the status panel. It lists what needs you, with the same

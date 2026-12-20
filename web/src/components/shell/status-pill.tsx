@@ -29,9 +29,9 @@ export const useStatus = create<Status>(() => ({ counts: { needs: 0, failed: 0, 
 
 const setOpen = (open: boolean) => useStatus.setState({ open })
 
-// A page change leaves the panel behind it.
+// Every navigation leaves the panel behind it, one to the page already on screen too.
 useStore.subscribe((state, previous) => {
-  if (state.route.name !== previous.route.name || state.route.params.runId !== previous.route.params.runId || state.identityKey !== previous.identityKey) {
+  if (state.route !== previous.route || state.identityKey !== previous.identityKey) {
     if (useStatus.getState().open) setOpen(false)
   }
 })
@@ -92,11 +92,12 @@ export const StatusPill = memo(function StatusPill({ compact = false, urgent = f
   const counts = useStatus((s) => s.counts)
   const arrival = useStatus((s) => s.arrival)
   const open = useStatus((s) => s.open)
+  const hydrated = useStore((s) => s.hydrated)
   const mobile = useIsMobile()
   const pops = usePops(counts.needs)
   useKeybindings('global', { 'status-panel': () => setOpen(!useStatus.getState().open) })
   const words = countWords(counts)
-  const said = words.length > 0 ? words.map(({ count, noun }) => `${count} ${noun}`) : ['All quiet']
+  const said = words.length > 0 ? words.map(({ count, noun }) => `${count} ${noun}`) : [hydrated ? 'All quiet' : 'Loading sessions']
   const shortcut = shortcutLabel('status-panel')
   const hidden = compact ? 'sr-only' : '@max-[880px]/toolbar:sr-only'
   const button = (
@@ -107,7 +108,9 @@ export const StatusPill = memo(function StatusPill({ compact = false, urgent = f
       hint={compact ? `${said.join(' / ')} / ${shortcut}` : `Status / ${shortcut}`}
       className="relative gap-1 rounded-full pr-2 pl-1.25 font-normal ring-1 ring-seam ring-inset data-[state=open]:bg-soft data-[state=open]:text-text coarse:h-8 coarse:pr-2.5 coarse:pl-1.5 coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2"
     >
-      {words.length === 0 ? (
+      {!hydrated && words.length === 0 ? (
+        <StatusMark tone="neutral" size={12} className="ml-0.5" />
+      ) : words.length === 0 ? (
         <span className="flex items-center gap-1.25 pl-0.5 text-ui-sm">
           <StatusMark tone="neutral" mark="sleep" size={12} />
           <span className={hidden}>All quiet</span>
@@ -144,7 +147,8 @@ export const StatusPill = memo(function StatusPill({ compact = false, urgent = f
           </PopoverContent>
         </Popover>
       )}
-      {arrival && !open && <ArrivalFlag key={arrival.runId + arrival.kind} arrival={arrival} />}
+      {/* A phone's pill sits mid-bar, where a flag would run off the screen; its count and the live region carry it. */}
+      {arrival && !open && !mobile && <ArrivalFlag key={arrival.runId + arrival.kind} arrival={arrival} />}
     </div>
   )
 })

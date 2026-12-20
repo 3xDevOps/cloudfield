@@ -320,7 +320,7 @@ export function TabStrip({ tile, opening, narrow, room, corner }: {
           )}
         </>
       )}
-      {corner && <StatusPill compact />}
+      {corner && <StatusPill compact urgent />}
     </div>
     </Popover>
   )

@@ -170,7 +170,8 @@ Every main panel starts with a toolbar: `--toolbar-height` (44px), padding 0 8px
 6. The [status pill](screens.md#the-status-pill), 8px after the actions, at the far right of every page's toolbar. A
    session page carries it at the right end of the tile strip of the tile in the top right corner
    ([workbench.md](workbench.md#several-sessions)). It is the frame's, so a page never passes it, and it is the one
-   summary of session states in a toolbar.
+   summary of session states in a toolbar. After a page's actions its slot keeps the width of three counts (152px,
+   288px once the words show) and the pill sits at its right end, so a count that changes never moves the actions.
 
 - **Actions.** A page's own actions live here, as Small (28px) buttons, never in the page body; the actions people use
   most are visible, rare ones go in one `⋯` menu at the end. A page has at most one ink button of its own; New session

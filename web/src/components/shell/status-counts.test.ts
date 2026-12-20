@@ -9,6 +9,7 @@ const question = run({ id: 'run_ask', task: 'answer the schema question', status
 const failed = run({ id: 'run_failed', task: 'ship the invoice export', status: 'needs-attention', state: 'failed', outcome_unseen: true })
 const working = run({ id: 'run_work', task: 'rewrite the checkout flow' })
 const finished = run({ id: 'run_work', task: 'rewrite the checkout flow', status: 'completed', state: 'finished', finish_unopened: true })
+const restarted = run({ id: 'run_cut', task: 'migrate the settings pages', status: 'interrupted', state: '', finish_unopened: true, status_changed_at: new Date().toISOString() })
 
 function groups(runs: Run[], merges = 0) {
   useStore.setState({ info: serverInfo, runs: Object.fromEntries(runs.map((r) => [r.id, toRecord(r)])) })
@@ -20,6 +21,12 @@ describe('status counts', () => {
     const listed = groups([question, failed, working], 1)
     expect(listed.find((group) => group.key === 'needs-you')?.count).toBe(3)
     expect(statusCounts(listed, 2)).toEqual({ needs: 5, failed: 1, working: 1 })
+  })
+
+  it('counts a session a server restart ended as needing you, not as failed', () => {
+    const listed = groups([restarted])
+    expect(statusCounts(listed, 0)).toEqual({ needs: 1, failed: 0, working: 0 })
+    expect(arrivalBetween(standingsOf(groups([working])), standingsOf(groups([{ ...restarted, id: 'run_work' }])))).toMatchObject({ kind: 'needs', words: 'Needs you' })
   })
 
   it('counts nothing when nothing works or waits', () => {

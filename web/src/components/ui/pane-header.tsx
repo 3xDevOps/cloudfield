@@ -88,7 +88,8 @@ export function PaneHeader({
           {actions}
         </div>
       )}
-      {status && <div className={cn('flex shrink-0', actions ? 'ml-2' : 'ml-auto')}>{status}</div>}
+      {/* Beside actions it keeps the room of three counts, words included once they show, so a count never moves them. */}
+      {status && <div className={cn('flex shrink-0 justify-end', actions ? 'ml-2 min-w-38 @min-[880px]/toolbar:min-w-72' : 'ml-auto')}>{status}</div>}
     </header>
   )
 }

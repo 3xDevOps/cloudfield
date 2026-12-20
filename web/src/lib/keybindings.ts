@@ -54,7 +54,7 @@ export const keybindings = [
     keys: mac ? '$mod+KeyJ' : 'Alt+KeyJ',
     scope: 'global',
     label: 'Open or close the status panel',
-    when: (event) => !inModal(event.target) && (mac || !keyboardBusy(event)),
+    when: (event) => !inModal(event.target) && (mac || !inOverlay(event.target)),
   },
   { id: 'shortcuts', keys: '[Shift]+?', scope: 'global', label: 'Open this reference' },
   { id: 'launch', keys: 'n', scope: 'global', label: 'New session' },

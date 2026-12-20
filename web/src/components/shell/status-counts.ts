@@ -1,4 +1,3 @@
-import type { NeedsYouID } from '@/lib/needs-you'
 import { endedBadly, runLabel } from '@/lib/status'
 import type { RunRow, SidebarGroup } from '@/store/selectors'
 
@@ -21,9 +20,6 @@ export interface Arrival {
 
 export type Standings = Map<string, { standing: Standing; row: RunRow }>
 
-/** A failure the viewer has not opened waits in Needs you; the pill also counts it as failed. */
-export const failureKinds = new Set<string>(['failed', 'ended'] satisfies NeedsYouID[])
-
 /** The rows the Needs you group counts: a session that asks itself, and each subsession that asks. */
 export function waitingRows(groups: SidebarGroup[]): RunRow[] {
   return (groups.find((group) => group.key === 'needs-you')?.runs ?? []).flatMap((tree) => [
@@ -39,14 +35,14 @@ export function waitingRows(groups: SidebarGroup[]): RunRow[] {
 export function statusCounts(groups: SidebarGroup[], cards: number): StatusCounts {
   return {
     needs: (groups.find((group) => group.key === 'needs-you')?.count ?? 0) + cards,
-    failed: waitingRows(groups).filter((row) => failureKinds.has(row.needsYou!)).length,
+    failed: waitingRows(groups).filter((row) => row.state === 'failed').length,
     working: groups.find((group) => group.key === 'working')?.count ?? 0,
   }
 }
 
 export function standingsOf(groups: SidebarGroup[]): Standings {
   const standings: Standings = new Map()
-  for (const row of waitingRows(groups)) standings.set(row.run.id, { standing: failureKinds.has(row.needsYou!) ? 'failed' : 'needs', row })
+  for (const row of waitingRows(groups)) standings.set(row.run.id, { standing: row.state === 'failed' ? 'failed' : 'needs', row })
   for (const group of groups) {
     if (group.key === 'needs-you') continue
     for (const tree of group.runs) standings.set(tree.run.id, { standing: group.key === 'working' ? 'working' : 'done', row: tree })

@@ -154,11 +154,17 @@ export function StatusPanel() {
   const working = groups.find((group) => group.key === 'working')?.runs ?? []
   const since = groups.flatMap((group) => (group.key === 'review' || group.key === 'finished' ? group.runs : [])).filter((tree) => tree.run.finish_unopened === true).sort(byChange)
   const counts = statusCounts(groups, useWaitingCards())
+  const hydrated = useStore((s) => s.hydrated)
+  const error = useStore((s) => (s.hydrated ? null : s.hydrationError))
   const empty = counts.needs + counts.working + since.length === 0
   return (
     <div className="flex flex-col">
       <div className="flex flex-col gap-4 p-3">
-        {empty ? (
+        {error ? (
+          <Callout tone="failed" role="alert" title="Could not load sessions">{error}</Callout>
+        ) : !hydrated && empty ? (
+          <Skeleton aria-label="Loading sessions" className="h-24 rounded-card" />
+        ) : empty ? (
           <EmptyState icon={<CircleCheck className="text-state-done" />} title="All quiet" className="py-8">
             Nothing is working or waiting on you.
           </EmptyState>
