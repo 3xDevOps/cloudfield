@@ -356,6 +356,14 @@ describe('states', () => {
     expect(header.getByText('Ready')).toBeDefined()
   })
 
+  it('folds a state word it has no room for instead of cutting it', async () => {
+    useStore.setState({ assistantWidth: 360 })
+    vi.mocked(api.assistantStatus).mockResolvedValue(status({ state: 'running' }))
+    const aside = await openPanel()
+    const header = within(aside.querySelector<HTMLElement>('[data-slot="pane-header"]')!)
+    expect((await header.findByText('Generating…')).className).toContain('sr-only')
+  })
+
   it('hides New conversation until there is a conversation', async () => {
     vi.mocked(api.assistantStatus).mockResolvedValue(status({ state: 'setup', agent: undefined }))
     const aside = await openPanel()

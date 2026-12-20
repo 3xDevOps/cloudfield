@@ -366,8 +366,8 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
   )
 }
 
-/** Under this width the header has no room beside the title and its four buttons for the state's word. */
-const foldsBadge = 340
+/** Under this width the header has no room beside the title and its four buttons for the longest state word, Waiting for you. */
+const foldsBadge = 380
 /** What the four buttons take beyond that under a finger, at 44px each. */
 const fingerRoom = 100
 
