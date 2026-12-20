@@ -63,7 +63,7 @@ export function Tile({ tile, phone, rect, parked, opening, narrow, room, linked,
           linked ? 'after:border-dashed after:border-accent' : focused && visible.length > 1 && !dragging ? 'after:border-accent' : 'after:border-transparent',
         )}
       >
-        {!phone && <TabStrip tile={tile} opening={opening} narrow={narrow} room={room} />}
+        {!phone && <TabStrip tile={tile} opening={opening} narrow={narrow} room={room} corner={!parked && rect.top < 0.5 && rect.left + rect.width > 99.5} />}
         {tab ? (
           <TabsContent ref={slot} value={tab.id} forceMount className="relative flex-1" {...(phone && { role: undefined, tabIndex: undefined, 'aria-labelledby': undefined })}>
             {!run && <MissingRun runId={tab.runId} tiled={!phone} />}

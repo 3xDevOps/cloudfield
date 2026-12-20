@@ -4,6 +4,7 @@ import { AssistantButton } from '@/components/assistant/button'
 import { ConnectionLine } from '@/components/shell/connection'
 import { NewSessionButton } from '@/components/shell/new-run-button'
 import { AccountMenu } from '@/components/shell/sidebar-footer'
+import { StatusPill } from '@/components/shell/status-pill'
 import { desktopBridge, WindowControls } from '@/components/shell/window-bar'
 import { Button } from '@/components/ui/button'
 import { CountBadge } from '@/components/ui/count-badge'
@@ -149,6 +150,7 @@ function PhoneToolbar() {
           <span className="truncate font-medium text-text">{title}</span>
           {activeWorkspace && activeWorkspace !== title && !serverWide.has(route.name) && <span className="truncate text-ui-sm text-muted">{activeWorkspace}</span>}
         </p>
+        <StatusPill compact />
         <Button variant="ghost" size="icon" label="Search" onClick={() => togglePalette(true)}>
           <Search />
         </Button>

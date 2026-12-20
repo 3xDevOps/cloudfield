@@ -12,7 +12,8 @@ export const crumbLook = 'max-w-40 rounded-control-sm px-1.5 leading-7 font-norm
 
 /**
  * A panel's toolbar: Show sidebar while the sidebar is hidden, the crumbs ending in the title, the view switch, a
- * quiet state line, then the actions. Short of room, parent crumbs drop first and the title truncates last.
+ * quiet state line, the actions, then the frame's `status` at the far right. Short of room, parent crumbs drop first
+ * and the title truncates last.
  */
 export function PaneHeader({
   title,
@@ -22,6 +23,7 @@ export function PaneHeader({
   viewSwitch,
   actions,
   actionsLabel = 'View actions',
+  status,
   onOpenSidebar,
   titleRef,
   className,
@@ -34,6 +36,7 @@ export function PaneHeader({
   viewSwitch?: React.ReactNode
   actions?: React.ReactNode
   actionsLabel?: string
+  status?: React.ReactNode
   onOpenSidebar?: () => void
   titleRef?: React.Ref<HTMLHeadingElement>
   className?: string
@@ -54,7 +57,7 @@ export function PaneHeader({
   return (
     <header
       data-slot="pane-header"
-      className={cn('flex h-(--toolbar-height) shrink-0 items-center gap-0.5 bg-canvas pr-2 pl-2.5 coarse:pl-2', className)}
+      className={cn('@container/toolbar flex h-(--toolbar-height) shrink-0 items-center gap-0.5 bg-canvas pr-2 pl-2.5 coarse:pl-2', className)}
     >
       {onOpenSidebar && (
         <Button variant="ghost" size="icon" label="Show sidebar" hint={`Show sidebar / ${shortcutLabel('sidebar')}`} onClick={onOpenSidebar}>
@@ -85,6 +88,7 @@ export function PaneHeader({
           {actions}
         </div>
       )}
+      {status && <div className={cn('flex shrink-0', actions ? 'ml-2' : 'ml-auto')}>{status}</div>}
     </header>
   )
 }

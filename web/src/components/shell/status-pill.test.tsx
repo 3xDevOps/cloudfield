@@ -1,0 +1,128 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { Profiler } from 'react'
+import { StatusPill, StatusWatch, useStatus } from '@/components/shell/status-pill'
+import { api } from '@/lib/api'
+import type { AttentionItem, Run } from '@/lib/types'
+import { useAttention } from '@/routes/needs-you/attention'
+import { useStore } from '@/store'
+import { toRecord } from '@/store/runs'
+import { hydrate } from '@/store/sync'
+import { fakeApi, run, workspace } from '@/test/fixtures'
+
+Element.prototype.scrollIntoView = vi.fn()
+
+const asking = run({ id: 'run_ask', task: 'set up the database', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which database?' })
+const failed = run({ id: 'run_failed', task: 'ship the invoice export', status: 'needs-attention', state: 'failed', outcome_unseen: true })
+const working = run({ id: 'run_work', task: 'rewrite the checkout flow' })
+
+const question: AttentionItem = {
+  workspace_id: workspace.id, harness: 'claude', since: '2026-08-14T10:02:00Z',
+  kind: 'question', run_id: 'run_ask', title: 'set up the database', reason: 'Question from the agent',
+  request: { id: 'req_db', kind: 'question', title: 'Which database?', options: [{ id: 'pg', label: 'Postgres' }, { id: 'lite', label: 'SQLite' }] },
+}
+
+const failure: AttentionItem = {
+  workspace_id: workspace.id, harness: 'claude', since: '2026-08-14T10:03:00Z',
+  kind: 'failed', run_id: 'run_failed', title: 'ship the invoice export', reason: 'Agent reported failure',
+}
+
+async function setup(runs: Run[], items: AttentionItem[] = []) {
+  useStore.getState().setOnboarded(true)
+  await hydrate(useStore, fakeApi({ workspaceListFull: vi.fn(async () => [workspace]) }))
+  useStore.setState({
+    runs: Object.fromEntries(runs.map((r) => [r.id, toRecord(r)])),
+    activeWorkspace: '',
+    ownerFilter: '',
+    connection: 'live',
+    route: { name: 'board', params: {} },
+    capabilities: { gateway: 'local', methods: ['*'], ws: ['events'], local: [] },
+  })
+  const list = vi.spyOn(api, 'attentionList').mockResolvedValue({ items })
+  onTestFinished(() => {
+    list.mockRestore()
+    useAttention.setState({ items: null })
+    useStatus.setState({ open: false, arrival: undefined })
+  })
+}
+
+const pill = () => screen.getByRole('button', { name: /^Status: / })
+
+describe('status pill', () => {
+  it('counts what needs you, what failed and what works, most urgent first', async () => {
+    await setup([asking, failed, working])
+    render(<><StatusWatch /><StatusPill /></>)
+    expect(pill().getAttribute('aria-label')).toBe('Status: 2 need you. 1 failed. 1 working')
+    expect(pill().textContent).toBe('2 need you1 failed1 working')
+  })
+
+  it('reads All quiet when nothing works or waits, and keeps only the numbers when compact', async () => {
+    await setup([])
+    const { unmount } = render(<><StatusWatch /><StatusPill compact /></>)
+    expect(pill().getAttribute('aria-label')).toBe('Status: All quiet')
+    unmount()
+
+    await setup([asking, working])
+    render(<><StatusWatch /><StatusPill compact /></>)
+    expect([...pill().querySelectorAll('[data-slot=state-badge]')].map((badge) => badge.textContent)).toEqual(['1 needs you', '1 working'])
+    expect([...pill().querySelectorAll('.sr-only')].map((words) => words.textContent)).toEqual([' needs you', ' working'])
+  })
+
+  it('keeps only the most urgent count where room is short, and every count in its name', async () => {
+    await setup([asking, failed, working])
+    render(<><StatusWatch /><StatusPill compact urgent /></>)
+    expect([...pill().querySelectorAll('[data-slot=state-badge]')].map((badge) => badge.textContent)).toEqual(['2 need you'])
+    expect(pill().getAttribute('aria-label')).toBe('Status: 2 need you. 1 failed. 1 working')
+  })
+
+  it('shows a session that starts needing you for six seconds, announced once, and never takes focus', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    onTestFinished(() => { vi.useRealTimers() })
+    await setup([working])
+    render(<><StatusWatch /><StatusPill /></>)
+    const before = document.activeElement
+    act(() => useStore.getState().upsertRun({ ...working, status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which branch?' }))
+
+    expect(screen.getByRole('status').textContent).toBe('rewrite the checkout flow: Needs you')
+    expect(pill().parentElement!.textContent).toContain('rewrite the checkout flow')
+    expect(document.activeElement).toBe(before)
+    act(() => { vi.advanceTimersByTime(6000) })
+    expect(screen.getByRole('status').textContent).toBe('')
+    expect(pill().parentElement!.textContent).not.toContain('rewrite the checkout flow')
+  })
+
+  it('opens from its shortcut, answers what needs you in place, and Escape returns to the pill', async () => {
+    const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue({ status: 'answered' })
+    onTestFinished(() => respond.mockRestore())
+    await setup([asking, failed, working], [question, failure])
+    render(<><StatusWatch /><StatusPill /></>)
+
+    fireEvent.keyDown(document.body, { key: 'j', code: 'KeyJ', altKey: true })
+    const panel = within(await screen.findByRole('dialog', { name: 'Status' }))
+    expect(panel.getByRole('heading', { name: /Needs you/ })).toBeDefined()
+    expect(panel.getByRole('button', { name: /rewrite the checkout flow/ })).toBeDefined()
+    expect(panel.getByRole('button', { name: /ship the invoice export/ })).toBeDefined()
+    await waitFor(() => expect(document.activeElement?.closest('[role=dialog]')).not.toBeNull())
+
+    fireEvent.click(await panel.findByRole('button', { name: 'Postgres' }))
+    await waitFor(() => expect(respond).toHaveBeenCalledWith('run_ask', 'req_db', 'pg', undefined))
+
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(pill())
+  })
+
+  it('does not render again for a store change that leaves its numbers alone', async () => {
+    await setup([asking, working])
+    const renders = vi.fn()
+    render(<><StatusWatch /><Profiler id="pill" onRender={renders}><StatusPill /></Profiler></>)
+    renders.mockClear()
+
+    act(() => useStore.setState({ sidebarWidth: 300 }))
+    act(() => useStore.getState().upsertRun({ ...working, task: 'rewrite the checkout flow again' }))
+    expect(renders).not.toHaveBeenCalled()
+
+    act(() => useStore.getState().upsertRun(run({ id: 'run_more', task: 'add retries' })))
+    expect(renders).toHaveBeenCalled()
+    expect(pill().getAttribute('aria-label')).toBe('Status: 1 needs you. 2 working')
+  })
+})

@@ -540,6 +540,39 @@ Cloudfield's own chat helper: it reads sessions and acts for you, with your appr
   four suggestion chips with an icon each, the page's own first (a chip fills the box and never sends), and the
   shortcut in a keycap.
 
+## The status pill
+
+How many sessions need you, failed and are working, from any page, and a panel to answer what needs you without
+leaving it. It sits at the far right of every toolbar ([layout.md](layout.md#toolbar)).
+
+- **The pill:** a 28px `rounded-full` ghost button with a `--seam` ring, 5px before its first segment and 8px after
+  its 12px chevron. Its segments are [state badges](status-identity.md#state-badge), most urgent first: "2 need you"
+  (Needs you, the only peach in it), "1 failed" (Failed), "3 working" (Working); a segment at zero is not drawn. With
+  nothing to count it is the Zz mark and "All quiet" in `text-muted`. Compact (a toolbar under 880px, the session's
+  tile strip, a phone) keeps the numbers and drops the words, which stay in its name and tooltip. A phone page head
+  that also holds the workspace switcher and the page's actions keeps only the most urgent count.
+- **Its numbers** come from the sidebar's groups: the [Needs you count](status-identity.md#needs-you-count) (the
+  Needs you group and the Assistant's waiting cards), the same number the Needs you tab, the Needs you page and the
+  app badge show; the failures among it (a failed or ended session nobody has opened), so failed is a part of need
+  you, never added to it; the Working group, which follows the workspace and owner filter as the sidebar does. The
+  Needs you segment pops as it rises; every other number changes at once.
+- **Arrivals:** when a session starts needing you, fails or finishes, a flag hangs 6px under the pill for 6s: its
+  mark, what happened in `text-text` 500 (Needs you, Failed or Finished), then its title in `text-muted`;
+  `bg-raised`, `rounded-control`, `shadow-overlay`, at most 320px. It never takes the pointer or focus, so the toolbar
+  never moves, and a polite live region reads "Title: what happened" once. The most urgent of a burst shows. Toasts
+  stay as they are.
+- **The panel** opens from the pill or `⌘J` (`Alt+J` on Windows and Linux) as a [popover](surfaces.md#popovers),
+  480px wide at most and aligned to the pill's right edge; on a phone it is a [bottom sheet](surfaces.md#sheets).
+  Sections in `text-eyebrow` with their count, 16px apart: **Needs you**, the same cards as the
+  [Needs you](#needs-you) page, answered in place; **Working**, rows with the status mark, the title, the to-dos done
+  ("2/3") where the agent reports them and the age; **Since you looked**, the sessions in Finished and Finished: review
+  that nobody has opened, each with **Open**. A sticky footer over a `--seam` line holds **Open Needs
+  you**, **Open Home** and "⌘J opens this anywhere". With nothing in it the panel is the "All quiet" empty state.
+- **Keys and focus:** opening moves focus into the panel; `Esc` closes it and returns focus to the pill; a page change
+  closes it.
+- **Cost:** the pill reads its own small store, so a change to the app's store that leaves its numbers alone does not
+  render it. One watcher in the shell reads the sessions list for every pill. No timer runs while nothing arrives.
+
 ## Command palette and other overlays
 
 - **Command palette** ([layout.md](layout.md#command-palette)): results are [command items](controls.md#command-items).

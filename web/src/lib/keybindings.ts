@@ -48,6 +48,14 @@ export const keybindings = [
     // Taken from a terminal and an editor too: neither gives the chord a meaning of its own.
     when: (event) => !inModal(event.target),
   },
+  {
+    id: 'status-panel',
+    // Ctrl+J is the browser's Downloads on Windows and Linux. There a terminal keeps Alt+J, which it reads as Escape, J.
+    keys: mac ? '$mod+KeyJ' : 'Alt+KeyJ',
+    scope: 'global',
+    label: 'Open or close the status panel',
+    when: (event) => !inModal(event.target) && (mac || !keyboardBusy(event)),
+  },
   { id: 'shortcuts', keys: '[Shift]+?', scope: 'global', label: 'Open this reference' },
   { id: 'launch', keys: 'n', scope: 'global', label: 'New session' },
   { id: 'launch-submit', keys: '$mod+Enter', scope: 'launch', label: 'Launch the session' },
