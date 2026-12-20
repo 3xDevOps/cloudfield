@@ -1,23 +1,28 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ChartGantt, Columns3, Ellipsis, List, Network } from '@/components/icons'
+import { ChartGantt, Columns3, Ellipsis, Layers2, List, Network, type LucideIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { OwnerFilter } from '@/components/owner-filter'
+import { SidePanelToggle } from '@/components/shell/side-panel'
 import { WorkspaceSwitcher } from '@/components/shell/workspace-switcher'
 import { SysboxNudge } from '@/components/sysbox-nudge'
 import { Callout } from '@/components/ui/callout'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tooltip } from '@/components/ui/tooltip'
 import { ViewHeader } from '@/components/view-header'
 import { clearDonePlan } from '@/lib/commands'
 import { idleArchivePlan } from '@/lib/idle-archive'
+import { useIsMobile } from '@/lib/breakpoints'
 import { useDelayed } from '@/lib/hooks'
 import { useKeybindings } from '@/lib/keybindings'
+import { cn } from '@/lib/utils'
 import { endedBadly, groupLabel } from '@/lib/status'
 import { BoardMap } from '@/routes/board/board-map'
 import { openCard } from '@/routes/board/card-action'
 import { Column, type Placeholder } from '@/routes/board/column'
 import { useCardGlide, useMoveGlide } from '@/routes/board/glide'
 import { BoardLanes } from '@/routes/board/lanes/board-lanes'
+import { BoardOverlaps } from '@/routes/board/overlaps/overlaps-view'
 import { ListHeader } from '@/routes/board/run-row'
 import { quietToggle, SummaryRow } from '@/routes/board/summary'
 import { ProposalsReadError, useOpenProposals } from '@/routes/members/sign-ins'
@@ -29,6 +34,14 @@ import { useStore } from '@/store'
 import { useCapability, useOwnerFilter, useSelf, useStateContext } from '@/store/hooks'
 import { useOlderRuns } from '@/store/run-history'
 import type { BoardView } from '@/store/ui'
+
+const views: { value: BoardView; label: string; Icon: LucideIcon }[] = [
+  { value: 'board', label: 'Board', Icon: Columns3 },
+  { value: 'list', label: 'List', Icon: List },
+  { value: 'map', label: 'Map', Icon: Network },
+  { value: 'lanes', label: 'Lanes', Icon: ChartGantt },
+  { value: 'overlaps', label: 'Overlaps', Icon: Layers2 },
+]
 
 /** Three 200px columns, their two 8px gaps and the 16px page gutters. */
 const boardMinWidth = 648
@@ -48,6 +61,7 @@ export function Board() {
   const area = useRef<HTMLDivElement>(null)
   const listScroll = useRef<HTMLDivElement>(null)
   const [measure, fits] = useFitsColumns()
+  const mobile = useIsMobile()
   const areaRef = useCallback((node: HTMLDivElement | null) => {
     area.current = node
     measure(node)
@@ -73,7 +87,7 @@ export function Board() {
   const agentNames = agentDisplayNames(agents)
 
   const tab: BoardView = view === 'list' && !fits ? 'board' : view
-  const layout: BoardView = view === 'map' || view === 'lanes' ? view : fits && view === 'board' ? 'board' : 'list'
+  const layout: BoardView = view === 'map' || view === 'lanes' || view === 'overlaps' ? view : fits && view === 'board' ? 'board' : 'list'
   const cardsLaidOut = layout === 'board' || layout === 'list'
   const column = (key: BoardColumn['key']) => columns.find((c) => c.key === key)!
   // A list folds Finished, so the sessions awaiting review get a group of their own.
@@ -131,6 +145,8 @@ export function Board() {
         </Callout>
       </div>
     )
+  } else if (layout === 'overlaps') {
+    body = <BoardOverlaps summary={summary} notices={notices} agentNames={agentNames} />
   } else if (hydrated && total === 0) {
     body = (
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pt-3 pb-4">
@@ -192,12 +208,21 @@ export function Board() {
       <div ref={areaRef} className="flex h-full min-w-0 flex-col">
         <ViewHeader title="Home" parents={[{ node: <WorkspaceSwitcher crumb /> }]} titleAdornment={!firstRun && (
           <TabsList look="segmented" aria-label="Board view">
-            <TabsTrigger value="board"><Columns3 />Board</TabsTrigger>
-            {fits && <TabsTrigger value="list"><List />List</TabsTrigger>}
-            <TabsTrigger value="map"><Network />Map</TabsTrigger>
-            <TabsTrigger value="lanes"><ChartGantt />Lanes</TabsTrigger>
+            {views.filter((choice) => fits || choice.value !== 'list').map(({ value, label, Icon }) => {
+              // Short of room on a desktop only the chosen view keeps its word; a phone wraps the switch onto a row of its own.
+              // The tooltip stays mounted and only empties: disabling it unwraps the tab, which drops keyboard focus.
+              const bare = !fits && !mobile && value !== tab
+              return (
+                <Tooltip key={value} content={bare && label} disabled={mobile}>
+                  <TabsTrigger value={value}>
+                    <Icon />
+                    <span className={cn(bare && 'sr-only')}>{label}</span>
+                  </TabsTrigger>
+                </Tooltip>
+              )
+            })}
           </TabsList>
-        )} actions={!firstRun && <OwnerFilter />} />
+        )} actions={!firstRun && <><OwnerFilter />{layout === 'overlaps' && <SidePanelToggle />}</>} />
         <TabsContent
           key={tab}
           value={tab}

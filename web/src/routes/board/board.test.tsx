@@ -750,17 +750,48 @@ describe('Finished footer', () => {
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Archive finished sessions…'])
   })
 
-  it('stacks into the list with Finished collapsed, and hides List, when three columns do not fit', () => {
+  it('stacks into the list with Finished collapsed, and hides List, when three columns do not fit', async () => {
     atBoardWidth(600)
     seed([working, merged])
     renderBoard()
 
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Board', 'Map', 'Lanes'])
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Board', 'Map', 'Lanes', 'Overlaps'])
+    // Short of room only the chosen view keeps its word on screen; the others keep it for assistive tech and on hover.
+    expect(screen.getByRole('tab', { name: 'Map' }).querySelector('.sr-only')).not.toBeNull()
+    expect(screen.getByRole('tab', { name: 'Board' }).querySelector('.sr-only')).toBeNull()
+    await userEvent.hover(screen.getByRole('tab', { name: 'Map' }))
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Map')
     const toggle = screen.getByRole('button', { name: 'Finished 1' })
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByText('landed already')).toBeNull()
     fireEvent.click(toggle)
     expect(screen.getByText('landed already')).toBeDefined()
+  })
+
+  it('keeps keyboard focus on a word-less view when it is chosen', async () => {
+    atBoardWidth(600)
+    seed([working])
+    renderBoard()
+
+    act(() => screen.getByRole('tab', { name: 'Board' }).focus())
+    await userEvent.keyboard('{ArrowRight}')
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Map')
+    await userEvent.keyboard('{Enter}')
+    const map = screen.getByRole('tab', { name: 'Map' })
+    expect(map.getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(map)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+
+  it('keeps every view’s word on a phone', () => {
+    atBoardWidth(360)
+    const phone = vi.spyOn(window, 'matchMedia').mockImplementation((query) =>
+      Object.assign(new EventTarget(), { matches: query.includes('max-width'), media: query }) as unknown as MediaQueryList)
+    onTestFinished(() => phone.mockRestore())
+    seed([working])
+    renderBoard()
+
+    expect(screen.getAllByRole('tab').map((tab) => tab.querySelector('.sr-only'))).toEqual([null, null, null, null])
   })
 
   it('keeps the folded Finished group’s menu on its head', async () => {

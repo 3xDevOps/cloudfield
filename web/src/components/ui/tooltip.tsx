@@ -54,18 +54,20 @@ export function Tooltip({
   children: React.ReactElement
 }) {
   const [open, setOpen] = React.useState(false)
+  // Empty content shows nothing, which hides a tooltip without the remount that disabling causes.
+  const shown = open && Boolean(content)
   const pending = React.useRef<ReturnType<typeof setTimeout>>(undefined)
   const cancel = () => clearTimeout(pending.current)
   React.useEffect(() => cancel, [])
   React.useEffect(() => {
-    if (!open) return
+    if (!shown) return
     const close = () => setOpen(false)
     openTooltips.add(close)
     return () => {
       openTooltips.delete(close)
       warmUntil = performance.now() + warmWindow
     }
-  }, [open])
+  }, [shown])
 
   const request = (next: boolean) => {
     cancel()
@@ -77,7 +79,7 @@ export function Tooltip({
   if (disabled) return children
   return (
     <TooltipPrimitive.Provider delayDuration={0}>
-      <TooltipPrimitive.Root open={open} onOpenChange={request}>
+      <TooltipPrimitive.Root open={shown} onOpenChange={request}>
         <TooltipPrimitive.Trigger
           asChild
           onFocus={(event) => {

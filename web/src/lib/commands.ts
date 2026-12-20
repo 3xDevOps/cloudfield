@@ -14,6 +14,7 @@ import {
   FileText,
   GitMerge,
   House,
+  Layers2,
   List,
   type LucideIcon,
   MessageSquarePlus,
@@ -700,6 +701,18 @@ export function boardCommands(ctx: BoardCommandContext): Command[] {
       perform: (d) => d.navigate('overview'),
     },
   ]
+  if (ctx.cap.hasMethod('run.overlaps')) {
+    list.push({
+      id: 'overlaps',
+      label: 'Show overlaps',
+      Icon: Layers2,
+      value: 'shared files conflicts collisions same file',
+      perform: () => {
+        const s = useStore.getState()
+        s.openOverlaps(s.activeWorkspace)
+      },
+    })
+  }
   if (ctx.cap.hasMethod('connector.list')) {
     list.push({
       id: 'connectors',

@@ -68,7 +68,7 @@ Three colours do three jobs, and none borrows another's.
 | --- | --- | --- | --- |
 | Ink | `--accent-fill` (`bg-action`), text `--on-accent` | Act: the one primary button in a view; checked checkboxes, radios and switches. | Status, decoration, a second primary button in the same view. |
 | Peach | `--state-needs-you` | Needs you: the mark, the badge, the count, the countdown and the ring of a request card. | A button fill, a link, a warning, decoration. |
-| Sky | `--accent-text` (links, info text), `--accent-mark` (`bg-accent`), `--focus-ring` | Links, info, progress fills, drop targets, the resize line under the pointer, the unread stroke, the Finished: review state, keyboard focus. | A selected row's fill or ring, a checked control. |
+| Sky | `--accent-text` (links, info text), `--accent-mark` (`bg-accent`), `--focus-ring` | Links, info, progress fills, drop targets, the resize line under the pointer, the unread stroke, the Finished: review state, overlaps (edit bars, Lanes brackets, the overlap count), keyboard focus. | A selected row's fill or ring, a checked control. |
 
 - One primary button per view. Its hover is `bg-action-hover` and its pressed state `bg-action-pressed`.
 - Ink acts everywhere, also inside a request card, so peach is never something to press: it only says what waits on you.
@@ -300,6 +300,7 @@ two things belong, the smaller the gap.
 | Warning | `TriangleAlert` | Info | `Info` |
 | Failed | `CircleX` | Needs you, in a notice | `CircleAlert` |
 | Done | `CircleCheck` | The Assistant | `Sparkles` |
+| Overlap, shared files | `Layers2` | | |
 
 ## Separators
 

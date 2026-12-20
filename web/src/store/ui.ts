@@ -18,7 +18,9 @@ import type { RootState } from '@/store'
 export type Theme = 'light' | 'dark' | 'system'
 export type TextSize = 'default' | 'large' | 'larger'
 export type UpdateKind = 'cli' | 'server' | 'shell'
-export type BoardView = 'board' | 'list' | 'map' | 'lanes'
+export type BoardView = 'board' | 'list' | 'map' | 'lanes' | 'overlaps'
+
+const boardViewNames = new Set<unknown>(['board', 'list', 'map', 'lanes', 'overlaps'])
 
 export interface BoardMapViewport {
   x: number
@@ -57,7 +59,7 @@ export function normalizeBoardMapFolded(value: unknown): Record<string, true> {
 
 export function normalizeBoardViews(value: unknown): Record<string, BoardView> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
-  return Object.fromEntries(Object.entries(value).filter((entry) => entry[1] === 'board' || entry[1] === 'list' || entry[1] === 'map' || entry[1] === 'lanes'))
+  return Object.fromEntries(Object.entries(value).filter((entry) => boardViewNames.has(entry[1])))
 }
 
 export interface Route {
@@ -178,6 +180,8 @@ export interface UiSlice {
   /** The member whose sessions the lists show; empty for everyone. Read it through ownerFilterOf. */
   ownerFilter: string
   boardViews: Record<string, BoardView>
+  /** The shared file open in Home's Overlaps view. */
+  overlapFile: string
   boardMapAllWorkspaces: boolean
   boardMapViewports: Record<string, BoardMapViewport>
   /** Folded families on the Map, keyed by the parent run's map key. */
@@ -238,6 +242,9 @@ export interface UiSlice {
   setActiveWorkspace: (workspaceID: string) => void
   setOwnerFilter: (memberID: string) => void
   setBoardView: (scope: string, view: BoardView) => void
+  setOverlapFile: (path: string) => void
+  /** Home's Overlaps view of `workspace`, with `path` open when given. */
+  openOverlaps: (workspace: string, path?: string) => void
   setBoardMapAllWorkspaces: (all: boolean) => void
   setBoardMapViewport: (scope: string, viewport: BoardMapViewport) => void
   setBoardMapFolded: (runKey: string, folded: boolean) => void
@@ -293,6 +300,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   activeWorkspace: '',
   ownerFilter: '',
   boardViews: {},
+  overlapFile: '',
   boardMapAllWorkspaces: false,
   boardMapViewports: {},
   boardMapFolded: {},
@@ -359,6 +367,13 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
     })),
   setOwnerFilter: (ownerFilter) => set({ ownerFilter }),
   setBoardView: (scope, view) => set((s) => ({ boardViews: { ...s.boardViews, [scope]: view } })),
+  setOverlapFile: (path) => set(path ? { overlapFile: path, sidePanelOpen: true } : { overlapFile: path }),
+  openOverlaps: (workspace, path) => {
+    const s = get()
+    if (workspace && workspace !== s.activeWorkspace) s.setActiveWorkspace(workspace)
+    set((state) => ({ boardViews: { ...state.boardViews, [workspace]: 'overlaps' }, ...(path && { overlapFile: path, sidePanelOpen: true }) }))
+    get().navigate('board')
+  },
   setBoardMapAllWorkspaces: (boardMapAllWorkspaces) => set({ boardMapAllWorkspaces }),
   setBoardMapViewport: (scope, value) => {
     const viewport = normalizeBoardMapViewport(value)

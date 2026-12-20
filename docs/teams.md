@@ -1087,6 +1087,17 @@ can merge cleanly. An overlap never blocks work. A failed diff drops stale
 overlaps until the next successful snapshot. Changes merged from the base
 and edits in extra `--repo` repositories do not count.
 
+Home's **Overlaps** view lists every file that more than one live session of
+the workspace changes: one row per file, one column per session grouped by
+owner, and each session's `+a -d` for that file. Open it from Home's view
+switch, **Show overlaps** in the command palette, or **Open in Overlaps** in an
+overlap popover. Select a file to see its sessions side by side: a title opens
+its session, **Open in Changes** opens the file's diff and, where you may steer
+the session, **Message the agent** opens the message dialog. When the sessions start from the same base commit, the view names
+the base lines they both change; on different bases it says their lines do not
+line up. With nothing shared it shows **No overlaps** and the last overlap that
+ended. The owner filter keeps the files your chosen member's sessions share.
+
 The Git card separately checks for conflicts between committed work and the
 last fetched base. It cannot predict an uncommitted edit in another checkout.
 On a continued branch without a PR, **conflicts if merged** is informational.

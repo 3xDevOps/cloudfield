@@ -89,15 +89,20 @@ test('the Map counts each family\'s subsessions and reads them from the family',
   await expect(page.getByRole('heading', { name: `Sessions ${shown + 100} shown` })).toBeVisible()
 })
 
-test('a conflict chip names the first shared files and counts them all', async ({ page, aether }) => {
+test('a conflict chip lists every shared file, past the first ones the overlap list names', async ({ page, aether }) => {
   await setUp(page, aether)
   const card = page.getByRole('region', { name: 'Working' }).getByRole('article').filter({ hasText: 'Cache the pricing table per region' })
   await card.getByRole('button', { name: '1 overlap' }).click()
   const shared = page.getByRole('dialog', { name: 'Shared files' })
-  await expect(shared.getByRole('button')).toHaveCount(3)
-  await expect(shared.getByRole('button', { name: /export_00000.go/ })).toBeVisible()
-  await expect(shared.getByText('Showing 3 of 400 shared files')).toBeVisible()
+  const table = shared.getByRole('region', { name: 'Shared files by session' })
+  const path = 'internal/billing/ledger/export_00000.go'
+  await expect(table.getByRole('button', { name: `Open ${path} in this session’s changes` })).toBeVisible()
+  await expect(table.getByRole('button', { name: `Open ${path} in admin’s changes` })).toBeVisible()
+  // The pair's own read names all 400 shared files; the overlap list names 3.
+  await expect(table.getByRole('button', { name: /in admin’s changes$/ })).toHaveCount(400)
+  await expect(shared.getByText(/^Showing \d+ of 400 shared files$/)).toHaveCount(0)
   await expect(shared.getByText('aether/run-lead')).toBeVisible()
+  await expect(shared.getByRole('button', { name: 'Open in Overlaps' })).toBeVisible()
 })
 
 test('search and a link reach a finished session the load left out', async ({ page, aether }) => {

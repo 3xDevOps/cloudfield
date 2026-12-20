@@ -49,6 +49,7 @@ import {
   Wrench as LucideWrench,
   X as LucideX,
   LayoutGrid as LucideLayoutGrid,
+  Layers2 as LucideLayers2,
   Compass as LucideCompass,
   FolderTree as LucideFolderTree,
   MonitorSmartphone as LucideMonitorSmartphone,
@@ -251,6 +252,7 @@ export const FilePlus = icon(LucideFilePlus)
 export const FolderPlus = icon(LucideFolderPlus)
 export const FolderOpen = icon(LucideFolderOpen)
 export const ChevronsDownUp = icon(LucideChevronsDownUp)
+export const Layers2 = icon(LucideLayers2)
 export const Keyboard = icon(LucideKeyboard)
 export const ListTodo = icon(LucideListTodo)
 export const LoaderCircle = icon(LucideLoaderCircle)

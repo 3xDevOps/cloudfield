@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import { TriangleAlert } from '@/components/icons'
+import { Layers2 } from '@/components/icons'
 import { cn } from '@/lib/utils'
 import { xOf } from '@/routes/board/lanes/axis'
 import type { LaneEdge } from '@/routes/board/lanes/edges'
@@ -15,7 +15,7 @@ export interface EdgeAnchor {
 
 export const edgeTone: Record<LaneEdge['kind'], string> = {
   message: 'text-series-5',
-  overlap: 'text-state-needs-you',
+  overlap: 'text-accent',
 }
 
 function arrow(x: number, y: number, ux: number, uy: number): string {
@@ -107,7 +107,7 @@ export const EdgeStrokes = memo(function EdgeStrokes({ shapes, g, height }: { sh
             className={cn('pointer-events-none absolute flex h-4 -translate-x-1/2 -translate-y-1/2 items-center gap-0.5 rounded-chip border border-seam bg-raised px-1 text-ui-xs tabular-nums', tone)}
             style={{ left: g.labelWidth + shape.mid.x, top: shape.mid.y }}
           >
-            {files !== undefined && <TriangleAlert className="size-3" />}
+            {files !== undefined && <Layers2 className="size-3" />}
             {count ?? files}
           </span>
         )

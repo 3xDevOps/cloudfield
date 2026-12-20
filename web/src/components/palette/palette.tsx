@@ -36,6 +36,7 @@ const personRunLimit = 8
 const destinationCommandIDs: Record<string, true> = {
   board: true,
   overview: true,
+  overlaps: true,
   connectors: true,
   assistant: true,
   launch: true,
@@ -45,7 +46,7 @@ const destinationCommandIDs: Record<string, true> = {
   close: true,
 }
 
-const navigationCommandIDs = new Set(['board', 'overview', 'connectors'])
+const navigationCommandIDs = new Set(['board', 'overview', 'overlaps', 'connectors'])
 
 // The label leads so a canonical match outscores an alias.
 const searchValue = (command: Command) => (command.value ? `${command.label} ${command.value}` : command.label)

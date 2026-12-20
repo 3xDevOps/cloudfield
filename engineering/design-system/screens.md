@@ -16,7 +16,9 @@ Every screen keeps three rules: the common actions are visible buttons
 Every session in the chosen workspace by state, so a person sees what needs them and acts from one place.
 
 - **Template:** Board ([layout.md](layout.md#page-templates)); Home is the landing page. Toolbar: the workspace switcher
-  as first crumb, the view switch (Board, List, Map, Lanes), the owner filter.
+  as first crumb, the view switch (Board, List, Map, Lanes, Overlaps), the owner filter, and on Overlaps the side
+  panel toggle. On a desktop under 648px of page only the chosen view keeps its word; the others show their icon, and
+  their word on hover. A phone keeps every word and puts the switch on its own row under the title.
 - **Summary row**, 12px under the toolbar and shared by every view: the Needs you and failed counts as
   [filter chips](controls.md#filter-chips) with a chevron ("4 need you", "1 failed") that list what they count, merge
   proposals among what needs you, archived failures while Show archived is on; picking one opens it where it is
@@ -58,6 +60,27 @@ Every session in the chosen workspace by state, so a person sees what needs them
   number, with its subsessions' fold. Zoom out, the zoom, zoom in and Fit float at the canvas's bottom
   right. Live updates never move a node or reset the camera. **Lanes** draws one [lane](surfaces.md#lanes) per session
   on a time axis; a status section's head is its column's mark, name and count.
+- **Overlaps** lists the files more than one live session of the workspace changes, from the sessions the member can
+  see. Under the summary row a `text-title` headline counts the files, over one `text-ui-sm` line naming the
+  sessions' owners and the workspace. Then a [card](surfaces.md#cards) holding the overlap table: a sticky file column
+  (the folder in `text-muted`, the name in `--text`, "2 sessions / 2 people" under it, the whole path on hover), then
+  one column per session, 144 to 192px, grouped under owner bands (a 20px avatar and the name; "You" with no avatar
+  for yours) that fold to one column with a count. A band's name and fold sit over its first column and stay beside
+  the file column while the band scrolls past. The table scrolls sideways under the file column and fades its right
+  edge while sessions sit past it. A session's head is its title on two lines at most
+  (the whole title on hover), then its status mark, state word and muted agent logo. A cell draws that session's edit
+  to the file as a 6px `bg-accent` bar, 12 to 64px long by its share of the largest edit, over `+a -d`; "Changed"
+  while its size is unread. Selecting a row fills it with `bg-selection` and opens the file in the side panel
+  (Shared file), showing the panel if it was hidden: the whole path, wrapped, "Changed by 3 live sessions of 2 people", a line verdict as a callout, then each session
+  as a card with its status mark, its title (which opens the session), `+a -d`, owner and agent, branch "from" its
+  base (the branch gives way first), then **Open in Changes** and, where the member may steer it, **Message the agent**. The verdict names the base lines
+  two sessions both change (warning), says they each add the file (warning) or change different lines, or, on
+  different base commits, that their lines do not line up; it reads nothing until a file is open. Without room for the side panel, the file opens in
+  a dialog; on a phone each file is one row with its sessions under it. At rest the view is a framed
+  [empty state](surfaces.md#empty-states), "No overlaps", with how many live sessions the workspace has, then the
+  last overlap that ended in a well, when the event history has one. A failed read is a failed callout with the
+  error word for word and Retry; loading is a skeleton of the table after 200ms. The same table, without bands and
+  with "This session" first, fills a card's overlap popover, whose marks open the file in that session's Changes.
 - **States:** loading shows two card-shaped [skeletons](surfaces.md#loading) per column after 200ms. With nothing
   loaded and the server out of reach, one callout names the real error. A workspace with no sessions shows one framed
   [empty state](surfaces.md#empty-states) with the one step that fills it (ask for access, add your repository, push
