@@ -138,6 +138,17 @@ func checkWatchWake(t *testing.T, saveErr error, exit bool) {
 	}
 }
 
+// Let Inspect see the exit before Wait reports it. The supervisor would
+// otherwise race settleUnstopped for the lifecycle lock it only tries.
+func (e *testEnv) holdExitSupervisor(t *testing.T) {
+	done := t.Context().Done()
+	e.rt.waitHook = func() {
+		if calledFrom("superviseWait") {
+			<-done
+		}
+	}
+}
+
 func TestAwakeCountSettlesWhenTheVMStops(t *testing.T) {
 	t.Parallel()
 	for _, stop := range []string{"exit", "halt"} {
@@ -145,6 +156,9 @@ func TestAwakeCountSettlesWhenTheVMStops(t *testing.T) {
 			ctx := t.Context()
 			p := &proofs{err: errors.New("one tree has no copy")}
 			e, vr := takebackEnv(t, p, true)
+			if stop == "exit" {
+				e.holdExitSupervisor(t)
+			}
 			run := e.finishedAsleep(t, 2*time.Hour)
 			cid := e.cid(t, run)
 			vr.setHaltErr(errors.New("no reply"))
