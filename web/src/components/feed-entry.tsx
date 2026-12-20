@@ -2,6 +2,7 @@
 
 import { memo } from 'react'
 import { describeEvent } from '@/components/event-words'
+import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { RelativeTime } from '@/components/ui/relative-time'
@@ -19,13 +20,7 @@ export const FeedEntry = memo(function FeedEntry({ event, runLink = false }: { e
 
   return (
     <li className="group grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 border-b border-seam px-3 py-2 text-ui transition-colors last:border-b-0 hover:bg-hover">
-      <span
-        role="img"
-        aria-label={actorName ?? 'system'}
-        title={actorName ?? 'system'}
-        className="mt-1 size-2 shrink-0 rounded-full bg-icon-faint/45"
-        style={actor ? { backgroundColor: actor.color } : undefined}
-      />
+      {actor && actorName ? <Avatar name={actorName} color={actor.color} className="mt-0.5" /> : <span role="img" aria-label="system" className="size-4" />}
       <div className="@container/feed-entry min-w-0">
         <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-1 @md/feed-entry:grid-cols-[auto_minmax(0,1fr)_minmax(8rem,14rem)]">
           <span className="shrink-0 pt-px text-ui-sm tabular-nums text-muted">
@@ -36,7 +31,7 @@ export const FeedEntry = memo(function FeedEntry({ event, runLink = false }: { e
               <span className="truncate">{typeLabel(event.type)}</span>
             </Badge>
           </span>
-          <span className="col-start-2 min-w-0 break-words leading-5 text-text/90 select-text">
+          <span className="col-span-2 min-w-0 break-words leading-5 text-text/90 select-text">
             {describeEvent(event)}
           </span>
           {run && (

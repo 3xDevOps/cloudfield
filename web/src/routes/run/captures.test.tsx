@@ -17,6 +17,15 @@ async function openPacket(features: string[], over: Parameters<typeof fakeApi>[0
   await screen.findByText('Retained captures')
 }
 
+test('the retain fold opens from its button', async () => {
+  await openPacket([])
+  const fold = screen.getByRole('button', { name: 'Select transient captures to retain' })
+  expect(fold.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(fold)
+  expect(fold.getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByRole('button', { name: 'Refresh captures' })).toBeTruthy()
+})
+
 test('a retained capture offers Annotate only while the server option assistant-actions is on', async () => {
   await openPacket([])
   expect(screen.getByRole('button', { name: 'Load image / download' })).toBeTruthy()

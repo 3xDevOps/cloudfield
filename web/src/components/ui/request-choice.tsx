@@ -27,12 +27,13 @@ export function StaleReason() {
   return stale && !shown ? <span className="self-center text-ui-sm text-muted">Reconnect to act</span> : null
 }
 
-/** `keys`: the answers carry digits, so a fine pointer gets the hint that a number answers. */
+/** `keys`: the answers carry digits, so a fine pointer gets the hint that a number answers, seen while the card has
+ * focus, as only then does a digit answer. It keeps its room meanwhile, so focusing the card moves no button. */
 export function RequestActions({ extras, keys = false, className, children }: { extras?: React.ReactNode; keys?: boolean; className?: string; children: React.ReactNode }) {
   const stale = useStale()
   return (
     <div className={cn('flex min-w-0 flex-wrap items-center gap-2 coarse:gap-3', className)}>
-      {keys && !extras && !stale && <span aria-hidden className="text-ui-sm text-icon-faint coarse:hidden">Press a number to answer</span>}
+      {keys && !extras && !stale && <span aria-hidden className="invisible text-ui-sm text-icon-faint group-focus-within/request:visible coarse:hidden">Press a number to answer</span>}
       {extras}
       <StaleReason />
       <div className="ml-auto flex min-w-0 flex-1 flex-wrap justify-end gap-2 coarse:gap-3 @min-[21rem]:flex-none [&>*]:flex-1 @min-[21rem]:[&>*]:flex-none max-md:@min-[21rem]:flex-1 max-md:@min-[21rem]:[&>*]:flex-1">

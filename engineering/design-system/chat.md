@@ -101,8 +101,10 @@ expanded where the request is what the view is about (Home's preview panel, the 
   Always allow asks for. Where the agent's answers are not one Just once and one rule, they stay its own buttons and
   Always allow is its own block under the footer: the line on what still asks, then the two choices, each with its
   consequence. Footer: a `--seam` line, padding 10px 12px 12px 16px, `bg-canvas`, sticky at the bottom of a long card;
-  on a fine pointer a `text-icon-faint` hint at the leading end ("Press a number to answer"); the [answer
-  buttons](controls.md#answer-buttons) at the trailing end, the main answer ink (`primary`).
+  on a fine pointer, while the card has focus and you can answer, a `text-icon-faint` hint at the leading end ("Press a
+  number to answer"), as digits answer only then. The card does not take focus when it arrives, so it never cuts into
+  your typing; the hint keeps its room while hidden, so focusing the card moves no button. The [answer buttons](controls.md#answer-buttons)
+  sit at the trailing end, the main answer ink (`primary`).
 - **Expanded.** The answers are numbered rows in a group framed by a 1px `--seam` ring, `rounded-control`, rows 2px
   apart. A row is a keycap digit, the answer in `text-ui` 500 with its tags (Its pick, Assistant, the default's
   countdown "Default in 3:57" as a peach tag), and one consequence line in `text-ui-sm` `text-muted`; hover `bg-hover`.

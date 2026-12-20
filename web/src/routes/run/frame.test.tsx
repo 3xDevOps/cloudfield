@@ -1093,6 +1093,8 @@ describe('the header primary action', () => {
     fireEvent.click(within(screen.getByRole('toolbar', { name: 'Session actions' })).getByRole('button', { name: 'Answer' }))
     const details = await screen.findByRole('complementary', { name: 'Session details' })
     const card = within(details).getByText(title).closest('[data-slot=request-card]') as HTMLElement
+    // The title is the server's sentence around the command, so there is nothing to copy and run as it stands.
+    expect(within(card).queryByRole('button', { name: 'Copy command' })).toBeNull()
     fireEvent.click(within(card).getByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(api.runInputRespond).toHaveBeenCalledWith('run_1', 'sudo-1', 'allow-once'))
   })

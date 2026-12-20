@@ -48,7 +48,7 @@ function CopyBranch({ branch, backup }: { branch: string; backup?: boolean }) {
       size="sm"
       hint="Copy branch name"
       aria-label={`Copy ${backup ? 'Cloudfield backup' : 'branch'} ${branch}`}
-      className="h-auto min-h-7 w-full min-w-0 items-start justify-between gap-2 bg-soft py-1 pr-1.5 pl-2.5 text-left font-normal whitespace-normal text-text ring-1 ring-seam ring-inset"
+      className="h-auto min-h-7 w-full coarse:h-auto coarse:min-h-11 min-w-0 items-start justify-between gap-2 bg-soft py-1 pr-1.5 pl-2.5 text-left font-normal whitespace-normal text-text ring-1 ring-seam ring-inset"
       onClick={(event) => void copyText(branch, event.currentTarget)}
     >
       <span className="min-w-0 font-code text-ui-sm leading-5 [overflow-wrap:anywhere]">{branch}</span>

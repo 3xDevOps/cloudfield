@@ -65,13 +65,13 @@ function FileRows({ diffs }: { diffs: { path: string; patch: string }[] }) {
   )
 }
 
-/** The command to approve in a code well: one line per line of it, scrolling sideways, with Copy at its top end. */
+/** The command to approve in a code well with Copy at its top end. It wraps, so its end is never out of view. */
 export function CommandWell({ command }: { command: string }) {
   const block = useRef<HTMLPreElement>(null)
   return (
     <RequestSection name="Command">
       <div className="relative min-w-0">
-        <CodeBlock ref={block} className="max-h-40 min-h-9.5 overflow-auto border-0 bg-soft py-2 pr-10 pl-3 leading-5 ring-1 ring-seam ring-inset">
+        <CodeBlock ref={block} className="max-h-40 min-h-9.5 overflow-auto border-0 bg-soft py-2 pr-10 pl-3 leading-5 break-all whitespace-pre-wrap ring-1 ring-seam ring-inset">
           <span aria-hidden className="text-icon-faint select-none">$ </span>{command}
         </CodeBlock>
         <CopyButton text={command} label="Copy command" source={block} className="absolute top-1.75 right-1.75 coarse:-top-0.75 coarse:-right-0.75" />

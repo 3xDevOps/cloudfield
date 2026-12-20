@@ -7,6 +7,7 @@ import type { SessionHistory } from '@/lib/session-types'
 import type { RoomPostResult, Run } from '@/lib/types'
 import { lookupRoute } from '@/routes/registry'
 import '@/routes/run'
+import { AcpRequestCard } from '@/routes/run/session-requests'
 import type { TakeoverState } from '@/routes/terminal/attach'
 import { useStore } from '@/store'
 import { agentMailVia } from '@/store/collaboration'
@@ -739,6 +740,7 @@ describe('the Enhanced session view', () => {
     const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
     expect(screen.getByText('Answer the request above to continue.')).toBeDefined()
     expect(within(card).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Just once', "Agent's own rule"])
+    expect(within(card).getByRole('button', { name: 'Copy command' }).parentElement!.querySelector('pre')!.className).toContain('whitespace-pre-wrap')
     expect(within(card).getAllByRole('button').filter((b) => b.hasAttribute('aria-keyshortcuts')).map((b) => [b.textContent, b.getAttribute('aria-keyshortcuts')])).toEqual([['Reject2', '2'], ['Allow1', '1']])
     act(() => card.focus())
     await userEvent.keyboard('1')
@@ -751,6 +753,14 @@ describe('the Enhanced session view', () => {
     expect(within(card).getByText(/saves a rule for requests like this one/)).toBeDefined()
     await userEvent.click(await within(card).findByRole('button', { name: 'Always Allow' }))
     expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'always', expect.anything(), undefined, undefined)
+  })
+
+  it('hints that a number answers only to someone who can answer, and only while the card has focus', () => {
+    const props = { sessionID: 'run_1', request: permission, who: 'mock', harness: 'claude', answering: { busy: null, answer: vi.fn() } }
+    const { rerender } = render(<AcpRequestCard {...props} canAnswer />)
+    expect(screen.getByText('Press a number to answer').className).toMatch(/\binvisible\b.*\bgroup-focus-within\/request:visible\b/)
+    rerender(<AcpRequestCard {...props} canAnswer={false} />)
+    expect(screen.queryByText('Press a number to answer')).toBeNull()
   })
 
   describe('Always allow', () => {
@@ -790,6 +800,17 @@ describe('the Enhanced session view', () => {
       expect(await within(card).findByText('Allows this and every later tool request in your 4 running Enhanced sessions, and in Enhanced sessions you launch from now on. Turn it off in Settings > Launch.')).toBeDefined()
       await userEvent.click(within(card).getByRole('button', { name: 'Always allow in all my sessions' }))
       await waitFor(() => expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'allow', expect.anything(), undefined, 'member'))
+    })
+
+    it('falls back to Just once when the Always allow offer goes while All my sessions is picked', async () => {
+      openRequest()
+      const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+      await userEvent.click(within(card).getByRole('radio', { name: 'All my sessions' }))
+      expect(within(card).getByRole('button', { name: 'Always allow in all my sessions' })).toBeDefined()
+      act(() => useStore.getState().upsertRun({ ...useStore.getState().runs.run_1!, status: 'failed' }))
+      expect(within(card).queryByRole('radio', { name: 'All my sessions' })).toBeNull()
+      expect(within(card).getByRole('radio', { name: 'Just once' }).getAttribute('aria-checked')).toBe('true')
+      expect(within(card).getByRole('button', { name: 'Allow' })).toBeDefined()
     })
 
     it('shows the server\'s refusal as it is', async () => {
@@ -958,7 +979,10 @@ describe('the Enhanced session view', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Details' }))
     const needs = within(within(await screen.findByRole('complementary', { name: 'Session details' })).getByRole('region', { name: 'Needs you' }))
     expect(needs.queryByRole('generic', { name: /Allow this command\?/ })).toBeNull()
-    fireEvent.click(needs.getByRole('button', { name: /1 request, shown below the timeline$/ }))
+    const docked = needs.getByRole('button', { name: /1 request, shown below the timeline$/ })
+    expect(within(docked).getByText(/wants to run a command$/)).toBeDefined()
+    expect(within(docked).getByText('rm -rf build').className).toContain('font-code')
+    fireEvent.click(docked)
     await waitFor(() => expect(document.activeElement?.id).toBe('session-request-docked-run_1'))
   })
 

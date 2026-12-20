@@ -89,7 +89,7 @@ function DialogContent({
 }
 
 /** Clears the close button, and stands 16px above the body. */
-export const dialogHeaderClass = 'mb-0.5 flex flex-col gap-1 pr-9 text-left'
+export const dialogHeaderClass = 'mb-0.5 flex min-w-0 flex-col gap-1 pr-9 text-left'
 
 /**
  * `icon`: a 32px tile that names the dialog's kind beside its title, or a person's avatar; `danger` tints it for Delete

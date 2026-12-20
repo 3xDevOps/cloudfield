@@ -98,7 +98,8 @@ lit edge and the icon in `text-muted`, or for a tone `bg-<tone>-soft` with the i
 A well is a quiet block inside a card, dialog or panel that holds facts or output: `bg-soft`, a 1px `--seam` ring,
 padding 10px 12px, `rounded-control` inside a card or dialog and `rounded-panel` when it stands alone in a panel. A
 code well is a well of machine text: `font-code` 12/20 `text-text`, padding 8px 12px, Copy at its trailing top. Its
-lines do not wrap and it scrolls sideways, except an error, which wraps.
+lines do not wrap and it scrolls sideways, except an error and a command you are asked to approve, which wrap, so
+the whole of it is in view.
 
 ## Panels
 

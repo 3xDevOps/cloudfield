@@ -45,7 +45,7 @@ import { NeedsYouCards, useRunRequests } from '@/routes/run/requests'
 import type { RunRoom } from '@/routes/run/room'
 import type { RunView } from '@/routes/run/views'
 import { WaitConditions } from '@/routes/run/wait-conditions'
-import { cn } from '@/lib/utils'
+import { cn, focusRingInset } from '@/lib/utils'
 import { useStore } from '@/store'
 import { compareInstants, isDoneNote, isOpenNote } from '@/store/collaboration'
 import { useCapability, useRunPresentation, useRunSince } from '@/store/hooks'
@@ -60,7 +60,7 @@ const emptyMessages: RoomMessage[] = []
 /** `title` names the section; `bare` leaves its heading to screen readers, for the facts that open Details. */
 export function Section({ id, title, count, inset, children, action, bare = false }: { id?: string; title: string; count?: number; inset: boolean; children: React.ReactNode; action?: React.ReactNode; bare?: boolean }) {
   return (
-    <section id={id} tabIndex={id ? -1 : undefined} aria-label={title} className={cn('flex flex-col gap-2.5 border-b border-seam py-4 outline-none last:border-b-0', inset && 'px-4')}>
+    <section id={id} tabIndex={id ? -1 : undefined} aria-label={title} className={cn('flex flex-col gap-2.5 border-b border-seam py-4 last:border-b-0', focusRingInset, inset && 'px-4')}>
       <h2 className={cn('flex min-h-6 items-center gap-1.5 text-ui font-medium text-text', bare && 'sr-only')}>
         {title}
         {count !== undefined && count > 0 && <span className="font-normal text-muted tabular-nums">{count}</span>}

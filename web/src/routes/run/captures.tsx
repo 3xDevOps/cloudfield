@@ -3,6 +3,7 @@ import { Camera } from '@/components/icons'
 import { Annotate } from '@/components/focus/annotate'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -429,51 +430,53 @@ function useCaptureRetention({ runID, client, onRetained }: CaptureRetentionProp
   }
 
   return (
-    <details open={expanded} className="border-b border-seam px-3 py-2">
-      <summary onClick={(event) => { event.preventDefault(); setExpanded((value) => !value) }} className="cursor-pointer text-ui-sm font-medium">Select transient captures to retain</summary>
-      <p className="mt-2 text-ui-xs text-muted">Verify first, then deliberately retain before report or cleanup. A transient capture ID alone is not a durable record.</p>
-      <div className="mt-2 flex items-center justify-between gap-2">
-        <span className="text-ui-xs text-muted">{selected.length}/64 selected</span>
-        <Button type="button" size="sm" variant="ghost" disabled={loading || retaining} onClick={() => void loadCaptures()}>Refresh captures</Button>
-      </div>
-      {loading && <p role="status" className="text-ui-sm text-muted">Loading transient captures…</p>}
-      {listError && <p role="alert" className="my-2 break-words text-ui-sm text-state-failed">{listError}</p>}
-      {!loading && !listError && !captures.length && <p className="text-ui-sm text-muted">No transient captures available.</p>}
-      <div className="max-h-80 space-y-2 overflow-y-auto">
-        {captures.map((capture) => (
-          <div key={capture.id} className="rounded border border-seam p-2">
-            <label className="flex items-center gap-2.5 text-ui-sm">
-              <Checkbox
-                checked={selected.includes(capture.id)}
-                disabled={retaining || (!selected.includes(capture.id) && selected.length >= 64)}
-                onCheckedChange={(checked) => setSelected((current) => checked === true ? [...current, capture.id] : current.filter((id) => id !== capture.id))}
-              />
-              Select {capture.source} capture <span className="break-all font-code text-ui-xs">{capture.id}</span>
-            </label>
-            <CaptureMetadata capture={capture} />
-            <CaptureImage capture={capture} client={client} />
-          </div>
-        ))}
-      </div>
-      {truncated && <p className="mt-2 text-ui-xs text-muted">The capture list is truncated; only the listed captures can be selected here.</p>}
-      {next && <Button type="button" size="sm" variant="ghost" disabled={loading || retaining} onClick={() => void loadCaptures(next)}>Load more captures</Button>}
-      <Label className="mt-3">
-        Verification notes
-        <Textarea
-          className="min-h-20"
-          value={notes}
-          disabled={retaining}
-          maxLength={4096}
-          onChange={(event) => setNotes(event.target.value)}
-          placeholder="What you actually checked, the result, and any limits or missing observations."
-        />
-      </Label>
-      <p className={`text-ui-xs ${noteBytes > 4096 ? 'text-state-failed' : 'text-muted'}`}>{noteBytes}/4096 UTF-8 bytes. Notes are observations, not an automatic verification claim.</p>
-      <Button type="button" size="sm" className="mt-2" disabled={retaining || !selected.length || noteBytes > 4096} onClick={() => void retain()}>{retaining ? 'Retaining…' : 'Retain selected captures'}</Button>
-      {idempotencyKey && <p className="mt-2 break-all text-ui-xs text-muted">Idempotency key: {idempotencyKey}</p>}
-      {retainError && <div role="alert" className="mt-2 text-ui-sm text-state-failed"><p className="break-words">{retainError}</p><p>No automatic retry was made. Retrying the unchanged selection and notes reuses this key; inspect retained captures if the outcome is uncertain.</p></div>}
-      {retainedID && <p role="status" className="mt-2 break-words text-ui-sm">Retained packet <code>{retainedID}</code>. Use this packet ID with the existing report <code>--evidence-ref</code>; retaining does not report an outcome.</p>}
-    </details>
+    <Collapsible open={expanded} onOpenChange={setExpanded} className="border-b border-seam px-3 py-2">
+      <CollapsibleTrigger className="-ml-1 text-ui-sm font-medium">Select transient captures to retain</CollapsibleTrigger>
+      <CollapsibleContent className="overflow-hidden">
+        <p className="mt-2 text-ui-xs text-muted">Verify first, then deliberately retain before report or cleanup. A transient capture ID alone is not a durable record.</p>
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <span className="text-ui-xs text-muted">{selected.length}/64 selected</span>
+          <Button type="button" size="sm" variant="ghost" disabled={loading || retaining} onClick={() => void loadCaptures()}>Refresh captures</Button>
+        </div>
+        {loading && <p role="status" className="text-ui-sm text-muted">Loading transient captures…</p>}
+        {listError && <p role="alert" className="my-2 break-words text-ui-sm text-state-failed">{listError}</p>}
+        {!loading && !listError && !captures.length && <p className="text-ui-sm text-muted">No transient captures available.</p>}
+        <div className="max-h-80 space-y-2 overflow-y-auto">
+          {captures.map((capture) => (
+            <div key={capture.id} className="rounded border border-seam p-2">
+              <label className="flex items-center gap-2.5 text-ui-sm">
+                <Checkbox
+                  checked={selected.includes(capture.id)}
+                  disabled={retaining || (!selected.includes(capture.id) && selected.length >= 64)}
+                  onCheckedChange={(checked) => setSelected((current) => checked === true ? [...current, capture.id] : current.filter((id) => id !== capture.id))}
+                />
+                Select {capture.source} capture <span className="break-all font-code text-ui-xs">{capture.id}</span>
+              </label>
+              <CaptureMetadata capture={capture} />
+              <CaptureImage capture={capture} client={client} />
+            </div>
+          ))}
+        </div>
+        {truncated && <p className="mt-2 text-ui-xs text-muted">The capture list is truncated; only the listed captures can be selected here.</p>}
+        {next && <Button type="button" size="sm" variant="ghost" disabled={loading || retaining} onClick={() => void loadCaptures(next)}>Load more captures</Button>}
+        <Label className="mt-3">
+          Verification notes
+          <Textarea
+            className="min-h-20"
+            value={notes}
+            disabled={retaining}
+            maxLength={4096}
+            onChange={(event) => setNotes(event.target.value)}
+            placeholder="What you actually checked, the result, and any limits or missing observations."
+          />
+        </Label>
+        <p className={`text-ui-xs ${noteBytes > 4096 ? 'text-state-failed' : 'text-muted'}`}>{noteBytes}/4096 UTF-8 bytes. Notes are observations, not an automatic verification claim.</p>
+        <Button type="button" size="sm" className="mt-2" disabled={retaining || !selected.length || noteBytes > 4096} onClick={() => void retain()}>{retaining ? 'Retaining…' : 'Retain selected captures'}</Button>
+        {idempotencyKey && <p className="mt-2 break-all text-ui-xs text-muted">Idempotency key: {idempotencyKey}</p>}
+        {retainError && <div role="alert" className="mt-2 text-ui-sm text-state-failed"><p className="break-words">{retainError}</p><p>No automatic retry was made. Retrying the unchanged selection and notes reuses this key; inspect retained captures if the outcome is uncertain.</p></div>}
+        {retainedID && <p role="status" className="mt-2 break-words text-ui-sm">Retained packet <code>{retainedID}</code>. Use this packet ID with the existing report <code>--evidence-ref</code>; retaining does not report an outcome.</p>}
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 

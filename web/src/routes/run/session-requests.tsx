@@ -62,7 +62,7 @@ function findToolItem(session: AcpSession | undefined, id: string | undefined): 
   return undefined
 }
 
-function useToolItem(sessionID: string, id: string | undefined): { item?: SessionItem; subagent?: string } {
+export function useToolItem(sessionID: string, id: string | undefined): { item?: SessionItem; subagent?: string } {
   const item = useStore((s) => findToolItem(s.acpSessions[sessionID], id)?.item)
   const subagent = useStore((s) => {
     const session = s.acpSessions[sessionID]
@@ -139,8 +139,10 @@ function Choices({ request, call, who, answering, canAnswer, incomplete, values,
     <RequestAction key={key} label={label(choice)} digit={choice.digit} variant={variant} disabled={blocked(choice)} onClick={() => pick(choice)} />
   )
   const scopes: Scope[] = plan.kind === 'pills' ? ['once', 'agent', ...(always ? ['session' as const] : []), ...(always?.member ? ['member' as const] : [])] : []
-  const widened = scope === 'session' || scope === 'member' ? scope : undefined
-  const allow = plan.kind === 'pills' ? (scope === 'once' ? plan.once : scope === 'agent' ? plan.always : undefined) : undefined
+  // The offer can go while the card stays (the session ends, or a hand off drops All my sessions).
+  const current = scopes.includes(scope) ? scope : 'once'
+  const widened = current === 'session' || current === 'member' ? current : undefined
+  const allow = plan.kind === 'pills' ? (current === 'once' ? plan.once : current === 'agent' ? plan.always : undefined) : undefined
   const shown = plan.kind === 'pills' ? [plan.deny, allow, ...plan.extras].filter((c) => c !== undefined) : plan.choices
   const byDigit = (digit: number) => () => pick(shown.find((c) => c.digit === digit))
   useKeybindings('request', focused ? {
@@ -155,20 +157,20 @@ function Choices({ request, call, who, answering, canAnswer, incomplete, values,
     {plan.kind === 'pills' && (
       <div className="flex min-w-0 flex-col gap-2 px-3.5 pb-3.5">
         <RequestPills
-          value={scope}
+          value={current}
           onValueChange={(value) => setScope(value as Scope)}
           disabled={!canAnswer || busy}
           items={scopes.map((value) => ({ value, label: scopeLabel[value] }))}
         />
-        {scope === 'agent' && <p className="text-ui-sm text-muted">{who} saves a rule for requests like this one and stops asking for them.</p>}
+        {current === 'agent' && <p className="text-ui-sm text-muted">{who} saves a rule for requests like this one and stops asking for them.</p>}
         {widened === 'session' && <SessionAlwaysNote />}
-        {widened === 'member' && <MemberAlwaysNote ownChoice={always!.ownChoice} />}
+        {widened === 'member' && always && <MemberAlwaysNote ownChoice={always.ownChoice} />}
         {widened && <HowItWorks><p>{stillAsked}</p></HowItWorks>}
       </div>
     )}
     <RequestFooter>
       <RequestActions
-        keys={shown.some((choice) => choice.digit !== undefined)}
+        keys={canAnswer && shown.some((choice) => choice.digit !== undefined)}
         extras={(aside || (plan.kind === 'pills' && plan.extras.length > 0)) && (
           <>
             {plan.kind === 'pills' && plan.extras.map((choice) => action(choice, 'quiet'))}

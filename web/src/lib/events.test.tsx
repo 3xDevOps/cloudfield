@@ -146,7 +146,7 @@ describe('feed rows', () => {
 
   it('names the actor behind the colour', () => {
     const row = within(renderRow('run.status', { to: 'merged' }))
-    expect(row.getByRole('img', { name: alice.display_name })).toBeDefined()
+    expect(row.getByRole('img', { name: alice.display_name }).getAttribute('data-slot')).toBe('avatar')
   })
 
   it('renders the retention deadline and cleanup diagnostic in a feed row', () => {

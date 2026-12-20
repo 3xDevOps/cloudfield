@@ -42,7 +42,7 @@ export function RequestCard({
       aria-labelledby={props['aria-label'] ? undefined : titleID}
       aria-describedby={description ? descriptionID : undefined}
       className={cn(
-        '@container flex flex-col overflow-clip rounded-card bg-canvas text-ui text-text outline-none',
+        'group/request @container flex flex-col overflow-clip rounded-card bg-canvas text-ui text-text outline-none',
         tone === 'needs-you' ? requestLift : 'shadow-card',
         focusRingInset,
         className,
