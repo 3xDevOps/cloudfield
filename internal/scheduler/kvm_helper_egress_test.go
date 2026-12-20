@@ -5,6 +5,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"net"
 	"net/netip"
 	"os/exec"
 	"slices"
@@ -31,8 +32,8 @@ func kvmRouted(t *testing.T, addr netip.Addr) string {
 // TestKVMHelperEgressRun runs two subsessions beside a session in its real
 // VM. The egress proxy notes a host it refuses on the run that asked: on
 // each subsession for its own request and on the session for the
-// session's. A request that names another run's address as its source is
-// not answered by the proxy and noted on no run. The end of a subsession
+// session's. A request bound to another run's address gets no answer from
+// the proxy and is noted on no run. The end of a subsession
 // removes its address and the host's route to it.
 func TestKVMHelperEgressRun(t *testing.T) {
 	e, vms, parent, child, cid, hid := kvmHelperPair(t)
@@ -75,17 +76,17 @@ func TestKVMHelperEgressRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// get asks the proxy for a host no list holds, from source when one
-	// is given, and returns curl's answer and the runs the refusal was
+	proxyHost, proxyPort, err := net.SplitHostPort(strings.TrimPrefix(env["HTTP_PROXY"], "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// asked runs script in id, which asks the proxy for host, a name no
+	// list holds, and returns what it printed and the runs the refusal was
 	// noted on. The proxy publishes a note before it answers.
-	get := func(id runtime.ID, host, source string) (answer string, noted []domain.RunID) {
+	asked := func(id runtime.ID, host, script string) (answer string, noted []domain.RunID) {
 		t.Helper()
 		sub := e.subscribe(t)
-		bind := ""
-		if source != "" {
-			bind = " --interface " + source
-		}
-		answer = kvmSh(t, vms, id, "/", `curl -s -o /dev/null -w '%{http_code} from %{local_ip}' --max-time 20 -x `+env["HTTP_PROXY"]+bind+` http://`+host+`/; echo " exit $?"`)
+		answer = kvmSh(t, vms, id, "/", script)
 		for quiet := time.After(2 * time.Second); ; {
 			select {
 			case ev := <-sub.Events():
@@ -104,17 +105,35 @@ func TestKVMHelperEgressRun(t *testing.T) {
 		id   runtime.ID
 		run  domain.RunID
 	}{{"first helper", hid, child.ID}, {"session", cid, parent.ID}, {"second helper", oid, second.ID}} {
-		answer, noted := get(c.id, strings.ReplaceAll(c.from, " ", "-")+".example.org", "")
-		if !strings.HasPrefix(answer, "403 ") || !slices.Equal(noted, []domain.RunID{c.run}) {
+		host := strings.ReplaceAll(c.from, " ", "-") + ".example.org"
+		answer, noted := asked(c.id, host, `curl -s -o /dev/null -w "%{http_code} from %{local_ip}" --max-time 20 -x `+env["HTTP_PROXY"]+` http://`+host+`/`)
+		if !strings.HasPrefix(answer, "403 from ") || !slices.Equal(noted, []domain.RunID{c.run}) {
 			t.Errorf("a request of the %s: %q, noted on %v; want it refused and noted on %s alone", c.from, answer, noted, c.run)
 		}
 		if c.run == parent.ID {
-			vmAddress = strings.TrimSuffix(strings.TrimPrefix(answer, "403 from "), " exit 0")
+			vmAddress = strings.TrimPrefix(answer, "403 from ")
 		}
 	}
 	if _, parseErr := netip.ParseAddr(vmAddress); parseErr != nil {
 		t.Fatalf("the session sent from %q: %v", vmAddress, parseErr)
 	}
+	// IP_FREEBIND, option 15, lets a process without a capability bind an
+	// address its network namespace does not hold. The script prints the
+	// proxy's status line, or why it got none.
+	const bound = `python3 -c '
+import socket, sys
+source, proxy, port, host = sys.argv[1:]
+try:
+    s = socket.socket()
+    s.setsockopt(socket.IPPROTO_IP, 15, 1)
+    s.settimeout(15)
+    s.bind((source, 0))
+    s.connect((proxy, int(port)))
+    s.sendall(("GET http://%s/ HTTP/1.1\r\nHost: %s\r\n\r\n" % (host, host)).encode())
+    print("answered", s.recv(64).split(b"\r\n")[0].decode())
+except OSError as e:
+    print("no answer:", e)
+' `
 	for _, c := range []struct {
 		from, as string
 		id       runtime.ID
@@ -126,9 +145,10 @@ func TestKVMHelperEgressRun(t *testing.T) {
 		{"session", "first helper", cid, addresses[child.ID].String()},
 	} {
 		host := strings.ReplaceAll(c.from+" as "+c.as, " ", "-") + ".example.org"
-		answer, noted := get(c.id, host, c.source)
-		if !strings.HasPrefix(answer, "000 ") || strings.HasSuffix(answer, " exit 0") || len(noted) != 0 {
-			t.Errorf("a request of the %s from the address of the %s: %q, noted on %v; want no answer and no note", c.from, c.as, answer, noted)
+		answer, noted := asked(c.id, host, bound+c.source+" "+proxyHost+" "+proxyPort+" "+host)
+		t.Logf("a request of the %s bound to the address of the %s: %s", c.from, c.as, answer)
+		if !strings.HasPrefix(answer, "no answer:") || len(noted) != 0 {
+			t.Errorf("a request of the %s bound to the address of the %s: %q, noted on %v; want no answer and no note", c.from, c.as, answer, noted)
 		}
 	}
 
