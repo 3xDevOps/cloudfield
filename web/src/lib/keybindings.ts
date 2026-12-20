@@ -54,7 +54,8 @@ export const keybindings = [
     keys: mac ? '$mod+KeyJ' : 'Alt+KeyJ',
     scope: 'global',
     label: 'Open or close the status panel',
-    when: (event) => !inModal(event.target) && (mac || !inOverlay(event.target)),
+    // AltGr matches Alt on Linux, but there it types a letter and leaves altKey unset.
+    when: (event) => !inModal(event.target) && (mac || (event.altKey && !inOverlay(event.target))),
   },
   { id: 'shortcuts', keys: '[Shift]+?', scope: 'global', label: 'Open this reference' },
   { id: 'launch', keys: 'n', scope: 'global', label: 'New session' },

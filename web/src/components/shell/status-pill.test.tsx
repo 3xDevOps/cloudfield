@@ -149,6 +149,16 @@ describe('status pill', () => {
     expect(useStore.getState().route.name).toBe('board')
   })
 
+  it('leaves AltGr and J to a text field on Linux, where it types a letter', async () => {
+    await setup([working])
+    render(<><StatusWatch /><input aria-label="Note" /><StatusPill /></>)
+
+    const field = screen.getByRole('textbox', { name: 'Note' })
+    field.focus()
+    fireEvent.keyDown(field, { key: 'í', code: 'KeyJ', modifierAltGraph: true })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('does not render again for a store change that leaves its numbers alone', async () => {
     await setup([asking, working])
     const renders = vi.fn()
