@@ -74,12 +74,14 @@ func (e *supervised) runsHelpersLocked() bool {
 }
 
 // lockBeside takes entry's lifecycle lock for a pause or a resume and
-// returns what lets it go. For a helper it takes the lock of the session
-// the helper runs beside first, as a publish does, and holds both. The
-// session's lock is held while the helper's is waited for, and a publish
-// keeps the helper's until its commit is received, so that wait has a
-// publish's limit.
-func (s *Scheduler) lockBeside(ctx context.Context, entry *supervised) (func(), error) {
+// returns the context for what is done under it and what lets it go. For a
+// helper it takes the lock of the session the helper runs beside first, as
+// a publish does, and holds both. The session's lock is held while the
+// helper's is waited for, and a publish keeps the helper's until its
+// commit is received, so that wait has a publish's limit; and it is held
+// for all that follows, so the context it returns for a helper ends at
+// helperPauseLimit.
+func (s *Scheduler) lockBeside(ctx context.Context, entry *supervised) (context.Context, func(), error) {
 	s.mu.Lock()
 	var host *supervised
 	if entry.helper != nil {
@@ -88,12 +90,12 @@ func (s *Scheduler) lockBeside(ctx context.Context, entry *supervised) (func(), 
 	s.mu.Unlock()
 	if host == nil {
 		if err := entry.lockLifecycle(ctx); err != nil {
-			return nil, err
+			return ctx, nil, err
 		}
-		return entry.lifecycleMu.Unlock, nil
+		return ctx, entry.lifecycleMu.Unlock, nil
 	}
 	if err := host.lockLifecycle(ctx); err != nil {
-		return nil, err
+		return ctx, nil, err
 	}
 	wait, cancel := context.WithTimeout(ctx, defaultHelperLimits.Reach)
 	err := entry.lifecycleMu.LockContext(wait)
@@ -101,25 +103,22 @@ func (s *Scheduler) lockBeside(ctx context.Context, entry *supervised) (func(), 
 	if err != nil {
 		host.lifecycleMu.Unlock()
 		if ctx.Err() == nil {
-			return nil, fmt.Errorf("another operation on subsession %s, as a publish whose commit is still being received, did not finish in %s: ask again", entry.runID, defaultHelperLimits.Reach)
+			return ctx, nil, fmt.Errorf("another operation on subsession %s, as a publish whose commit is still being received, did not finish in %s: ask again", entry.runID, defaultHelperLimits.Reach)
 		}
-		return nil, fmt.Errorf("wait for another operation on subsession %s to finish: %w", entry.runID, err)
+		return ctx, nil, fmt.Errorf("wait for another operation on subsession %s to finish: %w", entry.runID, err)
 	}
-	return func() {
+	limited, cancel := context.WithTimeout(ctx, helperPauseLimit)
+	return limited, func() {
+		cancel()
 		entry.lifecycleMu.Unlock()
 		host.lifecycleMu.Unlock()
 	}, nil
 }
 
-// besideLimit bounds a freeze or a thaw of a helper, which its caller
-// makes under the lifecycle lock of the helper's session: the time to
-// reach the guest and the time for its answer. Any other sandbox keeps ctx.
-func besideLimit(ctx context.Context, beside bool) (context.Context, context.CancelFunc) {
-	if !beside {
-		return ctx, func() {}
-	}
-	return context.WithTimeout(ctx, defaultHelperLimits.Reach+defaultHelperLimits.Thaw)
-}
+// helperPauseLimit bounds what a pause or a resume of a helper does under
+// the lifecycle lock of the helper's session: the time an end gives the
+// guest to be reached and to answer a thaw.
+var helperPauseLimit = defaultHelperLimits.Reach + defaultHelperLimits.Thaw
 
 // hostPausedLocked refuses a pause or a resume of entry's helper while the
 // session it runs beside is paused: the whole VM stands still then, and

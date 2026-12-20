@@ -735,7 +735,7 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 	if refused != nil {
 		return refused
 	}
-	unlock, lockErr := s.lockBeside(ctx, entry)
+	ctx, unlock, lockErr := s.lockBeside(ctx, entry)
 	if lockErr != nil {
 		return lockErr
 	}
@@ -798,14 +798,11 @@ func (s *Scheduler) Pause(ctx context.Context, run domain.RunID, actor domain.Me
 		s.setPaused(entry, false)
 		return err
 	}
-	freeze, frozen := besideLimit(ctx, beside)
-	pauseErr := s.cfg.Runtime.Pause(freeze, cid)
-	frozen()
-	if pauseErr != nil {
+	if pauseErr := s.cfg.Runtime.Pause(ctx, cid); pauseErr != nil {
 		if beside {
 			// The guest may have frozen the helper and its answer been lost,
 			// or come after the limit: thawed, it is as its record reads.
-			thaw, thawed := besideLimit(context.WithoutCancel(ctx), true)
+			thaw, thawed := context.WithTimeout(context.WithoutCancel(ctx), helperPauseLimit)
 			if thawErr := s.cfg.Runtime.Resume(thaw, cid); thawErr != nil {
 				pauseErr = errors.Join(pauseErr, fmt.Errorf("let the subsession run on after the pause that failed: %w", thawErr))
 			}
@@ -965,7 +962,7 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 	if asleep {
 		return s.WakeRun(ctx, run, actor)
 	}
-	unlock, lockErr := s.lockBeside(ctx, entry)
+	ctx, unlock, lockErr := s.lockBeside(ctx, entry)
 	if lockErr != nil {
 		return lockErr
 	}
@@ -996,7 +993,7 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 	}
 	workspace, cid, acp, appServer := entry.workspaceID, entry.containerID, entry.acp, entry.appServer
 	named, home := entry.harness == "codex" && entry.account.Login.Added(), entry.home
-	member, beside := entry.memberID, entry.helper != nil
+	member := entry.memberID
 	s.mu.Unlock()
 	// A frozen sandbox holds no awake session, so its thaw takes one.
 	awake, err := s.admitAwake(ctx, domain.StartAsk{Run: run, Member: member, Unattended: actor == ""})
@@ -1025,11 +1022,8 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 			return fmt.Errorf("the session stays paused: %w", err)
 		}
 	}
-	resume, resumed := besideLimit(ctx, beside)
-	resumeErr := s.cfg.Runtime.Resume(resume, cid)
-	resumed()
-	if resumeErr != nil {
-		return resumeErr
+	if err := s.cfg.Runtime.Resume(ctx, cid); err != nil {
+		return err
 	}
 	if named {
 		if err := s.checkMountedCodex(ctx, selected, cid, home); err != nil {

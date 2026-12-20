@@ -227,36 +227,50 @@ func TestAPauseOfASubsessionGivesUpWhileAnotherOperationHoldsIt(t *testing.T) {
 	}
 }
 
-// A pause of a subsession whose guest does not answer ends at its limit
-// with the session's lifecycle lock free, and the subsession reads running.
+// A pause or a resume of a subsession whose guest does not answer ends at
+// its limit with the session's lifecycle lock free, and the subsession
+// reads as it did.
 func TestAPauseOfASubsessionEndsAtItsLimitWhenTheGuestDoesNotAnswer(t *testing.T) {
 	t.Parallel()
-	e, rt, _, parent, child := withHelper(t)
-	cid := sandboxOf(e, child.ID)
-	rt.mu.Lock()
-	rt.pauseBlock = func(ctx context.Context, id runtime.ID) error {
-		if id != cid {
-			return nil
-		}
-		<-ctx.Done()
-		return ctx.Err()
-	}
-	rt.mu.Unlock()
-	done := make(chan error, 1)
-	go func() { done <- e.sched.Pause(context.WithoutCancel(t.Context()), child.ID, e.member.ID) }()
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("a pause the guest does not answer = %v, want it to end at its limit", err)
-		}
-	case <-time.After(defaultHelperLimits.Reach + defaultHelperLimits.Thaw + waitTimeout):
-		t.Fatal("a pause the guest does not answer has no limit")
-	}
-	if !lifecycleFree(e, parent.ID) {
-		t.Fatal("the session's lifecycle lock is still held after the pause ended at its limit")
-	}
-	if _, subsession := frozenBeside(t, e, rt, parent.ID, child.ID); subsession || e.sched.Paused(child.ID) {
-		t.Fatalf("after the pause that failed the subsession is frozen = %v and reads paused = %v; want neither", subsession, e.sched.Paused(child.ID))
+	for name, resume := range map[string]bool{"a pause": false, "a resume": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, rt, _, parent, child := withHelper(t)
+			cid := sandboxOf(e, child.ID)
+			silent := func(ctx context.Context, id runtime.ID) error {
+				if id != cid {
+					return nil
+				}
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			ask := e.sched.Pause
+			if resume {
+				if err := e.sched.Pause(t.Context(), child.ID, e.member.ID); err != nil {
+					t.Fatal(err)
+				}
+				ask = e.sched.Resume
+			}
+			rt.mu.Lock()
+			rt.pauseBlock, rt.resumeBlock = silent, silent
+			rt.mu.Unlock()
+			done := make(chan error, 1)
+			go func() { done <- ask(context.WithoutCancel(t.Context()), child.ID, e.member.ID) }()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("%s the guest does not answer = %v, want it to end at its limit", name, err)
+				}
+			case <-time.After(2*helperPauseLimit + waitTimeout):
+				t.Fatalf("%s the guest does not answer has no limit", name)
+			}
+			if !lifecycleFree(e, parent.ID) {
+				t.Fatalf("the session's lifecycle lock is still held after %s ended at its limit", name)
+			}
+			if _, subsession := frozenBeside(t, e, rt, parent.ID, child.ID); subsession != resume || e.sched.Paused(child.ID) != resume {
+				t.Fatalf("after %s that failed the subsession is frozen = %v and reads paused = %v; want both %v", name, subsession, e.sched.Paused(child.ID), resume)
+			}
+		})
 	}
 }
 

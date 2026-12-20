@@ -2570,8 +2570,9 @@ thaw take the subsession's lock alone.
   keeps a freeze only in memory: a server that starts freezes a helper
   its record reads as paused where it thaws any other.
 - The session's lock is held no longer than a publish holds it: the wait
-  for the subsession's lock ends after 30 seconds, and reaching the
-  guest and its answer to the freeze or the thaw after 60 together. A
+  for the subsession's lock ends after 30 seconds, and all that a pause
+  or a resume does under both locks, the guest's freeze or thaw and the
+  steps before it, after 60 together. A
   freeze that fails is followed by one thaw with the same limit, which
   the caller's leaving does not end, so a group the guest froze without
   its answer arriving runs on as the record reads. A resume whose thaw
