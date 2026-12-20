@@ -407,7 +407,7 @@ describe('FinishBox', () => {
     const rows = within(box()!).getAllByRole('listitem')
     expect(rows.map((row) => row.textContent)).toEqual(['Review the parser · Working · Queued', expect.stringMatching(/^Rewrite the cart reducer · Turn ended/), 'and 1 more'])
     expect(within(rows[0]!).getByRole('button').className).toContain('coarse:min-h-11')
-    expect(box()?.textContent).toContain('Ending one that never reported wakes this session’s agent; otherwise it reads Finished: review once the last one ends.')
+    expect(box()?.textContent).toContain('Ending one without a final report wakes this session’s agent; otherwise it reads Finished: review once the last one ends.')
     fireEvent.click(within(rows[1]!).getByRole('button'))
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_3' } })
   })

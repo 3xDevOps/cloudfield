@@ -118,7 +118,7 @@ function WaitsForSubsessions({ run, close, className }: { run: RunRecord; close?
             End each from its page, or close this session with them.{' '}
             {isTerminal(run.status)
               ? 'It reads Finished: review once the last one ends.'
-              : 'Ending one that never reported wakes this session’s agent; otherwise it reads Finished: review once the last one ends.'}
+              : 'Ending one without a final report wakes this session’s agent; otherwise it reads Finished: review once the last one ends.'}
           </p>
           {close && <Button size="sm" variant="secondary" disabled={close.disabled} onClick={() => void perform(close)}>{close.label}</Button>}
         </div>
