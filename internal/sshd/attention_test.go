@@ -67,6 +67,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 	warned := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "turn ended: max_tokens", domain.ActivityNeedsYou)
 	// A reason stored with the warning inside it, before the warning had its
 	// own field, is read as text and never as the reason it starts with.
+	// An older server parked a session at its disk limit with this reason.
 	overDisk := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "disk limit: 32.1 GB of 32.0 GB", domain.ActivityNeedsYou)
 	notStarted := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "sandbox did not start: fake runtime: no room to start", domain.ActivityNeedsYou)
 	inBand := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "turn interrupted; Codex dismissed questions that could not be recorded for you to see: no space left on device", domain.ActivityNeedsYou)
@@ -140,7 +141,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 		asks.ID:             {protocol.AttentionKindNeedsInput, "Agent asks: which database?"},
 		interrupted.ID:      {protocol.AttentionKindNeedsInput, "Turn interrupted · reply to continue"},
 		warned.ID:           {protocol.AttentionKindNeedsInput, "Stopped: the reply reached its token limit — Codex dismissed questions that could not be recorded for you to see: no space left on device · reply to continue"},
-		overDisk.ID:         {protocol.AttentionKindNeedsInput, "Sandbox removed at its disk limit: 32.1 GB of 32.0 GB"},
+		overDisk.ID:         {protocol.AttentionKindNeedsInput, "disk limit: 32.1 GB of 32.0 GB"},
 		notStarted.ID:       {protocol.AttentionKindNeedsInput, "Sandbox did not start: fake runtime: no room to start"},
 		inBand.ID:           {protocol.AttentionKindNeedsInput, "Open the session to see its request"},
 		stranded.ID:         {protocol.AttentionKindNeedsInput, "Wait broken: pr:o/r#12:checks resolved, but the agent was not woken · reply to continue"},
@@ -170,9 +171,6 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 	}
 	if r := got[permission.ID].Request; r == nil || r.Carry {
 		t.Errorf("an agent's permission request = %+v, want it unmarked as carry", r)
-	}
-	if got[overDisk.ID].ReleasedFor != protocol.ReleasedForDisk || got[asks.ID].ReleasedFor != "" {
-		t.Errorf("released for = %q on the session removed at its disk limit and %q on a question, want it on the first only", got[overDisk.ID].ReleasedFor, got[asks.ID].ReleasedFor)
 	}
 	if got[unqueued.ID].Stalled != string(domain.StallReadyNotQueued) {
 		t.Errorf("stalled = %q on the session whose pull request nobody queued", got[unqueued.ID].Stalled)

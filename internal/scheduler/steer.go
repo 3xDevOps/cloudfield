@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
@@ -1102,6 +1103,13 @@ func (s *Scheduler) thaw(ctx context.Context, entry *supervised, actor domain.Me
 	// The limit of the steps to here does not cut short what records and
 	// tells of a resume that is done.
 	ctx = caller
+	s.mu.Lock()
+	if strings.HasPrefix(entry.reason, domain.DiskLimitReasonPrefix) {
+		if err := s.endServerReasonLocked(ctx, entry); err != nil {
+			slog.Warn("scheduler: take a resumed session off its disk limit's reason", "run", run, "error", err)
+		}
+	}
+	s.mu.Unlock()
 	s.helperEndsDue(ctx, run)
 	terminalsErr := s.RecoverDevelopmentTerminals(ctx, run)
 	var packErr error
@@ -1135,7 +1143,7 @@ func (s *Scheduler) setPaused(entry *supervised, paused bool) {
 	if !paused {
 		entry.personPaused, entry.pausing = false, false
 		entry.quietFrom = time.Now().UTC()
-		entry.diskHeld = false
+		entry.diskHeld, entry.diskOverrunFrom = false, 0
 		// The resume retries the wake its mail is owed.
 		entry.parkedSince, entry.owedWake = entry.quietFrom, ""
 	}
@@ -1215,10 +1223,9 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 	// A shell takes no message, and none wakes the sandbox it runs in. A
 	// session with no sandbox keeps one for the agent its next sandbox
 	// starts; the sender's call starts that sandbox, not the message. A
-	// release starts one once it is done; at the disk limit only a Resume
-	// does.
+	// release starts one once it is done.
 	if live && (entry.gone || entry.shellLocked() || entry.releasingLocked()) {
-		if entry.releasingLocked() && !entry.end.Disk {
+		if entry.releasingLocked() {
 			if err := s.recordStartAfterLocked(entry, false); err != nil {
 				s.mu.Unlock()
 				return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)

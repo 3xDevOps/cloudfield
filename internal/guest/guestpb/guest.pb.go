@@ -123,7 +123,7 @@ func (x BrowserRequest_Action) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use BrowserRequest_Action.Descriptor instead.
 func (BrowserRequest_Action) EnumDescriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{38, 0}
+	return file_guest_proto_rawDescGZIP(), []int{40, 0}
 }
 
 type InfoRequest struct {
@@ -2079,6 +2079,94 @@ func (*TrimCacheReply) Descriptor() ([]byte, []int) {
 	return file_guest_proto_rawDescGZIP(), []int{37}
 }
 
+type DiskBudgetRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	LimitBytes    int64                  `protobuf:"varint,1,opt,name=limit_bytes,json=limitBytes,proto3" json:"limit_bytes,omitempty"`
+	UsedBytes     int64                  `protobuf:"varint,2,opt,name=used_bytes,json=usedBytes,proto3" json:"used_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DiskBudgetRequest) Reset() {
+	*x = DiskBudgetRequest{}
+	mi := &file_guest_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DiskBudgetRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DiskBudgetRequest) ProtoMessage() {}
+
+func (x *DiskBudgetRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_guest_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DiskBudgetRequest.ProtoReflect.Descriptor instead.
+func (*DiskBudgetRequest) Descriptor() ([]byte, []int) {
+	return file_guest_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *DiskBudgetRequest) GetLimitBytes() int64 {
+	if x != nil {
+		return x.LimitBytes
+	}
+	return 0
+}
+
+func (x *DiskBudgetRequest) GetUsedBytes() int64 {
+	if x != nil {
+		return x.UsedBytes
+	}
+	return 0
+}
+
+type DiskBudgetReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DiskBudgetReply) Reset() {
+	*x = DiskBudgetReply{}
+	mi := &file_guest_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DiskBudgetReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DiskBudgetReply) ProtoMessage() {}
+
+func (x *DiskBudgetReply) ProtoReflect() protoreflect.Message {
+	mi := &file_guest_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DiskBudgetReply.ProtoReflect.Descriptor instead.
+func (*DiskBudgetReply) Descriptor() ([]byte, []int) {
+	return file_guest_proto_rawDescGZIP(), []int{39}
+}
+
 type BrowserRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Action BrowserRequest_Action  `protobuf:"varint,1,opt,name=action,proto3,enum=aether.guest.v1.BrowserRequest_Action" json:"action,omitempty"`
@@ -2095,7 +2183,7 @@ type BrowserRequest struct {
 
 func (x *BrowserRequest) Reset() {
 	*x = BrowserRequest{}
-	mi := &file_guest_proto_msgTypes[38]
+	mi := &file_guest_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2107,7 +2195,7 @@ func (x *BrowserRequest) String() string {
 func (*BrowserRequest) ProtoMessage() {}
 
 func (x *BrowserRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[38]
+	mi := &file_guest_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2120,7 +2208,7 @@ func (x *BrowserRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BrowserRequest.ProtoReflect.Descriptor instead.
 func (*BrowserRequest) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{38}
+	return file_guest_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *BrowserRequest) GetAction() BrowserRequest_Action {
@@ -2166,7 +2254,7 @@ type BrowserReply struct {
 
 func (x *BrowserReply) Reset() {
 	*x = BrowserReply{}
-	mi := &file_guest_proto_msgTypes[39]
+	mi := &file_guest_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2178,7 +2266,7 @@ func (x *BrowserReply) String() string {
 func (*BrowserReply) ProtoMessage() {}
 
 func (x *BrowserReply) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[39]
+	mi := &file_guest_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2191,7 +2279,7 @@ func (x *BrowserReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BrowserReply.ProtoReflect.Descriptor instead.
 func (*BrowserReply) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{39}
+	return file_guest_proto_rawDescGZIP(), []int{41}
 }
 
 type ConnectRequest struct {
@@ -2207,7 +2295,7 @@ type ConnectRequest struct {
 
 func (x *ConnectRequest) Reset() {
 	*x = ConnectRequest{}
-	mi := &file_guest_proto_msgTypes[40]
+	mi := &file_guest_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2219,7 +2307,7 @@ func (x *ConnectRequest) String() string {
 func (*ConnectRequest) ProtoMessage() {}
 
 func (x *ConnectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[40]
+	mi := &file_guest_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2232,7 +2320,7 @@ func (x *ConnectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectRequest.ProtoReflect.Descriptor instead.
 func (*ConnectRequest) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{40}
+	return file_guest_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ConnectRequest) GetId() string {
@@ -2264,7 +2352,7 @@ type ConnectReply struct {
 
 func (x *ConnectReply) Reset() {
 	*x = ConnectReply{}
-	mi := &file_guest_proto_msgTypes[41]
+	mi := &file_guest_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2276,7 +2364,7 @@ func (x *ConnectReply) String() string {
 func (*ConnectReply) ProtoMessage() {}
 
 func (x *ConnectReply) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[41]
+	mi := &file_guest_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2289,7 +2377,7 @@ func (x *ConnectReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectReply.ProtoReflect.Descriptor instead.
 func (*ConnectReply) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{41}
+	return file_guest_proto_rawDescGZIP(), []int{43}
 }
 
 // HelperRef names one life of a helper: a call whose generation or
@@ -2306,7 +2394,7 @@ type HelperRef struct {
 
 func (x *HelperRef) Reset() {
 	*x = HelperRef{}
-	mi := &file_guest_proto_msgTypes[42]
+	mi := &file_guest_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2318,7 +2406,7 @@ func (x *HelperRef) String() string {
 func (*HelperRef) ProtoMessage() {}
 
 func (x *HelperRef) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[42]
+	mi := &file_guest_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2331,7 +2419,7 @@ func (x *HelperRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HelperRef.ProtoReflect.Descriptor instead.
 func (*HelperRef) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{42}
+	return file_guest_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *HelperRef) GetRunId() string {
@@ -2369,7 +2457,7 @@ type HelperTree struct {
 
 func (x *HelperTree) Reset() {
 	*x = HelperTree{}
-	mi := &file_guest_proto_msgTypes[43]
+	mi := &file_guest_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2381,7 +2469,7 @@ func (x *HelperTree) String() string {
 func (*HelperTree) ProtoMessage() {}
 
 func (x *HelperTree) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[43]
+	mi := &file_guest_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2394,7 +2482,7 @@ func (x *HelperTree) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HelperTree.ProtoReflect.Descriptor instead.
 func (*HelperTree) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{43}
+	return file_guest_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *HelperTree) GetKey() string {
@@ -2437,7 +2525,7 @@ type HelperSocket struct {
 
 func (x *HelperSocket) Reset() {
 	*x = HelperSocket{}
-	mi := &file_guest_proto_msgTypes[44]
+	mi := &file_guest_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2449,7 +2537,7 @@ func (x *HelperSocket) String() string {
 func (*HelperSocket) ProtoMessage() {}
 
 func (x *HelperSocket) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[44]
+	mi := &file_guest_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2462,7 +2550,7 @@ func (x *HelperSocket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HelperSocket.ProtoReflect.Descriptor instead.
 func (*HelperSocket) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{44}
+	return file_guest_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *HelperSocket) GetPort() uint32 {
@@ -2490,7 +2578,7 @@ type HelperFile struct {
 
 func (x *HelperFile) Reset() {
 	*x = HelperFile{}
-	mi := &file_guest_proto_msgTypes[45]
+	mi := &file_guest_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2502,7 +2590,7 @@ func (x *HelperFile) String() string {
 func (*HelperFile) ProtoMessage() {}
 
 func (x *HelperFile) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[45]
+	mi := &file_guest_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2515,7 +2603,7 @@ func (x *HelperFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HelperFile.ProtoReflect.Descriptor instead.
 func (*HelperFile) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{45}
+	return file_guest_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *HelperFile) GetPath() string {
@@ -2579,7 +2667,7 @@ type StartHelperRequest struct {
 
 func (x *StartHelperRequest) Reset() {
 	*x = StartHelperRequest{}
-	mi := &file_guest_proto_msgTypes[46]
+	mi := &file_guest_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2591,7 +2679,7 @@ func (x *StartHelperRequest) String() string {
 func (*StartHelperRequest) ProtoMessage() {}
 
 func (x *StartHelperRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[46]
+	mi := &file_guest_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2604,7 +2692,7 @@ func (x *StartHelperRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartHelperRequest.ProtoReflect.Descriptor instead.
 func (*StartHelperRequest) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{46}
+	return file_guest_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *StartHelperRequest) GetHelper() *HelperRef {
@@ -2711,7 +2799,7 @@ type HelperLoopback struct {
 
 func (x *HelperLoopback) Reset() {
 	*x = HelperLoopback{}
-	mi := &file_guest_proto_msgTypes[47]
+	mi := &file_guest_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2723,7 +2811,7 @@ func (x *HelperLoopback) String() string {
 func (*HelperLoopback) ProtoMessage() {}
 
 func (x *HelperLoopback) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[47]
+	mi := &file_guest_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2736,7 +2824,7 @@ func (x *HelperLoopback) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HelperLoopback.ProtoReflect.Descriptor instead.
 func (*HelperLoopback) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{47}
+	return file_guest_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *HelperLoopback) GetPort() uint32 {
@@ -2761,7 +2849,7 @@ type StartHelperReply struct {
 
 func (x *StartHelperReply) Reset() {
 	*x = StartHelperReply{}
-	mi := &file_guest_proto_msgTypes[48]
+	mi := &file_guest_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2773,7 +2861,7 @@ func (x *StartHelperReply) String() string {
 func (*StartHelperReply) ProtoMessage() {}
 
 func (x *StartHelperReply) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[48]
+	mi := &file_guest_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2786,7 +2874,7 @@ func (x *StartHelperReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartHelperReply.ProtoReflect.Descriptor instead.
 func (*StartHelperReply) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{48}
+	return file_guest_proto_rawDescGZIP(), []int{50}
 }
 
 type FreezeHelperRequest struct {
@@ -2799,7 +2887,7 @@ type FreezeHelperRequest struct {
 
 func (x *FreezeHelperRequest) Reset() {
 	*x = FreezeHelperRequest{}
-	mi := &file_guest_proto_msgTypes[49]
+	mi := &file_guest_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2811,7 +2899,7 @@ func (x *FreezeHelperRequest) String() string {
 func (*FreezeHelperRequest) ProtoMessage() {}
 
 func (x *FreezeHelperRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[49]
+	mi := &file_guest_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2824,7 +2912,7 @@ func (x *FreezeHelperRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FreezeHelperRequest.ProtoReflect.Descriptor instead.
 func (*FreezeHelperRequest) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{49}
+	return file_guest_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *FreezeHelperRequest) GetHelper() *HelperRef {
@@ -2849,7 +2937,7 @@ type FreezeHelperReply struct {
 
 func (x *FreezeHelperReply) Reset() {
 	*x = FreezeHelperReply{}
-	mi := &file_guest_proto_msgTypes[50]
+	mi := &file_guest_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2861,7 +2949,7 @@ func (x *FreezeHelperReply) String() string {
 func (*FreezeHelperReply) ProtoMessage() {}
 
 func (x *FreezeHelperReply) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[50]
+	mi := &file_guest_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2874,7 +2962,7 @@ func (x *FreezeHelperReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FreezeHelperReply.ProtoReflect.Descriptor instead.
 func (*FreezeHelperReply) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{50}
+	return file_guest_proto_rawDescGZIP(), []int{52}
 }
 
 type QuiesceHelperRequest struct {
@@ -2886,7 +2974,7 @@ type QuiesceHelperRequest struct {
 
 func (x *QuiesceHelperRequest) Reset() {
 	*x = QuiesceHelperRequest{}
-	mi := &file_guest_proto_msgTypes[51]
+	mi := &file_guest_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2898,7 +2986,7 @@ func (x *QuiesceHelperRequest) String() string {
 func (*QuiesceHelperRequest) ProtoMessage() {}
 
 func (x *QuiesceHelperRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[51]
+	mi := &file_guest_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2911,7 +2999,7 @@ func (x *QuiesceHelperRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuiesceHelperRequest.ProtoReflect.Descriptor instead.
 func (*QuiesceHelperRequest) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{51}
+	return file_guest_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *QuiesceHelperRequest) GetHelper() *HelperRef {
@@ -2929,7 +3017,7 @@ type QuiesceHelperReply struct {
 
 func (x *QuiesceHelperReply) Reset() {
 	*x = QuiesceHelperReply{}
-	mi := &file_guest_proto_msgTypes[52]
+	mi := &file_guest_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2941,7 +3029,7 @@ func (x *QuiesceHelperReply) String() string {
 func (*QuiesceHelperReply) ProtoMessage() {}
 
 func (x *QuiesceHelperReply) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[52]
+	mi := &file_guest_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2954,7 +3042,7 @@ func (x *QuiesceHelperReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuiesceHelperReply.ProtoReflect.Descriptor instead.
 func (*QuiesceHelperReply) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{52}
+	return file_guest_proto_rawDescGZIP(), []int{54}
 }
 
 type CopyHelperHomeRequest struct {
@@ -2969,7 +3057,7 @@ type CopyHelperHomeRequest struct {
 
 func (x *CopyHelperHomeRequest) Reset() {
 	*x = CopyHelperHomeRequest{}
-	mi := &file_guest_proto_msgTypes[53]
+	mi := &file_guest_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2981,7 +3069,7 @@ func (x *CopyHelperHomeRequest) String() string {
 func (*CopyHelperHomeRequest) ProtoMessage() {}
 
 func (x *CopyHelperHomeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[53]
+	mi := &file_guest_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2994,7 +3082,7 @@ func (x *CopyHelperHomeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CopyHelperHomeRequest.ProtoReflect.Descriptor instead.
 func (*CopyHelperHomeRequest) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{53}
+	return file_guest_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *CopyHelperHomeRequest) GetHelper() *HelperRef {
@@ -3027,7 +3115,7 @@ type CopyHelperHomeReply struct {
 
 func (x *CopyHelperHomeReply) Reset() {
 	*x = CopyHelperHomeReply{}
-	mi := &file_guest_proto_msgTypes[54]
+	mi := &file_guest_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3039,7 +3127,7 @@ func (x *CopyHelperHomeReply) String() string {
 func (*CopyHelperHomeReply) ProtoMessage() {}
 
 func (x *CopyHelperHomeReply) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[54]
+	mi := &file_guest_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3052,7 +3140,7 @@ func (x *CopyHelperHomeReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CopyHelperHomeReply.ProtoReflect.Descriptor instead.
 func (*CopyHelperHomeReply) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{54}
+	return file_guest_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *CopyHelperHomeReply) GetCopied() []string {
@@ -3093,7 +3181,7 @@ type HelperRefusedFile struct {
 
 func (x *HelperRefusedFile) Reset() {
 	*x = HelperRefusedFile{}
-	mi := &file_guest_proto_msgTypes[55]
+	mi := &file_guest_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3105,7 +3193,7 @@ func (x *HelperRefusedFile) String() string {
 func (*HelperRefusedFile) ProtoMessage() {}
 
 func (x *HelperRefusedFile) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[55]
+	mi := &file_guest_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3118,7 +3206,7 @@ func (x *HelperRefusedFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HelperRefusedFile.ProtoReflect.Descriptor instead.
 func (*HelperRefusedFile) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{55}
+	return file_guest_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *HelperRefusedFile) GetPath() string {
@@ -3144,7 +3232,7 @@ type RemoveHelperRequest struct {
 
 func (x *RemoveHelperRequest) Reset() {
 	*x = RemoveHelperRequest{}
-	mi := &file_guest_proto_msgTypes[56]
+	mi := &file_guest_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3156,7 +3244,7 @@ func (x *RemoveHelperRequest) String() string {
 func (*RemoveHelperRequest) ProtoMessage() {}
 
 func (x *RemoveHelperRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[56]
+	mi := &file_guest_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3169,7 +3257,7 @@ func (x *RemoveHelperRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveHelperRequest.ProtoReflect.Descriptor instead.
 func (*RemoveHelperRequest) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{56}
+	return file_guest_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *RemoveHelperRequest) GetHelper() *HelperRef {
@@ -3187,7 +3275,7 @@ type RemoveHelperReply struct {
 
 func (x *RemoveHelperReply) Reset() {
 	*x = RemoveHelperReply{}
-	mi := &file_guest_proto_msgTypes[57]
+	mi := &file_guest_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3199,7 +3287,7 @@ func (x *RemoveHelperReply) String() string {
 func (*RemoveHelperReply) ProtoMessage() {}
 
 func (x *RemoveHelperReply) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[57]
+	mi := &file_guest_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3212,7 +3300,7 @@ func (x *RemoveHelperReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveHelperReply.ProtoReflect.Descriptor instead.
 func (*RemoveHelperReply) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{57}
+	return file_guest_proto_rawDescGZIP(), []int{59}
 }
 
 type HelperStatsRequest struct {
@@ -3223,7 +3311,7 @@ type HelperStatsRequest struct {
 
 func (x *HelperStatsRequest) Reset() {
 	*x = HelperStatsRequest{}
-	mi := &file_guest_proto_msgTypes[58]
+	mi := &file_guest_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3235,7 +3323,7 @@ func (x *HelperStatsRequest) String() string {
 func (*HelperStatsRequest) ProtoMessage() {}
 
 func (x *HelperStatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[58]
+	mi := &file_guest_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3248,7 +3336,7 @@ func (x *HelperStatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HelperStatsRequest.ProtoReflect.Descriptor instead.
 func (*HelperStatsRequest) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{58}
+	return file_guest_proto_rawDescGZIP(), []int{60}
 }
 
 type HelperStatsReply struct {
@@ -3260,7 +3348,7 @@ type HelperStatsReply struct {
 
 func (x *HelperStatsReply) Reset() {
 	*x = HelperStatsReply{}
-	mi := &file_guest_proto_msgTypes[59]
+	mi := &file_guest_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3272,7 +3360,7 @@ func (x *HelperStatsReply) String() string {
 func (*HelperStatsReply) ProtoMessage() {}
 
 func (x *HelperStatsReply) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[59]
+	mi := &file_guest_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3285,7 +3373,7 @@ func (x *HelperStatsReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HelperStatsReply.ProtoReflect.Descriptor instead.
 func (*HelperStatsReply) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{59}
+	return file_guest_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *HelperStatsReply) GetHelpers() []*HelperSample {
@@ -3318,7 +3406,7 @@ type HelperSample struct {
 
 func (x *HelperSample) Reset() {
 	*x = HelperSample{}
-	mi := &file_guest_proto_msgTypes[60]
+	mi := &file_guest_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3330,7 +3418,7 @@ func (x *HelperSample) String() string {
 func (*HelperSample) ProtoMessage() {}
 
 func (x *HelperSample) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_proto_msgTypes[60]
+	mi := &file_guest_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3343,7 +3431,7 @@ func (x *HelperSample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HelperSample.ProtoReflect.Descriptor instead.
 func (*HelperSample) Descriptor() ([]byte, []int) {
-	return file_guest_proto_rawDescGZIP(), []int{60}
+	return file_guest_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *HelperSample) GetRunId() string {
@@ -3525,7 +3613,13 @@ const file_guest_proto_rawDesc = "" +
 	"\x10TrimCacheRequest\x12\x1d\n" +
 	"\n" +
 	"keep_bytes\x18\x01 \x01(\x04R\tkeepBytes\"\x10\n" +
-	"\x0eTrimCacheReply\"\x99\x02\n" +
+	"\x0eTrimCacheReply\"S\n" +
+	"\x11DiskBudgetRequest\x12\x1f\n" +
+	"\vlimit_bytes\x18\x01 \x01(\x03R\n" +
+	"limitBytes\x12\x1d\n" +
+	"\n" +
+	"used_bytes\x18\x02 \x01(\x03R\tusedBytes\"\x11\n" +
+	"\x0fDiskBudgetReply\"\x99\x02\n" +
 	"\x0eBrowserRequest\x12>\n" +
 	"\x06action\x18\x01 \x01(\x0e2&.aether.guest.v1.BrowserRequest.ActionR\x06action\x122\n" +
 	"\aprocess\x18\x02 \x01(\v2\x18.aether.guest.v1.ProcessR\aprocess\x12!\n" +
@@ -3621,7 +3715,7 @@ const file_guest_proto_rawDesc = "" +
 	"\x06Stream\x12\x16\n" +
 	"\x12STREAM_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rSTREAM_STDOUT\x10\x01\x12\x11\n" +
-	"\rSTREAM_STDERR\x10\x022\xde\x0f\n" +
+	"\rSTREAM_STDERR\x10\x022\xb2\x10\n" +
 	"\x05Guest\x12@\n" +
 	"\x04Info\x12\x1c.aether.guest.v1.InfoRequest\x1a\x1a.aether.guest.v1.InfoReply\x12@\n" +
 	"\x04Boot\x12\x1c.aether.guest.v1.BootRequest\x1a\x1a.aether.guest.v1.BootReply\x12C\n" +
@@ -3639,7 +3733,9 @@ const file_guest_proto_rawDesc = "" +
 	"\rFreezeSession\x12%.aether.guest.v1.FreezeSessionRequest\x1a#.aether.guest.v1.FreezeSessionReply\x12@\n" +
 	"\x04Sync\x12\x1c.aether.guest.v1.SyncRequest\x1a\x1a.aether.guest.v1.SyncReply\x12L\n" +
 	"\bCacheUse\x12 .aether.guest.v1.CacheUseRequest\x1a\x1e.aether.guest.v1.CacheUseReply\x12O\n" +
-	"\tTrimCache\x12!.aether.guest.v1.TrimCacheRequest\x1a\x1f.aether.guest.v1.TrimCacheReply\x12I\n" +
+	"\tTrimCache\x12!.aether.guest.v1.TrimCacheRequest\x1a\x1f.aether.guest.v1.TrimCacheReply\x12R\n" +
+	"\n" +
+	"DiskBudget\x12\".aether.guest.v1.DiskBudgetRequest\x1a .aether.guest.v1.DiskBudgetReply\x12I\n" +
 	"\aBrowser\x12\x1f.aether.guest.v1.BrowserRequest\x1a\x1d.aether.guest.v1.BrowserReply\x12I\n" +
 	"\aConnect\x12\x1f.aether.guest.v1.ConnectRequest\x1a\x1d.aether.guest.v1.ConnectReply\x12O\n" +
 	"\rConnectHelper\x12\x1f.aether.guest.v1.ConnectRequest\x1a\x1d.aether.guest.v1.ConnectReply\x12U\n" +
@@ -3663,7 +3759,7 @@ func file_guest_proto_rawDescGZIP() []byte {
 }
 
 var file_guest_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_guest_proto_msgTypes = make([]protoimpl.MessageInfo, 61)
+var file_guest_proto_msgTypes = make([]protoimpl.MessageInfo, 63)
 var file_guest_proto_goTypes = []any{
 	(Stream)(0),                   // 0: aether.guest.v1.Stream
 	(BrowserRequest_Action)(0),    // 1: aether.guest.v1.BrowserRequest.Action
@@ -3705,33 +3801,35 @@ var file_guest_proto_goTypes = []any{
 	(*CacheUseReply)(nil),         // 37: aether.guest.v1.CacheUseReply
 	(*TrimCacheRequest)(nil),      // 38: aether.guest.v1.TrimCacheRequest
 	(*TrimCacheReply)(nil),        // 39: aether.guest.v1.TrimCacheReply
-	(*BrowserRequest)(nil),        // 40: aether.guest.v1.BrowserRequest
-	(*BrowserReply)(nil),          // 41: aether.guest.v1.BrowserReply
-	(*ConnectRequest)(nil),        // 42: aether.guest.v1.ConnectRequest
-	(*ConnectReply)(nil),          // 43: aether.guest.v1.ConnectReply
-	(*HelperRef)(nil),             // 44: aether.guest.v1.HelperRef
-	(*HelperTree)(nil),            // 45: aether.guest.v1.HelperTree
-	(*HelperSocket)(nil),          // 46: aether.guest.v1.HelperSocket
-	(*HelperFile)(nil),            // 47: aether.guest.v1.HelperFile
-	(*StartHelperRequest)(nil),    // 48: aether.guest.v1.StartHelperRequest
-	(*HelperLoopback)(nil),        // 49: aether.guest.v1.HelperLoopback
-	(*StartHelperReply)(nil),      // 50: aether.guest.v1.StartHelperReply
-	(*FreezeHelperRequest)(nil),   // 51: aether.guest.v1.FreezeHelperRequest
-	(*FreezeHelperReply)(nil),     // 52: aether.guest.v1.FreezeHelperReply
-	(*QuiesceHelperRequest)(nil),  // 53: aether.guest.v1.QuiesceHelperRequest
-	(*QuiesceHelperReply)(nil),    // 54: aether.guest.v1.QuiesceHelperReply
-	(*CopyHelperHomeRequest)(nil), // 55: aether.guest.v1.CopyHelperHomeRequest
-	(*CopyHelperHomeReply)(nil),   // 56: aether.guest.v1.CopyHelperHomeReply
-	(*HelperRefusedFile)(nil),     // 57: aether.guest.v1.HelperRefusedFile
-	(*RemoveHelperRequest)(nil),   // 58: aether.guest.v1.RemoveHelperRequest
-	(*RemoveHelperReply)(nil),     // 59: aether.guest.v1.RemoveHelperReply
-	(*HelperStatsRequest)(nil),    // 60: aether.guest.v1.HelperStatsRequest
-	(*HelperStatsReply)(nil),      // 61: aether.guest.v1.HelperStatsReply
-	(*HelperSample)(nil),          // 62: aether.guest.v1.HelperSample
+	(*DiskBudgetRequest)(nil),     // 40: aether.guest.v1.DiskBudgetRequest
+	(*DiskBudgetReply)(nil),       // 41: aether.guest.v1.DiskBudgetReply
+	(*BrowserRequest)(nil),        // 42: aether.guest.v1.BrowserRequest
+	(*BrowserReply)(nil),          // 43: aether.guest.v1.BrowserReply
+	(*ConnectRequest)(nil),        // 44: aether.guest.v1.ConnectRequest
+	(*ConnectReply)(nil),          // 45: aether.guest.v1.ConnectReply
+	(*HelperRef)(nil),             // 46: aether.guest.v1.HelperRef
+	(*HelperTree)(nil),            // 47: aether.guest.v1.HelperTree
+	(*HelperSocket)(nil),          // 48: aether.guest.v1.HelperSocket
+	(*HelperFile)(nil),            // 49: aether.guest.v1.HelperFile
+	(*StartHelperRequest)(nil),    // 50: aether.guest.v1.StartHelperRequest
+	(*HelperLoopback)(nil),        // 51: aether.guest.v1.HelperLoopback
+	(*StartHelperReply)(nil),      // 52: aether.guest.v1.StartHelperReply
+	(*FreezeHelperRequest)(nil),   // 53: aether.guest.v1.FreezeHelperRequest
+	(*FreezeHelperReply)(nil),     // 54: aether.guest.v1.FreezeHelperReply
+	(*QuiesceHelperRequest)(nil),  // 55: aether.guest.v1.QuiesceHelperRequest
+	(*QuiesceHelperReply)(nil),    // 56: aether.guest.v1.QuiesceHelperReply
+	(*CopyHelperHomeRequest)(nil), // 57: aether.guest.v1.CopyHelperHomeRequest
+	(*CopyHelperHomeReply)(nil),   // 58: aether.guest.v1.CopyHelperHomeReply
+	(*HelperRefusedFile)(nil),     // 59: aether.guest.v1.HelperRefusedFile
+	(*RemoveHelperRequest)(nil),   // 60: aether.guest.v1.RemoveHelperRequest
+	(*RemoveHelperReply)(nil),     // 61: aether.guest.v1.RemoveHelperReply
+	(*HelperStatsRequest)(nil),    // 62: aether.guest.v1.HelperStatsRequest
+	(*HelperStatsReply)(nil),      // 63: aether.guest.v1.HelperStatsReply
+	(*HelperSample)(nil),          // 64: aether.guest.v1.HelperSample
 }
 var file_guest_proto_depIdxs = []int32{
 	4,  // 0: aether.guest.v1.Process.terminal:type_name -> aether.guest.v1.Size
-	44, // 1: aether.guest.v1.Process.helper:type_name -> aether.guest.v1.HelperRef
+	46, // 1: aether.guest.v1.Process.helper:type_name -> aether.guest.v1.HelperRef
 	5,  // 2: aether.guest.v1.BootRequest.main:type_name -> aether.guest.v1.Process
 	8,  // 3: aether.guest.v1.BootReply.boot_steps:type_name -> aether.guest.v1.Step
 	5,  // 4: aether.guest.v1.SpawnRequest.process:type_name -> aether.guest.v1.Process
@@ -3739,18 +3837,18 @@ var file_guest_proto_depIdxs = []int32{
 	4,  // 6: aether.guest.v1.ResizeRequest.size:type_name -> aether.guest.v1.Size
 	1,  // 7: aether.guest.v1.BrowserRequest.action:type_name -> aether.guest.v1.BrowserRequest.Action
 	5,  // 8: aether.guest.v1.BrowserRequest.process:type_name -> aether.guest.v1.Process
-	44, // 9: aether.guest.v1.ConnectRequest.helper:type_name -> aether.guest.v1.HelperRef
-	44, // 10: aether.guest.v1.StartHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
-	45, // 11: aether.guest.v1.StartHelperRequest.trees:type_name -> aether.guest.v1.HelperTree
-	46, // 12: aether.guest.v1.StartHelperRequest.sockets:type_name -> aether.guest.v1.HelperSocket
-	47, // 13: aether.guest.v1.StartHelperRequest.files:type_name -> aether.guest.v1.HelperFile
-	49, // 14: aether.guest.v1.StartHelperRequest.loopbacks:type_name -> aether.guest.v1.HelperLoopback
-	44, // 15: aether.guest.v1.FreezeHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
-	44, // 16: aether.guest.v1.QuiesceHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
-	44, // 17: aether.guest.v1.CopyHelperHomeRequest.helper:type_name -> aether.guest.v1.HelperRef
-	57, // 18: aether.guest.v1.CopyHelperHomeReply.refused:type_name -> aether.guest.v1.HelperRefusedFile
-	44, // 19: aether.guest.v1.RemoveHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
-	62, // 20: aether.guest.v1.HelperStatsReply.helpers:type_name -> aether.guest.v1.HelperSample
+	46, // 9: aether.guest.v1.ConnectRequest.helper:type_name -> aether.guest.v1.HelperRef
+	46, // 10: aether.guest.v1.StartHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
+	47, // 11: aether.guest.v1.StartHelperRequest.trees:type_name -> aether.guest.v1.HelperTree
+	48, // 12: aether.guest.v1.StartHelperRequest.sockets:type_name -> aether.guest.v1.HelperSocket
+	49, // 13: aether.guest.v1.StartHelperRequest.files:type_name -> aether.guest.v1.HelperFile
+	51, // 14: aether.guest.v1.StartHelperRequest.loopbacks:type_name -> aether.guest.v1.HelperLoopback
+	46, // 15: aether.guest.v1.FreezeHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
+	46, // 16: aether.guest.v1.QuiesceHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
+	46, // 17: aether.guest.v1.CopyHelperHomeRequest.helper:type_name -> aether.guest.v1.HelperRef
+	59, // 18: aether.guest.v1.CopyHelperHomeReply.refused:type_name -> aether.guest.v1.HelperRefusedFile
+	46, // 19: aether.guest.v1.RemoveHelperRequest.helper:type_name -> aether.guest.v1.HelperRef
+	64, // 20: aether.guest.v1.HelperStatsReply.helpers:type_name -> aether.guest.v1.HelperSample
 	2,  // 21: aether.guest.v1.Guest.Info:input_type -> aether.guest.v1.InfoRequest
 	6,  // 22: aether.guest.v1.Guest.Boot:input_type -> aether.guest.v1.BootRequest
 	9,  // 23: aether.guest.v1.Guest.Spawn:input_type -> aether.guest.v1.SpawnRequest
@@ -3768,43 +3866,45 @@ var file_guest_proto_depIdxs = []int32{
 	34, // 35: aether.guest.v1.Guest.Sync:input_type -> aether.guest.v1.SyncRequest
 	36, // 36: aether.guest.v1.Guest.CacheUse:input_type -> aether.guest.v1.CacheUseRequest
 	38, // 37: aether.guest.v1.Guest.TrimCache:input_type -> aether.guest.v1.TrimCacheRequest
-	40, // 38: aether.guest.v1.Guest.Browser:input_type -> aether.guest.v1.BrowserRequest
-	42, // 39: aether.guest.v1.Guest.Connect:input_type -> aether.guest.v1.ConnectRequest
-	42, // 40: aether.guest.v1.Guest.ConnectHelper:input_type -> aether.guest.v1.ConnectRequest
-	48, // 41: aether.guest.v1.Guest.StartHelper:input_type -> aether.guest.v1.StartHelperRequest
-	51, // 42: aether.guest.v1.Guest.FreezeHelper:input_type -> aether.guest.v1.FreezeHelperRequest
-	53, // 43: aether.guest.v1.Guest.QuiesceHelper:input_type -> aether.guest.v1.QuiesceHelperRequest
-	55, // 44: aether.guest.v1.Guest.CopyHelperHome:input_type -> aether.guest.v1.CopyHelperHomeRequest
-	58, // 45: aether.guest.v1.Guest.RemoveHelper:input_type -> aether.guest.v1.RemoveHelperRequest
-	60, // 46: aether.guest.v1.Guest.HelperStats:input_type -> aether.guest.v1.HelperStatsRequest
-	3,  // 47: aether.guest.v1.Guest.Info:output_type -> aether.guest.v1.InfoReply
-	7,  // 48: aether.guest.v1.Guest.Boot:output_type -> aether.guest.v1.BootReply
-	10, // 49: aether.guest.v1.Guest.Spawn:output_type -> aether.guest.v1.SpawnReply
-	13, // 50: aether.guest.v1.Guest.Read:output_type -> aether.guest.v1.ReadReply
-	15, // 51: aether.guest.v1.Guest.Write:output_type -> aether.guest.v1.WriteReply
-	17, // 52: aether.guest.v1.Guest.Resize:output_type -> aether.guest.v1.ResizeReply
-	19, // 53: aether.guest.v1.Guest.Signal:output_type -> aether.guest.v1.SignalReply
-	21, // 54: aether.guest.v1.Guest.Status:output_type -> aether.guest.v1.StatusReply
-	23, // 55: aether.guest.v1.Guest.Stats:output_type -> aether.guest.v1.StatsReply
-	25, // 56: aether.guest.v1.Guest.SetClock:output_type -> aether.guest.v1.SetClockReply
-	27, // 57: aether.guest.v1.Guest.PowerOff:output_type -> aether.guest.v1.PowerOffReply
-	29, // 58: aether.guest.v1.Guest.Freeze:output_type -> aether.guest.v1.FreezeReply
-	31, // 59: aether.guest.v1.Guest.Thaw:output_type -> aether.guest.v1.ThawReply
-	33, // 60: aether.guest.v1.Guest.FreezeSession:output_type -> aether.guest.v1.FreezeSessionReply
-	35, // 61: aether.guest.v1.Guest.Sync:output_type -> aether.guest.v1.SyncReply
-	37, // 62: aether.guest.v1.Guest.CacheUse:output_type -> aether.guest.v1.CacheUseReply
-	39, // 63: aether.guest.v1.Guest.TrimCache:output_type -> aether.guest.v1.TrimCacheReply
-	41, // 64: aether.guest.v1.Guest.Browser:output_type -> aether.guest.v1.BrowserReply
-	43, // 65: aether.guest.v1.Guest.Connect:output_type -> aether.guest.v1.ConnectReply
-	43, // 66: aether.guest.v1.Guest.ConnectHelper:output_type -> aether.guest.v1.ConnectReply
-	50, // 67: aether.guest.v1.Guest.StartHelper:output_type -> aether.guest.v1.StartHelperReply
-	52, // 68: aether.guest.v1.Guest.FreezeHelper:output_type -> aether.guest.v1.FreezeHelperReply
-	54, // 69: aether.guest.v1.Guest.QuiesceHelper:output_type -> aether.guest.v1.QuiesceHelperReply
-	56, // 70: aether.guest.v1.Guest.CopyHelperHome:output_type -> aether.guest.v1.CopyHelperHomeReply
-	59, // 71: aether.guest.v1.Guest.RemoveHelper:output_type -> aether.guest.v1.RemoveHelperReply
-	61, // 72: aether.guest.v1.Guest.HelperStats:output_type -> aether.guest.v1.HelperStatsReply
-	47, // [47:73] is the sub-list for method output_type
-	21, // [21:47] is the sub-list for method input_type
+	40, // 38: aether.guest.v1.Guest.DiskBudget:input_type -> aether.guest.v1.DiskBudgetRequest
+	42, // 39: aether.guest.v1.Guest.Browser:input_type -> aether.guest.v1.BrowserRequest
+	44, // 40: aether.guest.v1.Guest.Connect:input_type -> aether.guest.v1.ConnectRequest
+	44, // 41: aether.guest.v1.Guest.ConnectHelper:input_type -> aether.guest.v1.ConnectRequest
+	50, // 42: aether.guest.v1.Guest.StartHelper:input_type -> aether.guest.v1.StartHelperRequest
+	53, // 43: aether.guest.v1.Guest.FreezeHelper:input_type -> aether.guest.v1.FreezeHelperRequest
+	55, // 44: aether.guest.v1.Guest.QuiesceHelper:input_type -> aether.guest.v1.QuiesceHelperRequest
+	57, // 45: aether.guest.v1.Guest.CopyHelperHome:input_type -> aether.guest.v1.CopyHelperHomeRequest
+	60, // 46: aether.guest.v1.Guest.RemoveHelper:input_type -> aether.guest.v1.RemoveHelperRequest
+	62, // 47: aether.guest.v1.Guest.HelperStats:input_type -> aether.guest.v1.HelperStatsRequest
+	3,  // 48: aether.guest.v1.Guest.Info:output_type -> aether.guest.v1.InfoReply
+	7,  // 49: aether.guest.v1.Guest.Boot:output_type -> aether.guest.v1.BootReply
+	10, // 50: aether.guest.v1.Guest.Spawn:output_type -> aether.guest.v1.SpawnReply
+	13, // 51: aether.guest.v1.Guest.Read:output_type -> aether.guest.v1.ReadReply
+	15, // 52: aether.guest.v1.Guest.Write:output_type -> aether.guest.v1.WriteReply
+	17, // 53: aether.guest.v1.Guest.Resize:output_type -> aether.guest.v1.ResizeReply
+	19, // 54: aether.guest.v1.Guest.Signal:output_type -> aether.guest.v1.SignalReply
+	21, // 55: aether.guest.v1.Guest.Status:output_type -> aether.guest.v1.StatusReply
+	23, // 56: aether.guest.v1.Guest.Stats:output_type -> aether.guest.v1.StatsReply
+	25, // 57: aether.guest.v1.Guest.SetClock:output_type -> aether.guest.v1.SetClockReply
+	27, // 58: aether.guest.v1.Guest.PowerOff:output_type -> aether.guest.v1.PowerOffReply
+	29, // 59: aether.guest.v1.Guest.Freeze:output_type -> aether.guest.v1.FreezeReply
+	31, // 60: aether.guest.v1.Guest.Thaw:output_type -> aether.guest.v1.ThawReply
+	33, // 61: aether.guest.v1.Guest.FreezeSession:output_type -> aether.guest.v1.FreezeSessionReply
+	35, // 62: aether.guest.v1.Guest.Sync:output_type -> aether.guest.v1.SyncReply
+	37, // 63: aether.guest.v1.Guest.CacheUse:output_type -> aether.guest.v1.CacheUseReply
+	39, // 64: aether.guest.v1.Guest.TrimCache:output_type -> aether.guest.v1.TrimCacheReply
+	41, // 65: aether.guest.v1.Guest.DiskBudget:output_type -> aether.guest.v1.DiskBudgetReply
+	43, // 66: aether.guest.v1.Guest.Browser:output_type -> aether.guest.v1.BrowserReply
+	45, // 67: aether.guest.v1.Guest.Connect:output_type -> aether.guest.v1.ConnectReply
+	45, // 68: aether.guest.v1.Guest.ConnectHelper:output_type -> aether.guest.v1.ConnectReply
+	52, // 69: aether.guest.v1.Guest.StartHelper:output_type -> aether.guest.v1.StartHelperReply
+	54, // 70: aether.guest.v1.Guest.FreezeHelper:output_type -> aether.guest.v1.FreezeHelperReply
+	56, // 71: aether.guest.v1.Guest.QuiesceHelper:output_type -> aether.guest.v1.QuiesceHelperReply
+	58, // 72: aether.guest.v1.Guest.CopyHelperHome:output_type -> aether.guest.v1.CopyHelperHomeReply
+	61, // 73: aether.guest.v1.Guest.RemoveHelper:output_type -> aether.guest.v1.RemoveHelperReply
+	63, // 74: aether.guest.v1.Guest.HelperStats:output_type -> aether.guest.v1.HelperStatsReply
+	48, // [48:75] is the sub-list for method output_type
+	21, // [21:48] is the sub-list for method input_type
 	21, // [21:21] is the sub-list for extension type_name
 	21, // [21:21] is the sub-list for extension extendee
 	0,  // [0:21] is the sub-list for field type_name
@@ -3821,7 +3921,7 @@ func file_guest_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_guest_proto_rawDesc), len(file_guest_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   61,
+			NumMessages:   63,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

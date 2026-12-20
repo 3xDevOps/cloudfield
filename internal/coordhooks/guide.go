@@ -46,9 +46,12 @@ type Guide struct {
 	// Linear issue the run is linked to; empty for none.
 	LinearIssue    string
 	LinearIssueURL string
-	BranchFixed    bool
-	ReviewBase     string
-	PullRequest    int
+	// DiskLimit is set where the run's writes fail at its sandbox's disk
+	// limit, which only its launch knows.
+	DiskLimit   bool
+	BranchFixed bool
+	ReviewBase  string
+	PullRequest int
 	// Capabilities are the run's live capabilities, read inside its
 	// container. Nil where they are not known: the card then names every
 	// feature the run's role can have.
@@ -134,6 +137,7 @@ const (
 	// AskOwnerLine is for a run mail wakes, the only runs coord.ask to
 	// owner serves.
 	AskOwnerLine = "Need your owner's decision? Ask with a default and keep working, never in prose (aether_ask to owner): `aether-internal ask --help`."
+	DiskLine     = "Disk: at this sandbox's size limit, writes fail with `No space left on device` until you delete files, and nothing is stopped; `df -h` shows what is left."
 	MemoryLine   = "Before deciding something a teammate or an earlier session may have settled, search team memory: `aether-internal memory search <words>`; `aether-internal memory --help` says when to add a note."
 )
 
@@ -353,6 +357,9 @@ func features(g Guide) []string {
 	}
 	if g.has(protocol.MethodMemorySearch) {
 		lines = append(lines, MemoryLine)
+	}
+	if g.DiskLimit {
+		lines = append(lines, DiskLine)
 	}
 	return lines
 }

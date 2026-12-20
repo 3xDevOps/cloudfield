@@ -17,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -1354,5 +1355,81 @@ func TestAThawAfterAQuiesceThatFailedClearsWhatAParkLeftBehind(t *testing.T) {
 				t.Fatalf("after the next try the row = %+v, the end = %+v and its note = %q; want nothing left behind", slot, ended, note)
 			}
 		})
+	}
+}
+
+// budgetACPRuntime records the disk budgets told the sandboxes it runs.
+type budgetACPRuntime struct {
+	*acpRuntime
+	mu  sync.Mutex
+	got []budget
+}
+
+func (r *budgetACPRuntime) SetDiskBudget(_ context.Context, _ runtime.ID, limit, used int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.got = append(r.got, budget{limit, used})
+	return nil
+}
+
+func (r *budgetACPRuntime) told() []budget {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.got)
+}
+
+// The end of a session at its disk limit lifts the limit before it commits
+// the work of a subsession beside it, on a checkout disk the limit holds.
+func TestTheEndOfASessionAtItsDiskLimitLiftsItBeforeAHelperCommits(t *testing.T) {
+	t.Parallel()
+	sizes := &diskSizes{sizes: map[domain.RunID]runtime.DiskParts{}}
+	vms := &fakeHelperVMs{guest: &fakeHelperGuest{}, mains: map[runtime.ID]runtime.ExecSpec{}}
+	var budgets *budgetACPRuntime
+	e, rt := newACPEnv(t, func(cfg *Config) {
+		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = vms, true, 4
+		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
+		cfg.RunDiskBytes, cfg.SessionDisks = 10*gib, sizes.read
+		budgets = &budgetACPRuntime{acpRuntime: cfg.Runtime.(*acpRuntime)}
+		cfg.Runtime = budgets
+	})
+	vms.rt = rt.fakeRuntime
+	parent := e.launchACP(t, "lead the work")
+	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, child.ID)
+	waitItems(t, e.sched, child.ID, "the subsession's turn", turnEnded("end_turn", 1))
+	sizes.set(parent.ID, 5*gib)
+	e.sched.guardVMDisks(t.Context())
+	sizes.set(parent.ID, 10*gib+1)
+	e.sched.guardVMDisks(t.Context())
+	atCommit := make(chan []budget, 1)
+	rt.mu.Lock()
+	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		if slices.Contains(argv, helperCommitScript) {
+			select {
+			case atCommit <- budgets.told():
+			default:
+			}
+		}
+		return 0, "", nil
+	}
+	rt.mu.Unlock()
+	e.git.mu.Lock()
+	e.git.vm = true
+	e.git.mu.Unlock()
+
+	if err = e.sched.CloseRun(t.Context(), parent.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatal(err)
+	}
+	e.waitEnded(t, parent.ID)
+	select {
+	case told := <-atCommit:
+		if !slices.Equal(told, []budget{{10 * gib, 5 * gib}, {10 * gib, 10*gib + 1}, {}}) {
+			t.Fatalf("budgets as the subsession's work was committed = %v; want the limit, then lifted", told)
+		}
+	default:
+		t.Fatal("the end committed no subsession's work")
 	}
 }

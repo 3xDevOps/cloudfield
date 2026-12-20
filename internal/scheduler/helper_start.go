@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
@@ -426,6 +427,13 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 		s.retryEnd(entry, err)
 		return false
 	}
+	// A helper's commit goes to a checkout disk the session's limit holds.
+	lift := sync.OnceFunc(func() {
+		s.mu.Lock()
+		cid := entry.containerID
+		s.mu.Unlock()
+		s.liftDiskBudget(ctx, entry, cid)
+	})
 	for _, slot := range slots {
 		s.mu.Lock()
 		helper := s.helperOfLocked(slot)
@@ -478,6 +486,9 @@ func (s *Scheduler) endHelpersOf(ctx context.Context, entry *supervised, intent 
 				s.retryEnd(entry, fmt.Errorf("hold subsession %s, which ran beside the session: %w", slot.Run, holdErr))
 				return false
 			}
+		}
+		if commit != "" && !lost {
+			lift()
 		}
 		ended, up, err := s.endHelperWhere(ctx, slot.Run, commit, lost, intent.unsavedSpent(slot.Run), false)
 		if helper != nil {

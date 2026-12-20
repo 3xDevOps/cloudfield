@@ -49,9 +49,9 @@ export function useCanResume(run: RunRecord): boolean {
   return canResume(run, { maySteer: allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers }), sandbox }, cap)
 }
 
-/** What Resume is named on a session: Retry after a failed start, not after a removal at the disk limit. */
+/** What Resume is named on a session: Retry after a failed start. */
 export function resumeLabel(run: RunRecord): 'Resume' | 'Retry' {
-  return !isTerminal(run.status) && run.sandbox?.state === 'none' && run.sandbox.error && !run.sandbox.released_for ? 'Retry' : 'Resume'
+  return !isTerminal(run.status) && run.sandbox?.state === 'none' && run.sandbox.error ? 'Retry' : 'Resume'
 }
 
 /**

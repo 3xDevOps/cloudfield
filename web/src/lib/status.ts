@@ -121,7 +121,7 @@ function liveState(run: RunRecord, ctx: StateContext): Omit<RunPresentation, 'ne
   if (run.status === 'provisioning') return { state: 'working', reason: 'Starting' }
   // The first step, "Starting sandbox", only repeats the state's name.
   if (run.sandbox?.state === 'starting') return { state: 'working', reason: run.sandbox.step && run.sandbox.step !== 'Starting sandbox' ? run.sandbox.step : 'Starting', next: 'A message you send now is delivered once it is up.', cause: 'sandbox-start' }
-  if (run.sandbox?.state === 'none' && run.sandbox.error && !run.sandbox.released_for) return { state: 'not-running', reason: `Sandbox did not start: ${run.sandbox.error}`, next: 'Resume the session to try again.' }
+  if (run.sandbox?.state === 'none' && run.sandbox.error) return { state: 'not-running', reason: `Sandbox did not start: ${run.sandbox.error}`, next: 'Resume the session to try again.' }
   if (run.status === 'running' && ctx.startingRuns[run.id]) return { state: 'working', reason: 'Starting', next: 'A message you send now is delivered when the agent is ready.', cause: 'agent-start' }
   const state = liveStateOf(run.status as 'running' | 'needs-attention', run.state, run.reason)
   if (state === 'not-running') return { state, reason: plainReason(run.reason!), next: stateNext[state] }
@@ -267,7 +267,6 @@ export function stateName({ state, cause }: Pick<RunPresentation, 'state' | 'cau
 export function headerStateName(run: Pick<RunRecord, 'mode' | 'status' | 'conversation_error' | 'sandbox'>, shown: Pick<RunPresentation, 'state' | 'cause'>, parks?: RunParks): string {
   if (!isTerminal(run.status) && run.sandbox?.state === 'releasing') return parks?.incomplete ? 'Checkout not parked yet' : 'Freeing the sandbox'
   if (!isTerminal(run.status) && run.sandbox?.state === 'none') {
-    if (run.sandbox.released_for === 'disk') return 'Sandbox removed at its disk limit'
     if (run.sandbox.error) return 'Sandbox did not start'
     return run.sandbox.released_at ? `No sandbox since ${clockTime(run.sandbox.released_at)}` : 'No sandbox'
   }

@@ -489,16 +489,16 @@ func TestResumeSaysTheSandboxIsStarting(t *testing.T) {
 	}
 }
 
-// aether_resume_session during a removal at the disk limit says that the
-// new sandbox it asked for starts once that removal is done.
-func TestResumeDuringARemovalAtTheDiskLimitSaysANewSandboxFollows(t *testing.T) {
+// aether_resume_session during a release says that the new sandbox it asked
+// for starts once that release is done.
+func TestResumeDuringAReleaseSaysANewSandboxFollows(t *testing.T) {
 	f := newFake(t)
 	r := testRun
-	r.Status, r.Sandbox = "needs_attention", &protocol.RunSandbox{State: protocol.SandboxReleasing, Step: protocol.SandboxStepSave, ReleasedFor: protocol.ReleasedForDisk}
+	r.Status, r.Sandbox = "needs_attention", &protocol.RunSandbox{State: protocol.SandboxReleasing, Step: protocol.SandboxStepSave}
 	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: r})
 	f.answers[protocol.MethodRunResume] = returns(struct{}{})
 	text, out := run(t, connectorSession(t, f, ScopeWrite), "aether_resume_session", map[string]any{"run_id": "run-1"})
-	if text != "Resumed session run-1; it is needs_attention; Cloudfield is saving its work and removing its sandbox at its disk limit, and a new one starts once that is done." ||
+	if text != "Resumed session run-1; it is needs_attention; Cloudfield is saving its work and removing its sandbox, and a new one starts once that is done." ||
 		out["sandbox"] != protocol.SandboxReleasing {
 		t.Fatalf("resume = %q %v", text, out)
 	}

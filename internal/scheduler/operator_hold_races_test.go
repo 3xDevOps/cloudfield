@@ -166,55 +166,6 @@ func TestAHeldHaltedVMIsNotRunAgainToSaveIt(t *testing.T) {
 	}
 }
 
-// A hold set after the sweep chose a halted VM also keeps it from the stop
-// that takes the place of a save past the disk limit. The stop comes once
-// the hold is released.
-func TestIdleVMDiskAllowanceAcrossAnOperatorHold(t *testing.T) {
-	t.Parallel()
-	sizes := &diskSizes{sizes: map[domain.RunID]runtime.DiskParts{}}
-	var hr *haltRuntime
-	var stops atomic.Int32
-	e, mr := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
-		mr.stopHook = func() { stops.Add(1) }
-		hr = &haltRuntime{memoryRuntime: mr}
-		return hr
-	}, func(cfg *Config) {
-		cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, time.Hour
-		cfg.RunDiskBytes, cfg.SessionDisks = 10*gib, sizes.read
-	})
-	holdsOn(e)
-	ctx := t.Context()
-	cid := e.launchVM(t, mr, "say pong", 2<<30)
-	run := e.runOf(t, cid)
-	sizes.set(run, 9*gib)
-	e.sched.guardVMDisks(ctx)
-	e.sleepRun(t, run)
-	entry := e.entryOf(run)
-	if !hr.Halted(ctx, cid) || !e.sched.saveOverLimit(entry, 2<<30) {
-		t.Fatalf("before the hold: halted %v, save past the limit %v; want both", hr.Halted(ctx, cid), e.sched.saveOverLimit(entry, 2<<30))
-	}
-	if err := e.sched.HoldForOperator(ctx, run, store.HoldProvider, "report 19"); err != nil {
-		t.Fatalf("hold: %v", err)
-	}
-	if err := e.sched.unloadIdle(ctx, entry); !errors.Is(err, errStayAwake) || stops.Load() != 0 || hr.unhalts.Load() != 0 || mr.saveCount() != 0 || !hr.Halted(ctx, cid) {
-		t.Fatalf("the unload of a held VM: %v, %d stops, %d unhalts, %d saves, halted %v; want it left halted",
-			err, stops.Load(), hr.unhalts.Load(), mr.saveCount(), hr.Halted(ctx, cid))
-	}
-	if err := e.sched.ReleaseOperatorHold(ctx, run, HoldActor{}, "report withdrawn"); err != nil {
-		t.Fatalf("release: %v", err)
-	}
-	if !hr.Halted(ctx, cid) {
-		t.Fatal("the release ran the halted VM again")
-	}
-	if err := e.sched.unloadIdle(ctx, entry); err != nil {
-		t.Fatalf("the unload after the release: %v", err)
-	}
-	if state := containerState(e.container(t, run)); stops.Load() != 1 || state != "stopped" || mr.saveCount() != 0 || e.sched.Sleep(run).Saved {
-		t.Fatalf("after the release: %d stops, the VM %s, %d saves, asleep %+v; want it stopped, not saved",
-			stops.Load(), state, mr.saveCount(), e.sched.Sleep(run))
-	}
-}
-
 func TestAHeldSessionsSandboxIsNotReleased(t *testing.T) {
 	t.Parallel()
 	e := releaseEnv(t)

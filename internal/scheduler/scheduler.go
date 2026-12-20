@@ -238,7 +238,7 @@ type Config struct {
 	RunMemoryBytes int64
 	RunPidsLimit   int64
 	// RunDiskBytes bounds what one session's sandbox takes of the server's
-	// disk, saved memory included: zero selects 32 GiB, and a negative value
+	// disk, saved memory left out: zero selects 32 GiB, and a negative value
 	// measures every sandbox without a bound.
 	RunDiskBytes int64
 	// SessionDisks reads what each session's container takes of the disk,
@@ -1107,20 +1107,30 @@ type supervised struct {
 	// release withdrew, until a new sandbox's line says it.
 	releaseDue string
 	withdrawn  string
-	// disk is the disk guard's last measure of the sandbox. diskAdopted
-	// marks a sandbox this server did not start, which its first measure
-	// over the limit marks diskAtSleep: released at its next sleep, not
-	// at once. diskNoticed is set once the session was told it nears the
-	// limit, and diskAllowance is the size of a sandbox already over the
-	// limit at its first measure after its start, which it may keep.
-	// releasedFor is protocol.ReleasedForDisk once a release at the limit
-	// left the session with no sandbox, until a new one starts.
-	disk          diskMeasure
-	diskAdopted   bool
-	diskNoticed   bool
-	diskAllowance int64
-	diskAtSleep   bool
-	releasedFor   string
+	// disk is the disk guard's last measure of the sandbox. diskNoticed is
+	// set once the session was told it nears the limit, and diskFull once
+	// it was told its sandbox reached its bound, until it is under 80
+	// percent again. diskAllowance is the size of a sandbox already over
+	// the limit at its first measure after its start, which it may keep;
+	// diskAdopted marks a sandbox this server did not start, which gets no
+	// new one. diskOverrunFrom is the size the sandbox had when it was
+	// first measured past its bound's margin, until a sleep or the end of a
+	// pause.
+	// diskBudgetMu orders the disk budgets told the sandbox's
+	// guest and an end's lift of them. diskTold is set once its guest
+	// answered one, diskEnforced while it holds the last, and diskBudgetErr
+	// is the class of why it did not take the last (budgetFailure), empty
+	// once one landed.
+	disk            diskMeasure
+	diskAdopted     bool
+	diskNoticed     bool
+	diskFull        bool
+	diskAllowance   int64
+	diskOverrunFrom int64
+	diskBudgetMu    sync.Mutex
+	diskTold        bool
+	diskEnforced    bool
+	diskBudgetErr   string
 	// browserLeft marks a browser companion a sleep could not remove,
 	// which the next Browser call removes before it acts.
 	browserLeft bool

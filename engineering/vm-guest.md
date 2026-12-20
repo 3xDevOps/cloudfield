@@ -1443,6 +1443,60 @@ was running out of memory
 is saved with neither `Sync` nor the wait, which would let its guest run:
 its saved state holds its page cache too.
 
+## The disk limit
+
+The server holds a session to its
+[disk limit](../docs/failure-handling.md#disk-limit-per-session) through
+the helper. On every 5-second disk check it calls `DiskBudget` with the
+limit and what the session's disks take on the host. The helper notes each
+filesystem's free blocks (`statfs`) at the call. At once, then every
+250 ms, it counts what is left: the limit, less the server's figure, less
+what each filesystem grew since the call. It then sets each filesystem's
+`/sys/fs/ext4/<device>/reserved_clusters`, the blocks ext4 gives no writer,
+root included, so that the free space a writer finds is:
+
+| Filesystem | Free space |
+| --- | --- |
+| A checkout disk | What is left plus 512 MiB, so a session that filled `/tmp`, its caches or its root disk can still edit and commit in its checkouts |
+| The root, data and cache disks | What is left |
+| The state disk | Not held |
+
+Each filesystem's growth is counted at each pass, so writers on different
+disks can each take the same remaining bytes between two passes: a
+session can pass its limit by up to what was left times the number of its
+other disks, less the nearer it is to the limit. That is accepted: the
+limit is a policy number. Root in the guest can also rewrite the reserve
+files and lift the limit altogether; the server's backstop pauses a
+session measured far past its bound and still growing
+([failure-handling.md](../docs/failure-handling.md#who-can-get-past-the-limit)),
+and its low-disk guard pauses one that fills the host's disk.
+
+For a session whose main process (`Boot`'s user) is not root, the reserve
+also covers the blocks ext4 keeps for root, which the git service, running
+as root, can still use. For one whose main process is root it does not,
+so a process of another user, such as a database in a container writing a
+volume, is refused that share's worth earlier. A reserve is never set below the
+one the filesystem had when the helper first read it. A limit of 0, which
+the server sends once a session's agent stopped and before the commit at
+its end, puts that value back, and so does the helper on its own for a
+budget the server has not renewed for 30 seconds, so a server that stopped
+watching never leaves the session's writes failing. A call whose reserve
+could not be written or put back fails. A write past what is left fails with `No space left on device`;
+deleting, renaming, overwriting in place and truncating still work, and
+`df` shows what is left as available. The server's figure trails the
+guest by the writes still in its page cache and by the deletes discard has
+not yet reached the host, so what is left can be off by those until a later
+call.
+
+A mount sets the reserve back to its default, so the helper reads each
+reserve on every pass and writes only one that differs. A cold start
+begins again with no budget until the first call. A VM restored from a save
+keeps the helper's budget, and the first call after the wake starts a new
+count. A filesystem without the file, such as XFS, is left alone, though
+its growth still counts. A helper older than the call answers
+`Unimplemented`: its session has no limit in the guest until its next cold
+start. `TestKVMDiskBudgetFailsWritesAndGivesThemBack` checks it on a real VM.
+
 ## Save and restore
 
 An idle session's VM is first only paused, with Cloud Hypervisor's

@@ -464,14 +464,11 @@ function ConversationAction({ run, label, onOpen }: { run: RunRecord; label: str
   )
 }
 
-/**
- * Resume where the session's rows offer it, in place of a plain Open: the card's title opens the session. A session
- * removed at its disk limit keeps Open beside it, since a Resume alone can fill the new sandbox the same way.
- */
+/** Resume where the session's rows offer it, in place of a plain Open: the card's title opens the session. */
 function OpenOrResume({ run, label, onOpen }: { run: RunRecord; label: string; onOpen: () => void }) {
   const resumes = useCanResume(run)
   const resume = useRowResume(run)
-  const opens = !resumes || label !== openAction.label || run.sandbox?.released_for === 'disk'
+  const opens = !resumes || label !== openAction.label
   return (
     <>
       {resumes && <RequestAction label={resume.label} disabled={resume.busy} onClick={resume.act} />}

@@ -752,6 +752,10 @@ type fakeHelper struct {
 	// trims are the targets of each TrimCache, which answers trimErr.
 	trims   []uint64
 	trimErr error
+	// budgets are the limit and use of each DiskBudget, which answers
+	// budgetErr.
+	budgets   [][2]int64
+	budgetErr error
 	// unresponsive makes calls fail as a guest that stopped answering does.
 	unresponsive bool
 	stats        guest.Stats
@@ -1025,6 +1029,13 @@ func (g *fakeHelper) TrimCache(_ context.Context, keepBytes uint64) error {
 	defer g.mu.Unlock()
 	g.trims = append(g.trims, keepBytes)
 	return g.trimErr
+}
+
+func (g *fakeHelper) DiskBudget(_ context.Context, limit, used int64) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.budgets = append(g.budgets, [2]int64{limit, used})
+	return g.budgetErr
 }
 
 func (g *fakeHelper) Close() error { return nil }

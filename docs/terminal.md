@@ -171,9 +171,7 @@ sandbox**, or **Sandbox starting** while one is built, alone: no
 controller and no control button. Above the terminal, a session with no
 sandbox shows the row **No sandbox since <time>** with **Resume**, which
 starts a new one on its branch; a key typed in the terminal starts one too,
-unless the session is paused, its last start failed, or its sandbox was
-removed at its [disk limit](failure-handling.md#disk-limit-per-session),
-which shows the row **Sandbox removed at its disk limit** instead. If the
+unless the session is paused or its last start failed. If the
 server [kept the checkout](failure-handling.md#a-kept-checkout), choose
 **Resume** in the session header. It starts a new sandbox with that checkout
 instead of a fresh copy of the branch. Without permission to steer, the
