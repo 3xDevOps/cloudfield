@@ -14,6 +14,8 @@ import (
 // has a color per theme.
 type Theme string
 
+// A Light color also reads on the dark panel: a client that knows only one
+// of a member's colors shows it on both themes.
 const (
 	Dark  Theme = "dark"
 	Light Theme = "light"
@@ -27,7 +29,7 @@ var Themes = []Theme{Dark, Light}
 const MinDistance = 0.1
 
 // minContrast is the WCAG contrast every drawn color has on its theme's
-// panel.
+// panel, and a Light one on the dark panel too.
 const minContrast = 3
 
 // panels are the dashboard's --canvas colors in web/src/index.css.
@@ -37,9 +39,12 @@ var panels = map[Theme]string{Dark: "#181825", Light: "#eff1f5"}
 // and what choosing it costs.
 type tier struct{ l, c, cost float64 }
 
+// Only a narrow band of lightness reads on both panels, so the outer Light
+// tiers start beyond it to land on its edges, and every Light tier takes
+// more chroma, which keeps a dozen members apart.
 var tiers = map[Theme][]tier{
 	Dark:  {{0.74, 0.16, 0}, {0.84, 0.13, 0.9}, {0.63, 0.17, 1}},
-	Light: {{0.56, 0.16, 0}, {0.45, 0.14, 0.9}, {0.64, 0.15, 1}},
+	Light: {{0.56, 0.2, 0}, {0.45, 0.2, 0.9}, {0.7, 0.2, 1}},
 }
 
 const (
@@ -165,20 +170,22 @@ func hashHue(id string) float64 {
 	return float64(h.Sum32() % 360)
 }
 
-// paint draws hue in tier t, made lighter on the dark theme or darker on
-// the light one until it reads at minContrast on the theme's panel.
+// paint draws hue in tier t, made darker on the light theme until it reads
+// at minContrast on the light panel, then lighter until it reads on the
+// dark panel.
 func paint(theme Theme, t tier, hue float64) string {
-	panel := panels[theme]
-	step := 0.01
-	if theme == Light {
-		step = -0.01
-	}
 	L := t.l
 	hex := oklchToHex(L, min(t.c, maxChroma(L, hue)), hue)
-	for contrast(hex, panel) < minContrast && L > 0.05 && L < 0.98 {
-		L += step
-		hex = oklchToHex(L, min(t.c, maxChroma(L, hue)), hue)
+	nudge := func(panel string, step float64) {
+		for contrast(hex, panel) < minContrast && L > 0.05 && L < 0.98 {
+			L += step
+			hex = oklchToHex(L, min(t.c, maxChroma(L, hue)), hue)
+		}
 	}
+	if theme == Light {
+		nudge(panels[Light], -0.01)
+	}
+	nudge(panels[Dark], 0.01)
 	return hex
 }
 
@@ -197,13 +204,13 @@ func shiftCost(shift int, hashed bool) float64 {
 }
 
 // Assign draws each member's color for theme, in order, as #rrggbb
-// readable on the theme's panel. Every option (each candidate hue, shifted
-// in 3 degree steps, in each tier's shade) costs how much less of the
-// picture its candidate covers than the top one, how far it shifts the
-// hue, its shade, and how close it sits to a color already taken. The
-// cheapest option at least MinDistance from every taken color wins, or
-// the farthest when none is. A member's color depends only on the
-// members before it and the fixed ones.
+// readable on the theme's panel, and a Light one on the dark panel too.
+// Every option (each candidate hue, shifted in 3 degree steps, in each
+// tier's shade) costs how much less of the picture its candidate covers
+// than the top one, how far it shifts the hue, its shade, and how close it
+// sits to a color already taken. The cheapest option at least MinDistance
+// from every taken color wins, or the farthest when none is. A member's
+// color depends only on the members before it and the fixed ones.
 func Assign(members []MemberInput, theme Theme) []string {
 	type swatch struct {
 		hex string

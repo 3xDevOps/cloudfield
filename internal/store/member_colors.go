@@ -13,9 +13,9 @@ import (
 
 func colorOn(m *domain.Member, theme attribution.Theme) string {
 	if theme == attribution.Dark {
-		return m.Color
+		return cmp.Or(m.ColorDark, m.Color)
 	}
-	return cmp.Or(m.ColorLight, m.Color)
+	return m.Color
 }
 
 // drawColors draws on each theme, in join order, the color of every
@@ -41,9 +41,9 @@ func drawColors(members []*domain.Member, free func(*domain.Member, attribution.
 				continue
 			}
 			if theme == attribution.Dark {
-				m.Color = color
+				m.ColorDark = color
 			} else {
-				m.ColorLight = color
+				m.Color = color
 			}
 			if !slices.Contains(changed, m) {
 				changed = append(changed, m)
@@ -75,10 +75,10 @@ func (d *DB) SetMemberColor(ctx context.Context, id domain.MemberID, color strin
 	var changed []*domain.Member
 	switch {
 	case color != "":
-		if !me.ColorChosen || me.Color != color || me.ColorLight != color {
+		if !me.ColorChosen || me.Color != color || me.ColorDark != color {
 			changed = append(changed, me)
 		}
-		me.Color, me.ColorLight, me.ColorChosen = color, color, true
+		me.Color, me.ColorDark, me.ColorChosen = color, color, true
 		changed = append(changed, drawColors(members, func(m *domain.Member, theme attribution.Theme) bool {
 			return !m.ColorChosen && attribution.Distance(colorOn(m, theme), color) < attribution.MinDistance
 		}, hues)...)
@@ -99,8 +99,8 @@ func (d *DB) SetMemberColor(ctx context.Context, id domain.MemberID, color strin
 }
 
 func storeColors(ctx context.Context, tx *sql.Tx, m *domain.Member) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE members SET color = ?, color_light = ?, color_chosen = ? WHERE id = ?`,
-		m.Color, m.ColorLight, m.ColorChosen, m.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE members SET color = ?, color_dark = ?, color_chosen = ? WHERE id = ?`,
+		m.Color, m.ColorDark, m.ColorChosen, m.ID); err != nil {
 		return fmt.Errorf("store: store the colors of member %s: %w", m.ID, err)
 	}
 	return nil
@@ -137,7 +137,7 @@ func migrateMemberColors(ctx context.Context, tx *sql.Tx) error {
 		}
 		if chosenBefore(m.Color) {
 			m.Color, _ = attribution.Normalize(m.Color)
-			m.ColorLight, m.ColorChosen = m.Color, true
+			m.ColorDark, m.ColorChosen = m.Color, true
 		}
 		return &m, nil
 	})

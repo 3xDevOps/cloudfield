@@ -327,12 +327,13 @@ type Workspace struct {
 type Member struct {
 	ID          string `json:"id"`
 	DisplayName string `json:"display_name"`
-	// Color is the member's color on the dark theme and in the terminal,
-	// ColorLight theirs on the light theme; an older server sends no
-	// ColorLight and shows Color on both. ColorChosen marks a color the
-	// member picked; otherwise the server draws it.
+	// Color is the member's color, readable on both themes, and the light
+	// theme's and the terminal's; ColorDark is a brighter one for the dark
+	// theme. An older server sends no ColorDark and shows Color on both.
+	// ColorChosen marks a color the member picked; otherwise the server
+	// draws it.
 	Color       string `json:"color"`
-	ColorLight  string `json:"color_light,omitempty"`
+	ColorDark   string `json:"color_dark,omitempty"`
 	ColorChosen bool   `json:"color_chosen,omitempty"`
 	// Picture is the version of the member's GitHub picture, which
 	// member.picture serves; absent without one.
@@ -519,7 +520,7 @@ func MemberFromDomain(m *domain.Member) Member {
 		ID:          string(m.ID),
 		DisplayName: m.DisplayName,
 		Color:       m.Color,
-		ColorLight:  m.ColorLight,
+		ColorDark:   m.ColorDark,
 		ColorChosen: m.ColorChosen,
 		Picture:     m.Picture,
 		Role:        string(m.Role),

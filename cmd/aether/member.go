@@ -97,7 +97,7 @@ func memberList() error {
 		}
 		color := term.IsTerminal(int(os.Stdout.Fd()))
 		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		_, _ = fmt.Fprintln(tw, "ID\tNAME\tROLE\tPENDING\tCOLOR\tLIGHT\tPICK")
+		_, _ = fmt.Fprintln(tw, "ID\tNAME\tROLE\tPENDING\tCOLOR\tDARK\tPICK")
 		for _, m := range ml.Members {
 			pending := ""
 			if m.Pending {

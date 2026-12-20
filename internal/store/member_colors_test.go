@@ -15,11 +15,11 @@ import (
 
 // look is how a member looks: their colors and whether they chose them.
 type look struct {
-	Color, ColorLight string
-	ColorChosen       bool
+	Color, ColorDark string
+	ColorChosen      bool
 }
 
-func lookOf(m *domain.Member) look { return look{m.Color, m.ColorLight, m.ColorChosen} }
+func lookOf(m *domain.Member) look { return look{m.Color, m.ColorDark, m.ColorChosen} }
 
 func colorsOf(t *testing.T, db *DB) map[domain.MemberID]look {
 	t.Helper()
@@ -41,7 +41,7 @@ func wantApart(t *testing.T, colors map[domain.MemberID]look) {
 			if a >= b {
 				continue
 			}
-			for _, pair := range [][2]string{{ca.Color, cb.Color}, {ca.ColorLight, cb.ColorLight}} {
+			for _, pair := range [][2]string{{ca.Color, cb.Color}, {ca.ColorDark, cb.ColorDark}} {
 				if d := attribution.Distance(pair[0], pair[1]); d < attribution.MinDistance {
 					t.Errorf("%s %s and %s %s are %.3f apart", a, pair[0], b, pair[1], d)
 				}
@@ -72,7 +72,7 @@ func TestJoinsAtTheSameTimeGetColorsApart(t *testing.T) {
 	}
 	colors := colorsOf(t, db)
 	for id, c := range colors {
-		if c.Color == "" || c.ColorLight == "" || c.ColorChosen {
+		if c.Color == "" || c.ColorDark == "" || c.ColorChosen {
 			t.Errorf("%s joined with %+v, want drawn colors on both themes", id, c)
 		}
 	}
@@ -113,7 +113,7 @@ func TestChoosingAColorMovesOnlyTheMembersTooCloseToIt(t *testing.T) {
 				continue
 			}
 			now := after[id]
-			for _, c := range [][3]string{{"dark", was.Color, now.Color}, {"light", was.ColorLight, now.ColorLight}} {
+			for _, c := range [][3]string{{"light", was.Color, now.Color}, {"dark", was.ColorDark, now.ColorDark}} {
 				near := color != "" && !was.ColorChosen && attribution.Distance(c[1], color) < attribution.MinDistance
 				switch {
 				case near && attribution.Distance(c[2], color) < attribution.MinDistance:
@@ -144,7 +144,7 @@ func TestChoosingAColorMovesOnlyTheMembersTooCloseToIt(t *testing.T) {
 		t.Fatalf("ann going back to automatic changed %v, want ann alone", moved)
 	}
 	colors := colorsOf(t, db)
-	if got := colors[ann]; got.ColorChosen || got.ColorLight == "" {
+	if got := colors[ann]; got.ColorChosen || got.ColorDark == "" {
 		t.Fatalf("ann after automatic = %+v, want drawn colors", got)
 	}
 	wantApart(t, colors)
@@ -190,17 +190,17 @@ func TestMemberColorsMigration(t *testing.T) {
 	inputs := []attribution.MemberInput{{ID: "m-a"}, {ID: "m-b", Fixed: "#123456"}, {ID: "m-c"}, {ID: "m-d", Fixed: "#abcdef"}, {ID: "m-e"}}
 	dark, light := attribution.Assign(inputs, attribution.Dark), attribution.Assign(inputs, attribution.Light)
 	for i, id := range []domain.MemberID{"m-a", "m-b", "m-c", "m-d", "m-e"} {
-		if inputs[i].Fixed == "" && got[id] != (look{dark[i], light[i], false}) {
-			t.Errorf("%s = %+v, want drawn %s and %s", id, got[id], dark[i], light[i])
+		if inputs[i].Fixed == "" && got[id] != (look{light[i], dark[i], false}) {
+			t.Errorf("%s = %+v, want drawn %s and %s", id, got[id], light[i], dark[i])
 		}
 	}
-	var color, colorLight string
+	var color, colorDark string
 	var chosen bool
-	if err = db.db.QueryRow(`SELECT color, color_light, color_chosen FROM members WHERE id = 'm-x'`).Scan(&color, &colorLight, &chosen); err != nil {
+	if err = db.db.QueryRow(`SELECT color, color_dark, color_chosen FROM members WHERE id = 'm-x'`).Scan(&color, &colorDark, &chosen); err != nil {
 		t.Fatal(err)
 	}
-	if color != "#ffe119" || colorLight != "" || chosen {
-		t.Errorf("merged member = %s %q %v, want its row as it was", color, colorLight, chosen)
+	if color != "#ffe119" || colorDark != "" || chosen {
+		t.Errorf("merged member = %s %q %v, want its row as it was", color, colorDark, chosen)
 	}
 	if err = db.Close(); err != nil {
 		t.Fatal(err)

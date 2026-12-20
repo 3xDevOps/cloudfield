@@ -1284,13 +1284,14 @@ restore) and a matching timeline note. Explicit Delete remains separate.
 only, to rename someone else) and returns `{"member":Member}`. The name is
 trimmed and must be 1 to 64 characters with no control characters; a bad
 name is `-32602` with the reason. Each rename publishes `member.changed`
-(`{"member_id":"...","display_name":"...","color":"#rrggbb","color_light":"#rrggbb","color_chosen":false}`)
+(`{"member_id":"...","display_name":"...","color":"#rrggbb","color_dark":"#rrggbb","color_chosen":false}`)
 in every workspace.
 
-A `Member` carries `color` (the dark theme's, also the terminal's),
-`color_light` (the light theme's) and `color_chosen` (`true` when the member
-picked the color). An older server sends neither of the last two and shows
-`color` on both themes. `member.color` accepts `{"color":"#rrggbb"}`, the
+A `Member` carries `color` (readable on both themes: the light theme's, the
+terminal's and the one to show where a client knows no other), `color_dark`
+(a brighter one for the dark theme) and `color_chosen` (`true` when the member
+picked the color; both fields then hold it). An older server sends neither of
+the last two and shows `color` on both themes. `member.color` accepts `{"color":"#rrggbb"}`, the
 member's choice for both themes, or `{"automatic":true}`, which has the server
 draw the member's colors again, and `member_id`, super admin only, for someone
 else. It returns `{"member":Member}`. A color with `automatic` is `-32602`.

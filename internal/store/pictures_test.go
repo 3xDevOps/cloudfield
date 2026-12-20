@@ -24,8 +24,8 @@ func TestPicturesMigration(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "aether.db")
 	raw := openLegacy(t, path, memberColorsMigration)
-	if _, err := raw.Exec(`INSERT INTO members (id, display_name, public_key, color, color_light, color_chosen, role, created_at)
-		VALUES ('m-a', 'ann', ?, '#61c568', '#008492', 0, 'collaborator', 1)`, testKey(t, "")); err != nil {
+	if _, err := raw.Exec(`INSERT INTO members (id, display_name, public_key, color, color_dark, color_chosen, role, created_at)
+		VALUES ('m-a', 'ann', ?, '#008492', '#61c568', 0, 'collaborator', 1)`, testKey(t, "")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := raw.Exec(`INSERT INTO workspaces (id, name, created_at, origin) VALUES ('ws-a', 'app', 1, 'https://github.com/octocat/app')`); err != nil {
@@ -44,7 +44,7 @@ func TestPicturesMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Picture != "" || m.Color != "#61c568" || m.ColorLight != "#008492" || m.ColorChosen {
+	if m.Picture != "" || m.Color != "#008492" || m.ColorDark != "#61c568" || m.ColorChosen {
 		t.Errorf("member after the migration = %+v, want its colors and no picture", m)
 	}
 	w, err := db.GetWorkspace(ctx, "ws-a")
@@ -103,10 +103,10 @@ func TestAPictureDrawsOnlyItsMembersColors(t *testing.T) {
 			inputs[i].Fixed = colors[id].Color
 		}
 	}
-	if changed == nil || changed.ID != ben || changed.Picture != "aaaaaaaaaaaa" || changed.Color != attribution.Assign(inputs, attribution.Dark)[1] {
+	if changed == nil || changed.ID != ben || changed.Picture != "aaaaaaaaaaaa" || changed.Color != attribution.Assign(inputs, attribution.Light)[1] {
 		t.Fatalf("ben's first picture = %+v, want version aaaaaaaaaaaa and the blue drawn with the others held", changed)
 	}
-	if got, err := db.GetMember(ctx, ben); err != nil || got.Picture != "aaaaaaaaaaaa" || got.Color != changed.Color || got.ColorLight != changed.ColorLight {
+	if got, err := db.GetMember(ctx, ben); err != nil || got.Picture != "aaaaaaaaaaaa" || got.Color != changed.Color || got.ColorDark != changed.ColorDark {
 		t.Fatalf("ben stored = %+v %v, want %+v", got, err, changed)
 	}
 	if again := store(ben, picture("aaaaaaaaaaaaaaaa", blue)); again != nil {
@@ -126,7 +126,7 @@ func TestAPictureDrawsOnlyItsMembersColors(t *testing.T) {
 	held := colorsOf(t, db)
 	catFrom := func(annColor string) string {
 		return attribution.Assign([]attribution.MemberInput{{ID: string(ann), Fixed: annColor}, {ID: string(ben), Fixed: held[ben].Color},
-			{ID: string(cat), Candidates: blue}}, attribution.Dark)[2]
+			{ID: string(cat), Candidates: blue}}, attribution.Light)[2]
 	}
 	if _, _, err := db.SetMemberColor(ctx, cat, ""); err != nil {
 		t.Fatal(err)

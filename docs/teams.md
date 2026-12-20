@@ -1062,12 +1062,13 @@ model`, and an `--effort` it does not take fails with the error in
 ### Attribution
 
 Each member has a color, shown on session rows, message banners and timeline
-dots. The server draws it when the member joins: one shade for the dark theme
-and one for the light theme, each with at least 3:1 contrast on that theme's
-background and kept apart from every other member's; in a team of more than
-about a dozen, two colors can come close. `cfd member list` shows both (`COLOR`
-is the dark theme's, also used in the terminal; `LIGHT` the light theme's) and,
-under `PICK`, whether the color is `auto` or `chosen`.
+dots. The server draws it when the member joins, in two shades kept apart from
+every other member's: one with at least 3:1 contrast on both themes'
+backgrounds, used in the light theme, in the terminal and by any client that
+knows only one color, and a brighter one for the dark theme, with at least 3:1
+on its background. In a team of more than about a dozen, two colors can come
+close. `cfd member list` shows both (`COLOR` the one for both themes, `DARK`
+the dark theme's) and, under `PICK`, whether the color is `auto` or `chosen`.
 
 A member who signs in with GitHub gets their GitHub profile picture as their
 avatar, and their drawn colors come from it: the server reads the picture's

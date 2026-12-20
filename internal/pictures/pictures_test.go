@@ -165,9 +165,12 @@ func TestAMembersPictureDrawsTheirColors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := attribution.Assign([]attribution.MemberInput{{ID: string(e.ann), Candidates: p.Hues}, {ID: string(e.ben), Fixed: ben.Color}}, attribution.Dark)[0]
-	if ann.Picture != hash(blue)[:12] || ann.Color != want || ann.Color == before.Color {
-		t.Fatalf("ann = %+v, want picture %s and %s drawn from it (was %s)", ann, hash(blue)[:12], want, before.Color)
+	inputs := []attribution.MemberInput{{ID: string(e.ann), Candidates: p.Hues}, {ID: string(e.ben), Fixed: ben.Color}}
+	want := attribution.Assign(inputs, attribution.Light)[0]
+	inputs[1].Fixed = ben.ColorDark
+	wantDark := attribution.Assign(inputs, attribution.Dark)[0]
+	if ann.Picture != hash(blue)[:12] || ann.Color != want || ann.ColorDark != wantDark || ann.Color == before.Color {
+		t.Fatalf("ann = %+v, want picture %s and %s and %s drawn from it (was %s)", ann, hash(blue)[:12], want, wantDark, before.Color)
 	}
 	requests := e.forge.Requests()
 	if len(requests) != 1 || requests[0].Host != "avatars.githubusercontent.com" || requests[0].Path != "/u/101" ||
@@ -202,8 +205,8 @@ func TestAGreyPictureKeepsTheAccountColor(t *testing.T) {
 		t.Fatalf("member: %v %v", failed, err)
 	}
 	e.wantChanged(t, e.ann, hash(grey)[:12])
-	if after, err := e.db.GetMember(t.Context(), e.ann); err != nil || after.Color != before.Color || after.ColorLight != before.ColorLight {
-		t.Fatalf("ann = %+v %v, want the colors from before (%s %s)", after, err, before.Color, before.ColorLight)
+	if after, err := e.db.GetMember(t.Context(), e.ann); err != nil || after.Color != before.Color || after.ColorDark != before.ColorDark {
+		t.Fatalf("ann = %+v %v, want the colors from before (%s %s)", after, err, before.Color, before.ColorDark)
 	}
 }
 

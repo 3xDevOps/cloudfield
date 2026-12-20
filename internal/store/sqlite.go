@@ -699,7 +699,7 @@ func insertMember(ctx context.Context, tx *sql.Tx, m *domain.Member) error {
 	if err != nil {
 		return fmt.Errorf("store: create member: %w", err)
 	}
-	colors := &domain.Member{ID: domain.MemberID(id), Color: m.Color, ColorLight: m.ColorLight}
+	colors := &domain.Member{ID: domain.MemberID(id), Color: m.Color, ColorDark: m.ColorDark}
 	if m.Color == "" {
 		members, lerr := listMembers(ctx, tx)
 		if lerr != nil {
@@ -708,10 +708,10 @@ func insertMember(ctx context.Context, tx *sql.Tx, m *domain.Member) error {
 		drawColors(append(members, colors), func(o *domain.Member, _ attribution.Theme) bool { return o == colors }, nil)
 	}
 	err = notFoundOnZeroRows(tx.ExecContext(ctx,
-		`INSERT INTO members (id, display_name, public_key, tailnet_login, pending, color, color_light, color_chosen, role,
+		`INSERT INTO members (id, display_name, public_key, tailnet_login, pending, color, color_dark, color_chosen, role,
 		 created_at, image, git_name, git_email)
 		 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13 WHERE ?3 = '' OR `+keyFree("members", "?3"),
-		id, m.DisplayName, key, m.TailnetLogin, m.Pending, colors.Color, colors.ColorLight, m.ColorChosen, m.Role, createdAt,
+		id, m.DisplayName, key, m.TailnetLogin, m.Pending, colors.Color, colors.ColorDark, m.ColorChosen, m.Role, createdAt,
 		m.Image, m.GitName, m.GitEmail,
 	))
 	if errors.Is(err, ErrNotFound) {
@@ -720,7 +720,7 @@ func insertMember(ctx context.Context, tx *sql.Tx, m *domain.Member) error {
 	if err != nil {
 		return fmt.Errorf("store: create member: %w", mapConstraint(err, ErrNotFound))
 	}
-	m.ID, m.PublicKey, m.CreatedAt, m.Color, m.ColorLight = domain.MemberID(id), key, ts, colors.Color, colors.ColorLight
+	m.ID, m.PublicKey, m.CreatedAt, m.Color, m.ColorDark = domain.MemberID(id), key, ts, colors.Color, colors.ColorDark
 	return nil
 }
 
@@ -742,14 +742,14 @@ func scanMember(row interface{ Scan(...any) error }) (*domain.Member, error) {
 		createdAt int64
 	)
 	if err := row.Scan(&m.ID, &m.DisplayName, &m.PublicKey, &m.TailnetLogin, &m.Pending,
-		&m.Color, &m.ColorLight, &m.ColorChosen, &m.Picture, &m.Role, &createdAt, &m.Image, &m.GitName, &m.GitEmail); err != nil {
+		&m.Color, &m.ColorDark, &m.ColorChosen, &m.Picture, &m.Role, &createdAt, &m.Image, &m.GitName, &m.GitEmail); err != nil {
 		return nil, err
 	}
 	m.CreatedAt = decodeTime(createdAt)
 	return &m, nil
 }
 
-const memberCols = `id, display_name, public_key, tailnet_login, pending, color, color_light, color_chosen, picture, role,
+const memberCols = `id, display_name, public_key, tailnet_login, pending, color, color_dark, color_chosen, picture, role,
 	created_at, image, git_name, git_email`
 
 func (d *DB) GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error) {
