@@ -43,23 +43,49 @@ Every session in the chosen workspace by state, so a person sees what needs them
 
 ## Needs you
 
-A queue of everything waiting on you, worked through one request at a time.
+Everything waiting on you, one card per request, worked through from the top.
 
-- **Template:** Inbox ([layout.md](layout.md#page-templates)). The queue column: **Waiting** (count) and **Past
-  questions** as segmented [tabs](controls.md#tabs); groups Waiting on you, Approvals, Stalled or failed, and one While
-  you were away row; a key legend at its foot.
-- **Focus column:** the [request card](chat.md#request-cards) in its expanded layout, as the page: agent, kind badge,
-  "Blocks the session", age; the question as the page's one `text-page-title`; the reason in `text-prose`
-  `text-muted`; numbered options with tags (Its pick, Assistant, "Default in 3:57"); "Or answer in words…"; Open
-  session and Later.
-- **Side panel:** the session's badge, facts, last steps, Open to the side; under 1200px of window, under the request.
-- **Order and keys:** the request about to take its default is pinned on top with a countdown. Digits answer, `J` `K`
-  move, `Esc` puts it off and never answers. Always allow asks twice ([controls.md](controls.md#answer-buttons)). After an answer the session turns Working, the next request slides in and
-  the [count](status-identity.md#needs-you-count) falls everywhere at once.
-- **States:** empty is the good-news [empty state](surfaces.md#empty-states) with Working now and Decided today. Past
-  questions is a searchable [table](surfaces.md#tables): Question, Decision (who on a second line), When. A decision
-  that went ahead on its default is grey, never peach. The unread stroke of a queue row that leads with its kind icon
-  sits at the row's trailing end ([status-identity.md](status-identity.md#unread)).
+- **Template:** Single list ([layout.md](layout.md#page-templates)): one centred column up to 800px with even
+  scrollbar gutters. At its top, 12px under the toolbar, **Waiting** (its [count](status-identity.md#needs-you-count))
+  and **Past questions** as segmented [tabs](controls.md#tabs); no title.
+- **Waiting** is one list of [request cards](chat.md#request-cards) in their listed layout, 8px apart: requests first,
+  then sessions that stalled, failed or ended, oldest first within a kind. A session's decisions with pictures are one
+  card that opens each decision in place ([Decisions](#decisions-with-pictures)). Notices (a failed read, the Docker
+  offer, the server's edge, a refused answer) sit above the list as [callouts](surfaces.md#banners-and-callouts).
+- **A card:** a 32px tile with the agent's logo in colour, the session's title as a button that opens it, how long
+  ago it asked, and its [state badge](status-identity.md#state-badge) naming what is asked (Permission, Question,
+  Reply, Start request) or the session's state (Stalled, Failed, Disconnected). Tags beside the age say how urgent it
+  is: Blocks the session, No reply needed, Only you can answer. Under them, 44px in: the reason in `text-ui-sm`
+  `text-muted`, the question or request in `text-ui` (a command in a code well), then the answers.
+- **Answers** are numbered [answer rows](chat.md#request-cards) in the agent's words and order. A question's rows put
+  the session's pick first, tagged Its pick with its reason as the row's line; the Assistant's pick and the default's
+  countdown ("Default in 3:57", peach) are tags. A field "Or answer in words…" follows. A reply is a field that is
+  always open. Cards that answer nothing here (Open, Resume, Open card) show those as Small `secondary` buttons. While
+  another member controls the session a soft-filled note with a lock says so, in place of the answers. A question
+  without its rows (held, or went ahead) says its pick with the reason, the Assistant's pick and the default as muted
+  lines under its text.
+- **Keys:** the card the keys act on carries the 1.5px peach ring and the lift; it is the first card until the person
+  moves. `J` and `K` move to the next or previous card and focus it, `1` to `4` pick its rows, `Esc` puts it off to the
+  end of the list and never answers. Each card ends with **Later**, which does the same; the card in hand shows its
+  `Esc` keycap. Focusing anything inside a card makes it the one in hand.
+- **After an answer** the card shows its outcome in a green soft-filled line (Answered; Dismissed in grey) until the
+  list drops it, and the [count](status-identity.md#needs-you-count) falls everywhere at once.
+- **Below the list:** **Approvals** (sign-in merges) under its own head, then **While you were away** ("Since 13:40"):
+  what went ahead on its default, as grey cards with Send a different answer, and Finished: review the result as rows
+  with Resume.
+- **States:** empty is the good-news [empty state](surfaces.md#empty-states) with See past questions. Loading is two
+  card-shaped skeletons after 200ms. Offline keeps the saved sessions that need you as rows under one line, answers
+  locked. A link to a decision that is loading, failed or closed says so above the list.
+- **Past questions** is a [table](surfaces.md#tables) on one card, grouped by day: each row the agent's logo, the
+  session's title, the time, the question, what was decided with its mark and who, and an "Asked earlier (2)" fold
+  whose earlier versions sit in a soft-filled block with their pictures. A decision that went ahead on its default is
+  grey, never peach. Load more at the foot.
+
+### Decisions with pictures
+
+A session's group of decisions is one card: the blocker first with Review blocker, the rest as rows with their
+pictures. A decision opens in place of the list, with its options, pictures at a chosen size, Zoom, and its actions
+pinned to the foot of the page. Pictures out of date or expired are [warnings](foundations.md#warning).
 
 ## A session
 
@@ -407,7 +433,7 @@ Under 768px of window ([layout.md](layout.md#phone)). Each screen does one job, 
 - **A session:** a compact header (back, title, badge, agent, people, menu); the views as one swipeable tab row (Chat,
   Changes, Terminal, Trace, Files, Browser, Details); the pinned composer with its tray (branch, to-dos, files) as icon
   and number, under a request when one waits.
-- **Needs you:** one request per screen, the next peeking behind, large answer buttons. Dragging sideways moves it to
-  the back of the queue and never answers. "All 5" opens the queue as a sheet.
+- **Needs you:** the same list, full width; the answer rows and buttons grow to 44px, keycaps hide, and the reply
+  field stays above the keyboard.
 - **New session:** a bottom sheet: the task box first, then six [picker tiles](layout.md#phone) in two columns
   (Repository, Start, Agent, Model, Mode, Login); More options opens a second sheet on top; a full-width Launch.

@@ -2153,12 +2153,15 @@ defaults of the live sessions the member controls and does not own on
 the owner's defaulted questions on `idx_questions_defaulted`, and the
 sessions not listed as current.
 
-**Needs you** shows each one with the question, the session's pick and its
-reason, the default and when it is taken, the urgency, one button per option
-reading `Answer: <label>` (the pick first), **Answer in words** and **Open
-session**. An `in_person` question says `Only you can answer: no connector or
-assistant may.` A refusal from the server stays on the page after its
-question leaves the list, as an answer whose delivery is uncertain does.
+**Needs you** shows each one with the question, the urgency, one numbered
+row per option, named `Answer: <label>` (the pick first, tagged **Its pick**
+with its reason; the default tagged with its countdown), a field **Or answer
+in words…** and **Open session**. An `in_person` question is tagged **Only
+you can answer**: no connector or assistant may answer it. A refusal from the
+server stays on the page after its question leaves the list, as an answer
+whose delivery is uncertain does. On the request the keys act on, `1` to `4`
+pick a row, `J` and `K` move to the next or previous request, and `Esc`
+moves it to the end of the list without answering.
 
 A question of a session that ended takes an answer only while it reaches the
 session's live parent as mail: the session was an attached subsession and the
@@ -2184,7 +2187,8 @@ workspace it read has the setting on. Each ask item's `answers` says whether
 question takes one only when it reaches the parent, and a default a late
 answer only from its recipient while the session is live. **Needs you**
 sends the `read_at` of the last read it showed on this device, empty or
-not, and lists the defaults after it under **Went ahead on their default**,
+not, and lists the defaults after it under **While you were away**, **Went
+ahead on their default**,
 with the default taken; one with `answers` also offers **Send a different
 answer**, which sends a late answer. A failed read moves nothing. A
 `run.question` event, carrying the question id and state and

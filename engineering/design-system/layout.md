@@ -181,8 +181,7 @@ Pick the template that matches the job, then fill it. Rows, cards and dialogs ar
 | Template | Use it for | Shape | Pages |
 | --- | --- | --- | --- |
 | List and detail | Browsing items, one open at a time | The list in a centred column; the open item in the side panel | Memory, Templates, Members, Agents |
-| Single list | One list or table with nothing to open beside it | The list in a centred column up to 800px, no side panel | Any new list page; Past questions takes its shape inside Needs you |
-| Inbox | Working through a queue | A 318px queue column, a focus column, the item's context in the side panel | Needs you |
+| Single list | One list or table with nothing to open beside it, or a queue worked through from the top | The list in a centred column up to 800px, no side panel | Needs you and its Past questions; any new list page |
 | Board | Everything at a glance, by state | The full panel width; views in the toolbar's view switch | Home |
 | Settings | Many small choices | A 236px nav column, then a centred 658px column of sections | Settings |
 | Form in a dialog | A short task that returns you to where you were | A dialog over the page ([surfaces.md](surfaces.md#dialogs)) | Hand off, Close session, Forward a port |
@@ -190,8 +189,6 @@ Pick the template that matches the job, then fill it. Rows, cards and dialogs ar
 | Full-bleed tool | A terminal, a browser, a diff, a file tree | The tool fills its panel edge to edge; its own toolbar is the 34px panel head; no page padding | Environment, Files, [workbench](workbench.md) panels |
 
 - **List and detail.** Opening an item fills the side panel and marks its row `bg-selection`.
-- **Inbox.** The queue column has a 1px `--seam` line on its right and narrows to 290px under 1280px of window. The
-  focus column centres one item at most 580px wide. A key legend sits at the queue's foot.
 - **Settings.** The nav column sits inside the main panel, beside the content, with a 1px `--seam` line on its right
   and 12px by 10px of padding. It has a search field named Search settings that ends in the `/` keycap while it is
   empty and single-key shortcuts are on (typed words bring back the field's clear button), then groups. A group label
@@ -218,7 +215,7 @@ Pick the template that matches the job, then fill it. Rows, cards and dialogs ar
 | --- | --- |
 | Settings, List and detail, Single list, Dashboard of tiles | The page title 48px below the toolbar, then the controls row |
 | Board | The summary row 12px below the toolbar, the columns 12px below that; no title |
-| Inbox | The queue column's view switch 12px below the toolbar; no title |
+| Single list with a view switch (Needs you) | The view switch 12px below the toolbar; no title |
 | Full-bleed tool | Nothing: the tool starts at the toolbar |
 
 - **Title.** `text-page-title`, the same words as the toolbar's last crumb. One line under it, 6px below, in `text-ui`
@@ -240,7 +237,7 @@ The frame must work from 1180 to 1920px wide and beyond, with nothing clipped, o
 
 | Window | What happens |
 | --- | --- |
-| 1180px | Every frame part keeps its size. The workbench puts the chat near 380px and stacks columns that do not fit. Toolbars drop words in the give-way order. The Needs you queue narrows to 290px. |
+| 1180px | Every frame part keeps its size. The workbench puts the chat near 380px and stacks columns that do not fit. Toolbars drop words in the give-way order. |
 | 1440px | Every label shows. |
 | 1920px | Capped columns centre in their panel; the workbench has room for a second column. Nothing stretches into long lines. |
 
@@ -251,7 +248,6 @@ Maximum widths of content columns:
 | A session's chat and its composer | 680px, less 56px of side margin when the card is narrower |
 | Settings sections | 658px; 800px for wide pages |
 | A single list or queue page | 800px |
-| The focused item in an inbox | 580px |
 | Agents | 940px |
 | The Memory notes list | 980px |
 | A dashboard of tiles | 1120px |
@@ -360,6 +356,7 @@ Shortcuts show as keycaps ([controls.md](controls.md#keycaps)) in buttons (`N` i
 | `⌘⇧Space` | Assistant |
 | `⌘.` | Details panel |
 | `U` | The next session that needs you |
+| `J`, `K`, `1` to `4`, `Esc` | On Needs you: the next or previous request, pick one of its answers, put it off |
 | `?` | Keyboard shortcuts |
 | `G` then a letter | Go to a page |
 | `Esc` | Close or cancel the topmost thing |

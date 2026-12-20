@@ -69,7 +69,7 @@ its page in the same pull request. Never build a second copy of a part that has 
 
 | Part | Component (file) | Props the pages use | Rules |
 | --- | --- | --- | --- |
-| Request card | `RequestCard`, `RequestTimeBar` (`request-card.tsx`); answers `RequestActions`, `RequestAction` (`request-choice.tsx`); rows `RequestRows`, `RequestRow` (`request-section.tsx`) | `tone` | [chat.md](chat.md#request-cards) |
+| Request card | `RequestCard`, `RequestTimeBar`, `listedRequest` (`request-card.tsx`); answers `RequestActions`, `RequestAction`, numbered `AnswerRows`, `listedFooter` (`request-choice.tsx`); rows `RequestRows`, `RequestRow` (`request-section.tsx`) | `tone`, `badge` | [chat.md](chat.md#request-cards) |
 | Steps in a turn | `StepsHeader`, `StepRow`, `StepLine`, `StepStatus`, `StepChip` (`steps.tsx`) | | [chat.md](chat.md#work-and-steps) |
 | Messages and event rows | `MessageRow`, `AssistantRow`, `WorkGroup`, `EventRow` (`timeline.tsx`) | | [chat.md](chat.md#messages) |
 | Markdown | `Markdown` (`markdown.tsx`) | | [chat.md](chat.md#messages) |

@@ -359,7 +359,7 @@ function Frame({ runID, choice, viewport, label, shown, fill }: {
 function Caption({ choice, caption, children }: { choice: Choice; caption: string; children: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-ui-sm">
-      <span className="min-w-0"><span className="text-text">{choice.letter} · {choice.label} · </span><span className="text-muted">{caption}</span></span>
+      <span className="min-w-0"><span className="text-text">{`${choice.letter}, ${choice.label}`}</span> <span className="text-muted">{caption}</span></span>
       <span className="ml-auto flex items-center gap-2">{children}</span>
     </div>
   )
@@ -404,7 +404,7 @@ function CompareView({ runID, choice }: { runID: string; choice: Choice }) {
         <Frame runID={runID} choice={choice} viewport="desktop" label shown={desktopAt} />
         <Frame runID={runID} choice={choice} viewport="phone" label shown={phoneAt} fill />
       </div>
-      <Caption choice={choice} caption={desktop.caption === phone.caption ? desktop.caption : `Desktop: ${desktop.caption} · Phone: ${phone.caption}`}>
+      <Caption choice={choice} caption={desktop.caption === phone.caption ? desktop.caption : `Desktop: ${desktop.caption}. Phone: ${phone.caption}`}>
         {sameRevision ? <Revision picture={desktop} /> : (
           <span className="flex flex-wrap gap-x-3 text-muted">
             <span className="flex items-center gap-1">Desktop <Revision picture={desktop} /></span>
@@ -763,7 +763,7 @@ export function Decision({ item, position, total, blockers, surface, stepped, on
   const defaultLine = fallback && q.deadline && !defaulted && (
     <>
       <Clock aria-hidden className="size-4" />
-      {`Default at ${clockTime(q.deadline)} · ${fallback.letter} (${fallback.label})`}
+      {`Default ${fallback.letter} (${fallback.label}) at ${clockTime(q.deadline)}`}
     </>
   )
   return (
@@ -779,8 +779,8 @@ export function Decision({ item, position, total, blockers, surface, stepped, on
           </>
         )}
         {blockers.length > 0 && (
-          <Button variant="secondary" onClick={() => onReview(blockers[0].question!.id)} className={cn('shrink-0 text-state-needs-you', tall)}>
-            <CircleAlert aria-hidden className="size-4" />
+          <Button variant="secondary" onClick={() => onReview(blockers[0].question!.id)} className={cn('shrink-0', tall)}>
+            <CircleAlert aria-hidden className="size-4 text-state-needs-you" />
             {`${blockers.length} blocking`}
           </Button>
         )}
@@ -806,7 +806,7 @@ export function Decision({ item, position, total, blockers, surface, stepped, on
         </p>
       )}
       {outdated && (
-        <Callout tone="needs-you" role="status" title="Pictures out of date">
+        <Callout tone="warning" role="status" title="Pictures out of date">
           {!proof.dirty
             ? `The code moved from ${proof.before} to ${proof.after}. ${proof.mixed ? 'Some of these pictures' : 'These pictures'} were taken before the code moved.`
             : proof.before === proof.after
@@ -816,7 +816,7 @@ export function Decision({ item, position, total, blockers, surface, stepped, on
         </Callout>
       )}
       {expired && (
-        <Callout ref={problem === 'expired' ? own : undefined} tabIndex={-1} tone="needs-you" role={problem === 'expired' ? alert : 'status'} title="Pictures expired" className="outline-none">
+        <Callout ref={problem === 'expired' ? own : undefined} tabIndex={-1} tone="warning" role={problem === 'expired' ? alert : 'status'} title="Pictures expired" className="outline-none">
           {problem === 'expired' && refusal && choice && markOf(q.id, version, choice.id) in marks ? refusal : 'The session no longer has these pictures.'}
           {askOutcome}
         </Callout>
@@ -914,7 +914,7 @@ export function Decision({ item, position, total, blockers, surface, stepped, on
                   <>
                     <Check aria-hidden className="size-4" />
                     <span className="@3xl:hidden">{`${verb} ${choice.letter}`}</span>
-                    <span className="hidden @3xl:inline">{`${verb} ${choice.letter} · ${choice.label}`}</span>
+                    <span className="hidden @3xl:inline">{`${verb} ${choice.letter}, ${choice.label}`}</span>
                   </>
                 ) : 'Choose an option or answer in words.'}
               </Button>

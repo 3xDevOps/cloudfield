@@ -387,7 +387,7 @@ change that first builds the component; nothing else repeats it.
 | Component | Values |
 | --- | --- |
 | Composer text box | Drop `0 8px 24px -14px` black at 70% in the dark theme, 20% in the light one ([chat.md](chat.md#the-composer)) |
-| Request card | Lift `0 14px 32px -12px` black at 70%; ring 1.5px ([chat.md](chat.md#request-cards)) |
+| Request card | Ring 1.5px; the lift is the overlay's drop (`--overlay-drop`), so it follows the theme ([chat.md](chat.md#request-cards)) |
 | Compact switch, Trace bars | 4px radius |
 | Home board column | 18px radius, the card's 14px plus its 4px inset ([screens.md](screens.md#home)) |
 | Diff intraline words; in-panel tab bar | 3px radius; 2px radius |

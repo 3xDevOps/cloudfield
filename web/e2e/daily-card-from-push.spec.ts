@@ -51,7 +51,7 @@ test('a card raised while the dashboard is open joins Needs you at once, and its
   const row = page.getByRole('list', { name: 'Needs you' }).getByRole('group', { name: card.daily.title })
   await expect(row).toContainText(card.daily.target.label)
   await expect(row).toContainText('The Assistant asks for your approval')
-  await expect(row.getByRole('button')).toHaveText(['Open card'])
+  await expect(row.getByRole('button')).toHaveText(['Open card', /^Later/])
   expect(loads).toBe(1)
 
   await row.getByRole('button', { name: 'Open card' }).click()

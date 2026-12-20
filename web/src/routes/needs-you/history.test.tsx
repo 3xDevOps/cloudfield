@@ -74,11 +74,10 @@ describe('Needs you tabs', () => {
       kind: 'ask', run_id: 'run_q', workspace_id: workspace.id, title: 'merge the fix', harness: 'claude', reason: 'Question for you',
       question: { id: 'q-open', text: 'Merge #12 now?', source: 'ask', options, pick: 'wait', urgency: 'soon', state: 'open', answers: true },
     }])
-    fireEvent.click(await screen.findByRole('button', { name: 'Answer in words' }))
-    fireEvent.change(screen.getByRole('textbox', { name: 'Answer to merge the fix' }), { target: { value: 'after the review' } })
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Answer to merge the fix' }), { target: { value: 'after the review' } })
     await userEvent.click(screen.getByRole('tab', { name: 'Past questions' }))
     await panel().findByText('No past questions yet')
-    await userEvent.click(screen.getByRole('tab', { name: 'Waiting' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Waiting 1' }))
     expect((screen.getByRole('textbox', { name: 'Answer to merge the fix' }) as HTMLTextAreaElement).value).toBe('after the review')
   })
 
@@ -227,12 +226,12 @@ describe('History', () => {
       })],
     }))
     await showNeedsYou({ tab: 'history' })
-    fireEvent.click(await panel().findByText('Asked earlier · 2'))
+    fireEvent.click(await panel().findByText('Asked earlier (2)'))
     const rows = () => panel().getAllByRole('listitem').map((row) => row.textContent)
-    await waitFor(() => expect(rows()).toContainEqual(expect.stringMatching(/^Asked .* · A Wait, B Skip the reviewAgent picks B$/)))
+    await waitFor(() => expect(rows()).toContainEqual(expect.stringMatching(/^Asked .*: A Wait, B Skip the reviewAgent picks B$/)))
     expect(panel().getByText('Agent picks B')).toBeDefined()
     expect(panel().queryByText(/[Vv]ersion/)).toBeNull()
-    expect(rows()).toContainEqual(expect.stringMatching(/^Asked .* · A Wait for the review, B Merge now$/))
+    expect(rows()).toContainEqual(expect.stringMatching(/^Asked .*: A Wait for the review, B Merge now$/))
   })
 
   it('names a decision\'s options by letter, as Focus showed them, and a plain question\'s by label', async () => {
@@ -249,8 +248,8 @@ describe('History', () => {
       items: [grouped('q-g'), pictured('q-d'), entry('q-plain', 'answered', { answer_option: 'merge', answer_kind: 'option', answer_version: 1, answered_by: bob.id })],
     }))
     await showNeedsYou({ tab: 'history' })
-    expect(await panel().findAllByText('You answered: B · Merge now')).toHaveLength(2)
-    expect(panel().getAllByText('Its pick: A · Wait for the review')).toHaveLength(2)
+    expect(await panel().findAllByText('You answered: B, Merge now')).toHaveLength(2)
+    expect(panel().getAllByText('Its pick: A, Wait for the review')).toHaveLength(2)
     expect(panel().getByText('You answered: Merge now')).toBeDefined()
     expect(panel().getByText('Its pick: Wait for the review')).toBeDefined()
   })
@@ -269,13 +268,13 @@ describe('History', () => {
       })],
     }))
     await showNeedsYou({ tab: 'history' })
-    fireEvent.click(await panel().findByText('Asked earlier · 1'))
+    fireEvent.click(await panel().findByText('Asked earlier (1)'))
     const zoom = await panel().findByRole('button', { name: 'Zoom Wait, Desktop, picture 1' })
     expect(panel().getByText('B, Skip, Desktop, picture 1: This picture has expired.')).toBeDefined()
     expect(panel().queryByRole('button', { name: 'Zoom Skip, Desktop, picture 1' })).toBeNull()
     fireEvent.click(zoom)
-    const dialog = await screen.findByRole('dialog', { name: 'A · Wait' })
-    expect(within(dialog).getByText('Desktop · 1440 × 900 · Revision unknown')).toBeDefined()
+    const dialog = await screen.findByRole('dialog', { name: 'A, Wait' })
+    expect(within(dialog).getByText('Desktop / 1440 × 900 / Revision unknown')).toBeDefined()
   })
 
   it('reads the pictures of an earlier version only once opened, and shows expired and denied ones as such', async () => {
@@ -296,7 +295,7 @@ describe('History', () => {
       })],
     }))
     await showNeedsYou({ tab: 'history' })
-    const summary = await panel().findByText('Asked earlier · 1')
+    const summary = await panel().findByText('Asked earlier (1)')
     expect(download).not.toHaveBeenCalled()
     fireEvent.click(summary)
     expect(await panel().findByRole('img', { name: 'A, Wait, Desktop, picture 1' })).toBeDefined()
@@ -323,12 +322,12 @@ describe('History', () => {
     const read = readHistory(page, page)
     await showNeedsYou({ tab: 'history' })
     act(() => useStore.setState({ workspaces: { [workspace.id]: workspace, 'ws-other': { ...workspace, id: 'ws-other', name: 'other' } } }))
-    const summary = await panel().findByText('Asked earlier · 1')
+    const summary = await panel().findByText('Asked earlier (1)')
     fireEvent.click(summary)
     expect(await panel().findByRole('img', { name: 'A, Wait, Desktop, picture 1' })).toBeDefined()
     act(change)
     expect(screen.queryByRole('img', { name: 'A, Wait, Desktop, picture 1' })).toBeNull()
-    fireEvent.click(await panel().findByText('Asked earlier · 1'))
+    fireEvent.click(await panel().findByText('Asked earlier (1)'))
     expect(await panel().findByRole('img', { name: 'A, Wait, Desktop, picture 1' })).toBeDefined()
     expect(read).toHaveBeenCalledTimes(2)
     expect(download.mock.calls.map(([params]) => params.artifact_id)).toEqual(['art-reach', 'art-reach'])

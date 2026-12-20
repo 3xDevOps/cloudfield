@@ -14,6 +14,7 @@ export function RequestCard({
   source,
   meta,
   tone = 'needs-you',
+  badge,
   description,
   timeBar,
   footer,
@@ -26,6 +27,8 @@ export function RequestCard({
   source?: React.ReactNode
   meta?: React.ReactNode
   tone?: Tone
+  /** The state badge that names what is asked, in place of the bare mark. */
+  badge?: React.ReactNode
   description?: React.ReactNode
   /** A 2px bar along the top edge that drains toward a deadline. */
   timeBar?: React.ReactNode
@@ -60,7 +63,9 @@ export function RequestCard({
             )}
           </div>
           {meta !== undefined && <div className={cn('flex h-5 shrink-0 items-center gap-1 text-ui-sm text-muted tabular-nums', centered && 'mt-1.5')}>{meta}</div>}
-          {tone !== 'needs-you' && <span className={cn('flex h-5 shrink-0 items-center', centered && 'mt-1.5')}><StatusMark tone={tone} /></span>}
+          {(badge !== undefined || tone !== 'needs-you') && (
+            <span className={cn('flex h-5 min-w-0 shrink-0 items-center', badge !== undefined && 'max-w-55 shrink', centered && 'mt-1.5')}>{badge ?? <StatusMark tone={tone} />}</span>
+          )}
         </div>
         {description && (
           <div id={descriptionID} data-slot="request-description" className={cn('mt-2 min-w-0 text-ui-sm break-words whitespace-pre-wrap text-muted', avatar && '@min-[21rem]:ml-11')}>{description}</div>
@@ -70,6 +75,14 @@ export function RequestCard({
       {footer}
     </div>
   )
+}
+
+/**
+ * A request card standing in a list of them: its text full width on a phone, and only the one the keys act on (`held`)
+ * carries the 1.5px Needs you ring and the overlay's lift; the rest keep the card's own edge.
+ */
+export function listedRequest(held: boolean): string {
+  return cn('max-md:[&_[data-slot=request-description]]:ml-0', held ? requestLift : 'shadow-card')
 }
 
 export function RequestTimeBar({ left, total }: { left: number; total: number }) {
