@@ -61,9 +61,9 @@ Everything waiting on you, one card per request, worked through from the top.
   the session's pick first, tagged Its pick with its reason as the row's line; the Assistant's pick and the default's
   countdown ("Default in 3:57", peach) are tags. A field "Or answer in words…" follows. A reply is a field that is
   always open. Cards that answer nothing here (Open, Resume, Open card) show those as Small `secondary` buttons. While
-  another member controls the session a soft-filled note with a lock says so, in place of the answers. A question
-  without its rows (held, or went ahead) says its pick with the reason, the Assistant's pick and the default as muted
-  lines under its text.
+  another member controls the session a soft-filled note with a lock says so, in place of the answers. Where no row
+  carries them (held, went ahead, or on the default it went ahead with) a question says its pick with the reason, the
+  Assistant's pick and the default as muted lines under its text. An answered card adds none.
 - **Keys:** the card the keys act on carries the 1.5px peach ring and the lift; it is the first card until the person
   moves. `J` and `K` move to the next or previous card and focus it, `1` to `4` pick its rows, `Esc` puts it off to the
   end of the list and never answers. Each card ends with **Later**, which does the same; the card in hand shows its

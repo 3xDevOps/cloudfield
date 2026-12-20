@@ -161,17 +161,22 @@ function Flags({ question: q }: { question: AttentionQuestion }) {
   )
 }
 
+/** The option a question went ahead with: it takes no late answer, so it has no answer row. */
+const tookDefault = (q: AttentionQuestion, id: string) => q.state === 'defaulted' && id === q.default
+
 /**
  * What the person sees of a question besides its options: the Assistant's view when it picks none, what it went ahead
- * with, and what an ended session does with an answer. Without option `rows`, the pick, the Assistant's pick and the
- * default their tags would carry are lines here.
+ * with, and what an ended session does with an answer. The pick, the Assistant's pick and the default are lines here
+ * where no option row carries their tag: without `rows`, or on the option it went ahead with. An answered card passes
+ * `rows` too, so it neither grows nor says the default is still coming.
  */
 function Facts({ question: q, wentAhead, rows }: { question: AttentionQuestion; wentAhead: boolean; rows: boolean }) {
   const mine = recommended(q, q.recommends)
+  const untagged = (id: string) => !rows || tookDefault(q, id)
   const lines = [
-    !rows && q.pick && <span>Its pick: <span className="text-text">{optionLabel(q, q.pick)}</span>{q.reason && ` / ${q.reason}`}</span>,
+    q.pick && untagged(q.pick) && <span>Its pick: <span className="text-text">{optionLabel(q, q.pick)}</span>{q.reason && ` / ${q.reason}`}</span>,
     mine === 'none' && <><AssistantMark />Your Assistant recommends none of the options</>,
-    !rows && mine && mine !== 'none' && <><AssistantMark /><span>Your Assistant recommends: <span className="text-text">{mine.label}</span></span></>,
+    mine && mine !== 'none' && untagged(mine.id) && <><AssistantMark /><span>Your Assistant recommends: <span className="text-text">{mine.label}</span></span></>,
     !rows && q.default && !wentAhead && (
       <span>
         Default: <span className="text-text">{optionLabel(q, q.default)}</span>
@@ -233,7 +238,7 @@ function Answer({ item, question: q, followUp, dismiss, held, onDone, children }
   }
   const sending = (key: string, text: string) => (busy === key ? (late ? stillWaiting : 'Sending…') : text)
   const options = (q.options ?? [])
-    .filter((option) => q.state !== 'defaulted' || option.id !== q.default)
+    .filter((option) => !tookDefault(q, option.id))
     .sort((a, b) => Number(b.id === q.pick) - Number(a.id === q.pick))
   const verb = followUp ? 'Follow up' : 'Answer'
   const words = () => {
@@ -360,7 +365,7 @@ export function AskCard({ item, wentAhead = false, focused = false, onAnswerAgai
           <>
             {!wentAhead && <span>{item.reason}</span>}
             <Clamped className={cn('max-h-[8lh]', !wentAhead && 'mt-1.5')}><p className="text-ui break-words whitespace-pre-wrap text-text">{q.text}</p></Clamped>
-            <Facts question={q} wentAhead={wentAhead} rows={answers} />
+            <Facts question={q} wentAhead={wentAhead} rows={answers || done !== undefined} />
           </>
         )}
         footer={(

@@ -96,9 +96,10 @@ expanded where the request is what the view is about (Home's preview panel, the 
   `--seam` ring, `rounded-panel`, 4px padding, rows 2px apart and `rounded-control`. A row is at least 36px (44px on a
   coarse pointer): a 20px keycap with its digit for the first four, the answer in `text-ui` 500 with its tags (Its pick,
   Assistant, the default's countdown "Default in 3:57" as a peach tag), and one line in `text-ui-sm` `text-muted`; hover
-  `bg-hover`, a press scales it to 0.985. The row is named by its answer alone; its line describes it. A row answers on
-  a click, or on its digit when its card holds the keys. Always allow is its own framed row under the group, holding its
-  scope as a segmented control (This session, All my sessions) and a "How it works" fold.
+  `bg-hover`, a press scales it to 0.985. The row is named by its answer alone; its tags and line describe it. A row
+  answers on a click, or on its digit when its card holds the keys, and only then names the digit as its shortcut.
+  Always allow is its own framed row under the group, holding its scope as a segmented control (This session, All my
+  sessions) and a "How it works" fold.
 - **Listed**, in the Needs you list ([screens.md](screens.md#needs-you)): `bg-canvas` with the card's lit edge and ring
   (`shadow-card`), and the 1.5px `--state-needs-you` ring with the overlay's lift only on the card the keys act on
   (`listedRequest`). The head names the session; the state badge at its trailing end names what is asked. The footer has
