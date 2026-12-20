@@ -273,6 +273,12 @@ func TestKVMHelperKeepsItsAgentsStateBesideItsSession(t *testing.T) {
 		// Its conversations also go in directories the home does not have
 		// yet, with modes of their own.
 		v.sh(t, "h"+name, fmt.Sprintf(`d="$HOME/.agent/talks/new-%[1]s" && mkdir -p "$d/deeper" && chmod 750 "$d" && chmod 711 "$d/deeper" && echo %[1]s-new > "$d/one.txt" && echo %[1]s-deeper > "$d/deeper/two.txt"`, name))
+		// A helper can neither move nor remove a directory it is shown its
+		// layer at, which is a mount in each of its processes. The commands
+		// that follow find it as it was.
+		if got := v.sh(t, "h"+name, `cd "$HOME/.agent/state" && { mv talks talks.aside 2>/dev/null && echo moved talks; mv made made.aside 2>/dev/null && echo moved made; rmdir made 2>/dev/null && echo removed made; ls -d talks.aside made.aside 2>/dev/null; true; }`); got != "" {
+			t.Fatalf("helper %s changed where it is shown its layer: %s", name, got)
+		}
 		// What its agent writes in its state directory, where it is shown
 		// its layer, it reads back under the home's name.
 		v.sh(t, "h"+name, fmt.Sprintf(`echo %[1]s-kept > "$HOME/.agent/state/talks/%[1]s.jsonl" && echo %[1]s-made > "$HOME/.agent/state/made/%[1]s.txt"`, name))
