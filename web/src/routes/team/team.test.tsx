@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import type { PresenceEntry } from '@/lib/types'
 import { useTeamRefresh } from '@/routes/team'
 import { TeamSummary } from '@/routes/team/budget'
@@ -270,7 +270,7 @@ describe('team refresh and summary', () => {
     })
 
     expect(screen.getByLabelText('Disk usage').textContent).toContain(
-      '512 MB of 2.0 GB used',
+      '512 MB of 2.0 GB, 1.5 GB free',
     )
   })
 
@@ -375,10 +375,11 @@ describe('team refresh and summary', () => {
     })
     render(<StorageSection />)
     expect(screen.getByText(/2 containers hold 4\.0 GB/)).toBeDefined()
-    const items = screen.getAllByRole('button').map((item) => item.textContent)
+    const items = within(screen.getByRole('region', { name: 'Container writable layers' })).getAllByRole('button').map((item) => item.textContent)
     expect(items).toHaveLength(1)
-    expect(items[0]).toContain('(run_1)3.0 GB')
-    expect(screen.getByText(`environment ${bob.display_name} (${bob.id})`)).toBeDefined()
+    expect(items[0]).toMatch(/^Session.*run_13\.0 GB$/)
+    expect(screen.getByText('Environment')).toBeDefined()
+    expect(screen.getByText(bob.id)).toBeDefined()
     expect(screen.getByText('Docker container sizes unavailable: request timed out.')).toBeDefined()
   })
 })

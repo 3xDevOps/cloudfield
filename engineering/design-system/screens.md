@@ -334,34 +334,42 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
 
 ## Activity
 
-The workspace's log: what happened, who did it, and Undo where the app can reverse it.
+The workspace's log: what happened, and who did it.
 
-- **Template:** List and detail. A controls row with **Filter** (event kind, session, member, workspace) that leaves
-  removable chips ([controls.md](controls.md#filtering-a-list)), and Raw events in the `⋯` menu. Agent messages are one event kind, filtered by
-  sender, recipient and thread.
-- **Feed:** day headers with counts, then two-line rows: time, a 24px tile (agent logo, member avatar, or an icon for
-  server, budget and memory events), the sentence, a meta line. A new event rises in on top; when you have scrolled
-  down, a "1 new" pill shows instead ([motion.md](motion.md#new-content)).
-- **Side panel:** what happened for that event type, and the raw JSON with Copy.
-- **Undo** appears only where the app can reverse the event, while it is the latest of its pair: archive, protect,
-  pause, subsessions off, take control. Undoing adds an event and marks the old one Undone.
-- **Empty** names the kinds of events that appear and offers New session; no filter match is the no-match state in
-  [controls.md](controls.md#filtering-a-list): "No events match".
+- **Template:** Single list. The page title, then a controls row: **Filter** (Show, session, member, and workspace
+  when there are several) whose chosen values stay in the row as removable chips
+  ([controls.md](controls.md#filtering-a-list)). Raw events is the one item of the toolbar's `⋯` menu. **Agent
+  messages** is a choice of Show: it puts the search field first in the row, narrows by sender, recipient and thread,
+  and counts what the search keeps ("12 of 40").
+- **Feed:** newest first, rows divided by `--seam`: the time (relative, the exact time on hover), a 24px tile (the
+  member who acted, else the session's agent logo, or the server icon for an event of neither; an icon for an agent
+  message's kind), the sentence after the state's mark, and the session under it as a quiet link with its full name on
+  hover. A raw row shows the event type in code and its payload.
+- **States:** a skeleton of eight rows in the same grid; a failed read is a failed callout with Retry above the list;
+  **Load older** and the page-budget note end the list.
+- **Empty** says what appears here ("Nothing here yet"); with a filter it is the no-match state in
+  [controls.md](controls.md#filtering-a-list): "No events match" with **Clear filters**.
 
 ## Insights and Usage
 
 How sessions ended, what they cost, where the time went, and whether the server is healthy.
 
-- **Template:** Dashboard of tiles. Toolbar: the workspace crumb (the server's name on System), the view switch
-  **Overview**, **Spend**, **Time**, **System**, then Mine | Everyone and 7d | 30d | 90d. Views keep only icons under
-  1060px of main panel.
-- **Overview:** stat tiles with change against the previous period, outcomes per day, finished work, active days, by
-  workspace and agent. **Spend:** cost as a floor ("at least $48.20"), subscription limits with their pace, cost by
-  session (a row opens Session cost in the side panel). **Time:** Working, Waiting on you, Idle. **System:** a live chip
-  ("Live / every 5 s", "Paused while this tab is hidden", or the error and Retry), six stat tiles, resources by session,
-  history charts sharing one cursor and one tooltip, storage.
-- **States:** skeletons in the shape of the tiles; a failed read keeps the last figures dimmed beside the error; a new
-  server shows "Nothing has ended yet" with New session, plus server health and agent logins, which work on day one.
+- **Template:** Dashboard of tiles. Toolbar: **Insights**, the view switch **Activity** | **System** (icons only on a
+  phone), then at its right the workspace select on Activity, or the time range **5m** | **15m** | **1h** on System.
+- **Activity:** **My statistics** and **Team statistics**, each three stat tiles over "Sessions ended per day": one
+  stacked bar per day (Done, Failed with its stripe, Abandoned), its total on top and each part's count inside it where
+  it fits, a dashed scale of three lines and a legend that counts each outcome; the team's chart switches **By
+  outcome** | **By member**, and By member swaps the legend for the members and their counts. Below them, for your
+  sessions: **Finished work** as a table (two-line rows when the column is narrow), **Last 26 weeks** beside **Time**,
+  **By workspace** and **By agent** (one split bar per row and the Launched, Finished and Failed counts), and the
+  **Usage** fold, whose head shows the cost floor ("at least $4.12 / 90K in, 10K out").
+- **System:** **Server** with its status at the right ("Live / every 5 s", "Paused while this tab is hidden", or the
+  poll's real error), six stat tiles with trends (five fill the grid when the server reports no pressure);
+  **Resources by session** with CPU | Memory, the share in use, one bar split by sandbox, a key whose sandboxes filter
+  the ranked rows, and Everything else; **History**; **Storage**: Disk, Sessions by size, Docker storage, Container
+  writable layers and Largest storage owners, long notes folded under "How it works".
+- **States:** skeletons in the shape of the tiles; a failed poll keeps the last figures at `--opacity-muted` beside
+  the error; a server too old for a view says so in a neutral notice. Limits from 80% take `--state-warning`.
 - **Usage** (Settings > Usage): per agent login, a pace chart for each window (5-hour, weekly) to its limit and reset,
   under one verdict ("At this pace, Claude runs out of its 5-hour window around 15:45") and Change fallback.
 

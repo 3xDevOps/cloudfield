@@ -1,4 +1,4 @@
-import { chartDays, memberTags, chartMax, dayWords, duration, percent, tokens, weekRange } from '@/routes/insights/model'
+import { chartDays, memberTags, stackTop, dayWords, duration, percent, tokens, weekRange } from '@/routes/insights/model'
 import { teamInsights } from '@/test/fixtures'
 
 describe('insights model', () => {
@@ -32,7 +32,9 @@ describe('insights model', () => {
     expect(days[5].counts).toEqual({ done: 7, failed: 2, abandoned: 0 })
     expect(days[5].members.done.map((m) => [m.name, m.count])).toEqual([['Alice', 5], ['Bob', 2]])
     expect(days[5].members.abandoned).toEqual([])
-    expect(chartMax(days)).toBe(7)
+    expect(days[5].total).toBe(9)
+    expect(days[5].byMember.map((m) => [m.name, m.count])).toEqual([['Alice', 6], ['Bob', 3]])
+    expect(stackTop(days)).toBe(10)
     expect(dayWords(days[5])).toBe('Wed, Oct 14: sessions 7 done (Alice 5, Bob 2), 2 failed (Alice 1, Bob 1), 0 abandoned')
   })
 
@@ -44,8 +46,11 @@ describe('insights model', () => {
     ])).toEqual({ a: 'AL', b: 'AT', c: 'AL2' })
   })
 
-  test('an empty week still has a scale', () => {
-    expect(chartMax([])).toBe(1)
+  test('an empty week still has a scale, and the middle line is a whole number', () => {
+    expect(stackTop([])).toBe(2)
+    const day = chartDays(teamInsights())[0]!
+    expect(stackTop([{ ...day, total: 5 }])).toBe(6)
+    expect(stackTop([{ ...day, total: 1 }])).toBe(2)
   })
 
   test('durations read at the precision that matters', () => {

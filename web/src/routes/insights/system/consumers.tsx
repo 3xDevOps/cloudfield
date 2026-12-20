@@ -1,24 +1,26 @@
 import { useRef, useState } from 'react'
-import { Cell, Pie, PieChart, Tooltip } from 'recharts'
-import { StatusMark } from '@/components/ui/status-dot'
-import { ChartContainer, ChartTooltipContent } from '@/components/ui/chart'
+import { ChevronRight } from '@/components/icons'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Callout } from '@/components/ui/callout'
+import { ProgressBar } from '@/components/ui/progress-bar'
+import { StatusMark } from '@/components/ui/status-dot'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatBytes } from '@/lib/format'
 import { presentRun, stateLabel, stateMark, stateTone } from '@/lib/status'
 import type { SystemContainer } from '@/lib/types'
-import { cn } from '@/lib/utils'
-import { Section } from '@/routes/insights/sections'
+import { cn, focusRingInset } from '@/lib/utils'
+import { Swatch } from '@/routes/insights/activity-chart'
+import { Panel } from '@/routes/insights/sections'
 import {
   breakdown,
   capacityOf,
   containerKey,
   coresText,
-  limitLevel,
   limitShare,
   metricLimit,
   metricValue,
+  nearLimit,
   othersValue,
   percentText,
   ranked,
@@ -38,19 +40,22 @@ const metrics: { id: Metric; label: string }[] = [
   { id: 'memory', label: 'Memory' },
 ]
 
+const slotFill = ['bg-series-1', 'bg-series-2', 'bg-series-3', 'bg-series-4', 'bg-series-5', 'bg-series-7', 'bg-series-8']
+const slotText = ['text-series-1', 'text-series-2', 'text-series-3', 'text-series-4', 'text-series-5', 'text-series-7', 'text-series-8']
+const kindFill = { other: 'bg-series-other', rest: 'bg-series-rest', free: 'bg-text/6' }
+
 function amount(metric: Metric, value: number): string {
   return metric === 'cpu' ? `${coresText(value)} cores` : formatBytes(value)
 }
 
-function sliceColor(slice: Slice, slots: Slots): string {
-  if (slice.kind === 'run') return `var(--series-${slots.get(slice.key)! + 1})`
-  return { other: 'var(--series-other)', rest: 'var(--series-rest)', free: 'var(--chrome)', run: '' }[slice.kind]
+function sliceFill(slice: Slice, slots: Slots): string {
+  return slice.kind === 'run' ? slotFill[slots.get(slice.key)!] : kindFill[slice.kind]
 }
 
 function MetricToggle({ metric, onChange }: { metric: Metric; onChange: (m: Metric) => void }) {
   return (
     <Tabs value={metric} onValueChange={(value) => onChange(value as Metric)}>
-      <TabsList look="segmented" aria-label="Resource" className="self-start">
+      <TabsList look="segmented" aria-label="Resource">
         {metrics.map((m) => <TabsTrigger key={m.id} value={m.id}>{m.label}</TabsTrigger>)}
       </TabsList>
     </Tabs>
@@ -65,108 +70,76 @@ export function Consumers({ stats }: { stats: SystemStats }) {
   const last = stats.samples.at(-1)
   const capacity = capacityOf(stats.host, last, metric)
   const { containers } = stats
-  // The slot map lives in a ref so a run keeps its color across polls and metric switches.
+  // The slot map lives in a ref so a run keeps its colour across polls and metric switches.
   const result = breakdown(containers, capacity, othersValue(stats.others, metric), metric, slotsRef.current, names.container)
   slotsRef.current = result.slots
   const selected = result.slices.find((s) => s.key === picked && (s.kind === 'run' || s.kind === 'other'))
-  const toggle = (slice: Slice) => {
-    if (slice.kind === 'run' || slice.kind === 'other') setPicked(selected?.key === slice.key ? '' : slice.key)
-  }
+  const toggle = (slice: Slice) => setPicked(selected?.key === slice.key ? '' : slice.key)
   const rows = ranked(containers, metric)
   const shown = selected ? rows.filter((c) => selected.containers.some((s) => containerKey(s) === containerKey(c))) : rows
   const used = capacity.capacity > 0 ? (capacity.used / capacity.capacity) * 100 : 0
+  const total = result.slices.reduce((sum, s) => sum + s.value, 0) || 1
 
   return (
-    <Section title="Resources by session">
-      <div className="flex min-w-0 flex-col gap-4 rounded-panel border border-seam p-3 sm:p-4">
-        <MetricToggle metric={metric} onChange={setMetric} />
-        <div className="grid min-w-0 grid-cols-1 gap-6 md:grid-cols-2">
-          <div className="flex min-w-0 flex-col gap-3">
-            <div className="relative">
-              <ChartContainer height={240}>
-                <PieChart>
-                  <Pie
-                    data={result.slices}
-                    dataKey="value"
-                    nameKey="label"
-                    innerRadius="64%"
-                    outerRadius="92%"
-                    startAngle={90}
-                    endAngle={-270}
-                    stroke="var(--canvas)"
-                    strokeWidth={1}
-                    isAnimationActive={false}
-                    onClick={(_, index) => toggle(result.slices[index]!)}
-                  >
-                    {result.slices.map((slice) => (
-                      <Cell
-                        key={slice.key}
-                        fill={sliceColor(slice, result.slots)}
-                        fillOpacity={selected && selected.key !== slice.key ? 0.3 : 1}
-                        cursor={slice.kind === 'run' || slice.kind === 'other' ? 'pointer' : 'default'}
-                      />
-                    ))}
-                  </Pie>
-                  <Tooltip content={<ChartTooltipContent formatValue={(v) => amount(metric, v)} />} />
-                </PieChart>
-              </ChartContainer>
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-                <p className="text-title tabular-nums">{percentText(used)} used</p>
-                <p className="text-ui-sm text-muted">
-                  {metric === 'cpu' ? `${coresText(capacity.used)} of ${stats.host.cpu_cores} cores` : `${formatBytes(capacity.used)} of ${formatBytes(capacity.capacity)}`}
-                </p>
-              </div>
-            </div>
-            <ul aria-label="Slices" className="flex min-w-0 flex-wrap justify-center gap-x-1 gap-y-0.5">
-              {result.slices.map((slice) => {
-                const content = (
-                  <>
-                    <span aria-hidden className="size-2.5 shrink-0 rounded-[3px] border border-seam" style={{ background: sliceColor(slice, result.slots) }} />
-                    <span className="min-w-0 max-w-48 truncate text-left">{slice.label}</span>
-                    <span className="shrink-0 text-muted tabular-nums">{amount(metric, slice.value)}</span>
-                  </>
-                )
-                const selectable = slice.kind === 'run' || slice.kind === 'other'
-                return (
-                  <li key={slice.key} className="min-w-0 max-w-full">
-                    {selectable ? (
-                      <Button
-                        variant="ghost"
-                        aria-pressed={selected?.key === slice.key}
-                        onClick={() => toggle(slice)}
-                        className={cn(
-                          'h-auto max-w-full min-w-0 justify-start gap-1.5 px-1.5 py-1 text-ui-sm font-normal text-text',
-                          selected?.key === slice.key && 'bg-selection',
-                        )}
-                      >
-                        {content}
-                      </Button>
-                    ) : (
-                      <div className="flex min-w-0 items-center gap-1.5 px-1.5 py-1 text-ui-sm">{content}</div>
-                    )}
-                  </li>
-                )
-              })}
-            </ul>
-          </div>
-          <div className="flex min-w-0 flex-col gap-2">
-            {selected && (
-              <p className="flex flex-wrap items-center gap-x-2 text-ui-sm text-muted">
-                <span>{selected.kind === 'other' ? `Showing ${selected.containers.length} ${selected.containers.length === 1 ? 'session' : 'sessions'} in ${selected.label}` : `Showing ${selected.label}`}</span>
-                <Button variant="link" onClick={() => setPicked('')}>Show all</Button>
-              </p>
-            )}
-            <Rows stats={stats} metric={metric} rows={shown} result={result} capacity={capacity.capacity} />
-            {!selected && containers.length > 0 && <EverythingElse rest={result.rest} stats={stats} metric={metric} />}
-            {metric === 'memory' && shown.some((c) => c.host_memory_bytes !== undefined) && (
-              <p className="px-1.5 text-ui-sm text-muted">
-                For a sandbox in a VM, "of host" is everything its VM holds of the host's memory, its own kernel and file cache included. The limit line and its bar are what runs inside the VM, and the limit caps only that.
-              </p>
-            )}
-          </div>
-        </div>
+    <Panel title="Resources by session" note="Right now" aside={<MetricToggle metric={metric} onChange={setMetric} />}>
+      <p className="flex flex-wrap items-baseline gap-x-2">
+        <span className="text-stat tabular-nums">{percentText(used)}</span>
+        <span className="text-ui text-muted">used</span>
+        <span className="text-ui-sm text-muted tabular-nums">
+          {metric === 'cpu' ? `${coresText(capacity.used)} of ${stats.host.cpu_cores} cores` : `${formatBytes(capacity.used)} of ${formatBytes(capacity.capacity)}`}
+        </span>
+      </p>
+      <div aria-hidden className="flex h-2 min-w-0 gap-0.5">
+        {result.slices.filter((s) => s.value > 0).map((slice) => (
+          <span
+            key={slice.key}
+            className={cn('h-full min-w-0.5 rounded-xs transition-opacity motion-reduce:transition-none', sliceFill(slice, result.slots), selected && selected.key !== slice.key && 'opacity-40')}
+            style={{ width: `${(slice.value / total) * 100}%` }}
+          />
+        ))}
       </div>
-    </Section>
+      <ul aria-label="Slices" className="-mx-1.5 flex min-w-0 flex-wrap gap-x-1 gap-y-0.5">
+        {result.slices.map((slice) => {
+          const content = (
+            <>
+              <Swatch fill={sliceFill(slice, result.slots)} />
+              <span className="max-w-48 min-w-0 truncate text-left">{slice.label}</span>
+              <span className="shrink-0 text-muted tabular-nums">{amount(metric, slice.value)}</span>
+            </>
+          )
+          return (
+            <li key={slice.key} className="max-w-full min-w-0">
+              {slice.kind === 'run' || slice.kind === 'other' ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-pressed={selected?.key === slice.key}
+                  onClick={() => toggle(slice)}
+                  className={cn('max-w-full min-w-0 justify-start gap-1.5 px-1.5 font-normal text-text', selected?.key === slice.key && 'bg-selection')}
+                >
+                  {content}
+                </Button>
+              ) : (
+                <div className="flex h-7 min-w-0 items-center gap-1.5 px-1.5 text-ui-sm">{content}</div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {selected && (
+        <p className="flex flex-wrap items-center gap-x-2 text-ui-sm text-muted">
+          <span>{selected.kind === 'other' ? `Showing ${selected.containers.length} ${selected.containers.length === 1 ? 'session' : 'sessions'} in ${selected.label}` : `Showing ${selected.label}`}</span>
+          <Button variant="quiet" size="sm" onClick={() => setPicked('')}>Show all</Button>
+        </p>
+      )}
+      <Rows stats={stats} metric={metric} rows={shown} result={result} capacity={capacity.capacity} />
+      {!selected && containers.length > 0 && <EverythingElse rest={result.rest} stats={stats} metric={metric} />}
+      {metric === 'memory' && shown.some((c) => c.host_memory_bytes !== undefined) && (
+        <p className="max-w-145 text-ui-sm text-muted">
+          For a sandbox in a VM, "of host" is everything its VM holds of the host's memory, its own kernel and file cache included. The limit line and its bar are what runs inside the VM, and the limit caps only that.
+        </p>
+      )}
+    </Panel>
   )
 }
 
@@ -181,79 +154,82 @@ function Rows({ stats, metric, rows, result, capacity }: { stats: SystemStats; m
   if (stats.containersAt === 0) return <p className="text-ui text-muted">Measuring sandboxes…</p>
   if (stats.containers.length === 0) return <p className="text-ui text-muted">No sandboxes are running.</p>
   return (
-    <>
-      {stats.containersError && <p className="whitespace-pre-wrap break-words text-ui-sm text-state-failed">{stats.containersError}</p>}
-      <ul aria-label="Sandboxes by usage" className="flex min-w-0 flex-col divide-y divide-seam">
+    <div className="flex min-w-0 flex-col gap-2">
+      {stats.containersError && <p className="text-ui-sm whitespace-pre-wrap break-words text-state-failed">{stats.containersError}</p>}
+      <ul aria-label="Sandboxes by usage" className="-mx-2.5 flex min-w-0 flex-col">
         {rows.map((c) => {
           const key = containerKey(c)
           const slot = result.slots.get(key)
-          const color = slot !== undefined && !result.folded.has(key) ? `var(--series-${slot + 1})` : 'var(--series-other)'
+          const own = slot !== undefined && !result.folded.has(key)
           const run = c.owner_kind === 'member' ? undefined : names.runs[c.owner_id]
           const present = run ? presentRun(run, ctx) : undefined
           const value = metricValue(c, metric)
           const limit = metricLimit(c, metric)
           const share = limitShare(c, metric)
-          const level = limitLevel(share)
+          const near = nearLimit(share)
           const inVM = metric === 'memory' && c.host_memory_bytes !== undefined
           const history = stats.history.get(key)?.[metric] ?? []
           const hostShare = capacity > 0 ? percentText((value / capacity) * 100) : ''
           const sub = c.owner_kind === 'member' ? 'Environment sandbox' : names.member(c.member_id)
           // The Environment page opens only the viewer's own environment.
           const open = c.owner_kind !== 'member' ? () => navigate('run', { runId: c.owner_id }) : c.owner_id === selfID ? () => navigate('environment') : undefined
-          const rowClass = 'flex h-auto w-full min-w-0 items-center justify-start gap-3 whitespace-normal px-1.5 py-2 text-left font-normal text-text'
+          const throttled = metric === 'cpu' && (c.cpu_throttled_percent ?? 0) > throttledAbove
           const content = (
-              <>
-                <span aria-hidden className="size-2.5 shrink-0 rounded-[3px]" style={{ background: color }} />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-ui font-medium text-text">{names.container(c)}</span>
-                  <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
-                    <span className="truncate">{sub}</span>
-                    {(present || c.status) && (
-                      <>
-                        <span aria-hidden>·</span>
-                        {present && <StatusMark tone={stateTone[present.state]} mark={stateMark[present.state]} />}
-                        <span className="truncate">{present ? stateLabel[present.state] : c.status}</span>
-                      </>
-                    )}
-                  </span>
-                </span>
-                <Sparkline points={history} max={limit > 0 && !inVM ? limit : undefined} color={color} className="hidden h-6 w-16 shrink-0 sm:block" />
-                <span className="flex w-36 shrink-0 flex-col items-end gap-1 text-ui-sm">
-                  <span className="text-text tabular-nums">
-                    {metric === 'cpu' && c.cpu_cores === undefined
-                      ? 'Measuring…'
-                      : metric === 'cpu'
-                        ? `${coresText(value)} cores · ${hostShare} of host`
-                        : limit > 0 && !inVM
-                          ? `${formatBytes(value)} of ${formatBytes(limit)} limit`
-                          : `${formatBytes(value)} · ${hostShare} of host`}
-                  </span>
-                  {inVM && limit > 0 && (
-                    <span className={cn('tabular-nums', !level && 'text-muted')}>{formatBytes(c.memory_bytes)} of {formatBytes(limit)} limit</span>
-                  )}
-                  {share !== undefined && (
-                    <span aria-hidden className="block h-1 w-full overflow-hidden rounded-full bg-chrome">
-                      <span
-                        className={cn('block h-full', level === 'critical' ? 'bg-state-failed' : level === 'near' ? 'bg-state-needs-you' : 'bg-icon-faint')}
-                        style={{ width: `${Math.min(100, share * 100)}%` }}
-                      />
-                    </span>
-                  )}
-                  {level && <span className={level === 'critical' ? 'text-state-failed' : 'text-state-needs-you'}>near limit</span>}
-                  {metric === 'cpu' && (c.cpu_throttled_percent ?? 0) > throttledAbove && (
-                    <span className="text-muted">throttled {Math.round(c.cpu_throttled_percent!)}%</span>
+            <>
+              <Swatch fill={own ? slotFill[slot] : 'bg-series-other'} />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-ui text-text">{names.container(c)}</span>
+                <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
+                  {sub && <span className="truncate">{sub}</span>}
+                  {(present || c.status) && (
+                    <>
+                      {sub && <span aria-hidden className="text-icon-faint">/</span>}
+                      {present && <StatusMark tone={stateTone[present.state]} mark={stateMark[present.state]} size={12} />}
+                      <span className="truncate">{present ? stateLabel[present.state] : c.status}</span>
+                    </>
                   )}
                 </span>
-              </>
+              </span>
+              <Sparkline points={history} max={limit > 0 && !inVM ? limit : undefined} className={cn('hidden h-6 w-16 shrink-0 @min-[40rem]/insights:block', own ? slotText[slot] : 'text-series-other')} />
+              <span className="flex w-full shrink-0 flex-col items-end gap-1 text-ui-sm @min-[40rem]/insights:w-44">
+                <span className="text-text tabular-nums">
+                  {metric === 'cpu' && c.cpu_cores === undefined
+                    ? 'Measuring…'
+                    : metric === 'cpu'
+                      ? `${coresText(value)} cores / ${hostShare} of host`
+                      : limit > 0 && !inVM
+                        ? `${formatBytes(value)} of ${formatBytes(limit)} limit`
+                        : `${formatBytes(value)} / ${hostShare} of host`}
+                </span>
+                {inVM && limit > 0 && (
+                  <span className={cn('tabular-nums', near ? 'text-state-warning' : 'text-muted')}>{formatBytes(c.memory_bytes)} of {formatBytes(limit)} limit</span>
+                )}
+                {share !== undefined && (
+                  <ProgressBar value={share * 100} className="w-full" fillClassName={cn('transition-none', near ? 'bg-state-warning' : 'bg-icon-faint')} />
+                )}
+                {(near || throttled) && (
+                  <span className="flex flex-wrap justify-end gap-1">
+                    {near && <Badge tone="warning">Near limit</Badge>}
+                    {throttled && <Badge>Throttled {Math.round(c.cpu_throttled_percent!)}%</Badge>}
+                  </span>
+                )}
+              </span>
+              {open && <ChevronRight aria-hidden className="absolute top-1/2 right-2.5 size-3.5 -translate-y-1/2 text-icon-faint" />}
+            </>
           )
+          const rowClass = 'relative flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-control py-2 pr-8 pl-2.5 text-left @min-[40rem]/insights:flex-nowrap'
           return (
-            <li key={key}>
-              {open ? <Button variant="ghost" onClick={open} className={rowClass}>{content}</Button> : <div className={cn(rowClass, 'text-ui')}>{content}</div>}
+            <li key={key} className="border-b border-seam last:border-b-0">
+              {open ? (
+                <Button variant="ghost" onClick={open} className={cn(rowClass, focusRingInset, 'h-auto justify-start font-normal whitespace-normal text-text coarse:h-auto')}>{content}</Button>
+              ) : (
+                <div className={rowClass}>{content}</div>
+              )}
             </li>
           )
         })}
       </ul>
-    </>
+    </div>
   )
 }
 
@@ -261,21 +237,21 @@ function EverythingElse({ rest, stats, metric }: { rest: number; stats: SystemSt
   const others = othersValue(stats.others, metric)
   const host = Math.max(0, rest - others)
   return (
-    <div className="mt-1 flex min-w-0 flex-col gap-0.5 border-t border-seam px-1.5 pt-2 text-ui-sm text-muted">
-      <p className="flex justify-between gap-2 font-medium text-text">
-        <span>Everything else</span>
-        <span className="tabular-nums">{amount(metric, rest)}</span>
-      </p>
+    <dl className="flex min-w-0 flex-col gap-1 border-t border-seam pt-3 text-ui-sm text-muted">
+      <div className="flex justify-between gap-2 font-medium text-text">
+        <dt className="flex items-center gap-2"><Swatch fill={kindFill.rest} />Everything else</dt>
+        <dd className="tabular-nums">{amount(metric, rest)}</dd>
+      </div>
       {stats.others && (
-        <p className="flex justify-between gap-2">
-          <span>Other sandboxes ({stats.others.containers})</span>
-          <span className="tabular-nums">{amount(metric, others)}</span>
-        </p>
+        <div className="flex justify-between gap-2 pl-4">
+          <dt>Other sandboxes ({stats.others.containers})</dt>
+          <dd className="tabular-nums">{amount(metric, others)}</dd>
+        </div>
       )}
-      <p className="flex justify-between gap-2">
-        <span>Cloudfield server, Docker and host processes</span>
-        <span className="tabular-nums">{amount(metric, host)}</span>
-      </p>
-    </div>
+      <div className="flex justify-between gap-2 pl-4">
+        <dt>Cloudfield server, Docker and host processes</dt>
+        <dd className="tabular-nums">{amount(metric, host)}</dd>
+      </div>
+    </dl>
   )
 }

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { onTestFinished } from 'vitest'
 import { Bot } from '@/components/icons'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -7,7 +7,6 @@ import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { PageBody } from '@/components/ui/page-body'
 import { PaneHeader } from '@/components/ui/pane-header'
 import { StatTile } from '@/components/ui/stat-tile'
-import { useTween } from '@/lib/use-tween'
 
 describe('PageBody', () => {
   it('centres one column at the named width and fades in', () => {
@@ -62,9 +61,9 @@ describe('StatTile', () => {
     expect(screen.getByTestId('spark').parentElement!.getAttribute('class')).toContain('mt-auto')
   })
 
-  it('reads as a group, and compact for a line of words', () => {
-    render(<StatTile role="group" label="Pressure" value="CPU 3%" compact />)
-    expect(screen.getByRole('group', { name: 'Pressure' }).querySelector('p')!.getAttribute('class')).toContain('text-prose')
+  it('reads as a group, and sets a figure near its limit in the warning colour', () => {
+    render(<StatTile role="group" label="Memory" value="83%" warning />)
+    expect(screen.getByRole('group', { name: 'Memory' }).querySelector('p')!.getAttribute('class')).toContain('text-state-warning')
   })
 })
 
@@ -83,65 +82,6 @@ describe('EmptyState', () => {
     expect(document.querySelector('[data-slot="empty-state"]')!.className).not.toContain('rounded-card')
     render(<EmptyState framed title="Framed" />)
     expect(document.querySelectorAll('[data-slot="empty-state"]')[1].className).toContain('rounded-card')
-  })
-})
-
-describe('useTween', () => {
-  const frames: FrameRequestCallback[] = []
-
-  beforeEach(() => {
-    document.documentElement.style.setProperty('--duration-glide', '300ms')
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback))
-    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
-    vi.spyOn(performance, 'now').mockReturnValue(0)
-  })
-
-  afterEach(() => {
-    frames.length = 0
-    document.documentElement.style.removeProperty('--duration-glide')
-    vi.restoreAllMocks()
-  })
-
-  it('shows the first target at once, then glides to the next and lands on it', () => {
-    const { result, rerender } = renderHook(({ value }) => useTween(value), { initialProps: { value: 10 as number | undefined } })
-    expect(result.current).toBe(10)
-    expect(frames).toHaveLength(0)
-
-    rerender({ value: 20 })
-    expect(frames).toHaveLength(1)
-    act(() => frames.shift()!(150))
-    expect(result.current).toBeGreaterThan(10)
-    expect(result.current).toBeLessThan(20)
-    act(() => frames.shift()!(300))
-    expect(result.current).toBe(20)
-    expect(frames).toHaveLength(0)
-  })
-
-  it('shows the first value at once when it arrives after mount', () => {
-    const { result, rerender } = renderHook(({ value }) => useTween(value), { initialProps: { value: undefined as number | undefined } })
-    expect(result.current).toBeUndefined()
-    rerender({ value: 42 })
-    expect(result.current).toBe(42)
-    expect(frames).toHaveLength(0)
-  })
-
-  it('treats a reading that is not finite as none and recovers on the next valid one', () => {
-    const { result, rerender } = renderHook(({ value }) => useTween(value), { initialProps: { value: 10 as number | undefined } })
-    rerender({ value: Infinity })
-    expect(result.current).toBeUndefined()
-    rerender({ value: 30 })
-    expect(result.current).toBe(30)
-    expect(frames).toHaveLength(0)
-  })
-
-  it('snaps under reduced motion', () => {
-    vi.spyOn(window, 'matchMedia').mockImplementation(
-      (query: string) => ({ matches: query.includes('prefers-reduced-motion'), addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList,
-    )
-    const { result, rerender } = renderHook(({ value }) => useTween(value), { initialProps: { value: 10 } })
-    rerender({ value: 20 })
-    expect(result.current).toBe(20)
-    expect(frames).toHaveLength(0)
   })
 })
 

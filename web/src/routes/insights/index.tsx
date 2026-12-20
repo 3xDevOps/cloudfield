@@ -1,21 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { useShallow } from 'zustand/react/shallow'
+import { ChartColumn, Server } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { PageBody } from '@/components/ui/page-body'
+import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { StatusMark } from '@/components/ui/status-dot'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ViewHeader } from '@/components/view-header'
 import { api, ApiError, type Api } from '@/lib/api'
-import { useIsMobile } from '@/lib/breakpoints'
 import { message } from '@/lib/format'
 import { useConnectionProblem } from '@/components/shell/connection'
 import type { InsightsParams, InsightsResult } from '@/lib/types'
+import { cn, focusRingInset } from '@/lib/utils'
 import { agentDisplayNames, useAgentList } from '@/routes/agents/use-agents'
 import { Heatmap } from '@/routes/insights/heatmap'
 import { SystemTab } from '@/routes/insights/system'
 import { hasOutcomes, plural, rfc3339, weekRange, type SectionLoad } from '@/routes/insights/model'
-import { Breakdown, FinishedList, Section, StatsSection, Time, Usage } from '@/routes/insights/sections'
+import { Breakdown, FinishedList, Panel, StatsSection, Time, Usage } from '@/routes/insights/sections'
+import { ranges, type RangeID } from '@/routes/insights/system/model'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
@@ -28,7 +31,7 @@ function WorkspaceSelect({ workspace, onWorkspace }: { workspace: string; onWork
   if (workspaces.length < 2) return null
   return (
     <Select value={workspace || all} onValueChange={(value) => onWorkspace(value === all ? '' : value)}>
-      <SelectTrigger aria-label="Workspace" className="w-40 max-w-full">
+      <SelectTrigger aria-label="Workspace" className="h-7 w-40 max-w-full max-md:w-32">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -36,6 +39,14 @@ function WorkspaceSelect({ workspace, onWorkspace }: { workspace: string; onWork
         {workspaces.map((w) => <SelectItem key={w.id} value={w.id}>{w.name}</SelectItem>)}
       </SelectContent>
     </Select>
+  )
+}
+
+function RangePicker({ range, onChange }: { range: RangeID; onChange: (range: RangeID) => void }) {
+  return (
+    <RadioPills value={range} onValueChange={(value) => onChange(value as RangeID)} aria-label="Time range">
+      {ranges.map((r) => <RadioPillsItem key={r.id} value={r.id}>{r.id}</RadioPillsItem>)}
+    </RadioPills>
   )
 }
 
@@ -127,7 +138,6 @@ export function InsightsRoute({ client = api }: RouteProps & { client?: Api }) {
   const connection = useStore((s) => s.connection)
   const activeWorkspace = useStore((s) => s.activeWorkspace)
   const workspaceNames = useStore(useShallow((s) => Object.fromEntries(Object.values(s.workspaces).map((w) => [w.id, w.name]))))
-  const mobile = useIsMobile()
   const { agents } = useAgentList(client)
   const agentNames = useMemo(() => agentDisplayNames(agents), [agents])
   const [picked, setWorkspace] = useState<string | null>(null)
@@ -153,39 +163,44 @@ export function InsightsRoute({ client = api }: RouteProps & { client?: Api }) {
   mineReread.current = () => void mine.reread()
   teamReread.current = () => void team.reread()
   const waiting = mine.load.kind === 'loading' && connection !== 'live'
-  const controls = tab === 'activity' ? <WorkspaceSelect workspace={workspace} onWorkspace={setWorkspace} /> : null
-
+  const [range, setRange] = useState<RangeID>('15m')
   return (
-    <div className="flex h-full min-w-0 flex-col">
-      <ViewHeader title="Insights" actions={mobile ? undefined : controls} />
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <Tabs value={tab} onValueChange={(value) => navigate('insights', value === 'system' ? { tab: 'system' } : {})}>
-          <PageBody width="xl" className="gap-6">
-            <TabsList aria-label="Insights view">
-              <TabsTrigger value="activity">Activity</TabsTrigger>
-              <TabsTrigger value="system">System</TabsTrigger>
+    <Tabs value={tab} onValueChange={(value) => navigate('insights', value === 'system' ? { tab: 'system' } : {})} asChild>
+      <div className="flex h-full min-w-0 flex-col">
+        <ViewHeader
+          title="Insights"
+          titleAdornment={
+            <TabsList look="segmented" aria-label="Insights view">
+              <TabsTrigger value="activity"><ChartColumn /><span className="max-md:sr-only">Activity</span></TabsTrigger>
+              <TabsTrigger value="system"><Server /><span className="max-md:sr-only">System</span></TabsTrigger>
             </TabsList>
+          }
+          actions={tab === 'activity' ? <WorkspaceSelect workspace={workspace} onWorkspace={setWorkspace} /> : <RangePicker range={range} onChange={setRange} />}
+        />
+        <div className={cn(focusRingInset, 'min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]')}>
+          <div className="@container/insights mx-auto flex w-full max-w-280 min-w-0 flex-col gap-8 px-4 pt-6 pb-12 sm:px-6 md:pt-12">
+            <p aria-hidden className="text-page-title text-text max-md:hidden">Insights</p>
             <TabsContent value="activity" className="flex min-w-0 flex-col gap-8">
-              {mobile && controls && <div role="toolbar" aria-label="Insights actions" className="flex flex-wrap items-center gap-2">{controls}</div>}
-              {waiting && (
-                <Callout tone="neutral" role="status">{problem ?? 'Connecting'}. Insights load once the server connection is live.</Callout>
-              )}
-              {timeZone === '' && mine.load.kind === 'ready' && (
-                <p className="text-ui-sm text-muted">This browser reports no time zone, so days are counted in UTC.</p>
-              )}
-              {mine.load.kind === 'ready' && mine.load.result.needs_you > 0 && (
-                <p className="text-ui">
-                  <Button variant="link" onClick={() => navigate('board')}>
+              <div className="flex min-w-0 flex-col gap-3 empty:hidden">
+                {waiting && (
+                  <Callout tone="neutral" role="status">{problem ?? 'Connecting'}. Insights load once the server connection is live.</Callout>
+                )}
+                {mine.load.kind === 'unsupported' && (
+                  <Callout tone="neutral" role="status">This server does not report insights. Update the server to see them.</Callout>
+                )}
+                {mine.load.kind === 'ready' && mine.rereadError && (
+                  <Callout tone="warning" role="status">A pull request changed state, but reading Insights again failed: {mine.rereadError}</Callout>
+                )}
+                {timeZone === '' && mine.load.kind === 'ready' && (
+                  <p className="text-ui-sm text-muted">This browser reports no time zone, so days are counted in UTC.</p>
+                )}
+                {mine.load.kind === 'ready' && mine.load.result.needs_you > 0 && (
+                  <Button variant="secondary" size="sm" className="self-start" onClick={() => navigate('board')}>
+                    <StatusMark tone="needs-you" size={12} />
                     {plural(mine.load.result.needs_you, 'session')} {mine.load.result.needs_you === 1 ? 'needs' : 'need'} you
                   </Button>
-                </p>
-              )}
-              {mine.load.kind === 'ready' && mine.rereadError && (
-                <p className="text-ui-sm text-muted">A pull request changed state, but reading Insights again failed: {mine.rereadError}</p>
-              )}
-              {mine.load.kind === 'unsupported' && (
-                <Callout tone="neutral" role="status">This server does not report insights. Update the server to see them.</Callout>
-              )}
+                )}
+              </div>
               {mine.load.kind !== 'unsupported' && <>
               <StatsSection title="My statistics" load={waiting ? { kind: 'loading' } : mine.load} onRetry={() => void mine.read()} team={false} agentNames={agentNames} />
               <StatsSection title="Team statistics" load={waiting ? { kind: 'loading' } : team.load} onRetry={() => void team.read()} team agentNames={agentNames} />
@@ -200,12 +215,12 @@ export function InsightsRoute({ client = api }: RouteProps & { client?: Api }) {
               )}
             </TabsContent>
             <TabsContent value="system">
-              <SystemTab client={client} />
+              <SystemTab client={client} range={range} />
             </TabsContent>
-          </PageBody>
-        </Tabs>
+          </div>
+        </div>
       </div>
-    </div>
+    </Tabs>
   )
 }
 
@@ -220,19 +235,22 @@ function Details({
   agentNames: Record<string, string>
   prErrors: Record<string, string>
 }) {
+  const heatmap = result.heatmap.some((d) => d.runs > 0)
   return (
-    <>
+    <div className="flex min-w-0 flex-col gap-4">
       <p className="text-ui-sm text-muted">The sections below cover only your sessions in the last 7 days.</p>
       <FinishedList runs={result.recent} workspaceOf={workspaceOf} agentNames={agentNames} prErrors={prErrors} />
-      {result.heatmap.some((d) => d.runs > 0) && (
-        <Section title="Last 26 weeks">
-          <Heatmap days={result.heatmap} />
-        </Section>
-      )}
+      <div className={cn('grid min-w-0 grid-cols-1 gap-4', heatmap && '@min-[64rem]/insights:grid-cols-[auto_minmax(0,1fr)]')}>
+        {heatmap && (
+          <Panel title="Last 26 weeks">
+            <Heatmap days={result.heatmap} />
+          </Panel>
+        )}
+        <Time result={result} />
+      </div>
       <Breakdown result={result} agentNames={agentNames} />
-      <Time result={result} />
       <Usage result={result} />
-    </>
+    </div>
   )
 }
 

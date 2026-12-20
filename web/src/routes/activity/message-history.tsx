@@ -5,10 +5,10 @@ import { MessageRow } from '@/components/messages/message-row'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { EmptyState } from '@/components/ui/empty-state'
-import { SearchField } from '@/components/ui/input'
 import type { Api } from '@/lib/api'
 import { useDelayed } from '@/lib/hooks'
 import type { RunMessage } from '@/lib/types'
+import { cn, focusRingInset } from '@/lib/utils'
 import { MessageSkeleton } from '@/routes/activity/feed-skeleton'
 import { VirtualList } from '@/routes/activity/virtual-list'
 import { useStore } from '@/store'
@@ -38,36 +38,40 @@ function matches(message: RunMessage, filters: MessageFilters, query: string): b
   return [message.body, message.summary, message.outcome, message.next_action].some((text) => text?.toLowerCase().includes(query))
 }
 
-export function MessageHistory({
-  client,
-  workspaceID,
-  filters,
-  onThread,
-}: {
-  client: Api
-  workspaceID: string
-  filters: MessageFilters
-  onThread: (thread: string) => void
-}) {
+export function useMessageResults(workspaceID: string, filters: MessageFilters, query: string) {
   const scope = useMemo(() => messageScope(workspaceID, filters), [workspaceID, filters])
   const key = messageScopeKey(scope)
   const messages = useStore(useShallow((s) => scopeMessages(s, scope)))
-  const loaded = useStore((s) => Boolean(s.messageLists[key]))
   const more = useStore((s) => Boolean(s.messageLists[key]?.nextBefore))
-  const error = useStore((s) => s.messageErrors[key])
-  const waiting = useDelayed(!loaded && !error)
-  const [query, setQuery] = useState('')
-  const [reading, setReading] = useState(false)
-  const scroller = useRef<HTMLDivElement>(null)
-
-  useMessageList(useStore, client, { kind: 'workspace', workspaceID })
-  useMessageList(useStore, client, scope)
-
   const needle = query.trim().toLowerCase()
   const shown = useMemo(
     () => messages.filter((message) => matches(message, filters, needle)).reverse(),
     [messages, filters, needle],
   )
+  return { scope, key, messages, shown, more, searching: needle !== '' }
+}
+
+export function MessageHistory({
+  client,
+  workspaceID,
+  results: { scope, key, messages, shown, more, searching },
+  thread,
+  onThread,
+}: {
+  client: Api
+  workspaceID: string
+  results: ReturnType<typeof useMessageResults>
+  thread: string
+  onThread: (thread: string) => void
+}) {
+  const loaded = useStore((s) => Boolean(s.messageLists[key]))
+  const error = useStore((s) => s.messageErrors[key])
+  const waiting = useDelayed(!loaded && !error)
+  const [reading, setReading] = useState(false)
+  const scroller = useRef<HTMLDivElement>(null)
+
+  useMessageList(useStore, client, { kind: 'workspace', workspaceID })
+  useMessageList(useStore, client, scope)
 
   const showAll = async () => {
     setReading(true)
@@ -80,39 +84,29 @@ export function MessageHistory({
 
   return (
     <>
-      <div className="flex shrink-0 items-center gap-2 border-b border-seam px-4 py-2">
-        <SearchField
-          aria-label="Search agent messages"
-          placeholder="Search messages"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          className="flex-1"
-        />
-        <span className="shrink-0 text-ui-sm text-muted tabular-nums">
-          {shown.length} of {messages.length}{more ? '+' : ''}
-        </span>
-      </div>
-      {error && <Callout tone="failed" role="alert" className="m-3">{error}</Callout>}
-      <div ref={scroller} role="region" aria-label="Agent messages" className="min-h-0 flex-1 overflow-y-auto">
-        {waiting && <MessageSkeleton label="Loading agent messages" />}
-        {loaded && shown.length === 0 && !error && (
-          <EmptyState icon={<MessageSquare />} title={messages.length === 0 ? 'No agent messages yet' : 'No messages match'}>
-            {messages.length === 0
-              ? 'Sessions message each other here: questions, replies and reports.'
-              : 'Change the search or the filters.'}
-          </EmptyState>
-        )}
-        <VirtualList data={shown} scrollRef={scroller}>
-          {(message) => <MessageRow key={message.id} message={message} onThread={filters.thread ? undefined : onThread} />}
-        </VirtualList>
-        {more && (
-          <div className="flex flex-col items-start gap-2 px-4 py-3">
-            {needle && <p className="text-ui-sm text-muted">The search covers the messages loaded so far.</p>}
-            <Button variant="secondary" size="sm" disabled={reading} onClick={() => void showAll()}>
-              {reading ? 'Loading…' : 'Show all'}
-            </Button>
-          </div>
-        )}
+      {error && <div className="mx-auto w-full max-w-200 shrink-0 px-4 pb-3 sm:px-6"><Callout tone="failed" role="alert">{error}</Callout></div>}
+      <div ref={scroller} role="region" aria-label="Agent messages" className={cn(focusRingInset, 'min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]')}>
+        <div className="mx-auto w-full max-w-200 min-w-0 px-1 pb-8 sm:px-3">
+          {waiting && <MessageSkeleton label="Loading agent messages" />}
+          {loaded && shown.length === 0 && !error && (
+            <EmptyState icon={<MessageSquare />} title={messages.length === 0 ? 'No agent messages yet' : 'No messages match'}>
+              {messages.length === 0
+                ? 'Sessions message each other here: questions, replies and reports.'
+                : 'Change the search or the filters.'}
+            </EmptyState>
+          )}
+          <VirtualList data={shown} scrollRef={scroller}>
+            {(message) => <MessageRow key={message.id} message={message} onThread={thread ? undefined : onThread} />}
+          </VirtualList>
+          {more && (
+            <div className="flex flex-col items-start gap-2 px-3 py-3">
+              {searching && <p className="text-ui-sm text-muted">The search covers the messages loaded so far.</p>}
+              <Button variant="secondary" size="sm" disabled={reading} onClick={() => void showAll()}>
+                {reading ? 'Loading…' : 'Show all'}
+              </Button>
+            </div>
+          )}
+        </div>
       </div>
     </>
   )
