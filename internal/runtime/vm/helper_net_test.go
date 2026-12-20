@@ -122,7 +122,20 @@ func TestAForgottenHelpersAddressIsNotGivenToTheNext(t *testing.T) {
 	}
 	next, err := rt.HelperAddress(ctx, "run-a", "run-d")
 	if err != nil || !next.IsValid() || next == first {
-		t.Errorf("the next helper got %s, %v; want another address than %s", next, err, first)
+		t.Fatalf("the next helper got %s, %v; want another address than %s", next, err, first)
+	}
+	// The route of a VM that stopped went with its tap: nothing is left to
+	// remove, and the address is freed all the same.
+	if err = h.engine.stop(ctx, "run-a", 0); err != nil {
+		t.Fatal(err)
+	}
+	*calls = nil
+	rt.ForgetHelper(HelperID("run-a", guest.HelperRef{Run: "run-d", Incarnation: "life"}))
+	if slices.ContainsFunc(*calls, func(call string) bool { return strings.HasPrefix(call, "ip route del") }) {
+		t.Errorf("forgetting the helper of a stopped VM ran %v, want no route removed", *calls)
+	}
+	if got, keyErr := h.engine.egressKey(next); !errors.Is(keyErr, runtime.ErrNotFound) {
+		t.Errorf("the address of a helper forgotten while its VM is stopped names %q, %v; want nobody", got, keyErr)
 	}
 }
 

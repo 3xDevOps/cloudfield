@@ -2,12 +2,14 @@ package vm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/netip"
 	"slices"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // helperSubnet holds one address per helper beside a session with egress
@@ -60,9 +62,13 @@ func (e *engine) allocateHelperAddr(rec *record, run string) (netip.Addr, error)
 	highest := helperSubnet.Addr()
 	for _, key := range keys {
 		other, loadErr := e.load(key)
-		if loadErr != nil {
-			// egressKey passes over it too, so its addresses name nobody.
+		if errors.Is(loadErr, runtime.ErrNotFound) || errors.Is(loadErr, errRecordRefused) {
+			// A VM removed meanwhile holds none, and a record this server
+			// refuses names nobody to egressKey either.
 			continue
+		}
+		if loadErr != nil {
+			return netip.Addr{}, fmt.Errorf("vm runtime: read the helper addresses of VM %s: %w", key, loadErr)
 		}
 		for _, addr := range other.HelperAddr {
 			used[addr] = true
@@ -118,8 +124,7 @@ func (e *engine) routeHelpers(ctx context.Context, rec *record) error {
 }
 
 // forgetHelperAddr frees the address of the helper at place and removes
-// its route, which fails for a VM that does not run: that route went with
-// its tap.
+// its route. The route of a VM that does not run went with its tap.
 func (e *engine) forgetHelperAddr(ctx context.Context, place execPlace) error {
 	unlock, err := e.lockCtx(ctx, place.key)
 	if err != nil {
@@ -137,6 +142,9 @@ func (e *engine) forgetHelperAddr(ctx context.Context, place execPlace) error {
 	delete(rec.HelperAddr, place.helper.Run)
 	if err = e.store(rec); err != nil {
 		return err
+	}
+	if up, runErr := e.running(ctx, place.key); runErr != nil || !up {
+		return runErr
 	}
 	return e.run(ctx, "ip", "route", "del", netip.PrefixFrom(addr, 32).String(), "dev", tapName(rec.Net, rec.Egress))
 }

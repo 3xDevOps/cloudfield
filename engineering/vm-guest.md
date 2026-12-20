@@ -2260,8 +2260,10 @@ count as the session's, and the host routes an address nothing sends
 under. That covers a VM booted before the server's update, also once it
 wakes from a save, until its next cold boot. A helper started before the
 update keeps the VM's address for its life, across a cold boot too. A
-server older than the field names no address: a guest that holds one for
-the helper refuses that repeat.
+server rolled back to a release older than the field names no address,
+so a guest that holds one for a helper refuses a repeated `StartHelper`
+for it, and such a server routes no address after the VM's next boot or
+wake: end the helpers before a rollback.
 
 ### Trees
 
