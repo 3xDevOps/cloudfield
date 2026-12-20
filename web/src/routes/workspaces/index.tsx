@@ -20,7 +20,8 @@ import { isAdminRole } from '@/lib/permissions'
 import { sameIdentity, useStore } from '@/store'
 import { useCapability, useIsAdmin, useIsSuperAdmin, useSelfRole, useWorkspaceAccessServer } from '@/store/hooks'
 
-const columns = 'md:grid md:grid-cols-[minmax(220px,1fr)_168px_auto] md:items-center md:gap-x-4'
+// The head and every row share the card's columns, so Budget lines up however wide a row's buttons are.
+const columns = 'md:col-span-3 md:grid md:grid-cols-subgrid md:items-center md:gap-x-4'
 
 function Budget({ report }: { report?: BudgetReport }) {
   if (!report?.budget) return <span className="text-icon-faint">No budget</span>
@@ -140,19 +141,19 @@ export function WorkspacesRoute({ client = api }: RouteProps & { client?: Api })
               {error}
             </Callout>
           )}
-          <section aria-label="Workspaces" className="flex min-w-0 flex-col overflow-hidden rounded-card bg-canvas shadow-card">
+          <section aria-label="Workspaces" className="flex min-w-0 flex-col overflow-hidden rounded-card bg-canvas shadow-card md:grid md:grid-cols-[minmax(220px,1fr)_168px_auto] md:gap-x-4">
             <div className={cn(columns, 'flex h-9 items-center border-b border-seam pr-2.5 pl-3.5 text-ui-sm text-icon-faint')}>
               <h2 className="text-ui-sm font-normal">{loaded ? `${workspaces.length} ${workspaces.length === 1 ? 'workspace' : 'workspaces'}` : 'Workspaces'}</h2>
               <span className="max-md:hidden">Budget</span>
             </div>
             {loading && (
-              <div role="status" aria-label="Loading workspaces" className="flex flex-col gap-1 p-2">
+              <div role="status" aria-label="Loading workspaces" className="flex flex-col gap-1 p-2 md:col-span-3">
                 {[0, 1, 2].map((row) => <Skeleton key={row} className="h-11" />)}
               </div>
             )}
-            {empty && <p className="px-3.5 py-6 text-center text-ui text-muted">{canAdd ? 'No workspaces yet. Add the first one above.' : 'No workspaces yet. An admin adds the first one.'}</p>}
+            {empty && <p className="px-3.5 py-6 text-center text-ui text-muted md:col-span-3">{canAdd ? 'No workspaces yet. Add the first one above.' : 'No workspaces yet. An admin adds the first one.'}</p>}
             {loaded && workspaces.length > 0 && (
-              <ul aria-label="Workspace list" className="flex min-w-0 flex-col py-1">
+              <ul aria-label="Workspace list" className={cn(columns, 'flex min-w-0 flex-col py-1')}>
                 {workspaces.map((workspace) => (
                   <li key={workspace.id} className={cn(columns, focusRingInset, 'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 py-2.5 pr-2.5 pl-3.5 transition-colors hover:bg-hover motion-reduce:transition-none md:min-h-13.5 md:py-1.5')}>
                     <span className="flex min-w-0 flex-[1_1_14rem] items-center gap-3">
