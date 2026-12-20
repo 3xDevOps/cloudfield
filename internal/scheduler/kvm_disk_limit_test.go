@@ -53,7 +53,7 @@ func TestKVMDiskLimitFailsWritesAndKeepsTheSession(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		code, out, errOut, err := vms.Exec(ctx, cid, []string{"sh", "-c", "df -k / /tmp /workspace 2>&1; stat -f /workspace 2>&1; grep -H . /sys/fs/ext4/*/reserved_clusters 2>&1; dmesg 2>&1 | tail -40"}, "")
-		t.Logf("the guest's disks, exit %d (%v):\n%s\n%s", code, err, out, errOut)
+		t.Logf("the guest's disks: exit %d, error %v, stdout %q, stderr %q", code, err, out, errOut)
 		if d := e.sched.Sandbox(run.ID).Disk; d != nil {
 			t.Logf("the host's last measure: %d bytes of a %d byte bound", d.Bytes, d.BoundBytes)
 		}

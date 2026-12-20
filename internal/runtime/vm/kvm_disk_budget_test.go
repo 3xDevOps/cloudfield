@@ -51,7 +51,7 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 			return
 		}
 		code, out, errOut, err := run("df -k / /tmp /workspace 2>&1; stat -f /workspace 2>&1; grep -H . /sys/fs/ext4/*/reserved_clusters 2>&1; dmesg 2>&1 | tail -40")
-		t.Logf("the guest's disks, exit %d (%v):\n%s\n%s", code, err, out, errOut)
+		t.Logf("the guest's disks: exit %d, error %v, stdout %q, stderr %q", code, err, out, errOut)
 		for _, dir := range []string{filepath.Dir(h.e.path(key, consoleLog)), filepath.Dir(os.Getenv("TMPDIR"))} {
 			var st unix.Statfs_t
 			err := unix.Statfs(dir, &st)
@@ -136,7 +136,8 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 	// and on XFS the blocks speculative preallocation reserved past the
 	// growing file's end. So the checkout passes its room by up to that.
 	const commitRoom, lag = 512 << 20, 256 << 20
-	if wrote := fill("fill"); wrote >= 1792<<20 || checkoutFS == "xfs" && (wrote > commitRoom+lag || wrote < commitRoom/2) {
+	wrote := fill("fill")
+	if wrote >= 1792<<20 || checkoutFS == "xfs" && (wrote > commitRoom+lag || wrote < commitRoom/2) {
 		t.Errorf("the %s checkout took %d MiB past the limit; want its 512 MiB commit room, and no more than %d MiB past it", checkoutFS, wrote>>20, lag>>20)
 	} else {
 		t.Logf("the %s checkout took %d MiB past the limit", checkoutFS, wrote>>20)
@@ -144,7 +145,28 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 	if checkoutFS == "xfs" {
 		copyAtTheLimit(t, r, id, key, sh)
 	}
+	checkoutDisk := func() int64 {
+		held, useErr := h.e.diskUse()
+		if useErr != nil {
+			t.Fatal(useErr)
+		}
+		return held[id].Checkouts
+	}
+	before := checkoutDisk()
 	sh("rm -rf fill small /tmp/fill")
+	if checkoutFS == "xfs" {
+		// The guest syncs a filesystem that freed 16 MiB or more, so the
+		// host has the fill's blocks back within a second or two; XFS on its
+		// own discards them 10 to 35 seconds after the delete.
+		deleted := time.Now()
+		for checkoutDisk() > before-(wrote-64<<20) {
+			if time.Since(deleted) > 8*time.Second {
+				t.Fatalf("the host measures the checkout disk at %d MiB 8 seconds after the delete of %d MiB, %d MiB before it", checkoutDisk()>>20, wrote>>20, before>>20)
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		t.Logf("the host had the checkout's %d MiB back %v after the delete", wrote>>20, time.Since(deleted).Round(100*time.Millisecond))
+	}
 	if checkoutFS == "xfs" {
 		// The guest's budget loop gives the room back within a renewal.
 		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(time.Second) {
@@ -209,7 +231,9 @@ func copyAtTheLimit(t *testing.T, r *Runtime, id runtime.ID, key string, sh func
 	t.Helper()
 	sh("sync")
 	time.Sleep(3 * time.Second)
-	sh("mkdir -p small && i=0; while : > small/$i 2>/dev/null; do i=$((i+1)); done; echo $i")
+	// A fill may leave no room even for the folder, which is the state
+	// wanted too.
+	sh("mkdir -p small 2>/dev/null; i=0; while : 2>/dev/null > small/$i; do i=$((i+1)); done; echo $i")
 	if _, err := r.AddCopy(t.Context(), id, "full", ""); err == nil || !strings.Contains(err.Error(), "no space left on device") {
 		t.Errorf("a copy at the limit: %v; want no space left on device", err)
 	}
