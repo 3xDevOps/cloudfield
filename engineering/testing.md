@@ -1082,8 +1082,8 @@ and file lists have the shape the server returns.
 
 `internal/sessioneval` measures what a session's agent does with its role card:
 the text `coordhooks.RoleCard` puts in the agent's system prompt, and the
-guidance it points to, `aether-internal skill` and the MCP bridge's tool
-descriptions. A subsession is a separate session an agent starts for part of
+guidance it points to: `aether-internal skill` and its topics, command help
+and the MCP bridge's tool descriptions. A subsession is a separate session an agent starts for part of
 its task; the scenarios target an agent that starts one where its own
 subagents would do.
 
