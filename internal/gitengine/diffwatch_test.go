@@ -2,8 +2,39 @@ package gitengine
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/fsnotify/fsnotify"
 )
+
+func TestDiffWatchErrorBurstKeepsOverflow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := &diffWatch{
+			watcher:    &fsnotify.Watcher{Errors: make(chan error)},
+			refresh:    make(chan bool),
+			stopErrors: make(chan struct{}),
+		}
+		go w.readWatchErrors()
+		defer close(w.stopErrors)
+
+		// No receiver is available while the loop is removing watches.
+		w.watcher.Errors <- fsnotify.ErrNonExistentWatch
+		w.watcher.Errors <- fsnotify.ErrEventOverflow
+		w.watcher.Errors <- fsnotify.ErrNonExistentWatch
+		if !<-w.refresh {
+			t.Fatal("watcher lost an overflow during an error burst")
+		}
+		w.watcher.Errors <- fsnotify.ErrNonExistentWatch
+		if overflow, ok := <-w.refresh; !ok || overflow {
+			t.Fatal("next error should refresh without rebuilding all watches")
+		}
+		close(w.watcher.Errors)
+		if _, ok := <-w.refresh; ok {
+			t.Fatal("refresh still pending after watcher closed")
+		}
+	})
+}
 
 func TestDiffWatchRefreshDoesNotSpinWhenTreeIdle(t *testing.T) {
 	now := time.Now()

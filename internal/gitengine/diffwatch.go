@@ -55,6 +55,8 @@ type diffWatch struct {
 	// checkouts that predate it.
 	baseBranch string
 	watcher    *fsnotify.Watcher
+	refresh    chan bool // true if any pending watcher error was an overflow
+	stopErrors chan struct{}
 	// polling is set when the kernel refused the watcher or a directory
 	// watch, and makes loop attempt a snapshot every MaxInterval. watcher is
 	// nil when the checkout root could not be watched at all.
@@ -255,7 +257,7 @@ func (e *Engine) startDiffWatch(ctx context.Context, workspace domain.WorkspaceI
 		e.mu.Unlock()
 		cancel()
 		if w.watcher != nil {
-			_ = w.watcher.Close()
+			w.closeWatcher()
 		}
 		return nil
 	}
@@ -292,6 +294,9 @@ func (w *diffWatch) watchCheckout(ctx context.Context) error {
 		return fmt.Errorf("gitengine: start watcher: %w", err)
 	}
 	w.watcher = watcher
+	w.refresh = make(chan bool)
+	w.stopErrors = make(chan struct{})
+	go w.readWatchErrors()
 	if ignoreErr := w.loadIgnoreState(ctx); ignoreErr != nil {
 		// A failure to ask git about excludes must never turn a working
 		// checkout blind. Falling back to the full walk costs watches, but
@@ -312,13 +317,49 @@ func (w *diffWatch) watchCheckout(ctx context.Context) error {
 		}
 	}
 	if err != nil {
-		_ = watcher.Close()
+		w.closeWatcher()
 		w.watcher = nil
+		w.refresh = nil
 		w.polling = true
 		clear(w.watchedDirs)
 		clear(w.metadataDirs)
 	}
 	return err
+}
+
+// Inotify can hold the lock Add, Remove and Close need while sending an error.
+// Keep receiving even during setup, a burst of errors or a final snapshot.
+func (w *diffWatch) readWatchErrors() {
+	defer close(w.refresh)
+	var notify chan bool
+	var overflow bool
+	for {
+		select {
+		case <-w.stopErrors:
+			return
+		case err, ok := <-w.watcher.Errors:
+			if !ok {
+				return
+			}
+			slog.Warn("gitengine: diff watcher error; refreshing checkout",
+				"run", string(w.run), "error", err)
+			overflow = overflow || errors.Is(err, fsnotify.ErrEventOverflow)
+			notify = w.refresh
+		case notify <- overflow:
+			notify = nil
+			overflow = false
+		}
+	}
+}
+
+func (w *diffWatch) closeWatcher() {
+	if err := w.watcher.Close(); err != nil {
+		slog.Warn("gitengine: close diff watcher", "run", string(w.run), "error", err)
+	}
+	close(w.stopErrors)
+	// Join the reader even if a refresh was ready when we stopped it.
+	for range w.refresh {
+	}
 }
 
 func (e *Engine) stopDiffWatch(run domain.RunID, final bool) {
@@ -721,10 +762,9 @@ func (w *diffWatch) loop() {
 	// Without a watcher both channels stay nil and never deliver, leaving
 	// the timer as the only source of snapshots.
 	var fsEvents chan fsnotify.Event
-	var fsErrors chan error
 	if w.watcher != nil {
-		defer func() { _ = w.watcher.Close() }()
-		fsEvents, fsErrors = w.watcher.Events, w.watcher.Errors
+		defer w.closeWatcher()
+		fsEvents = w.watcher.Events
 	}
 	w.arm(timer, time.Now())
 
@@ -801,13 +841,11 @@ func (w *diffWatch) loop() {
 			w.lastEvent = now
 			w.dirty = true
 			w.arm(timer, now)
-		case err, ok := <-fsErrors:
+		case overflow, ok := <-w.refresh:
 			if !ok {
 				return
 			}
-			slog.Warn("gitengine: diff watcher error; refreshing checkout",
-				"run", string(w.run), "error", err)
-			if errors.Is(err, fsnotify.ErrEventOverflow) {
+			if overflow {
 				for path := range w.watchedDirs {
 					w.removeWatch(path)
 				}
