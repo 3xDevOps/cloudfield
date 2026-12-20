@@ -296,8 +296,11 @@ func (d *DB) runTable() string {
 }
 
 func (d *DB) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
-	r, err := scanRun(d.db.QueryRowContext(ctx,
-		runSnapshotQuery(d.runTable(), `runs.id = ?`), id))
+	stmt, err := d.prepared(ctx, runSnapshotQuery(d.runTable(), `runs.id = ?`))
+	if err != nil {
+		return nil, fmt.Errorf("store: get session: %w", err)
+	}
+	r, err := scanRun(stmt.QueryRowContext(ctx, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

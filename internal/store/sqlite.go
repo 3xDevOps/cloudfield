@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -33,6 +34,32 @@ type DB struct {
 	memory  *memorySettings
 	// ruleEntries keeps the rules/ entry of each member rule.
 	ruleEntries ruleEntries
+	stmts       *statements
+}
+
+// statements holds queries prepared once for every handle on a database:
+// compiling the run snapshot query costs several times more than running it.
+type statements struct {
+	mu      sync.Mutex
+	byQuery map[string]*sql.Stmt
+}
+
+func newStatements() *statements {
+	return &statements{byQuery: map[string]*sql.Stmt{}}
+}
+
+func (d *DB) prepared(ctx context.Context, query string) (*sql.Stmt, error) {
+	d.stmts.mu.Lock()
+	defer d.stmts.mu.Unlock()
+	if stmt, ok := d.stmts.byQuery[query]; ok {
+		return stmt, nil
+	}
+	stmt, err := d.db.PrepareContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	d.stmts.byQuery[query] = stmt
+	return stmt, nil
 }
 
 var _ Store = (*DB)(nil)
@@ -41,7 +68,7 @@ var _ Store = (*DB)(nil)
 // GetRun and the run lists, include spare runs. Only the scheduler, which
 // owns spares, takes this handle.
 func (d *DB) WithSpares() *DB {
-	return &DB{db: d.db, spares: true, launch: d.launch, scope: d.scope, carriedSince: d.carriedSince, memory: d.memory, ruleEntries: d.ruleEntries, stepsOn: d.stepsOn}
+	return &DB{db: d.db, spares: true, launch: d.launch, scope: d.scope, carriedSince: d.carriedSince, memory: d.memory, ruleEntries: d.ruleEntries, stepsOn: d.stepsOn, stmts: d.stmts}
 }
 
 // Open opens (creating if necessary) the SQLite database at path, enables
@@ -99,7 +126,7 @@ func open(path, synchronous string) (*DB, error) {
 		db.Close() //nolint:errcheck // the read error takes precedence
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
-	d := &DB{db: db, launch: &launchMark{}, scope: scope, carriedSince: since, memory: &memorySettings{}}
+	d := &DB{db: db, launch: &launchMark{}, scope: scope, carriedSince: since, memory: &memorySettings{}, stmts: newStatements()}
 	d.RegisterMemoryPurgeHook(holdRulesForPurgeTx)
 	d.RegisterMemoryHoldCheck(rulesKeepRestrictionTx)
 	return d, nil
@@ -117,7 +144,7 @@ func OpenReadOnly(path string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
-	return &DB{db: db, launch: &launchMark{}, memory: &memorySettings{}}, nil
+	return &DB{db: db, launch: &launchMark{}, memory: &memorySettings{}, stmts: newStatements()}, nil
 }
 
 // Close closes the underlying database.

@@ -32,7 +32,7 @@ func TestPeerFirstStartOff(t *testing.T) {
 
 func TestPeerMigrationPreservesMembersWithTeamOff(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "upgrade.db")
-	old := &DB{db: openLegacy(t, path, 168), launch: &launchMark{}, scope: newCarryScope()}
+	old := &DB{db: openLegacy(t, path, 168), launch: &launchMark{}, scope: newCarryScope(), stmts: newStatements()}
 	ws := mustCreateWorkspace(t, old)
 	on, off := mustCreateMember(t, old), mustCreateTeammate(t, old)
 	never := &domain.Member{DisplayName: "Casey", Role: domain.RoleCollaborator, PublicKey: testKey(t, "casey")}
