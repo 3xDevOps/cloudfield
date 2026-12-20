@@ -143,6 +143,18 @@ func placeSlot(ctx context.Context, t *slots, s *slot) error {
 	if err != nil {
 		return err
 	}
+	var fsys unix.Statfs_t
+	if err = unix.Statfs("/run", &fsys); err != nil {
+		return fmt.Errorf("check /run: %w", err)
+	}
+	if fsys.Type != unix.TMPFS_MAGIC {
+		return errors.New("the helper needs /run on tmpfs")
+	}
+	for _, dir := range []string{slotTreesDir, slotRunDir} {
+		if err = t.takeTarget(s, "/run", dir, 0o755); err != nil {
+			return err
+		}
+	}
 	if s.cgroup == "" {
 		dir := filepath.Join(slotCgroups, strconv.Itoa(s.rec.Index))
 		procs, cgroupErr := slotCgroup(dir)
@@ -216,6 +228,9 @@ func placeSlot(ctx context.Context, t *slots, s *slot) error {
 		info, statErr := os.Lstat(path)
 		return statErr == nil && info.Mode().IsRegular()
 	})
+	if err = t.placeTargets(s, "/run", view); err != nil {
+		return err
+	}
 	if err = s.placeFiles(view.Binds); err != nil {
 		return err
 	}
@@ -351,7 +366,7 @@ func freezeSlot(ctx context.Context, s *slot, frozen bool) error {
 // waits for the cgroup to empty, then closes the slot's sockets and
 // removes its mounts, trees and directories. Each step passes over what is
 // already gone.
-func clearSlot(ctx context.Context, _ *slots, s *slot) error {
+func clearSlot(ctx context.Context, t *slots, s *slot) error {
 	if s.stop != nil {
 		s.stop()
 		s.stop = nil
@@ -423,7 +438,7 @@ func clearSlot(ctx context.Context, _ *slots, s *slot) error {
 		}
 	}
 	s.cgroup, s.holder = "", nil
-	return nil
+	return t.releaseTargets(s, "/run")
 }
 
 // cgroupEmpty waits until the kernel reports no process in dir or beneath
