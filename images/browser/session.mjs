@@ -494,19 +494,22 @@ export class BrowserSession {
         if (['text', 'url'].includes(request.condition)) requireValue(typeof request.text === 'string' && request.text.length > 0 && request.text.length <= 2048, 'Wait text must be non-empty and bounded');
         let matched = false;
         const deadline = Date.now() + timeout;
-        // A page that does not answer a check before the deadline has not
-        // matched: the wait timed out.
-        const check = (read) => boundedRead(read, Math.max(1, deadline - Date.now())).catch((error) => {
-          if (error?.code === 'timeout' && Date.now() >= deadline) return false;
-          throw error;
-        });
         do {
           signal?.throwIfAborted();
           this.target(request);
           if (request.condition === 'url') matched = page.url().includes(request.text || '');
-          else if (request.condition === 'load') matched = await check(page.evaluate(() => document.readyState === 'complete'));
-          else if (request.condition === 'text') matched = await check(page.evaluate((text) => document.body?.innerText.slice(0, 1000000).includes(text) ?? false, request.text || ''));
-          else {
+          else if (request.condition === 'load' || request.condition === 'text') {
+            const read = request.condition === 'load'
+              ? page.evaluate(() => document.readyState === 'complete')
+              : page.evaluate((text) => document.body?.innerText.slice(0, 1000000).includes(text) ?? false, request.text);
+            try { matched = await boundedRead(read, Math.max(1, deadline - Date.now())); }
+            catch (error) {
+              // The read timer owns the remaining budget. Date.now() can still be a tick behind.
+              if (!(error instanceof BrowserError) || error.code !== 'timeout') throw error;
+              signal?.throwIfAborted();
+              break;
+            }
+          } else {
             const node = await this.node(state, request);
             matched = request.condition === 'visible' ? await node.isVisible() : await node.isHidden();
           }

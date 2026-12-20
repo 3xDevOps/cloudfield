@@ -17,7 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 type parkRuntime struct {
@@ -79,7 +79,7 @@ func (v *parkRuntime) RestoreVMCheckoutDisk(ctx context.Context, key domain.RunI
 func TestParkedReleaseWaitsForEveryCheckoutAndRestoresOnlyMissingDisks(t *testing.T) {
 	ctx := t.Context()
 	data := t.TempDir()
-	db, err := store.OpenDurable(filepath.Join(data, "server.db"))
+	db, err := storetest.OpenDurable(filepath.Join(data, "server.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

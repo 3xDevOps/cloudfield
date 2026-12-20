@@ -284,6 +284,7 @@ func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
 // written onto it; an end recorded once it left the session with no
 // sandbox runs as the job stops.
 func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
+	began := time.Now()
 	var released, startAfter bool
 	defer func() {
 		s.mu.Lock()
@@ -319,6 +320,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		s.timedOffLocked(entry)
 	}
 	releasing := intent.Kind == endKindReleasing
+	diskEnd := intent.Disk && !entry.launchMode.Interactive()
 	cid, asleep := entry.containerID, !entry.asleepSince.IsZero()
 	frozen := entry.paused || entry.exitObserved
 	spare, gone, conns, enhanced := entry.spare != nil, entry.gone, entry.conns, entry.acp
@@ -392,6 +394,33 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 	if helper {
 		if !s.endHelperSandbox(ctx, entry, &intent) {
 			return
+		}
+		if releasing {
+			// The agent kept its conversation in the helper's home, which
+			// was copied into the session's: the next sandbox, the
+			// subsession's own, starts a new one.
+			run, err := s.cfg.Store.GetRun(ctx, entry.runID)
+			if err != nil {
+				s.retryEnd(entry, fmt.Errorf("read the subsession whose tree was removed: %w", err))
+				return
+			}
+			s.mu.Lock()
+			session := cmp.Or(run.HarnessSessionID, entry.agentSessionID)
+			s.mu.Unlock()
+			if session != "" {
+				if err = s.forgetLost(ctx, entry, run, session, fmt.Sprintf(helperCleanedConversation, entry.helper.host)); err != nil {
+					s.retryEnd(entry, err)
+					return
+				}
+			}
+			// The next sandbox, the subsession's own, starts from the
+			// published branch.
+			if err = s.cfg.Git.DiscardRunCheckout(ctx, entry.runID); err != nil {
+				slog.Warn("scheduler: remove the checkout record of a subsession whose tree was removed", "run", entry.runID, "error", err)
+			}
+			if released, startAfter = s.releaseDone(ctx, entry, nil, releaseResult{began: began, conns: conns, removed: true, saved: true}); released {
+				return
+			}
 		}
 		if !s.writeEnd(ctx, entry) {
 			return
@@ -540,10 +569,8 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			s.publishAgentNote(ctx, entry.workspaceID, entry.runID, "", leftNote+fmt.Sprintf(said, r.Branch))
 		}
 		if releasing {
-			if released, startAfter = s.releaseDone(ctx, entry, r, !removed || !saved, conns); released {
-				if t := intent.Timed; t != nil {
-					s.logTimed("done", entry.runID, t.Rule, t.Due)
-				}
+			result := releaseResult{began: began, conns: conns, removed: removed, saved: saved}
+			if released, startAfter = s.releaseDone(ctx, entry, r, result); released {
 				return
 			}
 			// The end written onto the release after its status step.
@@ -551,6 +578,9 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 				return
 			}
 			s.acp.ended(entry.runID)
+		}
+		if diskEnd {
+			logDiskAction(entry.runID, "end", !removed, began)
 		}
 	}
 	s.dropRecord(ctx, entry)

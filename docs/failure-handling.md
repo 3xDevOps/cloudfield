@@ -1877,13 +1877,17 @@ and no `initialize_ms`.
 | `diff_watch_ms` | Wake: starting the watch that keeps the session's diff current. |
 | `terminals_ms` | Wake: taking up the session's terminals; `terminals` is how many run again. |
 
-Both lines say whether the time went on work or on waiting for a CPU.
+The agent start and wake lines show how much CPU the VM used and how
+long it waited for a CPU. When Cloudfield builds a new sandbox for an
+existing session, look for the same fields on `scheduler: sandbox build
+steps`. The VM counters there start just before the runtime starts the VM.
+
 `host_cpu_some_avg10` is the share of the last 10 seconds in which a task on
 the host waited for a CPU (`/proc/pressure/cpu`), and `running_vms` the VMs
 running then, frozen ones not counted. `vm_cpu_ms` is the CPU time the
 session's VM used,
 and `vm_cpu_wait_ms` the time it waited for a CPU, from its unit's `cpu.stat`
-and `cpu.pressure`, over the agent start or the wake. A figure that cannot be
+and `cpu.pressure`, over that operation. A figure that cannot be
 read is absent, as both VM figures are when the VM was frozen for memory
 ([Recover from memory pressure](#recover-from-memory-pressure)) as the wake
 began. A session in a Docker container has neither VM figure.
@@ -2828,7 +2832,24 @@ condition that failed, once each time it changes.
 `scheduler: timed release off` a time that no longer applies: the session
 is no longer finished, or something else ended or released it.
 
-`scripts/release-proof.sh` checks that record:
+Find releases and disk limit actions in the server log with `journalctl`.
+
+```sh
+sudo journalctl -u aether-server | grep -E 'scheduler: ((timed|sandbox) release done|disk limit action)'
+```
+
+A timed release gives its `rule`. Other releases give their `cause` as
+`requested`, `idle`, `low_disk` (the host needs space) or `disk_limit`
+(the session reached its limit). The disk guard also logs `action=notice`
+when it warns a session, `action=stop` when saving a VM would exceed the
+limit and `action=end` when it ends a Background session.
+
+Each line gives the session ID in `run` and the time the successful
+attempt took in `duration_ms`. `kept=true` means the checkout stayed on
+the server, including as parked images, or its removal could not be
+confirmed.
+
+Use `scripts/release-proof.sh` to check the timed release record.
 
 ```sh
 journalctl -u aether-server --since -7d | sh scripts/release-proof.sh
@@ -3233,7 +3254,10 @@ can leave one cut short; a checkout made since this release sets
 `.git/config` against that. A cut-short object is refused with `file
 .git/objects/<xx>/<rest> is cut short and git will not replace it: delete
 it in the session, resumed if it ended`: `git add` of the same content
-leaves the file as it is, and `git gc` fails on it. Checks run apart
+leaves the file as it is, and `git gc` fails on it. While that file stays
+unchanged, the server returns the same refusal without scanning the
+checkout's objects again. Changing or removing the file, or restarting
+the server, makes the next read check again. Checks run apart
 from reads, one at a time per session and at most one per four CPUs on the
 server (at least one), each with one thread, in the order asked; a session
 asking again waits behind every session already waiting. A pack's check

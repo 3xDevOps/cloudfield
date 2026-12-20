@@ -222,7 +222,7 @@ func TestTimedReleaseHonorsASavedRequestAfterRestart(t *testing.T) {
 }
 
 func TestAFinishedSessionIsReleasedOnceItsHourPassed(t *testing.T) {
-	t.Parallel()
+	logs := captureLog(t)
 	p := &proofs{}
 	e := timedEnv(t, p)
 	early := e.finishedAsleep(t, 59*time.Minute)
@@ -238,6 +238,7 @@ func TestAFinishedSessionIsReleasedOnceItsHourPassed(t *testing.T) {
 	sub := e.subscribe(t)
 	e.releasePasses(t, run)
 	e.waitReleased(t, run)
+	checkActionLog(t, logs, run, "scheduler: timed release done", "rule=finished", "kept=false")
 	if p.asked() != 1 {
 		t.Fatalf("the release asked for proof of %d sandboxes, want the one it removed", p.asked())
 	}
