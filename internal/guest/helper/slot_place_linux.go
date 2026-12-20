@@ -300,7 +300,7 @@ func (t *slots) startHolder(ctx context.Context, s *slot) error {
 		return err
 	}
 	s.holder = p
-	if err = linkSlot(s.rec.Index, p.pid); err == nil {
+	if err = linkSlot(s.rec.Index, p.pid, s.rec.Source); err == nil {
 		ready, cancel := context.WithTimeout(ctx, startupTimeout)
 		defer cancel()
 		var said []byte

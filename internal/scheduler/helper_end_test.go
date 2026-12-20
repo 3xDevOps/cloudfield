@@ -239,8 +239,8 @@ func newHelperEndCase(state string) *helperEndCase {
 	}
 	c.ender = helperEnder{
 		guest: c.guest, git: c.guest, slots: c.slots, now: time.Now,
-		limits: helperLimits{Quiesce: 20 * time.Millisecond, Thaw: 20 * time.Millisecond, Park: 20 * time.Millisecond, Copy: 20 * time.Millisecond, Remove: 20 * time.Millisecond, Tries: 3},
-		unlink: func(ports []uint32) { c.unlinked = append(c.unlinked, ports...) },
+		limits:  helperLimits{Quiesce: 20 * time.Millisecond, Thaw: 20 * time.Millisecond, Park: 20 * time.Millisecond, Copy: 20 * time.Millisecond, Remove: 20 * time.Millisecond, Tries: 3},
+		removed: func(ports []uint32) error { c.unlinked = append(c.unlinked, ports...); return nil },
 	}
 	return c
 }

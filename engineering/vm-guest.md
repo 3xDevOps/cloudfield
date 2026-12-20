@@ -1943,7 +1943,10 @@ a ref that goes, such as an expired evidence packet, is then not pruned from
 under the store. It looks the blobs up and pins them under the lock an
 evidence prune holds, and adds only what the pin does not keep yet. The pin
 goes with the session's diff history, or when the store stops borrowing the
-repository's objects or its checkout is removed. A server before held pins
+repository's objects or its checkout is removed. When a subsession
+publishes from its session's checkout, the server pins what the subsession's
+store borrows under `refs/aether/held/<subsession-id>`. Removing the
+subsession's diff history releases that pin. A server before held pins
 recorded trees the repository already had without pinning them, and one
 before fork-point pins left out what the fork point reaches, so on each start
 the server adds every tree a borrowing store's refs name, and the fork-point
@@ -2149,7 +2152,7 @@ read, then makes:
 | Tree | Per tree, a directory on the disk of the checkout it is cut from, beside that checkout: `tree`, the worktree; `git`, the repository the worktree is linked to; `objects`, a copy of the checkout's objects. PID 1 binds it at `/run/cloudfield-helpers/<key>`. |
 | Cgroup | `/sys/fs/cgroup/session/helpers/<n>` with the `procs` and `agent` leaves a session has, inside the session's cgroup: the session's memory limit and pause cover it, and all helpers together hold as many processes as the session's own limit allows its work ([limits](#limits-stats-and-the-clock)). A helper's agent has no reserve of its own within that. |
 | Namespaces | A holder process, the helper binary as `helper-holder`, in new PID, network and IPC namespaces. Killing it ends every process of the helper, also one that left its session or its cgroup. |
-| Network | A veth pair, `helper<n>` in the VM and `eth0` in the helper, on `198.18.<n>.0/30`. The VM forwards for it and, in the nftables table `cloudfield_helpers`, masquerades what leaves and drops what one helper sends another. |
+| Network | A veth pair, `helper<n>` in the VM and `eth0` in the helper, on `198.18.<n>.0/30`. The VM forwards for it and, in the nftables table `cloudfield_helpers`, drops what one helper sends another and sends the rest out under [the helper's address](#a-helpers-address), or under the VM's own for a helper without one. |
 | `/tmp`, `/dev/shm` | A directory on the data disk and a tmpfs. Every process of the helper shares them; no other helper does. |
 | Private directories | Per directory `StartHelper` lists in `private`, which must exist in the VM and may not be, hold or lie in `/tmp`, `/dev/shm` or a root directory of the helper, an empty one on the data disk, the helper's user's. PID 1 compares where each directory leads once the VM's links are followed, so `/var/run/aether-acp` is `/run/aether-acp`, and checks a layered directory the same way. It checks at the first start, before it records the helper, and again at every placement, also a repeated start and one after a boot, before it changes anything. A caller lists there what an agent or a build must write outside the tree, such as its state and cache directories. |
 | Root directories | Per directory `StartHelper` lists in `root_private`, at most 4, each directly beneath `/run` and apart from every private, layered and socket directory of the helper and from `/run/cloudfield`, an empty one on the data disk, `helpers/<run>.root/<n>`, root's with mode `0700`, which every placement, also after a boot, gives it again. An agent keeper listens there: a process of user 0 in the helper writes it, and the helper's user can neither list nor enter it, nor rename or replace it, since it is a mount point in the read-only view. The start refuses a directory the VM has as anything but a directory, a link too, and every placement, also after a boot, checks again: PID 1 opens `/run` without following a link, makes the directory there with `mkdirat` and refuses what it finds there that is no directory. PID 1 makes one the VM lacks, such as `/run/aether-acp` before the session's first keeper, root's with mode `0700`, as the session's keeper needs its socket root; one the VM has keeps its owner and mode. That directory of the VM stays after the helper is removed. A boot keeps the helper's own directory, as it keeps a private one, and `RemoveHelper` removes it. |
@@ -2272,6 +2275,79 @@ in:
 
 A process is refused until the git service cut every tree of the helper,
 and while the helper is frozen or quiesced.
+
+### A helper's address
+
+The egress proxy finds the run of a request by its source address
+([environments.md](../docs/environments.md#sessions-in-virtual-machines)).
+So that it tells a helper's requests from its session's, a helper beside a
+session with egress control sends under an address of its own:
+
+- The server takes the address from `10.201.0.0/16` (`vm.Runtime.HelperAddress`),
+  a second range fixed in the code beside the VMs' `10.200.0.0/16`: the
+  next one after the address given last that no VM's record holds, so
+  while the server runs an address a helper left is given again only once
+  the range came round. A server that starts goes on after the highest
+  address still recorded, or from the first of the range when none is. The VM's
+  record keeps it under `helper_addr`. While the record of any VM on the
+  server cannot be read, no helper gets an address and its start fails
+  with `read the helper addresses of VM <key>`: that record's addresses
+  would count as free. With `-shared-helpers` on, keep
+  that range free on the server as you keep the first.
+- The host holds no address of the range. Per helper it routes the one
+  address to the VM's tap (`ip route replace <address>/32 via <the VM's
+  address> dev aethervme<n>`), at the helper's start and again after each
+  boot and wake of the VM, whose tap is then a new one. A server that
+  places no helper has no such route.
+- `StartHelper` names the address (`address`). PID 1 keeps it in the
+  helper's record and writes the table `cloudfield_helpers` whole, in one
+  transaction, before it makes the helper's link: one rule per helper, by
+  the device `helper<n>` its packets enter the VM by, rewrites their
+  source to the helper's address, whatever source they came with. A
+  helper without an address gets a masquerade rule instead. If the table
+  cannot be written the link is not made and the start fails, and a
+  packet from a device no rule names leaves under no address of the VM,
+  so the host drops it. A repeated `StartHelper` that names another
+  address, or none, for a helper that has one is refused with
+  `INVALID_ARGUMENT`, as is an address another helper of the VM holds or
+  one that is not IPv4.
+- The proxy's lookup (`EgressCreationKey`) answers the helper's run for
+  its address and the session's for the VM's own. The refusal note, the
+  20 hosts a run's timeline takes notes for, the host list, and the
+  check of open connections every 10 seconds are then the subsession's.
+  The proxy's code is the same for both.
+- `ForgetHelper`, which follows the guest's removal of the helper and
+  comes before the write that closes its slot, takes the address out of
+  the record and removes the route. An end that stops at that write is
+  made again and finds nothing left to forget. A forget that fails, as when
+  the record cannot be written, holds the slot open: the end reports
+  `forget the helper` and is made again. A connection is
+  counted as the run it began as until it ends, and the removal ended the
+  helper's processes before.
+
+What the host checks, and what the guest decides:
+
+- The host's firewall drops a packet from a tap whose source address the
+  host does not route to that tap (`fib saddr . iif oif missing drop`),
+  and accepts from a tap with egress control only the proxy's address and
+  port. So a helper's address reaches the proxy from its own VM alone,
+  and no VM sends under the address of another VM's helper.
+- Which run inside the VM sent a packet is decided by PID 1's rules in
+  the guest. The agent's user, in a helper or in the session, cannot send
+  under an address its network namespace does not hold. A process that is
+  root in the VM can change the rules: the VM is the wall, as for the
+  rest of a helper, and a helper is placed only beside a session whose
+  processes cannot become root.
+
+An older guest ignores `address` and masquerades, so its helpers' requests
+count as the session's, and the host routes an address nothing sends
+under. That covers a VM booted before the server's update, also once it
+wakes from a save, until its next cold boot. A helper started before the
+update keeps the VM's address for its life, across a cold boot too. A
+server rolled back to a release older than the field names no address,
+so a guest that holds one for a helper refuses a repeated `StartHelper`
+for it, and such a server routes no address after the VM's next boot or
+wake: end the helpers before a rollback.
 
 ### Trees
 
@@ -3080,9 +3156,10 @@ the VM (`sharedVMRefusalLocked`): a mode switch, a change of account and
 the start of a new sandbox. A server that starts reads the live rows
 before it takes up any session (`readLeftHelpers`), so these hold after a
 restart too. A person's pause of the host freezes its helpers with it.
-What a helper sends leaves by the VM's network device under the VM's
-address, so the host's egress rules and proxy check and note it as the
-session's.
+What a helper sends leaves by the VM's network device, so the host's
+egress rules hold for it as for the session, and under
+[the helper's own address](#a-helpers-address), so the proxy checks and
+notes it as the subsession's.
 
 Two things outlive the server for a helper besides its row. The VM's
 record (`vm.json`) holds, under `helper_env`, the environment of each

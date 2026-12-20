@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -96,6 +97,9 @@ type slotRecord struct {
 	// parked marker names the one it was made in and stands for no other:
 	// the slot may have run in between.
 	Quiesces uint64 `json:"quiesces,omitempty"`
+	// Source is the address the slot's packets leave the VM under; the
+	// zero one is the VM's own.
+	Source netip.Addr `json:"source,omitzero"`
 }
 
 // slotTree is one tree of a slot: a linked worktree on Branch, cut from
@@ -434,6 +438,13 @@ func (t *slots) record(req *guestpb.StartHelperRequest) (slotRecord, error) {
 	if len(req.GetTrees()) == 0 {
 		return rec, fmt.Errorf("%w: a helper needs a tree", errInvalid)
 	}
+	if address := req.GetAddress(); address != "" {
+		source, err := netip.ParseAddr(address)
+		if err != nil || !source.Is4() {
+			return rec, fmt.Errorf("%w: address %q is no IPv4 address", errInvalid, address)
+		}
+		rec.Source = source
+	}
 	for _, tree := range req.GetTrees() {
 		i := slices.IndexFunc(t.checkouts, func(m guest.CheckoutMount) bool { return m.Key == tree.GetParentKey() })
 		switch {
@@ -529,10 +540,21 @@ func (t *slots) claim(rec slotRecord) (s *slot, repeat bool, err error) {
 		if s.rec.Generation != rec.Generation || s.rec.Incarnation != rec.Incarnation {
 			return nil, false, fmt.Errorf("%w: %s runs as generation %d, incarnation %s; remove it first", errStale, s.rec.Run, s.rec.Generation, s.rec.Incarnation)
 		}
+		// The host counts what leaves under the address it names as the
+		// helper's, so a repeat that names another one is not this start.
+		// A helper started without one keeps the VM's.
+		if s.rec.Source.IsValid() && s.rec.Source != rec.Source {
+			return nil, false, fmt.Errorf("%w: helper %s was started with another address", errInvalid, s.rec.Run)
+		}
 		return s, true, nil
 	}
 	if rec.Index = t.freeIndex(); rec.Index < 0 {
 		return nil, false, fmt.Errorf("%w: the VM already holds %d helpers", errExists, maxSlots)
+	}
+	for _, other := range t.byRun {
+		if rec.Source.IsValid() && other.rec.Source == rec.Source {
+			return nil, false, fmt.Errorf("%w: address %s belongs to helper %s", errInvalid, rec.Source, other.rec.Run)
+		}
 	}
 	for _, tree := range rec.Trees {
 		for _, other := range t.byRun {

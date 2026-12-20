@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
@@ -104,6 +105,9 @@ type HelperSpec struct {
 	// mode.
 	RootPrivate []string
 	UID, GID    int
+	// Address, when valid, is the address the helper's packets leave the
+	// VM under, which the host routes to the VM.
+	Address netip.Addr
 }
 
 // HelperShown shows a helper the directory Dir of its layer at At as well,
@@ -135,6 +139,9 @@ func (c *Client) StartHelper(ctx context.Context, spec HelperSpec) error {
 		Helper: spec.Ref.proto(), Uid: uint32(spec.UID), Gid: uint32(spec.GID),
 		Private: spec.Private, Overlay: spec.Overlay, Seed: spec.Seed, Through: spec.Through, Conversations: spec.Conversations,
 		RootPrivate: spec.RootPrivate,
+	}
+	if spec.Address.IsValid() {
+		req.Address = spec.Address.String()
 	}
 	for _, l := range spec.Loopbacks {
 		req.Loopbacks = append(req.Loopbacks, &guestpb.HelperLoopback{Port: uint32(l.Port), Path: l.Path})
