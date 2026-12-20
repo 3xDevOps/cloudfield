@@ -23,9 +23,9 @@ import (
 
 const (
 	diskBudgetInterval = 250 * time.Millisecond
-	// commitRoom is held back on the disks outside the checkouts, so a
-	// session whose /tmp, caches or root disk reached its limit can still
-	// edit and commit in its checkouts.
+	// commitRoom is what a checkout disk takes past the limit, so a session
+	// whose /tmp, caches or root disk reached its limit can still edit and
+	// commit in its checkouts.
 	commitRoom = 512 << 20
 )
 
@@ -219,10 +219,10 @@ func (b *diskBudget) log(err error) {
 // reserves is the reserved_clusters value of each filesystem that keeps
 // the session within limit, of which the host measured used bytes held
 // when the budget arrived; each filesystem's growth since counts against
-// what is left. A disk outside the checkouts leaves commitRoom of it to
-// them. A value is never below the one the filesystem had when first
-// seen, which a limit of 0 restores; above that it is at most the free
-// blocks, which are below the block count the kernel refuses a value at.
+// what is left. A checkout disk takes commitRoom more. A value is never
+// below the one the filesystem had when first seen, which a limit of 0
+// restores; above that it is at most the free blocks, which are below the
+// block count the kernel refuses a value at.
 func reserves(limit, used int64, agentRoot bool, disks []budgetDisk, now []unix.Statfs_t) []int64 {
 	left := limit - used
 	for i, d := range disks {
@@ -235,8 +235,8 @@ func reserves(limit, used int64, agentRoot bool, disks []budgetDisk, now []unix.
 			continue
 		}
 		room := left
-		if !d.checkout {
-			room -= commitRoom
+		if d.checkout {
+			room += commitRoom
 		}
 		v := int64(now[i].Bfree) - max(room, 0)/now[i].Bsize
 		if !agentRoot {

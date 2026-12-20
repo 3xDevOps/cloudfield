@@ -40,18 +40,19 @@ func TestReservesLeaveWhatIsLeftOfTheLimit(t *testing.T) {
 		want         int64
 	}{
 		// The values the measurement wrote, and dd then filled to the byte.
-		{"0 left, user", 10 * gib, 10 * gib, imageRootResv, false, true, 959206},
-		{"64 MiB left, user", 10 * gib, 10*gib - 64*mib, imageRootResv, false, true, 942822},
-		{"1 GiB left, user", 10 * gib, 9 * gib, imageRootResv, false, true, 697062},
-		{"0 left, root", 10 * gib, 10 * gib, imageRootResv, true, true, 1011634},
-		{"64 MiB left, root", 10 * gib, 10*gib - 64*mib, imageRootResv, true, true, 995250},
-		{"1 GiB left, root", 10 * gib, 9 * gib, imageRootResv, true, true, 749490},
-		{"0 left, no root reserve", 10 * gib, 10 * gib, 0, false, true, 1011634},
-		{"64 MiB left, no root reserve", 10 * gib, 10*gib - 64*mib, 0, false, true, 995250},
-		{"1 GiB left, no root reserve", 10 * gib, 9 * gib, 0, false, true, 749490},
-		// Outside the checkouts commitRoom stays for them.
-		{"1 GiB and the commit room left, root disk", 10 * gib, 9*gib - commitRoom, imageRootResv, false, false, 697062},
-		{"64 MiB left, root disk", 10 * gib, 10*gib - 64*mib, imageRootResv, false, false, 959206},
+		{"0 left, user", 10 * gib, 10 * gib, imageRootResv, false, false, 959206},
+		{"64 MiB left, user", 10 * gib, 10*gib - 64*mib, imageRootResv, false, false, 942822},
+		{"1 GiB left, user", 10 * gib, 9 * gib, imageRootResv, false, false, 697062},
+		{"0 left, root", 10 * gib, 10 * gib, imageRootResv, true, false, 1011634},
+		{"64 MiB left, root", 10 * gib, 10*gib - 64*mib, imageRootResv, true, false, 995250},
+		{"1 GiB left, root", 10 * gib, 9 * gib, imageRootResv, true, false, 749490},
+		{"0 left, no root reserve", 10 * gib, 10 * gib, 0, false, false, 1011634},
+		{"64 MiB left, no root reserve", 10 * gib, 10*gib - 64*mib, 0, false, false, 995250},
+		{"1 GiB left, no root reserve", 10 * gib, 9 * gib, 0, false, false, 749490},
+		// A checkout takes commitRoom past the limit.
+		{"0 left, checkout", 10 * gib, 10 * gib, imageRootResv, false, true, 828134},
+		{"1 GiB less the commit room left, checkout", 10 * gib, 9*gib + commitRoom, imageRootResv, false, true, 697062},
+		{"the commit room used, checkout", 10 * gib, 10*gib + commitRoom, imageRootResv, false, true, 959206},
 		{"over the limit", 10 * gib, 11 * gib, imageRootResv, false, true, 959206},
 		{"limit lifted", 0, 11 * gib, imageRootResv, false, true, imageReserve},
 		{"more left than the disk has free", 10 * gib, 2 * gib, imageRootResv, false, true, imageReserve},
@@ -67,7 +68,7 @@ func TestReservesLeaveWhatIsLeftOfTheLimit(t *testing.T) {
 	}
 	// 64 MiB written to another disk since the budget arrived is 64 MiB
 	// less on this one.
-	this, other := disk(imageRootResv, true), disk(imageRootResv, false)
+	this, other := disk(imageRootResv, false), disk(imageRootResv, true)
 	got := reserves(10*gib, 9*gib, false, []budgetDisk{this, other}, []unix.Statfs_t{this.then, imageStatfs(imageFree-16384, imageRootResv, imageReserve)})
 	if got[0] != 697062+16384 {
 		t.Errorf("after 64 MiB on another disk the reserve is %d, want %d", got[0], 697062+16384)
@@ -164,22 +165,22 @@ func TestDiskBudgetFollowsEveryDisksGrowthWithinATick(t *testing.T) {
 	if err := b.set(10<<30, 9<<30); err != nil {
 		t.Fatal(err)
 	}
-	want("a budget with 1 GiB left", 512, 1024)
+	want("a budget with 1 GiB left", 1024, 1536)
 	data.free -= 256 * mib
 	b.tick()
-	want("256 MiB written to /tmp", 256, 768)
+	want("256 MiB written to /tmp", 768, 1280)
 	xfs.free -= 128 * mib
 	b.tick()
-	want("128 MiB written to a disk that is not ext4", 128, 640)
-	data.free -= 128 * mib
+	want("128 MiB written to a disk that is not ext4", 640, 1152)
+	data.free -= 640 * mib
 	b.tick()
-	want("/tmp at the limit, the commit room left for the checkout", 0, 512)
+	want("/tmp at the limit, the commit room left in the checkout", 0, 512)
 	data.free -= 1024 * mib
 	b.tick()
 	want("past the limit", 0, 0)
-	data.free += (1024 + 128 + 256) * mib
+	data.free += (1024 + 640 + 256) * mib
 	b.tick()
-	want("/tmp emptied", 384, 896)
+	want("/tmp emptied", 896, 1408)
 	before := writes()
 	b.tick()
 	if writes() != before {
@@ -187,12 +188,12 @@ func TestDiskBudgetFollowsEveryDisksGrowthWithinATick(t *testing.T) {
 	}
 	data.reserve = imageReserve
 	b.tick()
-	want("data remounted", 384, 896)
+	want("data remounted", 896, 1408)
 
 	b.setAgent("0")
 	b.tick()
-	if got := checkout.free - checkout.reserve; got != 896*mib {
-		t.Errorf("a root session finds %d blocks free in the checkout, want %d", got, 896*mib)
+	if got := checkout.free - checkout.reserve; got != 1408*mib {
+		t.Errorf("a root session finds %d blocks free in the checkout, want %d", got, 1408*mib)
 	}
 	if err := b.set(0, 0); err != nil {
 		t.Fatal(err)

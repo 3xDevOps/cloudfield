@@ -15,10 +15,10 @@ import (
 
 // TestKVMDiskBudgetFailsWritesAndGivesThemBack gives a session a disk
 // budget 768 MiB above what its disks hold. Its user fills /tmp until the
-// write fails with the guest's No space left on device, 512 MiB short of
-// the limit, which the helper keeps for the checkouts: the session runs on,
-// and its checkout still takes a write and a commit. A delete gives /tmp
-// room again, and a limit of 0 lifts the budget.
+// write fails with the guest's No space left on device at the limit: the
+// session runs on, and its checkout, which takes 512 MiB past the limit,
+// still takes a write and a commit until it too is full. A delete gives
+// /tmp room again, and a limit of 0 lifts the budget.
 func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 	h := newCheckoutHost(t)
 	ws := domain.WorkspaceID("wsbudget")
@@ -32,7 +32,7 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	used := all[id].Own()
-	const room, tmpRoom = 768 << 20, 256 << 20
+	const room = 768 << 20
 	if err = r.SetDiskBudget(t.Context(), id, used+room, used); err != nil {
 		t.Fatal(err)
 	}
@@ -42,8 +42,8 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 		t.Fatalf("a write to /tmp past the budget: exit %d, %v: %s%s; want the guest's No space left on device", code, err, out, errOut)
 	}
 	wrote, err := strconv.ParseInt(h.sh(t, key, "stat -c %s /tmp/fill"), 10, 64)
-	if err != nil || wrote > tmpRoom+8<<20 || wrote < tmpRoom-64<<20 {
-		t.Errorf("/tmp took %d bytes before the write failed, %v; want about %d", wrote, err, tmpRoom)
+	if err != nil || wrote > room+8<<20 || wrote < room-64<<20 {
+		t.Errorf("/tmp took %d bytes before the write failed, %v; want about %d", wrote, err, room)
 	}
 	t.Logf("/tmp took %d MiB of the %d MiB budget", wrote>>20, room>>20)
 	avail, err := strconv.ParseInt(h.sh(t, key, "echo $(( $(stat -f -c %a /tmp) * $(stat -f -c %S /tmp) ))"), 10, 64)
@@ -56,7 +56,11 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 
 	h.sh(t, key, "head -c 134217728 /dev/urandom > room.bin && rm room.bin && echo edit >> src/0/f0.txt && "+
 		"git add src && git -c user.name=Agent -c user.email=agent@localhost commit -qm 'at the limit'")
-	h.sh(t, key, "rm /tmp/fill && head -c 1048576 /dev/zero > /tmp/again")
+	code, out, errOut, err = h.e.exec(t.Context(), key, []string{"/bin/sh", "-c", "dd if=/dev/zero of=fill bs=1M"}, "/workspace")
+	if err != nil || code == 0 || !strings.Contains(errOut, "No space left on device") {
+		t.Fatalf("a write to the checkout past its commit room: exit %d, %v: %s%s; want the guest's No space left on device", code, err, out, errOut)
+	}
+	h.sh(t, key, "rm fill /tmp/fill && head -c 1048576 /dev/zero > /tmp/again")
 
 	if err = r.SetDiskBudget(t.Context(), id, 0, 0); err != nil {
 		t.Fatal(err)

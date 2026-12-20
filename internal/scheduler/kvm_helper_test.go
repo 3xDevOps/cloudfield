@@ -151,20 +151,16 @@ func kvmPublished(t *testing.T, e *testEnv, run *domain.Run, head string) {
 	}
 }
 
-// kvmHelperPair launches an Isolated Enhanced session in a real VM and,
-// through the scheduler's own placement and start, a subsession beside it.
-// It returns once the subsession's first turn ended, which its agent's
-// keeper, reached through the guest's call for a helper's socket, carried.
-// The scheduler has the git engine and the egress proxy a server gives it:
-// the guest runs helpers only beside a session whose checkout is on a disk
-// of its own, and an Isolated session starts with egress control. The
-// names of the tests are short because each is part of the path of a socket in the test's directory.
-func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *domain.Run, cid, hid runtime.ID) {
+// kvmGitEnv is kvmEnhancedEnv with the git engine a server gives the
+// scheduler, whose checkouts are VM disks of their own, an image with git,
+// and a workspace repository of one commit.
+func kvmGitEnv(t *testing.T, vmMutate func(*vm.Config), mutate func(*Config)) (*testEnv, *vm.Runtime) {
 	t.Helper()
 	repos, disks := t.TempDir(), &kvmCheckouts{}
 	var images gitengine.VMDisks
-	e, vms = kvmEnhancedEnv(t, func(c *vm.Config) {
-		c.Helpers, c.CheckoutDisks, images = true, disks, c.Images.(gitengine.VMDisks)
+	e, vms := kvmEnhancedEnv(t, func(c *vm.Config) {
+		c.CheckoutDisks, images = disks, c.Images.(gitengine.VMDisks)
+		vmMutate(c)
 	}, func(cfg *Config) {
 		git, err := gitengine.New(gitengine.Config{
 			ReposDir: repos, CheckoutsDir: t.TempDir(), Bus: cfg.Bus,
@@ -175,16 +171,11 @@ func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *do
 		}
 		t.Cleanup(func() { _ = git.Close() })
 		disks.Engine, cfg.Git, cfg.StandardImage = git, git, kvmHelperImage
-		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = kvmHelperVMs{cfg.Runtime.(*vm.Runtime)}, true, 4
-		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
 		// TestMain keeps the tests off the host's procfs, which the boot
 		// for an end reads for the host's memory.
 		cfg.hostMemory = func() (total, available uint64, err error) { return 32 << 30, 24 << 30, nil }
-		proxy := egress.New(cfg.Runtime.(*vm.Runtime), cfg.Store.(storetest.Unscoped).WithSpares(), cfg.Bus)
-		t.Cleanup(func() { _ = proxy.Close() })
-		cfg.Egress = proxy
+		mutate(cfg)
 	})
-	e.sched.UseCoordination(answeringCoordinator{&fakeCoordinator{root: t.TempDir()}, t}, t.TempDir(), false)
 	seed := t.TempDir()
 	kvmHostGit(t, seed, "init", "--quiet", "--initial-branch=main")
 	if err := os.WriteFile(filepath.Join(seed, "README"), []byte("seed\n"), 0o644); err != nil {
@@ -197,6 +188,27 @@ func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *do
 	e.base.mu.Lock()
 	e.base.result.Commit = kvmHostGit(t, repo, "rev-parse", "main")
 	e.base.mu.Unlock()
+	return e, vms
+}
+
+// kvmHelperPair launches an Isolated Enhanced session in a real VM and,
+// through the scheduler's own placement and start, a subsession beside it.
+// It returns once the subsession's first turn ended, which its agent's
+// keeper, reached through the guest's call for a helper's socket, carried.
+// The scheduler has the git engine and the egress proxy a server gives it:
+// the guest runs helpers only beside a session whose checkout is on a disk
+// of its own, and an Isolated session starts with egress control. The
+// names of the tests are short because each is part of the path of a socket in the test's directory.
+func kvmHelperPair(t *testing.T) (e *testEnv, vms *vm.Runtime, parent, child *domain.Run, cid, hid runtime.ID) {
+	t.Helper()
+	e, vms = kvmGitEnv(t, func(c *vm.Config) { c.Helpers = true }, func(cfg *Config) {
+		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = kvmHelperVMs{cfg.Runtime.(*vm.Runtime)}, true, 4
+		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
+		proxy := egress.New(cfg.Runtime.(*vm.Runtime), cfg.Store.(storetest.Unscoped).WithSpares(), cfg.Bus)
+		t.Cleanup(func() { _ = proxy.Close() })
+		cfg.Egress = proxy
+	})
+	e.sched.UseCoordination(answeringCoordinator{&fakeCoordinator{root: t.TempDir()}, t}, t.TempDir(), false)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	isolated := domain.LaunchOptions{Permission: domain.PermissionIsolated}

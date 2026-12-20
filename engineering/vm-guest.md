@@ -1457,9 +1457,12 @@ root included, so that the free space a writer finds is:
 
 | Filesystem | Free space |
 | --- | --- |
-| A checkout disk | What is left |
-| The root, data and cache disks | What is left less 512 MiB, so a session that filled `/tmp`, its caches or its root disk can still edit and commit in its checkouts |
+| A checkout disk | What is left plus 512 MiB, so a session that filled `/tmp`, its caches or its root disk can still edit and commit in its checkouts |
+| The root, data and cache disks | What is left |
 | The state disk | Not held |
+
+A session can so pass its limit by at most 512 MiB, and only by writes in a
+checkout.
 
 For a session whose main process (`Boot`'s user) is not root, the reserve
 also covers the blocks ext4 keeps for root, which the git service, running
