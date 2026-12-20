@@ -372,7 +372,7 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
 - **Sign-in dialog:** 640px, a [step bar](surfaces.md#steps) (Name, Sign in, Done), a spinner beside every wait, the
   sign-in link and Paste code in a well over the terminal.
 - **States:** loading is a skeleton of the card; a failed list read is a failed callout with Retry above Agent
-  settings; no agents is the empty state with **Add agent…**.
+  settings, or at the top of the logins while they are open; no agents is the empty state with **Add agent…**.
 
 ## Activity
 
