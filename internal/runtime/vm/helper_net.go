@@ -48,13 +48,16 @@ func (r *Runtime) HelperAddress(ctx context.Context, host, helper domain.RunID) 
 }
 
 // allocateHelperAddr records for run the next address after the one given
-// last that no VM's record holds, so an address a helper left names no
-// other helper until the range came round. A server that starts goes on
-// after the highest one recorded.
+// last that no VM's record holds, so while this server runs an address a
+// helper left names no other helper until the range came round. A server
+// that starts goes on after the highest one still recorded, or from the
+// first of the range when none is.
 func (e *engine) allocateHelperAddr(rec *record, run string) (netip.Addr, error) {
 	e.netMu.Lock()
 	defer e.netMu.Unlock()
-	keys, err := e.keys()
+	// Every VM's directory is read, so a record that cannot be read stops
+	// the allocation.
+	keys, err := e.folders()
 	if err != nil {
 		return netip.Addr{}, err
 	}
@@ -63,7 +66,7 @@ func (e *engine) allocateHelperAddr(rec *record, run string) (netip.Addr, error)
 	for _, key := range keys {
 		other, loadErr := e.load(key)
 		if errors.Is(loadErr, runtime.ErrNotFound) || errors.Is(loadErr, errRecordRefused) {
-			// A VM removed meanwhile holds none, and a record this server
+			// A directory without a record holds none, and a record this server
 			// refuses names nobody to egressKey either.
 			continue
 		}

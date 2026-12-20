@@ -2209,9 +2209,10 @@ session with egress control sends under an address of its own:
 
 - The server takes the address from `10.201.0.0/16` (`vm.Runtime.HelperAddress`),
   a second range fixed in the code beside the VMs' `10.200.0.0/16`: the
-  next one after the address given last that no VM's record holds, so an
-  address a helper left is given again only once the range came round. A
-  server that starts goes on after the highest one recorded. The VM's
+  next one after the address given last that no VM's record holds, so
+  while the server runs an address a helper left is given again only once
+  the range came round. A server that starts goes on after the highest
+  address still recorded, or from the first of the range when none is. The VM's
   record keeps it under `helper_addr`. While the record of any VM on the
   server cannot be read, no helper gets an address and its start fails
   with `read the helper addresses of VM <key>`: that record's addresses
@@ -2239,8 +2240,10 @@ session with egress control sends under an address of its own:
   20 hosts a run's timeline takes notes for, the host list, and the
   check of open connections every 10 seconds are then the subsession's.
   The proxy's code is the same for both.
-- `ForgetHelper`, which follows the guest's removal of the helper, takes
-  the address out of the record and removes the route. A connection is
+- `ForgetHelper`, which follows the guest's removal of the helper and
+  comes before the write that closes its slot, takes the address out of
+  the record and removes the route. An end that stops at that write is
+  made again and finds nothing left to forget. A connection is
   counted as the run it began as until it ends, and the removal ended the
   helper's processes before.
 

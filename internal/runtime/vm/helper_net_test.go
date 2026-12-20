@@ -156,6 +156,13 @@ func TestAHelperAddressIsNotGivenBesideARecordThatCannotBeRead(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "run-b") || addr.IsValid() {
 		t.Fatalf("beside a record that does not decode the helper got %s, %v; want no address and an error that names run-b", addr, err)
 	}
+	// A record whose path does not open stops it as well.
+	if err = errors.Join(os.Remove(h.engine.recordPath("run-b")), os.Symlink(h.engine.recordPath("run-b"), h.engine.recordPath("run-b"))); err != nil {
+		t.Fatal(err)
+	}
+	if addr, err = rt.HelperAddress(ctx, "run-a", "run-c"); err == nil || !strings.Contains(err.Error(), "run-b") || addr.IsValid() {
+		t.Fatalf("beside a record that does not open the helper got %s, %v; want no address and an error that names run-b", addr, err)
+	}
 	// With no record of its own, the copy in the VM's directory is read,
 	// and a link there is refused.
 	kept := h.engine.path("run-b", recordFile)
