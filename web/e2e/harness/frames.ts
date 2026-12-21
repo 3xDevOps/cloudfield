@@ -122,7 +122,9 @@ function movingRects(page: Page, selectors: string[]): Promise<{ boxes: Rect[]; 
     for (const animation of document.getAnimations()) {
       const effect = animation.effect as KeyframeEffect | null
       if (animation.playState === 'running' && effect?.target && effect.getTiming().iterations === Infinity) {
-        boxes.push(effect.target.getBoundingClientRect())
+        // A loop that moves by transform sweeps its parent, past where its own box is now: the live shimmer's band
+        // over a live value (motion.md:237-240) and the Working mark's tiles (motion.md:257-261).
+        for (const el of [effect.target, effect.target.parentElement]) if (el) boxes.push(el.getBoundingClientRect())
       }
     }
     // A listed element moves with its shadow, which reaches past its box.

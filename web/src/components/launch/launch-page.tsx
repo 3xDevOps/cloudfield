@@ -824,7 +824,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
             {allWorkspaces.length > 0 && <WorkspacePicker workspaces={allWorkspaces} value={workspaceID} onChange={(id) => { setError(null); setPickedWorkspace(id) }} branch={branchName} disabled={launching} />}
             {codex.pill ?? claudePill}
           </div>
-          <div data-slot="launch-notes" className="field-plate-block mt-2 flex flex-col gap-0.5 px-2.5 empty:hidden">{notes}</div>
+          <div data-slot="launch-notes" className="field-plate-block mt-2 flex flex-col gap-0.5 px-2.5 pt-0.5 empty:hidden">{notes}</div>
           {loginChoice && <div data-slot="launch-notes" className="field-plate-block mt-2 flex flex-col gap-1 px-2.5 empty:hidden">{loginChoice}</div>}
           <Collapsible data-slot="launch-more" open={optionsOpen} onOpenChange={setOptionsOpen} className="field-plate-block mt-3">
             <CollapsibleTrigger className="min-h-9 gap-2 px-2.5 hover:bg-transparent [&:hover>span:first-of-type]:text-text">

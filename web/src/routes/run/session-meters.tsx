@@ -6,7 +6,7 @@ import { formatBytes } from '@/lib/format'
 import type { RunDisk, SystemContainer } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { coresText } from '@/routes/insights/system/model'
-import { useSystemStats } from '@/routes/insights/system/use-system-stats'
+import { useKeptSystemStats } from '@/routes/insights/system/use-system-stats'
 import { trayItem } from '@/routes/run/session-bars'
 import { useStore } from '@/store'
 import { isTerminal, type RunRecord } from '@/store/runs'
@@ -47,7 +47,7 @@ export const toneText: Record<MeterTone, string | undefined> = { muted: undefine
 export function useSandboxReading(run: RunRecord, on: boolean) {
   const connection = useStore((s) => s.connection)
   const live = run.sandbox?.state === 'awake' && !isTerminal(run.status)
-  const { stats, error } = useSystemStats(api, connection, live && on)
+  const { stats, error } = useKeptSystemStats(api, connection, live && on)
   return { box: live ? stats?.containers.find((c) => c.owner_kind === 'run' && c.owner_id === run.id) : undefined, error: error || (stats?.containersHeld ? stats.containersError : '') }
 }
 

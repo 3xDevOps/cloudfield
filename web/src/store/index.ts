@@ -38,6 +38,7 @@ import { createViewContextSlice, type ViewContextSlice } from '@/store/view-cont
 import { createWatchesSlice, type WatchesSlice } from '@/store/watches'
 import { createWorkflowSignalsSlice, type WorkflowSignalsSlice } from '@/store/workflow-signals'
 import { createEndedItemsSlice, type EndedItemsSlice } from '@/store/ended-items'
+import { useKeptAnswers } from '@/store/kept'
 import {
   createUiSlice,
   maxSidebarWidth,
@@ -344,6 +345,11 @@ export function createRootStore() {
 export type RootStore = ReturnType<typeof createRootStore>
 
 export const useStore = createRootStore()
+
+useStore.subscribe((state, previous) => {
+  // The first sign-in of a load is not a change: answers read before it are this member's.
+  if (previous.identityKey !== null && state.identityKey !== previous.identityKey) useKeptAnswers.setState({}, true)
+})
 
 /** Whether the signed-in identity is still the one at this call. A sign-in change clears the old member's state, so an answer for them must not land in the new member's. */
 export function sameIdentity(): () => boolean {

@@ -12,7 +12,7 @@ export function Card({
       data-slot="card"
       data-selected={selected || undefined}
       className={cn(
-        'group/card relative flex min-w-0 flex-col gap-1 rounded-card border border-transparent pt-3 pr-3 pb-2.5 pl-3.5 shadow-card transition-[background-color,box-shadow] motion-reduce:transition-none hover:shadow-card-hover',
+        'group/card relative flex min-w-0 flex-col gap-1 rounded-card border border-transparent px-3.5 py-3 shadow-card transition-[background-color,box-shadow] motion-reduce:transition-none hover:shadow-card-hover',
         selected ? 'bg-selection' : 'bg-canvas',
         className,
       )}

@@ -81,7 +81,7 @@ export function Closed({ runID, reason, action, failure, shelf, tray }: { runID:
     <>
       <DraftFailure runID={runID} failure={failure} />
       <Shell shelf={shelf} tray={tray}>
-        <div className="flex min-h-12 min-w-0 items-center gap-2.5 rounded-composer bg-canvas py-2 pr-2.25 pl-4 shadow-composer forced-colors:outline-1 forced-colors:outline-solid">
+        <div className="flex min-h-12 min-w-0 items-center gap-2.5 rounded-composer bg-canvas px-2.25 py-2 shadow-composer forced-colors:outline-1 forced-colors:outline-solid">
           <Lock aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
           <p role="status" className="min-w-0 flex-1 text-ui-sm text-muted">{reason}</p>
           {action}
