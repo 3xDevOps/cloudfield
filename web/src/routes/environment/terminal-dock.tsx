@@ -475,6 +475,7 @@ export function TerminalDock({
             size="sm"
             variant="secondary"
             hint={saving ? 'Stop waits for the save to finish' : undefined}
+            fold="max-md:sr-only"
             aria-disabled={saving || undefined}
             onClick={() => {
               if (saving) return
@@ -539,12 +540,13 @@ export function TerminalDock({
   const hint = dock.status?.running && !dock.status.saved_image ? 'Installs here reach agents after you save.' : undefined
   const badge = dock.status?.running ? <StateBadge tone="working" still>Running</StateBadge>
     : dock.status?.saved_image ? <StateBadge tone="neutral" mark="pause">Stopped</StateBadge> : null
-  const started = dock.status?.running && dock.status.started_at && <span className="shrink-0">started <RelativeTime at={dock.status.started_at} /></span>
+  const started = dock.status?.running && dock.status.started_at && <span className="min-w-0 truncate">started <RelativeTime at={dock.status.started_at} /></span>
+  // The hint gives way first, then the age; each ends in an ellipsis and the badge keeps its size.
   const line = dock.status && (
     <span className="flex min-w-0 items-center gap-2">
       {badge}
       {started}
-      {hint && <span className="min-w-0 truncate">{hint}</span>}
+      {hint && <span className="min-w-0 shrink-[4] truncate">{hint}</span>}
     </span>
   )
   // A page with no head of its own (the phone's) shows the state in the row under the tabs.
@@ -578,11 +580,10 @@ export function TerminalDock({
       >
         <div className="flex h-full min-h-0 flex-col overflow-hidden">
           {!header && (hint || (stateInRow && badge)) && (
-            <p className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-seam bg-chrome px-3 py-1 text-ui-sm text-muted">
-              {stateInRow && badge}
-              {stateInRow && started}
-              {hint && <span>{hint}</span>}
-            </p>
+            <div className="flex shrink-0 flex-col gap-0.5 border-b border-seam bg-chrome px-3 py-1 text-ui-sm text-muted">
+              {stateInRow && badge && <p className="flex min-w-0 items-center gap-2">{badge}{started}</p>}
+              {hint && <p>{hint}</p>}
+            </div>
           )}
           <div className="min-h-0 flex-1 overflow-hidden">
             {loading ? (
