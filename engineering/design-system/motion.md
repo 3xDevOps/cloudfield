@@ -198,8 +198,9 @@ A launch from New session hands the page over to the session it started (`web/sr
 Nothing moves until the server has accepted the launch and the session is on screen under the page: a chat once its
 box and its first message or overview show, so no loading skeleton shows mid-move, and a terminal once its rows do.
 Until then the page holds still, on top and inert, as it does while the launch waits for the server. A refused launch
-never starts the hand-off, so the page keeps its words and shows the server's reason. A session that has not shown
-within 1.2s gets the page's fade.
+never starts the hand-off, so the page keeps its words and shows the server's reason. After 1.2s a chat whose box
+shows takes over without waiting for its first message, and any other session that has not shown gets the page's
+fade.
 
 The page then shows only over the session's chat card. The rest of the session is there at once, with its
 [entrance](#session-entrance), except the card's rise, which the hand-off takes the place of.
