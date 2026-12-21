@@ -975,6 +975,24 @@ func TestAStoredNoticeStartsNoSandbox(t *testing.T) {
 	}
 }
 
+// A stored notice, such as a subsession's kept checkout, wakes a session
+// that has its sandbox and is idle between turns, as a report does.
+func TestAStoredNoticeWakesAnIdleSessionWithASandbox(t *testing.T) {
+	waker := newFakeWaker()
+	h := newHarness(t, 2, func(c *Config) {
+		c.WakeAdmission = allowHookWake
+		c.Waker = waker
+	})
+	child, parent := h.run(0), h.run(1)
+	waker.endTurn(parent)
+	if err := h.svc.NotifyStored(context.Background(), child, parent, "Cloudfield keeps the checkout of your subsession", "", "child-kept:1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := waker.next(t), protocol.CoordInboxContext(1)+protocol.CoordReportReminder; got != want {
+		t.Fatalf("wake prompt %q, want %q", got, want)
+	}
+}
+
 // The wake finishes just after the receipt reads the old sandbox state.
 type wakingRecipient struct{ *fakeWaker }
 
