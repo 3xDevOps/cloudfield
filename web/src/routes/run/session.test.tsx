@@ -1042,6 +1042,9 @@ describe('the Enhanced session view', () => {
     await act(async () => {})
     open()
     expect(await inControl()).toContain(alice.display_name)
+    // The reopened stream first reports no control; only a grant or the end of the blip changes the row.
+    acpSocket().open({ has_control: false, control_generation: 4 }, [])
+    expect(await inControl()).toContain(alice.display_name)
     await waitFor(async () => expect(await inControl()).not.toContain(alice.display_name))
   })
 
