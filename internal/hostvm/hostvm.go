@@ -194,24 +194,24 @@ func (s *Service) Group(ctx context.Context, req *hostpb.GroupRequest) (*hostpb.
 }
 
 func (s *Service) List(ctx context.Context, _ *hostpb.ListRequest) (*hostpb.ListReply, error) {
-	// Read before the VMs: a VM whose generation is another once it is
-	// given was replaced while they were read, and is read again.
-	recorded := s.gens.all()
+	// Read before the VMs: a VM whose mark is another once it is given was
+	// made, destroyed or replaced while they were read, and is read again.
+	before := s.gens.marks()
 	vms, err := s.engine.List(ctx)
 	if err != nil {
 		return nil, err
 	}
 	reply := &hostpb.ListReply{}
 	if s.holds != nil {
-		group, err := s.holds.Group(ctx, &hostpb.GroupRequest{Action: "state"})
-		if err != nil {
-			return nil, err
+		group, groupErr := s.holds.Group(ctx, &hostpb.GroupRequest{Action: "state"})
+		if groupErr != nil {
+			return nil, groupErr
 		}
 		reply.GroupFrozen, reply.Fenced = group.GetFrozen(), group.GetFenced()
 	}
 	for _, v := range vms {
 		st := s.listed(v)
-		if st.GetGeneration() != recorded[v.Key] {
+		if s.gens.mark(v.Key) != before(v.Key) {
 			if st, err = s.current(ctx, v.Key); err != nil {
 				return nil, err
 			}
@@ -227,12 +227,14 @@ func (s *Service) List(ctx context.Context, _ *hostpb.ListRequest) (*hostpb.List
 // readTries is how often a VM that changes as it is read is read again.
 const readTries = 3
 
-// current is run's VM as List gives it, with the generation that was its
-// own before and after the engine read it, and nil when the engine holds
-// none. A VM that is replaced as it is read is read again.
+// current is run's VM as List gives it, with the generation and sequence
+// of a record no create or destroy changed while the engine read it, and
+// nil when the engine holds none. A VM that is made, destroyed or replaced
+// as it is read is read again. One with no generation recorded is given
+// only while no VM's record changes.
 func (s *Service) current(ctx context.Context, run string) (*hostpb.VMState, error) {
 	for range readTries {
-		generation := s.gens.get(run)
+		before := s.gens.mark(run)
 		v, err := s.engine.State(ctx, run)
 		if errors.Is(err, runtime.ErrNotFound) {
 			return nil, nil
@@ -240,11 +242,11 @@ func (s *Service) current(ctx context.Context, run string) (*hostpb.VMState, err
 		if err != nil {
 			return nil, err
 		}
-		if st := s.listed(v); st.GetGeneration() == generation {
+		if st := s.listed(v); s.gens.mark(run) == before {
 			return st, nil
 		}
 	}
-	return nil, fmt.Errorf("session %s's VM was replaced each time it was read; ask again", run)
+	return nil, fmt.Errorf("session %s's VM changed each time it was read; ask again", run)
 }
 
 // made is the generation of the VM run has on this machine: zero when the

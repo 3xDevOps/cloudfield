@@ -16,19 +16,18 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
 )
 
-// makeAt admits and creates run-1 at generation for team, to end at
+// makeAt admits and creates run-1 at generation for team A, to end at
 // firstEnd, with an egress list of that generation or with none, boots
 // nothing, and returns the create's answer.
-func (f *teamsFixture) makeAt(team teamkey.Key, generation int64, image string, list bool) *hostpb.CallReply {
+func (f *teamsFixture) makeAt(generation int64, image string, list bool) *hostpb.CallReply {
 	f.t.Helper()
-	admitted := f.call(team, &hostpb.CallRequest{OpId: fmt.Sprintf("op-%d-admit", generation), RunId: "run-1", Op: "admit", Generation: generation, Seq: 1})
+	admitted := f.call(teamA, &hostpb.CallRequest{OpId: fmt.Sprintf("op-%d-admit", generation), RunId: "run-1", Op: "admit", Generation: generation, Seq: 1})
 	if admitted.GetStatus() != hostcall.StatusDone {
 		f.t.Fatalf("admit of generation %d = %v", generation, admitted)
 	}
-	created, err := f.teams.Call(vm.EndingAt(onLink(f.t, team), firstEnd), f.createAt(generation, image, list, admitted))
+	created, err := f.teams.Call(vm.EndingAt(onLink(f.t, teamA), firstEnd), f.createAt(generation, image, list, admitted))
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -88,7 +87,7 @@ func TestAnEgressListThatArrivesAsItsVMIsDestroyedIsNotKept(t *testing.T) {
 	f.teams = NewTeams(f.engine, egress, f.holds, func() scheduler.MachineStatus { return roomy }, f.dir, linkIdentity, f.enter)
 	t.Cleanup(func() { _ = f.teams.Close() })
 	const key = "taaaaaaaaaaaa-run-1"
-	if created := f.makeAt(teamA, 1, "", true); created.GetStatus() != hostcall.StatusDone {
+	if created := f.makeAt(1, "", true); created.GetStatus() != hostcall.StatusDone {
 		t.Fatalf("create = %v", created)
 	}
 	pushed := make(chan error, 1)
@@ -125,7 +124,7 @@ func TestAnEgressListThatArrivesAsItsVMIsDestroyedIsNotKept(t *testing.T) {
 	if f.egress.has(key) {
 		t.Fatalf("the destroy answered done and the list of the destroyed VM is kept: %v (its push: %v)", f.egress.lists[key], pushErr)
 	}
-	if created := f.makeAt(teamA, 2, "", false); created.GetStatus() != hostcall.StatusDone {
+	if created := f.makeAt(2, "", false); created.GetStatus() != hostcall.StatusDone {
 		t.Fatalf("create of generation 2 = %v", created)
 	}
 	if f.egress.has(key) {
@@ -139,13 +138,13 @@ func TestAVMMadeWithNoListKeepsNoneOfAnotherGeneration(t *testing.T) {
 	f := newTeamsFixture(t)
 	const key = "taaaaaaaaaaaa-run-1"
 	f.engine.createErr = errors.New("vm runtime: base disk for aether/standard:1: not staged")
-	if created := f.makeAt(teamA, 1, "", false); created.GetStatus() != hostcall.StatusFailed {
+	if created := f.makeAt(1, "", false); created.GetStatus() != hostcall.StatusFailed {
 		t.Fatalf("a create whose engine made nothing = %v", created)
 	}
 	f.engine.createErr = nil
 	// Taken or refused, the list is of generation 1.
 	_, _ = f.teams.Egress(onLink(t, teamA), &hostpb.EgressRequest{RunId: "run-1", Generation: 1, Version: 9, Hosts: []string{"old.example.com"}})
-	if created := f.makeAt(teamA, 2, "", false); created.GetStatus() != hostcall.StatusDone {
+	if created := f.makeAt(2, "", false); created.GetStatus() != hostcall.StatusDone {
 		t.Fatalf("create of generation 2 = %v", created)
 	}
 	if f.egress.has(key) {
@@ -163,7 +162,7 @@ func TestAFirstBootOfAnotherGenerationThanItsCallStartsNothing(t *testing.T) {
 		"its caller's check fails":  func() error { return errors.New("the team's order is not the one the VM was made under") },
 	} {
 		f := newTeamsFixture(t)
-		if created := f.makeAt(teamA, 2, "", true); created.GetStatus() != hostcall.StatusDone {
+		if created := f.makeAt(2, "", true); created.GetStatus() != hostcall.StatusDone {
 			t.Fatalf("%s: create = %v", name, created)
 		}
 		var asked atomic.Int32
@@ -219,7 +218,7 @@ func (f *teamsFixture) named(when string, want int64) {
 func TestACreateThatMadeNoVMLeavesNoneToName(t *testing.T) {
 	f := newTeamsFixture(t)
 	f.engine.createErr = errors.New("vm runtime: base disk for aether/standard:1: not staged")
-	if created := f.makeAt(teamA, 2, "", true); created.GetStatus() != hostcall.StatusFailed {
+	if created := f.makeAt(2, "", true); created.GetStatus() != hostcall.StatusFailed {
 		t.Fatalf("a create whose engine made nothing = %v", created)
 	}
 	f.named("after a create that made nothing", 0)
@@ -256,7 +255,7 @@ func TestACreateThatMadeNoVMLeavesNoneToName(t *testing.T) {
 
 	half := newTeamsFixture(t)
 	half.engine.halfMake = true
-	if created := half.makeAt(teamA, 1, "", true); created.GetStatus() != hostcall.StatusFailed {
+	if created := half.makeAt(1, "", true); created.GetStatus() != hostcall.StatusFailed {
 		t.Fatalf("a create that stopped half way = %v", created)
 	}
 	half.named("with a VM half made", 1)
@@ -288,7 +287,7 @@ func TestAListGivesAVMReplacedAsItIsReadUnderItsOwnGeneration(t *testing.T) {
 		engine := &listingEngine{fakeEngine: f.engine}
 		f.teams = NewTeams(engine, f.egress, f.holds, func() scheduler.MachineStatus { return roomy }, f.dir, linkIdentity, f.enter)
 		t.Cleanup(func() { _ = f.teams.Close() })
-		if created := f.makeAt(teamA, 1, "image/a:1", true); created.GetStatus() != hostcall.StatusDone {
+		if created := f.makeAt(1, "image/a:1", true); created.GetStatus() != hostcall.StatusDone {
 			t.Fatalf("%s: create = %v", name, created)
 		}
 		engine.listed = func() {
@@ -298,7 +297,7 @@ func TestAListGivesAVMReplacedAsItIsReadUnderItsOwnGeneration(t *testing.T) {
 			if !replaced {
 				return
 			}
-			if created := f.makeAt(teamA, 2, "image/a:2", true); created.GetStatus() != hostcall.StatusDone {
+			if created := f.makeAt(2, "image/a:2", true); created.GetStatus() != hostcall.StatusDone {
 				t.Fatalf("%s: create of generation 2 = %v", name, created)
 			}
 		}
