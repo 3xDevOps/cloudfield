@@ -54,7 +54,8 @@ type Config struct {
 	Closed func(*Link)
 	// InventoryClock, when set, has the worker keep the journal its
 	// inventory is read from, and is the clock an end is journaled at.
-	// Nil stores nothing more than before.
+	// Nil stores nothing more than before on a worker that never kept
+	// one, and leaves a journal already kept as InventoryJournal says.
 	InventoryClock func() time.Time
 }
 

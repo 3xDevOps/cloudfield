@@ -1,6 +1,7 @@
 package workercheck
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
@@ -24,7 +26,9 @@ var (
 // InventoryJournal is what a worker with Config.InventoryClock set keeps
 // of its creates and ends until its fleet service has settled them. It is
 // written in the same Save as the record each event is of. Usage reads
-// none of it: State.Ended and Settle are apart.
+// none of it: State.Ended and Settle are apart. Once kept it takes each
+// team's last link and lease also while it is turned off, so turning it
+// on again finds them; a create or an end then leaves a gap.
 type InventoryJournal struct {
 	// Last is the number of the last event ever journaled, from 1 without
 	// a gap. Events are those not yet settled, in order, ending at Last.
@@ -33,6 +37,11 @@ type InventoryJournal struct {
 	// Linked is the last link checked for each team, until the team is
 	// removed.
 	Linked map[string]LinkSeen `json:"linked,omitempty"`
+	// Leases is the highest seq of a lease taken for each team at each
+	// epoch, with that lease's class. State.Leases keeps one lease a
+	// team, so a later epoch's takes an earlier one's place there. No row
+	// is taken out.
+	Leases []inventoryv1.LeaseSeen `json:"leases,omitempty"`
 	// Sent is the header of the snapshot being posted. Only the service's
 	// applied tuple of exactly this header forgets an event.
 	Sent *inventoryv1.Header `json:"sent,omitempty"`
@@ -52,18 +61,18 @@ func (j *InventoryJournal) clone() *InventoryJournal {
 		return nil
 	}
 	c := *j
-	c.Events, c.Linked = slices.Clone(j.Events), maps.Clone(j.Linked)
+	c.Events, c.Linked, c.Leases = slices.Clone(j.Events), maps.Clone(j.Linked), slices.Clone(j.Leases)
 	return &c
 }
 
 // begun is the journal of a machine that starts to keep one. A machine
-// that already admitted a VM, even one long ended and settled, has
-// creates and ends no journal holds: its journal starts with a gap, and
-// no event is made up for them.
+// that already admitted a VM, even one long ended and settled, or took a
+// lease, has creates, ends and leases of earlier epochs no journal holds:
+// its journal starts with a gap, and nothing is made up for them.
 func begun(s *State) *InventoryJournal {
 	j := &InventoryJournal{}
-	if len(s.VMs)+len(s.Ended)+len(s.Generations)+len(s.Grants) > 0 {
-		j.Gap = "this machine admitted a VM before it kept the journal"
+	if len(s.VMs)+len(s.Ended)+len(s.Generations)+len(s.Grants)+len(s.Leases) > 0 {
+		j.Gap = "this machine admitted a VM or took a lease before it kept the journal"
 	}
 	return j
 }
@@ -121,17 +130,36 @@ func (w *Worker) journal(s *State, typ string, v VMRecord, at time.Time) {
 }
 
 // unseen reports whether the journal does not yet hold l as its team's
-// last link.
+// last link. A journal that is kept holds it also while turned off; a
+// machine that never kept one stores none.
 func (w *Worker) unseen(l *Link) bool {
-	if w.cfg.InventoryClock == nil {
-		return false
-	}
 	j := w.state.Inventory
-	return j == nil || j.Linked[l.Team.String()] != LinkSeen{Controller: l.Controller, Epoch: l.Epoch}
+	if j == nil {
+		return w.cfg.InventoryClock != nil
+	}
+	return j.Linked[l.Team.String()] != LinkSeen{Controller: l.Controller, Epoch: l.Epoch}
 }
 
 func saw(s *State, l *Link) {
 	put(&s.Inventory.Linked, l.Team.String(), LinkSeen{Controller: l.Controller, Epoch: l.Epoch})
+}
+
+// leased writes p into the journal s keeps, turned on or off, inside the
+// update that takes p for its team: the row of its team and epoch only
+// ever rises.
+func leased(s *State, p placementv1.Lease) {
+	j := s.Inventory
+	if j == nil {
+		return
+	}
+	seen := inventoryv1.LeaseSeen{Team: p.Team, Epoch: p.Epoch, Class: p.Class, Seq: p.Seq}
+	at := slices.IndexFunc(j.Leases, func(l inventoryv1.LeaseSeen) bool { return l.Team == p.Team && l.Epoch == p.Epoch })
+	switch {
+	case at < 0:
+		j.Leases = append(j.Leases, seen)
+	case j.Leases[at].Seq < p.Seq:
+		j.Leases[at] = seen
+	}
 }
 
 // kept is the journal, with w.mu held. A worker that has stored none yet
@@ -157,7 +185,7 @@ type Inventory struct {
 // CaptureInventory is everything this machine holds at now, taken under
 // one lock and shared with nothing: for each team the last link checked,
 // up only while a link of that controller and epoch is live, every VM
-// record, the lease taken for each team, and every
+// record, the highest lease taken for each team at each epoch, and every
 // event after the one numbered after, the last the service holds. It
 // changes nothing. It refuses, with no snapshot, a journal with a gap,
 // an after outside the events kept, a record with no exact identity or
@@ -206,10 +234,13 @@ func (w *Worker) CaptureInventory(after uint64, now time.Time) (Inventory, error
 		}
 		return strings.Compare(a.Session, b.Session)
 	})
-	for team, held := range w.state.Leases {
-		s.Leases = append(s.Leases, inventoryv1.LeaseSeen{Team: team, Epoch: held.Lease.Epoch, Class: held.Lease.Class, Seq: held.Lease.Seq})
-	}
-	slices.SortFunc(s.Leases, func(a, b inventoryv1.LeaseSeen) int { return strings.Compare(a.Team, b.Team) })
+	s.Leases = append(s.Leases, j.Leases...)
+	slices.SortFunc(s.Leases, func(a, b inventoryv1.LeaseSeen) int {
+		if c := strings.Compare(a.Team, b.Team); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Epoch, b.Epoch)
+	})
 	up := map[string]bool{}
 	for l := range w.links {
 		team := l.Team.String()

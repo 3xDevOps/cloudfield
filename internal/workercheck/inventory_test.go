@@ -613,3 +613,223 @@ func TestInventoryLinkIsUpOnlyWhileItIsLive(t *testing.T) {
 	}
 	links("a removed team")
 }
+
+// A journal that is kept takes a team's last link also while it is turned
+// off, on both ways a link opens and in the write that opens it: turned on
+// again with no link live, it reports that controller and epoch down, not a
+// team that never linked nor the controller checked before.
+func TestInventoryKeepsALinkCheckedWhileTheJournalIsOff(t *testing.T) {
+	host, other, third := seeded(2), seeded(4), seeded(6)
+	for name, open := range map[string]func(v inventoryWorld, w *Worker, ctl ed25519.PrivateKey) (*Link, error){
+		"answered": func(v inventoryWorld, w *Worker, ctl ed25519.PrivateKey) (*Link, error) {
+			cert, key := v.certificate(ctl, 7)
+			l, _, err := w.OpenLink(cert, key, vectorNow)
+			return l, err
+		},
+		"dialed": func(v inventoryWorld, w *Worker, ctl ed25519.PrivateKey) (*Link, error) {
+			cert, key := v.certificate(ctl, 7)
+			l, _, err := w.OpenLinkFor(w.DialTargets()[0], cert, key, vectorNow)
+			return l, err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := newInventoryWorld(t)
+			w := v.start(true)
+			v.serve(w)
+			entry := func(ctl ed25519.PrivateKey, epoch int64, state string) inventoryv1.Link {
+				return inventoryv1.Link{Team: vectorTeam, Controller: placementv1.ControllerName(ctl.Public().(ed25519.PublicKey)), Epoch: epoch, State: state}
+			}
+			links := func(what string, want ...inventoryv1.Link) {
+				t.Helper()
+				if got := v.capture(w, 0).Snapshot.Links; !slices.Equal(got, want) {
+					t.Fatalf("%s: links %+v, want %+v", what, got, want)
+				}
+			}
+			links("a team that never linked")
+
+			w = v.start(false)
+			_, err := open(v, w, host)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w = v.start(true)
+			links("the team's first link, checked while the journal was off", entry(host, 7, inventoryv1.LinkDown))
+
+			w = v.start(false)
+			if _, err = open(v, w, other); err != nil {
+				t.Fatal(err)
+			}
+			w = v.start(true)
+			links("another controller's link, checked while the journal was off", entry(other, 7, inventoryv1.LinkDown))
+
+			w = v.start(false)
+			*v.failing = true
+			if _, err = open(v, w, third); err == nil {
+				t.Fatal("a link opened while the journal was off and did not hold it")
+			}
+			*v.failing = false
+			w = v.start(true)
+			links("a link that was not stored while the journal was off", entry(other, 7, inventoryv1.LinkDown))
+			l, err := open(v, w, other)
+			if err != nil {
+				t.Fatal(err)
+			}
+			links("the last link checked, live again", entry(other, 7, inventoryv1.LinkUp))
+			w.CloseLink(l)
+
+			w = v.start(false)
+			cert, key := v.certificate(other, 8)
+			if _, _, err = w.OpenLink(cert, key, vectorNow); err != nil {
+				t.Fatal(err)
+			}
+			w = v.start(true)
+			links("a link at the next epoch, checked while the journal was off", entry(other, 8, inventoryv1.LinkDown))
+		})
+	}
+
+	// A machine that never kept the journal writes nothing for a link.
+	v := newInventoryWorld(t)
+	w := v.start(false)
+	v.serve(w)
+	*v.failing = true
+	v.link(w)
+	cert, key := v.certificate(seeded(4), 7)
+	if _, _, err := w.OpenLinkFor(w.DialTargets()[0], cert, key, vectorNow); err != nil {
+		t.Fatal(err)
+	}
+	*v.failing = false
+	if s, err := v.store.Load(); err != nil || s.Inventory != nil {
+		t.Fatalf("a machine that never kept the journal stored one: %+v, %v", s.Inventory, err)
+	}
+}
+
+// leaseAt is a lease of the team at epoch that lets this machine hold
+// one resident of class.
+func (v inventoryWorld) leaseAt(epoch int64, class string, seq int64) string {
+	v.t.Helper()
+	doc, err := placementv1.SignLease(seeded(1), placementv1.Lease{
+		Version: 1, Cell: "c1", Team: v.team, Epoch: epoch, Class: class, Seq: seq,
+		Workers:  []placementv1.LeaseWorker{{Worker: "w1", Residents: 1}, {Worker: "w2", Residents: 1}},
+		IssuedAt: signed.At(vectorNow.Add(-10 * time.Second)), NotAfter: signed.At(vectorNow.Add(time.Hour)),
+	})
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	return doc
+}
+
+// underLease asks on l for generation 1 of session under lease, whose seq
+// is seq, with the statement numbered n.
+func (v inventoryWorld) underLease(w *Worker, l *Link, lease string, seq int64, session, class string, n int) error {
+	v.t.Helper()
+	r := vectorAsk(session, class)
+	made, err := placementv1.SignStatement(seeded(2), placementv1.Statement{
+		Version: 1, Cell: "c1", Worker: v.worker, Team: v.team, Epoch: l.Epoch, Under: UnderLease, Seq: seq,
+		Session: r.Session, Kind: r.Kind, Class: r.Class, Generation: 1, Shape: r.Shape, EndBy: signed.At(r.EndsAt),
+		CreateID: fmt.Sprintf("create%010d", n), IssuedAt: signed.At(vectorNow.Add(-10 * time.Second)), CreateBy: signed.At(vectorNow.Add(50 * time.Second)),
+	})
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	_, err = w.CreateUnderLease(l, lease, made, r, vectorNow)
+	return err
+}
+
+// The journal keeps the highest lease taken for each team at each epoch,
+// written with the lease also when its create is then refused: a lease of
+// a later epoch, a restart and a time turned off leave the earlier epoch's
+// row, and a refused create leaves no event.
+func TestInventoryKeepsTheLeaseOfEachEpoch(t *testing.T) {
+	v := newInventoryWorld(t)
+	o := v.of(otherTeam)
+	w := v.start(true)
+	v.serve(w)
+	o.serve(w)
+	l := v.link(w)
+	seen := func(team string, epoch int64, class string, seq int64) inventoryv1.LeaseSeen {
+		return inventoryv1.LeaseSeen{Team: team, Epoch: epoch, Class: class, Seq: seq}
+	}
+	leases := func(what string, events uint64, want ...inventoryv1.LeaseSeen) Inventory {
+		t.Helper()
+		c := v.capture(w, 0)
+		if !slices.Equal(c.Snapshot.Leases, want) || c.Cursor != events || uint64(len(c.Snapshot.Events)) != events {
+			t.Fatalf("%s: leases %+v and %d events, want %+v and %d", what, c.Snapshot.Leases, c.Cursor, want, events)
+		}
+		return c
+	}
+
+	err := v.underLease(w, l, v.leaseAt(7, "standard", 12), 12, "s1", "standard", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = v.underLease(w, l, v.leaseAt(7, "standard", 13), 13, "s2", "standard", 2)
+	wantRefusal(t, "a second resident under a higher lease that lets one", err, ErrLeaseFull)
+	early := leases("a higher lease whose create was refused", 1, seen(vectorTeam, 7, "standard", 13))
+	if err = o.underLease(w, o.link(w), o.leaseAt(7, "standard", 2), 2, "s1", "standard", 3); err != nil {
+		t.Fatal(err)
+	}
+
+	cert, key := v.certificate(seeded(2), 8)
+	l, _, err = w.OpenLink(cert, key, vectorNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := v.leaseAt(8, "large", 3)
+	*v.failing = true
+	if err = v.underLease(w, l, next, 3, "b1", "large", 4); err == nil {
+		t.Fatal("a lease was taken without its write")
+	}
+	*v.failing = false
+	leases("a lease that was not stored", 2, seen(vectorTeam, 7, "standard", 13), seen(otherTeam, 7, "standard", 2))
+	if err = v.underLease(w, l, next, 3, "b1", "large", 4); err != nil {
+		t.Fatal(err)
+	}
+	c := leases("a lease at the next epoch", 3, seen(vectorTeam, 7, "standard", 13), seen(vectorTeam, 8, "large", 3), seen(otherTeam, 7, "standard", 2))
+
+	// A capture is the caller's: no later lease and nothing done to it
+	// reaches another.
+	c.Snapshot.Leases[0].Seq = 99
+	err = v.underLease(w, l, v.leaseAt(8, "large", 4), 4, "b2", "large", 5)
+	wantRefusal(t, "a second resident under a higher lease at the next epoch", err, ErrLeaseFull)
+	want := []inventoryv1.LeaseSeen{seen(vectorTeam, 7, "standard", 13), seen(vectorTeam, 8, "large", 4), seen(otherTeam, 7, "standard", 2)}
+	leases("a higher lease at the next epoch whose create was refused", 3, want...)
+	if got := early.Snapshot.Leases; !slices.Equal(got, []inventoryv1.LeaseSeen{seen(vectorTeam, 7, "standard", 13)}) {
+		t.Fatalf("an earlier capture after later leases: %+v", got)
+	}
+
+	w = v.start(true)
+	posted(t, leases("both epochs after a restart", 3, want...), inventoryv1.Applied{})
+
+	w = v.start(false)
+	if l, _, err = w.OpenLink(cert, key, vectorNow); err != nil {
+		t.Fatal(err)
+	}
+	err = v.underLease(w, l, v.leaseAt(8, "large", 5), 5, "b2", "large", 6)
+	wantRefusal(t, "a second resident under a lease taken while the journal was off", err, ErrLeaseFull)
+	w = v.start(true)
+	want[1].Seq = 5
+	posted(t, leases("a lease taken while the journal was off", 3, want...), inventoryv1.Applied{})
+
+	// A lease taken before the journal was kept is in none, and nothing is
+	// made up for the epochs before it.
+	v = newInventoryWorld(t)
+	w = v.start(false)
+	v.serve(w)
+	l = v.link(w)
+	withdrawal := checktest.Sign(seeded(3), signed.ServeOrder, ServeOrder{
+		Version: 1, Operator: "o", CellID: "c1", WorkerID: "w1", TeamID: vectorTeam, Epoch: 7,
+		Action: ActionWithdraw, Seq: 5, IssuedAt: signed.At(vectorNow.Add(-10 * time.Second)),
+	})
+	if err = v.apply(w, withdrawal); err != nil {
+		t.Fatal(err)
+	}
+	err = v.underLease(w, l, v.leaseAt(7, "standard", 12), 12, "s1", "standard", 1)
+	wantRefusal(t, "a create of a withdrawn team under a lease", err, ErrWithdrawn)
+	s, err := v.store.Load()
+	if err != nil || len(s.Leases) != 1 || len(s.VMs)+len(s.Generations)+len(s.Grants) != 0 || s.Inventory != nil {
+		t.Fatalf("the state after a lease taken with the journal never kept: %+v, %v", s, err)
+	}
+	w = v.start(true)
+	_, err = w.CaptureInventory(0, *v.clock)
+	wantRefusal(t, "a capture after a lease from before the journal", err, ErrInventory)
+}

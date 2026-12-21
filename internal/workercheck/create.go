@@ -219,7 +219,10 @@ func (w *Worker) CreateUnderLease(l *Link, lease, made string, r Request, now ti
 		return Created{}, err
 	}
 	if !known || p.Seq > held.Lease.Seq {
-		if err = w.update(func(s *State) { put(&s.Leases, team, HeldLease{Lease: p, Ref: ref}) }); err != nil {
+		if err = w.update(func(s *State) {
+			put(&s.Leases, team, HeldLease{Lease: p, Ref: ref})
+			leased(s, p)
+		}); err != nil {
 			return Created{}, err
 		}
 	}
