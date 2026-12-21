@@ -41,14 +41,19 @@ export function RadioMark({ className }: { className?: string }) {
   )
 }
 
-/** One option of a group whose options each need a sentence: the whole card is the radio item. A card that holds more, such as a preview, puts it in its children and names itself with `aria-labelledby`. */
+/**
+ * One option of a group whose options each need a sentence: the whole card is the radio item. A card that holds more,
+ * such as a preview, puts it in its children and names itself with `aria-labelledby`. `tag`, such as Default, keeps
+ * its place at the trailing top corner while the label wraps as text beside it.
+ */
 export function ChoiceCard({
   label,
+  tag,
   description,
   className,
   children,
   ...props
-}: Omit<React.ComponentProps<typeof RadioGroupPrimitive.Item>, 'children'> & { label?: React.ReactNode; description?: React.ReactNode; children?: React.ReactNode }) {
+}: Omit<React.ComponentProps<typeof RadioGroupPrimitive.Item>, 'children'> & { label?: React.ReactNode; tag?: React.ReactNode; description?: React.ReactNode; children?: React.ReactNode }) {
   const id = useId()
   return (
     <RadioGroupPrimitive.Item
@@ -65,7 +70,12 @@ export function ChoiceCard({
     >
       <RadioMark className="mt-0.5" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        {label && <span id={`${id}-label`} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui font-medium text-text">{label}</span>}
+        {label && (
+          <span id={`${id}-label`} className="flex min-w-0 items-start gap-x-2">
+            <span className="flex min-w-0 flex-1 items-center gap-x-2 text-ui font-medium text-text">{label}</span>
+            {tag && <span className="flex shrink-0">{tag}</span>}
+          </span>
+        )}
         {description && <span id={`${id}-description`} className="text-ui-sm text-muted">{description}</span>}
         {children}
       </span>

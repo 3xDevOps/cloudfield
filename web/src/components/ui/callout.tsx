@@ -62,7 +62,7 @@ export function Callout({
     >
       {/* On touch a Small button is 44px tall, so the tile and the first line move down to its centre. */}
       {tile && <IconTile aria-hidden className={cn('[&_svg]:size-3.5', looks[tone].tile, actions && 'coarse:mt-2')}>{looks[tone].icon}</IconTile>}
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
+      <div data-flow className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
         {(title || children) && (
           // One flow: the detail follows the sentence and wraps under it; block content starts its own line.
           <div className={cn('min-w-0 flex-[1_1_12rem] break-words', tile && 'py-1', tile && actions && 'coarse:py-3')}>
@@ -95,7 +95,7 @@ export function CalloutRow({ tone, title, inline, actions, note, defaultOpen = f
   const panel = children && <div id={panelID} hidden={!open} className={cn('w-full pl-5.5 text-ui-sm', opensUp ? 'pt-1 pointer-fine:mb-2' : 'pb-1 pointer-fine:mt-2')}>{children}</div>
   return (
     <Callout tone={tone} icon={false} className="@container min-h-0 rounded-control px-2 py-0 coarse:pt-1">
-      <div className="flex flex-wrap items-center gap-x-3 coarse:@xl:pb-1">
+      <div data-flow className="flex flex-wrap items-center gap-x-3 coarse:@xl:pb-1">
         {opensUp && panel}
         <div className="min-w-48 flex-1">
           {children ? (

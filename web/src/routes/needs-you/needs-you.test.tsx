@@ -175,7 +175,7 @@ describe('Needs you cards', () => {
     fireEvent.click(await card.findByRole('button', { name: 'Resume' }))
     expect(card.queryByRole('button', { name: 'Open' })).toBeNull()
     expect(resume).toHaveBeenCalledWith('run_e')
-    fireEvent.click(within(screen.getByRole('region', { name: /^Finished: review the result/ })).getByRole('button', { name: 'Resume' }))
+    fireEvent.click(within(screen.getByRole('region', { name: /^Finished: review/ })).getByRole('button', { name: 'Resume' }))
     expect(resume).toHaveBeenCalledWith('run_r')
   })
 

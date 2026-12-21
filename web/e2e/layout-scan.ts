@@ -222,3 +222,98 @@ export async function fieldEdgeProblems(page: Page): Promise<string[]> {
   }
   return [...new Set(problems)]
 }
+
+/**
+ * Rows that break: every visible flex or grid row with two or more children in the flow, where a child starts on a
+ * later line than another ends (wraps), two children's boxes cross (overlaps), or a child reaches past the row's own
+ * box (spills, or is cut where the row clips it). A row marked `data-flow` is a group of peers that may wrap on
+ * purpose, so only its overlaps and spills count; rows inside an `except` selector are skipped. The chat thread,
+ * terminals, editors, charts, hidden children, children a clipping box hides completely and rows of cards are not
+ * rows. Each problem names the row's place, its nearest name, its data-slot and its children's words.
+ */
+export async function rowProblems(page: Page, except: string[] = []): Promise<string[]> {
+  return page.evaluate((except) => {
+    const problems: string[] = []
+    const ignore = ['[role=log]', '.xterm', '.cm-editor', 'svg', 'canvas', '[aria-hidden=true]', ...except].join(', ')
+    const visible = (el: Element) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+    const words = (node: Node) => (node.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 40)
+    const place = (el: Element) => {
+      const mark = el.closest('[role=dialog], [role=menu], [data-slot=popover-content], aside[aria-label], [role=region][aria-label], header, main, #sidebar')
+      return mark ? `${mark.getAttribute('role') ?? mark.tagName.toLowerCase()} "${(mark.getAttribute('aria-label') ?? mark.id).slice(0, 30)}"` : 'page'
+    }
+    const nameOf = (el: Element) => {
+      for (let a: Element | null = el, i = 0; a && i < 6; a = a.parentElement, i++) {
+        const label = a.getAttribute('aria-label')
+        if (label) return label.slice(0, 40)
+      }
+      return ''
+    }
+    // A child an overflow-hidden box hides completely is hidden on purpose: a dropped crumb, a hover action at rest.
+    const hiddenByClip = (r: DOMRect, from: Element) => {
+      let { left, right, top, bottom } = r
+      for (let a: Element | null = from; a && a !== document.body; a = a.parentElement) {
+        const style = getComputedStyle(a)
+        const x = style.overflowX === 'hidden' || style.overflowX === 'clip'
+        const y = style.overflowY === 'hidden' || style.overflowY === 'clip'
+        if (!x && !y) continue
+        const edge = a.getBoundingClientRect()
+        if (x) { left = Math.max(left, edge.left); right = Math.min(right, edge.right) }
+        if (y) { top = Math.max(top, edge.top); bottom = Math.min(bottom, edge.bottom) }
+        if (right - left < 1 || bottom - top < 1) return true
+      }
+      return false
+    }
+    type Kid = { node: Node; r: DOMRect; pulled: boolean }
+    const kidsOf = (el: Element): Kid[] => [...el.childNodes].flatMap((k): Kid[] => {
+      if (k.nodeType === Node.TEXT_NODE) {
+        if (!k.textContent?.trim()) return []
+        const range = document.createRange()
+        range.selectNodeContents(k)
+        const r = range.getBoundingClientRect()
+        return r.width >= 1 && r.height >= 1 && !hiddenByClip(r, el) ? [{ node: k, r, pulled: false }] : []
+      }
+      if (!(k instanceof HTMLElement || k instanceof SVGElement)) return []
+      const style = getComputedStyle(k)
+      if (style.display === 'none') return []
+      if (style.display === 'contents') return kidsOf(k)
+      if (style.position === 'absolute' || style.position === 'fixed' || !visible(k)) return []
+      const r = k.getBoundingClientRect()
+      if (r.width < 1 || r.height < 1 || hiddenByClip(r, el)) return []
+      // A stack of avatars overlaps on purpose, drawn with a negative margin.
+      return [{ node: k, r, pulled: (parseFloat(style.marginLeft) || 0) < 0 }]
+    })
+    for (const el of document.body.querySelectorAll<HTMLElement>('*')) {
+      if (el.closest(ignore) || !visible(el)) continue
+      const style = getComputedStyle(el)
+      const flexRow = (style.display === 'flex' || style.display === 'inline-flex') && style.flexDirection.startsWith('row')
+      const gridRow = (style.display === 'grid' || style.display === 'inline-grid') && style.gridAutoFlow.startsWith('column')
+      if (!flexRow && !gridRow) continue
+      const box = el.getBoundingClientRect()
+      if (box.width < 1 || box.height < 1) continue
+      const kids = kidsOf(el)
+      if (kids.length < 2) continue
+      // A list of cards or a wall of tiles wraps on purpose.
+      if (kids.filter((k) => k.node instanceof HTMLElement && k.node.matches('[data-slot=card], article')).length >= 2) continue
+      const said = `${place(el)} "${nameOf(el)}" [${el.dataset.slot ?? el.closest('[data-slot]')?.getAttribute('data-slot') ?? ''}]: ${kids.map((k) => words(k.node) || (k.node as Element).getAttribute?.('aria-label') || `<${(k.node as Element).tagName?.toLowerCase()}>`).slice(0, 8).join(' | ')}`
+      const lowest = Math.min(...kids.map((k) => k.r.height))
+      const wraps = kids.some((a) => kids.some((b) => a !== b && b.r.top >= a.r.bottom - 1 && Math.abs(b.r.top + b.r.height / 2 - a.r.top - a.r.height / 2) > lowest / 2))
+      if (wraps && !el.matches('[data-flow]')) {
+        problems.push(`wraps: ${said}`)
+        continue
+      }
+      const crossed = kids.some((a, i) => kids.slice(i + 1).some((b) => {
+        if (a.pulled || b.pulled) return false
+        return Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left) > 2 && Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top) > 2
+      }))
+      if (crossed) {
+        problems.push(`overlaps: ${said}`)
+        continue
+      }
+      if (['auto', 'scroll'].includes(style.overflowX)) continue
+      if (kids.some((k) => k.r.right > box.right + 2 || k.r.left < box.left - 2)) {
+        problems.push(`${style.overflowX === 'hidden' || style.overflowX === 'clip' ? 'cut' : 'spills'}: ${said}`)
+      }
+    }
+    return problems
+  }, except)
+}

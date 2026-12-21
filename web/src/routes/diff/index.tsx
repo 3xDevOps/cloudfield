@@ -175,7 +175,7 @@ function PrimaryChanges({ runID, agent, agentName }: { runID: string; agent: Age
     />
   )
   return (
-    <div ref={setPane} className="@container flex h-full min-h-0 min-w-0 bg-canvas">
+    <div ref={setPane} className="@container/pane flex h-full min-h-0 min-w-0 bg-canvas">
       {files.length > 0 && <FileList files={files} current={current} onJump={jump} />}
       <div
         ref={scroller}

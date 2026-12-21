@@ -1,6 +1,7 @@
 package fleetsession
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -15,6 +16,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 )
@@ -162,6 +164,88 @@ func TestADialedLinkOpensOnlyUnderTheOrderHeld(t *testing.T) {
 	}
 }
 
+// A withdrawn team's controller is dialed again where it was assigned, for
+// the VMs it has here and nothing new. Its link ends, before the fleet
+// link's hook returns, when the team is assigned again; a link opened
+// while the team was assigned goes on.
+func TestAWithdrawnTeamIsDialedForItsResidents(t *testing.T) {
+	h := newHouse(t)
+	assigned := target(t, h.s, teamA)
+	before, ordinary, err := h.connect(h.s, teamA, 3, firstOfA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, apart, err := h.connect(h.s, teamB, 3, onlyOfB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.order(h.s, teamA, workercheck.ActionWithdraw, 3, 2); err != nil {
+		t.Fatal(err)
+	}
+	withdrawn := target(t, h.s, teamA)
+	if !withdrawn.Withdrawn || withdrawn.Address != assigned.Address || withdrawn.Seq != 2 || withdrawn.Epoch != 3 || withdrawn.Ref == assigned.Ref {
+		t.Fatalf("the order held for a withdrawn team with VMs here: %+v, assigned under %+v", withdrawn, assigned)
+	}
+	public := firstOfA.Public().(ed25519.PublicKey)
+	if l, openErr := open(h.s.Dial(assigned), public, h.certificate(h.identity, teamA, 3, firstOfA), h.now, func() {}); !errors.Is(openErr, workercheck.ErrTarget) {
+		t.Errorf("a link dialed under the assignment the withdrawal ended: %v, %v", l, openErr)
+	}
+
+	var acknowledged atomic.Bool
+	again := &wire{}
+	again.during = func() {
+		if acknowledged.Load() {
+			t.Error("the fleet link's hook returned before the connection dialed under the withdrawal was shut")
+		}
+	}
+	l, err := open(h.s.Dial(withdrawn), public, h.certificate(h.identity, teamA, 3, firstOfA), h.now, again.shut)
+	if err != nil {
+		t.Fatalf("a link dialed under the withdrawal: %v", err)
+	}
+	ctx := WithLink(t.Context(), l)
+	if reply, listErr := h.service.List(ctx, &hostpb.ListRequest{}); listErr != nil || !slices.Equal(listed(reply), []string{"run-1@2"}) {
+		t.Errorf("the withdrawn team's controller lists %v, %v", listed(reply), listErr)
+	}
+	if _, err = h.service.Egress(ctx, &hostpb.EgressRequest{RunId: "run-1", Generation: 2}); err != nil {
+		t.Errorf("an egress list for a withdrawn team's VM: %v", err)
+	}
+
+	// The team is assigned again at the same epoch.
+	err = h.assign(h.s, teamA, 3, 3)
+	acknowledged.Store(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shuts(t, "the connection dialed under the withdrawal", again, 1)
+	shuts(t, "the connection of the link opened while the team was assigned", ordinary, 0)
+	shuts(t, "another team's connection", apart, 0)
+	if team, teamErr := h.s.Team(ctx); !errors.Is(teamErr, workercheck.ErrLinkClosed) {
+		t.Errorf("a call on the link dialed under the withdrawal acts for %q, %v", team, teamErr)
+	}
+	if team, teamErr := h.s.Team(WithLink(t.Context(), before)); teamErr != nil || team != teamA {
+		t.Errorf("a call on the link opened while the team was assigned acts for %q, %v", team, teamErr)
+	}
+	if l, openErr := open(h.s.Dial(withdrawn), public, h.certificate(h.identity, teamA, 3, firstOfA), h.now, func() {}); !errors.Is(openErr, workercheck.ErrTarget) {
+		t.Errorf("a link dialed under a withdrawal the assignment ended: %v, %v", l, openErr)
+	}
+	if err = h.assign(h.s, teamA, 3, 3); err != nil {
+		t.Fatal(err)
+	}
+	shuts(t, "the connection dialed under the withdrawal, its assignment handed on twice", again, 1)
+	keeps(t, h.s, 2)
+
+	// A withdrawn team with no VM here is not dialed.
+	if err = h.order(h.s, "tcccccccccccc", workercheck.ActionAssign, 3, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.order(h.s, "tcccccccccccc", workercheck.ActionWithdraw, 3, 2); err != nil {
+		t.Fatal(err)
+	}
+	if teams := dialable(h.s); !slices.Equal(teams, []string{teamA, teamB}) {
+		t.Errorf("this machine may dial %v", teams)
+	}
+}
+
 // dialable is each team s may dial now.
 func dialable(s *Sessions) []string {
 	var teams []string
@@ -169,6 +253,71 @@ func dialable(s *Sessions) []string {
 		teams = append(teams, held.Team.String())
 	}
 	return teams
+}
+
+// A connection dialed under a withdrawal opens its link as the team is
+// assigned again: it is refused, or it is opened and its connection shut
+// once before the assignment's hook returned. A link opened while the
+// team was assigned, and another team's, go on through every round.
+func TestAReassignmentRacesADialUnderAWithdrawal(t *testing.T) {
+	h := newHouse(t)
+	before, ordinary, err := h.connect(h.s, teamA, 3, firstOfA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, apart, err := h.connect(h.s, teamB, 3, onlyOfB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := firstOfA.Public().(ed25519.PublicKey)
+	certificate := h.certificate(h.identity, teamA, 3, firstOfA)
+	for round := range int64(40) {
+		if err = h.order(h.s, teamA, workercheck.ActionWithdraw, 3, 2*round+2); err != nil {
+			t.Fatal(err)
+		}
+		d := h.s.Dial(target(t, h.s, teamA))
+		var (
+			wg       sync.WaitGroup
+			l        *workercheck.Link
+			opened   error
+			assigned error
+			team     teamkey.Key
+			called   error
+		)
+		w := &wire{}
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			l, opened = open(d, public, certificate, h.now, w.shut)
+		}()
+		go func() {
+			defer wg.Done()
+			assigned = h.assign(h.s, teamA, 3, 2*round+3)
+		}()
+		go func() {
+			defer wg.Done()
+			team, called = h.s.Team(WithLink(context.Background(), other))
+		}()
+		within(t, "a dial under a withdrawal, an assignment and a call at once", wg.Wait)
+		switch {
+		case assigned != nil:
+			t.Fatalf("the assignment: %v", assigned)
+		case called != nil || team != teamB:
+			t.Fatalf("a call of another team acts for %q, %v", team, called)
+		case opened == nil && w.shuts.Load() != 1:
+			t.Fatalf("round %d: the connection dialed under the withdrawal was shut %d times after the assignment", round, w.shuts.Load())
+		case opened == nil && h.s.worker.Current(l):
+			t.Fatalf("round %d: the link dialed under the withdrawal is open after the assignment", round)
+		case opened != nil && (!errors.Is(opened, workercheck.ErrTarget) || w.shuts.Load() != 0):
+			t.Fatalf("round %d: a link dialed under a withdrawal the assignment ended: %v, its connection shut %d times", round, opened, w.shuts.Load())
+		}
+	}
+	shuts(t, "the connection of the link opened while the team was assigned", ordinary, 0)
+	shuts(t, "another team's connection", apart, 0)
+	if team, teamErr := h.s.Team(WithLink(t.Context(), before)); teamErr != nil || team != teamA {
+		t.Errorf("a call on the link opened while the team was assigned acts for %q, %v", team, teamErr)
+	}
+	keeps(t, h.s, 2)
 }
 
 // Until the fleet link said its deny list is in force, a dialed

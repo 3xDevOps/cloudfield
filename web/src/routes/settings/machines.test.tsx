@@ -74,9 +74,9 @@ describe('Machines', () => {
     expect(screen.getByRole('meter', { name: 'Memory available' }).getAttribute('aria-valuetext')).toBe('2.0\u00a0GiB free of 16.0\u00a0GiB; the launch line is 3.6\u00a0GiB')
     expect(screen.getByText(/12\.5%, at 10%, launches are refused/)).toBeDefined()
     expect(screen.getByText('200.0 GiB free of 500.0 GiB.')).toBeDefined()
-    expect(screen.getByText('Frozen by the memory brake').nextElementSibling?.textContent).toBe('1')
+    expect(screen.getByText('Frozen').nextElementSibling?.textContent).toBe('1')
     expect(screen.getByText('Asleep on disk').nextElementSibling?.textContent).toBe('5')
-    expect(screen.getByText('Asleep with nothing kept').nextElementSibling?.textContent).toBe('1')
+    expect(screen.getByText('Nothing kept').nextElementSibling?.textContent).toBe('1')
     expect(screen.getByText('A wake the server tried by itself')).toBeDefined()
 
     expect(screen.getByText(refusalText)).toBeDefined()

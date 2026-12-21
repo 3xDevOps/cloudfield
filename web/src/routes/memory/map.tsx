@@ -204,8 +204,8 @@ export function MemoryMap({ items, selected, agents, onOpen }: {
   }
   return (
     <div ref={sizer} className="flex min-w-0 flex-col gap-4">
-      <div role="toolbar" aria-label="Map controls" className="flex min-w-0 flex-wrap items-center gap-2">
-        <SearchField aria-label="Search map" placeholder="Search map" className="w-56 max-md:w-full" value={query} onChange={(e) => setQuery(e.target.value)}
+      <div role="toolbar" aria-label="Map controls" className="@container flex min-w-0 items-center gap-2 max-md:flex-col max-md:items-stretch">
+        <SearchField aria-label="Search map" placeholder="Search map" className="w-56 min-w-36 shrink-[100] max-md:w-full" value={query} onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.key !== 'Escape' || !query || e.nativeEvent.isComposing) return
             e.preventDefault()
@@ -214,14 +214,18 @@ export function MemoryMap({ items, selected, agents, onOpen }: {
           }}>
           {query && <Button variant="ghost" size="icon-sm" label="Clear map search" className="absolute right-0.5" onClick={() => setQuery('')}><X /></Button>}
         </SearchField>
-        <RadioPills aria-label="Cluster by" value={byKind ? 'kind' : 'file'} onValueChange={(value) => setByKind(value === 'kind')}>
+        <div className="flex min-w-0 flex-auto items-center gap-2">
+        <RadioPills aria-label="Cluster by" value={byKind ? 'kind' : 'file'} onValueChange={(value) => setByKind(value === 'kind')} className="min-w-0">
           <RadioPillsItem value="file">Topic and file</RadioPillsItem>
           <RadioPillsItem value="kind">Kind</RadioPillsItem>
         </RadioPills>
-        <span className="ml-auto text-ui-sm text-icon-faint tabular-nums">
-          {`${shownCount} ${shownCount === 1 ? 'note' : 'notes'} from ${origins.length} ${origins.length === 1 ? 'source' : 'sources'}`}
+        <span className="ml-auto shrink-0 text-ui-sm text-icon-faint tabular-nums">
+          {`${shownCount} ${shownCount === 1 ? 'note' : 'notes'}`}
+          {/* The map's own source column names the sources when the row is short. */}
+          <span className="@max-[36rem]:hidden">{` from ${origins.length} ${origins.length === 1 ? 'source' : 'sources'}`}</span>
           {needle && ` / ${matches.size} ${matches.size === 1 ? 'match' : 'matches'}`}
         </span>
+        </div>
       </div>
       {needle && matches.size === 0 && (
         <EmptyState title="No notes match" action={<Button variant="quiet" onClick={() => setQuery('')}>Clear search</Button>} className="py-8" />
