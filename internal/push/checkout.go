@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // refusedEvery is how often a refusal of a session's checkout is pushed at
@@ -97,10 +98,14 @@ func lineBody(n *need) string {
 
 // keptOf is the need of the checkouts the server keeps for run, an ended
 // session, named by how many are kept, since the oldest of them its owner
-// was not told of.
+// was not told of. A subsession's are its open parent's to settle.
 func (s *Service) keptOf(ctx context.Context, run *domain.Run, n *need) (*need, error) {
 	if run.Worktree == "" || run.ArchivedAt != nil {
 		return n, nil
+	}
+	under, err := store.KeptUnder(ctx, s.store, run)
+	if err != nil || !under.Status.Terminal() {
+		return n, err
 	}
 	rows, err := s.store.ListPublishRefusals(ctx, run.ID)
 	if err != nil {

@@ -27,7 +27,8 @@ func (s *Server) checkoutRefused(ctx context.Context, run domain.RunID) *protoco
 	return &protocol.RunCheckoutRefused{Since: since(&refused.Since), Error: refused.Error, Reported: refused.Reported}
 }
 
-// keptRuns are the ended sessions with a checkout-kept row.
+// keptRuns are the ended sessions with a checkout-kept row a person
+// settles.
 func (s *Server) keptRuns(ctx context.Context) ([]*domain.Run, error) {
 	rows, err := s.cfg.Store.ListPublishRefusals(ctx, "")
 	if err != nil {
@@ -45,7 +46,14 @@ func (s *Server) keptRuns(ctx context.Context) ([]*domain.Run, error) {
 		if getErr != nil {
 			return nil, getErr
 		}
-		if run.Status.Terminal() {
+		if !run.Status.Terminal() {
+			continue
+		}
+		under, underErr := store.KeptUnder(ctx, s.cfg.Store, run)
+		if underErr != nil {
+			return nil, underErr
+		}
+		if under.Status.Terminal() {
 			runs = append(runs, run)
 		}
 	}

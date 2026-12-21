@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -40,6 +41,26 @@ func (d *DB) DeletePublishRefusal(ctx context.Context, run, key domain.RunID) er
 		return fmt.Errorf("store: delete publish refusal: %w", err)
 	}
 	return nil
+}
+
+// KeptUnder is the session a person settles the kept checkout of run, an
+// ended session, under: its parent, for an attached subsession whose parent
+// is not deleted, else run. While that session is open its agent settles
+// it, and the person is not asked.
+func KeptUnder(ctx context.Context, st interface {
+	GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error)
+}, run *domain.Run) (*domain.Run, error) {
+	if !run.OutcomeHeld() {
+		return run, nil
+	}
+	parent, err := st.GetRun(ctx, run.ParentRunID)
+	if errors.Is(err, ErrNotFound) {
+		return run, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store: read the parent of session %s: %w", run.ID, err)
+	}
+	return parent, nil
 }
 
 // ListPublishRefusals lists run's rows, or every run's when run is "", in
