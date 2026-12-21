@@ -8,8 +8,9 @@ listed in [components.md](components.md#chat).
 ## The composer
 
 The composer is where a person writes to an agent: in a session, in New session and in the Assistant. Its shell is
-`rounded-composer` (14px), `bg-soft` and a 1px `--seam` ring, holding the text box and, under it, the tray. Without a
-tray the shell draws nothing of its own.
+`rounded-composer` (14px), `bg-soft` and a 1px `--seam` ring, holding the text box and, under it, the tray. The text
+box, or the gate that stands in for it, sits flush on the shell's top and sides, so the shell reads as the tray's
+drawer rather than a frame. Without a tray the shell draws nothing of its own.
 
 1. Attachments: 30px chips (`rounded-control`, `bg-soft`, `--seam` ring): a 22px thumbnail or a file icon, the name in
    `text-ui-sm` `text-text` 500, the size in `text-muted`, the upload's mark, a 22px remove button. They wrap, 6px

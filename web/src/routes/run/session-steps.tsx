@@ -200,7 +200,7 @@ function PlanStep({ entries, live }: { entries: PlanEntry[]; live: boolean }) {
   return (
     <StepRow>
       <div className="py-1">
-        <section aria-label="To-dos" className="rounded-card bg-soft px-3.5 pt-2.5 pb-1 ring-1 ring-seam ring-inset">
+        <section aria-label="To-dos" className="rounded-card bg-soft px-3.5 pt-3 pb-1 ring-1 ring-seam ring-inset">
           <div className="flex h-5.5 min-w-0 items-center gap-2.5 text-ui-sm text-muted">
             <ListTodo aria-hidden className="size-3.5 shrink-0" />
             <span className="font-medium text-text">To-dos</span>

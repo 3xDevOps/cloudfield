@@ -25,7 +25,7 @@ export function ComposerFrame({ docked, children }: { docked?: boolean; children
 /** The text box or the gate, and under it the session's tray on the composer's own fill. */
 function Shell({ tray, children }: { tray?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="@container/composer rounded-composer has-[[data-slot=composer-tray]]:bg-soft has-[[data-slot=composer-tray]]:ring-1 has-[[data-slot=composer-tray]]:ring-seam">
+    <div data-slot="composer-shell" className="@container/composer rounded-composer has-[[data-slot=composer-tray]]:bg-soft has-[[data-slot=composer-tray]]:ring-1 has-[[data-slot=composer-tray]]:ring-seam">
       {children}
       {tray}
     </div>
@@ -66,7 +66,7 @@ export function Closed({ runID, reason, action, failure, tray }: { runID: string
     <>
       <DraftFailure runID={runID} failure={failure} />
       <Shell tray={tray}>
-        <div className="flex min-h-12 min-w-0 items-center gap-2.5 rounded-composer bg-canvas py-2 pr-2.25 pl-4 shadow-composer forced-colors:outline-1 forced-colors:outline-solid">
+        <div className="flex min-h-12 min-w-0 items-center gap-2.5 rounded-composer bg-canvas px-2.25 py-2 shadow-composer forced-colors:outline-1 forced-colors:outline-solid">
           <Lock aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
           <p role="status" className="min-w-0 flex-1 text-ui-sm text-muted">{reason}</p>
           {action}

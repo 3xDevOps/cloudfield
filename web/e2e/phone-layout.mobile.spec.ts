@@ -1,6 +1,7 @@
 // Every page of the dashboard at the two common phone widths: the page never
 // scrolls sideways, no control a finger hits is under 24px either way, every
-// button and link has a name, and no text box loses an edge or a corner. The
+// button and link has a name, no text box loses an edge or a corner, and every
+// bordered or filled box has even inner space. The
 // pages are the routes the app registers in web/src/routes, the Settings
 // pages its phone nav lists and the views a session's tabs offer, so a new
 // page is scanned without an edit here. A page's view switch and actions sit
@@ -8,7 +9,7 @@
 
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
-import { fieldEdgeProblems, phoneProblems, registeredRoutes } from './layout-scan'
+import { boxSpacingProblems, fieldEdgeProblems, phoneProblems, registeredRoutes } from './layout-scan'
 import { expect, test } from './mobile'
 
 for (const width of [360, 412]) {
@@ -39,6 +40,7 @@ for (const width of [360, 412]) {
       // Pages fill in from live reads after their first paint.
       await page.waitForTimeout(1500)
       expect.soft(await phoneProblems(page), `${where} at ${width}px`).toEqual([])
+      expect.soft(await boxSpacingProblems(page), `boxes on ${where} at ${width}px`).toEqual([])
       for (const colorScheme of ['dark', 'light'] as const) {
         await page.emulateMedia({ colorScheme })
         expect.soft(await fieldEdgeProblems(page), `text boxes on ${where} at ${width}px, ${colorScheme}`).toEqual([])
