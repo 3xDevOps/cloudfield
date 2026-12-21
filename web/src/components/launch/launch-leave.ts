@@ -132,6 +132,9 @@ export function beginLeave(page: HTMLElement, runID: string, mode: LaunchMode) {
   // Written here, not rendered, so the hand-off never renders the whole form again; a fresh page follows it.
   page.setAttribute('inert', '')
   page.dataset.leaving = 'handing'
+  // Held where it is, so the frame changing around the session, as a phone's tab bar going, never moves it.
+  const at = page.getBoundingClientRect()
+  Object.assign(page.style, { position: 'fixed', left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px`, height: `${at.height}px` })
   send({ type: 'accepted', runID })
   window.addEventListener('keydown', escape, true)
   let since = 0
@@ -215,14 +218,24 @@ function chat(current: Job, card: HTMLElement, composer: HTMLElement) {
   const words = rise(current, (copy) => message ?? { left: to.right - 16 - copy.width, top: head + 34 })
   if (words && message) {
     // The message's own words show as the copy lands on them.
-    const { text } = message
-    text.style.color = 'transparent'
+    let hidden = message.text
+    hidden.style.color = 'transparent'
     const land = () => {
-      text.style.color = ''
+      hidden.style.color = ''
       words.copy.remove()
     }
     current.undo.push(land)
     words.flight.finished.then(land, () => {})
+    // The message can still settle while the words fly, so they follow it over the last of their flight.
+    const follow = window.setTimeout(() => {
+      const there = textIn(card.querySelector('[data-slot=first-message]'), current.text?.value ?? '')
+      if (!there) return
+      hidden.style.color = ''
+      hidden = there.text
+      hidden.style.color = 'transparent'
+      keep(current, play(words.copy, [{ translate: '0 0' }, { translate: `${there.left - message.left}px ${there.top - message.top}px` }], { duration: '--duration-100', easing: '--ease-standard' }, { composite: 'add', fill: 'forwards' }))
+    }, time('--duration-launch-rise'))
+    current.undo.push(() => clearTimeout(follow))
   } else if (words) fade(current, words.copy)
   endIn(current, '--duration-launch-handoff')
 }
