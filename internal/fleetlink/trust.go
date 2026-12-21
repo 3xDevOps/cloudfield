@@ -165,6 +165,20 @@ func (t *trust) keys(purpose string, now time.Time) []fleet.KeyCertificate {
 	return live
 }
 
+// publicKeys are the public keys of keys(purpose, now). One that cannot be
+// read is an error, and then none is returned.
+func (t *trust) publicKeys(purpose string, now time.Time) ([]ed25519.PublicKey, error) {
+	var keys []ed25519.PublicKey
+	for _, c := range t.keys(purpose, now) {
+		key, err := decodeKey(c.PublicKey)
+		if err != nil {
+			return nil, fmt.Errorf("a %s key certificate: %w", purpose, err)
+		}
+		keys = append(keys, key)
+	}
+	return keys, nil
+}
+
 // openPayload returns the payload of token once a key of purpose that is
 // usable now signed it as a document of kind, with that key's certificate.
 func (t *trust) openPayload(purpose string, kind signed.Kind, token string, now time.Time) ([]byte, fleet.KeyCertificate, error) {

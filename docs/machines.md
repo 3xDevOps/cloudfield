@@ -416,7 +416,8 @@ data directory that holds a drain a fleet ordered joins none.
 
    The service decides how long a token works and how often. If the
    service answered and this machine cannot accept the answer, the
-   command says the token or identity is spent: ask for a new one. If no
+   command says the token or identity is spent. This includes an HTTP 200
+   reply larger than 1 MiB. Ask for a new token or identity. If no
    answer arrives, or the service answers HTTP 503, the command sends
    the join again every 5 seconds for 2 minutes, with the same key and
    the same token or identity. Any other refusal ends it at once.
@@ -491,8 +492,9 @@ the fleet service took the last report, and this machine did not apply its reply
 
 A report the service denies is retried 5 minutes later, whatever changes
 on the machine meanwhile; one it could not take is retried at the next
-interval. A reply the worker cannot decode counts as a report the service
-took and a reply that was not applied.
+interval. If an HTTP 200 reply exceeds 1 MiB or the worker receives the
+whole reply but cannot decode it, `host status` shows that the service
+took the report and the worker did not apply the reply.
 
 ### A drain the service orders
 
