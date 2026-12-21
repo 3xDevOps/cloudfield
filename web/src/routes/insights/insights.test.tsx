@@ -399,7 +399,9 @@ describe('insights page', () => {
     const runPRStatus = vi.fn<Api['runPRStatus']>(async () => { throw new ApiError(502, 'run.pr.status: github: 401 Bad credentials') })
     render(<InsightsRoute params={{}} client={fakeApi({ insightsGet, runPRStatus })} />)
 
-    await userEvent.hover(await screen.findByRole('link', { name: 'PR #7 (open)' }))
+    // The link takes its tooltip once the failed check lands; a hover before that is on a link without one.
+    await waitFor(() => expect(screen.getByRole('link', { name: 'PR #7 (open)' }).hasAttribute('data-state')).toBe(true))
+    await userEvent.hover(screen.getByRole('link', { name: 'PR #7 (open)' }))
     expect((await screen.findByRole('tooltip')).textContent).toBe('Could not refresh this pull request: run.pr.status: github: 401 Bad credentials')
     expect(runPRStatus).toHaveBeenCalledTimes(1)
   })
