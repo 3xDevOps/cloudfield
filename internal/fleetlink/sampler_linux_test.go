@@ -34,7 +34,7 @@ func TestServeSendsOnlyTheMeasuredFieldsOfEachTeam(t *testing.T) {
 		Slice: func(teamkey.Key) (workersample.SliceReading, error) {
 			return workersample.SliceReading{MemoryBytes: 300}, nil
 		},
-		Disk: func(key teamkey.Key) (uint64, error) {
+		Disk: func(_ context.Context, key teamkey.Key) (uint64, error) {
 			if key == b {
 				return 0, errors.New("read /private/fixture: incomplete")
 			}

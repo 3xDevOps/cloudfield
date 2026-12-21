@@ -58,8 +58,10 @@ footprints in bytes. Include paused memory. A team's slice includes its
 VMs. Measure the machine, reserve and free amounts separately.
 
 Do not cache responses. Before streaming or for a failed sample request,
-send an empty body and 400 for malformed data, 403 for denial, 409 for
-a stale or replayed request, 413 for oversize or 503 for unavailability.
+send an empty body and 400 for malformed data, 403 for a denied worker
+or team, 409 for a stale or replayed request, 413 for oversize or 503
+for unavailability. A challenge withdrawn when viewer access ends is
+stale. A 409 keeps the subscription open for other viewers.
 Close an active stream on error. Never send diagnostic text.
 
 [The vectors](../resources/v1/testdata/vectors.json) use test Ed25519 seeds

@@ -81,7 +81,7 @@ func (w *fakeWorker) sampler(t *testing.T) *Sampler {
 			}
 			return *slice, nil
 		},
-		Disk: func(key teamkey.Key) (uint64, error) {
+		Disk: func(_ context.Context, key teamkey.Key) (uint64, error) {
 			w.reads++
 			return w.disks[key], w.diskErr
 		},
@@ -515,7 +515,12 @@ func TestCPUWindowStartsBetweenReadings(t *testing.T) {
 func TestNewRefusesAWorkerIDItMayNotCarry(t *testing.T) {
 	w := twoTeams()
 	src := w.sampler(t).src
-	for _, id := range []string{"", "w", "waaaaaaaaaaa1", "Waaaaaaaaaaaa", "waaaaaaaaaaaa\n", "taaaaaaaaaaaa"} {
+	for _, id := range []string{"w", "worker-test-1", strings.Repeat("a", 63)} {
+		if _, err := New(id, src); err != nil {
+			t.Errorf("New(%q): %v", id, err)
+		}
+	}
+	for _, id := range []string{"", "-worker", "Worker", "worker\n", "worker/name", strings.Repeat("a", 64)} {
 		if _, err := New(id, src); err == nil {
 			t.Errorf("New(%q) succeeded", id)
 		}

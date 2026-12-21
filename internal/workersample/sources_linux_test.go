@@ -1,6 +1,8 @@
 package workersample
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,19 +104,24 @@ func TestDiskOfAddsUpOneTeam(t *testing.T) {
 		writeFiles(t, filepath.Join(data, "teams", key), files)
 	}
 	read := DiskOf(data)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got, err := read(ctx, teamA); got != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled disk measurement = %d, %v", got, err)
+	}
 	for key, want := range map[teamkey.Key]uint64{teamA: 3570, teamB: 9, "tcccccccccccc": 0} {
-		got, err := read(key)
+		got, err := read(t.Context(), key)
 		if err != nil || got != want {
 			t.Errorf("disk of %s = %d, %v, want %d", key, got, err, want)
 		}
 	}
-	if _, err := read("../taaaaaaaaaaaa"); err == nil {
+	if _, err := read(t.Context(), "../taaaaaaaaaaaa"); err == nil {
 		t.Error("a key that is no team's was read")
 	}
 
 	deep := filepath.Join(data, "teams", teamB.String(), "s2") + strings.Repeat("/d", disk.SessionDepth+1)
 	writeFiles(t, deep, nil)
-	if got, err := read(teamB); err == nil {
+	if got, err := read(t.Context(), teamB); err == nil {
 		t.Errorf("disk of a team with a tree too deep to count = %d, want an error", got)
 	}
 }

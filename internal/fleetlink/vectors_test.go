@@ -11,8 +11,6 @@ import (
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
-const vectorWorker = "worker-test-1"
-
 // TestTheProtocolVectors holds this worker to the vectors the protocol
 // module publishes for every implementation.
 func TestTheProtocolVectors(t *testing.T) {
@@ -39,7 +37,7 @@ func TestTheProtocolVectors(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	cert, err := tr.machineCertificate(v.Documents["machine_certificate"], worker, vectorWorker, now)
+	cert, err := tr.machineCertificate(v.Documents["machine_certificate"], worker, testWorker, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,9 +47,9 @@ func TestTheProtocolVectors(t *testing.T) {
 	}
 	if payload, action, err := tr.machineOrder(v.Documents["machine_order_remove_team"], now); err != nil || action != fleet.ActionRemoveTeam {
 		t.Errorf("the order to remove a team: action %q, %v", action, err)
-	} else if _, err = tr.removeTeamOrder(payload, vectorWorker); err != nil {
+	} else if _, err = tr.removeTeamOrder(payload, testWorker); err != nil {
 		t.Error(err)
-	} else if _, err = tr.drainOrder(payload, vectorWorker); err == nil {
+	} else if _, err = tr.drainOrder(payload, testWorker); err == nil {
 		t.Error("an order to remove a team was read as a drain")
 	}
 	for name, state := range map[string]string{"worker_report_ready": fleet.StateReady, "worker_report_refused": fleet.StateRefused} {
@@ -60,7 +58,7 @@ func TestTheProtocolVectors(t *testing.T) {
 			t.Errorf("%s: %+v, %v", name, r, err)
 		}
 	}
-	if _, err := tr.machineCertificate(v.Documents["machine_certificate"], worker, vectorWorker, v.Time.Add(24*time.Hour+31*time.Second)); err == nil {
+	if _, err := tr.machineCertificate(v.Documents["machine_certificate"], worker, testWorker, v.Time.Add(24*time.Hour+31*time.Second)); err == nil {
 		t.Error("the machine certificate was accepted 31 s after it expired")
 	}
 	if err := drainAt(&tr, v.Documents["machine_order_drain"], v.Time.Add(-31*time.Second)); err == nil {
@@ -86,7 +84,7 @@ func drainAt(tr *trust, token string, now time.Time) error {
 	if action != fleet.ActionDrain {
 		return fmt.Errorf("action %q", action)
 	}
-	o, err := tr.drainOrder(payload, vectorWorker)
+	o, err := tr.drainOrder(payload, testWorker)
 	if err != nil {
 		return err
 	}

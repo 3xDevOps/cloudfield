@@ -235,6 +235,10 @@ func (s *resourceStream) subscribe(ctx context.Context) error {
 				s.observer.Reset()
 				period = ""
 			}
+			if err = s.current(sub); err != nil {
+				return err
+			}
+			idle.Reset(resourceIdle)
 		case d := <-demands:
 			// A challenge that ended on the way or while it waited is not
 			// observed for.

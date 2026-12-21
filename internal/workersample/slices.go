@@ -1,6 +1,7 @@
 package workersample
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -21,9 +22,9 @@ func SliceOf(m *teamslice.Manager) func(teamkey.Key) (SliceReading, error) {
 }
 
 // DiskOf adds up what a team holds under dataDir, for Sources.Disk.
-func DiskOf(dataDir string) func(teamkey.Key) (uint64, error) {
-	return func(key teamkey.Key) (uint64, error) {
-		sizes, uncounted, err := teamslice.Account(dataDir, key)
+func DiskOf(dataDir string) func(context.Context, teamkey.Key) (uint64, error) {
+	return func(ctx context.Context, key teamkey.Key) (uint64, error) {
+		sizes, uncounted, err := teamslice.AccountContext(ctx, dataDir, key)
 		if err != nil {
 			return 0, err
 		}

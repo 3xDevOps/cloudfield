@@ -37,7 +37,7 @@ func testKey(seed byte) ed25519.PrivateKey {
 const (
 	testOperator = "example-operator"
 	testCell     = "cell-test-1"
-	testWorker   = "waaaaaaaaaaaa"
+	testWorker   = "worker-test-1"
 	testBuild    = "1111111111111111111111111111111111111111111111111111111111111111"
 )
 

@@ -576,6 +576,20 @@ func TestAStreamThatEndsCancelsTheObservationUnderWay(t *testing.T) {
 	}
 }
 
+func observationDuration(t *testing.T, o *fakeObserver, cancelled <-chan time.Duration) time.Duration {
+	t.Helper()
+	select {
+	case took := <-cancelled:
+		return took
+	case <-time.After(10 * time.Second):
+		if o.observed() == 0 {
+			t.Fatal("the challenge expired before the observation started")
+		}
+		t.Fatal("the observation did not stop when the challenge expired")
+		return 0
+	}
+}
+
 func TestAnObservationAndItsPostEndWithTheChallenge(t *testing.T) {
 	shortResources(t)
 	v, dir := newFakeViewer(t)
@@ -592,7 +606,7 @@ func TestAnObservationAndItsPostEndWithTheChallenge(t *testing.T) {
 		return testSample(), nil
 	})
 	sub.demand(t, 'a', 1, short)
-	if took := <-cancelled; took > 3*time.Second {
+	if took := observationDuration(t, o, cancelled); took > 3*time.Second {
 		t.Fatalf("a slow observation ran %s under a challenge of two seconds", took)
 	}
 
@@ -643,7 +657,7 @@ func TestAChallengeThatEndedIsNotObservedFor(t *testing.T) {
 		d.IssuedAt = signed.At(time.Now().Add(-3 * time.Second))
 		d.NotAfter = signed.At(d.IssuedAt.Add(maxChallengeLife))
 	})
-	if took := <-cancelled; took > 3500*time.Millisecond {
+	if took := observationDuration(t, o, cancelled); took > 3500*time.Millisecond {
 		t.Fatalf("the observation for a late demand ran %s, past the end of its challenge", took)
 	}
 
@@ -703,6 +717,7 @@ func TestACertificateRenewedDuringAnObservationIsNotAnsweredUnder(t *testing.T) 
 
 func TestARenewedCertificateStartsANewSubscription(t *testing.T) {
 	shortResources(t)
+	resourceIdle = 100 * time.Millisecond
 	v, dir := newFakeViewer(t)
 	o := serveResources(t, dir)
 	sub := v.subscription(0)
@@ -721,9 +736,7 @@ func TestARenewedCertificateStartsANewSubscription(t *testing.T) {
 	if err = joined.save(dir); err != nil {
 		t.Fatal(err)
 	}
-	// The old subscription is bound to the old certificate: its demand is
-	// not answered.
-	sub.demand(t, 'a', 2, nil)
+	// The service sends no further demands on the old subscription.
 	next := v.subscription(1)
 	if next.proof.CertificateSHA256 != digestOf([]byte(joined.MachineCertificate)) || next.proof.CertificateSHA256 == sub.proof.CertificateSHA256 ||
 		next.proof.SubscriptionID == sub.proof.SubscriptionID {

@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"maps"
 	"math/bits"
-	"regexp"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
 )
@@ -20,8 +20,6 @@ import (
 // maxGap is the longest time between two observations that keeps a CPU
 // window. Past it the machine was not watched, and CPU starts over.
 const maxGap = 2 * Interval
-
-var workerIDPattern = regexp.MustCompile(`^w[a-z2-7]{12}$`)
 
 // Sources is where a Sampler reads. Each is called only inside Observe.
 type Sources struct {
@@ -33,7 +31,7 @@ type Sources struct {
 	Slice func(teamkey.Key) (SliceReading, error)
 	// Disk is what one team holds on the machine's disk. It fails when it
 	// could not count all of it.
-	Disk func(teamkey.Key) (uint64, error)
+	Disk func(context.Context, teamkey.Key) (uint64, error)
 	// Machine reads the machine. A reading with nil fields comes with the
 	// error that explains them.
 	Machine func() (MachineReading, error)
@@ -129,8 +127,8 @@ type Sampler struct {
 
 // New returns a Sampler for the worker workerID.
 func New(workerID string, src Sources) (*Sampler, error) {
-	if !workerIDPattern.MatchString(workerID) {
-		return nil, fmt.Errorf("workersample: worker id %q is not w followed by 12 of a-z and 2-7", workerID)
+	if !fleet.ValidWorkerID(workerID) {
+		return nil, fmt.Errorf("workersample: invalid worker id %q", workerID)
 	}
 	if src.Inventory == nil || src.AssignedTeams == nil || src.Slice == nil || src.Disk == nil || src.Machine == nil {
 		return nil, errors.New("workersample: a source is missing")
@@ -224,7 +222,7 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 		if err = ctx.Err(); err != nil {
 			return Sample{}, nil, err
 		}
-		if bytes, diskErr := s.src.Disk(key); diskErr != nil {
+		if bytes, diskErr := s.src.Disk(ctx, key); diskErr != nil {
 			gaps = append(gaps, Gap{Source: SourceSliceDisk, Team: key, Err: diskErr})
 		} else {
 			team.Slice.DiskBytes = &bytes
