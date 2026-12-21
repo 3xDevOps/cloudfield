@@ -1911,9 +1911,13 @@ describe('Enhanced multiplayer controls', () => {
     expect(row.spare()).toBeGreaterThanOrEqual(0)
     expect(folds()).toMatchObject({ pile: true })
     const before = folds()
+    const action = () => within(controls).getByRole('button', { name: 'Take control' })
+    expect(action().classList.contains('hidden')).toBe(false)
     row.grow(controls, row.spare() + 1)
     expect(row.spare()).toBeGreaterThanOrEqual(0)
-    expect(folds()).not.toEqual(before)
+    // The stream being down already hides the pile, so the pile's step takes the action and leaves every word.
+    expect(action().classList.contains('hidden')).toBe(true)
+    expect(folds()).toEqual(before)
   })
 
   it('shows a name whole or not at all, in a group that never narrows', async () => {
