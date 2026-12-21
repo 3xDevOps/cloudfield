@@ -429,10 +429,10 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   with no request, the session says **Waiting for your reply**, and the header's
   **Reply** focuses the composer.
 - Under the message box, a tray holds the session's branch with **Copy**,
-  the to-dos, the subagents, and the changed files with **Review**. Each item
-  opens its list above the tray; opening one closes the others. The
-  subagents item appears with the first subagent or workflow the agent
-  launches and counts them ("3 subagents and 1 workflow / 2 running, 1
+  the to-dos, the subagents, the sandbox's meters, and the changed files with
+  **Review**. Each item opens its list above the tray; opening one closes the
+  others. The subagents item appears with the first subagent or workflow the
+  agent launches and counts them ("3 subagents and 1 workflow / 2 running, 1
   failed"). Its list has one row each, running ones first; click a row to
   open that subagent or workflow beside the chat. Once the session finishes
   and every subagent and workflow succeeded, open the work header in Chat to
@@ -442,6 +442,15 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   tool previews and any nested agents omp reported. A background agent’s
   report shows its submitted result or the last lines of its reply, not a
   full transcript.
+- The meters show the sandbox's **Memory**, **CPU** and **Disk** use as bars
+  against the session's limits, yellow from 80% and red from 95%. Hover them
+  for the figures, such as `Memory 1.2 GB of 8.0 GB`, or click to open
+  Details, which lists **Memory** and **CPU** above **Sandbox size**.
+  Memory and CPU show while the sandbox is awake, for the session's owner and
+  super admins; Disk shows its last measure while the sandbox is awake or
+  asleep. A resource with no limit has no bar. In a narrow tray the bars fold
+  into one mark, then leave. When a reading fails, a red mark leads the
+  dimmed last bars, and Details shows the error under the rows.
 - While the agent keeps a to-do list, the tray shows how many are done and
   the one in progress ("To-dos 2 of 5 Run the tests"). Click it for the
   whole list, scrolled to the one in progress. It leaves once every to-do is
